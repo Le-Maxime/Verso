@@ -2002,8 +2002,9 @@ impl TranslateSheet {
 
     fn on_gesture(&mut self, g: &Gesture, t: &Theme) -> Option<TranslateEvent> {
         if self.editing {
-            if let Some(input) = self.keyboard.on_gesture(g, t) {
-                return self.apply_input(&input);
+            // Only touches on the keys: Cancel and Save are outside it.
+            if let Some(input) = self.keyboard.on_gesture_inside(g, t) {
+                return input.and_then(|input| self.apply_input(&input));
             }
             if self.field.on_gesture(g) {
                 return None;
@@ -2676,8 +2677,14 @@ mod tests {
         assert_eq!(store.settings().translate_provider, TranslateProvider::DeepL);
         assert_eq!(s.translate_entry.rows[0].value.as_deref(), Some("DeepL (no key)"));
 
-        // Type and save a Free API key on-device.
+        // Cancel, beside the keyboard, closes the empty key panel.
         let type_btn = s.translate_sheet.as_ref().unwrap().left.rect();
+        tap(&mut s, &t, screen, type_btn);
+        let cancel_btn = s.translate_sheet.as_ref().unwrap().cancel.rect();
+        tap(&mut s, &t, screen, cancel_btn);
+        assert!(!s.translate_sheet.as_ref().unwrap().editing);
+
+        // Type and save a Free API key on-device.
         tap(&mut s, &t, screen, type_btn);
         assert!(s.translate_sheet.as_ref().unwrap().editing);
         let mut toast = None;
@@ -2692,7 +2699,8 @@ mod tests {
             dark: false,
         };
         assert!(s.on_text_input(&TextInput::Insert("abc-123:fx".into()), &mut cx));
-        assert!(s.on_text_input(&TextInput::Submit, &mut cx));
+        let save_btn = s.translate_sheet.as_ref().unwrap().save.rect();
+        tap(&mut s, &t, screen, save_btn);
         assert_eq!(store.settings().deepl_api_key.as_deref(), Some("abc-123:fx"));
         assert_eq!(s.translate_entry.rows[0].value.as_deref(), Some("DeepL (Free)"));
 
