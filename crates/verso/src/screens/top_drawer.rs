@@ -869,10 +869,14 @@ impl TopDrawer {
                 let (state, sub) = if self.dark { (TileState::On, "On") } else { (TileState::Off, "Off") };
                 (state, Icon::Moon, "Dark mode", sub.to_owned())
             }
-            Tile::Orientation => match self.orientation.is_landscape() {
-                false => (TileState::Off, Icon::Portrait, "Orientation", "Portrait".to_owned()),
-                true => (TileState::On, Icon::Landscape, "Orientation", "Landscape".to_owned()),
-            },
+            Tile::Orientation => {
+                let (state, icon, name) = match self.orientation.is_landscape() {
+                    false => (TileState::Off, Icon::Portrait, "Portrait"),
+                    true => (TileState::On, Icon::Landscape, "Landscape"),
+                };
+                let sub = if self.orientation.is_flipped() { format!("{name} · flipped") } else { name.to_owned() };
+                (state, icon, "Orientation", sub)
+            }
             Tile::Refresh => (TileState::Off, Icon::Refresh, "Refresh", "Clear screen".to_owned()),
             Tile::Transfer if narrow => (TileState::Off, Icon::Transfer, "Transfer", "Web app".to_owned()),
             Tile::Transfer => (TileState::Off, Icon::Transfer, "Wi-Fi transfer", "Books & files".to_owned()),
@@ -1093,6 +1097,10 @@ impl TopDrawer {
         let inner = rect.w - 2 * t.mm(1.2);
         if *tile == Tile::Transfer && cx.text.width(title, title_style) > inner as f32 {
             (title, sub) = ("Transfer", "Web app".to_owned());
+        }
+        // Narrow tiles (6" portrait) have no room for "· flipped".
+        if *tile == Tile::Orientation && cx.text.width(&sub, sub_style) > inner as f32 {
+            sub.truncate(sub.find(" · ").unwrap_or(sub.len()));
         }
         let icon_size = t.mm(3.9);
         let gap = t.mm(0.7);

@@ -289,6 +289,8 @@ pub struct SystemSettings {
     // Display: one column in portrait; in landscape, orientation and series
     // numbers beside folder previews and dark mode, with refresh below both.
     orientation: Segmented,
+    /// "Upside down", under orientation: turns either one 180°.
+    flipped: Toggle,
     flash: Segmented,
     previews: Segmented,
     /// "Series numbers on covers", below orientation in landscape or at the bottom in portrait.
@@ -466,6 +468,7 @@ impl SystemSettings {
             koreader: Toggle::new(settings.koreader_progress),
             swap: Toggle::new(settings.swap_page_buttons),
             orientation,
+            flipped: Toggle::new(settings.orientation.is_flipped()),
             flash,
             previews,
             series_badges: Toggle::new(settings.series_badges),
@@ -652,9 +655,31 @@ impl SystemSettings {
         let t = cx.theme;
         let mut col = Column::new(self.left, self.body);
         col.label(cx, "Orientation");
-        self.orientation.place(col.control(t));
-        self.orientation.draw(cx);
-        col.note(cx, "Turn clockwise for landscape, top edge on the right.", &[]);
+        let row = col.control(t);
+        let note = "Landscape turns clockwise, or counter-clockwise upside down.";
+        // Upside down beside the choice where it fits: 6" portrait has no
+        // height to spare for a row of its own.
+        let (label, toggle_w) = ("Upside down", Toggle::size(t).0);
+        let switch_w = cx.text.width(label, t.body).ceil() as i32 + t.mm(3.0) + toggle_w;
+        let choice_w = row.w - switch_w - t.mm(6.0);
+        if choice_w >= t.mm(40.0) {
+            self.orientation.place(Rect { w: choice_w, ..row });
+            let label_rect = Rect::new(row.right() - switch_w, row.y, switch_w - toggle_w, row.h);
+            cx.line(label, t.body, label_rect, HAlign::Left);
+            self.flipped.place(row.right(), row.center().y, t);
+            self.flipped.draw(cx);
+            self.orientation.draw(cx);
+            col.note(cx, note, &[]);
+        } else {
+            // Below it, without the note: 6" landscape has no height for it.
+            self.orientation.place(row);
+            self.orientation.draw(cx);
+            col.y += t.mm(1.5);
+            let line = col.take(t.mm(6.0));
+            cx.line(label, t.body, Rect { w: line.w - toggle_w - t.mm(3.0), ..line }, HAlign::Left);
+            self.flipped.place(line.right(), line.center().y, t);
+            self.flipped.draw(cx);
+        }
         if self.left == self.right {
             col.y += t.mm(3.0);
             self.draw_refresh(cx, &mut col);
@@ -751,6 +776,17 @@ impl SystemSettings {
                 }
             } else {
                 self.orientation.selected = usize::from(self.store.settings().orientation.is_landscape());
+            }
+        }
+        if let Some(on) = self.flipped.on_gesture(g) {
+            let previous = self.store.settings().orientation;
+            let orientation = previous.with_flipped(on);
+            if self.save(cx, "orientation", |s| s.orientation = orientation) {
+                if orientation != previous {
+                    return Action::Orientation(orientation);
+                }
+            } else {
+                self.flipped.on = !on;
             }
         }
         Action::None
@@ -2638,6 +2674,41 @@ mod tests {
         assert!(s.import_sheet.is_none());
         assert_eq!((store.book("0").position.0.as_str(), store.book("1").position.0.as_str()), ("/k", ""));
         Ok(())
+    }
+
+    #[test]
+    fn orientation_choice_and_upside_down_switch_save_and_turn_the_screen() {
+        use crate::platform::Orientation::*;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+        let mut s = SystemSettings::new(&t, screen, store.clone(), Waker::new(|| {}));
+        s.tab = Tab::Display;
+        draw(&mut s, &t, 1272, 1696);
+        let tap_action = |s: &mut SystemSettings, rect: Rect| {
+            let mut toast = None;
+            let mut cx = EventCx {
+                theme: &t,
+                screen,
+                now: Instant::now(),
+                toast: &mut toast,
+                forced: &mut vec![],
+                needs_redraw: &mut false,
+                battery: None,
+                dark: false,
+            };
+            s.on_gesture(Gesture::Down(rect.center()), &mut cx);
+            match s.on_gesture(Gesture::Tap(rect.center()), &mut cx) {
+                Action::Orientation(o) => Some(o),
+                _ => None,
+            }
+        };
+        let (flipped, landscape) = (s.flipped.rect(), s.orientation.rect().columns(2, 0)[1]);
+        // The switch turns the current one over; the choice keeps the side.
+        for (rect, turned) in [(flipped, PortraitFlipped), (landscape, LandscapeFlipped), (flipped, Landscape)] {
+            assert_eq!(tap_action(&mut s, rect), Some(turned));
+            assert_eq!(store.settings().orientation, turned);
+        }
     }
 
     #[test]

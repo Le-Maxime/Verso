@@ -256,6 +256,9 @@ fn tile_states_follow_wifi_ssh_and_orientation() {
     assert_eq!(d.tile_view(Tile::Orientation).0, TileState::On);
     assert_eq!(d.tile_view(Tile::Orientation).1, Icon::Landscape);
     assert_eq!(d.tile_view(Tile::Orientation).3, "Landscape");
+    d.orientation = Orientation::PortraitFlipped;
+    assert_eq!(d.tile_view(Tile::Orientation).1, Icon::Portrait);
+    assert_eq!(d.tile_view(Tile::Orientation).3, "Portrait · flipped");
     assert_eq!(d.tile_view(Tile::Refresh).0, TileState::Off);
 }
 
@@ -282,6 +285,15 @@ fn tiles_ask_for_their_actions_and_pending_tiles_ignore_taps() {
     d.dark = true;
     assert_eq!(tap_tile(&mut d, Tile::DarkMode), Some(DrawerEvent::DarkMode(false)));
     assert_eq!(tap_tile(&mut d, Tile::Orientation), Some(DrawerEvent::Orientation(Orientation::Landscape)));
+    // Switching keeps the upside-down side.
+    for (from, to) in [
+        (Orientation::PortraitFlipped, Orientation::LandscapeFlipped),
+        (Orientation::LandscapeFlipped, Orientation::PortraitFlipped),
+    ] {
+        d.orientation = from;
+        assert_eq!(tap_tile(&mut d, Tile::Orientation), Some(DrawerEvent::Orientation(to)));
+    }
+    d.orientation = Orientation::Portrait;
     assert_eq!(tap_tile(&mut d, Tile::Refresh), Some(DrawerEvent::Refresh));
     assert_eq!(tap_tile(&mut d, Tile::Transfer), Some(DrawerEvent::Transfer));
     assert_eq!(tap_tile(&mut d, Tile::Settings), Some(DrawerEvent::Settings));

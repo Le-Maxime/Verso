@@ -112,12 +112,10 @@ impl Orientation {
 
     /// This orientation's landscape or portrait counterpart, on the same
     /// flipped side.
-    #[cfg_attr(not(test), allow(dead_code))] // the drawer and Settings switch with these in the next phase
     pub fn with_landscape(self, landscape: bool) -> Self {
         Self::from_parts(landscape, self.is_flipped())
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn with_flipped(self, flipped: bool) -> Self {
         Self::from_parts(self.is_landscape(), flipped)
     }
