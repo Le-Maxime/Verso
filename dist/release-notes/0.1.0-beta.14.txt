@@ -1,0 +1,5 @@
+Fourteenth closed beta of Verso.
+
+- The Paragraphs text setting has a new Both choice: spaced paragraphs that keep their first-line indent.
+- The top drawer now has a Bluetooth toggle.
+- Fixed Cancel and Save on the DeepL key panel.
