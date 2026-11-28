@@ -831,16 +831,12 @@ impl App {
         }
         if self.wake_cleanup.is_some_and(|due| now >= due) {
             self.wake_cleanup = None;
-            let bounds = self.canvas.bounds();
-            // The landscape canvas is turned onto the portrait panel: its
-            // left edge maps to the panel's bottom edge.
-            let rect = match self.orientation {
-                Orientation::Portrait => {
-                    let height = bounds.h.div_euclid(10) + 1;
-                    Rect::new(0, bounds.bottom() - height, bounds.w, height)
-                }
-                Orientation::Landscape => Rect::new(0, 0, bounds.w.div_euclid(10) + 1, bounds.h),
-            };
+            // The panel's bottom tenth, wherever it is on the canvas.
+            let (cw, ch) = (self.canvas.width() as i32, self.canvas.height() as i32);
+            let (pw, ph) = self.orientation.screen_size(cw as u32, ch as u32);
+            let height = (ph as i32).div_euclid(10) + 1;
+            let strip = Rect::new(0, ph as i32 - height, pw as i32, height);
+            let rect = self.orientation.panel_to_canvas(strip, cw, ch);
             self.forced.push(Update { rect, mode: RefreshMode::Ui });
             self.needs_redraw = true;
         }
@@ -966,20 +962,15 @@ impl App {
         if preference == crate::store::SleepScreen::Amazon {
             return false;
         }
-        // The cover stays portrait, like Amazon's sleep screen: in landscape
-        // it is drawn turned, so the display's rotation stands it upright.
-        let (w, h) = (self.canvas.width(), self.canvas.height());
-        let (cover_w, cover_h) = match self.orientation {
-            Orientation::Portrait => (w, h),
-            Orientation::Landscape => (h, w),
-        };
+        // The cover stays portrait, like Amazon's sleep screen, and stands
+        // up the way the device is held: unturned on a portrait canvas, and a
+        // quarter turn on a landscape one, which the display stands upright
+        // on the panel (`Landscape`) or upside down (`LandscapeFlipped`).
+        let (cover_w, cover_h) = self.orientation.screen_size(self.canvas.width(), self.canvas.height());
         let cover = self.stack.iter().rev().find_map(|s| s.sleep_cover(cover_w, cover_h));
         let Some(cover) = cover else { return false };
-        let cover = match self.orientation {
-            Orientation::Portrait => cover,
-            // Panel pixel (y, w - 1 - x) shows canvas pixel (x, y).
-            Orientation::Landscape => cover.rotate90(),
-        };
+        // Canvas pixel (x, y) shows cover pixel (y, w - 1 - x).
+        let cover = if self.orientation.is_landscape() { cover.rotate90() } else { cover };
         self.canvas.fill(PAPER);
         let bounds = self.canvas.bounds();
         cover.blit(&mut self.canvas, bounds);
@@ -1543,28 +1534,25 @@ mod tests {
         }
         let info =
             DeviceInfo { name: "test".into(), width: 800, height: 600, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
-        let mut app = App::new(&info, Theme::for_dpi(150), Box::new(Marked));
-        app.set_orientation(Orientation::Landscape);
-        assert!(app.draw_sleep_cover(crate::store::SleepScreen::Cover));
-        // The panel's top-left pixel shows the canvas's top-right one.
-        let mut panel = vec![255u8; 600 * 800];
-        app.canvas.copy_gray_rotated(
-            app.canvas.bounds(),
-            &mut panel,
-            600,
-            &mut crate::gfx::RotateScratch::default(),
-            false,
-        );
-        assert_eq!(panel[0], 0);
-        assert_eq!(panel[1], 119);
+        // The marked corner is the cover's top left as the device is held:
+        // the panel's top left, or its bottom right upside down.
+        for orientation in Orientation::ALL {
+            let (w, h) = orientation.screen_size(600, 800);
+            let info = DeviceInfo { width: w, height: h, ..info.clone() };
+            let mut app = App::new(&info, Theme::for_dpi(150), Box::new(Marked));
+            app.set_orientation(orientation);
+            assert!(app.draw_sleep_cover(crate::store::SleepScreen::Cover));
+            let mut panel = vec![255u8; 600 * 800];
+            let scratch = &mut crate::gfx::RotateScratch::default();
+            app.canvas.copy_gray_oriented(app.canvas.bounds(), orientation, &mut panel, 600, scratch, false);
+            let (corner, next) = if orientation.is_flipped() { (600 * 800 - 1, 600 * 800 - 2) } else { (0, 1) };
+            assert_eq!((panel[corner], panel[next]), (0, 119), "{orientation:?}");
+        }
 
         // Dark mode keeps sleep covers identical after panel inversion, with black margins intact.
         for orientation in [Orientation::Portrait, Orientation::Landscape] {
             for mode in [crate::gfx::ColorMode::Gray8, crate::gfx::ColorMode::Color32] {
-                let (w, h) = match orientation {
-                    Orientation::Portrait => (600, 800),
-                    Orientation::Landscape => (800, 600),
-                };
+                let (w, h) = orientation.screen_size(600, 800);
                 struct ColorMarked;
                 impl Screen for ColorMarked {
                     fn draw(&mut self, _: &mut DrawCx) {}
@@ -1593,26 +1581,15 @@ mod tests {
                 let bpp = light_app.canvas.bytes_per_pixel();
                 let read_panel = |app: &App, invert: bool| {
                     let mut out = vec![9u8; 600 * 800 * bpp];
-                    let mut scratch = crate::gfx::RotateScratch::default();
-                    match (orientation, mode) {
-                        (Orientation::Portrait, crate::gfx::ColorMode::Gray8) => {
-                            app.canvas.copy_gray(app.canvas.bounds(), &mut out, 600, invert);
+                    let (bounds, scratch) = (app.canvas.bounds(), &mut crate::gfx::RotateScratch::default());
+                    match mode {
+                        crate::gfx::ColorMode::Gray8 => {
+                            app.canvas.copy_gray_oriented(bounds, orientation, &mut out, 600, scratch, invert)
                         }
-                        (Orientation::Landscape, crate::gfx::ColorMode::Gray8) => {
-                            app.canvas.copy_gray_rotated(app.canvas.bounds(), &mut out, 600, &mut scratch, invert);
+                        crate::gfx::ColorMode::Color32 => {
+                            app.canvas.copy_rgba_oriented(bounds, orientation, &mut out, 600, scratch, invert)
                         }
-                        (Orientation::Portrait, crate::gfx::ColorMode::Color32) => {
-                            app.canvas.copy_rgba(app.canvas.bounds(), &mut out, 600, invert);
-                        }
-                        (Orientation::Landscape, crate::gfx::ColorMode::Color32) => {
-                            app.canvas.copy_rgba_rotated(app.canvas.bounds(), &mut out, 600, &mut scratch);
-                            if invert {
-                                for px in out.as_chunks_mut::<4>().0 {
-                                    *px = [px[0] ^ 0xff, px[1] ^ 0xff, px[2] ^ 0xff, 0xff];
-                                }
-                            }
-                        }
-                    }
+                    };
                     out
                 };
                 let fb_l = read_panel(&light_app, false);
@@ -1730,26 +1707,33 @@ mod tests {
         assert!(app.wake_cleanup.is_none());
     }
     #[test]
-    fn landscape_wake_cleanup_targets_the_panel_bottom() {
-        let info =
-            DeviceInfo { name: "test".into(), width: 800, height: 600, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
-        let mut app = App::new(
-            &info,
-            Theme::for_dpi(150),
-            Box::new(BookScreen {
-                touches: Rc::new(Cell::new(0)),
-                backgrounds: Rc::new(Cell::new(0)),
-                saves: Rc::new(Cell::new(0)),
-                cover: false,
-            }),
-        );
-        app.set_orientation(Orientation::Landscape);
-        app.frame();
-        app.on_sleep();
-        app.on_wake();
-        app.frame();
-        app.on_tick(app.wake_cleanup.unwrap());
-        assert_eq!(app.frame(), vec![Update { rect: Rect::new(0, 0, 81, 600), mode: RefreshMode::Ui }]);
+    fn wake_cleanup_targets_the_panel_bottom() {
+        for (orientation, strip) in [
+            (Orientation::Portrait, Rect::new(0, 719, 600, 81)),
+            (Orientation::Landscape, Rect::new(0, 0, 81, 600)),
+            (Orientation::PortraitFlipped, Rect::new(0, 0, 600, 81)),
+            (Orientation::LandscapeFlipped, Rect::new(719, 0, 81, 600)),
+        ] {
+            let (width, height) = orientation.screen_size(600, 800);
+            let info = DeviceInfo { name: "test".into(), width, height, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+            let mut app = App::new(
+                &info,
+                Theme::for_dpi(150),
+                Box::new(BookScreen {
+                    touches: Rc::new(Cell::new(0)),
+                    backgrounds: Rc::new(Cell::new(0)),
+                    saves: Rc::new(Cell::new(0)),
+                    cover: false,
+                }),
+            );
+            app.set_orientation(orientation);
+            app.frame();
+            app.on_sleep();
+            app.on_wake();
+            app.frame();
+            app.on_tick(app.wake_cleanup.unwrap());
+            assert_eq!(app.frame(), vec![Update { rect: strip, mode: RefreshMode::Ui }], "{orientation:?}");
+        }
     }
     #[test]
     fn usb_is_modal_but_keeps_worker_results_and_saves_running() {

@@ -56,12 +56,11 @@ pub struct Mapping {
 
 impl Mapping {
     /// Panel pixel → app screen pixel; the inverse of the display's rotation
-    /// (`Canvas::copy_gray_rotated`).
+    /// (`Canvas::copy_gray_oriented`).
     fn rotate(&self, p: Point) -> Point {
-        match self.orientation {
-            Orientation::Portrait => p,
-            Orientation::Landscape => Point::new(self.height as i32 - 1 - p.y, p.x),
-        }
+        let (cw, ch) = self.orientation.screen_size(self.width, self.height);
+        let r = self.orientation.panel_to_canvas(crate::geom::Rect::new(p.x, p.y, 1, 1), cw as i32, ch as i32);
+        Point::new(r.x, r.y)
     }
 }
 
@@ -270,6 +269,38 @@ mod tests {
 
     fn down(id: i32, x: i32, y: i32) -> Vec<(u16, u16, i32)> {
         [&[(EV_KEY, BTN_TOUCH, 1)], &finger(id, x, y)[..], &[SYN]].concat()
+    }
+
+    #[test]
+    fn a_touch_lands_on_the_canvas_pixel_drawn_under_it_in_every_orientation() {
+        use crate::geom::Rect;
+        use crate::gfx::{Canvas, RotateScratch};
+        // A 6x4 panel whose touch axes are its pixels.
+        let (w, h) = (6u32, 4u32);
+        for orientation in Orientation::ALL {
+            let (cw, ch) = orientation.screen_size(w, h);
+            let map = Mapping { width: w, height: h, swap_axes: false, mirror_x: false, mirror_y: false, orientation };
+            let mut d = Decoder::new(map, (0, w as i32 - 1), (0, h as i32 - 1), false);
+            for (x, y) in [(0, 0), (cw - 1, 0), (1, ch - 1), (cw - 2, ch - 2)] {
+                // Draw one black canvas pixel and find it on the panel.
+                let mut c = Canvas::new(cw, ch);
+                c.fill(255);
+                c.fill_rect(Rect::new(x as i32, y as i32, 1, 1), 0);
+                let mut panel = vec![255u8; (w * h) as usize];
+                c.copy_gray_oriented(
+                    c.bounds(),
+                    orientation,
+                    &mut panel,
+                    w as usize,
+                    &mut RotateScratch::default(),
+                    false,
+                );
+                let at = panel.iter().position(|&v| v == 0).unwrap() as i32;
+                let (px, py) = (at % w as i32, at / w as i32);
+                assert_eq!(feed(&mut d, &down(0, px, py)), [(0, Down, x as i32, y as i32)], "{orientation:?}");
+                assert_eq!(feed(&mut d, &LIFT).len(), 1);
+            }
+        }
     }
 
     #[test]

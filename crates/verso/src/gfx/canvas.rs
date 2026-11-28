@@ -8,6 +8,7 @@
 use tiny_skia::{FillRule, Paint, Path, PathBuilder, PixmapMut, Stroke, Transform};
 
 use crate::geom::Rect;
+use crate::platform::Orientation;
 
 // Straight parts of rounded rectangles use short reusable RGBA bands.
 // Curved caps stay intact to preserve the rasterizer's edge coverage.
@@ -808,41 +809,142 @@ impl Canvas {
         }
     }
 
-    /// Copies `rect` into a portrait panel that is this canvas turned a
-    /// quarter turn (see `Orientation::Landscape`): the panel is `height`
-    /// wide and `width` tall, and canvas pixel (x, y) lands on panel pixel
-    /// (y, width - 1 - x). Returns the panel rectangle that changed.
-    /// When `invert` is true, flips the `RotateScratch` band in cached RAM
-    /// before copying each finished panel row into `dst`.
+    /// Copies `rect` into a grayscale panel that shows this canvas held in
+    /// `orientation` (the panel is the canvas's size, sides swapped in
+    /// landscape; `stride` bytes per panel row; the pixel rules are on
+    /// `Orientation`). Returns the panel rectangle that changed. When
+    /// `invert` is true, flips every copied byte (`v ^ 0xff`).
     #[cfg_attr(not(feature = "kindle"), allow(dead_code))] // the simulator turns its window instead
-    pub fn copy_gray_rotated(
+    pub fn copy_gray_oriented(
         &self,
         rect: Rect,
+        orientation: Orientation,
         dst: &mut [u8],
         stride: usize,
         scratch: &mut RotateScratch,
         invert: bool,
     ) -> Option<Rect> {
         let r = rect.intersect(&self.bounds())?;
-        let gray = match &self.pixels {
-            Pixels::Gray(gray) => gray,
-            Pixels::Rgba(rgba) => {
-                let cw = self.width as usize;
-                let flip = if invert { 0xff } else { 0 };
-                for y in r.y as usize..r.bottom() as usize {
-                    for x in r.x as usize..r.right() as usize {
-                        let p = &rgba[(y * cw + x) * 4..];
-                        dst[(cw - 1 - x) * stride + y] = luma(p[0], p[1], p[2]) ^ flip;
+        match orientation {
+            Orientation::Portrait => self.copy_gray(r, dst, stride, invert),
+            Orientation::PortraitFlipped => self.copy_gray_flipped(r, dst, stride, invert),
+            Orientation::Landscape | Orientation::LandscapeFlipped => {
+                self.copy_gray_turned(r, orientation.is_flipped(), dst, stride, scratch, invert)
+            }
+        }
+        Some(orientation.canvas_to_panel(r, self.width as i32, self.height as i32))
+    }
+
+    /// `copy_gray_oriented` for an RGBA panel (`stride` pixels per row).
+    /// Gray pixels become `[g, g, g, 255]`; `invert` flips RGB and keeps
+    /// alpha at `0xff`.
+    #[cfg_attr(not(test), allow(dead_code))] // the Kindle's true-color path
+    pub fn copy_rgba_oriented(
+        &self,
+        rect: Rect,
+        orientation: Orientation,
+        dst: &mut [u8],
+        stride: usize,
+        scratch: &mut RotateScratch,
+        invert: bool,
+    ) -> Option<Rect> {
+        let r = rect.intersect(&self.bounds())?;
+        match orientation {
+            Orientation::Portrait => self.copy_rgba(r, dst, stride, invert),
+            Orientation::PortraitFlipped => self.copy_rgba_flipped(r, dst, stride, invert),
+            Orientation::Landscape | Orientation::LandscapeFlipped => {
+                self.copy_rgba_turned(r, orientation.is_flipped(), dst, stride, scratch, invert)
+            }
+        }
+        Some(orientation.canvas_to_panel(r, self.width as i32, self.height as i32))
+    }
+
+    /// 180°: each canvas row is a panel row read backwards, so it's written
+    /// straight into `dst`. `r` lies inside the canvas.
+    #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+    fn copy_gray_flipped(&self, r: Rect, dst: &mut [u8], stride: usize, invert: bool) {
+        let (cw, ch) = (self.width as usize, self.height as usize);
+        let (x0, w) = (r.x as usize, r.w as usize);
+        let flip = if invert { 0xff } else { 0 };
+        for y in r.y as usize..r.bottom() as usize {
+            let s = y * cw + x0;
+            let d = (ch - 1 - y) * stride + (cw - x0 - w);
+            let out = &mut dst[d..d + w];
+            match &self.pixels {
+                Pixels::Gray(p) => {
+                    for (o, &v) in out.iter_mut().zip(p[s..s + w].iter().rev()) {
+                        *o = v ^ flip;
                     }
                 }
-                return Some(Rect::new(r.y, self.width as i32 - r.right(), r.h, r.w));
+                Pixels::Rgba(p) => {
+                    for (o, px) in out.iter_mut().zip(p[s * 4..(s + w) * 4].as_chunks::<4>().0.iter().rev()) {
+                        *o = luma(px[0], px[1], px[2]) ^ flip;
+                    }
+                }
             }
-        };
+        }
+    }
+
+    /// `copy_gray_flipped` for an RGBA panel, whole pixels reversed.
+    #[cfg_attr(not(test), allow(dead_code))] // the framebuffer swizzles its own 180° rows
+    fn copy_rgba_flipped(&self, r: Rect, dst: &mut [u8], stride: usize, invert: bool) {
+        let (cw, ch) = (self.width as usize, self.height as usize);
+        let (x0, w) = (r.x as usize, r.w as usize);
+        let flip = if invert { 0xff } else { 0 };
+        for y in r.y as usize..r.bottom() as usize {
+            let s = y * cw + x0;
+            let d = (ch - 1 - y) * stride + (cw - x0 - w);
+            let out = dst[d * 4..(d + w) * 4].as_chunks_mut::<4>().0;
+            match &self.pixels {
+                Pixels::Gray(p) => {
+                    for (o, &g) in out.iter_mut().zip(p[s..s + w].iter().rev()) {
+                        let g = g ^ flip;
+                        *o = [g, g, g, 255];
+                    }
+                }
+                Pixels::Rgba(p) => {
+                    for (o, px) in out.iter_mut().zip(p[s * 4..(s + w) * 4].as_chunks::<4>().0.iter().rev()) {
+                        *o = if invert { [px[0] ^ 0xff, px[1] ^ 0xff, px[2] ^ 0xff, 0xff] } else { *px };
+                    }
+                }
+            }
+        }
+    }
+
+    /// A quarter turn: canvas column x becomes a panel row, in band
+    /// transposes. Clockwise (`Landscape`) it is panel row `cw - 1 - x`
+    /// holding the column top to bottom; counter-clockwise (`ccw`) it is
+    /// panel row `x` holding it bottom to top, so each finished band line
+    /// is reversed (and inverted) in cached RAM before it's copied into
+    /// `dst`. `r` lies inside the canvas.
+    #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+    fn copy_gray_turned(
+        &self,
+        r: Rect,
+        ccw: bool,
+        dst: &mut [u8],
+        stride: usize,
+        scratch: &mut RotateScratch,
+        invert: bool,
+    ) {
         let cw = self.width as usize;
         let ch = self.height as usize;
         let (x0, x1, y0, y1) = (r.x as usize, r.right() as usize, r.y as usize, r.bottom() as usize);
-        // Panel rows for canvas columns x1 - 1 down to x0, each reaching y1.
-        assert!(stride >= ch && dst.len() >= (cw - 1 - x0) * stride + y1, "panel too small");
+        let turned = Turned { ccw, cw, ch, stride, y0, y1 };
+        let gray = match &self.pixels {
+            Pixels::Gray(gray) => gray,
+            Pixels::Rgba(rgba) => {
+                let flip = if invert { 0xff } else { 0 };
+                for x in x0..x1 {
+                    for y in y0..y1 {
+                        let p = &rgba[(y * cw + x) * 4..];
+                        dst[turned.at(x, y)] = luma(p[0], p[1], p[2]) ^ flip;
+                    }
+                }
+                return;
+            }
+        };
+        turned.check(x0, x1, dst.len());
         const BAND: usize = 64;
         let h = y1 - y0;
         let band = RotateScratch::band(&mut scratch.gray, BAND * h);
@@ -850,32 +952,34 @@ impl Canvas {
             let bw = (bx + BAND).min(x1) - bx;
             transpose_gray_band(gray, cw, ch, bx, bw, y0, y1, band);
             for i in 0..bw {
-                let row = (cw - 1 - (bx + i)) * stride;
+                let row = turned.row(bx + i);
                 let line = &mut band[i * h..(i + 1) * h];
+                if ccw {
+                    line.reverse();
+                }
                 if invert {
                     invert_in_place(line);
                 }
-                dst[row + y0..row + y1].copy_from_slice(line);
+                dst[row..row + h].copy_from_slice(line);
             }
         }
-        Some(Rect::new(r.y, self.width as i32 - r.right(), r.h, r.w))
     }
 
-    /// `copy_gray_rotated` for an RGBA panel (`stride` pixels per row).
-    #[cfg_attr(not(test), allow(dead_code))] // the Kindle's true-color path
-    pub fn copy_rgba_rotated(
+    /// `copy_gray_turned` for an RGBA panel (`stride` pixels per row).
+    fn copy_rgba_turned(
         &self,
-        rect: Rect,
+        r: Rect,
+        ccw: bool,
         dst: &mut [u8],
         stride: usize,
         scratch: &mut RotateScratch,
-    ) -> Option<Rect> {
-        let r = rect.intersect(&self.bounds())?;
+        invert: bool,
+    ) {
         let cw = self.width as usize;
         let ch = self.height as usize;
         let (x0, x1, y0, y1) = (r.x as usize, r.right() as usize, r.y as usize, r.bottom() as usize);
-        // Panel rows for canvas columns x1 - 1 down to x0, each reaching y1.
-        assert!(stride >= ch && dst.len() >= ((cw - 1 - x0) * stride + y1) * 4, "panel too small");
+        let turned = Turned { ccw, cw, ch, stride, y0, y1 };
+        turned.check(x0, x1, dst.len() / 4);
         let h = y1 - y0;
         match &self.pixels {
             Pixels::Gray(gray) => {
@@ -885,88 +989,77 @@ impl Canvas {
                     let bw = (bx + BAND).min(x1) - bx;
                     transpose_gray_band(gray, cw, ch, bx, bw, y0, y1, band);
                     for i in 0..bw {
-                        let row = (cw - 1 - (bx + i)) * stride;
-                        for (px, &g) in dst[(row + y0) * 4..(row + y1) * 4]
-                            .as_chunks_mut::<4>()
-                            .0
-                            .iter_mut()
-                            .zip(&band[i * h..(i + 1) * h])
-                        {
+                        let row = turned.row(bx + i);
+                        let line = &mut band[i * h..(i + 1) * h];
+                        if ccw {
+                            line.reverse();
+                        }
+                        if invert {
+                            invert_in_place(line);
+                        }
+                        for (px, &g) in dst[row * 4..(row + h) * 4].as_chunks_mut::<4>().0.iter_mut().zip(&*line) {
                             *px = [g, g, g, 255];
                         }
                     }
                 }
             }
             Pixels::Rgba(rgba) => {
-                // Turn a band of 16 RGBA columns (64 bytes = one cache line of
-                // each canvas row) in 4×4 blocks of u32 pixels into a local
-                // band buffer, prefetching rows ahead as we cross 4 KiB pages,
-                // then copy each finished panel row sequentially into `dst`.
                 const BAND: usize = 16;
-                const AHEAD: usize = 8;
                 let band = RotateScratch::band(&mut scratch.rgba, BAND * h);
+                let rgb = u32::from_ne_bytes([0xff, 0xff, 0xff, 0]);
+                let alpha = u32::from_ne_bytes([0, 0, 0, 0xff]);
                 for bx in (x0..x1).step_by(BAND) {
                     let bw = (bx + BAND).min(x1) - bx;
-                    let whole = bw / 4 * 4;
-                    let mut y = y0;
-                    // The canvas rows y..y + 4 and band rows 0..whole are in
-                    // bounds for every block below: y + 4 <= y1 <= ch,
-                    // bx + whole <= cw, and whole * h <= band.len().
-                    assert!(y1 <= ch && bx + whole <= cw && whole * h <= band.len() && rgba.len() >= ch * cw * 4);
-                    let (src, out) = (rgba.as_ptr(), band.as_mut_ptr());
-                    while y + 4 <= y1 {
-                        for k in y + AHEAD..y + AHEAD + 4 {
-                            // A row's 64 bytes may straddle two cache lines.
-                            let row = src.wrapping_add((k * cw + bx) * 4);
-                            prefetch(row);
-                            prefetch(row.wrapping_add(BAND * 4 - 1));
+                    transpose_rgba_band(rgba, cw, ch, bx, bw, y0, y1, band);
+                    for i in 0..bw {
+                        let row = turned.row(bx + i);
+                        let line = &mut band[i * h..(i + 1) * h];
+                        if ccw {
+                            line.reverse();
                         }
-                        let at = y * cw + bx;
-                        for i in (0..whole).step_by(4) {
-                            // SAFETY: in bounds as asserted above; unaligned
-                            // 32-bit access is allowed on every target we build for.
-                            unsafe {
-                                let row = |k: usize| src.add((at + k * cw + i) * 4).cast::<[u32; 4]>().read_unaligned();
-                                let r0 = row(0);
-                                let r1 = row(1);
-                                let r2 = row(2);
-                                let r3 = row(3);
-                                let dy = y - y0;
-                                out.add(i * h + dy).cast::<[u32; 4]>().write_unaligned([r0[0], r1[0], r2[0], r3[0]]);
-                                out.add((i + 1) * h + dy)
-                                    .cast::<[u32; 4]>()
-                                    .write_unaligned([r0[1], r1[1], r2[1], r3[1]]);
-                                out.add((i + 2) * h + dy)
-                                    .cast::<[u32; 4]>()
-                                    .write_unaligned([r0[2], r1[2], r2[2], r3[2]]);
-                                out.add((i + 3) * h + dy)
-                                    .cast::<[u32; 4]>()
-                                    .write_unaligned([r0[3], r1[3], r2[3], r3[3]]);
+                        if invert {
+                            for px in line.iter_mut() {
+                                *px = (*px ^ rgb) | alpha;
                             }
                         }
-                        y += 4;
-                    }
-                    // Columns past the last whole block, and rows past the last
-                    // whole block, one pixel at a time.
-                    for yy in y0..y1 {
-                        let first = if yy < y { whole } else { 0 };
-                        for i in first..bw {
-                            let p = (yy * cw + bx + i) * 4;
-                            band[i * h + (yy - y0)] = u32::from_ne_bytes(rgba[p..p + 4].try_into().unwrap());
-                        }
-                    }
-                    for i in 0..bw {
-                        let row = (cw - 1 - (bx + i)) * stride;
-                        // SAFETY: `i < bw <= BAND` and `band.len() == BAND * h`,
-                        // so `band[i * h..]` covers `h` initialized `u32`s (`h * 4` bytes).
-                        let src_bytes =
-                            unsafe { std::slice::from_raw_parts(band.as_ptr().add(i * h).cast::<u8>(), h * 4) };
-                        dst[(row + y0) * 4..(row + y1) * 4].copy_from_slice(src_bytes);
+                        // SAFETY: `line` is `h` initialized `u32`s, `h * 4` bytes.
+                        let bytes = unsafe { std::slice::from_raw_parts(line.as_ptr().cast::<u8>(), h * 4) };
+                        dst[row * 4..(row + h) * 4].copy_from_slice(bytes);
                     }
                 }
             }
         }
-        Some(Rect::new(r.y, self.width as i32 - r.right(), r.h, r.w))
+    }
+}
+
+/// Where a quarter-turned copy puts canvas rows `y0..y1` of a column in the
+/// panel (in pixels; the panel is `ch` wide and `cw` tall).
+struct Turned {
+    ccw: bool,
+    cw: usize,
+    ch: usize,
+    stride: usize,
+    y0: usize,
+    y1: usize,
+}
+
+impl Turned {
+    /// The panel index of canvas column `x`'s first pixel in `y0..y1`
+    /// order (reversed for `ccw`).
+    fn row(&self, x: usize) -> usize {
+        if self.ccw { x * self.stride + (self.ch - self.y1) } else { (self.cw - 1 - x) * self.stride + self.y0 }
+    }
+
+    /// The panel index of canvas pixel (x, y).
+    #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+    fn at(&self, x: usize, y: usize) -> usize {
+        if self.ccw { x * self.stride + (self.ch - 1 - y) } else { (self.cw - 1 - x) * self.stride + y }
+    }
+
+    /// Panics unless a panel of `len` pixels holds columns `x0..x1`.
+    fn check(&self, x0: usize, x1: usize, len: usize) {
+        let last = if self.ccw { self.row(x1 - 1) } else { self.row(x0) };
+        assert!(self.stride >= self.ch && len >= last + (self.y1 - self.y0), "panel too small");
     }
 }
 
@@ -1035,6 +1128,63 @@ fn transpose_gray_band(gray: &[u8], cw: usize, ch: usize, bx: usize, bw: usize, 
         let first = if yy < y { whole } else { 0 };
         for i in first..bw {
             band[i * h + (yy - y0)] = gray[yy * cw + bx + i];
+        }
+    }
+}
+
+/// Transposes a band of up to 16 RGBA columns (64 bytes = one cache line of
+/// each canvas row; `bx..bx + bw`, rows `y0..y1`) into `band` in 4×4
+/// blocks of u32 pixels (column `i` lands in `band[i * h..(i + 1) * h]`),
+/// prefetching rows ahead as it crosses 4 KiB pages like `transpose_gray_band`.
+#[allow(clippy::too_many_arguments)]
+fn transpose_rgba_band(
+    rgba: &[u8],
+    cw: usize,
+    ch: usize,
+    bx: usize,
+    bw: usize,
+    y0: usize,
+    y1: usize,
+    band: &mut [u32],
+) {
+    const BAND: usize = 16;
+    const AHEAD: usize = 8;
+    let h = y1 - y0;
+    let whole = bw / 4 * 4;
+    let mut y = y0;
+    // The canvas rows y..y + 4 and band rows 0..whole are in bounds for every
+    // block below: y + 4 <= y1 <= ch, bx + whole <= cw, and whole * h <= band.len().
+    assert!(y1 <= ch && bx + whole <= cw && whole * h <= band.len() && rgba.len() >= ch * cw * 4);
+    let (src, out) = (rgba.as_ptr(), band.as_mut_ptr());
+    while y + 4 <= y1 {
+        for k in y + AHEAD..y + AHEAD + 4 {
+            // A row's 64 bytes may straddle two cache lines.
+            let row = src.wrapping_add((k * cw + bx) * 4);
+            prefetch(row);
+            prefetch(row.wrapping_add(BAND * 4 - 1));
+        }
+        let at = y * cw + bx;
+        let dy = y - y0;
+        for i in (0..whole).step_by(4) {
+            // SAFETY: in bounds as asserted above; unaligned 32-bit access is
+            // allowed on every target we build for.
+            unsafe {
+                let row = |k: usize| src.add((at + k * cw + i) * 4).cast::<[u32; 4]>().read_unaligned();
+                let rows = [row(0), row(1), row(2), row(3)];
+                for j in 0..4 {
+                    out.add((i + j) * h + dy).cast::<[u32; 4]>().write_unaligned(rows.map(|r| r[j]));
+                }
+            }
+        }
+        y += 4;
+    }
+    // Columns past the last whole block, and rows past the last whole block,
+    // one pixel at a time.
+    for yy in y0..y1 {
+        let first = if yy < y { whole } else { 0 };
+        for i in first..bw {
+            let p = (yy * cw + bx + i) * 4;
+            band[i * h + (yy - y0)] = u32::from_ne_bytes(rgba[p..p + 4].try_into().unwrap());
         }
     }
 }
@@ -1467,28 +1617,60 @@ mod tests {
         assert!(out[..8].iter().all(|&v| v == 200));
     }
 
-    #[test]
-    fn rotated_copy_puts_the_canvas_top_on_the_panel_left() {
-        // A 3x2 landscape canvas becomes a 2x3 portrait panel.
-        let mut c = Canvas::new(3, 2);
-        c.blit_gray(c.bounds(), &[1, 2, 3, 4, 5, 6], 3);
-        let mut out = vec![0u8; 6];
-        assert_eq!(
-            c.copy_gray_rotated(c.bounds(), &mut out, 2, &mut RotateScratch::default(), false),
-            Some(Rect::new(0, 0, 2, 3))
-        );
-        // Panel rows, top to bottom, are the canvas columns from right to left.
-        assert_eq!(out, [3, 6, 2, 5, 1, 4]);
-        let mut out = vec![0u8; 6];
-        assert_eq!(
-            c.copy_gray_rotated(Rect::new(2, 1, 5, 5), &mut out, 2, &mut RotateScratch::default(), false),
-            Some(Rect::new(1, 0, 1, 1))
-        );
-        assert_eq!(out, [0, 6, 0, 0, 0, 0]);
+    /// Where canvas pixel (x, y) of a `w`×`h` canvas lands in a panel with
+    /// `stride` pixels per row, written out for each orientation.
+    fn panel_index(o: Orientation, w: usize, h: usize, stride: usize, x: usize, y: usize) -> usize {
+        match o {
+            Orientation::Portrait => y * stride + x,
+            Orientation::Landscape => (w - 1 - x) * stride + y,
+            Orientation::PortraitFlipped => (h - 1 - y) * stride + (w - 1 - x),
+            Orientation::LandscapeFlipped => x * stride + (h - 1 - y),
+        }
+    }
+
+    /// The panel rectangle covering every pixel of `rect` (on a `w`×`h`
+    /// canvas), from `panel_index`.
+    fn panel_rect(o: Orientation, w: usize, h: usize, rect: Rect) -> Option<Rect> {
+        let r = rect.intersect(&Rect::new(0, 0, w as i32, h as i32))?;
+        let stride = o.screen_size(w as u32, h as u32).0 as usize;
+        let corners = [(r.x, r.y), (r.right() - 1, r.bottom() - 1)]
+            .map(|(x, y)| panel_index(o, w, h, stride, x as usize, y as usize))
+            .map(|i| ((i % stride) as i32, (i / stride) as i32));
+        let (x0, x1) = (corners[0].0.min(corners[1].0), corners[0].0.max(corners[1].0));
+        let (y0, y1) = (corners[0].1.min(corners[1].1), corners[0].1.max(corners[1].1));
+        Some(Rect::new(x0, y0, x1 - x0 + 1, y1 - y0 + 1))
     }
 
     #[test]
-    fn rotated_copy_matches_the_pixel_rule_across_bands() {
+    fn oriented_copies_turn_a_small_canvas() {
+        // A 3x2 canvas: 1 2 3 over 4 5 6.
+        let mut c = Canvas::new(3, 2);
+        c.blit_gray(c.bounds(), &[1, 2, 3, 4, 5, 6], 3);
+        for (o, panel, corner) in [
+            (Orientation::Portrait, [1, 2, 3, 4, 5, 6], (5, Rect::new(2, 1, 1, 1))),
+            // Panel rows, top to bottom, are the canvas columns from right to left.
+            (Orientation::Landscape, [3, 6, 2, 5, 1, 4], (1, Rect::new(1, 0, 1, 1))),
+            (Orientation::PortraitFlipped, [6, 5, 4, 3, 2, 1], (0, Rect::new(0, 0, 1, 1))),
+            // ...and from left to right, each read bottom to top.
+            (Orientation::LandscapeFlipped, [4, 1, 5, 2, 6, 3], (4, Rect::new(0, 2, 1, 1))),
+        ] {
+            let stride = o.screen_size(3, 2).0 as usize;
+            let mut out = vec![0u8; 6];
+            let whole = c.copy_gray_oriented(c.bounds(), o, &mut out, stride, &mut RotateScratch::default(), false);
+            assert_eq!(whole.map(|r| (r.w, r.h)), Some((stride as i32, 6 / stride as i32)), "{o:?}");
+            assert_eq!(out, panel, "{o:?}");
+            // Only the canvas's bottom-right pixel, from a rect hanging off it.
+            let mut out = vec![0u8; 6];
+            let changed =
+                c.copy_gray_oriented(Rect::new(2, 1, 5, 5), o, &mut out, stride, &mut RotateScratch::default(), false);
+            assert_eq!(changed, Some(corner.1), "{o:?}");
+            assert_eq!(out.iter().position(|&v| v != 0), Some(corner.0), "{o:?}");
+            assert_eq!(out[corner.0], 6);
+        }
+    }
+
+    #[test]
+    fn oriented_gray_copy_matches_the_pixel_rule_across_bands() {
         let (w, h) = (171usize, 67usize);
         let mut c = Canvas::new(w as u32, h as u32);
         let pixels: Vec<u8> = (0..w * h).map(|i| (i * 7 % 251) as u8).collect();
@@ -1507,16 +1689,21 @@ mod tests {
         ];
         // One scratch for every rectangle, as the framebuffer writer keeps it.
         let mut scratch = RotateScratch::default();
-        for invert in [false, true] {
-            let flip = if invert { 0xff } else { 0 };
-            for rect in rects {
-                let mut out = vec![9u8; h * w];
-                c.copy_gray_rotated(rect, &mut out, h, &mut scratch, invert);
-                for y in 0..h {
-                    for x in 0..w {
-                        let inside = rect.contains(crate::geom::Point::new(x as i32, y as i32));
-                        let want = if inside { pixels[y * w + x] ^ flip } else { 9 };
-                        assert_eq!(out[(w - 1 - x) * h + y], want, "invert={invert} {rect:?}: canvas ({x}, {y})");
+        for o in Orientation::ALL {
+            let stride = o.screen_size(w as u32, h as u32).0 as usize;
+            for invert in [false, true] {
+                let flip = if invert { 0xff } else { 0 };
+                for rect in rects {
+                    let mut out = vec![9u8; h * w];
+                    let changed = c.copy_gray_oriented(rect, o, &mut out, stride, &mut scratch, invert);
+                    assert_eq!(changed, panel_rect(o, w, h, rect), "{o:?} {rect:?}");
+                    for y in 0..h {
+                        for x in 0..w {
+                            let inside = rect.contains(crate::geom::Point::new(x as i32, y as i32));
+                            let want = if inside { pixels[y * w + x] ^ flip } else { 9 };
+                            let at = panel_index(o, w, h, stride, x, y);
+                            assert_eq!(out[at], want, "{o:?} invert={invert} {rect:?}: canvas ({x}, {y})");
+                        }
                     }
                 }
             }
@@ -1706,30 +1893,35 @@ mod tests {
         let mut c = Canvas::with_mode(w as u32, h as u32, ColorMode::Color32);
         let page: Vec<u8> = (0..w * h).flat_map(|i| [(i * 7) as u8, (i * 3) as u8, (i * 11) as u8, 255]).collect();
         c.set_rgba(&page);
-        for rect in [c.bounds(), Rect::new(3, 2, 20, 9), Rect::new(36, 22, 4, 4)] {
-            let mut out = vec![9u8; w * h * 4];
-            let changed = c.copy_rgba_rotated(rect, &mut out, h, &mut RotateScratch::default());
-            for invert in [false, true] {
-                let flip = if invert { 0xff } else { 0 };
-                let mut gray = vec![9u8; w * h];
-                assert_eq!(c.copy_gray_rotated(rect, &mut gray, h, &mut RotateScratch::default(), invert), changed);
-                for y in 0..h {
-                    for x in 0..w {
-                        let inside = rect.contains(crate::geom::Point::new(x as i32, y as i32));
-                        let at = (w - 1 - x) * h + y;
-                        let src = &page[(y * w + x) * 4..(y * w + x) * 4 + 4];
-                        let want: [u8; 4] = if inside { src.try_into().unwrap() } else { [9; 4] };
-                        assert_eq!(out[at * 4..at * 4 + 4], want, "{rect:?}: ({x}, {y})");
-                        assert_eq!(gray[at], if inside { luma(src[0], src[1], src[2]) ^ flip } else { 9 });
+        for o in Orientation::ALL {
+            let stride = o.screen_size(w as u32, h as u32).0 as usize;
+            for rect in [c.bounds(), Rect::new(3, 2, 20, 9), Rect::new(36, 22, 4, 4)] {
+                for invert in [false, true] {
+                    let flip = if invert { 0xff } else { 0 };
+                    let mut out = vec![9u8; w * h * 4];
+                    let changed =
+                        c.copy_rgba_oriented(rect, o, &mut out, stride, &mut RotateScratch::default(), invert);
+                    let mut gray = vec![9u8; w * h];
+                    let scratch = &mut RotateScratch::default();
+                    assert_eq!(c.copy_gray_oriented(rect, o, &mut gray, stride, scratch, invert), changed, "{o:?}");
+                    for y in 0..h {
+                        for x in 0..w {
+                            let inside = rect.contains(crate::geom::Point::new(x as i32, y as i32));
+                            let at = panel_index(o, w, h, stride, x, y);
+                            let src = &page[(y * w + x) * 4..(y * w + x) * 4 + 4];
+                            let want = if inside { [src[0] ^ flip, src[1] ^ flip, src[2] ^ flip, 255] } else { [9; 4] };
+                            assert_eq!(out[at * 4..at * 4 + 4], want, "{o:?} {rect:?}: ({x}, {y})");
+                            assert_eq!(gray[at], if inside { luma(src[0], src[1], src[2]) ^ flip } else { 9 });
+                        }
                     }
                 }
             }
         }
-        // A gray canvas rotates into an RGBA panel as gray pixels.
+        // A gray canvas turns into an RGBA panel as gray pixels.
         let mut g = Canvas::new(3, 2);
         g.blit_gray(g.bounds(), &[1, 2, 3, 4, 5, 6], 3);
         let mut out = vec![0u8; 6 * 4];
-        g.copy_rgba_rotated(g.bounds(), &mut out, 2, &mut RotateScratch::default());
+        g.copy_rgba_oriented(g.bounds(), Orientation::Landscape, &mut out, 2, &mut RotateScratch::default(), false);
         assert_eq!(out.chunks(4).map(|p| p[0]).collect::<Vec<_>>(), [3, 6, 2, 5, 1, 4]);
         assert!(out.chunks(4).all(|p| p[0] == p[1] && p[1] == p[2] && p[3] == 255));
     }
@@ -1767,11 +1959,10 @@ mod tests {
     }
 
     #[test]
-    fn copy_rgba_rotated_matches_pixel_rule_across_bands_for_gray_and_rgba() {
+    fn oriented_rgba_copy_matches_pixel_rule_across_bands_for_gray_and_rgba() {
         // Odd dimensions, ragged/unaligned rects covering every 4×4 and band
         // remainder, clipped rects, and a padded destination stride.
         for &(w, h, pad) in &[(171usize, 67usize, 0usize), (171, 67, 7), (17, 5, 3), (3, 5, 0), (1, 1, 2)] {
-            let stride = h + pad;
             let rgba_pixels: Vec<u8> = (0..w * h)
                 .flat_map(|i| [((i * 7) % 251) as u8, ((i * 13 + 3) % 251) as u8, ((i * 29 + 5) % 251) as u8, 255])
                 .collect();
@@ -1795,42 +1986,38 @@ mod tests {
                 Rect::new(w as i32 + 5, 0, 10, 10),
             ];
             let mut scratch = RotateScratch::default();
-            for rect in rects {
-                let expected_changed =
-                    rect.intersect(&color.bounds()).map(|r| Rect::new(r.y, w as i32 - r.right(), r.h, r.w));
+            for o in Orientation::ALL {
+                let (pw, ph) = o.screen_size(w as u32, h as u32);
+                let (pw, ph) = (pw as usize, ph as usize);
+                let stride = pw + pad;
+                for invert in [false, true] {
+                    let flip = if invert { 0xff } else { 0 };
+                    for rect in rects {
+                        let what = format!("({w}x{h}, pad={pad}) {o:?} invert={invert} {rect:?}");
+                        let expected_changed = panel_rect(o, w, h, rect);
+                        let mut out_rgba = vec![9u8; ph * stride * 4];
+                        let changed = color.copy_rgba_oriented(rect, o, &mut out_rgba, stride, &mut scratch, invert);
+                        assert_eq!(changed, expected_changed, "{what}");
+                        let mut out_gray = vec![9u8; ph * stride * 4];
+                        let changed = gray.copy_rgba_oriented(rect, o, &mut out_gray, stride, &mut scratch, invert);
+                        assert_eq!(changed, expected_changed, "{what}");
 
-                let mut out_rgba = vec![9u8; w * stride * 4];
-                assert_eq!(color.copy_rgba_rotated(rect, &mut out_rgba, stride, &mut scratch), expected_changed);
-                let mut out_gray = vec![9u8; w * stride * 4];
-                assert_eq!(gray.copy_rgba_rotated(rect, &mut out_gray, stride, &mut scratch), expected_changed);
-
-                for row in 0..w {
-                    let x = w - 1 - row;
-                    for col in 0..stride {
-                        let dst_i = (row * stride + col) * 4;
-                        let inside = col < h && rect.contains(crate::geom::Point::new(x as i32, col as i32));
-                        let want_rgba: [u8; 4] = if inside {
-                            let s = (col * w + x) * 4;
-                            rgba_pixels[s..s + 4].try_into().unwrap()
-                        } else {
-                            [9; 4]
-                        };
-                        let want_gray: [u8; 4] = if inside {
-                            let g = gray_pixels[col * w + x];
-                            [g, g, g, 255]
-                        } else {
-                            [9; 4]
-                        };
-                        assert_eq!(
-                            &out_rgba[dst_i..dst_i + 4],
-                            &want_rgba,
-                            "rgba ({w}x{h}, pad={pad}) {rect:?}: canvas ({x}, {col})"
-                        );
-                        assert_eq!(
-                            &out_gray[dst_i..dst_i + 4],
-                            &want_gray,
-                            "gray ({w}x{h}, pad={pad}) {rect:?}: canvas ({x}, {col})"
-                        );
+                        let mut want_rgba = vec![9u8; ph * stride * 4];
+                        let mut want_gray = vec![9u8; ph * stride * 4];
+                        for y in 0..h {
+                            for x in 0..w {
+                                if !rect.contains(crate::geom::Point::new(x as i32, y as i32)) {
+                                    continue;
+                                }
+                                let at = panel_index(o, w, h, stride, x, y) * 4;
+                                let s = &rgba_pixels[(y * w + x) * 4..];
+                                want_rgba[at..at + 4].copy_from_slice(&[s[0] ^ flip, s[1] ^ flip, s[2] ^ flip, 255]);
+                                let g = gray_pixels[y * w + x] ^ flip;
+                                want_gray[at..at + 4].copy_from_slice(&[g, g, g, 255]);
+                            }
+                        }
+                        assert!(out_rgba == want_rgba, "rgba {what}");
+                        assert!(out_gray == want_gray, "gray {what}");
                     }
                 }
             }
@@ -1924,7 +2111,7 @@ mod tests {
         const ITERS: usize = 20;
         naive(c.raw(), &mut dst_old);
         let mut scratch = RotateScratch::default();
-        c.copy_rgba_rotated(c.bounds(), &mut dst_new, h, &mut scratch);
+        c.copy_rgba_oriented(c.bounds(), Orientation::Landscape, &mut dst_new, h, &mut scratch, false);
         assert_eq!(dst_old, dst_new, "tiled rotation must match naive pixel-for-pixel");
 
         let t0 = std::time::Instant::now();
@@ -1935,7 +2122,8 @@ mod tests {
 
         let t1 = std::time::Instant::now();
         for _ in 0..ITERS {
-            std::hint::black_box(c.copy_rgba_rotated(c.bounds(), std::hint::black_box(&mut dst_new), h, &mut scratch));
+            let dst = std::hint::black_box(&mut dst_new);
+            std::hint::black_box(c.copy_rgba_oriented(c.bounds(), Orientation::Landscape, dst, h, &mut scratch, false));
         }
         let new_ms = t1.elapsed().as_secs_f64() * 1000.0 / ITERS as f64;
 

@@ -1207,6 +1207,21 @@ mod tests {
         assert_eq!(s.sleep_screen, SleepScreen::Cover);
         assert_eq!(s.page_flash, 7);
         assert!(s.developer);
+        // Saved orientations keep their names; an unknown one (a newer
+        // build's, after a rollback) falls back to portrait alone.
+        for (name, orientation) in [
+            ("portrait", Orientation::Portrait),
+            ("landscape", Orientation::Landscape),
+            ("portrait_flipped", Orientation::PortraitFlipped),
+            ("landscape_flipped", Orientation::LandscapeFlipped),
+        ] {
+            std::fs::write(&path, format!(r#"{{"orientation":"{name}","page_flash":7}}"#))?;
+            assert_eq!(read_settings(&path).orientation, orientation);
+            assert_eq!(serde_json::to_value(orientation)?, name);
+        }
+        std::fs::write(&path, r#"{"orientation":"sideways","page_flash":7}"#)?;
+        let s = read_settings(&path);
+        assert_eq!((s.orientation, s.page_flash), (Orientation::Portrait, 7));
         std::fs::write(&path, "not json")?;
         assert_eq!(read_settings(&path).page_flash, DEFAULT_PAGE_FLASH);
         let _ = std::fs::remove_dir_all(&dir);

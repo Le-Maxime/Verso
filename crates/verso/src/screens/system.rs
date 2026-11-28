@@ -19,7 +19,7 @@ use crate::screens::transfer::TransferScreen;
 use crate::screens::update::{GoBackSheet, OfferEvent, OfferSheet, UpdateScreen, WhatsNewSheet};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::{
-    DarkPictures, DarkRendering, FolderPreview, Orientation, Settings, SleepScreen, Store, TapZones, TranslateProvider,
+    DarkPictures, DarkRendering, FolderPreview, Settings, SleepScreen, Store, TapZones, TranslateProvider,
 };
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
@@ -387,7 +387,7 @@ impl SystemSettings {
         let selected = TapZones::ALL.iter().position(|&z| z == settings.tap_zones).unwrap_or(0);
         let zones = Segmented::texts(&["Standard", "Left-handed", "Halves"], selected);
         let orientation =
-            Segmented::texts(&["Portrait", "Landscape"], usize::from(settings.orientation == Orientation::Landscape));
+            Segmented::texts(&["Portrait", "Landscape"], usize::from(settings.orientation.is_landscape()));
         let flash =
             Segmented::texts(&["Every page", "Every 6", "Every 12", "Never"], flash_choice(settings.page_flash));
         let selected = FolderPreview::OFFERED.iter().position(|&m| m == settings.folder_preview).unwrap_or(0);
@@ -743,14 +743,14 @@ impl SystemSettings {
             self.flash.selected = flash_choice(self.store.settings().page_flash);
         }
         if let Some(i) = self.orientation.on_gesture(g) {
-            let orientation = if i == 0 { Orientation::Portrait } else { Orientation::Landscape };
             let previous = self.store.settings().orientation;
+            let orientation = previous.with_landscape(i == 1);
             if self.save(cx, "orientation", |s| s.orientation = orientation) {
                 if orientation != previous {
                     return Action::Orientation(orientation);
                 }
             } else {
-                self.orientation.selected = usize::from(self.store.settings().orientation == Orientation::Landscape);
+                self.orientation.selected = usize::from(self.store.settings().orientation.is_landscape());
             }
         }
         Action::None

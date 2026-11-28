@@ -125,51 +125,51 @@ impl Writer {
     /// framebuffer coordinates (viewport origin added), ready to refresh.
     pub fn write(&mut self, canvas: &Canvas, rect: Rect, orientation: Orientation, fb: &mut [u8]) -> Option<Rect> {
         let l = self.layout;
-        let panel = Rect::new(0, 0, l.width as i32, l.height as i32);
         let flip = canvas.is_dark() ^ l.inverted;
         let r = match l.format {
             Format::Gray8 => {
                 let dst = &mut fb[l.offset()..];
-                match orientation {
-                    Orientation::Portrait => {
-                        let r = rect.intersect(&panel)?;
-                        canvas.copy_gray(r, dst, l.stride, flip);
-                        r
-                    }
-                    Orientation::Landscape => canvas.copy_gray_rotated(rect, dst, l.stride, &mut self.scratch, flip)?,
-                }
+                canvas.copy_gray_oriented(rect, orientation, dst, l.stride, &mut self.scratch, flip)?
             }
             Format::Rgba32 | Format::Bgra32 => {
-                let pixel = Pixel { swap_rb: l.format == Format::Bgra32, invert: if flip { 0xff } else { 0 } };
+                let pixel = Pixel {
+                    swap_rb: l.format == Format::Bgra32,
+                    invert: if flip { 0xff } else { 0 },
+                    reverse: orientation.is_flipped(),
+                };
                 let dst = &mut fb[l.offset()..];
-                match orientation {
-                    Orientation::Portrait => {
-                        let r = rect.intersect(&panel)?;
-                        let (cw, src) = (canvas.width() as usize, canvas.raw());
-                        let (x0, w) = (r.x as usize, r.w as usize);
-                        let gray = canvas.mode() == ColorMode::Gray8;
-                        for y in r.y as usize..r.bottom() as usize {
-                            let out = &mut dst[y * l.stride + x0 * 4..][..w * 4];
-                            if gray {
-                                pixel.gray(out, &src[y * cw + x0..][..w]);
-                            } else {
-                                pixel.rgba(out, &src[(y * cw + x0) * 4..][..w * 4]);
-                            }
-                        }
-                        r
+                if orientation.is_landscape() {
+                    let w = l.width as usize;
+                    if self.shadow.is_empty() {
+                        self.shadow = vec![255; w * l.height as usize * 4];
                     }
-                    Orientation::Landscape => {
-                        let w = l.width as usize;
-                        if self.shadow.is_empty() {
-                            self.shadow = vec![255; w * l.height as usize * 4];
-                        }
-                        let r = canvas.copy_rgba_rotated(rect, &mut self.shadow, w, &mut self.scratch)?;
-                        let (x0, len) = (r.x as usize * 4, r.w as usize * 4);
-                        for y in r.y as usize..r.bottom() as usize {
-                            pixel.rgba(&mut dst[y * l.stride + x0..][..len], &self.shadow[y * w * 4 + x0..][..len]);
-                        }
-                        r
+                    let r =
+                        canvas.copy_rgba_oriented(rect, orientation, &mut self.shadow, w, &mut self.scratch, false)?;
+                    let (x0, len) = (r.x as usize * 4, r.w as usize * 4);
+                    let pixel = Pixel { reverse: false, ..pixel };
+                    for y in r.y as usize..r.bottom() as usize {
+                        pixel.rgba(&mut dst[y * l.stride + x0..][..len], &self.shadow[y * w * 4 + x0..][..len]);
                     }
+                    r
+                } else {
+                    // Portrait and upside down: each canvas row is a panel
+                    // row, read backwards when flipped.
+                    let c = rect.intersect(&canvas.bounds())?;
+                    let (cw, ch) = (canvas.width() as usize, canvas.height() as usize);
+                    let r = orientation.canvas_to_panel(c, cw as i32, ch as i32);
+                    let (cx, px, w) = (c.x as usize, r.x as usize, c.w as usize);
+                    let gray = canvas.mode() == ColorMode::Gray8;
+                    let src = canvas.raw();
+                    for y in c.y as usize..c.bottom() as usize {
+                        let row = if pixel.reverse { ch - 1 - y } else { y };
+                        let out = &mut dst[row * l.stride + px * 4..][..w * 4];
+                        if gray {
+                            pixel.gray(out, &src[y * cw + cx..][..w]);
+                        } else {
+                            pixel.rgba(out, &src[(y * cw + cx) * 4..][..w * 4]);
+                        }
+                    }
+                    r
                 }
             }
         };
@@ -183,13 +183,10 @@ impl Writer {
         // Zeroed memory is only mapped where the strips are written.
         let mut expected = vec![0u8; l.required_len().unwrap_or(0)];
         let mut check = FrameCheck { strips: 0, changed: 0, rows: (0, 0) };
+        let (cw, ch) = (canvas.width() as i32, canvas.height() as i32);
         for i in 0..CHECK_STRIPS.min(l.height) {
             let row = ((2 * i + 1) * l.height / (2 * CHECK_STRIPS.min(l.height))) as i32;
-            let rect = match orientation {
-                Orientation::Portrait => Rect::new(0, row, canvas.width() as i32, 1),
-                // A canvas column is a panel row (see `copy_gray_rotated`).
-                Orientation::Landscape => Rect::new(canvas.width() as i32 - 1 - row, 0, 1, canvas.height() as i32),
-            };
+            let rect = orientation.panel_to_canvas(Rect::new(0, row, l.width as i32, 1), cw, ch);
             let Some(r) = self.write(canvas, rect, orientation, &mut expected) else { continue };
             let start = r.y as usize * l.stride + r.x as usize * l.format.bytes();
             let bytes = start..start + r.w as usize * l.format.bytes();
@@ -203,26 +200,38 @@ impl Writer {
     }
 }
 
-/// How a 32-bit panel wants its pixels: channel order and inversion.
+/// How a 32-bit panel wants its pixels: channel order, inversion, and
+/// whether a row is read backwards (upside down).
 #[derive(Clone, Copy)]
 struct Pixel {
     swap_rb: bool,
     invert: u8,
+    reverse: bool,
 }
 
 impl Pixel {
     /// One row of RGBA pixels into the panel row `out`, which is only
     /// written, never read.
     fn rgba(self, out: &mut [u8], src: &[u8]) {
-        let i = self.invert;
-        if !self.swap_rb && i == 0 {
+        let (out, src) = (out.as_chunks_mut::<4>().0, src.as_chunks::<4>().0);
+        if self.reverse {
+            self.rgba_from(out, src.iter().rev());
+        } else if !self.swap_rb && self.invert == 0 {
             out.copy_from_slice(src);
-        } else if self.swap_rb {
-            for (o, s) in out.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
+        } else {
+            self.rgba_from(out, src.iter());
+        }
+    }
+
+    #[inline(always)]
+    fn rgba_from<'a>(self, out: &mut [[u8; 4]], src: impl Iterator<Item = &'a [u8; 4]>) {
+        let i = self.invert;
+        if self.swap_rb {
+            for (o, s) in out.iter_mut().zip(src) {
                 *o = [s[2] ^ i, s[1] ^ i, s[0] ^ i, 0xff];
             }
         } else {
-            for (o, s) in out.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
+            for (o, s) in out.iter_mut().zip(src) {
                 *o = [s[0] ^ i, s[1] ^ i, s[2] ^ i, 0xff];
             }
         }
@@ -230,9 +239,19 @@ impl Pixel {
 
     /// One row of gray pixels into the panel row `out`.
     fn gray(self, out: &mut [u8], src: &[u8]) {
-        for (o, &g) in out.as_chunks_mut::<4>().0.iter_mut().zip(src) {
+        let out = out.as_chunks_mut::<4>().0;
+        let px = |g: u8| {
             let g = g ^ self.invert;
-            *o = [g, g, g, 0xff];
+            [g, g, g, 0xff]
+        };
+        if self.reverse {
+            for (o, &g) in out.iter_mut().zip(src.iter().rev()) {
+                *o = px(g);
+            }
+        } else {
+            for (o, &g) in out.iter_mut().zip(src) {
+                *o = px(g);
+            }
         }
     }
 }
@@ -251,6 +270,17 @@ mod tests {
         let pixels: Vec<u8> = (0..h).flat_map(|y| (0..w).map(move |x| (10 * y + x) as u8)).collect();
         c.blit_gray(Rect::new(0, 0, w as i32, h as i32), &pixels, w as usize);
         c
+    }
+
+    /// The canvas pixel that panel pixel (x, y) shows (the landscape canvas
+    /// is H wide and W tall).
+    fn canvas_pixel(orientation: Orientation, x: u32, y: u32) -> (u32, u32) {
+        match orientation {
+            Orientation::Portrait => (x, y),
+            Orientation::Landscape => (H - 1 - y, x),
+            Orientation::PortraitFlipped => (W - 1 - x, H - 1 - y),
+            Orientation::LandscapeFlipped => (y, W - 1 - x),
+        }
     }
 
     fn layout(format: Format, origin: (u32, u32), inverted: bool) -> Layout {
@@ -327,7 +357,7 @@ mod tests {
             for origin in [(0, 0), (3, 2)] {
                 for inverted in [false, true] {
                     for dark in [false, true] {
-                        for orientation in [Orientation::Portrait, Orientation::Landscape] {
+                        for orientation in Orientation::ALL {
                             let l = layout(format, origin, inverted);
                             let mut fb = vec![0x55u8; l.required_len().unwrap() + 7];
                             let mut c = canvas(orientation);
@@ -343,12 +373,8 @@ mod tests {
                             let flip = dark ^ inverted;
                             for y in 0..H {
                                 for x in 0..W {
-                                    // Landscape: canvas (cx, cy) lands on panel
-                                    // (cy, H - 1 - cx), the canvas being H wide.
-                                    let (cx, cy) = match orientation {
-                                        Orientation::Portrait => (x, y),
-                                        Orientation::Landscape => (H - 1 - y, x),
-                                    };
+                                    // The canvas pixel panel pixel (x, y) shows.
+                                    let (cx, cy) = canvas_pixel(orientation, x, y);
                                     let want = (10 * cy + cx) as u8;
                                     let want = if flip { !want } else { want };
                                     assert_eq!(gray_at(&fb, &l, x, y), want, "{what} at ({x}, {y})");
@@ -384,26 +410,37 @@ mod tests {
 
     #[test]
     fn a_partial_update_writes_only_its_rectangle() {
+        let rect = Rect::new(0, 1, 3, 2);
+        // The panel rectangle it lands on, before the viewport origin.
+        let panel = [
+            (Orientation::Portrait, Rect::new(0, 1, 3, 2)),
+            (Orientation::Landscape, Rect::new(1, 1, 2, 3)),
+            (Orientation::PortraitFlipped, Rect::new(3, 1, 3, 2)),
+            (Orientation::LandscapeFlipped, Rect::new(3, 0, 2, 3)),
+        ];
         for format in [Format::Gray8, Format::Rgba32, Format::Bgra32] {
-            let l = layout(format, (1, 1), false);
-            let mut fb = vec![0u8; l.required_len().unwrap()];
-            let c = canvas(Orientation::Portrait);
-            let mut writer = Writer::new(l);
-            let changed = writer.write(&c, Rect::new(2, 1, 3, 2), Orientation::Portrait, &mut fb);
-            assert_eq!(changed, Some(Rect::new(3, 2, 3, 2)), "{format:?}");
-            for y in 0..H {
-                for x in 0..W {
-                    let inside = (2..5).contains(&x) && (1..3).contains(&y);
-                    let i = (1 + y) as usize * l.stride + (1 + x) as usize * format.bytes();
-                    if inside {
-                        assert_eq!(gray_at(&fb, &l, x, y), (10 * y + x) as u8, "{format:?} ({x}, {y})");
-                    } else {
-                        assert_eq!(fb[i], 0, "{format:?} ({x}, {y}) untouched");
+            for (orientation, want) in panel {
+                let what = format!("{format:?} {orientation:?}");
+                let l = layout(format, (1, 1), false);
+                let mut fb = vec![0u8; l.required_len().unwrap()];
+                let c = canvas(orientation);
+                let mut writer = Writer::new(l);
+                let changed = writer.write(&c, rect, orientation, &mut fb);
+                assert_eq!(changed, Some(Rect::new(want.x + 1, want.y + 1, want.w, want.h)), "{what}");
+                for y in 0..H {
+                    for x in 0..W {
+                        let (cx, cy) = canvas_pixel(orientation, x, y);
+                        let i = (1 + y) as usize * l.stride + (1 + x) as usize * format.bytes();
+                        if rect.contains(crate::geom::Point::new(cx as i32, cy as i32)) {
+                            assert_eq!(gray_at(&fb, &l, x, y), (10 * cy + cx) as u8, "{what} ({x}, {y})");
+                        } else {
+                            assert_eq!(fb[i], 0, "{what} ({x}, {y}) untouched");
+                        }
                     }
                 }
+                // Off the panel: nothing to refresh.
+                assert_eq!(writer.write(&c, Rect::new(50, 50, 4, 4), orientation, &mut fb), None);
             }
-            // Off the panel: nothing to refresh.
-            assert_eq!(writer.write(&c, Rect::new(50, 50, 4, 4), Orientation::Portrait, &mut fb), None);
         }
     }
 
@@ -413,7 +450,7 @@ mod tests {
         for format in [Format::Gray8, Format::Rgba32, Format::Bgra32] {
             for inverted in [false, true] {
                 for dark in [false, true] {
-                    for orientation in [Orientation::Portrait, Orientation::Landscape] {
+                    for orientation in Orientation::ALL {
                         let (cw, ch) = orientation.screen_size(W, H);
                         let mut c = Canvas::with_mode(cw, ch, ColorMode::Color32);
                         c.set_dark(dark);
@@ -432,10 +469,7 @@ mod tests {
                         let inv = if dark ^ inverted { 0xff } else { 0 };
                         for y in 0..H {
                             for x in 0..W {
-                                let (cx, cy) = match orientation {
-                                    Orientation::Portrait => (x, y),
-                                    Orientation::Landscape => (H - 1 - y, x),
-                                };
+                                let (cx, cy) = canvas_pixel(orientation, x, y);
                                 let (r0, g0, b0) = ((10 + cx * 20) as u8, (100 + cy * 15) as u8, 230u8);
                                 let i = (1 + y) as usize * l.stride + (2 + x) as usize * format.bytes();
                                 match format {

@@ -75,25 +75,86 @@ pub struct Update {
     pub mode: RefreshMode,
 }
 
-/// Which way the user holds the device. The Paperwhite's panel is portrait
-/// and can't rotate in hardware, so landscape is drawn on a landscape canvas
-/// and rotated in software on the way to the screen.
+/// Which way the user holds the device, named after where its top edge is.
+/// The Paperwhite's panel is portrait and can't rotate in hardware, so the
+/// app draws on a canvas the way the reader sees it and the copy to the
+/// screen turns it (`Canvas::copy_gray_oriented`).
+///
+/// An unknown saved value (a newer build's, after a rollback) fails only
+/// this field: `settings.json` is read field by field then.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Orientation {
     #[default]
     Portrait,
     /// The device turned a quarter turn clockwise: its top edge on the right.
+    /// Canvas pixel (x, y) is panel pixel (y, canvas width - 1 - x).
     Landscape,
+    /// Upside down. Canvas pixel (x, y) is panel pixel (w - 1 - x, h - 1 - y).
+    PortraitFlipped,
+    /// A quarter turn counter-clockwise: the top edge on the left. Canvas
+    /// pixel (x, y) is panel pixel (canvas height - 1 - y, x).
+    LandscapeFlipped,
 }
 
 impl Orientation {
+    #[cfg(test)]
+    pub const ALL: [Self; 4] = [Self::Portrait, Self::Landscape, Self::PortraitFlipped, Self::LandscapeFlipped];
+
+    pub fn is_landscape(self) -> bool {
+        matches!(self, Self::Landscape | Self::LandscapeFlipped)
+    }
+
+    /// Turned 180° from `Portrait` or `Landscape`.
+    pub fn is_flipped(self) -> bool {
+        matches!(self, Self::PortraitFlipped | Self::LandscapeFlipped)
+    }
+
+    /// This orientation's landscape or portrait counterpart, on the same
+    /// flipped side.
+    #[cfg_attr(not(test), allow(dead_code))] // the drawer and Settings switch with these in the next phase
+    pub fn with_landscape(self, landscape: bool) -> Self {
+        Self::from_parts(landscape, self.is_flipped())
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn with_flipped(self, flipped: bool) -> Self {
+        Self::from_parts(self.is_landscape(), flipped)
+    }
+
+    fn from_parts(landscape: bool, flipped: bool) -> Self {
+        match (landscape, flipped) {
+            (false, false) => Self::Portrait,
+            (true, false) => Self::Landscape,
+            (false, true) => Self::PortraitFlipped,
+            (true, true) => Self::LandscapeFlipped,
+        }
+    }
+
     /// The app's screen size for a panel of `width`×`height` (its native,
-    /// unrotated size).
+    /// unrotated size). Also the panel's size for a canvas of that size.
     pub fn screen_size(self, width: u32, height: u32) -> (u32, u32) {
+        if self.is_landscape() { (height, width) } else { (width, height) }
+    }
+
+    /// The panel rectangle showing canvas rectangle `r` of a `cw`×`ch` canvas.
+    pub fn canvas_to_panel(self, r: Rect, cw: i32, ch: i32) -> Rect {
         match self {
-            Self::Portrait => (width, height),
-            Self::Landscape => (height, width),
+            Self::Portrait => r,
+            Self::Landscape => Rect::new(r.y, cw - r.right(), r.h, r.w),
+            Self::PortraitFlipped => Rect::new(cw - r.right(), ch - r.bottom(), r.w, r.h),
+            Self::LandscapeFlipped => Rect::new(ch - r.bottom(), r.x, r.h, r.w),
+        }
+    }
+
+    /// The canvas rectangle (canvas `cw`×`ch`) that panel rectangle `r`
+    /// shows: the inverse of `canvas_to_panel`.
+    pub fn panel_to_canvas(self, r: Rect, cw: i32, ch: i32) -> Rect {
+        match self {
+            Self::Portrait => r,
+            Self::Landscape => Rect::new(cw - r.bottom(), r.x, r.h, r.w),
+            Self::PortraitFlipped => Rect::new(cw - r.right(), ch - r.bottom(), r.w, r.h),
+            Self::LandscapeFlipped => Rect::new(r.y, ch - r.right(), r.h, r.w),
         }
     }
 }
@@ -227,7 +288,8 @@ pub enum PageButtons {
 
 impl KeyAction {
     /// The page-turn meaning of a Kindle button's evdev key code, held in
-    /// `orientation` (remotes: `remote::page_key`).
+    /// `orientation` (remotes: `remote::page_key`). The flipped orientations
+    /// swap what their unflipped counterparts do.
     #[cfg(any(feature = "kindle", test))]
     #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
     pub fn from_evdev(code: u16, buttons: PageButtons, orientation: Orientation) -> Option<Self> {
@@ -240,10 +302,12 @@ impl KeyAction {
             KEY_PAGEDOWN | KEY_YEN => Self::PageNext,
             _ => return None,
         };
-        Some(match (buttons, orientation) {
-            (PageButtons::Named, Orientation::Portrait) => named,
-            (PageButtons::Named, Orientation::Landscape) | (PageButtons::Oasis, _) => named.reversed(),
-        })
+        let upright = match (buttons, orientation.is_landscape()) {
+            (PageButtons::Named, false) => named,
+            (PageButtons::Named, true) | (PageButtons::Oasis, _) => named.reversed(),
+        };
+        // Turned 180°, the buttons swap ends.
+        Some(if orientation.is_flipped() { upright.reversed() } else { upright })
     }
 
     pub fn reversed(self) -> Self {
@@ -470,8 +534,14 @@ mod tests {
             for (buttons, portrait, landscape) in
                 [(PageButtons::Named, named, other), (PageButtons::Oasis, other, other)]
             {
-                let key = |orientation| KeyAction::from_evdev(code, buttons, orientation);
-                assert_eq!((key(Portrait), key(Landscape)), (Some(portrait), Some(landscape)), "{buttons:?} {code}");
+                let key = |orientation| KeyAction::from_evdev(code, buttons, orientation).unwrap();
+                assert_eq!((key(Portrait), key(Landscape)), (portrait, landscape), "{buttons:?} {code}");
+                // Upside down, the buttons swap ends.
+                assert_eq!(
+                    (key(PortraitFlipped), key(LandscapeFlipped)),
+                    (portrait.reversed(), landscape.reversed()),
+                    "{buttons:?} {code} flipped"
+                );
             }
         }
         // Power, Home and anything else aren't page keys.
@@ -479,5 +549,21 @@ mod tests {
             assert_eq!(KeyAction::from_evdev(code, PageButtons::Named, Portrait), None);
         }
         assert_eq!((PageNext.step(), PagePrev.step()), (1, -1));
+    }
+
+    #[test]
+    fn orientation_parts_and_panel_rects_round_trip() {
+        for o in Orientation::ALL {
+            assert_eq!(o.with_landscape(o.is_landscape()).with_flipped(o.is_flipped()), o);
+            assert_eq!(o.with_landscape(!o.is_landscape()).is_flipped(), o.is_flipped(), "{o:?}");
+            assert_eq!(o.with_flipped(!o.is_flipped()).is_landscape(), o.is_landscape(), "{o:?}");
+            let (cw, ch) = o.screen_size(6, 4);
+            let (cw, ch) = (cw as i32, ch as i32);
+            let r = Rect::new(1, 0, 2, 3);
+            let panel = o.canvas_to_panel(r, cw, ch);
+            assert_eq!(o.panel_to_canvas(panel, cw, ch), r, "{o:?}");
+            let whole = Rect::new(0, 0, cw, ch);
+            assert_eq!(o.canvas_to_panel(whole, cw, ch), Rect::new(0, 0, 6, 4), "{o:?}");
+        }
     }
 }

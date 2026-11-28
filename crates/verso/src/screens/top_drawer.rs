@@ -869,9 +869,9 @@ impl TopDrawer {
                 let (state, sub) = if self.dark { (TileState::On, "On") } else { (TileState::Off, "Off") };
                 (state, Icon::Moon, "Dark mode", sub.to_owned())
             }
-            Tile::Orientation => match self.orientation {
-                Orientation::Portrait => (TileState::Off, Icon::Portrait, "Orientation", "Portrait".to_owned()),
-                Orientation::Landscape => (TileState::On, Icon::Landscape, "Orientation", "Landscape".to_owned()),
+            Tile::Orientation => match self.orientation.is_landscape() {
+                false => (TileState::Off, Icon::Portrait, "Orientation", "Portrait".to_owned()),
+                true => (TileState::On, Icon::Landscape, "Orientation", "Landscape".to_owned()),
             },
             Tile::Refresh => (TileState::Off, Icon::Refresh, "Refresh", "Clear screen".to_owned()),
             Tile::Transfer if narrow => (TileState::Off, Icon::Transfer, "Transfer", "Web app".to_owned()),
@@ -951,10 +951,9 @@ impl TopDrawer {
             Tile::Ssh if !net.ssh.running && net.ssh.unavailable.is_some() => None,
             Tile::Ssh => Some(DrawerEvent::Ssh(!net.ssh.running)),
             Tile::DarkMode => Some(DrawerEvent::DarkMode(!self.dark)),
-            Tile::Orientation => Some(DrawerEvent::Orientation(match self.orientation {
-                Orientation::Portrait => Orientation::Landscape,
-                Orientation::Landscape => Orientation::Portrait,
-            })),
+            Tile::Orientation => {
+                Some(DrawerEvent::Orientation(self.orientation.with_landscape(!self.orientation.is_landscape())))
+            }
             Tile::Refresh => Some(DrawerEvent::Refresh),
             Tile::Transfer => Some(DrawerEvent::Transfer),
             Tile::Settings => Some(DrawerEvent::Settings),
