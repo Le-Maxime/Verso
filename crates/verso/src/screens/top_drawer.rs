@@ -381,16 +381,23 @@ impl DrawerWorker {
         true
     }
 
-    /// Turns Bluetooth on or off on a thread of its own. False if a Bluetooth
-    /// switch is already running. Nobody joins the thread: the firmware has
-    /// the request at once, so exiting leaves nothing half-switched.
+    /// Turns Bluetooth on or off on a thread of its own. While turning off,
+    /// which already shows as off, it can be turned back on: the thread sends
+    /// that once the firmware is off. False if another switch is running.
+    /// Nobody joins the thread, so quitting before then leaves Bluetooth off.
     pub fn set_bluetooth(&mut self, on: bool) -> bool {
         {
             let mut shared = self.lock();
-            if shared.state.bluetooth_pending.is_some() {
-                return false;
+            let pending = &mut shared.state.bluetooth_pending;
+            match *pending {
+                None => *pending = Some(on),
+                // The running thread picks it up.
+                Some(false) if on => {
+                    *pending = Some(true);
+                    return true;
+                }
+                Some(_) => return false,
             }
-            shared.state.bluetooth_pending = Some(on);
         }
         let (ops, shared, waker) = (self.ops.clone(), self.shared.clone(), self.waker.clone());
         let spawned = std::thread::Builder::new()
@@ -468,20 +475,32 @@ fn read_wifi(ops: &dyn NetOps) -> Option<bool> {
     }
 }
 
-fn switch_bluetooth(ops: &dyn NetOps, shared: &Mutex<Shared>, waker: &Waker, on: bool) {
-    let error = ops.set_bluetooth(on).err().map(|e| {
-        log::error!("Bluetooth: {e:#}");
-        if on { "Couldn't turn Bluetooth on" } else { "Couldn't turn Bluetooth off" }
-    });
-    let bluetooth = ops.bluetooth_enabled();
-    {
+/// Switches to `on`, then to whatever was asked for meanwhile. One request at a
+/// time: the firmware reads as on until a queued "off" is done, so an "on"
+/// sent before then would seem to have finished at once.
+fn switch_bluetooth(ops: &dyn NetOps, shared: &Mutex<Shared>, waker: &Waker, mut on: bool) {
+    loop {
+        let result = ops.set_bluetooth(on);
+        if let Err(e) = &result {
+            log::error!("Bluetooth: {e:#}");
+        }
+        let bluetooth = ops.bluetooth_enabled();
         let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
-        shared.errors.extend(error);
+        if let Some(next) = shared.state.bluetooth_pending
+            && next != on
+        {
+            on = next;
+            continue;
+        }
+        if result.is_err() {
+            shared.errors.push(if on { "Couldn't turn Bluetooth on" } else { "Couldn't turn Bluetooth off" });
+        }
         let s = &mut shared.state;
         s.bluetooth_pending = None;
         // A failed reading keeps the tile (and what it said).
         s.bluetooth = bluetooth.or(s.bluetooth);
         s.finished += 1;
+        break;
     }
     waker.wake();
 }
@@ -829,9 +848,10 @@ impl TopDrawer {
             Tile::Bluetooth => {
                 let (state, sub) = match (self.net.bluetooth_pending, self.net.bluetooth) {
                     (Some(true), _) => (TileState::Pending, "Turning on…"),
-                    (Some(false), _) => (TileState::Pending, "Turning off…"),
                     (None, Some(true)) => (TileState::On, "On"),
-                    (None, _) => (TileState::Off, "Off"),
+                    // Turning off shows as off at once: the firmware can take
+                    // 20 s over it, and a failure turns the tile back on.
+                    (Some(false), _) | (None, _) => (TileState::Off, "Off"),
                 };
                 (state, Icon::Bluetooth, "Bluetooth", sub.to_owned())
             }
@@ -922,8 +942,11 @@ impl TopDrawer {
                 None if net.probing => None,
                 None => Some(DrawerEvent::Probe),
             },
-            Tile::Bluetooth if net.bluetooth_pending.is_some() => None,
-            Tile::Bluetooth => net.bluetooth.map(|on| DrawerEvent::Bluetooth(!on)),
+            Tile::Bluetooth => match net.bluetooth_pending {
+                Some(true) => None,
+                Some(false) => Some(DrawerEvent::Bluetooth(true)),
+                None => net.bluetooth.map(|on| DrawerEvent::Bluetooth(!on)),
+            },
             Tile::Ssh if net.ssh_pending.is_some() => None,
             Tile::Ssh if !net.ssh.running && net.ssh.unavailable.is_some() => None,
             Tile::Ssh => Some(DrawerEvent::Ssh(!net.ssh.running)),

@@ -213,7 +213,8 @@ rather than stopping it:
   to reconnect **(measured)**.
 - **Bluetooth:** `com.lab126.btfd`: `BTstate` 0 off / 1 on, `BTenable` `1:1` / `0:1`
   **(measured, PW6)**. `btfd` queues switches and reconnects remembered devices
-  itself; turning off just after on took ~15 s **(measured)**. Airplane mode
+  itself; turning off just after on took ~20 s, with `BTstate` still 1 meanwhile; requests
+  run in order **(measured)**. Airplane mode
   (our Wi-Fi off) also stops Bluetooth, so Verso turns it back on **(to verify)**.
 - **Firewall:** Kindle drops inbound TCP/UDP by default. Verso adds/removes
   `iptables` `INPUT`/`OUTPUT` `conntrack` rules for port 2222 (SSH) and port 80

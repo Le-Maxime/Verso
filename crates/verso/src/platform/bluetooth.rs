@@ -10,6 +10,13 @@ pub fn enabled() -> Option<bool> {
     imp::enabled()
 }
 
+/// Whether Bluetooth is on and not on its way off: it still reads as on while
+/// the firmware has a switch off queued.
+#[cfg(feature = "kindle")]
+pub fn staying_on() -> bool {
+    imp::staying_on()
+}
+
 /// Turns Bluetooth on or off and waits until the device reports it, which
 /// can take tens of seconds.
 pub fn set_enabled(on: bool) -> Result<()> {
@@ -20,13 +27,21 @@ pub fn set_enabled(on: bool) -> Result<()> {
 mod imp {
     use anyhow::{Context, Result, ensure};
     use std::process::Command;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     const SERVICE: &str = "com.lab126.btfd";
     /// `btfd` queues switches: one sent right after turning on waits for its
-    /// reconnect attempt, about 15 s with nothing paired (measured).
+    /// reconnect attempt, about 20 s with nothing paired (measured).
     const SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
     const SETTLE_POLL: Duration = Duration::from_millis(250);
+
+    /// A switch off is waiting for `btfd`.
+    static TURNING_OFF: AtomicBool = AtomicBool::new(false);
+
+    pub fn staying_on() -> bool {
+        !TURNING_OFF.load(Ordering::Relaxed) && enabled() == Some(true)
+    }
 
     pub fn enabled() -> Option<bool> {
         let output = Command::new("lipc-get-prop").args(["-i", SERVICE, "BTstate"]).output().ok()?;
@@ -39,6 +54,13 @@ mod imp {
     }
 
     pub fn set_enabled(on: bool) -> Result<()> {
+        TURNING_OFF.store(!on, Ordering::Relaxed);
+        let result = switch(on);
+        TURNING_OFF.store(false, Ordering::Relaxed);
+        result
+    }
+
+    fn switch(on: bool) -> Result<()> {
         let value = if on { "1:1" } else { "0:1" };
         let output =
             Command::new("lipc-set-prop").args([SERVICE, "BTenable", value]).output().context("switching Bluetooth")?;

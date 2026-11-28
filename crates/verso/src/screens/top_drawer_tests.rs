@@ -215,7 +215,12 @@ fn bluetooth_tile_appears_only_on_devices_with_it() {
     let pending = NetState { bluetooth: Some(false), bluetooth_pending: Some(true), ..net(Some(true), false) };
     d.set_net(&t, pending, Instant::now());
     assert_eq!(d.tile_view(Tile::Bluetooth).0, TileState::Pending);
-    assert_eq!(tap_tile(&mut d, Tile::Bluetooth), None, "a switch in flight ignores taps");
+    assert_eq!(tap_tile(&mut d, Tile::Bluetooth), None, "turning on ignores taps");
+    let pending = NetState { bluetooth: Some(true), bluetooth_pending: Some(false), ..net(Some(true), false) };
+    d.set_net(&t, pending, Instant::now());
+    let view = d.tile_view(Tile::Bluetooth);
+    assert_eq!((view.0, view.3.as_str()), (TileState::Off, "Off"), "turning off shows as off at once");
+    assert_eq!(tap_tile(&mut d, Tile::Bluetooth), Some(DrawerEvent::Bluetooth(true)));
 }
 
 #[test]
@@ -680,6 +685,17 @@ fn bluetooth_switches_without_holding_up_wifi() {
     let state = worker.state();
     assert_eq!((state.bluetooth, state.bluetooth_pending), (Some(true), None));
     assert_eq!(ops.calls(), ["bluetooth true"]);
+
+    // Turned back on while still turning off: sent after the "off" is done.
+    assert!(worker.set_bluetooth(false));
+    assert!(worker.set_bluetooth(true));
+    assert!(!worker.set_bluetooth(false));
+    gate.send(()).unwrap();
+    gate.send(()).unwrap();
+    woken(&rx);
+    let state = worker.state();
+    assert_eq!((state.bluetooth, state.bluetooth_pending), (Some(true), None));
+    assert_eq!(ops.calls(), ["bluetooth true", "bluetooth false", "bluetooth true"]);
 }
 
 #[test]

@@ -73,7 +73,7 @@ mod imp {
     pub fn set_enabled(on: bool) -> Result<()> {
         // Turning Wi-Fi off is airplane mode (`wirelessEnable 0`), which takes
         // Bluetooth with it, so note whether to bring that back.
-        let bluetooth = !on && crate::platform::bluetooth::enabled() == Some(true);
+        let bluetooth = !on && crate::platform::bluetooth::staying_on();
         // Follow KOReader's kindleEnableWifi ordering: allow wireless before
         // enabling Wi-Fi, and disable Wi-Fi before disabling wireless.
         let properties = [("com.lab126.cmd", "wirelessEnable"), ("com.lab126.wifid", "enable")];

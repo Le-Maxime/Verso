@@ -184,7 +184,8 @@ or `☀` / battery in the Reader Menu) to open the **Top Drawer**:
 - **Light** and **Warmth** sliders (0–24; Warmth is hidden on models without
   warm LEDs).
 - Quick tiles for **Wi-Fi**, **Bluetooth** (Kindles that have it; pair devices in
-  Amazon's Settings, and switching can take a few seconds), **SSH**, **Dark mode** (covers, book pictures and
+  Amazon's Settings; switching off shows at once, though the Kindle may take
+  about 20 s to finish), **SSH**, **Dark mode** (covers, book pictures and
   QR codes stay normal; colored text adjusts luminance to remain legible),
   **Orientation** (Portrait / Landscape), **Refresh** (full-screen flash to
   clear ghosting), **Transfer** and **Settings**.
