@@ -1,0 +1,3 @@
+Fifteenth closed beta of Verso.
+
+- You can now flip the screen 180° from Settings → Display or the top drawer.
