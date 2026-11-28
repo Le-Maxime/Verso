@@ -3,10 +3,12 @@
 //!
 //! The app owns the drawer (`App`), drawn above the screen stack and below
 //! its prompts and toasts. It shows the clock, battery, Light and Warmth, and
-//! a grid of tiles: Wi-Fi, SSH, Dark mode, Orientation, Refresh, Transfer and
-//! Settings. Wi-Fi and SSH switch on
-//! [`DrawerWorker`]'s thread, so opening the drawer or tapping a tile never
-//! waits on `lipc` or the mDNS responder.
+//! a grid of tiles: Wi-Fi, Bluetooth, SSH, Dark mode, Orientation, Refresh,
+//! Transfer and Settings. The Bluetooth tile appears once a reading shows the
+//! device has it. Wi-Fi and SSH switch on [`DrawerWorker`]'s thread, so
+//! opening the drawer or tapping a tile never waits on `lipc` or the mDNS
+//! responder. Bluetooth switches on a thread of its own: it can take tens of
+//! seconds, and mustn't hold up the others.
 
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -15,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, Weight};
-use crate::platform::{Frontlight, LightRange, Orientation, RefreshMode, Waker, ssh, wifi};
+use crate::platform::{Frontlight, LightRange, Orientation, RefreshMode, Waker, bluetooth, ssh, wifi};
 use crate::screens::TopDrawerBook;
 use crate::store::Store;
 use crate::ui::gesture::{Direction, Gesture};
@@ -37,6 +39,7 @@ const ON_SUB: u8 = 0xdd;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tile {
     Wifi,
+    Bluetooth,
     Ssh,
     DarkMode,
     Orientation,
@@ -50,7 +53,7 @@ pub enum Tile {
 pub enum TileState {
     /// White, black outline: off, or an action.
     Off,
-    /// Solid black: Wi-Fi on, SSH running, Dark mode on, Landscape.
+    /// Solid black: Wi-Fi or Bluetooth on, SSH running, Dark mode on, Landscape.
     On,
     /// Light gray with a dashed outline: switching; taps are ignored.
     Pending,
@@ -68,6 +71,8 @@ pub enum DrawerEvent {
     Light(Frontlight),
     /// Turn Wi-Fi on or off.
     Wifi(bool),
+    /// Turn Bluetooth on or off.
+    Bluetooth(bool),
     /// Read the Wi-Fi state again (it couldn't be read).
     Probe,
     /// Start or stop the SSH server.
@@ -104,7 +109,8 @@ pub struct DrawerLayout {
 
 impl DrawerLayout {
     /// `sliders`: 0 (no frontlight reading), 1 (light) or 2 (light and
-    /// warmth). `tiles`: 7 (4 + 3 when wrapped). `book`: in-book header
+    /// warmth). `tiles`: 7 or, with Bluetooth, 8
+    /// (4 + 3 or 4 + 4 when wrapped). `book`: in-book header
     /// instead of the Home/Library status strip.
     pub fn new(t: &Theme, screen: Rect, sliders: usize, tiles: usize, book: bool, ssh_note: bool) -> Self {
         let wide = screen.w > screen.h;
@@ -218,7 +224,7 @@ fn row_parts(t: &Theme, row: Rect, wide: bool) -> RowParts {
     RowParts { icon, label, slider, value }
 }
 
-/// Wi-Fi and SSH as the drawer shows them.
+/// Wi-Fi, Bluetooth and SSH as the drawer shows them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NetState {
     /// Whether Wi-Fi is on. None until the first reading arrives, or when it
@@ -228,6 +234,11 @@ pub struct NetState {
     pub probing: bool,
     /// Turning Wi-Fi on (true) or off.
     pub wifi_pending: Option<bool>,
+    /// Whether Bluetooth is on. None until a reading succeeds, so for good on
+    /// a device without it.
+    pub bluetooth: Option<bool>,
+    /// Turning Bluetooth on (true) or off.
+    pub bluetooth_pending: Option<bool>,
     pub ssh: ssh::Status,
     /// Starting (true) or stopping the SSH server.
     pub ssh_pending: Option<bool>,
@@ -239,6 +250,8 @@ pub struct NetState {
 pub trait NetOps: Send + Sync {
     fn wifi_enabled(&self) -> anyhow::Result<bool>;
     fn set_wifi(&self, on: bool) -> anyhow::Result<()>;
+    fn bluetooth_enabled(&self) -> Option<bool>;
+    fn set_bluetooth(&self, on: bool) -> anyhow::Result<()>;
     fn ssh_status(&self) -> ssh::Status;
     fn ssh_start(&self, hostname: &str) -> anyhow::Result<()>;
     fn ssh_stop(&self) -> anyhow::Result<()>;
@@ -253,6 +266,12 @@ impl NetOps for DeviceNet {
     }
     fn set_wifi(&self, on: bool) -> anyhow::Result<()> {
         wifi::set_enabled(on)
+    }
+    fn bluetooth_enabled(&self) -> Option<bool> {
+        bluetooth::enabled()
+    }
+    fn set_bluetooth(&self, on: bool) -> anyhow::Result<()> {
+        bluetooth::set_enabled(on)
     }
     fn ssh_status(&self) -> ssh::Status {
         ssh::status()
@@ -293,7 +312,16 @@ impl DrawerWorker {
     pub fn new(ops: Arc<dyn NetOps>, waker: Waker) -> Self {
         // A pidfile and getifaddrs: no subprocess, fine on the UI thread.
         let ssh = ops.ssh_status();
-        let state = NetState { wifi: None, probing: false, wifi_pending: None, ssh, ssh_pending: None, finished: 0 };
+        let state = NetState {
+            wifi: None,
+            probing: false,
+            wifi_pending: None,
+            bluetooth: None,
+            bluetooth_pending: None,
+            ssh,
+            ssh_pending: None,
+            finished: 0,
+        };
         Self { ops, shared: Arc::new(Mutex::new(Shared { state, errors: Vec::new() })), waker, tx: None, join: None }
     }
 
@@ -313,7 +341,7 @@ impl DrawerWorker {
     /// A reading or switch is on its way.
     pub fn busy(&self) -> bool {
         let s = &self.lock().state;
-        s.probing || s.wifi_pending.is_some() || s.ssh_pending.is_some()
+        s.probing || s.wifi_pending.is_some() || s.bluetooth_pending.is_some() || s.ssh_pending.is_some()
     }
 
     /// Reads the SSH status now, on this thread (cheap: no subprocess).
@@ -326,7 +354,7 @@ impl DrawerWorker {
         status
     }
 
-    /// Reads Wi-Fi in the background, unless a reading or switch is coming.
+    /// Reads Wi-Fi and Bluetooth in the background, unless a reading or switch is coming.
     pub fn probe(&mut self) {
         {
             let mut shared = self.lock();
@@ -350,6 +378,30 @@ impl DrawerWorker {
             shared.state.wifi_pending = Some(on);
         }
         self.send(Job::Wifi(on));
+        true
+    }
+
+    /// Turns Bluetooth on or off on a thread of its own. False if a Bluetooth
+    /// switch is already running. Nobody joins the thread: the firmware has
+    /// the request at once, so exiting leaves nothing half-switched.
+    pub fn set_bluetooth(&mut self, on: bool) -> bool {
+        {
+            let mut shared = self.lock();
+            if shared.state.bluetooth_pending.is_some() {
+                return false;
+            }
+            shared.state.bluetooth_pending = Some(on);
+        }
+        let (ops, shared, waker) = (self.ops.clone(), self.shared.clone(), self.waker.clone());
+        let spawned = std::thread::Builder::new()
+            .name("verso-bluetooth".into())
+            .spawn(move || switch_bluetooth(&*ops, &shared, &waker, on));
+        if let Err(e) = spawned {
+            log::error!("starting the Bluetooth thread: {e:#}");
+            let mut shared = self.lock();
+            shared.state.bluetooth_pending = None;
+            shared.errors.push("Couldn't switch Bluetooth");
+        }
         true
     }
 
@@ -416,16 +468,38 @@ fn read_wifi(ops: &dyn NetOps) -> Option<bool> {
     }
 }
 
+fn switch_bluetooth(ops: &dyn NetOps, shared: &Mutex<Shared>, waker: &Waker, on: bool) {
+    let error = ops.set_bluetooth(on).err().map(|e| {
+        log::error!("Bluetooth: {e:#}");
+        if on { "Couldn't turn Bluetooth on" } else { "Couldn't turn Bluetooth off" }
+    });
+    let bluetooth = ops.bluetooth_enabled();
+    {
+        let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
+        shared.errors.extend(error);
+        let s = &mut shared.state;
+        s.bluetooth_pending = None;
+        // A failed reading keeps the tile (and what it said).
+        s.bluetooth = bluetooth.or(s.bluetooth);
+        s.finished += 1;
+    }
+    waker.wake();
+}
+
 fn run_jobs(ops: &dyn NetOps, shared: &Mutex<Shared>, waker: &Waker, rx: mpsc::Receiver<Job>) {
     let lock = || shared.lock().unwrap_or_else(|e| e.into_inner());
     for job in rx {
         match job {
             Job::Probe => {
                 let wifi = read_wifi(ops);
+                let bluetooth = ops.bluetooth_enabled();
                 let ssh = ops.ssh_status();
                 let mut shared = lock();
                 let s = &mut shared.state;
                 s.probing = false;
+                if s.bluetooth_pending.is_none() {
+                    s.bluetooth = bluetooth.or(s.bluetooth);
+                }
                 if s.wifi_pending.is_none() {
                     s.wifi = wifi;
                 }
@@ -450,10 +524,15 @@ fn run_jobs(ops: &dyn NetOps, shared: &Mutex<Shared>, waker: &Waker, rx: mpsc::R
                     error = Some(if on { "Couldn't turn Wi-Fi on" } else { "Couldn't turn Wi-Fi off" });
                 }
                 let wifi = read_wifi(ops);
+                // Turning Wi-Fi off restarts Bluetooth, which may not come back.
+                let bluetooth = ops.bluetooth_enabled();
                 let ssh = ops.ssh_status();
                 let mut shared = lock();
                 shared.errors.extend(error);
                 let s = &mut shared.state;
+                if s.bluetooth_pending.is_none() {
+                    s.bluetooth = bluetooth.or(s.bluetooth);
+                }
                 s.wifi_pending = None;
                 s.wifi = wifi;
                 if s.ssh_pending.is_none() {
@@ -599,7 +678,19 @@ impl TopDrawer {
 
     /// Toggles first, then actions.
     pub fn tile_kinds(&self) -> Vec<Tile> {
-        vec![Tile::Wifi, Tile::Ssh, Tile::DarkMode, Tile::Orientation, Tile::Refresh, Tile::Transfer, Tile::Settings]
+        let mut kinds = vec![
+            Tile::Wifi,
+            Tile::Ssh,
+            Tile::DarkMode,
+            Tile::Orientation,
+            Tile::Refresh,
+            Tile::Transfer,
+            Tile::Settings,
+        ];
+        if self.net.bluetooth.is_some() {
+            kinds.insert(1, Tile::Bluetooth);
+        }
+        kinds
     }
 
     /// One step per powerd step, like the Kindle's own sliders.
@@ -735,6 +826,15 @@ impl TopDrawer {
                 };
                 (state, Icon::Wifi, "Wi-Fi", sub.to_owned())
             }
+            Tile::Bluetooth => {
+                let (state, sub) = match (self.net.bluetooth_pending, self.net.bluetooth) {
+                    (Some(true), _) => (TileState::Pending, "Turning on…"),
+                    (Some(false), _) => (TileState::Pending, "Turning off…"),
+                    (None, Some(true)) => (TileState::On, "On"),
+                    (None, _) => (TileState::Off, "Off"),
+                };
+                (state, Icon::Bluetooth, "Bluetooth", sub.to_owned())
+            }
             Tile::Ssh => {
                 let (state, sub) = match self.net.ssh_pending {
                     Some(true) => (TileState::Pending, "Starting…".to_owned()),
@@ -822,6 +922,8 @@ impl TopDrawer {
                 None if net.probing => None,
                 None => Some(DrawerEvent::Probe),
             },
+            Tile::Bluetooth if net.bluetooth_pending.is_some() => None,
+            Tile::Bluetooth => net.bluetooth.map(|on| DrawerEvent::Bluetooth(!on)),
             Tile::Ssh if net.ssh_pending.is_some() => None,
             Tile::Ssh if !net.ssh.running && net.ssh.unavailable.is_some() => None,
             Tile::Ssh => Some(DrawerEvent::Ssh(!net.ssh.running)),

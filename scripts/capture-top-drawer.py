@@ -4,7 +4,7 @@
 Run cargo build first. Outputs live in gitignored screenshots/top-drawer/.
 Coordinates assume the 1272 x 1696 simulator screen (turned for landscape)
 and the 600 x 800, 167 dpi small screen. The simulator reports an 82%
-battery; its Wi-Fi starts on and SSH off, and its switches finish at once,
+battery; its Wi-Fi starts on, Bluetooth and SSH off, and its switches finish at once,
 so pending tiles are covered by unit tests, not here.
 """
 import sim
@@ -14,7 +14,7 @@ OUT = sim.out_dir('top-drawer')
 SMALL = {'VERSO_SIM_SIZE': '600x800', 'VERSO_SIM_DPI': '167'}
 
 # Per screen: the top-edge swipe, the battery slot, Home → Library → book,
-# the menu's buttons and the drawer's seven tiles (4 + 3 portrait, 7 × 1 PW6 landscape).
+# the menu's buttons and the drawer's eight tiles (4 + 4; the simulator has Bluetooth).
 P = {
     'swipe': ['--swipe', '636,20,636,900'],
     'battery': ['--tap', '532,77'],
@@ -31,10 +31,10 @@ P = {
     'layout': ['--tap', '1077,1584'],
     'text_next': ['--tap', '1166,1615'],
     'back': ['--tap', '80,77'],
-    'tiles': {'wifi': '196,431', 'ssh': '489,431', 'dark': '782,431', 'orientation': '1075,431',
-              'refresh': '245,613', 'transfer': '635,613', 'settings': '1026,613'},
-    'book_tiles': {'wifi': '196,465', 'ssh': '489,465', 'dark': '782,465', 'orientation': '1075,465',
-                   'refresh': '245,647', 'transfer': '635,647', 'settings': '1026,647'},
+    'tiles': {'wifi': '196,431', 'bluetooth': '489,431', 'ssh': '782,431', 'dark': '1075,431',
+              'orientation': '196,613', 'refresh': '489,613', 'transfer': '782,613', 'settings': '1075,613'},
+    'book_tiles': {'wifi': '196,465', 'bluetooth': '489,465', 'ssh': '782,465', 'dark': '1075,465',
+              'orientation': '196,647', 'refresh': '489,647', 'transfer': '782,647', 'settings': '1075,647'},
 }
 L = {
     'swipe': ['--swipe', '848,20,848,700'],
@@ -43,10 +43,10 @@ L = {
     'menu': ['--tap', '848,636'],
     'text': ['--tap', '1047,1169'],
     'layout': ['--tap', '1448,1169'],
-    'tiles': {'wifi': '164,317', 'ssh': '392,317', 'dark': '620,317', 'orientation': '848,317',
-              'refresh': '1076,317', 'transfer': '1304,317', 'settings': '1532,317'},
-    'book_tiles': {'wifi': '164,334', 'ssh': '392,334', 'dark': '620,334', 'orientation': '848,334',
-                   'refresh': '1076,334', 'transfer': '1304,334', 'settings': '1532,334'},
+    'tiles': {'wifi': '259,317', 'bluetooth': '648,317', 'ssh': '1047,317', 'dark': '1446,317',
+              'orientation': '259,499', 'refresh': '648,499', 'transfer': '1047,499', 'settings': '1446,499'},
+    'book_tiles': {'wifi': '259,334', 'bluetooth': '648,334', 'ssh': '1047,334', 'dark': '1446,334',
+              'orientation': '259,516', 'refresh': '648,516', 'transfer': '1047,516', 'settings': '1446,516'},
 }
 
 
@@ -66,6 +66,7 @@ def main():
         'portrait-home': ({}, P['swipe']),
         'portrait-home-battery': ({}, P['battery']),
         'portrait-home-wifi-off': ({}, [*P['swipe'], *tap(P, 'wifi')]),
+        'portrait-home-bluetooth': ({}, [*P['swipe'], *tap(P, 'bluetooth')]),
         'portrait-home-ssh': ({}, [*P['swipe'], *tap(P, 'ssh')]),
         'portrait-library': ({}, [*P['library'], *P['swipe']]),
         'portrait-reader': ({}, in_drawer),
@@ -101,7 +102,7 @@ def main():
         'landscape-menu': (land, [*L['open'], *L['next_page'], *L['menu']]),
         'landscape-text': (land, [*L['open'], *L['next_page'], *L['menu'], *L['text']]),
         'landscape-layout': (land, [*L['open'], *L['next_page'], *L['menu'], *L['layout']]),
-        # 6" small screen: the seven tiles wrap to 4 + 3 in both orientations.
+        # 6" small screen: the tiles wrap to 4 + 4 in both orientations.
         'small-home': ({}, ['--swipe', '300,10,300,500'], SMALL),
         'small-reader': ({}, ['--tap', '300,740', '--tap', '90,260', '--swipe', '300,10,300,500'], SMALL),
         'small-landscape-home': (land, ['--swipe', '400,10,400,400'], SMALL),

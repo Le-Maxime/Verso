@@ -40,6 +40,7 @@ pub enum Icon {
     BatteryCharging,
     Globe,
     Wifi,
+    Bluetooth,
     Transfer,
     Home,
     Refresh,
@@ -62,7 +63,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 43] = [
+    pub const ALL: [Icon; 44] = [
         Icon::ArrowLeft,
         Icon::ChevronLeft,
         Icon::ChevronRight,
@@ -91,6 +92,7 @@ impl Icon {
         Icon::BatteryCharging,
         Icon::Globe,
         Icon::Wifi,
+        Icon::Bluetooth,
         Icon::Transfer,
         Icon::Home,
         Icon::Refresh,
@@ -138,6 +140,7 @@ impl Icon {
             Icon::BatteryCharging => include_str!("../../../../assets/icons/battery-charging.svg"),
             Icon::Globe => include_str!("../../../../assets/icons/globe.svg"),
             Icon::Wifi => include_str!("../../../../assets/icons/wifi.svg"),
+            Icon::Bluetooth => include_str!("../../../../assets/icons/bluetooth.svg"),
             Icon::Transfer => include_str!("../../../../assets/icons/arrow-left-right.svg"),
             Icon::Home => include_str!("../../../../assets/icons/house.svg"),
             Icon::Refresh => include_str!("../../../../assets/icons/rotate-cw.svg"),

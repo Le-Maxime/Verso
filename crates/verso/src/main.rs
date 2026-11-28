@@ -452,6 +452,8 @@ fn run() -> Result<i32> {
                 }
                 // Fonts load now rather than alongside the first frame.
                 worker.start();
+                // So the first Top Drawer knows whether there's Bluetooth.
+                app.probe_net();
                 // An SSH server left running (or started by KOReader) gets its
                 // name back. After the first frame, so startup isn't delayed.
                 let settings = store.settings();

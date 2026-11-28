@@ -584,6 +584,13 @@ impl App {
         self.with_screen(|screen, cx| screen.on_gesture(g, cx));
     }
 
+    /// Reads Wi-Fi and Bluetooth ahead of the first Top Drawer, so it opens
+    /// with the tiles this device has.
+    pub fn probe_net(&mut self) {
+        let Some(services) = &self.services else { return };
+        self.net.get_or_insert_with(|| DrawerWorker::new(services.net.clone(), services.waker.clone())).probe();
+    }
+
     /// Opens the Top Drawer over the top screen, unless a prompt is up.
     fn open_drawer(&mut self) {
         if self.drawer.is_some()
@@ -599,7 +606,7 @@ impl App {
             return;
         };
         let net = self.net.get_or_insert_with(|| DrawerWorker::new(services.net.clone(), services.waker.clone()));
-        // SSH is read here (no subprocess); Wi-Fi in the background.
+        // SSH is read here (no subprocess); Wi-Fi and Bluetooth in the background.
         net.read_ssh();
         net.probe();
         let net_state = net.state();
@@ -654,6 +661,12 @@ impl App {
             DrawerEvent::Wifi(on) => {
                 if let Some(net) = &mut self.net {
                     net.set_wifi(on);
+                }
+                self.sync_drawer();
+            }
+            DrawerEvent::Bluetooth(on) => {
+                if let Some(net) = &mut self.net {
+                    net.set_bluetooth(on);
                 }
                 self.sync_drawer();
             }

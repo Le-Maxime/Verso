@@ -147,6 +147,8 @@ fn net(wifi: Option<bool>, running: bool) -> NetState {
         wifi,
         probing: false,
         wifi_pending: None,
+        bluetooth: None,
+        bluetooth_pending: None,
         ssh: status(running, wifi == Some(true)),
         ssh_pending: None,
         finished: 0,
@@ -200,6 +202,20 @@ fn ssh_tile_is_always_shown_and_stays_when_the_server_stops() {
     assert_eq!(d.rect().h, height);
     d.set_net(&t, net(Some(true), false), Instant::now());
     assert_eq!(d.tile_kinds().len(), 7);
+}
+
+#[test]
+fn bluetooth_tile_appears_only_on_devices_with_it() {
+    let (t, mut d) = drawer(net(Some(true), false));
+    assert!(!d.tile_kinds().contains(&Tile::Bluetooth));
+    d.set_net(&t, NetState { bluetooth: Some(false), ..net(Some(true), false) }, Instant::now());
+    assert_eq!(d.tile_kinds()[..3], [Tile::Wifi, Tile::Bluetooth, Tile::Ssh]);
+    assert_eq!(d.layout().tiles.len(), 8);
+    assert_eq!(tap_tile(&mut d, Tile::Bluetooth), Some(DrawerEvent::Bluetooth(true)));
+    let pending = NetState { bluetooth: Some(false), bluetooth_pending: Some(true), ..net(Some(true), false) };
+    d.set_net(&t, pending, Instant::now());
+    assert_eq!(d.tile_view(Tile::Bluetooth).0, TileState::Pending);
+    assert_eq!(tap_tile(&mut d, Tile::Bluetooth), None, "a switch in flight ignores taps");
 }
 
 #[test]
@@ -461,6 +477,8 @@ pub(crate) struct FakeNet {
     ssh: Mutex<bool>,
     pub fail_stop: AtomicBool,
     pub fail_wifi: AtomicBool,
+    /// None: a device without Bluetooth.
+    pub bluetooth: Mutex<Option<bool>>,
     pub calls: Mutex<Vec<String>>,
     gate: Mutex<Option<mpsc::Receiver<()>>>,
 }
@@ -472,6 +490,7 @@ impl FakeNet {
             ssh: Mutex::new(ssh),
             fail_stop: AtomicBool::new(false),
             fail_wifi: AtomicBool::new(false),
+            bluetooth: Mutex::new(None),
             calls: Mutex::new(Vec::new()),
             gate: Mutex::new(None),
         }
@@ -501,6 +520,14 @@ impl NetOps for FakeNet {
         self.pass(format!("wifi {on}"));
         anyhow::ensure!(!self.fail_wifi.load(Ordering::SeqCst), "wifid said no");
         *self.wifi.lock().unwrap() = on;
+        Ok(())
+    }
+    fn bluetooth_enabled(&self) -> Option<bool> {
+        *self.bluetooth.lock().unwrap()
+    }
+    fn set_bluetooth(&self, on: bool) -> anyhow::Result<()> {
+        self.pass(format!("bluetooth {on}"));
+        *self.bluetooth.lock().unwrap() = Some(on);
         Ok(())
     }
     fn ssh_status(&self) -> ssh::Status {
@@ -631,6 +658,31 @@ fn dropping_the_worker_lets_a_switch_in_progress_finish() {
 }
 
 #[test]
+fn bluetooth_switches_without_holding_up_wifi() {
+    let ops = Arc::new(FakeNet::new(true, false));
+    *ops.bluetooth.lock().unwrap() = Some(false);
+    let (waker, _, rx) = waker();
+    let mut worker = DrawerWorker::new(ops.clone(), waker);
+    worker.probe();
+    woken(&rx);
+    assert_eq!(worker.state().bluetooth, Some(false));
+    let gate = ops.gated();
+    assert!(worker.set_bluetooth(true));
+    assert!(!worker.set_bluetooth(false), "one Bluetooth switch at a time");
+    assert!(worker.busy());
+    // The Bluetooth switch is still waiting, yet a reading gets through.
+    worker.probe();
+    woken(&rx);
+    let state = worker.state();
+    assert_eq!((state.probing, state.bluetooth_pending), (false, Some(true)));
+    gate.send(()).unwrap();
+    woken(&rx);
+    let state = worker.state();
+    assert_eq!((state.bluetooth, state.bluetooth_pending), (Some(true), None));
+    assert_eq!(ops.calls(), ["bluetooth true"]);
+}
+
+#[test]
 fn claimed_hostname_is_remembered() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let store = Store::at(dir.path().to_path_buf());
@@ -696,7 +748,7 @@ fn in_book_drawer_header_geometry_and_actions_in_portrait_landscape_and_small() 
 }
 
 #[test]
-fn seven_tile_labels_fit_across_devices() {
+fn tile_labels_fit_across_devices() {
     let mut text = TextRenderer::new();
     for (name, dpi, screen) in [
         ("pw5-l", 300, Rect::new(0, 0, 1648, 1236)),
@@ -712,7 +764,8 @@ fn seven_tile_labels_fit_across_devices() {
             false,
             Some(LIGHT),
             LightRange::default(),
-            net(Some(true), false),
+            // With Bluetooth: the most tiles there can be.
+            NetState { bluetooth: Some(false), ..net(Some(true), false) },
             None,
             Instant::now(),
         );

@@ -9,6 +9,7 @@ use crate::geom::{Point, Rect};
 use crate::gfx::{Canvas, ColorMode};
 
 pub mod awake;
+pub mod bluetooth;
 #[cfg(feature = "desktop")]
 mod desktop;
 #[cfg(feature = "kindle")]
