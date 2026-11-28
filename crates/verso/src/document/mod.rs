@@ -77,6 +77,11 @@ pub struct Typography {
     /// Width of spaces, percent of the font's.
     pub word_spacing: i32,
     pub paragraphs: Paragraphs,
+    /// With `Paragraphs::Spaced`, keep a first-line indent too ("Both"). A
+    /// field of its own, not a `Paragraphs` value: an older version after a
+    /// rollback ignores it, but an unknown value would reset all of
+    /// `typography`.
+    pub spaced_indent: bool,
     pub alignment: Alignment,
     pub hyphenate: bool,
     /// The book's own CSS (sizes, indents, colours); off uses only Verso's.
@@ -97,6 +102,7 @@ impl Default for Typography {
             line_spacing: 120,
             word_spacing: 100,
             paragraphs: Paragraphs::Book,
+            spaced_indent: false,
             alignment: Alignment::Book,
             hyphenate: true,
             book_styles: true,
@@ -114,11 +120,8 @@ pub enum Paragraphs {
     Book,
     /// A first-line indent and no gap.
     Indented,
-    /// A gap and no indent.
+    /// A gap, and no indent unless `Typography::spaced_indent`.
     Spaced,
-}
-impl Paragraphs {
-    pub const ALL: [Paragraphs; 3] = [Paragraphs::Book, Paragraphs::Indented, Paragraphs::Spaced];
 }
 
 /// Text alignment for body copy; overrides preserve `center` and `right`.
@@ -451,6 +454,7 @@ mod tests {
             Typography { line_spacing: 150, ..base.clone() },
             Typography { word_spacing: 150, ..base.clone() },
             Typography { paragraphs: Paragraphs::Spaced, ..base.clone() },
+            Typography { paragraphs: Paragraphs::Spaced, spaced_indent: true, ..base.clone() },
             Typography { hyphenate: false, ..base.clone() },
         ] {
             if changed.contrast != 0 {
@@ -1368,6 +1372,13 @@ mod tests {
         rich.draw(&mut buf, 600, false)?;
         assert_ne!(indented_buf, buf, "Paragraphs::Spaced overrides Paragraphs::Indented");
         assert_eq!(md_default_buf, buf, "Markdown default matches spaced paragraphs");
+        rich.set_typography(
+            &Typography { paragraphs: Paragraphs::Spaced, spaced_indent: true, ..base_typo.clone() },
+            150,
+            &PageLayout::default(),
+        )?;
+        rich.draw(&mut buf, 600, false)?;
+        assert_ne!(md_default_buf, buf, "spaced paragraphs can be indented too");
 
         // 4. Search, word selection, and annotation XPointer round-trip across reopen.
         rich.set_typography(&base_typo, 150, &PageLayout::default())?;

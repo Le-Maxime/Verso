@@ -564,6 +564,7 @@ impl Document for CreDocument {
             paragraphs: match t.paragraphs {
                 Paragraphs::Book => 0,
                 Paragraphs::Indented => 1,
+                Paragraphs::Spaced if t.spaced_indent => 3,
                 Paragraphs::Spaced => 2,
             },
             hyphenate: t.hyphenate as c_int,

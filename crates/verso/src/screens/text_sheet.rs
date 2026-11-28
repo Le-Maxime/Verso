@@ -20,6 +20,13 @@ const PAGES: [[&str; 5]; 2] = [
     ["Contrast", "Word spacing", "Paragraphs", "Alignment", "Book styles"],
 ];
 const ROW_MM: f32 = 11.5;
+/// The paragraph choices: label, `paragraphs` and `spaced_indent`.
+const PARAGRAPHS: [(&str, Paragraphs, bool); 4] = [
+    ("Book", Paragraphs::Book, false),
+    ("Indent", Paragraphs::Indented, false),
+    ("Spaced", Paragraphs::Spaced, false),
+    ("Both", Paragraphs::Spaced, true),
+];
 
 /// A number stepped through a range: size, weight, contrast and spacing.
 struct Number {
@@ -141,8 +148,9 @@ impl TextSheet {
                 |v| format!("{v}%"),
             ),
         ];
-        let selected = Paragraphs::ALL.iter().position(|&p| p == typography.paragraphs).unwrap_or(0);
-        let mut paragraphs = Segmented::texts(&["Book", "Indent", "Spaced"], selected);
+        let choice = (typography.paragraphs, typography.spaced_indent && typography.paragraphs == Paragraphs::Spaced);
+        let selected = PARAGRAPHS.iter().position(|&(_, p, indent)| (p, indent) == choice).unwrap_or(0);
+        let mut paragraphs = Segmented::texts(&PARAGRAPHS.map(|(label, ..)| label), selected);
         paragraphs.place(control("Paragraphs"));
         let selected = Alignment::ALL.iter().position(|&a| a == typography.alignment).unwrap_or(0);
         let mut alignment = Segmented::texts(&["Book", "Left", "Justify"], selected);
@@ -218,7 +226,7 @@ impl TextSheet {
         if page == self.page("Paragraphs")
             && let Some(i) = self.paragraphs.on_gesture(g)
         {
-            t.paragraphs = Paragraphs::ALL[i];
+            (_, t.paragraphs, t.spaced_indent) = PARAGRAPHS[i];
         }
         if page == self.page("Alignment")
             && let Some(i) = self.alignment.on_gesture(g)

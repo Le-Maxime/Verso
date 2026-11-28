@@ -1559,6 +1559,8 @@ int verso_cre_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
             css << "\np { text-indent: 1.2em !important; margin-top: 0 !important; margin-bottom: 0 !important; }";
         else if (t->paragraphs == 2)
             css << "\np { text-indent: 0 !important; margin-top: 0 !important; margin-bottom: 0.6em !important; }";
+        else if (t->paragraphs == 3)
+            css << "\np { text-indent: 1.2em !important; margin-top: 0 !important; margin-bottom: 0.6em !important; }";
         v->setStyleSheet(css, false);
         if (v->getDocument()) {
             v->Render();
