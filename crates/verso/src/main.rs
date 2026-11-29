@@ -472,7 +472,7 @@ fn run() -> Result<i32> {
                 // kept awake (a file check; rare lipc call).
                 store.updates().restore_awake_after_crash();
                 // Wi-Fi transfer may have left port 80 open (a file check).
-                transfer::cleanup_after_crash(&transfer::Device::current(store.root()));
+                transfer::cleanup_after_crash(&transfer::Device::current(&store));
                 // A version the launcher went back from isn't offered again.
                 store.updates().note_rollback();
                 // The update check reads its files and Wi-Fi on its own thread.
@@ -632,6 +632,9 @@ fn run() -> Result<i32> {
     }
     log::info!("{}", perf.summary(perf::peak_rss_kib(), platform.failed_refreshes()));
     let code = app.exit_code();
+    // Screens let go of Wi-Fi as they close; a switch that starts still finishes.
+    drop(app);
+    store.wifi().shutdown();
     log::info!("bye{}", if code == 0 { String::new() } else { format!(" (exit code {code} for the launcher)") });
     Ok(code)
 }

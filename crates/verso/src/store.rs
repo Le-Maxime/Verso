@@ -4,7 +4,7 @@
 //! `home.json`, `opened.json`, `library-navigation.json`, `reading-speed.json`,
 //! `books/<id>.json`, `covers/`, `annotations/`, `dictionaries.json`,
 //! `dictionary-folders.json`), caches normalized `Settings`, and coordinates
-//! shared lazy handles (`dictionary_service`, `library_worker`, `updates`).
+//! shared lazy handles (`dictionary_service`, `library_worker`, `updates`, `wifi`).
 //! Atomic counters (`settings_saves`, `book_saves`, `bulk_saves`) keep cached
 //! readers/writers coherent without polling FUSE. Worker clones strip service
 //! handles so threads never hold `Arc` cycles. `Store::freeze` silences all
@@ -109,6 +109,9 @@ pub struct Settings {
     /// Developer: log the motion sensor's raw events (`Platform::set_motion_log`).
     /// Settings → Advanced, in developer mode on devices with the sensor.
     pub log_motion: bool,
+    /// Automatic Wi-Fi: off until something needs it (`wifi::Keeper`).
+    /// On for existing users too.
+    pub wifi_auto: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -145,6 +148,7 @@ impl Default for Settings {
             dark_pictures: DarkPictures::default(),
             dark_full_updates: false,
             log_motion: false,
+            wifi_auto: true,
         }
     }
 }
@@ -266,6 +270,8 @@ pub struct Store {
     updates: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::update::Updates>>>,
     /// Online lookups, made on first use; it holds no `Store`.
     online: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::online::Service>>>,
+    /// Every Wi-Fi switch, made on first use; it holds no `Store`.
+    wifi: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::platform::wifi::Keeper>>>,
     /// Set when the web app's Files tab wrote into Verso's live data
     /// (developer mode): Verso still holds the old values and would save
     /// over the edits, so they wait for Restart to apply.
@@ -299,6 +305,7 @@ impl Store {
             library_worker: Default::default(),
             updates: Default::default(),
             online: Default::default(),
+            wifi: Default::default(),
             live_data_edited: Default::default(),
             color: crate::gfx::ColorMode::Gray8,
             page_buttons: false,
@@ -336,7 +343,7 @@ impl Store {
     }
     /// A worker keeps the data paths and counters, without owning its service registry.
     pub(crate) fn dictionary_context(&self) -> Self {
-        Self { dictionary_service: Default::default(), ..self.clone() }
+        Self { dictionary_service: Default::default(), wifi: Default::default(), ..self.clone() }
     }
     /// Returns the shared library worker, starting one if none is running.
     pub fn library_worker(&self, waker: crate::platform::Waker) -> crate::library::worker::Worker {
@@ -344,8 +351,12 @@ impl Store {
         if let Some(inner) = slot.upgrade() {
             return crate::library::worker::Worker::from_inner(inner);
         }
-        let context =
-            Self { dictionary_service: Default::default(), library_worker: Default::default(), ..self.clone() };
+        let context = Self {
+            dictionary_service: Default::default(),
+            library_worker: Default::default(),
+            wifi: Default::default(),
+            ..self.clone()
+        };
         let worker = crate::library::worker::Worker::new(context, self.library_folders(), waker);
         *slot = worker.weak();
         worker
@@ -638,6 +649,15 @@ impl Store {
     pub fn online(&self) -> &std::sync::Arc<crate::online::Service> {
         self.online.get_or_init(crate::online::Service::new)
     }
+    /// The Wi-Fi keeper, in the mode the settings ask for.
+    pub fn wifi(&self) -> std::sync::Arc<crate::platform::wifi::Keeper> {
+        self.wifi
+            .get_or_init(|| {
+                let radio = std::sync::Arc::new(crate::platform::wifi::DeviceRadio);
+                std::sync::Arc::new(crate::platform::wifi::Keeper::new(radio, self.settings().wifi_auto))
+            })
+            .clone()
+    }
     /// Looks things up through `service` instead of the internet.
     #[cfg(test)]
     pub fn with_online(self, service: std::sync::Arc<crate::online::Service>) -> Self {
@@ -705,6 +725,7 @@ impl Store {
             library_worker: Default::default(),
             updates: Default::default(),
             online: Default::default(),
+            wifi: Default::default(),
             live_data_edited: Default::default(),
             color: crate::gfx::ColorMode::Gray8,
             page_buttons: false,

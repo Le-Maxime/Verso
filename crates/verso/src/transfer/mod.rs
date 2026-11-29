@@ -28,7 +28,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::library::worker::Worker as LibraryWorker;
-use crate::platform::{Battery, Waker};
+use crate::platform::{Battery, Waker, wifi};
 use crate::store::Store;
 use api::{Api, Context};
 use auth::Auth;
@@ -59,6 +59,9 @@ const FIREWALL_MARKER: &str = "verso-transfer-firewall";
 const RESPONDER_RETRY: Duration = Duration::from_secs(30);
 const POLL_WAITING: Duration = Duration::from_secs(1);
 const POLL_READY: Duration = Duration::from_secs(5);
+/// How long Wi-Fi may take to turn on, and how often a stop is noticed meanwhile.
+const WIFI_WAIT: Duration = Duration::from_secs(30);
+const WIFI_POLL: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -172,8 +175,8 @@ struct State {
     retry: bool,
     api: Option<Arc<Api>>,
     running: Running,
-    /// Wi-Fi was off and the session turned it on; leaving puts it back.
-    wifi_turned_on: bool,
+    /// Holds Wi-Fi on from the session's start until the screen closes.
+    wifi: Option<wifi::Hold>,
 }
 
 struct SessionActivity {
@@ -264,7 +267,7 @@ impl Session {
                 retry: false,
                 api: None,
                 running: Running::default(),
-                wifi_turned_on: false,
+                wifi: None,
             }),
             wake: Condvar::new(),
             battery: Mutex::new(None),
@@ -465,16 +468,10 @@ impl Session {
         }
     }
 
-    /// Ends the session: everything given back, Wi-Fi as it was before.
+    /// Ends the session: everything given back, and the Wi-Fi hold dropped.
     pub fn close(&mut self) {
         self.halt();
-        let turned_on = std::mem::take(&mut self.shared.lock().wifi_turned_on);
-        if turned_on {
-            log::info!("Wi-Fi transfer: turning Wi-Fi back off");
-            if let Err(e) = (self.device.set_wifi)(false) {
-                log::warn!("Wi-Fi transfer: turning Wi-Fi off: {e:#}");
-            }
-        }
+        drop(self.shared.lock().wifi.take());
     }
 
     /// Stops the session's thread and gives back what it holds.
@@ -585,20 +582,23 @@ fn run(device: &Device, shared: &Shared, waker: &Waker, label: &str) {
         waker.wake();
     };
 
-    match (device.wifi_enabled)() {
-        Ok(true) => {}
-        Ok(false) => {
-            log::info!("Wi-Fi transfer: turning Wi-Fi on");
-            shared.lock().wifi_turned_on = true;
-            if let Err(e) = (device.set_wifi)(true) {
-                log::error!("Wi-Fi transfer: turning Wi-Fi on: {e:#}");
-                return fail(Failure::Wifi);
-            }
+    // Kept from here until the screen closes, also after a failure. A stop
+    // while Wi-Fi is still turning on lets go of it.
+    let hold = device.wifi.hold("Wi-Fi transfer");
+    let started = Instant::now();
+    let enabled = loop {
+        match hold.wait_enabled(WIFI_POLL) {
+            Ok(()) => break true,
+            Err(wifi::Wait::Failed) => break false,
+            Err(wifi::Wait::TimedOut) if stopping() => return,
+            Err(wifi::Wait::TimedOut) if started.elapsed() >= WIFI_WAIT => break false,
+            Err(wifi::Wait::TimedOut) => {}
         }
-        Err(e) => {
-            log::error!("Wi-Fi transfer: reading Wi-Fi state: {e:#}");
-            return fail(Failure::Wifi);
-        }
+    };
+    shared.lock().wifi = Some(hold);
+    if !enabled {
+        log::error!("Wi-Fi transfer: Wi-Fi didn't turn on");
+        return fail(Failure::Wifi);
     }
     if stopping() {
         return;

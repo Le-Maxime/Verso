@@ -1,0 +1,232 @@
+//! The keeper's rules against a fake clock (`Core`), and its threads
+//! against a fake radio.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use super::keeper::{Core, GRACE};
+use super::*;
+
+/// A switch `target` asks for at `now`, run as if it worked.
+fn step(core: &mut Core, now: Instant) -> Option<bool> {
+    let on = core.target(now)?;
+    let asked = core.begin(on);
+    let link = if on { Link::Connected } else { Link::Off };
+    core.finish(on, &Ok(()), (Some(on), Some(link)), asked, now);
+    Some(on)
+}
+
+fn core(auto: bool, wifi: bool, now: Instant) -> Core {
+    let mut core = Core::new(auto);
+    core.apply((Some(wifi), Some(if wifi { Link::Connected } else { Link::Off })), now);
+    core
+}
+
+#[test]
+fn the_first_hold_turns_wifi_on_and_later_holds_dont_switch_again() {
+    let t = Instant::now();
+    let mut c = core(true, false, t);
+    assert_eq!(c.status(t).state, Some(State::Auto));
+    assert_eq!(step(&mut c, t), None, "nothing holds it");
+    let first = c.hold();
+    assert_eq!((c.status(t).state, c.status(t).pending), (Some(State::Connecting), Some(true)));
+    assert_eq!(step(&mut c, t), Some(true));
+    assert_eq!(c.status(t).state, Some(State::On));
+    let second = c.hold();
+    c.release(first, t);
+    assert_eq!(step(&mut c, t + GRACE * 2), None, "the second hold keeps it on");
+    c.release(second, t);
+    assert_eq!(step(&mut c, t), None);
+}
+
+#[test]
+fn wifi_goes_off_only_after_the_grace_with_no_holds_and_a_hold_cancels_it() {
+    let t = Instant::now();
+    let mut c = core(true, false, t);
+    let hold = c.hold();
+    step(&mut c, t);
+    c.release(hold, t);
+    assert_eq!(step(&mut c, t + GRACE - Duration::from_secs(1)), None);
+    // A hold within the grace: no switch, and no off after the grace either.
+    let hold = c.hold();
+    assert_eq!(step(&mut c, t + GRACE), None);
+    // Its grace starts when it's dropped.
+    let later = t + Duration::from_secs(100);
+    c.release(hold, later);
+    assert_eq!(step(&mut c, t + GRACE), None);
+    assert_eq!(c.status(later + GRACE).pending, Some(false));
+    assert_eq!(step(&mut c, later + GRACE), Some(false));
+    assert_eq!(c.status(later + GRACE).state, Some(State::Auto));
+}
+
+#[test]
+fn sleep_turns_wifi_off_at_once_and_drops_the_manual_hold() {
+    let t = Instant::now();
+    let mut c = core(true, false, t);
+    c.set_manual(true, t);
+    assert_eq!(step(&mut c, t), Some(true));
+    assert!(c.status(t).manual);
+    assert_eq!(step(&mut c, t + GRACE * 10), None, "the manual hold lasts");
+    // A stopped transfer or an open lookup tab still holds it.
+    let before = c.hold();
+    c.sleep(t);
+    assert!(!c.status(t).manual);
+    assert_eq!(step(&mut c, t), Some(false), "no grace, despite the hold");
+    assert_eq!(c.status(t).state, Some(State::Auto));
+    assert_eq!(step(&mut c, t + GRACE), None, "nothing brings it back after the wake");
+    let after = c.hold();
+    assert_eq!(step(&mut c, t), Some(true), "until a new hold");
+    c.release(before, t);
+    assert_eq!(step(&mut c, t + GRACE), None, "the new one still holds it");
+    c.release(after, t);
+    assert_eq!(step(&mut c, t + GRACE), Some(false));
+}
+
+#[test]
+fn manual_off_keeps_wifi_on_while_a_feature_holds_it() {
+    let t = Instant::now();
+    let mut c = core(true, false, t);
+    c.set_manual(true, t);
+    step(&mut c, t);
+    let hold = c.hold();
+    c.set_manual(false, t);
+    assert_eq!(step(&mut c, t + GRACE * 2), None);
+    assert_eq!(c.status(t).state, Some(State::On));
+    c.release(hold, t);
+    assert_eq!(step(&mut c, t + GRACE), Some(false), "then the grace as usual");
+    // With nothing holding it, manual off is at once.
+    c.set_manual(true, t);
+    step(&mut c, t);
+    c.set_manual(false, t);
+    assert_eq!(step(&mut c, t), Some(false));
+}
+
+#[test]
+fn automatic_off_passes_switches_straight_through() {
+    let t = Instant::now();
+    let mut c = core(false, true, t);
+    assert_eq!(c.status(t).state, Some(State::On));
+    assert_eq!(step(&mut c, t + GRACE), None, "no grace off");
+    c.set_manual(false, t);
+    assert_eq!(step(&mut c, t), Some(false));
+    assert_eq!(c.status(t).state, Some(State::Off));
+    c.sleep(t);
+    c.set_manual(true, t);
+    assert_eq!(step(&mut c, t), Some(true));
+    c.sleep(t);
+    assert_eq!(step(&mut c, t), None, "sleep leaves it alone");
+    // A switch asked for runs even while held; holds never switch it back.
+    let hold = c.hold();
+    c.set_manual(false, t);
+    assert_eq!(step(&mut c, t), Some(false));
+    assert_eq!(step(&mut c, t), None);
+    c.release(hold, t);
+    // A hold turns Wi-Fi on only when it's off, and back off right after.
+    let hold = c.hold();
+    assert_eq!(step(&mut c, t), Some(true));
+    c.release(hold, t);
+    assert_eq!(step(&mut c, t), Some(false));
+    c.set_manual(true, t);
+    step(&mut c, t);
+    let hold = c.hold();
+    c.release(hold, t);
+    assert_eq!(step(&mut c, t), None, "it was already on");
+}
+
+#[derive(Default)]
+struct FakeRadio {
+    wifi: Mutex<bool>,
+    /// Wi-Fi that's on has joined a network.
+    connects: AtomicBool,
+    bluetooth: AtomicBool,
+    calls: Mutex<Vec<String>>,
+    /// Bringing Bluetooth back waits for a message here.
+    restore_gate: Mutex<Option<mpsc::Receiver<()>>>,
+}
+
+impl FakeRadio {
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+    fn wait_for_call(&self, call: &str) {
+        let start = Instant::now();
+        while !self.calls().iter().any(|c| c == call) {
+            assert!(start.elapsed() < Duration::from_secs(5), "waiting for {call}: {:?}", self.calls());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+impl Radio for FakeRadio {
+    fn link(&self) -> anyhow::Result<Link> {
+        Ok(match (*self.wifi.lock().unwrap(), self.connects.load(Ordering::SeqCst)) {
+            (false, _) => Link::Off,
+            (true, false) => Link::Connecting,
+            (true, true) => Link::Connected,
+        })
+    }
+    fn bluetooth_staying_on(&self) -> bool {
+        self.bluetooth.load(Ordering::SeqCst)
+    }
+    fn set_wifi(&self, on: bool) -> anyhow::Result<()> {
+        self.calls.lock().unwrap().push(format!("wifi {on}"));
+        *self.wifi.lock().unwrap() = on;
+        if !on {
+            self.bluetooth.store(false, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+    fn restore_bluetooth(&self) {
+        self.calls.lock().unwrap().push("bluetooth restoring".into());
+        if let Some(gate) = &*self.restore_gate.lock().unwrap() {
+            gate.recv_timeout(Duration::from_secs(10)).expect("permit");
+        }
+        self.bluetooth.store(true, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn wait_connected_times_out() {
+    let radio = Arc::new(FakeRadio::default());
+    let keeper = Keeper::new(radio.clone(), true);
+    let hold = keeper.hold("lookup");
+    assert_eq!(hold.wait_enabled(Duration::from_secs(5)), Ok(()));
+    assert_eq!(hold.wait_connected(Duration::from_millis(50)), Err(Wait::TimedOut));
+    assert_eq!(keeper.status().state, Some(State::Connecting));
+    // The link is read again while something waits.
+    radio.connects.store(true, Ordering::SeqCst);
+    assert_eq!(hold.wait_connected(Duration::from_secs(5)), Ok(()));
+    assert_eq!(keeper.status().state, Some(State::On));
+}
+
+#[test]
+fn a_hold_taken_while_an_off_restores_bluetooth_ends_with_wifi_on() {
+    let radio = Arc::new(FakeRadio { wifi: Mutex::new(true), connects: AtomicBool::new(true), ..Default::default() });
+    radio.bluetooth.store(true, Ordering::SeqCst);
+    let (gate, rx) = mpsc::channel();
+    *radio.restore_gate.lock().unwrap() = Some(rx);
+    let keeper = Keeper::new(radio.clone(), true);
+    keeper.set_manual(true);
+    keeper.set_manual(false);
+    radio.wait_for_call("bluetooth restoring");
+    let hold = keeper.hold("lookup");
+    assert_eq!(keeper.status().state, Some(State::Connecting), "at once");
+    assert_eq!(hold.wait_enabled(Duration::from_secs(5)), Ok(()), "not behind the restore");
+    assert_eq!(radio.calls(), ["wifi false", "bluetooth restoring", "wifi true"]);
+    // An off while Bluetooth is still coming back owes another restore after it.
+    drop(hold);
+    keeper.set_manual(true);
+    keeper.set_manual(false);
+    let offs = || radio.calls().iter().filter(|c| *c == "wifi false").count();
+    let start = Instant::now();
+    while offs() < 2 {
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", radio.calls());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    gate.send(()).unwrap();
+    gate.send(()).unwrap();
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    assert_eq!(radio.calls(), ["wifi false", "bluetooth restoring", "wifi true", "wifi false", "bluetooth restoring"]);
+    assert!(radio.bluetooth.load(Ordering::SeqCst));
+}

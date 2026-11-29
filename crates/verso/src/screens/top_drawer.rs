@@ -246,10 +246,9 @@ pub struct NetState {
     pub finished: u64,
 }
 
-/// What the worker calls: the device, or a fake in tests.
+/// What the worker calls: the device, or a fake in tests. Wi-Fi goes
+/// through the `wifi::Keeper`.
 pub trait NetOps: Send + Sync {
-    fn wifi_enabled(&self) -> anyhow::Result<bool>;
-    fn set_wifi(&self, on: bool) -> anyhow::Result<()>;
     fn bluetooth_enabled(&self) -> Option<bool>;
     fn set_bluetooth(&self, on: bool) -> anyhow::Result<()>;
     fn ssh_status(&self) -> ssh::Status;
@@ -261,12 +260,6 @@ pub trait NetOps: Send + Sync {
 pub struct DeviceNet;
 
 impl NetOps for DeviceNet {
-    fn wifi_enabled(&self) -> anyhow::Result<bool> {
-        wifi::enabled()
-    }
-    fn set_wifi(&self, on: bool) -> anyhow::Result<()> {
-        wifi::set_enabled(on)
-    }
     fn bluetooth_enabled(&self) -> Option<bool> {
         bluetooth::enabled()
     }
@@ -286,8 +279,12 @@ impl NetOps for DeviceNet {
 
 enum Job {
     Probe,
-    Wifi(bool),
-    Ssh { on: bool, hostname: String },
+    /// Turns Wi-Fi off by hand with Automatic mode off, stopping SSH first.
+    WifiOff,
+    Ssh {
+        on: bool,
+        hostname: String,
+    },
 }
 
 struct Shared {
@@ -296,12 +293,15 @@ struct Shared {
     errors: Vec<&'static str>,
 }
 
-/// Reads and switches Wi-Fi and SSH on one background thread, one job at a
-/// time, so quick taps or closing the drawer mid-switch can't race. Lives
-/// in the app, not the drawer, so a switch carries on (and its result is
-/// kept) after the drawer closes. The thread starts with the first job.
+/// Reads Bluetooth and switches SSH on one background thread, one job at a
+/// time, so quick taps or closing the drawer mid-switch can't race. Wi-Fi
+/// switches go to the keeper, after stopping SSH on this thread where that
+/// comes first. Lives in the app, not the drawer, so a switch carries on
+/// (and its result is kept) after the drawer closes. The thread starts with
+/// the first job.
 pub struct DrawerWorker {
     ops: Arc<dyn NetOps>,
+    wifi: Arc<wifi::Keeper>,
     shared: Arc<Mutex<Shared>>,
     waker: Waker,
     tx: Option<mpsc::Sender<Job>>,
@@ -309,7 +309,7 @@ pub struct DrawerWorker {
 }
 
 impl DrawerWorker {
-    pub fn new(ops: Arc<dyn NetOps>, waker: Waker) -> Self {
+    pub fn new(ops: Arc<dyn NetOps>, wifi: Arc<wifi::Keeper>, waker: Waker) -> Self {
         // A pidfile and getifaddrs: no subprocess, fine on the UI thread.
         let ssh = ops.ssh_status();
         let state = NetState {
@@ -322,25 +322,34 @@ impl DrawerWorker {
             ssh_pending: None,
             finished: 0,
         };
-        Self { ops, shared: Arc::new(Mutex::new(Shared { state, errors: Vec::new() })), waker, tx: None, join: None }
+        let shared = Arc::new(Mutex::new(Shared { state, errors: Vec::new() }));
+        Self { ops, wifi, shared, waker, tx: None, join: None }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
         self.shared.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The worker's state, with Wi-Fi as the keeper has it.
     pub fn state(&self) -> NetState {
-        self.lock().state.clone()
+        let wifi = self.wifi.status();
+        let mut state = self.lock().state.clone();
+        state.wifi = wifi.enabled();
+        state.wifi_pending = state.wifi_pending.or(wifi.pending);
+        state.probing |= wifi.state.is_none() && wifi.reading;
+        state
     }
 
     /// Failures since the last call, to show as toasts.
     pub fn take_errors(&self) -> Vec<&'static str> {
-        std::mem::take(&mut self.lock().errors)
+        let mut errors = std::mem::take(&mut self.lock().errors);
+        errors.extend(self.wifi.take_errors());
+        errors
     }
 
     /// A reading or switch is on its way.
     pub fn busy(&self) -> bool {
-        let s = &self.lock().state;
+        let s = self.state();
         s.probing || s.wifi_pending.is_some() || s.bluetooth_pending.is_some() || s.ssh_pending.is_some()
     }
 
@@ -356,6 +365,7 @@ impl DrawerWorker {
 
     /// Reads Wi-Fi and Bluetooth in the background, unless a reading or switch is coming.
     pub fn probe(&mut self) {
+        self.wifi.refresh();
         {
             let mut shared = self.lock();
             let s = &mut shared.state;
@@ -368,16 +378,18 @@ impl DrawerWorker {
     }
 
     /// Turns Wi-Fi on or off in the background (stopping SSH first when
-    /// turning it off). False if a Wi-Fi switch is already running.
+    /// turning it off with Automatic mode off). False if a Wi-Fi switch is
+    /// already running.
     pub fn set_wifi(&mut self, on: bool) -> bool {
-        {
-            let mut shared = self.lock();
-            if shared.state.wifi_pending.is_some() {
-                return false;
-            }
-            shared.state.wifi_pending = Some(on);
+        if self.state().wifi_pending.is_some() {
+            return false;
         }
-        self.send(Job::Wifi(on));
+        if on || self.wifi.auto() {
+            self.wifi.set_manual(on);
+            return true;
+        }
+        self.lock().state.wifi_pending = Some(false);
+        self.send(Job::WifiOff);
         true
     }
 
@@ -429,17 +441,18 @@ impl DrawerWorker {
     fn send(&mut self, job: Job) {
         if self.tx.is_none() {
             let (tx, rx) = mpsc::channel();
-            let (ops, shared, waker) = (self.ops.clone(), self.shared.clone(), self.waker.clone());
+            let (ops, wifi, shared, waker) =
+                (self.ops.clone(), self.wifi.clone(), self.shared.clone(), self.waker.clone());
             let spawned = std::thread::Builder::new()
                 .name("verso-net".into())
-                .spawn(move || run_jobs(&*ops, &shared, &waker, rx));
+                .spawn(move || run_jobs(&*ops, &wifi, &shared, &waker, rx));
             match spawned {
                 Ok(join) => {
                     self.tx = Some(tx);
                     self.join = Some(join);
                 }
                 Err(e) => {
-                    log::error!("starting the Wi-Fi thread: {e:#}");
+                    log::error!("starting the SSH thread: {e:#}");
                     let mut shared = self.lock();
                     let s = &mut shared.state;
                     (s.probing, s.wifi_pending, s.ssh_pending) = (false, None, None);
@@ -455,22 +468,12 @@ impl DrawerWorker {
 }
 
 impl Drop for DrawerWorker {
-    /// Lets a switch in progress finish (a few seconds at most), so Wi-Fi
-    /// and SSH are never left half-switched when Verso exits.
+    /// Lets a switch in progress finish (a few seconds at most), so SSH is
+    /// never left half-switched when Verso exits.
     fn drop(&mut self) {
         self.tx = None;
         if let Some(join) = self.join.take() {
             let _ = join.join();
-        }
-    }
-}
-
-fn read_wifi(ops: &dyn NetOps) -> Option<bool> {
-    match ops.wifi_enabled() {
-        Ok(on) => Some(on),
-        Err(e) => {
-            log::error!("Wi-Fi state: {e:#}");
-            None
         }
     }
 }
@@ -505,12 +508,11 @@ fn switch_bluetooth(ops: &dyn NetOps, shared: &Mutex<Shared>, waker: &Waker, mut
     waker.wake();
 }
 
-fn run_jobs(ops: &dyn NetOps, shared: &Mutex<Shared>, waker: &Waker, rx: mpsc::Receiver<Job>) {
+fn run_jobs(ops: &dyn NetOps, wifi: &wifi::Keeper, shared: &Mutex<Shared>, waker: &Waker, rx: mpsc::Receiver<Job>) {
     let lock = || shared.lock().unwrap_or_else(|e| e.into_inner());
     for job in rx {
         match job {
             Job::Probe => {
-                let wifi = read_wifi(ops);
                 let bluetooth = ops.bluetooth_enabled();
                 let ssh = ops.ssh_status();
                 let mut shared = lock();
@@ -519,41 +521,30 @@ fn run_jobs(ops: &dyn NetOps, shared: &Mutex<Shared>, waker: &Waker, rx: mpsc::R
                 if s.bluetooth_pending.is_none() {
                     s.bluetooth = bluetooth.or(s.bluetooth);
                 }
-                if s.wifi_pending.is_none() {
-                    s.wifi = wifi;
-                }
                 if s.ssh_pending.is_none() {
                     s.ssh = ssh;
                 }
                 s.finished += 1;
             }
-            Job::Wifi(on) => {
+            Job::WifiOff => {
                 // Stop SSH before losing the network. If stopping fails,
                 // leave Wi-Fi on so the server can still be reached and
                 // stopped (like Settings).
                 let mut error = None;
-                if !on
-                    && ops.ssh_status().running
+                if ops.ssh_status().running
                     && let Err(e) = ops.ssh_stop()
                 {
                     log::error!("stopping SSH before Wi-Fi off: {e:#}");
                     error = Some("Couldn't stop SSH. Wi-Fi left on.");
-                } else if let Err(e) = ops.set_wifi(on) {
-                    log::error!("Wi-Fi: {e:#}");
-                    error = Some(if on { "Couldn't turn Wi-Fi on" } else { "Couldn't turn Wi-Fi off" });
+                } else {
+                    // The keeper shows it pending from here on.
+                    wifi.set_manual(false);
                 }
-                let wifi = read_wifi(ops);
-                // Turning Wi-Fi off restarts Bluetooth, which may not come back.
-                let bluetooth = ops.bluetooth_enabled();
                 let ssh = ops.ssh_status();
                 let mut shared = lock();
                 shared.errors.extend(error);
                 let s = &mut shared.state;
-                if s.bluetooth_pending.is_none() {
-                    s.bluetooth = bluetooth.or(s.bluetooth);
-                }
                 s.wifi_pending = None;
-                s.wifi = wifi;
                 if s.ssh_pending.is_none() {
                     s.ssh = ssh;
                 }

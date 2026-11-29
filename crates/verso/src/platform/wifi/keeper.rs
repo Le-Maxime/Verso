@@ -1,0 +1,614 @@
+//! The one owner of Wi-Fi switches. Anything that needs the network takes a
+//! `Hold`; screens read `Status` and never wait.
+//!
+//! In Automatic mode (`Settings::wifi_auto`) the first hold turns Wi-Fi on.
+//! Once the last one is dropped, a `GRACE` starts; Wi-Fi goes off at its end
+//! unless a hold came back. The manual switch (the drawer tile, Settings) is
+//! a hold of its own until `sleep`, which also turns Wi-Fi off at once: holds
+//! taken before a sleep no longer count, so nothing brings Wi-Fi back after
+//! the wake until a new hold. With Automatic mode off, `set_manual` switches
+//! straight through, and a hold turns Wi-Fi on only when it was off, and
+//! back off without a grace once the last hold is dropped (Wi-Fi transfer).
+//!
+//! Switches run one at a time on `verso-wifi`, so the UI thread never waits
+//! on `lipc`. Turning Wi-Fi off is airplane mode, which takes Bluetooth with
+//! it: bringing Bluetooth back can take 30 s, so it runs on `verso-wifi-bt`
+//! and a hold taken meanwhile turns Wi-Fi on at once. Bluetooth reads as off
+//! while it comes back, so an off during a restore owes another restore,
+//! sent after that off. While something wants the network and it isn't
+//! connected yet, the link is read every `LINK_POLL`.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+
+use super::Link;
+use crate::platform::Waker;
+
+/// How long Wi-Fi stays on after the last hold is dropped, so a second
+/// lookup doesn't wait for a reconnect.
+pub const GRACE: Duration = Duration::from_secs(180);
+/// How often the link is read while something waits for a connection.
+const LINK_POLL: Duration = Duration::from_millis(500);
+/// How long leaving Verso waits for Bluetooth on its way back.
+const RESTORE_ON_EXIT: Duration = Duration::from_secs(3);
+
+/// What the keeper switches: the device (`DeviceRadio`), or a fake in tests.
+pub trait Radio: Send + Sync {
+    fn link(&self) -> Result<Link>;
+    /// Bluetooth is on and not on its way off, so an off has to bring it back.
+    fn bluetooth_staying_on(&self) -> bool;
+    /// Wi-Fi alone; Bluetooth comes back through `restore_bluetooth`.
+    fn set_wifi(&self, on: bool) -> Result<()>;
+    /// Turns Bluetooth back on after an off. Can take tens of seconds.
+    fn restore_bluetooth(&self);
+}
+
+/// Wi-Fi as screens show it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    /// Off, with Automatic mode off.
+    Off,
+    /// Off in Automatic mode, until something needs it.
+    Auto,
+    /// On, or about to be, without a network yet.
+    Connecting,
+    /// Joined a network.
+    On,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Status {
+    /// None until the first reading, or when Wi-Fi couldn't be read.
+    pub state: Option<State>,
+    /// A switch on (true) or off is running or about to.
+    pub pending: Option<bool>,
+    /// The manual hold (Automatic mode only).
+    pub manual: bool,
+    pub auto: bool,
+    /// The first reading is on its way.
+    pub reading: bool,
+}
+
+impl Status {
+    /// Whether Wi-Fi is on (or turning on for a hold).
+    pub fn enabled(&self) -> Option<bool> {
+        self.state.map(|s| matches!(s, State::Connecting | State::On))
+    }
+}
+
+/// Why a wait for Wi-Fi ended without it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wait {
+    /// Turning Wi-Fi on failed.
+    Failed,
+    TimedOut,
+}
+
+/// A reading: whether Wi-Fi is on, and its link.
+type Reading = (Option<bool>, Option<Link>);
+
+/// The keeper's decisions, without threads or a clock of its own: every
+/// call gets the time.
+pub(super) struct Core {
+    auto: bool,
+    /// The `epoch` each hold was taken in.
+    holds: BTreeMap<u64, u64>,
+    next_hold: u64,
+    /// Counts sleeps in Automatic mode: holds from before the last one no
+    /// longer keep Wi-Fi on.
+    epoch: u64,
+    /// Automatic mode: the manual hold.
+    manual: bool,
+    /// Automatic mode: the manual hold was dropped, so the off it causes is
+    /// the reader's (and a failure is shown).
+    manual_off: bool,
+    /// Automatic mode off: a switch asked for, passed straight through.
+    request: Option<bool>,
+    /// Automatic mode off: holds turned Wi-Fi on, so it goes off after them.
+    turned_on: bool,
+    wifi: Option<bool>,
+    link: Option<Link>,
+    read_once: bool,
+    last_read: Option<Instant>,
+    /// A reading was asked for.
+    refresh: bool,
+    /// When the grace ends (or now, after a manual off or sleep).
+    off_at: Option<Instant>,
+    switching: Option<bool>,
+    /// No switch on for the holds there are: one failed, or (Automatic mode
+    /// off) the reader switched by hand since. A new hold clears it.
+    blocked: bool,
+    /// Counts failed switches on, so a hold sees one after it was taken.
+    failed: u64,
+    /// Bluetooth is on its way back after an off, and whether another
+    /// restore is owed after it.
+    restoring: bool,
+    restore_owed: bool,
+    /// Threads in `Hold::wait_*`: the link is read for them.
+    waiters: usize,
+    /// Failures of switches the reader asked for, to show as toasts.
+    errors: Vec<&'static str>,
+    quit: bool,
+}
+
+impl Core {
+    pub(super) fn new(auto: bool) -> Self {
+        Self {
+            auto,
+            holds: BTreeMap::new(),
+            next_hold: 0,
+            epoch: 0,
+            manual: false,
+            manual_off: false,
+            request: None,
+            turned_on: false,
+            wifi: None,
+            link: None,
+            read_once: false,
+            last_read: None,
+            refresh: true,
+            off_at: None,
+            switching: None,
+            blocked: false,
+            failed: 0,
+            restoring: false,
+            restore_owed: false,
+            waiters: 0,
+            errors: Vec::new(),
+            quit: false,
+        }
+    }
+
+    /// A hold taken since the last sleep.
+    fn held(&self) -> bool {
+        self.holds.values().any(|&epoch| epoch == self.epoch)
+    }
+
+    /// Automatic mode, and something holds Wi-Fi.
+    fn wanted(&self) -> bool {
+        self.auto && (self.manual || self.held())
+    }
+
+    fn connected(&self) -> bool {
+        self.wifi == Some(true) && self.link == Some(Link::Connected)
+    }
+
+    /// The switch to run now, if any.
+    pub(super) fn target(&self, now: Instant) -> Option<bool> {
+        if self.switching.is_some() {
+            return None;
+        }
+        if !self.auto {
+            if let Some(on) = self.request {
+                return Some(on);
+            }
+            return if self.held() {
+                (self.wifi == Some(false) && !self.turned_on && !self.blocked).then_some(true)
+            } else {
+                self.turned_on.then_some(false)
+            };
+        }
+        if self.wanted() {
+            return (self.wifi == Some(false) && !self.blocked).then_some(true);
+        }
+        let due = self.off_at.is_some_and(|at| now >= at);
+        (due && self.wifi == Some(true)).then_some(false)
+    }
+
+    /// Forgets an off that's due but has nothing to switch (after the first
+    /// reading: before it, Wi-Fi isn't known yet).
+    fn tidy(&mut self, now: Instant) {
+        if self.off_at.is_some_and(|at| now >= at) && self.read_once && self.wifi != Some(true) {
+            self.off_at = None;
+        }
+    }
+
+    /// Starts the switch `target` gave. True when a failure is the reader's to see.
+    pub(super) fn begin(&mut self, on: bool) -> bool {
+        self.switching = Some(on);
+        self.off_at = None;
+        if self.auto {
+            (on && self.manual) || (!on && std::mem::take(&mut self.manual_off))
+        } else {
+            let asked = self.request.take().is_some();
+            self.turned_on = on && !asked;
+            asked
+        }
+    }
+
+    pub(super) fn finish(&mut self, on: bool, result: &Result<()>, reading: Reading, asked: bool, now: Instant) {
+        self.switching = None;
+        self.apply(reading, now);
+        if result.is_err() {
+            if on {
+                self.blocked = true;
+                self.failed += 1;
+            }
+            if asked {
+                self.errors.push(if on { "Couldn't turn Wi-Fi on" } else { "Couldn't turn Wi-Fi off" });
+            }
+        }
+    }
+
+    pub(super) fn apply(&mut self, (wifi, link): Reading, now: Instant) {
+        (self.wifi, self.link) = (wifi, link);
+        self.read_once = true;
+        self.last_read = Some(now);
+    }
+
+    pub(super) fn hold(&mut self) -> u64 {
+        self.next_hold += 1;
+        self.holds.insert(self.next_hold, self.epoch);
+        self.blocked = false;
+        if self.auto {
+            self.off_at = None;
+        }
+        self.next_hold
+    }
+
+    pub(super) fn release(&mut self, id: u64, now: Instant) {
+        self.holds.remove(&id);
+        if self.auto && !self.held() && !self.manual {
+            self.off_at = Some(now + GRACE);
+        }
+    }
+
+    pub(super) fn set_manual(&mut self, on: bool, now: Instant) {
+        if !self.auto {
+            self.request = Some(on);
+            self.blocked = true;
+            return;
+        }
+        self.blocked = false;
+        self.manual = on;
+        self.manual_off = !on && !self.held();
+        self.off_at = self.manual_off.then_some(now);
+    }
+
+    pub(super) fn sleep(&mut self, now: Instant) {
+        if !self.auto {
+            return;
+        }
+        self.manual = false;
+        self.epoch += 1;
+        self.off_at = Some(now);
+    }
+
+    pub(super) fn set_auto(&mut self, auto: bool, now: Instant) {
+        if auto == self.auto {
+            return;
+        }
+        self.auto = auto;
+        (self.manual, self.manual_off, self.request, self.turned_on) = (false, false, None, false);
+        self.off_at = (auto && !self.held()).then_some(now + GRACE);
+    }
+
+    pub(super) fn status(&self, now: Instant) -> Status {
+        let shown = |on: bool| match (on, self.connected()) {
+            (true, true) => State::On,
+            (true, false) => State::Connecting,
+            (false, _) if self.auto => State::Auto,
+            (false, _) => State::Off,
+        };
+        let state = if self.wanted() && !self.blocked { Some(shown(true)) } else { self.wifi.map(shown) };
+        Status {
+            state,
+            pending: self.switching.or_else(|| self.target(now)),
+            manual: self.auto && self.manual,
+            auto: self.auto,
+            reading: !self.read_once,
+        }
+    }
+
+    /// Someone waits for a connection that hasn't come yet.
+    fn polling(&self) -> bool {
+        self.wifi == Some(true)
+            && self.link != Some(Link::Connected)
+            && (self.wanted() || self.held() || self.waiters > 0)
+    }
+
+    fn poll_due(&self, now: Instant) -> bool {
+        self.polling() && self.last_read.is_none_or(|at| now >= at + LINK_POLL)
+    }
+
+    /// When the thread has something to do next by itself.
+    fn deadline(&self) -> Option<Instant> {
+        let poll = self.polling().then(|| self.last_read.map_or(Instant::now(), |at| at + LINK_POLL));
+        [self.off_at, poll].into_iter().flatten().min()
+    }
+
+    fn idle(&self, now: Instant) -> bool {
+        self.switching.is_none() && self.target(now).is_none() && !self.restoring
+    }
+}
+
+struct Shared {
+    core: Mutex<Core>,
+    /// Signalled on every change, for the thread and for waiting holds.
+    changed: Condvar,
+    radio: Arc<dyn Radio>,
+    waker: Mutex<Option<Waker>>,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Core> {
+        self.core.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Tells the thread, waiting holds and the UI that something changed.
+    fn wake(&self) {
+        self.changed.notify_all();
+        let waker = self.waker.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+}
+
+/// Owns Wi-Fi switching; one per process, in `Store` (`Store::wifi`). Its
+/// thread starts with the first call that asks for anything.
+pub struct Keeper {
+    shared: Arc<Shared>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Keeper {
+    pub fn new(radio: Arc<dyn Radio>, auto: bool) -> Self {
+        let shared =
+            Shared { core: Mutex::new(Core::new(auto)), changed: Condvar::new(), radio, waker: Mutex::new(None) };
+        Self { shared: Arc::new(shared), thread: Mutex::new(None) }
+    }
+
+    /// Wakes the UI whenever the status changes.
+    pub fn set_waker(&self, waker: Waker) {
+        *self.shared.waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(waker);
+    }
+
+    pub fn status(&self) -> Status {
+        self.shared.lock().status(Instant::now())
+    }
+
+    pub fn auto(&self) -> bool {
+        self.shared.lock().auto
+    }
+
+    /// Reads Wi-Fi again in the background.
+    pub fn refresh(&self) {
+        self.change(|core, _| core.refresh = true);
+    }
+
+    /// Holds Wi-Fi on until the hold is dropped. `reason` is for the log.
+    pub fn hold(&self, reason: &'static str) -> Hold {
+        log::info!("Wi-Fi: held for {reason}");
+        let (id, failed) = self.change(|core, _| (core.hold(), core.failed));
+        Hold { shared: self.shared.clone(), id, failed, reason }
+    }
+
+    /// The reader's switch: the manual hold in Automatic mode, otherwise
+    /// straight through.
+    pub fn set_manual(&self, on: bool) {
+        log::info!("Wi-Fi: turned {} by hand", if on { "on" } else { "off" });
+        self.change(|core, now| core.set_manual(on, now));
+    }
+
+    /// The Kindle is going to sleep: in Automatic mode, Wi-Fi goes off now,
+    /// and only holds taken after this keep it on again.
+    pub fn sleep(&self) {
+        self.change(|core, now| core.sleep(now));
+    }
+
+    /// Turns Automatic mode on or off; Wi-Fi as it is becomes the reader's.
+    #[allow(dead_code)] // Settings → Device → Automatic Wi-Fi (Phase 3)
+    pub fn set_auto(&self, auto: bool) {
+        log::info!("Wi-Fi: Automatic mode {}", if auto { "on" } else { "off" });
+        self.change(|core, now| core.set_auto(auto, now));
+    }
+
+    /// Failures of switches the reader asked for, since the last call.
+    pub fn take_errors(&self) -> Vec<&'static str> {
+        std::mem::take(&mut self.shared.lock().errors)
+    }
+
+    /// Waits until no switch runs or is due now and Bluetooth is back. True
+    /// if that happened within `timeout`.
+    pub fn wait_idle(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut core = self.shared.lock();
+        loop {
+            let now = Instant::now();
+            if core.idle(now) {
+                return true;
+            }
+            if now >= deadline {
+                return false;
+            }
+            core = self.shared.changed.wait_timeout(core, deadline - now).unwrap_or_else(|e| e.into_inner()).0;
+        }
+    }
+
+    /// Lets a switch that's running or due finish, then stops the thread.
+    /// Waits a little for Bluetooth on its way back.
+    pub fn shutdown(&self) {
+        self.shared.lock().quit = true;
+        self.shared.changed.notify_all();
+        if let Some(thread) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = thread.join();
+        }
+        self.wait_idle(RESTORE_ON_EXIT);
+    }
+
+    fn change<T>(&self, f: impl FnOnce(&mut Core, Instant) -> T) -> T {
+        let value = f(&mut self.shared.lock(), Instant::now());
+        self.start();
+        self.shared.wake();
+        value
+    }
+
+    fn start(&self) {
+        let mut thread = self.thread.lock().unwrap_or_else(|e| e.into_inner());
+        if thread.is_some() || self.shared.lock().quit {
+            return;
+        }
+        let shared = self.shared.clone();
+        match std::thread::Builder::new().name("verso-wifi".into()).spawn(move || run(shared)) {
+            Ok(join) => *thread = Some(join),
+            Err(e) => log::error!("starting the Wi-Fi thread: {e:#}"),
+        }
+    }
+}
+
+impl Drop for Keeper {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// Keeps Wi-Fi on (in Automatic mode) while it lives.
+pub struct Hold {
+    shared: Arc<Shared>,
+    id: u64,
+    /// `Core::failed` when the hold was taken.
+    failed: u64,
+    reason: &'static str,
+}
+
+impl Hold {
+    /// Blocks until Wi-Fi is on. Off the UI thread only.
+    pub fn wait_enabled(&self, timeout: Duration) -> Result<(), Wait> {
+        self.wait(timeout, |core| core.wifi == Some(true))
+    }
+
+    /// Blocks until Wi-Fi has joined a network. Off the UI thread only.
+    #[allow(dead_code)] // Online lookups and updates (Phase 2)
+    pub fn wait_connected(&self, timeout: Duration) -> Result<(), Wait> {
+        self.wait(timeout, Core::connected)
+    }
+
+    fn wait(&self, timeout: Duration, reached: impl Fn(&Core) -> bool) -> Result<(), Wait> {
+        let deadline = Instant::now() + timeout;
+        let mut core = self.shared.lock();
+        core.waiters += 1;
+        self.shared.changed.notify_all();
+        let result = loop {
+            if reached(&core) {
+                break Ok(());
+            }
+            if core.failed != self.failed && core.switching.is_none() {
+                break Err(Wait::Failed);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                break Err(Wait::TimedOut);
+            }
+            core = self.shared.changed.wait_timeout(core, deadline - now).unwrap_or_else(|e| e.into_inner()).0;
+        };
+        core.waiters -= 1;
+        result
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        log::info!("Wi-Fi: {} let go", self.reason);
+        self.shared.lock().release(self.id, Instant::now());
+        self.shared.wake();
+    }
+}
+
+fn read(radio: &dyn Radio) -> Reading {
+    match radio.link() {
+        Ok(Link::Off) => (Some(false), Some(Link::Off)),
+        Ok(link) => (Some(true), Some(link)),
+        Err(e) => {
+            log::error!("Wi-Fi state: {e:#}");
+            (None, None)
+        }
+    }
+}
+
+/// `verso-wifi`: readings and switches, one at a time.
+fn run(shared: Arc<Shared>) {
+    let mut core = shared.lock();
+    loop {
+        let now = Instant::now();
+        core.tidy(now);
+        if core.quit && core.target(now).is_none() {
+            return;
+        }
+        if !core.quit && (std::mem::take(&mut core.refresh) || core.poll_due(now)) {
+            drop(core);
+            let reading = read(&*shared.radio);
+            core = shared.lock();
+            let before = core.status(now);
+            core.apply(reading, Instant::now());
+            let changed = core.status(now) != before;
+            drop(core);
+            if changed {
+                shared.wake();
+            }
+            core = shared.lock();
+            continue;
+        }
+        if let Some(on) = core.target(now) {
+            let asked = core.begin(on);
+            let restoring = core.restoring;
+            drop(core);
+            shared.wake();
+            let word = if on { "on" } else { "off" };
+            log::info!("Wi-Fi: turning {word}");
+            // Bluetooth on its way back reads as off: that restore is owed again.
+            let bluetooth = !on && (restoring || shared.radio.bluetooth_staying_on());
+            let result = shared.radio.set_wifi(on);
+            if let Err(e) = &result {
+                log::error!("Wi-Fi: turning {word}: {e:#}");
+            }
+            let reading = read(&*shared.radio);
+            core = shared.lock();
+            core.finish(on, &result, reading, asked, Instant::now());
+            // Owed only now, after the off: a restore sent before it would be undone.
+            let spawn = bluetooth && !std::mem::replace(&mut core.restoring, true);
+            core.restore_owed |= bluetooth;
+            drop(core);
+            if spawn {
+                let restorer = shared.clone();
+                if let Err(e) =
+                    std::thread::Builder::new().name("verso-wifi-bt".into()).spawn(move || restore(&restorer))
+                {
+                    log::error!("starting the Bluetooth restore thread: {e:#}");
+                    restore(&shared);
+                }
+            }
+            shared.wake();
+            core = shared.lock();
+            continue;
+        }
+        core = match core.deadline() {
+            Some(at) => {
+                let wait = at.saturating_duration_since(now);
+                shared.changed.wait_timeout(core, wait).unwrap_or_else(|e| e.into_inner()).0
+            }
+            None => shared.changed.wait(core).unwrap_or_else(|e| e.into_inner()),
+        };
+    }
+}
+
+/// `verso-wifi-bt`: brings Bluetooth back for every off that owes it.
+fn restore(shared: &Shared) {
+    loop {
+        {
+            let mut core = shared.lock();
+            if !std::mem::take(&mut core.restore_owed) {
+                core.restoring = false;
+                drop(core);
+                shared.wake();
+                return;
+            }
+        }
+        log::info!("Wi-Fi: Bluetooth back on");
+        shared.radio.restore_bluetooth();
+    }
+}

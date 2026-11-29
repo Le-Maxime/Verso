@@ -317,8 +317,11 @@ pub struct SystemSettings {
     version_press: Press,
     version_taps: (u8, Instant),
     developer: bool,
+    /// Wi-Fi as the keeper last had it, and whether it's on (`Status::enabled`).
+    wifi_status: wifi::Status,
     wifi: Option<bool>,
     wifi_toggle: Toggle,
+    /// The switch to hand to the keeper once "Turning on/off…" is on screen.
     wifi_pending: Option<bool>,
     /// Opens Wi-Fi transfer, beside the Wi-Fi note.
     transfer: Button,
@@ -432,8 +435,12 @@ impl SystemSettings {
             koreader_entry.place(row(half, screen.right()), t.row2, t.margin);
         }
 
-        let wifi = Self::read_wifi();
-        let mut wifi_toggle = Toggle::new(wifi.unwrap_or(false));
+        // A fresh reading comes in the background (`on_background`).
+        let keeper = store.wifi();
+        keeper.refresh();
+        let wifi_status = keeper.status();
+        let wifi = wifi_status.enabled();
+        let mut wifi_toggle = Toggle::new(wifi_status.pending.or(wifi).unwrap_or(false));
         wifi_toggle.enabled = wifi.is_some();
         let updates = store.updates();
         let update_status = updates.status();
@@ -488,6 +495,7 @@ impl SystemSettings {
             version_press: Press::default(),
             version_taps: (0, Instant::now()),
             developer: settings.developer,
+            wifi_status,
             wifi,
             wifi_toggle,
             wifi_pending: None,
@@ -959,20 +967,33 @@ impl SystemSettings {
 
     // ---- Device ----
 
-    fn read_wifi() -> Option<bool> {
-        match wifi::enabled() {
-            Ok(on) => Some(on),
-            Err(e) => {
-                log::error!("Wi-Fi state: {e:#}");
-                None
-            }
+    /// Takes the keeper's status, and puts the toggle back where it says.
+    /// True if the status changed.
+    fn sync_wifi(&mut self) -> bool {
+        let status = self.store.wifi().status();
+        let changed = status != self.wifi_status;
+        let was = self.wifi;
+        self.wifi_status = status;
+        self.wifi = status.enabled();
+        self.wifi_toggle.on = status.pending.or(self.wifi).unwrap_or(false);
+        self.wifi_toggle.enabled = self.wifi.is_some();
+        if self.wifi != was {
+            self.read_ssh();
+            self.ssh_recheck_until = self.ssh_read_at + SSH_RECHECK_FOR;
         }
+        changed
+    }
+
+    /// A switch is asked for or running.
+    fn wifi_switching(&self) -> Option<bool> {
+        self.wifi_pending.or(self.wifi_status.pending)
     }
 
     fn wifi_note(&self) -> &'static str {
-        match (self.wifi_pending, self.wifi) {
+        match (self.wifi_switching(), self.wifi) {
             (Some(true), _) => "Turning on…",
             (Some(false), _) => "Turning off…",
+            (None, None) if self.wifi_status.reading => "Checking Wi-Fi…",
             (None, Some(true)) if self.ssh.running => "On. Turning Wi-Fi off also stops SSH.",
             (None, Some(true)) => "On. Uses networks saved in Kindle settings.",
             (None, Some(false)) => "Off. Turn on to use a saved Wi-Fi network.",
@@ -1270,11 +1291,11 @@ impl SystemSettings {
     }
 
     fn device_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
-        if self.wifi_pending.is_none() && self.ssh_pending.is_none() && self.transfer.on_gesture(g) {
+        if self.wifi_switching().is_none() && self.ssh_pending.is_none() && self.transfer.on_gesture(g) {
             let screen = TransferScreen::new(cx.theme, self.screen, self.store.clone(), self.waker.clone());
             return Action::Push(Box::new(screen));
         }
-        if self.wifi_pending.is_none()
+        if self.wifi_switching().is_none()
             && self.ssh_pending.is_none()
             && let Some(on) = self.wifi_toggle.on_gesture(g)
         {
@@ -1422,7 +1443,7 @@ impl SystemSettings {
     }
 
     fn advanced_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
-        if self.wifi_pending.is_none()
+        if self.wifi_switching().is_none()
             && self.ssh_pending.is_none()
             && let Some(on) = self.ssh_toggle.on_gesture(g)
         {
@@ -1734,6 +1755,12 @@ impl Screen for SystemSettings {
     /// Called when the folder picker closes (show its addition) and when
     /// the update check finishes.
     fn on_background(&mut self, cx: &mut EventCx) {
+        if self.sync_wifi() {
+            cx.redraw();
+        }
+        if let Some(error) = self.store.wifi().take_errors().pop() {
+            cx.toast(error, None);
+        }
         if let Some(sheet) = &mut self.import_sheet {
             let mut changed = false;
             if let Some(outcome) = sheet.on_background(cx.theme, &mut changed) {
@@ -1836,6 +1863,7 @@ impl Screen for SystemSettings {
     /// Scripted screenshots wait for a running update check or report build.
     fn busy(&self) -> bool {
         self.update_status.checking
+            || self.wifi_status.pending.is_some()
             || self.report_rx.is_some()
             || self.import_sheet.as_ref().is_some_and(ImportSheet::busy)
     }
@@ -1845,19 +1873,18 @@ impl Screen for SystemSettings {
             return exit;
         }
         if let Some(on) = self.wifi_pending.take() {
-            // Stop SSH before losing the network. If stopping fails, leave
-            // Wi-Fi alone so the server can still be reached and stopped.
-            let stop_ssh = if on { Ok(()) } else { ssh::stop() };
+            let keeper = self.store.wifi();
+            // With Automatic mode off, stop SSH before losing the network. If
+            // stopping fails, leave Wi-Fi alone so the server can still be
+            // reached and stopped. The keeper switches in the background.
+            let stop_ssh = if on || keeper.auto() { Ok(()) } else { ssh::stop() };
             if let Err(e) = stop_ssh {
                 log::error!("stopping SSH before Wi-Fi off: {e:#}");
                 cx.toast("Couldn't stop SSH. Wi-Fi left on.", None);
-            } else if let Err(e) = wifi::set_enabled(on) {
-                log::error!("Wi-Fi: {e:#}");
-                cx.toast(if on { "Couldn't turn Wi-Fi on" } else { "Couldn't turn Wi-Fi off" }, None);
+            } else {
+                keeper.set_manual(on);
             }
-            self.wifi = Self::read_wifi();
-            self.wifi_toggle.on = self.wifi.unwrap_or(false);
-            self.wifi_toggle.enabled = self.wifi.is_some();
+            self.sync_wifi();
             self.read_ssh();
             self.ssh_recheck_until = self.ssh_read_at + SSH_RECHECK_FOR;
             cx.redraw();

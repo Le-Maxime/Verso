@@ -464,7 +464,7 @@ fn drawing_shows_on_pending_and_pressed_tiles() {
 #[test]
 fn incomplete_ssh_status_is_reread_for_a_while() {
     let ops = Arc::new(FakeNet::new(true, true));
-    let worker = DrawerWorker::new(ops.clone(), Waker::new(|| {}));
+    let worker = worker(&ops, Waker::new(|| {}));
     let mut state = net(Some(true), true);
     state.ssh.address = None;
     state.ssh.hostname = None;
@@ -529,9 +529,19 @@ impl FakeNet {
     }
 }
 
-impl NetOps for FakeNet {
-    fn wifi_enabled(&self) -> anyhow::Result<bool> {
-        Ok(*self.wifi.lock().unwrap())
+impl FakeNet {
+    /// A keeper switching this fake, with Automatic mode off.
+    pub fn keeper(self: &Arc<Self>) -> Arc<wifi::Keeper> {
+        Arc::new(wifi::Keeper::new(self.clone(), false))
+    }
+}
+
+impl wifi::Radio for FakeNet {
+    fn link(&self) -> anyhow::Result<wifi::Link> {
+        Ok(if *self.wifi.lock().unwrap() { wifi::Link::Connected } else { wifi::Link::Off })
+    }
+    fn bluetooth_staying_on(&self) -> bool {
+        false
     }
     fn set_wifi(&self, on: bool) -> anyhow::Result<()> {
         self.pass(format!("wifi {on}"));
@@ -539,6 +549,10 @@ impl NetOps for FakeNet {
         *self.wifi.lock().unwrap() = on;
         Ok(())
     }
+    fn restore_bluetooth(&self) {}
+}
+
+impl NetOps for FakeNet {
     fn bluetooth_enabled(&self) -> Option<bool> {
         *self.bluetooth.lock().unwrap()
     }
@@ -580,19 +594,41 @@ fn woken(rx: &mpsc::Receiver<()>) {
     rx.recv_timeout(Duration::from_secs(10)).expect("the worker wakes the UI");
 }
 
+/// Waits until the worker and the keeper are done.
+fn settle(worker: &DrawerWorker) {
+    let start = Instant::now();
+    while worker.busy() {
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", worker.state());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn until(worker: &DrawerWorker, done: impl Fn(&NetState) -> bool) {
+    let start = Instant::now();
+    while !done(&worker.state()) {
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", worker.state());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn worker(ops: &Arc<FakeNet>, waker: Waker) -> DrawerWorker {
+    DrawerWorker::new(ops.clone(), ops.keeper(), waker)
+}
+
 #[test]
 fn worker_probes_then_turns_wifi_off_after_stopping_ssh() {
     let ops = Arc::new(FakeNet::new(true, true));
     let (waker, wakes, rx) = waker();
-    let mut worker = DrawerWorker::new(ops.clone(), waker);
+    let mut worker = worker(&ops, waker);
     let state = worker.state();
     assert_eq!((state.wifi, state.ssh.running), (None, true), "SSH is read at once, Wi-Fi in the background");
     worker.probe();
     assert!(worker.state().probing && worker.busy());
     woken(&rx);
+    settle(&worker);
     let state = worker.state();
     assert_eq!((state.wifi, state.probing, state.finished), (Some(true), false, 1));
-    assert!(!worker.busy());
+    assert!(wakes.load(Ordering::SeqCst) >= 1);
     let gate = ops.gated();
     assert!(worker.set_wifi(false));
     assert_eq!(worker.state().wifi_pending, Some(false));
@@ -601,22 +637,23 @@ fn worker_probes_then_turns_wifi_off_after_stopping_ssh() {
     assert!(!worker.state().probing, "no reading while switching");
     gate.send(()).unwrap();
     gate.send(()).unwrap();
-    woken(&rx);
+    settle(&worker);
     assert_eq!(ops.calls(), ["ssh stop", "wifi false"]);
     let state = worker.state();
     assert_eq!((state.wifi, state.wifi_pending, state.ssh.running), (Some(false), None, false));
     assert!(worker.take_errors().is_empty());
-    assert_eq!(wakes.load(Ordering::SeqCst), 2);
 }
 
 #[test]
 fn worker_leaves_wifi_on_when_ssh_wont_stop_and_reports_failures() {
     let ops = Arc::new(FakeNet::new(true, true));
     ops.fail_stop.store(true, Ordering::SeqCst);
-    let (waker, _, rx) = waker();
-    let mut worker = DrawerWorker::new(ops.clone(), waker);
+    let (waker, _, _rx) = waker();
+    let mut worker = worker(&ops, waker);
+    worker.probe();
+    settle(&worker);
     worker.set_wifi(false);
-    woken(&rx);
+    settle(&worker);
     assert_eq!(ops.calls(), ["ssh stop"], "Wi-Fi is left alone");
     let state = worker.state();
     assert_eq!((state.wifi, state.ssh.running, state.wifi_pending), (Some(true), true, None));
@@ -625,7 +662,7 @@ fn worker_leaves_wifi_on_when_ssh_wont_stop_and_reports_failures() {
     ops.fail_wifi.store(true, Ordering::SeqCst);
     *ops.ssh.lock().unwrap() = false;
     worker.set_wifi(false);
-    woken(&rx);
+    settle(&worker);
     assert_eq!(worker.take_errors(), ["Couldn't turn Wi-Fi off"]);
     assert_eq!(worker.state().wifi, Some(true));
 }
@@ -633,8 +670,10 @@ fn worker_leaves_wifi_on_when_ssh_wont_stop_and_reports_failures() {
 #[test]
 fn worker_runs_switches_in_order_and_keeps_them_pending_until_done() {
     let ops = Arc::new(FakeNet::new(true, false));
-    let (waker, _, rx) = waker();
-    let mut worker = DrawerWorker::new(ops.clone(), waker);
+    let (waker, _, _rx) = waker();
+    let mut worker = worker(&ops, waker);
+    worker.probe();
+    settle(&worker);
     let gate = ops.gated();
     assert!(worker.set_ssh(true, "verso-2".into()));
     assert!(!worker.set_ssh(false, "verso-2".into()), "one SSH switch at a time");
@@ -645,43 +684,45 @@ fn worker_runs_switches_in_order_and_keeps_them_pending_until_done() {
     std::thread::sleep(Duration::from_millis(30));
     assert!(ops.calls().is_empty());
     gate.send(()).unwrap();
-    woken(&rx);
+    until(&worker, |s| s.ssh_pending.is_none());
     let state = worker.state();
     assert_eq!((state.ssh_pending, state.ssh.running), (None, true));
     assert_eq!(state.ssh.hostname.as_deref(), Some("verso-2"));
     assert_eq!(state.wifi_pending, Some(false), "Wi-Fi waits its turn");
     gate.send(()).unwrap();
     gate.send(()).unwrap();
-    woken(&rx);
+    settle(&worker);
     assert_eq!(ops.calls(), ["ssh start verso-2", "ssh stop", "wifi false"]);
     let state = worker.state();
-    assert_eq!((state.wifi, state.ssh.running, state.finished), (Some(false), false, 2));
+    assert_eq!((state.wifi, state.ssh.running, state.finished), (Some(false), false, 3));
 }
 
 #[test]
-fn dropping_the_worker_lets_a_switch_in_progress_finish() {
+fn shutting_the_keeper_down_lets_a_switch_finish() {
     let ops = Arc::new(FakeNet::new(false, false));
-    let mut worker = DrawerWorker::new(ops.clone(), Waker::new(|| {}));
+    let keeper = ops.keeper();
+    keeper.refresh();
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
     let gate = ops.gated();
-    worker.set_wifi(true);
+    keeper.set_manual(true);
     let release = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(50));
         gate.send(()).unwrap();
     });
-    drop(worker);
+    keeper.shutdown();
     release.join().unwrap();
     assert_eq!(ops.calls(), ["wifi true"]);
-    assert!(ops.wifi_enabled().unwrap());
+    assert!(*ops.wifi.lock().unwrap());
 }
 
 #[test]
 fn bluetooth_switches_without_holding_up_wifi() {
     let ops = Arc::new(FakeNet::new(true, false));
     *ops.bluetooth.lock().unwrap() = Some(false);
-    let (waker, _, rx) = waker();
-    let mut worker = DrawerWorker::new(ops.clone(), waker);
+    let (waker, _, _rx) = waker();
+    let mut worker = worker(&ops, waker);
     worker.probe();
-    woken(&rx);
+    settle(&worker);
     assert_eq!(worker.state().bluetooth, Some(false));
     let gate = ops.gated();
     assert!(worker.set_bluetooth(true));
@@ -689,11 +730,11 @@ fn bluetooth_switches_without_holding_up_wifi() {
     assert!(worker.busy());
     // The Bluetooth switch is still waiting, yet a reading gets through.
     worker.probe();
-    woken(&rx);
+    until(&worker, |s| !s.probing);
     let state = worker.state();
     assert_eq!((state.probing, state.bluetooth_pending), (false, Some(true)));
     gate.send(()).unwrap();
-    woken(&rx);
+    until(&worker, |s| s.bluetooth_pending.is_none());
     let state = worker.state();
     assert_eq!((state.bluetooth, state.bluetooth_pending), (Some(true), None));
     assert_eq!(ops.calls(), ["bluetooth true"]);
@@ -704,7 +745,7 @@ fn bluetooth_switches_without_holding_up_wifi() {
     assert!(!worker.set_bluetooth(false));
     gate.send(()).unwrap();
     gate.send(()).unwrap();
-    woken(&rx);
+    until(&worker, |s| s.bluetooth_pending.is_none());
     let state = worker.state();
     assert_eq!((state.bluetooth, state.bluetooth_pending), (Some(true), None));
     assert_eq!(ops.calls(), ["bluetooth true", "bluetooth false", "bluetooth true"]);

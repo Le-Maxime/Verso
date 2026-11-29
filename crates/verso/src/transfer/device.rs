@@ -10,16 +10,17 @@ use std::time::Duration;
 use anyhow::Result;
 
 use super::{Activity, IDLE, NETWORK_WAIT, POSTPONE_SLEEP, Phase};
+use crate::platform::wifi;
+use crate::store::Store;
 
 type Hook<T> = Box<dyn Fn() -> T + Send + Sync>;
-type Set<T> = Box<dyn Fn(T) -> Result<()> + Send + Sync>;
 type Do<T> = Box<dyn Fn(T) + Send + Sync>;
 type StartResponder = Box<dyn Fn(&str) -> Option<i32> + Send + Sync>;
 pub type FreeSpace = Arc<dyn Fn(&Path) -> std::io::Result<u64> + Send + Sync>;
 
 pub struct Device {
-    pub wifi_enabled: Hook<Result<bool>>,
-    pub set_wifi: Set<bool>,
+    /// The session holds Wi-Fi while it runs.
+    pub wifi: Arc<wifi::Keeper>,
     /// Restarts the idle countdown before the Kindle would sleep; called
     /// every `postpone_every` while serving (platform::awake).
     pub postpone_sleep: Hook<Result<()>>,
@@ -63,27 +64,26 @@ pub struct Device {
 }
 
 impl Device {
-    /// This device, or the desktop simulator. `storage`: Verso's data
-    /// folder, where the device has no user storage.
-    pub fn current(storage: PathBuf) -> Device {
+    /// This device, or the desktop simulator. Verso's data folder stands in
+    /// for user storage where the device has none.
+    pub fn current(store: &Store) -> Device {
         #[cfg(feature = "kindle")]
         {
-            device(storage)
+            device(store.root(), store.wifi())
         }
         #[cfg(not(feature = "kindle"))]
-        simulator(storage, &std::env::var("VERSO_SIM_TRANSFER").unwrap_or_default())
+        simulator(store.root(), &std::env::var("VERSO_SIM_TRANSFER").unwrap_or_default())
     }
 }
 
 #[cfg(feature = "kindle")]
-fn device(data: PathBuf) -> Device {
-    use crate::platform::{awake, firewall, mdns, wifi};
+fn device(data: PathBuf, wifi: Arc<wifi::Keeper>) -> Device {
+    use crate::platform::{awake, firewall, mdns};
     const PORT: u16 = 80;
     let paths = crate::platform::storage::paths();
     let storage = paths.storage.clone().unwrap_or(data);
     Device {
-        wifi_enabled: Box::new(wifi::enabled),
-        set_wifi: Box::new(wifi::set_enabled),
+        wifi,
         postpone_sleep: Box::new(awake::postpone_sleep),
         postpone_every: POSTPONE_SLEEP,
         address: Box::new(wifi::address),
@@ -109,7 +109,7 @@ fn device(data: PathBuf) -> Device {
 }
 
 /// The simulator serves on 127.0.0.1:8080 (VERSO_TRANSFER_PORT), with no
-/// Wi-Fi or firewall. VERSO_SIM_TRANSFER, a comma-separated list, sets it
+/// firewall and Wi-Fi of its own, with Automatic mode off. VERSO_SIM_TRANSFER, a comma-separated list, sets it
 /// up for captures: `kindle` shows a Kindle's address and name, `code=NNNN`
 /// fixes the code, `activity` fills the list, `wifi-off` starts with Wi-Fi
 /// off, `edited` counts Verso's data as edited (the Restart sheet), and
@@ -117,14 +117,11 @@ fn device(data: PathBuf) -> Device {
 /// state without starting anything.
 #[cfg(not(feature = "kindle"))]
 pub fn simulator(storage: PathBuf, options: &str) -> Device {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
     let has = |name: &str| options.split(',').any(|o| o.trim() == name);
     let value = |name: &str| options.split(',').find_map(|o| o.trim().strip_prefix(name)?.strip_prefix('='));
     let kindle_like = has("kindle");
     let port = std::env::var("VERSO_TRANSFER_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
-    let wifi = Arc::new(AtomicBool::new(!has("wifi-off")));
+    let wifi = Arc::new(sim::Radio(std::sync::atomic::AtomicBool::new(!has("wifi-off"))));
     let forced = value("phase").and_then(|p| match p {
         "starting" => Some(Phase::Starting),
         "waiting" => Some(Phase::Waiting),
@@ -136,15 +133,7 @@ pub fn simulator(storage: PathBuf, options: &str) -> Device {
         _ => None,
     });
     Device {
-        wifi_enabled: Box::new({
-            let wifi = wifi.clone();
-            move || Ok(wifi.load(Ordering::Relaxed))
-        }),
-        set_wifi: Box::new(move |on| {
-            log::info!("simulator: Wi-Fi {}", if on { "on" } else { "off" });
-            wifi.store(on, Ordering::Relaxed);
-            Ok(())
-        }),
+        wifi: Arc::new(wifi::Keeper::new(wifi, false)),
         postpone_sleep: Box::new(crate::platform::awake::postpone_sleep),
         postpone_every: POSTPONE_SLEEP,
         address: Box::new(move || Some(if kindle_like { Ipv4Addr::new(192, 168, 1, 42) } else { Ipv4Addr::LOCALHOST })),
@@ -166,6 +155,30 @@ pub fn simulator(storage: PathBuf, options: &str) -> Device {
         forced,
         activity: if has("activity") { sample_activity() } else { Vec::new() },
         edited: has("edited"),
+    }
+}
+
+#[cfg(not(feature = "kindle"))]
+mod sim {
+    use crate::platform::wifi::{self, Link};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// The simulator's own Wi-Fi switch, always online when on.
+    pub struct Radio(pub AtomicBool);
+
+    impl wifi::Radio for Radio {
+        fn link(&self) -> anyhow::Result<Link> {
+            Ok(if self.0.load(Ordering::Relaxed) { Link::Connected } else { Link::Off })
+        }
+        fn bluetooth_staying_on(&self) -> bool {
+            false
+        }
+        fn set_wifi(&self, on: bool) -> anyhow::Result<()> {
+            log::info!("simulator: Wi-Fi {}", if on { "on" } else { "off" });
+            self.0.store(on, Ordering::Relaxed);
+            Ok(())
+        }
+        fn restore_bluetooth(&self) {}
     }
 }
 
@@ -204,6 +217,31 @@ pub mod fake {
         }
     }
 
+    /// Wi-Fi switches as `Net` has them.
+    pub struct NetRadio(pub Arc<Mutex<Net>>);
+
+    impl wifi::Radio for NetRadio {
+        fn link(&self) -> Result<wifi::Link> {
+            let net = self.0.lock().unwrap();
+            Ok(match (net.wifi, net.address) {
+                (false, _) => wifi::Link::Off,
+                (true, None) => wifi::Link::Connecting,
+                (true, Some(_)) => wifi::Link::Connected,
+            })
+        }
+        fn bluetooth_staying_on(&self) -> bool {
+            false
+        }
+        fn set_wifi(&self, on: bool) -> Result<()> {
+            let mut net = self.0.lock().unwrap();
+            net.calls.push(format!("wifi {on}"));
+            anyhow::ensure!(!net.wifi_fails, "wifid said no");
+            net.wifi = on;
+            Ok(())
+        }
+        fn restore_bluetooth(&self) {}
+    }
+
     #[derive(Default)]
     pub struct Net {
         pub wifi: bool,
@@ -221,20 +259,7 @@ pub mod fake {
     pub fn device(net: &Arc<Mutex<Net>>, markers: PathBuf) -> Device {
         let n = || net.clone();
         Device {
-            wifi_enabled: Box::new({
-                let n = n();
-                move || Ok(n.lock().unwrap().wifi)
-            }),
-            set_wifi: Box::new({
-                let n = n();
-                move |on| {
-                    let mut net = n.lock().unwrap();
-                    net.calls.push(format!("wifi {on}"));
-                    anyhow::ensure!(!net.wifi_fails, "wifid said no");
-                    net.wifi = on;
-                    Ok(())
-                }
-            }),
+            wifi: Arc::new(wifi::Keeper::new(Arc::new(NetRadio(n())), false)),
             postpone_sleep: Box::new({
                 let n = n();
                 move || {

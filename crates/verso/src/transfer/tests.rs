@@ -5,24 +5,28 @@ use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::device::fake::{Net, device, free_port};
+use super::device::fake::{Net, NetRadio, device, free_port};
 use super::*;
 
 const IP: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 42);
 
 struct Fixture {
     net: Arc<Mutex<Net>>,
+    wifi: Arc<wifi::Keeper>,
     dir: tempfile::TempDir,
 }
 
 impl Fixture {
     fn new(net: Net) -> Self {
-        Self { net: Arc::new(Mutex::new(net)), dir: tempfile::tempdir().unwrap() }
+        let net = Arc::new(Mutex::new(net));
+        let wifi = Arc::new(wifi::Keeper::new(Arc::new(NetRadio(net.clone())), false));
+        Self { net, wifi, dir: tempfile::tempdir().unwrap() }
     }
 
     fn device(&self) -> Device {
         let mut device = device(&self.net, self.dir.path().to_owned());
         device.listen = SocketAddr::from((Ipv4Addr::LOCALHOST, free_port()));
+        device.wifi = self.wifi.clone();
         device
     }
 
@@ -35,7 +39,9 @@ impl Fixture {
         Session::start(Arc::new(device), store, library, Waker::new(|| {}), "verso".into(), false)
     }
 
+    /// What the device was asked to do, once Wi-Fi is done switching.
     fn calls(&self) -> Vec<String> {
+        assert!(self.wifi.wait_idle(Duration::from_secs(5)));
         std::mem::take(&mut self.net.lock().unwrap().calls)
     }
 

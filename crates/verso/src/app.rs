@@ -15,7 +15,7 @@ use crate::geom::Rect;
 use crate::gfx::{Canvas, HAlign, IconRenderer, TextRenderer};
 use crate::platform::{
     Battery, DarkRefresh, DeviceInfo, Frontlight, KeyAction, LightRange, Orientation, RefreshMode, TextInput, Update,
-    Waker,
+    Waker, wifi,
 };
 use crate::screens::system::{ExitChoice, ExitPrompt};
 use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
@@ -32,16 +32,26 @@ use crate::ui::widgets::Toast;
 const DARK_SWITCH_WAIT: Duration = Duration::from_millis(500);
 
 /// What the Top Drawer needs from the rest of Verso: settings, screens to
-/// open, and a way to wake the UI when Wi-Fi or SSH finishes switching.
+/// open, Wi-Fi, and a way to wake the UI when Wi-Fi or SSH finishes switching.
 pub struct Services {
     pub store: Store,
     pub waker: Waker,
     pub net: Arc<dyn NetOps>,
+    /// The store's keeper (`Store::wifi`); the app tells it about sleep.
+    pub wifi: Arc<wifi::Keeper>,
 }
 
 impl Services {
+    /// The device's controls. Wi-Fi is read now, in the background.
     pub fn device(store: Store, waker: Waker) -> Self {
-        Self { store, waker, net: Arc::new(top_drawer::DeviceNet) }
+        let wifi = store.wifi();
+        wifi.set_waker(waker.clone());
+        wifi.refresh();
+        Self { store, waker, net: Arc::new(top_drawer::DeviceNet), wifi }
+    }
+
+    fn drawer_worker(&self) -> DrawerWorker {
+        DrawerWorker::new(self.net.clone(), self.wifi.clone(), self.waker.clone())
     }
 }
 
@@ -591,7 +601,7 @@ impl App {
     /// with the tiles this device has.
     pub fn probe_net(&mut self) {
         let Some(services) = &self.services else { return };
-        self.net.get_or_insert_with(|| DrawerWorker::new(services.net.clone(), services.waker.clone())).probe();
+        self.net.get_or_insert_with(|| services.drawer_worker()).probe();
     }
 
     /// Opens the Top Drawer over the top screen, unless a prompt is up.
@@ -608,7 +618,7 @@ impl App {
             log::warn!("Top Drawer: no services");
             return;
         };
-        let net = self.net.get_or_insert_with(|| DrawerWorker::new(services.net.clone(), services.waker.clone()));
+        let net = self.net.get_or_insert_with(|| services.drawer_worker());
         // SSH is read here (no subprocess); Wi-Fi and Bluetooth in the background.
         net.read_ssh();
         net.probe();
@@ -959,6 +969,9 @@ impl App {
         }
         for s in &mut self.stack {
             s.on_sleep();
+        }
+        if let Some(services) = &self.services {
+            services.wifi.sleep();
         }
         self.asleep = true;
         self.touch_down = false;
@@ -2009,7 +2022,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().to_path_buf());
         let ops = Arc::new(top_drawer::tests::FakeNet::new(false, false));
-        app.set_services(Services { store: store.clone(), waker: Waker::new(|| {}), net: ops.clone() });
+        app.set_services(Services {
+            store: store.clone(),
+            waker: Waker::new(|| {}),
+            net: ops.clone(),
+            wifi: ops.keeper(),
+        });
         app.frame();
         DrawerApp { app, taps, cancels, swipes, ops, store, _dir: dir }
     }
@@ -2208,7 +2226,12 @@ mod tests {
         let mut app = App::new(&info, Theme::for_dpi(150), Box::new(lower));
         let dir = tempfile::tempdir().unwrap();
         let ops = Arc::new(top_drawer::tests::FakeNet::new(false, false));
-        app.set_services(Services { store: Store::at(dir.path().to_path_buf()), waker: Waker::new(|| {}), net: ops });
+        app.set_services(Services {
+            store: Store::at(dir.path().to_path_buf()),
+            waker: Waker::new(|| {}),
+            net: ops.clone(),
+            wifi: ops.keeper(),
+        });
         tap(&mut app, Point::new(300, 400));
         assert_eq!((app.stack.len(), returns.get()), (2, 0));
         tap(&mut app, Point::new(300, 400));
@@ -2257,7 +2280,12 @@ mod tests {
         let mut app = App::new(&info, Theme::for_dpi(300), Box::new(screen));
         let dir = tempfile::tempdir().unwrap();
         let ops = Arc::new(top_drawer::tests::FakeNet::new(false, false));
-        app.set_services(Services { store: Store::at(dir.path().to_path_buf()), waker: Waker::new(|| {}), net: ops });
+        app.set_services(Services {
+            store: Store::at(dir.path().to_path_buf()),
+            waker: Waker::new(|| {}),
+            net: ops.clone(),
+            wifi: ops.keeper(),
+        });
         // Swipe down opens the in-book drawer; Search closes it and triggers Search.
         swipe(&mut app, Point::new(636, 20), Point::new(636, 900));
         let search = app.drawer.as_ref().unwrap().search_rect().expect("in-book search button").center();
@@ -2343,7 +2371,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().to_path_buf());
         let ops = Arc::new(top_drawer::tests::FakeNet::new(false, false));
-        app.set_services(Services { store: store.clone(), waker: Waker::new(|| {}), net: ops });
+        app.set_services(Services {
+            store: store.clone(),
+            waker: Waker::new(|| {}),
+            net: ops.clone(),
+            wifi: ops.keeper(),
+        });
         app.frame();
         let light_pixels = app.canvas.raw().to_vec();
 
@@ -2428,7 +2461,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().to_path_buf());
         let ops = Arc::new(top_drawer::tests::FakeNet::new(false, false));
-        app.set_services(Services { store, waker: Waker::new(|| {}), net: ops });
+        app.set_services(Services { store, waker: Waker::new(|| {}), net: ops.clone(), wifi: ops.keeper() });
         app.frame();
         swipe(&mut app, Point::new(300, 5), Point::new(300, 500));
         let p = tile(&app, Tile::DarkMode);

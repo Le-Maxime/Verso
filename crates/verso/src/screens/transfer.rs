@@ -167,7 +167,7 @@ impl RestartSheet {
 
 impl TransferScreen {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
-        let device = Device::current(store.root());
+        let device = Device::current(&store);
         Self::with_device(t, screen, store, device, waker)
     }
 

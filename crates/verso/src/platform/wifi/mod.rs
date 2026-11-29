@@ -1,5 +1,14 @@
 //! On-demand Wi-Fi control. The firmware owns saved networks and reconnecting;
-//! Verso only reads and changes whether Wi-Fi is enabled.
+//! Verso only reads and changes whether Wi-Fi is enabled. Every switch goes
+//! through the `Keeper` (keeper.rs), on a thread of its own.
+
+mod keeper;
+#[cfg(test)]
+mod tests;
+
+#[allow(unused_imports)] // State: the drawer's and Settings' labels (Phase 3)
+pub use keeper::State;
+pub use keeper::{Hold, Keeper, Radio, Status, Wait};
 
 use anyhow::Result;
 
@@ -7,8 +16,29 @@ pub fn enabled() -> Result<bool> {
     imp::enabled()
 }
 
-pub fn set_enabled(on: bool) -> Result<()> {
-    imp::set_enabled(on)
+/// The device's Wi-Fi, for the keeper. Turning Wi-Fi off is airplane mode
+/// (`wirelessEnable 0`), which takes Bluetooth with it: the keeper brings
+/// Bluetooth back on a thread of its own (`restore_bluetooth`).
+pub struct DeviceRadio;
+
+impl Radio for DeviceRadio {
+    fn link(&self) -> Result<Link> {
+        link()
+    }
+    fn bluetooth_staying_on(&self) -> bool {
+        #[cfg(feature = "kindle")]
+        return crate::platform::bluetooth::staying_on();
+        #[cfg(not(feature = "kindle"))]
+        false
+    }
+    fn set_wifi(&self, on: bool) -> Result<()> {
+        imp::set_enabled(on)
+    }
+    fn restore_bluetooth(&self) {
+        if let Err(e) = crate::platform::bluetooth::set_enabled(true) {
+            log::warn!("Bluetooth back on after Wi-Fi off: {e:#}");
+        }
+    }
 }
 
 /// Whether Wi-Fi can be used right now.
@@ -70,10 +100,8 @@ mod imp {
         super::address().is_some()
     }
 
+    /// Wi-Fi only: the keeper brings Bluetooth back after an off.
     pub fn set_enabled(on: bool) -> Result<()> {
-        // Turning Wi-Fi off is airplane mode (`wirelessEnable 0`), which takes
-        // Bluetooth with it, so note whether to bring that back.
-        let bluetooth = !on && crate::platform::bluetooth::staying_on();
         // Follow KOReader's kindleEnableWifi ordering: allow wireless before
         // enabling Wi-Fi, and disable Wi-Fi before disabling wireless.
         let properties = [("com.lab126.cmd", "wirelessEnable"), ("com.lab126.wifid", "enable")];
@@ -102,10 +130,6 @@ mod imp {
             while enabled().ok() != Some(on) && Instant::now() < deadline {
                 std::thread::sleep(SETTLE_POLL);
             }
-        }
-        // Even after a partial failure: airplane mode may have been set.
-        if bluetooth && let Err(e) = crate::platform::bluetooth::set_enabled(true) {
-            log::warn!("Bluetooth back on after Wi-Fi off: {e:#}");
         }
         result
     }
