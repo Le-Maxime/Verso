@@ -212,7 +212,9 @@ rather than stopping it:
   `com.lab126.wifid enable` (reversed when disabling), then polls `wifid` up to
   2 s because it applies asynchronously **(measured)**. Reads `wlan0` IP via
   `getifaddrs` so gateway-less networks work. After wake, Wi-Fi takes ~50–60 s
-  to reconnect **(measured)**.
+  to reconnect **(measured)**. `wifid enable 0` alone doesn't stay off while
+  `wirelessEnable` is 1: Wi-Fi is back on within 1 s (Verso running,
+  **measured**).
 - **Bluetooth:** `com.lab126.btfd`: `BTstate` 0 off / 1 on, `BTenable` `1:1` / `0:1`
   **(measured, PW6)**. `btfd` queues switches and reconnects remembered devices
   itself; turning off just after on took ~20 s, with `BTstate` still 1 meanwhile; requests
