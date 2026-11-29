@@ -6,9 +6,7 @@ mod keeper;
 #[cfg(test)]
 pub(crate) mod tests;
 
-#[allow(unused_imports)] // State: the drawer's and Settings' labels (Phase 3)
-pub use keeper::State;
-pub use keeper::{CONNECT_WAIT, Hold, Keeper, Radio, Status, Wait};
+pub use keeper::{CONNECT_WAIT, Hold, Keeper, Radio, State, Status, Wait};
 
 use anyhow::Result;
 
@@ -152,8 +150,9 @@ mod imp {
         Ok(())
     }
 
-    /// The simulator's computer is assumed to be online.
+    /// The simulator's computer is assumed to be online, unless
+    /// `VERSO_SIM_NO_NETWORK=1`: then Wi-Fi never joins a network.
     pub fn has_route() -> bool {
-        true
+        std::env::var_os("VERSO_SIM_NO_NETWORK").is_none_or(|v| v != "1")
     }
 }

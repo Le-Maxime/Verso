@@ -147,6 +147,8 @@ fn net(wifi: Option<bool>, running: bool) -> NetState {
         wifi,
         probing: false,
         wifi_pending: None,
+        wifi_auto: false,
+        wifi_manual: false,
         bluetooth: None,
         bluetooth_pending: None,
         ssh: status(running, wifi == Some(true)),
@@ -703,6 +705,9 @@ fn a_running_ssh_server_holds_wifi_in_automatic_mode() {
     let keeper = Arc::new(wifi::Keeper::new(ops.clone(), true));
     let (waker, _, _rx) = waker();
     let mut worker = DrawerWorker::new(ops.clone(), keeper.clone(), waker);
+    // The first reading first: before it, the hold's switch isn't pending yet.
+    worker.probe();
+    settle(&worker);
     worker.set_ssh(true, "verso".into());
     settle(&worker);
     assert!(keeper.held());
@@ -718,6 +723,44 @@ fn a_running_ssh_server_holds_wifi_in_automatic_mode() {
     settle(&worker);
     assert!(!keeper.held(), "stopping it lets go");
     assert_eq!(ops.calls(), ["ssh start verso", "wifi true", "wifi false", "wifi true", "ssh stop"]);
+}
+
+/// The Wi-Fi tile as the drawer shows the worker's state.
+fn wifi_tile(d: &mut TopDrawer, t: &Theme, worker: &DrawerWorker) -> (TileState, String) {
+    settle(worker);
+    d.set_net(t, worker.state(), Instant::now());
+    let view = d.tile_view(Tile::Wifi);
+    (view.0, view.3)
+}
+
+#[test]
+fn automatic_wifi_tile_shows_auto_and_taps_take_or_drop_the_manual_hold() {
+    let ops = Arc::new(FakeNet::new(false, false));
+    let keeper = Arc::new(wifi::Keeper::new(ops.clone(), true));
+    let (waker, _, _rx) = waker();
+    let mut worker = DrawerWorker::new(ops.clone(), keeper.clone(), waker);
+    worker.probe();
+    settle(&worker);
+    let (t, mut d) = drawer(worker.state());
+    let tile = |state, sub: &str| (state, sub.to_owned());
+    assert_eq!(wifi_tile(&mut d, &t, &worker), tile(TileState::Off, "Auto"));
+    // Off in Auto: a tap takes the manual hold; on that, a tap drops it.
+    assert_eq!(tap_tile(&mut d, Tile::Wifi), Some(DrawerEvent::Wifi(true)));
+    worker.set_wifi(true);
+    assert_eq!(wifi_tile(&mut d, &t, &worker), tile(TileState::On, "On"));
+    assert_eq!(tap_tile(&mut d, Tile::Wifi), Some(DrawerEvent::Wifi(false)));
+    worker.set_wifi(false);
+    assert_eq!(wifi_tile(&mut d, &t, &worker), tile(TileState::Off, "Auto"));
+    // On for a feature: still Auto, and a tap takes the manual hold.
+    let hold = keeper.hold("a lookup");
+    assert_eq!(wifi_tile(&mut d, &t, &worker), tile(TileState::On, "Auto"));
+    assert_eq!(tap_tile(&mut d, Tile::Wifi), Some(DrawerEvent::Wifi(true)));
+    worker.set_wifi(true);
+    assert_eq!(wifi_tile(&mut d, &t, &worker), tile(TileState::On, "On"));
+    worker.set_wifi(false);
+    assert_eq!(wifi_tile(&mut d, &t, &worker), tile(TileState::On, "Auto"), "the feature still holds it");
+    drop(hold);
+    assert_eq!(ops.calls(), ["wifi true", "wifi false", "wifi true"]);
 }
 
 #[test]

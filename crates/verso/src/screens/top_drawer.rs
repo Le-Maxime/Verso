@@ -234,6 +234,9 @@ pub struct NetState {
     pub probing: bool,
     /// Turning Wi-Fi on (true) or off.
     pub wifi_pending: Option<bool>,
+    /// Automatic Wi-Fi mode, and whether the reader's manual hold is on in it.
+    pub wifi_auto: bool,
+    pub wifi_manual: bool,
     /// Whether Bluetooth is on. None until a reading succeeds, so for good on
     /// a device without it.
     pub bluetooth: Option<bool>,
@@ -316,6 +319,8 @@ impl DrawerWorker {
             wifi: None,
             probing: false,
             wifi_pending: None,
+            wifi_auto: false,
+            wifi_manual: false,
             bluetooth: None,
             bluetooth_pending: None,
             ssh,
@@ -337,6 +342,7 @@ impl DrawerWorker {
         state.wifi = wifi.enabled();
         state.wifi_pending = state.wifi_pending.or(wifi.pending);
         state.probing |= wifi.state.is_none() && wifi.reading;
+        (state.wifi_auto, state.wifi_manual) = (wifi.auto, wifi.manual);
         state
     }
 
@@ -831,7 +837,10 @@ impl TopDrawer {
                 let (state, sub) = match (self.net.wifi_pending, self.net.wifi) {
                     (Some(true), _) => (TileState::Pending, "Turning on…"),
                     (Some(false), _) => (TileState::Pending, "Turning off…"),
+                    // Automatic mode: "On" only for the reader's own hold.
+                    (None, Some(true)) if self.net.wifi_auto && !self.net.wifi_manual => (TileState::On, "Auto"),
                     (None, Some(true)) => (TileState::On, "On"),
+                    (None, Some(false)) if self.net.wifi_auto => (TileState::Off, "Auto"),
                     (None, Some(false)) => (TileState::Off, "Off"),
                     (None, None) if self.net.probing => (TileState::Off, "Checking…"),
                     (None, None) => (TileState::Off, "Unknown"),
@@ -935,6 +944,8 @@ impl TopDrawer {
         match tile {
             Tile::Wifi if net.wifi_pending.is_some() => None,
             Tile::Wifi => match net.wifi {
+                // Automatic mode: take the manual hold, or drop it (back to Auto).
+                Some(_) if net.wifi_auto => Some(DrawerEvent::Wifi(!net.wifi_manual)),
                 Some(on) => Some(DrawerEvent::Wifi(!on)),
                 None if net.probing => None,
                 None => Some(DrawerEvent::Probe),

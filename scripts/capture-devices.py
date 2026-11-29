@@ -19,6 +19,9 @@ import sim
 
 OUT = sim.out_dir('devices')
 
+# Scenes whose Wi-Fi never joins a network (VERSO_SIM_NO_NETWORK).
+NO_NETWORK = {'wikipedia-connecting'}
+
 
 def scenes(s):
     """Per screen: (books folder, settings, steps, start screen)."""
@@ -85,7 +88,9 @@ def scenes(s):
         'wikipedia-languages': ('one', {'footer': False}, [*wikipedia, *language]),
         'wikipedia-list': ('one', {'footer': False}, [*wikipedia, *edit, '--text', 'mercury', '--edit', 'submit']),
         'wikipedia-miss': ('one', {'footer': False}, [*wikipedia, *edit, '--text', 'nothing', '--edit', 'submit']),
-        'wikipedia-offline': ('one', {'footer': False}, [*book, *offline, *wikipedia[len(book):]]),
+        # With Automatic Wi-Fi off, the tile turns Wi-Fi off; in Auto, a lookup turns it on.
+        'wikipedia-offline': ('one', {'footer': False, 'wifi_auto': False}, [*book, *offline, *wikipedia[len(book):]]),
+        'wikipedia-connecting': ('one', {'footer': False}, wikipedia),
         'wikipedia-closed': ('one', {'footer': False}, [*wikipedia, *close]),
         'lookup-page': ('one', {'footer': False}, book),
         'translate-first': ('one', {'footer': False}, translate),
@@ -103,6 +108,7 @@ def scenes(s):
         'passage': ('one', {'footer': False}, [*book, *drag(s.mm(6))]),
         'passage-long': ('one', {'footer': False}, [*book, *drag(s.mm(45))]),
         'settings': ('all', {}, [], 'settings'),
+        'settings-device': ('all', {}, sim.tap(sim.settings_tab_center(s.size, s.dpi, 3)), 'settings'),
     }
 
 
@@ -130,8 +136,8 @@ def main():
                              {'orientation': orientation, **settings},
                              {'dictionary-folders.json': {'version': 1, 'folders': []}})
             shutil.copytree(dictionaries / 'dictionaries', data / 'dictionaries')
-            sim.run(out, steps, data, books[folder], device=device, screen=screen[0] if screen else None,
-                    env=online)
+            env = {**online, **({'VERSO_SIM_NO_NETWORK': '1'} if name in NO_NETWORK else {})}
+            sim.run(out, steps, data, books[folder], device=device, screen=screen[0] if screen else None, env=env)
             made.setdefault(name, []).append(out)
     # Closing the card puts back the page exactly.
     for name in ['wikipedia-closed', 'translate-closed']:

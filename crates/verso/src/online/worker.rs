@@ -188,6 +188,14 @@ impl Service {
         self.auto_wifi().is_some_and(|k| k.status().state == Some(wifi::State::Connecting))
     }
 
+    /// Automatic mode: Wi-Fi is on and joining a network, with no switch to come.
+    pub fn wifi_joining(&self) -> bool {
+        self.auto_wifi().is_some_and(|k| {
+            let status = k.status();
+            status.state == Some(wifi::State::Connecting) && status.pending.is_none() && !status.reading
+        })
+    }
+
     /// Gets on the network: in Automatic mode a hold that waits for it,
     /// in slices so an obsolete request lets its thread go.
     fn reach(&self, job: &Job) -> Result<Option<Hold>, Error> {

@@ -121,6 +121,12 @@ def search_button_center(size, dpi):
     return exit_cx - exit_step - mm(9.0, dpi) - group_step - mm(9.0, dpi), mm(13.0, dpi) // 2
 
 
+def settings_tab_center(size, dpi, index):
+    """Tab `index` of Settings' five: Reading, Display, Library, Device, Advanced."""
+    margin = mm(5.0, dpi)
+    return margin + (index + 0.5) * (size[0] - 2 * margin) / 5, mm(13.0, dpi) + margin + mm(8.0, dpi) // 2
+
+
 def menu_point(size, dpi, anchor, count, index):
     """Item `index` of a `count`-item PopupMenu opened at `anchor` (column-major)."""
     w, h = size

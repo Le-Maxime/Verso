@@ -468,7 +468,6 @@ impl Keeper {
     }
 
     /// Turns Automatic mode on or off; Wi-Fi as it is becomes the reader's.
-    #[allow(dead_code)] // Settings → Device → Automatic Wi-Fi (Phase 3)
     pub fn set_auto(&self, auto: bool) {
         log::info!("Wi-Fi: Automatic mode {}", if auto { "on" } else { "off" });
         self.change(|core, now| core.set_auto(auto, now));

@@ -153,6 +153,12 @@ impl Tabs {
         self.waiting() && self.service.wifi_connecting()
     }
 
+    /// "Connecting to Wi-Fi…" shows while Wi-Fi joins a network, which can
+    /// take until the timeout.
+    pub fn joining(&self) -> bool {
+        self.connecting && self.waiting() && self.service.wifi_joining()
+    }
+
     pub fn current(&self) -> Tab {
         self.current
     }

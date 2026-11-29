@@ -4,8 +4,9 @@
 Run cargo build first. Outputs live in gitignored screenshots/top-drawer/.
 Coordinates assume the 1272 x 1696 simulator screen (turned for landscape)
 and the 600 x 800, 167 dpi small screen. The simulator reports an 82%
-battery; its Wi-Fi starts on, Bluetooth and SSH off, and its switches finish at once,
-so pending tiles are covered by unit tests, not here.
+battery; its Wi-Fi starts on (Auto: on until the grace ends), Bluetooth and SSH
+off, and its switches finish at once, so pending tiles are covered by unit
+tests, not here.
 """
 import sim
 
@@ -65,7 +66,10 @@ def main():
         # Portrait: Home, Library and a book.
         'portrait-home': ({}, P['swipe']),
         'portrait-home-battery': ({}, P['battery']),
-        'portrait-home-wifi-off': ({}, [*P['swipe'], *tap(P, 'wifi')]),
+        'portrait-home-wifi-off': ({'wifi_auto': False}, [*P['swipe'], *tap(P, 'wifi')]),
+        # Automatic Wi-Fi: the first tap holds it on, the second goes back to Auto (off).
+        'portrait-home-wifi-on': ({}, [*P['swipe'], *tap(P, 'wifi')]),
+        'portrait-home-wifi-auto': ({}, [*P['swipe'], *tap(P, 'wifi'), *tap(P, 'wifi')]),
         'portrait-home-bluetooth': ({}, [*P['swipe'], *tap(P, 'bluetooth')]),
         'portrait-home-ssh': ({}, [*P['swipe'], *tap(P, 'ssh')]),
         'portrait-library': ({}, [*P['library'], *P['swipe']]),

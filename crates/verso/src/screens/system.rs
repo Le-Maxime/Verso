@@ -322,6 +322,8 @@ pub struct SystemSettings {
     wifi_status: wifi::Status,
     wifi: Option<bool>,
     wifi_toggle: Toggle,
+    /// Settings → Device → Automatic Wi-Fi.
+    wifi_auto_toggle: Toggle,
     /// The switch to hand to the keeper once "Turning on/off…" is on screen.
     wifi_pending: Option<bool>,
     /// Opens Wi-Fi transfer, beside the Wi-Fi note.
@@ -441,7 +443,7 @@ impl SystemSettings {
         keeper.refresh();
         let wifi_status = keeper.status();
         let wifi = wifi_status.enabled();
-        let mut wifi_toggle = Toggle::new(wifi_status.pending.or(wifi).unwrap_or(false));
+        let mut wifi_toggle = Toggle::new(wifi_switch_on(&wifi_status));
         wifi_toggle.enabled = wifi.is_some();
         let updates = store.updates();
         let update_status = updates.status();
@@ -499,6 +501,7 @@ impl SystemSettings {
             wifi_status,
             wifi,
             wifi_toggle,
+            wifi_auto_toggle: Toggle::new(wifi_status.auto),
             wifi_pending: None,
             transfer: Button::new("Wi-Fi transfer", ButtonKind::Secondary),
             ssh,
@@ -976,8 +979,9 @@ impl SystemSettings {
         let was = self.wifi;
         self.wifi_status = status;
         self.wifi = status.enabled();
-        self.wifi_toggle.on = status.pending.or(self.wifi).unwrap_or(false);
+        self.wifi_toggle.on = self.wifi_pending.unwrap_or(wifi_switch_on(&status));
         self.wifi_toggle.enabled = self.wifi.is_some();
+        self.wifi_auto_toggle.on = status.auto;
         if self.wifi != was {
             self.read_ssh();
             self.ssh_recheck_until = self.ssh_read_at + SSH_RECHECK_FOR;
@@ -995,6 +999,9 @@ impl SystemSettings {
             (Some(true), _) => "Turning on…",
             (Some(false), _) => "Turning off…",
             (None, None) if self.wifi_status.reading => "Checking Wi-Fi…",
+            (None, Some(true)) if self.wifi_status.manual => "On until the Kindle sleeps, then Auto.",
+            (None, Some(true)) if self.wifi_status.auto => "Auto. On while something needs it.",
+            (None, Some(false)) if self.wifi_status.auto => "Auto. Off until something needs it.",
             (None, Some(true)) if self.ssh.running => "On. Turning Wi-Fi off also stops SSH.",
             (None, Some(true)) => "On. Uses networks saved in Kindle settings.",
             (None, Some(false)) => "Off. Turn on to use a saved Wi-Fi network.",
@@ -1100,6 +1107,9 @@ impl SystemSettings {
         let transfer_w = button_w(cx, &[&self.transfer.label], col.w);
         // The button clear of the switch above it, and of its touch area.
         note_beside(cx, &mut col, self.wifi_note(), &mut self.transfer, transfer_w, t.mm(2.5));
+        col.gap(t);
+        let auto = ("Automatic Wi-Fi", "Turns Wi-Fi on when something needs it and off 3 minutes later.");
+        col.y = switch_row(cx, &mut self.wifi_auto_toggle, auto, col.x, col.y, col.w) - t.mm(SECTION_GAP_MM);
         // Updates below in portrait (when up to date), or heading the right column in landscape.
         if !portrait {
             let mut right = Column::new(self.right, self.body);
@@ -1308,6 +1318,17 @@ impl SystemSettings {
             && let Some(on) = self.wifi_toggle.on_gesture(g)
         {
             self.wifi_pending = Some(on);
+        }
+        if self.wifi_pending.is_none()
+            && let Some(on) = self.wifi_auto_toggle.on_gesture(g)
+        {
+            if self.save(cx, "Automatic Wi-Fi", |s| s.wifi_auto = on) {
+                let keeper = self.store.wifi();
+                keeper.set_auto(on);
+                // SSH holds Wi-Fi in Automatic mode only.
+                keeper.keep(ssh::SSH_HOLD, self.ssh.running);
+            }
+            self.sync_wifi();
         }
         self.updates_gesture(g, cx);
         if let Some(PressEvent::Tap) = self.version_press.on_gesture(g, self.version) {
@@ -1596,6 +1617,12 @@ pub(super) fn draw_zones(cx: &mut DrawCx, page: Rect, zones: TapZones, corner: O
 }
 /// The shaded back zone in the tap-zone preview (an exact panel gray).
 const FILL_ZONE: u8 = 0xdd;
+
+/// The Wi-Fi switch: in Automatic mode the reader's own hold (Wi-Fi a
+/// feature turned on leaves it off), otherwise whether Wi-Fi is on.
+fn wifi_switch_on(status: &wifi::Status) -> bool {
+    if status.auto { status.manual } else { status.pending.or(status.enabled()).unwrap_or(false) }
+}
 
 /// The note under the SSH switch. `rechecking`: Wi-Fi is on but still
 /// connecting, and the row is waiting for it (see SSH_RECHECK).
@@ -2798,6 +2825,22 @@ mod tests {
         // Downloads has widened into that space.
         let Action::Push(other) = act(&mut s, &t, screen, entry) else { panic!("no screen") };
         assert_eq!(other.name(), "DownloadsScreen");
+    }
+
+    #[test]
+    fn automatic_wifi_switch_saves_the_mode_and_tells_the_keeper() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+        let mut s = SystemSettings::new(&t, screen, store.clone(), Waker::new(|| {}));
+        s.tab = Tab::Device;
+        draw(&mut s, &t, 1272, 1696);
+        assert!(s.wifi_auto_toggle.on && store.wifi().auto());
+        for on in [false, true] {
+            let rect = s.wifi_auto_toggle.rect();
+            tap(&mut s, &t, screen, rect);
+            assert_eq!((store.settings().wifi_auto, store.wifi().auto(), s.wifi_auto_toggle.on), (on, on, on));
+        }
     }
 
     #[test]

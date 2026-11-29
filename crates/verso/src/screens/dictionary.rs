@@ -802,7 +802,9 @@ impl Lookup {
         }
     }
     pub fn busy(&self) -> bool {
-        let waiting = if self.on_dictionary() { !self.complete || self.pending } else { self.tabs.waiting() };
+        // "Connecting to Wi-Fi…" is settled enough for a screenshot.
+        let online = self.tabs.waiting() && !self.tabs.joining();
+        let waiting = if self.on_dictionary() { !self.complete || self.pending } else { online };
         let laid_out = self.pages.is_some() || self.layout_error.is_some() || self.list.is_some();
         // Nothing is laid out under a picker.
         waiting || !laid_out && !self.picking() || self.paginating()
