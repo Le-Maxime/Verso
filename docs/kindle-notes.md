@@ -61,15 +61,17 @@ behaviour on other models is **(to verify)**.
   rotation), `hasEclipseWfm = 1`, `canHWInvert = 1`.
 - **Waveforms & completion:** monochrome uses `DU` (`Fast`), `GL16` (MTK) /
   non-flashing `GC16` (i.MX; `GL16` is from-white-only) (`Ui`), `REAGL` (`Page`)
-  `GLRC16`/`GCC16` with `CFA_DEFAULT` **(to verify)**. Dark mode (`hasEclipseWfm`)
-  defaults to Variant A (`DUNM` on MTK / `GLKW16` partial / `GCK16`, software
-  flip; PW6 turns `5.48/3.94 ms` P, `8.00/6.54 ms` L vs `5.58/4.03`, `7.61/6.48 ms`
-  light **(measured)**); `Display` picks the rendering per panel and `dark_full_updates` switches
-  live, guarding 8-bit driver night mode (`GRAYSCALE_8BIT_INVERTED`) across sleep and
-  crashes via `/tmp/verso-fb-grayscale`. Pictures send partial `GCK16`: the PW6
-  accepts it **(measured)**; only changed pixels flashing is **(to verify)**. Colorsoft `GLRCK16`/`GCCK16` (also partial), ghosting
-  and Amazon dark mode (`inverted_grayscale` only at 8 bpp) remain **(to verify)**.
-  Full flashes (~200–400 ms **(measured)**) await completion lazily before the next
+  `GLRC16`/`GCC16` with `CFA_DEFAULT` **(to verify)**.
+- **Dark waveforms need driver night mode on MT8110** (kernel `4.9.77`): with
+  the driver in day mode, `GLKW16`/`GCK16` settle on a white screen, while
+  `GRAYSCALE_8BIT_INVERTED` works (Basic 5 and PW5 tester reports). 8-bit mono
+  MTK therefore uses driver night; on the PW6, Amazon's dark mode is that same
+  flag (`2`, day is `1`), and Verso's switches, exit, sleep/wake and crash
+  restores work **(measured)**. Colorsoft and Oasis 3 stay on `Eclipse`
+  (software flip) **(to verify)**. Pictures send partial `GCK16`: the PW6
+  accepts it **(measured)**; only changed pixels flashing, Colorsoft
+  `GLRCK16`/`GCCK16` and ghosting are **(to verify)**.
+- Full flashes (~200–400 ms **(measured)**) await completion lazily before the next
   write, sleep or exit.
 - **ARM alignment gotcha (measured):** crengine's `alignas(16)` glyph-cache
   items crash on 8-byte `malloc` under NEON/Zig, so `crengine-sys/build.rs`

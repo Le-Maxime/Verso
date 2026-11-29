@@ -133,9 +133,17 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
   normal and colored text keeps its hue with inverted luma. Live switching defers
   `canvas.dark` and `App::frame()` up to 500 ms while `Reader` re-renders, then
   commits with one `Full` refresh. `DarkRefresh` (`dark_full_updates`,
-  `dark_pictures`) applies live in `plan_refresh` with the panel's `DarkRendering`; 8-bit
-  driver night mode engages only while dark, suspends before native sleep,
-  and records `/tmp/verso-fb-grayscale` so `verso.sh` restores it after a crash.
+  `dark_pictures`) applies live in `plan_refresh`.
+- **Dark rendering:** `Display` picks `DarkRendering` from the panel; it is not
+  a setting. 8-bit mono MTK with eclipse waveforms uses driver night mode
+  (`GRAYSCALE_8BIT_INVERTED`), color MTK and i.MX with them use `Eclipse`
+  (software flip), panels without them `Light`. Under driver night Verso owns
+  the grayscale flag (`GrayscaleFlag`): night while dark, day while light, even
+  if Amazon's dark mode was on. It puts the value found back at exit and before
+  native sleep; while the two differ, `/tmp/verso-fb-grayscale` holds it so
+  `verso.sh` restores it after a crash. Dark frames never get eclipse waveforms
+  until night mode is engaged: if the switch fails, they use `Light` (one
+  `warn` line), with no retry until Verso wants a different flag value.
 
 ### Frame comparison and refresh planning (`ui/damage.rs`, `app.rs`)
 
@@ -178,10 +186,10 @@ against the previous frame in **16×16 tiles**:
 | `Ui` | Menus, chrome, `fast_debt` cleanup, wake strip | `WFM_GL16` (MTK) / `WFM_GC16` (i.MX) | `WFM_GL16` | `WFM_GLKW16` | `WFM_GLKW16` | No |
 | `Page` | Reading page turns | `WFM_REAGL` | `WFM_GLRC16` | `WFM_GLKW16` | `WFM_GLRCK16` | No |
 | `Clean` | Pictures: image pages, library covers (grid paging, Home/Library, sort and view, scans, moves, selection results) | `WFM_GC16` | `WFM_GCC16` | `WFM_GCK16` | `WFM_GCCK16` | Light; dark per `dark_pictures` |
-| `Full` | Light chapter starts, periodic flash, wake, first frame, sleep cover, dark and variant switches, layout changes, drawer Refresh | `WFM_GC16` | `WFM_GCC16` | `WFM_GCK16` | `WFM_GCCK16` | Yes |
+| `Full` | Light chapter starts, periodic flash, wake, first frame, sleep cover, dark mode switches, layout changes, drawer Refresh | `WFM_GC16` | `WFM_GCC16` | `WFM_GCK16` | `WFM_GCCK16` | Yes |
 
-Eclipse modes gate on `has_eclipse_wfm` (falling back to light waveforms when
-absent). A dark `Clean` is partial by default (`Changed`), flashing with
+Eclipse modes gate on `has_eclipse_wfm` and the rendering (`Light` uses the
+light columns). A dark `Clean` is partial by default (`Changed`), flashing with
 `Full`, and planned as `Page` with `NoFlash`; `dark_full_updates` makes
 `WFM_GLKW16` flash. `FlashFence` gates on `Clean` and `Full`. Only `Full` is the whole-screen clean: `refresh_all(Full)`
 drops queued refreshes and fast debt.

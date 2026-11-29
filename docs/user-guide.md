@@ -418,13 +418,11 @@ Check automatically**), or on demand via **Check for updates**.
   folder previews, series numbers. The dark mode sheet has:
   - **Use dark mode:** the same switch as the top drawer's tile.
   - **Preset:** *Fewer flashes*, *Balanced* (default) or *Less ghosting*; sets
-    the next four rows. Your own mix shows as *Custom*.
+    the next three rows. Where the screen supports it, *Less ghosting* also
+    uses cleaner updates (more flicker). Your own mix shows as *Custom*.
   - **Full refresh** (*As light*, *Every 6*, *12*, *24* or *Never*) and **Flash
     chapter starts** (default Off). Text sheets never flash.
   - **Pictures and covers:** *No flash*, *Changed area* (default) or *Full flash*.
-  - **Updates** (where the screen supports it): *Fast* (default) or *Cleaner*
-    (more flicker, less ghosting).
-  - **Rendering** (for testing): *Eclipse* (default), *Driver night* or *REAGL*.
 - **Library:** library folders, dictionaries, KOReader bulk import.
 - **Device:** sleep screen (**Book cover** [default, falls back to Amazon when
   a book has no cover] or **Amazon**), Wi-Fi toggle, Wi-Fi transfer, updates.
