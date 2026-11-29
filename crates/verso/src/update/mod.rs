@@ -540,7 +540,7 @@ impl Updates {
             let installed = inner.installed.as_ref().and_then(Option::as_ref);
             let outcome = check::evaluate(&manifest, installed, &self.app, inner.state.newest_seen.as_ref())
                 .map_err(CheckError::Refused)?;
-            Ok((manifest.version, outcome))
+            Ok((manifest, outcome))
         });
         let mut inner = self.lock();
         manual |= inner.manual;
@@ -561,12 +561,13 @@ impl Updates {
                 inner.state.record_failure(e.plain(), now);
                 self.save(&inner.state);
             }
-            Ok((version, outcome)) => {
+            Ok((manifest, outcome)) => {
                 log::info!(
-                    "update check: release {version}, installed {current}: {outcome:?} in {:?}",
+                    "update check: release {}, installed {current}: {outcome:?} in {:?}",
+                    manifest.version,
                     started.elapsed()
                 );
-                inner.state.record_success(&version, outcome, &current, now);
+                inner.state.record_success(&manifest, outcome, &current, now);
                 self.save(&inner.state);
             }
         }
@@ -738,7 +739,7 @@ impl Updates {
                 Outcome::Available(offer) => Ok(offer.components.clone()),
             };
             // What the server says now is a check result like any other.
-            inner.state.record_success(&manifest.version, outcome, &current, now);
+            inner.state.record_success(&manifest, outcome, &current, now);
             self.save(&inner.state);
             inner.revision += 1;
             (result?, installed)

@@ -58,12 +58,6 @@ impl Staged {
     /// `installed` (None: nothing recorded, so nothing to remove).
     pub fn plan(manifest: &Manifest, ids: &[String], installed: Option<&Installed>) -> Self {
         let staged: Vec<&Component> = manifest.components.iter().filter(|c| ids.contains(&c.id)).collect();
-        let record = |c: &Component| InstalledComponent {
-            id: c.id.clone(),
-            hash: c.hash.clone(),
-            install: c.install.clone(),
-            files: c.files.iter().map(|f| f.path.clone()).collect(),
-        };
         // The new installed.json: staged components replace their old
         // records, in manifest order; the rest stay as they were.
         let old = installed.map_or(&[][..], |i| &i.components[..]);
@@ -76,16 +70,7 @@ impl Staged {
             }
         }
         components.extend(old.iter().filter(|o| manifest.component(&o.id).is_none()).cloned());
-        let owned_after: BTreeSet<String> =
-            components.iter().flat_map(|c| c.files.iter().map(move |f| format!("{}/{f}", c.install))).collect();
-        let remove = old
-            .iter()
-            .filter(|o| ids.contains(&o.id))
-            .flat_map(|o| o.files.iter().map(move |f| format!("{}/{f}", o.install)))
-            .filter(|path| is_safe_path(path) && !owned_after.contains(path))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let remove = removals(old.iter().filter(|o| ids.contains(&o.id)), &components);
         Staged {
             format: FORMAT,
             version: manifest.version.clone(),
@@ -94,6 +79,36 @@ impl Staged {
             remove,
             installed: Installed { format: FORMAT, version: manifest.version.clone(), dev: false, components },
         }
+    }
+
+    /// The record for installing the module `module` (an optional component
+    /// of the newest verified manifest, which `installed` is up to date
+    /// with: see `check::installable_module`). The release version stays
+    /// `installed`'s, and so does every other component's record.
+    pub fn install_module(manifest: &Manifest, module: &Component, installed: &Installed) -> Self {
+        let mut staged = Staged::plan(manifest, std::slice::from_ref(&module.id), Some(installed));
+        staged.version = installed.version.clone();
+        staged.installed.version = installed.version.clone();
+        staged.installed.dev = installed.dev;
+        staged
+    }
+
+    /// The record for removing the installed module `id`, or None when it
+    /// isn't installed: nothing is staged, its files that no other
+    /// component owns are moved aside, and its record is dropped. The
+    /// release version stays.
+    pub fn remove_module(installed: &Installed, id: &str) -> Option<Self> {
+        let gone = installed.component(id)?;
+        let mut after = installed.clone();
+        after.components.retain(|c| c.id != id);
+        Some(Staged {
+            format: FORMAT,
+            version: installed.version.clone(),
+            from: Some(installed.version.clone()),
+            components: Vec::new(),
+            remove: removals([gone], &after.components),
+            installed: after,
+        })
     }
 
     pub fn parse(bytes: &[u8]) -> Result<Self, crate::Error> {
@@ -153,6 +168,32 @@ impl Staged {
         write_synced(dir, STAGED_FILE, &json)?;
         sync_dir(dir)
     }
+}
+
+fn record(c: &Component) -> InstalledComponent {
+    InstalledComponent {
+        id: c.id.clone(),
+        hash: c.hash.clone(),
+        install: c.install.clone(),
+        files: c.files.iter().map(|f| f.path.clone()).collect(),
+    }
+}
+
+/// The files of `replaced` that no component of `after` owns, relative
+/// to the storage root, sorted and without repeats.
+fn removals<'a>(
+    replaced: impl IntoIterator<Item = &'a InstalledComponent>,
+    after: &[InstalledComponent],
+) -> Vec<String> {
+    let owned_after: BTreeSet<String> =
+        after.iter().flat_map(|c| c.files.iter().map(move |f| format!("{}/{f}", c.install))).collect();
+    replaced
+        .into_iter()
+        .flat_map(|o| o.files.iter().map(move |f| format!("{}/{f}", o.install)))
+        .filter(|path| is_safe_path(path) && !owned_after.contains(path))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 /// The plan format the launcher reads; it refuses others.
@@ -563,6 +604,57 @@ mod tests {
         assert!(fresh.remove.is_empty());
         assert_eq!(fresh.installed.components.len(), 5);
         assert!(fresh.plan_text().starts_with("verso-plan\t1\nversion\t0.3.0\ninstall\t"), "no from line");
+    }
+
+    #[test]
+    fn module_plans_keep_the_version_and_touch_only_the_module() {
+        let old = release(
+            "0.2.0",
+            vec![
+                comp("app", "verso", &["verso"]),
+                comp("fonts", "verso/fonts", &["A.ttf", "OFL.txt"]),
+                comp("wordforms-ru", "verso/wordforms", &["ru.vwf"]),
+            ],
+        );
+        let installed = Installed::from_manifest(&old, &["app", "wordforms-ru"], false);
+        // A newer release that adds an optional font pack sharing a folder
+        // and a licence file name with "fonts".
+        let mut new = release(
+            "0.2.1",
+            [old.components.clone(), vec![comp("fonts-serif", "verso/fonts/serif", &["OFL.txt", "S.ttf"])]].concat(),
+        );
+        new.components[3].required = false;
+        let add = Staged::install_module(&new, &new.components[3], &installed);
+        assert_eq!(
+            (add.version.to_string(), add.from.as_ref().map(ToString::to_string)),
+            ("0.2.0".into(), Some("0.2.0".into()))
+        );
+        assert_eq!(add.installed.version.to_string(), "0.2.0");
+        assert!(add.remove.is_empty());
+        assert_eq!(add.components.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["fonts-serif"]);
+        let ids: Vec<&str> = add.installed.components.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["app", "wordforms-ru", "fonts-serif"]);
+        for c in &installed.components {
+            assert_eq!(add.installed.component(&c.id), Some(c), "{} untouched", c.id);
+        }
+        assert!(add.plan_text().starts_with("verso-plan\t1\nversion\t0.2.0\nfrom\t0.2.0\ninstall\t"));
+
+        // Removing it again: only remove lines, and only its files.
+        let removed = Staged::remove_module(&add.installed, "fonts-serif").unwrap();
+        assert_eq!(
+            (removed.version.to_string(), removed.from.as_ref().map(ToString::to_string)),
+            ("0.2.0".into(), Some("0.2.0".into()))
+        );
+        assert!(removed.components.is_empty());
+        assert_eq!(removed.remove, ["verso/fonts/serif/OFL.txt", "verso/fonts/serif/S.ttf"]);
+        assert_eq!(removed.installed, installed);
+        assert_eq!(
+            removed.plan_text(),
+            "verso-plan\t1\nversion\t0.2.0\nfrom\t0.2.0\n\
+             remove\tverso/fonts/serif/OFL.txt\nremove\tverso/fonts/serif/S.ttf\n\
+             install\tverso/update/staged/installed.json\tverso/installed.json\n"
+        );
+        assert_eq!(Staged::remove_module(&installed, "fonts-serif"), None, "not installed");
     }
 
     fn ids_of(m: &Manifest) -> Vec<String> {

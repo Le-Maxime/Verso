@@ -1,7 +1,12 @@
 //! The update check's decisions, without the network: when an automatic
-//! check is due, what a verified manifest offers this device, and the saved
-//! result (`state.json`).
-use crate::{Installed, Manifest, Version};
+//! check is due, what a verified manifest offers this device, whether an
+//! optional module can be installed from it, and the saved result
+//! (`state.json`).
+//!
+//! A module (an optional component) installs only on a device that is up to
+//! date with the manifest, because archives exist only for the newest
+//! release; installing or removing one keeps the release version.
+use crate::{Component, Installed, Manifest, Version};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -41,6 +46,38 @@ pub struct State {
     /// that succeeds after this time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub postponed: Option<u64>,
+    /// The optional components of the last verified manifest, in manifest
+    /// order. Whether each is installed comes from `installed.json`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub modules: Vec<Module>,
+}
+
+/// An optional component a verified manifest offers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Module {
+    pub id: String,
+    pub description: String,
+    /// The archive's size in bytes.
+    pub download: u64,
+    /// Its files' total size once unpacked.
+    pub unpacked: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_app: Option<Version>,
+    /// The component's hash: an installed module with another one is out of date.
+    pub hash: String,
+}
+
+impl Module {
+    fn of(c: &Component) -> Self {
+        Module {
+            id: c.id.clone(),
+            description: c.description.clone(),
+            download: c.archive.size,
+            unpacked: c.files.iter().map(|f| f.size).sum(),
+            min_app: c.min_app.clone(),
+            hash: c.hash.clone(),
+        }
+    }
 }
 
 /// An update this device can install.
@@ -73,6 +110,18 @@ pub enum Refusal {
     Stale { offered: Version, seen: Version },
     /// A changed component needs an app newer than the one it would run with.
     NeedsNewerApp { component: String, min_app: Version },
+}
+
+/// Why a module can't be installed from a manifest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModuleRefusal {
+    /// The manifest has no optional component by that id.
+    Unknown,
+    /// It is installed already, at the manifest's hash.
+    Installed,
+    /// The device isn't up to date with the manifest, or the module needs a
+    /// newer app: "Update Verso first".
+    UpdateFirst,
 }
 
 impl fmt::Display for Refusal {
@@ -116,15 +165,11 @@ pub fn evaluate(
     {
         return Err(Refusal::Stale { offered: manifest.version.clone(), seen: seen.clone() });
     }
-    let changed: Vec<_> = manifest
-        .components
-        .iter()
-        .filter(|c| match installed.and_then(|i| i.component(&c.id)) {
-            Some(had) => had.hash != c.hash,
-            // Optional components are updated only once installed.
-            None => c.required,
-        })
-        .collect();
+    let changed = changed(manifest, installed);
+    // A release that changes only modules this device doesn't have.
+    if changed.is_empty() {
+        return Ok(Outcome::UpToDate);
+    }
     // Changed components are switched over together, so they run with the
     // new app if it is among them and with the running one otherwise.
     let app_after = if changed.iter().any(|c| c.id == APP) { &manifest.version } else { app };
@@ -141,16 +186,54 @@ pub fn evaluate(
     }))
 }
 
+/// The manifest's components that differ from `installed`: required ones
+/// (all of them when nothing is recorded) and installed optional ones.
+fn changed<'a>(manifest: &'a Manifest, installed: Option<&Installed>) -> Vec<&'a Component> {
+    manifest
+        .components
+        .iter()
+        .filter(|c| match installed.and_then(|i| i.component(&c.id)) {
+            Some(had) => had.hash != c.hash,
+            // Optional components are updated only once installed.
+            None => c.required,
+        })
+        .collect()
+}
+
+/// The module `id` of a verified `manifest`, if it can be installed:
+/// no component differs from `installed` and the module's `min_app` is at
+/// most `app`, the running app. The release versions don't matter: a
+/// release changing only modules this device doesn't have leaves it up to date.
+pub fn installable_module<'a>(
+    manifest: &'a Manifest,
+    installed: Option<&Installed>,
+    app: &Version,
+    id: &str,
+) -> Result<&'a Component, ModuleRefusal> {
+    let module = manifest.component(id).filter(|c| !c.required).ok_or(ModuleRefusal::Unknown)?;
+    if installed.and_then(|i| i.component(id)).is_some_and(|had| had.hash == module.hash) {
+        return Err(ModuleRefusal::Installed);
+    }
+    if installed.is_none()
+        || !changed(manifest, installed).is_empty()
+        || module.min_app.as_ref().is_some_and(|m| m > app)
+    {
+        return Err(ModuleRefusal::UpdateFirst);
+    }
+    Ok(module)
+}
+
 impl State {
     /// Records a verified manifest's outcome at `now`. Skipped versions at
     /// or below `current` (the installed release) are forgotten.
-    pub fn record_success(&mut self, manifest_version: &Version, outcome: Outcome, current: &Version, now: u64) {
+    pub fn record_success(&mut self, manifest: &Manifest, outcome: Outcome, current: &Version, now: u64) {
         self.checked = Some(now);
         self.attempted = Some(now);
         self.error = None;
-        if self.newest_seen.as_ref().is_none_or(|seen| manifest_version > seen) {
-            self.newest_seen = Some(manifest_version.clone());
+        if self.newest_seen.as_ref().is_none_or(|seen| manifest.version > *seen) {
+            self.newest_seen = Some(manifest.version.clone());
         }
+        self.modules = manifest.components.iter().filter(|c| !c.required).map(Module::of).collect();
         self.available = match outcome {
             Outcome::UpToDate => None,
             Outcome::Available(offer) => Some(offer),
@@ -316,6 +399,44 @@ mod tests {
     }
 
     #[test]
+    fn modules_install_only_on_a_device_up_to_date_with_the_release() {
+        let module =
+            |m: &mut Manifest, id: &str| m.components.iter_mut().find(|c| c.id == id).unwrap().required = false;
+        let old = release("0.2.0", &[("app", "1"), ("wordforms-ru", "1"), ("fonts-serif", "1")]);
+        let installed = Installed::from_manifest(&old, &["app", "wordforms-ru"], false);
+        // A release changing only a module this device doesn't have is no
+        // update, and its module can be installed.
+        let mut modules_only = release("0.2.1", &[("app", "1"), ("wordforms-ru", "1"), ("fonts-serif", "2")]);
+        module(&mut modules_only, "wordforms-ru");
+        module(&mut modules_only, "fonts-serif");
+        assert_eq!(evaluate(&modules_only, Some(&installed), &v("0.2.0"), None), Ok(Outcome::UpToDate));
+        let ok = |m: &Manifest, i: Option<&Installed>, id: &str| {
+            installable_module(m, i, &v("0.2.0"), id).map(|c| c.id.clone())
+        };
+        assert_eq!(ok(&modules_only, Some(&installed), "fonts-serif"), Ok("fonts-serif".into()));
+        assert_eq!(ok(&modules_only, Some(&installed), "wordforms-ru"), Err(ModuleRefusal::Installed));
+        assert_eq!(ok(&modules_only, Some(&installed), "app"), Err(ModuleRefusal::Unknown), "required");
+        assert_eq!(ok(&modules_only, Some(&installed), "nope"), Err(ModuleRefusal::Unknown));
+        assert_eq!(ok(&modules_only, None, "fonts-serif"), Err(ModuleRefusal::UpdateFirst), "nothing recorded");
+        // Update first: a required component differs…
+        let mut new_app = release("0.3.0", &[("app", "2"), ("wordforms-ru", "1"), ("fonts-serif", "2")]);
+        module(&mut new_app, "wordforms-ru");
+        module(&mut new_app, "fonts-serif");
+        assert_eq!(ok(&new_app, Some(&installed), "fonts-serif"), Err(ModuleRefusal::UpdateFirst));
+        // …or an installed module does…
+        let mut new_data = release("0.3.0", &[("app", "1"), ("wordforms-ru", "2"), ("fonts-serif", "2")]);
+        module(&mut new_data, "wordforms-ru");
+        module(&mut new_data, "fonts-serif");
+        assert_eq!(ok(&new_data, Some(&installed), "fonts-serif"), Err(ModuleRefusal::UpdateFirst));
+        // …or the module needs a newer app than the running one.
+        let mut newer = modules_only.clone();
+        newer.components[2].min_app = Some(v("0.2.1"));
+        assert_eq!(ok(&newer, Some(&installed), "fonts-serif"), Err(ModuleRefusal::UpdateFirst));
+        newer.components[2].min_app = Some(v("0.2.0"));
+        assert!(ok(&newer, Some(&installed), "fonts-serif").is_ok());
+    }
+
+    #[test]
     fn refuses_downgrades_and_replays() {
         let m = |version: &str| release(version, &[("app", version)]);
         let installed = installed_from(&m("0.3.0"));
@@ -366,7 +487,7 @@ mod tests {
         let check = |state: &mut State, version: &str| {
             let manifest = m(version);
             let outcome = evaluate(&manifest, None, &installed, state.newest_seen.as_ref()).unwrap();
-            state.record_success(&manifest.version, outcome, &installed, 1000);
+            state.record_success(&manifest, outcome, &installed, 1000);
         };
         check(&mut state, "0.3.0");
         assert_eq!(state.notice(&installed).unwrap().version, v("0.3.0"));
@@ -380,7 +501,7 @@ mod tests {
         assert_eq!(state.notice(&installed).unwrap().version, v("0.3.1"));
         // Once a newer release is installed, old skips are forgotten.
         let manifest = m("0.3.1");
-        state.record_success(&manifest.version, Outcome::UpToDate, &v("0.3.1"), 2000);
+        state.record_success(&manifest, Outcome::UpToDate, &v("0.3.1"), 2000);
         assert!(state.skipped.is_empty());
         assert!(state.notice(&v("0.3.1")).is_none());
     }
@@ -392,7 +513,7 @@ mod tests {
         let mut state = State::default();
         let check = |state: &mut State, now: u64| {
             let outcome = evaluate(&manifest, None, &installed, state.newest_seen.as_ref()).unwrap();
-            state.record_success(&manifest.version, outcome, &installed, now);
+            state.record_success(&manifest, outcome, &installed, now);
         };
         check(&mut state, 1000);
         state.postpone(1500);
@@ -417,14 +538,14 @@ mod tests {
         let manifest = release("0.3.0", &[("app", "2")]);
         let mut state = State::default();
         let outcome = evaluate(&manifest, None, &installed, None).unwrap();
-        state.record_success(&manifest.version, outcome, &installed, 1000);
+        state.record_success(&manifest, outcome, &installed, 1000);
         state.record_failure("Couldn't reach the update server.".into(), 5000);
         assert_eq!((state.checked, state.attempted), (Some(1000), Some(5000)));
         assert!(state.error.is_some());
         assert_eq!(state.notice(&installed).unwrap().version, v("0.3.0"));
         // Installed since: no notice even before the next check.
         assert!(state.notice(&v("0.3.0")).is_none());
-        state.record_success(&manifest.version, Outcome::UpToDate, &v("0.3.0"), 9000);
+        state.record_success(&manifest, Outcome::UpToDate, &v("0.3.0"), 9000);
         assert_eq!(state.error, None);
         assert_eq!(state.newest_seen, Some(v("0.3.0")));
     }
@@ -436,6 +557,23 @@ mod tests {
         let json = serde_json::to_vec(&state).unwrap();
         assert_eq!(State::parse(&json).unwrap(), state);
         assert_eq!(State::parse(b"{}").unwrap(), State::default());
+        // A check fills the module list from the manifest's optional components.
+        let mut m = release("0.3.0", &[("app", "2"), ("fonts-serif", "1")]);
+        m.components[1].required = false;
+        m.components[1].description = "Serif fonts".into();
+        m.components[1].min_app = Some(v("0.3.0"));
+        state.record_success(&m, Outcome::UpToDate, &v("0.3.0"), 10);
+        let modules = &state.modules;
+        assert_eq!(modules.len(), 1);
+        assert_eq!(
+            (modules[0].id.as_str(), modules[0].description.as_str(), modules[0].download, modules[0].unpacked),
+            ("fonts-serif", "Serif fonts", 200, 12000)
+        );
+        assert_eq!((&modules[0].min_app, &modules[0].hash), (&Some(v("0.3.0")), &m.components[1].hash));
+        assert_eq!(State::parse(&serde_json::to_vec(&state).unwrap()).unwrap(), state);
+        // A state.json from before modules: an empty list.
+        let old = br#"{"checked":5,"attempted":5,"newest_seen":"0.2.0","skipped":["0.1.0"]}"#;
+        assert!(State::parse(old).unwrap().modules.is_empty());
         assert_eq!(State::parse(br#"{"checked":5,"future":true}"#).unwrap().checked, Some(5));
         assert!(State::parse(b"{broken").is_err());
     }
