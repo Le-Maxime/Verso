@@ -35,15 +35,15 @@ pub enum ImportPhase {
     Highlights,
 }
 
-/// KOReader's folder: `$VERSO_KOREADER` (for development), else its
-/// folder on the Kindle. The simulator has none by default.
-pub fn koreader_dir() -> PathBuf {
-    std::env::var_os("VERSO_KOREADER").map_or_else(|| PathBuf::from("/mnt/us/koreader"), PathBuf::from)
+/// KOReader's folder: `$VERSO_KOREADER` (for development), else where the
+/// device keeps it. The simulator has none by default.
+pub fn koreader_dir() -> Option<PathBuf> {
+    std::env::var_os("VERSO_KOREADER").map(PathBuf::from).or_else(|| crate::platform::storage::paths().koreader.clone())
 }
 
 /// KOReader's `history.lua`.
-pub fn history_path() -> PathBuf {
-    koreader_dir().join("history.lua")
+pub fn history_path() -> Option<PathBuf> {
+    koreader_dir().map(|k| k.join("history.lua"))
 }
 
 /// What the scan found, as the sheet shows it before *Import*.
@@ -389,7 +389,9 @@ impl Job {
                 }
             };
             let cancelled = || cancel.load(Ordering::Relaxed);
-            if let Some(scan) = scan(store, &index, &history_path(), open.as_deref(), &cancelled, &mut report) {
+            if let Some(scan) =
+                scan(store, &index, &history_path().unwrap_or_default(), open.as_deref(), &cancelled, &mut report)
+            {
                 tx.send(Event::Scanned(Box::new(scan)));
             }
         })

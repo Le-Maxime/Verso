@@ -1,6 +1,6 @@
 //! What Wi-Fi transfer needs from the device: Wi-Fi, staying awake, the
-//! firewall, the address and the `verso.local` responder. The Kindle uses the
-//! platform's; the simulator and tests fake them.
+//! firewall, the address and the `verso.local` responder. The device uses
+//! the platform's; the simulator and tests fake them.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -43,7 +43,7 @@ pub struct Device {
     pub markers: PathBuf,
     /// Free space is reported for this folder.
     pub storage: PathBuf,
-    /// The Files tab's root: `/mnt/us` on the Kindle, a test folder in the
+    /// The Files tab's root: the device's user storage, a test folder in the
     /// simulator (never `/`).
     pub files_root: PathBuf,
     /// Reads available bytes on the filesystem containing the given folder.
@@ -63,12 +63,12 @@ pub struct Device {
 }
 
 impl Device {
-    /// This device: the Kindle, or the desktop simulator.
+    /// This device, or the desktop simulator. `storage`: Verso's data
+    /// folder, where the device has no user storage.
     pub fn current(storage: PathBuf) -> Device {
         #[cfg(feature = "kindle")]
         {
-            let _ = storage;
-            kindle()
+            device(storage)
         }
         #[cfg(not(feature = "kindle"))]
         simulator(storage, &std::env::var("VERSO_SIM_TRANSFER").unwrap_or_default())
@@ -76,9 +76,11 @@ impl Device {
 }
 
 #[cfg(feature = "kindle")]
-fn kindle() -> Device {
+fn device(data: PathBuf) -> Device {
     use crate::platform::{awake, firewall, mdns, wifi};
     const PORT: u16 = 80;
+    let paths = crate::platform::storage::paths();
+    let storage = paths.storage.clone().unwrap_or(data);
     Device {
         wifi_enabled: Box::new(wifi::enabled),
         set_wifi: Box::new(wifi::set_enabled),
@@ -92,9 +94,9 @@ fn kindle() -> Device {
         hostname: Box::new(mdns::hostname),
         listen: SocketAddr::from((Ipv4Addr::UNSPECIFIED, PORT)),
         local_names: Vec::new(),
-        markers: PathBuf::from("/tmp"),
-        storage: PathBuf::from("/mnt/us"),
-        files_root: PathBuf::from("/mnt/us"),
+        markers: paths.temp.clone(),
+        files_root: storage.clone(),
+        storage,
         free_space: Arc::new(crate::update::download::free_space),
         network_wait: NETWORK_WAIT,
         idle: IDLE,
@@ -153,7 +155,7 @@ pub fn simulator(storage: PathBuf, options: &str) -> Device {
         hostname: Box::new(move || kindle_like.then(|| verso_mdns::DEFAULT_LABEL.to_owned())),
         listen: SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
         local_names: vec!["127.0.0.1".into(), "localhost".into()],
-        markers: std::env::temp_dir().join("verso-simulator"),
+        markers: crate::platform::storage::paths().temp.clone(),
         storage,
         files_root: super::files::simulator_root(),
         free_space: Arc::new(crate::update::download::free_space),

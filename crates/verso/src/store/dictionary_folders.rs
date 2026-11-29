@@ -10,8 +10,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// KOReader's standard StarDict folder, the Kindle default and the Settings preset.
-pub const KOREADER_DICTIONARY_FOLDER: &str = "/mnt/us/koreader/data/dict";
 pub const MAX_DICTIONARY_FOLDERS: usize = 64;
 const VERSION: u32 = 1;
 const MAX_BYTES: u64 = 64 * 1024;
@@ -36,15 +34,14 @@ pub struct DictionaryFolders {
     pub error: Option<String>,
 }
 
+/// KOReader's standard StarDict folder, the default and the Settings preset;
+/// None where the device has no KOReader.
+pub fn koreader_dictionary_folder() -> Option<PathBuf> {
+    crate::platform::storage::paths().koreader.as_ref().map(|k| k.join("data/dict"))
+}
+
 pub fn default_dictionary_folders() -> Vec<PathBuf> {
-    #[cfg(feature = "kindle")]
-    {
-        vec![PathBuf::from(KOREADER_DICTIONARY_FOLDER)]
-    }
-    #[cfg(feature = "desktop")]
-    {
-        Vec::new()
-    }
+    koreader_dictionary_folder().into_iter().collect()
 }
 
 impl Store {
@@ -154,7 +151,7 @@ mod tests {
         root
     }
     fn kindle() -> Vec<PathBuf> {
-        vec![PathBuf::from(KOREADER_DICTIONARY_FOLDER)]
+        vec![PathBuf::from("/mnt/us/koreader/data/dict")]
     }
 
     #[test]

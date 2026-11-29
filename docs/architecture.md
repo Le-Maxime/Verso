@@ -47,7 +47,10 @@ while keeping `verso`, `crengine-sys`, `tiny-skia`, `image`, codec crates and
 ```
 
 Only `platform/` knows which device it runs on. Everything above uses physical
-units (`mm`/`pt` converted via `Theme::for_dpi`) and `Platform`.
+units (`mm`/`pt` converted via `Theme::for_dpi`) and `Platform`. Device folders
+come from `platform::storage::paths()` and the device's name in text from
+`platform::DEVICE_NAME` (the Wi-Fi page writes `{{DEVICE}}`); don't hardcode
+`/mnt/us` or add `cfg(feature = "kindle")` above `platform/`.
 
 ### Event loop (`crates/verso/src/main.rs`)
 

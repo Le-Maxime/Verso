@@ -22,7 +22,7 @@ pub use crate::platform::{DarkPictures, DarkRefresh, DarkRendering, Orientation}
 pub use crate::reader::TapZones;
 use anyhow::{Context, Result};
 pub use dictionary_folders::{
-    KOREADER_DICTIONARY_FOLDER, MAX_DICTIONARY_FOLDERS, default_dictionary_folders, find_dictionary_folder,
+    MAX_DICTIONARY_FOLDERS, default_dictionary_folders, find_dictionary_folder, koreader_dictionary_folder,
     with_dictionary_folder, without_dictionary_folder,
 };
 use serde::{Deserialize, Serialize};
@@ -296,31 +296,9 @@ pub struct Store {
 }
 impl Store {
     pub fn new() -> Self {
-        let root = std::env::var_os("VERSO_DATA").map(PathBuf::from).unwrap_or_else(|| {
-            #[cfg(feature = "kindle")]
-            {
-                PathBuf::from("/mnt/us/verso/data")
-            }
-            #[cfg(feature = "desktop")]
-            {
-                std::env::var_os("XDG_DATA_HOME")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"))
-                    .join("verso")
-            }
-        });
-        // Installed next to the fonts on the Kindle; the simulator uses the
-        // packs `scripts/build-wordforms.sh` writes.
-        let wordforms = std::env::var_os("VERSO_WORDFORMS").map(PathBuf::from).unwrap_or_else(|| {
-            #[cfg(feature = "kindle")]
-            {
-                PathBuf::from("/mnt/us/verso/wordforms")
-            }
-            #[cfg(feature = "desktop")]
-            {
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/wordforms")
-            }
-        });
+        let paths = crate::platform::storage::paths();
+        let root = std::env::var_os("VERSO_DATA").map_or_else(|| paths.data.clone(), PathBuf::from);
+        let wordforms = std::env::var_os("VERSO_WORDFORMS").map_or_else(|| paths.wordforms.clone(), PathBuf::from);
         Self {
             root,
             wordforms,
@@ -902,38 +880,10 @@ pub(crate) fn batch_sync_count() -> usize {
 }
 
 /// Flushes dirty data written to `dir` before a multi-file batch rename.
-/// On Kindle, `syncfs(fd)` on FUSE is a no-op on Linux < 5.13 (PW4 4.1, Oasis 3 /
-/// PW5 4.9) and whenever Amazon's FUSE daemon omits `FUSE_SYNCFS`, so `sync(2)`
-/// flushes the backing filesystem. On Linux desktop, `syncfs(dir)` avoids syncing
-/// unrelated host disks.
 fn sync_batch_data(dir: &Path) -> Result<()> {
     #[cfg(test)]
     BATCH_SYNCS.with(|n| n.set(n.get() + 1));
-
-    #[cfg(feature = "kindle")]
-    {
-        let _ = dir;
-        // SAFETY: sync(2) takes no arguments and cannot fail.
-        unsafe { libc::sync() };
-        Ok(())
-    }
-    #[cfg(all(feature = "desktop", target_os = "linux"))]
-    {
-        use std::os::fd::AsRawFd;
-        let folder = std::fs::File::open(dir)?;
-        // SAFETY: folder is a valid open file descriptor for the duration of the call.
-        if unsafe { libc::syncfs(folder.as_raw_fd()) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        Ok(())
-    }
-    #[cfg(all(feature = "desktop", not(target_os = "linux")))]
-    {
-        let _ = dir;
-        // SAFETY: sync(2) takes no arguments and cannot fail.
-        unsafe { libc::sync() };
-        Ok(())
-    }
+    crate::platform::storage::sync_storage(dir)
 }
 
 /// Every record under the data folder is written here (or by `atomic` /
@@ -1086,28 +1036,13 @@ fn atomic_batch_with_progress(
     }
     (written, rename_error)
 }
-/// The Kindle's user storage, `/mnt/us`. On the desktop
-/// `$VERSO_STORAGE` stands in for it when set (setup walks it for books and
-/// takes the default folder from it); None otherwise.
+/// The user's storage (`platform::storage::DevicePaths::storage`).
 pub fn storage_root() -> Option<PathBuf> {
-    #[cfg(feature = "kindle")]
-    {
-        Some(PathBuf::from("/mnt/us"))
-    }
-    #[cfg(feature = "desktop")]
-    {
-        std::env::var_os("VERSO_STORAGE").map(PathBuf::from)
-    }
+    crate::platform::storage::paths().storage.clone()
 }
 /// Every Kindle has `documents`; setup finds the other folders with books.
 pub fn default_library_folders() -> Vec<PathBuf> {
-    match storage_root() {
-        Some(root) => vec![root.join("documents")],
-        #[cfg(feature = "desktop")]
-        None => vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testbooks")],
-        #[cfg(feature = "kindle")]
-        None => Vec::new(),
-    }
+    crate::platform::storage::paths().library_folders.clone()
 }
 
 impl BookState {

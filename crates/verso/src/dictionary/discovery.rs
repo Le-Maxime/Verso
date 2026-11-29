@@ -57,7 +57,7 @@ impl Source {
     pub fn label(&self) -> String {
         if self.native {
             "Verso".into()
-        } else if self.root == Path::new(crate::store::KOREADER_DICTIONARY_FOLDER) {
+        } else if crate::store::koreader_dictionary_folder().is_some_and(|k| k == self.root) {
             "KOReader".into()
         } else {
             self.root.display().to_string()

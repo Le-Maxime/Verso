@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::geom::Rect;
 use crate::gfx::HAlign;
+use crate::platform::DEVICE_NAME;
 use crate::screens::{Action, EventCx, Screen};
 use crate::store::{Store, with_folder};
 use crate::ui::gesture::Gesture;
@@ -12,35 +13,12 @@ use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, List, ListEvent, Pager, PagerEvent, Row, TopBar};
 
-/// Browsing never goes above this folder.
-pub fn browse_root() -> PathBuf {
-    #[cfg(feature = "kindle")]
-    {
-        PathBuf::from("/mnt/us")
-    }
-    #[cfg(feature = "desktop")]
-    {
-        PathBuf::from("/")
-    }
-}
-
-/// Where browsing starts.
-fn browse_start() -> PathBuf {
-    #[cfg(feature = "kindle")]
-    {
-        browse_root()
-    }
-    #[cfg(feature = "desktop")]
-    {
-        std::env::var_os("HOME").map_or_else(browse_root, PathBuf::from)
-    }
-}
-
-/// A folder as people know it: relative to the Kindle's storage
+/// A folder as people know it: relative to the device's storage
 /// ("documents/Tolkien"), or with `~` for the desktop home folder.
 pub fn display_folder(path: &Path) -> String {
-    // On the desktop, `VERSO_STORAGE` plays the Kindle's storage.
-    let base: Option<(PathBuf, &str)> = crate::store::storage_root().map(|root| (root, "Kindle storage"));
+    // On the desktop, `VERSO_STORAGE` plays the device's storage.
+    let storage = format!("{DEVICE_NAME} storage");
+    let base: Option<(PathBuf, &str)> = crate::store::storage_root().map(|root| (root, storage.as_str()));
     #[cfg(feature = "desktop")]
     let base = base.or_else(|| std::env::var_os("HOME").map(|home| (PathBuf::from(home), "~")));
     display_relative(path, base.as_ref().map(|(p, name)| (p.as_path(), *name)))
@@ -140,7 +118,8 @@ impl FolderPicker {
 
     /// Adds the chosen folder through `target`.
     pub fn with_target(t: &Theme, screen: Rect, target: Box<dyn FolderTarget>) -> Self {
-        Self::at(t, screen, target, browse_root(), browse_start())
+        let paths = crate::platform::storage::paths();
+        Self::at(t, screen, target, paths.browse_root.clone(), paths.browse_start.clone())
     }
 
     pub(crate) fn at(t: &Theme, screen: Rect, target: Box<dyn FolderTarget>, root: PathBuf, start: PathBuf) -> Self {

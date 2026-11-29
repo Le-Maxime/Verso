@@ -14,7 +14,7 @@ use crate::screens::books::Details;
 use crate::screens::folders::{FolderPicker, FolderTarget, display_folder};
 use crate::screens::{Action, EventCx, Screen};
 use crate::store::{
-    KOREADER_DICTIONARY_FOLDER, MAX_DICTIONARY_FOLDERS, Store, find_dictionary_folder, with_dictionary_folder,
+    MAX_DICTIONARY_FOLDERS, Store, find_dictionary_folder, koreader_dictionary_folder, with_dictionary_folder,
     without_dictionary_folder,
 };
 use crate::ui::gesture::Gesture;
@@ -22,22 +22,11 @@ use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, IconButton, Pager, PagerEvent, TopBar};
 
-/// The folder offered as **Add KOReader folder** when it isn't configured.
-fn koreader_preset() -> Option<PathBuf> {
-    #[cfg(feature = "kindle")]
-    {
-        Some(PathBuf::from(KOREADER_DICTIONARY_FOLDER))
-    }
-    #[cfg(feature = "desktop")]
-    {
-        None
-    }
-}
-
 /// A short name for a configured folder: **KOReader** for its standard
-/// folder, otherwise the folder's own name (rows show the path below it).
-fn folder_label(folder: &Path) -> String {
-    if folder == Path::new(KOREADER_DICTIONARY_FOLDER) {
+/// folder (`preset`), otherwise the folder's own name (rows show the path
+/// below it).
+fn folder_label(folder: &Path, preset: Option<&Path>) -> String {
+    if preset == Some(folder) {
         "KOReader".into()
     } else {
         folder.file_name().map_or_else(|| display_folder(folder), |n| n.to_string_lossy().into_owned())
@@ -55,6 +44,7 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 struct DictionaryTarget {
     store: Store,
     folders: Vec<PathBuf>,
+    preset: Option<PathBuf>,
 }
 impl DictionaryTarget {
     /// Why `folder` can't be added, if it can't.
@@ -63,7 +53,10 @@ impl DictionaryTarget {
             return Some("This is Verso’s dictionary folder, which is always included.".into());
         }
         if let Some(i) = find_dictionary_folder(&self.folders, folder) {
-            return Some(format!("Already in your dictionary folders as “{}”.", folder_label(&self.folders[i])));
+            return Some(format!(
+                "Already in your dictionary folders as “{}”.",
+                folder_label(&self.folders[i], self.preset.as_deref())
+            ));
         }
         (self.folders.len() >= MAX_DICTIONARY_FOLDERS)
             .then(|| format!("Verso can search at most {MAX_DICTIONARY_FOLDERS} folders. Remove one first."))
@@ -88,7 +81,7 @@ impl FolderTarget for DictionaryTarget {
         match self.store.save_dictionary_folders(&folders) {
             Ok(()) => {
                 self.folders = folders;
-                Ok(format!("Added {}", folder_label(folder)))
+                Ok(format!("Added {}", folder_label(folder, self.preset.as_deref())))
             }
             Err(e) => {
                 log::error!("saving dictionary folders: {e:#}");
@@ -111,6 +104,7 @@ pub struct DictionaryFolders {
     config_error: Option<String>,
     /// `Store::dictionary_folder_saves` when `folders` was read.
     saves_seen: u64,
+    /// The folder offered as **Add KOReader folder** when it isn't configured.
     preset: Option<PathBuf>,
     /// From the last catalog, until the next one arrives.
     sources: Vec<Source>,
@@ -146,7 +140,7 @@ impl DictionaryFolders {
             folders: Vec::new(),
             config_error: None,
             saves_seen: 0,
-            preset: koreader_preset(),
+            preset: koreader_dictionary_folder(),
             sources: Vec::new(),
             dictionaries: Vec::new(),
             removes: Vec::new(),
@@ -245,7 +239,7 @@ impl DictionaryFolders {
     }
 
     fn label(&self, row: usize) -> String {
-        if row == 0 { "Verso".into() } else { folder_label(&self.folders[row - 1]) }
+        if row == 0 { "Verso".into() } else { folder_label(&self.folders[row - 1], self.preset.as_deref()) }
     }
 
     /// The catalog's source for a row, once a catalog for this list arrived.
@@ -375,7 +369,7 @@ impl DictionaryFolders {
     fn remove(&mut self, index: usize, cx: &mut EventCx) {
         let folder = self.folders[index].clone();
         let folders = without_dictionary_folder(&self.folders, &folder);
-        self.save(folders, format!("Removed {}", folder_label(&folder)), cx);
+        self.save(folders, format!("Removed {}", folder_label(&folder, self.preset.as_deref())), cx);
     }
 
     fn restore_preset(&mut self, cx: &mut EventCx) {
@@ -390,7 +384,11 @@ impl DictionaryFolders {
     }
 
     fn target(&self) -> Box<dyn FolderTarget> {
-        Box::new(DictionaryTarget { store: self.store.clone(), folders: self.folders.clone() })
+        Box::new(DictionaryTarget {
+            store: self.store.clone(),
+            folders: self.folders.clone(),
+            preset: self.preset.clone(),
+        })
     }
 
     fn rescan(&mut self) {
@@ -522,6 +520,8 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
     static NEXT: AtomicU64 = AtomicU64::new(0);
+    /// KOReader's folder on a Kindle, as the preset.
+    const KOREADER: &str = "/mnt/us/koreader/data/dict";
 
     struct Fixture {
         root: PathBuf,
@@ -543,7 +543,7 @@ mod tests {
         }
         fn screen(&self) -> DictionaryFolders {
             let mut s = DictionaryFolders::new(&self.theme, self.screen, self.store.clone(), Waker::new(|| {}));
-            s.preset = Some(PathBuf::from(KOREADER_DICTIONARY_FOLDER));
+            s.preset = Some(PathBuf::from(KOREADER));
             s.layout(&self.theme);
             s
         }
@@ -690,11 +690,11 @@ mod tests {
         assert!(s.preset_offered());
         let (_, toast) = with_cx(&f.theme, |cx| s.restore_preset(cx));
         assert_eq!(toast.as_deref(), Some("Added KOReader"));
-        assert_eq!(f.on_disk(), vec![PathBuf::from(KOREADER_DICTIONARY_FOLDER)]);
+        assert_eq!(f.on_disk(), vec![PathBuf::from(KOREADER)]);
         assert!(!s.preset_offered());
         assert_eq!(s.label(1), "KOReader");
         wait(&mut s);
-        if !Path::new(KOREADER_DICTIONARY_FOLDER).exists() {
+        if !Path::new(KOREADER).exists() {
             assert!(s.status(1).starts_with("Not installed · "));
         }
         with_cx(&f.theme, |cx| s.remove(0, cx));

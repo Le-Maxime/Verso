@@ -190,7 +190,7 @@ pub struct SetupScreen {
 
 impl SetupScreen {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker, note: Option<String>) -> Self {
-        let koreader = crate::koreader::bulk::koreader_dir().is_dir();
+        let koreader = crate::koreader::bulk::koreader_dir().is_some_and(|k| k.is_dir());
         Self::build(t, screen, store, waker, note, koreader)
     }
 
@@ -435,7 +435,9 @@ impl SetupScreen {
         discovery::Sources {
             fixed,
             root: if overridden { None } else { crate::store::storage_root() },
-            koreader_settings: (!overridden).then(|| crate::koreader::bulk::koreader_dir().join("settings.reader.lua")),
+            koreader_settings: crate::koreader::bulk::koreader_dir()
+                .filter(|_| !overridden)
+                .map(|k| k.join("settings.reader.lua")),
         }
     }
 

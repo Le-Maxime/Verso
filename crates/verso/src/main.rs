@@ -407,7 +407,7 @@ fn run() -> Result<i32> {
     let mut perf = perf::SessionPerf::default();
     // When the last finger lifted: a page turn is timed from there.
     let mut last_release: Option<Instant> = None;
-    let mut watch = frame_watch::FrameWatch::new(cfg!(feature = "kindle"));
+    let mut watch = frame_watch::FrameWatch::new(platform::SHARED_SCREEN);
     let mut shown_screen = "";
 
     loop {

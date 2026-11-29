@@ -336,26 +336,12 @@ impl Paths {
     /// Device defaults, overridable with VERSO_FONT_DIRS
     /// (colon-separated), VERSO_FONT_FACE and VERSO_CACHE.
     pub fn for_device() -> Self {
-        #[cfg(feature = "kindle")]
+        let device = crate::platform::storage::paths();
         let mut p = Self {
-            engine_data: "/mnt/us/verso/data/cre".into(),
-            cache: Some("/mnt/us/verso/cache".into()),
-            font_dirs: vec!["/mnt/us/verso/fonts".into(), "/usr/java/lib/fonts".into(), "/mnt/us/fonts".into()],
+            engine_data: device.engine_data.clone(),
+            cache: Some(device.cache.clone()),
+            font_dirs: device.font_dirs.clone(),
             font_face: "Literata".into(),
-        };
-        #[cfg(feature = "desktop")]
-        let mut p = {
-            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-            Self {
-                engine_data: root.join("third_party/crengine/cr3gui/data"),
-                cache: Some(std::env::temp_dir().join("verso-cache")),
-                font_dirs: vec![
-                    root.join("assets/fonts"),
-                    "/usr/share/fonts/liberation-serif-fonts".into(),
-                    "/usr/share/fonts/liberation-mono-fonts".into(),
-                ],
-                font_face: "Literata".into(),
-            }
         };
         if let Ok(v) = std::env::var("VERSO_FONT_DIRS") {
             p.font_dirs = v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect();

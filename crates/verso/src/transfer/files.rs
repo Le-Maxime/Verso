@@ -545,7 +545,7 @@ impl Files {
             entries.push((child.dir, child.name().to_lowercase(), value));
         }
         entries.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        let mut crumbs = vec![json!({ "name": "Kindle", "path": "" })];
+        let mut crumbs = vec![json!({ "name": crate::platform::DEVICE_NAME, "path": "" })];
         for i in 0..folder.rel.len() {
             crumbs.push(json!({ "name": folder.rel[i], "path": join(&folder.rel[..=i]) }));
         }
@@ -769,7 +769,7 @@ impl Files {
         }
         self.wrote(&[Self::child_class(&folder, &name)]);
         self.changed(self.affects(&[&target]));
-        let folder_name = folder.rel.last().cloned().unwrap_or_else(|| "Kindle".into());
+        let folder_name = folder.rel.last().cloned().unwrap_or_else(|| crate::platform::DEVICE_NAME.into());
         guard.finish(Activity::Received { name: name.clone(), folder: folder_name });
         log::info!("web app: received {} (files)", target.display());
         let mut rel = folder.rel.clone();

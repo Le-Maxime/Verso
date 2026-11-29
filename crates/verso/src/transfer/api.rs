@@ -16,7 +16,14 @@ use super::http::{Body, Method, Request, Response};
 use super::server::Handler;
 use super::translate::Translate;
 
-const PAGE: &str = include_str!("page.html");
+/// The page as written: `{{DEVICE}}` stands for `platform::DEVICE_NAME`.
+const PAGE_SOURCE: &str = include_str!("page.html");
+
+/// The page as served.
+fn page_html() -> &'static str {
+    static PAGE: OnceLock<String> = OnceLock::new();
+    PAGE.get_or_init(|| PAGE_SOURCE.replace("{{DEVICE}}", crate::platform::DEVICE_NAME))
+}
 
 /// What the API needs from the rest of Verso; set up by the session.
 pub struct Context {
@@ -239,7 +246,7 @@ fn batch_commit_segment(path: &str) -> Option<&str> {
 
 fn page() -> Response {
     Response::new(200)
-        .body("text/html; charset=utf-8", PAGE.as_bytes())
+        .body("text/html; charset=utf-8", page_html().as_bytes())
         .header("Content-Security-Policy", page_policy())
         .header("X-Frame-Options", "DENY")
 }
@@ -249,11 +256,12 @@ fn page() -> Response {
 fn page_policy() -> &'static str {
     static POLICY: OnceLock<String> = OnceLock::new();
     POLICY.get_or_init(|| {
+        let page = page_html();
         let hash = |tag: &str| {
             let open = format!("<{tag}>");
-            let start = PAGE.find(&open).expect("the page has its inline block") + open.len();
-            let end = start + PAGE[start..].find(&format!("</{tag}>")).expect("the inline block ends");
-            format!("'sha256-{}'", base64(&Sha256::digest(&PAGE.as_bytes()[start..end])))
+            let start = page.find(&open).expect("the page has its inline block") + open.len();
+            let end = start + page[start..].find(&format!("</{tag}>")).expect("the inline block ends");
+            format!("'sha256-{}'", base64(&Sha256::digest(&page.as_bytes()[start..end])))
         };
         format!(
             "default-src 'none'; script-src {}; style-src {}; img-src data:; connect-src 'self'; \
@@ -306,11 +314,11 @@ mod tests {
         assert!(policy.starts_with("default-src 'none'; script-src 'sha256-"), "{policy}");
         assert!(policy.contains("connect-src 'self'") && policy.contains("frame-ancestors 'none'"));
         // The footer's link to the website is navigation, not a request.
-        let page = PAGE.replace("href=\"https://verso-reader.app\"", "");
+        let page = page_html().replace("href=\"https://verso-reader.app\"", "");
         for outside in ["http://", "https://", "//fonts", "src=\"/", "@import", "url("] {
             assert!(!page.contains(outside), "the page refers to {outside}");
         }
-        assert!(!PAGE.contains("innerHTML"), "lists are built with textContent");
+        assert!(!PAGE_SOURCE.contains("innerHTML"), "lists are built with textContent");
     }
 
     struct Client {
@@ -376,7 +384,7 @@ mod tests {
         assert!(head.contains(&format!("Content-Security-Policy: {}", page_policy())));
         assert!(head.contains("X-Content-Type-Options: nosniff") && head.contains("X-Frame-Options: DENY"));
         assert!(!head.to_ascii_lowercase().contains("access-control"), "no CORS headers");
-        assert_eq!(body, PAGE);
+        assert_eq!(body, page_html());
         assert_eq!(send(&c, "GET /missing HTTP/1.1\r\nHost: verso.local\r\n", "").0, 404);
     }
 

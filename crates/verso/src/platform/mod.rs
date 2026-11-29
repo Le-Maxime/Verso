@@ -45,6 +45,7 @@ mod remote;
 #[cfg(feature = "desktop")]
 mod sim_device;
 pub mod ssh;
+pub mod storage;
 #[cfg(any(feature = "kindle", test))]
 #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
 mod touch;
@@ -186,6 +187,13 @@ impl Default for LightRange {
     }
 }
 
+/// What people call the device in Verso's text ("on the Kindle").
+pub const DEVICE_NAME: &str = "Kindle";
+
+/// Another program (Amazon's UI) can draw over Verso's frame, so
+/// `frame_watch` checks that it stayed on screen.
+pub const SHARED_SCREEN: bool = cfg!(feature = "kindle");
+
 /// What the app knows about the device model, beyond its screen.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DeviceModel {
@@ -214,7 +222,7 @@ pub struct Unsupported(pub String);
 
 impl std::fmt::Display for Unsupported {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "this Kindle isn't supported yet: {}", self.0)
+        write!(f, "this {DEVICE_NAME} isn't supported yet: {}", self.0)
     }
 }
 

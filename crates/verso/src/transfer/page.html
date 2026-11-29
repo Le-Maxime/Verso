@@ -209,7 +209,7 @@ footer a { color: inherit; }
 <body>
 <section id="signin" class="card" hidden>
   <h2>Verso</h2>
-  <p>Enter the code shown on your Kindle.</p>
+  <p>Enter the code shown on your {{DEVICE}}.</p>
   <form id="form" class="signin-form">
     <input id="code" class="code-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code"
            aria-label="Code" required>
@@ -220,7 +220,7 @@ footer a { color: inherit; }
 
 <section id="gone" class="card" hidden>
   <h2>Wi-Fi transfer has stopped</h2>
-  <p>Open Wi-Fi transfer on the Kindle again, then reload this page.</p>
+  <p>Open Wi-Fi transfer on the {{DEVICE}} again, then reload this page.</p>
 </section>
 
 <div id="app" hidden>
@@ -330,7 +330,7 @@ footer a { color: inherit; }
       <div id="files-shortcuts" class="shortcuts"></div>
       <div id="files-crumbs" class="crumbs"></div>
       <p id="files-readonly" class="readonly-note" hidden></p>
-      <p id="files-live" class="readonly-note" hidden>Verso uses changes here after it restarts: tap Done on the Kindle, then Restart. Until then the Books tab is read-only.</p>
+      <p id="files-live" class="readonly-note" hidden>Verso uses changes here after it restarts: tap Done on the {{DEVICE}}, then Restart. Until then the Books tab is read-only.</p>
       <div id="files-drop" class="drop">
         <div class="drop-main">
           <span>Drop files here, or</span>
@@ -394,7 +394,7 @@ footer a { color: inherit; }
             <button type="submit" class="primary" id="deepl-save">Save key</button>
             <button type="button" id="deepl-cancel" hidden>Cancel</button>
           </form>
-          <p class="settings-hint">Free keys (up to 500,000 characters/month at deepl.com) end with :fx; Pro keys are detected automatically. Languages DeepL doesn’t support fall back to Google Translate. Your key is stored only on this Kindle and omitted from problem reports.</p>
+          <p class="settings-hint">Free keys (up to 500,000 characters/month at deepl.com) end with :fx; Pro keys are detected automatically. Languages DeepL doesn’t support fall back to Google Translate. Your key is stored only on this {{DEVICE}} and omitted from problem reports.</p>
         </div>
       </div>
     </section>
@@ -505,8 +505,8 @@ async function loadStatus() {
 }
 
 const messages = {
-  wrong: "That code didn't work. Check the code on the Kindle.",
-  "new-code": "Too many tries. The Kindle now shows a new code.",
+  wrong: "That code didn't work. Check the code on the {{DEVICE}}.",
+  "new-code": "Too many tries. The {{DEVICE}} now shows a new code.",
   busy: "Wait a moment, then try again.",
 };
 
@@ -580,7 +580,7 @@ let uploadQueue = [];
 let activeXhr = null;
 let pendingDelete = null;
 // Verso's own data was edited in Files (developer mode): Books changes
-// would save over it, so they wait for Restart on the Kindle.
+// would save over it, so they wait for Restart on the device.
 let booksLocked = false;
 
 function setBooksLocked(locked) {
@@ -590,7 +590,7 @@ function setBooksLocked(locked) {
   const note = $("books-readonly");
   note.hidden = !locked;
   note.replaceChildren(svgIcon("icon-lock"),
-    document.createTextNode("Books are read-only until Verso restarts, because you changed its data in Files. Tap Done on the Kindle, then Restart."));
+    document.createTextNode("Books are read-only until Verso restarts, because you changed its data in Files. Tap Done on the {{DEVICE}}, then Restart."));
   if (locked) uploadQueue = [];
   renderBooks();
 }
@@ -1024,7 +1024,7 @@ async function runNextUpload() {
         runNextUpload();
         return;
       }
-      const state = await probeKindle();
+      const state = await probeDevice();
       if (state === "signin") {
         stopBooksQueue("signin");
         return;
@@ -1083,7 +1083,7 @@ drop.addEventListener("drop", (ev) => {
 function askDelete(book) {
   pendingDelete = { kind: "book", item: book };
   $("confirm-title").textContent = "Delete \"" + (book.title || book.filename) + "\"?";
-  $("confirm-text").textContent = "This removes the book file and your reading progress from the Kindle.";
+  $("confirm-text").textContent = "This removes the book file and your reading progress from the {{DEVICE}}.";
   $("confirm-backdrop").hidden = false;
   $("confirm-cancel").focus();
 }
@@ -1435,7 +1435,7 @@ async function runNextDictUpload() {
     if (e && e.message === "aborted") {
       addDictNotice("Cancelled dictionary upload.", false);
     } else if (e && e.message === "network") {
-      const state = await probeKindle();
+      const state = await probeDevice();
       if (state === "signin") {
         stopDictQueue("signin");
         return;
@@ -1718,7 +1718,7 @@ function needsText(entry, done) {
       ", Verso won't show its books until you add the new place in Settings → Library.");
   }
   if (needs.includes("documents")) {
-    lines.push("The Kindle keeps its books in “documents”: once it's " + done + ", the Kindle's Home won't find them.");
+    lines.push("The {{DEVICE}} keeps its books in “documents”: once it's " + done + ", the {{DEVICE}}'s Home won't find them.");
   }
   return lines.join(" ");
 }
@@ -1831,8 +1831,8 @@ function describeContents(info) {
 
 async function deleteEntry(entry) {
   let text = entry.link
-    ? "This removes the link from the Kindle (the target isn't deleted)."
-    : "This removes the file from the Kindle.";
+    ? "This removes the link from the {{DEVICE}} (the target isn't deleted)."
+    : "This removes the file from the {{DEVICE}}.";
   if (entry.dir && !entry.link) {
     const response = await call("/api/files/info?" + new URLSearchParams({ path: entry.path }).toString());
     if (response.status === 401) {
@@ -1892,7 +1892,7 @@ function sendFilesPut(url, file) {
   });
 }
 
-// Asks the Kindle whether an upload would be taken before sending it: an
+// Asks the device whether an upload would be taken before sending it: an
 // answer that comes before a large body is read (409 for a name that's
 // taken, 507, a read-only folder) can reach the browser as a reset
 // connection instead.
@@ -1904,9 +1904,9 @@ async function checkFilesUpload(path, file, overwrite) {
   return { status: response.status, data };
 }
 
-// After a failed upload: is the Kindle still there, or did the session expire?
+// After a failed upload: is the device still there, or did the session expire?
 // Not `call`, which shows "gone" itself.
-async function probeKindle() {
+async function probeDevice() {
   try {
     const response = await fetch("/api/status", {
       credentials: "same-origin",
@@ -1965,7 +1965,7 @@ async function runNextFilesUpload() {
           break;
         }
         // Something changed after the check, or the connection dropped.
-        const state = await probeKindle();
+        const state = await probeDevice();
         if (state === "signin") {
           stopFilesQueue("signin");
           return;
@@ -2080,7 +2080,7 @@ function renderTranslate() {
   const note = $("translate-readonly");
   note.hidden = !locked;
   note.replaceChildren(svgIcon("icon-lock"),
-    document.createTextNode("Translation settings are read-only until Verso restarts, because you changed its data in Files. Tap Done on the Kindle, then Restart."));
+    document.createTextNode("Translation settings are read-only until Verso restarts, because you changed its data in Files. Tap Done on the {{DEVICE}}, then Restart."));
   const isDeepl = translateData.provider === "deepl";
   $("tr-google").setAttribute("aria-pressed", String(!isDeepl));
   $("tr-deepl").setAttribute("aria-pressed", String(isDeepl));
