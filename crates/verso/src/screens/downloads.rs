@@ -1,7 +1,8 @@
 //! Settings → Downloads: the optional modules of the newest release, one row
 //! each with its name, size and action (Install, Remove, or "Update
-//! Verso first"). The list is the last check's (`state.json`); opening the
-//! screen checks again when that is over an hour old. Install and Remove
+//! Verso first"). The list is the last check's (`state.json`), shown at
+//! once; opening the screen always checks again, since that list may come
+//! from an older build or predate the newest release. Install and Remove
 //! confirm in a sheet, then the update screen stages the change and restarts
 //! Verso for the launcher to switch the files.
 use std::sync::Arc;
@@ -58,7 +59,9 @@ impl DownloadsScreen {
         let mut top = TopBar::new("Downloads", true);
         top.place(screen, t);
         let content = screen.split_top(t.top_bar).1.inset(t.margin);
-        updates.check_for_downloads(&waker);
+        // Every time: the list may predate this release (a state.json from
+        // an older build has none) or the newest one.
+        updates.check_now(&waker);
         let mut this = Self {
             top,
             status: updates.status(),
