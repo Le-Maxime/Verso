@@ -655,7 +655,9 @@ impl Store {
         self.wifi
             .get_or_init(|| {
                 let radio = std::sync::Arc::new(crate::platform::wifi::DeviceRadio);
-                std::sync::Arc::new(crate::platform::wifi::Keeper::new(radio, self.settings().wifi_auto))
+                let marker = crate::platform::storage::paths().temp.join(crate::platform::wifi::RESTORE_MARKER);
+                let keeper = crate::platform::wifi::Keeper::new(radio, self.settings().wifi_auto);
+                std::sync::Arc::new(keeper.with_restore_marker(marker))
             })
             .clone()
     }

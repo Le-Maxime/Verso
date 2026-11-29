@@ -70,6 +70,8 @@ if [ "${1:-}" = "--restore-fb-grayscale" ]; then
     exit 0
 fi
 echo "${V}" >>"${T}/runs"
+# Automatic Wi-Fi's launch state, as Verso notes it before its first switch.
+[ -f "${T}/wifi-launch-state" ] && cp "${T}/wifi-launch-state" "${VERSO_TMP}/verso-wifi-restore"
 b=""
 if [ -s "${T}/queue-${V}" ]; then
     b="$(head -n 1 "${T}/queue-${V}")"
@@ -107,6 +109,10 @@ make_bin() {
 #!/bin/sh
 if [ "$1" = "sh_integration_launcher" ] && [ -f "${VERSO_TEST_DIR}/sh-active" ]; then
     echo 4242
+    exit 0
+fi
+if [ "$1" = "dropbear" ] && [ -f "${VERSO_TEST_DIR}/ssh-running" ]; then
+    echo 4343
     exit 0
 fi
 exit 1
@@ -326,7 +332,7 @@ snapshot() {
 # A fresh pretend Kindle with version 1 installed; $1 = 2 for version 2
 # installed by an update (previous/ holding version 1's files).
 fresh() {
-    rm -rf "${R}" "${W}/tmp" "${W}/runs" "${W}/calls" "${W}/protocol" "${W}/steps" "${W}/rules" "${W}/rules.new" "${W}/sh-active" "${W}/fake-dmesg" "${W}/deny-docs-rename" "${W}"/queue-* \
+    rm -rf "${R}" "${W}/tmp" "${W}/runs" "${W}/calls" "${W}/protocol" "${W}/steps" "${W}/rules" "${W}/rules.new" "${W}/sh-active" "${W}/ssh-running" "${W}/wifi-launch-state" "${W}/fake-dmesg" "${W}/deny-docs-rename" "${W}"/queue-* \
         "${W}"/default-* "${W}/tmp-free" "${W}/sysfs"
     mkdir -p "${R}" "${W}/tmp" "${W}/sysfs"
     : >"${W}/runs"
@@ -828,6 +834,47 @@ absent "${W}/tmp/verso-transfer-firewall"
 ! grep -q 'preventScreenSaver' "${W}/calls" || fail "touched keep-awake"
 [ "$(cat "${W}/rules")" = "INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" ] ||
     fail "firewall rules left: $(cat "${W}/rules")"
+
+begin "Automatic Wi-Fi: a crash restores the launch state"
+fresh
+echo "1 1" >"${W}/wifi-launch-state"
+echo crash >"${W}/queue-0.1.0"
+launch
+runs_are "0.1.0"
+ui_restored_once
+absent "${W}/tmp/verso-wifi-restore"
+[ "$(grep -E 'wirelessEnable|wifid' "${W}/calls" | tr '\n' '|')" = \
+    "lipc-set-prop -i com.lab126.cmd wirelessEnable 1|lipc-set-prop -i com.lab126.wifid enable 1|" ] ||
+    fail "Wi-Fi not restored in order: $(cat "${W}/calls")"
+grep -q "restored Wi-Fi to its launch state" "${R}/verso/verso.log" || fail "restore not logged"
+
+begin "Automatic Wi-Fi: a running SSH server keeps Wi-Fi on"
+fresh
+echo "0 0" >"${W}/wifi-launch-state"
+: >"${W}/ssh-running"
+launch
+runs_are "0.1.0"
+absent "${W}/tmp/verso-wifi-restore"
+! grep -qE 'wirelessEnable|wifid' "${W}/calls" || fail "Wi-Fi switched: $(cat "${W}/calls")"
+grep -q "an SSH server is running; leaving Wi-Fi" "${R}/verso/verso.log" || fail "kept Wi-Fi not logged"
+
+begin "Automatic Wi-Fi: no marker, no change"
+fresh
+launch
+runs_are "0.1.0"
+! grep -qE 'wirelessEnable|wifid' "${W}/calls" || fail "Wi-Fi switched: $(cat "${W}/calls")"
+
+begin "Automatic Wi-Fi: a killed launcher's marker is restored before Verso runs"
+fresh
+echo "0 1" >"${W}/tmp/verso-wifi-restore"
+launch
+runs_are "0.1.0"
+[ "$(grep -E 'wirelessEnable|wifid' "${W}/calls" | tr '\n' '|')" = \
+    "lipc-set-prop -i com.lab126.wifid enable 1|lipc-set-prop -i com.lab126.cmd wirelessEnable 0|" ] ||
+    fail "Wi-Fi not restored in order: $(cat "${W}/calls")"
+restored="$(grep -n 'restored Wi-Fi' "${R}/verso/verso.log" | head -n 1 | cut -d: -f1)"
+started="$(grep -n 'starting Verso' "${R}/verso/verso.log" | head -n 1 | cut -d: -f1)"
+[ -n "${restored}" ] && [ "${restored}" -lt "${started}" ] || fail "not restored before Verso started"
 
 begin "driver night mode left on"
 fresh

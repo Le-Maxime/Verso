@@ -14,6 +14,12 @@
 //! `take_joined` tells when Wi-Fi joined a network for a hold, so a due
 //! update check can run on it.
 //!
+//! Before its first switch in Automatic mode, the keeper writes the launch
+//! state to the restore marker (`with_restore_marker`, unless one is there
+//! from an earlier run in this launcher session); the launcher puts Wi-Fi
+//! back from it on exit or a crash. Turning Automatic mode off removes it:
+//! Wi-Fi is the reader's from then on.
+//!
 //! Switches run one at a time on `verso-wifi`, so the UI thread never waits
 //! on `lipc`. Turning Wi-Fi off is airplane mode, which takes Bluetooth with
 //! it: bringing Bluetooth back can take 30 s, so it runs on `verso-wifi-bt`
@@ -23,6 +29,7 @@
 //! connected yet, the link is read every `LINK_POLL`.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -52,6 +59,12 @@ pub trait Radio: Send + Sync {
     fn set_wifi(&self, on: bool) -> Result<()>;
     /// Turns Bluetooth back on after an off. Can take tens of seconds.
     fn restore_bluetooth(&self);
+    /// Airplane mode's switch (`wirelessEnable`) and Wi-Fi's (`wifid enable`),
+    /// for the restore marker.
+    fn switches(&self) -> Result<(bool, bool)> {
+        let on = self.link()? != Link::Off;
+        Ok((on, on))
+    }
 }
 
 /// Wi-Fi as screens show it.
@@ -141,6 +154,8 @@ pub(super) struct Core {
     joined: bool,
     /// Failures of switches the reader asked for, to show as toasts.
     errors: Vec<&'static str>,
+    /// Automatic mode was turned off: the restore marker goes.
+    forget_launch_state: bool,
     quit: bool,
 }
 
@@ -169,6 +184,7 @@ impl Core {
             waiters: 0,
             joined: false,
             errors: Vec::new(),
+            forget_launch_state: false,
             quit: false,
         }
     }
@@ -312,6 +328,7 @@ impl Core {
             return;
         }
         self.auto = auto;
+        self.forget_launch_state = !auto;
         (self.manual, self.manual_off, self.request, self.turned_on) = (false, false, None, false);
         self.off_at = (auto && !self.held()).then_some(now + GRACE);
     }
@@ -361,6 +378,8 @@ struct Shared {
     changed: Condvar,
     radio: Arc<dyn Radio>,
     waker: Mutex<Option<Waker>>,
+    /// Where the launch state goes for the launcher (`with_restore_marker`).
+    marker: Option<PathBuf>,
 }
 
 impl Shared {
@@ -389,9 +408,22 @@ pub struct Keeper {
 
 impl Keeper {
     pub fn new(radio: Arc<dyn Radio>, auto: bool) -> Self {
-        let shared =
-            Shared { core: Mutex::new(Core::new(auto)), changed: Condvar::new(), radio, waker: Mutex::new(None) };
+        let shared = Shared {
+            core: Mutex::new(Core::new(auto)),
+            changed: Condvar::new(),
+            radio,
+            waker: Mutex::new(None),
+            marker: None,
+        };
         Self { shared: Arc::new(shared), thread: Mutex::new(None), kept: Mutex::new(BTreeMap::new()) }
+    }
+
+    /// Notes the launch state at `path` before the first switch in Automatic
+    /// mode, for the launcher's restore (dist/kindle/verso/verso.sh has the
+    /// same name). Before anything else is asked of the keeper.
+    pub fn with_restore_marker(mut self, path: PathBuf) -> Self {
+        Arc::get_mut(&mut self.shared).expect("the keeper hasn't started").marker = Some(path);
+        self
     }
 
     /// Wakes the UI whenever the status changes.
@@ -600,6 +632,12 @@ fn run(shared: Arc<Shared>) {
     loop {
         let now = Instant::now();
         core.tidy(now);
+        if std::mem::take(&mut core.forget_launch_state) {
+            drop(core);
+            forget_launch_state(&shared);
+            core = shared.lock();
+            continue;
+        }
         if core.quit && core.target(now).is_none() {
             return;
         }
@@ -620,8 +658,12 @@ fn run(shared: Arc<Shared>) {
         if let Some(on) = core.target(now) {
             let asked = core.begin(on);
             let restoring = core.restoring;
+            let auto = core.auto;
             drop(core);
             shared.wake();
+            if auto {
+                note_launch_state(&shared);
+            }
             let word = if on { "on" } else { "off" };
             log::info!("Wi-Fi: turning {word}");
             // Bluetooth on its way back reads as off: that restore is owed again.
@@ -657,6 +699,42 @@ fn run(shared: Arc<Shared>) {
             }
             None => shared.changed.wait(core).unwrap_or_else(|e| e.into_inner()),
         };
+    }
+}
+
+/// Writes the launch state for the launcher, unless an earlier run in this
+/// launcher session already did (Verso restarted for an update): one line,
+/// `wirelessEnable` and `wifid enable` as 0 or 1.
+fn note_launch_state(shared: &Shared) {
+    let Some(path) = &shared.marker else { return };
+    if path.exists() {
+        return;
+    }
+    let (wireless, wifi) = match shared.radio.switches() {
+        Ok(switches) => switches,
+        Err(e) => {
+            log::warn!("Wi-Fi: reading the launch state: {e:#}");
+            return;
+        }
+    };
+    let line = format!("{} {}\n", u8::from(wireless), u8::from(wifi));
+    match std::fs::write(path, line) {
+        Ok(()) => log::info!(
+            "Wi-Fi: noted the launch state for the launcher (airplane mode {}, Wi-Fi {})",
+            if wireless { "off" } else { "on" },
+            if wifi { "on" } else { "off" }
+        ),
+        Err(e) => log::warn!("Wi-Fi: writing {}: {e}", path.display()),
+    }
+}
+
+/// Automatic mode is off: Wi-Fi as it is now is the reader's to keep.
+fn forget_launch_state(shared: &Shared) {
+    let Some(path) = &shared.marker else { return };
+    match std::fs::remove_file(path) {
+        Ok(()) => log::info!("Wi-Fi: the launcher won't restore the launch state"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => log::warn!("Wi-Fi: removing {}: {e}", path.display()),
     }
 }
 

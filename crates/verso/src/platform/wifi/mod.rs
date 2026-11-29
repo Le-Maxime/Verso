@@ -37,7 +37,14 @@ impl Radio for DeviceRadio {
             log::warn!("Bluetooth back on after Wi-Fi off: {e:#}");
         }
     }
+    fn switches(&self) -> Result<(bool, bool)> {
+        imp::switches()
+    }
 }
+
+/// The launcher restores Wi-Fi from this marker, in the device's marker
+/// folder (/tmp on the Kindle); dist/kindle/verso/verso.sh has the same name.
+pub const RESTORE_MARKER: &str = "verso-wifi-restore";
 
 /// Whether Wi-Fi can be used right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,15 +85,24 @@ mod imp {
     const SETTLE_POLL: Duration = Duration::from_millis(100);
 
     pub fn enabled() -> Result<bool> {
+        get("com.lab126.wifid", "enable")
+    }
+
+    /// `wirelessEnable` (airplane mode off) and `wifid enable`.
+    pub fn switches() -> Result<(bool, bool)> {
+        Ok((get("com.lab126.cmd", "wirelessEnable")?, enabled()?))
+    }
+
+    fn get(service: &str, property: &str) -> Result<bool> {
         let output = Command::new("lipc-get-prop")
-            .args(["-i", "com.lab126.wifid", "enable"])
+            .args(["-i", service, property])
             .output()
-            .context("reading Wi-Fi state")?;
-        ensure!(output.status.success(), "couldn't read Wi-Fi state");
+            .with_context(|| format!("reading {service} {property}"))?;
+        ensure!(output.status.success(), "couldn't read {service} {property}");
         match output.stdout.trim_ascii() {
             b"0" => Ok(false),
             b"1" => Ok(true),
-            _ => anyhow::bail!("unexpected Wi-Fi state"),
+            _ => anyhow::bail!("unexpected {service} {property}"),
         }
     }
 
@@ -143,6 +159,10 @@ mod imp {
 
     pub fn enabled() -> Result<bool> {
         Ok(ENABLED.load(Ordering::Relaxed))
+    }
+
+    pub fn switches() -> Result<(bool, bool)> {
+        Ok((true, enabled()?))
     }
 
     pub fn set_enabled(on: bool) -> Result<()> {

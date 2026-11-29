@@ -246,3 +246,39 @@ fn a_hold_taken_while_an_off_restores_bluetooth_ends_with_wifi_on() {
     assert_eq!(radio.calls(), ["wifi false", "bluetooth restoring", "wifi true", "wifi false", "bluetooth restoring"]);
     assert!(radio.bluetooth.load(Ordering::SeqCst));
 }
+
+#[test]
+fn the_launch_state_is_noted_before_the_first_automatic_switch_and_forgotten_with_automatic_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join(RESTORE_MARKER);
+    let on = || FakeRadio { wifi: Mutex::new(true), connects: AtomicBool::new(true), ..Default::default() };
+    // Automatic mode off: switches leave no marker.
+    let radio = Arc::new(on());
+    let keeper = Keeper::new(radio.clone(), false).with_restore_marker(marker.clone());
+    keeper.set_manual(false);
+    radio.wait_for_call("wifi false");
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    assert!(!marker.exists());
+    // Automatic mode: the state from before the first switch.
+    let radio = Arc::new(on());
+    let keeper = Keeper::new(radio.clone(), true).with_restore_marker(marker.clone());
+    keeper.set_manual(true);
+    keeper.set_manual(false);
+    radio.wait_for_call("wifi false");
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "1 1\n");
+    // A restart in the same launcher session keeps the first one.
+    let radio = Arc::new(FakeRadio::default());
+    let keeper = Keeper::new(radio.clone(), true).with_restore_marker(marker.clone());
+    keeper.set_manual(true);
+    radio.wait_for_call("wifi true");
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "1 1\n");
+    keeper.set_auto(false);
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    let start = Instant::now();
+    while marker.exists() {
+        assert!(start.elapsed() < Duration::from_secs(5), "the marker stays");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

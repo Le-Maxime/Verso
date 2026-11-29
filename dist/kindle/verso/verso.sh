@@ -58,6 +58,8 @@ START_TIMEOUT="${VERSO_START_TIMEOUT:-120}"
 # Wi-Fi transfer (crates/verso/src/transfer/mod.rs has the same names).
 TRANSFER_FIREWALL="${TMP}/verso-transfer-firewall"
 TRANSFER_PORT=80
+# Automatic Wi-Fi's launch state (crates/verso/src/platform/wifi/mod.rs).
+WIFI_RESTORE="${TMP}/verso-wifi-restore"
 # Driver night mode (crates/verso/src/platform/kindle/display.rs).
 FB_GRAYSCALE_MARKER="${TMP}/verso-fb-grayscale"
 EXIT_INSTALL=85
@@ -224,6 +226,36 @@ close_port() {
     done
 }
 
+# Automatic Wi-Fi switched Wi-Fi: put back the state Verso noted before its
+# first switch ("wirelessEnable wifid", 0 or 1 each), in KOReader's order,
+# unless an SSH server is running (the "Keep SSH" exit, or one started
+# outside Verso), which needs Wi-Fi.
+restore_wifi() {
+    [ -f "${WIFI_RESTORE}" ] || return 0
+    wireless="" wifi=""
+    read -r wireless wifi 2>/dev/null <"${WIFI_RESTORE}"
+    rm -f "${WIFI_RESTORE}"
+    case "${wireless}:${wifi}" in
+        [01]:[01]) ;;
+        *)
+            log "not restoring Wi-Fi: unreadable launch state"
+            return 0
+            ;;
+    esac
+    if pidof dropbear >/dev/null 2>&1 || pidof sshd >/dev/null 2>&1; then
+        log "an SSH server is running; leaving Wi-Fi as it is"
+        return 0
+    fi
+    if [ "${wireless}" = 1 ]; then
+        lipc-set-prop -i com.lab126.cmd wirelessEnable 1
+        lipc-set-prop -i com.lab126.wifid enable "${wifi}"
+    else
+        lipc-set-prop -i com.lab126.wifid enable "${wifi}"
+        lipc-set-prop -i com.lab126.cmd wirelessEnable 0
+    fi
+    log "restored Wi-Fi to its launch state (wirelessEnable ${wireless}, wifid ${wifi})"
+}
+
 restore() {
     # Nothing may interrupt this.
     trap '' INT TERM HUP USR1 USR2
@@ -269,6 +301,7 @@ restore() {
         rm -f "${TRANSFER_FIREWALL}"
         log "closed port ${TRANSFER_PORT}, left open by Wi-Fi transfer"
     fi
+    restore_wifi
     log "done"
     # Last: a pending USB insertion may unmount /mnt/us immediately. Finish
     # all app storage access before handing it back to volumd.
@@ -773,6 +806,8 @@ case "${1:-}" in
     *) log "launched from an unknown source" ;;
 esac
 note_last_session
+# A launcher that was killed left Wi-Fi as Automatic mode had it.
+restore_wifi
 # In the background: asking takes a moment, and the pause must not wait for it.
 log_active_app &
 
