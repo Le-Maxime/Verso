@@ -74,6 +74,7 @@ mod imp {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     use std::path::Path;
     use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
     const BINARY: &str = "/mnt/us/verso/bin/dropbear";
@@ -96,12 +97,17 @@ mod imp {
     /// KOReader's pidfile, so both apps agree on whether it's running.
     const PIDFILE: &str = "/tmp/dropbear_koreader.pid";
 
+    /// `restart` is between the old server and the new one. It still counts as
+    /// running: a probe in that gap would drop the server's Wi-Fi hold, and
+    /// nothing would take it again.
+    static RESTARTING: AtomicBool = AtomicBool::new(false);
+
     pub fn running() -> bool {
-        running_pid().is_some()
+        RESTARTING.load(Ordering::SeqCst) || running_pid().is_some()
     }
 
     pub fn status() -> Status {
-        let running = running_pid().is_some();
+        let running = running();
         Status {
             running,
             unavailable: unavailable(),
@@ -118,12 +124,16 @@ mod imp {
         }
         // Takes a few seconds (the name is claimed again); not on the UI thread.
         let hostname = hostname.to_owned();
+        // Before the thread: the caller reads `running` right after this.
+        RESTARTING.store(true, Ordering::SeqCst);
         let spawned = std::thread::Builder::new().name("ssh-restart".into()).spawn(move || {
             if let Err(e) = restart(pid, &hostname) {
                 log::warn!("SSH: restarting the server on its new binary: {e:#}");
             }
+            RESTARTING.store(false, Ordering::SeqCst);
         });
         if let Err(e) = spawned {
+            RESTARTING.store(false, Ordering::SeqCst);
             log::warn!("SSH: starting the restart thread: {e}");
         }
     }
