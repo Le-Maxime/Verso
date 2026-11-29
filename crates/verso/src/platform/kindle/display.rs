@@ -2,6 +2,11 @@
 //!
 //! We write pixels straight into the memory-mapped framebuffer, then ask FBInk
 //! to refresh just that rectangle with the waveform matching the refresh intent.
+//!
+//! Dark mode's rendering is the panel's (`DarkRendering::for_panel`, chosen
+//! at open). Under driver night mode the display owns the driver's grayscale
+//! flag for the session (`GrayscaleFlag`) and draws dark frames with light
+//! waveforms while night mode isn't engaged.
 
 use std::ffi::{CStr, CString};
 
@@ -11,7 +16,9 @@ use fbink_sys as fb;
 use crate::gfx::Canvas;
 use crate::platform::flash::FlashFence;
 use crate::platform::framebuffer::{Format, Layout, Writer};
-use crate::platform::waveform::{DarkRefresh, PanelCaps, plan_refresh};
+use crate::platform::waveform::{
+    DarkRefresh, DarkRendering, GRAYSCALE_8BIT_INVERTED, GrayscaleFlag, PanelCaps, plan_refresh,
+};
 use crate::platform::{FrameCheck, Orientation, RefreshMode, Unsupported, Update};
 
 /// Static display & FBInk facts logged in the startup session header.
@@ -78,16 +85,20 @@ pub struct Display {
     flash_fence: FlashFence,
     /// Dark-mode waveform settings (`Settings::dark_refresh`).
     dark_refresh: DarkRefresh,
-    /// Driver night-mode cleanup: original `vInfo.grayscale` to restore on
-    /// leaving night mode, native sleep, or drop.
-    restore_grayscale: Option<u8>,
+    /// How dark mode draws on this panel (`DarkRendering::for_panel`).
+    rendering: DarkRendering,
+    /// The driver's grayscale flag, under `DarkRendering::DriverNight`.
+    grayscale: Option<GrayscaleFlag>,
+    /// Whether the last presented canvas was dark, for the log line when
+    /// dark mode goes on or off and to take the display back after a missed
+    /// sleep handoff.
+    last_dark: Option<bool>,
     /// Refreshes FBInk refused, for the exit line.
     pub failed_refreshes: u32,
 }
 
 const KEEP_CURRENT_ROTATE: u32 = 1 << 7;
 const KEEP_CURRENT_BITDEPTH: u8 = 1 << 7;
-const GRAYSCALE_8BIT_INVERTED: u8 = 2;
 const FB_GRAYSCALE_MARKER: &str = "verso-fb-grayscale";
 
 fn grayscale_marker_path() -> std::path::PathBuf {
@@ -203,6 +214,21 @@ impl Display {
                 return fail(format!("framebuffer mapping is missing or too small ({fb_len} bytes)"));
             }
 
+            let caps = PanelCaps {
+                has_color_panel: st.has_color_panel,
+                has_eclipse_wfm: st.has_eclipse_wfm,
+                is_mtk: st.is_mtk,
+            };
+            let rendering = DarkRendering::for_panel(caps, st.bpp);
+            let grayscale = (rendering == DarkRendering::DriverNight)
+                .then(|| {
+                    let mut vinfo: fb::fb_var_screeninfo = std::mem::zeroed();
+                    let mut finfo: fb::fb_fix_screeninfo = std::mem::zeroed();
+                    fb::fbink_get_fb_info(&mut vinfo, &mut finfo);
+                    (vinfo.bits_per_pixel == 8).then(|| GrayscaleFlag::new(vinfo.grayscale as u8))
+                })
+                .flatten();
+
             Ok(Self {
                 fd,
                 cfg,
@@ -220,7 +246,9 @@ impl Display {
                 touch_mirror_y: st.touch_mirror_y,
                 flash_fence: FlashFence::default(),
                 dark_refresh: DarkRefresh::default(),
-                restore_grayscale: None,
+                rendering,
+                grayscale,
+                last_dark: None,
                 failed_refreshes: 0,
             })
         }
@@ -235,6 +263,23 @@ impl Display {
 
     pub fn dark_refresh(&self) -> DarkRefresh {
         self.dark_refresh
+    }
+
+    pub fn rendering(&self) -> DarkRendering {
+        self.rendering
+    }
+
+    /// The grayscale flag found at startup, where Verso owns it.
+    pub fn grayscale_found(&self) -> Option<u8> {
+        self.grayscale.map(|g| g.found())
+    }
+
+    fn caps(&self) -> PanelCaps {
+        PanelCaps {
+            has_color_panel: self.session.has_color_panel,
+            has_eclipse_wfm: self.session.has_eclipse_wfm,
+            is_mtk: self.session.is_mtk,
+        }
     }
 
     /// Refreshes FBInk state and framebuffer mapping after `fbink_set_fb_info`
@@ -259,80 +304,63 @@ impl Display {
         changed
     }
 
-    /// Engages or disengages driver night mode (`GRAYSCALE_8BIT_INVERTED`) to
-    /// match `dark && self.dark_refresh.rendering.uses_driver_night_mode()`.
-    /// Returns `true` if `writer.inverted()` changed and `/dev/fb0` needs a
-    /// full rewrite.
-    pub fn sync_driver_night_mode(&mut self, dark: bool) -> bool {
-        let want = dark && self.dark_refresh.rendering.uses_driver_night_mode();
-        if want && self.restore_grayscale.is_none() {
-            // SAFETY: valid zero-initialized structs passed to FBInk.
-            let mut vinfo: fb::fb_var_screeninfo = unsafe { std::mem::zeroed() };
-            let mut finfo: fb::fb_fix_screeninfo = unsafe { std::mem::zeroed() };
-            unsafe { fb::fbink_get_fb_info(&mut vinfo, &mut finfo) };
-            if vinfo.bits_per_pixel != 8 || vinfo.grayscale == GRAYSCALE_8BIT_INVERTED as u32 {
-                return false;
-            }
-            self.wait_for_complete();
-            let orig = vinfo.grayscale as u8;
-            let marker = grayscale_marker_path();
-            if let Err(e) = std::fs::write(&marker, orig.to_string()) {
-                log::warn!("driver night mode: couldn't write {}: {e}", marker.display());
-                return false;
-            }
+    /// Sets the driver's grayscale flag for a `dark` canvas, or back to the
+    /// value found (`None`), per `GrayscaleFlag`. Returns `true` if
+    /// `writer.inverted()` changed and `/dev/fb0` needs a full rewrite.
+    fn sync_grayscale(&mut self, dark: Option<bool>) -> bool {
+        let Some(mut flag) = self.grayscale else { return false };
+        let Some(to) = flag.switch(dark) else {
+            self.grayscale = Some(flag);
+            return false;
+        };
+        self.wait_for_complete();
+        let from = flag.current();
+        let marker = grayscale_marker_path();
+        let result = if !flag.changed()
+            && let Err(e) = std::fs::write(&marker, flag.found().to_string())
+        {
+            Err(format!("couldn't write {}: {e}", marker.display()))
+        } else {
             // SAFETY: valid fd and config.
-            let rc = unsafe {
-                fb::fbink_set_fb_info(
-                    self.fd,
-                    KEEP_CURRENT_ROTATE,
-                    KEEP_CURRENT_BITDEPTH,
-                    GRAYSCALE_8BIT_INVERTED,
-                    &self.cfg,
-                )
-            };
-            if rc < 0 {
-                let _ = std::fs::remove_file(&marker);
-                log::warn!("driver night mode: fbink_set_fb_info(GRAYSCALE_8BIT_INVERTED) failed: {rc}");
-                return false;
-            }
-            self.restore_grayscale = Some(orig);
-            let changed = self.refresh_fbink_mapping();
-            log::info!(
-                "driver night mode: switched fb grayscale {orig} -> {GRAYSCALE_8BIT_INVERTED} (rc={rc}, inverted={})",
-                self.writer.inverted()
-            );
-            return changed;
-        }
-        if !want && let Some(orig) = self.restore_grayscale.take() {
-            self.wait_for_complete();
-            // SAFETY: valid fd and config, restoring original grayscale value.
             let rc =
-                unsafe { fb::fbink_set_fb_info(self.fd, KEEP_CURRENT_ROTATE, KEEP_CURRENT_BITDEPTH, orig, &self.cfg) };
-            if rc < 0 {
-                log::warn!("driver night mode: failed to restore fb grayscale {orig}: {rc}");
-                self.restore_grayscale = Some(orig);
-                return false;
+                unsafe { fb::fbink_set_fb_info(self.fd, KEEP_CURRENT_ROTATE, KEEP_CURRENT_BITDEPTH, to, &self.cfg) };
+            if rc < 0 { Err(format!("fbink_set_fb_info({to}) failed: {rc}")) } else { Ok(()) }
+        };
+        match result {
+            Ok(()) => flag.switched(to),
+            Err(why) => {
+                flag.refused(to);
+                if to == GRAYSCALE_8BIT_INVERTED {
+                    log::warn!("driver night mode didn't engage ({why}): dark mode uses light waveforms until it does");
+                } else {
+                    log::warn!("driver night mode: couldn't set fb grayscale {from} -> {to} ({why})");
+                }
             }
-            let _ = std::fs::remove_file(grayscale_marker_path());
-            let changed = self.refresh_fbink_mapping();
-            log::info!(
-                "driver night mode: restored fb grayscale -> {orig} (rc={rc}, inverted={})",
-                self.writer.inverted()
-            );
-            return changed;
         }
-        false
+        if !flag.changed() {
+            let _ = std::fs::remove_file(&marker);
+        }
+        self.grayscale = Some(flag);
+        if flag.current() == from {
+            return false;
+        }
+        let changed = self.refresh_fbink_mapping();
+        log::info!("driver night mode: fb grayscale {from} -> {to} (inverted={})", self.writer.inverted());
+        changed
     }
 
-    /// Restores the original framebuffer grayscale when handing the display
-    /// back (native sleep or exit). Returns whether driver night mode was active.
-    pub fn suspend_driver_night_mode(&mut self) -> bool {
-        if self.restore_grayscale.is_some() {
-            self.sync_driver_night_mode(false);
-            true
-        } else {
-            false
-        }
+    /// Puts back the grayscale flag found at startup when handing the display
+    /// over (native sleep or exit). Returns whether Verso had changed it.
+    pub fn hand_back_grayscale(&mut self) -> bool {
+        let changed = self.grayscale.is_some_and(|g| g.changed());
+        self.sync_grayscale(None);
+        changed
+    }
+
+    /// Sets the grayscale flag for the last frame again, after a sleep
+    /// handoff that didn't happen.
+    pub fn take_back_grayscale(&mut self) {
+        self.sync_grayscale(self.last_dark);
     }
 
     /// Tells the user on screen that Verso can't run here, and why.
@@ -346,7 +374,17 @@ impl Display {
             bail!("canvas is {}x{}, expected {cw}x{ch}", canvas.width(), canvas.height());
         }
         let canvas_bounds = canvas.bounds();
-        let polarity_changed = self.sync_driver_night_mode(canvas.is_dark());
+        let dark = canvas.is_dark();
+        if self.last_dark.is_some_and(|was| was != dark) || self.last_dark.is_none() && dark {
+            if dark {
+                log::info!("dark mode on ({:?} rendering)", self.rendering);
+            } else {
+                log::info!("dark mode off");
+            }
+        }
+        self.last_dark = Some(dark);
+        let polarity_changed = self.sync_grayscale(Some(dark));
+        let rendering = self.rendering.for_frame(self.grayscale.is_some_and(|g| g.night()));
         let full_screen = [Update { rect: canvas_bounds, mode: RefreshMode::Full }];
         let updates = if polarity_changed { &full_screen[..] } else { updates };
         for u in updates {
@@ -364,12 +402,7 @@ impl Display {
             if self.session.has_color_panel {
                 self.cfg.cfa_mode = fb::CFA_MODE_INDEX_E_CFA_DEFAULT;
             }
-            let caps = PanelCaps {
-                has_color_panel: self.session.has_color_panel,
-                has_eclipse_wfm: self.session.has_eclipse_wfm,
-                is_mtk: self.session.is_mtk,
-            };
-            let plan = plan_refresh(u.mode, canvas.is_dark(), caps, self.dark_refresh);
+            let plan = plan_refresh(u.mode, dark, self.caps(), rendering, self.dark_refresh);
             self.cfg.wfm_mode = plan.waveform.to_fbink();
             self.cfg.is_flashing = plan.is_flashing;
             // SAFETY: FFI call with a valid fd and config.
@@ -461,7 +494,7 @@ impl Drop for Display {
     fn drop(&mut self) {
         // Don't hand the display back to the launcher mid-flash on an error exit.
         self.wait_for_pending_flash();
-        self.suspend_driver_night_mode();
+        self.hand_back_grayscale();
         // SAFETY: closes the session opened in `open`; the mapping isn't used after this.
         unsafe { fb::fbink_close(self.fd) };
     }

@@ -18,9 +18,7 @@ use crate::screens::setup::SetupScreen;
 use crate::screens::transfer::TransferScreen;
 use crate::screens::update::{GoBackSheet, OfferEvent, OfferSheet, UpdateScreen, WhatsNewSheet};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
-use crate::store::{
-    DarkPictures, DarkRendering, FolderPreview, Settings, SleepScreen, Store, TapZones, TranslateProvider,
-};
+use crate::store::{DarkPictures, FolderPreview, Settings, SleepScreen, Store, TapZones, TranslateProvider};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
@@ -67,7 +65,6 @@ fn dark_flash_choice(every: Option<u32>) -> usize {
 }
 
 const DARK_PICTURES: [DarkPictures; 3] = [DarkPictures::NoFlash, DarkPictures::Changed, DarkPictures::Full];
-const DARK_RENDERINGS: [DarkRendering; 3] = [DarkRendering::Eclipse, DarkRendering::DriverNight, DarkRendering::Reagl];
 
 /// The dark mode sheet's settings, as it shows and changes them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,8 +72,8 @@ struct DarkSettings {
     page_flash: Option<u32>,
     chapter_flash: bool,
     pictures: DarkPictures,
+    /// Set by the presets only: no row of its own.
     full_updates: bool,
-    rendering: DarkRendering,
 }
 
 impl DarkSettings {
@@ -86,7 +83,6 @@ impl DarkSettings {
             chapter_flash: s.dark_chapter_flash,
             pictures: s.dark_pictures,
             full_updates: s.dark_full_updates,
-            rendering: s.dark_rendering,
         }
     }
 
@@ -95,18 +91,17 @@ impl DarkSettings {
         s.dark_chapter_flash = self.chapter_flash;
         s.dark_pictures = self.pictures;
         s.dark_full_updates = self.full_updates;
-        s.dark_rendering = self.rendering;
     }
 
-    /// The preset these settings match, if any. Without eclipse waveforms
-    /// the hidden Updates row doesn't count.
+    /// The preset these settings match, if any. Full updates count only
+    /// where they change something, with eclipse waveforms.
     fn preset(self, eclipse: bool) -> Option<usize> {
         let key = |s: Self| Self { full_updates: eclipse && s.full_updates, ..s };
-        DARK_PRESETS.iter().position(|p| key(p.apply(self)) == key(self))
+        DARK_PRESETS.iter().position(|p| key(p.settings()) == key(self))
     }
 }
 
-/// A preset sets everything but the rendering.
+/// A preset sets every field, full updates included.
 struct DarkPreset {
     name: &'static str,
     note: &'static str,
@@ -117,13 +112,12 @@ struct DarkPreset {
 }
 
 impl DarkPreset {
-    fn apply(&self, s: DarkSettings) -> DarkSettings {
+    fn settings(&self) -> DarkSettings {
         DarkSettings {
             page_flash: self.page_flash,
             chapter_flash: self.chapter_flash,
             pictures: self.pictures,
             full_updates: self.full_updates,
-            ..s
         }
     }
 }
@@ -297,7 +291,7 @@ pub struct SystemSettings {
     series_badges: Toggle,
     dark_refresh_entry: List,
     dark_refresh_sheet: Option<DarkModeSheet>,
-    /// The panel has eclipse waveforms: the dark mode sheet shows Updates.
+    /// The panel has eclipse waveforms: full updates count towards a dark preset.
     eclipse: bool,
     // Library: folders on the left; the dictionaries and KOReader entries
     // below them side by side, or (landscape) one above the other on the right.
@@ -2162,9 +2156,6 @@ struct DarkModeSheet {
     page_flash: Segmented,
     chapter: Toggle,
     pictures: Segmented,
-    /// Hidden without eclipse waveforms, where full updates change nothing.
-    updates: Option<Segmented>,
-    rendering: Segmented,
     note: Rect,
     dark: DarkSettings,
 }
@@ -2181,8 +2172,6 @@ impl DarkModeSheet {
             page_flash: Segmented::texts(&["As light", "Every 6", "Every 12", "Every 24", "Never"], 0),
             chapter: Toggle::new(false),
             pictures: Segmented::texts(&["No flash", "Changed area", "Full flash"], 0),
-            updates: eclipse.then(|| Segmented::texts(&["Fast", "Cleaner"], 0)),
-            rendering: Segmented::texts(&["Eclipse", "Driver night", "REAGL"], 0),
             note: Rect::default(),
             dark: DarkSettings::of(settings),
         };
@@ -2230,10 +2219,6 @@ impl DarkModeSheet {
         let chapter = row("Flash chapter starts", true);
         self.chapter.place(toggle_right(chapter), chapter.center().y, t);
         self.pictures.place(row("Pictures and covers", false));
-        if let Some(updates) = &mut self.updates {
-            updates.place(row("Updates", false));
-        }
-        self.rendering.place(row("Rendering (for testing)", false));
         self.labels = labels;
         // Room for two lines of the note (all are that short).
         let note_h = (t.small.size * 2.6).ceil() as i32;
@@ -2247,10 +2232,6 @@ impl DarkModeSheet {
         self.page_flash.selected = dark_flash_choice(dark.page_flash);
         self.chapter.on = dark.chapter_flash;
         self.pictures.selected = DARK_PICTURES.iter().position(|&p| p == dark.pictures).unwrap_or(1);
-        if let Some(updates) = &mut self.updates {
-            updates.selected = usize::from(dark.full_updates);
-        }
-        self.rendering.selected = DARK_RENDERINGS.iter().position(|&r| r == dark.rendering).unwrap_or(0);
     }
 
     fn note_text(&self) -> &'static str {
@@ -2275,10 +2256,6 @@ impl DarkModeSheet {
         self.page_flash.draw(cx);
         self.chapter.draw(cx);
         self.pictures.draw(cx);
-        if let Some(updates) = &self.updates {
-            updates.draw(cx);
-        }
-        self.rendering.draw(cx);
         cx.paragraph(self.note_text(), t.small.gray(INK2), self.note, HAlign::Left);
     }
 
@@ -2291,7 +2268,7 @@ impl DarkModeSheet {
         }
         let mut dark = self.dark;
         if let Some(i) = self.preset.on_gesture(g) {
-            dark = DARK_PRESETS[i].apply(dark);
+            dark = DARK_PRESETS[i].settings();
         }
         if let Some(i) = self.page_flash.on_gesture(g) {
             dark.page_flash = DARK_FLASH_CHOICES[i];
@@ -2302,12 +2279,6 @@ impl DarkModeSheet {
         if let Some(i) = self.pictures.on_gesture(g) {
             dark.pictures = DARK_PICTURES[i];
         }
-        if let Some(i) = self.updates.as_mut().and_then(|u| u.on_gesture(g)) {
-            dark.full_updates = i == 1;
-        }
-        if let Some(i) = self.rendering.on_gesture(g) {
-            dark.rendering = DARK_RENDERINGS[i];
-        }
         (dark != self.dark).then_some(DarkModeEvent::Change(dark))
     }
 
@@ -2315,8 +2286,6 @@ impl DarkModeSheet {
     #[cfg(test)]
     fn targets(&self, t: &Theme) -> Vec<Rect> {
         let mut targets = vec![self.preset.rect(), self.page_flash.rect(), self.pictures.rect()];
-        targets.extend(self.updates.as_ref().map(Segmented::rect));
-        targets.push(self.rendering.rect());
         targets.extend([&self.on, &self.chapter].map(|s| s.rect().at_least(t.target, t.target)));
         targets
     }
@@ -2867,7 +2836,7 @@ mod tests {
     }
 
     #[test]
-    fn dark_mode_sheet_applies_presets_shows_custom_and_hides_updates_without_eclipse() {
+    fn dark_mode_sheet_applies_presets_and_shows_custom() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data")).with_eclipse_waveforms(true);
         let (t, screen) = (Theme::for_dpi(167), Rect::new(0, 0, 800, 600));
@@ -2906,7 +2875,6 @@ mod tests {
         fn sheet(s: &SystemSettings) -> &DarkModeSheet {
             s.dark_refresh_sheet.as_ref().unwrap()
         }
-        assert!(sheet(&s).updates.is_some());
 
         // The switch saves and sends the app to the other polarity.
         let on = sheet(&s).on.rect().center();
@@ -2916,8 +2884,8 @@ mod tests {
         assert!(matches!(tap_action(&mut s, on), Action::DarkMode(false)));
         assert!(!store.settings().dark_mode);
 
-        // A preset writes its four fields, keeps the rendering, and sends the
-        // waveform change to the platform.
+        // A preset writes its four fields, full updates included, and sends
+        // the waveform change to the platform.
         let less = sheet(&s).preset.rect().columns(3, 0)[2];
         let action = tap_action(&mut s, less);
         let settings = store.settings();
@@ -2925,7 +2893,6 @@ mod tests {
             (settings.dark_page_flash, settings.dark_chapter_flash, settings.dark_pictures, settings.dark_full_updates),
             (Some(12), true, DarkPictures::Full, true)
         );
-        assert_eq!(settings.dark_rendering, DarkRendering::Eclipse);
         assert!(matches!(action, Action::DarkRefresh(d) if d == settings.dark_refresh()));
         assert_eq!(s.dark_refresh_entry.rows[0].value.as_deref(), Some("Less ghosting"));
         assert_eq!(sheet(&s).preset.selected, 2);
@@ -2937,10 +2904,12 @@ mod tests {
         assert_eq!(s.dark_refresh_entry.rows[0].value.as_deref(), Some("Custom"));
         assert_eq!(sheet(&s).preset.selected, DARK_PRESETS.len());
 
-        // Without eclipse waveforms Updates is hidden and doesn't count
-        // towards a preset.
+        // Back on the preset's rows, Less ghosting matches again. Full updates
+        // count only with eclipse waveforms.
+        let every_12 = sheet(&s).page_flash.rect().columns(5, 0)[2];
+        assert!(matches!(tap_action(&mut s, every_12), Action::None));
+        assert_eq!(s.dark_refresh_entry.rows[0].value.as_deref(), Some("Less ghosting"));
         let plain = Settings { dark_full_updates: true, ..Settings::default() };
-        assert!(DarkModeSheet::new(&t, screen, &plain, false).updates.is_none());
         assert_eq!((dark_summary(&plain, false), dark_summary(&plain, true)), ("Balanced", "Custom"));
     }
 }

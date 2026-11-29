@@ -1,8 +1,10 @@
-//! Target-independent e-ink waveform and flash-fence selection.
+//! Target-independent e-ink waveform and flash-fence selection, the dark
+//! rendering each panel gets, and who owns the driver's grayscale flag.
 //!
 //! Kept outside `platform/kindle/` so host `cargo test` verifies every light
-//! and dark waveform rule, capability gate (`has_eclipse_wfm`, `is_mtk`) and
-//! `FlashFence` trigger without needing ARM hardware or FBInk bindings.
+//! and dark waveform rule, capability gate (`has_eclipse_wfm`, `is_mtk`),
+//! `FlashFence` trigger and grayscale flag decision without needing ARM
+//! hardware or FBInk bindings.
 
 use crate::platform::RefreshMode;
 
@@ -52,23 +54,121 @@ impl Waveform {
     }
 }
 
-/// How dark mode draws on the panel (`Settings::dark_rendering`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// How dark mode draws on the panel, chosen by the panel (`for_panel`).
+#[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DarkRendering {
     /// Software pixel flip with eclipse waveforms (`GLKW16` etc.).
-    #[default]
     Eclipse,
     /// Driver night mode (`GRAYSCALE_8BIT_INVERTED`) with eclipse waveforms.
     DriverNight,
     /// Software pixel flip with the light waveforms (`REAGL` etc.).
-    Reagl,
+    Light,
 }
 
+#[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]
 impl DarkRendering {
-    #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
-    pub fn uses_driver_night_mode(self) -> bool {
-        self == Self::DriverNight
+    /// The rendering for a panel. Eclipse waveforms on an 8-bit MTK panel
+    /// white the screen out unless the driver is in night mode (Basic 5 and
+    /// PW5, MT8110), so those panels use driver night mode; it can't engage
+    /// above 8 bpp (Colorsoft). Without eclipse waveforms only the light ones
+    /// are left.
+    pub fn for_panel(caps: PanelCaps, bpp: u32) -> Self {
+        if !caps.has_eclipse_wfm {
+            Self::Light
+        } else if caps.is_mtk && bpp == 8 && !caps.has_color_panel {
+            Self::DriverNight
+        } else {
+            Self::Eclipse
+        }
+    }
+
+    /// The rendering a dark frame gets: eclipse waveforms go out under driver
+    /// night mode only while it is engaged, and light ones until it is.
+    pub fn for_frame(self, night_engaged: bool) -> Self {
+        if self == Self::DriverNight && !night_engaged { Self::Light } else { self }
+    }
+}
+
+/// `vInfo.grayscale` on 8-bit panels: day mode.
+#[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]
+pub const GRAYSCALE_8BIT: u8 = 1;
+/// `vInfo.grayscale` on 8-bit panels: the driver's night mode.
+#[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]
+pub const GRAYSCALE_8BIT_INVERTED: u8 = 2;
+
+/// The driver's grayscale flag on panels that render dark mode with driver
+/// night mode. Verso sets it to match its own mode for the whole session
+/// (night mode while dark, day mode while light) so the waveforms it sends
+/// match the driver, and hands back the value it found (Amazon's, its dark
+/// mode included) at exit and before native sleep. `Display` makes the FBInk
+/// calls and keeps the found value in the marker file while the flag differs
+/// from it, for the launcher after a crash.
+#[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GrayscaleFlag {
+    found: u8,
+    current: u8,
+    /// A switch to this value failed: not tried again (nor warned about)
+    /// until Verso wants another value, so a full `/tmp` doesn't cost every frame.
+    refused: Option<u8>,
+}
+
+#[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]
+impl GrayscaleFlag {
+    pub fn new(found: u8) -> Self {
+        Self { found, current: found, refused: None }
+    }
+
+    /// The value found at startup, which the flag goes back to.
+    pub fn found(&self) -> u8 {
+        self.found
+    }
+
+    /// The value the driver has now.
+    pub fn current(&self) -> u8 {
+        self.current
+    }
+
+    /// The value Verso wants while its canvas is `dark`, or to hand the
+    /// display back (`None`).
+    pub fn wanted(&self, dark: Option<bool>) -> u8 {
+        match dark {
+            Some(true) => GRAYSCALE_8BIT_INVERTED,
+            Some(false) if self.found == GRAYSCALE_8BIT_INVERTED => GRAYSCALE_8BIT,
+            _ => self.found,
+        }
+    }
+
+    /// The value to switch the driver to, if it doesn't have the wanted one.
+    /// A value refused before isn't tried again while Verso keeps wanting it,
+    /// except to hand the display back.
+    pub fn switch(&mut self, dark: Option<bool>) -> Option<u8> {
+        let want = self.wanted(dark);
+        if want == self.current {
+            self.refused = None;
+            return None;
+        }
+        (dark.is_none() || self.refused != Some(want)).then_some(want)
+    }
+
+    pub fn switched(&mut self, to: u8) {
+        self.current = to;
+        self.refused = None;
+    }
+
+    pub fn refused(&mut self, to: u8) {
+        self.refused = Some(to);
+    }
+
+    /// Whether the driver is in night mode.
+    pub fn night(&self) -> bool {
+        self.current == GRAYSCALE_8BIT_INVERTED
+    }
+
+    /// Whether the flag differs from the value found (the marker file holds it).
+    pub fn changed(&self) -> bool {
+        self.current != self.found
     }
 }
 
@@ -86,10 +186,9 @@ pub enum DarkPictures {
     Full,
 }
 
-/// The waveform settings of dark mode, as `plan_refresh` needs them.
+/// The dark mode settings `plan_refresh` needs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DarkRefresh {
-    pub rendering: DarkRendering,
     /// `GLKW16` uses `UPDATE_MODE_FULL` (every pixel in the area redraws).
     pub full_updates: bool,
     pub pictures: DarkPictures,
@@ -114,7 +213,8 @@ pub struct RefreshPlan {
 /// light `Ui` mode uses non-flashing `GC16` (from-any-to-any 16-level gray).
 ///
 /// Eclipse waveforms (`GLKW16`, `GCK16`, `GLRCK16`, `GCCK16`) are gated on
-/// `caps.has_eclipse_wfm`; when absent, dark canvases fall back to the light
+/// `caps.has_eclipse_wfm` and `rendering`; under `DarkRendering::Light` or
+/// without them, dark canvases fall back to the light
 /// waveforms (`DU` / `GL16` / `REAGL` / `GC16` or color equivalents) with
 /// `UPDATE_MODE_PARTIAL` for non-`Full`. `DUNM` is gated on `caps.is_mtk`
 /// because FBInk maps `DUNM` to `AUTO` on i.MX.
@@ -124,19 +224,25 @@ pub struct RefreshPlan {
 /// grey, so `GLKW16` would leave ghosts) and `dark.pictures` picks the update
 /// mode: `UPDATE_MODE_PARTIAL` by default, so unchanged black stays black.
 #[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]
-pub fn plan_refresh(mode: RefreshMode, is_dark: bool, caps: PanelCaps, dark: DarkRefresh) -> RefreshPlan {
+pub fn plan_refresh(
+    mode: RefreshMode,
+    is_dark: bool,
+    caps: PanelCaps,
+    rendering: DarkRendering,
+    dark: DarkRefresh,
+) -> RefreshPlan {
     if is_dark && mode == RefreshMode::Clean {
         match dark.pictures {
-            DarkPictures::NoFlash => return plan_refresh(RefreshMode::Page, is_dark, caps, dark),
+            DarkPictures::NoFlash => return plan_refresh(RefreshMode::Page, is_dark, caps, rendering, dark),
             DarkPictures::Changed => {}
             DarkPictures::Full => {
-                let plan = plan_refresh(RefreshMode::Full, is_dark, caps, dark);
+                let plan = plan_refresh(RefreshMode::Full, is_dark, caps, rendering, dark);
                 return RefreshPlan { is_flashing: true, ..plan };
             }
         }
     }
     let mark_flash_fence = mode >= RefreshMode::Clean;
-    if !is_dark || !caps.has_eclipse_wfm || dark.rendering == DarkRendering::Reagl {
+    if !is_dark || !caps.has_eclipse_wfm || rendering == DarkRendering::Light {
         let waveform = if caps.has_color_panel {
             match mode {
                 RefreshMode::Fast => Waveform::Du,
@@ -193,39 +299,109 @@ pub fn plan_refresh(mode: RefreshMode, is_dark: bool, caps: PanelCaps, dark: Dar
 #[cfg(test)]
 mod tests {
     use super::*;
+    use DarkRendering::{DriverNight, Eclipse, Light};
 
     const ALL_MODES: [RefreshMode; 5] =
         [RefreshMode::Fast, RefreshMode::Ui, RefreshMode::Page, RefreshMode::Clean, RefreshMode::Full];
+    const RENDERINGS: [DarkRendering; 3] = [Eclipse, DriverNight, Light];
+    /// Mono MTK with eclipse waveforms (PW5, PW6, Basic 5, Scribe).
+    const PW6: PanelCaps = PanelCaps { has_color_panel: false, has_eclipse_wfm: true, is_mtk: true };
+    const COLORSOFT: PanelCaps = PanelCaps { has_color_panel: true, has_eclipse_wfm: true, is_mtk: true };
 
     /// Every combination of the dark refresh settings.
     fn all_dark() -> Vec<DarkRefresh> {
         let mut all = Vec::new();
-        for rendering in [DarkRendering::Eclipse, DarkRendering::DriverNight, DarkRendering::Reagl] {
-            for full_updates in [false, true] {
-                for pictures in [DarkPictures::NoFlash, DarkPictures::Changed, DarkPictures::Full] {
-                    all.push(DarkRefresh { rendering, full_updates, pictures });
-                }
+        for full_updates in [false, true] {
+            for pictures in [DarkPictures::NoFlash, DarkPictures::Changed, DarkPictures::Full] {
+                all.push(DarkRefresh { full_updates, pictures });
             }
         }
         all
     }
 
-    /// What a dark canvas gets without eclipse waveforms (or under `REAGL`):
+    /// The plans of a dark canvas, one per mode.
+    fn dark_plans(caps: PanelCaps, rendering: DarkRendering, dark: DarkRefresh) -> [RefreshPlan; 5] {
+        ALL_MODES.map(|m| plan_refresh(m, true, caps, rendering, dark))
+    }
+
+    /// What a dark canvas gets without eclipse waveforms (or under `Light`):
     /// the light plans, except that `Clean` refreshes only changed pixels.
     fn light_with_partial_clean(caps: PanelCaps) -> [RefreshPlan; 5] {
         ALL_MODES.map(|m| {
-            let plan = plan_refresh(m, false, caps, DarkRefresh::default());
+            let plan = plan_refresh(m, false, caps, Light, DarkRefresh::default());
             RefreshPlan { is_flashing: plan.is_flashing && m != RefreshMode::Clean, ..plan }
         })
+    }
+
+    #[test]
+    fn each_panel_gets_its_dark_rendering() {
+        let imx = |has_eclipse_wfm| PanelCaps { has_color_panel: false, has_eclipse_wfm, is_mtk: false };
+        for (panel, caps, bpp, rendering) in [
+            ("8-bit mono MTK (PW5, Basic 5, PW6)", PW6, 8, DriverNight),
+            ("32-bit color MTK (Colorsoft)", COLORSOFT, 32, Eclipse),
+            ("i.MX with eclipse waveforms (Oasis 3)", imx(true), 8, Eclipse),
+            ("no eclipse waveforms (PW4, Basic 3)", imx(false), 8, Light),
+            ("MTK without eclipse waveforms", PanelCaps { has_eclipse_wfm: false, ..PW6 }, 8, Light),
+        ] {
+            assert_eq!(DarkRendering::for_panel(caps, bpp), rendering, "{panel}");
+        }
+    }
+
+    #[test]
+    fn dark_frames_get_eclipse_waveforms_under_driver_night_only_while_it_is_engaged() {
+        let eclipse = [Waveform::Dunm, Waveform::Glkw16, Waveform::Glrck16, Waveform::Gck16, Waveform::Gcck16];
+        let rendering = DarkRendering::for_panel(PW6, 8);
+        for dark in all_dark() {
+            let off = dark_plans(PW6, rendering.for_frame(false), dark);
+            assert!(off.iter().all(|p| !eclipse.contains(&p.waveform)), "{dark:?}: {off:?}");
+            assert_eq!(dark_plans(PW6, rendering.for_frame(true), dark), dark_plans(PW6, Eclipse, dark));
+        }
+        for rendering in [Eclipse, Light] {
+            assert_eq!([false, true].map(|engaged| rendering.for_frame(engaged)), [rendering; 2]);
+        }
+    }
+
+    #[test]
+    fn verso_sets_the_grayscale_flag_for_its_mode_and_hands_back_the_value_found() {
+        // Found 2: Amazon's dark mode was on when Verso started.
+        for (found, light) in [(0, 0), (GRAYSCALE_8BIT, GRAYSCALE_8BIT), (GRAYSCALE_8BIT_INVERTED, GRAYSCALE_8BIT)] {
+            let mut flag = GrayscaleFlag::new(found);
+            let session =
+                [(Some(false), light), (Some(true), GRAYSCALE_8BIT_INVERTED), (Some(false), light), (None, found)];
+            for (dark, want) in session {
+                assert_eq!(flag.wanted(dark), want);
+                let to = flag.switch(dark);
+                assert_eq!(to, (want != flag.current()).then_some(want), "found {found}, {dark:?}");
+                if let Some(to) = to {
+                    flag.switched(to);
+                }
+                assert_eq!((flag.night(), flag.changed()), (want == GRAYSCALE_8BIT_INVERTED, want != found));
+                assert_eq!(flag.found(), found);
+            }
+        }
+
+        // A refused switch isn't retried while Verso keeps wanting it; handing
+        // the display back always tries.
+        let mut flag = GrayscaleFlag::new(GRAYSCALE_8BIT);
+        assert_eq!(flag.switch(Some(true)), Some(GRAYSCALE_8BIT_INVERTED));
+        flag.refused(GRAYSCALE_8BIT_INVERTED);
+        assert_eq!(flag.switch(Some(true)), None);
+        assert!(!flag.night() && !flag.changed());
+        assert_eq!(flag.switch(Some(false)), None);
+        assert_eq!(flag.switch(Some(true)), Some(GRAYSCALE_8BIT_INVERTED), "tried again after light mode");
+        flag.switched(GRAYSCALE_8BIT_INVERTED);
+        flag.refused(GRAYSCALE_8BIT);
+        assert_eq!(flag.switch(Some(false)), None);
+        assert_eq!(flag.switch(None), Some(GRAYSCALE_8BIT));
     }
 
     #[test]
     fn light_waveforms_match_panel_color_and_only_clean_and_full_flash() {
         for has_eclipse_wfm in [false, true] {
             for is_mtk in [false, true] {
-                for dark in all_dark() {
+                for (dark, rendering) in all_dark().into_iter().flat_map(|d| RENDERINGS.map(|r| (d, r))) {
                     let mono = PanelCaps { has_color_panel: false, has_eclipse_wfm, is_mtk };
-                    let got: Vec<_> = ALL_MODES.map(|m| plan_refresh(m, false, mono, dark)).into();
+                    let got: Vec<_> = ALL_MODES.map(|m| plan_refresh(m, false, mono, rendering, dark)).into();
                     let ui = if is_mtk { Waveform::Gl16 } else { Waveform::Gc16 };
                     assert_eq!(
                         got,
@@ -239,7 +415,7 @@ mod tests {
                     );
 
                     let color = PanelCaps { has_color_panel: true, has_eclipse_wfm, is_mtk };
-                    let got: Vec<_> = ALL_MODES.map(|m| plan_refresh(m, false, color, dark)).into();
+                    let got: Vec<_> = ALL_MODES.map(|m| plan_refresh(m, false, color, rendering, dark)).into();
                     assert_eq!(
                         got,
                         vec![
@@ -253,8 +429,8 @@ mod tests {
                     // Light Clean is Full, field for field.
                     for caps in [mono, color] {
                         assert_eq!(
-                            plan_refresh(RefreshMode::Clean, false, caps, dark),
-                            plan_refresh(RefreshMode::Full, false, caps, dark)
+                            plan_refresh(RefreshMode::Clean, false, caps, rendering, dark),
+                            plan_refresh(RefreshMode::Full, false, caps, rendering, dark)
                         );
                     }
                 }
@@ -265,10 +441,8 @@ mod tests {
     #[test]
     fn dark_eclipse_waveforms_gate_on_has_eclipse_wfm_and_dunm_on_is_mtk() {
         let default = DarkRefresh::default();
-        // Mono MTK with eclipse waveforms (e.g. PW5 / PW6 / Scribe).
-        let pw6 = PanelCaps { has_color_panel: false, has_eclipse_wfm: true, is_mtk: true };
         assert_eq!(
-            ALL_MODES.map(|m| plan_refresh(m, true, pw6, default)),
+            dark_plans(PW6, Eclipse, default),
             [
                 RefreshPlan { waveform: Waveform::Dunm, is_flashing: false, mark_flash_fence: false },
                 RefreshPlan { waveform: Waveform::Glkw16, is_flashing: false, mark_flash_fence: false },
@@ -281,7 +455,7 @@ mod tests {
         // Non-MTK with eclipse waveforms: DUNM falls back to DU, eclipse modes stay on.
         let imx_eclipse = PanelCaps { has_color_panel: false, has_eclipse_wfm: true, is_mtk: false };
         assert_eq!(
-            ALL_MODES.map(|m| plan_refresh(m, true, imx_eclipse, default)),
+            dark_plans(imx_eclipse, Eclipse, default),
             [
                 RefreshPlan { waveform: Waveform::Du, is_flashing: false, mark_flash_fence: false },
                 RefreshPlan { waveform: Waveform::Glkw16, is_flashing: false, mark_flash_fence: false },
@@ -291,10 +465,8 @@ mod tests {
             ]
         );
 
-        // Colorsoft (color + eclipse + MTK).
-        let colorsoft = PanelCaps { has_color_panel: true, has_eclipse_wfm: true, is_mtk: true };
         assert_eq!(
-            ALL_MODES.map(|m| plan_refresh(m, true, colorsoft, default)),
+            dark_plans(COLORSOFT, Eclipse, default),
             [
                 RefreshPlan { waveform: Waveform::Dunm, is_flashing: false, mark_flash_fence: false },
                 RefreshPlan { waveform: Waveform::Glkw16, is_flashing: false, mark_flash_fence: false },
@@ -308,44 +480,42 @@ mod tests {
         // with PARTIAL for non-Full (Clean included) even with full updates.
         for is_mtk in [false, true] {
             for full_updates in [false, true] {
-                let dark = DarkRefresh { full_updates, ..default };
-                let old_mono = PanelCaps { has_color_panel: false, has_eclipse_wfm: false, is_mtk };
-                assert_eq!(
-                    ALL_MODES.map(|m| plan_refresh(m, true, old_mono, dark)),
-                    light_with_partial_clean(old_mono),
-                    "mono fallback is_mtk={is_mtk} {dark:?}"
-                );
-                let old_color = PanelCaps { has_color_panel: true, has_eclipse_wfm: false, is_mtk };
-                assert_eq!(
-                    ALL_MODES.map(|m| plan_refresh(m, true, old_color, dark)),
-                    light_with_partial_clean(old_color),
-                    "color fallback is_mtk={is_mtk} {dark:?}"
-                );
+                for rendering in RENDERINGS {
+                    let dark = DarkRefresh { full_updates, ..default };
+                    let old_mono = PanelCaps { has_color_panel: false, has_eclipse_wfm: false, is_mtk };
+                    assert_eq!(
+                        dark_plans(old_mono, rendering, dark),
+                        light_with_partial_clean(old_mono),
+                        "mono fallback is_mtk={is_mtk} {rendering:?} {dark:?}"
+                    );
+                    let old_color = PanelCaps { has_color_panel: true, has_eclipse_wfm: false, is_mtk };
+                    assert_eq!(
+                        dark_plans(old_color, rendering, dark),
+                        light_with_partial_clean(old_color),
+                        "color fallback is_mtk={is_mtk} {rendering:?} {dark:?}"
+                    );
+                }
             }
         }
     }
 
     #[test]
     fn full_updates_flash_only_glkw16_and_never_mark_the_flash_fence() {
-        let pw6 = PanelCaps { has_color_panel: false, has_eclipse_wfm: true, is_mtk: true };
-        let colorsoft = PanelCaps { has_color_panel: true, has_eclipse_wfm: true, is_mtk: true };
-        let eclipse = DarkRefresh::default();
-        let full = DarkRefresh { full_updates: true, ..eclipse };
-        let driver = DarkRefresh { rendering: DarkRendering::DriverNight, ..eclipse };
-        let driver_full = DarkRefresh { full_updates: true, ..driver };
-        for caps in [pw6, colorsoft] {
+        let partial = DarkRefresh::default();
+        let full = DarkRefresh { full_updates: true, ..partial };
+        for caps in [PW6, COLORSOFT] {
             // Driver night mode uses the same waveforms as the pixel flip.
-            let plans = ALL_MODES.map(|m| plan_refresh(m, true, caps, full));
-            assert_eq!(plans, ALL_MODES.map(|m| plan_refresh(m, true, caps, driver_full)));
-            let partial = ALL_MODES.map(|m| plan_refresh(m, true, caps, eclipse));
-            assert_eq!(partial, ALL_MODES.map(|m| plan_refresh(m, true, caps, driver)));
-            for (plan, base) in plans.iter().zip(partial) {
+            let plans = dark_plans(caps, Eclipse, full);
+            assert_eq!(plans, dark_plans(caps, DriverNight, full));
+            let base = dark_plans(caps, Eclipse, partial);
+            assert_eq!(base, dark_plans(caps, DriverNight, partial));
+            for (plan, base) in plans.iter().zip(base) {
                 let glkw16 = plan.waveform == Waveform::Glkw16;
                 assert_eq!(*plan, RefreshPlan { is_flashing: base.is_flashing || glkw16, ..base }, "{caps:?}");
             }
         }
         assert_eq!(
-            ALL_MODES.map(|m| plan_refresh(m, true, pw6, full)),
+            dark_plans(PW6, DriverNight, full),
             [
                 RefreshPlan { waveform: Waveform::Dunm, is_flashing: false, mark_flash_fence: false },
                 RefreshPlan { waveform: Waveform::Glkw16, is_flashing: true, mark_flash_fence: false },
@@ -354,10 +524,9 @@ mod tests {
                 RefreshPlan { waveform: Waveform::Gck16, is_flashing: true, mark_flash_fence: true },
             ]
         );
-        // REAGL uses light waveforms on dark canvases and ignores full updates.
-        for full_updates in [false, true] {
-            let reagl = DarkRefresh { rendering: DarkRendering::Reagl, full_updates, ..eclipse };
-            assert_eq!(ALL_MODES.map(|m| plan_refresh(m, true, pw6, reagl)), light_with_partial_clean(pw6));
+        // Light uses light waveforms on dark canvases and ignores full updates.
+        for dark in [partial, full] {
+            assert_eq!(dark_plans(PW6, Light, dark), light_with_partial_clean(PW6));
         }
     }
 
@@ -366,21 +535,21 @@ mod tests {
         for has_color_panel in [false, true] {
             for has_eclipse_wfm in [false, true] {
                 let caps = PanelCaps { has_color_panel, has_eclipse_wfm, is_mtk: true };
-                for dark in all_dark() {
+                for (dark, r) in all_dark().into_iter().flat_map(|d| RENDERINGS.map(|r| (d, r))) {
                     let changed = DarkRefresh { pictures: DarkPictures::Changed, ..dark };
-                    let plan = plan_refresh(RefreshMode::Clean, true, caps, dark);
-                    let partial = plan_refresh(RefreshMode::Clean, true, caps, changed);
-                    assert!(!partial.is_flashing && partial.mark_flash_fence, "{caps:?} {dark:?}");
+                    let plan = plan_refresh(RefreshMode::Clean, true, caps, r, dark);
+                    let partial = plan_refresh(RefreshMode::Clean, true, caps, r, changed);
+                    assert!(!partial.is_flashing && partial.mark_flash_fence, "{caps:?} {r:?} {dark:?}");
                     let want = match dark.pictures {
                         DarkPictures::Changed => partial,
                         DarkPictures::Full => RefreshPlan { is_flashing: true, ..partial },
-                        DarkPictures::NoFlash => plan_refresh(RefreshMode::Page, true, caps, dark),
+                        DarkPictures::NoFlash => plan_refresh(RefreshMode::Page, true, caps, r, dark),
                     };
-                    assert_eq!(plan, want, "{caps:?} {dark:?}");
+                    assert_eq!(plan, want, "{caps:?} {r:?} {dark:?}");
                     assert!(dark.pictures != DarkPictures::NoFlash || !plan.mark_flash_fence);
                     // Only Clean changes.
                     for m in ALL_MODES.into_iter().filter(|&m| m != RefreshMode::Clean) {
-                        assert_eq!(plan_refresh(m, true, caps, dark), plan_refresh(m, true, caps, changed));
+                        assert_eq!(plan_refresh(m, true, caps, r, dark), plan_refresh(m, true, caps, r, changed));
                     }
                 }
             }

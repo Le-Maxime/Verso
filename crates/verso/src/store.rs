@@ -18,7 +18,7 @@ use crate::library::LibraryIndex;
 use crate::library::collections::{Navigation, distinct_roots, normalize};
 pub use crate::online::translate::Provider as TranslateProvider;
 use crate::page_layout::PageLayout;
-pub use crate::platform::{DarkPictures, DarkRefresh, DarkRendering, Orientation};
+pub use crate::platform::{DarkPictures, DarkRefresh, Orientation};
 pub use crate::reader::TapZones;
 use anyhow::{Context, Result};
 pub use dictionary_folders::{
@@ -104,10 +104,9 @@ pub struct Settings {
     pub dark_chapter_flash: bool,
     /// How dark image pages and cover grids refresh.
     pub dark_pictures: DarkPictures,
-    /// Dark page turns and menus redraw every pixel in the area (eclipse only).
+    /// Dark page turns and menus redraw every pixel in the area (eclipse
+    /// waveforms only). No row of its own: only the presets set it.
     pub dark_full_updates: bool,
-    /// Eclipse waveforms, driver night mode or REAGL (for testing).
-    pub dark_rendering: DarkRendering,
     /// Developer: log the motion sensor's raw events (`Platform::set_motion_log`).
     /// Settings → Advanced, in developer mode on devices with the sensor.
     pub log_motion: bool,
@@ -147,7 +146,6 @@ impl Default for Settings {
             dark_chapter_flash: false,
             dark_pictures: DarkPictures::default(),
             dark_full_updates: false,
-            dark_rendering: DarkRendering::default(),
             log_motion: false,
         }
     }
@@ -155,11 +153,7 @@ impl Default for Settings {
 impl Settings {
     /// The dark-mode waveform settings the platform needs.
     pub fn dark_refresh(&self) -> DarkRefresh {
-        DarkRefresh {
-            rendering: self.dark_rendering,
-            full_updates: self.dark_full_updates,
-            pictures: self.dark_pictures,
-        }
+        DarkRefresh { full_updates: self.dark_full_updates, pictures: self.dark_pictures }
     }
     /// Moves old fields into their replacements and clamps out-of-range values.
     pub fn normalize(&mut self) {
@@ -789,7 +783,8 @@ enum LegacyDarkVariant {
     Reagl,
 }
 impl LegacyDarkVariant {
-    /// The old key, unless the file already has any of the new ones.
+    /// The old key, unless the file already has any of the new ones
+    /// (`dark_rendering` too, which later builds dropped).
     fn find(fields: &serde_json::Map<String, serde_json::Value>) -> Option<Self> {
         const NEW: [&str; 5] =
             ["dark_page_flash", "dark_chapter_flash", "dark_pictures", "dark_full_updates", "dark_rendering"];
@@ -799,13 +794,8 @@ impl LegacyDarkVariant {
         serde_json::from_value(fields.get("dark_variant")?.clone()).ok()
     }
     fn migrate(self, s: &mut Settings) {
-        (s.dark_rendering, s.dark_full_updates) = match self {
-            Self::A => (DarkRendering::Eclipse, false),
-            Self::B => (DarkRendering::Eclipse, true),
-            Self::C => (DarkRendering::DriverNight, true),
-            Self::CPartial => (DarkRendering::DriverNight, false),
-            Self::Reagl => (DarkRendering::Reagl, false),
-        };
+        // The rendering each one picked is the panel's choice now.
+        s.dark_full_updates = matches!(self, Self::B | Self::C);
     }
 }
 fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
@@ -1181,23 +1171,14 @@ mod tests {
     fn old_dark_variant_migrates_once_and_new_fields_win() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("settings.json");
-        for (old, rendering, full_updates) in [
-            ("a", DarkRendering::Eclipse, false),
-            ("b", DarkRendering::Eclipse, true),
-            ("c", DarkRendering::DriverNight, true),
-            ("c_partial", DarkRendering::DriverNight, false),
-            ("c-partial", DarkRendering::DriverNight, false),
-            ("reagl", DarkRendering::Reagl, false),
-        ] {
+        for (old, full_updates) in
+            [("a", false), ("b", true), ("c", true), ("c_partial", false), ("c-partial", false), ("reagl", false)]
+        {
             // An invalid neighbour takes the field-by-field path, which migrates too.
             for extra in ["", r#","sleep_screen":"nope""#] {
                 std::fs::write(&path, format!(r#"{{"dark_variant":"{old}","page_flash":6{extra}}}"#))?;
                 let s = read_settings(&path);
-                assert_eq!(
-                    (s.dark_rendering, s.dark_full_updates, s.page_flash),
-                    (rendering, full_updates, 6),
-                    "{old}"
-                );
+                assert_eq!((s.dark_full_updates, s.page_flash), (full_updates, 6), "{old}");
                 assert_eq!(
                     (s.dark_pictures, s.dark_page_flash, s.dark_chapter_flash),
                     (DarkPictures::Changed, None, false)
@@ -1209,19 +1190,23 @@ mod tests {
         // Any new field means the old key is stale.
         std::fs::write(&path, r#"{"dark_variant":"c","dark_pictures":"full"}"#)?;
         let s = read_settings(&path);
-        assert_eq!(
-            (s.dark_rendering, s.dark_full_updates, s.dark_pictures),
-            (DarkRendering::Eclipse, false, DarkPictures::Full)
-        );
-        std::fs::write(&path, r#"{"dark_variant":"b","dark_page_flash":null}"#)?;
-        assert!(!read_settings(&path).dark_full_updates);
+        assert_eq!((s.dark_full_updates, s.dark_pictures), (false, DarkPictures::Full));
+        for newer in [r#""dark_page_flash":null"#, r#""dark_rendering":"driver_night""#] {
+            std::fs::write(&path, format!(r#"{{"dark_variant":"b",{newer}}}"#))?;
+            assert!(!read_settings(&path).dark_full_updates, "{newer}");
+        }
+        // A file from the builds with a Rendering row loads whole, and the
+        // next write drops the row's value.
+        std::fs::write(&path, r#"{"dark_rendering":"reagl","dark_full_updates":true,"page_flash":5}"#)?;
+        let s = read_settings(&path);
+        assert_eq!((s.dark_full_updates, s.page_flash), (true, 5));
+        assert!(!serde_json::to_string(&s)?.contains("dark_rendering"));
         // The new fields round trip.
         let s = Settings {
             dark_page_flash: Some(12),
             dark_chapter_flash: true,
             dark_pictures: DarkPictures::NoFlash,
             dark_full_updates: true,
-            dark_rendering: DarkRendering::Reagl,
             ..Settings::default()
         };
         std::fs::write(&path, serde_json::to_vec(&s)?)?;

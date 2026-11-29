@@ -132,8 +132,8 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
   sleep covers and crengine book images/colored text pre-flip so pictures stay
   normal and colored text keeps its hue with inverted luma. Live switching defers
   `canvas.dark` and `App::frame()` up to 500 ms while `Reader` re-renders, then
-  commits with one `Full` refresh. `DarkRefresh` (`dark_rendering`,
-  `dark_full_updates`, `dark_pictures`) applies live in `plan_refresh`; 8-bit
+  commits with one `Full` refresh. `DarkRefresh` (`dark_full_updates`,
+  `dark_pictures`) applies live in `plan_refresh` with the panel's `DarkRendering`; 8-bit
   driver night mode engages only while dark, suspends before native sleep,
   and records `/tmp/verso-fb-grayscale` so `verso.sh` restores it after a crash.
 

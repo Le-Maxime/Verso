@@ -497,7 +497,7 @@ impl Platform for Kindle {
         if !cover && !self.native_sleep {
             // Let any in-flight flash finish before Amazon's UI draws its sleep screen.
             self.display.wait_for_complete();
-            let suspended_night = self.display.suspend_driver_night_mode();
+            let handed_back = self.display.hand_back_grayscale();
             self.inputs_mut().touch.grab(false)?;
             self.grab_buttons(false);
             // A missed handoff (no launcher, or one too busy to ack) must not end
@@ -507,8 +507,8 @@ impl Platform for Kindle {
                 Ok(()) => self.native_sleep = true,
                 Err(e) => {
                     log::warn!("sleep handoff failed, sleeping on Verso's own screen: {e:#}");
-                    if suspended_night {
-                        self.display.sync_driver_night_mode(true);
+                    if handed_back {
+                        self.display.take_back_grayscale();
                     }
                     self.inputs_mut().touch.grab(true)?;
                     self.grab_buttons(true);
@@ -569,7 +569,7 @@ impl Platform for Kindle {
             format!("device: {} ({}, {}, id={:#06x})", s.device_name, s.codename, s.platform, s.device_id),
             self.profile_line.clone(),
             format!(
-                "display: view {}x{}+{}+{}, screen {}x{}, stride {}, {} bpp, pxfmt={}, color={}, eclipse={}, {} dpi, mtk={}, inverted={}, dark={:?}",
+                "display: view {}x{}+{}+{}, screen {}x{}, stride {}, {} bpp, pxfmt={}, color={}, eclipse={}, {} dpi, mtk={}, inverted={}, grayscale={:?}, dark rendering={:?}, dark={:?}",
                 s.view_width,
                 s.view_height,
                 s.view_hori_origin,
@@ -584,6 +584,8 @@ impl Platform for Kindle {
                 s.dpi,
                 s.is_mtk,
                 s.inverted,
+                self.display.grayscale_found(),
+                self.display.rendering(),
                 self.display.dark_refresh(),
             ),
             // Touch, page buttons and the motion sensor's axes are logged

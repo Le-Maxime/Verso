@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Dark mode sheet captures (Settings → Display → Dark mode): pw6 in portrait
-and landscape, where labels stand beside the controls, and a 6" Basic without
-eclipse waveforms, where Updates is hidden. One pw6 scene shows a hand-made
-mix (Custom).
+and landscape, where labels stand beside the controls, and a 6" Basic. One pw6
+scene shows a hand-made mix (Custom).
 
 Run `cargo build` first. Output and disposable state stay under
 screenshots/dark-mode.
@@ -33,6 +32,6 @@ if __name__ == '__main__':
     capture('pw6-portrait', 'pw6', 'portrait')
     capture('pw6-landscape', 'pw6', 'landscape')
     capture('pw6-portrait-custom', 'pw6', 'portrait',
-            {'dark_page_flash': 24, 'dark_pictures': 'full', 'dark_rendering': 'driver_night'})
+            {'dark_page_flash': 24, 'dark_pictures': 'full'})
     capture('basic-167-portrait', 'basic-167', 'portrait')
     print('captured', sorted(p.name for p in OUT.glob('*.png')))

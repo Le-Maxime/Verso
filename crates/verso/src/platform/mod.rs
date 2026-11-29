@@ -50,7 +50,7 @@ pub mod storage;
 #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
 mod touch;
 pub mod waveform;
-pub use waveform::{DarkPictures, DarkRefresh, DarkRendering};
+pub use waveform::{DarkPictures, DarkRefresh};
 pub mod wifi;
 
 /// How an area of the e-ink screen should be refreshed. The app states its

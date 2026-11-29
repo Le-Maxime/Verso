@@ -2431,7 +2431,7 @@ mod tests {
         assert!(app.frame().is_empty(), "light mode does not flash when switching dark refresh settings");
 
         app.set_dark(true);
-        let driver = DarkRefresh { rendering: crate::platform::DarkRendering::DriverNight, ..full };
+        let driver = DarkRefresh { pictures: crate::platform::DarkPictures::Full, ..full };
         app.stack[0] = Box::new(VariantScreen(driver));
         tap(&mut app, Point::new(100, 100));
         assert_eq!(app.dark_refresh_request(), Some(driver));
