@@ -1,12 +1,13 @@
 //! The lookup card's tabs, and what the online ones asked for the word shown.
 //! A tab asks when it's first shown, never before, and keeps its reply until
-//! the word changes; everything goes when the card does.
+//! the word changes; everything goes when the card does. While an online tab
+//! shows, it holds Wi-Fi (Automatic mode).
 use super::{plain, translate::Translate, wikipedia::Wikipedia};
 use crate::{
     geom::Rect,
     gfx::StyledBlock,
     online::{Error, QUERY_LIMIT, Service, Worker, translate::Provider, wikipedia::Edition},
-    platform::Waker,
+    platform::{Waker, wifi::Hold},
     ui::{
         gesture::Gesture,
         theme::{INK2, Theme},
@@ -109,21 +110,47 @@ pub struct Tabs {
     current: Tab,
     bar: Segmented,
     languages: Languages,
+    service: Arc<Service>,
     wikipedia: Worker,
     translate: Worker,
     replies: Replies,
+    /// Held while an online tab shows.
+    hold: Option<Hold>,
+    /// "Connecting to Wi-Fi…" was last shown for a request that waits.
+    connecting: bool,
 }
 
 impl Tabs {
     pub fn new(current: Tab, service: &Arc<Service>, waker: Waker, languages: Languages) -> Self {
-        Self {
+        let mut tabs = Self {
             current,
             bar: Segmented::texts(&["Dictionary", "Wikipedia", "Translate"], current.index()),
             languages,
+            service: service.clone(),
             wikipedia: Worker::new(service.clone(), waker.clone()),
             translate: Worker::new(service.clone(), waker),
             replies: Replies::default(),
+            hold: None,
+            connecting: false,
+        };
+        tabs.hold_wifi();
+        tabs
+    }
+
+    /// Holds Wi-Fi while an online tab shows, so it's on for the request and
+    /// stays on while the answer is read.
+    fn hold_wifi(&mut self) {
+        let online = self.current != Tab::Dictionary;
+        if online && self.hold.is_none() {
+            self.hold = self.service.hold_wifi("the lookup card");
+        } else if !online {
+            self.hold = None;
         }
+    }
+
+    /// The tab shown waits for Wi-Fi to connect.
+    fn wifi_connecting(&self) -> bool {
+        self.waiting() && self.service.wifi_connecting()
     }
 
     pub fn current(&self) -> Tab {
@@ -139,6 +166,7 @@ impl Tabs {
     pub fn show(&mut self, tab: Tab) {
         self.current = tab;
         self.bar.selected = tab.index();
+        self.hold_wifi();
     }
 
     /// Places the row (empty while it's hidden) for a query.
@@ -175,7 +203,8 @@ impl Tabs {
 
     /// Takes in replies; true when the tab shown has a new one.
     pub fn receive(&mut self) -> bool {
-        let mut shown = false;
+        let connecting = self.wifi_connecting();
+        let mut shown = std::mem::replace(&mut self.connecting, connecting) != connecting;
         if let Some(reply) = self.wikipedia.receive()
             && self.replies.wikipedia.receive(reply)
         {
@@ -304,6 +333,9 @@ impl Tabs {
     /// What an online tab shows, apart from its lists. Its words can't be
     /// looked up.
     pub fn content(&self, t: &Theme) -> Vec<StyledBlock> {
+        if self.connecting && self.waiting() {
+            return vec![plain("Connecting to Wi-Fi…".into(), t.body, true)];
+        }
         match self.current {
             Tab::Dictionary => Vec::new(),
             Tab::Wikipedia => self.replies.wikipedia.content(self.languages.wikipedia, t),

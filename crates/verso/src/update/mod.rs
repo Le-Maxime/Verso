@@ -6,6 +6,13 @@
 //! worker installs or removes a module (an optional component): the plan
 //! keeps the release version, and an install needs the device up to date
 //! with the newest release. After an update, "What's new" (`whats_new.rs`).
+//!
+//! In Automatic Wi-Fi mode, checks asked for in Settings, downloads and
+//! module installs hold Wi-Fi and wait for a network. Automatic checks run
+//! over Wi-Fi that's already connected, except the daily one: at start and
+//! wake, once [`DAILY_CHECK`] has passed, it turns Wi-Fi on itself (with
+//! enough battery). Wi-Fi joining a network for something else runs a check
+//! that's due (`check_on_connect`).
 pub mod download;
 pub mod whats_new;
 
@@ -20,7 +27,7 @@ use verso_update::stage::{AWAKE_MARKER, Staged};
 use verso_update::{INSTALLED_PATH, Installed, MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, Manifest, Version};
 
 use crate::net::{Client, FetchError};
-use crate::platform::wifi::{self, Link};
+use crate::platform::wifi::{self, Hold, Keeper, Link};
 use crate::platform::{Battery, Waker, awake};
 use download::{DownloadError, Step};
 use whats_new::{Due, WhatsNew};
@@ -39,6 +46,9 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 /// looks at it every [`WAKE_POLL`] until [`WAKE_WINDOW`] has passed.
 const WAKE_POLL: Duration = Duration::from_secs(5);
 const WAKE_WINDOW: Duration = Duration::from_secs(120);
+/// In Automatic Wi-Fi mode, how long after the last successful check an
+/// automatic one turns Wi-Fi on for itself.
+pub const DAILY_CHECK: u64 = 24 * 60 * 60;
 
 /// This build's version.
 pub fn app_version() -> Version {
@@ -120,6 +130,8 @@ pub struct Timeouts {
     /// After a wake: how often to look for a network, and for how long.
     pub wake_poll: Duration,
     pub wake_window: Duration,
+    /// Automatic Wi-Fi: the longest wait for a network.
+    pub wifi: Duration,
 }
 
 impl Default for Timeouts {
@@ -130,6 +142,7 @@ impl Default for Timeouts {
             idle: IDLE_TIMEOUT,
             wake_poll: WAKE_POLL,
             wake_window: WAKE_WINDOW,
+            wifi: wifi::CONNECT_WAIT,
         }
     }
 }
@@ -150,6 +163,8 @@ pub enum CheckError {
     WifiOff,
     /// Wi-Fi is on but hasn't joined a network.
     NotConnected,
+    /// Automatic Wi-Fi didn't join a network in time.
+    NoConnection,
     Fetch(FetchError),
     /// The manifest or its signature was refused.
     Release(verso_update::Error),
@@ -163,6 +178,7 @@ impl CheckError {
         let text = match self {
             CheckError::WifiOff => "Wi-Fi is off. Turn it on to check.",
             CheckError::NotConnected => "Wi-Fi hasn’t connected to a network yet.",
+            CheckError::NoConnection => "Couldn’t connect to Wi-Fi. Check that a saved network is in range.",
             CheckError::Fetch(FetchError::Timeout) => "The update server took too long to answer.",
             CheckError::Fetch(FetchError::Unreachable(_)) => "Couldn’t reach the update server. Is the network online?",
             CheckError::Fetch(FetchError::Tls(_)) => "Couldn’t connect securely. Check the Kindle’s date and time.",
@@ -188,7 +204,7 @@ impl CheckError {
 
     /// Wi-Fi wasn't ready, so nothing was tried.
     fn before_network(&self) -> bool {
-        matches!(self, CheckError::WifiOff | CheckError::NotConnected)
+        matches!(self, CheckError::WifiOff | CheckError::NotConnected | CheckError::NoConnection)
     }
 
     /// The network didn't answer, which is usual while Wi-Fi reconnects.
@@ -332,6 +348,22 @@ impl Inner {
         let dev = self.installed.as_ref().and_then(Option::as_ref).is_none_or(|i| i.dev);
         !dev && check::auto_check_due(&self.state, now)
     }
+
+    /// Whether an automatic check may turn Wi-Fi on for itself: due, and
+    /// no successful check in the last [`DAILY_CHECK`].
+    fn daily_due(&self, now: u64) -> bool {
+        let recent = self.state.checked.is_some_and(|t| t <= now && now - t < DAILY_CHECK);
+        self.auto_due(now) && !recent
+    }
+}
+
+/// How a check or download gets on the network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach {
+    /// Only over Wi-Fi that's already connected.
+    Connected,
+    /// In Automatic Wi-Fi mode, turns Wi-Fi on and waits for a network.
+    TurnOn,
 }
 
 /// What the updater asks of the device; tests replace it.
@@ -344,16 +376,19 @@ pub(crate) struct Device {
     pub keep_awake: Box<dyn Fn(bool) -> anyhow::Result<()> + Send + Sync>,
     /// Bytes free on the filesystem holding a path.
     pub free_space: Box<download::FreeSpace>,
+    /// Holds Wi-Fi in Automatic mode.
+    pub wifi: Option<Arc<Keeper>>,
 }
 
 impl Device {
-    fn real() -> Self {
+    fn real(wifi: Arc<Keeper>) -> Self {
         Self {
             link: Box::new(wifi::link),
             clock: Box::new(unix_now),
             kept_awake: Box::new(awake::kept_awake),
             keep_awake: Box::new(awake::keep_awake),
             free_space: Box::new(download::free_space),
+            wifi: Some(wifi),
         }
     }
 }
@@ -372,8 +407,8 @@ pub struct Updates {
 }
 
 impl Updates {
-    pub fn new(paths: Paths, source: Source) -> Self {
-        Self::with(paths, source, app_version(), Device::real())
+    pub fn new(paths: Paths, source: Source, wifi: Arc<Keeper>) -> Self {
+        Self::with(paths, source, app_version(), Device::real(wifi))
     }
 
     fn with(paths: Paths, source: Source, app: Version, device: Device) -> Self {
@@ -434,23 +469,51 @@ impl Updates {
     /// "Check for updates" in Settings: checks now, in the background.
     pub fn check_now(self: &Arc<Self>, waker: &Waker) {
         if self.begin(true) {
-            self.spawn(waker);
+            self.spawn(waker, false);
         }
     }
 
     /// At startup, once the first frame is on screen: checks in the
     /// background if one is due (see `check::auto_check_due`), this isn't
-    /// a development install and Wi-Fi is already connected. Quiet on
+    /// a development install and Wi-Fi is already connected. In Automatic
+    /// Wi-Fi mode a daily check turns Wi-Fi on for itself, unless the
+    /// battery is low (`battery`: the platform's reading). Quiet on
     /// failure; the error shows in Settings.
-    pub fn check_on_start(self: &Arc<Self>, waker: &Waker) {
+    pub fn check_on_start(self: &Arc<Self>, waker: &Waker, battery: Option<Battery>) {
+        let daily = self.may_turn_on(battery);
         if self.begin(false) {
-            self.spawn(waker);
+            self.spawn(waker, daily);
         }
     }
 
+    /// Wi-Fi joined a network for something else (Automatic mode): checks
+    /// over it if one is due.
+    pub fn check_on_connect(self: &Arc<Self>, waker: &Waker) {
+        if self.begin(false) {
+            self.spawn(waker, false);
+        }
+    }
+
+    /// Whether an automatic check may turn Wi-Fi on: Automatic Wi-Fi mode,
+    /// and the battery charging or at [`download::MIN_BATTERY`] (unknown
+    /// counts as enough, like downloads).
+    fn may_turn_on(&self, battery: Option<Battery>) -> bool {
+        let charged = battery.is_none_or(|b| b.charging || b.percent >= download::MIN_BATTERY);
+        charged && self.auto_wifi().is_some()
+    }
+
+    fn auto_wifi(&self) -> Option<&Keeper> {
+        self.device.wifi.as_deref().filter(|k| k.auto())
+    }
+
     /// After the Kindle wakes: like `check_on_start`, but a due check waits
-    /// a while for Wi-Fi to reconnect. Waking again restarts that wait.
-    pub fn check_on_wake(self: &Arc<Self>, waker: &Waker) {
+    /// a while for Wi-Fi to reconnect. Waking again restarts that wait. In
+    /// Automatic Wi-Fi mode the sleep turned Wi-Fi off, so there's nothing to
+    /// wait for: the same as `check_on_start`.
+    pub fn check_on_wake(self: &Arc<Self>, waker: &Waker, battery: Option<Battery>) {
+        if self.auto_wifi().is_some() {
+            return self.check_on_start(waker, battery);
+        }
         if !self.begin_wake() {
             return;
         }
@@ -488,7 +551,7 @@ impl Updates {
             std::thread::sleep(self.timeouts.wake_poll);
             match self.wifi_ready() {
                 Ok(()) if self.begin(false) => {
-                    self.run(until);
+                    self.run(until, false);
                     waker.wake();
                 }
                 Err(CheckError::WifiOff) => {
@@ -517,11 +580,11 @@ impl Updates {
         !std::mem::replace(&mut inner.running, true)
     }
 
-    fn spawn(self: &Arc<Self>, waker: &Waker) {
+    fn spawn(self: &Arc<Self>, waker: &Waker, daily: bool) {
         let this = self.clone();
         let waker = waker.clone();
         let spawned = std::thread::Builder::new().name("update-check".into()).spawn(move || {
-            this.run(None);
+            this.run(None, daily);
             waker.wake();
         });
         if let Err(e) = spawned {
@@ -536,10 +599,11 @@ impl Updates {
     /// bumps `revision` and wakes the loop, so a waiting update download can
     /// start even when an automatic check was not due. Until `retry_until`
     /// an automatic check that got no answer isn't recorded, so the caller
-    /// can try again.
-    fn run(&self, retry_until: Option<Instant>) -> bool {
+    /// can try again. `daily`: an automatic check may turn Wi-Fi on if the
+    /// daily one is due (see `may_turn_on`).
+    fn run(&self, retry_until: Option<Instant>, daily: bool) -> bool {
         let now = (self.device.clock)();
-        {
+        let reach = {
             let mut inner = self.lock();
             if !inner.manual && !inner.auto_due(now) {
                 inner.running = false;
@@ -547,9 +611,12 @@ impl Updates {
                 log::debug!("update check: not due");
                 return false;
             }
-        }
+            if inner.manual || daily && inner.daily_due(now) { Reach::TurnOn } else { Reach::Connected }
+        };
         let started = Instant::now();
-        let result = self.wifi_ready();
+        // Kept until the check is done.
+        let hold = self.reach(reach, "an update check");
+        let result = hold.as_ref().map(|_| ()).map_err(Clone::clone);
         let mut manual = self.inner.lock().unwrap_or_else(|e| e.into_inner()).manual;
         let result = result.and_then(|()| {
             if !manual {
@@ -596,6 +663,24 @@ impl Updates {
         (inner.running, inner.manual, inner.checking) = (false, false, false);
         inner.revision += 1;
         true
+    }
+
+    /// Gets on the network for `reason`. In Automatic Wi-Fi mode, a hold
+    /// kept until the work is done: `TurnOn` waits for a network.
+    fn reach(&self, reach: Reach, reason: &'static str) -> Result<Option<Hold>, CheckError> {
+        let Some(keeper) = self.auto_wifi() else { return self.wifi_ready().map(|()| None) };
+        if reach == Reach::Connected {
+            self.wifi_ready()?;
+            return Ok(Some(keeper.hold(reason)));
+        }
+        let hold = keeper.hold(reason);
+        match hold.wait_connected(self.timeouts.wifi) {
+            Ok(()) => Ok(Some(hold)),
+            Err(e) => {
+                log::info!("{reason}: no Wi-Fi ({e:?})");
+                Err(CheckError::NoConnection)
+            }
+        }
     }
 
     /// Whether Wi-Fi is connected. When its state can't be read, the
@@ -796,23 +881,23 @@ impl Updates {
     }
 
     /// The battery and Wi-Fi checks before a download; keeps the device
-    /// awake until the guard is dropped.
+    /// awake, and Wi-Fi on, until the guards are dropped.
     fn prepare(
         &self,
         battery: Option<Battery>,
         report: &mut dyn FnMut(Step) -> bool,
-    ) -> Result<KeepAwake<'_>, DownloadError> {
+    ) -> Result<(KeepAwake<'_>, Option<Hold>), DownloadError> {
         if let Some(b) = battery
             && !b.charging
             && b.percent < download::MIN_BATTERY
         {
             return Err(DownloadError::LowBattery(b.percent));
         }
-        self.wifi_ready().map_err(DownloadError::Check)?;
+        let hold = self.reach(Reach::TurnOn, "an update download").map_err(DownloadError::Check)?;
         if !report(Step::Preparing) {
             return Err(DownloadError::Cancelled);
         }
-        Ok(self.keep_awake())
+        Ok((self.keep_awake(), hold))
     }
 
     /// What a manifest fetched for a download offers, saved like any

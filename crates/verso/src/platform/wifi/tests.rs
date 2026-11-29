@@ -58,6 +58,11 @@ fn wifi_goes_off_only_after_the_grace_with_no_holds_and_a_hold_cancels_it() {
     assert_eq!(c.status(later + GRACE).pending, Some(false));
     assert_eq!(step(&mut c, later + GRACE), Some(false));
     assert_eq!(c.status(later + GRACE).state, Some(State::Auto));
+    // Wi-Fi left on at launch goes off after a grace too.
+    let mut c = core(true, true, t);
+    c.start_grace(t);
+    assert_eq!(step(&mut c, t + GRACE - Duration::from_secs(1)), None);
+    assert_eq!(step(&mut c, t + GRACE), Some(false));
 }
 
 #[test]
@@ -134,11 +139,12 @@ fn automatic_off_passes_switches_straight_through() {
     assert_eq!(step(&mut c, t), None, "it was already on");
 }
 
+/// A radio for keeper tests here and for the features that hold Wi-Fi.
 #[derive(Default)]
-struct FakeRadio {
-    wifi: Mutex<bool>,
+pub(crate) struct FakeRadio {
+    pub wifi: Mutex<bool>,
     /// Wi-Fi that's on has joined a network.
-    connects: AtomicBool,
+    pub connects: AtomicBool,
     bluetooth: AtomicBool,
     calls: Mutex<Vec<String>>,
     /// Bringing Bluetooth back waits for a message here.
@@ -146,7 +152,17 @@ struct FakeRadio {
 }
 
 impl FakeRadio {
-    fn calls(&self) -> Vec<String> {
+    /// Wi-Fi off; it joins a network once on if `connects`.
+    pub fn new(connects: bool) -> Arc<Self> {
+        Arc::new(Self { connects: AtomicBool::new(connects), ..Default::default() })
+    }
+    /// A keeper in Automatic mode on a radio that joins a network once on.
+    pub fn auto_keeper() -> (Arc<Self>, Arc<Keeper>) {
+        let radio = Self::new(true);
+        let keeper = Arc::new(Keeper::new(radio.clone(), true));
+        (radio, keeper)
+    }
+    pub fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
     }
     fn wait_for_call(&self, call: &str) {

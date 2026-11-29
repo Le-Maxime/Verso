@@ -522,6 +522,7 @@ fn run_jobs(ops: &dyn NetOps, wifi: &wifi::Keeper, shared: &Mutex<Shared>, waker
                     s.bluetooth = bluetooth.or(s.bluetooth);
                 }
                 if s.ssh_pending.is_none() {
+                    wifi.keep(ssh::SSH_HOLD, ssh.running);
                     s.ssh = ssh;
                 }
                 s.finished += 1;
@@ -557,6 +558,7 @@ fn run_jobs(ops: &dyn NetOps, wifi: &wifi::Keeper, shared: &Mutex<Shared>, waker
                     if on { "Couldn't start SSH" } else { "Couldn't stop SSH" }
                 });
                 let ssh = ops.ssh_status();
+                wifi.keep(ssh::SSH_HOLD, ssh.running);
                 let mut shared = lock();
                 shared.errors.extend(error);
                 let s = &mut shared.state;

@@ -1896,6 +1896,7 @@ impl Screen for SystemSettings {
                 cx.toast(if on { "Couldn't start SSH" } else { "Couldn't stop SSH" }, None);
             }
             self.read_ssh();
+            self.store.wifi().keep(ssh::SSH_HOLD, self.ssh.running);
             self.ssh_recheck_until = self.ssh_read_at + SSH_RECHECK_FOR;
             cx.redraw();
         }

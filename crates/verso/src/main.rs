@@ -466,6 +466,11 @@ fn run() -> Result<i32> {
                 // name back. After the first frame, so startup isn't delayed.
                 let settings = store.settings();
                 platform::ssh::advertise(&settings.hostname);
+                // In Automatic mode a running server holds Wi-Fi; otherwise
+                // Wi-Fi left on at launch goes off after the grace.
+                let keeper = store.wifi();
+                keeper.keep(platform::ssh::SSH_HOLD, platform::ssh::running());
+                keeper.start_grace();
                 // A version on trial counts as started a little later.
                 update::mark_started_soon();
                 // An update download cut short may have left the Kindle
@@ -477,7 +482,7 @@ fn run() -> Result<i32> {
                 store.updates().note_rollback();
                 // The update check reads its files and Wi-Fi on its own thread.
                 if settings.check_updates {
-                    store.updates().check_on_start(&platform.waker());
+                    store.updates().check_on_start(&platform.waker(), platform.battery());
                 }
             }
         }
@@ -583,7 +588,7 @@ fn run() -> Result<i32> {
                         app.on_usb(connected);
                     }
                     if store.settings().check_updates {
-                        store.updates().check_on_wake(&platform.waker());
+                        store.updates().check_on_wake(&platform.waker(), platform.battery());
                     }
                 }
                 Some(Event::WakeRepaint) => {
@@ -623,6 +628,11 @@ fn run() -> Result<i32> {
         }
         app.finish_batch();
         app.on_tick(now);
+        // Wi-Fi joined a network for something else (Automatic mode): a due
+        // update check runs over it.
+        if store.wifi().take_joined() && store.settings().check_updates {
+            store.updates().check_on_connect(&platform.waker());
+        }
     }
 
     platform.wait_for_complete()?;

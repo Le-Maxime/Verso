@@ -82,6 +82,7 @@ impl DownloadError {
         match self {
             DownloadError::Check(CheckError::WifiOff) => "Wi-Fi is off",
             DownloadError::Check(CheckError::NotConnected) => "Wi-Fi isn’t connected",
+            DownloadError::Check(CheckError::NoConnection) => "Couldn’t connect to Wi-Fi",
             DownloadError::Check(CheckError::Fetch(F::Tls(_))) => "Couldn’t connect securely",
             DownloadError::Check(CheckError::Fetch(_)) => "Couldn’t reach the update server",
             DownloadError::Check(CheckError::Release(_)) | DownloadError::Damaged(_) => {

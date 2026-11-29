@@ -717,6 +717,12 @@ fn sample_offer(notes: &str) -> Offer {
 }
 
 /// Release notes too long for one page of the offer sheet on any screen.
+/// A keeper with Automatic mode off, for an `Updates` in tests.
+#[cfg(test)]
+fn test_keeper() -> Arc<crate::platform::wifi::Keeper> {
+    Arc::new(crate::platform::wifi::Keeper::new(Arc::new(crate::platform::wifi::DeviceRadio), false))
+}
+
 #[cfg(test)]
 fn long_notes() -> String {
     let item = "- A change that takes a line or two to describe on a small screen.\n";
@@ -753,7 +759,11 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
         from: Some("10.11.0".parse().unwrap()),
         notes: vec![("10.12.3".parse().unwrap(), "Faster page turns.\n\n- Dictionary fixes.\n"); n],
     };
-    let updates = Arc::new(Updates::new(update::Paths { root: "/nonexistent".into() }, update::Source::configured()));
+    let updates = Arc::new(Updates::new(
+        update::Paths { root: "/nonexistent".into() },
+        update::Source::configured(),
+        test_keeper(),
+    ));
     for (name, news) in [("WhatsNewSheet", several(1)), ("WhatsNewSheet pages", several(5))] {
         let mut w = WhatsNewSheet::after_update(t, screen, updates.clone(), &news);
         w.lay_out(text, t);
@@ -828,7 +838,8 @@ mod tests {
         use std::time::Instant;
 
         let root = tempfile::tempdir().unwrap();
-        let updates = Arc::new(Updates::new(update::Paths { root: root.path().to_owned() }, Source::configured()));
+        let updates =
+            Arc::new(Updates::new(update::Paths { root: root.path().to_owned() }, Source::configured(), test_keeper()));
         let t = Theme::for_dpi(300);
         let screen = Rect::new(0, 0, 1272, 1696);
         let version: Version = "0.3.0".parse().unwrap();

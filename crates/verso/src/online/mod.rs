@@ -3,6 +3,8 @@
 //!
 //! [`Service`] runs each lookup on a short-lived thread and checks Wi-Fi there
 //! before opening a socket; a [`Worker`] is one tab's view of it (`worker.rs`).
+//! In Automatic Wi-Fi mode an open online tab holds Wi-Fi, and a request
+//! holds it too and waits for a network instead of failing.
 //! `wikipedia.rs` and `translate.rs` know the servers' formats.
 //!
 //! What is looked up comes from someone's book, so it never goes into the log.
@@ -28,6 +30,8 @@ pub enum Error {
     WifiOff,
     /// Wi-Fi is on but hasn't joined a network.
     Connecting,
+    /// Automatic Wi-Fi didn't join a network in time.
+    NoConnection,
     Fetch(FetchError),
     /// The server answered with its own error code.
     Refused(String),
@@ -64,6 +68,7 @@ impl Error {
         match self {
             Error::WifiOff => "Wi-Fi is off".into(),
             Error::Connecting => "Wi-Fi is still connecting".into(),
+            Error::NoConnection => "Couldn’t connect to Wi-Fi".into(),
             Error::Fetch(F::Tls(_)) => "Couldn’t make a secure connection".into(),
             Error::Fetch(F::Timeout) => format!("{service} took too long to answer"),
             Error::Fetch(F::Unreachable(_)) => format!("Couldn’t reach {service}"),
@@ -87,6 +92,7 @@ impl Error {
         match self {
             Error::WifiOff => "Turn it on from the top drawer or Kindle settings, then retry.".into(),
             Error::Connecting => "Try again in a moment.".into(),
+            Error::NoConnection => "Check that a saved network is in range, then retry.".into(),
             Error::Fetch(F::Tls(_)) => "Check that the Kindle’s date and time are right, then retry.".into(),
             Error::Fetch(F::Timeout) => "The connection may be slow.".into(),
             Error::Fetch(F::Unreachable(_)) => "This network may have no internet access.".into(),
@@ -111,7 +117,7 @@ impl Error {
     /// Whether the same request may work later.
     pub fn retryable(&self) -> bool {
         match self {
-            Error::WifiOff | Error::Connecting | Error::Refused(_) | Error::Unreadable => true,
+            Error::WifiOff | Error::Connecting | Error::NoConnection | Error::Refused(_) | Error::Unreadable => true,
             Error::Fetch(e) => !matches!(e, FetchError::TooLarge(_)),
             Error::Unauthorized | Error::QuotaExceeded => false,
             Error::NoArticle | Error::QueryTooLong | Error::TextTooLong => false,

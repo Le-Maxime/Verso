@@ -1075,6 +1075,11 @@ impl App {
             s.on_wake(now);
         }
         self.on_background();
+        // Sleep turned Wi-Fi off and its holds stopped counting; a running SSH
+        // server holds it again, so the Kindle can still be reached.
+        if let Some(services) = &self.services {
+            services.wifi.keep(crate::platform::ssh::SSH_HOLD, services.net.ssh_status().running);
+        }
         self.refresh_all(RefreshMode::Full);
         // Use a bounded cleanup on every wake; firmware hibernation detection is
         // inconsistent on PW6, and this avoids reading Amazon's private state.

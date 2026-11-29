@@ -9,6 +9,10 @@
 //! the wake until a new hold. With Automatic mode off, `set_manual` switches
 //! straight through, and a hold turns Wi-Fi on only when it was off, and
 //! back off without a grace once the last hold is dropped (Wi-Fi transfer).
+//! `keep` holds for what runs until stopped (the SSH server), taken again
+//! after a sleep; `start_grace` at startup lets Wi-Fi left on go off; and
+//! `take_joined` tells when Wi-Fi joined a network for a hold, so a due
+//! update check can run on it.
 //!
 //! Switches run one at a time on `verso-wifi`, so the UI thread never waits
 //! on `lipc`. Turning Wi-Fi off is airplane mode, which takes Bluetooth with
@@ -35,6 +39,9 @@ pub const GRACE: Duration = Duration::from_secs(180);
 const LINK_POLL: Duration = Duration::from_millis(500);
 /// How long leaving Verso waits for Bluetooth on its way back.
 const RESTORE_ON_EXIT: Duration = Duration::from_secs(3);
+/// How long a feature waits for Wi-Fi to join a network (`Hold::wait_connected`).
+/// Joining took 5–9 s on the PW6.
+pub const CONNECT_WAIT: Duration = Duration::from_secs(45);
 
 /// What the keeper switches: the device (`DeviceRadio`), or a fake in tests.
 pub trait Radio: Send + Sync {
@@ -130,6 +137,8 @@ pub(super) struct Core {
     restore_owed: bool,
     /// Threads in `Hold::wait_*`: the link is read for them.
     waiters: usize,
+    /// Automatic mode: Wi-Fi joined a network for a hold, since `take_joined`.
+    joined: bool,
     /// Failures of switches the reader asked for, to show as toasts.
     errors: Vec<&'static str>,
     quit: bool,
@@ -158,6 +167,7 @@ impl Core {
             restoring: false,
             restore_owed: false,
             waiters: 0,
+            joined: false,
             errors: Vec::new(),
             quit: false,
         }
@@ -235,7 +245,9 @@ impl Core {
     }
 
     pub(super) fn apply(&mut self, (wifi, link): Reading, now: Instant) {
+        let was = self.connected();
         (self.wifi, self.link) = (wifi, link);
+        self.joined |= !was && self.connected() && self.wanted();
         self.read_once = true;
         self.last_read = Some(now);
     }
@@ -248,6 +260,23 @@ impl Core {
             self.off_at = None;
         }
         self.next_hold
+    }
+
+    /// The hold still counts: it was taken since the last sleep.
+    fn current(&self, id: u64) -> bool {
+        self.holds.get(&id) == Some(&self.epoch)
+    }
+
+    /// At startup in Automatic mode: Wi-Fi left on goes off after a grace,
+    /// unless something holds it by then.
+    pub(super) fn start_grace(&mut self, now: Instant) {
+        if self.auto && !self.manual && !self.held() && self.off_at.is_none() {
+            self.off_at = Some(now + GRACE);
+        }
+    }
+
+    pub(super) fn take_joined(&mut self) -> bool {
+        std::mem::take(&mut self.joined)
     }
 
     pub(super) fn release(&mut self, id: u64, now: Instant) {
@@ -354,13 +383,15 @@ impl Shared {
 pub struct Keeper {
     shared: Arc<Shared>,
     thread: Mutex<Option<JoinHandle<()>>>,
+    /// Holds for things that run until stopped (`keep`), by reason.
+    kept: Mutex<BTreeMap<&'static str, Hold>>,
 }
 
 impl Keeper {
     pub fn new(radio: Arc<dyn Radio>, auto: bool) -> Self {
         let shared =
             Shared { core: Mutex::new(Core::new(auto)), changed: Condvar::new(), radio, waker: Mutex::new(None) };
-        Self { shared: Arc::new(shared), thread: Mutex::new(None) }
+        Self { shared: Arc::new(shared), thread: Mutex::new(None), kept: Mutex::new(BTreeMap::new()) }
     }
 
     /// Wakes the UI whenever the status changes.
@@ -386,6 +417,41 @@ impl Keeper {
         log::info!("Wi-Fi: held for {reason}");
         let (id, failed) = self.change(|core, _| (core.hold(), core.failed));
         Hold { shared: self.shared.clone(), id, failed, reason }
+    }
+
+    /// Holds Wi-Fi for `reason` while `on`, in Automatic mode only: for
+    /// what runs until it's stopped, like the SSH server. A hold from before
+    /// a sleep is taken again, so Wi-Fi comes back on for it.
+    pub fn keep(&self, reason: &'static str, on: bool) {
+        let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        if !on || !self.auto() {
+            kept.remove(reason);
+            return;
+        }
+        if kept.get(reason).is_some_and(|hold| self.shared.lock().current(hold.id)) {
+            return;
+        }
+        // The new one first, so dropping the old one starts no grace.
+        let hold = self.hold(reason);
+        kept.insert(reason, hold);
+    }
+
+    /// At startup: in Automatic mode, Wi-Fi that's on goes off after the
+    /// grace unless something holds it by then.
+    pub fn start_grace(&self) {
+        self.change(|core, now| core.start_grace(now));
+    }
+
+    /// Whether Wi-Fi joined a network for a hold (Automatic mode) since the
+    /// last call, so a due update check can run on it.
+    pub fn take_joined(&self) -> bool {
+        self.shared.lock().take_joined()
+    }
+
+    /// Something holds Wi-Fi now.
+    #[cfg(test)]
+    pub fn held(&self) -> bool {
+        self.shared.lock().held()
     }
 
     /// The reader's switch: the manual hold in Automatic mode, otherwise
@@ -483,7 +549,6 @@ impl Hold {
     }
 
     /// Blocks until Wi-Fi has joined a network. Off the UI thread only.
-    #[allow(dead_code)] // Online lookups and updates (Phase 2)
     pub fn wait_connected(&self, timeout: Duration) -> Result<(), Wait> {
         self.wait(timeout, Core::connected)
     }

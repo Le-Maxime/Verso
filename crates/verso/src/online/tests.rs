@@ -157,6 +157,46 @@ fn without_wifi_nothing_is_sent() {
 }
 
 #[test]
+fn in_automatic_mode_a_lookup_waits_for_wifi_and_an_open_tab_holds_it() {
+    use crate::platform::wifi::{Keeper, tests::FakeRadio};
+    use crate::screens::dictionary::{Languages, Tab, Tabs};
+    let server = Server::answering(|_| found(&[]));
+    let radio = FakeRadio::new(false);
+    let keeper = Arc::new(Keeper::new(radio.clone(), true));
+    let service = Service::for_test_auto(&server.base, Duration::from_secs(5), keeper.clone(), Duration::from_secs(5));
+    let worker = Worker::new(service.clone(), Waker::new(|| {}));
+    worker.request(lookup("fox"));
+    // Wi-Fi off isn't an answer: it's turned on, and the lookup waits.
+    wait_until("Wi-Fi on", || radio.calls() == ["wifi true"]);
+    wait_until("connecting shown", || service.wifi_connecting());
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!((worker.receive(), server.paths().len()), (None, 0));
+    radio.connects.store(true, Ordering::SeqCst);
+    assert_eq!(receive(&worker).result, Ok(Answer::Found(Found::Hits(Vec::new()))));
+    assert!(!keeper.held(), "the request lets go once answered");
+    // An online tab holds Wi-Fi while it shows.
+    let tabs = |tab| Tabs::new(tab, &service, Waker::new(|| {}), Languages::for_test(None, None));
+    let mut card = tabs(Tab::Dictionary);
+    assert!(!keeper.held());
+    card.show(Tab::Translate);
+    assert!(keeper.held());
+    card.show(Tab::Dictionary);
+    assert!(!keeper.held());
+    drop((card, tabs(Tab::Wikipedia)));
+    assert!(!keeper.held(), "closing the card lets go");
+    // No network in time: Retry.
+    let radio = FakeRadio::new(false);
+    let keeper = Arc::new(Keeper::new(radio, true));
+    let service = Service::for_test_auto(&server.base, Duration::from_secs(5), keeper, Duration::from_millis(100));
+    let worker = Worker::new(service, Waker::new(|| {}));
+    worker.request(lookup("fox"));
+    let error = receive(&worker).result.unwrap_err();
+    assert_eq!((error.clone(), error.retryable()), (Error::NoConnection, true));
+    assert_eq!(error.title("Wikipedia"), "Couldn’t connect to Wi-Fi");
+    assert_eq!(server.paths().len(), 1);
+}
+
+#[test]
 fn a_clear_hit_opens_its_article() {
     let article = pages(page("United States", "A country.\n\n\n== History ==\nLong."));
     let b = wikipedia(&[("United States", Some("USA")), ("USA Today", None)], article);

@@ -698,6 +698,29 @@ fn worker_runs_switches_in_order_and_keeps_them_pending_until_done() {
 }
 
 #[test]
+fn a_running_ssh_server_holds_wifi_in_automatic_mode() {
+    let ops = Arc::new(FakeNet::new(false, false));
+    let keeper = Arc::new(wifi::Keeper::new(ops.clone(), true));
+    let (waker, _, _rx) = waker();
+    let mut worker = DrawerWorker::new(ops.clone(), keeper.clone(), waker);
+    worker.set_ssh(true, "verso".into());
+    settle(&worker);
+    assert!(keeper.held());
+    assert_eq!(worker.state().wifi, Some(true));
+    // A sleep turns Wi-Fi off; a server found running holds it again.
+    keeper.sleep();
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    assert!(!keeper.held());
+    worker.probe();
+    settle(&worker);
+    assert!(keeper.held());
+    worker.set_ssh(false, "verso".into());
+    settle(&worker);
+    assert!(!keeper.held(), "stopping it lets go");
+    assert_eq!(ops.calls(), ["ssh start verso", "wifi true", "wifi false", "wifi true", "ssh stop"]);
+}
+
+#[test]
 fn shutting_the_keeper_down_lets_a_switch_finish() {
     let ops = Arc::new(FakeNet::new(false, false));
     let keeper = ops.keeper();

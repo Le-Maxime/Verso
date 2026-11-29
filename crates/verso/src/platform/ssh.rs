@@ -5,11 +5,16 @@
 //! installs them in /mnt/us/verso/bin. Keys live in /mnt/us/verso/ssh. It uses
 //! KOReader's port and pidfile, so either app sees and can stop a server the
 //! other one started. The server keeps running after Verso exits. While it
-//! runs, the mDNS responder (platform/mdns.rs) advertises `verso.local`.
+//! runs, the mDNS responder (platform/mdns.rs) advertises `verso.local`, and
+//! in Automatic Wi-Fi mode it holds Wi-Fi (`SSH_HOLD`): whoever starts or
+//! stops it, or finds it running, tells the keeper.
 
 use anyhow::Result;
 
 pub const PORT: u16 = 2222;
+
+/// The reason a running server holds Wi-Fi (`wifi::Keeper::keep`).
+pub const SSH_HOLD: &str = "the SSH server";
 
 /// What the Settings row shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +31,11 @@ pub struct Status {
 
 pub fn status() -> Status {
     imp::status()
+}
+
+/// Whether a server runs (ours or KOReader's). A pidfile read: cheap.
+pub fn running() -> bool {
+    imp::running()
 }
 
 /// Starts the server and advertises it as `<hostname>.local`. Takes up to
@@ -85,6 +95,10 @@ mod imp {
     const RUN_DIR: &str = "/tmp/verso-ssh";
     /// KOReader's pidfile, so both apps agree on whether it's running.
     const PIDFILE: &str = "/tmp/dropbear_koreader.pid";
+
+    pub fn running() -> bool {
+        running_pid().is_some()
+    }
 
     pub fn status() -> Status {
         let running = running_pid().is_some();
@@ -258,6 +272,10 @@ mod imp {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static RUNNING: AtomicBool = AtomicBool::new(false);
+
+    pub fn running() -> bool {
+        RUNNING.load(Ordering::Relaxed)
+    }
 
     pub fn status() -> Status {
         let running = RUNNING.load(Ordering::Relaxed);

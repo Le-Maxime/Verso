@@ -642,12 +642,13 @@ impl Store {
         self.updates
             .get_or_init(|| {
                 let paths = crate::update::Paths::for_device(&self.root);
-                std::sync::Arc::new(crate::update::Updates::new(paths, crate::update::Source::configured()))
+                let source = crate::update::Source::configured();
+                std::sync::Arc::new(crate::update::Updates::new(paths, source, self.wifi()))
             })
             .clone()
     }
     pub fn online(&self) -> &std::sync::Arc<crate::online::Service> {
-        self.online.get_or_init(crate::online::Service::new)
+        self.online.get_or_init(|| crate::online::Service::new(self.wifi()))
     }
     /// The Wi-Fi keeper, in the mode the settings ask for.
     pub fn wifi(&self) -> std::sync::Arc<crate::platform::wifi::Keeper> {

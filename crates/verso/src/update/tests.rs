@@ -3,6 +3,8 @@
 //! 0.3.0: a required `app` and an optional `fonts` that needs app 0.3.0).
 use super::*;
 use crate::net::tests::{Reply, Server};
+use crate::platform::wifi::Radio;
+use crate::platform::wifi::tests::FakeRadio;
 use std::sync::atomic::{AtomicU8, AtomicU64};
 use verso_update::InstalledComponent;
 use verso_update::stage::{STAGED_DIR, STAGED_FILE, Staged};
@@ -54,6 +56,18 @@ fn serve_release() -> Server {
 }
 
 fn bench(server: Server) -> Bench {
+    bench_with(server, None)
+}
+
+/// In Automatic Wi-Fi mode: the link is the radio's.
+fn bench_auto(server: Server, radio: &Arc<FakeRadio>, keeper: &Arc<Keeper>) -> Bench {
+    let mut b = bench_with(server, Some(keeper.clone()));
+    let radio = radio.clone();
+    Arc::get_mut(&mut b.updates).unwrap().device.link = Box::new(move || radio.link());
+    b
+}
+
+fn bench_with(server: Server, keeper: Option<Arc<Keeper>>) -> Bench {
     let root = tempfile::tempdir().unwrap();
     let now = Arc::new(AtomicU64::new(START));
     let link = Arc::new(AtomicU8::new(2));
@@ -78,6 +92,7 @@ fn bench(server: Server) -> Bench {
             Ok(())
         }),
         free_space: Box::new(move |_| Ok(space.load(Ordering::Relaxed))),
+        wifi: keeper,
     };
     let mut updates = Updates::with(Paths { root: root.path().to_owned() }, source, v("0.1.0"), device);
     let short = Duration::from_millis(500);
@@ -87,6 +102,7 @@ fn bench(server: Server) -> Bench {
         idle: short,
         wake_poll: Duration::from_millis(20),
         wake_window: Duration::from_millis(1200),
+        wifi: Duration::from_millis(300),
     };
     Bench { root, server, now, link, awake, free, updates: Arc::new(updates) }
 }
@@ -115,7 +131,14 @@ impl Bench {
     /// What `check_now` / `check_on_start` do, on this thread.
     fn check(&self, manual: bool) -> bool {
         assert!(self.updates.begin(manual), "a check is already running");
-        self.updates.run(None)
+        self.updates.run(None, false)
+    }
+
+    /// What `check_on_start` does with this battery reading, on this thread.
+    fn check_daily(&self, battery: Option<Battery>) -> bool {
+        let daily = self.updates.may_turn_on(battery);
+        assert!(self.updates.begin(false), "a check is already running");
+        self.updates.run(None, daily)
     }
 
     /// What `check_on_wake` does, on this thread.
@@ -248,8 +271,84 @@ fn wifi_off_is_quiet_unless_asked() {
     assert!(b.updates.begin(true));
     assert_eq!(b.updates.status().problem, None);
     assert_eq!(b.note(), "Checking…");
-    b.updates.run(None);
+    b.updates.run(None, false);
     assert!(b.updates.status().state.available.is_some());
+}
+
+#[test]
+fn automatic_wifi_turns_on_for_the_daily_check_only_when_due_with_enough_battery() {
+    let low = Some(Battery { percent: download::MIN_BATTERY - 1, charging: false });
+    let state = |checked: u64| format!(r#"{{"checked":{checked}}}"#);
+    let setup = |checked: Option<u64>| {
+        let (radio, keeper) = FakeRadio::auto_keeper();
+        let b = bench_auto(serve(MANIFEST, SIG), &radio, &keeper);
+        b.install("0.1.0", false, &[]);
+        if let Some(checked) = checked {
+            let path = b.root.path().join(check::STATE_PATH);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, state(checked)).unwrap();
+        }
+        (radio, keeper, b)
+    };
+    // Low battery and not charging: Wi-Fi stays off, and it isn't an attempt.
+    let (radio, keeper, b) = setup(None);
+    assert!(b.check_daily(low));
+    assert!(radio.calls().is_empty() && b.server.paths().is_empty());
+    assert_eq!(b.updates.status().state, State::default());
+    // Charging, or unknown: on, checked, and let go.
+    for battery in [Some(Battery { percent: 5, charging: true }), None] {
+        let (radio, keeper, b) = setup(None);
+        assert!(b.check_daily(battery));
+        assert_eq!((radio.calls(), b.server.paths().len()), (vec!["wifi true".to_owned()], 2));
+        assert_eq!(b.saved().checked, Some(START));
+        assert!(!keeper.held());
+    }
+    drop((radio, keeper, b));
+    // Due under the 6-hour rule but checked within a day: only over Wi-Fi
+    // that's already on. A day after the last check, it turns Wi-Fi on.
+    let (radio, _keeper, b) = setup(Some(START - check::CHECK_EVERY));
+    b.check_daily(None);
+    assert!(radio.calls().is_empty() && b.server.paths().is_empty());
+    b.now.store(START - check::CHECK_EVERY + DAILY_CHECK, Ordering::Relaxed);
+    b.check_daily(None);
+    assert_eq!((radio.calls().len(), b.server.paths().len()), (1, 2));
+    // Automatic Wi-Fi off: nothing turns Wi-Fi on.
+    let b = bench_with(serve(MANIFEST, SIG), Some(Arc::new(Keeper::new(FakeRadio::new(true), false))));
+    assert!(!b.updates.may_turn_on(None));
+    // No network in time: quiet unless asked, and never an attempt.
+    let radio = FakeRadio::new(false);
+    let keeper = Arc::new(Keeper::new(radio.clone(), true));
+    let b = bench_auto(serve(MANIFEST, SIG), &radio, &keeper);
+    b.install("0.1.0", false, &[]);
+    b.check_daily(None);
+    assert_eq!((radio.calls(), b.updates.status().problem), (vec!["wifi true".to_owned()], None));
+    // Settings' check turns it on whatever the battery.
+    b.check(true);
+    assert_eq!(b.updates.status().problem, Some(CheckError::NoConnection));
+    assert!(b.server.paths().is_empty());
+    assert_eq!(b.updates.status().state, State::default());
+}
+
+#[test]
+fn wifi_joining_for_another_hold_runs_a_due_check() {
+    let (radio, keeper) = FakeRadio::auto_keeper();
+    let b = bench_auto(serve(MANIFEST, SIG), &radio, &keeper);
+    b.install("0.1.0", false, &[]);
+    assert!(!keeper.take_joined());
+    let lookup = keeper.hold("a lookup");
+    lookup.wait_connected(Duration::from_secs(5)).unwrap();
+    assert!(keeper.take_joined());
+    assert!(!keeper.take_joined(), "once per connect");
+    // What `check_on_connect` does: due under the 6-hour rule, over Wi-Fi
+    // that's on, held while it runs.
+    assert!(b.check(false));
+    assert_eq!(b.server.paths().len(), 2);
+    assert_eq!(radio.calls(), ["wifi true"]);
+    // Not due again.
+    b.now.store(START + check::CHECK_EVERY - 1, Ordering::Relaxed);
+    assert!(!b.check(false));
+    assert_eq!(b.server.paths().len(), 2);
+    drop(lookup);
 }
 
 #[test]
@@ -345,7 +444,7 @@ fn one_check_at_a_time() {
     assert_eq!(b.note(), "Checking…");
     // The running automatic check now counts as asked for: it runs even
     // though this is a development install.
-    assert!(b.updates.run(None));
+    assert!(b.updates.run(None, false));
     assert!(b.updates.status().state.available.is_some());
     assert!(b.updates.begin(false));
 }
@@ -512,7 +611,7 @@ fn checks_and_downloads_run_one_at_a_time() {
     let waker = Waker::new(|| {});
     assert!(b.updates.begin(false));
     assert!(!b.updates.start(Job::Update(v("0.3.0")), CHARGED, &waker), "a check is running");
-    b.updates.run(None);
+    b.updates.run(None, false);
     {
         let mut inner = b.updates.lock();
         (inner.running, inner.downloading) = (true, true);

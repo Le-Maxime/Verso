@@ -4,11 +4,11 @@
 
 mod keeper;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[allow(unused_imports)] // State: the drawer's and Settings' labels (Phase 3)
 pub use keeper::State;
-pub use keeper::{Hold, Keeper, Radio, Status, Wait};
+pub use keeper::{CONNECT_WAIT, Hold, Keeper, Radio, Status, Wait};
 
 use anyhow::Result;
 

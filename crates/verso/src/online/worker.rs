@@ -12,7 +12,7 @@ use super::translate::{self, DeepL, GoogleGtx, Provider, Translation, Translator
 use super::wikipedia::{Article, Edition, Found, Wikipedia};
 use crate::net::{self, Client, FetchError};
 use crate::platform::Waker;
-use crate::platform::wifi::{self, Link};
+use crate::platform::wifi::{self, Hold, Keeper, Link};
 
 /// Bounds sockets and memory.
 const MAX_THREADS: usize = 3;
@@ -110,6 +110,10 @@ pub struct Service {
     connect: Duration,
     total: Duration,
     link: Box<ReadLink>,
+    /// In Automatic mode a request holds Wi-Fi and waits up to `wifi_wait`
+    /// for it to join a network; otherwise it reads `link` and gives up.
+    wifi: Option<Arc<Keeper>>,
+    wifi_wait: Duration,
     queue: Mutex<Queue>,
 }
 
@@ -159,12 +163,55 @@ impl Job {
 }
 
 impl Service {
-    pub fn new() -> Arc<Self> {
-        Self::with(Endpoints::configured(), CONNECT_TIMEOUT, TOTAL_TIMEOUT, Box::new(wifi::link))
+    pub fn new(wifi: Arc<Keeper>) -> Arc<Self> {
+        let service = Self::with(Endpoints::configured(), CONNECT_TIMEOUT, TOTAL_TIMEOUT, Box::new(wifi::link));
+        Arc::new(Self { wifi: Some(wifi), ..service })
     }
 
-    fn with(endpoints: Endpoints, connect: Duration, total: Duration, link: Box<ReadLink>) -> Arc<Self> {
-        Arc::new(Self { endpoints, connect, total, link, queue: Mutex::default() })
+    fn with(endpoints: Endpoints, connect: Duration, total: Duration, link: Box<ReadLink>) -> Self {
+        let wifi_wait = wifi::CONNECT_WAIT;
+        Self { endpoints, connect, total, link, wifi: None, wifi_wait, queue: Mutex::default() }
+    }
+
+    /// The keeper, in Automatic mode.
+    fn auto_wifi(&self) -> Option<&Keeper> {
+        self.wifi.as_deref().filter(|k| k.auto())
+    }
+
+    /// Holds Wi-Fi in Automatic mode: an open Wikipedia or Translate tab.
+    pub fn hold_wifi(&self, reason: &'static str) -> Option<Hold> {
+        self.auto_wifi().map(|k| k.hold(reason))
+    }
+
+    /// Automatic mode is turning Wi-Fi on or waiting for a network.
+    pub fn wifi_connecting(&self) -> bool {
+        self.auto_wifi().is_some_and(|k| k.status().state == Some(wifi::State::Connecting))
+    }
+
+    /// Gets on the network: in Automatic mode a hold that waits for it,
+    /// in slices so an obsolete request lets its thread go.
+    fn reach(&self, job: &Job) -> Result<Option<Hold>, Error> {
+        let Some(keeper) = self.auto_wifi() else {
+            match (self.link)() {
+                Ok(Link::Off) => return Err(Error::WifiOff),
+                Ok(Link::Connecting) => return Err(Error::Connecting),
+                Ok(Link::Connected) => {}
+                Err(e) => log::warn!("online: reading Wi-Fi state: {e:#}"),
+            }
+            return Ok(None);
+        };
+        let hold = keeper.hold("an online lookup");
+        let deadline = Instant::now() + self.wifi_wait;
+        loop {
+            let slice = deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(500));
+            match hold.wait_connected(slice) {
+                Ok(()) => return Ok(Some(hold)),
+                Err(wifi::Wait::Failed) => return Err(Error::NoConnection),
+                Err(wifi::Wait::TimedOut) if Instant::now() >= deadline => return Err(Error::NoConnection),
+                Err(wifi::Wait::TimedOut) if !job.is_current() => return Err(Error::Obsolete),
+                Err(wifi::Wait::TimedOut) => {}
+            }
+        }
     }
 
     fn submit(self: &Arc<Self>, job: Job) {
@@ -223,12 +270,8 @@ impl Service {
         if let Request::Translate { text, source, target, .. } = &job.request {
             translate::check(text, source.as_deref(), target)?;
         }
-        match (self.link)() {
-            Ok(Link::Off) => return Err(Error::WifiOff),
-            Ok(Link::Connecting) => return Err(Error::Connecting),
-            Ok(Link::Connected) => {}
-            Err(e) => log::warn!("online: reading Wi-Fi state: {e:#}"),
-        }
+        // Kept until the answer is in.
+        let _hold = self.reach(job)?;
         // Reading the link takes a moment on the Kindle.
         if !job.is_current() {
             return Err(Error::Obsolete);
@@ -330,7 +373,13 @@ impl Service {
             translate: format!("{base}/translate"),
             deepl: Some(format!("{base}/deepl/{{tier}}")),
         };
-        Self::with(endpoints, Duration::from_millis(500), total, link)
+        Arc::new(Self::with(endpoints, Duration::from_millis(500), total, link))
+    }
+
+    /// Like `for_test`, in Automatic mode on `wifi`, waiting up to `wait`.
+    pub(crate) fn for_test_auto(base: &str, total: Duration, wifi: Arc<Keeper>, wait: Duration) -> Arc<Self> {
+        let service = Arc::into_inner(Self::for_test(base, total, Box::new(|| Ok(Link::Off)))).unwrap();
+        Arc::new(Self { wifi: Some(wifi), wifi_wait: wait, ..service })
     }
 
     pub(crate) fn threads(&self) -> usize {
