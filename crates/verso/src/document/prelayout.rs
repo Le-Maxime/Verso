@@ -42,18 +42,23 @@ pub struct Job {
     pub typography: Typography,
     pub page: PageLayout,
     pub dpi: u32,
+    /// The book thread's `CreEngine::font_hash`: the child registers the same
+    /// fonts, but chooses its books before starting an engine.
+    pub font_hash: u32,
 }
 
 impl Job {
     pub fn key(&self) -> String {
-        key(&self.layout, &self.typography, &self.page, self.dpi)
+        key(&self.layout, &self.typography, &self.page, self.dpi, self.font_hash)
     }
 }
 
 /// Identifies the layout settings crengine caches a book for. A book laid out
 /// at another key is laid out again when opened. Contrast and hanging
-/// punctuation only redraw, so they aren't part of it.
-pub fn key(layout: &Layout, typography: &Typography, page: &PageLayout, dpi: u32) -> String {
+/// punctuation only redraw, so they aren't part of it. The font hash is:
+/// adding or removing a font file (a font pack) changes crengine's cache key
+/// for every book, though no setting changed.
+pub fn key(layout: &Layout, typography: &Typography, page: &PageLayout, dpi: u32, font_hash: u32) -> String {
     let mut t = typography.clone();
     t.normalize();
     let mut p = page.clone();
@@ -61,7 +66,7 @@ pub fn key(layout: &Layout, typography: &Typography, page: &PageLayout, dpi: u32
     let px = t.font_px(dpi as f32);
     let g = p.geometry(layout.width as i32, layout.height as i32, dpi as f32, px);
     let text = format!(
-        "{}|{}x{}@{dpi}|{:?}|{:?}|{}|{}|{px}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{},{},{}",
+        "{}|{font_hash:08x}|{}x{}@{dpi}|{:?}|{:?}|{}|{}|{px}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{},{},{}",
         env!("CARGO_PKG_VERSION"),
         layout.width,
         layout.height,
@@ -740,8 +745,8 @@ mod tests {
             hanging_punctuation: true,
         };
         let (t, p) = (Typography::default(), PageLayout::default());
-        let k = key(&layout, &t, &p, 300);
-        assert_eq!(k, key(&layout, &t, &p, 300));
+        let k = key(&layout, &t, &p, 300, 7);
+        assert_eq!(k, key(&layout, &t, &p, 300, 7));
         for changed in [
             Typography { size_pt: 11.0, ..t.clone() },
             Typography { weight: 450, ..t.clone() },
@@ -754,14 +759,15 @@ mod tests {
             Typography { hyphenate: false, ..t.clone() },
             Typography { book_styles: false, ..t.clone() },
         ] {
-            assert_ne!(k, key(&layout, &changed, &p, 300), "{changed:?}");
+            assert_ne!(k, key(&layout, &changed, &p, 300, 7), "{changed:?}");
         }
         // These only redraw.
-        assert_eq!(k, key(&layout, &Typography { contrast: 4, ..t.clone() }, &p, 300));
-        assert_eq!(k, key(&Layout { hanging_punctuation: false, ..layout.clone() }, &t, &p, 300));
-        assert_ne!(k, key(&Layout { width: 1696, height: 1272, ..layout.clone() }, &t, &p, 300));
-        assert_ne!(k, key(&Layout { shaping: TextShaping::Full, ..layout.clone() }, &t, &p, 300));
-        let job = Job { layout, typography: t, page: p, dpi: 300 };
+        assert_eq!(k, key(&layout, &Typography { contrast: 4, ..t.clone() }, &p, 300, 7));
+        assert_eq!(k, key(&Layout { hanging_punctuation: false, ..layout.clone() }, &t, &p, 300, 7));
+        assert_ne!(k, key(&Layout { width: 1696, height: 1272, ..layout.clone() }, &t, &p, 300, 7));
+        assert_ne!(k, key(&Layout { shaping: TextShaping::Full, ..layout.clone() }, &t, &p, 300, 7));
+        assert_ne!(k, key(&layout, &t, &p, 300, 8), "a font file added or removed");
+        let job = Job { layout, typography: t, page: p, dpi: 300, font_hash: 7 };
         assert_eq!(job.key(), k);
         let json = serde_json::to_string(&job).unwrap();
         assert_eq!(serde_json::from_str::<Job>(&json).unwrap(), job);

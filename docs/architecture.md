@@ -261,7 +261,8 @@ App-level files sit beside `data/` in `/mnt/us/verso/`: `installed.json`,
   are memory-mapped. The release version stays: a plan whose `from` equals its
   `version` hides Go back, and rolling it back skips no version.
 - **Font modules** install to `verso/fonts/<pack>/` (the only font subfolders
-  scanned). They change crengine's font hash, so each book lays out again.
+  scanned). They change crengine's font hash, so each book lays out again;
+  the hash is part of the pre-layout key, so idle pre-layout redoes them.
 
 ### Release notes (`verso-update`, `update/whats_new.rs`)
 

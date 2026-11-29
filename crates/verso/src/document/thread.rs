@@ -491,6 +491,7 @@ impl Worker {
                     }
                 };
                 send(Reply::Fonts(engine.fonts()));
+                let font_hash = engine.font_hash();
                 let mut doc: Option<CreDocument> = None;
                 let mut pool: Option<Arc<PixelPool>> = None;
                 // The open book's file and page size, for the pre-layout record.
@@ -786,7 +787,7 @@ impl Worker {
                                 prelayout.before_open(&engine);
                                 dimensions = (layout.width, layout.height);
                                 let mut d = engine.open(&path, &layout, Some((&typography, &page)))?;
-                                prelayout.laid_out(&prelayout::key(&layout, &typography, &page, dpi), &path);
+                                prelayout.laid_out(&prelayout::key(&layout, &typography, &page, dpi, font_hash), &path);
                                 open_book = Some((path, layout));
                                 d.remember_progress(position.clone(), progress);
                                 if !position.0.is_empty()
@@ -805,7 +806,7 @@ impl Worker {
                                     d.go_to_position(&position)?;
                                     d.set_typography(&typography, dpi, &page)?;
                                     if let Some((path, layout)) = &open_book {
-                                        prelayout.laid_out(&prelayout::key(layout, &typography, &page, dpi), path);
+                                        prelayout.laid_out(&prelayout::key(layout, &typography, &page, dpi, font_hash), path);
                                     }
                                 }
                             }
@@ -878,7 +879,7 @@ impl Worker {
                                 }
                                 open_book = None;
                                 let own = own.clone();
-                                prelayout.start(&Job { layout, typography, page, dpi }, move |event| {
+                                prelayout.start(&Job { layout, typography, page, dpi, font_hash }, move |event| {
                                     let _ = own.send(Command::PrelayoutEvent(event));
                                 });
                                 return Ok(());
