@@ -1,0 +1,8 @@
+Sixteenth closed beta of Verso.
+
+- New in Settings → Advanced → Downloads: optional extras you can install and remove. There are two font packs: Serif fonts (Charis, Source Serif 4 and EB Garamond) and the Atkinson Hyperlegible sans-serif.
+- Russian word forms are now one of these downloads. If you have them, they stay installed and keep updating; new installs can add them from Downloads.
+- After fonts are added or removed, your recent books lay out again in the background.
+- Dark mode now picks the right rendering for your Kindle, which fixes a white screen on the Basic 5 and Paperwhite 5. The Rendering and Updates choices are gone from its sheet.
+- Starting Verso while Amazon's dark mode is on no longer leaves the screen inverted in Verso's light mode.
+- Updates now download from updates.verso-reader.app.
