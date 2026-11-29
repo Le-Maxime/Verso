@@ -498,6 +498,7 @@ impl Platform for Kindle {
         self.finish_startup()?;
         // Touches, button and remote presses made while asleep are dropped.
         self.inputs_mut().touch.resync()?;
+        self.display.restore_rotation();
         self.grab_buttons(true);
         self.queue.clear();
         self.sleeping = false;
@@ -538,7 +539,7 @@ impl Platform for Kindle {
             format!("device: {} ({}, {}, id={:#06x})", s.device_name, s.codename, s.platform, s.device_id),
             self.profile_line.clone(),
             format!(
-                "display: view {}x{}+{}+{}, screen {}x{}, stride {}, {} bpp, pxfmt={}, color={}, eclipse={}, {} dpi, mtk={}, inverted={}, grayscale={:?}, dark rendering={:?}, dark={:?}",
+                "display: view {}x{}+{}+{}, screen {}x{}, stride {}, {} bpp, pxfmt={}, color={}, eclipse={}, {} dpi, mtk={}, inverted={}, rotate={}, grayscale={:?}, dark rendering={:?}, dark={:?}",
                 s.view_width,
                 s.view_height,
                 s.view_hori_origin,
@@ -553,6 +554,7 @@ impl Platform for Kindle {
                 s.dpi,
                 s.is_mtk,
                 s.inverted,
+                self.display.rotate_found(),
                 self.display.grayscale_found(),
                 self.display.rendering(),
                 self.display.dark_refresh(),

@@ -7,6 +7,10 @@
 //! at open). Under driver night mode the display owns the driver's grayscale
 //! flag for the session (`GrayscaleFlag`) and draws dark frames with light
 //! waveforms while night mode isn't engaged.
+//!
+//! The framebuffer's rotation found at open is the session's upright one
+//! (0 on some Kindles, 3 on others); Verso turns its frames in software on
+//! top of it. A wake puts it back if someone else turned it meanwhile.
 
 use std::ffi::{CStr, CString};
 
@@ -89,6 +93,9 @@ pub struct Display {
     rendering: DarkRendering,
     /// The driver's grayscale flag, under `DarkRendering::DriverNight`.
     grayscale: Option<GrayscaleFlag>,
+    /// The framebuffer's native rotation found at open, which `writer` and
+    /// the touch mapping assume.
+    rotate: u32,
     /// Whether the last presented canvas was dark, for the log line when
     /// dark mode goes on or off.
     last_dark: Option<bool>,
@@ -98,6 +105,7 @@ pub struct Display {
 
 const KEEP_CURRENT_ROTATE: u32 = 1 << 7;
 const KEEP_CURRENT_BITDEPTH: u8 = 1 << 7;
+const KEEP_CURRENT_GRAYSCALE: u8 = 1 << 7;
 const FB_GRAYSCALE_MARKER: &str = "verso-fb-grayscale";
 
 fn grayscale_marker_path() -> std::path::PathBuf {
@@ -219,14 +227,9 @@ impl Display {
                 is_mtk: st.is_mtk,
             };
             let rendering = DarkRendering::for_panel(caps, st.bpp);
-            let grayscale = (rendering == DarkRendering::DriverNight)
-                .then(|| {
-                    let mut vinfo: fb::fb_var_screeninfo = std::mem::zeroed();
-                    let mut finfo: fb::fb_fix_screeninfo = std::mem::zeroed();
-                    fb::fbink_get_fb_info(&mut vinfo, &mut finfo);
-                    (vinfo.bits_per_pixel == 8).then(|| GrayscaleFlag::new(vinfo.grayscale as u8))
-                })
-                .flatten();
+            let vinfo = var_info();
+            let grayscale = (rendering == DarkRendering::DriverNight && vinfo.bits_per_pixel == 8)
+                .then(|| GrayscaleFlag::new(vinfo.grayscale as u8));
 
             Ok(Self {
                 fd,
@@ -247,6 +250,7 @@ impl Display {
                 dark_refresh: DarkRefresh::default(),
                 rendering,
                 grayscale,
+                rotate: vinfo.rotate,
                 last_dark: None,
                 failed_refreshes: 0,
             })
@@ -278,6 +282,42 @@ impl Display {
             has_color_panel: self.session.has_color_panel,
             has_eclipse_wfm: self.session.has_eclipse_wfm,
             is_mtk: self.session.is_mtk,
+        }
+    }
+
+    /// The framebuffer's native rotation found at open.
+    pub fn rotate_found(&self) -> u32 {
+        self.rotate
+    }
+
+    /// Puts back the rotation found at open if the framebuffer was turned
+    /// while Verso slept. Amazon's UI, running for its sleep screen, turned
+    /// an Oasis 3 held upside down: Verso's frame showed upside down while
+    /// touches still mapped the old way. The wake's full redraw follows.
+    pub fn restore_rotation(&mut self) {
+        // SAFETY: valid fd and config.
+        let rc = unsafe { fb::fbink_reinit(self.fd, &self.cfg) };
+        if rc < 0 {
+            log::warn!("fbink_reinit after wake failed: {rc}");
+            return;
+        }
+        let found = var_info().rotate;
+        if found != self.rotate {
+            // SAFETY: valid fd and config.
+            let rc = unsafe {
+                fb::fbink_set_fb_info(self.fd, self.rotate, KEEP_CURRENT_BITDEPTH, KEEP_CURRENT_GRAYSCALE, &self.cfg)
+            };
+            if rc < 0 {
+                log::warn!(
+                    "framebuffer turned to rotation {found} while asleep; turning it back to {} failed: {rc}",
+                    self.rotate
+                );
+            } else {
+                log::info!("framebuffer turned to rotation {found} while asleep; turned it back to {}", self.rotate);
+            }
+        }
+        if rc > 0 || found != self.rotate {
+            self.refresh_fbink_mapping();
         }
     }
 
@@ -488,6 +528,18 @@ impl Drop for Display {
         self.hand_back_grayscale();
         // SAFETY: closes the session opened in `open`; the mapping isn't used after this.
         unsafe { fb::fbink_close(self.fd) };
+    }
+}
+
+/// FBInk's copy of the framebuffer's variable info, as of its last
+/// `fbink_init` or `fbink_reinit`.
+fn var_info() -> fb::fb_var_screeninfo {
+    // SAFETY: zeroed C structs FBInk fills in.
+    unsafe {
+        let mut vinfo: fb::fb_var_screeninfo = std::mem::zeroed();
+        let mut finfo: fb::fb_fix_screeninfo = std::mem::zeroed();
+        fb::fbink_get_fb_info(&mut vinfo, &mut finfo);
+        vinfo
     }
 }
 
