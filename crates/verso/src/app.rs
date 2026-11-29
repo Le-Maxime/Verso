@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::geom::Rect;
-use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+use crate::gfx::{Canvas, HAlign, IconRenderer, TextRenderer};
 use crate::platform::{
     Battery, DarkRefresh, DeviceInfo, Frontlight, KeyAction, LightRange, Orientation, RefreshMode, TextInput, Update,
     Waker,
@@ -21,11 +21,11 @@ use crate::screens::system::{ExitChoice, ExitPrompt};
 use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
 use crate::screens::untested::UntestedSheet;
 use crate::screens::update::{RollbackSheet, WhatsNewSheet};
-use crate::screens::{Action, EventCx, RelayoutState, Screen, TopDrawerBookAction};
+use crate::screens::{Action, EventCx, RelayoutState, Screen, SleepArt, TopDrawerBookAction};
 use crate::store::Store;
 use crate::ui::damage::{self, FrameDiff};
 use crate::ui::gesture::{Direction, Gesture};
-use crate::ui::theme::{PAPER, Theme};
+use crate::ui::theme::{INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Toast;
 
@@ -965,24 +965,48 @@ impl App {
         self.wake_cleanup = None;
     }
 
-    pub fn draw_sleep_cover(&mut self, preference: crate::store::SleepScreen) -> bool {
-        if preference == crate::store::SleepScreen::Amazon {
-            return false;
-        }
+    /// Draws the sleep screen. Verso always draws its own: handing the
+    /// screen to Amazon's sleep screen showed Amazon's UI for a moment,
+    /// which looked like Verso had crashed.
+    pub fn draw_sleep_screen(&mut self) {
         // The cover stays portrait, like Amazon's sleep screen, and stands
         // up the way the device is held: unturned on a portrait canvas, and a
         // quarter turn on a landscape one, which the display stands upright
         // on the panel (`Landscape`) or upside down (`LandscapeFlipped`).
         let (cover_w, cover_h) = self.orientation.screen_size(self.canvas.width(), self.canvas.height());
-        let cover = self.stack.iter().rev().find_map(|s| s.sleep_cover(cover_w, cover_h));
-        let Some(cover) = cover else { return false };
-        // Canvas pixel (x, y) shows cover pixel (y, w - 1 - x).
-        let cover = if self.orientation.is_landscape() { cover.rotate90() } else { cover };
+        let art = self.stack.iter().rev().find_map(|s| s.sleep_art(cover_w, cover_h));
         self.canvas.fill(PAPER);
         let bounds = self.canvas.bounds();
-        cover.blit(&mut self.canvas, bounds);
+        match art {
+            Some(SleepArt::Cover(cover)) => {
+                // Canvas pixel (x, y) shows cover pixel (y, w - 1 - x).
+                let cover = if self.orientation.is_landscape() { cover.rotate90() } else { cover };
+                cover.blit(&mut self.canvas, bounds);
+            }
+            Some(SleepArt::Title { title, authors }) => self.draw_sleep_title(&title, &authors),
+            None => self.draw_sleep_title("Verso", ""),
+        }
         self.diff.mark_canvas_as_baseline();
-        true
+    }
+
+    /// The title and authors, centred on the page as it is held.
+    fn draw_sleep_title(&mut self, title: &str, authors: &str) {
+        let t = &self.theme;
+        let bounds = self.canvas.bounds();
+        let w = bounds.w - 2 * t.mm(12.0);
+        let (title_style, authors_style) = (t.title, t.body.gray(INK2));
+        let mut height = |s: &str, style| self.text.measure(s, style, Some(w as f32)).1.ceil() as i32;
+        let title_h = height(title, title_style);
+        let gap = if authors.is_empty() { 0 } else { t.mm(4.0) };
+        let authors_h = if authors.is_empty() { 0 } else { height(authors, authors_style) };
+        let top = bounds.y + (bounds.h - title_h - gap - authors_h).max(0) / 2;
+        let x = bounds.x + (bounds.w - w) / 2;
+        let mut hints = Vec::new();
+        let mut cx = DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, t, &mut hints);
+        cx.paragraph(title, title_style, Rect::new(x, top, w, title_h), HAlign::Center);
+        if !authors.is_empty() {
+            cx.paragraph(authors, authors_style, Rect::new(x, top + title_h + gap, w, authors_h), HAlign::Center);
+        }
     }
 
     pub fn set_battery(&mut self, battery: Option<Battery>) {
@@ -1183,13 +1207,13 @@ mod tests {
         fn after_present(&mut self) {
             self.saves.set(self.saves.get() + 1);
         }
-        fn sleep_cover(&self, width: u32, height: u32) -> Option<crate::library::covers::CoverImage> {
+        fn sleep_art(&self, width: u32, height: u32) -> Option<SleepArt> {
             self.cover.then(|| {
-                crate::library::covers::CoverImage::Gray(image::GrayImage::from_pixel(
+                SleepArt::Cover(crate::library::covers::CoverImage::Gray(image::GrayImage::from_pixel(
                     width,
                     height,
                     image::Luma([119]),
-                ))
+                )))
             })
         }
     }
@@ -1512,18 +1536,22 @@ mod tests {
         assert!(!app.frame().is_empty());
     }
     #[test]
-    fn covers_do_not_replace_the_awake_frame_and_native_is_a_safe_fallback() {
+    fn sleep_screens_do_not_replace_the_awake_frame_and_coverless_books_get_a_title() {
         let mut app = book_app(true);
         app.frame();
         app.on_sleep();
-        assert!(app.draw_sleep_cover(crate::store::SleepScreen::Cover));
+        app.draw_sleep_screen();
         assert_eq!(app.canvas.gray_data()[0], 119);
         assert!(app.frame().is_empty());
         app.on_wake();
         assert_eq!(app.frame(), vec![Update { rect: app.canvas.bounds(), mode: RefreshMode::Full }]);
         assert_eq!(app.canvas.gray_data()[0], 51);
-        assert!(!app.draw_sleep_cover(crate::store::SleepScreen::Amazon));
-        assert!(!book_app(false).draw_sleep_cover(crate::store::SleepScreen::Cover));
+        // Without art, Verso's own title page: paper with text on it.
+        let mut coverless = book_app(false);
+        coverless.draw_sleep_screen();
+        let pixels = coverless.canvas.gray_data();
+        assert_eq!(pixels[0], PAPER);
+        assert!(pixels.iter().any(|&p| p < 0x80), "the title is drawn");
     }
     #[test]
     fn landscape_sleep_cover_is_drawn_turned_so_it_stands_upright() {
@@ -1533,11 +1561,11 @@ mod tests {
             fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
                 Action::None
             }
-            fn sleep_cover(&self, width: u32, height: u32) -> Option<crate::library::covers::CoverImage> {
+            fn sleep_art(&self, width: u32, height: u32) -> Option<SleepArt> {
                 assert_eq!((width, height), (600, 800), "covers are made for the portrait panel");
                 let mut cover = image::GrayImage::from_pixel(width, height, image::Luma([119]));
                 cover.put_pixel(0, 0, image::Luma([0]));
-                Some(crate::library::covers::CoverImage::Gray(cover))
+                Some(SleepArt::Cover(crate::library::covers::CoverImage::Gray(cover)))
             }
         }
         let info =
@@ -1549,7 +1577,7 @@ mod tests {
             let info = DeviceInfo { width: w, height: h, ..info.clone() };
             let mut app = App::new(&info, Theme::for_dpi(150), Box::new(Marked));
             app.set_orientation(orientation);
-            assert!(app.draw_sleep_cover(crate::store::SleepScreen::Cover));
+            app.draw_sleep_screen();
             let mut panel = vec![255u8; 600 * 800];
             let scratch = &mut crate::gfx::RotateScratch::default();
             app.canvas.copy_gray_oriented(app.canvas.bounds(), orientation, &mut panel, 600, scratch, false);
@@ -1567,10 +1595,10 @@ mod tests {
                     fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
                         Action::None
                     }
-                    fn sleep_cover(&self, width: u32, height: u32) -> Option<crate::library::covers::CoverImage> {
+                    fn sleep_art(&self, width: u32, height: u32) -> Option<SleepArt> {
                         let mut img = image::RgbImage::from_pixel(width, height, image::Rgb([0, 0, 0]));
                         img.put_pixel(10, 20, image::Rgb([40, 130, 210]));
-                        Some(crate::library::covers::CoverImage::Rgb(img))
+                        Some(SleepArt::Cover(crate::library::covers::CoverImage::Rgb(img)))
                     }
                 }
                 let info = DeviceInfo { name: "test".into(), width: w, height: h, dpi: 150, color: mode };
@@ -1583,8 +1611,8 @@ mod tests {
                 light_app.set_orientation(orientation);
                 dark_app.set_orientation(orientation);
                 dark_app.set_dark(true);
-                assert!(light_app.draw_sleep_cover(crate::store::SleepScreen::Cover));
-                assert!(dark_app.draw_sleep_cover(crate::store::SleepScreen::Cover));
+                light_app.draw_sleep_screen();
+                dark_app.draw_sleep_screen();
 
                 let bpp = light_app.canvas.bytes_per_pixel();
                 let read_panel = |app: &App, invert: bool| {

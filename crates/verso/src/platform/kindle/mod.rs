@@ -11,9 +11,8 @@
 //! takes ~80 ms in the kernel, so `verso-input-init` does it while the first
 //! frame draws; `finish_startup` (or the first call needing input) joins it.
 //! Battery and cable state read `/sys/class/power_supply`
-//! directly (<1 ms) with a cached `battStateInfo` `lipc` fallback. Native
-//! Amazon sleep handoff signals `verso.sh` via acknowledged `SIGUSR1`/`SIGUSR2`
-//! so the launcher remains the sole owner of Amazon UI process state.
+//! directly (<1 ms) with a cached `battStateInfo` `lipc` fallback. Verso
+//! sleeps on its own sleep screen and keeps the display and touchscreen.
 
 mod display;
 mod input;
@@ -72,7 +71,6 @@ pub struct Kindle {
     frontlight_rx: Option<std::sync::mpsc::Receiver<Option<Frontlight>>>,
     battery_due: Instant,
     sleeping: bool,
-    native_sleep: bool,
     status: Option<(Instant, Option<super::power::Status>)>,
     /// Battery and cable from sysfs; powerd (`lipc`) when missing.
     power_files: Option<super::power::PowerFiles>,
@@ -330,7 +328,6 @@ impl Kindle {
             frontlight_rx,
             battery_due: Instant::now() + Duration::from_secs(60),
             sleeping: false,
-            native_sleep: false,
             status: None,
             power_files,
             cable,
@@ -489,52 +486,24 @@ impl Platform for Kindle {
         Ok(())
     }
 
-    fn prepare_sleep(&mut self, cover: bool) -> Result<()> {
+    fn prepare_sleep(&mut self) -> Result<()> {
         self.finish_startup()?;
         self.sleeping = true;
         self.sync_motion_logger();
         self.queue.clear();
-        if !cover && !self.native_sleep {
-            // Let any in-flight flash finish before Amazon's UI draws its sleep screen.
-            self.display.wait_for_complete();
-            let handed_back = self.display.hand_back_grayscale();
-            self.inputs_mut().touch.grab(false)?;
-            self.grab_buttons(false);
-            // A missed handoff (no launcher, or one too busy to ack) must not end
-            // the session: keep our last frame, stay in charge of the touchscreen
-            // and sleep like a cover would.
-            match launcher_handoff(true) {
-                Ok(()) => self.native_sleep = true,
-                Err(e) => {
-                    log::warn!("sleep handoff failed, sleeping on Verso's own screen: {e:#}");
-                    if handed_back {
-                        self.display.take_back_grayscale();
-                    }
-                    self.inputs_mut().touch.grab(true)?;
-                    self.grab_buttons(true);
-                }
-            }
-        }
         Ok(())
     }
 
-    fn resume(&mut self) -> Result<bool> {
+    fn resume(&mut self) -> Result<()> {
         self.finish_startup()?;
-        let native = std::mem::take(&mut self.native_sleep);
-        if native {
-            // Verso takes the screen back either way: a missed ack only means the
-            // next draw may race the launcher's resume, not worth quitting for.
-            if let Err(e) = launcher_handoff(false) {
-                log::warn!("wake handoff failed, resuming anyway: {e:#}");
-            }
-        }
-        self.inputs_mut().touch.grab(true)?;
+        // Touches, button and remote presses made while asleep are dropped.
+        self.inputs_mut().touch.resync()?;
         self.grab_buttons(true);
         self.queue.clear();
         self.sleeping = false;
         self.sync_motion_logger();
         self.battery_due = Instant::now() + Duration::from_secs(60);
-        Ok(native)
+        Ok(())
     }
     fn waker(&self) -> Waker {
         fd_waker(self.wake_fd.clone())
@@ -893,29 +862,6 @@ fn listener_command(publisher: &str, events: &str) -> std::process::Command {
     command
 }
 
-fn launcher_handoff(native: bool) -> Result<()> {
-    let pid: i32 = std::env::var("VERSO_LAUNCHER_PID")?.parse()?;
-    anyhow::ensure!(pid > 1 && unsafe { libc::getppid() } == pid, "invalid Verso launcher");
-    let ack = std::env::var("VERSO_SYSTEM_ACK")?;
-    anyhow::ensure!(ack == format!("/tmp/verso-system-{pid}"), "invalid launcher acknowledgement path");
-    match std::fs::remove_file(&ack) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
-    }
-    if unsafe { libc::kill(pid, if native { libc::SIGUSR1 } else { libc::SIGUSR2 }) } != 0 {
-        return Err(io::Error::last_os_error().into());
-    }
-    let expected = if native { "native" } else { "verso" };
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < deadline {
-        if std::fs::read_to_string(&ack).is_ok_and(|s| s.trim() == expected) {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    bail!("launcher did not acknowledge {expected} display ownership")
-}
 impl Drop for Listener {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Relaxed);

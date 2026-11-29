@@ -19,7 +19,7 @@ use crate::screens::setup::SetupScreen;
 use crate::screens::transfer::TransferScreen;
 use crate::screens::update::{GoBackSheet, OfferEvent, OfferSheet, UpdateScreen, WhatsNewSheet};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
-use crate::store::{DarkPictures, FolderPreview, Settings, SleepScreen, Store, TapZones, TranslateProvider};
+use crate::store::{DarkPictures, FolderPreview, Settings, Store, TapZones, TranslateProvider};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
@@ -310,8 +310,7 @@ pub struct SystemSettings {
     folder_row: i32,
     folder_pager: Pager,
     add_folder: Button,
-    // Device: sleep screen and Wi-Fi, then (or on the right) updates.
-    sleep: Segmented,
+    // Device: Wi-Fi, then (or on the right) updates.
     /// The version in the Updates section. Tap it five times to turn
     /// developer mode on or off (more access in Wi-Fi transfer's Files).
     version: Rect,
@@ -433,8 +432,6 @@ impl SystemSettings {
             koreader_entry.place(row(half, screen.right()), t.row2, t.margin);
         }
 
-        let sleep =
-            Segmented::texts(&["Book cover", "Amazon"], usize::from(settings.sleep_screen == SleepScreen::Amazon));
         let wifi = Self::read_wifi();
         let mut wifi_toggle = Toggle::new(wifi.unwrap_or(false));
         wifi_toggle.enabled = wifi.is_some();
@@ -487,7 +484,6 @@ impl SystemSettings {
             folder_row: t.row,
             folder_pager,
             add_folder,
-            sleep,
             version: Rect::default(),
             version_press: Press::default(),
             version_taps: (0, Instant::now()),
@@ -1067,12 +1063,6 @@ impl SystemSettings {
             self.draw_updates(cx, &mut col);
             col.y += gap;
         }
-        col.label(cx, "Sleep screen");
-        self.sleep.place(col.control(t));
-        self.sleep.draw(cx);
-        let note = "Show the current book’s cover while asleep. When no cover is available, use Amazon’s sleep screen.";
-        col.note(cx, note, &[]);
-        col.y += gap;
         // The Wi-Fi switch, then its note with Wi-Fi transfer beside it.
         let row = col.take(t.mm(6.0));
         cx.line("Wi-Fi", t.body, Rect { w: row.w - Toggle::size(t).0 - t.mm(3.0), ..row }, HAlign::Left);
@@ -1283,12 +1273,6 @@ impl SystemSettings {
         if self.wifi_pending.is_none() && self.ssh_pending.is_none() && self.transfer.on_gesture(g) {
             let screen = TransferScreen::new(cx.theme, self.screen, self.store.clone(), self.waker.clone());
             return Action::Push(Box::new(screen));
-        }
-        if let Some(selected) = self.sleep.on_gesture(g) {
-            let screen = if selected == 0 { SleepScreen::Cover } else { SleepScreen::Amazon };
-            if !self.save(cx, "sleep screen", |s| s.sleep_screen = screen) {
-                self.sleep.selected = usize::from(self.store.settings().sleep_screen == SleepScreen::Amazon);
-            }
         }
         if self.wifi_pending.is_none()
             && self.ssh_pending.is_none()

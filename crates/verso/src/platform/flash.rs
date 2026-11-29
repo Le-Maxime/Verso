@@ -2,7 +2,7 @@
 //!
 //! Full (GC16) refreshes take ~300 ms on the panel. Rather than blocking the UI
 //! thread right after submitting the flash, we record its driver marker and
-//! wait for it just before the next framebuffer write, sleep handoff, or exit.
+//! wait for it just before the next framebuffer write or exit.
 //! Events and position saves keep running during the flash, while nothing can
 //! overwrite the framebuffer before the flash finishes.
 

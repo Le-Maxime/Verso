@@ -101,7 +101,7 @@ pub const GRAYSCALE_8BIT_INVERTED: u8 = 2;
 /// night mode. Verso sets it to match its own mode for the whole session
 /// (night mode while dark, day mode while light) so the waveforms it sends
 /// match the driver, and hands back the value it found (Amazon's, its dark
-/// mode included) at exit and before native sleep. `Display` makes the FBInk
+/// mode included) at exit. `Display` makes the FBInk
 /// calls and keeps the found value in the marker file while the flag differs
 /// from it, for the launcher after a crash.
 #[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]

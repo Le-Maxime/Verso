@@ -485,22 +485,10 @@ fn run() -> Result<i32> {
             log::info!("{line}");
         }
         // The canvas is as last presented until the next `app.frame()`.
-        if let Some(what) = watch.take_guard_due(Instant::now())
-            && let Some(check) = platform.check_frame(app.canvas())
-            && check.changed > 0
-        {
-            log::info!("{what}: {check}; drawing it again");
-            app.refresh_all(RefreshMode::Ui);
-            continue;
-        }
         if let Some(what) = watch.take_due(Instant::now())
             && let Some(check) = platform.check_frame(app.canvas())
         {
             log::info!("{what}: {check}");
-        }
-        if let Some(line) = watch.take_sample(Instant::now(), || Some(platform.check_frame(app.canvas())?.to_string()))
-        {
-            log::info!("{line}");
         }
         if quit || app.wants_exit() {
             if app.on_quit() {
@@ -578,21 +566,19 @@ fn run() -> Result<i32> {
                     app.finish_batch();
                     gestures.reset();
                     app.on_sleep();
-                    let cover = app.draw_sleep_cover(store.settings().sleep_screen);
-                    platform.prepare_sleep(cover)?;
-                    if cover {
-                        let rect = app.canvas().bounds();
-                        platform.present(app.canvas(), &[platform::Update { rect, mode: RefreshMode::Full }])?;
-                        platform.wait_for_complete()?;
-                    }
+                    app.draw_sleep_screen();
+                    platform.prepare_sleep()?;
+                    let rect = app.canvas().bounds();
+                    platform.present(app.canvas(), &[platform::Update { rect, mode: RefreshMode::Full }])?;
+                    platform.wait_for_complete()?;
                 }
                 Some(Event::Wake) => {
                     log::info!("wake");
-                    let native = platform.resume()?;
+                    platform.resume()?;
                     gestures.reset();
                     app.set_battery(platform.battery());
                     app.on_wake();
-                    watch.wake(native);
+                    watch.wake();
                     if let Some(connected) = platform.usb_connected() {
                         app.on_usb(connected);
                     }
@@ -602,7 +588,6 @@ fn run() -> Result<i32> {
                 }
                 Some(Event::WakeRepaint) => {
                     app.schedule_wake_cleanup();
-                    watch.late_power(Instant::now());
                 }
                 Some(Event::PowerChanged) => {
                     app.set_battery(platform.battery());

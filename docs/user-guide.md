@@ -435,8 +435,9 @@ and Atkinson Hyperlegible.
     chapter starts** (default Off) and **Pictures and covers** (*No flash*,
     *Changed area* [default] or *Full flash*). Text sheets never flash.
 - **Library:** library folders, dictionaries, KOReader bulk import.
-- **Device:** sleep screen (**Book cover** [default, falls back to Amazon when
-  a book has no cover] or **Amazon**), Wi-Fi toggle, Wi-Fi transfer, updates.
+- **Device:** Wi-Fi toggle, Wi-Fi transfer, updates. While the Kindle sleeps,
+  Verso shows the cover of the book you're reading (or read last), or its title
+  when it has no cover.
 - **Advanced:** text shaping, **Translate** (Google / DeepL provider and API
   key), [Downloads](#downloads), **Run setup again** and **Create problem report**, plus the built-in
   **SSH server** switch (Dropbear + `sftp-server`, port 2222, key-only login via

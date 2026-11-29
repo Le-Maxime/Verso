@@ -194,9 +194,10 @@ export VERSO_SYSTEM_ACK="${TMP}/verso-system-$$"
 export VERSO_LAUNCHER_PROTOCOL=2
 export VERSO_STARTED_MARKER="${STARTED}"
 
-# Only the launcher changes the UI's running state. Verso asks for a native
-# sleep screen with USR1 and takes the display back with USR2. Acknowledge only
-# after the handoff; a failed command makes Verso exit through normal recovery.
+# Only the launcher changes the UI's running state. Versions up to
+# 0.1.0-beta.16 ask for Amazon's sleep screen with USR1 and take the display
+# back with USR2; kept for a version this launcher goes back to. Acknowledge
+# only after the handoff.
 native_sleep() {
     if killall -CONT awesome 2>/dev/null; then
         echo native >"${VERSO_SYSTEM_ACK}"
@@ -732,8 +733,8 @@ fb_visible_bytes() {
 
 # Saves the screen for restore() to put back, so there's no flash of our UI
 # while Home loads. Only if /tmp keeps FB_DUMP_MARGIN KiB free afterwards: /tmp
-# is the 64 MiB /var tmpfs, and when it's full the mDNS responder and the
-# native sleep handoff can't write their files. Not dd: busybox head.
+# is the 64 MiB /var tmpfs, and when it's full the mDNS responder can't write
+# its files. Not dd: busybox head.
 FB_DUMP_MARGIN=16384
 save_screen() {
     bytes="$(fb_visible_bytes)"

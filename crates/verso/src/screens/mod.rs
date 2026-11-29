@@ -228,10 +228,18 @@ pub trait Screen {
     fn waiting_for_dark(&self) -> bool {
         false
     }
-    /// Bounded cover decoding; no art means the native screensaver is used.
-    fn sleep_cover(&self, _width: u32, _height: u32) -> Option<crate::library::covers::CoverImage> {
+    /// What the sleep screen shows, with bounded cover decoding; `None`
+    /// means Verso's own title page.
+    fn sleep_art(&self, _width: u32, _height: u32) -> Option<SleepArt> {
         None
     }
+}
+
+/// The sleep screen: the book's cover, or its title and authors when it has
+/// no cover that decodes.
+pub enum SleepArt {
+    Cover(crate::library::covers::CoverImage),
+    Title { title: String, authors: String },
 }
 
 /// What a screen can use while handling an event.

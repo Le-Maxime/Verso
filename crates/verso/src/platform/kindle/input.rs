@@ -79,7 +79,6 @@ const EVIOCGKEY: u32 = ioc(IOC_READ, 0x18, KEY_BYTES as u32);
 const EVIOCGRAB: u32 = ioc(IOC_WRITE, 0x90, size_of::<libc::c_int>() as u32);
 
 pub struct TouchInput {
-    grabbed: bool,
     file: File,
     path: String,
     device_name: String,
@@ -101,7 +100,6 @@ impl TouchInput {
         }
         let slotted = abs_bits(fd).is_some_and(|bits| has_abs(&bits, ABS_MT_SLOT));
         let mut input = Self {
-            grabbed: true,
             file,
             path: path.display().to_string(),
             device_name: name,
@@ -140,17 +138,10 @@ impl TouchInput {
         self.file.as_raw_fd()
     }
 
-    pub fn grab(&mut self, grab: bool) -> Result<()> {
-        // Discard touches accumulated while Amazon owned the screensaver.
+    /// On wake: drops touches made while asleep and resyncs the contacts.
+    pub fn resync(&mut self) -> Result<()> {
         self.read(&mut VecDeque::new())?;
         self.reset_contacts();
-        if self.grabbed == grab {
-            return Ok(());
-        }
-        if unsafe { libc::ioctl(self.fd(), EVIOCGRAB as _, i32::from(grab)) } < 0 {
-            bail!("can't change touchscreen grab: {}", std::io::Error::last_os_error());
-        }
-        self.grabbed = grab;
         Ok(())
     }
 

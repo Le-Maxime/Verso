@@ -39,7 +39,6 @@ pub struct Settings {
     /// `page_layout` and never written again.
     #[serde(rename = "footer", skip_serializing)]
     pub legacy_footer: Option<bool>,
-    pub sleep_screen: SleepScreen,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub library_folder: Option<PathBuf>, // Legacy single-folder setting.
     pub library_folders: Option<Vec<PathBuf>>,
@@ -117,7 +116,6 @@ impl Default for Settings {
             typography: Typography::default(),
             page_layout: PageLayout::default(),
             legacy_footer: None,
-            sleep_screen: SleepScreen::Cover,
             library_folder: None,
             library_folders: None,
             page_flash: DEFAULT_PAGE_FLASH,
@@ -168,13 +166,6 @@ impl Settings {
     }
 }
 pub const DEFAULT_PAGE_FLASH: u32 = 0;
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SleepScreen {
-    #[default]
-    Cover,
-    Amazon,
-}
 /// What a folder tile in Collections shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1115,10 +1106,10 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn existing_settings_default_to_stack_and_amazon_round_trips() -> Result<()> {
-        let mut settings: Settings = serde_json::from_str(r#"{"footer":false}"#)?;
+    fn existing_settings_default_to_stack_and_round_trip() -> Result<()> {
+        // The removed sleep screen choice is ignored in existing files.
+        let mut settings: Settings = serde_json::from_str(r#"{"footer":false,"sleep_screen":"amazon"}"#)?;
         settings.normalize();
-        assert_eq!(settings.sleep_screen, SleepScreen::Cover);
         assert_eq!(settings.folder_preview, FolderPreview::Stack);
         assert!(settings.koreader_progress, "KOReader progress is on by default, in existing files too");
         // Covers is disabled: a saved choice reads as Stack.
@@ -1126,9 +1117,7 @@ mod tests {
         covers.normalize();
         assert_eq!(covers.folder_preview, FolderPreview::Stack);
         assert!(!settings.page_layout.bottom.on);
-        settings.sleep_screen = SleepScreen::Amazon;
         let restored: Settings = serde_json::from_slice(&serde_json::to_vec(&settings)?)?;
-        assert_eq!(restored.sleep_screen, SleepScreen::Amazon);
         for mode in FolderPreview::ALL {
             settings.folder_preview = mode;
             let restored: Settings = serde_json::from_slice(&serde_json::to_vec(&settings)?)?;
@@ -1142,9 +1131,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("verso-settings-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         let path = dir.join("settings.json");
-        std::fs::write(&path, r#"{"sleep_screen":"amazon ","page_flash":7,"developer":true}"#)?;
+        std::fs::write(&path, r#"{"series_badges":"yes","page_flash":7,"developer":true}"#)?;
         let s = read_settings(&path);
-        assert_eq!(s.sleep_screen, SleepScreen::Cover);
+        assert_eq!(s.series_badges, Settings::default().series_badges);
         assert_eq!(s.page_flash, 7);
         assert!(s.developer);
         // Saved orientations keep their names; an unknown one (a newer
@@ -1175,7 +1164,7 @@ mod tests {
             [("a", false), ("b", true), ("c", true), ("c_partial", false), ("c-partial", false), ("reagl", false)]
         {
             // An invalid neighbour takes the field-by-field path, which migrates too.
-            for extra in ["", r#","sleep_screen":"nope""#] {
+            for extra in ["", r#","series_badges":"nope""#] {
                 std::fs::write(&path, format!(r#"{{"dark_variant":"{old}","page_flash":6{extra}}}"#))?;
                 let s = read_settings(&path);
                 assert_eq!((s.dark_full_updates, s.page_flash), (full_updates, 6), "{old}");

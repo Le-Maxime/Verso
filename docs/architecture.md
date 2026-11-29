@@ -139,8 +139,7 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
   (`GRAYSCALE_8BIT_INVERTED`), color MTK and i.MX with them use `Eclipse`
   (software flip), panels without them `Light`. Under driver night Verso owns
   the grayscale flag (`GrayscaleFlag`): night while dark, day while light, even
-  if Amazon's dark mode was on. It puts the value found back at exit and before
-  native sleep; while the two differ, `/tmp/verso-fb-grayscale` holds it so
+  if Amazon's dark mode was on. It puts the value found back at exit; while the two differ, `/tmp/verso-fb-grayscale` holds it so
   `verso.sh` restores it after a crash. Dark frames never get eclipse waveforms
   until night mode is engaged: if the switch fails, they use `Light` (one
   `warn` line), with no retry until Verso wants a different flag value.
@@ -163,8 +162,7 @@ against the previous frame in **16×16 tiles**:
   non-blocking flashes never stall same-frame chrome updates.
 - **Frame check (`frame_watch.rs`):** after the launch and wake frames the log
   says whether the framebuffer still holds Verso's frame (2 s later on the
-  Kindle, and at the first touch). Only after Amazon's own sleep screen does it
-  also repaint: every 0.1 s for 5 s, the whole screen with `Ui` if overwritten.
+  Kindle, and at the first touch).
 - **`Fast` is binarized:** in changed tiles that resolve to `Fast`, the pixels
   that differ from `prev` are set to black or white (luma < 128 is black)
   before presenting and committing (`FrameDiff::binarize_fast`). On i.MX, `DU`
@@ -196,7 +194,7 @@ drops queued refreshes and fast debt.
 
 - **Non-blocking flashes (`platform/flash.rs`):** `Display::present` records
   FBInk's refresh marker in `FlashFence` instead of blocking ~300 ms immediately,
-  and awaits it lazily right before the next framebuffer write, sleep handoff or
+  and awaits it lazily right before the next framebuffer write or
   exit.
 - **Periodic cadence (`reader/mod.rs`):** flashes every `page_flash` turns
   (default `0` = never). Pages with images request `Clean` and TOC chapter
@@ -325,8 +323,8 @@ and Verso exits with `EXIT_RESTART` (87) for the launcher to relaunch cleanly.
   atomically swaps `book-<id>.json`; never mutate an existing record file in
   place.
 - **Launcher owns Kindle UI processes:** Rust never signals `awesome`,
-  `JunoStatusBarDriver`, `pillow` or `volumd` directly; native sleep handoff
-  uses acknowledged `SIGUSR1`/`SIGUSR2` with `verso.sh`.
+  `JunoStatusBarDriver`, `pillow` or `volumd` directly, and Amazon's UI stays
+  paused through sleep: Verso always draws its own sleep screen.
 - **One HTTPS stack:** updates and online lookup both go through `net.rs`
   (`ureq`, bundled `webpki-roots`, bounded replies). Looked-up text comes from
   someone's book: it never goes into the log, and replies are never stored.

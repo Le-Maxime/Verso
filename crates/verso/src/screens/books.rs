@@ -20,7 +20,7 @@ use crate::platform::{RefreshMode, TextInput};
 use crate::screens::reader::{Leave, Reader};
 use crate::screens::styled_sheet::StyledSheet;
 use crate::screens::update::{OfferEvent, OfferSheet, UpdateScreen};
-use crate::screens::{Action, EventCx, RelayoutState, Screen, TopDrawerBook, TopDrawerBookAction};
+use crate::screens::{Action, EventCx, RelayoutState, Screen, SleepArt, TopDrawerBook, TopDrawerBookAction};
 use crate::store::{BookState, FolderPreview, Store, navigation::Writer as NavigationWriter};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
@@ -3844,7 +3844,7 @@ impl Screen for Books {
     fn waiting_for_dark(&self) -> bool {
         self.reader.as_ref().is_some_and(Screen::waiting_for_dark)
     }
-    fn sleep_cover(&self, width: u32, height: u32) -> Option<covers::CoverImage> {
+    fn sleep_art(&self, width: u32, height: u32) -> Option<SleepArt> {
         let book = if let Some(reader) = &self.reader {
             if self.browsing_ready {
                 self.index.books.iter().find(|b| b.id == reader.book_id() && b.available)?
@@ -3871,14 +3871,17 @@ impl Screen for Books {
             self.index.books.iter().filter(|b| b.available && opened(b) > 0).max_by_key(|b| opened(b))?
         };
         let mut book = book.clone();
-        if book.metadata.cover.is_none() {
-            book.metadata = library::read_metadata(&book.path).ok()?;
+        if book.metadata.cover.is_none()
+            && let Ok(metadata) = library::read_metadata(&book.path)
+        {
+            book.metadata = metadata;
         }
         match covers::sleep_cover(&book, width, height, 0, self.store.color_mode()) {
-            Ok(image) => Some(image),
+            Ok(image) => Some(SleepArt::Cover(image)),
             Err(e) => {
                 log::debug!("sleep cover unavailable: {e:#}");
-                None
+                let title = crate::screens::reader::book_title(&book);
+                Some(SleepArt::Title { title, authors: book.metadata.authors })
             }
         }
     }
@@ -5579,7 +5582,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn sleep_cover_follows_the_last_book_when_search_or_collections_hide_continue() -> anyhow::Result<()> {
+    fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() -> anyhow::Result<()> {
         let (store, root) = collection_fixture("sleep-cover")?;
         let t = Theme::for_dpi(300);
         let screen = Rect::new(0, 0, 1272, 1696);
@@ -5591,11 +5594,19 @@ mod tests {
         let id = b.id.clone();
         books.set_book_state(id, BookState { last_opened: 10, ..Default::default() });
         books.continue_id = None;
-        assert!(books.sleep_cover(600, 800).is_some());
+        let cover = |books: &Books| matches!(books.sleep_art(600, 800), Some(SleepArt::Cover(_)));
+        assert!(cover(&books));
         with_cx(&t, screen, |cx| books.toggle_search(cx));
-        assert!(books.sleep_cover(600, 800).is_some());
+        assert!(cover(&books));
+        // Without a cover that decodes, the title and authors.
+        let b = &mut books.index.books[0];
+        (b.metadata.cover, b.path) = (None, root.join("gone.epub"));
+        let (title, authors) = (b.metadata.title.clone(), b.metadata.authors.clone());
+        assert!(
+            matches!(books.sleep_art(600, 800), Some(SleepArt::Title { title: t, authors: a }) if t == title && a == authors)
+        );
         books.index.books[0].available = false;
-        assert!(books.sleep_cover(600, 800).is_none());
+        assert!(books.sleep_art(600, 800).is_none());
         drop(books);
         std::fs::remove_dir_all(root)?;
         Ok(())
@@ -5670,7 +5681,7 @@ mod tests {
         assert!(books.states.is_empty());
         // The Home summary holds the newest books, so the sleep cover still
         // finds the last one without any cached state.
-        assert!(books.sleep_cover(600, 800).is_some());
+        assert!(books.sleep_art(600, 800).is_some());
         // Opening a large folder lists saved states once and keeps only saved records.
         let mut loaded = false;
         let (reads, listed) = load_states(&store, &mut HashMap::new(), &mut loaded, &books.index.books);

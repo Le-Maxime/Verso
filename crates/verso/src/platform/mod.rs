@@ -387,14 +387,14 @@ pub trait Platform {
     fn usb_connected(&mut self) -> Option<bool> {
         None
     }
-    /// Hand off input/display for the native screensaver, or retain the display
-    /// for our cover. The launcher remains responsible for system UI ownership.
-    fn prepare_sleep(&mut self, _cover: bool) -> Result<()> {
+    /// Going to sleep on Verso's own sleep screen, which keeps the display
+    /// and the touchscreen.
+    fn prepare_sleep(&mut self) -> Result<()> {
         Ok(())
     }
-    /// Takes input and the display back; whether Amazon's UI had them.
-    fn resume(&mut self) -> Result<bool> {
-        Ok(false)
+    /// Awake again.
+    fn resume(&mut self) -> Result<()> {
+        Ok(())
     }
     /// Simulator shortcuts run only after the focused screen declines entry.
     fn unhandled_text_input(&mut self, _input: &TextInput, _repeat: bool) {}

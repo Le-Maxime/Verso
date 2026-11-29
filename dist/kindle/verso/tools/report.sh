@@ -716,7 +716,7 @@ do_report() {
             printf '[collect-diagnostics.sh not found at %s]\n' "${COLLECTOR}"
         fi
 
-        # A full /tmp stops the mDNS responder and the sleep handoff.
+        # A full /tmp stops the mDNS responder.
         printf '\n== 6. /tmp and the mDNS responder ==\n'
         df -k /tmp 2>/dev/null || printf '%s\n' '[df failed]'
         if [ -r /tmp/verso-mdns.log ]; then

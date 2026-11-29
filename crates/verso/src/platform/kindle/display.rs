@@ -90,8 +90,7 @@ pub struct Display {
     /// The driver's grayscale flag, under `DarkRendering::DriverNight`.
     grayscale: Option<GrayscaleFlag>,
     /// Whether the last presented canvas was dark, for the log line when
-    /// dark mode goes on or off and to take the display back after a missed
-    /// sleep handoff.
+    /// dark mode goes on or off.
     last_dark: Option<bool>,
     /// Refreshes FBInk refused, for the exit line.
     pub failed_refreshes: u32,
@@ -349,18 +348,10 @@ impl Display {
         changed
     }
 
-    /// Puts back the grayscale flag found at startup when handing the display
-    /// over (native sleep or exit). Returns whether Verso had changed it.
-    pub fn hand_back_grayscale(&mut self) -> bool {
-        let changed = self.grayscale.is_some_and(|g| g.changed());
+    /// Puts back the grayscale flag found at startup when handing the
+    /// display back at exit.
+    pub fn hand_back_grayscale(&mut self) {
         self.sync_grayscale(None);
-        changed
-    }
-
-    /// Sets the grayscale flag for the last frame again, after a sleep
-    /// handoff that didn't happen.
-    pub fn take_back_grayscale(&mut self) {
-        self.sync_grayscale(self.last_dark);
     }
 
     /// Tells the user on screen that Verso can't run here, and why.

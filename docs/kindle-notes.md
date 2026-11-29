@@ -93,8 +93,7 @@ behaviour on other models is **(to verify)**.
 - **Exclusive grab (`EVIOCGRAB`):** prevents Amazon's paused UI from queueing
   taps; the kernel releases it automatically on crash. Re-grabbing an
   already-held fd returns **`EBUSY`** **(measured)**, so `TouchInput` tracks
-  grab state explicitly. The grab is released for Amazon's native screensaver
-  and reacquired on wake; book-cover sleep keeps it.
+  grab state explicitly. Sleep keeps it.
 - **Coordinate resync (measured):** evdev suppresses unchanged axes even across
   `EVIOCGRAB`. On startup, wake and `SYN_DROPPED`, `reset_contacts()` queries
   `EVIOCGMTSLOTS` and `EVIOCGABS(ABS_MT_SLOT)` so the first tap after wake does
@@ -141,11 +140,12 @@ rather than stopping it:
   `app://com.lab126.booklet.home`, clear stray `preventScreenSaver` or port-80
   firewall markers, finish log writes, **then `SIGCONT volumd` last** (a pending
   USB plug may unmount `/mnt/us` immediately).
-- **Native sleep handoff:** Verso sends `SIGUSR1` to resume `awesome` for
-  Amazon's screensaver and `SIGUSR2` to pause it on wake, waiting for
-  `$VERSO_SYSTEM_ACK`. Amazon's Home (`KPPMainApp`, never paused) redraws over
-  Verso 0.3–0.5 s after the wake frame **(measured)**; `frame_watch.rs` repairs
-  it. Cover sleep isn't affected **(measured)**.
+- **Sleep screen:** Verso always draws its own (the book's cover, or a title
+  page) and `awesome` stays paused. Resuming `awesome` for Amazon's
+  screensaver (up to 0.1.0-beta.16, `SIGUSR1`/`SIGUSR2` to `verso.sh`, still
+  answered for a version it goes back to) showed Amazon's UI for a moment,
+  which users took for a crash, and Amazon's Home (`KPPMainApp`, never paused)
+  redrew over Verso 0.3–0.5 s after the wake frame **(measured)**.
 - **Exit codes & updates:** `0` normal, `85` install staged update, `86` go back
   to `update/previous/`, `87` restart without saving (protocol 2, after
   developer live-data edits), `88` unsupported hardware. Updates use empty

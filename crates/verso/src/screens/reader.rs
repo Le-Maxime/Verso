@@ -1601,7 +1601,7 @@ impl Reader {
 }
 /// What the bars show for `page` (or the target page before one is shown).
 /// A book's title for the end-of-book sheet, or its file name.
-fn book_title(book: &crate::library::Book) -> String {
+pub(crate) fn book_title(book: &crate::library::Book) -> String {
     if book.metadata.title.is_empty() { file_title(&book.path) } else { book.metadata.title.clone() }
 }
 fn file_title(path: &std::path::Path) -> String {

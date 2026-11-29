@@ -149,7 +149,7 @@ mod tests {
         fs::write(
             data.join("settings.json"),
             r#"{
-                "sleep_screen": "cover",
+                "tap_zones": "halves",
                 "library_folders": ["/mnt/us/documents", "/mnt/us/Secret Shelf"],
                 "page_flash": 6,
                 "hostname": "my-private-kindle",
@@ -309,7 +309,7 @@ mod tests {
         // 2. Version, commit, settings summary without library folders, hostname or API keys.
         assert!(text.contains("Installed version: 0.1.0"));
         assert!(text.contains("Last session version: 0.1.0 (abc1234)"));
-        assert!(text.contains("sleep_screen: \"cover\""));
+        assert!(text.contains("tap_zones: \"halves\""));
         assert!(text.contains("page_flash: 6"));
         assert!(text.contains("translate_provider: \"deepl\""));
         assert!(text.contains("deepl_api_key: <redacted>"));
