@@ -345,7 +345,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
     use crate::ui::fit::{Parts, text_h};
     let module = Module {
         id: "fonts-serif".into(),
-        description: "Serif book fonts: Charis SIL and Source Serif 4".into(),
+        description: "Serif fonts: Charis, Source Serif 4, EB Garamond".into(),
         download: 4_200_000,
         unpacked: 9_800_000,
         min_app: None,

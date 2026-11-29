@@ -6,5 +6,7 @@
   { "id": "tools", "install": "verso/bin", "required": true, "description": "mDNS responder and SSH server" },
   { "id": "crengine-data", "install": "verso/data/cre", "required": true, "description": "Book style sheets and hyphenation patterns" },
   { "id": "fonts", "install": "verso/fonts", "required": true, "description": "Literata book font" },
-  { "id": "wordforms-ru", "install": "verso/wordforms", "required": true, "description": "Russian word forms for dictionary lookup" }
+  { "id": "wordforms-ru", "install": "verso/wordforms", "required": false, "description": "Russian word forms for dictionary lookup" },
+  { "id": "fonts-serif", "install": "verso/fonts/serif", "required": false, "description": "Serif fonts: Charis, Source Serif 4, EB Garamond" },
+  { "id": "fonts-sans", "install": "verso/fonts/sans", "required": false, "description": "Sans-serif font: Atkinson Hyperlegible" }
 ]

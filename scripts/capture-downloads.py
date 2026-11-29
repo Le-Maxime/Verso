@@ -28,7 +28,7 @@ COMPONENTS = [
     {'id': 'wordforms-ru', 'install': 'verso/wordforms', 'required': False,
      'description': 'Russian word forms for dictionary lookup'},
     {'id': 'fonts-serif', 'install': 'verso/fonts/serif', 'required': False,
-     'description': 'Serif book fonts'},
+     'description': 'Serif fonts: Charis, Source Serif 4, EB Garamond'},
 ]
 # Module sizes, in random (incompressible) bytes, for realistic download sizes.
 SIZES = {'wordforms-ru': 2_800_000, 'fonts-serif': 4_300_000}

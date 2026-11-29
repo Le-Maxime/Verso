@@ -42,6 +42,10 @@ time (see `crates/crengine-sys/build.rs`).
 | Inter (the interface) | `assets/fonts/Inter-*`, `Inter-LICENSE.txt` | SIL Open Font License 1.1 |
 | Literata (books) | `assets/fonts/Literata-*`, `Literata-LICENSE.txt` | SIL Open Font License 1.1 |
 | Noto Sans (a subset, for phonetic letters and marks) | `assets/fonts/NotoSans-IPA.ttf`, `NotoSans-LICENSE.txt` | SIL Open Font License 1.1 |
+| Charis (serif font pack, a download) | `assets/font-packs/serif/Charis-*` | SIL Open Font License 1.1 |
+| Source Serif 4 (serif font pack, a download) | `assets/font-packs/serif/SourceSerif4-*` | SIL Open Font License 1.1 |
+| EB Garamond (serif font pack, a download) | `assets/font-packs/serif/EBGaramond-*` | SIL Open Font License 1.1 |
+| Atkinson Hyperlegible (sans-serif font pack, a download) | `assets/font-packs/sans/AtkinsonHyperlegible-*` | SIL Open Font License 1.1 |
 
 ## Icons
 

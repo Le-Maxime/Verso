@@ -99,6 +99,12 @@ done
 for f in Literata-Regular.ttf Literata-Italic.ttf Literata-SemiBold.ttf Literata-SemiBoldItalic.ttf Literata-LICENSE.txt; do
     copy fonts "assets/fonts/$f"
 done
+# Font packs (Settings → Downloads), each in its own folder under verso/fonts.
+for pack in serif sans; do
+    for f in assets/font-packs/$pack/*; do
+        copy "fonts-$pack" "$f"
+    done
+done
 copy wordforms-ru target/wordforms/ru.vwf
 copy wordforms-ru "$WF/ATTRIBUTION.txt" OpenCorpora-ATTRIBUTION.txt
 copy wordforms-ru "$WF/LICENSE-CC-BY-SA-3.0.txt" OpenCorpora-LICENSE.txt

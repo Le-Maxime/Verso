@@ -340,7 +340,7 @@ impl Paths {
         let mut p = Self {
             engine_data: device.engine_data.clone(),
             cache: Some(device.cache.clone()),
-            font_dirs: device.font_dirs.clone(),
+            font_dirs: with_font_packs(&device.font_dirs, device.font_packs.as_deref()),
             font_face: "Literata".into(),
         };
         if let Ok(v) = std::env::var("VERSO_FONT_DIRS") {
@@ -356,9 +356,42 @@ impl Paths {
     }
 }
 
+/// `dirs` with each subfolder of `packs` (sorted) right after it, so
+/// installed font packs register.
+fn with_font_packs(dirs: &[PathBuf], packs: Option<&std::path::Path>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for dir in dirs {
+        out.push(dir.clone());
+        if Some(dir.as_path()) == packs {
+            let mut subs: Vec<PathBuf> = std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.is_dir())
+                .collect();
+            subs.sort();
+            out.extend(subs);
+        }
+    }
+    out
+}
+
 #[cfg(all(test, feature = "desktop"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn font_packs_are_scanned_only_in_their_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (verso, user) = (tmp.path().join("verso/fonts"), tmp.path().join("fonts"));
+        for dir in [verso.join("serif"), verso.join("sans"), user.join("mine")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(verso.join("Literata-Regular.ttf"), b"").unwrap();
+        let dirs = with_font_packs(&[verso.clone(), user.clone()], Some(&verso));
+        assert_eq!(dirs, [verso.clone(), verso.join("sans"), verso.join("serif"), user.clone()]);
+        assert_eq!(with_font_packs(&[verso.clone(), user.clone()], None), [verso, user]);
+    }
 
     /// Uses the redistributable fixture; private books are exercised on device.
     #[test]

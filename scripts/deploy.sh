@@ -88,6 +88,14 @@ fi
 # Book fonts and their licence, separate from crengine data.
 ssh "$HOST" "mkdir -p $APP/fonts"
 tar -C "$STAGE/fonts" --owner=0 --group=0 -cf - . | ssh "$HOST" "tar -xf - -C $APP/fonts"
+# The font packs a release offers in Settings → Downloads, only when they changed.
+for pack in serif sans; do
+    if [ "$(device_hash_of "fonts-$pack")" != "$(hash_of "fonts-$pack")" ]; then
+        echo "==> copying the $pack font pack"
+        ssh "$HOST" "rm -rf $APP/fonts/$pack && mkdir -p $APP/fonts/$pack"
+        tar -C "$STAGE/fonts-$pack" --owner=0 --group=0 -cf - . | ssh "$HOST" "tar -xf - -C $APP/fonts/$pack"
+    fi
+done
 # The Russian word-form pack with its attribution and licence, only when one
 # of them changed. Unpacked next to the folder and moved in, so a broken
 # transfer never leaves half a pack; other packs in the folder are kept.

@@ -19,7 +19,7 @@ fn specs() -> Vec<ComponentSpec> {
             {"id": "launcher", "install": "verso", "required": true},
             {"id": "scriptlet", "install": "documents", "required": true},
             {"id": "fonts", "install": "verso/fonts", "required": true},
-            {"id": "extra", "install": "verso/extra", "required": false, "description": "Optional"}
+            {"id": "extra", "install": "verso/fonts/extra", "required": false, "description": "Optional"}
         ]"#,
     )
     .unwrap()
@@ -101,6 +101,10 @@ fn packs_a_release() {
     );
     // latest.json is what pack returned, and parses with every check.
     assert_eq!(Manifest::parse(&fs::read(out.join("latest.json")).unwrap()).unwrap(), m);
+    // The optional component is offered (the zip and .kpkg leave it out).
+    let extra = m.component("extra").unwrap();
+    assert!(!extra.required);
+    assert_eq!((extra.install.as_str(), extra.description.as_str()), ("verso/fonts/extra", "Optional"));
     let fonts = m.component("fonts").unwrap();
     assert_eq!(
         fonts.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
