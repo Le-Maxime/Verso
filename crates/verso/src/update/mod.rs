@@ -23,9 +23,10 @@ use crate::platform::{Battery, Waker, awake};
 use download::{DownloadError, Step};
 use whats_new::{Due, WhatsNew};
 
-/// The newest release's manifest: a stable GitHub link that redirects to
-/// the latest release's file. `VERSO_UPDATE_URL` replaces it.
-pub const DEFAULT_URL: &str = "https://github.com/ShaderCompilation/Verso/releases/latest/download/latest.json";
+/// The newest release's manifest, on the R2 bucket that
+/// `.github/workflows/updates-mirror.yml` fills from each published GitHub
+/// Release. Archive URLs resolve against it. `VERSO_UPDATE_URL` replaces it.
+pub const DEFAULT_URL: &str = "https://updates.verso-reader.app/latest.json";
 /// A check is two small files; give up rather than keep a thread waiting.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);

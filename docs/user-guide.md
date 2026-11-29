@@ -391,7 +391,7 @@ KOReader's files.
 
 ## 9. Updates and rollback
 
-Verso checks GitHub Releases over HTTPS when it starts or the Kindle wakes, at
+Verso checks `updates.verso-reader.app` (a mirror of the GitHub Releases) over HTTPS when it starts or the Kindle wakes, at
 most every 6 hours and only over Wi-Fi that is already on (**Settings → Device →
 Check automatically**), or on demand via **Check for updates**.
 
