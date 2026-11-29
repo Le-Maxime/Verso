@@ -20,7 +20,7 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet, TopBar};
 use crate::update::download::{DownloadError, Step};
 use crate::update::whats_new::{self, WhatsNew};
-use crate::update::{self, DownloadState, Status, Updates};
+use crate::update::{self, DownloadState, Job, Status, Updates};
 
 /// A sheet at the bottom in portrait, or at the right in landscape, where a
 /// bottom sheet tall enough for its text would cover nearly everything.
@@ -214,14 +214,14 @@ fn fitted_height(sheet: &Sheet, notes: &PagedText, screen: Rect) -> Option<i32> 
     (height != sheet.rect().h).then_some(height)
 }
 
-/// Downloads the update, then shows "Updating…" and exits for the launcher
-/// to install it. Cancel stops the download; a failure says why and offers
-/// to try again.
+/// Downloads the update (or stages a module install or removal), then
+/// shows "Updating…" and exits for the launcher to install it. Cancel stops
+/// the download; a failure says why and offers to try again where that helps.
 pub struct UpdateScreen {
     top: TopBar,
     updates: Arc<Updates>,
     waker: Waker,
-    version: Version,
+    job: Job,
     status: Status,
     /// The download was started (it waits while a check runs).
     started: bool,
@@ -237,8 +237,8 @@ pub struct UpdateScreen {
 }
 
 impl UpdateScreen {
-    pub fn new(t: &Theme, screen: Rect, updates: Arc<Updates>, waker: Waker, version: Version, cx: &EventCx) -> Self {
-        let mut top = TopBar::new("Update", false);
+    pub fn new(t: &Theme, screen: Rect, updates: Arc<Updates>, waker: Waker, job: Job, cx: &EventCx) -> Self {
+        let mut top = TopBar::new(if matches!(job, Job::Update(_)) { "Update" } else { "Downloads" }, false);
         top.place(screen, t);
         let c = screen.split_top(t.top_bar).1.inset(t.margin);
         let w = c.w.min(t.mm(110.0));
@@ -255,7 +255,7 @@ impl UpdateScreen {
             top,
             updates,
             waker,
-            version,
+            job,
             status,
             started: false,
             battery: cx.battery,
@@ -272,7 +272,7 @@ impl UpdateScreen {
 
     /// Starts (or restarts) the download; waits if a check is running.
     fn start(&mut self) {
-        self.started = self.updates.download(&self.version, self.battery, &self.waker);
+        self.started = self.updates.start(self.job.clone(), self.battery, &self.waker);
         self.status = self.updates.status();
     }
 
@@ -289,29 +289,34 @@ impl UpdateScreen {
 
     /// The heading, the line under it and how far along (0–1000), if known.
     fn progress(&self) -> (String, String, Option<u64>) {
-        let version = &self.version;
+        let heading = match &self.job {
+            Job::Update(version) => format!("Verso {version}"),
+            Job::InstallModule(id) => format!("Installing {id}"),
+            Job::RemoveModule(id) => format!("Removing {id}"),
+        };
         if !self.started {
-            return (format!("Verso {version}"), "Waiting for the update check to finish…".into(), None);
+            return (heading, "Waiting for the update check to finish…".into(), None);
         }
         if self.status.cancelling {
-            return (format!("Verso {version}"), "Cancelling…".into(), None);
+            return (heading, "Cancelling…".into(), None);
         }
         if self.refused {
             return ("Couldn't restart".into(), "Verso couldn't save your reading state, so it stayed open. The update is downloaded and installs when you try again.".into(), None);
         }
         match &self.status.download {
-            Some(DownloadState::Working(Step::Preparing)) | None => {
-                (format!("Verso {version}"), "Getting ready…".into(), Some(0))
-            }
+            Some(DownloadState::Working(Step::Preparing)) | None => (heading, "Getting ready…".into(), Some(0)),
             Some(DownloadState::Working(Step::Downloading { done, total })) => (
-                format!("Verso {version}"),
+                heading,
                 format!("Downloading… {} of {}", megabytes_done(*done), update::file_size(*total)),
                 Some(done * 1000 / (*total).max(1)),
             ),
             Some(DownloadState::Working(Step::Unpacking { .. } | Step::Finishing)) => {
-                (format!("Verso {version}"), "Checking the downloaded files…".into(), Some(1000))
+                (heading, "Checking the downloaded files…".into(), Some(1000))
             }
-            Some(DownloadState::Ready(_)) => ("Updating…".into(), "Verso restarts in a moment.".into(), None),
+            Some(DownloadState::Ready(_)) => {
+                let heading = if matches!(self.job, Job::Update(_)) { "Updating…" } else { "Restarting…" };
+                (heading.into(), "Verso restarts in a moment.".into(), None)
+            }
             Some(DownloadState::Failed(e)) => (e.title().into(), e.plain(), None),
         }
     }
@@ -381,7 +386,7 @@ impl Screen for UpdateScreen {
         let note_y = if progress.is_some() { bar.bottom() + t.mm(6.0) } else { line_rect.bottom() + t.mm(5.0) };
         cx.paragraph(&note, t.small.gray(INK2), Rect::new(b.x, note_y, b.w, t.mm(16.0)), HAlign::Left);
         if failed {
-            if !matches!(self.failure(), Some(DownloadError::UpToDate)) {
+            if self.failure().is_none_or(DownloadError::retry_helps) {
                 self.retry.draw(cx);
             }
             self.close.draw(cx);
@@ -404,10 +409,10 @@ impl Screen for UpdateScreen {
             if self.close.on_gesture(&g) {
                 return Action::Pop;
             }
-            let up_to_date = matches!(self.failure(), Some(DownloadError::UpToDate));
-            if !up_to_date && self.retry.on_gesture(&g) {
+            let retry_helps = self.failure().is_some_and(DownloadError::retry_helps);
+            if retry_helps && self.retry.on_gesture(&g) {
                 if let Some(DownloadError::ReleaseChanged(newer)) = self.failure() {
-                    self.version = newer.clone();
+                    self.job = Job::Update(newer.clone());
                 }
                 self.battery = cx.battery;
                 self.start();
@@ -528,15 +533,25 @@ impl RollbackSheet {
         let name =
             |v: &Option<Version>| v.as_ref().map_or_else(|| "the new version".to_owned(), |v| format!("Verso {v}"));
         let from = name(&rollback.from);
-        let title = rollback
-            .to
-            .as_ref()
-            .map_or_else(|| "Back to the previous version".to_owned(), |to| format!("Back to Verso {to}"));
         let back_to = rollback.to.as_ref().map_or_else(|| "the previous version".to_owned(), ToString::to_string);
         let again = rollback.from.as_ref().map(|v| format!(" It won’t offer {v} again.")).unwrap_or_default();
-        let summary = match rollback.reason {
-            Reason::Requested => format!("Verso went back to {back_to}, as you asked.{again}"),
-            _ => format!("{from} didn’t start, so Verso went back to {back_to}.{again}"),
+        let (title, summary) = if rollback.module_change() {
+            // A module install or removal kept the version: only it was undone.
+            let undone = match rollback.reason {
+                Reason::Requested => "The change to your downloads was undone, as you asked.".to_owned(),
+                _ => "Verso didn’t start after your downloads changed, so the change was undone.".to_owned(),
+            };
+            ("Download undone".to_owned(), format!("{undone} {from} is still installed."))
+        } else {
+            let title = rollback
+                .to
+                .as_ref()
+                .map_or_else(|| "Back to the previous version".to_owned(), |to| format!("Back to Verso {to}"));
+            let summary = match rollback.reason {
+                Reason::Requested => format!("Verso went back to {back_to}, as you asked.{again}"),
+                _ => format!("{from} didn’t start, so Verso went back to {back_to}.{again}"),
+            };
+            (title, summary)
         };
         let reason = update::rollback_reason(&rollback.reason);
         let details = if reason.is_some() { update::rollback_details(&rollback.log, 8) } else { Vec::new() };
@@ -821,7 +836,7 @@ mod tests {
             battery: None,
             dark: false,
         };
-        let mut s = UpdateScreen::new(&t, screen, updates, Waker::new(|| {}), version.clone(), &cx);
+        let mut s = UpdateScreen::new(&t, screen, updates, Waker::new(|| {}), Job::Update(version.clone()), &cx);
         let tap = |s: &mut UpdateScreen, r: Rect, cx: &mut EventCx| {
             let p = Point::new(r.x + r.w / 2, r.y + r.h / 2);
             s.on_gesture(Gesture::Down(p), cx);

@@ -26,7 +26,7 @@ use crate::ui::widgets::{
     Button, ButtonKind, IconButton, Keyboard, List, ListEvent, Pager, PagerEvent, Row, Segmented, Sheet, TextField,
     Toggle, TopBar,
 };
-use crate::update::{self, Updates, whats_new};
+use crate::update::{self, Job, Updates, whats_new};
 use verso_update::Version;
 use verso_update::check::CHECK_EVERY;
 
@@ -1699,15 +1699,8 @@ impl Screen for SystemSettings {
                 self.refresh_update_status();
                 if event == OfferEvent::Update {
                     let (updates, waker) = (self.updates.clone(), self.waker.clone());
-                    let version = offer.offer.version.clone();
-                    return Action::Push(Box::new(UpdateScreen::new(
-                        cx.theme,
-                        self.screen,
-                        updates,
-                        waker,
-                        version,
-                        cx,
-                    )));
+                    let job = Job::Update(offer.offer.version.clone());
+                    return Action::Push(Box::new(UpdateScreen::new(cx.theme, self.screen, updates, waker, job, cx)));
                 }
             }
             return Action::None;

@@ -71,6 +71,15 @@ pub struct Previous {
     pub previous: Option<Version>,
 }
 
+impl Previous {
+    /// The version "Go back" would restore: None when it wasn't recorded,
+    /// or when the plan kept the release version (a module install or
+    /// removal), where going back would only undo that change.
+    pub fn go_back(&self) -> Option<&Version> {
+        self.previous.as_ref().filter(|p| **p != self.current)
+    }
+}
+
 /// Reads [`PREVIOUS_PLAN`] under `root`: None when there are no previous
 /// files to go back to.
 pub fn previous(root: &Path) -> Option<Previous> {
@@ -171,6 +180,12 @@ impl Rollback {
         Some(Rollback { from: raw.from.parse().ok(), to: raw.to.parse().ok(), reason, time: raw.time, log: raw.log })
     }
 
+    /// The launcher undid a plan that kept the release version: a module
+    /// install or removal, not a version.
+    pub fn module_change(&self) -> bool {
+        self.from.is_some() && self.from == self.to
+    }
+
     /// Reads [`ROLLBACK_PATH`] under `root`.
     pub fn read(root: &Path) -> Option<Self> {
         Self::parse(&std::fs::read(root.join(ROLLBACK_PATH)).ok()?)
@@ -194,6 +209,10 @@ mod tests {
         assert_eq!(parse_plan_header("verso-plan\t2\nversion\t0.3.0\n"), None, "unknown format");
         assert_eq!(parse_plan_header("verso-plan\t1\nfrom\t0.2.1\n"), None, "no version");
         assert_eq!(parse_plan_header(""), None);
+        // Go back restores the version before; a module change has none.
+        assert_eq!(parse_plan_header(plan).unwrap().go_back(), Some(&v("0.2.1")));
+        let module = "verso-plan\t1\nversion\t0.3.0\nfrom\t0.3.0\nremove\tverso/x\n";
+        assert_eq!(parse_plan_header(module).unwrap().go_back(), None);
     }
 
     #[test]
@@ -228,7 +247,11 @@ mod tests {
         assert_eq!(reason(r#"{"format":1,"reason":"install"}"#), Reason::Install);
         assert_eq!(reason(r#"{"format":1,"reason":"requested"}"#), Reason::Requested);
         assert_eq!(reason(r#"{"format":1,"reason":"later"}"#), Reason::Other("later".into()));
+        assert!(!r.module_change());
+        let module = Rollback::parse(br#"{"format":1,"from":"0.3.0","to":"0.3.0","reason":"hang"}"#).unwrap();
+        assert!(module.module_change());
         let unknown = Rollback::parse(br#"{"format":1,"reason":"hang","to":""}"#).unwrap();
+        assert!(!unknown.module_change());
         assert_eq!((unknown.from, unknown.to), (None, None));
         assert!(Rollback::parse(br#"{"reason":"hang"}"#).is_none(), "missing format");
         assert!(Rollback::parse(br#"{"format":2,"reason":"hang"}"#).is_none(), "unknown format");

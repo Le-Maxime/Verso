@@ -51,8 +51,9 @@ TAB="$(printf '\t')"
 
 # A fake Verso: records the run, prints a line to the log, then does the next
 # thing queued for its version (queue-<v>), else its default (default-<v>):
-# stage (stage version 2 and ask for the update, as Verso does), update (ask
-# without staging), ok, goback, restart (Restart to apply, noting the
+# stage (stage version 2 and ask for the update, as Verso does), stage-module
+# and stage-removal (stage a module install or removal that keeps the
+# version), update (ask without staging), ok, goback, restart (Restart to apply, noting the
 # protocol the launcher told it), fail, unsupported, crash, panic, hang or
 # powerloss.
 make_app() {
@@ -79,6 +80,8 @@ fi
 case "${b:-ok}" in
     ok) : >"${VERSO_STARTED_MARKER}"; exit 0 ;;
     stage) VERSO_TEST_STAGE=1 ${VERSO_TEST_SHELL} "${VERSO_TEST_SCRIPT}"; : >"${VERSO_STARTED_MARKER}"; exit 85 ;;
+    stage-module | stage-removal)
+        VERSO_TEST_STAGE="${b#stage-}" ${VERSO_TEST_SHELL} "${VERSO_TEST_SCRIPT}"; : >"${VERSO_STARTED_MARKER}"; exit 85 ;;
     update) : >"${VERSO_STARTED_MARKER}"; exit 85 ;;
     goback) : >"${VERSO_STARTED_MARKER}"; exit 86 ;;
     restart) echo "${VERSO_LAUNCHER_PROTOCOL:-}" >>"${T}/protocol"; : >"${VERSO_STARTED_MARKER}"; exit 87 ;;
@@ -273,8 +276,41 @@ stage_v2() {
     echo '{"format":1}' >"${s}/staged.json"
 }
 
+# A module install on version 1, staged as Staged::install_module does: the
+# version stays 0.1.0 and the module's file goes into a new folder.
+stage_module() {
+    s="${U}/staged"
+    mkdir -p "${s}/fonts-serif"
+    echo S1 >"${s}/fonts-serif/S.ttf"
+    echo "installed 0.1.0 with serif" >"${s}/installed.json"
+    {
+        printf 'verso-plan\t1\nversion\t0.1.0\nfrom\t0.1.0\n'
+        printf 'install\tverso/update/staged/fonts-serif/S.ttf\tverso/fonts/serif/S.ttf\n'
+        printf 'install\tverso/update/staged/installed.json\tverso/installed.json\n'
+    } >"${s}/plan.txt"
+    echo '{"format":1}' >"${s}/staged.json"
+}
+
+# A module removal on version 1 (B.ttf standing in for its file), staged as
+# Staged::remove_module does: only remove lines and the new installed.json.
+stage_removal() {
+    s="${U}/staged"
+    mkdir -p "${s}"
+    echo "installed 0.1.0 without B" >"${s}/installed.json"
+    {
+        printf 'verso-plan\t1\nversion\t0.1.0\nfrom\t0.1.0\n'
+        printf 'remove\tverso/fonts/B.ttf\n'
+        printf 'install\tverso/update/staged/installed.json\tverso/installed.json\n'
+    } >"${s}/plan.txt"
+    echo '{"format":1}' >"${s}/staged.json"
+}
+
 if [ -n "${VERSO_TEST_STAGE:-}" ]; then
-    stage_v2
+    case "${VERSO_TEST_STAGE}" in
+        module) stage_module ;;
+        removal) stage_removal ;;
+        *) stage_v2 ;;
+    esac
     exit
 fi
 
@@ -966,6 +1002,53 @@ no_update_state
 previous_is_v1
 absent "${U}/rollback.json"
 ui_restored_once
+
+# Version 1's files apart from installed.json and the given paths.
+others_are_v1() {
+    snapshot "${R}" | grep -v -e ' ./verso/installed.json$' "$@" >"${W}/got.snap"
+    grep -v -e ' ./verso/installed.json$' "$@" "${W}/expect-1.snap" >"${W}/want.snap"
+    cmp -s "${W}/want.snap" "${W}/got.snap" || {
+        fail "other files changed:"
+        diff "${W}/want.snap" "${W}/got.snap" | sed 's/^/    /' | head -n 20
+    }
+}
+
+begin "module install keeps the version"
+fresh
+echo stage-module >"${W}/queue-0.1.0"
+launch
+runs_are "0.1.0 0.1.0"
+no_update_state
+absent "${U}/rollback.json"
+[ "$(cat "${R}/verso/fonts/serif/S.ttf" 2>/dev/null)" = S1 ] || fail "the module's file isn't installed"
+[ "$(cat "${R}/verso/installed.json")" = "installed 0.1.0 with serif" ] || fail "installed.json wasn't switched"
+others_are_v1 -e ' ./verso/fonts/serif/S.ttf$'
+grep -q "installed Verso 0.1.0" "${R}/verso/verso.log" || fail "no 'installed' line in the log"
+ui_restored_once
+
+begin "module removal keeps the version"
+fresh
+echo stage-removal >"${W}/queue-0.1.0"
+launch
+runs_are "0.1.0 0.1.0"
+no_update_state
+absent "${U}/rollback.json" "${R}/verso/fonts/B.ttf"
+[ "$(cat "${U}/previous/files/verso/fonts/B.ttf" 2>/dev/null)" = B1 ] || fail "the removed file isn't kept in previous/"
+[ "$(cat "${R}/verso/installed.json")" = "installed 0.1.0 without B" ] || fail "installed.json wasn't switched"
+others_are_v1 -e ' ./verso/fonts/B.ttf$'
+
+for kind in module removal; do
+    begin "a ${kind} that doesn't start is undone"
+    fresh
+    printf 'stage-%s\ncrash\n' "${kind}" >"${W}/queue-0.1.0"
+    launch
+    runs_are "0.1.0 0.1.0 0.1.0"
+    installed_is 1
+    no_update_state
+    absent "${U}/previous"
+    rollback_says '"from":"0.1.0"' '"to":"0.1.0"' '"reason":"exit"' '"status":139'
+    ui_restored_once
+done
 
 begin "update code with nothing staged"
 fresh

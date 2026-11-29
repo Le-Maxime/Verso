@@ -2,8 +2,10 @@
 //! fetches the signed release manifest, verifies it, works out what would
 //! change and saves the result in `state.json`; Settings shows it. The
 //! download: another worker fetches the changed components' archives,
-//! verifies and stages them for the launcher (`download.rs`). After an
-//! update, "What's new" (`whats_new.rs`).
+//! verifies and stages them for the launcher (`download.rs`). The same
+//! worker installs or removes a module (an optional component): the plan
+//! keeps the release version, and an install needs the device up to date
+//! with the newest release. After an update, "What's new" (`whats_new.rs`).
 pub mod download;
 pub mod whats_new;
 
@@ -12,9 +14,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use verso_update::check::{self, Offer, Outcome, Refusal, State};
-use verso_update::launcher::{self, Previous, Reason, Rollback};
-use verso_update::stage::AWAKE_MARKER;
+use verso_update::check::{self, ModuleRefusal, Offer, Outcome, Refusal, State};
+use verso_update::launcher::{self, Reason, Rollback};
+use verso_update::stage::{AWAKE_MARKER, Staged};
 use verso_update::{INSTALLED_PATH, Installed, MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, Manifest, Version};
 
 use crate::net::{Client, FetchError};
@@ -236,11 +238,25 @@ pub struct Status {
     pub revision: u64,
 }
 
+/// What the download worker stages for the launcher.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Job {
+    /// The release the person agreed to.
+    Update(Version),
+    /// A module of the newest release, by component id.
+    #[cfg_attr(not(test), expect(dead_code, reason = "Settings → Downloads isn't built yet"))]
+    InstallModule(String),
+    /// An installed module: nothing to download.
+    #[cfg_attr(not(test), expect(dead_code, reason = "Settings → Downloads isn't built yet"))]
+    RemoveModule(String),
+}
+
 /// A download's progress or result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DownloadState {
     Working(Step),
-    /// Staged and ready for the launcher to install.
+    /// Staged and ready for the launcher to install: the version it
+    /// installs (a module change keeps the installed one).
     Ready(Version),
     Failed(DownloadError),
 }
@@ -620,10 +636,11 @@ impl Updates {
         inner.revision += 1;
     }
 
-    /// "Update": downloads and stages release `version` in the background.
-    /// `battery` is the platform's reading (None: unknown, allowed). False
-    /// when a check or download is already running.
-    pub fn download(self: &Arc<Self>, version: &Version, battery: Option<Battery>, waker: &Waker) -> bool {
+    /// "Update", or Install or Remove in Settings → Downloads: runs `job`
+    /// on the download worker in the background. `battery` is the
+    /// platform's reading (None: unknown, allowed). False when a check or
+    /// download is already running.
+    pub fn start(self: &Arc<Self>, job: Job, battery: Option<Battery>, waker: &Waker) -> bool {
         {
             let mut inner = self.lock();
             if inner.running {
@@ -635,9 +652,9 @@ impl Updates {
             inner.revision += 1;
         }
         self.cancel.store(false, Ordering::Relaxed);
-        let (this, waker, version) = (self.clone(), waker.clone(), version.clone());
+        let (this, waker) = (self.clone(), waker.clone());
         let spawned = std::thread::Builder::new().name("update-download".into()).spawn(move || {
-            this.run_download(&version, battery, &waker);
+            this.run_download(&job, battery, &waker);
             waker.wake();
         });
         if let Err(e) = spawned {
@@ -661,7 +678,7 @@ impl Updates {
     }
 
     /// The download worker's job.
-    fn run_download(&self, version: &Version, battery: Option<Battery>, waker: &Waker) {
+    fn run_download(&self, job: &Job, battery: Option<Battery>, waker: &Waker) {
         let started = Instant::now();
         let mut last_percent = None;
         let mut report = |step: Step| {
@@ -689,10 +706,14 @@ impl Updates {
             }
             true
         };
-        let result = self.download_release(version, battery, &mut report);
+        let result = match job {
+            Job::Update(version) => self.download_release(version, battery, &mut report),
+            Job::InstallModule(id) => self.download_module(id, battery, &mut report),
+            Job::RemoveModule(id) => self.stage_removal(id, &mut report),
+        };
         match &result {
-            Ok(staged) => log::info!("update {} staged in {:?}", staged.version, started.elapsed()),
-            Err(e) => log::warn!("update download stopped after {:?}: {} ({e:?})", started.elapsed(), e.plain()),
+            Ok(staged) => log::info!("{job:?}: staged {} in {:?}", staged.version, started.elapsed()),
+            Err(e) => log::warn!("{job:?}: stopped after {:?}: {} ({e:?})", started.elapsed(), e.plain()),
         }
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.download = Some(match result {
@@ -709,7 +730,72 @@ impl Updates {
         version: &Version,
         battery: Option<Battery>,
         report: &mut dyn FnMut(Step) -> bool,
-    ) -> Result<verso_update::stage::Staged, DownloadError> {
+    ) -> Result<Staged, DownloadError> {
+        let _awake = self.prepare(battery, report)?;
+        // The release again: the person agreed to `version`, and the
+        // download needs the archives' hashes from a verified manifest.
+        let manifest = fetch_release(&self.source, self.timeouts).map_err(DownloadError::Check)?;
+        let (outcome, installed) = self.record_release(&manifest);
+        let record = match outcome.map_err(|r| DownloadError::Check(CheckError::Refused(r)))? {
+            Outcome::UpToDate => return Err(DownloadError::UpToDate),
+            Outcome::Available(offer) if offer.version != *version => {
+                return Err(DownloadError::ReleaseChanged(offer.version));
+            }
+            Outcome::Available(offer) => Staged::plan(&manifest, &offer.components, installed.as_ref()),
+        };
+        self.stage_download(&manifest, &record, report)?;
+        Ok(record)
+    }
+
+    /// Downloads and stages module `id` from a freshly verified manifest,
+    /// if it can still be installed from it (`check::installable_module`).
+    fn download_module(
+        &self,
+        id: &str,
+        battery: Option<Battery>,
+        report: &mut dyn FnMut(Step) -> bool,
+    ) -> Result<Staged, DownloadError> {
+        let _awake = self.prepare(battery, report)?;
+        let manifest = fetch_release(&self.source, self.timeouts).map_err(DownloadError::Check)?;
+        let (outcome, installed) = self.record_release(&manifest);
+        if let Err(stale @ Refusal::Stale { .. }) = outcome {
+            return Err(DownloadError::Check(CheckError::Refused(stale)));
+        }
+        let module =
+            check::installable_module(&manifest, installed.as_ref(), &self.app, id).map_err(DownloadError::Module)?;
+        // installable_module refuses a device without installed.json.
+        let installed = installed.ok_or(DownloadError::Module(ModuleRefusal::UpdateFirst))?;
+        let record = Staged::install_module(&manifest, module, &installed);
+        self.stage_download(&manifest, &record, report)?;
+        Ok(record)
+    }
+
+    /// Stages module `id`'s removal: no network, only a plan. The module
+    /// must be one the last verified manifest offers, so a required
+    /// component is never removed.
+    fn stage_removal(&self, id: &str, report: &mut dyn FnMut(Step) -> bool) -> Result<Staged, DownloadError> {
+        let (installed, offered) = {
+            let inner = self.lock();
+            (inner.installed.clone().flatten(), inner.state.modules.iter().any(|m| m.id == id))
+        };
+        if !offered {
+            return Err(DownloadError::Module(ModuleRefusal::Unknown));
+        }
+        let record = installed.and_then(|i| Staged::remove_module(&i, id)).ok_or(DownloadError::NotInstalled)?;
+        if !report(Step::Finishing) {
+            return Err(DownloadError::Cancelled);
+        }
+        download::stage_plan(&self.paths.root, &record)?;
+        Ok(record)
+    }
+
+    /// The battery and Wi-Fi checks before a download; keeps the device
+    /// awake until the guard is dropped.
+    fn prepare(
+        &self,
+        battery: Option<Battery>,
+        report: &mut dyn FnMut(Step) -> bool,
+    ) -> Result<KeepAwake<'_>, DownloadError> {
         if let Some(b) = battery
             && !b.charging
             && b.percent < download::MIN_BATTERY
@@ -720,37 +806,37 @@ impl Updates {
         if !report(Step::Preparing) {
             return Err(DownloadError::Cancelled);
         }
-        let _awake = self.keep_awake();
-        // The release again: the person agreed to `version`, and the
-        // download needs the archives' hashes from a verified manifest.
-        let manifest = fetch_release(&self.source, self.timeouts).map_err(DownloadError::Check)?;
-        let (components, installed) = {
-            let mut inner = self.lock();
-            let installed = inner.installed.clone().flatten();
+        Ok(self.keep_awake())
+    }
+
+    /// What a manifest fetched for a download offers, saved like any
+    /// check's result (a refusal saves nothing), and `installed.json`.
+    fn record_release(&self, manifest: &Manifest) -> (Result<Outcome, Refusal>, Option<Installed>) {
+        let mut inner = self.lock();
+        let installed = inner.installed.clone().flatten();
+        let outcome = check::evaluate(manifest, installed.as_ref(), &self.app, inner.state.newest_seen.as_ref());
+        if let Ok(outcome) = &outcome {
             let current = installed.as_ref().map_or(&self.app, |i| &i.version).clone();
-            let outcome = check::evaluate(&manifest, installed.as_ref(), &self.app, inner.state.newest_seen.as_ref())
-                .map_err(|r| DownloadError::Check(CheckError::Refused(r)))?;
-            let now = (self.device.clock)();
-            let result = match &outcome {
-                Outcome::UpToDate => Err(DownloadError::UpToDate),
-                Outcome::Available(offer) if offer.version != *version => {
-                    Err(DownloadError::ReleaseChanged(offer.version.clone()))
-                }
-                Outcome::Available(offer) => Ok(offer.components.clone()),
-            };
-            // What the server says now is a check result like any other.
-            inner.state.record_success(&manifest, outcome, &current, now);
+            inner.state.record_success(manifest, outcome.clone(), &current, (self.device.clock)());
             self.save(&inner.state);
             inner.revision += 1;
-            (result?, installed)
-        };
+        }
+        (outcome, installed)
+    }
+
+    /// Downloads, verifies and stages `record`'s components.
+    fn stage_download(
+        &self,
+        manifest: &Manifest,
+        record: &Staged,
+        report: &mut dyn FnMut(Step) -> bool,
+    ) -> Result<(), DownloadError> {
         let client = Client::for_downloads(self.timeouts.connect, self.timeouts.idle, self.source.https_only());
         let job = download::Job {
             root: &self.paths.root,
-            manifest: &manifest,
+            manifest,
             manifest_url: &self.source.url,
-            components: &components,
-            installed: installed.as_ref(),
+            record,
             client: &client,
             free_space: &*self.device.free_space,
         };
@@ -824,8 +910,8 @@ impl Updates {
         if !can_install() {
             return None;
         }
-        let Previous { current, previous } = launcher::previous(&self.paths.root)?;
-        Some((current, previous?))
+        let previous = launcher::previous(&self.paths.root)?;
+        Some((previous.current.clone(), previous.go_back()?.clone()))
     }
 
     /// At start: the notes to show once after an update, from the last
@@ -861,9 +947,10 @@ impl Updates {
 
     /// At startup: if the launcher went back from a version (it didn't
     /// start, or the person asked), that version counts as skipped, so it
-    /// isn't offered again. `rollback.json` stays for the message.
+    /// isn't offered again; not after a module change, which kept the
+    /// version. `rollback.json` stays for the message.
     pub fn note_rollback(&self) {
-        let Some(rollback) = Rollback::read(&self.paths.root) else { return };
+        let Some(rollback) = Rollback::read(&self.paths.root).filter(|r| !r.module_change()) else { return };
         let Some(version) = rollback.from else { return };
         let mut inner = self.lock();
         if inner.state.is_skipped(&version) {

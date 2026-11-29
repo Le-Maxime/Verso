@@ -102,7 +102,7 @@ impl Bench {
                 .map(|(id, hash)| InstalledComponent {
                     id: id.to_string(),
                     hash: hash.to_string(),
-                    install: "verso".into(),
+                    install: format!("verso/{id}"),
                     files: vec!["x".into()],
                 })
                 .collect(),
@@ -363,15 +363,20 @@ fn sources_and_sizes() {
 }
 
 impl Bench {
-    /// What `download` does, on this thread.
+    /// What `start` does for an update, on this thread.
     fn download(&self, version: &str, battery: Option<Battery>) -> DownloadState {
+        self.run_job(Job::Update(v(version)), battery)
+    }
+
+    /// What `start` does, on this thread.
+    fn run_job(&self, job: Job, battery: Option<Battery>) -> DownloadState {
         {
             let mut inner = self.updates.lock();
             assert!(!inner.running, "a job is already running");
             (inner.running, inner.downloading) = (true, true);
         }
         let waker = Waker::new(|| {});
-        self.updates.run_download(&v(version), battery, &waker);
+        self.updates.run_download(&job, battery, &waker);
         let status = self.updates.status();
         assert!(!status.cancelling);
         status.download.unwrap()
@@ -491,7 +496,7 @@ fn cancel_stops_the_download_and_restores_keep_awake() {
     }
     b.updates.cancel_download();
     assert!(b.updates.status().cancelling);
-    b.updates.run_download(&v("0.3.0"), CHARGED, &Waker::new(|| {}));
+    b.updates.run_download(&Job::Update(v("0.3.0")), CHARGED, &Waker::new(|| {}));
     let status = b.updates.status();
     assert_eq!(status.download, Some(DownloadState::Failed(DownloadError::Cancelled)));
     assert!(!status.cancelling);
@@ -506,7 +511,7 @@ fn checks_and_downloads_run_one_at_a_time() {
     let b = bench(serve_release());
     let waker = Waker::new(|| {});
     assert!(b.updates.begin(false));
-    assert!(!b.updates.download(&v("0.3.0"), CHARGED, &waker), "a check is running");
+    assert!(!b.updates.start(Job::Update(v("0.3.0")), CHARGED, &waker), "a check is running");
     b.updates.run(None);
     {
         let mut inner = b.updates.lock();
@@ -514,7 +519,7 @@ fn checks_and_downloads_run_one_at_a_time() {
     }
     assert!(!b.updates.begin(true), "a download is running");
     assert!(!b.updates.status().checking, "and no check is shown");
-    assert!(!b.updates.download(&v("0.3.0"), CHARGED, &waker));
+    assert!(!b.updates.start(Job::Update(v("0.3.0")), CHARGED, &waker));
 }
 
 #[test]
@@ -525,13 +530,83 @@ fn the_download_thread_reports_back() {
     let waker = Waker::new(move || {
         count.fetch_add(1, Ordering::Relaxed);
     });
-    assert!(b.updates.download(&v("0.3.0"), CHARGED, &waker));
+    assert!(b.updates.start(Job::Update(v("0.3.0")), CHARGED, &waker));
     let deadline = Instant::now() + Duration::from_secs(5);
     while b.updates.status().download != Some(DownloadState::Ready(v("0.3.0"))) {
         assert!(Instant::now() < deadline, "{:?}", b.updates.status().download);
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(woken.load(Ordering::Relaxed) >= 2, "woken for progress and the end");
+}
+
+fn ids(staged: &[InstalledComponent]) -> Vec<&str> {
+    staged.iter().map(|c| c.id.as_str()).collect()
+}
+
+#[test]
+fn installing_a_module_stages_only_it_and_keeps_the_version() {
+    let mut b = bench(serve_release());
+    // The fonts module needs app 0.3.0.
+    Arc::get_mut(&mut b.updates).unwrap().app = v("0.3.0");
+    b.install("0.3.0", false, &[("app", &component_hash("app"))]);
+    assert_eq!(b.run_job(Job::InstallModule("fonts".into()), CHARGED), DownloadState::Ready(v("0.3.0")));
+    let staged = b.staged().unwrap();
+    assert_eq!((&staged.version, staged.from.as_ref()), (&v("0.3.0"), Some(&v("0.3.0"))));
+    assert_eq!(ids(&staged.components), ["fonts"]);
+    assert_eq!((&staged.installed.version, ids(&staged.installed.components)), (&v("0.3.0"), vec!["app", "fonts"]));
+    // The release again, then only the module's archive, kept awake meanwhile.
+    assert_eq!(b.server.paths(), ["/latest.json", "/latest.json.minisig", "/fonts-0.3.0.tar.gz"]);
+    assert_eq!(b.awake_changes(), [true, false]);
+}
+
+#[test]
+fn a_module_waits_for_an_update_that_is_out() {
+    let mut b = bench(serve_release());
+    Arc::get_mut(&mut b.updates).unwrap().app = v("0.3.0");
+    b.install("0.2.0", false, &[("app", "old")]);
+    let state = b.run_job(Job::InstallModule("fonts".into()), CHARGED);
+    assert_eq!(state, DownloadState::Failed(DownloadError::Module(ModuleRefusal::UpdateFirst)));
+    assert!(matches!(&state, DownloadState::Failed(e) if !e.retry_helps()));
+    assert!(b.staged().is_none());
+    assert_eq!(b.server.paths(), ["/latest.json", "/latest.json.minisig"], "no archive");
+    assert_eq!(b.saved().available.unwrap().version, v("0.3.0"), "the update it waits for is saved");
+}
+
+#[test]
+fn removing_a_module_stages_no_download() {
+    let b = bench(serve_release());
+    b.install("0.3.0", false, &[("app", &component_hash("app")), ("fonts", &component_hash("fonts"))]);
+    let remove = |id: &str| b.run_job(Job::RemoveModule(id.into()), None);
+    let unknown = DownloadState::Failed(DownloadError::Module(ModuleRefusal::Unknown));
+    // Only a module the last verified manifest offers, never a required component.
+    assert_eq!(remove("fonts"), unknown);
+    b.check(true);
+    let fetched = b.server.paths().len();
+    b.link.store(0, Ordering::Relaxed);
+    assert_eq!(remove("app"), unknown);
+    assert_eq!(remove("fonts"), DownloadState::Ready(v("0.3.0")));
+    let staged = b.staged().unwrap();
+    assert!(staged.components.is_empty());
+    assert_eq!(staged.remove, ["verso/fonts/x"]);
+    assert_eq!((&staged.installed.version, ids(&staged.installed.components)), (&v("0.3.0"), vec!["app"]));
+    assert_eq!(b.server.paths().len(), fetched, "no network, with Wi-Fi off");
+    assert!(b.awake_changes().is_empty());
+    b.install("0.3.0", false, &[("app", &component_hash("app"))]);
+    b.updates.forget();
+    assert_eq!(remove("fonts"), DownloadState::Failed(DownloadError::NotInstalled));
+}
+
+#[test]
+fn a_rolled_back_module_change_skips_no_version() {
+    let b = bench(serve_release());
+    let path = b.root.path().join(launcher::ROLLBACK_PATH);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, r#"{"format":1,"from":"0.3.0","to":"0.3.0","reason":"hang"}"#).unwrap();
+    b.updates.note_rollback();
+    assert!(b.updates.status().state.skipped.is_empty());
+    std::fs::write(&path, r#"{"format":1,"from":"0.3.0","to":"0.2.0","reason":"hang"}"#).unwrap();
+    b.updates.note_rollback();
+    assert_eq!(b.updates.status().state.skipped, [v("0.3.0")]);
 }
 
 #[test]

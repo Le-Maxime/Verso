@@ -1,14 +1,15 @@
-//! Downloading and staging an update: the changed components' archives are
-//! downloaded into `update/download/`, checked against the verified
-//! manifest, unpacked into `update/staged/` and recorded in `staged.json`,
-//! written last. Nothing outside `update/` is touched; installing is the
-//! launcher's job.
+//! Downloading and staging an update or a module: the staged components'
+//! archives are downloaded into `update/download/`, checked against the
+//! verified manifest, unpacked into `update/staged/` and recorded in
+//! `staged.json`, written last. A module removal stages only the record.
+//! Nothing outside `update/` is touched; installing is the launcher's job.
 use std::fs;
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 
+use verso_update::check::ModuleRefusal;
 use verso_update::stage::{self, DOWNLOAD_DIR, STAGED_DIR, StageError, Staged};
-use verso_update::{Component, Installed, Manifest, Version};
+use verso_update::{Component, Manifest, Version};
 
 use super::CheckError;
 use crate::net::{Client, FetchError, SaveError};
@@ -56,6 +57,10 @@ pub enum DownloadError {
     UpToDate,
     /// The server now offers another version than the one asked for.
     ReleaseChanged(Version),
+    /// The module can't be installed from the release (or removed: `Unknown`).
+    Module(ModuleRefusal),
+    /// The module to remove isn't installed.
+    NotInstalled,
     /// An archive's download failed; what arrived is kept for a retry.
     Network(FetchError),
     /// An archive doesn't match the signed release.
@@ -66,6 +71,11 @@ pub enum DownloadError {
 }
 
 impl DownloadError {
+    /// Whether Try again could end differently.
+    pub fn retry_helps(&self) -> bool {
+        !matches!(self, DownloadError::UpToDate | DownloadError::Module(_) | DownloadError::NotInstalled)
+    }
+
     /// The update screen's heading for this failure.
     pub fn title(&self) -> &'static str {
         use FetchError as F;
@@ -82,6 +92,10 @@ impl DownloadError {
             DownloadError::NotEnoughSpace { .. } | DownloadError::DiskFull => "Not enough space",
             DownloadError::UpToDate => "Already up to date",
             DownloadError::ReleaseChanged(_) => "A newer version came out",
+            DownloadError::Module(ModuleRefusal::UpdateFirst) => "Update Verso first",
+            DownloadError::Module(ModuleRefusal::Installed) => "Already installed",
+            DownloadError::Module(ModuleRefusal::Unknown) => "Not available",
+            DownloadError::NotInstalled => "Already removed",
             DownloadError::Network(_) => "The download stopped",
             DownloadError::Storage(_) => "Couldn’t save the update",
             DownloadError::Cancelled => "Update cancelled",
@@ -114,6 +128,12 @@ impl DownloadError {
             }
             DownloadError::UpToDate => "Verso is already up to date.".into(),
             DownloadError::ReleaseChanged(v) => format!("Verso {v} came out in the meantime. Update again to get it."),
+            DownloadError::Module(ModuleRefusal::UpdateFirst) => {
+                "This download needs the newest Verso. Update Verso, then try again.".into()
+            }
+            DownloadError::Module(ModuleRefusal::Installed) => "This download is already installed.".into(),
+            DownloadError::Module(ModuleRefusal::Unknown) => "This download isn’t offered any more.".into(),
+            DownloadError::NotInstalled => "This download isn’t installed.".into(),
             DownloadError::Network(_) => "The download was interrupted. Try again to continue it.".into(),
             DownloadError::Damaged(_) => {
                 "The downloaded update was damaged, so nothing was changed. Try again later.".into()
@@ -131,7 +151,8 @@ fn storage(e: io::Error) -> DownloadError {
 /// Bytes free on the filesystem holding a path ([`free_space`] outside tests).
 pub type FreeSpace = dyn Fn(&Path) -> io::Result<u64> + Send + Sync;
 
-/// One download: a verified manifest and the components to stage from it.
+/// One download: a verified manifest and the record to stage from it,
+/// whose components are downloaded.
 pub(crate) struct Job<'a> {
     /// The storage root (`/mnt/us`).
     pub root: &'a Path,
@@ -139,8 +160,7 @@ pub(crate) struct Job<'a> {
     /// The address the manifest was requested from: archive addresses are
     /// relative to it.
     pub manifest_url: &'a str,
-    pub components: &'a [String],
-    pub installed: Option<&'a Installed>,
+    pub record: &'a Staged,
     pub client: &'a Client,
     pub free_space: &'a FreeSpace,
 }
@@ -149,7 +169,7 @@ pub(crate) struct Job<'a> {
 /// while downloading) and returns false to cancel. On failure the staging
 /// folder is removed; downloaded archives are kept for a retry unless they
 /// were damaged or the storage filled up.
-pub(crate) fn run(job: &Job, report: &mut dyn FnMut(Step) -> bool) -> Result<Staged, DownloadError> {
+pub(crate) fn run(job: &Job, report: &mut dyn FnMut(Step) -> bool) -> Result<(), DownloadError> {
     let download = job.root.join(DOWNLOAD_DIR);
     let staged = job.root.join(STAGED_DIR);
     let result = stage(job, &download, &staged, report);
@@ -173,17 +193,15 @@ pub(crate) fn run(job: &Job, report: &mut dyn FnMut(Step) -> bool) -> Result<Sta
     result
 }
 
-fn stage(
-    job: &Job,
-    download: &Path,
-    staged: &Path,
-    report: &mut dyn FnMut(Step) -> bool,
-) -> Result<Staged, DownloadError> {
+fn stage(job: &Job, download: &Path, staged: &Path, report: &mut dyn FnMut(Step) -> bool) -> Result<(), DownloadError> {
     step(report, Step::Preparing)?;
     let components: Vec<&Component> = job
+        .record
         .components
         .iter()
-        .map(|id| job.manifest.component(id).ok_or_else(|| DownloadError::Damaged(format!("no component {id:?}"))))
+        .map(|c| {
+            job.manifest.component(&c.id).ok_or_else(|| DownloadError::Damaged(format!("no component {:?}", c.id)))
+        })
         .collect::<Result<_, _>>()?;
     // A staged update from before is replaced, even if it was complete.
     match fs::remove_dir_all(staged) {
@@ -248,9 +266,22 @@ fn stage(
     step(report, Step::Unpacking { done: components.len(), total: components.len() })?;
 
     step(report, Step::Finishing)?;
-    let record = Staged::plan(job.manifest, job.components, job.installed);
-    record.write(staged).map_err(storage)?;
-    Ok(record)
+    job.record.write(staged).map_err(storage)
+}
+
+/// Stages a record with nothing to download (a module removal), replacing
+/// any staged update.
+pub(crate) fn stage_plan(root: &Path, record: &Staged) -> Result<(), DownloadError> {
+    let staged = root.join(STAGED_DIR);
+    match fs::remove_dir_all(&staged) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(storage(e)),
+        _ => {}
+    }
+    fs::create_dir_all(&staged).map_err(storage)?;
+    record.write(&staged).map_err(|e| {
+        let _ = fs::remove_dir_all(&staged);
+        storage(e)
+    })
 }
 
 /// Reports a step; an error when the person cancelled.

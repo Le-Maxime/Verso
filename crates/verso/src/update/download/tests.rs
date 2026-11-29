@@ -137,16 +137,16 @@ fn stage_all(
     let ids: Vec<String> = release.manifest.components.iter().map(|c| c.id.clone()).collect();
     let free_space = move |_: &Path| Ok(free);
     let client = client();
+    let record = Staged::plan(&release.manifest, &ids, None);
     let job = Job {
         root,
         manifest: &release.manifest,
         manifest_url: &server.url("/rel/latest.json"),
-        components: &ids,
-        installed: None,
+        record: &record,
         client: &client,
         free_space: &free_space,
     };
-    run(&job, report)
+    run(&job, report).map(|()| record)
 }
 
 fn staged(root: &Path) -> PathBuf {
@@ -353,8 +353,7 @@ fn a_full_disk_removes_the_downloads_too() {
         root: root.path(),
         manifest: &rel.manifest,
         manifest_url: &server.url("/rel/latest.json"),
-        components: &ids,
-        installed: None,
+        record: &Staged::plan(&rel.manifest, &ids, None),
         client: &client,
         free_space: &free_space,
     };

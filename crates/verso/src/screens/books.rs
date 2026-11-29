@@ -29,6 +29,7 @@ use crate::ui::widgets::{
     Button, ButtonKind, Grid, GridEvent, IconButton, Keyboard, MenuEvent, Pager, PagerEvent, PopupMenu, Sheet, Slider,
     SliderEvent, TextField,
 };
+use crate::update::Job;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -3352,15 +3353,8 @@ impl Screen for Books {
                 cx.redraw();
                 if event == OfferEvent::Update {
                     let (updates, waker) = (self.updates.clone(), self.worker.waker());
-                    let version = offer.offer.version.clone();
-                    return Action::Push(Box::new(UpdateScreen::new(
-                        cx.theme,
-                        self.screen,
-                        updates,
-                        waker,
-                        version,
-                        cx,
-                    )));
+                    let job = Job::Update(offer.offer.version.clone());
+                    return Action::Push(Box::new(UpdateScreen::new(cx.theme, self.screen, updates, waker, job, cx)));
                 }
             } else if offer.visual_state() != before {
                 cx.redraw();
