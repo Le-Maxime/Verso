@@ -20,6 +20,8 @@ pub struct Parts {
     /// Text areas, each with the height its text needs.
     pub bodies: Vec<(Rect, i32)>,
     pub keyboard: Option<Rect>,
+    /// The title's one-line area and the width its text needs.
+    pub title: Option<(Rect, i32)>,
     /// Buttons may be lower than a touch target, down to this: rows of a
     /// dense card, whose gaps make up for it.
     pub dense: Option<i32>,
@@ -27,11 +29,24 @@ pub struct Parts {
 
 impl Parts {
     pub fn new(name: &'static str, panel: Rect, buttons: impl IntoIterator<Item = Rect>) -> Self {
-        Self { name, panel, buttons: buttons.into_iter().collect(), bodies: Vec::new(), keyboard: None, dense: None }
+        Self {
+            name,
+            panel,
+            buttons: buttons.into_iter().collect(),
+            bodies: Vec::new(),
+            keyboard: None,
+            title: None,
+            dense: None,
+        }
     }
 
     pub fn body(mut self, rect: Rect, needed: i32) -> Self {
         self.bodies.push((rect, needed));
+        self
+    }
+
+    pub fn title(mut self, rect: Rect, needed: i32) -> Self {
+        self.title = Some((rect, needed));
         self
     }
 
@@ -74,6 +89,11 @@ pub fn check(t: &Theme, screen: Rect, p: &Parts) -> Vec<String> {
         if let Some(other) = p.buttons[i + 1..].iter().find(|o| o.intersect(b).is_some()) {
             fail(format!("buttons {b:?} and {other:?} overlap"));
         }
+    }
+    if let Some((rect, needed)) = p.title
+        && needed > rect.w
+    {
+        fail(format!("title needs {needed} px, its line {rect:?} has {}", rect.w));
     }
     for &(body, needed) in &p.bodies {
         let text = Rect { h: needed, ..body };

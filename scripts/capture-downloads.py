@@ -26,9 +26,9 @@ APP_VERSION = re.search(r'^version = "(.+)"', (sim.ROOT / 'Cargo.toml').read_tex
 COMPONENTS = [
     {'id': 'app', 'install': 'verso', 'required': True, 'description': 'Verso'},
     {'id': 'wordforms-ru', 'install': 'verso/wordforms', 'required': False,
-     'description': 'Russian word forms for dictionary lookup'},
+     'name': 'Russian word forms', 'description': 'Dictionary lookup of inflected words'},
     {'id': 'fonts-serif', 'install': 'verso/fonts/serif', 'required': False,
-     'description': 'Serif fonts: Charis, Source Serif 4, EB Garamond'},
+     'name': 'Serif fonts', 'description': 'Charis, Source Serif 4 and EB Garamond'},
 ]
 # Module sizes, in random (incompressible) bytes, for realistic download sizes.
 SIZES = {'wordforms-ru': 2_800_000, 'fonts-serif': 4_300_000}

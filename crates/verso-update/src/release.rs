@@ -33,6 +33,8 @@ pub struct ComponentSpec {
     #[serde(default)]
     pub min_app: Option<Version>,
     #[serde(default)]
+    pub name: String,
+    #[serde(default)]
     pub description: String,
 }
 
@@ -196,6 +198,7 @@ pub fn pack(opts: &PackOptions) -> Result<Manifest> {
             required: spec.required,
             min_app: spec.min_app.clone(),
             install: spec.install.clone(),
+            name: spec.name.clone(),
             description: spec.description.clone(),
             archive,
             files,

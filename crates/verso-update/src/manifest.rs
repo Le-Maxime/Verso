@@ -54,7 +54,10 @@ pub struct Component {
     pub min_app: Option<Version>,
     /// The folder the files go in, relative to the storage root (`/mnt/us`).
     pub install: String,
-    /// One line for a list of optional downloads.
+    /// A short name for an optional download, for titles and lists.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// What an optional download holds, a line under its name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
     pub archive: Archive,
@@ -313,6 +316,7 @@ mod tests {
             required: true,
             min_app: None,
             install: install.into(),
+            name: String::new(),
             description: String::new(),
             archive: Archive { url: format!("{id}-0.3.0.tar.gz"), size: 1, sha256: sha256_hex(id.as_bytes()) },
             files,

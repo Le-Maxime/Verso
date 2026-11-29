@@ -416,7 +416,8 @@ and Atkinson Hyperlegible.
 - **Install** and **Remove** restart Verso, with an update's checks and rollback.
   Installing needs an up-to-date Verso; removing needs no Wi-Fi, and the files
   are deleted at the next update or download.
-- After fonts change, each book lays out again the next time you open it.
+- After fonts change, books lay out again: recent ones in the background, others
+  the next time you open them.
 
 ---
 

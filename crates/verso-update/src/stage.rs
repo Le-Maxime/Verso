@@ -342,6 +342,7 @@ mod tests {
             required: true,
             min_app: None,
             install: "verso/fonts".into(),
+            name: String::new(),
             description: String::new(),
             archive: Archive { url: "fonts.tar.gz".into(), size: 0, sha256: sha256_hex(b"") },
             files,

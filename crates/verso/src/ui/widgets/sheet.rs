@@ -71,6 +71,17 @@ impl Sheet {
         self.rect.split_top(header).1.inset_xy(theme.margin, 0)
     }
 
+    /// The title's one line, left of the ×; None for a headerless panel.
+    pub fn title_rect(&self, theme: &Theme) -> Option<Rect> {
+        let close = self.close.as_ref()?;
+        Some(Rect::new(
+            self.rect.x + theme.margin,
+            self.rect.y,
+            close.rect().x - self.rect.x - theme.margin,
+            theme.mm(13.0),
+        ))
+    }
+
     /// True when the sheet should close: × tapped, or a tap outside the sheet.
     pub fn on_gesture(&mut self, g: &Gesture) -> bool {
         if let Gesture::Down(p) = *g {
@@ -94,9 +105,7 @@ impl Sheet {
         let panel = Rect::new(r.x - left, r.y - top, r.w + left + right, r.h + top + bottom);
         cx.canvas.fill_rounded_rect(panel, t.radius_sheet, PAPER);
         cx.canvas.stroke_rounded_rect(panel, t.radius_sheet, t.border as f32, INK);
-        if let Some(close) = &self.close {
-            let title =
-                Rect::new(self.rect.x + t.margin, self.rect.y, close.rect().x - self.rect.x - t.margin, t.mm(13.0));
+        if let (Some(close), Some(title)) = (&self.close, self.title_rect(t)) {
             cx.line(&self.title, t.heading, title, HAlign::Left);
             close.draw(cx);
         }

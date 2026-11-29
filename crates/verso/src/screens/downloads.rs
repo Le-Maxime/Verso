@@ -1,5 +1,5 @@
 //! Settings → Downloads: the optional modules of the newest release, one row
-//! each with its description, size and action (Install, Remove, or "Update
+//! each with its name, size and action (Install, Remove, or "Update
 //! Verso first"). The list is the last check's (`state.json`); opening the
 //! screen checks again when that is over an hour old. Install and Remove
 //! confirm in a sheet, then the update screen stages the change and restarts
@@ -19,18 +19,19 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Pager, PagerEvent, Sheet, TopBar};
 use crate::update::{self, Job, Status, Updates, file_size};
 
-/// The line under a module's name.
+/// The line under a module's name. Its description is in the sheet: it
+/// would fit in some rows and not others.
 fn row_note(module: &Module, state: ModuleState) -> String {
     match state {
         ModuleState::Installed => format!("Installed · {}", file_size(module.unpacked)),
-        ModuleState::Available => format!("A {} download", file_size(module.download)),
-        ModuleState::UpdateFirst => format!("A {} download · Update Verso first", file_size(module.download)),
+        ModuleState::Available => format!("{} download", file_size(module.download)),
+        ModuleState::UpdateFirst => format!("{} download · Update Verso first", file_size(module.download)),
     }
 }
 
-/// A module's name: its description, else its id.
+/// A module's short name, else its description, else its id.
 fn module_name(module: &Module) -> &str {
-    if module.description.is_empty() { &module.id } else { &module.description }
+    [&module.name, &module.description].into_iter().find(|s| !s.is_empty()).unwrap_or(&module.id)
 }
 
 pub struct DownloadsScreen {
@@ -275,6 +276,12 @@ pub struct ModuleSheet {
 impl ModuleSheet {
     pub fn new(t: &Theme, screen: Rect, module: Module, remove: bool) -> Self {
         let name = module_name(&module).to_owned();
+        // The description, unless it is the title already.
+        let about = if module.name.is_empty() || module.description.is_empty() {
+            String::new()
+        } else {
+            format!("{}. ", module.description.trim_end_matches('.'))
+        };
         let (title, mut message) = if remove {
             (
                 format!("Remove {name}?"),
@@ -287,14 +294,16 @@ impl ModuleSheet {
             (
                 name,
                 format!(
-                    "A {} download, {} once installed. Verso restarts to install it.",
+                    "{about}{} download, {} once installed. Verso restarts to install it.",
                     file_size(module.download),
                     file_size(module.unpacked)
                 ),
             )
         };
         if module.has_fonts() {
-            message.push_str(" Each book lays out again the first time you open it, which takes a little longer.");
+            message.push_str(
+                " Books then lay out again: recent ones in the background, others the first time you open them.",
+            );
         }
         let blocked = (!update::can_install()).then_some(if remove {
             "Start Verso normally to remove downloads."
@@ -345,7 +354,8 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
     use crate::ui::fit::{Parts, text_h};
     let module = Module {
         id: "fonts-serif".into(),
-        description: "Serif fonts: Charis, Source Serif 4, EB Garamond".into(),
+        name: "Serif fonts".into(),
+        description: "Charis, Source Serif 4 and EB Garamond".into(),
         download: 4_200_000,
         unpacked: 9_800_000,
         min_app: None,
@@ -356,7 +366,9 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
         .into_iter()
         .map(|(name, remove)| {
             let s = ModuleSheet::new(t, screen, module.clone(), remove);
+            let title = s.sheet.title_rect(t).unwrap_or_default();
             let mut parts = Parts::new(name, s.sheet.rect(), [s.cancel.rect(), s.confirm.rect()])
+                .title(title, text.width(&s.sheet.title, t.heading).ceil() as i32)
                 .body(s.text, text_h(text, &s.message, t.body, s.text.w));
             if let Some(why) = s.blocked {
                 parts = parts.body(s.blocked_rect, text_h(text, why, t.small, s.blocked_rect.w));

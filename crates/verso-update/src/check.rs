@@ -56,6 +56,9 @@ pub struct State {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Module {
     pub id: String,
+    /// Empty in a `state.json` from before it was saved.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub description: String,
     /// The archive's size in bytes.
     pub download: u64,
@@ -75,6 +78,7 @@ impl Module {
     fn of(c: &Component) -> Self {
         Module {
             id: c.id.clone(),
+            name: c.name.clone(),
             description: c.description.clone(),
             download: c.archive.size,
             unpacked: c.files.iter().map(|f| f.size).sum(),
@@ -356,6 +360,7 @@ mod tests {
             required: true,
             min_app: None,
             install: install.into(),
+            name: String::new(),
             description: String::new(),
             archive: Archive { url: format!("{id}.tar.gz"), size, sha256: sha256_hex(id.as_bytes()) },
             files,
@@ -607,15 +612,17 @@ mod tests {
         // A check fills the module list from the manifest's optional components.
         let mut m = release("0.3.0", &[("app", "2"), ("fonts-serif", "1")]);
         m.components[1].required = false;
-        m.components[1].description = "Serif fonts".into();
+        m.components[1].name = "Serif fonts".into();
+        m.components[1].description = "Charis".into();
         m.components[1].min_app = Some(v("0.3.0"));
         state.record_success(&m, Outcome::UpToDate, &v("0.3.0"), 10);
         let modules = &state.modules;
         assert_eq!(modules.len(), 1);
         assert_eq!(
-            (modules[0].id.as_str(), modules[0].description.as_str(), modules[0].download, modules[0].unpacked),
-            ("fonts-serif", "Serif fonts", 200, 12000)
+            (modules[0].id.as_str(), modules[0].name.as_str(), modules[0].description.as_str()),
+            ("fonts-serif", "Serif fonts", "Charis")
         );
+        assert_eq!((modules[0].download, modules[0].unpacked), (200, 12000));
         assert_eq!((&modules[0].min_app, &modules[0].hash), (&Some(v("0.3.0")), &m.components[1].hash));
         assert_eq!(modules[0].install, "verso");
         assert_eq!(State::parse(&serde_json::to_vec(&state).unwrap()).unwrap(), state);

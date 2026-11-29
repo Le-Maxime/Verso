@@ -136,11 +136,11 @@ impl OfferSheet {
     /// One line, or two split at the dot where one doesn't fit (800x600).
     fn meta_line(&self, text: &mut crate::gfx::TextRenderer, t: &Theme) -> String {
         let (size, date) = (update::file_size(self.offer.download), release_date(&self.offer.released));
-        let line = format!("A {size} download · released {date}");
+        let line = format!("{size} download · released {date}");
         if text.width(&line, t.small) <= self.meta.w as f32 {
             line
         } else {
-            format!("A {size} download\nReleased {date}")
+            format!("{size} download\nReleased {date}")
         }
     }
 
