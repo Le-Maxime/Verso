@@ -9,8 +9,9 @@ use crate::document::TextShaping;
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::online::translate::{deepl_tier, parse_deepl_key};
-use crate::platform::{RefreshMode, TextInput, Waker, ssh, wifi};
+use crate::platform::{RefreshMode, TextInput, Waker, awake, ssh, wifi};
 use crate::reader::Zone;
+use crate::screens::developer::DeveloperScreen;
 use crate::screens::dictionaries::Dictionaries;
 use crate::screens::downloads::DownloadsScreen;
 use crate::screens::folders::{FolderPicker, display_folder};
@@ -366,8 +367,8 @@ pub struct SystemSettings {
     report_sheet: Option<ReportSheet>,
     shaping: Segmented,
     hanging: Toggle,
-    /// "Log motion sensor", in developer mode on devices with the sensor.
-    motion_log: Toggle,
+    /// Opens Settings → Developer, in developer mode.
+    developer_entry: List,
 }
 impl SystemSettings {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
@@ -527,7 +528,7 @@ impl SystemSettings {
             report_sheet: None,
             shaping,
             hanging: Toggle::new(settings.hanging_punctuation),
-            motion_log: Toggle::new(settings.log_motion),
+            developer_entry: List::new(vec![Row::new("Developer").chevron()]),
         };
         this.load_folders(t);
         this.sync_check_button();
@@ -1047,7 +1048,8 @@ impl SystemSettings {
         ssh_note(self.ssh_pending, &self.ssh, self.wifi, self.ssh_rechecking())
     }
 
-    /// Leaving developer mode stops the motion log too.
+    /// Leaving developer mode turns off what its screen turned on: no
+    /// switch is left for it.
     fn tap_version(&mut self, cx: &mut EventCx) -> Action {
         let (count, last) = self.version_taps;
         let count = if cx.now.duration_since(last) < Duration::from_millis(1500) { count + 1 } else { 1 };
@@ -1065,8 +1067,14 @@ impl SystemSettings {
             return Action::None;
         }
         self.developer = developer;
-        self.motion_log.on &= developer;
-        let text = if self.developer { "Developer mode on" } else { "Developer mode off" };
+        let mut text = if developer { "Developer mode on" } else { "Developer mode off" };
+        if !developer
+            && awake::kept_awake().unwrap_or(false)
+            && let Err(e) = awake::keep_awake(false)
+        {
+            log::error!("turning off keep-awake: {e:#}");
+            text = "Developer mode off. Restart the Kindle to let it sleep.";
+        }
         cx.toast(text, None);
         if logging && !developer { Action::MotionLog(false) } else { Action::None }
     }
@@ -1359,9 +1367,10 @@ impl SystemSettings {
         let hanging = ("Hanging punctuation", "Punctuation at line ends hangs into the margin.");
         col.y = switch_row(cx, &mut self.hanging, hanging, col.x, col.y, col.w) - t.mm(SECTION_GAP_MM);
         col.note(cx, "Both apply from the next book you open.", &[]);
-        if !portrait {
-            col.y += t.mm(SECTION_GAP_MM);
-            self.draw_developer(cx, &mut col);
+        if !portrait && self.developer {
+            let row = col.take(t.row);
+            self.developer_entry.place(row, t.row, 0);
+            self.developer_entry.draw(cx);
         }
         // Translate, Help and the SSH section below in portrait, or on the right in landscape.
         let mut col = if portrait {
@@ -1379,46 +1388,35 @@ impl SystemSettings {
         }
         col.y += t.mm(3.5);
         let note = self.ssh_note();
-        col.y = switch_row(cx, &mut self.ssh_toggle, ("SSH server", &note), col.x, col.y, col.w);
-        if portrait {
-            self.draw_developer(cx, &mut col);
-        }
+        switch_row(cx, &mut self.ssh_toggle, ("SSH server", &note), col.x, col.y, col.w);
     }
 
-    /// Translate and Downloads, side by side. Translate shows its provider
-    /// where it fits (not in landscape on 6" screens).
+    /// Translate and Downloads side by side, and in portrait Developer
+    /// beside them in developer mode (in landscape it has its own row on the
+    /// left). Translate shows its provider where it fits.
     fn draw_entries(&mut self, cx: &mut DrawCx, col: &mut Column) {
         let t = cx.theme;
         let row = col.take(t.row);
-        let half = (row.w - t.mm(6.0)) / 2;
+        let developer = self.developer && self.left == self.right;
+        let (count, gap) = if developer { (3, t.mm(4.0)) } else { (2, t.mm(6.0)) };
+        let w = (row.w - gap * (count - 1)) / count;
         // The provider shows where it fits (refresh_translate sets it again).
         self.refresh_translate();
         if let Some(entry) = self.translate_entry.rows.first_mut() {
             let summary = entry.value.as_deref().unwrap_or_default();
             let needed = cx.text.width(&format!("Translate {summary}"), t.body).ceil() as i32 + t.mm(10.0);
-            if needed > half {
+            if needed > w {
                 entry.value = None;
             }
         }
-        self.translate_entry.place(Rect { w: half, ..row }, t.row, 0);
-        self.downloads_entry.place(Rect { x: row.right() - half, w: half, ..row }, t.row, 0);
+        self.translate_entry.place(Rect { w, ..row }, t.row, 0);
+        self.downloads_entry.place(Rect { x: row.x + w + gap, w, ..row }, t.row, 0);
         self.translate_entry.draw(cx);
         self.downloads_entry.draw(cx);
-    }
-
-    /// Developer options, below SSH in portrait or in the left column's
-    /// free space in landscape.
-    fn draw_developer(&mut self, cx: &mut DrawCx, col: &mut Column) {
-        if !self.offers_motion_log() {
-            return;
+        if developer {
+            self.developer_entry.place(Rect { x: row.right() - w, w, ..row }, t.row, 0);
+            self.developer_entry.draw(cx);
         }
-        col.label(cx, "Developer");
-        let motion = ("Log motion sensor", "Writes raw readings to the log for 5 minutes, for a problem report.");
-        col.y = switch_row(cx, &mut self.motion_log, motion, col.x, col.y, col.w);
-    }
-
-    fn offers_motion_log(&self) -> bool {
-        self.developer && self.store.has_accelerometer()
     }
 
     /// Run setup again and the problem report, side by side where both
@@ -1475,13 +1473,11 @@ impl SystemSettings {
         if self.report_rx.is_none() && self.report_button.on_gesture(g) {
             self.start_report();
         }
-        if self.offers_motion_log()
-            && let Some(on) = self.motion_log.on_gesture(g)
+        if self.developer
+            && let Some(ListEvent::Tapped(_)) = self.developer_entry.on_gesture(g)
         {
-            if self.save(cx, "the motion log", |s| s.log_motion = on) {
-                return Action::MotionLog(on);
-            }
-            self.motion_log.on = !on;
+            let screen = DeveloperScreen::new(cx.theme, self.screen, self.store.clone());
+            return Action::Push(Box::new(screen));
         }
         Action::None
     }
@@ -2752,47 +2748,56 @@ mod tests {
         }
     }
 
+    fn act(s: &mut dyn Screen, t: &Theme, screen: Rect, rect: Rect) -> Action {
+        let mut toast = None;
+        let mut cx = EventCx {
+            theme: t,
+            screen,
+            now: Instant::now(),
+            toast: &mut toast,
+            forced: &mut vec![],
+            needs_redraw: &mut false,
+            battery: None,
+            dark: false,
+        };
+        s.on_gesture(Gesture::Down(rect.center()), &mut cx);
+        s.on_gesture(Gesture::Tap(rect.center()), &mut cx)
+    }
+
     #[test]
-    fn motion_log_switch_needs_the_sensor_and_developer_mode_and_stops_with_it() {
+    fn developer_options_need_developer_mode_and_stop_with_it() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(dir.path().join("data"));
+        let store = Store::at(dir.path().join("data")).with_accelerometer(true);
         store.update_settings(|s| s.developer = true).unwrap();
         let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1264, 1680));
-        let new = |store: Store| SystemSettings::new(&t, screen, store, Waker::new(|| {}));
-        assert!(!new(store.clone()).offers_motion_log(), "no sensor, no switch");
-        let mut s = new(store.clone().with_accelerometer(true));
-        let tap_action = |s: &mut SystemSettings, rect: Rect| {
-            let mut toast = None;
-            let mut cx = EventCx {
-                theme: &t,
-                screen,
-                now: Instant::now(),
-                toast: &mut toast,
-                forced: &mut vec![],
-                needs_redraw: &mut false,
-                battery: None,
-                dark: false,
-            };
-            s.on_gesture(Gesture::Down(rect.center()), &mut cx);
-            match s.on_gesture(Gesture::Tap(rect.center()), &mut cx) {
-                Action::MotionLog(on) => Some(on),
-                _ => None,
-            }
-        };
+        let mut s = SystemSettings::new(&t, screen, store.clone(), Waker::new(|| {}));
         s.tab = Tab::Advanced;
         draw(&mut s, &t, screen.w, screen.h);
-        assert!(s.motion_log.rect().bottom() <= s.content.bottom(), "{:?}", s.motion_log.rect());
-        let switch = s.motion_log.rect();
-        assert_eq!(tap_action(&mut s, switch), Some(true));
-        assert!(store.settings().log_motion);
-        // Leaving developer mode (five taps on the version) stops the log.
+        let entry = s.developer_entry.row_rect(0);
+        let Action::Push(mut developer) = act(&mut s, &t, screen, entry) else { panic!("no Developer screen") };
+        // Its two switches, below the top bar: keep awake, then the motion log.
+        let mut canvas = crate::gfx::Canvas::new(screen.w as u32, screen.h as u32);
+        let (mut text, mut icons) = (crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default());
+        developer.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+        let x = screen.w - t.margin - t.mm(5.0);
+        let y = t.top_bar + t.margin + t.mm(6.0);
+        assert!(matches!(act(developer.as_mut(), &t, screen, Rect::new(x, y, 1, 1)), Action::None));
+        assert!(awake::kept_awake().unwrap());
+        store.update_settings(|s| s.log_motion = true).unwrap();
+        // Leaving developer mode (five taps on the version) stops both.
         s.tab = Tab::Device;
         draw(&mut s, &t, screen.w, screen.h);
         let version = s.version;
-        let taps: Vec<_> = (0..5).map(|_| tap_action(&mut s, version)).collect();
-        assert_eq!(taps, [None, None, None, None, Some(false)]);
+        let stopped: Vec<_> =
+            (0..5).map(|_| matches!(act(&mut s, &t, screen, version), Action::MotionLog(false))).collect();
+        assert_eq!(stopped, [false, false, false, false, true]);
         let settings = store.settings();
-        assert!(!settings.developer && !settings.log_motion && !s.offers_motion_log());
+        assert!(!settings.developer && !settings.log_motion && !awake::kept_awake().unwrap());
+        s.tab = Tab::Advanced;
+        draw(&mut s, &t, screen.w, screen.h);
+        // Downloads has widened into that space.
+        let Action::Push(other) = act(&mut s, &t, screen, entry) else { panic!("no screen") };
+        assert_eq!(other.name(), "DownloadsScreen");
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 pub mod books;
 pub mod contents;
+pub mod developer;
 pub mod dictionaries;
 pub mod dictionary;
 pub mod dictionary_folders;

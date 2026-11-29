@@ -107,7 +107,7 @@ pub struct Settings {
     /// waveforms only). No row of its own: only the presets set it.
     pub dark_full_updates: bool,
     /// Developer: log the motion sensor's raw events (`Platform::set_motion_log`).
-    /// Settings → Advanced, in developer mode on devices with the sensor.
+    /// Settings → Advanced → Developer, on devices with the sensor.
     pub log_motion: bool,
     /// Automatic Wi-Fi: off until something needs it (`wifi::Keeper`).
     /// On for existing users too.

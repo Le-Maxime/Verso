@@ -443,9 +443,13 @@ and Atkinson Hyperlegible.
   **SSH server** switch (Dropbear + `sftp-server`, port 2222, key-only login via
   `/mnt/us/verso/ssh/authorized_keys`, advertised as `verso.local`). Tapping the
   version line in **Device** five times toggles developer mode, allowing
-  live-data edits in Wi-Fi transfer's Files tab and, on Kindles with a motion
-  sensor (Oasis), **Log motion sensor** in Advanced: its raw readings go to the
-  log for up to 5 minutes, for a problem report.
+  live-data edits in Wi-Fi transfer's Files tab, and adds **Developer** to
+  Advanced:
+  - **Keep awake:** no idle sleep until the Kindle restarts, or until you turn
+    it or developer mode off. The power button and a sleep cover don't work
+    meanwhile.
+  - **Log motion sensor** (Kindles with one, like the Oasis): its raw readings
+    go to the log for up to 5 minutes, for a problem report.
 
 ### Problem reports
 
