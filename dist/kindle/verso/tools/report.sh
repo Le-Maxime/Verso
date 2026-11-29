@@ -380,7 +380,8 @@ redact_stream() {
 }
 
 # Extracts the last === Verso session === ... === end session === block from
-# verso.log (plus any "session frontlight:" line logged after it).
+# verso.log (plus any "session frontlight:" and "session motion sensor:" lines
+# logged after it).
 extract_session_header() {
     if [ ! -r "${LOG}" ]; then
         printf '%s\n' '[no verso.log found]'
@@ -391,6 +392,7 @@ extract_session_header() {
             in_block = 1
             block = $0
             frontlight = ""
+            motion = ""
             next
         }
         in_block {
@@ -403,10 +405,14 @@ extract_session_header() {
         /session frontlight:/ {
             frontlight = $0
         }
+        /session motion sensor:/ {
+            motion = $0
+        }
         END {
             if (block != "") {
                 print block
                 if (frontlight != "") print frontlight
+                if (motion != "") print motion
             } else {
                 print "[no session header found in verso.log]"
             }

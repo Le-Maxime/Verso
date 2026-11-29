@@ -366,6 +366,8 @@ pub struct SystemSettings {
     report_sheet: Option<ReportSheet>,
     shaping: Segmented,
     hanging: Toggle,
+    /// "Log motion sensor", in developer mode on devices with the sensor.
+    motion_log: Toggle,
 }
 impl SystemSettings {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
@@ -522,6 +524,7 @@ impl SystemSettings {
             report_sheet: None,
             shaping,
             hanging: Toggle::new(settings.hanging_punctuation),
+            motion_log: Toggle::new(settings.log_motion),
         };
         this.load_folders(t);
         this.sync_check_button();
@@ -1028,20 +1031,28 @@ impl SystemSettings {
         ssh_note(self.ssh_pending, &self.ssh, self.wifi, self.ssh_rechecking())
     }
 
-    fn tap_version(&mut self, cx: &mut EventCx) {
+    /// Leaving developer mode stops the motion log too.
+    fn tap_version(&mut self, cx: &mut EventCx) -> Action {
         let (count, last) = self.version_taps;
         let count = if cx.now.duration_since(last) < Duration::from_millis(1500) { count + 1 } else { 1 };
         self.version_taps = (count, cx.now);
         if count < 5 {
-            return;
+            return Action::None;
         }
         self.version_taps.0 = 0;
         let developer = !self.store.settings().developer;
-        if self.save(cx, "settings", |s| s.developer = developer) {
-            self.developer = developer;
-            let text = if self.developer { "Developer mode on" } else { "Developer mode off" };
-            cx.toast(text, None);
+        let logging = self.store.settings().log_motion;
+        if !self.save(cx, "settings", |s| {
+            s.developer = developer;
+            s.log_motion &= developer;
+        }) {
+            return Action::None;
         }
+        self.developer = developer;
+        self.motion_log.on &= developer;
+        let text = if self.developer { "Developer mode on" } else { "Developer mode off" };
+        cx.toast(text, None);
+        if logging && !developer { Action::MotionLog(false) } else { Action::None }
     }
 
     fn draw_device(&mut self, cx: &mut DrawCx) {
@@ -1288,7 +1299,7 @@ impl SystemSettings {
         }
         self.updates_gesture(g, cx);
         if let Some(PressEvent::Tap) = self.version_press.on_gesture(g, self.version) {
-            self.tap_version(cx);
+            return self.tap_version(cx);
         }
         Action::None
     }
@@ -1344,6 +1355,10 @@ impl SystemSettings {
         let hanging = ("Hanging punctuation", "Punctuation at line ends hangs into the margin.");
         col.y = switch_row(cx, &mut self.hanging, hanging, col.x, col.y, col.w) - t.mm(SECTION_GAP_MM);
         col.note(cx, "Both apply from the next book you open.", &[]);
+        if !portrait {
+            col.y += t.mm(SECTION_GAP_MM);
+            self.draw_developer(cx, &mut col);
+        }
         // Translate, Help and the SSH section below in portrait, or on the right in landscape.
         let mut col = if portrait {
             col.y += t.mm(3.5);
@@ -1364,7 +1379,25 @@ impl SystemSettings {
         }
         col.y += t.mm(3.5);
         let note = self.ssh_note();
-        switch_row(cx, &mut self.ssh_toggle, ("SSH server", &note), col.x, col.y, col.w);
+        col.y = switch_row(cx, &mut self.ssh_toggle, ("SSH server", &note), col.x, col.y, col.w);
+        if portrait {
+            self.draw_developer(cx, &mut col);
+        }
+    }
+
+    /// Developer options, below SSH in portrait or in the left column's
+    /// free space in landscape.
+    fn draw_developer(&mut self, cx: &mut DrawCx, col: &mut Column) {
+        if !self.offers_motion_log() {
+            return;
+        }
+        col.label(cx, "Developer");
+        let motion = ("Log motion sensor", "Writes raw readings to the log for 5 minutes, for a problem report.");
+        col.y = switch_row(cx, &mut self.motion_log, motion, col.x, col.y, col.w);
+    }
+
+    fn offers_motion_log(&self) -> bool {
+        self.developer && self.store.has_accelerometer()
     }
 
     /// Run setup again and the problem report, side by side where both
@@ -1416,6 +1449,14 @@ impl SystemSettings {
         }
         if self.report_rx.is_none() && self.report_button.on_gesture(g) {
             self.start_report();
+        }
+        if self.offers_motion_log()
+            && let Some(on) = self.motion_log.on_gesture(g)
+        {
+            if self.save(cx, "the motion log", |s| s.log_motion = on) {
+                return Action::MotionLog(on);
+            }
+            self.motion_log.on = !on;
         }
         Action::None
     }
@@ -2709,6 +2750,49 @@ mod tests {
             assert_eq!(tap_action(&mut s, rect), Some(turned));
             assert_eq!(store.settings().orientation, turned);
         }
+    }
+
+    #[test]
+    fn motion_log_switch_needs_the_sensor_and_developer_mode_and_stops_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        store.update_settings(|s| s.developer = true).unwrap();
+        let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1264, 1680));
+        let new = |store: Store| SystemSettings::new(&t, screen, store, Waker::new(|| {}));
+        assert!(!new(store.clone()).offers_motion_log(), "no sensor, no switch");
+        let mut s = new(store.clone().with_accelerometer(true));
+        let tap_action = |s: &mut SystemSettings, rect: Rect| {
+            let mut toast = None;
+            let mut cx = EventCx {
+                theme: &t,
+                screen,
+                now: Instant::now(),
+                toast: &mut toast,
+                forced: &mut vec![],
+                needs_redraw: &mut false,
+                battery: None,
+                dark: false,
+            };
+            s.on_gesture(Gesture::Down(rect.center()), &mut cx);
+            match s.on_gesture(Gesture::Tap(rect.center()), &mut cx) {
+                Action::MotionLog(on) => Some(on),
+                _ => None,
+            }
+        };
+        s.tab = Tab::Advanced;
+        draw(&mut s, &t, screen.w, screen.h);
+        assert!(s.motion_log.rect().bottom() <= s.content.bottom(), "{:?}", s.motion_log.rect());
+        let switch = s.motion_log.rect();
+        assert_eq!(tap_action(&mut s, switch), Some(true));
+        assert!(store.settings().log_motion);
+        // Leaving developer mode (five taps on the version) stops the log.
+        s.tab = Tab::Device;
+        draw(&mut s, &t, screen.w, screen.h);
+        let version = s.version;
+        let taps: Vec<_> = (0..5).map(|_| tap_action(&mut s, version)).collect();
+        assert_eq!(taps, [None, None, None, None, Some(false)]);
+        let settings = store.settings();
+        assert!(!settings.developer && !settings.log_motion && !s.offers_motion_log());
     }
 
     #[test]

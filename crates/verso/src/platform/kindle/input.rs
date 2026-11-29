@@ -33,24 +33,24 @@ const KEY_POWER: u16 = 116;
 /// `struct input_event` on 32-bit ARM: the timestamp is two `long`s.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct InputEvent {
+pub(super) struct InputEvent {
     sec: libc::c_long,
     usec: libc::c_long,
-    kind: u16,
-    code: u16,
-    value: i32,
+    pub kind: u16,
+    pub code: u16,
+    pub value: i32,
 }
 
 /// `struct input_absinfo`.
 #[repr(C)]
 #[derive(Default, Debug)]
-struct AbsInfo {
-    value: i32,
-    minimum: i32,
-    maximum: i32,
-    fuzz: i32,
-    flat: i32,
-    resolution: i32,
+pub(super) struct AbsInfo {
+    pub value: i32,
+    pub minimum: i32,
+    pub maximum: i32,
+    pub fuzz: i32,
+    pub flat: i32,
+    pub resolution: i32,
 }
 
 // ioctl request numbers, built like the kernel's _IOC macros.
@@ -250,7 +250,7 @@ fn event_paths() -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn open_device(path: &Path) -> std::io::Result<File> {
+pub(super) fn open_device(path: &Path) -> std::io::Result<File> {
     OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC).open(path)
 }
 
@@ -619,11 +619,11 @@ fn bus(fd: RawFd) -> u16 {
     if rc < 0 { 0 } else { id[0] }
 }
 
-fn abs_info(fd: RawFd, axis: u16) -> Result<AbsInfo> {
+pub(super) fn abs_info(fd: RawFd, axis: u16) -> Result<AbsInfo> {
     let mut info = AbsInfo::default();
     // SAFETY: AbsInfo matches struct input_absinfo, whose size is in the request.
     if unsafe { libc::ioctl(fd, eviocgabs(axis) as _, &mut info as *mut AbsInfo) } < 0 {
-        bail!("can't read the range of touch axis {axis:#x}: {}", std::io::Error::last_os_error());
+        bail!("can't read the range of axis {axis:#x}: {}", std::io::Error::last_os_error());
     }
     Ok(info)
 }

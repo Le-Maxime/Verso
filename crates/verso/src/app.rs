@@ -111,6 +111,8 @@ pub struct App {
     wake_cleanup: Option<Instant>,
     dark_pending: Option<(bool, Instant)>,
     dark_refresh_request: Option<DarkRefresh>,
+    /// `Action::MotionLog`, for the platform.
+    motion_log_request: Option<bool>,
     orientation: Orientation,
     /// A screen asked to turn the display; see `prepare_orientation`.
     orientation_request: Option<Orientation>,
@@ -157,6 +159,7 @@ impl App {
             wake_cleanup: None,
             dark_pending: None,
             dark_refresh_request: None,
+            motion_log_request: None,
             orientation: Orientation::Portrait,
             orientation_request: None,
             services: None,
@@ -943,6 +946,10 @@ impl App {
         self.dark_refresh_request.take()
     }
 
+    pub fn motion_log_request(&mut self) -> Option<bool> {
+        self.motion_log_request.take()
+    }
+
     pub fn on_sleep(&mut self) {
         // Cancel captures before dropping raw touch state, including overlays.
         self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
@@ -1087,6 +1094,7 @@ impl App {
                     self.refresh_all(RefreshMode::Full);
                 }
             }
+            Action::MotionLog(on) => self.motion_log_request = Some(on),
             Action::OpenTopDrawer => self.open_drawer(),
         }
         self.finish_dark_wait_if_ready();

@@ -32,6 +32,9 @@ mod kindle_profiles;
 #[cfg(feature = "kindle")]
 pub mod mdns;
 #[cfg(any(feature = "kindle", test))]
+#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+mod motion;
+#[cfg(any(feature = "kindle", test))]
 mod power;
 #[cfg(any(feature = "kindle", test))]
 #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
@@ -198,6 +201,9 @@ pub struct DeviceModel {
     pub page_buttons: bool,
     /// The panel has eclipse waveforms: Settings offers dark mode's Updates row.
     pub eclipse_waveforms: bool,
+    /// It has a motion sensor (`platform/motion.rs`): Settings offers to log it
+    /// in developer mode.
+    pub accelerometer: bool,
 }
 
 /// The device has a screen or input Verso can't drive yet. The Kindle
@@ -422,6 +428,10 @@ pub trait Platform {
 
     /// Selects how dark mode refreshes the e-ink panel (waveforms and driver night mode).
     fn set_dark_refresh(&mut self, _dark: DarkRefresh) {}
+
+    /// Logs the motion sensor's raw events while on (the developer setting
+    /// `Settings::log_motion`), except in sleep. Only Kindles have one to log.
+    fn set_motion_log(&mut self, _on: bool) {}
 
     /// Waits for the next event. Returns `None` if `timeout` passes first;
     /// `None` as the timeout waits forever.

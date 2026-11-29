@@ -309,6 +309,39 @@ report() {
         printf '%s\n' '[input inventory unavailable or not readable]'
     fi
 
+    # The motion sensor's driver settings (Oasis: bma2x2, bma_interrupt):
+    # every attribute's name, and the values of those that only read state.
+    section 'Motion sensor attributes (bma* input devices, read only)'
+    found=no
+    for input in /sys/class/input/input[0-9]*; do
+        [ -d "$input" ] || continue
+        name=$(awk 'NR == 1 { gsub(/[^[:print:]]/, ""); print substr($0, 1, 64) }' "$input/name" 2>/dev/null)
+        case $name in
+            bma*) ;;
+            *) continue ;;
+        esac
+        found=yes
+        printf '\n%s (%s)\n' "$input" "$name"
+        for dir in "$input" "$input/device"; do
+            [ -d "$dir" ] || continue
+            label=${dir#"$input"}
+            label=${label#/}
+            printf '%s: ' "${label:-attributes}"
+            ls "$dir" 2>/dev/null | tr '\n' ' ' | clean
+            for path in "$dir"/*; do
+                [ -f "$path" ] || continue
+                attribute=${path##*/}
+                case $attribute in
+                    enable | delay | range | bandwidth | op_mode | mode | value | place | position | chip_id | \
+                        orient* | flat* | int_mode | en_* | *_en)
+                        field "  ${label:+$label/}$attribute" "$path"
+                        ;;
+                esac
+            done
+        done
+    done
+    [ "$found" = yes ] || printf '%s\n' '[no bma* input devices found]'
+
     section 'Backlight and LED interfaces (LEDs may be status lights)'
     found=no
     for light in /sys/class/backlight/* /sys/class/leds/*; do

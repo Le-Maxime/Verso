@@ -108,6 +108,9 @@ pub struct Settings {
     pub dark_full_updates: bool,
     /// Eclipse waveforms, driver night mode or REAGL (for testing).
     pub dark_rendering: DarkRendering,
+    /// Developer: log the motion sensor's raw events (`Platform::set_motion_log`).
+    /// Settings → Advanced, in developer mode on devices with the sensor.
+    pub log_motion: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -145,6 +148,7 @@ impl Default for Settings {
             dark_pictures: DarkPictures::default(),
             dark_full_updates: false,
             dark_rendering: DarkRendering::default(),
+            log_motion: false,
         }
     }
 }
@@ -287,6 +291,8 @@ pub struct Store {
     page_buttons: bool,
     /// The panel has eclipse waveforms, so Settings offers dark mode's Updates row.
     eclipse_waveforms: bool,
+    /// The device has a motion sensor, so Settings offers to log it.
+    accelerometer: bool,
 }
 impl Store {
     pub fn new() -> Self {
@@ -334,6 +340,7 @@ impl Store {
             color: crate::gfx::ColorMode::Gray8,
             page_buttons: false,
             eclipse_waveforms: false,
+            accelerometer: false,
         }
     }
     pub fn with_color(mut self, color: crate::gfx::ColorMode) -> Self {
@@ -353,6 +360,13 @@ impl Store {
     }
     pub fn has_eclipse_waveforms(&self) -> bool {
         self.eclipse_waveforms
+    }
+    pub fn with_accelerometer(mut self, accelerometer: bool) -> Self {
+        self.accelerometer = accelerometer;
+        self
+    }
+    pub fn has_accelerometer(&self) -> bool {
+        self.accelerometer
     }
     pub fn color_mode(&self) -> crate::gfx::ColorMode {
         self.color
@@ -732,6 +746,7 @@ impl Store {
             color: crate::gfx::ColorMode::Gray8,
             page_buttons: false,
             eclipse_waveforms: false,
+            accelerometer: false,
         }
     }
     fn book_path(&self, id: &str) -> PathBuf {

@@ -5,7 +5,9 @@
 //! threads (`verso-remotes`, `verso-remote-port`), the `lipc-wait-event`
 //! listeners for `powerd` (thread `verso-power`) and `hal`'s USB events
 //! (`verso-hal`, see `power`), and the one-shot
-//! startup frontlight thread (`verso-frontlight`). Opening the touchscreen
+//! startup frontlight thread (`verso-frontlight`). The motion sensor's
+//! `verso-motion` thread (`motion.rs`) runs only while its developer log is
+//! on, and sends nothing to the loop. Opening the touchscreen
 //! takes ~80 ms in the kernel, so `verso-input-init` does it while the first
 //! frame draws; `finish_startup` (or the first call needing input) joins it.
 //! Battery and cable state read `/sys/class/power_supply`
@@ -15,6 +17,7 @@
 
 mod display;
 mod input;
+mod motion;
 
 use std::collections::VecDeque;
 use std::io;
@@ -53,6 +56,10 @@ pub struct Kindle {
     display: Display,
     /// `None` until `finish_startup` joins `opening`.
     inputs: Option<Inputs>,
+    motion: motion::Found,
+    /// `Settings::log_motion`, and the thread doing it while awake.
+    motion_log: bool,
+    motion_logger: Option<motion::Logger>,
     opening: Option<std::thread::JoinHandle<Result<Inputs>>>,
     queue: VecDeque<Event>,
     wake_fd: std::sync::Arc<std::os::fd::OwnedFd>,
@@ -81,6 +88,8 @@ struct Inputs {
     gate: Gate,
     /// When a remote last postponed the idle sleep.
     postponed: Option<Instant>,
+    /// The motion sensor's axes, for the session log.
+    motion_axes: Option<String>,
 }
 
 impl Inputs {
@@ -208,6 +217,8 @@ impl Kindle {
         }
         let wake_fd = std::sync::Arc::new(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) });
         let waker = fd_waker(wake_fd.clone());
+        let motion = motion::Found::scan();
+        let motion_probe = motion.clone();
         let opening = std::thread::Builder::new().name("verso-input-init".into()).spawn(move || {
             let started = Instant::now();
             let (touch, buttons) = input::open(mapping, buttons)?;
@@ -217,10 +228,12 @@ impl Kindle {
             let (tx, remotes) = std::sync::mpsc::channel();
             start_remotes(held, tx, waker);
             let keys = buttons.into_iter().collect();
-            Ok(Inputs { touch, keys, remotes, gate: Gate::default(), postponed: None })
+            let motion_axes = motion_probe.axes();
+            Ok(Inputs { touch, keys, remotes, gate: Gate::default(), postponed: None, motion_axes })
         })?;
         let model = DeviceModel {
             eclipse_waveforms: display.session.has_eclipse_wfm,
+            accelerometer: motion.sensor.is_some(),
             ..kindle_profiles::model(profile, id, &display.name)
         };
         let lights = Lights::for_profile(profile);
@@ -304,6 +317,9 @@ impl Kindle {
             profile_line,
             display,
             inputs: None,
+            motion,
+            motion_log: false,
+            motion_logger: None,
             opening: Some(opening),
             queue: VecDeque::new(),
             wake_fd,
@@ -372,6 +388,19 @@ impl Kindle {
         for source in &mut self.inputs_mut().keys {
             if let Err(e) = source.grab(grab) {
                 log::warn!("{e:#}");
+            }
+        }
+    }
+
+    /// Runs the motion logger while it's wanted and the Kindle is awake.
+    fn sync_motion_logger(&mut self) {
+        let wanted = self.motion_log && !self.sleeping && !self.motion.is_empty();
+        if !wanted {
+            self.motion_logger = None;
+        } else if self.motion_logger.is_none() {
+            match motion::Logger::start(&self.motion) {
+                Ok(logger) => self.motion_logger = Some(logger),
+                Err(e) => log::warn!("couldn't start the motion logger: {e:#}"),
             }
         }
     }
@@ -452,6 +481,9 @@ impl Platform for Kindle {
         log::info!("session touch: {}", inputs.touch.summary());
         // Only the Kindle's own so far; remotes log themselves.
         log::info!("session page buttons: {}", inputs.keys.first().map_or("none".into(), KeySource::summary));
+        if let Some(axes) = &inputs.motion_axes {
+            log::info!("session motion sensor: {axes}");
+        }
         log::debug!("startup stage: kindle input ready waited_us={}", started.elapsed().as_micros());
         self.inputs = Some(inputs);
         Ok(())
@@ -460,6 +492,7 @@ impl Platform for Kindle {
     fn prepare_sleep(&mut self, cover: bool) -> Result<()> {
         self.finish_startup()?;
         self.sleeping = true;
+        self.sync_motion_logger();
         self.queue.clear();
         if !cover && !self.native_sleep {
             // Let any in-flight flash finish before Amazon's UI draws its sleep screen.
@@ -499,6 +532,7 @@ impl Platform for Kindle {
         self.grab_buttons(true);
         self.queue.clear();
         self.sleeping = false;
+        self.sync_motion_logger();
         self.battery_due = Instant::now() + Duration::from_secs(60);
         Ok(native)
     }
@@ -552,7 +586,9 @@ impl Platform for Kindle {
                 s.inverted,
                 self.display.dark_refresh(),
             ),
-            // Touch and page buttons are logged by `finish_startup`.
+            // Touch, page buttons and the motion sensor's axes are logged
+            // by `finish_startup`.
+            self.motion.describe(),
             format!(
                 "battery: {}, computer: {}",
                 if self.power_files.is_some() { "sysfs" } else { "powerd" },
@@ -577,6 +613,11 @@ impl Platform for Kindle {
 
     fn set_dark_refresh(&mut self, dark: super::DarkRefresh) {
         self.display.set_dark_refresh(dark);
+    }
+
+    fn set_motion_log(&mut self, on: bool) {
+        self.motion_log = on;
+        self.sync_motion_logger();
     }
 
     fn next_event(&mut self, timeout: Option<Duration>) -> Result<Option<Event>> {

@@ -295,7 +295,11 @@ fn run() -> Result<i32> {
     let store = store
         .with_color(info.color)
         .with_page_buttons(model.page_buttons)
-        .with_eclipse_waveforms(model.eclipse_waveforms);
+        .with_eclipse_waveforms(model.eclipse_waveforms)
+        .with_accelerometer(model.accelerometer);
+    if settings.log_motion {
+        platform.set_motion_log(true);
+    }
     let mut session = format!(
         "=== Verso session ===\nversion: {} ({}, {})\norientation: {:?}\nscreen: {} {}x{} @ {} dpi",
         env!("CARGO_PKG_VERSION"),
@@ -415,6 +419,9 @@ fn run() -> Result<i32> {
         }
         if let Some(dark) = app.dark_refresh_request() {
             platform.set_dark_refresh(dark);
+        }
+        if let Some(on) = app.motion_log_request() {
+            platform.set_motion_log(on);
         }
         let frame_started = Instant::now();
         let updates = app.frame();

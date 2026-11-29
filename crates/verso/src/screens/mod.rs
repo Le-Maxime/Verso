@@ -56,6 +56,8 @@ pub enum Action {
     DarkMode(bool),
     /// Apply new dark-mode waveform settings (and flash if dark mode is on).
     DarkRefresh(DarkRefresh),
+    /// Start or stop logging the motion sensor (developer setting).
+    MotionLog(bool),
     /// Open the Top Drawer (quick settings) over this screen.
     OpenTopDrawer,
 }
