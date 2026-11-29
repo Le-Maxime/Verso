@@ -7,6 +7,7 @@ pub mod contents;
 pub mod dictionaries;
 pub mod dictionary;
 pub mod dictionary_folders;
+pub mod downloads;
 #[cfg(test)]
 mod fit_tests;
 pub mod folders;

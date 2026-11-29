@@ -65,6 +65,10 @@ pub struct Module {
     pub min_app: Option<Version>,
     /// The component's hash: an installed module with another one is out of date.
     pub hash: String,
+    /// Its folder, relative to the storage root: fonts change book layouts.
+    /// Empty in a `state.json` from before it was saved.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub install: String,
 }
 
 impl Module {
@@ -76,8 +80,27 @@ impl Module {
             unpacked: c.files.iter().map(|f| f.size).sum(),
             min_app: c.min_app.clone(),
             hash: c.hash.clone(),
+            install: c.install.clone(),
         }
     }
+
+    /// Installs fonts, which crengine registers at start: every book lays
+    /// out again once after the module is installed or removed.
+    pub fn has_fonts(&self) -> bool {
+        self.install == "verso/fonts" || self.install.starts_with("verso/fonts/")
+    }
+}
+
+/// What Settings → Downloads offers for a module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModuleState {
+    /// Installed (at any hash): Remove.
+    Installed,
+    /// Install.
+    Available,
+    /// Not installed, and the device isn't up to date with the release that
+    /// lists it, or the module needs a newer app: "Update Verso first".
+    UpdateFirst,
 }
 
 /// An update this device can install.
@@ -280,6 +303,30 @@ impl State {
     /// `current` (it was installed since).
     pub fn notice(&self, current: &Version) -> Option<&Offer> {
         self.update(current).filter(|o| !self.is_skipped(&o.version) && !self.is_postponed())
+    }
+
+    /// Each module of the last verified manifest and what can be done with
+    /// it, from `installed` (`installed.json`) and `app`, the running app.
+    /// The state's view of [`installable_module`]: up to date means an
+    /// `installed.json`, no update offered and every installed module at
+    /// the listed hash. The download checks again against a fresh manifest.
+    pub fn module_states(&self, installed: Option<&Installed>, app: &Version) -> Vec<(&Module, ModuleState)> {
+        let had = |m: &Module| installed.and_then(|i| i.component(&m.id));
+        let up_to_date = installed.is_some_and(|i| self.update(&i.version).is_none())
+            && self.modules.iter().all(|m| had(m).is_none_or(|c| c.hash == m.hash));
+        self.modules
+            .iter()
+            .map(|m| {
+                let state = if had(m).is_some() {
+                    ModuleState::Installed
+                } else if up_to_date && m.min_app.as_ref().is_none_or(|min| min <= app) {
+                    ModuleState::Available
+                } else {
+                    ModuleState::UpdateFirst
+                };
+                (m, state)
+            })
+            .collect()
     }
 
     pub fn parse(bytes: &[u8]) -> Result<Self, serde_json::Error> {
@@ -570,11 +617,53 @@ mod tests {
             ("fonts-serif", "Serif fonts", 200, 12000)
         );
         assert_eq!((&modules[0].min_app, &modules[0].hash), (&Some(v("0.3.0")), &m.components[1].hash));
+        assert_eq!(modules[0].install, "verso");
         assert_eq!(State::parse(&serde_json::to_vec(&state).unwrap()).unwrap(), state);
         // A state.json from before modules: an empty list.
         let old = br#"{"checked":5,"attempted":5,"newest_seen":"0.2.0","skipped":["0.1.0"]}"#;
         assert!(State::parse(old).unwrap().modules.is_empty());
         assert_eq!(State::parse(br#"{"checked":5,"future":true}"#).unwrap().checked, Some(5));
         assert!(State::parse(b"{broken").is_err());
+    }
+
+    #[test]
+    fn module_rows_follow_the_module_list_and_installed_json() {
+        use ModuleState::{Available, UpdateFirst};
+        let mut m = release("0.3.0", &[("app", "1"), ("wordforms-ru", "1"), ("fonts-serif", "1"), ("fonts-new", "1")]);
+        for c in &mut m.components[1..] {
+            c.required = false;
+        }
+        m.components[3].min_app = Some(v("0.4.0"));
+        let mut state = State::default();
+        state.record_success(&m, Outcome::UpToDate, &v("0.3.0"), 10);
+        let rows = |state: &State, installed: Option<&Installed>| -> Vec<(String, ModuleState)> {
+            state.module_states(installed, &v("0.3.0")).into_iter().map(|(m, s)| (m.id.clone(), s)).collect()
+        };
+        let row = |id: &str, s| (id.to_owned(), s);
+        let installed = Installed::from_manifest(&m, &["app", "wordforms-ru"], false);
+        // Up to date: installed ones are removable, the rest installable
+        // unless they need a newer app.
+        assert_eq!(
+            rows(&state, Some(&installed)),
+            [row("wordforms-ru", ModuleState::Installed), row("fonts-serif", Available), row("fonts-new", UpdateFirst)]
+        );
+        // No installed.json: nothing can be installed.
+        assert_eq!(rows(&state, None)[1], row("fonts-serif", UpdateFirst));
+        // An installed module out of date, or an update offered: update first,
+        // and installed ones can still be removed.
+        let mut old = installed.clone();
+        old.components[1].hash = "old".into();
+        assert_eq!(
+            rows(&state, Some(&old))[..2],
+            [row("wordforms-ru", ModuleState::Installed), row("fonts-serif", UpdateFirst)]
+        );
+        let mut behind = installed.clone();
+        behind.version = v("0.2.0");
+        behind.components[0].hash = "old".into();
+        let mut offered = state.clone();
+        offered.record_success(&m, evaluate(&m, Some(&behind), &v("0.2.0"), None).unwrap(), &v("0.2.0"), 20);
+        assert_eq!(rows(&offered, Some(&behind))[1], row("fonts-serif", UpdateFirst));
+        // No check yet: no rows.
+        assert!(rows(&State::default(), Some(&installed)).is_empty());
     }
 }

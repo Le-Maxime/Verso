@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use verso_update::check::{self, ModuleRefusal, Offer, Outcome, Refusal, State};
+use verso_update::check::{self, Module, ModuleRefusal, ModuleState, Offer, Outcome, Refusal, State};
 use verso_update::launcher::{self, Reason, Rollback};
 use verso_update::stage::{AWAKE_MARKER, Staged};
 use verso_update::{INSTALLED_PATH, Installed, MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, Manifest, Version};
@@ -39,6 +39,8 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 /// looks at it every [`WAKE_POLL`] until [`WAKE_WINDOW`] has passed.
 const WAKE_POLL: Duration = Duration::from_secs(5);
 const WAKE_WINDOW: Duration = Duration::from_secs(120);
+/// Opening Settings → Downloads checks again when the module list is older.
+const MODULES_FRESH: u64 = 60 * 60;
 
 /// This build's version.
 pub fn app_version() -> Version {
@@ -244,10 +246,8 @@ pub enum Job {
     /// The release the person agreed to.
     Update(Version),
     /// A module of the newest release, by component id.
-    #[cfg_attr(not(test), expect(dead_code, reason = "Settings → Downloads isn't built yet"))]
     InstallModule(String),
     /// An installed module: nothing to download.
-    #[cfg_attr(not(test), expect(dead_code, reason = "Settings → Downloads isn't built yet"))]
     RemoveModule(String),
 }
 
@@ -417,6 +417,24 @@ impl Updates {
             download: inner.download.clone(),
             cancelling: inner.downloading && self.cancel.load(Ordering::Relaxed),
             revision: inner.revision,
+        }
+    }
+
+    /// Settings → Downloads: the last verified manifest's modules and what
+    /// can be done with each (`State::module_states`).
+    pub fn modules(&self) -> Vec<(Module, ModuleState)> {
+        let inner = self.lock();
+        let installed = inner.installed.as_ref().and_then(Option::as_ref);
+        inner.state.module_states(installed, &self.app).into_iter().map(|(m, s)| (m.clone(), s)).collect()
+    }
+
+    /// Opening Settings → Downloads: checks now unless the last successful
+    /// check is under an hour old (or in the future: the clock went back).
+    pub fn check_for_downloads(self: &Arc<Self>, waker: &Waker) {
+        let now = (self.device.clock)();
+        let fresh = self.lock().state.checked.is_some_and(|at| at <= now && now - at < MODULES_FRESH);
+        if !fresh {
+            self.check_now(waker);
         }
     }
 

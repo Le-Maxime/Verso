@@ -12,6 +12,7 @@ use crate::online::translate::{deepl_tier, parse_deepl_key};
 use crate::platform::{RefreshMode, TextInput, Waker, ssh, wifi};
 use crate::reader::Zone;
 use crate::screens::dictionaries::Dictionaries;
+use crate::screens::downloads::DownloadsScreen;
 use crate::screens::folders::{FolderPicker, display_folder};
 use crate::screens::koreader_import::{ImportSheet, Outcome};
 use crate::screens::setup::SetupScreen;
@@ -353,6 +354,9 @@ pub struct SystemSettings {
     // Advanced: text shaping, translation provider/key, then (or on the right)
     // help and the SSH switch.
     translate_entry: List,
+    /// Opens Settings → Downloads, beside Translate: the Device tab has no
+    /// room for it on 6" screens.
+    downloads_entry: List,
     translate_sheet: Option<TranslateSheet>,
     setup_button: Button,
     report_button: Button,
@@ -511,6 +515,7 @@ impl SystemSettings {
             whats_new_button,
             whats_new_sheet: None,
             translate_entry,
+            downloads_entry: List::new(vec![Row::new("Downloads").chevron()]),
             translate_sheet: None,
             setup_button: Button::new("Run setup again", ButtonKind::Secondary),
             report_button: Button::new("Create problem report", ButtonKind::Secondary),
@@ -1356,9 +1361,7 @@ impl SystemSettings {
         // Translate, Help and the SSH section below in portrait, or on the right in landscape.
         let mut col = if portrait {
             col.y += t.mm(3.5);
-            let row = col.take(t.row);
-            self.translate_entry.place(row, t.row, 0);
-            self.translate_entry.draw(cx);
+            self.draw_entries(cx, &mut col);
             col.y += t.mm(3.5);
             col
         } else {
@@ -1367,9 +1370,7 @@ impl SystemSettings {
         self.draw_help(cx, &mut col);
         if !portrait {
             col.y += t.mm(3.0);
-            let row = col.take(t.row);
-            self.translate_entry.place(row, t.row, 0);
-            self.translate_entry.draw(cx);
+            self.draw_entries(cx, &mut col);
         }
         col.y += t.mm(3.5);
         let note = self.ssh_note();
@@ -1377,6 +1378,27 @@ impl SystemSettings {
         if portrait {
             self.draw_developer(cx, &mut col);
         }
+    }
+
+    /// Translate and Downloads, side by side. Translate shows its provider
+    /// where it fits (not in landscape on 6" screens).
+    fn draw_entries(&mut self, cx: &mut DrawCx, col: &mut Column) {
+        let t = cx.theme;
+        let row = col.take(t.row);
+        let half = (row.w - t.mm(6.0)) / 2;
+        // The provider shows where it fits (refresh_translate sets it again).
+        self.refresh_translate();
+        if let Some(entry) = self.translate_entry.rows.first_mut() {
+            let summary = entry.value.as_deref().unwrap_or_default();
+            let needed = cx.text.width(&format!("Translate {summary}"), t.body).ceil() as i32 + t.mm(10.0);
+            if needed > half {
+                entry.value = None;
+            }
+        }
+        self.translate_entry.place(Rect { w: half, ..row }, t.row, 0);
+        self.downloads_entry.place(Rect { x: row.right() - half, w: half, ..row }, t.row, 0);
+        self.translate_entry.draw(cx);
+        self.downloads_entry.draw(cx);
     }
 
     /// Developer options, below SSH in portrait or in the left column's
@@ -1436,6 +1458,10 @@ impl SystemSettings {
         if let Some(ListEvent::Tapped(_)) = self.translate_entry.on_gesture(g) {
             self.translate_sheet = Some(TranslateSheet::new(cx.theme, self.screen, &self.store.settings()));
             return Action::None;
+        }
+        if let Some(ListEvent::Tapped(_)) = self.downloads_entry.on_gesture(g) {
+            let (updates, waker) = (self.updates.clone(), self.waker.clone());
+            return Action::Push(Box::new(DownloadsScreen::new(cx.theme, self.screen, updates, waker)));
         }
         if self.setup_button.on_gesture(g) {
             let setup = SetupScreen::new(cx.theme, self.screen, self.store.clone(), self.waker.clone(), None);

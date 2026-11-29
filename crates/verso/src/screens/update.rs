@@ -291,8 +291,8 @@ impl UpdateScreen {
     fn progress(&self) -> (String, String, Option<u64>) {
         let heading = match &self.job {
             Job::Update(version) => format!("Verso {version}"),
-            Job::InstallModule(id) => format!("Installing {id}"),
-            Job::RemoveModule(id) => format!("Removing {id}"),
+            Job::InstallModule(id) => format!("Installing {}", self.module_name(id)),
+            Job::RemoveModule(id) => format!("Removing {}", self.module_name(id)),
         };
         if !self.started {
             return (heading, "Waiting for the update check to finish…".into(), None);
@@ -319,6 +319,12 @@ impl UpdateScreen {
             }
             Some(DownloadState::Failed(e)) => (e.title().into(), e.plain(), None),
         }
+    }
+
+    /// A module's description from the last check, else its id.
+    fn module_name<'a>(&'a self, id: &'a str) -> &'a str {
+        let module = self.status.state.modules.iter().find(|m| m.id == id);
+        module.map(|m| m.description.as_str()).filter(|d| !d.is_empty()).unwrap_or(id)
     }
 
     fn sync_buttons(&mut self) {
