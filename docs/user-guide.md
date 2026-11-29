@@ -165,11 +165,9 @@ CommonMark with GFM tables, strikethrough, task lists and footnotes).
   Reading → Swap page buttons** turns them round (remotes aren't affected).
 - **Remotes:** Verso doesn't pair remotes, but reads the Kindle's. Amazon's
   **Kindle Click** needs no setup; with **HID Passthrough**, a paired remote's
-  page, arrow, volume, Enter and Space keys turn pages. To remap buttons, bind
-  them in **Button Mapper** (1.6.0+) to the **Auto** tab's *Next page* /
-  *Previous page*, which works in the Kindle reader, KOReader and Verso too. The
-  **Kindle** tab's *Next page* doesn't reach Verso and its *(tap)* actions follow
-  your tap zones, so prefer **Auto**.
+  page, arrow, volume, Enter and Space keys turn pages. To remap buttons, use
+  **Button Mapper** (1.6.0+), **Auto** tab, *Next page* / *Previous page* (the
+  **Kindle** tab's don't reach Verso, or follow your tap zones).
 - **Bookmark corner:** tapping the top-right corner toggles a page bookmark
   (configurable in **Settings → Reading**).
 - **Back pill:** after jumping via Contents, Notes, chapter arrows, the progress
@@ -216,8 +214,9 @@ instantly from cache.
 
 - **Text** (Reader Menu → **Text**, two pages, live preview above the sheet):
   - **Font:** bundled **Literata** (default), the Kindle's built-in fonts
-    (Bookerly, Caecilia, Baskerville, Palatino, etc.), and any `.ttf`/`.otf`
-    files you drop into `/mnt/us/fonts/`. Books with embedded fonts also list
+    (Bookerly, Caecilia, Baskerville, Palatino, etc.), the font packs from
+    [Downloads](#downloads), and any `.ttf`/`.otf` files you drop into
+    `/mnt/us/fonts/`. Books with embedded fonts also list
     **Publisher font** first.
   - **Size** 6–24 pt, **Weight** 300–700 (400 regular; fonts without that
     weight are thickened or thinned), **Line spacing** 90–200% and
@@ -275,11 +274,9 @@ instantly from cache.
 
 ## 6. Dictionaries, Wikipedia and Translate
 
-The lookup card has three tabs. **Dictionary** works offline.
-
-Verso reads **StarDict** dictionaries (`.ifo`/`.ifo.gz`, `.idx`/`.idx.gz`,
-`.dict`/`.dict.dz`, optional `.syn`) with plain text, HTML, XDXF and Pango
-formatting.
+The lookup card has three tabs. **Dictionary** works offline, with **StarDict**
+dictionaries (`.ifo`/`.ifo.gz`, `.idx`/`.idx.gz`, `.dict`/`.dict.dz`, optional
+`.syn`) in plain text, HTML, XDXF or Pango formatting.
 
 ### Installing dictionaries
 
@@ -301,8 +298,8 @@ override, its detected language, the word's script or **Default**.
 Inflected words are matched back to dictionary headwords automatically:
 
 - **English:** built-in rules and WordNet 3.0 irregular exceptions.
-- **Russian:** bundled OpenCorpora pack (`/mnt/us/verso/wordforms/ru.vwf`,
-  handles `ё`/`е` and stress marks).
+- **Russian:** the OpenCorpora pack from [Downloads](#downloads) (handles
+  `ё`/`е` and stress marks). Kindles that had it built in keep it.
 - **Other languages:** copy UTF-8 or ISO-8859-1 **Hunspell** `.aff` and `.dic`
   files (named by language, e.g. `de_DE.aff`/`.dic`, up to 16 MiB) into
   `/mnt/us/verso/data/hunspell/` (or one subfolder below it).
@@ -389,11 +386,12 @@ KOReader's files.
 
 ---
 
-## 9. Updates and rollback
+## 9. Updates, downloads and rollback
 
-Verso checks `updates.verso-reader.app` (a mirror of the GitHub Releases) over HTTPS when it starts or the Kindle wakes, at
-most every 6 hours and only over Wi-Fi that is already on (**Settings → Device →
-Check automatically**), or on demand via **Check for updates**.
+Verso checks `updates.verso-reader.app` (a mirror of the GitHub Releases) over
+HTTPS when it starts or the Kindle wakes, at most every 6 hours and only over
+Wi-Fi that is already on (**Settings → Device → Check automatically**), or on
+demand via **Check for updates**.
 
 - Every manifest is verified with a built-in **minisign** key before parsing,
   and every component by SHA-256. Downloads need at least 20% battery (or a
@@ -405,7 +403,20 @@ Check automatically**), or on demand via **Check for updates**.
 - The offer shows the release notes, paged when long (swipe or ‹ ›). After an
   update, **What’s new** shows the notes of each version since yours (up to five)
   once; **Settings → Device → What’s new** reopens this version’s.
-- To revert manually at any time, open **Settings → Device → Go back**.
+- To undo the last update, open **Settings → Device → Go back**. Installing or
+  removing a download replaces the kept files, so Go back is then hidden until
+  the next update.
+
+### Downloads
+
+**Settings → Advanced → Downloads** lists optional extras that updates then keep
+current: Russian word forms, serif fonts (Charis, Source Serif 4, EB Garamond)
+and Atkinson Hyperlegible.
+
+- **Install** and **Remove** restart Verso, with an update's checks and rollback.
+  Installing needs an up-to-date Verso; removing needs no Wi-Fi, and the files
+  are deleted at the next update or download.
+- After fonts change, each book lays out again the next time you open it.
 
 ---
 
@@ -415,19 +426,18 @@ Check automatically**), or on demand via **Check for updates**.
 
 - **Reading:** tap zones, top-right bookmark corner, check KOReader progress.
 - **Display:** orientation, full page refresh interval, **Dark mode** and its refresh,
-  folder previews, series numbers. The dark mode sheet has:
-  - **Use dark mode:** the same switch as the top drawer's tile.
-  - **Preset:** *Fewer flashes*, *Balanced* (default) or *Less ghosting*; sets
-    the next three rows. Where the screen supports it, *Less ghosting* also
-    uses cleaner updates (more flicker). Your own mix shows as *Custom*.
-  - **Full refresh** (*As light*, *Every 6*, *12*, *24* or *Never*) and **Flash
-    chapter starts** (default Off). Text sheets never flash.
-  - **Pictures and covers:** *No flash*, *Changed area* (default) or *Full flash*.
+  folder previews, series numbers. The dark mode sheet has the on/off switch and:
+  - **Preset:** *Fewer flashes*, *Balanced* (default) or *Less ghosting* (with
+    cleaner, more flickery updates where the screen supports them); sets the
+    next three rows. Your own mix shows as *Custom*.
+  - **Full refresh** (*As light*, *Every 6*, *12*, *24* or *Never*), **Flash
+    chapter starts** (default Off) and **Pictures and covers** (*No flash*,
+    *Changed area* [default] or *Full flash*). Text sheets never flash.
 - **Library:** library folders, dictionaries, KOReader bulk import.
 - **Device:** sleep screen (**Book cover** [default, falls back to Amazon when
   a book has no cover] or **Amazon**), Wi-Fi toggle, Wi-Fi transfer, updates.
 - **Advanced:** text shaping, **Translate** (Google / DeepL provider and API
-  key), **Run setup again** and **Create problem report**, plus the built-in
+  key), [Downloads](#downloads), **Run setup again** and **Create problem report**, plus the built-in
   **SSH server** switch (Dropbear + `sftp-server`, port 2222, key-only login via
   `/mnt/us/verso/ssh/authorized_keys`, advertised as `verso.local`). Tapping the
   version line in **Device** five times toggles developer mode, allowing
@@ -437,11 +447,10 @@ Check automatically**), or on demand via **Check for updates**.
 
 ### Problem reports
 
-Open **Settings → Advanced → Create problem report** (or **KUAL → Verso → Create
-problem report** if Verso cannot start) to write
+**Settings → Advanced → Create problem report** (or **KUAL → Verso → Create
+problem report** if Verso cannot start) writes
 `/mnt/us/verso/reports/report-YYYYMMDD-HHMMSS.txt`. Crash reports
-(`crash-*.txt`, newest five kept) are also saved automatically when Verso exits
-unexpectedly.
+(`crash-*.txt`, newest five kept) are saved when Verso exits unexpectedly.
 
 Reports include a summary of recent sessions, version, update state,
 non-identifying settings, up to 1,000 log lines and hardware diagnostics.

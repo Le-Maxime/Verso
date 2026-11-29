@@ -2,7 +2,10 @@
 //! exit codes, environment variables and the files the launcher writes
 //! while it switches an update in or goes back. The launcher does the
 //! switch-over with renames, from the plan staged with the update
-//! ([`crate::stage::PLAN_FILE`]). Paths are relative to the storage root
+//! ([`crate::stage::PLAN_FILE`]). A module change is such a plan too, with
+//! `from` equal to `version`: the launcher treats it like any update, and the
+//! app offers no way back from it. Removing leaves folders behind, since the
+//! launcher moves files only. Paths are relative to the storage root
 //! (`/mnt/us`).
 use crate::Version;
 use serde::Deserialize;

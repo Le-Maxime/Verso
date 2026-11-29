@@ -103,7 +103,8 @@ Once installed, Verso checks for signed updates over HTTPS (every 6 hours when W
 connected, or manually from **Settings → Device → Check for updates**). Updates
 verify minisign signatures and SHA-256 hashes, switch files atomically through
 the launcher and roll back automatically if a new version fails to start. You
-can also revert manually from **Settings → Device → Go back**.
+can also revert manually from **Settings → Device → Go back**. Optional font
+packs and Russian word forms install from **Settings → Advanced → Downloads**.
 
 To uninstall, delete `verso/`, `extensions/verso/` and `documents/Verso.sh`
 (or run `;kpm uninstall verso`). Verso never modifies system files or books.
