@@ -6,9 +6,9 @@
 #   scripts/kindle-awake.sh off      let it sleep on its idle timeout again
 #   scripts/kindle-awake.sh status   show the power state and the setting
 #
-# It sets powerd's preventScreenSaver over lipc. That stops only the idle
-# timeout: the power button and a sleep cover still put the Kindle to sleep.
-# The setting goes back to 0 on reboot. A sleeping Kindle has Wi-Fi off and
+# It sets powerd's preventScreenSaver over lipc. That stops the idle timeout,
+# and also the power button and a sleep cover (seen on the PW6): turn it off
+# before a sleep and wake check. The setting goes back to 0 on reboot. A sleeping Kindle has Wi-Fi off and
 # can't be woken over SSH, so turn this on before leaving it.
 #
 # The SSH host defaults to `kindle` (an SSH config alias); override with VERSO_KINDLE_HOST.
