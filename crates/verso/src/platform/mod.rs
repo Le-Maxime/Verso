@@ -524,6 +524,10 @@ pub enum ScriptStep {
     /// Finger down, never lifted (to capture pressed states).
     Press(Point),
     Swipe(Point, Point),
+    /// Waits a second for background work that doesn't count as busy.
+    Settle,
+    /// The power button, after settling: the sleep screen comes last.
+    Sleep,
 }
 
 /// A platform without a window that plays `script`, saves what's on its

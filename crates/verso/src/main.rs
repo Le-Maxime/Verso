@@ -3,8 +3,9 @@
 //! Simulator only: `--screenshot out.png` renders without a window, saves a
 //! grayscale PNG at device size and exits. `--screen books|settings|transfer|downloads|gallery` picks the
 //! start screen; `--tap x,y`, `--press x,y` (finger down, not lifted) and
-//! `--swipe x1,y1,x2,y2` and `--key next|prev` (a page-turn button; all
-//! repeatable, played in order) run first.
+//! `--swipe x1,y1,x2,y2`, `--key next|prev` (a page-turn button),
+//! `--settle` (a second for background work) and `--sleep` (the power
+//! button; all repeatable, played in order) run first.
 //! `--device basic-167|basic-300|pw5|pw6|oasis3|colorsoft|scribe` picks the
 //! simulated Kindle, with or without a window (platform/sim_device.rs).
 //! `VERSO_WHATS_NEW_FROM=<version>` shows "What's new" since that version.
@@ -181,6 +182,8 @@ fn parse_args() -> Result<Options> {
                 let v = numbers(args.next(), 4, "--swipe")?;
                 opts.script.push(ScriptStep::Swipe(Point::new(v[0], v[1]), Point::new(v[2], v[3])));
             }
+            "--settle" => opts.script.push(ScriptStep::Settle),
+            "--sleep" => opts.script.push(ScriptStep::Sleep),
             other => bail!("unknown argument {other:?} (see the top of main.rs)"),
         }
     }
@@ -585,6 +588,7 @@ fn run() -> Result<i32> {
                     let rect = app.canvas().bounds();
                     platform.present(app.canvas(), &[platform::Update { rect, mode: RefreshMode::Full }])?;
                     platform.wait_for_complete()?;
+                    app.after_sleep_present();
                 }
                 Some(Event::Wake) => {
                     log::info!("wake");

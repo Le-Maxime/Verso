@@ -1080,7 +1080,7 @@ impl App {
         // quarter turn on a landscape one, which the display stands upright
         // on the panel (`Landscape`) or upside down (`LandscapeFlipped`).
         let (cover_w, cover_h) = self.orientation.screen_size(self.canvas.width(), self.canvas.height());
-        let art = self.stack.iter().rev().find_map(|s| s.sleep_art(cover_w, cover_h));
+        let art = self.stack.iter_mut().rev().find_map(|s| s.sleep_art(cover_w, cover_h));
         self.canvas.fill(PAPER);
         let bounds = self.canvas.bounds();
         match art {
@@ -1093,6 +1093,13 @@ impl App {
             None => self.draw_sleep_title("Verso", ""),
         }
         self.diff.mark_canvas_as_baseline();
+    }
+
+    /// The sleep screen is on the panel.
+    pub fn after_sleep_present(&mut self) {
+        for s in &mut self.stack {
+            s.after_sleep_present();
+        }
     }
 
     /// The title and authors, centred on the page as it is held.
@@ -1318,7 +1325,7 @@ mod tests {
         fn after_present(&mut self) {
             self.saves.set(self.saves.get() + 1);
         }
-        fn sleep_art(&self, width: u32, height: u32) -> Option<SleepArt> {
+        fn sleep_art(&mut self, width: u32, height: u32) -> Option<SleepArt> {
             self.cover.then(|| {
                 SleepArt::Cover(crate::library::covers::CoverImage::Gray(image::GrayImage::from_pixel(
                     width,
@@ -1672,7 +1679,7 @@ mod tests {
             fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
                 Action::None
             }
-            fn sleep_art(&self, width: u32, height: u32) -> Option<SleepArt> {
+            fn sleep_art(&mut self, width: u32, height: u32) -> Option<SleepArt> {
                 assert_eq!((width, height), (600, 800), "covers are made for the portrait panel");
                 let mut cover = image::GrayImage::from_pixel(width, height, image::Luma([119]));
                 cover.put_pixel(0, 0, image::Luma([0]));
@@ -1706,7 +1713,7 @@ mod tests {
                     fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
                         Action::None
                     }
-                    fn sleep_art(&self, width: u32, height: u32) -> Option<SleepArt> {
+                    fn sleep_art(&mut self, width: u32, height: u32) -> Option<SleepArt> {
                         let mut img = image::RgbImage::from_pixel(width, height, image::Rgb([0, 0, 0]));
                         img.put_pixel(10, 20, image::Rgb([40, 130, 210]));
                         Some(SleepArt::Cover(crate::library::covers::CoverImage::Rgb(img)))

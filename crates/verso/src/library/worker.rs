@@ -1281,16 +1281,18 @@ impl Worker {
     }
     /// Prepares sleep pictures without a scan, after the sleep settings
     /// changed.
-    #[cfg_attr(not(test), allow(dead_code))] // Settings → Device → Sleep screen will ask.
     pub fn prepare_sleep_pictures(&self) {
         self.state().sleep_requested = true;
         self.inner.shared.wake.notify_all();
     }
     /// The ready sleep pictures and the skipped count, from the latest pass:
     /// none before the first.
-    #[cfg_attr(not(test), allow(dead_code))] // The sleep screen will choose from them.
     pub fn sleep_pictures(&self) -> Arc<sleep::Pictures> {
         self.state().sleep_pictures.clone()
+    }
+    #[cfg(test)]
+    pub fn set_sleep_pictures(&self, pictures: sleep::Pictures) {
+        self.state().sleep_pictures = Arc::new(pictures);
     }
     /// The finished Home warm-up, if any.
     pub fn take_warm(&self) -> Option<WarmResult> {

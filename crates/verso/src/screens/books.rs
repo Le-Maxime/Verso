@@ -12,6 +12,7 @@ use crate::library::{
     home::Summary,
     previews::Previews,
     search::{self, Scope, SearchCache},
+    sleep,
     sort::{self, Ranks, Sort},
     worker::{LISTED_STATES, Snapshot, WarmRequest, WarmResult, WarmTile, Worker as LibraryWorker},
 };
@@ -21,7 +22,7 @@ use crate::screens::reader::{Leave, Reader};
 use crate::screens::styled_sheet::StyledSheet;
 use crate::screens::update::{OfferEvent, OfferSheet, UpdateScreen};
 use crate::screens::{Action, EventCx, RelayoutState, Screen, SleepArt, TopDrawerBook, TopDrawerBookAction};
-use crate::store::{BookState, FolderPreview, Store, navigation::Writer as NavigationWriter};
+use crate::store::{BookState, FolderPreview, SleepOrder, SleepShow, Store, navigation::Writer as NavigationWriter};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
@@ -277,6 +278,10 @@ pub struct Books {
     errors: Vec<String>,
     thumbnails: Thumbnails,
     reader: Option<Reader>,
+    /// Picks each sleep picture.
+    sleep_chooser: sleep::Chooser,
+    /// The picture shown in order this sleep, saved once it's on the panel.
+    sleep_shown: Option<String>,
     /// The open book's file, checked when a screen over the book closes
     /// (Wi-Fi transfer can delete it).
     reader_path: Option<PathBuf>,
@@ -474,6 +479,8 @@ impl Books {
             errors: Vec::new(),
             thumbnails,
             reader: None,
+            sleep_chooser: sleep::Chooser::default(),
+            sleep_shown: None,
             reader_path: None,
             generation: 0,
             engine_error: None,
@@ -2909,6 +2916,69 @@ impl Books {
         }
         Action::None
     }
+    /// The next sleep picture, or none (no ready pictures, or the one chosen
+    /// doesn't load). In order, its name is saved once it's on the panel,
+    /// also when it doesn't load, so the next sleep moves past it.
+    fn sleep_picture(&mut self, width: u32, height: u32, order: SleepOrder) -> Option<SleepArt> {
+        let pictures = self.library.sleep_pictures();
+        let last = match order {
+            SleepOrder::InOrder => std::fs::read_to_string(self.store.sleep_cache_dir().join(sleep::LAST)).ok(),
+            SleepOrder::Shuffle => None,
+        };
+        let ready = self.sleep_chooser.next(&pictures.ready, order, last.as_deref().map(str::trim))?;
+        if order == SleepOrder::InOrder {
+            self.sleep_shown = Some(ready.name.clone());
+        }
+        match sleep::load(&ready.path, width, height, self.store.color_mode()) {
+            Ok(image) => Some(SleepArt::Cover(image)),
+            Err(e) => {
+                log::warn!("sleep picture unavailable: {e:#}");
+                None
+            }
+        }
+    }
+    /// The open book's cover, or the last-read one, or its title.
+    fn sleep_cover(&self, width: u32, height: u32) -> Option<SleepArt> {
+        let book = if let Some(reader) = &self.reader {
+            if self.browsing_ready {
+                self.index.books.iter().find(|b| b.id == reader.book_id() && b.available)?
+            } else {
+                self.book(reader.book_id())?
+            }
+        } else if self.is_home() {
+            &self
+                .home
+                .books
+                .iter()
+                .filter(|e| e.book.available && e.status.last_opened > 0)
+                .max_by_key(|e| e.status.last_opened)?
+                .book
+        } else {
+            // Only shown books have cached states. The Home summary holds the
+            // most recently opened books, so together they find the newest.
+            let summary: HashMap<_, _> =
+                self.home.books.iter().map(|e| (e.book.id.as_str(), e.status.last_opened)).collect();
+            let opened = |b: &Book| {
+                let cached = self.states.get(&b.id).map_or(0, |s| s.last_opened);
+                cached.max(summary.get(b.id.as_str()).copied().unwrap_or(0))
+            };
+            self.index.books.iter().filter(|b| b.available && opened(b) > 0).max_by_key(|b| opened(b))?
+        };
+        let mut book = book.clone();
+        if book.metadata.cover.is_none()
+            && let Ok(metadata) = library::read_metadata(&book.path)
+        {
+            book.metadata = metadata;
+        }
+        match covers::sleep_cover(&book, width, height, 0, self.store.color_mode()) {
+            Ok(image) => Some(SleepArt::Cover(image)),
+            Err(e) => {
+                log::debug!("sleep cover unavailable: {e:#}");
+                let title = crate::screens::reader::book_title(&book);
+                Some(SleepArt::Title { title, authors: book.metadata.authors })
+            }
+        }
+    }
 }
 
 impl Screen for Books {
@@ -3851,44 +3921,23 @@ impl Screen for Books {
             None => self.allows_top_drawer() && self.crash_sheet.is_none(),
         }
     }
-    fn sleep_art(&self, width: u32, height: u32) -> Option<SleepArt> {
-        let book = if let Some(reader) = &self.reader {
-            if self.browsing_ready {
-                self.index.books.iter().find(|b| b.id == reader.book_id() && b.available)?
-            } else {
-                self.book(reader.book_id())?
-            }
-        } else if self.is_home() {
-            &self
-                .home
-                .books
-                .iter()
-                .filter(|e| e.book.available && e.status.last_opened > 0)
-                .max_by_key(|e| e.status.last_opened)?
-                .book
-        } else {
-            // Only shown books have cached states. The Home summary holds the
-            // most recently opened books, so together they find the newest.
-            let summary: HashMap<_, _> =
-                self.home.books.iter().map(|e| (e.book.id.as_str(), e.status.last_opened)).collect();
-            let opened = |b: &Book| {
-                let cached = self.states.get(&b.id).map_or(0, |s| s.last_opened);
-                cached.max(summary.get(b.id.as_str()).copied().unwrap_or(0))
-            };
-            self.index.books.iter().filter(|b| b.available && opened(b) > 0).max_by_key(|b| opened(b))?
+    fn sleep_art(&mut self, width: u32, height: u32) -> Option<SleepArt> {
+        let settings = self.store.settings();
+        let picture = match settings.sleep_show {
+            SleepShow::BookCover => false,
+            SleepShow::Pictures => true,
+            SleepShow::CoverWhileReading => self.reader.is_none(),
         };
-        let mut book = book.clone();
-        if book.metadata.cover.is_none()
-            && let Ok(metadata) = library::read_metadata(&book.path)
-        {
-            book.metadata = metadata;
+        if picture && let Some(art) = self.sleep_picture(width, height, settings.sleep_order) {
+            return Some(art);
         }
-        match covers::sleep_cover(&book, width, height, 0, self.store.color_mode()) {
-            Ok(image) => Some(SleepArt::Cover(image)),
-            Err(e) => {
-                log::debug!("sleep cover unavailable: {e:#}");
-                let title = crate::screens::reader::book_title(&book);
-                Some(SleepArt::Title { title, authors: book.metadata.authors })
+        self.sleep_cover(width, height)
+    }
+    fn after_sleep_present(&mut self) {
+        if let Some(name) = self.sleep_shown.take() {
+            let path = self.store.sleep_cache_dir().join(sleep::LAST);
+            if let Err(e) = crate::store::atomic_bytes(&path, name.as_bytes()) {
+                log::warn!("saving the last sleep picture: {e:#}");
             }
         }
     }
@@ -5601,10 +5650,10 @@ mod tests {
         let id = b.id.clone();
         books.set_book_state(id, BookState { last_opened: 10, ..Default::default() });
         books.continue_id = None;
-        let cover = |books: &Books| matches!(books.sleep_art(600, 800), Some(SleepArt::Cover(_)));
-        assert!(cover(&books));
+        let cover = |books: &mut Books| matches!(books.sleep_art(600, 800), Some(SleepArt::Cover(_)));
+        assert!(cover(&mut books));
         with_cx(&t, screen, |cx| books.toggle_search(cx));
-        assert!(cover(&books));
+        assert!(cover(&mut books));
         // Without a cover that decodes, the title and authors.
         let b = &mut books.index.books[0];
         (b.metadata.cover, b.path) = (None, root.join("gone.epub"));
@@ -5614,6 +5663,82 @@ mod tests {
         );
         books.index.books[0].available = false;
         assert!(books.sleep_art(600, 800).is_none());
+        drop(books);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+    #[test]
+    fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Result<()> {
+        use crate::library::sleep::{Pictures, Ready};
+        use crate::store::{SleepOrder, SleepShow};
+        let (store, root) = collection_fixture("sleep-pictures")?;
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1272, 1696);
+        let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library3.epub");
+        let b = &mut books.index.books[0];
+        b.path = path.clone();
+        b.metadata = library::epub::read(&path)?;
+        let book = b.clone();
+        books.set_book_state(book.id.clone(), BookState { last_opened: 10, ..Default::default() });
+        books.continue_id = None;
+        // Prepared pictures: uniform grays, one that doesn't decode.
+        let cache = store.sleep_cache_dir();
+        std::fs::create_dir_all(&cache)?;
+        let mut ready = Vec::new();
+        for (name, gray) in [("a.png", 7), ("b.png", 9)] {
+            let path = cache.join(name);
+            image::GrayImage::from_pixel(600, 800, image::Luma([gray])).save(&path)?;
+            ready.push(Ready { name: name.into(), path });
+        }
+        std::fs::write(cache.join("bad.png"), "not a png")?;
+        let bad = Ready { name: "bad.png".into(), path: cache.join("bad.png") };
+        let shown = |books: &mut Books| match books.sleep_art(600, 800) {
+            Some(SleepArt::Cover(covers::CoverImage::Gray(img))) => match img.as_raw()[..] {
+                [7, ..] if img.as_raw().iter().all(|&p| p == 7) => "a",
+                [9, ..] if img.as_raw().iter().all(|&p| p == 9) => "b",
+                _ => "cover",
+            },
+            Some(SleepArt::Cover(_)) => "cover",
+            Some(SleepArt::Title { .. }) => "title",
+            None => "Verso",
+        };
+        let show = |books: &mut Books, show, list: &[Ready]| {
+            store.update_settings(|s| (s.sleep_show, s.sleep_order) = (show, SleepOrder::InOrder)).unwrap();
+            books.library.set_sleep_pictures(Pictures { ready: list.to_vec(), skipped: 0 });
+            let _ = std::fs::remove_file(cache.join(sleep::LAST));
+        };
+        // (Show, reading, without reader, with reader).
+        let table = [
+            (SleepShow::BookCover, ["cover", "cover"]),
+            (SleepShow::Pictures, ["a", "a"]),
+            (SleepShow::CoverWhileReading, ["a", "cover"]),
+        ];
+        for (setting, expected) in table {
+            show(&mut books, setting, &ready);
+            books.reader = None;
+            let home = shown(&mut books);
+            books.open_book(book.clone(), &t);
+            let reading = shown(&mut books);
+            assert_eq!([home, reading], expected, "{setting:?}");
+            // No ready pictures, or one that doesn't load: the cover.
+            for list in [&[][..], std::slice::from_ref(&bad)] {
+                show(&mut books, setting, list);
+                books.reader = None;
+                assert_eq!(shown(&mut books), "cover", "{setting:?}");
+                books.open_book(book.clone(), &t);
+                assert_eq!(shown(&mut books), "cover", "{setting:?}");
+            }
+        }
+        // In order, the name is saved once the frame is on the panel.
+        show(&mut books, SleepShow::Pictures, &ready);
+        assert_eq!(shown(&mut books), "a");
+        assert_eq!(shown(&mut books), "a", "not saved before it's presented");
+        books.after_sleep_present();
+        assert_eq!(std::fs::read_to_string(cache.join(sleep::LAST))?, "a.png");
+        assert_eq!(shown(&mut books), "b");
+        books.after_sleep_present();
+        assert_eq!(shown(&mut books), "a");
         drop(books);
         std::fs::remove_dir_all(root)?;
         Ok(())

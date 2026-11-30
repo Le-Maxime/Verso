@@ -240,9 +240,11 @@ pub trait Screen {
     }
     /// What the sleep screen shows, with bounded cover decoding; `None`
     /// means Verso's own title page.
-    fn sleep_art(&self, _width: u32, _height: u32) -> Option<SleepArt> {
+    fn sleep_art(&mut self, _width: u32, _height: u32) -> Option<SleepArt> {
         None
     }
+    /// The sleep screen reached the panel.
+    fn after_sleep_present(&mut self) {}
 }
 
 /// The sleep screen: the book's cover, or its title and authors when it has

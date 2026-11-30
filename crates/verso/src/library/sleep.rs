@@ -10,12 +10,15 @@
 //! conversion, so the peak stays near one decoded picture. A picture that
 //! fails is skipped, counted and logged once a session. Nothing happens while
 //! Show is Book cover, and the cache is kept then.
+//!
+//! At sleep, [`Chooser`] picks the next ready picture (a shuffled deck, or
+//! the name after the one in `cache/sleep/last`) and [`load`] reads it back.
 
 use super::Stamp;
 use super::covers::{self, CoverImage};
 use super::sort::Natural;
 use crate::gfx::{ColorMode, luma};
-use crate::store::{SleepFit, SleepShow, Store};
+use crate::store::{SleepFit, SleepOrder, SleepShow, Store};
 use anyhow::{Context, Result, ensure};
 use image::metadata::Orientation;
 use image::{DynamicImage, GrayImage, ImageDecoder, ImageReader, RgbImage};
@@ -30,6 +33,8 @@ const MAX_SIDE: u32 = 8192;
 const MAX_PIXELS: u64 = 24_000_000;
 /// A decoded RGBA picture at the pixel limit, with room to spare.
 const MAX_ALLOC: u64 = MAX_PIXELS * 4 + (4 << 20);
+/// The last picture shown in order, in the cache folder.
+pub const LAST: &str = "last";
 
 /// A picture ready to show: its file name and its prepared PNG.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -165,6 +170,7 @@ fn prune(cache: &Path, keep: &HashSet<String>) {
         let name = entry.file_name().to_string_lossy().into_owned();
         if (name.ends_with(".png") || name.ends_with(".tmp"))
             && !keep.contains(&name)
+            && !name.starts_with(LAST)
             && let Err(e) = std::fs::remove_file(entry.path())
             && e.kind() != std::io::ErrorKind::NotFound
         {
@@ -313,6 +319,90 @@ fn letterbox(image: CoverImage, w: u32, h: u32) -> CoverImage {
     }
 }
 
+/// Picks the picture each sleep shows. Shuffle deals the ready list in a
+/// random order and shows every picture once before dealing again; a new
+/// deck never starts with the picture just shown, and a changed list deals a
+/// new one. In order shows the name after the last one shown, wrapping, and
+/// starts from the first when that name is missing or gone. Nothing of the
+/// deck is saved.
+pub struct Chooser {
+    /// Names still to show, the next one last.
+    deck: Vec<String>,
+    /// The ready names the deck was dealt from.
+    dealt: Vec<String>,
+    /// The name shown last.
+    shown: Option<String>,
+    rng: u64,
+}
+
+impl Default for Chooser {
+    fn default() -> Self {
+        use std::hash::{BuildHasher, Hasher};
+        let seed = std::collections::hash_map::RandomState::new().build_hasher().finish();
+        Self { deck: Vec::new(), dealt: Vec::new(), shown: None, rng: seed | 1 }
+    }
+}
+
+impl Chooser {
+    /// The next picture of `ready` (in natural order), or none when there
+    /// are none. `last` is the name in order shown last.
+    pub fn next<'a>(&mut self, ready: &'a [Ready], order: SleepOrder, last: Option<&str>) -> Option<&'a Ready> {
+        if ready.is_empty() {
+            return None;
+        }
+        let name = match order {
+            SleepOrder::InOrder => {
+                let next = last.and_then(|last| ready.iter().position(|r| r.name == last)).map_or(0, |i| i + 1);
+                ready[next % ready.len()].name.clone()
+            }
+            SleepOrder::Shuffle => {
+                let names: Vec<_> = ready.iter().map(|r| r.name.clone()).collect();
+                if self.deck.is_empty() || names != self.dealt {
+                    self.deal(names);
+                }
+                self.deck.pop()?
+            }
+        };
+        self.shown = Some(name.clone());
+        ready.iter().find(|r| r.name == name)
+    }
+
+    fn deal(&mut self, names: Vec<String>) {
+        let mut deck = names.clone();
+        // Fisher-Yates with xorshift: no need for more than this.
+        for i in (1..deck.len()).rev() {
+            self.rng ^= self.rng << 13;
+            self.rng ^= self.rng >> 7;
+            self.rng ^= self.rng << 17;
+            deck.swap(i, (self.rng % (i as u64 + 1)) as usize);
+        }
+        // The first to show is the last of the deck.
+        let n = deck.len();
+        if n > 1 && deck.last() == self.shown.as_ref() {
+            deck.swap(0, n - 1);
+        }
+        self.deck = deck;
+        self.dealt = names;
+    }
+}
+
+/// Reads a prepared picture back at sleep: a PNG exactly `width × height`.
+pub fn load(path: &Path, width: u32, height: u32, color: ColorMode) -> Result<CoverImage> {
+    let file = std::io::BufReader::new(std::fs::File::open(path)?);
+    let mut reader = ImageReader::with_format(file, image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(width);
+    limits.max_image_height = Some(height);
+    limits.max_alloc = Some(width as u64 * height as u64 * 4 + (1 << 20));
+    reader.limits(limits);
+    let image = reader.decode()?;
+    ensure!(image.width() == width && image.height() == height, "prepared for another screen size");
+    Ok(match color {
+        ColorMode::Gray8 => CoverImage::Gray(image.into_luma8()),
+        ColorMode::Color32 => CoverImage::Rgb(image.into_rgb8()),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,5 +546,52 @@ mod tests {
         store.update_settings(|s| s.sleep_show = SleepShow::Pictures).unwrap();
         assert_eq!(sleep.pass(&store, &|| true), Outcome::Interrupted);
         assert_eq!(cached(&store).len(), 1);
+    }
+
+    fn ready(names: &[&str]) -> Vec<Ready> {
+        names.iter().map(|n| Ready { name: (*n).into(), path: PathBuf::from(n) }).collect()
+    }
+
+    #[test]
+    fn shuffle_shows_each_picture_once_per_deck_and_never_twice_in_a_row() {
+        let names = ["a", "b", "c", "d", "e"];
+        let list = ready(&names);
+        let mut chooser = Chooser::default();
+        let mut shown = Vec::new();
+        for _ in 0..names.len() * 40 {
+            shown.push(chooser.next(&list, SleepOrder::Shuffle, None).unwrap().name.clone());
+        }
+        for deck in shown.chunks(names.len()) {
+            let mut deck = deck.to_vec();
+            deck.sort();
+            assert_eq!(deck, names);
+        }
+        assert!(shown.windows(2).all(|w| w[0] != w[1]), "{shown:?}");
+        // Two pictures alternate; a changed list deals again from it.
+        let two = ready(&["x", "y"]);
+        let mut last = chooser.next(&two, SleepOrder::Shuffle, None).unwrap().name.clone();
+        for _ in 0..20 {
+            let next = chooser.next(&two, SleepOrder::Shuffle, None).unwrap().name.clone();
+            assert_ne!(next, last);
+            last = next;
+        }
+        assert!(chooser.next(&[], SleepOrder::Shuffle, None).is_none());
+    }
+
+    #[test]
+    fn in_order_follows_natural_order_wraps_and_restarts_on_a_stale_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path(), SleepShow::Pictures);
+        for name in ["b10.png", "B2.png", "a.png"] {
+            picture(&store, name, 10, 10);
+        }
+        let list = done(Sleep::default().pass(&store, &|| false)).ready;
+        let mut chooser = Chooser::default();
+        let mut next = |last| chooser.next(&list, SleepOrder::InOrder, last).unwrap().name.clone();
+        assert_eq!(next(None), "a.png");
+        assert_eq!(next(Some("a.png")), "B2.png");
+        assert_eq!(next(Some("B2.png")), "b10.png");
+        assert_eq!(next(Some("b10.png")), "a.png");
+        assert_eq!(next(Some("gone.png")), "a.png");
     }
 }

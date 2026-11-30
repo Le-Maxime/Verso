@@ -435,8 +435,12 @@ impl Store {
     /// Pauses background cover and fingerprint work on the shared library
     /// worker, if one is running. Does not start a worker when none exists.
     pub fn pause_library_covers(&self) -> Option<crate::library::worker::CoverPause> {
+        Some(self.running_library_worker()?.pause_covers())
+    }
+    /// The shared library worker, if one is running; never starts one.
+    pub fn running_library_worker(&self) -> Option<crate::library::worker::Worker> {
         let inner = self.library_worker.lock().unwrap_or_else(|e| e.into_inner()).upgrade()?;
-        Some(crate::library::worker::Worker::from_inner(inner).pause_covers())
+        Some(crate::library::worker::Worker::from_inner(inner))
     }
     pub fn settings(&self) -> Settings {
         let mut slot = self.settings_cache.lock().unwrap_or_else(|e| e.into_inner());

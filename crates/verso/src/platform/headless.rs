@@ -23,6 +23,11 @@ pub struct Headless {
     /// `None` is an idle moment between steps, so the app can finish slow
     /// work (like opening a book) before the next step.
     events: VecDeque<Option<Event>>,
+    /// Events that wait [`SETTLE`] first, by how many events come before
+    /// them, counted from the start.
+    settles: Vec<usize>,
+    /// Events taken so far.
+    taken: usize,
     /// What the "screen" shows: 8-bit gray, or RGBA on a color preset
     /// (saved as an RGB PNG).
     panel: Vec<u8>,
@@ -34,7 +39,15 @@ pub struct Headless {
     busy: bool,
     barrier: bool,
     barrier_since: Instant,
+    /// Until when the next event waits for background work.
+    settle_at: Option<Instant>,
 }
+
+/// How long `--settle` (and `--sleep`, which settles first) lets
+/// background work that doesn't count as busy finish: the library worker
+/// prepares sleep pictures after the library stops counting as busy, and on
+/// a Kindle sleep comes long after that.
+const SETTLE: Duration = Duration::from_secs(1);
 
 impl Headless {
     pub fn new(out: &Path, script: Vec<ScriptStep>, device: SimDevice) -> Result<Self> {
@@ -50,6 +63,7 @@ impl Headless {
         // nothing counts as a double tap or a long-press by accident.
         let mut t = Instant::now();
         let mut events = VecDeque::new();
+        let mut settles = Vec::new();
         events.push_back(None); // Wait for initial library discovery before playing touches.
         let touch = |events: &mut VecDeque<_>, phase, pos, at: Instant| {
             events.push_back(Some(Event::Touch(Touch { id: 0, phase, pos, time: at })))
@@ -77,6 +91,11 @@ impl Headless {
                     touch(&mut events, TouchPhase::Up, b, held_at + Duration::from_millis(650));
                 }
                 ScriptStep::Press(p) => touch(&mut events, TouchPhase::Down, p, t),
+                ScriptStep::Settle => settles.push(events.len()),
+                ScriptStep::Sleep => {
+                    settles.push(events.len());
+                    events.push_back(Some(Event::Sleep));
+                }
                 ScriptStep::Swipe(a, b) => {
                     let mid = Point::new((a.x + b.x) / 2, (a.y + b.y) / 2);
                     touch(&mut events, TouchPhase::Down, a, t);
@@ -94,6 +113,8 @@ impl Headless {
             info,
             native: (width, height),
             events,
+            settles,
+            taken: 0,
             panel: vec![255; (width * height) as usize * if device.color { 4 } else { 1 }],
             out: out.to_owned(),
             wake_tx,
@@ -103,7 +124,24 @@ impl Headless {
             busy: false,
             barrier: false,
             barrier_since: Instant::now(),
+            settle_at: None,
         })
+    }
+}
+
+impl Headless {
+    /// While the next event waits for background work: a wake, or nothing.
+    fn settle(&mut self) -> Option<Option<Event>> {
+        if !self.settles.contains(&self.taken) {
+            return None;
+        }
+        let at = *self.settle_at.get_or_insert_with(|| Instant::now() + SETTLE);
+        if let Some(wait) = at.checked_duration_since(Instant::now()) {
+            return Some(self.wake_rx.recv_timeout(wait).ok().map(|()| Event::Background));
+        }
+        self.settle_at = None;
+        self.settles.retain(|&i| i != self.taken);
+        None
     }
 }
 
@@ -152,6 +190,9 @@ impl Platform for Headless {
         if self.wake_rx.try_recv().is_ok() {
             return Ok(Some(Event::Background));
         }
+        if let Some(event) = self.settle() {
+            return Ok(event);
+        }
         if self.events.front().is_some_and(Option::is_none) {
             if !self.barrier {
                 self.barrier = true;
@@ -167,8 +208,13 @@ impl Platform for Headless {
                 return Ok(self.wake_rx.recv_timeout(wait).ok().map(|()| Event::Background));
             }
             self.events.pop_front();
+            self.taken += 1;
             self.barrier = false;
+            if let Some(event) = self.settle() {
+                return Ok(event);
+            }
         }
+        self.taken += 1;
         Ok(self.events.pop_front().unwrap_or(Some(Event::Quit)))
     }
 
