@@ -1,50 +1,62 @@
-//! Library navigation and sort choice are written on their own thread. A
+//! Library navigation and the sort and view choices are written on their own thread. A
 //! synced write on the Kindle's FUSE storage took 5–951 ms (measured), and the
 //! UI thread must keep taking touches meanwhile. One thread owns every
-//! navigation write, and sort updates serialize with other `settings.json`
-//! writers through `Store::update_settings`. Snapshots and sort choices that
+//! navigation write, and choice updates serialize with other `settings.json`
+//! writers through `Store::update_settings`. Snapshots and choices that
 //! queue behind a slow write collapse to the newest.
+use super::LibraryView;
 use super::Store;
 use crate::{library::collections::Navigation, library::sort::Sort, platform::Waker};
 use anyhow::{Context, Result};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
+/// How Library shows its items, saved in `settings.json` together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Choices {
+    pub sort: Sort,
+    pub view: LibraryView,
+}
 enum Command {
     Save(Navigation),
-    SaveSort(Sort),
+    SaveChoices(Choices),
     Flush(mpsc::Sender<Result<()>>),
     Stop,
 }
 pub struct Writer {
     tx: mpsc::Sender<Command>,
     results: mpsc::Receiver<Result<()>>,
-    sort_saves: mpsc::Receiver<(u64, u64)>,
+    choice_saves: mpsc::Receiver<(u64, u64)>,
     join: Option<JoinHandle<()>>,
 }
 impl Writer {
     pub fn new(store: Store, waker: Waker) -> Self {
-        let sort_store = store.clone();
+        let choices_store = store.clone();
         Self::start(
             waker,
             move |n| store.save_navigation(n),
-            move |sort| sort_store.update_settings(|s| s.library_sort = sort),
+            move |c: Choices| {
+                choices_store.update_settings(|s| {
+                    s.library_sort = c.sort;
+                    s.library_view = c.view;
+                })
+            },
         )
     }
     fn start(
         waker: Waker,
         mut write_nav: impl FnMut(&Navigation) -> Result<()> + Send + 'static,
-        mut write_sort: impl FnMut(Sort) -> Result<(u64, u64)> + Send + 'static,
+        mut write_choices: impl FnMut(Choices) -> Result<(u64, u64)> + Send + 'static,
     ) -> Self {
         let (tx, commands) = mpsc::channel();
         let (results, rx) = mpsc::channel();
-        let (sort_saves_tx, sort_saves) = mpsc::channel();
+        let (choice_saves_tx, choice_saves) = mpsc::channel();
         let join = std::thread::Builder::new()
             .name("verso-navigation".into())
             .spawn(move || {
-                // Independent retry slots for navigation and sort; flushes retry whichever failed.
+                // Independent retry slots for navigation and choices; flushes retry whichever failed.
                 let mut failed_nav: Option<Navigation> = None;
-                let mut failed_sort: Option<Sort> = None;
+                let mut failed_choices: Option<Choices> = None;
                 let report = |result: &Result<()>| {
                     if let Err(e) = result {
                         let _ = results.send(Err(anyhow::anyhow!("{e:#}")));
@@ -53,17 +65,17 @@ impl Writer {
                 };
                 while let Ok(first) = commands.recv() {
                     // Take everything queued behind the last write. Only the
-                    // newest navigation and newest sort are written; flushes
+                    // newest navigation and newest choices are written; flushes
                     // are acknowledged after both, covering everything sent
                     // before them.
                     let mut newest_nav = None;
-                    let mut newest_sort = None;
+                    let mut newest_choices = None;
                     let mut flushes = Vec::new();
                     let mut stop = false;
                     for command in std::iter::once(first).chain(commands.try_iter()) {
                         match command {
                             Command::Save(n) => newest_nav = Some(n),
-                            Command::SaveSort(s) => newest_sort = Some(s),
+                            Command::SaveChoices(c) => newest_choices = Some(c),
                             Command::Flush(done) => flushes.push(done),
                             Command::Stop => stop = true,
                         }
@@ -72,8 +84,8 @@ impl Writer {
                         if newest_nav.is_none() {
                             newest_nav = failed_nav.take();
                         }
-                        if newest_sort.is_none() {
-                            newest_sort = failed_sort.take();
+                        if newest_choices.is_none() {
+                            newest_choices = failed_choices.take();
                         }
                     }
                     let nav_result = newest_nav.as_ref().map_or(Ok(()), &mut write_nav).map_err(|e| {
@@ -87,24 +99,24 @@ impl Writer {
                     }
                     report(&nav_result);
 
-                    let sort_result = match newest_sort {
-                        Some(sort) => match write_sort(sort) {
+                    let choices_result = match newest_choices {
+                        Some(choices) => match write_choices(choices) {
                             Ok(saves) => {
-                                failed_sort = None;
-                                let _ = sort_saves_tx.send(saves);
+                                failed_choices = None;
+                                let _ = choice_saves_tx.send(saves);
                                 Ok(())
                             }
                             Err(e) => {
-                                failed_sort = Some(sort);
-                                log::error!("saving library sort: {e:#}");
-                                Err(anyhow::anyhow!("Couldn't save the sort: {e:#}"))
+                                failed_choices = Some(choices);
+                                log::error!("saving library sort and view: {e:#}");
+                                Err(anyhow::anyhow!("Couldn't save the sort and view: {e:#}"))
                             }
                         },
                         None => Ok(()),
                     };
-                    report(&sort_result);
+                    report(&choices_result);
 
-                    let flush_result = nav_result.and(sort_result);
+                    let flush_result = nav_result.and(choices_result);
                     for done in flushes {
                         let _ = done.send(flush_result.as_ref().map_err(|e| anyhow::anyhow!("{e:#}")).copied());
                     }
@@ -114,26 +126,26 @@ impl Writer {
                 }
             })
             .expect("start navigation thread");
-        Self { tx, results: rx, sort_saves, join: Some(join) }
+        Self { tx, results: rx, choice_saves, join: Some(join) }
     }
     /// Queues a snapshot and returns at once.
     pub fn save(&self, navigation: Navigation) -> Result<()> {
         self.tx.send(Command::Save(navigation)).context("navigation writer stopped")
     }
-    /// Queues a sort choice to persist in `settings.json` and returns at once.
-    pub fn save_sort(&self, sort: Sort) -> Result<()> {
-        self.tx.send(Command::SaveSort(sort)).context("navigation writer stopped")
+    /// Queues the sort and view to persist in `settings.json` and returns at once.
+    pub fn save_choices(&self, choices: Choices) -> Result<()> {
+        self.tx.send(Command::SaveChoices(choices)).context("navigation writer stopped")
     }
     /// Failed writes since the last call; each one also wakes the UI.
     pub fn errors(&self) -> impl Iterator<Item = anyhow::Error> + '_ {
         self.results.try_iter().filter_map(Result::err)
     }
-    /// `(before, after)` `Store::settings_saves` counters for completed sort
-    /// writes since the last call.
-    pub fn sort_saves(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
-        self.sort_saves.try_iter()
+    /// `(before, after)` `Store::settings_saves` counters for completed
+    /// choice writes since the last call.
+    pub fn choice_saves(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.choice_saves.try_iter()
     }
-    /// Blocks until the newest navigation and sort sent so far are durably
+    /// Blocks until the newest navigation and choices sent so far are durably
     /// written, retrying whichever failed.
     pub fn flush(&self) -> Result<()> {
         let (done, result) = mpsc::channel();
@@ -155,6 +167,9 @@ impl Drop for Writer {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
+    fn sorted(sort: Sort) -> Choices {
+        Choices { sort, ..Default::default() }
+    }
     fn at(page: usize) -> Navigation {
         let mut n = Navigation::default();
         n.set_page(page);
@@ -251,19 +266,19 @@ mod tests {
         let writer = Writer::start(
             Waker::new(|| {}),
             |_| Ok(()),
-            move |sort| {
-                entered.send(sort).unwrap();
+            move |c: Choices| {
+                entered.send(c.sort).unwrap();
                 gate.recv().unwrap();
-                saved.lock().unwrap().push(sort);
+                saved.lock().unwrap().push(c.sort);
                 let before = count;
                 count += 1;
                 Ok((before, count))
             },
         );
-        writer.save_sort(Sort::Author).unwrap();
+        writer.save_choices(sorted(Sort::Author)).unwrap();
         assert_eq!(started.recv().unwrap(), Sort::Author);
         for sort in [Sort::Series, Sort::RecentlyAdded, Sort::RecentlyRead] {
-            writer.save_sort(sort).unwrap();
+            writer.save_choices(sorted(sort)).unwrap();
         }
         let (complete, completed) = mpsc::channel();
         let waiter = std::thread::spawn(move || {
@@ -278,7 +293,7 @@ mod tests {
         completed.recv().unwrap();
         let writer = waiter.join().unwrap();
         assert_eq!(*seen.lock().unwrap(), vec![Sort::Author, Sort::RecentlyRead]);
-        assert_eq!(writer.sort_saves().collect::<Vec<_>>(), vec![(0, 1), (1, 2)]);
+        assert_eq!(writer.choice_saves().collect::<Vec<_>>(), vec![(0, 1), (1, 2)]);
         drop(writer);
 
         // A failing sort write wakes the UI, reports the error, and retries on
@@ -297,22 +312,22 @@ mod tests {
                 nav_saved.lock().unwrap().push(n.page());
                 Ok(())
             },
-            move |sort| {
+            move |c: Choices| {
                 attempt += 1;
-                sort_saved.lock().unwrap().push(sort);
+                sort_saved.lock().unwrap().push(c.sort);
                 anyhow::ensure!(attempt > 2, "disk full");
                 Ok((5, 6))
             },
         );
         writer.save(at(2)).unwrap();
-        writer.save_sort(Sort::Author).unwrap();
+        writer.save_choices(sorted(Sort::Author)).unwrap();
         wakes.recv().unwrap();
         let err = writer.errors().next().unwrap().to_string();
         assert!(err.starts_with("Couldn't save the sort") && err.contains("disk full"), "{err}");
         assert!(writer.flush().is_err(), "a failing sort retry is never acknowledged as saved");
         assert_eq!(writer.errors().count(), 1);
         writer.flush().unwrap();
-        assert_eq!(writer.sort_saves().collect::<Vec<_>>(), vec![(5, 6)]);
+        assert_eq!(writer.choice_saves().collect::<Vec<_>>(), vec![(5, 6)]);
         writer.flush().unwrap(); // Nothing left to retry.
         assert_eq!(*nav_seen.lock().unwrap(), vec![2], "succeeded navigation is not retried");
         assert_eq!(*sort_seen.lock().unwrap(), vec![Sort::Author, Sort::Author, Sort::Author]);
@@ -326,11 +341,11 @@ mod tests {
         for page in 1..=3 {
             writer.save(at(page))?;
         }
-        writer.save_sort(Sort::Series)?;
+        writer.save_choices(Choices { sort: Sort::Series, view: LibraryView::List })?;
         writer.flush()?;
         assert_eq!(store.navigation().page(), 3);
-        assert_eq!(store.settings().library_sort, Sort::Series);
-        assert_eq!(writer.sort_saves().collect::<Vec<_>>(), vec![(0, 1)]);
+        assert_eq!((store.settings().library_sort, store.settings().library_view), (Sort::Series, LibraryView::List));
+        assert_eq!(writer.choice_saves().collect::<Vec<_>>(), vec![(0, 1)]);
         drop(writer);
         std::fs::remove_dir_all(root)?;
         Ok(())

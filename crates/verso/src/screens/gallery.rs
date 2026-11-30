@@ -388,7 +388,7 @@ impl Screen for Gallery {
                     self.popup = None;
                 }
                 Some(MenuEvent::Dismissed) => self.popup = None,
-                None => {}
+                Some(MenuEvent::Switched(_)) | None => {}
             }
             return Action::None;
         }

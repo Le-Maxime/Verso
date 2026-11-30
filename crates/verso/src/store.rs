@@ -78,6 +78,9 @@ pub struct Settings {
     pub library_sort: crate::library::sort::Sort,
     /// Series numbers on library covers. Settings → Library.
     pub series_badges: bool,
+    /// Library and Search items as cover tiles or rows of text, chosen in
+    /// the sort menu.
+    pub library_view: LibraryView,
     /// Untested Kindle models whose notice was dismissed
     /// (`DeviceModel::key`), so it shows once per model.
     pub untested_seen: Vec<String>,
@@ -154,6 +157,7 @@ impl Default for Settings {
             folder_preview: FolderPreview::default(),
             library_sort: Default::default(),
             series_badges: true,
+            library_view: LibraryView::default(),
             untested_seen: Vec::new(),
             koreader_progress: true,
             dictionary_expanded: true,
@@ -282,6 +286,21 @@ pub enum SleepBackground {
     Transparent,
     White,
     Black,
+}
+/// How Library and Search show books and folders. An unknown value (a newer
+/// build's, after a rollback) reads as Tiles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryView {
+    /// Covers and folder previews in a grid.
+    #[default]
+    Tiles,
+    /// Rows of text: no covers to decode, and pages turn without a flash.
+    List,
+}
+impl LibraryView {
+    /// In the order the sort menu offers them.
+    pub const ALL: [LibraryView; 2] = [LibraryView::Tiles, LibraryView::List];
 }
 /// What a folder tile in Collections shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1402,9 +1421,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("verso-settings-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         let path = dir.join("settings.json");
-        std::fs::write(&path, r#"{"series_badges":"yes","page_flash":7,"developer":true}"#)?;
+        std::fs::write(&path, r#"{"series_badges":"yes","page_flash":7,"developer":true,"library_view":"shelf"}"#)?;
         let s = read_settings(&path);
         assert_eq!(s.series_badges, Settings::default().series_badges);
+        assert_eq!(s.library_view, LibraryView::Tiles);
         assert_eq!(s.page_flash, 7);
         assert!(s.developer);
         // Saved orientations keep their names; an unknown one (a newer

@@ -1,0 +1,210 @@
+//! List view: Library and Search items as rows of text in the same `Grid`,
+//! one column (two in landscape) of one row height per view. Views with
+//! books use two-line rows (title, then author · series, status at the
+//! right); views of only folders use one-line rows that touch, like the sort
+//! menu's. No covers or previews are drawn or requested, so pages refresh
+//! with `Ui` instead of `Clean`.
+use super::{Books, Target, folder_subtitle, library_grid_dims, library_grid_gaps, path_tail};
+use crate::geom::Rect;
+use crate::gfx::{HAlign, Icon, Weight};
+use crate::library::{self, Book, collections};
+use crate::platform::RefreshMode;
+use crate::store::LibraryView;
+use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
+use crate::ui::widget::DrawCx;
+use crate::ui::widgets::Grid;
+use std::collections::HashSet;
+
+/// A row with a second line: a title over author and series, or a folder's
+/// name over its count.
+const TWO_LINE_MM: f32 = 11.0;
+/// A one-line row, in views of only folders.
+const ONE_LINE_MM: f32 = 7.0;
+/// Between the two columns of rows in landscape.
+const COLUMN_GAP_MM: f32 = 6.0;
+/// Text inset from the row's sides, clear of the pressed row's edge.
+const PAD_MM: f32 = 1.5;
+/// Room at the row's left for the selection tick.
+const TICK_MM: f32 = 7.0;
+
+/// Library and Search's grid of `count` items in `area`: cover tiles, or
+/// rows of one height for the view in List. Shared by `refresh` and Home's
+/// off-thread warm-up, so a warmed page is the page `refresh` shows.
+pub(super) fn library_grid(
+    screen: Rect,
+    area: Rect,
+    count: usize,
+    view: LibraryView,
+    one_line: bool,
+    t: &Theme,
+) -> Grid {
+    match view {
+        LibraryView::Tiles => {
+            let (cols, rows) = library_grid_dims(screen, t);
+            let (gap_x, gap_y) = library_grid_gaps(cols, t);
+            let mut grid = Grid::new(count, cols, rows);
+            grid.place(area, gap_x, gap_y);
+            grid
+        }
+        LibraryView::List => {
+            // One column of 120+ mm rows would waste a landscape screen.
+            let cols = if screen.w > screen.h { 2 } else { 1 };
+            let row_h = t.mm(if one_line { ONE_LINE_MM } else { TWO_LINE_MM });
+            let rows = (area.h / row_h).max(1);
+            let mut grid = Grid::new(count, cols, rows as usize);
+            grid.place(Rect { h: rows * row_h, ..area }, t.mm(COLUMN_GAP_MM), 0);
+            grid
+        }
+    }
+}
+
+/// Author, series and number in a book row's second line:
+/// `Brandon Sanderson · Mistborn · Book 3`.
+fn byline(book: &Book) -> String {
+    let m = &book.metadata;
+    let number = library::series_number(&m.series_index);
+    let series = m.series.trim();
+    let parts = [
+        m.authors.trim().to_owned(),
+        series.to_owned(),
+        if series.is_empty() || number.is_empty() { String::new() } else { format!("Book {number}") },
+    ];
+    parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
+impl Books {
+    /// Library and Search show rows (Home always shows covers).
+    pub(super) fn list(&self) -> bool {
+        self.view == LibraryView::List && !self.is_home()
+    }
+
+    /// The view holds only folders: one-line rows.
+    pub(super) fn folders_only(&self) -> bool {
+        self.books.is_empty() && !self.folders.is_empty()
+    }
+
+    /// Item `i` as a row in `cell`: a hairline below, inverted while pressed,
+    /// the selection tick at the left.
+    pub(super) fn draw_row(&self, cx: &mut DrawCx, i: usize, cell: Rect, shared_names: &HashSet<String>) {
+        let t = cx.theme;
+        let pressed = self.grid.pressed() == Some(i);
+        let (fg, sub) = if pressed {
+            cx.fill(cell, INK_FILL);
+            cx.hint(cell, RefreshMode::Fast);
+            (PAPER, PAPER)
+        } else {
+            cx.hline(cell.bottom() - t.hairline, cell.x, cell.right(), t.hairline, LINE);
+            (INK, INK2)
+        };
+        let ticked = self.selection.as_ref().is_some_and(|s| !s.carrying);
+        let left = cell.x + t.mm(if ticked { TICK_MM } else { PAD_MM });
+        let inner = Rect::new(left, cell.y, (cell.right() - t.mm(PAD_MM) - left).max(0), cell.h);
+        let one_line = self.folders_only();
+        let target = if let Some(path) = self.folders.get(i) {
+            self.draw_folder_row(cx, path, inner, one_line, shared_names.contains(&collections::name(path)), fg, sub);
+            Target::Folder(path.clone())
+        } else if let Some(book) = self.grid_book(i) {
+            self.draw_book_row(cx, book, inner, fg, sub);
+            Target::Book(book.id.clone())
+        } else {
+            return;
+        };
+        // The tick's badge sits in the row's left, centred on it.
+        let size = t.mm(4.4);
+        let front = Rect::new(cell.x + t.mm(PAD_MM) - t.mm(1.0), cell.center().y - size / 2 - t.mm(1.0), size, size);
+        self.draw_tick(cx, target, cell, front);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_folder_row(
+        &self,
+        cx: &mut DrawCx,
+        path: &std::path::Path,
+        r: Rect,
+        one_line: bool,
+        parent_line: bool,
+        fg: u8,
+        sub: u8,
+    ) {
+        let t = cx.theme;
+        let Some(folder) = self.collections.folders.get(path) else { return };
+        let icon = t.icon;
+        cx.icon(Icon::Folder, Rect::new(r.x, r.y, icon, r.h), icon, fg);
+        let x = r.x + icon + t.mm(2.5);
+        let w = (r.right() - x).max(0);
+        let name = collections::name(path);
+        let name_style = t.body.weight(Weight::SemiBold).gray(fg);
+        let count = folder_subtitle(folder);
+        let count_style = t.small.gray(sub);
+        if one_line {
+            let count_w = cx.text.width(&count, count_style).ceil() as i32 + 1;
+            cx.line(&count, count_style, Rect::new(r.right() - count_w, r.y, count_w, r.h), HAlign::Right);
+            let room = (r.right() - count_w - t.mm(3.0) - x).max(0);
+            let name_w = (cx.text.width(&name, name_style).ceil() as i32 + 1).min(room);
+            cx.line(&name, name_style, Rect::new(x, r.y, name_w, r.h), HAlign::Left);
+            // Two roots with one name: the parent tells them apart.
+            if parent_line {
+                let gap = t.mm(2.0);
+                let rest = room - name_w - gap;
+                let context = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+                if rest > t.mm(8.0) {
+                    let context = path_tail(cx.text, &context, t.caption, rest);
+                    let at = Rect::new(x + name_w + gap, r.y, rest, r.h);
+                    cx.line(&context, t.caption.gray(sub), at, HAlign::Left);
+                }
+            }
+            return;
+        }
+        let (top, bottom) = two_lines(r, t);
+        cx.line(&name, name_style, Rect { x, w, ..top }, HAlign::Left);
+        cx.line(&count, count_style, Rect { x, w, ..bottom }, HAlign::Left);
+    }
+
+    fn draw_book_row(&self, cx: &mut DrawCx, book: &Book, r: Rect, fg: u8, sub: u8) {
+        let t = cx.theme;
+        let state = self.states.get(&book.id);
+        // A check when finished, the percent while reading, nothing unopened.
+        let mut right = r.right();
+        if state.is_some_and(|s| s.done()) {
+            let size = t.icon_small;
+            cx.icon(Icon::Check, Rect::new(r.right() - size, r.y, size, r.h), size, fg);
+            right -= size + t.mm(3.0);
+        } else if let Some(state) = state.filter(|s| !s.position.0.is_empty()) {
+            let percent = format!("{}%", state.progress.min(10000) / 100);
+            let style = t.small.gray(sub);
+            let w = cx.text.width(&percent, style).ceil() as i32 + 1;
+            cx.line(&percent, style, Rect::new(r.right() - w, r.y, w, r.h), HAlign::Right);
+            right -= w + t.mm(3.0);
+        }
+        let w = (right - r.x).max(0);
+        let (top, bottom) = two_lines(r, t);
+        cx.line(&book.metadata.title, t.body.weight(Weight::SemiBold).gray(fg), Rect { w, ..top }, HAlign::Left);
+        cx.line(&byline(book), t.small.gray(sub), Rect { w, ..bottom }, HAlign::Left);
+    }
+}
+
+/// A two-line row's title and second line, centred together in `r`.
+fn two_lines(r: Rect, t: &Theme) -> (Rect, Rect) {
+    let (title_h, sub_h) = (t.mm(4.6), t.mm(3.8));
+    let y = r.y + (r.h - title_h - sub_h) / 2;
+    (Rect::new(r.x, y, r.w, title_h), Rect::new(r.x, y + title_h, r.w, sub_h))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bylines_join_author_series_and_number() {
+        let mut book = crate::library::selection_tests::book(0);
+        let m = &mut book.metadata;
+        (m.authors, m.series, m.series_index) = ("Brandon Sanderson".into(), "Mistborn".into(), "3".into());
+        assert_eq!(byline(&book), "Brandon Sanderson · Mistborn · Book 3");
+        book.metadata.series_index.clear();
+        assert_eq!(byline(&book), "Brandon Sanderson · Mistborn");
+        book.metadata.authors.clear();
+        book.metadata.series.clear();
+        book.metadata.series_index = "3".into();
+        assert_eq!(byline(&book), "");
+    }
+}

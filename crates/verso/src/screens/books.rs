@@ -24,13 +24,16 @@ use crate::screens::update::{OfferEvent, OfferSheet, UpdateScreen};
 use crate::screens::{
     Action, EventCx, RelayoutState, SEARCH_DEBOUNCE, Screen, SleepArt, TopDrawerBook, TopDrawerBookAction,
 };
-use crate::store::{BookState, FolderPreview, SleepOrder, SleepShow, Store, navigation::Writer as NavigationWriter};
+use crate::store::{
+    BookState, FolderPreview, LibraryView, SleepOrder, SleepShow, Store,
+    navigation::{Choices, Writer as NavigationWriter},
+};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{
-    Button, ButtonKind, Grid, GridEvent, IconButton, Keyboard, MenuEvent, Pager, PagerEvent, PopupMenu, Sheet, Slider,
-    SliderEvent, TextField,
+    Button, ButtonKind, Grid, GridEvent, IconButton, Keyboard, MenuEvent, Pager, PagerEvent, PopupMenu, Segmented,
+    Sheet, Slider, SliderEvent, TextField,
 };
 use crate::update::Job;
 use std::collections::{HashMap, HashSet};
@@ -41,9 +44,11 @@ use verso_update::check::Offer;
 
 mod folder_tile;
 mod moving;
+mod rows;
 mod selection;
 mod thumbnails;
 use moving::{Carry, ClashSheet, PasteEnd};
+use rows::library_grid;
 use selection::Selection;
 use thumbnails::{CoverSpec, Fit, Thumbnails};
 
@@ -197,14 +202,16 @@ pub struct Books {
     sort: Sort,
     /// Series numbers on covers (Settings → Library).
     series_badges: bool,
+    /// Tiles or rows in Library and Search, chosen in the sort menu.
+    view: LibraryView,
     /// Every book's key in `sort`; cleared with preview picks.
     sort_keys: sort::Keys,
     folders: Vec<PathBuf>,
     navigation: Navigation,
     /// Navigation changed since it was last sent to the writer; see `persist_navigation`.
     navigation_unsaved: bool,
-    /// Sort changed since it was last sent to the writer; see `persist_navigation`.
-    sort_unsaved: bool,
+    /// Sort or view changed since they were last sent to the writer; see `persist_navigation`.
+    choices_unsaved: bool,
     navigation_writer: NavigationWriter,
     navigation_error: Option<String>,
     home_action: IconButton,
@@ -418,11 +425,12 @@ impl Books {
             folder_preview: settings.folder_preview,
             sort: settings.library_sort,
             series_badges: settings.series_badges,
+            view: settings.library_view,
             sort_keys: sort::Keys::default(),
             folders: Vec::new(),
             navigation,
             navigation_unsaved: false,
-            sort_unsaved: false,
+            choices_unsaved: false,
             navigation_writer,
             navigation_error: None,
             home_action,
@@ -709,8 +717,6 @@ impl Books {
         let width = self.screen.w - 2 * t.margin;
         let pager_w = Pager::compact_width(t);
         let pager_h = t.mm(4.1);
-        let (cols, rows) = library_grid_dims(self.screen, t);
-        let (gap_x, gap_y) = library_grid_gaps(cols, t);
         let grid_bottom = self.screen.bottom() - t.margin;
         if let Some(search) = &mut self.search {
             search.all.kind = if search.scope == Scope::All { ButtonKind::Primary } else { ButtonKind::Secondary };
@@ -736,8 +742,8 @@ impl Books {
             };
             let header_h = t.mm(7.0);
             let grid_top = header_y + header_h + t.mm(1.8);
-            self.grid = Grid::new(self.books.len(), cols, rows);
-            self.grid.place(Rect::new(t.margin, grid_top, width, (grid_bottom - grid_top).max(t.target)), gap_x, gap_y);
+            let area = Rect::new(t.margin, grid_top, width, (grid_bottom - grid_top).max(t.target));
+            self.grid = library_grid(self.screen, area, self.books.len(), self.view, false, t);
             self.pager.set(self.pager.page, self.grid.paging().pages());
             self.grid.page = self.pager.page;
             search.page = self.pager.page;
@@ -758,7 +764,7 @@ impl Books {
             let header_y = t.top_bar + t.mm(LIBRARY_HEADER_TOP_MM);
             let back_cy = header_y + t.mm(3.6);
             let controls_cy = header_y + t.mm(5.7);
-            self.grid = self.browsing_grid(self.folders.len() + self.books.len(), t);
+            self.grid = self.browsing_grid(self.folders.len() + self.books.len(), self.folders_only(), t);
             self.pager.set(self.pager.page, self.grid.paging().pages());
             self.grid.page = self.pager.page;
             let pager_rect =
@@ -885,7 +891,12 @@ impl Books {
         self.prioritize();
     }
     /// Covers of visible books come first, then those of visible previews.
+    /// List shows neither.
     fn prioritize(&mut self) {
+        if self.list() {
+            self.library.prioritize(Vec::new());
+            return;
+        }
         self.pick_previews();
         let mut ids: Vec<_> = self.continue_id.iter().cloned().collect();
         ids.extend(self.grid.cells().iter().filter_map(|(i, _)| self.grid_book(*i)).map(|b| b.id.clone()));
@@ -973,20 +984,18 @@ impl Books {
         let mut seen = HashSet::new();
         self.folders.iter().map(|p| collections::name(p)).filter(|name| !seen.insert(name.clone())).collect()
     }
-    /// Browsing grid layout (outside search) for `count` items.
+    /// Browsing grid layout (outside search) for `count` items, in rows of
+    /// one line when the view holds only folders (List).
     /// Shared by `refresh` and Home's off-thread warm-up so prefetched cover
     /// sizes match the browsing grid pixel-for-pixel.
-    fn browsing_grid(&self, count: usize, t: &Theme) -> Grid {
-        Self::browsing_grid_for(self.screen, count, t)
+    fn browsing_grid(&self, count: usize, folders_only: bool, t: &Theme) -> Grid {
+        Self::browsing_grid_for(self.screen, count, self.view, folders_only, t)
     }
-    fn browsing_grid_for(screen: Rect, count: usize, t: &Theme) -> Grid {
+    fn browsing_grid_for(screen: Rect, count: usize, view: LibraryView, folders_only: bool, t: &Theme) -> Grid {
         let top = t.top_bar + t.mm(LIBRARY_HEADER_TOP_MM) + t.mm(LIBRARY_HEADER_H_MM) + t.mm(LIBRARY_HEADER_GAP_MM);
         let bottom = screen.bottom() - t.margin;
-        let (cols, rows) = library_grid_dims(screen, t);
-        let (gap_x, gap_y) = library_grid_gaps(cols, t);
-        let mut grid = Grid::new(count, cols, rows);
-        grid.place(Rect::new(t.margin, top, screen.w - 2 * t.margin, (bottom - top).max(t.target)), gap_x, gap_y);
-        grid
+        let area = Rect::new(t.margin, top, screen.w - 2 * t.margin, (bottom - top).max(t.target));
+        library_grid(screen, area, count, view, folders_only, t)
     }
     /// A book's cover in grid cell `cell`. Every cell's cover has the size
     /// of the narrowest cell's, so a page draws one tile thumbnail size.
@@ -1029,7 +1038,7 @@ impl Books {
     /// The covers on the pages either side of the current one, next page
     /// first, for the prefetcher to decode while this one is on screen.
     fn neighbour_covers(&self, t: &Theme) -> Vec<CoverSpec> {
-        if self.is_home() {
+        if self.is_home() || self.list() {
             return Vec::new();
         }
         let page = self.grid.page;
@@ -1089,16 +1098,16 @@ impl Books {
         {
             self.navigation_failed(anyhow::anyhow!("Couldn't save library navigation: {e:#}"));
         }
-        if std::mem::take(&mut self.sort_unsaved)
-            && let Err(e) = self.navigation_writer.save_sort(self.sort)
+        if std::mem::take(&mut self.choices_unsaved)
+            && let Err(e) = self.navigation_writer.save_choices(Choices { sort: self.sort, view: self.view })
         {
-            self.navigation_failed(anyhow::anyhow!("Couldn't save the sort: {e:#}"));
+            self.navigation_failed(anyhow::anyhow!("Couldn't save the sort and view: {e:#}"));
         }
     }
-    /// Advances `settings_seen` past our own completed background sort writes
-    /// so they don't look like external edits and trigger `prelayout_due`.
+    /// Advances `settings_seen` past our own completed background sort and
+    /// view writes so they don't look like external edits and trigger `prelayout_due`.
     fn drain_sort_saves(&mut self) {
-        for (before, after) in self.navigation_writer.sort_saves() {
+        for (before, after) in self.navigation_writer.choice_saves() {
             if before == self.settings_seen {
                 self.settings_seen = after;
             }
@@ -1120,7 +1129,8 @@ impl Books {
         self.navigation_error = Some(format!("{e:#}"));
     }
     /// Flashes only the browsing grid (covering its previous and current bounds)
-    /// so the top bar, tabs and other chrome stay steady.
+    /// so the top bar, tabs and other chrome stay steady. Rows of text in List
+    /// have no pictures to clean and take `Ui`.
     fn refresh_grid(&self, cx: &mut EventCx, previous: Rect) {
         let current = self.grid.rect();
         let rect = match (previous.w > 0 && previous.h > 0, current.w > 0 && current.h > 0) {
@@ -1132,7 +1142,7 @@ impl Books {
                 return;
             }
         };
-        cx.refresh(rect, RefreshMode::Clean);
+        cx.refresh(rect, if self.list() { RefreshMode::Ui } else { RefreshMode::Clean });
     }
     /// Shows another page of the browsing grid: arrows, swipes and the page jump.
     fn go_to_page(&mut self, page: usize, cx: &mut EventCx) {
@@ -1157,7 +1167,10 @@ impl Books {
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
         // Compact rows: five short words don't need full-height rows.
         let anchor = Point::new(button.center().x, button.bottom());
-        let mut menu = PopupMenu::open_with_row(items, anchor, area, t, t.mm(SORT_ROW_MM));
+        let view =
+            Segmented::texts(&["Tiles", "List"], LibraryView::ALL.iter().position(|&v| v == self.view).unwrap_or(0));
+        let choice = Some(("View".to_owned(), view));
+        let mut menu = PopupMenu::open_with_choice(items, anchor, area, t, t.mm(SORT_ROW_MM), choice);
         menu.set_checked(Sort::ALL.iter().position(|&s| s == self.sort));
         self.sort_menu = Some(menu);
     }
@@ -1170,7 +1183,7 @@ impl Books {
         }
         log::info!("library sort: {sort:?}");
         self.sort = sort;
-        self.sort_unsaved = true;
+        self.choices_unsaved = true;
         self.warm_seq = self.warm_seq.wrapping_add(1);
         let previous = self.grid.rect();
         self.pager.page = 0;
@@ -1180,6 +1193,33 @@ impl Books {
         }
         self.refresh(cx.theme);
         self.refresh_grid(cx, previous);
+    }
+    /// Switches Library and Search to `view`; persistence goes to
+    /// `verso-navigation` after the frame presents, like the sort.
+    fn set_view(&mut self, view: LibraryView, cx: &mut EventCx) {
+        if view == self.view {
+            return;
+        }
+        let previous = self.grid.rect();
+        self.switch_view(view, cx.theme);
+        self.choices_unsaved = true;
+        self.refresh_grid(cx, previous);
+    }
+    /// Shows `view` from the page holding the first item on screen now.
+    fn switch_view(&mut self, view: LibraryView, t: &Theme) {
+        log::info!("library view: {view:?}");
+        let first = self.grid.page * self.grid.paging().per_page;
+        self.view = view;
+        self.warm_seq = self.warm_seq.wrapping_add(1);
+        if self.is_home() {
+            self.warm_due = true;
+            return;
+        }
+        self.refresh(t);
+        self.pager.set(first / self.grid.paging().per_page.max(1), self.pager.pages);
+        self.grid.page = self.pager.page;
+        self.save_navigation();
+        self.prioritize();
     }
     fn open_library(&mut self, cx: &mut EventCx) {
         self.end_selection(cx);
@@ -1251,10 +1291,17 @@ impl Books {
                 self.refresh_grid(cx, self.grid.rect());
             }
         }
+        if settings.library_view != self.view {
+            self.choices_unsaved = false;
+            self.switch_view(settings.library_view, cx.theme);
+            if !self.is_home() {
+                cx.refresh(self.screen, RefreshMode::Clean);
+            }
+        }
         if settings.library_sort != self.sort {
             log::info!("library sort: {:?}", settings.library_sort);
             self.sort = settings.library_sort;
-            self.sort_unsaved = false;
+            self.choices_unsaved = false;
             self.warm_seq = self.warm_seq.wrapping_add(1);
             self.pager.page = 0;
             if !self.navigation.folder_pages.is_empty() {
@@ -1677,12 +1724,14 @@ impl Books {
         self.warm_seq = self.warm_seq.wrapping_add(1);
         self.warm_touched.clear();
         self.opened_touched = false;
-        let per_page = self.browsing_grid(0, t).paging().per_page;
+        let per_page = self.browsing_grid(0, false, t).paging().per_page;
+        // List picks no previews; the warm-up still loads reading states.
+        let list = self.view == LibraryView::List;
         self.library.warm(WarmRequest {
             seq: self.warm_seq,
             navigation: self.navigation.clone(),
             per_page,
-            folder_preview: self.folder_preview,
+            folder_preview: if list { FolderPreview::Icon } else { self.folder_preview },
             need_states: !self.states_loaded,
             known_ranks: self.previews.ranks(),
             sort: self.sort,
@@ -1732,7 +1781,10 @@ impl Books {
     /// Converts the worker's single-page `WarmTile`s into `CoverSpec`s using
     /// the exact same grid and tile geometry as `page_covers`.
     fn warm_covers(&self, warm: &WarmResult, t: &Theme) -> Vec<CoverSpec> {
-        let grid = self.browsing_grid(warm.total_items, t);
+        if self.view == LibraryView::List {
+            return Vec::new();
+        }
+        let grid = self.browsing_grid(warm.total_items, false, t);
         let mut specs = Vec::new();
         let mut add = |id: &str, cover: &Cover, rect: Rect, fit: Fit| {
             if let Cover::Ready(key) = cover {
@@ -3154,6 +3206,10 @@ impl Screen for Books {
         }
         let shared_names = self.shared_names();
         for (i, cell) in self.grid.cells() {
+            if self.list() {
+                self.draw_row(cx, i, cell, &shared_names);
+                continue;
+            }
             if let Some(path) = self.folders.get(i) {
                 let folder = &self.collections.folders[path];
                 let name = collections::name(path);
@@ -3523,8 +3579,10 @@ impl Screen for Books {
             let event = menu.on_gesture(&g, cx.theme);
             if let Some(event) = event {
                 self.sort_menu = None;
-                if let MenuEvent::Chosen(i) = event {
-                    self.set_sort(Sort::ALL[i], cx);
+                match event {
+                    MenuEvent::Chosen(i) => self.set_sort(Sort::ALL[i], cx),
+                    MenuEvent::Switched(i) => self.set_view(LibraryView::ALL[i], cx),
+                    MenuEvent::Dismissed => {}
                 }
                 cx.redraw();
             } else if menu.is_pressed() != before {
@@ -4284,7 +4342,7 @@ mod tests {
             let screen = Rect::new(0, 0, w, h);
             assert_eq!(library_grid_dims(screen, &t), want, "{w}x{h} @ {dpi}");
             // Covers stay about the Paperwhite's size: never tiny, never huge.
-            let grid = Books::browsing_grid_for(screen, 12, &t);
+            let grid = Books::browsing_grid_for(screen, 12, LibraryView::Tiles, false, &t);
             let cover = grid_cover_rect(&grid, grid.cells()[0].1, &t);
             let cover_mm = cover.w as f32 * 25.4 / t.dpi;
             assert!((12.0..=26.0).contains(&cover_mm), "{w}x{h}: cover {cover_mm} mm wide");
@@ -5220,7 +5278,7 @@ mod tests {
         with_cx(&t, screen, |cx| {
             books.navigate(Some("/books/Fiction/Nested".into()), cx);
             books.set_sort(Sort::Author, cx);
-            assert!(books.sort_unsaved);
+            assert!(books.choices_unsaved);
             assert_eq!(store.settings().library_sort, Sort::Title);
             books.after_present();
             books.navigation_writer.flush().unwrap();
@@ -6249,7 +6307,16 @@ mod tests {
         let back_pos = books.back.rect().center();
         let sort_pos = books.sort_button.rect().center();
         books.open_sort_menu(&t);
-        let author_pos = books.sort_menu.take().unwrap().item_rects(&t)[1].center();
+        let menu = books.sort_menu.take().unwrap();
+        let author_pos = menu.item_rects(&t)[1].center();
+        let choice = menu.choice_rect().unwrap();
+        let list_pos = Point::new(choice.right() - choice.w / 4, choice.center().y);
+        // Back at /books/Fiction, Nested is its only child: the first cell.
+        books.navigation.folder = Some("/books/Fiction".into());
+        books.refresh(&t);
+        let child_pos = books.grid.cells()[0].1.center();
+        books.navigation.folder = Some("/books/Fiction/Nested".into());
+        books.refresh(&t);
         let mut app = crate::app::App::new(&paperwhite(), t.clone(), Box::new(books));
         app.frame();
 
@@ -6291,6 +6358,27 @@ mod tests {
         assert_eq!(updates.last().map(|u| u.mode), Some(RefreshMode::Clean));
         assert!(cleans[0].rect.y >= t.top_bar, "folder flash must stay below top bar: {cleans:?}");
         assert!(updates.iter().all(|u| u.rect.y >= t.top_bar), "folder navigation must not touch top bar: {updates:?}");
+
+        // In List, from the sort menu's View, rows of text page with Ui:
+        // no flash anywhere.
+        app.on_gesture(Gesture::Down(child_pos));
+        app.on_gesture(Gesture::Tap(child_pos));
+        app.frame();
+        app.on_gesture(Gesture::Down(sort_pos));
+        app.on_gesture(Gesture::Tap(sort_pos));
+        app.frame();
+        app.on_gesture(Gesture::Down(list_pos));
+        app.on_gesture(Gesture::Tap(list_pos));
+        app.frame();
+        app.on_gesture(Gesture::Down(next_pos));
+        app.on_gesture(Gesture::Tap(next_pos));
+        let updates = app.frame();
+        assert!(updates.iter().all(|u| u.mode <= RefreshMode::Ui), "List pages without a flash: {updates:?}");
+        let grid_origin = (grid_rect.x, grid_rect.y);
+        assert!(
+            updates.iter().any(|u| u.mode == RefreshMode::Ui && (u.rect.x, u.rect.y) == grid_origin),
+            "{updates:?}"
+        );
 
         drop(app);
         std::fs::remove_dir_all(root)?;
@@ -6538,6 +6626,64 @@ mod tests {
         books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         assert!(books.thumbnails.failed.is_empty());
         std::fs::rename(&moved, &covers)?;
+        drop(books);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+    #[test]
+    fn list_view_keeps_the_first_item_sizes_rows_by_content_and_loads_no_covers() -> anyhow::Result<()> {
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1272, 1696);
+        let shows = |books: &Books, item: usize| books.grid.cells().iter().any(|(i, _)| *i == item);
+        let row_h = |books: &Books| books.grid.base_cell_size().1;
+        let (store, root) = collection_fixture("list-view")?;
+        let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
+        with_cx(&t, screen, |cx| {
+            books.navigate(Some("/books/Fiction/Nested".into()), cx);
+            books.go_to_page(1, cx);
+            // Switching either way shows the page holding the first item on screen.
+            for view in [LibraryView::List, LibraryView::Tiles, LibraryView::List] {
+                let first = books.grid.cells()[0].0;
+                books.set_view(view, cx);
+                assert!(shows(&books, first), "{view:?} shows item {first}");
+                assert_eq!(books.navigation.page(), books.grid.page);
+            }
+            // Books get two-line rows; a view of only folders one-line rows.
+            assert_eq!(row_h(&books), t.mm(11.0));
+            books.navigate(None, cx);
+            assert!(books.folders_only());
+            assert_eq!(row_h(&books), t.mm(7.0));
+        });
+        drop(books);
+        std::fs::remove_dir_all(root)?;
+
+        // Folders with art and books with covers: List picks no previews and
+        // decodes, prefetches or warms no cover.
+        let (store, root) = preview_fixture("list-view")?;
+        store.update_settings(|s| s.library_view = LibraryView::List)?;
+        let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
+        let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
+        for folder in [None, Some("/books/F00")] {
+            with_cx(&t, screen, |cx| books.navigate(folder.map(PathBuf::from), cx));
+            books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+            assert!(books.previews.get(std::path::Path::new("/books/F00")).is_none(), "{folder:?}");
+            assert!(books.thumbnails.images.is_empty() && books.thumbnails.requests.is_empty(), "{folder:?}");
+            assert!(books.neighbour_covers(&t).is_empty(), "{folder:?}");
+        }
+        let book = &books.books[0];
+        let warm = WarmResult {
+            seq: books.warm_seq,
+            page: 0,
+            total_items: 1,
+            tiles: vec![WarmTile::Book { id: book.id.clone(), cover: book.cover.clone() }],
+            states: None,
+            states_complete: false,
+            opened_ranks: None,
+            reads: 0,
+            listed: false,
+            elapsed: std::time::Duration::ZERO,
+        };
+        assert!(books.warm_covers(&warm, &t).is_empty());
         drop(books);
         std::fs::remove_dir_all(root)?;
         Ok(())

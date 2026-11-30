@@ -106,6 +106,14 @@ def grid_cell_center(size, dpi, col, row, search=False):
     return margin + col * (cell_w + gap_x) + cell_w // 2, grid_top + row * (cell_h + gap_y) + cell_h // 2
 
 
+def library_sort_center(size, dpi):
+    """The sort button in the header of a Library folder that fits one page
+    (with more, the pager pushes it and New folder left)."""
+    w, _ = size
+    margin, target, icon = mm(5.0, dpi), mm(9.0, dpi), mm(5.0, dpi)
+    return w - margin - icon // 2 - target, mm(13.0, dpi) + mm(2.2, dpi) + mm(5.7, dpi)
+
+
 def _exit_cx(w, dpi):
     return w - mm(5.0, dpi) - mm(5.0, dpi) // 2, mm(10.0 if w < mm(100.0, dpi) else 10.5, dpi)
 
@@ -177,6 +185,40 @@ def books(folder, *fixtures):
     for name in fixtures:
         shutil.copyfile(FIXTURES / name, folder / name)
     return folder
+
+
+def epub(path, title, author='Verso', series=None, index=None):
+    """A small original text-only EPUB with the given metadata (Calibre's
+    series fields when `series` is set)."""
+    from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+    from xml.sax.saxutils import escape
+    path.parent.mkdir(parents=True, exist_ok=True)
+    meta = (f'<dc:title>{escape(title)}</dc:title><dc:creator>{escape(author)}</dc:creator>'
+            f'<dc:language>en</dc:language><dc:identifier id="id">verso-{abs(hash((title, author)))}</dc:identifier>')
+    if series:
+        meta += f'<meta name="calibre:series" content="{escape(series)}"/>'
+        if index is not None:
+            meta += f'<meta name="calibre:series_index" content="{index}"/>'
+    entries = {
+        'mimetype': b'application/epub+zip',
+        'META-INF/container.xml': b'<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+                                  b'<rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/>'
+                                  b'</rootfiles></container>',
+        'OPS/book.opf': (f'<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">'
+                         f'<metadata xmlns:dc="http://purl.org/dc/elements/1.1/" '
+                         f'xmlns:opf="http://www.idpf.org/2007/opf">{meta}</metadata>'
+                         f'<manifest><item id="text" href="text.xhtml" media-type="application/xhtml+xml"/></manifest>'
+                         f'<spine><itemref idref="text"/></spine></package>').encode(),
+        'OPS/text.xhtml': (f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>{escape(title)}</title></head>'
+                           f'<body><h1>{escape(title)}</h1><p>An original little book for captures.</p></body></html>')
+        .encode(),
+    }
+    with ZipFile(path, 'w') as archive:
+        for name, data in entries.items():
+            info = ZipInfo(name, (2026, 1, 1, 0, 0, 0))
+            info.compress_type = 0 if name == 'mimetype' else ZIP_DEFLATED
+            archive.writestr(info, data)
+    return path
 
 
 def state(path, library=None, settings=None, files=None):

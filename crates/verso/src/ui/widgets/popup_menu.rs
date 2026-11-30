@@ -1,5 +1,6 @@
 //! A small menu that pops up next to what was long-pressed: a white card with
 //! a black border and a flat gray offset. Tap an item, or tap outside to close.
+//! A menu can end with a labelled segmented choice (the sort menu's View).
 
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon};
@@ -7,11 +8,24 @@ use crate::platform::RefreshMode;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
+use crate::ui::widgets::Segmented;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuEvent {
     Chosen(usize),
+    /// Another segment of the choice under the items was tapped.
+    Switched(usize),
     Dismissed,
+}
+
+/// A labelled segmented control in its own row under a menu's items.
+struct Choice {
+    label: String,
+    control: Segmented,
+    /// The row, label and control together.
+    rect: Rect,
+    /// The current touch started on the control.
+    touched: bool,
 }
 
 pub struct PopupMenu {
@@ -26,6 +40,7 @@ pub struct PopupMenu {
     enabled: Vec<bool>,
     /// The current choice, marked with a check at the right.
     checked: Option<usize>,
+    choice: Option<Choice>,
 }
 
 impl PopupMenu {
@@ -44,14 +59,28 @@ impl PopupMenu {
         theme: &Theme,
         row: i32,
     ) -> Self {
+        Self::open_with_choice(items, anchor, screen, theme, row, None)
+    }
+
+    /// [`open_with_row`](Self::open_with_row) with `choice`, a label and
+    /// its segmented control, in a touch-target-high row under the items.
+    pub fn open_with_choice(
+        items: Vec<(Option<Icon>, String)>,
+        anchor: Point,
+        screen: Rect,
+        theme: &Theme,
+        row: i32,
+        choice: Option<(String, Segmented)>,
+    ) -> Self {
         let m = theme.margin;
+        let choice_h = if choice.is_some() { theme.target } else { 0 };
         let gap = theme.mm(2.0);
-        let available_h = screen.h - 2 * m - 2 * theme.mm(1.0);
+        let available_h = screen.h - 2 * m - 2 * theme.mm(1.0) - choice_h;
         let columns = if available_h / (items.len().max(1) as i32) < theme.target { 2 } else { 1 };
         let rows = items.len().max(1).div_ceil(columns);
         let w = theme.mm(70.0 * columns as f32).min(screen.w - 2 * m);
         let row_h = row.min(available_h / rows as i32);
-        let h = row_h * rows as i32 + 2 * theme.mm(1.0);
+        let h = row_h * rows as i32 + 2 * theme.mm(1.0) + choice_h;
         let centered = (anchor.x - w / 2).clamp(screen.x + m, screen.right() - m - w);
         let (below, above) = (anchor.y + gap, anchor.y - gap - h);
         let (x, y) = if below + h <= screen.bottom() - m {
@@ -65,6 +94,13 @@ impl PopupMenu {
             (x.clamp(screen.x + m, screen.right() - m - w), y)
         };
         let enabled = vec![true; items.len()];
+        let choice = choice.map(|(label, mut control)| {
+            let rect = Rect::new(x + theme.border, y + h - theme.mm(1.0) - choice_h, w - 2 * theme.border, choice_h);
+            let inner = rect.inset_xy(theme.mm(4.0) - theme.border, theme.mm(1.0));
+            let control_w = inner.w * 3 / 5;
+            control.place(Rect::new(inner.right() - control_w, inner.y, control_w, inner.h));
+            Choice { label, control, rect, touched: false }
+        });
         Self {
             items,
             rect: Rect::new(x, y, w, h),
@@ -75,6 +111,7 @@ impl PopupMenu {
             outside: false,
             enabled,
             checked: None,
+            choice,
         }
     }
 
@@ -136,15 +173,27 @@ impl PopupMenu {
             .collect()
     }
 
+    /// The segmented control's rect, if the menu has a choice.
+    pub fn choice_rect(&self) -> Option<Rect> {
+        self.choice.as_ref().map(|c| c.control.rect())
+    }
+
     pub fn on_gesture(&mut self, g: &Gesture, theme: &Theme) -> Option<MenuEvent> {
         let rects = self.item_rects(theme);
         if let Gesture::Down(p) = *g {
             self.outside = !self.rect.contains(p);
             self.pressed = rects.iter().position(|r| r.contains(p));
+            if let Some(choice) = &mut self.choice {
+                choice.touched = choice.rect.contains(p);
+            }
         }
         if self.outside {
             // Any touch that starts outside closes the menu when it ends.
             return g.ends_touch().then_some(MenuEvent::Dismissed);
+        }
+        if let Some(choice) = self.choice.as_mut().filter(|c| c.touched) {
+            choice.touched = !g.ends_touch();
+            return choice.control.on_gesture(g).map(MenuEvent::Switched);
         }
         let i = self.pressed?;
         if !self.enabled[i] {
@@ -204,6 +253,13 @@ impl PopupMenu {
             }
             let text = Rect::new(text_x, ir.y, right - text_x, ir.h);
             cx.line(&item.1, t.body.gray(fg), text, HAlign::Left);
+        }
+        if let Some(choice) = &self.choice {
+            let c = choice.rect;
+            cx.hline(c.y, c.x, c.right(), t.hairline, crate::ui::theme::LINE);
+            let label = Rect::new(c.x + t.mm(4.0) - t.border, c.y, choice.control.rect().x - c.x, c.h);
+            cx.line(&choice.label, t.body, label, HAlign::Left);
+            choice.control.draw(cx);
         }
     }
 }
@@ -268,6 +324,31 @@ mod tests {
         let second = m.item_rects(&theme)[1].center();
         m.on_gesture(&Gesture::Down(second), &theme);
         assert_eq!(m.on_gesture(&Gesture::Tap(second), &theme), Some(MenuEvent::Chosen(1)));
+    }
+
+    #[test]
+    fn a_choice_under_the_items_switches_without_choosing_an_item() {
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1272, 1696);
+        let items = vec![(None, "A".to_string()); 3];
+        let choice = Segmented::texts(&["Tiles", "List"], 0);
+        let mut m = PopupMenu::open_with_choice(
+            items,
+            Point::new(600, 400),
+            screen,
+            &t,
+            t.mm(6.0),
+            Some(("View".into(), choice)),
+        );
+        let control = m.choice_rect().unwrap();
+        let last = m.item_rects(&t)[2];
+        assert!(control.y >= last.bottom() && control.bottom() <= m.rect().bottom(), "under the items, in the card");
+        let list = Point::new(control.right() - control.w / 4, control.center().y);
+        m.on_gesture(&Gesture::Down(list), &t);
+        assert_eq!(m.on_gesture(&Gesture::Tap(list), &t), Some(MenuEvent::Switched(1)));
+        let a = m.item_rects(&t)[0].center();
+        m.on_gesture(&Gesture::Down(a), &t);
+        assert_eq!(m.on_gesture(&Gesture::Tap(a), &t), Some(MenuEvent::Chosen(0)), "items still choose");
     }
 
     #[test]
