@@ -101,6 +101,19 @@ pub enum Orientation {
     LandscapeFlipped,
 }
 
+/// An edge of the screen as the reader sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+impl Edge {
+    pub const ALL: [Self; 4] = [Self::Top, Self::Right, Self::Bottom, Self::Left];
+}
+
 impl Orientation {
     #[cfg(test)]
     pub const ALL: [Self; 4] = [Self::Portrait, Self::Landscape, Self::PortraitFlipped, Self::LandscapeFlipped];
@@ -114,22 +127,28 @@ impl Orientation {
         matches!(self, Self::PortraitFlipped | Self::LandscapeFlipped)
     }
 
-    /// This orientation's landscape or portrait counterpart, on the same
-    /// flipped side.
-    pub fn with_landscape(self, landscape: bool) -> Self {
-        Self::from_parts(landscape, self.is_flipped())
-    }
-
-    pub fn with_flipped(self, flipped: bool) -> Self {
-        Self::from_parts(self.is_landscape(), flipped)
-    }
-
-    fn from_parts(landscape: bool, flipped: bool) -> Self {
-        match (landscape, flipped) {
-            (false, false) => Self::Portrait,
-            (true, false) => Self::Landscape,
-            (false, true) => Self::PortraitFlipped,
-            (true, true) => Self::LandscapeFlipped,
+    /// The orientation in which `edge` of this one's canvas, as the reader
+    /// sees it now, becomes the top. From `Portrait`, the left edge gives
+    /// `Landscape` (the device turned clockwise).
+    pub fn with_top(self, edge: Edge) -> Self {
+        // Quarter turns clockwise, for both.
+        let turns = |o| match o {
+            Self::Portrait => 0,
+            Self::Landscape => 1,
+            Self::PortraitFlipped => 2,
+            Self::LandscapeFlipped => 3,
+        };
+        let by = match edge {
+            Edge::Top => 0,
+            Edge::Left => 1,
+            Edge::Bottom => 2,
+            Edge::Right => 3,
+        };
+        match (turns(self) + by) % 4 {
+            0 => Self::Portrait,
+            1 => Self::Landscape,
+            2 => Self::PortraitFlipped,
+            _ => Self::LandscapeFlipped,
         }
     }
 
@@ -568,11 +587,21 @@ mod tests {
     }
 
     #[test]
-    fn orientation_parts_and_panel_rects_round_trip() {
+    fn with_top_turns_the_tapped_edge_to_the_top() {
+        use Orientation::*;
+        assert_eq!(Portrait.with_top(Edge::Left), Landscape);
+        assert_eq!(Portrait.with_top(Edge::Right), LandscapeFlipped);
+        assert_eq!(Portrait.with_top(Edge::Bottom), PortraitFlipped);
         for o in Orientation::ALL {
-            assert_eq!(o.with_landscape(o.is_landscape()).with_flipped(o.is_flipped()), o);
-            assert_eq!(o.with_landscape(!o.is_landscape()).is_flipped(), o.is_flipped(), "{o:?}");
-            assert_eq!(o.with_flipped(!o.is_flipped()).is_landscape(), o.is_landscape(), "{o:?}");
+            assert_eq!(o.with_top(Edge::Top), o);
+            let four = (0..4).fold(o, |o, _| o.with_top(Edge::Right));
+            assert_eq!(four, o, "four right turns come back");
+        }
+    }
+
+    #[test]
+    fn panel_rects_round_trip() {
+        for o in Orientation::ALL {
             let (cw, ch) = o.screen_size(6, 4);
             let (cw, ch) = (cw as i32, ch as i32);
             let r = Rect::new(1, 0, 2, 3);

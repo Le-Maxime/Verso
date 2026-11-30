@@ -5,7 +5,9 @@
 //! its prompts and toasts. It shows the clock, battery, Light and Warmth, and
 //! a grid of tiles: Wi-Fi, Bluetooth, SSH, Dark mode, Orientation, Refresh,
 //! Transfer and Settings. The Bluetooth tile appears once a reading shows the
-//! device has it. Wi-Fi and SSH switch on [`DrawerWorker`]'s thread, so
+//! device has it. The Orientation tile swaps the grid for the rotation panel
+//! (`RotationPicker`) in place, growing the drawer only where the tiles are
+//! shorter than the picker. Wi-Fi and SSH switch on [`DrawerWorker`]'s thread, so
 //! opening the drawer or tapping a tile never waits on `lipc` or the mDNS
 //! responder. Bluetooth switches on a thread of its own: it can take tens of
 //! seconds, and mustn't hold up the others.
@@ -17,13 +19,13 @@ use std::time::{Duration, Instant};
 
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, Weight};
-use crate::platform::{Frontlight, LightRange, Orientation, RefreshMode, Waker, bluetooth, ssh, wifi};
+use crate::platform::{Edge, Frontlight, LightRange, Orientation, RefreshMode, Waker, bluetooth, ssh, wifi};
 use crate::screens::TopDrawerBook;
 use crate::store::Store;
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{IconButton, Slider};
+use crate::ui::widgets::{IconButton, RotationPicker, Slider, rotation_picker};
 
 /// While the server runs and Wi-Fi is on but the SSH address or name isn't
 /// there yet (Wi-Fi still connecting), the status is read again this often,
@@ -53,7 +55,7 @@ pub enum Tile {
 pub enum TileState {
     /// White, black outline: off, or an action.
     Off,
-    /// Solid black: Wi-Fi or Bluetooth on, SSH running, Dark mode on, Landscape.
+    /// Solid black: Wi-Fi or Bluetooth on, SSH running, Dark mode on.
     On,
     /// Light gray with a dashed outline: switching; taps are ignored.
     Pending,
@@ -103,8 +105,13 @@ pub struct DrawerLayout {
     /// Whole slider rows (icon, label, slider, value): Light, then Warmth.
     pub sliders: Vec<Rect>,
     pub tiles: Vec<Rect>,
+    /// Where the rotation panel replaces the tiles: their area, made tall
+    /// enough for the picker (`show_rotation` makes room for it).
+    pub rotation: Rect,
     /// The pill above the bottom edge.
     pub handle: Rect,
+    /// How far `show_rotation` moved the handle down.
+    shifted: i32,
 }
 
 impl DrawerLayout {
@@ -157,6 +164,7 @@ impl DrawerLayout {
             y += t.hairline;
         }
         y += t.mm(if wide { 1.7 } else { 2.0 });
+        let tiles_top = y;
         let tile_h = t.mm(13.4);
         let per_row = tile_columns(t, content_w, tiles);
         let mut rects = Vec::with_capacity(tiles);
@@ -177,6 +185,7 @@ impl DrawerLayout {
                 y += t.mm(2.0);
             }
         }
+        let rotation = Rect::new(status.x, tiles_top, content_w, (y - tiles_top).max(RotationPicker::size(t).1));
         y += t.mm(if wide { 1.9 } else { 2.2 });
         let handle_w = t.mm(12.2);
         let handle = Rect::new(screen.x + (screen.w - handle_w) / 2, y, handle_w, t.mm(0.8).max(2));
@@ -188,8 +197,46 @@ impl DrawerLayout {
             dividers,
             sliders: rows,
             tiles: rects,
+            rotation,
             handle,
+            shifted: 0,
         }
+    }
+
+    /// Moves the handle and the bottom edge down (`open`) or back up, by how
+    /// much the rotation panel is taller than the tiles (landscape's single
+    /// row; nothing in portrait).
+    pub fn show_rotation(&mut self, open: bool, screen: Rect) {
+        let tiles_bottom = self.tiles.iter().map(|r| r.bottom()).max().unwrap_or(self.rotation.y);
+        let want = if open { (self.rotation.bottom() - tiles_bottom).max(0) } else { 0 };
+        let delta = want - self.shifted;
+        self.shifted = want;
+        self.handle.y += delta;
+        self.panel.h = (self.panel.h + delta).min(screen.bottom() - self.panel.y);
+    }
+}
+
+/// The rotation panel, in place of the tiles while open: a back arrow and
+/// title, the hint below them, and the picker.
+struct RotationPanel {
+    back: IconButton,
+    title: Rect,
+    hint: Rect,
+    picker: RotationPicker,
+}
+
+impl RotationPanel {
+    fn new(t: &Theme, area: Rect, orientation: Orientation) -> Self {
+        let (w, h) = RotationPicker::size(t);
+        let mut picker = RotationPicker::new(orientation);
+        picker.place(Point::new(area.x + (area.w - w) / 2, area.y + (area.h - h) / 2), t);
+        let mut back = IconButton::new(Icon::ArrowLeft);
+        back.place_at(Point::new(area.x + t.target / 2 - t.mm(2.0), area.y + t.target / 2), t);
+        let text_right = picker.rect().x - t.mm(2.0);
+        let title_x = area.x + t.target - t.mm(1.0);
+        let title = Rect::new(title_x, area.y, text_right - title_x, t.target);
+        let hint = Rect::new(area.x, title.bottom() + t.mm(1.0), text_right - area.x, 0);
+        Self { back, title, hint, picker }
     }
 }
 
@@ -606,6 +653,10 @@ pub struct TopDrawer {
     /// The sliders' top step on this model.
     range: LightRange,
     tiles: Vec<(Tile, Press)>,
+    /// The rotation panel, placed with the rest and shown in place of the
+    /// tiles while `rotation_open`. The drawer always opens on the tiles.
+    rotation: RotationPanel,
+    rotation_open: bool,
     net: NetState,
     clock: Option<String>,
     clock_due: Instant,
@@ -640,6 +691,8 @@ impl TopDrawer {
             light: None,
             warmth: None,
             tiles: Vec::new(),
+            rotation: RotationPanel::new(t, Rect::default(), orientation),
+            rotation_open: false,
             net,
             clock: None,
             clock_due: now,
@@ -666,8 +719,9 @@ impl TopDrawer {
     }
 
     /// Snapshot of visible control state that `on_gesture` can change without
-    /// emitting an event (pressed header buttons or non-pending tiles).
-    pub(crate) fn visual_state(&self) -> (bool, bool, u32) {
+    /// emitting an event (pressed header buttons or non-pending tiles, and
+    /// the rotation panel: open, its back arrow or an arrow pressed).
+    pub(crate) fn visual_state(&self) -> (bool, bool, u32, Option<(bool, Option<Edge>)>) {
         let back = self.back.as_ref().is_some_and(IconButton::is_pressed);
         let search = self.search.as_ref().is_some_and(IconButton::is_pressed);
         let mut tiles = 0u32;
@@ -676,7 +730,19 @@ impl TopDrawer {
                 tiles |= 1 << i;
             }
         }
-        (back, search, tiles)
+        let r = &self.rotation;
+        let rotation = self.rotation_open.then(|| (r.back.is_pressed(), r.picker.pressed()));
+        (back, search, tiles, rotation)
+    }
+
+    #[cfg(test)]
+    pub fn rotation_arrow(&self, edge: Edge) -> Option<Rect> {
+        self.rotation_open.then(|| self.rotation.picker.arrow_rect(edge))
+    }
+
+    #[cfg(test)]
+    pub fn rotation_back(&self) -> Option<Rect> {
+        self.rotation_open.then(|| self.rotation.back.rect())
     }
 
     #[cfg(test)]
@@ -747,6 +813,8 @@ impl TopDrawer {
             self.search = None;
         }
         self.tiles = kinds.into_iter().map(|k| (k, Press::default())).collect();
+        self.layout.show_rotation(self.rotation_open, self.screen);
+        self.rotation = RotationPanel::new(t, self.layout.rotation, self.orientation);
         let wide = self.screen.w > self.screen.h;
         let rows = self.layout.sliders.clone();
         for (slider, row) in [&mut self.light, &mut self.warmth].into_iter().zip(rows) {
@@ -872,12 +940,8 @@ impl TopDrawer {
                 (state, Icon::Moon, "Dark mode", sub.to_owned())
             }
             Tile::Orientation => {
-                let (state, icon, name) = match self.orientation.is_landscape() {
-                    false => (TileState::Off, Icon::Portrait, "Portrait"),
-                    true => (TileState::On, Icon::Landscape, "Landscape"),
-                };
-                let sub = if self.orientation.is_flipped() { format!("{name} · flipped") } else { name.to_owned() };
-                (state, icon, "Orientation", sub)
+                let icon = if self.orientation.is_landscape() { Icon::Landscape } else { Icon::Portrait };
+                (TileState::Off, icon, "Orientation", orientation_name(self.orientation, false).to_owned())
             }
             Tile::Refresh => (TileState::Off, Icon::Refresh, "Refresh", "Clear screen".to_owned()),
             Tile::Transfer if narrow => (TileState::Off, Icon::Transfer, "Transfer", "Web app".to_owned()),
@@ -929,6 +993,14 @@ impl TopDrawer {
         {
             return Some(DrawerEvent::Search);
         }
+        if self.rotation_open {
+            if self.rotation.back.on_gesture(g) {
+                self.rotation_open = false;
+                self.layout.show_rotation(false, self.screen);
+                return None;
+            }
+            return self.rotation.picker.on_gesture(g).map(DrawerEvent::Orientation);
+        }
         let mut tapped = None;
         for (i, (tile, press)) in self.tiles.iter_mut().enumerate() {
             let area = self.layout.tiles.get(i).copied().unwrap_or_default();
@@ -939,7 +1011,7 @@ impl TopDrawer {
         self.activate(tapped?)
     }
 
-    fn activate(&self, tile: Tile) -> Option<DrawerEvent> {
+    fn activate(&mut self, tile: Tile) -> Option<DrawerEvent> {
         let net = &self.net;
         match tile {
             Tile::Wifi if net.wifi_pending.is_some() => None,
@@ -960,7 +1032,9 @@ impl TopDrawer {
             Tile::Ssh => Some(DrawerEvent::Ssh(!net.ssh.running)),
             Tile::DarkMode => Some(DrawerEvent::DarkMode(!self.dark)),
             Tile::Orientation => {
-                Some(DrawerEvent::Orientation(self.orientation.with_landscape(!self.orientation.is_landscape())))
+                self.rotation_open = true;
+                self.layout.show_rotation(true, self.screen);
+                None
             }
             Tile::Refresh => Some(DrawerEvent::Refresh),
             Tile::Transfer => Some(DrawerEvent::Transfer),
@@ -983,8 +1057,12 @@ impl TopDrawer {
             cx.fill(Rect::new(self.layout.status.x, y, self.layout.status.w, t.hairline), LINE);
         }
         self.draw_sliders(cx);
-        for i in 0..self.tiles.len() {
-            self.draw_tile(cx, i);
+        if self.rotation_open {
+            self.draw_rotation(cx);
+        } else {
+            for i in 0..self.tiles.len() {
+                self.draw_tile(cx, i);
+            }
         }
         let h = self.layout.handle;
         cx.canvas.fill_rounded_rect(h, h.h as f32 / 2.0, LINE);
@@ -1077,6 +1155,17 @@ impl TopDrawer {
         }
     }
 
+    fn draw_rotation(&self, cx: &mut DrawCx) {
+        let t = cx.theme;
+        let r = &self.rotation;
+        r.back.draw(cx);
+        cx.line("Rotation", t.button, r.title, HAlign::Left);
+        let style = t.small.gray(INK2);
+        let h = cx.text.measure(rotation_picker::HINT, style, Some(r.hint.w as f32)).1.ceil() as i32;
+        cx.paragraph(rotation_picker::HINT, style, Rect { h, ..r.hint }, HAlign::Left);
+        r.picker.draw(cx);
+    }
+
     fn draw_tile(&self, cx: &mut DrawCx, i: usize) {
         let t = cx.theme;
         let (tile, press) = &self.tiles[i];
@@ -1102,9 +1191,8 @@ impl TopDrawer {
         if *tile == Tile::Transfer && cx.text.width(title, title_style) > inner as f32 {
             (title, sub) = ("Transfer", "Web app".to_owned());
         }
-        // Narrow tiles (6" portrait) have no room for "· flipped".
         if *tile == Tile::Orientation && cx.text.width(&sub, sub_style) > inner as f32 {
-            sub.truncate(sub.find(" · ").unwrap_or(sub.len()));
+            sub = orientation_name(self.orientation, true).to_owned();
         }
         let icon_size = t.mm(3.9);
         let gap = t.mm(0.7);
@@ -1121,6 +1209,18 @@ impl TopDrawer {
         if pressed {
             cx.hint(rect, RefreshMode::Fast);
         }
+    }
+}
+
+/// The Orientation tile's subtitle; `short` for narrow tiles (6" portrait).
+fn orientation_name(o: Orientation, short: bool) -> &'static str {
+    match o {
+        Orientation::Portrait => "Portrait",
+        Orientation::Landscape => "Landscape",
+        Orientation::PortraitFlipped if short => "Flipped",
+        Orientation::PortraitFlipped => "Upside down",
+        Orientation::LandscapeFlipped if short => "Left",
+        Orientation::LandscapeFlipped => "Landscape left",
     }
 }
 

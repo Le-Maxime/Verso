@@ -254,13 +254,14 @@ fn tile_states_follow_wifi_ssh_and_orientation() {
     assert_eq!(d.tile_view(Tile::Orientation).0, TileState::Off);
     assert_eq!(d.tile_view(Tile::Orientation).1, Icon::Portrait);
     assert_eq!(d.tile_view(Tile::Orientation).3, "Portrait");
-    d.orientation = Orientation::Landscape;
-    assert_eq!(d.tile_view(Tile::Orientation).0, TileState::On);
-    assert_eq!(d.tile_view(Tile::Orientation).1, Icon::Landscape);
-    assert_eq!(d.tile_view(Tile::Orientation).3, "Landscape");
-    d.orientation = Orientation::PortraitFlipped;
-    assert_eq!(d.tile_view(Tile::Orientation).1, Icon::Portrait);
-    assert_eq!(d.tile_view(Tile::Orientation).3, "Portrait · flipped");
+    for (o, icon, name) in [
+        (Orientation::Landscape, Icon::Landscape, "Landscape"),
+        (Orientation::PortraitFlipped, Icon::Portrait, "Upside down"),
+        (Orientation::LandscapeFlipped, Icon::Landscape, "Landscape left"),
+    ] {
+        d.orientation = o;
+        assert_eq!(d.tile_view(Tile::Orientation), (TileState::Off, icon, "Orientation", name.into()));
+    }
     assert_eq!(d.tile_view(Tile::Refresh).0, TileState::Off);
 }
 
@@ -279,6 +280,39 @@ fn status_strip_names_the_ssh_address_while_it_runs() {
 }
 
 #[test]
+fn orientation_tile_opens_the_rotation_panel_whose_arrows_turn_the_screen() {
+    use crate::platform::Edge;
+    let (t, mut d) = drawer(net(Some(true), false));
+    let tiles = d.rect();
+    assert_eq!(tap_tile(&mut d, Tile::Orientation), None, "opens the panel, no event");
+    let left = d.rotation_arrow(Edge::Left).expect("panel open");
+    assert!(left.w >= t.target && left.h >= t.target);
+    assert_eq!(d.rect(), tiles, "portrait: in the tiles' place");
+    // Tiles don't take taps under the panel; back returns to them.
+    let back = d.rotation_back().unwrap();
+    assert_eq!(tap(&mut d, back.center()), None);
+    assert_eq!(d.rotation_arrow(Edge::Left), None);
+    assert_eq!(tap_tile(&mut d, Tile::Orientation), None);
+    assert_eq!(tap(&mut d, left.center()), Some(DrawerEvent::Orientation(Orientation::Landscape)));
+    // From upside-down landscape, the bottom edge turns it to Landscape.
+    d.orientation = Orientation::LandscapeFlipped;
+    d.place(&t);
+    let bottom = d.rotation_arrow(Edge::Bottom).unwrap();
+    assert_eq!(tap(&mut d, bottom.center()), Some(DrawerEvent::Orientation(Orientation::Landscape)));
+    // Landscape's single row of tiles makes room for the picker, and the
+    // panel ends above the handle.
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1696, 1272);
+    let mut l = DrawerLayout::new(&t, screen, 2, 7, false, false);
+    let closed = l.clone();
+    l.show_rotation(true, screen);
+    assert!(l.rotation.h >= RotationPicker::size(&t).1 && l.rotation.bottom() < l.handle.y);
+    assert!(l.panel.h > closed.panel.h);
+    l.show_rotation(false, screen);
+    assert_eq!(l, closed);
+}
+
+#[test]
 fn tiles_ask_for_their_actions_and_pending_tiles_ignore_taps() {
     let (_, mut d) = drawer(net(Some(false), false));
     assert_eq!(tap_tile(&mut d, Tile::Wifi), Some(DrawerEvent::Wifi(true)));
@@ -286,16 +320,6 @@ fn tiles_ask_for_their_actions_and_pending_tiles_ignore_taps() {
     assert_eq!(tap_tile(&mut d, Tile::DarkMode), Some(DrawerEvent::DarkMode(true)));
     d.dark = true;
     assert_eq!(tap_tile(&mut d, Tile::DarkMode), Some(DrawerEvent::DarkMode(false)));
-    assert_eq!(tap_tile(&mut d, Tile::Orientation), Some(DrawerEvent::Orientation(Orientation::Landscape)));
-    // Switching keeps the upside-down side.
-    for (from, to) in [
-        (Orientation::PortraitFlipped, Orientation::LandscapeFlipped),
-        (Orientation::LandscapeFlipped, Orientation::PortraitFlipped),
-    ] {
-        d.orientation = from;
-        assert_eq!(tap_tile(&mut d, Tile::Orientation), Some(DrawerEvent::Orientation(to)));
-    }
-    d.orientation = Orientation::Portrait;
     assert_eq!(tap_tile(&mut d, Tile::Refresh), Some(DrawerEvent::Refresh));
     assert_eq!(tap_tile(&mut d, Tile::Transfer), Some(DrawerEvent::Transfer));
     assert_eq!(tap_tile(&mut d, Tile::Settings), Some(DrawerEvent::Settings));

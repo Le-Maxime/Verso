@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::clock::LocalDateTime;
 use crate::document::TextShaping;
-use crate::geom::Rect;
+use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon};
 use crate::online::translate::{deepl_tier, parse_deepl_key};
 use crate::platform::{RefreshMode, TextInput, Waker, awake, ssh, wifi};
@@ -25,8 +25,8 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{
-    Button, ButtonKind, IconButton, Keyboard, List, ListEvent, Pager, PagerEvent, Row, Segmented, Sheet, TextField,
-    Toggle, TopBar,
+    Button, ButtonKind, IconButton, Keyboard, List, ListEvent, Pager, PagerEvent, RotationPicker, Row, Segmented,
+    Sheet, TextField, Toggle, TopBar, rotation_picker,
 };
 use crate::update::{self, Job, Updates, whats_new};
 use verso_update::Version;
@@ -284,9 +284,8 @@ pub struct SystemSettings {
     swap: Toggle,
     // Display: one column in portrait; in landscape, orientation and series
     // numbers beside folder previews and dark mode, with refresh below both.
-    orientation: Segmented,
-    /// "Upside down", under orientation: turns either one 180°.
-    flipped: Toggle,
+    /// Orientation: the edge tapped becomes the top.
+    rotation: RotationPicker,
     flash: Segmented,
     previews: Segmented,
     /// "Series numbers on covers", below orientation in landscape or at the bottom in portrait.
@@ -393,8 +392,6 @@ impl SystemSettings {
 
         let selected = TapZones::ALL.iter().position(|&z| z == settings.tap_zones).unwrap_or(0);
         let zones = Segmented::texts(&["Standard", "Left-handed", "Halves"], selected);
-        let orientation =
-            Segmented::texts(&["Portrait", "Landscape"], usize::from(settings.orientation.is_landscape()));
         let flash =
             Segmented::texts(&["Every page", "Every 6", "Every 12", "Never"], flash_choice(settings.page_flash));
         let selected = FolderPreview::OFFERED.iter().position(|&m| m == settings.folder_preview).unwrap_or(0);
@@ -474,8 +471,7 @@ impl SystemSettings {
             corner: Toggle::new(settings.bookmark_corner),
             koreader: Toggle::new(settings.koreader_progress),
             swap: Toggle::new(settings.swap_page_buttons),
-            orientation,
-            flipped: Toggle::new(settings.orientation.is_flipped()),
+            rotation: RotationPicker::new(settings.orientation),
             flash,
             previews,
             series_badges: Toggle::new(settings.series_badges),
@@ -664,34 +660,21 @@ impl SystemSettings {
     fn draw_display(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
         let mut col = Column::new(self.left, self.body);
-        col.label(cx, "Orientation");
-        let row = col.control(t);
-        let note = "Landscape turns clockwise, or counter-clockwise upside down.";
-        // Upside down beside the choice where it fits: 6" portrait has no
-        // height to spare for a row of its own.
-        let (label, toggle_w) = ("Upside down", Toggle::size(t).0);
-        let switch_w = cx.text.width(label, t.body).ceil() as i32 + t.mm(3.0) + toggle_w;
-        let choice_w = row.w - switch_w - t.mm(6.0);
-        if choice_w >= t.mm(40.0) {
-            self.orientation.place(Rect { w: choice_w, ..row });
-            let label_rect = Rect::new(row.right() - switch_w, row.y, switch_w - toggle_w, row.h);
-            cx.line(label, t.body, label_rect, HAlign::Left);
-            self.flipped.place(row.right(), row.center().y, t);
-            self.flipped.draw(cx);
-            self.orientation.draw(cx);
-            col.note(cx, note, &[]);
-        } else {
-            // Below it, without the note: 6" landscape has no height for it.
-            self.orientation.place(row);
-            self.orientation.draw(cx);
-            col.y += t.mm(1.5);
-            let line = col.take(t.mm(6.0));
-            cx.line(label, t.body, Rect { w: line.w - toggle_w - t.mm(3.0), ..line }, HAlign::Left);
-            self.flipped.place(line.right(), line.center().y, t);
-            self.flipped.draw(cx);
-        }
+        // The picker on the right, with its label and note beside it rather
+        // than above: 6" screens have no height to spare.
+        let (w, h) = RotationPicker::size(t);
+        let block = col.take(h);
+        self.rotation.place(Point::new(block.right() - w, block.y), t);
+        let text_w = block.w - w - t.mm(3.0);
+        let label = Rect::new(block.x, block.y, text_w, t.mm(LABEL_MM));
+        cx.section_label("Orientation", label);
+        let note_y = label.bottom() + t.mm(NOTE_GAP_MM);
+        let note = Rect::new(block.x, note_y, text_w, note_h(cx, rotation_picker::HINT, text_w));
+        cx.paragraph(rotation_picker::HINT, t.small.gray(INK2), note, HAlign::Left);
+        self.rotation.draw(cx);
         if self.left == self.right {
-            col.y += t.mm(3.0);
+            // No gap: ▼'s box sits inside its touch target, and 6" has no
+            // height to spare.
             self.draw_refresh(cx, &mut col);
             col.y += t.mm(1.5);
             self.draw_dark_refresh(cx, &mut col);
@@ -699,7 +682,8 @@ impl SystemSettings {
             self.draw_previews(cx, &mut col);
             self.draw_badges(cx, &mut col);
         } else {
-            col.gap(t);
+            // ▼'s box sits inside its touch target, so a shorter gap looks the same.
+            col.y += t.mm(3.0);
             self.draw_badges(cx, &mut col);
             col.gap(t);
             let mut right = Column::new(self.right, self.body);
@@ -777,27 +761,11 @@ impl SystemSettings {
         {
             self.flash.selected = flash_choice(self.store.settings().page_flash);
         }
-        if let Some(i) = self.orientation.on_gesture(g) {
-            let previous = self.store.settings().orientation;
-            let orientation = previous.with_landscape(i == 1);
-            if self.save(cx, "orientation", |s| s.orientation = orientation) {
-                if orientation != previous {
-                    return Action::Orientation(orientation);
-                }
-            } else {
-                self.orientation.selected = usize::from(self.store.settings().orientation.is_landscape());
-            }
-        }
-        if let Some(on) = self.flipped.on_gesture(g) {
-            let previous = self.store.settings().orientation;
-            let orientation = previous.with_flipped(on);
-            if self.save(cx, "orientation", |s| s.orientation = orientation) {
-                if orientation != previous {
-                    return Action::Orientation(orientation);
-                }
-            } else {
-                self.flipped.on = !on;
-            }
+        if let Some(orientation) = self.rotation.on_gesture(g)
+            && orientation != self.rotation.orientation
+            && self.save(cx, "orientation", |s| s.orientation = orientation)
+        {
+            return Action::Orientation(orientation);
         }
         Action::None
     }
@@ -2741,7 +2709,7 @@ mod tests {
     }
 
     #[test]
-    fn orientation_choice_and_upside_down_switch_save_and_turn_the_screen() {
+    fn rotation_picker_saves_and_turns_the_screen() {
         use crate::platform::Orientation::*;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
@@ -2767,12 +2735,12 @@ mod tests {
                 _ => None,
             }
         };
-        let (flipped, landscape) = (s.flipped.rect(), s.orientation.rect().columns(2, 0)[1]);
-        // The switch turns the current one over; the choice keeps the side.
-        for (rect, turned) in [(flipped, PortraitFlipped), (landscape, LandscapeFlipped), (flipped, Landscape)] {
-            assert_eq!(tap_action(&mut s, rect), Some(turned));
-            assert_eq!(store.settings().orientation, turned);
-        }
+        use crate::platform::Edge;
+        // ▲ is the way it is already: nothing to save.
+        let (top, left) = (s.rotation.arrow_rect(Edge::Top), s.rotation.arrow_rect(Edge::Left));
+        assert_eq!(tap_action(&mut s, top), None);
+        assert_eq!(tap_action(&mut s, left), Some(Landscape));
+        assert_eq!(store.settings().orientation, Landscape);
     }
 
     fn act(s: &mut dyn Screen, t: &Theme, screen: Rect, rect: Rect) -> Action {

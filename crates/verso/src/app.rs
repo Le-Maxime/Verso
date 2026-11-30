@@ -708,6 +708,10 @@ impl App {
             }
             DrawerEvent::Orientation(orientation) => {
                 self.close_drawer();
+                // ▲ in the rotation panel: the way it already is.
+                if orientation == self.orientation {
+                    return;
+                }
                 let Some(services) = &self.services else { return };
                 let mut settings = services.store.settings();
                 settings.orientation = orientation;
@@ -2158,9 +2162,19 @@ mod tests {
         let net = d.app.drawer.as_ref().unwrap().net().clone();
         assert_eq!((net.wifi, net.wifi_pending), (Some(true), None));
         drop(gate);
-        // Orientation saves the choice and asks for the turn.
+        // Orientation opens the rotation panel; an arrow saves the choice
+        // and asks for the turn. ▲ only closes the drawer.
         let p = tile(&d.app, Tile::Orientation);
         tap(&mut d.app, p);
+        assert!(d.app.drawer.is_some());
+        let up = d.app.drawer.as_ref().unwrap().rotation_arrow(crate::platform::Edge::Top).unwrap();
+        tap(&mut d.app, up.center());
+        assert!(d.app.drawer.is_none());
+        assert_eq!(d.app.orientation_request, None);
+        tap(&mut d.app, Point::new(300, 600));
+        tap(&mut d.app, p);
+        let left = d.app.drawer.as_ref().unwrap().rotation_arrow(crate::platform::Edge::Left).unwrap();
+        tap(&mut d.app, left.center());
         assert!(d.app.drawer.is_none());
         assert_eq!(d.app.orientation_request, Some(Orientation::Landscape));
         assert_eq!(d.store.settings().orientation, Orientation::Landscape);
