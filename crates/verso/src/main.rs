@@ -2,7 +2,8 @@
 //!
 //! Simulator only: `--screenshot out.png` renders without a window, saves a
 //! grayscale PNG at device size and exits. `--screen books|settings|transfer|downloads|gallery` picks the
-//! start screen; `--tap x,y`, `--press x,y` (finger down, not lifted) and
+//! start screen (`settings/<page>` opens a settings page over the list, as
+//! `settings/dark-mode`); `--tap x,y`, `--press x,y` (finger down, not lifted) and
 //! `--swipe x1,y1,x2,y2`, `--key next|prev` (a page-turn button),
 //! `--settle` (a second for background work) and `--sleep` (the power
 //! button; all repeatable, played in order) run first.
@@ -193,23 +194,32 @@ fn parse_args() -> Result<Options> {
     Ok(opts)
 }
 
-fn start_screen(
+/// The start screens, bottom first: one, or the settings screens up to a
+/// page (`settings/<page>`).
+fn start_screens(
     name: Option<&str>,
     theme: &ui::theme::Theme,
     rect: geom::Rect,
     worker: std::rc::Rc<document::thread::Worker>,
     store: store::Store,
-) -> Result<Box<dyn Screen>> {
-    Ok(match name.unwrap_or("home") {
+) -> Result<Vec<Box<dyn Screen>>> {
+    let name = name.unwrap_or("home");
+    if let Some(stack) = screens::settings::simulator_stack(name) {
+        let env = screens::settings::Env { store, waker: worker.waker(), open_book: None };
+        return Ok(screens::settings::rebuild(&stack, theme, rect, &env));
+    }
+    Ok(vec![match name {
         "gallery" => Box::new(screens::gallery::Gallery::new(theme, rect, worker)),
         "home" | "library" | "books" | "reader" => {
             Box::new(screens::books::Books::with_store(theme, rect, worker, store))
         }
-        "settings" => Box::new(screens::settings::SystemSettings::new(theme, rect, store, worker.waker())),
         "transfer" => Box::new(screens::transfer::TransferScreen::new(theme, rect, store, worker.waker())),
         "downloads" => Box::new(screens::downloads::DownloadsScreen::new(theme, rect, store.updates(), worker.waker())),
-        other => bail!("unknown screen {other:?}; try home, library, settings, transfer, downloads or gallery"),
-    })
+        other => bail!(
+            "unknown screen {other:?}; try home, library, {}, transfer, downloads or gallery",
+            screens::settings::simulator_names()
+        ),
+    }])
 }
 
 /// The screens after turning the display, showing what they showed before.
@@ -223,10 +233,11 @@ fn relayout_screens(
 ) -> Vec<Box<dyn Screen>> {
     match name.unwrap_or("home") {
         "home" | "library" | "books" | "reader" => screens::books::relayout_stack(state, theme, rect, worker, store),
-        "settings" => {
-            vec![Box::new(screens::settings::SystemSettings::new(theme, rect, store, worker.waker()).on_display_tab())]
+        settings if !state.settings.is_empty() && screens::settings::simulator_stack(settings).is_some() => {
+            let env = screens::settings::Env { store, waker: worker.waker(), open_book: None };
+            screens::settings::rebuild(&state.settings, theme, rect, &env)
         }
-        _ => vec![start_screen(name, theme, rect, worker, store).expect("checked at startup")],
+        _ => start_screens(name, theme, rect, worker, store).expect("checked at startup"),
     }
 }
 
@@ -340,18 +351,21 @@ fn run() -> Result<i32> {
     worker.set_dark(settings.dark_mode);
     let t_screen = Instant::now();
     #[cfg(feature = "desktop")]
-    let screen = if let Some(path) = opts.book.clone() {
+    let mut screens: Vec<Box<dyn Screen>> = if let Some(path) = opts.book.clone() {
         let mut books = screens::books::Books::with_store(&theme, bounds, worker.clone(), store.clone());
         books.open_path(path, &theme)?;
-        Box::new(books)
+        vec![Box::new(books)]
     } else {
-        start_screen(opts.screen.as_deref(), &theme, bounds, worker.clone(), store.clone())?
+        start_screens(opts.screen.as_deref(), &theme, bounds, worker.clone(), store.clone())?
     };
     #[cfg(not(feature = "desktop"))]
-    let screen = start_screen(opts.screen.as_deref(), &theme, bounds, worker.clone(), store.clone())?;
+    let mut screens = start_screens(opts.screen.as_deref(), &theme, bounds, worker.clone(), store.clone())?;
     let screen_us = t_screen.elapsed().as_micros();
     let t_app = Instant::now();
-    let mut app = App::new(&info, theme.clone(), screen);
+    let mut app = App::new(&info, theme.clone(), screens.remove(0));
+    for screen in screens {
+        app.push_screen(screen);
+    }
     let app_us = t_app.elapsed().as_micros();
     let t_setup = Instant::now();
     app.set_orientation(orientation);

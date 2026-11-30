@@ -47,6 +47,8 @@ pub struct Row {
     /// Grayer text for a row that is still tappable (unlike `enabled`).
     pub dim: bool,
     pub enabled: bool,
+    /// A dot after the label: something new there (an available update).
+    pub dot: bool,
 }
 
 impl Row {
@@ -60,6 +62,7 @@ impl Row {
             icon: None,
             dim: false,
             enabled: true,
+            dot: false,
         }
     }
 
@@ -321,13 +324,24 @@ impl List {
                 let shift = t.icon_small + t.mm(2.0);
                 text = Rect::new(text.x + shift, text.y, text.w - shift, text.h);
             }
-            match &row.sub {
-                None => cx.line(&row.label, t.body.gray(fg), text, HAlign::Left),
+            let label = match &row.sub {
+                None => text,
                 Some(sub) => {
                     let (top, bottom) = text.split_top(r.h / 2 + t.mm(0.4));
-                    cx.line(&row.label, t.body.gray(fg), top.moved(0, t.mm(1.2)), HAlign::Left);
                     cx.line(sub, t.small.gray(fg2), bottom.moved(0, -t.mm(1.0)), HAlign::Left);
+                    top.moved(0, t.mm(1.2))
                 }
+            };
+            if row.dot {
+                // The dot right after the label, which gives way to it.
+                let room = label.w - t.mm(1.5) - t.mm(1.6);
+                let label_w = (cx.text.width(&row.label, t.body).ceil() as i32).min(room);
+                cx.line(&row.label, t.body.gray(fg), Rect { w: room, ..label }, HAlign::Left);
+                let r = t.mm(0.8) as f32;
+                let x = (label.x + label_w + t.mm(1.5)) as f32 + r;
+                cx.canvas.fill_circle(x, label.center().y as f32, r, fg);
+            } else {
+                cx.line(&row.label, t.body.gray(fg), label, HAlign::Left);
             }
             if pressed != Some(Part::Row) {
                 cx.hline(r.bottom() - t.hairline / 2 - 1, inner.x, inner.right(), t.hairline, LINE);

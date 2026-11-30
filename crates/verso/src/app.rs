@@ -821,11 +821,9 @@ impl App {
                 let (store, waker) = (services.store.clone(), services.waker.clone());
                 let screen: Box<dyn Screen> = if event == DrawerEvent::Settings {
                     // The KOReader import leaves out a book open under Settings.
-                    let open = self.relayout_state().open_book;
-                    Box::new(
-                        crate::screens::settings::SystemSettings::new(&self.theme, bounds, store, waker)
-                            .with_open_book(open),
-                    )
+                    let open_book = self.relayout_state().open_book;
+                    let env = crate::screens::settings::Env { store, waker, open_book };
+                    crate::screens::settings::open_list(&self.theme, bounds, &env)
                 } else {
                     Box::new(crate::screens::transfer::TransferScreen::new(&self.theme, bounds, store, waker))
                 };

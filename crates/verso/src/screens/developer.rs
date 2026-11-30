@@ -1,6 +1,5 @@
 //! Settings → Advanced → Developer, in developer mode: keeping the device
-//! awake. Its own screen because the Advanced tab has no room for its
-//! switches on 6" and 7" screens.
+//! awake.
 //!
 //! "Keep awake" shows the device's own setting (`platform::awake`, which
 //! `scripts/kindle-awake.sh` sets too), so nothing is saved: it outlives

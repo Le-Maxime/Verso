@@ -2,19 +2,22 @@
 //! the top bar (back, title, battery), builds and lays out the page's rows
 //! on every draw (`layout::page`), keeps their widgets by `RowId` so that
 //! pressed states survive the rebuild, and hands touches back to the page
-//! as row events.
+//! as row events. It turns with the screen when nothing would be lost
+//! (no overlay, nothing pending), and notes its page for the rebuild.
 use std::collections::HashMap;
+use std::time::Instant;
 
 use crate::geom::Rect;
 use crate::gfx::{HAlign, TextRenderer};
 use crate::platform::TextInput;
-use crate::screens::{Action, EventCx, Screen};
+use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::Store;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{Button, Segment, Segmented, Toggle, TopBar};
+use crate::ui::widgets::{Button, List, ListEvent, Segment, Segmented, Toggle, TopBar, list};
 
+use super::SettingsScreen;
 use super::layout::{self, PageLayout, Placed};
 use super::model::{Kind, Page, Row, RowEvent, RowId, Section};
 
@@ -36,6 +39,7 @@ enum Widget {
     Choice(Segmented),
     Switch(Toggle),
     Button(Button),
+    Link(List),
 }
 
 impl<P: Page> SettingsPage<P> {
@@ -66,7 +70,7 @@ impl<P: Page> SettingsPage<P> {
 }
 
 /// `widget` (made when missing or of another kind) set to show `row`, and
-/// placed; None for a custom row.
+/// placed; None for a custom or note row.
 fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme) -> Option<Widget> {
     Some(match (&row.kind, widget) {
         (Kind::Choice { options, selected }, widget) => {
@@ -92,17 +96,28 @@ fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme) -> Opti
             toggle.place(placed.control.right(), placed.control.center().y, t);
             Widget::Switch(toggle)
         }
-        (&Kind::Button { kind }, widget) => {
+        (&Kind::Button { kind, icon }, widget) => {
             let mut button = match widget {
                 Some(Widget::Button(button)) => button,
                 _ => Button::new(row.label.clone(), kind),
             };
-            (button.kind, button.enabled) = (kind, row.enabled);
+            (button.kind, button.enabled, button.icon) = (kind, row.enabled, icon);
             button.label.clone_from(&row.label);
             button.place(placed.control, t);
             Widget::Button(button)
         }
-        (Kind::Custom, _) => return None,
+        (Kind::Link { value, sub }, widget) => {
+            let mut link = match widget {
+                Some(Widget::Link(link)) => link,
+                _ => List::new(vec![list::Row::new("").chevron()]),
+            };
+            let shown = &mut link.rows[0];
+            shown.label.clone_from(&row.label);
+            (shown.value, shown.sub, shown.enabled) = (value.clone(), sub.clone(), row.enabled);
+            link.place(placed.control, placed.control.h, 0);
+            Widget::Link(link)
+        }
+        (Kind::Note | Kind::Custom, _) => return None,
     })
 }
 
@@ -112,11 +127,28 @@ impl<P: Page> Screen for SettingsPage<P> {
     }
 
     fn on_return(&mut self, cx: &mut EventCx) {
+        self.page.on_return(cx);
         cx.redraw();
+    }
+
+    fn relayout_state(&self, state: &mut RelayoutState) {
+        state.settings.push(SettingsScreen::Page(self.page.id()));
+    }
+
+    /// The page comes back as it is (`relayout_state`), but an overlay,
+    /// typed text or pending work would be lost.
+    fn can_auto_turn(&self) -> bool {
+        !self.page.has_overlay() && !self.page.has_pending_work() && self.page.can_auto_turn()
     }
 
     fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
+        // A long title gives way to its short one where it doesn't fit
+        // beside the battery.
+        let id = self.page.id();
+        let room = self.top.rect().w - 2 * t.margin - t.target + t.mm(1.0) - t.mm(32.0);
+        let fits = cx.text.width(id.title(), t.title) <= room as f32;
+        self.top.title = if fits { id.title() } else { id.short_title() }.into();
         self.top.draw(cx);
         self.settings_seen = self.store.settings_saves();
         let (sections, layout) = self.layout(t, cx.text);
@@ -133,7 +165,7 @@ impl<P: Page> Screen for SettingsPage<P> {
                     cx.paragraph(&row.label, t.body, placed.label, HAlign::Left);
                 }
                 Kind::Switch { .. } => cx.line(&row.label, t.body, placed.label, HAlign::Left),
-                Kind::Button { .. } => {}
+                Kind::Button { .. } | Kind::Link { .. } | Kind::Note => {}
                 Kind::Custom => self.page.draw_custom(row.id, placed.control, cx),
             }
             if let Some(widget) = update(self.widgets.remove(row.id), row, placed, t) {
@@ -141,6 +173,7 @@ impl<P: Page> Screen for SettingsPage<P> {
                     Widget::Choice(s) => s.draw(cx),
                     Widget::Switch(toggle) => toggle.draw(cx),
                     Widget::Button(button) => button.draw(cx),
+                    Widget::Link(link) => link.draw(cx),
                 }
                 self.widgets.insert(row.id, widget);
             }
@@ -167,6 +200,10 @@ impl<P: Page> Screen for SettingsPage<P> {
                 Some(Widget::Choice(s)) => s.on_gesture(&g).map(RowEvent::Choose),
                 Some(Widget::Switch(toggle)) => toggle.on_gesture(&g).map(RowEvent::Switch),
                 Some(Widget::Button(button)) => button.on_gesture(&g).then_some(RowEvent::Tap),
+                Some(Widget::Link(link)) => {
+                    matches!(link.on_gesture(&g), Some(ListEvent::Tapped(_))).then_some(RowEvent::Tap)
+                }
+                None if placed.control.h == 0 => None,
                 None => match self.page.custom_gesture(id, placed.control, &g, cx) {
                     Action::None => None,
                     action => return action,
@@ -190,20 +227,102 @@ impl<P: Page> Screen for SettingsPage<P> {
             cx.redraw();
         }
     }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.page.deadline()
+    }
+
+    fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        self.page.on_tick(cx)
+    }
+
+    fn on_sleep(&mut self) {
+        self.page.on_sleep();
+    }
+
+    fn has_pending_work(&self) -> bool {
+        self.page.has_pending_work()
+    }
+
+    fn run_pending_work(&mut self, cx: &mut EventCx) -> Action {
+        self.page.run_pending_work(cx)
+    }
+
+    fn busy(&self) -> bool {
+        self.page.busy()
+    }
+
+    fn exit_refused(&mut self) {
+        self.page.exit_refused();
+    }
 }
 
 #[cfg(test)]
 pub(super) mod tests {
-    use std::time::Instant;
-
     use super::*;
     use crate::ui::fit::text_h;
 
-    pub(in crate::screens::settings) fn draw<P: Page>(s: &mut SettingsPage<P>, t: &Theme, screen: Rect) {
+    pub(in crate::screens::settings) fn draw(s: &mut dyn Screen, t: &Theme, screen: Rect) -> crate::gfx::Canvas {
         use crate::gfx::{Canvas, IconRenderer};
         let (mut canvas, mut text, mut icons) =
             (Canvas::new(screen.w as u32, screen.h as u32), TextRenderer::new(), IconRenderer::default());
         s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, t, &mut vec![]));
+        canvas
+    }
+
+    /// Runs `f` with an event context; the toast it left.
+    pub(in crate::screens::settings) fn with_cx(
+        t: &Theme,
+        screen: Rect,
+        needs_redraw: &mut bool,
+        f: impl FnOnce(&mut EventCx),
+    ) -> Option<String> {
+        let mut toast = None;
+        let mut cx = EventCx {
+            theme: t,
+            screen,
+            now: Instant::now(),
+            toast: &mut toast,
+            forced: &mut vec![],
+            needs_redraw,
+            battery: None,
+            dark: false,
+        };
+        f(&mut cx);
+        toast.map(|t| t.text)
+    }
+
+    /// The top bar's back arrow.
+    pub(in crate::screens::settings) fn back(t: &Theme) -> Rect {
+        Rect::new(t.margin + t.target / 2 - t.mm(2.0), t.top_bar / 2, 1, 1)
+    }
+
+    pub(in crate::screens::settings) fn env(store: &Store) -> super::super::Env {
+        super::super::Env { store: store.clone(), waker: crate::platform::Waker::new(|| {}), open_book: None }
+    }
+
+    /// Hands `s` the workers' news until it's no longer busy, as the main
+    /// loop would; the last toast.
+    pub(in crate::screens::settings) fn settle(s: &mut dyn Screen, t: &Theme, screen: Rect) -> Option<String> {
+        let mut toast = None;
+        for _ in 0..1000 {
+            let mut cx = EventCx {
+                theme: t,
+                screen,
+                now: Instant::now(),
+                toast: &mut toast,
+                forced: &mut vec![],
+                needs_redraw: &mut false,
+                battery: None,
+                dark: false,
+            };
+            s.on_background(&mut cx);
+            if !s.busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        toast.map(|t| t.text)
     }
 
     /// A tap in the middle of `rect`: what it did, and its toast.
@@ -237,6 +356,7 @@ pub(super) mod tests {
                 Some(Widget::Choice(s)) => s.rect(),
                 Some(Widget::Switch(toggle)) => toggle.rect(),
                 Some(Widget::Button(button)) => button.rect(),
+                Some(Widget::Link(link)) => link.row_rect(0),
                 None => self.placed.iter().find(|(row, _)| *row == id).map(|(_, p)| p.control).unwrap(),
             }
         }
@@ -269,17 +389,26 @@ pub(super) mod tests {
                     Kind::Switch { .. } => {
                         let mut toggle = Toggle::new(false);
                         toggle.place(placed.control.right(), placed.control.center().y, t);
-                        toggle.rect().at_least(t.target, t.target)
+                        Some(toggle.rect().at_least(t.target, t.target))
                     }
-                    _ => placed.control,
+                    Kind::Note => None,
+                    _ => Some(placed.control),
                 };
-                if !margins.contains_rect(&Rect { y: margins.y, h: 1, ..target }) {
-                    fail(format!("{} {target:?} leaves the margins", row.id));
+                if let Some(target) = target {
+                    if !margins.contains_rect(&Rect { y: margins.y, h: 1, ..target }) {
+                        fail(format!("{} {target:?} leaves the margins", row.id));
+                    }
+                    if let Some(other) = targets.iter().find(|o| o.intersect(&target).is_some()) {
+                        fail(format!("{} {target:?} overlaps {other:?}", row.id));
+                    }
+                    targets.push(target);
                 }
-                if let Some(other) = targets.iter().find(|o| o.intersect(&target).is_some()) {
-                    fail(format!("{} {target:?} overlaps {other:?}", row.id));
+                if let Kind::Choice { options, .. } = &row.kind {
+                    let seg = Rect { w: placed.control.w / options.len() as i32, ..placed.control };
+                    for option in options.iter().filter(|o| !Segmented::label_fits(t, &mut text, o, seg)) {
+                        fail(format!("{}'s option {option:?} doesn't fit {}x{} px", row.id, seg.w, seg.h));
+                    }
                 }
-                targets.push(target);
                 if let Some(note) = &row.note {
                     let needed = text_h(&mut text, note, t.small, placed.note.w);
                     if needed > placed.note.h {

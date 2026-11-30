@@ -1,0 +1,147 @@
+//! Settings' main list: the eight categories, each with a line of its
+//! current values (`PageId::summary`), in one column, or two where eight
+//! rows don't fit (a 6" screen held sideways). Updates carries the update
+//! dot while one is available. Rows reach the screen edges, their text
+//! inset by the margin.
+use crate::geom::Rect;
+use crate::screens::{Action, EventCx, RelayoutState, Screen};
+use crate::ui::gesture::Gesture;
+use crate::ui::theme::Theme;
+use crate::ui::widget::DrawCx;
+use crate::ui::widgets::{List, ListEvent, TopBar, list};
+
+use super::{Env, PageId, SettingsScreen};
+
+/// The rows in each column.
+const ROWS: usize = PageId::CATEGORIES.len();
+
+pub(super) struct SettingsList {
+    top: TopBar,
+    env: Env,
+    /// One list per column, the categories in order down the first.
+    columns: Vec<List>,
+    /// The summaries and the update dot as last drawn.
+    shown: (Vec<String>, bool),
+}
+
+impl SettingsList {
+    pub(super) fn new(t: &Theme, screen: Rect, env: Env) -> Self {
+        let mut top = TopBar::new("Settings", true);
+        top.show_battery = true;
+        top.place(screen, t);
+        let mut this = Self { top, env, columns: Vec::new(), shown: (Vec::new(), false) };
+        this.place(t, screen);
+        this
+    }
+
+    /// One column of rows at least `t.row` high, or else two; rows at most
+    /// `t.row2` high, for their two lines.
+    fn place(&mut self, t: &Theme, screen: Rect) {
+        let top = screen.y + t.top_bar + t.mm(2.0);
+        let area = Rect::new(screen.x, top, screen.w, screen.bottom() - t.margin - top);
+        let one = area.h / ROWS as i32 >= t.row;
+        let per = if one { ROWS } else { ROWS.div_ceil(2) };
+        let row_h = (area.h / per as i32).min(t.row2);
+        let columns = if one { vec![area] } else { vec![area.split_left(area.w / 2).0, area.split_left(area.w / 2).1] };
+        self.columns = columns
+            .into_iter()
+            .map(|rect| {
+                let mut list = List::new(Vec::new());
+                list.place(Rect { h: row_h * per as i32, ..rect }, row_h, t.margin);
+                list
+            })
+            .collect();
+        let per = self.per_column();
+        for (i, list) in self.columns.iter_mut().enumerate() {
+            list.rows = PageId::CATEGORIES[i * per..((i + 1) * per).min(ROWS)]
+                .iter()
+                .map(|id| list::Row::new(id.title()).icon(id.icon()).chevron())
+                .collect();
+        }
+    }
+
+    fn per_column(&self) -> usize {
+        ROWS.div_ceil(self.columns.len().max(1))
+    }
+
+    /// The summaries and the dot as they are now.
+    fn current(&self) -> (Vec<String>, bool) {
+        let store = &self.env.store;
+        let summaries = PageId::CATEGORIES.iter().map(|id| id.summary(store)).collect();
+        (summaries, store.updates().status().update().is_some())
+    }
+
+    /// Where category `i`'s row is, for tests and captures.
+    #[cfg(test)]
+    pub(super) fn row_rect(&self, i: usize) -> Rect {
+        let per = self.per_column();
+        self.columns[i / per].row_rect(i % per)
+    }
+
+    /// Category `i`'s summary as last drawn.
+    #[cfg(test)]
+    pub(super) fn summary(&self, i: usize) -> &str {
+        &self.shown.0[i]
+    }
+
+    #[cfg(test)]
+    pub(super) fn columns(&self) -> usize {
+        self.columns.len()
+    }
+}
+
+impl Screen for SettingsList {
+    fn name(&self) -> &'static str {
+        "Settings"
+    }
+
+    fn relayout_state(&self, state: &mut RelayoutState) {
+        state.settings.push(SettingsScreen::List);
+    }
+
+    fn can_auto_turn(&self) -> bool {
+        true
+    }
+
+    fn on_return(&mut self, cx: &mut EventCx) {
+        cx.redraw();
+    }
+
+    fn draw(&mut self, cx: &mut DrawCx) {
+        self.top.draw(cx);
+        self.shown = self.current();
+        let per = self.per_column();
+        let (summaries, dot) = &self.shown;
+        for (c, list) in self.columns.iter_mut().enumerate() {
+            for (k, row) in list.rows.iter_mut().enumerate() {
+                let i = c * per + k;
+                row.sub = Some(summaries[i].clone());
+                row.dot = *dot && PageId::CATEGORIES[i] == PageId::Updates;
+            }
+            list.draw(cx);
+        }
+    }
+
+    fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+        cx.redraw();
+        if self.top.on_gesture(&g) {
+            return Action::Pop;
+        }
+        let per = self.per_column();
+        for (c, list) in self.columns.iter_mut().enumerate() {
+            if let Some(ListEvent::Tapped(k)) = list.on_gesture(&g) {
+                let id = PageId::CATEGORIES[c * per + k];
+                return Action::Push(id.open(cx.theme, cx.screen, &self.env));
+            }
+        }
+        Action::None
+    }
+
+    /// A summary or the update dot changed: a setting saved elsewhere, a
+    /// finished update check, Wi-Fi turning on.
+    fn on_background(&mut self, cx: &mut EventCx) {
+        if self.current() != self.shown {
+            cx.redraw();
+        }
+    }
+}

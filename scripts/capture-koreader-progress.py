@@ -138,11 +138,11 @@ def main():
     run('lost', 'pw6', {}, book(portrait), state=state, book_state=imported)
 
     # The Settings row, in both orientations and on 6".
-    run('settings', 'pw6', {}, [], screen='settings')
-    run('settings-off', 'pw6', {'koreader_progress': False}, [], screen='settings')
-    run('settings-landscape', 'pw6', {'orientation': 'landscape'}, [], screen='settings')
-    run('settings-basic-167', 'basic-167', {}, [], screen='settings')
-    run('settings-landscape-basic-167', 'basic-167', {'orientation': 'landscape'}, [], screen='settings')
+    run('settings', 'pw6', {}, [], screen='settings/reading')
+    run('settings-off', 'pw6', {'koreader_progress': False}, [], screen='settings/reading')
+    run('settings-landscape', 'pw6', {'orientation': 'landscape'}, [], screen='settings/reading')
+    run('settings-basic-167', 'basic-167', {}, [], screen='settings/reading')
+    run('settings-landscape-basic-167', 'basic-167', {'orientation': 'landscape'}, [], screen='settings/reading')
 
     sidecar(KOREADER)
     assert source.read_bytes() == before, 'KOReader files stay untouched'
@@ -150,19 +150,13 @@ def main():
     print(OUT)
 
 
-def library_tab(s):
-    """Settings → Library: the third of five tabs."""
-    margin = s.mm(5)
-    return s.tap(margin + 2.5 * (s.w - 2 * margin) / 5, s.mm(13) + margin + s.mm(8) / 2)
-
-
 def import_row(s):
-    """The KOReader row: beside Dictionaries in portrait, below it on the right in landscape."""
-    margin = s.mm(5)
-    if s.w > s.h:
-        column = (s.w - 2 * margin - s.mm(10)) / 2
-        return s.tap(s.w - margin - column / 2, s.mm(30 + 20.5 + 5 + 5.5 + 7.5))
-    return s.tap(s.w * 0.75, s.h - s.mm(5 + 11 + 2 + 7.5))
+    """The KOReader import row on Settings → Library, with one library folder."""
+    return s.tap(*IMPORT_ROW[(s.w, s.h)])
+
+
+# Where Library's KOReader import row is, by screen size.
+IMPORT_ROW = {(1272, 1696): (636, 1120), (1696, 1272): (1272, 743), (600, 800): (300, 622), (800, 600): (600, 411)}
 
 
 def sheet_buttons(s):
@@ -226,20 +220,20 @@ def bulk_import():
         w, h, dpi = sim.DEVICES[device]
         s = sim.Screen(h, w, dpi) if settings else sim.Screen(w, h, dpi)
         state = scanned(f'import-scan{suffix}', device, settings)
-        run(f'settings-library{suffix}', device, settings, library_tab(s), state=state, screen='settings',
+        run(f'settings-library{suffix}', device, settings, [], state=state, screen='settings/library',
             books=library, env_extra=env)
-        run(f'import-preview{suffix}', device, settings, [*library_tab(s), *import_row(s)], state=state,
-            screen='settings', books=library, env_extra=env)
+        run(f'import-preview{suffix}', device, settings, [*import_row(s)], state=state,
+            screen='settings/library', books=library, env_extra=env)
         assert not list((state / 'books').glob('*.json')), 'the preview writes nothing'
 
     # Import, then the toast over Settings.
     s = sim.Screen(*sim.DEVICES['pw6'])
     cancel, import_ = sheet_buttons(s)
     state = scanned('import-done', 'pw6', {})
-    run('import-cancelled', 'pw6', {}, [*library_tab(s), *import_row(s), *cancel], state=state, screen='settings',
+    run('import-cancelled', 'pw6', {}, [*import_row(s), *cancel], state=state, screen='settings/library',
         books=library, env_extra=env)
     assert not list((state / 'books').glob('*.json')), 'Cancel writes nothing'
-    run('import-done', 'pw6', {}, [*library_tab(s), *import_row(s), *import_], state=state, screen='settings',
+    run('import-done', 'pw6', {}, [*import_row(s), *import_], state=state, screen='settings/library',
         books=library, env_extra=env)
     ids = {b['path'].rsplit('/', 1)[1]: b['id'] for b in json.loads((state / 'library.json').read_text())['books']}
     saved_state = lambda name: json.loads((state / 'books' / f'{ids[name]}.json').read_text())
@@ -265,7 +259,7 @@ def bulk_import():
     bookmark = next(r for r in records if r.get('kind') == 'bookmark')
     assert bookmark['quotation'] and bookmark['fingerprint'], bookmark
     assert len(records) == 3 and len(manifest['sources']) == 3, manifest
-    run('import-again', 'pw6', {}, [*library_tab(s), *import_row(s)], state=state, screen='settings',
+    run('import-again', 'pw6', {}, [*import_row(s)], state=state, screen='settings/library',
         books=library, env_extra=env)
     assert all(p.read_bytes() == b for p, b in checksums.items()), 'KOReader files stay untouched'
 

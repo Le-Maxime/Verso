@@ -69,13 +69,13 @@ pub struct Settings {
     /// Settings → Advanced. Applies from the next book open.
     pub hanging_punctuation: bool,
     /// Check for updates when Verso starts or the Kindle wakes (at most every
-    /// `CHECK_EVERY`, never turning Wi-Fi on). Settings → Device.
+    /// `CHECK_EVERY`, never turning Wi-Fi on). Settings → Updates & downloads.
     pub check_updates: bool,
     /// How folder tiles in Collections look. Older files read as Covers.
     pub folder_preview: FolderPreview,
     /// The order of books in the library and search.
     pub library_sort: crate::library::sort::Sort,
-    /// Series numbers on library covers. Settings → Display.
+    /// Series numbers on library covers. Settings → Library.
     pub series_badges: bool,
     /// Untested Kindle models whose notice was dismissed
     /// (`DeviceModel::key`), so it shows once per model.
@@ -115,7 +115,7 @@ pub struct Settings {
     /// Automatic Wi-Fi: off until something needs it (`wifi::Keeper`).
     /// On for existing users too.
     pub wifi_auto: bool,
-    /// What the sleep screen shows. Settings → Device → Sleep screen, like
+    /// What the sleep screen shows. Settings → Display → Sleep screen, like
     /// the two below. The removed `sleep_screen` key is ignored.
     pub sleep_show: SleepShow,
     /// Which sleep picture comes next.

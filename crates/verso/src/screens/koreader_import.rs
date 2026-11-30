@@ -1,4 +1,4 @@
-//! Settings → Library → KOReader → *Import* (progress and highlights): the
+//! Settings → Library → *KOReader import* (progress and highlights): the
 //! sheet that reads KOReader's data for the whole library, shows what it
 //! found and imports it after the user confirms. The work runs on a
 //! [`Job`] thread; nothing is written before *Import*. [`Flow`] is that
@@ -196,8 +196,8 @@ impl ImportSheet {
     /// Opens the sheet and starts the scan. `open` is the book open in the
     /// reader under Settings: it's left out.
     pub fn open(t: &Theme, screen: Rect, store: Store, waker: Waker, open: Option<String>) -> Self {
-        // Below the top bar, or (when it would cut through the tabs) the full
-        // height under it.
+        // Below the top bar, or the full height under it where a sliver of
+        // the page would be left above it.
         let full = screen.h - t.top_bar;
         let height = if full - t.mm(80.0) < t.mm(19.0) { full } else { t.mm(80.0) };
         let sheet = Sheet::open("Import from KOReader", height, screen, t);

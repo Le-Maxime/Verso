@@ -1,4 +1,4 @@
-//! Settings → Device → Sleep screen: what the sleep screen shows, in what
+//! Settings → Display → Sleep screen: what the sleep screen shows, in what
 //! order and how pictures fit, with the pictures ready and skipped.
 use std::sync::Arc;
 
@@ -17,7 +17,7 @@ const SLEEP_SHOWS: [(SleepShow, &str); 3] = [
 const SLEEP_ORDERS: [(SleepOrder, &str); 2] = [(SleepOrder::Shuffle, "Shuffle"), (SleepOrder::InOrder, "In order")];
 const SLEEP_FITS: [(SleepFit, &str); 2] = [(SleepFit::Fill, "Fill"), (SleepFit::Fit, "Fit")];
 
-/// The Device tab's Sleep screen row: what Show is set to.
+/// Display's Sleep screen row: what Show is set to.
 pub(super) fn sleep_summary(s: &Settings) -> &'static str {
     SLEEP_SHOWS.iter().find(|(show, _)| *show == s.sleep_show).map_or("Book cover", |(_, name)| name)
 }

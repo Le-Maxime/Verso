@@ -1,20 +1,19 @@
-//! How settings are laid out: the tabs' column placed top to bottom as it's
-//! drawn, with measured notes, switch rows, and the tap-zone picture (also
-//! used by setup and the Developer screen); and a page's sections, measured
-//! and placed in one column, or two in landscape (`page`).
+//! How settings pages are laid out: a page's sections, measured and placed
+//! in one column, or two in landscape (`page`); and the switch row and the
+//! tap-zone picture, also drawn by setup and the Developer screen.
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, TextRenderer};
 use crate::reader::Zone;
 use crate::store::TapZones;
 use crate::ui::theme::{INK, INK_FILL, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{Button, Toggle};
+use crate::ui::widgets::Toggle;
 
 use super::model::{Kind, Row, RowId, Section};
 
 // The vertical rhythm, in millimetres: a section is a label, a control and
 // a gray note, and sections are a gap apart.
-/// Tabs, choices and buttons.
+/// Choices and buttons.
 pub(super) const CONTROL_MM: f32 = 8.0;
 /// A section label's strip above its control.
 pub(super) const LABEL_MM: f32 = 5.5;
@@ -29,95 +28,14 @@ const SWITCH_LINE_MM: f32 = 6.0;
 /// Between a page's two columns in landscape.
 const COLUMN_GAP_MM: f32 = 10.0;
 
-/// A column laid out top to bottom as it's drawn. Notes are measured, so
-/// sections never overlap however their text wraps on a narrower screen.
-pub(super) struct Column {
-    pub(super) x: i32,
-    pub(super) w: i32,
-    pub(super) y: i32,
-}
-
-impl Column {
-    pub(super) fn new(area: Rect, y: i32) -> Self {
-        Self { x: area.x, w: area.w, y }
-    }
-
-    /// The next `h` pixels of the column.
-    pub(super) fn take(&mut self, h: i32) -> Rect {
-        let rect = Rect::new(self.x, self.y, self.w, h);
-        self.y += h;
-        rect
-    }
-
-    pub(super) fn label(&mut self, cx: &mut DrawCx, text: &str) {
-        let rect = self.take(cx.theme.mm(LABEL_MM));
-        cx.section_label(text, rect);
-    }
-
-    pub(super) fn control(&mut self, t: &Theme) -> Rect {
-        self.take(t.mm(CONTROL_MM))
-    }
-
-    /// A gray note under a control, with room for the tallest of
-    /// `variants` (the notes of the control's other choices), so that
-    /// choosing doesn't move what follows.
-    pub(super) fn note(&mut self, cx: &mut DrawCx, text: &str, variants: &[&str]) {
-        self.y += cx.theme.mm(NOTE_GAP_MM);
-        let h = variants.iter().chain([&text]).map(|v| note_h(cx, v, self.w)).max().unwrap_or(0);
-        let (rect, style) = (self.take(h), cx.theme.small.gray(INK2));
-        cx.paragraph(text, style, rect, HAlign::Left);
-    }
-
-    pub(super) fn gap(&mut self, t: &Theme) {
-        self.y += t.mm(SECTION_GAP_MM);
-    }
-}
-
-/// The height of a gray note `w` wide.
-pub(super) fn note_h(cx: &mut DrawCx, text: &str, w: i32) -> i32 {
-    measure_note(cx.theme, cx.text, text, w)
-}
-
 fn measure_note(t: &Theme, text: &mut TextRenderer, note: &str, w: i32) -> i32 {
     text.measure(note, t.small.gray(INK2), Some(w as f32)).1.ceil() as i32
 }
 
 /// A button wide enough for the longest of `labels`, at most half of `w`.
-pub(super) fn button_w(cx: &mut DrawCx, labels: &[&str], w: i32) -> i32 {
-    measure_button(cx.theme, cx.text, labels, w)
-}
-
 fn measure_button(t: &Theme, text: &mut TextRenderer, labels: &[&str], w: i32) -> i32 {
     let widest = labels.iter().map(|l| text.width(l, t.button)).fold(0.0_f32, f32::max);
     (widest.ceil() as i32 + t.mm(8.0)).min(w / 2)
-}
-
-/// A gray note with `button` (`button_w` wide) on its right, `button_dy`
-/// lower, or below it across the column where the note would be too narrow
-/// beside it.
-pub(super) fn note_beside(
-    cx: &mut DrawCx,
-    col: &mut Column,
-    note: &str,
-    button: &mut Button,
-    button_w: i32,
-    button_dy: i32,
-) {
-    let t = cx.theme;
-    let style = t.small.gray(INK2);
-    let note_w = col.w - button_w - t.mm(3.0);
-    if note_w >= t.mm(40.0) {
-        let h = note_h(cx, note, note_w);
-        cx.paragraph(note, style, Rect::new(col.x, col.y, note_w, h), HAlign::Left);
-        button.place(Rect::new(col.x + col.w - button_w, col.y + button_dy, button_w, t.mm(CONTROL_MM)), t);
-        col.y += h.max(button_dy + t.mm(CONTROL_MM));
-    } else {
-        let h = note_h(cx, note, col.w);
-        cx.paragraph(note, style, col.take(h), HAlign::Left);
-        col.y += t.mm(2.0);
-        button.place(col.control(t), t);
-    }
-    button.draw(cx);
 }
 
 /// Where one row of a page went; the parts it doesn't have are empty.
@@ -204,7 +122,7 @@ fn place_section(
     }
     for (i, row) in section.rows.iter().enumerate() {
         if i > 0 {
-            y += t.mm(ROW_GAP_MM);
+            y += row_gap(t, &section.rows[i - 1], row);
         }
         let placed = place_row(t, text, row, (x, y, w), custom);
         y = placed.rect.bottom();
@@ -213,8 +131,19 @@ fn place_section(
     y
 }
 
-/// A row's parts, as `switch_row`, `note_beside` and `Column` place them on
-/// the tabs.
+/// The space between two rows of a section: none between links, which
+/// read as one list, and a note's gap above a note row.
+fn row_gap(t: &Theme, above: &Row, row: &Row) -> i32 {
+    match (&above.kind, &row.kind) {
+        (Kind::Link { .. }, Kind::Link { .. }) => 0,
+        (_, Kind::Note) => t.mm(NOTE_GAP_MM),
+        _ => t.mm(ROW_GAP_MM),
+    }
+}
+
+/// A row's parts: a choice's label, segments and note below; a switch's
+/// label beside its toggle and the note below; a button beside its note
+/// where the note keeps 40 mm, else below it.
 fn place_row(
     t: &Theme,
     text: &mut TextRenderer,
@@ -267,7 +196,14 @@ fn place_row(
                 }
             }
         }
-        Kind::Custom => p.control = Rect::new(x, y, w, custom(row.id, w, text)),
+        Kind::Link { sub, .. } => p.control = Rect::new(x, y, w, if sub.is_some() { t.row2 } else { t.row }),
+        Kind::Note => p.note = Rect::new(x, y, w, note_h(text, w)),
+        Kind::Custom => {
+            p.control = Rect::new(x, y, w, custom(row.id, w, text));
+            if row.note.is_some() {
+                p.note = Rect::new(x, p.control.bottom() + t.mm(NOTE_GAP_MM), w, note_h(text, w));
+            }
+        }
     }
     let bottom = [p.label, p.control, p.note].iter().map(Rect::bottom).max().unwrap_or(y);
     p.rect = Rect::new(x, y, w, bottom - y);

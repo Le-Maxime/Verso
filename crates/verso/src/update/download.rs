@@ -106,7 +106,9 @@ impl DownloadError {
     /// For the update screen: what happened and, where it helps, what to do.
     pub fn plain(&self) -> String {
         match self {
-            DownloadError::Check(CheckError::WifiOff) => "Turn on Wi-Fi in Settings → Device, then try again.".into(),
+            DownloadError::Check(CheckError::WifiOff) => {
+                "Turn on Wi-Fi in Settings → Wi-Fi & transfer, then try again.".into()
+            }
             DownloadError::Check(CheckError::NotConnected) => {
                 "Wi-Fi is on but hasn’t joined a network yet. Try again in a moment.".into()
             }

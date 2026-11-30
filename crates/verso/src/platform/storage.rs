@@ -35,9 +35,10 @@ pub struct DevicePaths {
     /// Folders scanned for fonts.
     pub font_dirs: Vec<PathBuf>,
     /// The folder in `font_dirs` whose subfolders are font packs, installed
-    /// from Settings → Downloads as `verso/fonts/<pack>/`: each is scanned
-    /// too. Only Verso's own folder: subfolders of the user's `/mnt/us/fonts`
-    /// would register fonts nobody set up and lay every book out again.
+    /// from Settings → Updates & downloads → Downloads as
+    /// `verso/fonts/<pack>/`: each is scanned too. Only Verso's own folder:
+    /// subfolders of the user's `/mnt/us/fonts` would register fonts nobody
+    /// set up and lay every book out again.
     pub font_packs: Option<PathBuf>,
     /// KOReader's folder, where it would be installed; None where there is
     /// no KOReader to import from (the simulator).

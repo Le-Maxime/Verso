@@ -1,6 +1,6 @@
-//! Settings → Downloads: the optional modules of the newest release, one row
-//! each with its name, size and action (Install, Remove, or "Update
-//! Verso first"). The list is the last check's (`state.json`), shown at
+//! Settings → Updates & downloads → Downloads: the optional modules of
+//! the newest release, one row each with its name, size and action
+//! (Install, Remove, or "Update Verso first"). The list is the last check's (`state.json`), shown at
 //! once; opening the screen always checks again, since that list may come
 //! from an older build or predate the newest release. Install and Remove
 //! confirm in a sheet, then the update screen stages the change and restarts
@@ -182,7 +182,7 @@ impl Screen for DownloadsScreen {
             let (title, note) = self.behind.split_top(t.mm(7.0));
             cx.line("Update Verso first", t.button, title, HAlign::Left);
             let text = format!(
-                "Downloads come from the newest release, Verso {}. Update in Settings → Device.",
+                "Downloads come from the newest release, Verso {}. Update in Settings → Updates & downloads.",
                 offer.version
             );
             let h = cx.text.measure(&text, t.small, Some(note.w as f32)).1.ceil() as i32;

@@ -3,8 +3,10 @@
 //! elsewhere (the Top Drawer, a failed save) shows without syncing code.
 //! `SettingsPage` (screen.rs) lays the rows out, keeps their widgets by
 //! `RowId` and hands touches back to the page as row events.
+use std::time::Instant;
+
 use crate::geom::Rect;
-use crate::gfx::TextRenderer;
+use crate::gfx::{Icon, TextRenderer};
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx};
 use crate::ui::gesture::Gesture;
@@ -56,7 +58,12 @@ pub(super) enum Kind {
     /// A label beside an on/off switch.
     Switch { on: bool },
     /// A button across the column, or beside its note.
-    Button { kind: ButtonKind },
+    Button { kind: ButtonKind, icon: Option<Icon> },
+    /// A row that opens something (a page, a screen, a dialog): the label,
+    /// a gray value on the right, an optional second line, and a chevron.
+    Link { value: Option<String>, sub: Option<String> },
+    /// Only a gray note (`Row::note`), close under the row above it.
+    Note,
     /// Measured, drawn and touched by the page (`Page::custom_height` …).
     Custom,
 }
@@ -75,7 +82,16 @@ impl Row {
     }
 
     pub(super) fn button(id: RowId, label: &str, kind: ButtonKind) -> Self {
-        Self::new(id, label, Kind::Button { kind })
+        Self::new(id, label, Kind::Button { kind, icon: None })
+    }
+
+    pub(super) fn link(id: RowId, label: impl Into<String>) -> Self {
+        Self::new(id, label, Kind::Link { value: None, sub: None })
+    }
+
+    /// A gray note on its own, for what a section says as a whole.
+    pub(super) fn text(id: RowId, note: impl Into<String>) -> Self {
+        Self::new(id, "", Kind::Note).note(note)
     }
 
     pub(super) fn custom(id: RowId, label: &str) -> Self {
@@ -96,6 +112,30 @@ impl Row {
         self.enabled = enabled;
         self
     }
+
+    /// A link's value on the right.
+    pub(super) fn value(mut self, text: impl Into<String>) -> Self {
+        if let Kind::Link { value, .. } = &mut self.kind {
+            *value = Some(text.into());
+        }
+        self
+    }
+
+    /// A link's second line.
+    pub(super) fn sub(mut self, text: impl Into<String>) -> Self {
+        if let Kind::Link { sub, .. } = &mut self.kind {
+            *sub = Some(text.into());
+        }
+        self
+    }
+
+    /// A button's icon before its label.
+    pub(super) fn icon(mut self, with: Icon) -> Self {
+        if let Kind::Button { icon, .. } = &mut self.kind {
+            *icon = Some(with);
+        }
+        self
+    }
 }
 
 /// What a touch did to a row.
@@ -105,7 +145,7 @@ pub(super) enum RowEvent {
     Choose(usize),
     /// A switch's new value.
     Switch(bool),
-    /// A button.
+    /// A button or a link.
     Tap,
 }
 
@@ -152,4 +192,43 @@ pub(super) trait Page {
 
     /// A worker has news for the page.
     fn on_background(&mut self, _cx: &mut EventCx) {}
+
+    /// The screen pushed over the page closed.
+    fn on_return(&mut self, _cx: &mut EventCx) {}
+
+    /// When `on_tick` wants to be called.
+    fn deadline(&self) -> Option<Instant> {
+        None
+    }
+
+    fn on_tick(&mut self, _cx: &mut EventCx) -> Action {
+        Action::None
+    }
+
+    /// The device is going to sleep.
+    fn on_sleep(&mut self) {}
+
+    /// Slow work to do once the frame saying so is on screen.
+    fn has_pending_work(&self) -> bool {
+        false
+    }
+
+    fn run_pending_work(&mut self, _cx: &mut EventCx) -> Action {
+        Action::None
+    }
+
+    /// Work in the background that scripted screenshots wait for.
+    fn busy(&self) -> bool {
+        false
+    }
+
+    /// Whether turning the screen may rebuild the page now, besides an
+    /// open overlay or pending work (which always hold it): something
+    /// running that a rebuilt page would lose.
+    fn can_auto_turn(&self) -> bool {
+        true
+    }
+
+    /// The app refused to exit: drop any exit the page asked for.
+    fn exit_refused(&mut self) {}
 }

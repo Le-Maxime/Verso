@@ -4,7 +4,7 @@
 //! is saved the moment it is made, through the same settings as Settings;
 //! only Skip and Ready set `Settings::setup_done`, so quitting midway
 //! shows setup again from Welcome with the choices in place. Settings →
-//! Advanced → *Run setup again* pushes the same screen over Settings.
+//! Help → *Run setup again* pushes the same screen over Settings.
 //!
 //! Turning a page redraws the content area (a `Ui` refresh of what
 //! changed); trying a zone on the sketch hints `Fast` for the sketch only.
@@ -671,7 +671,7 @@ impl SetupScreen {
         let updates = ("Check for updates automatically", every.as_str());
         y = switch_row(cx, &mut self.auto_check, updates, c.x, y, c.w);
         cx.paragraph(
-            "Run setup again: Settings → Advanced.",
+            "Run setup again: Settings → Help.",
             t.small.gray(INK2),
             Rect::new(c.x, y, c.w, t.mm(6.0)),
             HAlign::Left,

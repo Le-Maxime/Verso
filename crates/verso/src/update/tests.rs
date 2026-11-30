@@ -782,7 +782,7 @@ fn download_failures_have_a_heading_and_plain_words() {
     assert_eq!(space.title(), "Not enough space");
     assert!(space.plain().contains("2.4 GB"), "{}", space.plain());
     assert_eq!(DownloadError::Check(CheckError::WifiOff).title(), "Wi-Fi is off");
-    assert!(DownloadError::Check(CheckError::WifiOff).plain().contains("Settings → Device"));
+    assert!(DownloadError::Check(CheckError::WifiOff).plain().contains("Settings → Wi-Fi & transfer"));
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! Settings → Advanced → Translate: the translation provider and the DeepL
+//! Settings → Dictionaries & translation → Translate: the translation provider and the DeepL
 //! API key, typed on the device (in a panel above the keyboard), pasted in
 //! Wi-Fi transfer, or removed.
 use crate::geom::Rect;
@@ -16,7 +16,7 @@ use crate::ui::widgets::{Button, ButtonKind, Keyboard, TextField};
 use super::PageId;
 use super::model::{Page, Row, RowEvent, RowId, Section};
 
-/// Short value shown beside "Translate" in Settings → Advanced.
+/// The Translate row's value: the provider, and the key's tier.
 pub(super) fn translate_summary(settings: &Settings) -> String {
     match settings.translate_provider {
         TranslateProvider::Google => "Google".into(),
@@ -274,9 +274,9 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
 mod tests {
     use std::time::Instant;
 
+    use super::super::lookup::LookupPage;
     use super::super::screen::SettingsPage;
     use super::super::screen::tests::{draw, tap};
-    use super::super::{SystemSettings, Tab};
     use super::*;
     use crate::screens::Screen;
 
@@ -285,13 +285,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
         let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
-        let mut s = SystemSettings::new(&t, screen, store.clone(), Waker::new(|| {}));
-        s.tab = Tab::Advanced;
-        super::super::tests::draw(&mut s, &t, 1272, 1696);
-        assert_eq!(s.translate_entry.rows[0].value.as_deref(), Some("Google"));
-        let row = s.translate_entry.row_rect(0);
-        let (Action::Push(pushed), _) = tap(&mut s, &t, screen, row) else { panic!("the row opens the page") };
+        let env = super::super::Env { store: store.clone(), waker: Waker::new(|| {}), open_book: None };
+        let mut lookup = SettingsPage::new(&t, screen, store.clone(), LookupPage::new(env));
+        draw(&mut lookup, &t, screen);
+        let row = lookup.control("translate");
+        let (Action::Push(pushed), _) = tap(&mut lookup, &t, screen, row) else { panic!("the row opens the page") };
         assert_eq!(pushed.name(), "Translate");
+        assert_eq!(PageId::Translate.summary(&store), "Google");
 
         // Switch to DeepL.
         let mut page = SettingsPage::new(
@@ -310,7 +310,7 @@ mod tests {
         draw(&mut page, &t, screen);
         let key_row = page.control("deepl_key");
         tap(&mut page, &t, screen, key_row);
-        assert!(page.page.editing);
+        assert!(page.page.editing && !page.can_auto_turn(), "typed text would be lost");
         let cancel = page.page.cancel.rect();
         tap(&mut page, &t, screen, cancel);
         assert!(!page.page.editing);

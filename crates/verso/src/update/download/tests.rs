@@ -451,6 +451,6 @@ fn messages_are_plain() {
     );
     assert_eq!(
         DownloadError::Check(CheckError::WifiOff).plain(),
-        "Turn on Wi-Fi in Settings → Device, then try again."
+        "Turn on Wi-Fi in Settings → Wi-Fi & transfer, then try again."
     );
 }

@@ -1,0 +1,45 @@
+//! Settings → Dictionaries & translation: links to the Dictionaries screen
+//! (sets, order and folders) and to the Translate page.
+use crate::screens::dictionaries::Dictionaries;
+use crate::screens::{Action, EventCx};
+
+use super::model::{Page, Row, RowEvent, RowId, Section};
+use super::{Env, PageId};
+
+pub(super) struct LookupPage {
+    env: Env,
+}
+
+impl LookupPage {
+    pub(super) fn new(env: Env) -> Self {
+        Self { env }
+    }
+}
+
+impl Page for LookupPage {
+    fn id(&self) -> PageId {
+        PageId::Lookup
+    }
+
+    fn sections(&self) -> Vec<Section> {
+        vec![Section::new(vec![
+            Row::link("dictionaries", "Dictionaries").sub("Sets, order and folders"),
+            Row::link("translate", PageId::Translate.title()).value(PageId::Translate.summary(&self.env.store)),
+        ])]
+    }
+
+    fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
+        let env = &self.env;
+        match (id, event) {
+            ("dictionaries", RowEvent::Tap) => Action::Push(Box::new(Dictionaries::new(
+                cx.theme,
+                cx.screen,
+                env.store.clone(),
+                env.waker.clone(),
+                None,
+            ))),
+            ("translate", RowEvent::Tap) => Action::Push(PageId::Translate.open(cx.theme, cx.screen, env)),
+            _ => Action::None,
+        }
+    }
+}

@@ -6,6 +6,11 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK3, PAPER};
 use crate::ui::widget::DrawCx;
 
+/// Space each side of a segment's label.
+const LABEL_PAD_MM: f32 = 1.0;
+/// Labels shrink together down to this much of their size to fit.
+const MIN_SHRINK: f32 = 0.8;
+
 pub enum Segment {
     Text(String),
     Icon(Icon),
@@ -67,13 +72,29 @@ impl Segmented {
         None
     }
 
+    /// Whether `label` shows whole in a segment of `size`, shrunk and
+    /// wrapped as far as `draw` goes. For fit tests.
+    #[cfg(test)]
+    pub fn label_fits(
+        t: &crate::ui::theme::Theme,
+        text: &mut crate::gfx::TextRenderer,
+        label: &str,
+        size: Rect,
+    ) -> bool {
+        let w = (size.w - 2 * t.mm(LABEL_PAD_MM)) as f32;
+        let style = t.button.size(t.button.size * MIN_SHRINK);
+        let (wrapped_w, h) = text.measure(label, style, Some(w));
+        wrapped_w <= w && h <= size.h as f32
+    }
+
     pub fn draw(&self, cx: &mut DrawCx) {
         let t = cx.theme;
         let segs = self.segments();
         let n = segs.len();
         // Labels shrink together, down to 80%, rather than being cut short
-        // (five tabs on a 600 px wide screen).
-        let pad = t.mm(1.0);
+        // (five tabs on a 600 px wide screen). Past that they wrap at spaces
+        // instead: five choices in a column on a 6" screen held sideways.
+        let pad = t.mm(LABEL_PAD_MM);
         let mut style = t.button;
         let fit = segs
             .iter()
@@ -84,8 +105,9 @@ impl Segmented {
             })
             .fold(1.0f32, f32::min);
         if fit < 1.0 {
-            style.size = (style.size * fit.max(0.8)).floor();
+            style.size = (style.size * fit.max(MIN_SHRINK)).floor();
         }
+        let wrap = fit < MIN_SHRINK;
         for (i, (seg, item)) in segs.iter().zip(&self.items).enumerate() {
             let selected = i == self.selected;
             let fg = if selected {
@@ -106,6 +128,7 @@ impl Segmented {
                 if self.disabled.contains(&i) { INK3 } else { INK }
             };
             match item {
+                Segment::Text(s) if wrap => cx.paragraph(s, style.gray(fg), seg.inset_xy(pad, 0), HAlign::Center),
                 Segment::Text(s) => cx.line(s, style.gray(fg), seg.inset_xy(pad, 0), HAlign::Center),
                 Segment::Icon(icon) => cx.icon(*icon, *seg, t.icon_small, fg),
                 Segment::Glyph(draw) => draw(cx, *seg, fg),

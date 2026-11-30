@@ -455,8 +455,9 @@ impl Updates {
         }
     }
 
-    /// Settings → Downloads: the last verified manifest's modules and what
-    /// can be done with each (`State::module_states`).
+    /// Settings → Updates & downloads → Downloads: the last verified
+    /// manifest's modules and what can be done with each
+    /// (`State::module_states`).
     pub fn modules(&self) -> Vec<(Module, ModuleState)> {
         let inner = self.lock();
         let installed = inner.installed.as_ref().and_then(Option::as_ref);
@@ -739,8 +740,8 @@ impl Updates {
         inner.revision += 1;
     }
 
-    /// "Update", or Install or Remove in Settings → Downloads: runs `job`
-    /// on the download worker in the background. `battery` is the
+    /// "Update", or Install or Remove in Settings → Updates & downloads →
+    /// Downloads: runs `job` on the download worker in the background. `battery` is the
     /// platform's reading (None: unknown, allowed). False when a check or
     /// download is already running.
     pub fn start(self: &Arc<Self>, job: Job, battery: Option<Battery>, waker: &Waker) -> bool {

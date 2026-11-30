@@ -194,7 +194,7 @@ pub struct Books {
     folder_preview: FolderPreview,
     /// The order of books in the library and search.
     sort: Sort,
-    /// Series numbers on covers (Settings → Display).
+    /// Series numbers on covers (Settings → Library).
     series_badges: bool,
     /// Every book's key in `sort`; cleared with preview picks.
     sort_keys: sort::Keys,
@@ -2484,7 +2484,7 @@ impl CrashSheet {
 
     fn message(&self) -> String {
         format!(
-            "A crash report was saved to:\n{}\n\nCopy it with Wi-Fi transfer → Files → Reports (or over USB) and attach it to a bug report. For full device details, use Settings → Advanced → Create problem report.",
+            "A crash report was saved to:\n{}\n\nCopy it with Wi-Fi transfer → Files → Reports (or over USB) and attach it to a bug report. For full device details, use Settings → Help → Create problem report.",
             self.notice.display_path(),
         )
     }
@@ -2703,6 +2703,15 @@ impl Books {
         )
     }
 
+    /// What the settings screens opened from here need.
+    fn settings_env(&self) -> crate::screens::settings::Env {
+        crate::screens::settings::Env {
+            store: self.store.clone(),
+            waker: self.worker.waker(),
+            open_book: self.open_book_id().map(str::to_owned),
+        }
+    }
+
     fn normal_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
         if self.allows_top_drawer() && self.battery_press.on_gesture(g, self.battery_rect) == Some(PressEvent::Tap) {
             return Action::OpenTopDrawer;
@@ -2712,12 +2721,7 @@ impl Books {
         }
         if self.selection.is_none() && self.settings_action.on_gesture(g) {
             self.flush_navigation();
-            return Action::Push(Box::new(crate::screens::settings::SystemSettings::new(
-                cx.theme,
-                self.screen,
-                self.store.clone(),
-                self.worker.waker(),
-            )));
+            return Action::Push(crate::screens::settings::open_list(cx.theme, self.screen, &self.settings_env()));
         }
         if self.selection.is_none() && self.transfer_action.on_gesture(g) {
             self.flush_navigation();
@@ -2811,9 +2815,8 @@ impl Books {
         }
         if self.home_folders.on_gesture(g) {
             self.flush_navigation();
-            let (store, waker) = (self.store.clone(), self.worker.waker());
-            let settings = crate::screens::settings::SystemSettings::new(cx.theme, self.screen, store, waker);
-            return Action::Push(Box::new(settings.on_library_tab()));
+            let library = crate::screens::settings::PageId::Library;
+            return Action::Push(library.open(cx.theme, self.screen, &self.settings_env()));
         }
         if self.show_sort() && self.sort_button.on_gesture(g) {
             self.open_sort_menu(cx.theme);
@@ -3952,8 +3955,8 @@ impl Screen for Books {
     }
 }
 
-/// Home or Library and any open book after the display turned, with Settings
-/// (on its Display tab, where the turn is chosen) on top if it was open.
+/// Home or Library and any open book after the display turned, with the
+/// settings screens (and setup) on top as they were.
 pub fn relayout_stack(
     state: &RelayoutState,
     t: &Theme,
@@ -3978,10 +3981,8 @@ fn relayout_stack_from(
     // The KOReader import leaves out the book open under Settings.
     let open = books.open_book_id().map(str::to_owned);
     let mut screens: Vec<Box<dyn Screen>> = vec![Box::new(books)];
-    if state.in_settings {
-        let settings = crate::screens::settings::SystemSettings::new(t, screen, store.clone(), waker.clone());
-        screens.push(Box::new(settings.on_display_tab().with_open_book(open.clone())));
-    }
+    let env = crate::screens::settings::Env { store: store.clone(), waker: waker.clone(), open_book: open.clone() };
+    screens.extend(crate::screens::settings::rebuild(&state.settings, t, screen, &env));
     if let Some(setup) = &state.setup {
         let setup = crate::screens::setup::SetupScreen::resume(t, screen, store, waker, setup);
         screens.push(Box::new(setup.with_open_book(open)));
@@ -4483,7 +4484,7 @@ mod tests {
             RelayoutState {
                 open_book: Some(id.clone()),
                 library_open: true,
-                in_settings: false,
+                settings: Vec::new(),
                 setup: None,
                 book_generation: 1
             }
@@ -4503,21 +4504,28 @@ mod tests {
         assert_eq!(books.navigation.folder.as_ref(), Some(&nested));
         drop(books);
 
-        // Settings and setup over a book come back on top of the reopened book.
+        // Settings (the list and a page under a page) and setup over a book
+        // come back on top of the reopened book.
         let mut books = browsing_books(&t, portrait, worker.clone(), store.clone());
         with_cx(&t, portrait, |cx| books.open(id.clone(), cx));
-        let settings = crate::screens::settings::SystemSettings::new(&t, portrait, store.clone(), worker.waker());
+        use crate::screens::settings::{Env, PageId, SettingsScreen};
+        let env = Env { store: store.clone(), waker: worker.waker(), open_book: Some(id.clone()) };
+        let list = crate::screens::settings::open_list(&t, portrait, &env);
+        let (display, dark) = (PageId::Display.open(&t, portrait, &env), PageId::DarkMode.open(&t, portrait, &env));
         // Setup run again over Settings keeps its page.
         let resume = crate::screens::setup::SetupResume { page: 1, ..Default::default() };
         let setup = crate::screens::setup::SetupScreen::resume(&t, portrait, store.clone(), worker.waker(), &resume);
-        let state = snapshot(&[&books, &settings, &setup]);
-        assert!(state.in_settings && state.open_book.as_deref() == Some(id.as_str()));
+        let state = snapshot(&[&books, list.as_ref(), display.as_ref(), dark.as_ref(), &setup]);
+        let pages =
+            [SettingsScreen::List, SettingsScreen::Page(PageId::Display), SettingsScreen::Page(PageId::DarkMode)];
+        assert_eq!(state.settings, pages);
+        assert_eq!(state.open_book.as_deref(), Some(id.as_str()));
         assert_eq!(state.setup, Some(resume));
         books.on_quit()?;
-        drop((books, settings, setup));
+        drop((books, list, display, dark, setup));
         let books = Books::with_library(&t, landscape, worker.clone(), store.clone(), Some(LibraryWorker::stub()));
         let stack = relayout_stack_from(books, &state, &t, store.clone(), worker.waker());
-        assert_eq!(stack.len(), 3);
+        assert_eq!(stack.len(), 5);
         let after = snapshot(&stack.iter().map(|s| s.as_ref()).collect::<Vec<_>>());
         assert_eq!(after, RelayoutState { book_generation: state.book_generation + 1, ..state });
         drop(stack);
@@ -7501,12 +7509,21 @@ mod tests {
             books.redraw_home_status(cx);
             assert!(*cx.needs_redraw, "an empty scan changes no book, but the message");
         });
-        // No books: both ways to get some.
-        for button in [books.home_transfer.rect(), books.home_folders.rect()] {
+        // No books: both ways to get some. Choose folders opens Settings'
+        // Library page alone, so Back comes back here.
+        for (button, opens) in [(books.home_transfer.rect(), None), (books.home_folders.rect(), Some("Library"))] {
             assert!(button.y > t.top_bar && button.bottom() < books.notice_rect.y);
             with_cx(&t, screen, |cx| {
                 books.on_gesture(Gesture::Down(button.center()), cx);
-                assert!(matches!(books.on_gesture(Gesture::Tap(button.center()), cx), Action::Push(_)));
+                let Action::Push(mut pushed) = books.on_gesture(Gesture::Tap(button.center()), cx) else {
+                    panic!("{button:?} opens a screen")
+                };
+                if let Some(name) = opens {
+                    assert_eq!(pushed.name(), name);
+                    let back = Point::new(t.margin + t.target / 2 - t.mm(2.0), t.top_bar / 2);
+                    pushed.on_gesture(Gesture::Down(back), cx);
+                    assert!(matches!(pushed.on_gesture(Gesture::Tap(back), cx), Action::Pop));
+                }
             });
         }
 

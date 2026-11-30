@@ -68,16 +68,16 @@ pub enum Action {
 
 /// What the screens were showing before the display turned, so the screens
 /// rebuilt at the new size show the same: Home or the Library folder and
-/// page (saved in `Navigation`), the open book at its saved position,
-/// Settings, and setup on top.
+/// page (saved in `Navigation`), the open book at its saved position, the
+/// settings screens, and setup on top.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RelayoutState {
     /// The open book's id.
     pub open_book: Option<String>,
     /// Library (its saved folder and page) rather than Home.
     pub library_open: bool,
-    /// Settings was open over the other screens.
-    pub in_settings: bool,
+    /// The settings screens open over the other screens, bottom first.
+    pub settings: Vec<settings::SettingsScreen>,
     /// First-time setup was open on top, on this page.
     pub setup: Option<setup::SetupResume>,
     /// The last book generation used, so the reopened book's replies never

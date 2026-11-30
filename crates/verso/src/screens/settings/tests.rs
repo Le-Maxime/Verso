@@ -1,0 +1,207 @@
+//! What holds across Settings: every page fits every screen, the list fits
+//! its columns, every page opens from its row and Back returns, pages turn
+//! with the screen, and the list's summaries follow the settings.
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use super::model::RowId;
+use super::screen::tests::{back, draw, env, tap};
+use super::*;
+use crate::screens::Action;
+use crate::store::{SleepShow, TranslateProvider};
+use crate::ui::fit::SCREENS;
+
+fn store(dir: &tempfile::TempDir) -> Store {
+    Store::at(dir.path().join("data"))
+}
+
+/// What doesn't fit of `page` on `screen`.
+fn fit<P: Page>(t: &Theme, screen: Rect, store: &Store, page: P) -> Vec<String> {
+    SettingsPage::new(t, screen, store.clone(), page).fit_errors(t, screen)
+}
+
+pub(super) fn offer() -> verso_update::check::Offer {
+    verso_update::check::Offer {
+        version: "99.0.0".parse().unwrap(),
+        released: "2026-12-01".into(),
+        notes: "Faster page turns.".into(),
+        components: vec!["app".into()],
+        download: 6_100_000,
+        unpacked: 7_000_000,
+    }
+}
+
+/// Every page in its fullest state: page buttons, a motion sensor, two
+/// folders with long names, SSH running and reachable, an update and a
+/// version to go back to (and Go back without the update), developer
+/// mode, many sleep pictures, Translate with DeepL with and without a key.
+#[test]
+fn every_page_fits_every_screen() {
+    use crate::library::sleep::{Pictures, Ready};
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir).with_page_buttons(true).with_accelerometer(true);
+    let folders = ["/mnt/us/documents/Books from the library sale", "/mnt/us/documents/Calibre exports/Fiction"];
+    store
+        .update_settings(|s| {
+            s.library_folders = Some(folders.map(PathBuf::from).to_vec());
+            s.developer = true;
+            s.sleep_show = SleepShow::Pictures;
+        })
+        .unwrap();
+    let key = Some("12345678-1234-1234-1234-1234567890ab:fx".to_owned());
+    let mut errors = Vec::new();
+    for (w, h, dpi) in SCREENS {
+        let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
+        let env = env(&store);
+        errors.extend(fit(&t, screen, &store, reading::ReadingPage::new(screen, store.clone())));
+        errors.extend(fit(&t, screen, &store, display::DisplayPage::new(env.clone())));
+        errors.extend(fit(&t, screen, &store, library::LibraryPage::new(env.clone())));
+        errors.extend(fit(&t, screen, &store, lookup::LookupPage::new(env.clone())));
+        errors.extend(fit(&t, screen, &store, wifi::WifiPage::new(env.clone()).with_reachable_ssh()));
+        let mut status = store.updates().status();
+        let go_back = Some(("0.2.0".parse().unwrap(), "0.1.0".parse().unwrap()));
+        for available in [Some(offer()), None] {
+            status.state.available = available;
+            let mut updates = updates::UpdatesPage::new(env.clone());
+            updates.set_status(status.clone(), go_back.clone());
+            errors.extend(fit(&t, screen, &store, updates));
+        }
+        errors.extend(fit(&t, screen, &store, help::HelpPage::new(env.clone())));
+        errors.extend(fit(&t, screen, &store, advanced::AdvancedPage::new(store.clone())));
+        errors.extend(fit(&t, screen, &store, dark_mode::DarkModePage::new(store.clone())));
+        let mut sleep = sleep::SleepPage::new(store.clone());
+        let ready = Ready { name: "a.png".into(), path: PathBuf::new() };
+        sleep.pictures = Arc::new(Pictures { ready: vec![ready; 1000], skipped: 1000 });
+        errors.extend(fit(&t, screen, &store, sleep));
+        for key in [key.clone(), None] {
+            store
+                .update_settings(|s| (s.translate_provider, s.deepl_api_key) = (TranslateProvider::DeepL, key))
+                .unwrap();
+            let page = translate::TranslatePage::new(&t, screen, store.clone(), Waker::new(|| {}));
+            let translate = SettingsPage::new(&t, screen, store.clone(), page);
+            assert!(translate.row_ids().contains(&"transfer"));
+            errors.extend(translate.fit_errors(&t, screen));
+        }
+    }
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+/// Eight rows in one column held upright everywhere, two on a 6" screen
+/// held sideways; every row inside the margins and as high as a list row.
+#[test]
+fn the_list_fits_one_column_upright() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir);
+    for (w, h, dpi) in SCREENS {
+        let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
+        let mut list = list::SettingsList::new(&t, screen, env(&store));
+        draw(&mut list, &t, screen);
+        let columns = list.columns();
+        if h > w {
+            assert_eq!(columns, 1, "{w}x{h}");
+        }
+        if (w, h) == (800, 600) {
+            assert_eq!(columns, 2, "{w}x{h}");
+        }
+        for i in 0..PageId::CATEGORIES.len() {
+            let row = list.row_rect(i);
+            assert!(row.y > t.top_bar && row.bottom() <= h - t.margin, "{w}x{h}: row {i} {row:?}");
+            assert!(row.h >= t.row, "{w}x{h}: row {i} {row:?}");
+        }
+    }
+}
+
+/// `parent`'s link `row` opens page `id`, whose back arrow pops it.
+fn opens<P: Page>(parent: &mut SettingsPage<P>, row: RowId, id: PageId, t: &Theme, screen: Rect) {
+    draw(parent, t, screen);
+    let rect = parent.control(row);
+    let (Action::Push(mut page), _) = tap(parent, t, screen, rect) else { panic!("{row} opens {id:?}") };
+    assert_eq!(page.name(), id.title());
+    draw(page.as_mut(), t, screen);
+    assert!(matches!(tap(page.as_mut(), t, screen, back(t)).0, Action::Pop), "{id:?}'s Back");
+}
+
+#[test]
+fn every_page_opens_from_its_row_and_back_returns() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir);
+    // Three folders: Library links to their page.
+    store.update_settings(|s| s.library_folders = Some(["/a", "/b", "/c"].map(PathBuf::from).to_vec())).unwrap();
+    let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+    let env = env(&store);
+    let mut list = list::SettingsList::new(&t, screen, env.clone());
+    draw(&mut list, &t, screen);
+    for (i, id) in PageId::CATEGORIES.into_iter().enumerate() {
+        let row = list.row_rect(i);
+        let (Action::Push(mut page), _) = tap(&mut list, &t, screen, row) else { panic!("row {i} opens {id:?}") };
+        assert_eq!(page.name(), id.title());
+        draw(page.as_mut(), &t, screen);
+        assert!(matches!(tap(page.as_mut(), &t, screen, back(&t)).0, Action::Pop), "{id:?}'s Back");
+    }
+    assert!(matches!(tap(&mut list, &t, screen, back(&t)).0, Action::Pop));
+    // The deeper pages, from their parents.
+    let mut display = SettingsPage::new(&t, screen, store.clone(), display::DisplayPage::new(env.clone()));
+    opens(&mut display, "dark_mode", PageId::DarkMode, &t, screen);
+    opens(&mut display, "sleep", PageId::SleepScreen, &t, screen);
+    let mut lookup = SettingsPage::new(&t, screen, store.clone(), lookup::LookupPage::new(env.clone()));
+    opens(&mut lookup, "translate", PageId::Translate, &t, screen);
+    let mut library = SettingsPage::new(&t, screen, store.clone(), library::LibraryPage::new(env.clone()));
+    opens(&mut library, "folders", PageId::LibraryFolders, &t, screen);
+    for id in PageId::ALL {
+        assert_eq!(id.parent().is_none(), PageId::CATEGORIES.contains(&id), "{id:?}");
+    }
+}
+
+/// Every settings screen notes itself for the rebuild after the screen
+/// turns, and with nothing open or pending lets it happen. (A dialog or
+/// pending work holds it: the Wi-Fi, Updates and Translate pages' tests.)
+#[test]
+fn settings_screens_turn_with_the_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir);
+    let (t, screen) = (Theme::for_dpi(167), Rect::new(0, 0, 600, 800));
+    let env = env(&store);
+    let mut stack = vec![SettingsScreen::List];
+    stack.extend(PageId::ALL.map(SettingsScreen::Page));
+    let screens = rebuild(&stack, &t, screen, &env);
+    let mut state = crate::screens::RelayoutState::default();
+    for s in &screens {
+        assert!(s.can_auto_turn(), "{}", s.name());
+        s.relayout_state(&mut state);
+    }
+    assert_eq!(state.settings, stack);
+    assert_eq!(simulator_stack("settings/dark-mode"), Some(stack_of(&[PageId::Display, PageId::DarkMode])));
+    assert_eq!(simulator_stack("settings"), Some(vec![SettingsScreen::List]));
+    assert_eq!(simulator_stack("settings/nowhere"), None);
+}
+
+fn stack_of(pages: &[PageId]) -> Vec<SettingsScreen> {
+    [SettingsScreen::List].into_iter().chain(pages.iter().map(|&id| SettingsScreen::Page(id))).collect()
+}
+
+#[test]
+fn summaries_follow_the_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir);
+    let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+    let mut list = list::SettingsList::new(&t, screen, env(&store));
+    draw(&mut list, &t, screen);
+    assert_eq!(list.summary(0), "Standard tap zones · bookmark corner · KOReader check");
+    let mut reading = SettingsPage::new(&t, screen, store.clone(), reading::ReadingPage::new(screen, store.clone()));
+    draw(&mut reading, &t, screen);
+    let halves = reading.control("zones").columns(3, 0)[2];
+    tap(&mut reading, &t, screen, halves);
+    let corner = reading.control("corner");
+    tap(&mut reading, &t, screen, corner);
+    let mut needs_redraw = false;
+    super::screen::tests::with_cx(&t, screen, &mut needs_redraw, |cx| list.on_background(cx));
+    assert!(needs_redraw, "the list sees the change");
+    draw(&mut list, &t, screen);
+    assert_eq!(list.summary(0), "Halves tap zones · KOReader check");
+    // Each category's summary starts with a capital, and a deeper page's
+    // shows on its parent's link.
+    store.update_settings(|s| (s.page_flash, s.dark_mode) = (0, true)).unwrap();
+    assert_eq!(PageId::Display.summary(&store), "Portrait · no full refresh · dark mode");
+    assert_eq!(PageId::DarkMode.summary(&store), "Balanced");
+    assert_eq!(PageId::Advanced.summary(&store), "Light text shaping · hanging punctuation");
+}

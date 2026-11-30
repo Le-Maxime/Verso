@@ -18,7 +18,7 @@ def main():
 
     def display(screen):
         return [*sim.tap(sim.settings_button_center(screen.size, screen.dpi)),
-                *sim.tap(sim.settings_tab_center(screen.size, screen.dpi, 1))]
+                *sim.tap(sim.settings_row_center(screen.size, screen.dpi, 1))]
 
     scenes = {
         # The drawer, then its Orientation tile (second row, first tile).

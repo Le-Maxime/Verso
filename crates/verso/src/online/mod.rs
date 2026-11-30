@@ -98,7 +98,7 @@ impl Error {
             Error::Fetch(F::Unreachable(_)) => "This network may have no internet access.".into(),
             Error::Fetch(F::Status(429)) => "Too many requests from this network. Wait a minute, then retry.".into(),
             Error::Unauthorized => {
-                "Check your DeepL API key in Settings → Advanced → Translate, or paste it in Wi-Fi transfer.".into()
+                "Check your DeepL API key in Settings → Dictionaries & translation → Translate, or paste it in Wi-Fi transfer.".into()
             }
             Error::QuotaExceeded => {
                 "You’ve reached your monthly character limit. Switch to Google in Settings, or try again later.".into()

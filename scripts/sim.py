@@ -121,10 +121,18 @@ def search_button_center(size, dpi):
     return exit_cx - exit_step - mm(9.0, dpi) - group_step - mm(9.0, dpi), mm(13.0, dpi) // 2
 
 
-def settings_tab_center(size, dpi, index):
-    """Tab `index` of Settings' five: Reading, Display, Library, Device, Advanced."""
-    margin = mm(5.0, dpi)
-    return margin + (index + 0.5) * (size[0] - 2 * margin) / 5, mm(13.0, dpi) + margin + mm(8.0, dpi) // 2
+def settings_row_center(size, dpi, index):
+    """Row `index` of Settings' list: Reading, Display, Library, Dictionaries
+    & translation, Wi-Fi & transfer, Updates & downloads, Help, Advanced. One
+    column where eight rows of 12 mm fit, else two of four."""
+    w, h = size
+    top = mm(13.0, dpi) + mm(2.0, dpi)
+    area_h = h - mm(5.0, dpi) - top
+    per = 8 if area_h // 8 >= mm(12.0, dpi) else 4
+    row_h = min(area_h // per, mm(15.0, dpi))
+    column = index // per
+    x = w // 2 if per == 8 else (w // 2) * column + w // 4
+    return x, top + (index % per) * row_h + row_h // 2
 
 
 def menu_point(size, dpi, anchor, count, index):

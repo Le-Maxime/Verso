@@ -13,7 +13,7 @@ import zlib
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import sim
-from sim import grid_cell_center, library_card_center, menu_point, settings_button_center
+from sim import grid_cell_center, library_card_center, menu_point, settings_button_center, settings_row_center
 
 OUT = sim.out_dir('folder-previews')
 SIZE = (1272, 1696)
@@ -114,16 +114,13 @@ if __name__ == '__main__':
         capture(f'{orientation}-stack-pressed', 'stack', orientation, ['--press', f'{tile[0]},{tile[1]}'])
         capture(f'{orientation}-stack-selected', 'stack', orientation,
                 ['--long-press', f'{tile[0]},{tile[1]}', '--tap', f'{sel[0]},{sel[1]}'])
-    # Settings → Display, where the choice lives.
-    gear_p = settings_button_center(SIZE, DPI)
-    gear_l = settings_button_center((SIZE[1], SIZE[0]), DPI)
-    gear_s = settings_button_center((600, 800), 167)
-    capture('portrait-settings', 'stack', 'portrait',
-            ['--tap', f'{gear_p[0]},{gear_p[1]}', '--tap', '405,272'], open_library=False)
-    capture('landscape-settings', 'stack', 'landscape',
-            ['--tap', f'{gear_l[0]},{gear_l[1]}', '--tap', '532,272'], open_library=False)
-    capture('small-settings', 'latest', 'portrait',
-            ['--tap', f'{gear_s[0]},{gear_s[1]}', '--tap', '193,151'],
+    # Settings → Library, where the choice lives.
+    def library_page(size, dpi):
+        return [*sim.tap(settings_button_center(size, dpi)), *sim.tap(settings_row_center(size, dpi, 2))]
+
+    capture('portrait-settings', 'stack', 'portrait', library_page(SIZE, DPI), open_library=False)
+    capture('landscape-settings', 'stack', 'landscape', library_page((SIZE[1], SIZE[0]), DPI), open_library=False)
+    capture('small-settings', 'latest', 'portrait', library_page((600, 800), 167),
             size=(600, 800), dpi=167, open_library=False)
     capture('small-stack', 'stack', 'portrait', size=(600, 800), dpi=167)
     print('captured', sorted(p.name for p in OUT.glob('*.png')))

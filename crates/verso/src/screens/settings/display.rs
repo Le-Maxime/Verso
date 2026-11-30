@@ -1,0 +1,200 @@
+//! Settings → Display: orientation (the rotation picker, and Auto-rotate on
+//! Kindles with a motion sensor), the full page refresh, and the Dark mode
+//! and Sleep screen pages.
+use crate::geom::{Point, Rect};
+use crate::gfx::{HAlign, TextRenderer};
+use crate::platform::Orientation;
+use crate::screens::{Action, EventCx};
+use crate::store::{Settings, Store};
+use crate::ui::gesture::Gesture;
+use crate::ui::theme::{INK2, Theme};
+use crate::ui::widget::DrawCx;
+use crate::ui::widgets::{RotationPicker, rotation_picker};
+
+use super::layout::{LABEL_MM, NOTE_GAP_MM};
+use super::model::{Page, Row, RowEvent, RowId, Section};
+use super::{Env, PageId, join, save};
+
+/// Full-flash intervals offered (0 = never).
+const FLASH_CHOICES: [u32; 4] = [1, 6, 12, 0];
+
+/// The offered choice closest to `every`, for hand-edited settings.
+fn flash_choice(every: u32) -> usize {
+    if every == 0 {
+        return FLASH_CHOICES.len() - 1;
+    }
+    (0..FLASH_CHOICES.len() - 1).min_by_key(|&i| FLASH_CHOICES[i].abs_diff(every)).unwrap_or(1)
+}
+
+pub(super) fn summary(s: &Settings, store: &Store) -> String {
+    let orientation = if s.auto_rotate && store.has_accelerometer() {
+        "Auto-rotate"
+    } else {
+        match store.orientation() {
+            Orientation::Portrait => "Portrait",
+            Orientation::Landscape => "Landscape",
+            Orientation::PortraitFlipped => "Portrait upside down",
+            Orientation::LandscapeFlipped => "Landscape upside down",
+        }
+    };
+    let refresh = match FLASH_CHOICES[flash_choice(s.page_flash)] {
+        0 => "no full refresh".into(),
+        1 => "full refresh every page".into(),
+        n => format!("full refresh every {n} pages"),
+    };
+    join(&[Some(orientation.into()), Some(refresh), s.dark_mode.then(|| "dark mode".into())])
+}
+
+pub(super) struct DisplayPage {
+    env: Env,
+    /// Orientation: the edge tapped becomes the top.
+    rotation: RotationPicker,
+}
+
+impl DisplayPage {
+    pub(super) fn new(env: Env) -> Self {
+        let rotation = RotationPicker::new(env.store.orientation());
+        Self { env, rotation }
+    }
+
+    /// The orientation row: its label and note on the left, the picker on
+    /// the right, beside them rather than below (6" screens have no height
+    /// to spare). The note's area.
+    fn orientation_layout(t: &Theme, text: &mut TextRenderer, rect: Rect) -> (Rect, Rect) {
+        let (w, h) = RotationPicker::size(t);
+        let text_w = rect.w - w - t.mm(3.0);
+        let hint_h = text.measure(rotation_picker::HINT, t.small.gray(INK2), Some(text_w as f32)).1.ceil() as i32;
+        let note = Rect::new(rect.x, rect.y + t.mm(LABEL_MM + NOTE_GAP_MM), text_w, hint_h);
+        let picker = Rect::new(rect.right() - w, rect.y, w, h);
+        (picker, note)
+    }
+}
+
+impl Page for DisplayPage {
+    fn id(&self) -> PageId {
+        PageId::Display
+    }
+
+    fn sections(&self) -> Vec<Section> {
+        let store = &self.env.store;
+        let s = store.settings();
+        let mut orientation = vec![Row::custom("orientation", "Orientation")];
+        if store.has_accelerometer() {
+            orientation.push(Row::switch("auto_rotate", rotation_picker::AUTO, s.auto_rotate));
+        }
+        vec![
+            Section::new(orientation),
+            Section::new(vec![
+                Row::choice(
+                    "flash",
+                    "Full page refresh",
+                    vec!["Every page", "Every 6", "Every 12", "Never"],
+                    Some(flash_choice(s.page_flash)),
+                )
+                .note("Clears ghosting. Chapters and pictures always flash."),
+            ]),
+            Section::new(vec![
+                Row::link("dark_mode", PageId::DarkMode.title()).value(PageId::DarkMode.summary(store)),
+                Row::link("sleep", PageId::SleepScreen.title()).value(PageId::SleepScreen.summary(store)),
+            ]),
+        ]
+    }
+
+    fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
+        let store = &self.env.store;
+        match (id, event) {
+            ("flash", RowEvent::Choose(i)) => {
+                save(store, cx, "page refresh", |s| s.page_flash = FLASH_CHOICES[i]);
+            }
+            ("auto_rotate", RowEvent::Switch(on)) => {
+                // Off locks the screen where it is now.
+                let shown = store.orientation();
+                let saved = save(store, cx, "auto-rotate", |s| {
+                    s.auto_rotate = on;
+                    if !on {
+                        s.orientation = shown;
+                    }
+                });
+                return if saved { Action::AutoRotate(on) } else { Action::None };
+            }
+            ("dark_mode", RowEvent::Tap) => return Action::Push(PageId::DarkMode.open(cx.theme, cx.screen, &self.env)),
+            ("sleep", RowEvent::Tap) => return Action::Push(PageId::SleepScreen.open(cx.theme, cx.screen, &self.env)),
+            _ => {}
+        }
+        Action::None
+    }
+
+    fn custom_height(&self, _id: RowId, w: i32, t: &Theme, text: &mut TextRenderer) -> i32 {
+        let (picker, note) = Self::orientation_layout(t, text, Rect::new(0, 0, w, 0));
+        picker.bottom().max(note.bottom())
+    }
+
+    fn draw_custom(&mut self, _id: RowId, rect: Rect, cx: &mut DrawCx) {
+        let t = cx.theme;
+        let (picker, note) = Self::orientation_layout(t, cx.text, rect);
+        cx.section_label("Orientation", Rect::new(rect.x, rect.y, note.w, t.mm(LABEL_MM)));
+        cx.paragraph(rotation_picker::HINT, t.small.gray(INK2), note, HAlign::Left);
+        self.rotation.orientation = self.env.store.orientation();
+        self.rotation.place(Point::new(picker.x, picker.y), t);
+        self.rotation.draw(cx);
+    }
+
+    /// An arrow locks the screen that way, ▲ too while auto-rotate is on.
+    fn custom_gesture(&mut self, _id: RowId, _rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
+        let store = &self.env.store;
+        let auto = store.has_accelerometer() && store.settings().auto_rotate;
+        if let Some(orientation) = self.rotation.on_gesture(g)
+            && (orientation != self.rotation.orientation || auto)
+            && save(store, cx, "orientation", |s| {
+                s.orientation = orientation;
+                s.auto_rotate = false;
+            })
+        {
+            return Action::Orientation(orientation);
+        }
+        Action::None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::screen::SettingsPage;
+    use super::super::screen::tests::{draw, env, tap};
+    use super::*;
+    use crate::platform::Edge;
+
+    #[test]
+    fn rotation_picker_saves_and_turns_the_screen() {
+        use crate::platform::Orientation::*;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+        let mut page = SettingsPage::new(&t, screen, store.clone(), DisplayPage::new(env(&store)));
+        draw(&mut page, &t, screen);
+        let turned = |page: &mut SettingsPage<DisplayPage>, edge| {
+            let arrow = page.page.rotation.arrow_rect(edge);
+            match tap(page, &t, screen, arrow).0 {
+                Action::Orientation(o) => Some(o),
+                _ => None,
+            }
+        };
+        // ▲ is the way it is already: nothing to save.
+        assert_eq!(turned(&mut page, Edge::Top), None);
+        assert_eq!(turned(&mut page, Edge::Left), Some(Landscape));
+        assert_eq!(store.settings().orientation, Landscape);
+        assert!(!page.row_ids().contains(&"auto_rotate"), "no sensor, no switch");
+        // With the sensor: auto-rotate turned the screen without saving, and
+        // switching it off saves where it is.
+        let store = store.with_accelerometer(true);
+        store.update_settings(|s| (s.orientation, s.auto_rotate) = (Portrait, true)).unwrap();
+        store.set_orientation_shown(PortraitFlipped);
+        assert!(summary(&store.settings(), &store).starts_with("Auto-rotate · "));
+        let mut page = SettingsPage::new(&t, screen, store.clone(), DisplayPage::new(env(&store)));
+        draw(&mut page, &t, screen);
+        assert_eq!(page.page.rotation.orientation, PortraitFlipped, "▲ is the way it's shown");
+        let switch = page.control("auto_rotate");
+        assert!(matches!(tap(&mut page, &t, screen, switch).0, Action::AutoRotate(false)));
+        let settings = store.settings();
+        assert_eq!((settings.auto_rotate, settings.orientation), (false, PortraitFlipped));
+    }
+}
