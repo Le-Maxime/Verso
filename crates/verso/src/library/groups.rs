@@ -1,0 +1,483 @@
+//! Virtual folders built from book metadata: Authors, Series and Genres.
+//! The library worker builds them beside [`Collections`] once per index
+//! revision and ships them in `worker::Snapshot`, so the screen never folds or
+//! parses names while drawing. Status groups need reading states, which live
+//! in the screen, so they aren't built here.
+//!
+//! Each view is a list of [`Group`]s in name order. Only books in
+//! [`Collections`] (available, beneath a library folder) are grouped.
+//!
+//! - **Authors** meet on the folded name in "First Last" order, so
+//!   `Le Guin, Ursula K.` and `Ursula K. Le Guin` are one author. A group shows
+//!   its most common sort name (`file-as`, or a name written "Last, First"),
+//!   else its most common name, ordered by the surname. Records read before
+//!   `creators` existed count their `authors` string as one creator. Books
+//!   without one are in **Unknown author**, last.
+//! - **Series** meet on the folded series name and show its most common
+//!   spelling; their books are in series order.
+//! - **Genres** come from `genres::subject`, folded once per distinct
+//!   subject; a genre with one book is left out.
+//!
+//! Inside an author or a genre, a series with two or more of the group's books
+//! becomes a sub-folder in [`Group::series`]; the other books stay loose.
+
+use std::collections::HashMap;
+
+use super::collections::Collections;
+use super::genres;
+use super::search::fold;
+use super::sort::{Natural, Position, parse_number};
+use super::{Book, LibraryIndex};
+
+/// What an author without a name is listed as.
+pub const UNKNOWN_AUTHOR: &str = "Unknown author";
+
+/// One virtual folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Group {
+    /// What books meet on; empty for Unknown author.
+    pub key: String,
+    /// The name shown.
+    pub name: String,
+    /// Where the group goes among its view's groups.
+    pub order: Natural,
+    /// Positions in the index of the books not in a sub-folder: in index
+    /// order for authors and genres, in series order for series.
+    pub books: Vec<usize>,
+    /// Series sub-folders, by name; only in authors and genres.
+    pub series: Vec<Group>,
+}
+impl Group {
+    /// Books in the group, sub-folders included.
+    #[allow(dead_code)] // For the Browse by screen, still to come.
+    pub fn count(&self) -> usize {
+        self.books.len() + self.series.iter().map(|s| s.books.len()).sum::<usize>()
+    }
+}
+
+/// Every metadata view of one index.
+#[derive(Debug, Default)]
+pub struct Groups {
+    pub authors: Vec<Group>,
+    pub series: Vec<Group>,
+    pub genres: Vec<Group>,
+}
+
+/// Counts spellings, to show the most common one.
+#[derive(Default)]
+struct Spellings(Vec<(String, usize)>);
+impl Spellings {
+    fn add(&mut self, spelling: &str) {
+        match self.0.iter_mut().find(|(s, _)| s == spelling) {
+            Some((_, n)) => *n += 1,
+            None => self.0.push((spelling.to_owned(), 1)),
+        }
+    }
+    /// The most common; ties go to the first in text order, so the result
+    /// doesn't depend on the order of the index.
+    fn best(&self) -> Option<&str> {
+        self.0.iter().max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0))).map(|(s, _)| s.as_str())
+    }
+}
+
+/// A group being built: its books and the spellings they give it.
+#[derive(Default)]
+struct Bucket {
+    names: Spellings,
+    sorts: Spellings,
+    books: Vec<usize>,
+}
+
+/// Buckets in first-seen order, found by key.
+#[derive(Default)]
+struct Buckets {
+    keys: HashMap<String, usize>,
+    list: Vec<(String, Bucket)>,
+}
+impl Buckets {
+    fn get(&mut self, key: &str) -> &mut Bucket {
+        let i = *self.keys.entry(key.to_owned()).or_insert_with(|| {
+            self.list.push((key.to_owned(), Bucket::default()));
+            self.list.len() - 1
+        });
+        &mut self.list[i].1
+    }
+}
+
+/// A book's series: its key, and its place for series order.
+struct Series {
+    key: String,
+    place: (bool, Position, Natural),
+}
+
+impl Groups {
+    pub fn build(index: &LibraryIndex, collections: &Collections) -> Self {
+        let mut members: Vec<usize> = collections.folders.values().flat_map(|f| &f.indices).copied().collect();
+        members.sort_unstable();
+        members.dedup();
+        let books = &index.books;
+
+        // Series first: authors and genres reuse their names and order.
+        let mut series: HashMap<usize, Series> = HashMap::new();
+        let mut by_series = Buckets::default();
+        // Folding is most of the work, and names repeat: fold each once.
+        let mut folded: HashMap<&str, String> = HashMap::new();
+        for &i in &members {
+            let m = &books[i].metadata;
+            let name = m.series.trim();
+            if name.is_empty() {
+                continue;
+            }
+            let key = folded.entry(name).or_insert_with(|| squash(&fold(name))).clone();
+            let number = parse_number(&m.series_index);
+            let place = (number.is_none(), number.unwrap_or_default(), Natural::new(&m.title));
+            let bucket = by_series.get(&key);
+            bucket.names.add(name);
+            bucket.books.push(i);
+            series.insert(i, Series { key, place });
+        }
+        let in_order = |list: &mut Vec<usize>| {
+            list.sort_by(|a, b| series[a].place.cmp(&series[b].place).then_with(|| books[*a].path.cmp(&books[*b].path)))
+        };
+        let series_names: HashMap<String, String> = by_series
+            .list
+            .iter()
+            .map(|(key, b)| (key.clone(), b.names.best().unwrap_or_default().to_owned()))
+            .collect();
+        let sub_folders = |list: Vec<usize>| -> (Vec<usize>, Vec<Group>) {
+            let mut buckets: HashMap<&str, Vec<usize>> = HashMap::new();
+            for &i in &list {
+                if let Some(s) = series.get(&i) {
+                    buckets.entry(&s.key).or_default().push(i);
+                }
+            }
+            let mut folders: Vec<Group> = buckets
+                .into_iter()
+                .filter(|(_, books)| books.len() >= 2)
+                .map(|(key, mut books)| {
+                    in_order(&mut books);
+                    let name = series_names[key].clone();
+                    Group { key: key.to_owned(), order: Natural::new(&name), name, books, series: Vec::new() }
+                })
+                .collect();
+            sort_groups(&mut folders);
+            let foldered: std::collections::HashSet<&str> = folders.iter().map(|f| f.key.as_str()).collect();
+            let loose =
+                list.into_iter().filter(|i| series.get(i).is_none_or(|s| !foldered.contains(s.key.as_str()))).collect();
+            (loose, folders)
+        };
+
+        let mut series_groups: Vec<Group> = by_series
+            .list
+            .into_iter()
+            .map(|(key, mut bucket)| {
+                in_order(&mut bucket.books);
+                let name = series_names[key.as_str()].clone();
+                Group { order: Natural::new(&name), name, key, books: bucket.books, series: Vec::new() }
+            })
+            .collect();
+        sort_groups(&mut series_groups);
+
+        let mut by_author = Buckets::default();
+        let mut author_keys: HashMap<&str, String> = HashMap::new();
+        for &i in &members {
+            let mut seen: Vec<String> = Vec::new();
+            for (name, sort) in creators(&books[i]) {
+                let key = author_keys.entry(name).or_insert_with(|| author_key(name)).clone();
+                if key.is_empty() || seen.contains(&key) {
+                    continue;
+                }
+                let bucket = by_author.get(&key);
+                bucket.names.add(name);
+                if !sort.is_empty() {
+                    bucket.sorts.add(sort);
+                } else if name.contains(',') {
+                    bucket.sorts.add(name);
+                }
+                bucket.books.push(i);
+                seen.push(key);
+            }
+            if seen.is_empty() {
+                by_author.get("").books.push(i);
+            }
+        }
+        let mut authors: Vec<Group> = by_author
+            .list
+            .into_iter()
+            .map(|(key, bucket)| {
+                let (name, order) = if key.is_empty() {
+                    (UNKNOWN_AUTHOR.to_owned(), Natural::default())
+                } else if let Some(sort) = bucket.sorts.best() {
+                    (sort.to_owned(), Natural::new(sort))
+                } else {
+                    let name = bucket.names.best().unwrap_or_default().to_owned();
+                    let order = Natural::new(&surname_first(&name));
+                    (name, order)
+                };
+                let (books, series) = sub_folders(bucket.books);
+                Group { key, name, order, books, series }
+            })
+            .collect();
+        sort_groups(&mut authors);
+        // Unknown author goes last.
+        if let Some(unknown) = authors.iter().position(|g| g.key.is_empty()) {
+            let unknown = authors.remove(unknown);
+            authors.push(unknown);
+        }
+
+        let mut by_genre = Buckets::default();
+        let mut subjects: HashMap<&str, Vec<genres::Genre>> = HashMap::new();
+        for &i in &members {
+            for subject in &books[i].metadata.subjects {
+                subjects.entry(subject).or_insert_with(|| genres::subject(subject));
+            }
+            let each = books[i].metadata.subjects.iter().map(|s| subjects[s.as_str()].as_slice());
+            for genre in genres::merge(each) {
+                let bucket = by_genre.get(&genre.key);
+                bucket.names.add(&genre.name);
+                bucket.books.push(i);
+            }
+        }
+        let mut genre_groups: Vec<Group> = by_genre
+            .list
+            .into_iter()
+            // A genre with one book is mostly a leftover of messy tags.
+            .filter(|(_, bucket)| bucket.books.len() >= 2)
+            .map(|(key, bucket)| {
+                let name = bucket.names.best().unwrap_or_default().to_owned();
+                let (books, series) = sub_folders(bucket.books);
+                Group { key, order: Natural::new(&name), name, books, series }
+            })
+            .collect();
+        sort_groups(&mut genre_groups);
+
+        Self { authors, series: series_groups, genres: genre_groups }
+    }
+}
+
+fn sort_groups(groups: &mut [Group]) {
+    groups.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.key.cmp(&b.key)));
+}
+
+/// A book's authors as (name, sort name). A record from before `creators`
+/// counts its `authors` string as one creator.
+fn creators(book: &Book) -> Vec<(&str, &str)> {
+    let m = &book.metadata;
+    if m.creators.is_empty() {
+        let authors = m.authors.trim();
+        if authors.is_empty() { Vec::new() } else { vec![(authors, m.author_sort.trim())] }
+    } else {
+        m.creators.iter().map(|c| (c.name.trim(), c.sort.trim())).collect()
+    }
+}
+
+/// The folded name in "First Last" order, without full stops, so
+/// `Le Guin, Ursula K.` and `Ursula K Le Guin` meet.
+fn author_key(name: &str) -> String {
+    let name = match name.split_once(',') {
+        Some((last, first)) if !first.trim().is_empty() => format!("{first} {last}"),
+        _ => name.to_owned(),
+    };
+    squash(&fold(&name).replace('.', " "))
+}
+
+/// `Ursula K. Le Guin` → `Guin Ursula K. Le`: the last word first, to order
+/// an author without a sort name by surname.
+fn surname_first(name: &str) -> String {
+    match name.trim().rsplit_once(' ') {
+        Some((first, last)) => format!("{last} {first}"),
+        None => name.to_owned(),
+    }
+}
+
+fn squash(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Explicit opt-in diagnostic (`VERSO_GROUPS_BENCH=1`): builds the groups of a
+/// generated library of `books` books, as `search::benchmark` times search.
+/// Emits aggregate timings only.
+pub fn benchmark(books: usize) -> serde_json::Value {
+    use std::time::Instant;
+    let index = generated(books);
+    let roots = [std::path::PathBuf::from("/books")];
+    let collections = Collections::from_index(&index, &roots);
+    let mut times = Vec::new();
+    let mut groups = Groups::default();
+    for _ in 0..16 {
+        let started = Instant::now();
+        groups = Groups::build(&index, &collections);
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    times.sort_by(f64::total_cmp);
+    serde_json::json!({
+        "books": index.books.len(),
+        "authors": groups.authors.len(), "series": groups.series.len(), "genres": groups.genres.len(),
+        "build_p50_ms": times[times.len() / 2], "build_max_ms": times[times.len() - 1],
+    })
+}
+
+/// A library like a real one: authors with several books, name forms that
+/// differ, series, several authors on some books, and messy subjects.
+fn generated(books: usize) -> LibraryIndex {
+    const FIRST: [&str; 12] =
+        ["Ursula", "Brandon", "Terry", "Robin", "Iain", "Ann", "Octavia", "Николай", "Mary", "Gene", "Jo", "Ken"];
+    const LAST: [&str; 20] = [
+        "Le Guin",
+        "Sanderson",
+        "Pratchett",
+        "Hobb",
+        "Banks",
+        "Leckie",
+        "Butler",
+        "Кун",
+        "Shelley",
+        "Wolfe",
+        "Walton",
+        "Liu",
+        "Jemisin",
+        "Wells",
+        "Herbert",
+        "Tolkien",
+        "Christie",
+        "Sayers",
+        "Doyle",
+        "Bradbury",
+    ];
+    const SUBJECTS: [&str; 12] = [
+        "Fiction / Fantasy / Epic",
+        "Science fiction",
+        "FIC009030",
+        "Horror tales",
+        "sf_space",
+        "England--Fiction",
+        "Retail",
+        "Thrillers",
+        "Fiction - Mystery & Detective",
+        "fantasy",
+        "History / Europe",
+        "Epub3",
+    ];
+    let mut index = LibraryIndex::default();
+    for i in 0..books {
+        let mut book = Book {
+            path: format!("/books/{}/{i}.epub", i % 97).into(),
+            id: i.to_string(),
+            annotation_id: i.to_string(),
+            legacy_id: i.to_string(),
+            fingerprint: i.to_string(),
+            fingerprint_attempted: true,
+            stamp: Default::default(),
+            metadata: super::Metadata { title: format!("Title {i}"), ..Default::default() },
+            error: None,
+            cover: super::Cover::Pending,
+            available: true,
+            metadata_pending: false,
+        };
+        let author = i % 240;
+        let (first, last) = (FIRST[author % FIRST.len()], LAST[author / FIRST.len()]);
+        let m = &mut book.metadata;
+        m.creators = vec![super::Creator {
+            name: if i % 3 == 0 { format!("{last}, {first}") } else { format!("{first} {last}") },
+            sort: if i % 2 == 0 { format!("{last}, {first}") } else { String::new() },
+        }];
+        if i % 10 == 0 {
+            m.creators.push(super::Creator { name: format!("{} {}", FIRST[i % 7], LAST[i % 11]), sort: String::new() });
+        }
+        m.authors = m.creators.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+        if i % 4 != 0 {
+            m.series = format!("Saga {}", i % 600);
+            m.series_index = (i / 600).to_string();
+        }
+        m.subjects = (0..i % 4).map(|k| SUBJECTS[(i + k * 5) % SUBJECTS.len()].to_owned()).collect();
+        index.books.push(book);
+    }
+    index
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::Creator;
+    use crate::library::selection_tests::book;
+
+    /// A book's creators (name, sort), series, series number and subjects.
+    type Spec<'a> = (&'a [(&'a str, &'a str)], &'a str, &'a str, &'a [&'a str]);
+
+    fn library(specs: &[Spec]) -> (LibraryIndex, Groups) {
+        let books = specs
+            .iter()
+            .enumerate()
+            .map(|(i, (creators, series, number, subjects))| {
+                let mut b = book(i);
+                b.metadata.creators = creators
+                    .iter()
+                    .map(|(name, sort)| Creator { name: name.to_string(), sort: sort.to_string() })
+                    .collect();
+                (b.metadata.series, b.metadata.series_index) = (series.to_string(), number.to_string());
+                b.metadata.subjects = subjects.iter().map(|s| s.to_string()).collect();
+                b
+            })
+            .collect();
+        let index = LibraryIndex { books, ..Default::default() };
+        let groups = Groups::build(&index, &Collections::from_index(&index, &["/books".into()]));
+        (index, groups)
+    }
+    fn names(groups: &[Group]) -> Vec<&str> {
+        groups.iter().map(|g| g.name.as_str()).collect()
+    }
+
+    #[test]
+    fn author_name_forms_meet_and_each_author_gets_a_shared_book() {
+        let (_, groups) = library(&[
+            (&[("Ursula K. Le Guin", "")], "", "", &[]),
+            (&[("Le Guin, Ursula K.", "")], "", "", &[]),
+            (&[("Ursula K Le Guin", "Le Guin, Ursula K.")], "", "", &[]),
+            (&[("Neil Gaiman", "Gaiman, Neil"), ("Terry Pratchett", "")], "", "", &[]),
+            (&[], "", "", &[]),
+            (&[("Terry Pratchett", "")], "", "", &[]),
+        ]);
+        assert_eq!(names(&groups.authors), ["Gaiman, Neil", "Le Guin, Ursula K.", "Terry Pratchett", UNKNOWN_AUTHOR]);
+        let books: Vec<Vec<usize>> = groups.authors.iter().map(|g| g.books.clone()).collect();
+        assert_eq!(books, [vec![3], vec![0, 1, 2], vec![3, 5], vec![4]]);
+    }
+
+    #[test]
+    fn an_old_record_counts_its_authors_as_one_creator() {
+        let mut old = book(0);
+        (old.metadata.authors, old.metadata.author_sort) = ("Brandon Sanderson".into(), "Sanderson, Brandon".into());
+        let index = LibraryIndex { books: vec![old], ..Default::default() };
+        let groups = Groups::build(&index, &Collections::from_index(&index, &["/books".into()]));
+        assert_eq!(names(&groups.authors), ["Sanderson, Brandon"]);
+    }
+
+    #[test]
+    fn series_become_sub_folders_from_two_books_in_series_order() {
+        let (_, groups) = library(&[
+            (&[("Robin Hobb", "")], "Farseer", "2", &["Fantasy"]),
+            (&[("Robin Hobb", "")], "Liveship", "1", &["Fantasy"]),
+            (&[("Robin Hobb", "")], "farseer", "1", &["Fantasy"]),
+            (&[("Robin Hobb", "")], "", "", &[]),
+            (&[("Robin Hobb", "")], "Farseer", "", &[]),
+        ]);
+        let hobb = &groups.authors[0];
+        assert_eq!(names(&hobb.series), ["Farseer"]);
+        assert_eq!(hobb.series[0].books, [2, 0, 4], "numbered first, in series order");
+        assert_eq!(hobb.books, [1, 3], "a lone series book stays loose");
+        assert_eq!(hobb.count(), 5);
+        assert_eq!(names(&groups.series), ["Farseer", "Liveship"]);
+        let fantasy = &groups.genres[0];
+        assert_eq!((names(&fantasy.series), fantasy.books.as_slice()), (vec!["Farseer"], &[1][..]));
+    }
+
+    #[test]
+    fn one_book_genres_are_hidden() {
+        let (_, groups) = library(&[
+            (&[], "", "", &["Horror", "Poetry"]),
+            (&[], "", "", &["horror tales"]),
+            (&[], "", "", &["Retail"]),
+        ]);
+        assert_eq!(names(&groups.genres), ["Horror"]);
+        assert_eq!(groups.genres[0].books, [0, 1]);
+    }
+}

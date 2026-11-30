@@ -265,6 +265,10 @@ fn run() -> Result<i32> {
         println!("{}", library::search::benchmark(&store.library(), &ranks));
         return Ok(0);
     }
+    if std::env::var("VERSO_GROUPS_BENCH").as_deref() == Ok("1") {
+        println!("{}", library::groups::benchmark(5000));
+        return Ok(0);
+    }
     if std::env::var("VERSO_PREVIEW_BENCH").as_deref() == Ok("1") {
         let store = store::Store::new();
         println!("{}", library::previews::benchmark(&store, &store.library(), &store.library_folders()));

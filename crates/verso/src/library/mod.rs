@@ -3,7 +3,7 @@
 //! `epub` and `markdown` parse metadata/covers without opening crengine;
 //! `worker` scans configured roots incrementally by `(size, mtime)`, generates
 //! cover and tile thumbnails (`covers`), builds the folder hierarchy
-//! (`collections`), prepares sleep pictures (`sleep`) and runs off-thread
+//! (`collections`) and metadata groups (`groups`, `genres`), prepares sleep pictures (`sleep`) and runs off-thread
 //! Home/Library warm-up (`home`, `previews`). Each book keeps a stable `id` (preserved across moves), an
 //! `annotation_id` (content-based), and `legacy_id` for state lookup; `search`
 //! filters cached metadata in memory and `sort` orders books.
@@ -14,6 +14,8 @@ pub mod discovery;
 pub mod epub;
 pub mod files;
 pub mod format;
+pub mod genres;
+pub mod groups;
 pub mod home;
 pub mod language;
 pub mod previews;
@@ -78,7 +80,7 @@ impl Metadata {
 }
 
 /// One author of a book.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Creator {
     /// As displayed (`Brandon Sanderson`).

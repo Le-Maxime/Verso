@@ -2,6 +2,7 @@
 //! separately: status is small and always delivered, while an index is cloned,
 //! published and saved only after its content actually changed.
 use super::collections::{self, Collections, Navigation};
+use super::groups::Groups;
 use super::home::Summary;
 use super::previews;
 use super::sort::{self, Sort};
@@ -42,6 +43,10 @@ pub struct Snapshot {
     /// The Collections hierarchy of `index`, built here instead of on the UI
     /// thread, with the folder list it was built for.
     pub collections: Option<(Vec<PathBuf>, Arc<Collections>)>,
+    /// The Authors, Series and Genres groups of `index`, built with
+    /// `collections` and for the same folders.
+    #[allow(dead_code)] // For the Browse by screen, still to come.
+    pub groups: Option<Arc<Groups>>,
     /// The index as saved before this launch, unchanged. The first pass
     /// publishes it so browsing needn't read `library.json` on the UI thread.
     pub cached: bool,
@@ -331,6 +336,9 @@ struct Background {
     /// The last hierarchy built, keyed by a hash of what it depends on, so
     /// cover and metadata changes reuse it.
     collections: Option<(u64, Arc<Collections>)>,
+    /// The last groups built, keyed like `collections` plus the metadata
+    /// they read.
+    groups: Option<(u64, Arc<Groups>)>,
     /// Roots changed via Settings: refresh Home's cached library counts even if
     /// the book index itself is unchanged.
     roots_changed: bool,
@@ -454,17 +462,21 @@ impl Background {
         self.set_status(true, true, &errors);
         let mut checkpoint_index = None;
         let result = {
-            let (channel, store, roots, built) = (&self.channel, &self.store, &self.roots, &mut self.collections);
+            let (channel, store, roots) = (&self.channel, &self.store, &self.roots);
+            let (built, grouped) = (&mut self.collections, &mut self.groups);
             // Checkpoints happen only when the scan found new files to read.
             scan_roots(roots, &self.index, retry, &|| channel.yield_point(), |checkpoint| {
                 if let Err(e) = store.save_library(checkpoint) {
                     push_error(&mut errors, format!("Couldn't save library: {e}"));
                 }
+                let collections = hierarchy(built, checkpoint, roots);
+                let groups = groups(grouped, checkpoint, roots, &collections);
                 channel.content(Snapshot {
                     index: checkpoint.clone(),
                     partial: true,
                     revision: self.revision,
-                    collections: Some((roots.clone(), hierarchy(built, checkpoint, roots))),
+                    collections: Some((roots.clone(), collections)),
+                    groups: Some(groups),
                     cached: false,
                 });
                 checkpoint_index = Some(checkpoint.clone());
@@ -819,11 +831,13 @@ impl Background {
         if changed || !self.published {
             let started = Instant::now();
             let collections = hierarchy(&mut self.collections, &self.index, &self.roots);
+            let groups = groups(&mut self.groups, &self.index, &self.roots, &collections);
             self.channel.content(Snapshot {
                 index: self.index.clone(),
                 partial: false,
                 revision: self.revision,
                 collections: Some((self.roots.clone(), collections)),
+                groups: Some(groups),
                 cached: !changed && !self.published,
             });
             self.published = true;
@@ -1050,6 +1064,39 @@ fn hierarchy(cache: &mut Option<(u64, Arc<Collections>)>, index: &LibraryIndex, 
     collections
 }
 
+/// `index`'s groups, reusing `cache` when nothing they read changed.
+fn groups(
+    cache: &mut Option<(u64, Arc<Groups>)>,
+    index: &LibraryIndex,
+    roots: &[PathBuf],
+    collections: &Collections,
+) -> Arc<Groups> {
+    let mut hasher = DefaultHasher::new();
+    roots.hash(&mut hasher);
+    for book in &index.books {
+        let m = &book.metadata;
+        (book.available, &book.path, &m.title, &m.authors, &m.author_sort, &m.creators).hash(&mut hasher);
+        (&m.series, &m.series_index, &m.subjects).hash(&mut hasher);
+    }
+    let key = hasher.finish();
+    if let Some((cached, groups)) = cache
+        && *cached == key
+    {
+        return groups.clone();
+    }
+    let started = Instant::now();
+    let groups = Arc::new(Groups::build(index, collections));
+    log::debug!(
+        "groups built: {} authors, {} series, {} genres in {:?}",
+        groups.authors.len(),
+        groups.series.len(),
+        groups.genres.len(),
+        started.elapsed()
+    );
+    *cache = Some((key, groups.clone()));
+    groups
+}
+
 pub(crate) struct WorkerInner {
     shared: Arc<SyncState>,
     join: Mutex<Option<JoinHandle<()>>>,
@@ -1119,6 +1166,7 @@ impl Worker {
                     revision: 0,
                     published: false,
                     collections: None,
+                    groups: None,
                     roots_changed: false,
                     sleep: sleep::Sleep::default(),
                     sleep_needed: false,
@@ -2025,6 +2073,7 @@ mod tests {
         let (built_for, tree) = content.collections.expect("with its hierarchy");
         assert_eq!(built_for, roots);
         assert_eq!(tree.folders[&books].count, 1);
+        assert!(content.groups.is_some_and(|g| !g.authors.is_empty()), "and its groups");
         assert!(worker.take_home().is_none(), "a complete summary is not rebuilt");
         assert_eq!(std::fs::metadata(&home_file)?.modified()?, home_written, "nor rewritten");
         assert!(!status.scanning && status.errors.iter().any(|e| e.contains("missing")));
