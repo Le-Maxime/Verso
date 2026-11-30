@@ -1,0 +1,26 @@
+Seventeenth closed beta of Verso.
+
+## New
+- Automatic Wi-Fi, on by default (also if you are updating): Wi-Fi stays off
+  while you read. Wikipedia, Translate, Wi-Fi transfer, updates, downloads
+  and Verso's SSH server turn it on themselves. It goes off 3 minutes after
+  they finish, and when the Kindle sleeps. Tap the Wi-Fi tile to keep it on
+  until the next sleep, or turn this off in Settings → Device. If you update
+  from inside Verso, it starts the next time you open Verso.
+- If you use an SSH server that Verso doesn't manage, such as USBNetwork's,
+  Automatic Wi-Fi can cut its connection. Turn Automatic Wi-Fi off to keep it.
+- With Automatic Wi-Fi and automatic update checks on, Verso may turn Wi-Fi
+  on once a day to look for an update, with at least 20% battery or while
+  charging.
+- The screen now turns all four ways. The Orientation tile and Settings →
+  Display have four arrows: tap the side that should be the top.
+- Oasis Kindles have a new Auto-rotate switch, off by default. It waits while
+  a menu, sheet or another screen is open. Oasis testers: please tell us if
+  either landscape direction comes out upside down.
+- Verso now always shows its own sleep screen, and the Amazon option is gone.
+  With that option, Kindle's Home could appear before sleep and look like a
+  crash.
+
+## Fixed
+- Fixed an upside-down page, with taps landing in the wrong place, after
+  waking an Oasis that had been turned while it slept.
