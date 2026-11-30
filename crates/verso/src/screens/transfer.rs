@@ -248,7 +248,9 @@ impl TransferScreen {
 
     /// Stops the session, resumes cover work, and rescans what the web app
     /// changed: the library after Files tab changes in a library folder, the
-    /// dictionary catalog after dictionary changes. Not when restarting:
+    /// dictionary catalog after dictionary changes. Without a library rescan,
+    /// sleep pictures are still looked at: their folder is outside the
+    /// library, and a pass that finds nothing new is cheap. Not when restarting:
     /// the rescans would save, and the next start scans anyway.
     fn finish(&mut self) {
         self.session.close();
@@ -259,6 +261,8 @@ impl TransferScreen {
         if self.session.library_changed() {
             log::info!("Wi-Fi transfer: library files changed, rescanning");
             self.library.rescan();
+        } else {
+            self.library.prepare_sleep_pictures();
         }
         if self.session.dictionaries_changed()
             && let Some(service) = self.store.dictionary_service.get()
@@ -776,6 +780,36 @@ mod tests {
             TransferScreen::with_device(&theme, Rect::new(0, 0, 1272, 1696), store.clone(), dev, Waker::new(|| {}));
         screen.can_restart = can_restart;
         (dir, store, screen)
+    }
+
+    #[test]
+    fn done_prepares_sleep_pictures_without_a_library_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data")).with_panel((30, 40));
+        store.update_settings(|s| s.sleep_show = crate::store::SleepShow::Pictures).unwrap();
+        let net = Arc::new(Mutex::new(Net { wifi: true, address: Some(Ipv4Addr::LOCALHOST), ..Net::default() }));
+        let mut device = fake_device(&net, dir.path().join("markers"));
+        device.forced = Some(Phase::Stopped(Stop::Idle));
+        let bounds = Rect::new(0, 0, 1272, 1696);
+        let theme = Theme::for_dpi(300);
+        std::fs::create_dir_all(store.sleep_dir()).unwrap();
+        let add = |name| image::GrayImage::new(10, 10).save(store.sleep_dir().join(name)).unwrap();
+        add("a.png");
+        let mut screen = TransferScreen::with_device(&theme, bounds, store.clone(), device, Waker::new(|| {}));
+        let ready = |screen: &TransferScreen, count| {
+            let started = Instant::now();
+            while screen.library.sleep_pictures().ready.len() != count {
+                assert!(started.elapsed() < Duration::from_secs(10), "{count} pictures never ready");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        // Let the first pass finish, so only Done can find the next picture.
+        screen.cover_pause = None;
+        ready(&screen, 1);
+        add("b.png");
+        screen.finish();
+        assert!(!screen.session.library_changed());
+        ready(&screen, 2);
     }
 
     #[test]
