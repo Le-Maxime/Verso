@@ -50,13 +50,22 @@ pub struct Metadata {
     pub series_index: String,
     /// The first creator's `file-as` name (`Sanderson, Brandon`).
     pub author_sort: String,
+    /// The authors one by one (other roles, such as translators, left out).
+    /// Empty in records older than metadata version 3.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub creators: Vec<Creator>,
+    /// Subject tags as written (trimmed, at most [`MAX_SUBJECTS`] of at most
+    /// [`MAX_SUBJECT_CHARS`] characters). Cleaned into genres when groups are
+    /// built, so changing those rules needs no re-read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subjects: Vec<String>,
     /// The `read_metadata` version that produced this record. The scan
     /// re-reads older records in the background while they stay shown.
     pub version: u32,
 }
 impl Metadata {
     /// Bumped when `read_metadata` learns a field or changes parsing.
-    pub const VERSION: u32 = 2;
+    pub const VERSION: u32 = 3;
 
     /// `Mistborn · Book 3`, `Mistborn` without a number, `None` without a series.
     pub fn series_label(&self) -> Option<String> {
@@ -65,6 +74,34 @@ impl Metadata {
         }
         let number = series_number(&self.series_index);
         Some(if number.is_empty() { self.series.clone() } else { format!("{} · Book {number}", self.series) })
+    }
+}
+
+/// One author of a book.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Creator {
+    /// As displayed (`Brandon Sanderson`).
+    pub name: String,
+    /// The `file-as` name (`Sanderson, Brandon`), empty when the book has none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub sort: String,
+}
+
+pub const MAX_SUBJECTS: usize = 16;
+pub const MAX_SUBJECT_CHARS: usize = 80;
+
+/// Adds a subject with its whitespace collapsed, cut to
+/// [`MAX_SUBJECT_CHARS`]; empty ones, repeats and any past [`MAX_SUBJECTS`]
+/// are left out.
+pub fn push_subject(subjects: &mut Vec<String>, raw: &str) {
+    if subjects.len() >= MAX_SUBJECTS {
+        return;
+    }
+    let squashed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let subject = squashed.chars().take(MAX_SUBJECT_CHARS).collect::<String>().trim_end().to_owned();
+    if !subject.is_empty() && !subjects.contains(&subject) {
+        subjects.push(subject);
     }
 }
 
@@ -418,6 +455,17 @@ pub(crate) mod selection_tests {
 mod tests {
     use super::*;
     use crate::store::{BookState, Store};
+
+    #[test]
+    fn version_2_record_loads_with_its_authors_and_is_read_again() {
+        let m: Metadata = serde_json::from_str(
+            r#"{"title":"T","authors":"Brandon Sanderson","author_sort":"Sanderson, Brandon","version":2}"#,
+        )
+        .unwrap();
+        assert_eq!((m.title.as_str(), m.authors.as_str()), ("T", "Brandon Sanderson"));
+        assert!(m.creators.is_empty() && m.subjects.is_empty());
+        assert!(m.version < Metadata::VERSION);
+    }
 
     #[test]
     fn old_state_defaults_flags_and_broken_index_preserves_state() -> anyhow::Result<()> {

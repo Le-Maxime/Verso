@@ -59,6 +59,18 @@ impl Frontmatter {
         }
     }
 
+    /// A list's non-empty items, or a non-empty scalar as one item.
+    fn items(&self, key: &str) -> Vec<&str> {
+        match self.fields.get(key) {
+            Some(YamlValue::Scalar(s)) => vec![s.trim()],
+            Some(YamlValue::List(items)) => items.iter().map(|s| s.trim()).collect(),
+            None => Vec::new(),
+        }
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect()
+    }
+
     fn joined(&self, key: &str) -> Option<String> {
         match self.fields.get(key)? {
             YamlValue::Scalar(s) => {
@@ -369,6 +381,17 @@ fn extract_metadata(book_path: Option<&Path>, input: &str) -> Metadata {
     let (fm, body) = split_frontmatter(input);
     let title = resolve_title(&fm, body, "");
     let authors = fm.joined("authors").or_else(|| fm.joined("author")).unwrap_or_default();
+    let author_key = if fm.items("authors").is_empty() { "author" } else { "authors" };
+    let creators = fm
+        .items(author_key)
+        .into_iter()
+        .map(|name| crate::library::Creator { name: squash(name), sort: String::new() })
+        .collect();
+    // `tags: a, b` lists two tags, like `tags: [a, b]`.
+    let mut subjects = Vec::new();
+    for tag in fm.items("tags").into_iter().flat_map(|t| t.split(',')) {
+        crate::library::push_subject(&mut subjects, tag);
+    }
     let language = fm.scalar("lang").or_else(|| fm.scalar("language")).unwrap_or_default().to_owned();
     let synopsis = Some(extract_synopsis(&fm).is_some());
     let series = fm.scalar("series").unwrap_or_default().to_owned();
@@ -385,6 +408,8 @@ fn extract_metadata(book_path: Option<&Path>, input: &str) -> Metadata {
         series,
         series_index,
         author_sort: String::new(),
+        creators,
+        subjects,
         version: Metadata::VERSION,
     }
 }
@@ -1200,8 +1225,31 @@ mod tests {
         let meta = metadata_from_bytes(inline.as_bytes())?;
         assert_eq!(meta.title, "Part 1: 'Quotes' & Colons");
         assert_eq!(meta.authors, "One, Two, Jr., Three's");
+        let names: Vec<_> = meta.creators.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["One", "Two, Jr.", "Three's"]);
         assert_eq!(meta.language, "de");
         assert_eq!(meta.synopsis, Some(true));
+
+        // `author` fills creators too; `tags` as a list or a comma-separated string.
+        let meta = metadata_from_bytes(
+            b"---
+author: Le Guin, Ursula K.
+tags: [Fantasy, ' Sea  stories ']
+---
+Body
+",
+        )?;
+        assert_eq!((meta.creators.len(), meta.creators[0].name.as_str()), (1, "Le Guin, Ursula K."));
+        assert_eq!(meta.subjects, ["Fantasy", "Sea stories"]);
+        let meta = metadata_from_bytes(
+            b"---
+tags: horror, ghosts
+---
+Body
+",
+        )?;
+        assert_eq!(meta.subjects, ["horror", "ghosts"]);
+        assert!(meta.creators.is_empty());
         Ok(())
     }
 

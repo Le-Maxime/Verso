@@ -204,6 +204,10 @@ pub fn read_metadata(path: &Path) -> Result<Metadata> {
         result.synopsis = Some(meta.all("description").any(|n| has_text(&n.text)));
         (result.series, result.series_index) = series(meta);
         result.author_sort = author_sort(meta);
+        result.creators = creators(meta);
+        for subject in meta.all("subject") {
+            super::push_subject(&mut result.subjects, &subject.text);
+        }
         cover_id = meta.all("meta").find(|n| n.attr("name") == "cover").map_or("", |n| n.attr("content"));
     }
     let mut candidates = Vec::new();
@@ -284,12 +288,32 @@ fn series(meta: &Node) -> (String, String) {
         .unwrap_or_default()
 }
 
-/// The first creator's sort name: EPUB 2's `opf:file-as` attribute or an
-/// EPUB 3 `file-as` refinement.
+/// The first creator's sort name, whatever its role.
 fn author_sort(meta: &Node) -> String {
     let Some(creator) = meta.all("creator").find(|n| !text(Some(n)).is_empty()) else { return String::new() };
+    file_as(meta, creator)
+}
+
+/// A creator's EPUB 2 `opf:file-as` attribute or EPUB 3 `file-as` refinement.
+fn file_as(meta: &Node, creator: &Node) -> String {
     let attribute = squash(creator.attr("file-as"));
     if attribute.is_empty() { refinement(meta, creator.attr("id"), "file-as") } else { attribute }
+}
+
+/// The creators whose role (EPUB 2 `opf:role` or an EPUB 3 `role`
+/// refinement) is absent or `aut`, each with its own sort name.
+fn creators(meta: &Node) -> Vec<super::Creator> {
+    meta.all("creator")
+        .filter_map(|n| {
+            let name = text(Some(n));
+            let mut role = squash(n.attr("role"));
+            if role.is_empty() {
+                role = refinement(meta, n.attr("id"), "role");
+            }
+            (!name.is_empty() && (role.is_empty() || role.eq_ignore_ascii_case("aut")))
+                .then(|| super::Creator { name, sort: file_as(meta, n) })
+        })
+        .collect()
 }
 
 /// Whether a description shows any text once its markup is left out.
@@ -450,6 +474,38 @@ pub(crate) mod tests {
         std::fs::remove_file(path)?;
         Ok(())
     }
+    #[test]
+    fn creators_by_role_and_capped_subjects() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("verso-creators-{}.epub", std::process::id()));
+        let subjects: String = (0..20).map(|i| format!("<dc:subject> Tag  {i} </dc:subject>")).collect();
+        let long = "x".repeat(100);
+        fixture(
+            &path,
+            &format!(
+                r##"<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf"><dc:creator opf:role="aut" opf:file-as="Pratchett, Terry">Terry Pratchett</dc:creator><dc:creator opf:role="ill">Josh Kirby</dc:creator><dc:creator id="b">Neil Gaiman</dc:creator><meta refines="#b" property="file-as">Gaiman, Neil</meta><meta refines="#b" property="role" scheme="marc:relators">aut</meta><dc:creator id="t">Ann Translator</dc:creator><meta refines="#t" property="role" scheme="marc:relators">trl</meta><dc:creator>No Role</dc:creator><dc:subject>{long}</dc:subject><dc:subject> </dc:subject>{subjects}</metadata></package>"##
+            ),
+            &[],
+        )?;
+        let m = read(&path)?;
+        let creator = |name: &str, sort: &str| crate::library::Creator { name: name.into(), sort: sort.into() };
+        assert_eq!(
+            m.creators,
+            [
+                creator("Terry Pratchett", "Pratchett, Terry"),
+                creator("Neil Gaiman", "Gaiman, Neil"),
+                creator("No Role", "")
+            ]
+        );
+        // Display and sort fields keep every creator, as before.
+        assert_eq!(m.authors, "Terry Pratchett, Josh Kirby, Neil Gaiman, Ann Translator, No Role");
+        assert_eq!(m.author_sort, "Pratchett, Terry");
+        assert_eq!(m.subjects.len(), crate::library::MAX_SUBJECTS);
+        assert_eq!(m.subjects[0], "x".repeat(crate::library::MAX_SUBJECT_CHARS));
+        assert_eq!(m.subjects[1..4], ["Tag 0", "Tag 1", "Tag 2"]);
+        std::fs::remove_file(path)?;
+        Ok(())
+    }
+
     #[test]
     fn bounded_xml_and_local_paths() -> Result<()> {
         assert!(resolve("OPS/book.opf", "../../no.png").is_err());

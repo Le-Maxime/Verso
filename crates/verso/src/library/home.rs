@@ -51,6 +51,8 @@ impl Entry {
         book.metadata.series.clear();
         book.metadata.series_index.clear();
         book.metadata.author_sort.clear();
+        book.metadata.creators.clear();
+        book.metadata.subjects.clear();
         book.metadata.title = book.metadata.title.chars().take(512).collect();
         book.metadata.authors = book.metadata.authors.chars().take(512).collect();
         // Only whether there is one.
@@ -271,11 +273,14 @@ mod tests {
         b.metadata.series = "Mistborn".into();
         b.metadata.series_index = "3.0".into();
         b.metadata.author_sort = "Sanderson, Brandon".into();
+        b.metadata.creators = vec![crate::library::Creator { name: "Brandon Sanderson".into(), sort: String::new() }];
+        b.metadata.subjects = vec!["Fantasy".into()];
         let entry = Entry::new(&b, &BookState::default());
         assert_eq!(entry.book.metadata.title, "Title 1");
         assert_eq!(entry.book.metadata.authors, "Brandon Sanderson");
         assert!(entry.book.metadata.series.is_empty());
         assert!(entry.book.metadata.series_index.is_empty());
         assert!(entry.book.metadata.author_sort.is_empty());
+        assert!(entry.book.metadata.creators.is_empty() && entry.book.metadata.subjects.is_empty());
     }
 }
