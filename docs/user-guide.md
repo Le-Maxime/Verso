@@ -178,12 +178,20 @@ Pull down from the top edge anywhere (or tap the battery icon on Home/Library,
 or `☀` / battery in the Reader Menu) to open the **Top Drawer**:
 
 - **Light** and **Warmth** sliders (0–24; no Warmth without warm LEDs).
-- Quick tiles for **Wi-Fi**, **Bluetooth** (Kindles that have it; pair devices in
-  Amazon's Settings; switching off shows at once, though the Kindle may take
-  about 20 s to finish), **SSH**, **Dark mode** (covers, book pictures and
-  QR codes stay normal; colored text adjusts luminance to remain legible),
-  **Orientation**, **Refresh** (full-screen flash to clear ghosting),
-  **Transfer** and **Settings**.
+- Up to 8 quick tiles, the same everywhere. New installs have **Wi-Fi**,
+  **Bluetooth** (Kindles that have it; pair devices in Amazon's Settings;
+  switching off shows at once, though the Kindle may take about 20 s to finish),
+  **Dark mode** (covers, book pictures and QR codes stay normal; colored text
+  adjusts luminance to remain legible), **Orientation**, **Refresh**
+  (full-screen flash to clear ghosting), **Transfer** and **Settings**; installs
+  from before tiles could be chosen keep **SSH** too.
+- More to add: **SSH**, **Sleep** (like the power button; not during an update
+  download or with Keep awake on), **Exit** (to the Kindle's home; asks first if
+  SSH is running) and **Report** (saves a [problem report](#problem-reports)).
+
+Choose and order them in **Settings → Display → Top Drawer**: tap a number to
+turn a tile off, ▲/▼ to move it, or a tile under **More tiles** to add it.
+**Settings** is always last. **Reset to default** restores the new-install set.
 
 **Orientation** (also in Settings → Display) has four arrows: tap the side that
 should be the top. Oasis Kindles add **Auto-rotate** (off by default), which
@@ -444,8 +452,9 @@ categories with their current values; each opens its own page. A dot on Updates
 means an update is available.
 
 - **Reading:** tap zones, swap page buttons, bookmark corner, KOReader progress.
-- **Display:** orientation, full page refresh, [Sleep screen](#sleep-screen) and
-  **Dark mode**, a page with the on/off switch and:
+- **Display:** orientation, full page refresh, [Sleep screen](#sleep-screen),
+  [Top Drawer](#top-drawer) tiles and **Dark mode**, a page with the on/off
+  switch and:
   - **Preset:** *Fewer flashes*, *Balanced* (default) or *Less ghosting* (with
     cleaner, more flickery updates where the screen supports them); sets the
     next three rows. Your own mix shows as *Custom*.

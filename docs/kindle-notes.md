@@ -192,6 +192,9 @@ rather than stopping it:
   (`readyToSuspend`, `suspending`, `resuming`, …), which are only logged: every
   powerd event goes in the log at info from `goingToScreenSaver` until 30 s
   after `outOfScreenSaver`. A second listener takes `com.lab126.hal` USB events.
+- **Software power button (measured, PW6):** `lipc-set-prop com.lab126.powerd
+  powerButton 1` sleeps or wakes as the button does, with the same events; the
+  Sleep tile uses it.
 - **Late wake banner cleanup:** every wake schedules a forced `Ui` rewrite of
   the panel's bottom 10% after **1.5 s** (rescheduled by `exitingScreenSaver` /
   `wakeupFromSuspend`) to clear Amazon's post-hibernation banner. Short wake
