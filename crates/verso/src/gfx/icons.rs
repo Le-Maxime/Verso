@@ -59,11 +59,15 @@ pub enum Icon {
     /// The mark on a bookmarked page: a filled ribbon about 3.4 × 5.5 mm,
     /// flat at the top so it hangs from the screen edge.
     BookmarkRibbon,
+    /// The Top Drawer's Sleep tile.
+    Power,
+    /// The Top Drawer's Report tile (Lucide `triangle-alert`).
+    Report,
 }
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 44] = [
+    pub const ALL: [Icon; 46] = [
         Icon::ArrowLeft,
         Icon::ChevronLeft,
         Icon::ChevronRight,
@@ -108,6 +112,8 @@ impl Icon {
         Icon::BookmarkFilled,
         Icon::BookmarkRibbon,
         Icon::Sort,
+        Icon::Power,
+        Icon::Report,
     ];
 
     fn svg(self) -> &'static str {
@@ -156,6 +162,8 @@ impl Icon {
             Icon::BookmarkFilled => include_str!("../../../../assets/icons/bookmark-filled.svg"),
             Icon::BookmarkRibbon => include_str!("../../../../assets/icons/bookmark-ribbon.svg"),
             Icon::Sort => include_str!("../../../../assets/icons/arrow-down-up.svg"),
+            Icon::Power => include_str!("../../../../assets/icons/power.svg"),
+            Icon::Report => include_str!("../../../../assets/icons/triangle-alert.svg"),
         }
     }
 }

@@ -1,12 +1,12 @@
 //! The Top Drawer: quick settings pulled down from the top edge over Home,
-//! Library and (later) the reader.
+//! Library and the reader.
 //!
 //! The app owns the drawer (`App`), drawn above the screen stack and below
 //! its prompts and toasts. It shows the clock, battery, Light and Warmth, and
-//! a grid of tiles: Wi-Fi, Bluetooth, SSH, Dark mode, Orientation, Refresh,
-//! Transfer and Settings. The Bluetooth tile appears once a reading shows the
-//! device has it. The Orientation tile swaps the grid for the rotation panel
-//! (`RotationPicker`) in place, growing the drawer only where the tiles are
+//! a grid of up to 8 tiles the reader chooses (`Settings::drawer_tiles`, read
+//! each time the drawer opens), Settings always last. A Bluetooth tile shows
+//! once a reading finds the device has it. The Orientation tile swaps the
+//! grid for the rotation panel (`RotationPicker`) in place, growing the drawer only where the tiles are
 //! shorter than the picker; on devices with a motion sensor its title row
 //! also has the Auto-rotate switch, and the tile reads Auto or Locked. Wi-Fi and SSH switch on [`DrawerWorker`]'s thread, so
 //! opening the drawer or tapping a tile never waits on `lipc` or the mDNS
@@ -22,7 +22,7 @@ use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::platform::{Edge, Frontlight, LightRange, Orientation, RefreshMode, Waker, bluetooth, ssh, wifi};
 use crate::screens::TopDrawerBook;
-use crate::store::Store;
+use crate::store::{MAX_DRAWER_TILES, Store};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
@@ -38,8 +38,9 @@ const MIN_ROW_TILE_MM: f32 = 17.0;
 /// Sub-labels on an "on" (black) tile.
 const ON_SUB: u8 = 0xdd;
 
-/// A quick-settings tile.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A quick-settings tile. Saved by name in `Settings::drawer_tiles`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Tile {
     Wifi,
     Bluetooth,
@@ -49,6 +50,9 @@ pub enum Tile {
     Refresh,
     Transfer,
     Settings,
+    Sleep,
+    Exit,
+    Report,
 }
 
 /// How a tile looks.
@@ -119,9 +123,8 @@ pub struct DrawerLayout {
 
 impl DrawerLayout {
     /// `sliders`: 0 (no frontlight reading), 1 (light) or 2 (light and
-    /// warmth). `tiles`: 7 or, with Bluetooth, 8
-    /// (4 + 3 or 4 + 4 when wrapped). `book`: in-book header
-    /// instead of the Home/Library status strip.
+    /// warmth). `tiles`: 1 to 8 (balanced, 4 + 3 say, when wrapped).
+    /// `book`: in-book header instead of the Home/Library status strip.
     pub fn new(t: &Theme, screen: Rect, sliders: usize, tiles: usize, book: bool, ssh_note: bool) -> Self {
         let wide = screen.w > screen.h;
         let m = t.margin;
@@ -207,8 +210,8 @@ impl DrawerLayout {
     }
 
     /// Moves the handle and the bottom edge down (`open`) or back up, by how
-    /// much the rotation panel is taller than the tiles (landscape's single
-    /// row; nothing in portrait).
+    /// much the rotation panel is taller than the tiles (a single row; two
+    /// rows have room).
     pub fn show_rotation(&mut self, open: bool, screen: Rect) {
         let tiles_bottom = self.tiles.iter().map(|r| r.bottom()).max().unwrap_or(self.rotation.y);
         let want = if open { (self.rotation.bottom() - tiles_bottom).max(0) } else { 0 };
@@ -665,6 +668,8 @@ pub struct TopDrawer {
     warmth: Option<Slider>,
     /// The sliders' top step on this model.
     range: LightRange,
+    /// The saved tiles (`Settings::drawer_tiles`); `tiles` is what shows.
+    chosen: Vec<Tile>,
     tiles: Vec<(Tile, Press)>,
     /// The rotation panel, placed with the rest and shown in place of the
     /// tiles while `rotation_open`. The drawer always opens on the tiles.
@@ -691,11 +696,13 @@ impl TopDrawer {
         light: Option<Frontlight>,
         range: LightRange,
         net: NetState,
+        tiles: Vec<Tile>,
         book: Option<TopDrawerBook>,
         now: Instant,
     ) -> Self {
         let mut drawer = Self {
             range,
+            chosen: tiles,
             screen,
             orientation,
             dark,
@@ -798,19 +805,15 @@ impl TopDrawer {
         self.search.as_ref().map(IconButton::rect)
     }
 
-    /// Toggles first, then actions.
+    /// The saved tiles in their order, without those the device can't use
+    /// (Bluetooth until a reading finds it). A saved list can hold one more
+    /// than fits when it has Bluetooth (`store::fix_drawer_tiles`): the
+    /// last one before Settings gives way.
     pub fn tile_kinds(&self) -> Vec<Tile> {
-        let mut kinds = vec![
-            Tile::Wifi,
-            Tile::Ssh,
-            Tile::DarkMode,
-            Tile::Orientation,
-            Tile::Refresh,
-            Tile::Transfer,
-            Tile::Settings,
-        ];
-        if self.net.bluetooth.is_some() {
-            kinds.insert(1, Tile::Bluetooth);
+        let mut kinds: Vec<Tile> =
+            self.chosen.iter().copied().filter(|&k| k != Tile::Bluetooth || self.net.bluetooth.is_some()).collect();
+        if kinds.len() > MAX_DRAWER_TILES {
+            kinds.drain(MAX_DRAWER_TILES - 1..kinds.len() - 1);
         }
         kinds
     }
@@ -990,6 +993,9 @@ impl TopDrawer {
             Tile::Transfer if narrow => (TileState::Off, Icon::Transfer, "Transfer", "Web app".to_owned()),
             Tile::Transfer => (TileState::Off, Icon::Transfer, "Wi-Fi transfer", "Books & files".to_owned()),
             Tile::Settings => (TileState::Off, Icon::Settings, "Settings", "All options".to_owned()),
+            Tile::Sleep => (TileState::Off, Icon::Power, "Sleep", "Now".to_owned()),
+            Tile::Exit => (TileState::Off, Icon::Exit, "Exit", "To Kindle".to_owned()),
+            Tile::Report => (TileState::Off, Icon::Report, "Report", "Problem report".to_owned()),
         }
     }
 
@@ -1088,6 +1094,8 @@ impl TopDrawer {
             Tile::Refresh => Some(DrawerEvent::Refresh),
             Tile::Transfer => Some(DrawerEvent::Transfer),
             Tile::Settings => Some(DrawerEvent::Settings),
+            // Drawn, not wired up yet.
+            Tile::Sleep | Tile::Exit | Tile::Report => None,
         }
     }
 
@@ -1243,6 +1251,9 @@ impl TopDrawer {
         let inner = rect.w - 2 * t.mm(1.2);
         if *tile == Tile::Transfer && cx.text.width(title, title_style) > inner as f32 {
             (title, sub) = ("Transfer", "Web app".to_owned());
+        }
+        if *tile == Tile::Report && cx.text.width(&sub, sub_style) > inner as f32 {
+            sub = "Problems".to_owned();
         }
         if *tile == Tile::Orientation && self.auto_rotate.is_none() && cx.text.width(&sub, sub_style) > inner as f32 {
             sub = orientation_name(self.orientation, true).to_owned();

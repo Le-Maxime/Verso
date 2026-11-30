@@ -14,8 +14,15 @@ OUT = sim.out_dir('top-drawer')
 
 SMALL = {'VERSO_SIM_SIZE': '600x800', 'VERSO_SIM_DPI': '167'}
 
+# The new-install tiles (7 with Bluetooth, which the simulator has: 4 + 3
+# in portrait, one row in landscape) and the set from before they could be
+# chosen, which files without the key keep (SSH third: 4 + 4).
+TILES = ['wifi', 'bluetooth', 'dark_mode', 'orientation', 'refresh', 'transfer', 'settings']
+OLD_TILES = ['wifi', 'bluetooth', 'ssh', 'dark_mode', 'orientation', 'refresh', 'transfer', 'settings']
+OLD = {'drawer_tiles': OLD_TILES}
+
 # Per screen: the top-edge swipe, the battery slot, Home → Library → book,
-# the menu's buttons and the drawer's eight tiles (4 + 4; the simulator has Bluetooth).
+# the menu's buttons and the drawer's tiles ('ssh' with OLD).
 P = {
     'swipe': ['--swipe', '636,20,636,900'],
     'battery': ['--tap', '532,77'],
@@ -32,10 +39,13 @@ P = {
     'layout': ['--tap', '1077,1584'],
     'text_next': ['--tap', '1166,1615'],
     'back': ['--tap', '80,77'],
-    'tiles': {'wifi': '196,431', 'bluetooth': '489,431', 'ssh': '782,431', 'dark': '1075,431',
-              'orientation': '196,613', 'refresh': '489,613', 'transfer': '782,613', 'settings': '1075,613'},
-    'book_tiles': {'wifi': '196,465', 'bluetooth': '489,465', 'ssh': '782,465', 'dark': '1075,465',
-              'orientation': '196,647', 'refresh': '489,647', 'transfer': '782,647', 'settings': '1075,647'},
+    # The rotation panel's left arrow (to Landscape), on Home/Library and in a book.
+    'to_landscape': ['--tap', '530,521'],
+    'book_to_landscape': ['--tap', '530,555'],
+    'tiles': {'wifi': '196,431', 'bluetooth': '489,431', 'dark': '782,431', 'orientation': '1075,431',
+              'refresh': '243,613', 'transfer': '635,613', 'settings': '1028,613', 'ssh': '782,431'},
+    'book_tiles': {'wifi': '196,465', 'bluetooth': '489,465', 'dark': '782,465', 'orientation': '1075,465',
+                   'refresh': '243,647', 'transfer': '635,647', 'settings': '1028,647', 'ssh': '782,465'},
 }
 L = {
     'swipe': ['--swipe', '848,20,848,700'],
@@ -44,10 +54,12 @@ L = {
     'menu': ['--tap', '848,636'],
     'text': ['--tap', '1047,1169'],
     'layout': ['--tap', '1448,1169'],
-    'tiles': {'wifi': '259,317', 'bluetooth': '648,317', 'ssh': '1047,317', 'dark': '1446,317',
-              'orientation': '259,499', 'refresh': '648,499', 'transfer': '1047,499', 'settings': '1446,499'},
-    'book_tiles': {'wifi': '259,334', 'bluetooth': '648,334', 'ssh': '1047,334', 'dark': '1446,334',
-              'orientation': '259,516', 'refresh': '648,516', 'transfer': '1047,516', 'settings': '1446,516'},
+    # The rotation panel's right arrow in a book (to Portrait).
+    'book_to_portrait': ['--tap', '954,387'],
+    'tiles': {'wifi': '164,317', 'bluetooth': '392,317', 'dark': '620,317', 'orientation': '848,317',
+              'refresh': '1076,317', 'transfer': '1304,317', 'settings': '1532,317'},
+    'book_tiles': {'wifi': '164,334', 'bluetooth': '392,334', 'dark': '620,334', 'orientation': '848,334',
+                   'refresh': '1076,334', 'transfer': '1304,334', 'settings': '1532,334'},
 }
 
 
@@ -71,10 +83,10 @@ def main():
         'portrait-home-wifi-on': ({}, [*P['swipe'], *tap(P, 'wifi')]),
         'portrait-home-wifi-auto': ({}, [*P['swipe'], *tap(P, 'wifi'), *tap(P, 'wifi')]),
         'portrait-home-bluetooth': ({}, [*P['swipe'], *tap(P, 'bluetooth')]),
-        'portrait-home-ssh': ({}, [*P['swipe'], *tap(P, 'ssh')]),
+        'portrait-home-ssh': (OLD, [*P['swipe'], *tap(P, 'ssh')]),
         'portrait-library': ({}, [*P['library'], *P['swipe']]),
         'portrait-reader': ({}, in_drawer),
-        'portrait-reader-ssh': ({}, [*in_drawer, *tap(P, 'ssh', True)]),
+        'portrait-reader-ssh': (OLD, [*in_drawer, *tap(P, 'ssh', True)]),
         'portrait-reader-back': ({}, [*in_drawer, *P['drawer_back']]),
         'portrait-reader-search': ({}, [*in_drawer, *P['drawer_search']]),
         'portrait-reader-closed': ({}, [*in_drawer, '--tap', '636,1300']),
@@ -90,10 +102,10 @@ def main():
         'portrait-reader-settings-back': ({}, [*in_drawer, *tap(P, 'settings', True), *P['back']]),
         'portrait-reader-transfer': ({}, [*in_drawer, *tap(P, 'transfer', True)]),
         # Turning in place: the book and the Library folder come back.
-        'portrait-reader-turned': ({}, [*in_drawer, *tap(P, 'orientation', True)]),
-        'portrait-reader-turned-back': ({}, [*in_drawer, *tap(P, 'orientation', True),
-                                             *L['swipe'], *tap(L, 'orientation', True)]),
-        'portrait-library-turned': ({}, [*P['library'], *P['swipe'], *tap(P, 'orientation')]),
+        'portrait-reader-turned': ({}, [*in_drawer, *tap(P, 'orientation', True), *P['book_to_landscape']]),
+        'portrait-reader-turned-back': ({}, [*in_drawer, *tap(P, 'orientation', True), *P['book_to_landscape'],
+                                             *L['swipe'], *tap(L, 'orientation', True), *L['book_to_portrait']]),
+        'portrait-library-turned': ({}, [*P['library'], *P['swipe'], *tap(P, 'orientation'), *P['to_landscape']]),
         # Dark mode: switched via the tile and shown in both orientations on 7" and 6".
         'dark-portrait-home': ({'dark_mode': True}, P['swipe']),
         'dark-landscape-home': ({'dark_mode': True, **land}, L['swipe']),
@@ -106,7 +118,7 @@ def main():
         'landscape-menu': (land, [*L['open'], *L['next_page'], *L['menu']]),
         'landscape-text': (land, [*L['open'], *L['next_page'], *L['menu'], *L['text']]),
         'landscape-layout': (land, [*L['open'], *L['next_page'], *L['menu'], *L['layout']]),
-        # 6" small screen: the tiles wrap to 4 + 4 in both orientations.
+        # 6" small screen: the tiles wrap to 4 + 3 in both orientations.
         'small-home': ({}, ['--swipe', '300,10,300,500'], SMALL),
         'small-reader': ({}, ['--tap', '300,740', '--tap', '90,260', '--swipe', '300,10,300,500'], SMALL),
         'small-landscape-home': (land, ['--swipe', '400,10,400,400'], SMALL),
@@ -119,7 +131,7 @@ def main():
 
 
 def capture(name, settings, steps, books, extra_env):
-    state = sim.state(OUT / 'state' / name, books, settings)
+    state = sim.state(OUT / 'state' / name, books, {'drawer_tiles': TILES, **settings})
     return sim.run(OUT / (name + '.png'), steps, state, books, env=extra_env)
 
 

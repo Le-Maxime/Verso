@@ -698,6 +698,7 @@ impl App {
         net.read_ssh();
         net.probe();
         let net_state = net.state();
+        let tiles = services.store.settings().drawer_tiles;
         let book = self.stack.last().and_then(|s| s.top_drawer_book());
         if let Some(screen) = self.stack.last_mut() {
             screen.top_drawer_opened();
@@ -712,6 +713,7 @@ impl App {
                 self.frontlight,
                 self.light_range,
                 net_state,
+                tiles,
                 book,
                 now,
             )
@@ -2399,10 +2401,13 @@ mod tests {
         let mut settings = d.store.settings();
         settings.developer = true;
         settings.hostname = "reader".into();
+        // The drawer shows the saved tiles, in their order.
+        settings.drawer_tiles = vec![Tile::Refresh, Tile::Ssh, Tile::Settings];
         d.store.save_settings(&settings).unwrap();
         *d.ops.calls.lock().unwrap() = Vec::new();
         tap(&mut d.app, Point::new(300, 600));
         settle(&mut d.app);
+        assert_eq!(d.app.drawer.as_ref().unwrap().tile_kinds(), settings.drawer_tiles);
         let p = tile(&d.app, Tile::Ssh);
         tap(&mut d.app, p);
         settle(&mut d.app);

@@ -20,6 +20,7 @@ pub use crate::online::translate::Provider as TranslateProvider;
 use crate::page_layout::PageLayout;
 pub use crate::platform::{DarkPictures, DarkRefresh, Orientation};
 pub use crate::reader::TapZones;
+use crate::screens::top_drawer::Tile;
 use anyhow::{Context, Result};
 pub use dictionary_folders::{
     MAX_DICTIONARY_FOLDERS, default_dictionary_folders, find_dictionary_folder, koreader_dictionary_folder,
@@ -124,6 +125,12 @@ pub struct Settings {
     pub sleep_fit: SleepFit,
     /// What shows through a sleep picture's see-through pixels.
     pub sleep_background: SleepBackground,
+    /// The Top Drawer's tiles in drawer order, Settings last. A file without
+    /// the key keeps the set from before tiles could be chosen (SSH
+    /// included); new installs get `DRAWER_TILES`. Read forgivingly
+    /// (`read_drawer_tiles`).
+    #[serde(default = "legacy_drawer_tiles", deserialize_with = "read_drawer_tiles")]
+    pub drawer_tiles: Vec<Tile>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -165,6 +172,7 @@ impl Default for Settings {
             sleep_order: SleepOrder::default(),
             sleep_fit: SleepFit::default(),
             sleep_background: SleepBackground::default(),
+            drawer_tiles: DRAWER_TILES.to_vec(),
         }
     }
 }
@@ -186,6 +194,54 @@ impl Settings {
     }
 }
 pub const DEFAULT_PAGE_FLASH: u32 = 0;
+/// The Top Drawer's tiles on a new install.
+pub const DRAWER_TILES: [Tile; 7] =
+    [Tile::Wifi, Tile::Bluetooth, Tile::DarkMode, Tile::Orientation, Tile::Refresh, Tile::Transfer, Tile::Settings];
+/// The tiles before they could be chosen, kept for settings files without
+/// the key.
+pub const LEGACY_DRAWER_TILES: [Tile; 8] = [
+    Tile::Wifi,
+    Tile::Bluetooth,
+    Tile::Ssh,
+    Tile::DarkMode,
+    Tile::Orientation,
+    Tile::Refresh,
+    Tile::Transfer,
+    Tile::Settings,
+];
+/// Two rows at most. Bluetooth doesn't count on devices without it, where
+/// it isn't shown, so a saved list can hold one more with Bluetooth in it.
+pub const MAX_DRAWER_TILES: usize = 8;
+fn legacy_drawer_tiles() -> Vec<Tile> {
+    LEGACY_DRAWER_TILES.to_vec()
+}
+/// Skips names this build doesn't know (a newer build's tile, after a
+/// rollback) rather than failing; anything but a list reads as missing.
+fn read_drawer_tiles<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<Tile>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    let Some(names) = value.as_array() else { return Ok(legacy_drawer_tiles()) };
+    Ok(fix_drawer_tiles(names.iter().filter_map(|name| Tile::deserialize(name).ok())))
+}
+/// Drops repeats, puts Settings last (adding it when missing) and keeps at
+/// most `MAX_DRAWER_TILES`, Settings included and Bluetooth not counted.
+pub fn fix_drawer_tiles(tiles: impl IntoIterator<Item = Tile>) -> Vec<Tile> {
+    let mut fixed = Vec::new();
+    let mut counted = 1;
+    for tile in tiles {
+        if tile == Tile::Settings || fixed.contains(&tile) {
+            continue;
+        }
+        if tile != Tile::Bluetooth {
+            if counted == MAX_DRAWER_TILES {
+                continue;
+            }
+            counted += 1;
+        }
+        fixed.push(tile);
+    }
+    fixed.push(Tile::Settings);
+    fixed
+}
 /// What the sleep screen shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1276,6 +1332,57 @@ mod tests {
             assert_eq!(restored.folder_preview, mode);
         }
         assert!(!restored.page_layout.bottom.on);
+        Ok(())
+    }
+    #[test]
+    fn drawer_tiles_keep_the_old_set_in_old_files_and_are_fixed_on_read() -> Result<()> {
+        let read = |json: &str| serde_json::from_str::<Settings>(json).map(|s| s.drawer_tiles);
+        assert_eq!(read("{}")?, LEGACY_DRAWER_TILES, "existing users keep SSH");
+        assert_eq!(Settings::default().drawer_tiles, DRAWER_TILES, "new installs");
+        assert_eq!(Settings::default().drawer_tiles.len(), 7);
+        let json = serde_json::to_value(Settings::default())?;
+        assert_eq!(
+            json["drawer_tiles"],
+            serde_json::json!(["wifi", "bluetooth", "dark_mode", "orientation", "refresh", "transfer", "settings"])
+        );
+        // Unknown names and repeats go, Settings moves (or is added) last.
+        let wild = r#"{"drawer_tiles":["report","settings","shiny","wifi","report",7,"dark_mode"],"page_flash":3}"#;
+        assert_eq!(read(wild)?, [Tile::Report, Tile::Wifi, Tile::DarkMode, Tile::Settings]);
+        assert_eq!(read(r#"{"drawer_tiles":["sleep"]}"#)?, [Tile::Sleep, Tile::Settings]);
+        assert_eq!(read(r#"{"drawer_tiles":[]}"#)?, [Tile::Settings]);
+        // Not a list: as if missing, and the rest of the file still reads.
+        let s: Settings = serde_json::from_str(r#"{"drawer_tiles":"wifi","page_flash":3}"#)?;
+        assert_eq!((s.drawer_tiles.as_slice(), s.page_flash), (LEGACY_DRAWER_TILES.as_slice(), 3));
+        // Cut to 8 with Settings; Bluetooth doesn't count.
+        let all = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","orientation","refresh","transfer","sleep","report","settings"]}"#;
+        assert_eq!(
+            read(all)?,
+            [
+                Tile::Exit,
+                Tile::Wifi,
+                Tile::Ssh,
+                Tile::DarkMode,
+                Tile::Orientation,
+                Tile::Refresh,
+                Tile::Transfer,
+                Tile::Settings
+            ]
+        );
+        let with_bluetooth = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","bluetooth","orientation","refresh","transfer","sleep"]}"#;
+        assert_eq!(
+            read(with_bluetooth)?,
+            [
+                Tile::Exit,
+                Tile::Wifi,
+                Tile::Ssh,
+                Tile::DarkMode,
+                Tile::Bluetooth,
+                Tile::Orientation,
+                Tile::Refresh,
+                Tile::Transfer,
+                Tile::Settings
+            ]
+        );
         Ok(())
     }
     #[test]

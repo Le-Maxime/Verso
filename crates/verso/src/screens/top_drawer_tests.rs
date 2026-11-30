@@ -2,7 +2,22 @@ use super::*;
 use crate::geom::Point;
 use crate::gfx::Canvas;
 use crate::gfx::{IconRenderer, TextRenderer};
+use crate::store::LEGACY_DRAWER_TILES;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+const ALL_TILES: [Tile; 11] = [
+    Tile::Wifi,
+    Tile::Bluetooth,
+    Tile::Ssh,
+    Tile::DarkMode,
+    Tile::Orientation,
+    Tile::Refresh,
+    Tile::Transfer,
+    Tile::Settings,
+    Tile::Sleep,
+    Tile::Exit,
+    Tile::Report,
+];
 
 fn mm(t: &Theme, px: i32) -> f32 {
     px as f32 * 25.4 / t.dpi
@@ -133,6 +148,79 @@ fn no_frontlight_reading_leaves_out_the_slider_rows() {
     assert!(none.panel.h < DrawerLayout::new(&t, screen, 1, 7, false, false).panel.h);
 }
 
+#[test]
+fn every_tile_count_fits_and_makes_room_for_the_rotation_panel() {
+    for (dpi, screen) in [
+        (300, Rect::new(0, 0, 1272, 1696)),
+        (300, Rect::new(0, 0, 1696, 1272)),
+        (300, Rect::new(0, 0, 1072, 1448)),
+        (300, Rect::new(0, 0, 1448, 1072)),
+        (167, Rect::new(0, 0, 600, 800)),
+        (167, Rect::new(0, 0, 800, 600)),
+    ] {
+        let t = Theme::for_dpi(dpi);
+        let picker = RotationPicker::size(&t);
+        for (book, n) in [false, true].into_iter().flat_map(|b| (1..=MAX_DRAWER_TILES).map(move |n| (b, n))) {
+            let at = format!("{screen:?} book {book}, {n} tiles");
+            let mut l = DrawerLayout::new(&t, screen, 2, n, book, false);
+            check_layout(&t, &l, screen);
+            let sizes: Vec<usize> = rows(&l).iter().map(Vec::len).collect();
+            assert_eq!(sizes.iter().sum::<usize>(), n, "{at}");
+            assert!(sizes.len() <= 2 && sizes[0] >= *sizes.last().unwrap(), "{at}: {sizes:?}");
+            assert!(sizes[0] - sizes.last().unwrap() <= 1, "{at}: balanced rows {sizes:?}");
+            let closed = l.clone();
+            l.show_rotation(true, screen);
+            assert!(l.rotation.h >= picker.1 && l.rotation.bottom() < l.handle.y, "{at}");
+            assert!(l.handle.bottom() < l.panel.bottom() && l.panel.bottom() <= screen.bottom(), "{at}");
+            if sizes.len() == 1 && closed.tiles[0].h < picker.1 {
+                assert!(l.panel.h > closed.panel.h, "{at}: one row grows the drawer");
+            }
+            let panel = RotationPanel::new(&t, l.rotation, Orientation::Portrait, Some(true));
+            let (p, (toggle, label)) = (panel.picker.rect(), panel.auto.unwrap());
+            assert!(l.rotation.contains(p.center()) && p.x >= l.rotation.x && p.right() <= l.rotation.right(), "{at}");
+            assert!(panel.title.w > 0 && panel.hint.w > 0 && label.w > 0, "{at}");
+            assert!(toggle.rect().right() <= l.rotation.right(), "{at}");
+            l.show_rotation(false, screen);
+            assert_eq!(l, closed, "{at}");
+        }
+    }
+}
+
+#[test]
+fn saved_tiles_show_in_their_order_and_new_ones_do_nothing_yet() {
+    let (t, mut d) = drawer(net(Some(true), false));
+    d.chosen = vec![Tile::Report, Tile::Bluetooth, Tile::Sleep, Tile::Wifi, Tile::Exit, Tile::Settings];
+    d.place(&t);
+    // No Bluetooth reading: its tile stays out.
+    assert_eq!(d.tile_kinds(), [Tile::Report, Tile::Sleep, Tile::Wifi, Tile::Exit, Tile::Settings]);
+    assert_eq!(d.layout().tiles.len(), 5);
+    let (report, sleep) = (tile_at(&d, Tile::Report), tile_at(&d, Tile::Sleep));
+    assert!(report.y == sleep.y && report.x < sleep.x, "in reading order");
+    for tile in [Tile::Sleep, Tile::Exit, Tile::Report] {
+        assert_eq!(tap_tile(&mut d, tile), None, "{tile:?}");
+    }
+    let mut canvas = Canvas::new(1272, 1696);
+    let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
+    d.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+    // Eight besides Bluetooth: with a radio the last before Settings gives way.
+    d.chosen = crate::store::fix_drawer_tiles([
+        Tile::Bluetooth,
+        Tile::Wifi,
+        Tile::Ssh,
+        Tile::DarkMode,
+        Tile::Orientation,
+        Tile::Refresh,
+        Tile::Transfer,
+        Tile::Sleep,
+    ]);
+    assert_eq!(d.chosen.len(), 9);
+    d.set_net(&t, NetState { bluetooth: Some(false), ..net(Some(true), false) }, Instant::now());
+    let kinds = d.tile_kinds();
+    assert_eq!(kinds.len(), MAX_DRAWER_TILES);
+    assert_eq!((kinds[0], kinds[6], kinds[7]), (Tile::Bluetooth, Tile::Transfer, Tile::Settings));
+    assert_eq!(d.layout().tiles.len(), MAX_DRAWER_TILES);
+}
+
 pub(crate) fn status(running: bool, wifi: bool) -> ssh::Status {
     ssh::Status {
         running,
@@ -169,6 +257,7 @@ fn drawer(net: NetState) -> (Theme, TopDrawer) {
         Some(LIGHT),
         LightRange::default(),
         net,
+        LEGACY_DRAWER_TILES.to_vec(),
         None,
         Instant::now(),
     );
@@ -413,6 +502,7 @@ fn light_sliders_follow_the_model_range() {
         Some(LIGHT),
         range,
         net(Some(true), false),
+        LEGACY_DRAWER_TILES.to_vec(),
         None,
         Instant::now(),
     );
@@ -447,6 +537,7 @@ fn late_frontlight_reading_adds_the_sliders_once() {
         None,
         LightRange::default(),
         net(Some(true), false),
+        LEGACY_DRAWER_TILES.to_vec(),
         None,
         Instant::now(),
     );
@@ -870,6 +961,7 @@ fn in_book_drawer_header_geometry_and_actions_in_portrait_landscape_and_small() 
             Some(LIGHT),
             LightRange::default(),
             net(Some(true), false),
+            LEGACY_DRAWER_TILES.to_vec(),
             book(),
             Instant::now(),
         );
@@ -912,8 +1004,11 @@ fn tile_labels_fit_across_devices() {
     for (name, dpi, screen) in [
         ("pw5-l", 300, Rect::new(0, 0, 1648, 1236)),
         ("pw6-l", 300, Rect::new(0, 0, 1696, 1272)),
+        ("pw6-p", 300, Rect::new(0, 0, 1272, 1696)),
         ("basic-167-p", 167, Rect::new(0, 0, 600, 800)),
+        ("basic-167-l", 167, Rect::new(0, 0, 800, 600)),
         ("basic-300-p", 300, Rect::new(0, 0, 1072, 1448)),
+        ("basic-300-l", 300, Rect::new(0, 0, 1448, 1072)),
     ] {
         let t = Theme::for_dpi(dpi);
         let d = TopDrawer::new(
@@ -923,22 +1018,38 @@ fn tile_labels_fit_across_devices() {
             false,
             Some(LIGHT),
             LightRange::default(),
-            // With Bluetooth: the most tiles there can be.
+            // Eight: the narrowest tiles there can be.
             NetState { bluetooth: Some(false), ..net(Some(true), false) },
+            LEGACY_DRAWER_TILES.to_vec(),
             None,
             Instant::now(),
         );
         let title_style = t.small.weight(Weight::SemiBold);
         let sub_style = t.caption;
-        let min_tile_w = d.layout().tiles.iter().map(|r| r.w).min().unwrap();
+        // The narrowest tiles, at whichever count makes them (a full row).
+        let min_tile_w = (1..=MAX_DRAWER_TILES)
+            .flat_map(|n| DrawerLayout::new(&t, screen, 2, n, false, false).tiles)
+            .map(|r| r.w)
+            .min()
+            .unwrap();
         let inner = (min_tile_w - 2 * t.mm(1.2)) as f32;
-        for tile in d.tile_kinds() {
+        for tile in ALL_TILES {
             let (_, _, title, _) = d.tile_view(tile);
             let w = text.width(title, title_style);
             assert!(w <= inner, "{name} title {title:?} width {w} > inner {inner} (tile {min_tile_w}px)");
         }
-        for sub in ["Turning off…", "Unavailable", "Checking…", "Clear screen", "All options", "Landscape", "Portrait"]
-        {
+        for sub in [
+            "Turning off…",
+            "Unavailable",
+            "Checking…",
+            "Clear screen",
+            "All options",
+            "Landscape",
+            "Portrait",
+            "Now",
+            "To Kindle",
+            "Problems",
+        ] {
             let w = text.width(sub, sub_style);
             assert!(w <= inner, "{name} sub {sub:?} width {w} > inner {inner} (tile {min_tile_w}px)");
         }
