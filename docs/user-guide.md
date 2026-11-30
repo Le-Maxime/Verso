@@ -246,6 +246,8 @@ instantly from cache.
     *Time left in chapter*, *Percent*, *Page / total*, *Time left in book*,
     *Clock (24 h)*, *Clock (12 h)*, *Battery*. Time-left estimates learn your reading pace automatically.
   - **Progress line:** Off, Top or Bottom (default), with optional **Chapter marks**.
+    It sits on its bar, or with that bar off, alone in a thin strip that
+    leaves more room for text.
   - **Margins:** Side (default 3 mm), Top (2 mm) and Bottom (2 mm), each
     2–20 mm. Landscape centres the text column to keep line length comfortable.
 - **Refresh interval** (**Settings → Display → Full page refresh**): *Every

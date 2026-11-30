@@ -2,16 +2,15 @@
 //! same bars in miniature for the Page layout sketch.
 use crate::geom::Rect;
 use crate::gfx::{HAlign, TextStyle};
-use crate::page_layout::{Bar, PageGeometry, PageLayout, ProgressLine};
+use crate::page_layout::{Bar, PageGeometry, PageLayout, ProgressLine, TICK_MM};
 use crate::reader::bars::{BarData, ItemText, Need, fit};
 use crate::ui::theme::{INK2, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 
 /// Space kept between items in a bar.
 const GAP_MM: f32 = 3.0;
-/// The progress line and its chapter ticks.
+/// The progress line; its chapter ticks are `TICK_MM` long.
 const LINE_MM: f32 = 0.5;
-const TICK_MM: f32 = 1.2;
 
 /// Sizes for drawing a bar: the page's own, or the sketch's smaller ones.
 #[derive(Clone, Copy, Debug)]
@@ -39,22 +38,20 @@ impl BarStyle {
     }
 }
 
-/// Draws every bar that is on. Bars are part of the page frame, so they
-/// cost no extra screen update.
+/// Draws every bar that is on, and the progress line. Bars are part of the
+/// page frame, so they cost no extra screen update.
 pub fn draw(cx: &mut DrawCx, layout: &PageLayout, geometry: &PageGeometry, data: &BarData) {
     let style = BarStyle::page(cx.theme);
-    let bars = [
-        (&layout.top, geometry.top_bar, ProgressLine::Top),
-        (&layout.bottom, geometry.bottom_bar, ProgressLine::Bottom),
-    ];
-    for (bar, rect, line) in bars {
-        let Some(rect) = rect else { continue };
+    for rect in [geometry.top_bar, geometry.bottom_bar, geometry.progress_line].into_iter().flatten() {
         cx.fill(rect, PAPER);
+    }
+    for (bar, rect) in [(&layout.top, geometry.top_bar), (&layout.bottom, geometry.bottom_bar)] {
+        let Some(rect) = rect else { continue };
         slots(cx, &texts(bar, data, style.text.gray), rect, &style);
-        if layout.progress == line {
-            // The line sits on the bar's edge towards the text.
-            progress(cx, rect, line == ProgressLine::Bottom, layout.chapter_marks, data, &style);
-        }
+    }
+    if let Some(rect) = geometry.progress_line {
+        // On its bar's edge towards the text, or filling its own strip.
+        progress(cx, rect, layout.progress == ProgressLine::Bottom, layout.chapter_marks, data, &style);
     }
 }
 
@@ -109,8 +106,10 @@ fn battery_icon_size(style: &BarStyle) -> i32 {
 }
 
 /// The progress line along one edge of `rect`, with chapter ticks if `marks`.
+/// Ticks stay inside `rect`, which may be a strip only about a tick tall.
 pub(super) fn progress(cx: &mut DrawCx, rect: Rect, on_top_edge: bool, marks: bool, data: &BarData, style: &BarStyle) {
-    let (thickness, tick) = (style.line, style.tick);
+    let thickness = style.line;
+    let tick = style.tick.min(rect.h.max(thickness));
     let y = if on_top_edge { rect.y } else { rect.bottom() - thickness };
     cx.fill(Rect::new(rect.x, y, rect.w, thickness), LINE);
     let filled = (rect.w as f32 * data.fraction()).round() as i32;
@@ -252,7 +251,18 @@ mod tests {
         let middle = Rect::new(bar.x + bar.w / 2, bar.y, bar.w / 8, bar.h);
         assert_eq!(ink(&short, middle), 0);
         assert!(ink(&long, middle) > 0);
-        let off = PageLayout { bottom: Bar::default(), ..PageLayout::default() };
+        let off = PageLayout { bottom: Bar::default(), progress: ProgressLine::Off, ..PageLayout::default() };
         assert!(render(&off, "One").0.iter().all(|&p| p == PAPER), "no bars, no ink");
+    }
+
+    #[test]
+    fn a_line_without_its_bar_draws_only_in_its_strip() {
+        let layout = PageLayout { bottom: Bar::default(), ..PageLayout::default() };
+        let (pixels, g) = render(&layout, "One");
+        let strip = g.progress_line.unwrap();
+        assert_eq!(ink(&pixels, strip), ink(&pixels, Rect::new(0, 0, 600, 800)), "nothing outside the strip");
+        // The line on the strip's top edge, a tick at the second chapter hanging below it.
+        assert_eq!(pixels[strip.y as usize * 600 + (strip.x + strip.w / 8) as usize], INK2);
+        assert_eq!(pixels[(strip.bottom() - 1) as usize * 600 + (strip.x + strip.w / 2) as usize], INK2);
     }
 }

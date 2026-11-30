@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 
 /// Height of a bar, in millimetres: one caption line.
 pub const BAR_MM: f32 = 6.0;
+/// Height of a progress line's own strip when its bar is off: the line and
+/// its chapter ticks.
+pub const TICK_MM: f32 = 1.2;
 /// Margin range, in millimetres.
 pub const MIN_MARGIN_MM: u32 = 2;
 pub const MAX_MARGIN_MM: u32 = 20;
@@ -22,6 +25,12 @@ pub struct PageLayout {
     /// Ticks at chapter starts along the progress line.
     pub chapter_marks: bool,
     pub margins: Margins,
+    /// Set once older settings are migrated: the line no longer needs its
+    /// bar. Before, a line on a bar that was off was hidden, so on load a
+    /// file without this turns such a line off rather than showing it.
+    /// Missing in a saved layout reads as false, unlike the defaults.
+    #[serde(default)]
+    pub standalone_line: bool,
 }
 impl Default for PageLayout {
     fn default() -> Self {
@@ -35,6 +44,7 @@ impl Default for PageLayout {
             progress: ProgressLine::Bottom,
             chapter_marks: true,
             margins: Margins::default(),
+            standalone_line: true,
         }
     }
 }
@@ -105,7 +115,9 @@ impl BarItem {
     }
 }
 
-/// A thin line across one bar, filled to the book percentage.
+/// A thin line across the top or bottom of the page, filled to the book
+/// percentage: on the bar's edge towards the text, or in a thin strip of its
+/// own when the bar on that side is off.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProgressLine {
@@ -115,8 +127,9 @@ pub enum ProgressLine {
     Bottom,
 }
 
-/// White space between the screen edge and the text when the bar on that
-/// side is off, in whole millimetres. An enabled bar adds `BAR_MM`.
+/// White space between the screen edge and the text when that side has
+/// neither a bar nor a progress line, in whole millimetres. An enabled bar
+/// adds `BAR_MM`; a progress line alone adds `TICK_MM`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Margins {
@@ -139,23 +152,75 @@ pub struct PageGeometry {
     pub bottom: i32,
     pub top_bar: Option<Rect>,
     pub bottom_bar: Option<Rect>,
+    /// Where the progress line goes: its bar, or its own strip when the bar
+    /// is off. The line runs along the edge towards the text.
+    pub progress_line: Option<Rect>,
+}
+
+/// What one side of the page holds besides its margin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Band {
+    Nothing,
+    Line,
+    Bar,
+}
+impl Band {
+    fn mm(self) -> f32 {
+        match self {
+            Band::Nothing => 0.0,
+            Band::Line => TICK_MM,
+            Band::Bar => BAR_MM,
+        }
+    }
 }
 
 impl PageLayout {
     /// Older settings had a footer toggle and three margin presets.
+    /// Later ones hid a progress line whose bar was off (`standalone_line`).
+    /// Called once per load, not on every normalize.
     pub fn migrate(&mut self, footer: Option<bool>, margins: Option<usize>) {
         if let Some(on) = footer {
             self.bottom.on = on;
+            // Files from before the page layout get the default line.
+            if !on && self.progress == ProgressLine::Bottom {
+                self.progress = ProgressLine::Off;
+            }
         }
         if let Some(preset) = margins {
             self.margins.sides = [4, 7, 10][preset.min(2)];
         }
+        if !self.standalone_line {
+            let hidden = match self.progress {
+                ProgressLine::Off => false,
+                ProgressLine::Top => !self.top.on,
+                ProgressLine::Bottom => !self.bottom.on,
+            };
+            if hidden {
+                self.progress = ProgressLine::Off;
+            }
+            self.standalone_line = true;
+        }
     }
 
-    /// True when going from `other` to this layout moves the text: margins
-    /// and bar toggles do; slot contents and the progress line don't.
+    /// True when going from `other` to this layout moves the text: margins,
+    /// bar toggles and a progress line on a side whose bar is off do; slot
+    /// contents and a line on a bar don't.
     pub fn moves_text(&self, other: &PageLayout) -> bool {
-        self.margins != other.margins || self.top.on != other.top.on || self.bottom.on != other.bottom.on
+        self.margins != other.margins
+            || self.band(ProgressLine::Top) != other.band(ProgressLine::Top)
+            || self.band(ProgressLine::Bottom) != other.band(ProgressLine::Bottom)
+    }
+
+    /// What the `Top` or `Bottom` side holds besides its margin.
+    fn band(&self, side: ProgressLine) -> Band {
+        let bar = if side == ProgressLine::Top { &self.top } else { &self.bottom };
+        if bar.on {
+            Band::Bar
+        } else if self.progress == side {
+            Band::Line
+        } else {
+            Band::Nothing
+        }
     }
 
     pub fn normalize(&mut self) {
@@ -175,23 +240,27 @@ impl PageLayout {
             side = side.max((width - column) / 2);
         }
         let column = width - 2 * side;
-        // Outer edge at half the margin, inner edge one bar height further.
-        let band = |margin: u32| (mm(margin as f32 / 2.0), mm(margin as f32 / 2.0 + BAR_MM));
-        let top_bar = self.top.on.then(|| {
-            let (outer, inner) = band(self.margins.top);
-            Rect::new(side, outer, column, inner - outer)
-        });
-        let bottom_bar = self.bottom.on.then(|| {
-            let (outer, inner) = band(self.margins.bottom);
-            Rect::new(side, height - inner, column, inner - outer)
-        });
-        let text = |margin: u32, on: bool| mm(margin as f32 + if on { BAR_MM } else { 0.0 });
+        // A bar or a line's strip: outer edge at half the margin, inner edge
+        // one band height further.
+        let (top, bottom) = (self.band(ProgressLine::Top), self.band(ProgressLine::Bottom));
+        let rect = |margin: u32, band: Band, at_bottom: bool| {
+            let (outer, inner) = (mm(margin as f32 / 2.0), mm(margin as f32 / 2.0 + band.mm()));
+            let y = if at_bottom { height - inner } else { outer };
+            (band != Band::Nothing).then(|| Rect::new(side, y, column, inner - outer))
+        };
+        let (top_rect, bottom_rect) = (rect(self.margins.top, top, false), rect(self.margins.bottom, bottom, true));
+        let progress_line = match self.progress {
+            ProgressLine::Off => None,
+            ProgressLine::Top => top_rect,
+            ProgressLine::Bottom => bottom_rect,
+        };
         PageGeometry {
             side,
-            top: text(self.margins.top, self.top.on),
-            bottom: text(self.margins.bottom, self.bottom.on),
-            top_bar,
-            bottom_bar,
+            top: mm(self.margins.top as f32 + top.mm()),
+            bottom: mm(self.margins.bottom as f32 + bottom.mm()),
+            top_bar: top_rect.filter(|_| top == Band::Bar),
+            bottom_bar: bottom_rect.filter(|_| bottom == Band::Bar),
+            progress_line,
         }
     }
 }
@@ -224,9 +293,16 @@ mod tests {
         let bottom = g.bottom_bar.unwrap();
         assert_eq!((bottom.y, bottom.bottom()), (1696 - mm(7.0), 1696 - mm(1.0)));
         assert_eq!(g.bottom, mm(8.0));
+        assert_eq!(g.progress_line, Some(bottom), "the line goes on its bar");
+        // With its bar off, the line keeps a strip of its own, split by the margin like a bar.
         layout.bottom.on = false;
         let g = layout.geometry(1272, 1696, 300.0, 42);
-        assert_eq!((g.bottom, g.bottom_bar), (mm(2.0), None));
+        assert_eq!((g.bottom, g.bottom_bar), (mm(3.2), None));
+        let strip = Rect::new(mm(4.0), 1696 - mm(2.2), 1272 - 2 * mm(4.0), mm(2.2) - mm(1.0));
+        assert_eq!(g.progress_line, Some(strip));
+        layout.progress = ProgressLine::Off;
+        let g = layout.geometry(1272, 1696, 300.0, 42);
+        assert_eq!((g.bottom, g.bottom_bar, g.progress_line), (mm(2.0), None, None));
     }
 
     #[test]
@@ -249,6 +325,7 @@ mod tests {
         let mut layout = PageLayout::default();
         layout.migrate(Some(false), Some(2));
         assert!(!layout.bottom.on);
+        assert_eq!(layout.progress, ProgressLine::Off, "the old footer off had no line");
         assert_eq!(layout.margins.sides, 10);
         layout.migrate(None, Some(0));
         assert_eq!(layout.margins.sides, 4);
@@ -261,16 +338,27 @@ mod tests {
     }
 
     #[test]
-    fn only_margins_and_bar_toggles_move_the_text() {
+    fn margins_bars_and_a_line_without_its_bar_move_the_text() {
         let base = PageLayout::default();
         let mut slots = base.clone();
         slots.top.slots = [None, Some(BarItem::Battery), None];
         slots.bottom.slots[1] = Some(BarItem::PageTotal);
-        slots.progress = ProgressLine::Bottom;
-        assert!(!slots.moves_text(&base), "slot contents and the line keep the layout");
+        slots.progress = ProgressLine::Off;
+        slots.chapter_marks = false;
+        assert!(!slots.moves_text(&base), "slot contents, marks and a line on a bar keep the layout");
         let mut bar = base.clone();
         bar.top.on = true;
         assert!(bar.moves_text(&base));
+        // A line on a side whose bar is off takes a strip.
+        let mut line_top = base.clone();
+        line_top.progress = ProgressLine::Top;
+        assert!(line_top.moves_text(&base));
+        bar.progress = ProgressLine::Top;
+        assert!(!bar.moves_text(&PageLayout { progress: ProgressLine::Off, ..bar.clone() }));
+        let mut no_bottom_bar = base.clone();
+        no_bottom_bar.bottom.on = false;
+        assert!(no_bottom_bar.moves_text(&base), "the line's strip is thinner than its bar");
+        assert!(no_bottom_bar.moves_text(&PageLayout { progress: ProgressLine::Off, ..no_bottom_bar.clone() }));
         for change in [|m: &mut Margins| m.sides += 1, |m: &mut Margins| m.top -= 1, |m: &mut Margins| m.bottom += 3] {
             let mut margins = base.clone();
             change(&mut margins.margins);
@@ -294,5 +382,17 @@ mod tests {
         let off: PageLayout = serde_json::from_str(r#"{"chapter_marks":false}"#).unwrap();
         assert!(!off.chapter_marks);
         assert!(partial.bottom.on);
+        // Saved before lines could stand alone: a line on a bar that is off
+        // was hidden, and stays so. Once migrated, a standalone line is kept.
+        let mut hidden: PageLayout = serde_json::from_str(r#"{"bottom":{"on":false},"progress":"bottom"}"#).unwrap();
+        let mut shown: PageLayout = serde_json::from_str(r#"{"top":{"on":true},"progress":"top"}"#).unwrap();
+        hidden.migrate(None, None);
+        shown.migrate(None, None);
+        assert_eq!((hidden.progress, shown.progress), (ProgressLine::Off, ProgressLine::Top));
+        assert!(hidden.standalone_line && shown.standalone_line);
+        let standalone = PageLayout { bottom: Bar::default(), ..PageLayout::default() };
+        let mut restored: PageLayout = serde_json::from_str(&serde_json::to_string(&standalone).unwrap()).unwrap();
+        restored.migrate(None, None);
+        assert_eq!(restored, standalone);
     }
 }

@@ -8,6 +8,8 @@ sketch and on the page, the rest (and every item's value) in the picker.
 The state seeds a reading speed (20 characters a second) and the simulator
 reports an 82% battery, so time left and the battery show values.
 """
+import sys
+
 import sim
 
 OUT = sim.out_dir('page-layout')
@@ -51,7 +53,11 @@ LAYOUTS = {
         'bottom': bar(False, 'chapter_pages_left', None, 'percent'),
         'margins': {'sides': 2, 'top': 20, 'bottom': 2},
     },
-    'off': {'top': bar(False), 'bottom': bar(False)},
+    'off': {'top': bar(False), 'bottom': bar(False), 'progress': 'off'},
+    # The line alone: the old way (a bar with empty slots), and in its own strip.
+    'empty-bar': {'top': bar(False), 'bottom': bar(True), 'progress': 'bottom', 'standalone_line': True},
+    'line-bottom': {'top': bar(False), 'bottom': bar(False), 'progress': 'bottom', 'standalone_line': True},
+    'line-top': {'top': bar(False), 'bottom': bar(False), 'progress': 'top', 'standalone_line': True},
 }
 
 # The bottom bar's centre slot in the sketch, for the picker.
@@ -59,6 +65,7 @@ CENTRE_SLOT = {'portrait': '636,649', 'landscape': '848,613'}
 
 
 def main():
+    only = sys.argv[1:]  # Optional: capture only names containing one of these.
     books = sim.books(OUT / 'books', 'search.epub')
     for orientation, s in STEPS.items():
         opened = [*s['open'], '--swipe', '1000,700,300,700']  # page 2: a chapter title and progress
@@ -72,6 +79,8 @@ def main():
             if name != 'default':
                 scenes['reader-' + name] = (page_layout, opened)
         for name, (page_layout, steps) in scenes.items():
+            if only and not any(o in f'{orientation}-{name}' for o in only):
+                continue
             capture(f'{orientation}-{name}', orientation, page_layout, steps, books)
     print(OUT)
 

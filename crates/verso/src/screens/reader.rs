@@ -2291,7 +2291,7 @@ impl Screen for Reader {
                 }
             }
             let layout = &self.settings.page_layout;
-            if layout.top.on || layout.bottom.on {
+            if layout.top.on || layout.bottom.on || layout.progress != crate::page_layout::ProgressLine::Off {
                 let started = Instant::now();
                 let font_px = self.settings.typography.font_px(t.dpi);
                 let geometry = layout.geometry(self.screen.w, self.screen.h, t.dpi, font_px);
@@ -2658,6 +2658,10 @@ mod tests {
         let mut settings = Settings::default();
         settings.page_layout.top.on = top;
         settings.page_layout.bottom.on = bottom;
+        if !bottom {
+            // The default line would stay on its own.
+            settings.page_layout.progress = crate::page_layout::ProgressLine::Off;
+        }
         settings
     }
 
@@ -3648,18 +3652,18 @@ mod tests {
         assert!(layouts(&commands).is_empty());
         assert_eq!(r.cache.generation, 1);
         assert!(!settings_path(&r).exists(), "an unchanged layout is not saved");
-        // Slots and the progress line only redraw, but are saved.
+        // Slots and chapter marks only redraw, but are saved.
         open_layout(&mut r, &theme);
         edit_layout(&mut r, |l| {
-            l.bottom.slots[1] = Some(crate::page_layout::BarItem::PageTotal);
-            l.progress = crate::page_layout::ProgressLine::Top;
+            l.bottom.slots[1] = Some(crate::page_layout::BarItem::Battery);
+            l.chapter_marks = false;
         });
         leave_layout_screen(&mut r, &theme);
         assert!(layouts(&commands).is_empty(), "slot picks keep the layout");
         assert_eq!(r.cache.generation, 1);
         assert!(r.layout_at.is_none() && !r.settings_save_pending);
         let saved = r.store.settings().page_layout;
-        assert_eq!(saved.bottom.slots[1], Some(crate::page_layout::BarItem::PageTotal));
+        assert_eq!(saved.bottom.slots[1], Some(crate::page_layout::BarItem::Battery));
         assert_eq!(saved, r.settings.page_layout);
         // Several margin and bar changes in one visit: one layout, on leaving.
         open_layout(&mut r, &theme);

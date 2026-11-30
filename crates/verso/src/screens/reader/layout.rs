@@ -243,20 +243,14 @@ impl LayoutView {
         self.sync();
     }
 
-    /// A bar that is turned off takes the progress line with it; choosing a
-    /// line for a bar that is off turns the bar on.
+    /// Bars and the progress line are independent: a line whose bar is off
+    /// gets a thin strip of its own.
     fn set_bar(&mut self, k: usize, on: bool) {
         self.bar(k).on = on;
-        if !on && self.layout.progress == LINES[k + 1] {
-            self.layout.progress = ProgressLine::Off;
-        }
         self.sync();
     }
     fn set_line(&mut self, line: ProgressLine) {
         self.layout.progress = line;
-        if let Some(k) = LINES[1..].iter().position(|&l| l == line) {
-            self.bar(k).on = true;
-        }
         self.sync();
     }
 
@@ -496,12 +490,17 @@ impl LayoutView {
         }
         let style = BarStyle::scaled(t, s, t.caption.size((t.caption.size * s).round()).gray(INK2));
         let pressed = self.pressed.filter(|_| self.press.is_down());
+        // The line on its bar or in its own strip; slots only on bars.
+        for rect in self.sketch_bars(t.dpi).into_iter().map(|b| b.1).chain(g.progress_line.map(|r| self.map(r))) {
+            cx.fill(rect, PAPER);
+        }
+        if let Some(rect) = g.progress_line {
+            let rect = self.map(rect);
+            let at_bottom = self.layout.progress == ProgressLine::Bottom;
+            bars::progress(cx, rect, at_bottom, self.layout.chapter_marks, data, &style);
+        }
         for (k, rect) in self.sketch_bars(t.dpi) {
             let bar = if k == 0 { &self.layout.top } else { &self.layout.bottom };
-            cx.fill(rect, PAPER);
-            if self.layout.progress == LINES[k + 1] {
-                bars::progress(cx, rect, k == 1, self.layout.chapter_marks, data, &style);
-            }
             let thirds = rect.columns(3, 0);
             let texts: [Option<(ItemText, u8)>; 3] = std::array::from_fn(|slot| {
                 let down = pressed == Some((k, slot));
@@ -739,16 +738,17 @@ mod tests {
         }
         assert_eq!(view.layout.margins.top, MIN_MARGIN_MM);
         assert!(!view.margins[1].can_less);
-        // Choosing a line for a bar that is off turns it on; turning the bar
-        // off takes the line with it.
+        // The line and the bars are independent: a line on a bar that is off
+        // stays, with no slots of its own.
         let seg = view.progress.rect().columns(3, 0);
         tap(&mut view, seg[1].center(), &t, &d);
         assert_eq!(view.layout.progress, ProgressLine::Top);
-        assert!(view.layout.top.on && view.bars[0].on);
-        let toggle = view.bars[0].rect().center();
+        assert!(!view.layout.top.on && !view.bars[0].on);
+        assert!(view.slot_rects(t.dpi).iter().all(|s| s.0 == 1), "no slots on the line's strip");
+        let toggle = view.bars[1].rect().center();
         tap(&mut view, toggle, &t, &d);
-        assert!(!view.layout.top.on);
-        assert_eq!((view.layout.progress, view.progress.selected), (ProgressLine::Off, 0));
+        assert!(!view.layout.bottom.on);
+        assert_eq!((view.layout.progress, view.progress.selected), (ProgressLine::Top, 1));
         // The chapter marks toggle flips the layout.
         assert!(view.layout.chapter_marks);
         let marks = view.marks.rect().center();
