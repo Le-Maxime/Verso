@@ -90,7 +90,8 @@ pub fn run(options: Options) -> i32 {
     let mut responder = Responder::new(&options.label, seed, Instant::now());
     let reason = serve(&socket, watch.as_ref(), options.firewall.as_deref(), &mut responder);
     send(&socket, responder.goodbye());
-    say!("stopping: {reason}");
+    let (queries, askers) = responder.queries();
+    say!("stopping: {reason}; {queries} queries for our name from {askers} address(es)");
     if let Some(interface) = &options.firewall {
         firewall(interface, false);
     }
@@ -171,7 +172,15 @@ fn serve(
         if fds[0].revents != 0 {
             for _ in 0..PACKET_BATCH_LIMIT {
                 match socket.recv_from(&mut buf) {
-                    Ok((n, SocketAddr::V4(src))) => send(socket, responder.on_packet(src, &buf[..n], Instant::now())),
+                    Ok((n, SocketAddr::V4(src))) => {
+                        send(socket, responder.on_packet(src, &buf[..n], Instant::now()));
+                        for (ip, on_link) in responder.take_new_askers() {
+                            // Not on our network: a router that bridges
+                            // networks, or the Kindle on another one.
+                            let ignored = if on_link { "" } else { " (not on our network: ignored)" };
+                            say!("first query for our name from {ip}{ignored}");
+                        }
+                    }
                     Ok(_) => {}
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => {}

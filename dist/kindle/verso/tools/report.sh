@@ -722,7 +722,7 @@ do_report() {
         if [ -r /tmp/verso-mdns.log ]; then
             printf '%s\n' '--- /tmp/verso-mdns.log (last 40 lines) ---'
             tail -n 40 /tmp/verso-mdns.log 2>/dev/null |
-                sed -e 's/[A-Za-z0-9-]*\.local/<name>.local/g' -e 's/[0-9]*\.[0-9]*\.[0-9]*\.[0-9]*/<address>/g'
+                sed -e 's/[A-Za-z0-9-]*\.local/<name>.local/g'
         else
             printf '%s\n' '[no /tmp/verso-mdns.log]'
         fi

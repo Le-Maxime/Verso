@@ -12,7 +12,7 @@ pub mod awake;
 pub mod bluetooth;
 #[cfg(feature = "desktop")]
 mod desktop;
-#[cfg(feature = "kindle")]
+#[cfg(any(feature = "kindle", test))]
 pub mod firewall;
 #[cfg(any(feature = "kindle", test))]
 #[cfg_attr(not(feature = "kindle"), allow(dead_code))]

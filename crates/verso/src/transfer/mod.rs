@@ -518,6 +518,9 @@ impl Running {
             server.stop();
         }
         if std::mem::take(&mut self.firewall) {
+            if let Some(packets) = (device.firewall_packets)() {
+                log::info!("Wi-Fi transfer: the firewall let {packets} packet(s) in to port {}", device.listen.port());
+            }
             (device.firewall)(false);
             remove_marker(&device.markers, FIREWALL_MARKER);
         }
@@ -635,9 +638,17 @@ fn run(device: &Device, shared: &Shared, waker: &Waker, label: &str) {
     let mut waiting_since = Instant::now();
     // A responder that won't start is retried now and then, not every loop.
     let mut responder_retry_at = Instant::now();
+    // The link is logged for each new address, off the state lock (it runs
+    // `wpa_cli`).
+    let mut described = None;
     loop {
         awake.tick();
         let address = (device.address)();
+        if address.is_some() && address != described {
+            described = address;
+            let details = (device.link_details)();
+            log::info!("Wi-Fi transfer: link: {}", details.as_deref().unwrap_or("details unavailable"));
+        }
         let dead = {
             let state = shared.lock();
             state.running.responder.filter(|&pid| !(device.responder_alive)(pid))

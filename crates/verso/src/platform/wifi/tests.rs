@@ -312,3 +312,21 @@ fn the_launch_state_is_noted_before_the_first_automatic_switch_and_forgotten_wit
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+#[test]
+fn describes_the_link_without_naming_the_network_or_access_point() {
+    let status = "bssid=AA:BB:CC:DD:EE:FF\nfreq=5180\nssid=Corner Cafe\nid=0\nmode=station\nwpa_state=COMPLETED\nip_address=10.1.2.3\n";
+    let signal = "RSSI=-61\nLINKSPEED=72\nNOISE=9999\nFREQUENCY=5180\n";
+    let wireless =
+        "Inter-| sta-|   Quality        |\n face | tus | link level noise |\n wlan0: 0000   54.  -48.  -256        0\n";
+    let full = super::describe_link(status, signal, wireless).unwrap();
+    assert!(full.starts_with("state COMPLETED, network "), "{full}");
+    assert!(full.ends_with("5 GHz (5180 MHz), signal -61 dBm, 72 Mbps"), "{full}");
+    assert!(!full.contains("Cafe") && !full.contains("AA:BB") && !full.contains("aa:bb"), "{full}");
+    // The same access point reads the same in any case; the signal falls
+    // back to /proc/net/wireless.
+    let lower = status.replace("AA:BB:CC:DD:EE:FF", "aa:bb:cc:dd:ee:ff");
+    let fallback = super::describe_link(&lower, "", wireless).unwrap();
+    assert_eq!(fallback, full.replace("signal -61 dBm, 72 Mbps", "signal -48 dBm"));
+    assert_eq!(super::describe_link("", "", ""), None);
+}

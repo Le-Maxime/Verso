@@ -29,6 +29,10 @@ pub struct Device {
     pub address: Hook<Option<Ipv4Addr>>,
     /// Opens (true) or closes the server's port in the firewall.
     pub firewall: Do<bool>,
+    /// Packets the open port has let in, read before closing it.
+    pub firewall_packets: Hook<Option<u64>>,
+    /// The Wi-Fi link (network, access point, band, signal), for the log.
+    pub link_details: Hook<Option<String>>,
     /// Starts a responder advertising `<label>.local` for as long as Verso
     /// runs, unless one runs already; the PID of the one it started.
     pub start_responder: StartResponder,
@@ -88,6 +92,8 @@ fn device(data: PathBuf, wifi: Arc<wifi::Keeper>) -> Device {
         postpone_every: POSTPONE_SLEEP,
         address: Box::new(wifi::address),
         firewall: Box::new(|open| firewall::set(PORT, open)),
+        firewall_packets: Box::new(|| firewall::packets_in(PORT)),
+        link_details: Box::new(wifi::link_details),
         start_responder: Box::new(mdns::start_for_verso),
         responder_alive: Box::new(mdns::running),
         stop_responder: Box::new(mdns::stop),
@@ -138,6 +144,8 @@ pub fn simulator(storage: PathBuf, options: &str) -> Device {
         postpone_every: POSTPONE_SLEEP,
         address: Box::new(move || Some(if kindle_like { Ipv4Addr::new(192, 168, 1, 42) } else { Ipv4Addr::LOCALHOST })),
         firewall: Box::new(|open| log::info!("simulator: port {} {}", 80, if open { "opened" } else { "closed" })),
+        firewall_packets: Box::new(|| None),
+        link_details: Box::new(|| None),
         start_responder: Box::new(|_| None),
         responder_alive: Box::new(|_| false),
         stop_responder: Box::new(|_| {}),
@@ -276,6 +284,8 @@ pub mod fake {
                 let n = n();
                 move |open| n.lock().unwrap().calls.push(format!("firewall {open}"))
             }),
+            firewall_packets: Box::new(|| None),
+            link_details: Box::new(|| None),
             start_responder: Box::new({
                 let n = n();
                 move |label| {

@@ -95,6 +95,11 @@ pub struct Responder {
     last_multicast: Option<Instant>,
     unicast: (Instant, u32),
     random: u64,
+    /// Queries for our name, for the log: how many, and each address that
+    /// sent one (and whether it was on our network).
+    queries: usize,
+    askers: Vec<Ipv4Addr>,
+    new_askers: Vec<(Ipv4Addr, bool)>,
 }
 
 impl Responder {
@@ -110,6 +115,9 @@ impl Responder {
             last_multicast: None,
             unicast: (now, 0),
             random: seed | 1,
+            queries: 0,
+            askers: Vec::new(),
+            new_askers: Vec::new(),
         }
     }
 
@@ -179,11 +187,18 @@ impl Responder {
 
     /// A packet arrived from `src`. Returns the replies to send.
     pub fn on_packet(&mut self, src: SocketAddrV4, packet: &[u8], now: Instant) -> Vec<Send> {
-        let Some(link) = self.link else { return Vec::new() };
-        if !link.on_link(*src.ip()) {
+        let Some(message) = Message::parse(packet) else { return Vec::new() };
+        let on_link = self.link.is_some_and(|link| link.on_link(*src.ip()));
+        if !message.is_response() && message.questions.iter().any(|q| q.name == self.name) {
+            self.queries += 1;
+            if !self.askers.contains(src.ip()) {
+                self.askers.push(*src.ip());
+                self.new_askers.push((*src.ip(), on_link));
+            }
+        }
+        if !on_link {
             return Vec::new();
         }
-        let Some(message) = Message::parse(packet) else { return Vec::new() };
         // Unknown operations and error replies are ignored (§18.3, §18.11).
         if message.opcode() != 0 || message.rcode() != 0 {
             return Vec::new();
@@ -203,6 +218,17 @@ impl Responder {
             }
             Phase::Announcing { .. } | Phase::Announced => self.answer(src, &message, now),
         }
+    }
+
+    /// Addresses that asked for our name for the first time since the last
+    /// call, and whether each is on our network (others are ignored).
+    pub fn take_new_askers(&mut self) -> Vec<(Ipv4Addr, bool)> {
+        std::mem::take(&mut self.new_askers)
+    }
+
+    /// Queries for our name so far, and how many addresses sent them.
+    pub fn queries(&self) -> (usize, usize) {
+        (self.queries, self.askers.len())
     }
 
     /// Withdraws our records (TTL 0), so others forget them now rather than
@@ -503,6 +529,10 @@ mod tests {
         let ours = query(&["verso", "local"], TYPE_A, false).encode();
         assert!(r.on_packet(from(Ipv4Addr::new(10, 0, 0, 5), PORT), &ours, now).is_empty());
         assert!(r.on_packet(from(PEER, PORT), b"\x00\x01garbage", now).is_empty());
+        // Who asked for our name is noted once per address, off-link askers too.
+        r.on_packet(from(PEER, PORT), &ours, now);
+        assert_eq!(r.take_new_askers(), vec![(PEER, true), (Ipv4Addr::new(10, 0, 0, 5), false)]);
+        assert_eq!(r.queries(), (3, 2));
     }
 
     #[test]

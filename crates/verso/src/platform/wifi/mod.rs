@@ -79,6 +79,59 @@ pub enum Link {
     Connected,
 }
 
+/// The Wi-Fi link, for the log: the network and access point as short hashes
+/// (an access point's hardware address can be looked up on a map), the band
+/// and the signal. None where it can't be read (a firmware without
+/// `wpa_cli`).
+#[cfg(feature = "kindle")]
+pub fn link_details() -> Option<String> {
+    imp::link_details()
+}
+
+/// Puts together `wpa_cli status`, `wpa_cli signal_poll` and
+/// /proc/net/wireless (signal when `signal_poll` has none), each possibly
+/// empty.
+#[cfg(any(feature = "kindle", test))]
+fn describe_link(status: &str, signal: &str, wireless: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    fn value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+        text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).map(str::trim).filter(|v| !v.is_empty())
+    }
+    let short = |v: &str| Sha256::digest(v.as_bytes())[..2].iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let mut parts = Vec::new();
+    if let Some(state) = value(status, "wpa_state") {
+        parts.push(format!("state {state}"));
+    }
+    if let Some(ssid) = value(status, "ssid") {
+        parts.push(format!("network {}", short(ssid)));
+    }
+    if let Some(bssid) = value(status, "bssid") {
+        parts.push(format!("access point {}", short(&bssid.to_ascii_lowercase())));
+    }
+    if let Some(mhz) = value(status, "freq").or(value(signal, "FREQUENCY")).and_then(|f| f.parse::<u32>().ok()) {
+        let band = if mhz >= 5900 {
+            "6 GHz"
+        } else if mhz >= 4900 {
+            "5 GHz"
+        } else {
+            "2.4 GHz"
+        };
+        parts.push(format!("{band} ({mhz} MHz)"));
+    }
+    // /proc/net/wireless: "wlan0: 0000   54.  -56.  -256 …", the level third.
+    let level = || {
+        let line = wireless.lines().find(|l| l.trim_start().starts_with("wlan0:"))?;
+        line.split_whitespace().nth(3)?.trim_end_matches('.').parse::<i32>().ok().filter(|&dbm| dbm < 0)
+    };
+    if let Some(dbm) = value(signal, "RSSI").and_then(|r| r.parse::<i32>().ok()).or_else(level) {
+        parts.push(format!("signal {dbm} dBm"));
+    }
+    if let Some(mbps) = value(signal, "LINKSPEED") {
+        parts.push(format!("{mbps} Mbps"));
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
 /// Wi-Fi's address on the network (`wlan0`'s), if it has joined one. Read
 /// with `getifaddrs`, so a network without a gateway counts too.
 #[cfg(feature = "kindle")]
@@ -129,6 +182,22 @@ mod imp {
 
     /// The Wi-Fi interface.
     pub const INTERFACE: &str = "wlan0";
+
+    pub fn link_details() -> Option<String> {
+        let wpa_cli = |command: &str| {
+            Command::new("wpa_cli")
+                .args(["-i", INTERFACE, command])
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                .unwrap_or_default()
+        };
+        let wireless = std::fs::read_to_string("/proc/net/wireless").unwrap_or_default();
+        super::describe_link(&wpa_cli("status"), &wpa_cli("signal_poll"), &wireless)
+    }
 
     /// Wi-Fi has an address once it has joined a network.
     pub fn has_route() -> bool {
