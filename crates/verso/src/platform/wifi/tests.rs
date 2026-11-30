@@ -254,6 +254,8 @@ fn a_hold_taken_while_an_off_restores_bluetooth_ends_with_wifi_on() {
     keeper.set_manual(true);
     keeper.set_manual(false);
     radio.wait_for_call("bluetooth restoring");
+    // No link yet, so the worker turning Wi-Fi on can't race this to On.
+    radio.connects.store(false, Ordering::SeqCst);
     let hold = keeper.hold("lookup");
     assert_eq!(keeper.status().state, Some(State::Connecting), "at once");
     assert_eq!(hold.wait_enabled(Duration::from_secs(5)), Ok(()), "not behind the restore");
