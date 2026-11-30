@@ -881,6 +881,14 @@ absent "${W}/tmp/verso-wifi-restore"
 ! grep -qE 'wirelessEnable|wifid' "${W}/calls" || fail "Wi-Fi switched: $(cat "${W}/calls")"
 grep -q "an SSH server is running; leaving Wi-Fi" "${R}/verso/verso.log" || fail "kept Wi-Fi not logged"
 
+begin "Automatic Wi-Fi: with SSH running, Wi-Fi is still turned back on"
+fresh
+echo "1 1" >"${W}/wifi-launch-state"
+: >"${W}/ssh-running"
+launch
+runs_are "0.1.0"
+grep -q "restored Wi-Fi to its launch state" "${R}/verso/verso.log" || fail "not restored"
+
 begin "Automatic Wi-Fi: no marker, no change"
 fresh
 launch

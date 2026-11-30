@@ -195,7 +195,7 @@ you read. Wikipedia, Translate, Wi-Fi transfer, updates, downloads and a running
 SSH server turn it on themselves; it goes off 3 minutes after the last is done,
 and when the Kindle sleeps. The tile says **Auto**: tap it to keep Wi-Fi on
 until the Kindle sleeps (**On**), tap again to go back. Leaving Verso, even by a
-crash, puts Wi-Fi back as it was, unless an SSH server still runs. Bluetooth
+crash, puts Wi-Fi back as it was, unless that would cut a running SSH server. Bluetooth
 stays on, but a remote may drop briefly when Wi-Fi goes off. Right after an
 update from 0.1.0-beta.16 or older made inside Verso, Automatic Wi-Fi starts the
 next time you open Verso.

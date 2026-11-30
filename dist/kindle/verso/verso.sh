@@ -241,9 +241,9 @@ restore_bluetooth() {
 }
 
 # Automatic Wi-Fi switched Wi-Fi: put back the state Verso noted before its
-# first switch ("wirelessEnable wifid", 0 or 1 each), in KOReader's order,
-# unless an SSH server is running (the "Keep SSH" exit, or one started
-# outside Verso), which needs Wi-Fi.
+# first switch ("wirelessEnable wifid", 0 or 1 each), in KOReader's order.
+# A running SSH server (the "Keep SSH" exit, or one started outside Verso)
+# needs Wi-Fi, so then nothing is turned off; turning it back on is fine.
 restore_wifi() {
     [ -f "${WIFI_RESTORE}" ] || return 0
     wireless="" wifi=""
@@ -256,7 +256,8 @@ restore_wifi() {
             return 0
             ;;
     esac
-    if pidof dropbear >/dev/null 2>&1 || pidof sshd >/dev/null 2>&1; then
+    if [ "${wireless}:${wifi}" != 1:1 ] &&
+        { pidof dropbear >/dev/null 2>&1 || pidof sshd >/dev/null 2>&1; }; then
         log "an SSH server is running; leaving Wi-Fi as it is"
         return 0
     fi
