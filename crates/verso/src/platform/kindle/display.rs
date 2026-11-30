@@ -8,9 +8,11 @@
 //! flag for the session (`GrayscaleFlag`) and draws dark frames with light
 //! waveforms while night mode isn't engaged.
 //!
-//! The framebuffer's rotation found at open is the session's upright one
-//! (0 on some Kindles, 3 on others); Verso turns its frames in software on
-//! top of it. A wake puts it back if someone else turned it meanwhile.
+//! Verso turns its frames in software on top of one framebuffer rotation,
+//! the session's upright one: the model's `Profile::upright` where it has
+//! one, else the value found at open (0 on some Kindles, 3 on others). A wake
+//! puts it back if someone else turned it meanwhile, and exit hands back the
+//! value found.
 
 use std::ffi::{CStr, CString};
 
@@ -23,7 +25,7 @@ use crate::platform::framebuffer::{Format, Layout, Writer};
 use crate::platform::waveform::{
     DarkRefresh, DarkRendering, GRAYSCALE_8BIT_INVERTED, GrayscaleFlag, PanelCaps, plan_refresh,
 };
-use crate::platform::{FrameCheck, Orientation, RefreshMode, Unsupported, Update};
+use crate::platform::{FrameCheck, Orientation, RefreshMode, Unsupported, Update, kindle_profiles};
 
 /// Static display & FBInk facts logged in the startup session header.
 pub struct DisplaySession {
@@ -93,9 +95,11 @@ pub struct Display {
     rendering: DarkRendering,
     /// The driver's grayscale flag, under `DarkRendering::DriverNight`.
     grayscale: Option<GrayscaleFlag>,
-    /// The framebuffer's native rotation found at open, which `writer` and
-    /// the touch mapping assume.
+    /// The session's upright native rotation, which `writer` and the touch
+    /// mapping assume.
     rotate: u32,
+    /// The native rotation found at open, handed back at exit.
+    launch_rotate: u32,
     /// Whether the last presented canvas was dark, for the log line when
     /// dark mode goes on or off.
     last_dark: Option<bool>,
@@ -133,6 +137,24 @@ impl Display {
 
             let mut st: fb::FBInkState = std::mem::zeroed();
             fb::fbink_get_state(&cfg, &mut st);
+
+            // Before anything reads the geometry: an Oasis launched while held
+            // upside down is found turned, and would draw upside down all
+            // session.
+            let launch_rotate = var_info().rotate;
+            let mut rotate = launch_rotate;
+            if let Some(upright) = kindle_profiles::lookup(st.device_id).and_then(|p| p.upright)
+                && upright != launch_rotate
+            {
+                let rc = fb::fbink_set_fb_info(fd, upright, KEEP_CURRENT_BITDEPTH, KEEP_CURRENT_GRAYSCALE, &cfg);
+                if rc < 0 {
+                    log::warn!("framebuffer found at rotation {launch_rotate}; turning it to {upright} failed: {rc}");
+                } else {
+                    log::info!("framebuffer found at rotation {launch_rotate}; turned it to {upright}");
+                    rotate = upright;
+                    fb::fbink_get_state(&cfg, &mut st);
+                }
+            }
 
             let origin = Layout::fbink_origin(st.view_hori_origin, st.view_vert_origin, st.view_vert_offset);
             let text = |chars: &[std::ffi::c_char]| CStr::from_ptr(chars.as_ptr()).to_string_lossy().into_owned();
@@ -250,7 +272,8 @@ impl Display {
                 dark_refresh: DarkRefresh::default(),
                 rendering,
                 grayscale,
-                rotate: vinfo.rotate,
+                rotate,
+                launch_rotate,
                 last_dark: None,
                 failed_refreshes: 0,
             })
@@ -287,10 +310,26 @@ impl Display {
 
     /// The framebuffer's native rotation found at open.
     pub fn rotate_found(&self) -> u32 {
-        self.rotate
+        self.launch_rotate
     }
 
-    /// Puts back the rotation found at open if the framebuffer was turned
+    /// Puts back the rotation found at open when handing the display back at
+    /// exit, if Verso turned it.
+    fn hand_back_rotation(&mut self) {
+        if self.launch_rotate == self.rotate {
+            return;
+        }
+        self.wait_for_complete();
+        // SAFETY: valid fd and config; nothing draws after this.
+        let rc = unsafe {
+            fb::fbink_set_fb_info(self.fd, self.launch_rotate, KEEP_CURRENT_BITDEPTH, KEEP_CURRENT_GRAYSCALE, &self.cfg)
+        };
+        if rc < 0 {
+            log::warn!("couldn't hand back framebuffer rotation {}: {rc}", self.launch_rotate);
+        }
+    }
+
+    /// Puts back the session's upright rotation if the framebuffer was turned
     /// while Verso slept. Amazon's UI, running for its sleep screen, turned
     /// an Oasis 3 held upside down: Verso's frame showed upside down while
     /// touches still mapped the old way. The wake's full redraw follows.
@@ -528,6 +567,7 @@ impl Drop for Display {
         // Don't hand the display back to the launcher mid-flash on an error exit.
         self.wait_for_pending_flash();
         self.hand_back_grayscale();
+        self.hand_back_rotation();
         // SAFETY: closes the session opened in `open`; the mapping isn't used after this.
         unsafe { fb::fbink_close(self.fd) };
     }

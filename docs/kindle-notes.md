@@ -59,7 +59,9 @@ behaviour on other models is **(to verify)**.
   rotation), `hasEclipseWfm = 1`, `canHWInvert = 1`.
 - **Upright `rotate` differs by model (reports):** 0 on Oasis 3, Colorsoft, PW6;
   3 on PW4, PW5, Basic 3, Basic 5. Amazon's UI on the Oasis turns it when held
-  upside down, so Verso keeps the launch value and restores it on wake.
+  upside down (seen at launch too), so on the Oasis 3 Verso sets 0 at launch and
+  hands the found value back at exit; elsewhere the launch value is upright. A
+  wake restores the session's value.
 - **Waveforms & completion:** monochrome uses `DU` (`Fast`), `GL16` (MTK) /
   non-flashing `GC16` (i.MX; `GL16` is from-white-only) (`Ui`), `REAGL` (`Page`)
   `GLRC16`/`GCC16` with `CFA_DEFAULT` **(to verify)**.

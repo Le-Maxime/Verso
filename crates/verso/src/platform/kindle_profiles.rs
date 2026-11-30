@@ -42,13 +42,17 @@ pub struct Profile {
     pub page_buttons: Option<PageButtons>,
     /// Where a finger coming down is ignored.
     pub cold_spots: &'static [ColdSpot],
+    /// The framebuffer's native rotation held the normal way, set at launch
+    /// where Amazon's UI turns it with the Kindle. `None`: it is taken as
+    /// found (upright is 0 on some models, 3 on others).
+    pub upright: Option<u32>,
     pub epdc: Epdc,
 }
 
 const STEPS: LightRange = LightRange { brightness: 24, warmth: 24 };
 
 const fn profile(ids: &'static [u16], model: &'static str, light: Light, epdc: Epdc) -> Profile {
-    Profile { ids, model, tested: false, light, range: STEPS, page_buttons: None, cold_spots: &[], epdc }
+    Profile { ids, model, tested: false, light, range: STEPS, page_buttons: None, cold_spots: &[], upright: None, epdc }
 }
 
 const fn with_buttons(profile: Profile, buttons: PageButtons) -> Profile {
@@ -111,10 +115,13 @@ pub const PROFILES: &[Profile] = &[
         Imx,
     ),
     profile(&[0x414, 0x3CF, 0x3D0, 0x3D1, 0x3D2, 0x3AB], "Kindle Basic 3 (2019)", White, Imx),
-    with_buttons(
-        profile(&[0x434, 0x3D8, 0x3D7, 0x3D6, 0x3D5, 0x3D4], "Kindle Oasis 3 (2019)", WhiteWarm, Imx),
-        PageButtons::Oasis,
-    ),
+    Profile {
+        upright: Some(0),
+        ..with_buttons(
+            profile(&[0x434, 0x3D8, 0x3D7, 0x3D6, 0x3D5, 0x3D4], "Kindle Oasis 3 (2019)", WhiteWarm, Imx),
+            PageButtons::Oasis,
+        )
+    },
     with_buttons(
         profile(
             &[0x295, 0x296, 0x297, 0x298, 0x2E1, 0x2E2, 0x2E6, 0x2E7, 0x2E8, 0x341, 0x342, 0x343, 0x344, 0x347, 0x34A],
@@ -243,6 +250,9 @@ mod tests {
         assert_eq!(lookup(0xFFFF).map(|p| p.model), None);
         let cold: Vec<_> = PROFILES.iter().filter(|p| !p.cold_spots.is_empty()).map(|p| p.model).collect();
         assert_eq!(cold, ["Kindle Voyage (2014)"]);
+        // Only a model whose upright value reports have shown is turned back.
+        let upright: Vec<_> = PROFILES.iter().filter_map(|p| p.upright.map(|u| (p.model, u))).collect();
+        assert_eq!(upright, [("Kindle Oasis 3 (2019)", 0)]);
         let mut ids: Vec<u16> = PROFILES.iter().flat_map(|p| p.ids.iter().copied()).collect();
         let n = ids.len();
         ids.sort_unstable();
