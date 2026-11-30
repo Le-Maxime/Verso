@@ -14,8 +14,9 @@
 # /sys/class/graphics folder), VERSO_LAUNCHER_BIN
 # holds fake Kindle commands and counting file tools, VERSO_LAUNCHER_SHELL
 # replaces /bin/sh, VERSO_BOOT_ID the kernel's boot id file,
-# VERSO_START_TIMEOUT the 120 s a new version gets to start and
-# VERSO_REFUSAL_WAIT the 8 s an "unsupported" message stays up.
+# VERSO_START_TIMEOUT the 120 s a new version gets to start,
+# VERSO_REFUSAL_WAIT the 8 s an "unsupported" message stays up and
+# VERSO_PRETTYVERSION /etc/prettyversion.txt (the firmware version).
 
 export PATH="/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
 if [ -n "${VERSO_LAUNCHER_BIN}" ]; then
@@ -43,6 +44,9 @@ SELF="${TMP}/verso-launcher-$$.sh"
 # Which boot the running session started in, and when; see note_last_session.
 RUNNING="${APP_DIR}/running"
 BOOT_ID="${VERSO_BOOT_ID:-/proc/sys/kernel/random/boot_id}"
+PRETTYVERSION="${VERSO_PRETTYVERSION:-/etc/prettyversion.txt}"
+# Shrinks the title bar on old firmware (see the pause), run from a copy.
+TITLE_BAR_TOOL="${TMP}/verso-titlebar-$$"
 
 # Updates (crates/verso-update/src/launcher.rs has the same names).
 UPDATE_DIR="${APP_DIR}/update"
@@ -188,6 +192,7 @@ AWESOME_STOPPED=no
 STATUS_STOPPED=no
 VOLUMD_STOPPED=no
 PILLOW_DISABLED=no
+TITLE_BAR_HEIGHT=""
 VERSO_PID=""
 WATCHER=""
 export VERSO_LAUNCHER_PID=$$
@@ -304,6 +309,13 @@ restore() {
     fi
     [ "${PILLOW_DISABLED}" = yes ] && lipc-set-prop com.lab126.pillow disableEnablePillow enable
     lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home
+    # After awesome is back: it applies the change.
+    if [ -n "${TITLE_BAR_HEIGHT}" ]; then
+        if "${TITLE_BAR_TOOL}" restore "${TITLE_BAR_HEIGHT}" >>"${LOG}" 2>&1; then
+            log "restored the title bar"
+        fi
+    fi
+    rm -f "${TITLE_BAR_TOOL}"
     if [ "$(cat "${PIDFILE}" 2>/dev/null)" = "$$" ]; then
         rm -f "${PIDFILE}"
     fi
@@ -838,6 +850,18 @@ log "pausing the Kindle UI"
 save_screen
 PILLOW_DISABLED=yes
 lipc-set-prop com.lab126.pillow disableEnablePillow disable  # status bar
+# Below 5.12.4 the framework draws the title bar's clock itself, every
+# minute, paused awesome or not: shrink its window to 1 px, while awesome
+# still runs to apply that. KOReader does the same, and not on 5.12.4 and
+# later, where the Kindle UI could lock up on exit. From a copy in /tmp, so
+# going back to a version without the tool can't strand the title bar.
+FIRMWARE="$(sed -n 's/^Kindle \([0-9.]*\).*/\1/p' "${PRETTYVERSION}" 2>/dev/null |
+    awk -F. 'NR == 1 { printf("%d%03d%03d\n", $1, $2, $3) }')"
+if [ -n "${FIRMWARE}" ] && [ "${FIRMWARE}" -lt 5012004 ] && [ -x "${APP_DIR}/bin/verso-titlebar" ] &&
+    cp -f "${APP_DIR}/bin/verso-titlebar" "${TITLE_BAR_TOOL}"; then
+    TITLE_BAR_HEIGHT="$("${TITLE_BAR_TOOL}" shrink 2>>"${LOG}")"
+    log "shrank the title bar from ${TITLE_BAR_HEIGHT:-an unknown height}"
+fi
 AWESOME_STOPPED=yes
 killall -STOP awesome 2>/dev/null  # window manager: stops the UI drawing over us
 STATUS_STOPPED=yes

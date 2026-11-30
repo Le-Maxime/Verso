@@ -10,4 +10,4 @@ rustflags = ["-C", "target-cpu=cortex-a9", "-C", "target-feature=+crt-static"]
 #   cargo kindle-build  -> release build for the Kindle (needs zig + cargo-zigbuild)
 [alias]
 sim = "run -p verso"
-kindle-build = "zigbuild -p verso -p verso-mdns --release --no-default-features --features verso/kindle --target armv7-unknown-linux-musleabihf"
+kindle-build = "zigbuild -p verso -p verso-mdns -p verso-titlebar --release --no-default-features --features verso/kindle --target armv7-unknown-linux-musleabihf"

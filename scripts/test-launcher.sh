@@ -343,7 +343,7 @@ snapshot() {
 # installed by an update (previous/ holding version 1's files).
 fresh() {
     rm -rf "${R}" "${W}/tmp" "${W}/runs" "${W}/calls" "${W}/protocol" "${W}/steps" "${W}/rules" "${W}/rules.new" "${W}/sh-active" "${W}/ssh-running" "${W}/wifi-launch-state" "${W}"/prop-* "${W}/fake-dmesg" "${W}/deny-docs-rename" "${W}"/queue-* \
-        "${W}"/default-* "${W}/tmp-free" "${W}/sysfs"
+        "${W}"/default-* "${W}/tmp-free" "${W}/sysfs" "${W}/prettyversion"
     mkdir -p "${R}" "${W}/tmp" "${W}/sysfs"
     : >"${W}/runs"
     : >"${W}/calls"
@@ -365,7 +365,7 @@ launch() {
         COUNT_STEPS="${COUNT_STEPS:-}" CRASH_AT="${1:-}" VERSO_TEST_DIR="${W}" VERSO_TEST_SCRIPT="${SELF}" VERSO_TEST_SHELL="${SH}" \
             VERSO_STORAGE_ROOT="${R}" VERSO_TMP="${W}/tmp" VERSO_FB="${W}/fb" VERSO_FB_SYSFS="${W}/sysfs" VERSO_LAUNCHER_BIN="${W}/bin" \
             VERSO_LAUNCHER_SHELL="${SH}" VERSO_START_TIMEOUT=2 VERSO_REFUSAL_WAIT=0 \
-            VERSO_BOOT_ID="${W}/boot-id" \
+            VERSO_BOOT_ID="${W}/boot-id" VERSO_PRETTYVERSION="${W}/prettyversion" \
             setsid ${SH} "${R}/verso/verso.sh" </dev/null >/dev/null 2>&1 &
         wait $!
     ) 2>/dev/null
@@ -550,6 +550,31 @@ absent "${R}/verso/running"
 # Only the visible screen was saved, and put back.
 [ "$(cat "${W}/fb")" = abcdefghijkl ] || fail "screen not restored as saved: $(cat "${W}/fb")"
 absent "${W}/tmp/verso-fb.dump"
+
+begin "title bar shrunk below firmware 5.12.4"
+fresh
+mkdir -p "${R}/verso/bin"
+cat >"${R}/verso/bin/verso-titlebar" <<'EOF'
+#!/bin/sh
+echo "titlebar $*" >>"${VERSO_TEST_DIR}/calls"
+[ "$1" = shrink ] && echo 41
+exit 0
+EOF
+chmod 755 "${R}/verso/bin/verso-titlebar"
+echo "Kindle 5.12.2.2 (2955280010)" >"${W}/prettyversion"
+launch
+runs_are "0.1.0"
+# Shrunk while awesome runs, restored after it runs again.
+got="$(grep -E 'titlebar|awesome|appmgrd' "${W}/calls" | tr '\n' '|')"
+[ "${got}" = "titlebar shrink|killall -STOP awesome|killall -CONT awesome|lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home|titlebar restore 41|" ] ||
+    fail "title bar calls out of order: ${got}"
+[ -z "$(ls "${W}/tmp"/verso-titlebar-* 2>/dev/null)" ] || fail "the tool's copy was left in /tmp"
+for fw in 5.12.4 5.13.6; do
+    : >"${W}/calls"
+    echo "Kindle ${fw} (x)" >"${W}/prettyversion"
+    launch
+    ! grep -q titlebar "${W}/calls" || fail "title bar changed on ${fw}"
+done
 
 begin "no room in /tmp to save the screen"
 fresh

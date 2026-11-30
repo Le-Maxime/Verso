@@ -139,13 +139,17 @@ rather than stopping it:
   them): save the visible screen of `/dev/fb0` (`stride × yres`; the virtual
   buffer is twice as tall) to `/tmp/verso-fb.dump`, only if `/tmp` (a 64 MiB
   tmpfs) keeps 16 MiB free, then disable `pillow`
-  (`disableEnablePillow disable`), `SIGSTOP` `awesome`, `SIGSTOP`
+  (`disableEnablePillow disable`); below firmware 5.12.4 shrink the title bar
+  to 1 px (`bin/verso-titlebar`, run from a `/tmp` copy): its clock is an X
+  window `cvm` draws every minute, paused `awesome` or not, and `awesome` must
+  still run to apply the resize (KOReader skips 5.12.4+: UI lockups on exit);
+  `SIGSTOP` `awesome`, `SIGSTOP`
   `JunoStatusBarDriver` (separate `com.lab126.gtkstatusbar` X window on PW6
   **(measured)**; `/proc/comm` truncated to `JunoStatusBarDr`), `SIGSTOP`
   `volumd` (keeps `/mnt/us` mounted if USB is plugged in).
 - **Restore order** (ignores signals): `SIGCONT` `JunoStatusBarDriver` and
   `awesome`, restore `/tmp/verso-fb.dump`, re-enable `pillow`, start
-  `app://com.lab126.booklet.home`, clear stray `preventScreenSaver` or port-80
+  `app://com.lab126.booklet.home`, restore the title bar, clear stray `preventScreenSaver` or port-80
   firewall markers, finish log writes, **then `SIGCONT volumd` last** (a pending
   USB plug may unmount `/mnt/us` immediately).
 - **Sleep screen:** Verso draws its own and `awesome` stays paused: resuming it

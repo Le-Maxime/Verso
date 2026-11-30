@@ -39,7 +39,7 @@ package manager) and make sure `zig` is on `PATH`.
 | `scripts/sim.sh` | The same, with flags for the model, colour preview and start screen (`--help`). |
 | `cargo test` | Run workspace unit and integration tests. |
 | `cargo test -p verso <filter>` | Run targeted tests while iterating. |
-| `cargo kindle-build` | Static release build for Kindles (`verso` + `verso-mdns`). |
+| `cargo kindle-build` | Static release build for Kindles (`verso`, `verso-mdns`, `verso-titlebar`). |
 | `cargo clippy --all-targets` | Lint the desktop build (also check `--no-default-features --features kindle` for Kindle code). |
 | `cargo fmt --check` | Check formatting against `rustfmt.toml`. |
 | `scripts/test-launcher.sh` | Power-loss and rollback test suite for `verso.sh` using fake Kindle commands. |

@@ -1,0 +1,9 @@
+[package]
+name = "verso-titlebar"
+description = "Shrinks the Kindle framework's title bar while Verso runs (firmware below 5.12.4)."
+# Its own version, like verso-mdns: following the release version would change
+# the binary (and the `tools` component) in every release.
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
