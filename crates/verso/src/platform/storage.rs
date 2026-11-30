@@ -44,6 +44,9 @@ pub struct DevicePaths {
     pub koreader: Option<PathBuf>,
     /// Scratch files that must not outlive a reboot (crash markers).
     pub temp: PathBuf,
+    /// The user's sleep pictures, and the copies prepared for the screen.
+    pub sleep: PathBuf,
+    pub sleep_cache: PathBuf,
 }
 
 /// This device's folders.
@@ -69,6 +72,8 @@ fn device() -> DevicePaths {
         font_packs: Some(us.join("verso/fonts")),
         koreader: Some(us.join("koreader")),
         temp: "/tmp".into(),
+        sleep: us.join("verso/sleep"),
+        sleep_cache: us.join("verso/cache/sleep"),
     }
 }
 
@@ -99,6 +104,9 @@ fn device() -> DevicePaths {
         font_packs: None,
         koreader: None,
         temp: std::env::temp_dir().join("verso-simulator"),
+        // Inside Verso's own folders, not loose in the XDG data folder.
+        sleep: data_home.join("verso/sleep"),
+        sleep_cache: std::env::temp_dir().join("verso-cache/sleep"),
     }
 }
 

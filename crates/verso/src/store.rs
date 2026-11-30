@@ -283,6 +283,10 @@ pub struct BookState {
 #[derive(Clone)]
 pub struct Store {
     root: PathBuf,
+    /// The user's sleep pictures and their prepared copies: the device's
+    /// folders, or beside `root` when it is overridden (isolated state, tests).
+    sleep_pictures: PathBuf,
+    sleep_cache: PathBuf,
     /// Bundled word-form packs (`<lang>.vwf`), outside the user's data.
     wordforms: PathBuf,
     pub(crate) dictionary_service:
@@ -340,9 +344,15 @@ impl Store {
     pub fn new() -> Self {
         let paths = crate::platform::storage::paths();
         let root = std::env::var_os("VERSO_DATA").map_or_else(|| paths.data.clone(), PathBuf::from);
+        let (sleep_pictures, sleep_cache) = match std::env::var_os("VERSO_DATA") {
+            Some(_) => beside(&root),
+            None => (paths.sleep.clone(), paths.sleep_cache.clone()),
+        };
         let wordforms = std::env::var_os("VERSO_WORDFORMS").map_or_else(|| paths.wordforms.clone(), PathBuf::from);
         Self {
             root,
+            sleep_pictures,
+            sleep_cache,
             wordforms,
             selected_home: Default::default(),
             opened_leader: Default::default(),
@@ -702,14 +712,14 @@ impl Store {
     pub fn dictionary_dir(&self) -> PathBuf {
         self.root.join("dictionaries")
     }
-    /// The user's sleep pictures, beside `data/` (`/mnt/us/verso/sleep`).
+    /// The user's sleep pictures (`/mnt/us/verso/sleep`).
     pub fn sleep_dir(&self) -> PathBuf {
-        self.root.parent().unwrap_or(&self.root).join("sleep")
+        self.sleep_pictures.clone()
     }
     /// Sleep pictures prepared for the screen, rebuildable
     /// (`/mnt/us/verso/cache/sleep`).
     pub fn sleep_cache_dir(&self) -> PathBuf {
-        self.root.parent().unwrap_or(&self.root).join("cache").join("sleep")
+        self.sleep_cache.clone()
     }
     /// User-installed Hunspell dictionaries (`.aff`/`.dic` pairs) for base
     /// forms, next to the native dictionaries folder.
@@ -803,7 +813,10 @@ impl Store {
     }
     #[cfg(test)]
     pub fn at(root: PathBuf) -> Self {
+        let (sleep_pictures, sleep_cache) = beside(&root);
         Self {
+            sleep_pictures,
+            sleep_cache,
             wordforms: root.join("wordforms"),
             root,
             selected_home: Default::default(),
@@ -831,6 +844,12 @@ impl Store {
     fn book_path(&self, id: &str) -> PathBuf {
         self.root.join("books").join(format!("{id}.json"))
     }
+}
+/// Sleep picture folders beside a data folder, as on the Kindle
+/// (`verso/data` → `verso/sleep`, `verso/cache/sleep`).
+fn beside(root: &Path) -> (PathBuf, PathBuf) {
+    let up = root.parent().unwrap_or(root);
+    (up.join("sleep"), up.join("cache").join("sleep"))
 }
 pub fn book_id(path: &Path) -> Result<String> {
     let mut hash = 0xcbf29ce484222325u64;
@@ -1334,6 +1353,7 @@ mod tests {
         settings.normalize();
         assert_eq!(settings.page_layout.margins.sides, 10);
         assert!(!settings.page_layout.bottom.on);
+        assert_eq!(settings.page_layout.progress, crate::page_layout::ProgressLine::Off, "the footer off had no line");
         assert_eq!(
             (settings.typography.size_pt, settings.typography.alignment),
             (11.0, crate::document::Alignment::Book)
@@ -1353,6 +1373,16 @@ mod tests {
                 ..PageLayout::default()
             }
         );
+        // Files migrated before lines could stand alone keep a hidden line
+        // hidden; a standalone line saved since then is kept.
+        let migrated = r#"{"page_layout":{"bottom":{"on":false,"slots":[null,null,null]},"progress":"bottom"}}"#;
+        let mut migrated: Settings = serde_json::from_str(migrated)?;
+        migrated.normalize();
+        assert_eq!(migrated.page_layout.progress, crate::page_layout::ProgressLine::Off);
+        migrated.page_layout.progress = crate::page_layout::ProgressLine::Bottom;
+        let mut restored: Settings = serde_json::from_str(&serde_json::to_string(&migrated)?)?;
+        restored.normalize();
+        assert_eq!(restored.page_layout, migrated.page_layout);
         // Out-of-range margins are clamped.
         let mut wild: Settings = serde_json::from_str(r#"{"page_layout":{"margins":{"sides":1,"top":50}}}"#)?;
         wild.normalize();
