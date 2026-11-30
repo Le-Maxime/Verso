@@ -127,6 +127,16 @@ if [ "$1" = "com.lab126.appmgrd" ] && [ "$2" = "activeApp" ]; then
     fi
     exit 0
 fi
+# Queued replies for a property, one line per read; the last one stays.
+q="${VERSO_TEST_DIR}/prop-$2"
+if [ -s "${q}" ]; then
+    head -n 1 "${q}"
+    if [ "$(wc -l <"${q}")" -gt 1 ]; then
+        tail -n +2 "${q}" >"${q}.new"
+        cat "${q}.new" >"${q}"
+    fi
+    exit 0
+fi
 echo active
 EOF
     for c in killall lipc-set-prop eips; do
@@ -332,7 +342,7 @@ snapshot() {
 # A fresh pretend Kindle with version 1 installed; $1 = 2 for version 2
 # installed by an update (previous/ holding version 1's files).
 fresh() {
-    rm -rf "${R}" "${W}/tmp" "${W}/runs" "${W}/calls" "${W}/protocol" "${W}/steps" "${W}/rules" "${W}/rules.new" "${W}/sh-active" "${W}/ssh-running" "${W}/wifi-launch-state" "${W}/fake-dmesg" "${W}/deny-docs-rename" "${W}"/queue-* \
+    rm -rf "${R}" "${W}/tmp" "${W}/runs" "${W}/calls" "${W}/protocol" "${W}/steps" "${W}/rules" "${W}/rules.new" "${W}/sh-active" "${W}/ssh-running" "${W}/wifi-launch-state" "${W}"/prop-* "${W}/fake-dmesg" "${W}/deny-docs-rename" "${W}"/queue-* \
         "${W}"/default-* "${W}/tmp-free" "${W}/sysfs"
     mkdir -p "${R}" "${W}/tmp" "${W}/sysfs"
     : >"${W}/runs"
@@ -847,6 +857,19 @@ absent "${W}/tmp/verso-wifi-restore"
     "lipc-set-prop -i com.lab126.cmd wirelessEnable 1|lipc-set-prop -i com.lab126.wifid enable 1|" ] ||
     fail "Wi-Fi not restored in order: $(cat "${W}/calls")"
 grep -q "restored Wi-Fi to its launch state" "${R}/verso/verso.log" || fail "restore not logged"
+
+begin "Automatic Wi-Fi: going back to airplane mode keeps Bluetooth on"
+fresh
+echo "0 0" >"${W}/wifi-launch-state"
+echo 1 >"${W}/prop-wirelessEnable"
+# On before the switch, still on just after it, then taken down.
+printf '1\n1\n0\n' >"${W}/prop-BTstate"
+launch
+runs_are "0.1.0"
+[ "$(grep -E 'wirelessEnable|wifid|BTenable' "${W}/calls" | tr '\n' '|')" = \
+    "lipc-set-prop -i com.lab126.wifid enable 0|lipc-set-prop -i com.lab126.cmd wirelessEnable 0|lipc-set-prop com.lab126.btfd BTenable 1:1|" ] ||
+    fail "Bluetooth not brought back: $(cat "${W}/calls")"
+[ "$(cat "${W}/prop-BTstate")" = 0 ] || fail "didn't wait for Bluetooth to go down"
 
 begin "Automatic Wi-Fi: a running SSH server keeps Wi-Fi on"
 fresh

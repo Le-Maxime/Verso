@@ -226,6 +226,20 @@ close_port() {
     done
 }
 
+# Turns Bluetooth back on after a switch to airplane mode. It goes down about
+# a second after the switch, and a switch on sent before that is lost, so wait
+# for it to read off; if it never does, ask anyway
+# (crates/verso/src/platform/bluetooth.rs does the same).
+restore_bluetooth() {
+    n=0
+    while [ "${n}" -lt 10 ] && [ "$(lipc-get-prop com.lab126.btfd BTstate 2>/dev/null)" = 1 ]; do
+        sleep 1
+        n=$((n + 1))
+    done
+    lipc-set-prop com.lab126.btfd BTenable 1:1
+    log "turned Bluetooth back on after airplane mode"
+}
+
 # Automatic Wi-Fi switched Wi-Fi: put back the state Verso noted before its
 # first switch ("wirelessEnable wifid", 0 or 1 each), in KOReader's order,
 # unless an SSH server is running (the "Keep SSH" exit, or one started
@@ -250,8 +264,14 @@ restore_wifi() {
         lipc-set-prop -i com.lab126.cmd wirelessEnable 1
         lipc-set-prop -i com.lab126.wifid enable "${wifi}"
     else
+        # Switching to airplane mode takes Bluetooth down with it.
+        bluetooth=0
+        if [ "$(lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null)" = 1 ]; then
+            bluetooth="$(lipc-get-prop com.lab126.btfd BTstate 2>/dev/null)"
+        fi
         lipc-set-prop -i com.lab126.wifid enable "${wifi}"
         lipc-set-prop -i com.lab126.cmd wirelessEnable 0
+        [ "${bluetooth}" = 1 ] && restore_bluetooth
     fi
     log "restored Wi-Fi to its launch state (wirelessEnable ${wireless}, wifid ${wifi})"
 }
