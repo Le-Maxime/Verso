@@ -1,0 +1,582 @@
+//! Settings search, opened from the list's 🔍.
+//!
+//! The index is a walk over the pages as they would show now
+//! (`PageId::sections`): each category, its named rows, and the deeper
+//! pages its links open (in the link's place, then their rows). So a new
+//! setting is found as soon as it exists, and a row its page hides
+//! (Developer without developer mode, the DeepL key with Google) isn't.
+//! A row's name (its label, or a longer `Row::search` name) and keywords
+//! are folded as in the library's search; every word typed must start a
+//! word of them. Matches by name come first, then keyword-only ones, each
+//! in page order.
+//!
+//! The screen: the field in the top bar, results below in one column (two
+//! held sideways, where the keyboard leaves little height) and the
+//! keyboard. Results follow `SEARCH_DEBOUNCE` after the last key, so a key
+//! redraws only the field. Done hides the keyboard, and results that still
+//! don't fit page. A result opens its page over the pages it's under, its
+//! row marked; Back comes back here with the query kept.
+use std::time::Instant;
+
+use crate::geom::Rect;
+use crate::gfx::HAlign;
+use crate::library::search::fold;
+use crate::platform::TextInput;
+use crate::screens::{Action, EventCx, RelayoutState, SEARCH_DEBOUNCE, Screen};
+use crate::store::Store;
+use crate::ui::gesture::Gesture;
+use crate::ui::theme::{INK2, Theme};
+use crate::ui::widget::DrawCx;
+use crate::ui::widgets::{Keyboard, List, ListEvent, Pager, PagerEvent, TextField, TopBar, list};
+
+use super::model::RowId;
+use super::{Env, PageId, SettingsScreen};
+
+/// One thing search finds: a page, or a row on one.
+pub(super) struct Entry {
+    /// The page it opens.
+    pub(super) page: PageId,
+    /// The row marked there; None for the page itself.
+    pub(super) row: Option<RowId>,
+    pub(super) name: String,
+    /// Its value now: a page's summary, a row's option, switch or link value.
+    value: Option<String>,
+    /// The name's words, folded.
+    words: Vec<String>,
+    keywords: Vec<String>,
+}
+
+impl Entry {
+    fn new(page: PageId, row: Option<RowId>, name: &str, value: Option<String>, keywords: &[&str]) -> Self {
+        Self {
+            page,
+            row,
+            name: name.to_owned(),
+            value,
+            words: words(name),
+            keywords: keywords.iter().flat_map(|k| words(k)).collect(),
+        }
+    }
+
+    /// The line under its name: the pages it's on, and its value.
+    pub(super) fn sub(&self) -> String {
+        let mut path = self.page.path();
+        if self.row.is_none() {
+            path.pop();
+        }
+        let path = path.iter().map(|id| id.title()).collect::<Vec<_>>().join(" › ");
+        [Some(path).filter(|p| !p.is_empty()), self.value.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    }
+
+    /// 0 when every word of `query` starts a word of the name, 1 when it
+    /// takes the keywords too, None when it doesn't match.
+    fn rank(&self, query: &[&str]) -> Option<u8> {
+        let starts = |words: &[String], q: &str| words.iter().any(|w| w.starts_with(q));
+        if query.iter().all(|q| starts(&self.words, q)) {
+            Some(0)
+        } else if query.iter().all(|q| starts(&self.words, q) || starts(&self.keywords, q)) {
+            Some(1)
+        } else {
+            None
+        }
+    }
+}
+
+/// `text`'s words, folded, split at anything but letters and digits; a
+/// word with a hyphen is also there whole, so "wifi" finds "Wi-Fi".
+fn words(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in fold(text).split_whitespace() {
+        let pieces: Vec<&str> = part.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty()).collect();
+        if pieces.len() > 1 {
+            out.push(pieces.concat());
+        }
+        out.extend(pieces.into_iter().map(str::to_owned));
+    }
+    out
+}
+
+/// Every category, page and named row, in page order.
+pub(super) fn index(t: &Theme, screen: Rect, env: &Env) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    for id in PageId::CATEGORIES {
+        entries.push(page_entry(id, &env.store));
+        add_rows(id, t, screen, env, &mut entries);
+    }
+    entries
+}
+
+fn page_entry(id: PageId, store: &Store) -> Entry {
+    Entry::new(id, None, id.title(), Some(id.summary(store)), id.keywords())
+}
+
+/// Page `id`'s rows, and the pages its links open with theirs.
+fn add_rows(id: PageId, t: &Theme, screen: Rect, env: &Env, out: &mut Vec<Entry>) {
+    for row in id.sections(t, screen, env).iter().flat_map(|s| &s.rows) {
+        if let Some(page) = row.opens {
+            out.push(page_entry(page, &env.store));
+            add_rows(page, t, screen, env, out);
+        } else if let Some(name) = row.search_name() {
+            out.push(Entry::new(id, Some(row.id), name, row.current(), row.keywords));
+        }
+    }
+}
+
+/// The entries `query` finds, best first.
+pub(super) fn find(index: &[Entry], query: &str) -> Vec<usize> {
+    let folded = fold(query);
+    let query: Vec<&str> = folded.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let mut found: Vec<(u8, usize)> =
+        index.iter().enumerate().filter_map(|(i, entry)| Some((entry.rank(&query)?, i))).collect();
+    found.sort_unstable();
+    found.into_iter().map(|(_, i)| i).collect()
+}
+
+pub(super) struct SettingsSearch {
+    top: TopBar,
+    field: TextField,
+    keyboard: Keyboard,
+    env: Env,
+    screen: Rect,
+    index: Vec<Entry>,
+    /// `Store::settings_saves` when the index was built.
+    settings_seen: u64,
+    /// What was typed when the results were found.
+    query: String,
+    results: Vec<usize>,
+    /// When the results follow what's typed.
+    debounce_at: Option<Instant>,
+    /// One list per column, this page's results down the first.
+    columns: Vec<List>,
+    /// The rows a column holds.
+    per: usize,
+    pager: Pager,
+}
+
+impl SettingsSearch {
+    /// Search for `query`; with none, the keyboard is up to type one.
+    pub(super) fn new(t: &Theme, screen: Rect, env: Env, query: &str) -> Self {
+        let mut top = TopBar::new("", true);
+        top.place(screen, t);
+        let mut field = TextField::new("Search settings");
+        field.edit(&TextInput::Insert(query.to_owned()));
+        // Where the title would be, to the right margin.
+        let x = screen.x + t.margin + t.target - t.mm(1.0);
+        let bar = top.rect();
+        field.place(Rect::new(x, bar.center().y - t.target / 2, screen.right() - t.margin - x, t.target));
+        let mut keyboard = Keyboard::default();
+        keyboard.set_submit("Done");
+        keyboard.place(screen, t);
+        (keyboard.visible, field.focused) = (query.is_empty(), query.is_empty());
+        let mut this = Self {
+            top,
+            field,
+            keyboard,
+            settings_seen: env.store.settings_saves(),
+            index: index(t, screen, &env),
+            env,
+            screen,
+            query: query.to_owned(),
+            results: Vec::new(),
+            debounce_at: None,
+            columns: Vec::new(),
+            per: 1,
+            pager: Pager::new(1),
+        };
+        this.results = find(&this.index, query);
+        this.place(t);
+        this
+    }
+
+    /// The index again, for settings changed since, and the results in it.
+    fn reindex(&mut self, t: &Theme) {
+        self.settings_seen = self.env.store.settings_saves();
+        self.index = index(t, self.screen, &self.env);
+        self.results = find(&self.index, &self.query);
+        self.place(t);
+    }
+
+    /// The results for what's typed now.
+    fn apply(&mut self, t: &Theme) {
+        self.debounce_at = None;
+        if self.field.value() != self.query {
+            self.query = self.field.value().to_owned();
+            self.results = find(&self.index, &self.query);
+            self.pager.page = 0;
+            self.place(t);
+        }
+    }
+
+    fn edit(&mut self, input: &TextInput, cx: &mut EventCx) {
+        match input {
+            TextInput::Submit | TextInput::Dismiss => {
+                (self.keyboard.visible, self.field.focused) = (false, false);
+                self.apply(cx.theme);
+                self.place(cx.theme);
+            }
+            TextInput::Clear if self.field.edit(input) => self.apply(cx.theme),
+            _ if self.field.edit(input) => self.debounce_at = Some(cx.now + SEARCH_DEBOUNCE),
+            _ => {}
+        }
+        cx.redraw();
+    }
+
+    /// Rows of `t.row2` between the top bar and the keyboard (or the bottom
+    /// margin), in one column or two held sideways, and the pager below
+    /// them when the keyboard is down and they don't fit.
+    fn place(&mut self, t: &Theme) {
+        let s = self.screen;
+        let top = s.y + t.top_bar + t.mm(2.0);
+        let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { s.bottom() - t.margin };
+        let columns = if s.w > s.h { 2 } else { 1 };
+        let fit = |h: i32| (h / t.row2).max(1) as usize;
+        let mut per = fit(bottom - top);
+        let mut pages = 1;
+        if !self.keyboard.visible && self.results.len() > per * columns {
+            let pager_h = t.mm(11.0);
+            per = fit(bottom - pager_h - top);
+            pages = self.results.len().div_ceil(per * columns);
+            self.pager.place(Rect::new(s.x + t.margin, bottom - pager_h, s.w - 2 * t.margin, pager_h), t);
+        }
+        self.pager.set(self.pager.page, pages);
+        let area = Rect::new(s.x, top, s.w, per as i32 * t.row2);
+        let rects = if columns == 2 {
+            let (left, right) = area.split_left(area.w / 2);
+            vec![left, right]
+        } else {
+            vec![area]
+        };
+        self.per = per;
+        let start = self.first();
+        self.columns = rects
+            .into_iter()
+            .enumerate()
+            .map(|(c, rect)| {
+                let from = (start + c * per).min(self.results.len());
+                let to = (from + per).min(self.results.len());
+                let rows = self.results[from..to]
+                    .iter()
+                    .map(|&i| {
+                        let entry = &self.index[i];
+                        list::Row::new(entry.name.clone()).sub(entry.sub()).icon(entry.page.icon()).chevron()
+                    })
+                    .collect();
+                let mut list = List::new(rows);
+                list.place(rect, t.row2, t.margin);
+                list
+            })
+            .collect();
+    }
+
+    /// The first result on the page shown.
+    fn first(&self) -> usize {
+        self.pager.page * self.per * self.columns.len()
+    }
+
+    /// Opens result `k`: its page over the pages it's under, its row
+    /// marked.
+    fn open(&mut self, k: usize, cx: &mut EventCx) -> Action {
+        let Some(&i) = self.results.get(k) else { return Action::None };
+        let entry = &self.index[i];
+        let path = entry.page.path();
+        let last = path.len() - 1;
+        let screens = path
+            .iter()
+            .enumerate()
+            .map(|(n, id)| id.open_marked(cx.theme, cx.screen, &self.env, entry.row.filter(|_| n == last)))
+            .collect();
+        (self.keyboard.visible, self.field.focused) = (false, false);
+        self.place(cx.theme);
+        Action::PushAll(screens)
+    }
+
+    /// Where result `k` of those shown is, for tests and captures.
+    #[cfg(test)]
+    pub(super) fn result_rect(&self, k: usize) -> Rect {
+        self.columns[k / self.per].row_rect(k % self.per)
+    }
+
+    /// The names of the results shown, in order.
+    #[cfg(test)]
+    pub(super) fn shown(&self) -> Vec<String> {
+        self.columns.iter().flat_map(|c| c.rows.iter().map(|r| r.label.clone())).collect()
+    }
+}
+
+impl Screen for SettingsSearch {
+    fn name(&self) -> &'static str {
+        "Settings search"
+    }
+
+    fn relayout_state(&self, state: &mut RelayoutState) {
+        state.settings.push(SettingsScreen::Search(self.field.value().to_owned()));
+    }
+
+    /// Not while typing: the keyboard and the half-typed query would go.
+    fn can_auto_turn(&self) -> bool {
+        !self.keyboard.visible && self.debounce_at.is_none()
+    }
+
+    /// Back from a result: its page may have changed what's found.
+    fn on_return(&mut self, cx: &mut EventCx) {
+        self.reindex(cx.theme);
+        cx.redraw();
+    }
+
+    fn on_background(&mut self, cx: &mut EventCx) {
+        if self.env.store.settings_saves() != self.settings_seen {
+            self.reindex(cx.theme);
+            cx.redraw();
+        }
+    }
+
+    fn draw(&mut self, cx: &mut DrawCx) {
+        let t = cx.theme;
+        self.top.draw(cx);
+        self.field.draw(cx);
+        for list in &self.columns {
+            list.draw(cx);
+        }
+        if self.results.is_empty() && !self.query.trim().is_empty() {
+            let top = self.screen.y + t.top_bar + t.mm(2.0);
+            let line = Rect::new(self.screen.x + t.margin, top, self.screen.w - 2 * t.margin, t.row);
+            cx.line("No settings match", t.body.gray(INK2), line, HAlign::Left);
+        }
+        if self.keyboard.visible {
+            self.keyboard.draw(cx);
+        } else if self.pager.visible() {
+            self.pager.draw(cx);
+        }
+    }
+
+    fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+        cx.redraw();
+        let t = cx.theme;
+        if self.keyboard.visible
+            && let Some(input) = self.keyboard.on_gesture_inside(&g, t)
+        {
+            if let Some(input) = input {
+                self.edit(&input, cx);
+            }
+            // Another language can add a row of keys.
+            self.place(t);
+            return Action::None;
+        }
+        if self.top.on_gesture(&g) {
+            return Action::Pop;
+        }
+        if self.field.on_gesture(&g) {
+            (self.keyboard.visible, self.field.focused) = (true, true);
+            self.place(t);
+            return Action::None;
+        }
+        if !self.keyboard.visible && self.pager.visible() {
+            let paged = match g {
+                Gesture::Swipe { dir, .. } => self.pager.on_swipe(dir).is_some(),
+                _ => matches!(self.pager.on_gesture(&g), Some(PagerEvent::Changed(_))),
+            };
+            if paged {
+                self.place(t);
+                return Action::None;
+            }
+        }
+        let (first, per) = (self.first(), self.per);
+        for (c, list) in self.columns.iter_mut().enumerate() {
+            if let Some(ListEvent::Tapped(k)) = list.on_gesture(&g) {
+                return self.open(first + c * per + k, cx);
+            }
+        }
+        Action::None
+    }
+
+    fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
+        if !self.field.focused {
+            return false;
+        }
+        self.edit(input, cx);
+        true
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.debounce_at
+    }
+
+    fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if self.debounce_at.is_some_and(|at| cx.now >= at) {
+            self.apply(cx.theme);
+            cx.redraw();
+        }
+        Action::None
+    }
+
+    /// Scripted screenshots wait for the results.
+    fn busy(&self) -> bool {
+        self.debounce_at.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::super::list::SettingsList;
+    use super::super::model::Kind;
+    use super::super::screen::tests::{draw, env, tap, with_cx};
+    use super::*;
+    use crate::store::TranslateProvider;
+    use crate::ui::theme::PAPER;
+
+    const SCREEN: Rect = Rect { x: 0, y: 0, w: 1272, h: 1696 };
+
+    fn store(dir: &tempfile::TempDir) -> Store {
+        Store::at(dir.path().join("data"))
+    }
+
+    /// What `query` finds, as (page, row).
+    fn found(index: &[Entry], query: &str) -> Vec<(PageId, Option<RowId>)> {
+        find(index, query).into_iter().map(|i| (index[i].page, index[i].row)).collect()
+    }
+
+    /// Every page and every named row is found by its own name, with every
+    /// row kind among them. Three folders (Library links to their page),
+    /// developer mode, page buttons, a motion sensor and DeepL without a
+    /// key show the most rows.
+    #[test]
+    fn every_page_and_row_is_found_by_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir).with_page_buttons(true).with_accelerometer(true);
+        store
+            .update_settings(|s| {
+                s.library_folders = Some(["/a", "/b", "/c"].map(PathBuf::from).to_vec());
+                s.developer = true;
+                s.translate_provider = TranslateProvider::DeepL;
+            })
+            .unwrap();
+        let t = Theme::for_dpi(300);
+        let env = env(&store);
+        let index = index(&t, SCREEN, &env);
+        let mut kinds = Vec::new();
+        for id in PageId::ALL {
+            assert!(found(&index, id.title()).contains(&(id, None)), "{id:?}");
+            for row in id.sections(&t, SCREEN, &env).iter().flat_map(|s| &s.rows) {
+                kinds.push(std::mem::discriminant(&row.kind));
+                let Some(name) = row.search_name().filter(|_| row.opens.is_none()) else { continue };
+                assert!(found(&index, name).contains(&(id, Some(row.id))), "{id:?} {name:?}");
+            }
+        }
+        let rows = [
+            Kind::Choice { options: vec![], selected: None },
+            Kind::Switch { on: false },
+            Kind::Button { kind: crate::ui::widgets::ButtonKind::Primary, icon: None },
+            Kind::Link { value: None, sub: None },
+            Kind::Custom,
+        ];
+        for kind in &rows {
+            assert!(kinds.contains(&std::mem::discriminant(kind)), "a row of every kind");
+        }
+    }
+
+    /// Keywords find rows and pages whose names don't have the word; a
+    /// match by name comes before keyword-only ones, each in page order.
+    /// "wifi", "Wi-Fi" and "wí fi" find the same, a word's middle nothing.
+    #[test]
+    fn keywords_find_rows_after_names_and_text_is_folded() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        let t = Theme::for_dpi(300);
+        let index = index(&t, SCREEN, &env(&store));
+        let names = |query| find(&index, query).into_iter().map(|i| index[i].name.as_str()).collect::<Vec<_>>();
+        assert_eq!(names("night"), ["Dark mode", "Use dark mode"]);
+        assert_eq!(names("ghosting")[0], "Full page refresh");
+        assert_eq!(names("terminal"), ["SSH server"]);
+        assert_eq!(names("screensaver")[0], "Sleep screen");
+        assert_eq!(
+            names("flash"),
+            [
+                "Flash chapter starts in dark mode",
+                "Full page refresh",
+                "Full refresh in dark mode",
+                "Pictures and covers in dark mode"
+            ]
+        );
+        let wifi = names("wifi");
+        assert!(wifi.contains(&"Automatic Wi-Fi") && wifi.contains(&"Wi-Fi transfer"), "{wifi:?}");
+        for query in ["Wi-Fi", "wí fi", "WIFI"] {
+            assert_eq!(names(query), wifi, "{query}");
+        }
+        assert!(names("ifi").is_empty() && names("").is_empty());
+    }
+
+    /// Rows their page hides now aren't found.
+    #[test]
+    fn hidden_rows_are_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        let t = Theme::for_dpi(300);
+        let rows = |query| {
+            let index = index(&t, SCREEN, &env(&store));
+            found(&index, query).into_iter().filter_map(|(_, row)| row).collect::<Vec<_>>()
+        };
+        assert!(!rows("developer").contains(&"developer"));
+        assert!(!rows("deepl api key").contains(&"deepl_key"));
+        store.update_settings(|s| (s.developer, s.translate_provider) = (true, TranslateProvider::DeepL)).unwrap();
+        assert!(rows("developer").contains(&"developer"));
+        assert!(rows("deepl api key").contains(&"deepl_key"));
+    }
+
+    /// 🔍 on the list opens search with the keyboard up. A key leaves the
+    /// results as they are until the pause after it, and the screen doesn't
+    /// turn while typing. A result opens its page over its parent with the
+    /// row marked until the next touch; Back finds the query kept.
+    #[test]
+    fn a_result_opens_its_row_and_back_keeps_the_query() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        let t = Theme::for_dpi(300);
+        let mut list = SettingsList::new(&t, SCREEN, env(&store));
+        draw(&mut list, &t, SCREEN);
+        let glass = list.search_rect();
+        let (Action::Push(mut search), _) = tap(&mut list, &t, SCREEN, glass) else { panic!("🔍") };
+        assert_eq!(search.name(), "Settings search");
+        assert!(!search.can_auto_turn(), "the keyboard is up");
+        let mut redraw = false;
+        with_cx(&t, SCREEN, &mut redraw, |cx| assert!(search.on_text_input(&TextInput::Insert("sleep".into()), cx)));
+        assert!(search.busy(), "the results wait for a pause");
+        with_cx(&t, SCREEN, &mut redraw, |cx| {
+            cx.now += SEARCH_DEBOUNCE;
+            search.on_tick(cx);
+            search.on_text_input(&TextInput::Submit, cx);
+        });
+        assert!(!search.busy() && search.can_auto_turn());
+        draw(search.as_mut(), &t, SCREEN);
+
+        let mut search = SettingsSearch::new(&t, SCREEN, env(&store), "sleep");
+        draw(&mut search, &t, SCREEN);
+        assert_eq!(search.shown()[..2], ["Sleep screen", "Sleep screen shows"]);
+        let row = search.result_rect(1);
+        let (Action::PushAll(mut pages), _) = tap(&mut search, &t, SCREEN, row) else { panic!("a result") };
+        let names: Vec<_> = pages.iter().map(|p| p.name()).collect();
+        assert_eq!(names, ["Display", "Sleep screen"]);
+        let page = pages.last_mut().unwrap().as_mut();
+        // Below the top bar's line.
+        let margin = Rect::new(t.margin - t.mm(2.5), t.top_bar + t.mm(1.0), 1, SCREEN.h - t.top_bar - t.mm(1.0));
+        let marked = |page: &mut dyn Screen| {
+            let canvas = draw(page, &t, SCREEN);
+            let column = (margin.y..margin.bottom()).map(|y| canvas.gray_data()[(y * SCREEN.w + margin.x) as usize]);
+            column.into_iter().any(|g| g != PAPER)
+        };
+        assert!(marked(page), "the row is marked");
+        tap(page, &t, SCREEN, Rect::new(SCREEN.w / 2, SCREEN.h - t.margin / 2, 1, 1));
+        assert!(!marked(page), "until the next touch");
+
+        with_cx(&t, SCREEN, &mut redraw, |cx| search.on_return(cx));
+        draw(&mut search, &t, SCREEN);
+        assert_eq!(search.shown()[..2], ["Sleep screen", "Sleep screen shows"]);
+        let mut state = RelayoutState::default();
+        search.relayout_state(&mut state);
+        assert_eq!(state.settings, [SettingsScreen::Search("sleep".into())]);
+    }
+}

@@ -56,13 +56,15 @@ impl Page for AdvancedPage {
         let mut sections = vec![Section::new(vec![
             Row::choice("shaping", "Text shaping", SHAPING_NAMES.to_vec(), Some(shaping_index(s.text_shaping)))
                 .note(shaping_note(s.text_shaping))
-                .variants(TextShaping::ALL.map(shaping_note)),
+                .variants(TextShaping::ALL.map(shaping_note))
+                .keywords(&["ligatures", "scripts", "fonts"]),
             Row::switch("hanging", "Hanging punctuation", s.hanging_punctuation)
-                .note("Punctuation at line ends hangs into the margin."),
+                .note("Punctuation at line ends hangs into the margin.")
+                .keywords(&["typography", "margin"]),
             Row::text("next_book", "Both apply from the next book you open."),
         ])];
         if s.developer {
-            sections.push(Section::new(vec![Row::link("developer", "Developer")]));
+            sections.push(Section::new(vec![Row::link("developer", "Developer").keywords(&["debug"])]));
         }
         sections
     }

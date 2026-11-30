@@ -49,6 +49,14 @@ pub(super) struct Row {
     /// the rows below it.
     pub(super) variants: Vec<String>,
     pub(super) enabled: bool,
+    /// Its name in search results where the label alone says too little
+    /// ("Sleep screen shows" for Show).
+    pub(super) search: Option<&'static str>,
+    /// Words search finds the row by that its name doesn't use.
+    pub(super) keywords: &'static [&'static str],
+    /// The settings page a link opens: search lists that page in its place
+    /// and indexes its rows too.
+    pub(super) opens: Option<PageId>,
 }
 
 pub(super) enum Kind {
@@ -70,7 +78,17 @@ pub(super) enum Kind {
 
 impl Row {
     fn new(id: RowId, label: impl Into<String>, kind: Kind) -> Self {
-        Self { id, label: label.into(), kind, note: None, variants: Vec::new(), enabled: true }
+        Self {
+            id,
+            label: label.into(),
+            kind,
+            note: None,
+            variants: Vec::new(),
+            enabled: true,
+            search: None,
+            keywords: &[],
+            opens: None,
+        }
     }
 
     pub(super) fn choice(id: RowId, label: &str, options: Vec<&'static str>, selected: Option<usize>) -> Self {
@@ -111,6 +129,48 @@ impl Row {
     pub(super) fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
+    }
+
+    /// Its name in search results, for a label that says too little alone.
+    pub(super) fn search(mut self, name: &'static str) -> Self {
+        self.search = Some(name);
+        self
+    }
+
+    pub(super) fn keywords(mut self, words: &'static [&'static str]) -> Self {
+        self.keywords = words;
+        self
+    }
+
+    /// A link to settings page `id`.
+    pub(super) fn opens(mut self, id: PageId) -> Self {
+        self.opens = Some(id);
+        self
+    }
+
+    /// The name search finds it by; None for a row without one (a note, a
+    /// picture).
+    pub(super) fn search_name(&self) -> Option<&str> {
+        match (self.search, &self.kind) {
+            (_, Kind::Note) => None,
+            (Some(name), _) => Some(name),
+            (None, _) => Some(self.label.as_str()).filter(|l| !l.is_empty()),
+        }
+    }
+
+    /// Its value as search results show it: the chosen option, On or Off,
+    /// or a link's value. None while disabled, when it may not apply (Order
+    /// for a book cover) or isn't known yet (Wi-Fi).
+    pub(super) fn current(&self) -> Option<String> {
+        if !self.enabled {
+            return None;
+        }
+        match &self.kind {
+            Kind::Choice { options, selected } => selected.map(|i| options[i].to_owned()),
+            Kind::Switch { on } => Some(if *on { "On" } else { "Off" }.to_owned()),
+            Kind::Link { value, .. } => value.clone(),
+            _ => None,
+        }
     }
 
     /// A link's value on the right.

@@ -4,7 +4,9 @@
 //! the stored settings on every draw, laid out (`layout`) and shown by
 //! `SettingsPage` (`screen`). Every page is an ordinary screen on the app
 //! stack, so Back and links from elsewhere work like the rest of the app,
-//! and each page keeps only the state it shows.
+//! and each page keeps only the state it shows. 🔍 on the list opens
+//! `search`, which indexes the pages by building them, so every row is
+//! found with no list of settings to keep in step.
 //!
 //! After the screen turns, the settings screens come back as they were:
 //! each notes itself in `RelayoutState::settings` and `rebuild` makes them
@@ -21,6 +23,7 @@ mod model;
 mod reading;
 mod report;
 mod screen;
+mod search;
 mod sleep;
 mod translate;
 mod updates;
@@ -34,7 +37,7 @@ use crate::store::{Settings, Store};
 use crate::ui::theme::Theme;
 
 pub(super) use layout::{draw_zones, switch_row};
-use model::Page;
+use model::{Page, RowId, Section};
 use screen::SettingsPage;
 
 /// Every settings page: the eight categories on the list, then the pages
@@ -147,6 +150,22 @@ impl PageId {
         path
     }
 
+    /// Words search finds the page by that its title doesn't use.
+    fn keywords(self) -> &'static [&'static str] {
+        match self {
+            Self::Display => &["screen"],
+            Self::Library | Self::LibraryFolders => &["books", "location"],
+            Self::Lookup => &["lookup", "definitions"],
+            Self::Wifi => &["wireless", "network"],
+            Self::Updates => &["version", "upgrade"],
+            Self::Help => &["support", "bug"],
+            Self::DarkMode => &["night", "invert"],
+            Self::SleepScreen => &["screensaver", "wallpaper"],
+            Self::Translate => &["deepl", "google"],
+            Self::Reading | Self::Advanced => &[],
+        }
+    }
+
     /// Its name for `--screen settings/<name>` in the simulator.
     fn slug(self) -> &'static str {
         match self {
@@ -188,28 +207,57 @@ impl PageId {
 
     /// The page as a screen to push.
     pub fn open(self, t: &Theme, screen: Rect, env: &Env) -> Box<dyn Screen> {
+        self.open_marked(t, screen, env, None)
+    }
+
+    /// The page with a bar beside row `mark` until the next touch, for a
+    /// search result.
+    fn open_marked(self, t: &Theme, screen: Rect, env: &Env, mark: Option<RowId>) -> Box<dyn Screen> {
+        // A macro, not a closure: each page is its own type.
+        macro_rules! page {
+            ($page:expr) => {{
+                let mut page = SettingsPage::new(t, screen, env.store.clone(), $page);
+                page.mark = mark;
+                Box::new(page)
+            }};
+        }
         let store = env.store.clone();
         match self {
-            Self::Reading => boxed(t, screen, env, reading::ReadingPage::new(screen, store)),
-            Self::Display => boxed(t, screen, env, display::DisplayPage::new(env.clone())),
-            Self::Library => boxed(t, screen, env, library::LibraryPage::new(env.clone())),
-            Self::Lookup => boxed(t, screen, env, lookup::LookupPage::new(env.clone())),
-            Self::Wifi => boxed(t, screen, env, wifi::WifiPage::new(env.clone()).opened()),
-            Self::Updates => boxed(t, screen, env, updates::UpdatesPage::new(env.clone())),
-            Self::Help => boxed(t, screen, env, help::HelpPage::new(env.clone())),
-            Self::Advanced => boxed(t, screen, env, advanced::AdvancedPage::new(store)),
-            Self::DarkMode => boxed(t, screen, env, dark_mode::DarkModePage::new(store)),
-            Self::SleepScreen => boxed(t, screen, env, sleep::SleepPage::new(store)),
-            Self::Translate => {
-                boxed(t, screen, env, translate::TranslatePage::new(t, screen, store, env.waker.clone()))
-            }
+            Self::Reading => page!(reading::ReadingPage::new(screen, store)),
+            Self::Display => page!(display::DisplayPage::new(env.clone())),
+            Self::Library => page!(library::LibraryPage::new(env.clone())),
+            Self::Lookup => page!(lookup::LookupPage::new(env.clone())),
+            Self::Wifi => page!(wifi::WifiPage::new(env.clone()).opened()),
+            Self::Updates => page!(updates::UpdatesPage::new(env.clone())),
+            Self::Help => page!(help::HelpPage::new(env.clone())),
+            Self::Advanced => page!(advanced::AdvancedPage::new(store)),
+            Self::DarkMode => page!(dark_mode::DarkModePage::new(store)),
+            Self::SleepScreen => page!(sleep::SleepPage::new(store)),
+            Self::Translate => page!(translate::TranslatePage::new(t, screen, store, env.waker.clone())),
             Self::LibraryFolders => Box::new(library::FoldersScreen::new(t, screen, store)),
         }
     }
-}
 
-fn boxed<P: Page + 'static>(t: &Theme, screen: Rect, env: &Env, page: P) -> Box<dyn Screen> {
-    Box::new(SettingsPage::new(t, screen, env.store.clone(), page))
+    /// The page's rows as it would show them now, for search. Builds the
+    /// page without opening it; the Library folders page is a list, not
+    /// settings, and has none.
+    fn sections(self, t: &Theme, screen: Rect, env: &Env) -> Vec<Section> {
+        let store = env.store.clone();
+        match self {
+            Self::Reading => reading::ReadingPage::new(screen, store).sections(),
+            Self::Display => display::DisplayPage::new(env.clone()).sections(),
+            Self::Library => library::LibraryPage::new(env.clone()).sections(),
+            Self::Lookup => lookup::LookupPage::new(env.clone()).sections(),
+            Self::Wifi => wifi::WifiPage::new(env.clone()).indexed().sections(),
+            Self::Updates => updates::UpdatesPage::new(env.clone()).sections(),
+            Self::Help => help::HelpPage::new(env.clone()).sections(),
+            Self::Advanced => advanced::AdvancedPage::new(store).sections(),
+            Self::DarkMode => dark_mode::DarkModePage::new(store).sections(),
+            Self::SleepScreen => sleep::SleepPage::new(store).sections(),
+            Self::Translate => translate::TranslatePage::new(t, screen, store, env.waker.clone()).sections(),
+            Self::LibraryFolders => Vec::new(),
+        }
+    }
 }
 
 /// What every settings screen may need to open the next one.
@@ -225,10 +273,12 @@ pub struct Env {
 }
 
 /// One settings screen on the app stack, as `RelayoutState` remembers it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsScreen {
     List,
     Page(PageId),
+    /// Search, with what was typed.
+    Search(String),
 }
 
 /// The list of categories, where Settings opens.
@@ -240,19 +290,22 @@ pub fn open_list(t: &Theme, screen: Rect, env: &Env) -> Box<dyn Screen> {
 pub fn rebuild(stack: &[SettingsScreen], t: &Theme, screen: Rect, env: &Env) -> Vec<Box<dyn Screen>> {
     stack
         .iter()
-        .map(|shown| match *shown {
+        .map(|shown| match shown {
             SettingsScreen::List => open_list(t, screen, env),
             SettingsScreen::Page(id) => id.open(t, screen, env),
+            SettingsScreen::Search(query) => Box::new(search::SettingsSearch::new(t, screen, env.clone(), query)),
         })
         .collect()
 }
 
-/// The simulator's `--screen settings` (the list) or `settings/<page>`
-/// (the page over the list and its parent pages); None for another name.
+/// The simulator's `--screen settings` (the list), `settings/<page>` (the
+/// page over the list and its parent pages) or `settings/search` (search
+/// over the list, with the keyboard up); None for another name.
 pub fn simulator_stack(name: &str) -> Option<Vec<SettingsScreen>> {
     let mut stack = vec![SettingsScreen::List];
     match name.strip_prefix("settings") {
         Some("") => {}
+        Some("/search") => stack.push(SettingsScreen::Search(String::new())),
         Some(slug) => {
             let slug = slug.strip_prefix('/')?;
             let id = PageId::ALL.into_iter().find(|id| id.slug() == slug)?;
@@ -266,7 +319,7 @@ pub fn simulator_stack(name: &str) -> Option<Vec<SettingsScreen>> {
 /// The names `simulator_stack` knows, for its error.
 pub fn simulator_names() -> String {
     let pages: Vec<_> = PageId::ALL.iter().map(|id| id.slug()).collect();
-    format!("settings, settings/{{{}}}", pages.join(","))
+    format!("settings, settings/{{{},search}}", pages.join(","))
 }
 
 /// Saves a change to the settings. A failure is logged and shown in a

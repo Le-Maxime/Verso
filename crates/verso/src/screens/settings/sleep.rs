@@ -56,13 +56,19 @@ impl Page for SleepPage {
         vec![
             Section::new(vec![
                 Row::choice("show", "Show", names(&SLEEP_SHOWS), Some(choice_index(&SLEEP_SHOWS, s.sleep_show)))
+                    .search("Sleep screen shows")
+                    .keywords(&["screensaver", "wallpaper", "cover", "pictures"])
                     .note(note)
                     .variants([SLEEP_COVER_NOTE.to_owned(), pictures]),
             ]),
             Section::new(vec![
                 Row::choice("order", "Order", names(&SLEEP_ORDERS), Some(choice_index(&SLEEP_ORDERS, s.sleep_order)))
+                    .search("Sleep picture order")
+                    .keywords(&["screensaver", "shuffle", "random"])
                     .enabled(!cover),
                 Row::choice("fit", "Fit", names(&SLEEP_FITS), Some(choice_index(&SLEEP_FITS, s.sleep_fit)))
+                    .search("Sleep picture fit")
+                    .keywords(&["screensaver", "crop", "scale"])
                     .enabled(!cover),
             ]),
         ]

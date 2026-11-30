@@ -153,7 +153,8 @@ fn every_page_opens_from_its_row_and_back_returns() {
 }
 
 /// Every settings screen notes itself for the rebuild after the screen
-/// turns, and with nothing open or pending lets it happen. (A dialog or
+/// turns (search with its query), and with nothing open or pending lets it
+/// happen. (A dialog or
 /// pending work holds it: the Wi-Fi, Updates and Translate pages' tests.)
 #[test]
 fn settings_screens_turn_with_the_screen() {
@@ -161,7 +162,7 @@ fn settings_screens_turn_with_the_screen() {
     let store = store(&dir);
     let (t, screen) = (Theme::for_dpi(167), Rect::new(0, 0, 600, 800));
     let env = env(&store);
-    let mut stack = vec![SettingsScreen::List];
+    let mut stack = vec![SettingsScreen::List, SettingsScreen::Search("sleep".into())];
     stack.extend(PageId::ALL.map(SettingsScreen::Page));
     let screens = rebuild(&stack, &t, screen, &env);
     let mut state = crate::screens::RelayoutState::default();
@@ -172,6 +173,7 @@ fn settings_screens_turn_with_the_screen() {
     assert_eq!(state.settings, stack);
     assert_eq!(simulator_stack("settings/dark-mode"), Some(stack_of(&[PageId::Display, PageId::DarkMode])));
     assert_eq!(simulator_stack("settings"), Some(vec![SettingsScreen::List]));
+    assert_eq!(simulator_stack("settings/search"), Some(vec![SettingsScreen::List, SettingsScreen::Search("".into())]));
     assert_eq!(simulator_stack("settings/nowhere"), None);
 }
 

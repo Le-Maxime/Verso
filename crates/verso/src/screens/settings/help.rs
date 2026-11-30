@@ -51,10 +51,13 @@ impl Page for HelpPage {
         vec![
             Section::new(vec![
                 Row::button("setup", "Run setup again", ButtonKind::Secondary)
+                    .keywords(&["first-time", "welcome"])
                     .note("The first-time pages again: library folders, turning pages, your page and KOReader."),
             ]),
             Section::new(vec![
                 Row::button("report", label, ButtonKind::Secondary)
+                    .search("Create problem report")
+                    .keywords(&["bug", "log", "feedback", "support"])
                     .note("A text file with the version, settings and recent log, for a bug report. Book names are left out.")
                     .enabled(!creating),
             ]),

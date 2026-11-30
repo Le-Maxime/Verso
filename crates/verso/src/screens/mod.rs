@@ -39,11 +39,17 @@ use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Toast;
 
+/// After the last key typed in a search, the wait before results update,
+/// so each key redraws only the field.
+pub const SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(180);
+
 /// What a screen wants to happen next.
 pub enum Action {
     None,
     /// Open another screen on top of this one.
     Push(Box<dyn Screen>),
+    /// Open several, the last on top: a page with the pages it's under.
+    PushAll(Vec<Box<dyn Screen>>),
     /// Close this screen and go back to the one below.
     Pop,
     /// Leave Verso.

@@ -3,7 +3,9 @@
 opened with `--screen settings/<page>`, over the list and its parents), the
 list and Reading on a 6" Basic in landscape, where they stand in two
 columns, Dark mode in landscape and with a hand-made mix (Custom), and
-Translate with DeepL without and with a key, and typing a key.
+Translate with DeepL without and with a key, and typing a key. Search
+(`--screen settings/search`): typing on pw6, the keyboard down, a result
+opened with its row marked, and typing on a 6" Basic in landscape.
 
 Run `cargo build` first. Output and disposable state stay under
 screenshots/settings-pages.
@@ -21,6 +23,12 @@ TWO_FOLDERS = ['/mnt/us/documents', '/mnt/us/books']
 FOLDERS = [*TWO_FOLDERS, '/mnt/us/comics', '/mnt/us/documents/Calibre', '/mnt/us/papers']
 DEEPL = {'translate_provider': 'deepl'}
 KEY = {**DEEPL, 'deepl_api_key': '12345678-1234-1234-1234-1234567890ab:fx'}
+
+
+def result_center(device, index):
+    """Search result `index` in one column, below the top bar."""
+    w, _, dpi = sim.DEVICES[device]
+    return w // 2, sim.mm(13.0, dpi) + sim.mm(2.0, dpi) + index * sim.mm(15.0, dpi) + sim.mm(15.0, dpi) // 2
 
 
 def capture(name, page=None, device='pw6', orientation='portrait', settings=None, steps=()):
@@ -44,4 +52,9 @@ if __name__ == '__main__':
     capture('translate-deepl', 'translate', settings=DEEPL)
     capture('translate-key', 'translate', settings=KEY)
     capture('translate-typing', 'translate', settings=DEEPL, steps=[*sim.tap(KEY_FIELD), '--text', 'abc-123'])
+    capture('search-typing', 'search', steps=['--text', 'dark'])
+    capture('search-done', 'search', steps=['--text', 'sleep', '--edit', 'submit'])
+    capture('search-result', 'search', steps=['--text', 'sleep', '--edit', 'submit',
+                                              *sim.tap(result_center('pw6', 1))])
+    capture('search-basic-167-landscape', 'search', 'basic-167', 'landscape', steps=['--text', 'wifi'])
     print('captured', sorted(p.name for p in OUT.glob('*.png')))

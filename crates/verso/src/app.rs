@@ -1209,6 +1209,10 @@ impl App {
                 self.stack.push(screen);
                 self.needs_redraw = true;
             }
+            Action::PushAll(screens) => {
+                self.stack.extend(screens);
+                self.needs_redraw = true;
+            }
             Action::Pop => {
                 self.needs_redraw = true;
                 if self.stack.len() == 1 {

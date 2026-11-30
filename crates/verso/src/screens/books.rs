@@ -21,7 +21,9 @@ use crate::platform::{RefreshMode, TextInput};
 use crate::screens::reader::{Leave, Reader};
 use crate::screens::styled_sheet::StyledSheet;
 use crate::screens::update::{OfferEvent, OfferSheet, UpdateScreen};
-use crate::screens::{Action, EventCx, RelayoutState, Screen, SleepArt, TopDrawerBook, TopDrawerBookAction};
+use crate::screens::{
+    Action, EventCx, RelayoutState, SEARCH_DEBOUNCE, Screen, SleepArt, TopDrawerBook, TopDrawerBookAction,
+};
 use crate::store::{BookState, FolderPreview, SleepOrder, SleepShow, Store, navigation::Writer as NavigationWriter};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
@@ -45,7 +47,6 @@ use moving::{Carry, ClashSheet, PasteEnd};
 use selection::Selection;
 use thumbnails::{CoverSpec, Fit, Thumbnails};
 
-const SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(180);
 /// Untouched this long with the library settled, books likely to be opened
 /// next are laid out in the background.
 const PRELAYOUT_IDLE: std::time::Duration = std::time::Duration::from_secs(5);

@@ -78,9 +78,12 @@ impl Page for DisplayPage {
     fn sections(&self) -> Vec<Section> {
         let store = &self.env.store;
         let s = store.settings();
-        let mut orientation = vec![Row::custom("orientation", "Orientation")];
+        let mut orientation =
+            vec![Row::custom("orientation", "Orientation").keywords(&["rotate", "landscape", "portrait"])];
         if store.has_accelerometer() {
-            orientation.push(Row::switch("auto_rotate", rotation_picker::AUTO, s.auto_rotate));
+            orientation.push(
+                Row::switch("auto_rotate", rotation_picker::AUTO, s.auto_rotate).keywords(&["sensor", "orientation"]),
+            );
         }
         vec![
             Section::new(orientation),
@@ -91,11 +94,16 @@ impl Page for DisplayPage {
                     vec!["Every page", "Every 6", "Every 12", "Never"],
                     Some(flash_choice(s.page_flash)),
                 )
-                .note("Clears ghosting. Chapters and pictures always flash."),
+                .note("Clears ghosting. Chapters and pictures always flash.")
+                .keywords(&["ghosting", "flash"]),
             ]),
             Section::new(vec![
-                Row::link("dark_mode", PageId::DarkMode.title()).value(PageId::DarkMode.summary(store)),
-                Row::link("sleep", PageId::SleepScreen.title()).value(PageId::SleepScreen.summary(store)),
+                Row::link("dark_mode", PageId::DarkMode.title())
+                    .value(PageId::DarkMode.summary(store))
+                    .opens(PageId::DarkMode),
+                Row::link("sleep", PageId::SleepScreen.title())
+                    .value(PageId::SleepScreen.summary(store))
+                    .opens(PageId::SleepScreen),
             ]),
         ]
     }

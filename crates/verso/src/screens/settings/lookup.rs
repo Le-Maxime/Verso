@@ -23,8 +23,15 @@ impl Page for LookupPage {
 
     fn sections(&self) -> Vec<Section> {
         vec![Section::new(vec![
-            Row::link("dictionaries", "Dictionaries").sub("Sets, order and folders"),
-            Row::link("translate", PageId::Translate.title()).value(PageId::Translate.summary(&self.env.store)),
+            Row::link("dictionaries", "Dictionaries").sub("Sets, order and folders").keywords(&[
+                "lookup",
+                "definitions",
+                "words",
+                "languages",
+            ]),
+            Row::link("translate", PageId::Translate.title())
+                .value(PageId::Translate.summary(&self.env.store))
+                .opens(PageId::Translate),
         ])]
     }
 

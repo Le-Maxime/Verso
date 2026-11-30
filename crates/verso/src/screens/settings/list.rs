@@ -2,14 +2,16 @@
 //! current values (`PageId::summary`), in one column, or two where eight
 //! rows don't fit (a 6" screen held sideways). Updates carries the update
 //! dot while one is available. Rows reach the screen edges, their text
-//! inset by the margin.
-use crate::geom::Rect;
+//! inset by the margin. 🔍 at the right of the top bar opens search.
+use crate::geom::{Point, Rect};
+use crate::gfx::Icon;
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{List, ListEvent, TopBar, list};
+use crate::ui::widgets::{IconButton, List, ListEvent, TopBar, list};
 
+use super::search::SettingsSearch;
 use super::{Env, PageId, SettingsScreen};
 
 /// The rows in each column.
@@ -17,6 +19,7 @@ const ROWS: usize = PageId::CATEGORIES.len();
 
 pub(super) struct SettingsList {
     top: TopBar,
+    search: IconButton,
     env: Env,
     /// One list per column, the categories in order down the first.
     columns: Vec<List>,
@@ -27,9 +30,14 @@ pub(super) struct SettingsList {
 impl SettingsList {
     pub(super) fn new(t: &Theme, screen: Rect, env: Env) -> Self {
         let mut top = TopBar::new("Settings", true);
-        top.show_battery = true;
         top.place(screen, t);
-        let mut this = Self { top, env, columns: Vec::new(), shown: (Vec::new(), false) };
+        // At the right end, as the back arrow is at the left; the battery
+        // beside it.
+        let mut search = IconButton::new(Icon::Search);
+        let x = screen.right() - t.margin - t.target / 2 + t.mm(2.0);
+        search.place_at(Point::new(x, top.rect().center().y), t);
+        top.trailing = screen.right() - search.rect().x + t.mm(32.0);
+        let mut this = Self { top, search, env, columns: Vec::new(), shown: (Vec::new(), false) };
         this.place(t, screen);
         this
     }
@@ -84,6 +92,12 @@ impl SettingsList {
         &self.shown.0[i]
     }
 
+    /// Where 🔍 is.
+    #[cfg(test)]
+    pub(super) fn search_rect(&self) -> Rect {
+        self.search.rect()
+    }
+
     #[cfg(test)]
     pub(super) fn columns(&self) -> usize {
         self.columns.len()
@@ -108,7 +122,11 @@ impl Screen for SettingsList {
     }
 
     fn draw(&mut self, cx: &mut DrawCx) {
+        let t = cx.theme;
         self.top.draw(cx);
+        self.search.draw(cx);
+        let bar = self.top.rect().inset_xy(t.margin, 0);
+        cx.battery(Rect { w: self.search.rect().x - t.mm(1.0) - bar.x, ..bar });
         self.shown = self.current();
         let per = self.per_column();
         let (summaries, dot) = &self.shown;
@@ -126,6 +144,9 @@ impl Screen for SettingsList {
         cx.redraw();
         if self.top.on_gesture(&g) {
             return Action::Pop;
+        }
+        if self.search.on_gesture(&g) {
+            return Action::Push(Box::new(SettingsSearch::new(cx.theme, cx.screen, self.env.clone(), "")));
         }
         let per = self.per_column();
         for (c, list) in self.columns.iter_mut().enumerate() {

@@ -4,6 +4,8 @@
 //! pressed states survive the rebuild, and hands touches back to the page
 //! as row events. It turns with the screen when nothing would be lost
 //! (no overlay, nothing pending), and notes its page for the rebuild.
+//! Opened from a search result, it marks the row found with a bar in the
+//! margin until the next touch.
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -13,7 +15,7 @@ use crate::platform::TextInput;
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::Store;
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK2, Theme};
+use crate::ui::theme::{INK, INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, List, ListEvent, Segment, Segmented, Toggle, TopBar, list};
 
@@ -33,6 +35,9 @@ pub(super) struct SettingsPage<P: Page> {
     widgets: HashMap<RowId, Widget>,
     /// The rows as last drawn, for touches.
     placed: Vec<(RowId, Placed)>,
+    /// The row a search result opened the page at, marked until the next
+    /// touch.
+    pub(super) mark: Option<RowId>,
 }
 
 enum Widget {
@@ -56,6 +61,7 @@ impl<P: Page> SettingsPage<P> {
             page,
             widgets: HashMap::new(),
             placed: Vec::new(),
+            mark: None,
         }
     }
 
@@ -67,6 +73,11 @@ impl<P: Page> SettingsPage<P> {
         let layout = layout::page(t, text, &sections, self.content, self.two_columns, &mut custom);
         (sections, layout)
     }
+}
+
+/// The search mark beside a row: a black bar in the margin to its left.
+fn mark_bar(t: &Theme, row: Rect) -> Rect {
+    Rect::new(row.x - t.mm(3.0), row.y, t.mm(1.0), row.h)
 }
 
 /// `widget` (made when missing or of another kind) set to show `row`, and
@@ -181,6 +192,9 @@ impl<P: Page> Screen for SettingsPage<P> {
                 cx.paragraph(note, t.small.gray(INK2), placed.note, HAlign::Left);
             }
         }
+        if let Some((_, placed)) = self.placed.iter().find(|(id, _)| Some(*id) == self.mark) {
+            cx.fill(mark_bar(t, placed.rect), INK);
+        }
         if self.page.has_overlay() {
             self.page.draw_overlay(cx);
         }
@@ -188,6 +202,7 @@ impl<P: Page> Screen for SettingsPage<P> {
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
+        self.mark = None;
         if self.page.has_overlay() {
             return self.page.overlay_gesture(&g, cx);
         }

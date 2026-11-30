@@ -177,19 +177,22 @@ impl Page for UpdatesPage {
         let mut sections = Vec::new();
         let available = self.status.update().is_some();
         if available {
-            sections.push(Section::new(vec![Row::custom("update_card", "Update")]));
+            sections.push(Section::new(vec![Row::custom("update_card", "Update").search("Install update")]));
         }
-        let mut rows = vec![Row::custom("version", "Version")];
+        let mut rows = vec![Row::custom("version", "Version").keywords(&["about", "build"])];
         if !available {
             let note = self.status.note(since);
             rows.push(
                 Row::button("check", "Check for updates", ButtonKind::Secondary)
+                    .keywords(&["upgrade", "new version"])
                     .note(note)
                     .enabled(!self.status.checking),
             );
         }
         if self.has_notes {
-            rows.push(Row::button("whats_new", "What’s new", ButtonKind::Secondary));
+            rows.push(
+                Row::button("whats_new", "What’s new", ButtonKind::Secondary).keywords(&["release notes", "changes"]),
+            );
         }
         sections.push(Section::new(rows));
         let every = format!("Every {} hours, at start or wake with Wi-Fi on.", CHECK_EVERY / 3600);
@@ -201,10 +204,16 @@ impl Page for UpdatesPage {
         } else {
             every
         };
-        sections.push(Section::new(vec![Row::switch("auto_check", "Check automatically", on).note(auto)]));
+        sections.push(Section::new(vec![
+            Row::switch("auto_check", "Check automatically", on).search("Check for updates automatically").note(auto),
+        ]));
         let mut links = Vec::new();
         if let Some((_, previous)) = &self.go_back {
-            links.push(Row::link("go_back", format!("Go back to {previous}")));
+            links.push(Row::link("go_back", format!("Go back to {previous}")).keywords(&[
+                "downgrade",
+                "rollback",
+                "previous version",
+            ]));
         }
         links.push(Row::link("downloads", "Downloads"));
         sections.push(Section::new(links));

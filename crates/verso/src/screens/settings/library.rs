@@ -136,9 +136,9 @@ impl Page for LibraryPage {
         let s = store.settings();
         let count = store.library_folders().len();
         let folders = if count <= INLINE_FOLDERS {
-            Row::custom("folders", "Library folders")
+            Row::custom("folders", "Library folders").keywords(&["books", "location"])
         } else {
-            Row::link("folders", folders_summary(count))
+            Row::link("folders", folders_summary(count)).opens(PageId::LibraryFolders)
         };
         let preview = FolderPreview::OFFERED.iter().position(|&p| p == s.folder_preview);
         vec![
@@ -147,6 +147,7 @@ impl Page for LibraryPage {
                 vec![
                     folders,
                     Row::button("add_folder", "Add folder", ButtonKind::Secondary)
+                        .keywords(&["books", "library"])
                         .icon(Icon::Folder)
                         .enabled(!Store::library_folders_overridden()),
                     Row::text("folders_note", folders_note(count)).variants([folders_note(1), folders_note(2)]),
@@ -156,12 +157,14 @@ impl Page for LibraryPage {
                 // Covers is disabled for now; see FolderPreview::OFFERED.
                 Row::choice("previews", "Folder previews", PREVIEW_NAMES.to_vec(), preview)
                     .note(preview_note(s.folder_preview))
-                    .variants(FolderPreview::OFFERED.map(preview_note)),
+                    .variants(FolderPreview::OFFERED.map(preview_note))
+                    .keywords(&["thumbnails"]),
             ]),
             Section::new(vec![
                 Row::switch("series", "Series numbers on covers", s.series_badges)
-                    .note("From each book’s series metadata."),
-                Row::link("koreader", "KOReader import"),
+                    .note("From each book’s series metadata.")
+                    .keywords(&["badges"]),
+                Row::link("koreader", "KOReader import").keywords(&["progress", "positions"]),
             ]),
         ]
     }

@@ -72,6 +72,15 @@ impl WifiPage {
         self
     }
 
+    /// The switches as they are, from what's cheap to read (the keeper's
+    /// state and the SSH pidfile), for search's values.
+    pub(super) fn indexed(mut self) -> Self {
+        self.wifi_status = self.env.store.wifi().status();
+        self.wifi = self.wifi_status.enabled();
+        self.ssh.running = ssh::running();
+        self
+    }
+
     /// SSH running, with an address and a name: its longest note.
     #[cfg(test)]
     pub(super) fn with_reachable_ssh(mut self) -> Self {
@@ -173,16 +182,25 @@ impl Page for WifiPage {
         let wifi_on = self.wifi_pending.unwrap_or(wifi_switch_on(&self.wifi_status));
         vec![
             Section::new(vec![
-                Row::switch("wifi", "Wi-Fi", wifi_on).note(self.wifi_note()).enabled(self.wifi.is_some()),
+                Row::switch("wifi", "Wi-Fi", wifi_on)
+                    .note(self.wifi_note())
+                    .enabled(self.wifi.is_some())
+                    .keywords(&["wireless", "network", "internet"]),
                 Row::switch("wifi_auto", "Automatic Wi-Fi", self.wifi_status.auto)
                     .note(auto_note)
-                    .enabled(keeper.auto_available()),
+                    .enabled(keeper.auto_available())
+                    .keywords(&["wireless", "network"]),
             ]),
-            Section::new(vec![Row::link("transfer", "Wi-Fi transfer").enabled(!self.switching())]),
+            Section::new(vec![
+                Row::link("transfer", "Wi-Fi transfer")
+                    .enabled(!self.switching())
+                    .keywords(&["upload", "send", "computer", "browser"]),
+            ]),
             Section::labelled(
                 "For developers",
                 vec![
                     Row::switch("ssh", "SSH server", self.ssh.running)
+                        .keywords(&["terminal", "remote", "developers"])
                         .note(ssh_note)
                         .enabled(self.ssh.running || self.ssh.unavailable.is_none()),
                 ],

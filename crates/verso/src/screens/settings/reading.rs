@@ -87,7 +87,9 @@ impl Page for ReadingPage {
         let mut switches = Vec::new();
         if self.store.has_page_buttons() {
             switches.push(
-                Row::switch("swap", "Swap page buttons", s.swap_page_buttons).note("Each button turns the other way."),
+                Row::switch("swap", "Swap page buttons", s.swap_page_buttons)
+                    .note("Each button turns the other way.")
+                    .keywords(&["reverse", "keys"]),
             );
         }
         switches.push(
@@ -96,11 +98,16 @@ impl Page for ReadingPage {
         );
         switches.push(
             Row::switch("koreader", "Check KOReader progress", s.koreader_progress)
-                .note("When you open a book, offer KOReader’s newer position."),
+                .note("When you open a book, offer KOReader’s newer position.")
+                .keywords(&["sync", "position"]),
         );
         vec![
             Section::new(vec![
-                Row::choice("zones", "Tap zones", ZONE_NAMES.to_vec(), Some(zones_index(s.tap_zones))),
+                Row::choice("zones", "Tap zones", ZONE_NAMES.to_vec(), Some(zones_index(s.tap_zones))).keywords(&[
+                    "touch",
+                    "turn pages",
+                    "left-handed",
+                ]),
                 Row::custom("zones_picture", ""),
             ]),
             Section::new(switches),
