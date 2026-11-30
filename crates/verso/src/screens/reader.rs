@@ -2195,8 +2195,16 @@ impl Screen for Reader {
         }
     }
 
-    fn laying_out(&self) -> bool {
-        self.laying_out
+    /// Plain reading only: no menu, sheet, selection or search bar. Not
+    /// while the book is laid out either, so turning back and forth doesn't
+    /// stack relayouts.
+    fn can_auto_turn(&self) -> bool {
+        !self.laying_out
+            && matches!(self.overlay, Overlay::None)
+            && self.selection.selected.is_none()
+            && !self.selection.extending
+            && self.extension.is_none()
+            && self.search_bar.is_none()
     }
     fn waiting_for_dark(&self) -> bool {
         self.error.is_none()
@@ -5683,6 +5691,17 @@ mod tests {
         r.on_tick(&mut cx);
         assert!(needs_redraw, "held stepper tick updates visible font size");
         let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
+    }
+
+    #[test]
+    fn auto_rotate_waits_for_plain_reading() {
+        let (mut r, _) = test_reader("auto-turn");
+        assert!(!r.can_auto_turn(), "the book is still being laid out");
+        r.laying_out = false;
+        assert!(r.can_auto_turn());
+        // An overlay would close, and a note being typed would be lost.
+        r.text(&Theme::for_dpi(150));
+        assert!(!r.can_auto_turn());
     }
 
     #[test]

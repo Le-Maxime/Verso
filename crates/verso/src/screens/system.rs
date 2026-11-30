@@ -1678,6 +1678,20 @@ impl Screen for SystemSettings {
     fn relayout_state(&self, state: &mut RelayoutState) {
         state.in_settings = true;
     }
+    /// Only the Display tab with nothing open or pending: Settings comes
+    /// back on that tab (`on_display_tab`), without sheets.
+    fn can_auto_turn(&self) -> bool {
+        self.tab == Tab::Display
+            && self.offer.is_none()
+            && self.go_back_sheet.is_none()
+            && self.whats_new_sheet.is_none()
+            && self.report_sheet.is_none()
+            && self.report_rx.is_none()
+            && self.translate_sheet.is_none()
+            && self.dark_refresh_sheet.is_none()
+            && self.wifi_pending.is_none()
+            && self.ssh_pending.is_none()
+    }
     fn draw(&mut self, cx: &mut DrawCx) {
         self.top.draw(cx);
         self.tabs.draw(cx);
@@ -2593,6 +2607,21 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         toast.map(|t| t.text)
+    }
+
+    #[test]
+    fn auto_rotate_only_rebuilds_the_display_tab() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().join("data"));
+        let (t, screen) = (Theme::for_dpi(150), Rect::new(0, 0, 600, 800));
+        let mut s = SystemSettings::new(&t, screen, store, Waker::new(|| {})).on_display_tab();
+        assert!(s.can_auto_turn());
+        s.tab = Tab::Advanced;
+        assert!(!s.can_auto_turn(), "it would come back on Display");
+        s.tab = Tab::Display;
+        s.dark_refresh_sheet = Some(DarkModeSheet::new(&t, screen, &s.store.settings(), false));
+        assert!(!s.can_auto_turn(), "a sheet would close");
+        Ok(())
     }
 
     #[test]

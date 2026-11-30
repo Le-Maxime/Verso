@@ -838,6 +838,12 @@ impl Screen for SetupScreen {
         state.setup = Some(SetupResume { page: self.page, note: self.note.clone(), koreader });
     }
 
+    /// Not during the KOReader import, which a rebuild would cancel, or
+    /// with the slot picker open on Your page.
+    fn can_auto_turn(&self) -> bool {
+        !self.importing() && !self.layout.picker_open()
+    }
+
     fn draw(&mut self, cx: &mut DrawCx) {
         let page = self.current();
         if page == Page::Welcome {

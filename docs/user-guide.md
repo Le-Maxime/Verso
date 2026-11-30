@@ -186,8 +186,9 @@ or `☀` / battery in the Reader Menu) to open the **Top Drawer**:
 
 **Orientation** (also in Settings → Display) has four arrows: tap the side that
 should be the top. Oasis Kindles add **Auto-rotate** (off by default), which
-follows the way you hold them, except lying flat; an arrow turns it off, and the
-tile reads **Auto** or **Locked**.
+follows the way you hold them. It waits while they lie flat, or while a menu,
+sheet or other screen is open (in Settings, only **Display** turns). An arrow
+turns it off, and the tile reads **Auto** or **Locked**.
 
 **Automatic Wi-Fi** (on by default; **Settings → Device**) keeps Wi-Fi off while
 you read. Wikipedia, Translate, Wi-Fi transfer, updates, downloads and a running

@@ -249,8 +249,9 @@ impl App {
     }
 
     /// Auto-rotate says the device is held another way. The turn waits
-    /// while a finger is down or a book is being laid out; the latest one
-    /// wins, and turning back cancels it.
+    /// while a finger is down, while a screen says no (see
+    /// [`Screen::can_auto_turn`]) and while the exit prompt or a notice is
+    /// up; the latest one wins, and turning back cancels it.
     pub fn on_turned(&mut self, orientation: Orientation) {
         if self.auto_rotate {
             self.turn = (orientation != self.orientation).then_some(orientation);
@@ -263,7 +264,7 @@ impl App {
     pub fn prepare_orientation(&mut self) -> Option<(Orientation, RelayoutState)> {
         let orientation = match (self.orientation_request, self.turn) {
             (Some(o), _) => o,
-            (None, Some(o)) if !self.touch_down && !self.stack.iter().any(|s| s.laying_out()) => o,
+            (None, Some(o)) if self.can_auto_turn() => o,
             _ => return None,
         };
         let state = self.relayout_state();
@@ -272,6 +273,15 @@ impl App {
         }
         (self.orientation_request, self.turn) = (None, None);
         Some((orientation, state))
+    }
+
+    /// A held auto-rotate turn may happen now. The exit prompt and notices
+    /// aren't rebuilt, so they'd keep the old layout; the USB prompt is.
+    fn can_auto_turn(&self) -> bool {
+        !self.touch_down
+            && self.exit_prompt.is_none()
+            && self.notices.is_empty()
+            && self.stack.iter().all(|s| s.can_auto_turn())
     }
 
     /// Saves auto-rotate's switch. Off saves the current orientation as the
@@ -2090,6 +2100,9 @@ mod tests {
         }
         fn allows_top_drawer(&self) -> bool {
             self.allows
+        }
+        fn can_auto_turn(&self) -> bool {
+            true
         }
     }
     struct DrawerApp {

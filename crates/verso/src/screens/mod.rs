@@ -226,9 +226,12 @@ pub trait Screen {
     fn on_wake(&mut self, _now: Instant) {}
     /// Switching dark mode live from the Top Drawer.
     fn set_dark(&mut self, _dark: bool, _cx: &mut EventCx) {}
-    /// A book is being laid out (opened, or after a turn): an auto-rotate
-    /// turn waits for it, so turning back and forth doesn't stack relayouts.
-    fn laying_out(&self) -> bool {
+    /// True when an auto-rotate turn may rebuild the screens now: nothing
+    /// this one shows or does is lost, because [`RelayoutState`] brings it
+    /// back. Any screen saying no holds the turn, which is why that's the
+    /// default: a rebuild drops sheets and typed text, and quits whatever
+    /// else is on the stack (it would stop a Wi-Fi transfer).
+    fn can_auto_turn(&self) -> bool {
         false
     }
     /// True while re-rendering the current view for a new polarity.

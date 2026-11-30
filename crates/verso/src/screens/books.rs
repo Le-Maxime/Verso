@@ -3844,8 +3844,12 @@ impl Screen for Books {
     fn waiting_for_dark(&self) -> bool {
         self.reader.as_ref().is_some_and(Screen::waiting_for_dark)
     }
-    fn laying_out(&self) -> bool {
-        self.reader.as_ref().is_some_and(Screen::laying_out)
+    /// Plain reading, or Home or Library with nothing open over them.
+    fn can_auto_turn(&self) -> bool {
+        match &self.reader {
+            Some(reader) => reader.can_auto_turn(),
+            None => self.allows_top_drawer() && self.crash_sheet.is_none(),
+        }
     }
     fn sleep_art(&self, width: u32, height: u32) -> Option<SleepArt> {
         let book = if let Some(reader) = &self.reader {
