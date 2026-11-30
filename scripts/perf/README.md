@@ -6,7 +6,8 @@ awake, no other reader running, and the launcher must have restored the Kindle U
 when a run ends. Runs use isolated state under `/mnt/us/verso/*-check`.
 
 - `probe.c`: observes the display ioctls (`probe.so`, preloaded into Verso) and
-  injects touches (`probe`). Build both with zig:
+  injects touches (`probe`, only into a running Verso or
+  KOReader that has grabbed the touchscreen). Build both with zig:
 
   ```sh
   zig cc -target arm-linux-gnueabihf.2.20 -O2 -DPRELOAD -shared -fPIC scripts/perf/probe.c -o /tmp/probe.so -ldl

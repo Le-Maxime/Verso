@@ -6,6 +6,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/input.h>
 #include <sched.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -112,13 +113,22 @@ int main(int argc, char **argv) {
     char path[80], comm[32] = {0};
     snprintf(path, sizeof(path), "/proc/%d/comm", atoi(argv[2]));
     FILE *f = fopen(path, "r");
-    if (!f || !fgets(comm, sizeof(comm), f) || strcmp(comm, "verso\n")) {
-        fprintf(stderr, "refusing touch: expected a running Verso PID\n"); return 1;
+    if (!f || !fgets(comm, sizeof(comm), f) || (strcmp(comm, "verso\n") && strcmp(comm, "reader.lua\n"))) {
+        fprintf(stderr, "refusing touch: expected a running Verso or KOReader PID\n"); return 1;
     }
     fclose(f);
     int fd = open("/dev/input/event1", O_WRONLY | O_CLOEXEC);
     if (fd < 0) { perror("touchscreen"); return 1; }
+    // The app must hold the grab, or the touch would also reach the Kindle UI.
+    // Taking it ourselves means nobody does: closing releases it.
+    if (ioctl(fd, EVIOCGRAB, 1) == 0 || errno != EBUSY) {
+        fprintf(stderr, "refusing touch: the touchscreen isn't grabbed\n"); close(fd); return 1;
+    }
     event(fd, 3, 0x2f, 0); event(fd, 3, 0x39, 123);
+    // The kernel drops a coordinate that didn't change since the last contact,
+    // and an app started since then never learns it. One pixel off first, in
+    // the same frame, makes both values go through.
+    event(fd, 3, 0x35, atoi(argv[3]) ^ 1); event(fd, 3, 0x36, atoi(argv[4]) ^ 1);
     event(fd, 3, 0x35, atoi(argv[3])); event(fd, 3, 0x36, atoi(argv[4])); event(fd, 0, 0, 0);
     if (dragged) {
         usleep(held ? 650000 : 50000);
