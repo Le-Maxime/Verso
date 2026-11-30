@@ -1,0 +1,15 @@
+Eighteenth closed beta of Verso.
+
+## New
+- Sleep pictures: your Kindle can show your own pictures while it sleeps.
+  Put PNG or JPEG files in verso/sleep over USB, or with Wi-Fi transfer →
+  Files → Sleep pictures. Then open Settings → Device → Sleep screen.
+- On the Sleep screen sheet, show the book cover (the default), your
+  pictures, or the cover while reading and a picture otherwise. Pictures
+  can be shuffled or shown in name order, and can fill the screen (cropped)
+  or fit on it whole. The sheet also counts any pictures that were skipped.
+- The progress line now works with its bar turned off. It sits alone in a
+  thin strip, which leaves more room for text.
+- If Wi-Fi transfer fails, problem reports now say more about connections
+  and how large uploads and downloads ended. Reports now keep local network
+  addresses, so review a report before you share it.
