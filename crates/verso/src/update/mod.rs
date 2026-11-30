@@ -405,6 +405,9 @@ pub struct Updates {
     device: Device,
     /// Set by Cancel; the download stops at its next step.
     cancel: AtomicBool,
+    /// A download's `KeepAwake` guard is held: powerd ignores the power
+    /// button meanwhile.
+    awake: AtomicBool,
     inner: Mutex<Inner>,
 }
 
@@ -426,8 +429,8 @@ impl Updates {
             problem: None,
             revision: 0,
         };
-        let cancel = AtomicBool::new(false);
-        Self { paths, source, app, timeouts: Timeouts::default(), device, cancel, inner: Mutex::new(inner) }
+        let (cancel, awake) = (AtomicBool::new(false), AtomicBool::new(false));
+        Self { paths, source, app, timeouts: Timeouts::default(), device, cancel, awake, inner: Mutex::new(inner) }
     }
 
     /// Locks the shared state, reading the files on first use.
@@ -462,6 +465,18 @@ impl Updates {
         let inner = self.lock();
         let installed = inner.installed.as_ref().and_then(Option::as_ref);
         inner.state.module_states(installed, &self.app).into_iter().map(|(m, s)| (m.clone(), s)).collect()
+    }
+
+    /// Whether a download keeps the Kindle awake now, so it can't be put to
+    /// sleep. An atomic read.
+    pub fn keeping_awake(&self) -> bool {
+        self.awake.load(Ordering::Relaxed)
+    }
+
+    /// Pretends a download keeps the Kindle awake, for tests.
+    #[cfg(test)]
+    pub(crate) fn set_keeping_awake(&self, on: bool) {
+        self.awake.store(on, Ordering::Relaxed);
     }
 
     /// Changes whenever `status()` would; cheap enough to poll per frame.
@@ -951,6 +966,7 @@ impl Updates {
     /// was. A marker file says so meanwhile: if Verso dies first, the
     /// launcher (or the next start) turns the setting back off.
     fn keep_awake(&self) -> KeepAwake<'_> {
+        self.awake.store(true, Ordering::Relaxed);
         let mut guard = KeepAwake { updates: self, restore: false };
         match (self.device.kept_awake)() {
             Ok(true) => {}
@@ -1183,6 +1199,7 @@ struct KeepAwake<'a> {
 
 impl Drop for KeepAwake<'_> {
     fn drop(&mut self) {
+        self.updates.awake.store(false, Ordering::Relaxed);
         if !self.restore {
             return;
         }

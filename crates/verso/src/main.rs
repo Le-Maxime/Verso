@@ -520,6 +520,10 @@ fn run() -> Result<i32> {
         {
             log::info!("{what}: {check}");
         }
+        // After the frame that closed the drawer.
+        if app.take_sleep_request() {
+            platform.request_sleep();
+        }
         if quit || app.wants_exit() {
             if app.on_quit() {
                 log::info!("exit requested");
@@ -638,6 +642,7 @@ fn run() -> Result<i32> {
                     }
                 }
                 Some(Event::Frontlight(light)) => app.set_initial_frontlight(light),
+                Some(Event::SleepRefused(why)) => app.on_sleep_refused(why),
                 Some(Event::Turned(orientation)) => app.on_turned(orientation),
                 Some(Event::Quit) => {
                     if cfg!(feature = "desktop") && opts.screenshot.is_none() {

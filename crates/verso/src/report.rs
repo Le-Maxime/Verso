@@ -6,9 +6,11 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::{Receiver, TryRecvError};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 
+use crate::platform::Waker;
 use crate::update::Paths;
 
 /// A crash report written since the user last dismissed one.
@@ -89,6 +91,42 @@ fn report_script(storage_root: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
         }
     }
     None
+}
+
+/// A problem report being built on its own `verso-report` thread (from
+/// Settings → Help or the Top Drawer), so the UI thread never waits on it.
+pub struct Building(Receiver<Result<String>>);
+
+impl Building {
+    /// Starts `create_report`; `waker` is woken when it ends.
+    pub fn start(data: PathBuf, waker: Waker) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new().name("verso-report".into()).spawn(move || {
+            let _ = tx.send(create_report(&data));
+            waker.wake();
+        });
+        if let Err(e) = spawned {
+            log::error!("starting the report thread: {e}");
+        }
+        Self(rx)
+    }
+
+    /// The report's file name (under `verso/reports/`) once it's done.
+    pub fn finished(&self) -> Option<Result<String>> {
+        match self.0.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(anyhow!("the report thread ended"))),
+        }
+    }
+
+    /// Already done, for tests.
+    #[cfg(test)]
+    pub fn done(result: Result<String>) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(result).unwrap();
+        Self(rx)
+    }
 }
 
 /// Runs `report.sh report` and returns the created report's filename (under

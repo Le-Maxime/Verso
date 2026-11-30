@@ -187,7 +187,7 @@ fn every_tile_count_fits_and_makes_room_for_the_rotation_panel() {
 }
 
 #[test]
-fn saved_tiles_show_in_their_order_and_new_ones_do_nothing_yet() {
+fn saved_tiles_show_in_their_order_and_ask_for_their_actions() {
     let (t, mut d) = drawer(net(Some(true), false));
     d.chosen = vec![Tile::Report, Tile::Bluetooth, Tile::Sleep, Tile::Wifi, Tile::Exit, Tile::Settings];
     d.place(&t);
@@ -196,9 +196,9 @@ fn saved_tiles_show_in_their_order_and_new_ones_do_nothing_yet() {
     assert_eq!(d.layout().tiles.len(), 5);
     let (report, sleep) = (tile_at(&d, Tile::Report), tile_at(&d, Tile::Sleep));
     assert!(report.y == sleep.y && report.x < sleep.x, "in reading order");
-    for tile in [Tile::Sleep, Tile::Exit, Tile::Report] {
-        assert_eq!(tap_tile(&mut d, tile), None, "{tile:?}");
-    }
+    assert_eq!(tap_tile(&mut d, Tile::Sleep), Some(DrawerEvent::Sleep));
+    assert_eq!(tap_tile(&mut d, Tile::Exit), Some(DrawerEvent::Exit));
+    assert_eq!(tap_tile(&mut d, Tile::Report), Some(DrawerEvent::Report));
     let mut canvas = Canvas::new(1272, 1696);
     let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
     d.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));

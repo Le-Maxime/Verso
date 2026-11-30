@@ -96,6 +96,12 @@ pub enum DrawerEvent {
     Transfer,
     /// Open Settings.
     Settings,
+    /// Put the Kindle to sleep, as the power button does.
+    Sleep,
+    /// Leave Verso for the Kindle's home.
+    Exit,
+    /// Save a problem report.
+    Report,
 }
 
 /// Where everything in the drawer goes, from the screen size alone.
@@ -1094,8 +1100,9 @@ impl TopDrawer {
             Tile::Refresh => Some(DrawerEvent::Refresh),
             Tile::Transfer => Some(DrawerEvent::Transfer),
             Tile::Settings => Some(DrawerEvent::Settings),
-            // Drawn, not wired up yet.
-            Tile::Sleep | Tile::Exit | Tile::Report => None,
+            Tile::Sleep => Some(DrawerEvent::Sleep),
+            Tile::Exit => Some(DrawerEvent::Exit),
+            Tile::Report => Some(DrawerEvent::Report),
         }
     }
 

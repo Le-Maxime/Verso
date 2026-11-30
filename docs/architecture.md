@@ -115,7 +115,7 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 | `lipc-wait-event` ×2 | `Kindle::power` / `Kindle::_hal` (children of threads `verso-power` / `verso-hal`) | Stream `com.lab126.powerd` events and `com.lab126.hal` USB events (`PR_SET_PDEATHSIG(SIGTERM)`). The powerd one exiting emits `Event::Quit` so Verso returns cleanly via the launcher; the hal one exiting falls back to powerd for cables. |
 | `verso-remotes` / `verso-remote-port` | `platform::kindle` | Page-turner remotes: opens the ones that appear in `/dev/input` (inotify) and hands them to the UI thread; answers page turns on 127.0.0.1:8323. |
 | `verso-motion` | `Kindle::motion_watcher` | Only while auto-rotate is on and the Kindle is awake: reads the orientation interrupt (`bma_interrupt`, never grabbed) and the sensor's sysfs `value`, and sends turns that held for 1 s through a channel and the waker. |
-| One-shot helpers | Various | `verso-input-init` (touch and buttons open during the first frame), `verso-postpone` (idle sleep, while a remote is used), `verso-frontlight` (startup read), `verso-language` (`whatlang`), `verso-koreader` (bulk import), `verso-report` (`report.sh`), `started` (5 s trial marker), `ssh-restart`. |
+| One-shot helpers | Various | `verso-input-init` (touch and buttons open during the first frame), `verso-postpone` (idle sleep, while a remote is used), `verso-frontlight` (startup read), `verso-sleep` (the Sleep tile's `lipc`), `verso-language` (`whatlang`), `verso-koreader` (bulk import), `verso-report` (`report.sh`), `started` (5 s trial marker), `ssh-restart`. |
 
 ---
 

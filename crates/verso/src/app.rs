@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use crate::geom::Rect;
 use crate::gfx::{Canvas, HAlign, IconRenderer, TextRenderer};
 use crate::platform::{
-    Battery, DarkRefresh, DeviceInfo, Frontlight, KeyAction, LightRange, Orientation, RefreshMode, TextInput, Update,
-    Waker, wifi,
+    Battery, DarkRefresh, DeviceInfo, Frontlight, KeyAction, LightRange, Orientation, RefreshMode, SleepRefusal,
+    TextInput, Update, Waker, wifi,
 };
 use crate::screens::prompts::{ExitChoice, ExitPrompt};
 use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
@@ -140,6 +140,10 @@ pub struct App {
     net: Option<DrawerWorker>,
     /// `NetState::finished` when the claimed SSH name was last checked.
     net_seen: u64,
+    /// The drawer's Sleep tile, for the platform (`take_sleep_request`).
+    sleep_request: bool,
+    /// A problem report the drawer's Report tile is building.
+    report: Option<crate::report::Building>,
 }
 
 impl App {
@@ -183,6 +187,8 @@ impl App {
             drawer: None,
             net: None,
             net_seen: 0,
+            sleep_request: false,
+            report: None,
         }
     }
 
@@ -441,7 +447,8 @@ impl App {
         if self.exit_prompt.is_some() {
             return;
         }
-        if crate::platform::ssh::status().running {
+        let ssh = self.services.as_ref().map_or_else(crate::platform::ssh::status, |s| s.net.ssh_status());
+        if ssh.running {
             self.show_exit_prompt();
         } else {
             self.exit = true;
@@ -817,6 +824,28 @@ impl App {
                 self.close_drawer();
                 self.refresh_all(RefreshMode::Full);
             }
+            DrawerEvent::Sleep => {
+                self.close_drawer();
+                if self.services.as_ref().is_some_and(|s| s.store.updates().keeping_awake()) {
+                    // powerd would ignore the request.
+                    self.on_sleep_refused(SleepRefusal::KeptAwake);
+                } else {
+                    self.sleep_request = true;
+                }
+            }
+            DrawerEvent::Exit => {
+                self.close_drawer();
+                self.request_exit();
+            }
+            DrawerEvent::Report => {
+                self.close_drawer();
+                let Some(services) = &self.services else { return };
+                if self.report.is_none() {
+                    let data = services.store.root();
+                    self.report = Some(crate::report::Building::start(data, services.waker.clone()));
+                }
+                self.toast = Some(Toast::new("Creating problem report…", None, Instant::now()));
+            }
             DrawerEvent::Transfer | DrawerEvent::Settings => {
                 self.close_drawer();
                 let Some(services) = &self.services else { return };
@@ -971,6 +1000,7 @@ impl App {
 
     pub fn busy(&self) -> bool {
         self.dark_pending.is_some()
+            || self.report.is_some()
             || self.stack.last().is_some_and(|s| s.busy())
             || self.net.as_ref().is_some_and(DrawerWorker::busy)
     }
@@ -989,6 +1019,7 @@ impl App {
             return;
         }
         self.sync_drawer();
+        self.finish_report();
         self.with_screen(|screen, cx| {
             screen.on_background(cx);
             Action::None
@@ -1050,6 +1081,40 @@ impl App {
 
     pub fn auto_rotate_request(&mut self) -> Option<bool> {
         self.auto_rotate_request.take()
+    }
+
+    /// True once after the Sleep tile: the platform should put the device
+    /// to sleep (`Platform::request_sleep`).
+    pub fn take_sleep_request(&mut self) -> bool {
+        std::mem::take(&mut self.sleep_request)
+    }
+
+    /// The device didn't go to sleep when the Sleep tile asked.
+    pub fn on_sleep_refused(&mut self, why: SleepRefusal) {
+        let downloading = self.services.as_ref().is_some_and(|s| s.store.updates().keeping_awake());
+        let message = match why {
+            SleepRefusal::KeptAwake if downloading => "Can't sleep while an update downloads",
+            SleepRefusal::KeptAwake => "Can't sleep while Keep awake is on",
+            SleepRefusal::Failed => "Couldn't put the Kindle to sleep",
+        };
+        self.toast = Some(Toast::new(message, None, Instant::now()));
+        self.needs_redraw = true;
+    }
+
+    /// The drawer's problem report, once built: a toast names the file, in
+    /// `verso/reports/` (the path doesn't fit a 6" toast).
+    fn finish_report(&mut self) {
+        let Some(result) = self.report.as_ref().and_then(crate::report::Building::finished) else { return };
+        self.report = None;
+        let message = match result {
+            Ok(filename) => format!("Report saved: {filename}"),
+            Err(e) => {
+                log::error!("creating problem report: {e:#}");
+                "Couldn't create problem report".to_owned()
+            }
+        };
+        self.toast = Some(Toast::new(message, None, Instant::now()));
+        self.needs_redraw = true;
     }
 
     pub fn on_sleep(&mut self) {
@@ -2418,6 +2483,49 @@ mod tests {
         settle(&mut d.app);
         assert!(d.app.toast.is_some(), "a failed stop says so");
         assert!(d.app.drawer.as_ref().unwrap().net().ssh.running);
+    }
+
+    #[test]
+    fn sleep_exit_and_report_tiles_close_the_drawer_and_ask_for_their_actions() {
+        use top_drawer::Tile;
+        let mut d = drawer_app(true, true);
+        let mut settings = d.store.settings();
+        settings.drawer_tiles = vec![Tile::Sleep, Tile::Exit, Tile::Report, Tile::Settings];
+        d.store.save_settings(&settings).unwrap();
+        let open_and_tap = |d: &mut DrawerApp, kind: Tile| {
+            tap(&mut d.app, Point::new(300, 600));
+            let p = tile(&d.app, kind);
+            tap(&mut d.app, p);
+            assert!(d.app.drawer.is_none(), "{kind:?} closes the drawer");
+        };
+        // Sleep asks the platform once, after the frame that closed the drawer.
+        open_and_tap(&mut d, Tile::Sleep);
+        assert!(d.app.take_sleep_request());
+        assert!(!d.app.take_sleep_request());
+        // While a download keeps the Kindle awake powerd would ignore it.
+        let updates = d.store.updates();
+        updates.set_keeping_awake(true);
+        open_and_tap(&mut d, Tile::Sleep);
+        assert!(!d.app.take_sleep_request());
+        assert_eq!(d.app.toast.take().unwrap().text, "Can't sleep while an update downloads");
+        updates.set_keeping_awake(false);
+        d.app.on_sleep_refused(SleepRefusal::KeptAwake);
+        assert_eq!(d.app.toast.take().unwrap().text, "Can't sleep while Keep awake is on");
+        // Exit asks about a running SSH server first.
+        d.app.services.as_mut().unwrap().net = Arc::new(top_drawer::tests::FakeNet::new(false, true));
+        open_and_tap(&mut d, Tile::Exit);
+        assert!(d.app.exit_prompt.is_some() && !d.app.wants_exit());
+        assert!(d.app.on_text_input(&TextInput::Dismiss));
+        d.app.services.as_mut().unwrap().net = d.ops.clone();
+        open_and_tap(&mut d, Tile::Exit);
+        assert!(d.app.wants_exit());
+        d.app.exit = false;
+        // A finished report says where it went.
+        d.app.report = Some(crate::report::Building::done(Ok("report-20261201-120000.txt".into())));
+        assert!(d.app.busy());
+        d.app.on_background();
+        assert!(d.app.report.is_none());
+        assert_eq!(d.app.toast.take().unwrap().text, "Report saved: report-20261201-120000.txt");
     }
 
     #[test]

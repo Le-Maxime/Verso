@@ -5,7 +5,8 @@
 //! threads (`verso-remotes`, `verso-remote-port`), the `lipc-wait-event`
 //! listeners for `powerd` (thread `verso-power`) and `hal`'s USB events
 //! (`verso-hal`, see `power`), and the one-shot
-//! startup frontlight thread (`verso-frontlight`). The motion sensor's
+//! startup frontlight thread (`verso-frontlight`) and Top Drawer sleep thread
+//! (`verso-sleep`). The motion sensor's
 //! `verso-motion` thread (`motion.rs`) runs only while auto-rotate is on
 //! and the Kindle is awake, and sends turns through the same waker. Opening the touchscreen
 //! takes ~80 ms in the kernel, so `verso-input-init` does it while the first
@@ -64,6 +65,8 @@ pub struct Kindle {
     wake_fd: std::sync::Arc<std::os::fd::OwnedFd>,
     power: Listener,
     power_rx: std::sync::mpsc::Receiver<Event>,
+    /// Into `power_rx`: what `request_sleep`'s thread found.
+    sleep_tx: std::sync::mpsc::Sender<Event>,
     /// `None` from the channel: the hal listener stopped. Logged on every
     /// firmware, used only where `Cable::use_hal`.
     _hal: Option<Listener>,
@@ -261,6 +264,7 @@ impl Kindle {
         };
         let t_pw = Instant::now();
         let (tx, power_rx) = std::sync::mpsc::channel();
+        let sleep_tx = tx.clone();
         let power = Listener::start(
             "verso-power",
             "com.lab126.powerd",
@@ -324,6 +328,7 @@ impl Kindle {
             wake_fd,
             power,
             power_rx,
+            sleep_tx,
             _hal: hal,
             hal_rx,
             frontlight_rx,
@@ -510,6 +515,32 @@ impl Platform for Kindle {
     }
     fn waker(&self) -> Waker {
         fd_waker(self.wake_fd.clone())
+    }
+    /// powerd's `powerButton` property, the button's own path, so
+    /// `goingToScreenSaver` follows as for a press. While
+    /// `preventScreenSaver` is set powerd would ignore it, so that's
+    /// refused instead. `lipc` runs on a one-shot `verso-sleep` thread.
+    fn request_sleep(&mut self) {
+        let (tx, waker) = (self.sleep_tx.clone(), self.waker());
+        let spawned = std::thread::Builder::new().name("verso-sleep".into()).spawn(move || {
+            let refusal = match super::awake::kept_awake() {
+                Ok(true) => Some(super::SleepRefusal::KeptAwake),
+                // Unreadable: ask anyway.
+                Ok(false) | Err(_) => set_property("powerButton", 1)
+                    .inspect_err(|e| log::error!("asking powerd to sleep: {e:#}"))
+                    .err()
+                    .map(|_| super::SleepRefusal::Failed),
+            };
+            if let Some(refusal) = refusal {
+                log::info!("sleep refused: {refusal:?}");
+                let _ = tx.send(Event::SleepRefused(refusal));
+                waker.wake();
+            }
+        });
+        if let Err(e) = spawned {
+            log::error!("starting the sleep thread: {e}");
+            self.queue.push_back(Event::SleepRefused(super::SleepRefusal::Failed));
+        }
     }
     fn frontlight(&mut self) -> Option<Frontlight> {
         self.lights.reading(property("flIntensity"), property("currentAmberLevel"))
@@ -772,7 +803,7 @@ fn property(name: &str) -> Option<i32> {
 fn set_property(name: &str, value: u8) -> Result<()> {
     let status =
         std::process::Command::new("lipc-set-prop").args(["com.lab126.powerd", name, &value.to_string()]).status()?;
-    anyhow::ensure!(status.success(), "couldn't change front light");
+    anyhow::ensure!(status.success(), "couldn't set powerd's {name}");
     Ok(())
 }
 /// A `lipc-wait-event -m` child and the thread reading it.

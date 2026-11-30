@@ -292,6 +292,19 @@ pub enum Event {
     Turned(Orientation),
     /// Leave the app (window closed, or a signal on the device).
     Quit,
+    /// `Platform::request_sleep` didn't put the device to sleep.
+    SleepRefused(SleepRefusal),
+}
+
+/// Why the device didn't go to sleep when asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SleepRefusal {
+    /// Something keeps it awake (powerd's `preventScreenSaver`), so powerd
+    /// ignores the power button.
+    KeptAwake,
+    /// Asking failed (logged).
+    #[cfg_attr(not(feature = "kindle"), allow(dead_code))] // the simulator can't fail
+    Failed,
 }
 
 /// What a hardware button asks for.
@@ -414,6 +427,11 @@ pub trait Platform {
     /// Awake again.
     fn resume(&mut self) -> Result<()> {
         Ok(())
+    }
+    /// Puts the device to sleep as its power button would, without waiting:
+    /// `Event::Sleep` follows, or `Event::SleepRefused`.
+    fn request_sleep(&mut self) {
+        log::info!("sleep isn't simulated here");
     }
     /// Simulator shortcuts run only after the focused screen declines entry.
     fn unhandled_text_input(&mut self, _input: &TextInput, _repeat: bool) {}

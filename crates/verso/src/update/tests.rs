@@ -548,6 +548,7 @@ fn failures_restore_keep_awake_and_stage_nothing() {
     let state = b.download("0.3.0", CHARGED);
     assert!(matches!(state, DownloadState::Failed(DownloadError::Network(FetchError::Status(404)))), "{state:?}");
     assert_eq!(b.awake_changes(), [true, false]);
+    assert!(!b.updates.keeping_awake(), "the Sleep tile works again");
     assert!(!b.marker());
     assert!(b.staged().is_none());
     assert!(!b.root.path().join(STAGED_DIR).exists());

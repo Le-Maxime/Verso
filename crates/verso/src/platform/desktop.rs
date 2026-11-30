@@ -172,6 +172,19 @@ impl Platform for Desktop {
         Ok(())
     }
 
+    /// As the S key does; S wakes it. Developer → Keep awake refuses, as
+    /// powerd would.
+    fn request_sleep(&mut self) {
+        let sim = &mut self.sim;
+        if super::awake::kept_awake().unwrap_or(false) {
+            sim.events.push_back(Event::SleepRefused(super::SleepRefusal::KeptAwake));
+        } else if !sim.asleep {
+            sim.asleep = true;
+            sim.events.push_back(Event::Sleep);
+        }
+        sim.dirty = true;
+    }
+
     fn next_event(&mut self, timeout: Option<Duration>) -> Result<Option<Event>> {
         let deadline = timeout.map(|t| Instant::now() + t);
         // Even with a zero timeout, look at the window's events once.

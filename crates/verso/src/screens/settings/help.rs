@@ -1,7 +1,6 @@
 //! Settings → Help: run first-time setup again, and create a problem
 //! report (built on its own thread; a sheet says where it was saved).
-use std::sync::mpsc::{Receiver, TryRecvError};
-
+use crate::report::Building;
 use crate::screens::setup::SetupScreen;
 use crate::screens::{Action, EventCx};
 use crate::ui::gesture::Gesture;
@@ -15,7 +14,7 @@ use super::{Env, PageId};
 pub(super) struct HelpPage {
     env: Env,
     /// The report being built.
-    report: Option<Receiver<anyhow::Result<String>>>,
+    report: Option<Building>,
     sheet: Option<ReportSheet>,
 }
 
@@ -25,18 +24,7 @@ impl HelpPage {
     }
 
     fn start_report(&mut self) {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let data = self.env.store.root();
-        let waker = self.env.waker.clone();
-        self.report = Some(rx);
-        std::thread::Builder::new()
-            .name("verso-report".into())
-            .spawn(move || {
-                let res = crate::report::create_report(&data);
-                let _ = tx.send(res);
-                waker.wake();
-            })
-            .ok();
+        self.report = Some(Building::start(self.env.store.root(), self.env.waker.clone()));
     }
 }
 
@@ -95,12 +83,7 @@ impl Page for HelpPage {
     }
 
     fn on_background(&mut self, cx: &mut EventCx) {
-        let Some(rx) = &self.report else { return };
-        let result = match rx.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("the report thread ended")),
-        };
+        let Some(result) = self.report.as_ref().and_then(Building::finished) else { return };
         self.report = None;
         match result {
             Ok(filename) => self.sheet = Some(ReportSheet::new(cx.theme, cx.screen, filename)),
