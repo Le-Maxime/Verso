@@ -29,6 +29,11 @@ pub struct State {
     /// The last check that tried the network, whether or not it worked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attempted: Option<u64>,
+    /// The last time an automatic check set out to turn Wi-Fi on (Automatic
+    /// Wi-Fi), saved before knowing whether a network is in range. Without
+    /// it, a check that finds none would turn Wi-Fi on at every wake.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub woke_wifi: Option<u64>,
     /// Why the last attempt failed, in plain words. Cleared by a success.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,

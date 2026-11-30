@@ -315,18 +315,23 @@ fn automatic_wifi_turns_on_for_the_daily_check_only_when_due_with_enough_battery
     // Automatic Wi-Fi off: nothing turns Wi-Fi on.
     let b = bench_with(serve(MANIFEST, SIG), Some(Arc::new(Keeper::new(FakeRadio::new(true), false))));
     assert!(!b.updates.may_turn_on(None));
-    // No network in time: quiet unless asked, and never an attempt.
+    // No network in time: quiet unless asked, and never an attempt, but
+    // Wi-Fi isn't turned on for it again for a day.
     let radio = FakeRadio::new(false);
     let keeper = Arc::new(Keeper::new(radio.clone(), true));
     let b = bench_auto(serve(MANIFEST, SIG), &radio, &keeper);
     b.install("0.1.0", false, &[]);
     b.check_daily(None);
     assert_eq!((radio.calls(), b.updates.status().problem), (vec!["wifi true".to_owned()], None));
+    let tried = State { woke_wifi: Some(START), ..State::default() };
+    assert_eq!(b.saved(), tried);
+    assert!(!b.updates.lock().daily_due(START + DAILY_CHECK - 1));
+    assert!(b.updates.lock().daily_due(START + DAILY_CHECK));
     // Settings' check turns it on whatever the battery.
     b.check(true);
     assert_eq!(b.updates.status().problem, Some(CheckError::NoConnection));
     assert!(b.server.paths().is_empty());
-    assert_eq!(b.updates.status().state, State::default());
+    assert_eq!(b.updates.status().state, tried);
 }
 
 #[test]

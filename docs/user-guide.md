@@ -400,8 +400,9 @@ Verso checks `updates.verso-reader.app` (a mirror of the GitHub Releases) over
 HTTPS when it starts or the Kindle wakes, at most every 6 hours over Wi-Fi that
 is already on (**Settings → Device → Check automatically**), or on demand via
 **Check for updates**. With Automatic Wi-Fi a check also runs when Wi-Fi comes
-on for something else, and turns it on itself 24 hours after the last one (not
-below 20% battery, unless charging).
+on for something else. When Verso starts or the Kindle wakes a day after the
+last one, it turns Wi-Fi on itself, at most once a day (not below 20% battery,
+unless charging).
 
 - Every manifest is verified with a built-in **minisign** key before parsing,
   and every component by SHA-256. Downloads need at least 20% battery (or a

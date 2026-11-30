@@ -10,9 +10,10 @@
 //! In Automatic Wi-Fi mode, checks asked for in Settings, downloads and
 //! module installs hold Wi-Fi and wait for a network. Automatic checks run
 //! over Wi-Fi that's already connected, except the daily one: at start and
-//! wake, once [`DAILY_CHECK`] has passed, it turns Wi-Fi on itself (with
-//! enough battery). Wi-Fi joining a network for something else runs a check
-//! that's due (`check_on_connect`).
+//! wake, once [`DAILY_CHECK`] has passed since a successful check and since
+//! it last did this, it turns Wi-Fi on itself (with enough battery). Wi-Fi
+//! joining a network for something else runs a check that's due
+//! (`check_on_connect`).
 pub mod download;
 pub mod whats_new;
 
@@ -350,10 +351,11 @@ impl Inner {
     }
 
     /// Whether an automatic check may turn Wi-Fi on for itself: due, and
-    /// no successful check in the last [`DAILY_CHECK`].
+    /// in the last [`DAILY_CHECK`] neither a successful check nor another
+    /// try that turned it on, however that one ended.
     fn daily_due(&self, now: u64) -> bool {
-        let recent = self.state.checked.is_some_and(|t| t <= now && now - t < DAILY_CHECK);
-        self.auto_due(now) && !recent
+        let recent = |time: Option<u64>| time.is_some_and(|t| t <= now && now - t < DAILY_CHECK);
+        self.auto_due(now) && !recent(self.state.checked) && !recent(self.state.woke_wifi)
     }
 }
 
@@ -611,7 +613,16 @@ impl Updates {
                 log::debug!("update check: not due");
                 return false;
             }
-            if inner.manual || daily && inner.daily_due(now) { Reach::TurnOn } else { Reach::Connected }
+            if inner.manual {
+                Reach::TurnOn
+            } else if daily && inner.daily_due(now) {
+                // Saved first: a sleep or a crash while waiting counts too.
+                inner.state.woke_wifi = Some(now);
+                self.save(&inner.state);
+                Reach::TurnOn
+            } else {
+                Reach::Connected
+            }
         };
         let started = Instant::now();
         // Kept until the check is done.
