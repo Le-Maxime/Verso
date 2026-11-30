@@ -1050,7 +1050,7 @@ runs_are "0.1.0 0.1.0 0.1.0"
 installed_is 1
 no_update_state
 ui_restored_once
-[ "$(tr '\n' ' ' <"${W}/protocol")" = "2 2 " ] || fail "protocol told: $(cat "${W}/protocol")"
+[ "$(tr '\n' ' ' <"${W}/protocol")" = "3 3 " ] || fail "protocol told: $(cat "${W}/protocol")"
 grep -q "restarting Verso" "${R}/verso/verso.log" || fail "no 'restarting' line in the log"
 
 begin "restart doesn't loop"

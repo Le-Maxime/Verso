@@ -410,6 +410,8 @@ impl Shared {
 /// thread starts with the first call that asks for anything.
 pub struct Keeper {
     shared: Arc<Shared>,
+    /// False under a launcher too old for Automatic mode (`without_auto`).
+    auto_available: bool,
     thread: Mutex<Option<JoinHandle<()>>>,
     /// Holds for things that run until stopped (`keep`), by reason.
     kept: Mutex<BTreeMap<&'static str, Hold>>,
@@ -424,7 +426,25 @@ impl Keeper {
             waker: Mutex::new(None),
             marker: None,
         };
-        Self { shared: Arc::new(shared), thread: Mutex::new(None), kept: Mutex::new(BTreeMap::new()) }
+        Self {
+            shared: Arc::new(shared),
+            auto_available: true,
+            thread: Mutex::new(None),
+            kept: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// Stays in manual mode whatever the setting says (see
+    /// [`super::auto_available`]). Before anything else is asked of it.
+    pub fn without_auto(mut self) -> Self {
+        Arc::get_mut(&mut self.shared).expect("the keeper hasn't started").core.get_mut().unwrap().auto = false;
+        self.auto_available = false;
+        self
+    }
+
+    /// Whether Automatic mode can be switched on.
+    pub fn auto_available(&self) -> bool {
+        self.auto_available
     }
 
     /// Notes the launch state at `path` before the first switch in Automatic
@@ -510,6 +530,7 @@ impl Keeper {
 
     /// Turns Automatic mode on or off; Wi-Fi as it is becomes the reader's.
     pub fn set_auto(&self, auto: bool) {
+        let auto = auto && self.auto_available;
         log::info!("Wi-Fi: Automatic mode {}", if auto { "on" } else { "off" });
         self.change(|core, now| core.set_auto(auto, now));
     }

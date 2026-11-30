@@ -675,7 +675,13 @@ impl Store {
                 let radio = std::sync::Arc::new(crate::platform::wifi::DeviceRadio);
                 let marker = crate::platform::storage::paths().temp.join(crate::platform::wifi::RESTORE_MARKER);
                 let keeper = crate::platform::wifi::Keeper::new(radio, self.settings().wifi_auto);
-                std::sync::Arc::new(keeper.with_restore_marker(marker))
+                let mut keeper = keeper.with_restore_marker(marker);
+                let protocol = verso_update::launcher::protocol();
+                if !crate::platform::wifi::auto_available(protocol) {
+                    log::info!("Wi-Fi: no Automatic mode under launcher protocol {protocol}");
+                    keeper = keeper.without_auto();
+                }
+                std::sync::Arc::new(keeper)
             })
             .clone()
     }

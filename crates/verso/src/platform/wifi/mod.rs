@@ -52,6 +52,17 @@ impl Radio for DeviceRadio {
     }
 }
 
+/// Whether Automatic Wi-Fi may run under the launcher that said
+/// `protocol`. One older than 3 never reads the restore marker, so Wi-Fi
+/// would stay as Automatic mode left it, and the next launch would apply the
+/// marker over whatever was chosen since. That happens after every update
+/// installed from inside such a version, because the old launcher keeps
+/// running and starts the new Verso. 0 is no launcher at all (the
+/// simulator, a start by hand).
+pub fn auto_available(protocol: u32) -> bool {
+    protocol == 0 || protocol >= 3
+}
+
 /// The launcher restores Wi-Fi from this marker, in the device's marker
 /// folder (/tmp on the Kindle); dist/kindle/verso/verso.sh has the same name.
 pub const RESTORE_MARKER: &str = "verso-wifi-restore";

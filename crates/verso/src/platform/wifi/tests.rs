@@ -211,6 +211,22 @@ impl Radio for FakeRadio {
 }
 
 #[test]
+fn an_old_launcher_gets_no_automatic_mode() {
+    // beta.16 and before say 2 or less and don't restore Wi-Fi.
+    assert_eq!([0, 1, 2, 3].map(super::auto_available), [true, false, false, true]);
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join(super::RESTORE_MARKER);
+    let radio = FakeRadio::new(true);
+    let keeper = Keeper::new(radio.clone(), true).with_restore_marker(marker.clone()).without_auto();
+    keeper.set_auto(true);
+    assert!(!keeper.auto());
+    keeper.set_manual(true);
+    assert!(keeper.wait_idle(Duration::from_secs(5)));
+    assert_eq!(radio.calls(), ["wifi true"]);
+    assert!(!marker.exists(), "nothing left for a later launch to apply");
+}
+
+#[test]
 fn wait_connected_times_out() {
     let radio = Arc::new(FakeRadio::default());
     let keeper = Keeper::new(radio.clone(), true);

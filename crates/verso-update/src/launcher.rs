@@ -17,7 +17,8 @@ use std::path::Path;
 ///
 /// 1: [`EXIT_INSTALL`], [`EXIT_GO_BACK`], [`STARTED_ENV`], trial and rollback.
 /// 2: [`EXIT_RESTART`].
-pub const PROTOCOL: u32 = 2;
+/// 3: puts Wi-Fi back from the restore marker on exit.
+pub const PROTOCOL: u32 = 3;
 pub const PROTOCOL_ENV: &str = "VERSO_LAUNCHER_PROTOCOL";
 /// The file to create once this version has shown that it works; set only
 /// by a launcher that checks it.

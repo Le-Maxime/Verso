@@ -444,6 +444,8 @@ impl SystemSettings {
         let wifi = wifi_status.enabled();
         let mut wifi_toggle = Toggle::new(wifi_switch_on(&wifi_status));
         wifi_toggle.enabled = wifi.is_some();
+        let mut wifi_auto_toggle = Toggle::new(wifi_status.auto);
+        wifi_auto_toggle.enabled = keeper.auto_available();
         let updates = store.updates();
         let update_status = updates.status();
         let go_back = updates.previous();
@@ -502,7 +504,7 @@ impl SystemSettings {
             wifi_status,
             wifi,
             wifi_toggle,
-            wifi_auto_toggle: Toggle::new(wifi_status.auto),
+            wifi_auto_toggle,
             wifi_pending: None,
             transfer: Button::new("Wi-Fi transfer", ButtonKind::Secondary),
             ssh,
@@ -988,6 +990,7 @@ impl SystemSettings {
         self.wifi_toggle.on = self.wifi_pending.unwrap_or(wifi_switch_on(&status));
         self.wifi_toggle.enabled = self.wifi.is_some();
         self.wifi_auto_toggle.on = status.auto;
+        self.wifi_auto_toggle.enabled = self.store.wifi().auto_available();
         if self.wifi != was {
             self.read_ssh();
             self.ssh_recheck_until = self.ssh_read_at + SSH_RECHECK_FOR;
@@ -1110,7 +1113,12 @@ impl SystemSettings {
         // The button clear of the switch above it, and of its touch area.
         note_beside(cx, &mut col, self.wifi_note(), &mut self.transfer, transfer_w, t.mm(2.5));
         col.gap(t);
-        let auto = ("Automatic Wi-Fi", "Turns Wi-Fi on when something needs it and off 3 minutes later.");
+        let auto_note = if self.wifi_auto_toggle.enabled {
+            "Turns Wi-Fi on when something needs it and off 3 minutes later."
+        } else {
+            "Starts the next time you open Verso."
+        };
+        let auto = ("Automatic Wi-Fi", auto_note);
         col.y = switch_row(cx, &mut self.wifi_auto_toggle, auto, col.x, col.y, col.w) - t.mm(SECTION_GAP_MM);
         // Updates below in portrait (when up to date), or heading the right column in landscape.
         if !portrait {

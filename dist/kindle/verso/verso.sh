@@ -193,7 +193,7 @@ WATCHER=""
 export VERSO_LAUNCHER_PID=$$
 export VERSO_SYSTEM_ACK="${TMP}/verso-system-$$"
 # What this launcher understands (crates/verso-update/src/launcher.rs).
-export VERSO_LAUNCHER_PROTOCOL=2
+export VERSO_LAUNCHER_PROTOCOL=3
 export VERSO_STARTED_MARKER="${STARTED}"
 
 # Only the launcher changes the UI's running state. Versions up to
