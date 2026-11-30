@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Simulator screenshots of Settings → Downloads (portrait): the list with one
+"""Simulator screenshots of Settings → Updates & downloads → Downloads (portrait): the list with one
 module installed and one available, the install sheet for a font pack, and
 "Update Verso first" while a newer release is out.
 

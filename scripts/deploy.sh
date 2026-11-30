@@ -88,7 +88,7 @@ fi
 # Book fonts and their licence, separate from crengine data.
 ssh "$HOST" "mkdir -p $APP/fonts"
 tar -C "$STAGE/fonts" --owner=0 --group=0 -cf - . | ssh "$HOST" "tar -xf - -C $APP/fonts"
-# The font packs a release offers in Settings → Downloads, only when they changed.
+# The font packs a release offers in Settings → Updates & downloads → Downloads, only when they changed.
 for pack in serif sans; do
     if [ "$(device_hash_of "fonts-$pack")" != "$(hash_of "fonts-$pack")" ]; then
         echo "==> copying the $pack font pack"

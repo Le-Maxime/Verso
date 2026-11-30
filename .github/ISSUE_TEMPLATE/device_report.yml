@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for testing Verso on another Kindle! Please run through the checks below and attach a redacted problem report from **Settings → Advanced → Create problem report** (or **KUAL → Verso → Create problem report** if using KUAL; saved in `verso/reports/`).
+        Thanks for testing Verso on another Kindle! Please run through the checks below and attach a redacted problem report from **Settings → Help → Create problem report** (or **KUAL → Verso → Create problem report** if using KUAL; saved in `verso/reports/`).
 
   - type: input
     id: device

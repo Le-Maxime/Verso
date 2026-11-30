@@ -100,7 +100,7 @@ impl Module {
     }
 }
 
-/// What Settings → Downloads offers for a module.
+/// What Settings → Updates & downloads → Downloads offers for a module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModuleState {
     /// Installed (at any hash): Remove.

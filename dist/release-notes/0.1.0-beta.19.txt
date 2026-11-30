@@ -9,3 +9,26 @@ Nineteenth closed beta of Verso.
   pressing a page button doesn't also tap the page.
 - Known issue on the Voyage: the Kindle's title bar clock draws over Verso
   once a minute.
+- Settings is now a list of eight pages instead of tabs: Reading, Display,
+  Library, Dictionaries & translation, Wi-Fi & transfer, Updates & downloads,
+  Help and Advanced. Each row shows its current values. The magnifier at the
+  top finds any setting by name.
+- Things moved: Sleep screen is now under Display. Automatic Wi-Fi and Wi-Fi
+  transfer are under Wi-Fi & transfer. Check for updates, What's new, Go back
+  and Downloads are under Updates & downloads. Create problem report and Run
+  setup again are under Help. Dictionaries and Translate are under
+  Dictionaries & translation.
+- You can now choose the tiles in the Top Drawer and put them in order, in
+  Settings → Display → Top Drawer. New tiles: Sleep (like the power button),
+  Exit and Report (saves a problem report). Settings stays last, and Reset
+  to default brings back the usual set.
+- Sleep pictures have a new Background choice in Settings → Display → Sleep
+  screen: Transparent (the default), White or Black. With Transparent, the
+  screen you left shows through a PNG's transparent parts and the bars of a
+  picture that fits. Your pictures are prepared again once after updating.
+
+## Fixed
+- Fixed the Oasis 3 drawing Verso upside down from the start when the Kindle
+  had been turned before you opened it.
+- Fixed the Kindle's title bar clock drawing over Verso every minute on the
+  Paperwhite 2 and Basic (2014).
