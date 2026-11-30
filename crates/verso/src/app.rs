@@ -22,7 +22,7 @@ use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDra
 use crate::screens::untested::UntestedSheet;
 use crate::screens::update::{RollbackSheet, WhatsNewSheet};
 use crate::screens::{Action, EventCx, RelayoutState, Screen, SleepArt, TopDrawerBookAction};
-use crate::store::Store;
+use crate::store::{SleepBackground, Store};
 use crate::ui::damage::{self, FrameDiff};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK2, PAPER, Theme};
@@ -1080,16 +1080,34 @@ impl App {
         // on the panel (`Landscape`) or upside down (`LandscapeFlipped`).
         let (cover_w, cover_h) = self.orientation.screen_size(self.canvas.width(), self.canvas.height());
         let art = self.stack.iter_mut().rev().find_map(|s| s.sleep_art(cover_w, cover_h));
-        self.canvas.fill(PAPER);
         let bounds = self.canvas.bounds();
         match art {
+            Some(SleepArt::Picture(picture, background)) => {
+                // White and black as the panel shows them. Transparent keeps
+                // the awake frame, still on the canvas, under the picture.
+                let flip = if self.canvas.is_dark() { 0xff } else { 0 };
+                match background {
+                    SleepBackground::Transparent => {}
+                    SleepBackground::White => self.canvas.fill(0xff ^ flip),
+                    SleepBackground::Black => self.canvas.fill(flip),
+                }
+                let picture = if self.orientation.is_landscape() { picture.rotate90() } else { picture };
+                picture.draw(&mut self.canvas, bounds);
+            }
             Some(SleepArt::Cover(cover)) => {
+                self.canvas.fill(PAPER);
                 // Canvas pixel (x, y) shows cover pixel (y, w - 1 - x).
                 let cover = if self.orientation.is_landscape() { cover.rotate90() } else { cover };
                 cover.blit(&mut self.canvas, bounds);
             }
-            Some(SleepArt::Title { title, authors }) => self.draw_sleep_title(&title, &authors),
-            None => self.draw_sleep_title("Verso", ""),
+            Some(SleepArt::Title { title, authors }) => {
+                self.canvas.fill(PAPER);
+                self.draw_sleep_title(&title, &authors);
+            }
+            None => {
+                self.canvas.fill(PAPER);
+                self.draw_sleep_title("Verso", "");
+            }
         }
         self.diff.mark_canvas_as_baseline();
     }
@@ -1673,6 +1691,43 @@ mod tests {
         let pixels = coverless.canvas.gray_data();
         assert_eq!(pixels[0], PAPER);
         assert!(pixels.iter().any(|&p| p < 0x80), "the title is drawn");
+    }
+    #[test]
+    fn sleep_pictures_show_their_background_through_see_through_pixels() {
+        struct Pictured(SleepBackground);
+        impl Screen for Pictured {
+            fn draw(&mut self, _: &mut DrawCx) {}
+            fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
+                Action::None
+            }
+            fn sleep_art(&mut self, width: u32, height: u32) -> Option<SleepArt> {
+                // Pixel 0 see-through, pixel 1 half a 100 gray (50 on black), the rest opaque 100.
+                let mut image = image::GrayImage::from_pixel(width, height, image::Luma([100]));
+                let mut alpha = image::GrayImage::from_pixel(width, height, image::Luma([255]));
+                image.as_mut()[..2].copy_from_slice(&[0, 50]);
+                alpha.as_mut()[..2].copy_from_slice(&[0, 128]);
+                let image = crate::library::covers::CoverImage::Gray(image);
+                Some(SleepArt::Picture(crate::library::sleep::Picture { image, alpha: Some(alpha) }, self.0))
+            }
+        }
+        let info =
+            DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        // What the panel shows at pixels 0, 1 and 2, over an awake frame of 200.
+        for (background, dark, panel) in [
+            (SleepBackground::Transparent, false, [200, 150, 100]),
+            (SleepBackground::Transparent, true, [55, 77, 100]),
+            (SleepBackground::White, false, [255, 177, 100]),
+            (SleepBackground::White, true, [255, 177, 100]),
+            (SleepBackground::Black, true, [0, 50, 100]),
+        ] {
+            let mut app = App::new(&info, Theme::for_dpi(150), Box::new(Pictured(background)));
+            app.canvas.fill(200);
+            app.canvas.set_dark(dark);
+            app.draw_sleep_screen();
+            let flip = if dark { 0xff } else { 0 };
+            let shown: Vec<u8> = app.canvas.gray_data()[..3].iter().map(|&p| p ^ flip).collect();
+            assert_eq!(shown, panel, "{background:?} dark {dark}");
+        }
     }
     #[test]
     fn landscape_sleep_cover_is_drawn_turned_so_it_stands_upright() {

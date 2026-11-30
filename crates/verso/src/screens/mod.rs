@@ -254,10 +254,11 @@ pub trait Screen {
     fn after_sleep_present(&mut self) {}
 }
 
-/// The sleep screen: the book's cover, or its title and authors when it has
-/// no cover that decodes.
+/// The sleep screen: the book's cover, a sleep picture over its background,
+/// or the book's title and authors when it has no cover that decodes.
 pub enum SleepArt {
     Cover(crate::library::covers::CoverImage),
+    Picture(crate::library::sleep::Picture, crate::store::SleepBackground),
     Title { title: String, authors: String },
 }
 

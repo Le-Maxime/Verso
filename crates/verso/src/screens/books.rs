@@ -2923,7 +2923,8 @@ impl Books {
     /// The next sleep picture, or none (no ready pictures, or the one chosen
     /// doesn't load). In order, its name is saved once it's on the panel,
     /// also when it doesn't load, so the next sleep moves past it.
-    fn sleep_picture(&mut self, width: u32, height: u32, order: SleepOrder) -> Option<SleepArt> {
+    fn sleep_picture(&mut self, width: u32, height: u32, settings: &crate::store::Settings) -> Option<SleepArt> {
+        let order = settings.sleep_order;
         let pictures = self.library.sleep_pictures();
         let last = match order {
             SleepOrder::InOrder => std::fs::read_to_string(self.store.sleep_cache_dir().join(sleep::LAST)).ok(),
@@ -2934,7 +2935,7 @@ impl Books {
             self.sleep_shown = Some(ready.name.clone());
         }
         match sleep::load(&ready.path, width, height, self.store.color_mode()) {
-            Ok(image) => Some(SleepArt::Cover(image)),
+            Ok(picture) => Some(SleepArt::Picture(picture, settings.sleep_background)),
             Err(e) => {
                 log::warn!("sleep picture unavailable: {e:#}");
                 None
@@ -3932,7 +3933,7 @@ impl Screen for Books {
             SleepShow::Pictures => true,
             SleepShow::CoverWhileReading => self.reader.is_none(),
         };
-        if picture && let Some(art) = self.sleep_picture(width, height, settings.sleep_order) {
+        if picture && let Some(art) = self.sleep_picture(width, height, &settings) {
             return Some(art);
         }
         self.sleep_cover(width, height)
@@ -5703,11 +5704,14 @@ mod tests {
         std::fs::write(cache.join("bad.png"), "not a png")?;
         let bad = Ready { name: "bad.png".into(), path: cache.join("bad.png") };
         let shown = |books: &mut Books| match books.sleep_art(600, 800) {
-            Some(SleepArt::Cover(covers::CoverImage::Gray(img))) => match img.as_raw()[..] {
-                [7, ..] if img.as_raw().iter().all(|&p| p == 7) => "a",
-                [9, ..] if img.as_raw().iter().all(|&p| p == 9) => "b",
-                _ => "cover",
-            },
+            Some(SleepArt::Picture(sleep::Picture { image: covers::CoverImage::Gray(img), alpha: None }, _)) => {
+                match img.as_raw()[..] {
+                    [7, ..] if img.as_raw().iter().all(|&p| p == 7) => "a",
+                    [9, ..] if img.as_raw().iter().all(|&p| p == 9) => "b",
+                    _ => "picture",
+                }
+            }
+            Some(SleepArt::Picture(..)) => "picture",
             Some(SleepArt::Cover(_)) => "cover",
             Some(SleepArt::Title { .. }) => "title",
             None => "Verso",

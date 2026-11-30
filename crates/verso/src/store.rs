@@ -122,6 +122,8 @@ pub struct Settings {
     pub sleep_order: SleepOrder,
     /// How sleep pictures meet the screen's shape.
     pub sleep_fit: SleepFit,
+    /// What shows through a sleep picture's see-through pixels.
+    pub sleep_background: SleepBackground,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -162,6 +164,7 @@ impl Default for Settings {
             sleep_show: SleepShow::default(),
             sleep_order: SleepOrder::default(),
             sleep_fit: SleepFit::default(),
+            sleep_background: SleepBackground::default(),
         }
     }
 }
@@ -211,8 +214,18 @@ pub enum SleepFit {
     /// Scaled to cover the screen and cropped centred.
     #[default]
     Fill,
-    /// The whole picture, centred on black.
+    /// The whole picture, centred; the bars show the background.
     Fit,
+}
+/// What shows through a sleep picture's see-through pixels and Fit's bars.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SleepBackground {
+    /// The screen as it was before sleep.
+    #[default]
+    Transparent,
+    White,
+    Black,
 }
 /// What a folder tile in Collections shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1248,8 +1261,8 @@ mod tests {
         assert_eq!(settings.folder_preview, FolderPreview::Stack);
         assert!(settings.koreader_progress, "KOReader progress is on by default, in existing files too");
         assert_eq!(
-            (settings.sleep_show, settings.sleep_order, settings.sleep_fit),
-            (SleepShow::BookCover, SleepOrder::Shuffle, SleepFit::Fill)
+            (settings.sleep_show, settings.sleep_order, settings.sleep_fit, settings.sleep_background),
+            (SleepShow::BookCover, SleepOrder::Shuffle, SleepFit::Fill, SleepBackground::Transparent)
         );
         // Covers is disabled: a saved choice reads as Stack.
         let mut covers: Settings = serde_json::from_str(r#"{"folder_preview":"covers"}"#)?;

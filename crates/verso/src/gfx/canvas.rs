@@ -685,6 +685,46 @@ impl Canvas {
         }
     }
 
+    /// Draws a picture over the canvas: `src` holds its colours already on
+    /// black (`channels` 1 for gray, 3 for RGB, `stride` pixels per row) and
+    /// `alpha` how much of each pixel is the picture. Blended as the panel
+    /// shows it, pre-flipped when `self.dark` is true, like the other
+    /// pictures.
+    pub fn blend_picture(&mut self, rect: Rect, src: &[u8], channels: usize, alpha: &[u8], stride: usize) {
+        let Some(r) = rect.intersect(&self.bounds()) else { return };
+        let flip = if self.dark { 0xff } else { 0 };
+        let over = |c: u8, under: u8, a: u8| {
+            let under = (under ^ flip) as u32 * (255 - a as u32);
+            ((c as u32 + (under + 127) / 255).min(255) as u8) ^ flip
+        };
+        let n = r.w as usize;
+        for y in r.y..r.bottom() {
+            let s = (y - rect.y) as usize * stride + (r.x - rect.x) as usize;
+            let d = y as usize * self.width as usize + r.x as usize;
+            let (src, alpha) = (&src[s * channels..(s + n) * channels], &alpha[s..s + n]);
+            let gray = |i: usize| match channels {
+                1 => src[i],
+                _ => luma(src[3 * i], src[3 * i + 1], src[3 * i + 2]),
+            };
+            match &mut self.pixels {
+                Pixels::Gray(p) => {
+                    for (i, out) in p[d..d + n].iter_mut().enumerate() {
+                        *out = over(gray(i), *out, alpha[i]);
+                    }
+                }
+                Pixels::Rgba(p) => {
+                    for (i, px) in p[d * 4..(d + n) * 4].as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                        for k in 0..3 {
+                            let c = if channels == 1 { src[i] } else { src[3 * i + k] };
+                            px[k] = over(c, px[k], alpha[i]);
+                        }
+                        px[3] = 255;
+                    }
+                }
+            }
+        }
+    }
+
     /// Copies an RGBA image (`stride` pixels per row, alpha ignored) onto
     /// the canvas, with its top-left corner at the top-left of `rect`. A
     /// gray canvas keeps each pixel's brightness.

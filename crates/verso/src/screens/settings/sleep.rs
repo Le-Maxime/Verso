@@ -1,10 +1,11 @@
 //! Settings → Display → Sleep screen: what the sleep screen shows, in what
-//! order and how pictures fit, with the pictures ready and skipped.
+//! order, how pictures fit and what shows through them, with the pictures
+//! ready and skipped.
 use std::sync::Arc;
 
 use crate::library::sleep;
 use crate::screens::{Action, EventCx};
-use crate::store::{Settings, SleepFit, SleepOrder, SleepShow, Store};
+use crate::store::{Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, Store};
 
 use super::PageId;
 use super::model::{Page, Row, RowEvent, RowId, Section};
@@ -16,6 +17,11 @@ const SLEEP_SHOWS: [(SleepShow, &str); 3] = [
 ];
 const SLEEP_ORDERS: [(SleepOrder, &str); 2] = [(SleepOrder::Shuffle, "Shuffle"), (SleepOrder::InOrder, "In order")];
 const SLEEP_FITS: [(SleepFit, &str); 2] = [(SleepFit::Fill, "Fill"), (SleepFit::Fit, "Fit")];
+const SLEEP_BACKGROUNDS: [(SleepBackground, &str); 3] = [
+    (SleepBackground::Transparent, "Transparent"),
+    (SleepBackground::White, "White"),
+    (SleepBackground::Black, "Black"),
+];
 
 /// Display's Sleep screen row: what Show is set to.
 pub(super) fn sleep_summary(s: &Settings) -> &'static str {
@@ -28,8 +34,8 @@ const SLEEP_FOLDER_NOTE: &str =
     "Put PNG or JPEG pictures in verso/sleep over USB, or with Wi-Fi transfer → Files → Sleep pictures.";
 
 /// What the sleep screen shows: Show, with a note on the book cover or on
-/// the pictures ready and skipped and where to put them, then Order and
-/// Fit, which are disabled for Book cover.
+/// the pictures ready and skipped and where to put them, then Order, Fit
+/// and Background, which are disabled for Book cover.
 pub(super) struct SleepPage {
     store: Store,
     /// The library worker's latest pass, for the note's counts.
@@ -70,6 +76,16 @@ impl Page for SleepPage {
                     .search("Sleep picture fit")
                     .keywords(&["screensaver", "crop", "scale"])
                     .enabled(!cover),
+                Row::choice(
+                    "background",
+                    "Background",
+                    names(&SLEEP_BACKGROUNDS),
+                    Some(choice_index(&SLEEP_BACKGROUNDS, s.sleep_background)),
+                )
+                .search("Sleep picture background")
+                .keywords(&["screensaver", "transparent", "overlay", "white", "black"])
+                .note("Shows through transparent parts of pictures and Fit’s bars. Transparent shows the screen you left.")
+                .enabled(!cover),
             ]),
         ]
     }
@@ -81,6 +97,7 @@ impl Page for SleepPage {
             "show" => s.sleep_show = SLEEP_SHOWS[i].0,
             "order" => s.sleep_order = SLEEP_ORDERS[i].0,
             "fit" => s.sleep_fit = SLEEP_FITS[i].0,
+            "background" => s.sleep_background = SLEEP_BACKGROUNDS[i].0,
             _ => {}
         };
         if super::save(&self.store, cx, "sleep screen", change)
@@ -141,8 +158,8 @@ mod tests {
         let sections = page.sections();
         let show = &sections[0].rows[0];
         let Kind::Choice { selected, .. } = show.kind else { panic!("Show is a choice") };
-        let (order, fit) = (&sections[1].rows[0], &sections[1].rows[1]);
-        assert_eq!(order.enabled, fit.enabled);
+        let [order, fit, background] = &sections[1].rows[..] else { panic!("Order, Fit and Background") };
+        assert_eq!((order.enabled, background.enabled), (fit.enabled, fit.enabled));
         (selected, order.enabled, show.note.clone().unwrap())
     }
 
@@ -170,6 +187,9 @@ mod tests {
         let order = page.control("order").columns(2, 0)[1];
         tap(&mut page, &t, screen, order);
         assert_eq!((store.settings().sleep_fit, store.settings().sleep_order), (SleepFit::Fit, SleepOrder::InOrder));
+        let black = page.control("background").columns(3, 0)[2];
+        tap(&mut page, &t, screen, black);
+        assert_eq!(store.settings().sleep_background, SleepBackground::Black);
         assert_eq!(sleep_note(1, 2), format!("1 picture ready, 2 skipped. {SLEEP_FOLDER_NOTE}"));
     }
 }
