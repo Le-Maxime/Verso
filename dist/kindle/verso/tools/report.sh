@@ -650,7 +650,7 @@ do_report() {
         printf '%s\n' \
             'Verso problem report - format 1' \
             "Created: $(date '+%Y-%m-%d %H:%M:%S %z') (log times are UTC)" \
-            'Review this file before sharing. Book paths under your library folders have been replaced with <book N>.'
+            'Review this file before sharing. Book paths under your library folders have been replaced with <book N>; local network addresses are kept.'
 
         printf '\n== Sessions (newest last) ==\n'
         session_lines | redact_stream

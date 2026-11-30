@@ -3,11 +3,16 @@
 //! more wait in the listen backlog. Stopping closes every connection, which
 //! wakes any read or write in progress, and joins every thread before it
 //! returns, so whatever a handler was writing is cleaned up by then.
+//!
+//! It logs the first connection from each address, how every large upload
+//! or download ended, and on stop how many requests it served: whether a
+//! browser reached the Kindle at all is the first question a report about
+//! Wi-Fi transfer asks.
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -27,6 +32,8 @@ const STACK: usize = 256 * 1024;
 /// What's left of a body nobody read is read and dropped up to this size,
 /// so the connection can serve the next request; beyond it, it's closed.
 const DRAIN: u64 = 64 * 1024;
+/// Uploads and downloads larger than this are logged with how they ended.
+const LOGGED_TRANSFER: u64 = 1024 * 1024;
 
 /// Answers requests. Runs on connection threads.
 pub trait Handler: Send + Sync + 'static {
@@ -62,6 +69,16 @@ struct Shared {
     /// Called when `in_flight` drops to 0 so the UI loop can re-arm its idle timer.
     on_idle: Option<Box<dyn Fn() + Send + Sync>>,
     timeouts: Timeouts,
+    stats: Mutex<Stats>,
+}
+
+/// What the server saw, for the log line on stop.
+#[derive(Default)]
+struct Stats {
+    connections: usize,
+    requests: usize,
+    /// Each client address, in the order first seen.
+    clients: Vec<IpAddr>,
 }
 
 #[derive(Default)]
@@ -79,6 +96,10 @@ impl Shared {
 
     fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
+    }
+
+    fn stats(&self) -> MutexGuard<'_, Stats> {
+        self.stats.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -127,6 +148,7 @@ impl Server {
             last_activity: Mutex::new(Instant::now()),
             on_idle,
             timeouts,
+            stats: Mutex::default(),
         });
         let accept = {
             let (shared, listener) = (shared.clone(), listener.clone());
@@ -173,7 +195,15 @@ impl Server {
         for thread in threads {
             let _ = thread.join();
         }
-        log::info!("web app: stopped in {:?} ({count} connection thread(s) joined)", started.elapsed());
+        let stats = self.shared.stats();
+        let clients = stats.clients.iter().map(IpAddr::to_string).collect::<Vec<_>>();
+        log::info!(
+            "web app: stopped in {:?}: {} request(s) on {} connection(s) from {} ({count} thread(s) joined)",
+            started.elapsed(),
+            stats.requests,
+            stats.connections,
+            if clients.is_empty() { "no device".to_owned() } else { clients.join(", ") },
+        );
     }
 }
 
@@ -194,7 +224,7 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, handler: &Arc<dyn H
         if shared.cancelled() {
             return;
         }
-        let (stream, _) = match listener.accept() {
+        let (stream, peer) = match listener.accept() {
             Ok(accepted) => accepted,
             Err(_) if shared.cancelled() => return,
             Err(e) => {
@@ -206,6 +236,15 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, handler: &Arc<dyn H
         };
         if shared.cancelled() {
             return;
+        }
+        let client = peer.ip();
+        {
+            let mut stats = shared.stats();
+            stats.connections += 1;
+            if !stats.clients.contains(&client) {
+                stats.clients.push(client);
+                log::info!("web app: first connection from {client}");
+            }
         }
         let ready = stream
             .set_read_timeout(Some(SOCKET_TIMEOUT))
@@ -227,7 +266,7 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, handler: &Arc<dyn H
         let spawned = {
             let (shared, handler) = (shared.clone(), handler.clone());
             std::thread::Builder::new().name("web-conn".into()).stack_size(STACK).spawn(move || {
-                serve(stream, &shared, &*handler);
+                serve(stream, client, &shared, &*handler);
                 shared.conns().open.remove(&id);
                 shared.changed.notify_all();
             })
@@ -244,13 +283,14 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, handler: &Arc<dyn H
 
 /// Serves requests on one connection until it closes, goes quiet or the
 /// server stops.
-fn serve(stream: TcpStream, shared: &Shared, handler: &dyn Handler) {
+fn serve(stream: TcpStream, client: IpAddr, shared: &Shared, handler: &dyn Handler) {
     let mut conn = Conn::new(stream, shared.cancel.clone(), shared.timeouts.stall);
     loop {
         let request = match conn.read_head(shared.timeouts.keep_alive) {
             Ok(request) => request,
             Err(HeadError::Closed) => return,
             Err(HeadError::Status(status, why)) => {
+                shared.stats().requests += 1;
                 log::debug!("web app: refused a request: {status} {why}");
                 let _active = Active::begin(shared);
                 let mut response = Response::text(status, why);
@@ -260,16 +300,52 @@ fn serve(stream: TcpStream, shared: &Shared, handler: &dyn Handler) {
                 return;
             }
         };
+        shared.stats().requests += 1;
         let active = Active::begin(shared);
+        let started = Instant::now();
         let mut body = conn.body(request.content_length, request.expect_continue);
         let mut response = handler.handle(&request, &mut body);
         log::debug!("web app: {:?} {} → {}", request.method, request.path, response.status);
+        let received = request.content_length - body.remaining();
+        let failure = body.failure().map(str::to_owned);
         // An unread body is dropped if it's small; a broken one ends the connection.
         let finished = !body.failed() && (body.remaining() == 0 || body.skip(DRAIN).unwrap_or(false));
         let broken = body.failed();
         let keep_alive = request.keep_alive && finished && !shared.cancelled();
+        let sending = response.body.len();
         let sent = conn.respond(&mut response, keep_alive);
         drop(active);
+        if request.content_length > LOGGED_TRANSFER {
+            log::info!(
+                "web app: {} {} from {client}: {}, received {}{}",
+                request.method.name(),
+                request.path,
+                response.status,
+                progress(received, request.content_length, started.elapsed()),
+                // Stopping shuts the socket down, which reads as the client closing.
+                failure.map_or_else(String::new, |why| if shared.cancelled() {
+                    " (Wi-Fi transfer stopped on the Kindle)".to_owned()
+                } else {
+                    format!(" ({why})")
+                }),
+            );
+        }
+        if sending > LOGGED_TRANSFER {
+            log::info!(
+                "web app: {} {} from {client}: {}, {}",
+                request.method.name(),
+                request.path,
+                response.status,
+                match &sent {
+                    Ok(()) => format!("sent {}", progress(sending, sending, started.elapsed())),
+                    Err(e) => format!(
+                        "sending {:.1} MB stopped after {:.1} s ({e})",
+                        sending as f64 / 1e6,
+                        started.elapsed().as_secs_f64()
+                    ),
+                },
+            );
+        }
         if sent.is_err() || !keep_alive {
             if sent.is_ok() && !finished && !broken {
                 conn.linger();
@@ -277,6 +353,15 @@ fn serve(stream: TcpStream, shared: &Shared, handler: &dyn Handler) {
             return;
         }
     }
+}
+
+/// "12.3 MB in 4.1 s (3.0 MB/s)", or "9.0 of 12.3 MB in …" when it stopped short.
+fn progress(done: u64, total: u64, took: Duration) -> String {
+    let mb = |bytes: u64| bytes as f64 / 1e6;
+    let of = if done == total { String::new() } else { format!("{:.1} of ", mb(done)) };
+    let secs = took.as_secs_f64();
+    let rate = if secs > 0.0 { format!(" ({:.1} MB/s)", mb(done) / secs) } else { String::new() };
+    format!("{of}{:.1} MB in {secs:.1} s{rate}", mb(total))
 }
 
 /// A file being received: written under a temporary name, and deleted

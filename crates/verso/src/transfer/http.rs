@@ -30,6 +30,15 @@ pub enum Method {
 }
 
 impl Method {
+    pub fn name(self) -> &'static str {
+        match self {
+            Method::Get => "GET",
+            Method::Put => "PUT",
+            Method::Post => "POST",
+            Method::Delete => "DELETE",
+        }
+    }
+
     /// Whether the call changes something (and so needs X-Verso-Request).
     pub fn writes(self) -> bool {
         !matches!(self, Method::Get)
@@ -329,7 +338,7 @@ impl Conn {
     /// client waits for `100 Continue`, which is sent when the body is first
     /// read, so a request refused without reading it never invites the body.
     pub fn body(&mut self, length: u64, expect_continue: bool) -> Body<'_> {
-        Body { conn: self, remaining: length, failed: false, expect_continue: expect_continue && length > 0 }
+        Body { conn: self, remaining: length, failure: None, expect_continue: expect_continue && length > 0 }
     }
 
     /// Writes all of `data`, waiting through timeouts while the client
@@ -423,15 +432,20 @@ impl Conn {
 pub struct Body<'a> {
     conn: &'a mut Conn,
     remaining: u64,
-    /// A read failed: the connection can't be used for another request.
-    failed: bool,
+    /// Why a read failed: the connection can't be used for another request.
+    failure: Option<String>,
     /// The client waits for `100 Continue` before sending the body.
     expect_continue: bool,
 }
 
 impl Body<'_> {
     pub fn failed(&self) -> bool {
-        self.failed
+        self.failure.is_some()
+    }
+
+    /// Why a read failed (the client went quiet or closed, the server is stopping).
+    pub fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
     }
 
     /// Bytes not read yet.
@@ -471,7 +485,7 @@ impl Read for Body<'_> {
             && conn.start == conn.end
             && let Err(e) = conn.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")
         {
-            self.failed = true;
+            self.failure = Some(e.to_string());
             return Err(e);
         }
         if conn.start == conn.end {
@@ -483,7 +497,7 @@ impl Read for Body<'_> {
             match read {
                 Ok(n) => conn.end = n,
                 Err(e) => {
-                    self.failed = true;
+                    self.failure = Some(e.to_string());
                     return Err(e);
                 }
             }

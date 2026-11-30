@@ -684,11 +684,11 @@ fn run(device: &Device, shared: &Shared, waker: &Waker, label: &str) {
         if (state.phase, state.address, state.hostname.clone()) != before {
             // The name is usually won a second after Ready.
             let named = before.2.is_none() && state.hostname.is_some();
-            if state.phase != before.0 || named {
+            if state.phase != before.0 || state.address != before.1 || named {
                 log::info!(
                     "Wi-Fi transfer: {:?}, address: {}, name advertised: {}",
                     state.phase,
-                    state.address.is_some(),
+                    state.address.map_or_else(|| "none".to_owned(), |a| a.to_string()),
                     state.hostname.is_some()
                 );
             }
