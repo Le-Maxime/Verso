@@ -155,7 +155,8 @@ mod tests {
                 "hostname": "my-private-kindle",
                 "translate_provider": "deepl",
                 "deepl_api_key": "12345678-1234-1234-1234-1234567890ab:fx",
-                "orientation": "portrait"
+                "orientation": "portrait",
+                "sleep_show": "pictures"
             }"#,
         )
         .unwrap();
@@ -311,6 +312,7 @@ mod tests {
         assert!(text.contains("Last session version: 0.1.0 (abc1234)"));
         assert!(text.contains("tap_zones: \"halves\""));
         assert!(text.contains("page_flash: 6"));
+        assert!(text.contains("sleep_show: \"pictures\""));
         assert!(text.contains("translate_provider: \"deepl\""));
         assert!(text.contains("deepl_api_key: <redacted>"));
         assert!(!text.contains("12345678-1234-1234-1234-1234567890ab"), "DeepL API key leaked into report:\n{text}");

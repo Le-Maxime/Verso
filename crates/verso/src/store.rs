@@ -115,6 +115,13 @@ pub struct Settings {
     /// Automatic Wi-Fi: off until something needs it (`wifi::Keeper`).
     /// On for existing users too.
     pub wifi_auto: bool,
+    /// What the sleep screen shows. Settings → Device → Sleep screen, like
+    /// the two below. The removed `sleep_screen` key is ignored.
+    pub sleep_show: SleepShow,
+    /// Which sleep picture comes next.
+    pub sleep_order: SleepOrder,
+    /// How sleep pictures meet the screen's shape.
+    pub sleep_fit: SleepFit,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -152,6 +159,9 @@ impl Default for Settings {
             dark_pictures: DarkPictures::default(),
             dark_full_updates: false,
             wifi_auto: true,
+            sleep_show: SleepShow::default(),
+            sleep_order: SleepOrder::default(),
+            sleep_fit: SleepFit::default(),
         }
     }
 }
@@ -173,6 +183,37 @@ impl Settings {
     }
 }
 pub const DEFAULT_PAGE_FLASH: u32 = 0;
+/// What the sleep screen shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SleepShow {
+    /// The cover of the book being read or read last.
+    #[default]
+    BookCover,
+    /// A picture from the sleep folder.
+    Pictures,
+    /// The open book's cover while reading, a picture otherwise.
+    CoverWhileReading,
+}
+/// Which sleep picture comes next.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SleepOrder {
+    #[default]
+    Shuffle,
+    /// By file name, in natural order.
+    InOrder,
+}
+/// How a sleep picture meets the screen's shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SleepFit {
+    /// Scaled to cover the screen and cropped centred.
+    #[default]
+    Fill,
+    /// The whole picture, centred on black.
+    Fit,
+}
 /// What a folder tile in Collections shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -281,6 +322,9 @@ pub struct Store {
     live_data_edited: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Display color mode for cover cache keys, thumbnails and sleep covers.
     color: crate::gfx::ColorMode,
+    /// The panel's size held in portrait, which sleep pictures are prepared
+    /// at; `(0, 0)` until the main loop sets it.
+    panel: (u32, u32),
     /// The device has page-turn buttons, so Settings offers to swap them.
     page_buttons: bool,
     /// The panel has eclipse waveforms, so Settings offers dark mode's Updates row.
@@ -315,6 +359,7 @@ impl Store {
             wifi: Default::default(),
             live_data_edited: Default::default(),
             color: crate::gfx::ColorMode::Gray8,
+            panel: (0, 0),
             page_buttons: false,
             eclipse_waveforms: false,
             accelerometer: false,
@@ -324,6 +369,14 @@ impl Store {
     pub fn with_color(mut self, color: crate::gfx::ColorMode) -> Self {
         self.color = color;
         self
+    }
+    pub fn with_panel(mut self, portrait: (u32, u32)) -> Self {
+        self.panel = portrait;
+        self
+    }
+    /// The panel's size held in portrait; `(0, 0)` when unknown.
+    pub fn panel(&self) -> (u32, u32) {
+        self.panel
     }
     pub fn with_page_buttons(mut self, page_buttons: bool) -> Self {
         self.page_buttons = page_buttons;
@@ -645,6 +698,15 @@ impl Store {
     pub fn dictionary_dir(&self) -> PathBuf {
         self.root.join("dictionaries")
     }
+    /// The user's sleep pictures, beside `data/` (`/mnt/us/verso/sleep`).
+    pub fn sleep_dir(&self) -> PathBuf {
+        self.root.parent().unwrap_or(&self.root).join("sleep")
+    }
+    /// Sleep pictures prepared for the screen, rebuildable
+    /// (`/mnt/us/verso/cache/sleep`).
+    pub fn sleep_cache_dir(&self) -> PathBuf {
+        self.root.parent().unwrap_or(&self.root).join("cache").join("sleep")
+    }
     /// User-installed Hunspell dictionaries (`.aff`/`.dic` pairs) for base
     /// forms, next to the native dictionaries folder.
     pub fn hunspell_dir(&self) -> PathBuf {
@@ -755,6 +817,7 @@ impl Store {
             wifi: Default::default(),
             live_data_edited: Default::default(),
             color: crate::gfx::ColorMode::Gray8,
+            panel: (0, 0),
             page_buttons: false,
             eclipse_waveforms: false,
             accelerometer: false,
@@ -1161,6 +1224,10 @@ mod tests {
         settings.normalize();
         assert_eq!(settings.folder_preview, FolderPreview::Stack);
         assert!(settings.koreader_progress, "KOReader progress is on by default, in existing files too");
+        assert_eq!(
+            (settings.sleep_show, settings.sleep_order, settings.sleep_fit),
+            (SleepShow::BookCover, SleepOrder::Shuffle, SleepFit::Fill)
+        );
         // Covers is disabled: a saved choice reads as Stack.
         let mut covers: Settings = serde_json::from_str(r#"{"folder_preview":"covers"}"#)?;
         covers.normalize();

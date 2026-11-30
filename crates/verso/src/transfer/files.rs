@@ -33,7 +33,7 @@ const SYSTEM: [&str; 7] = ["libkh", "mrpackages", "system", ".active_content_san
 
 /// Folders whose contents are user content but which Verso needs in place:
 /// files go in and out, but they can't be renamed, moved or deleted.
-const PINNED: [&[&str]; 2] = [&["verso", "data", "dictionaries"], &["verso", "data", "exports"]];
+const PINNED: [&[&str]; 3] = [&["verso", "data", "dictionaries"], &["verso", "data", "exports"], &["verso", "sleep"]];
 
 /// KOReader's folders: deleting one (or a library folder) asks twice in the
 /// page, and the server wants `confirm=2`.
@@ -586,8 +586,8 @@ impl Files {
         })
     }
 
-    /// Books · Fonts · Dictionaries · Exports · Reports · Everything, where
-    /// they exist.
+    /// Books · Fonts · Dictionaries · Exports · Sleep pictures · Reports ·
+    /// Everything, where they exist.
     fn shortcuts(&self, canon_root: &Path, library_roots: &[PathBuf]) -> Vec<Value> {
         let mut out = Vec::new();
         let books = library_roots.iter().find_map(|r| {
@@ -601,6 +601,7 @@ impl Files {
             ("Fonts", "fonts"),
             ("Dictionaries", "verso/data/dictionaries"),
             ("Exports", "verso/data/exports"),
+            ("Sleep pictures", "verso/sleep"),
             ("Reports", "verso/reports"),
         ] {
             if self.root.join(path).is_dir() {
@@ -1061,7 +1062,15 @@ pub fn simulator_root() -> PathBuf {
     }
     let root = std::env::temp_dir().join("verso-simulator-files");
     if !root.exists() {
-        for dir in ["documents", "fonts", "screenshots", "koreader", "extensions/verso", "verso/data/dictionaries"] {
+        for dir in [
+            "documents",
+            "fonts",
+            "screenshots",
+            "koreader",
+            "extensions/verso",
+            "verso/data/dictionaries",
+            "verso/sleep",
+        ] {
             let _ = fs::create_dir_all(root.join(dir));
         }
         let _ = fs::create_dir_all(root.join("verso/data/exports"));

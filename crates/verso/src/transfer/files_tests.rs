@@ -76,6 +76,7 @@ impl Env {
             "verso/data/covers",
             "verso/data/dictionaries/Ozhegov",
             "verso/data/exports",
+            "verso/sleep",
             "libkh",
             "system",
             "lost+found",
@@ -235,6 +236,7 @@ fn classifies_every_class_ignoring_case() {
         (&["verso", "data", "dictionaries"], Class::User),
         (&["verso", "data", "dictionaries", "Ozhegov", "o.ifo"], Class::User),
         (&["verso", "data", "exports", "Book.md"], Class::User),
+        (&["verso", "sleep", "beach.jpg"], Class::User),
         (&["verso", "data", "settings.json"], Class::LiveData),
         (&["verso", "data", "library.json"], Class::LiveData),
         (&["verso", "data", "books", "abc.json"], Class::LiveData),
@@ -314,11 +316,11 @@ fn lists_with_permissions_shortcuts_and_hidden_files() {
     assert_eq!(entry("verso")["writable"], false);
     assert_eq!(entry("extensions")["writable"], false, "it holds extensions/verso");
     let labels: Vec<_> = root["shortcuts"].as_array().unwrap().iter().map(|s| s["label"].as_str().unwrap()).collect();
-    assert_eq!(labels, ["Books", "Fonts", "Dictionaries", "Exports", "Everything"]);
+    assert_eq!(labels, ["Books", "Fonts", "Dictionaries", "Exports", "Sleep pictures", "Everything"]);
     assert_eq!(root["shortcuts"][0]["path"], "documents");
 
     // Caches never show; app files and live data show read-only.
-    assert_eq!(env.names("verso", false), ["bin", "data", "verso.sh"]);
+    assert_eq!(env.names("verso", false), ["bin", "data", "sleep", "verso.sh"]);
     assert_eq!(
         env.names("verso/data", false),
         ["annotations", "books", "dictionaries", "exports", "dictionary-folders.json", "settings.json"]
@@ -670,6 +672,7 @@ fn verso_extensions_and_pinned_folders_cant_be_renamed_moved_or_deleted() {
         "verso/data",
         "verso/data/dictionaries",
         "verso/data/exports",
+        "verso/sleep",
     ] {
         assert_eq!(env.post("rename", json!({ "path": path, "name": "renamed" })).0, 403, "rename {path}");
         assert_eq!(env.post("move", json!({ "path": path, "to": "fonts" })).0, 403, "move {path}");
@@ -682,6 +685,8 @@ fn verso_extensions_and_pinned_folders_cant_be_renamed_moved_or_deleted() {
     // What's inside documents, the pinned folders and other extensions is the user's.
     assert_eq!(env.post("rename", json!({ "path": "verso/data/exports/Book.md", "name": "Old.md" })).0, 200);
     assert!(env.root.join("verso/data/exports/Old.md").exists());
+    assert_eq!(env.put("verso/sleep/beach.jpg", false, b"x").0, 201);
+    assert_eq!(env.delete("verso/sleep/beach.jpg", false).0, 200);
     assert_eq!(env.delete("extensions/koreader", true).0, 200);
     assert!(!env.root.join("extensions/koreader").exists());
     assert_eq!(env.post("rename", json!({ "path": "documents/Russian", "name": "Classics" })).0, 200);

@@ -298,10 +298,15 @@ fn run() -> Result<i32> {
     let info = platform.info().clone();
     let store = store
         .with_color(info.color)
+        .with_panel(orientation.screen_size(info.width, info.height))
         .with_page_buttons(model.page_buttons)
         .with_eclipse_waveforms(model.eclipse_waveforms)
         .with_accelerometer(model.accelerometer);
     store.set_orientation_shown(orientation);
+    // Where people put sleep pictures, over USB or the Files tab.
+    if let Err(e) = std::fs::create_dir_all(store.sleep_dir()) {
+        log::warn!("creating {}: {e}", store.sleep_dir().display());
+    }
     let mut session = format!(
         "=== Verso session ===\nversion: {} ({}, {})\norientation: {:?}{}\nscreen: {} {}x{} @ {} dpi",
         env!("CARGO_PKG_VERSION"),

@@ -275,6 +275,10 @@ fn resample<const C: usize>(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> V
     }
     out
 }
+/// `resample` for RGBA pixels, which only sleep pictures have.
+pub(super) fn resample_rgba(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
+    resample::<4>(src, sw, sh, dw, dh)
+}
 /// The small thumbnail: half of each side, each pixel the rounded mean of
 /// the 2 × 2 it covers.
 fn shrink(full: &CoverImage) -> CoverImage {
@@ -328,7 +332,7 @@ pub fn remove_tile_size(store: &Store, size: (u32, u32)) {
         }
     }
 }
-fn write_png(path: &Path, image: &CoverImage) -> Result<()> {
+pub(super) fn write_png(path: &Path, image: &CoverImage) -> Result<()> {
     let mut bytes = Cursor::new(Vec::new());
     image.write_to_png(&mut bytes)?;
     atomic_bytes(path, bytes.get_ref())

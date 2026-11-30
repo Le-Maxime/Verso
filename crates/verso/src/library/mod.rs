@@ -3,8 +3,8 @@
 //! `epub` and `markdown` parse metadata/covers without opening crengine;
 //! `worker` scans configured roots incrementally by `(size, mtime)`, generates
 //! cover and tile thumbnails (`covers`), builds the folder hierarchy
-//! (`collections`) and runs off-thread Home/Library warm-up (`home`,
-//! `previews`). Each book keeps a stable `id` (preserved across moves), an
+//! (`collections`), prepares sleep pictures (`sleep`) and runs off-thread
+//! Home/Library warm-up (`home`, `previews`). Each book keeps a stable `id` (preserved across moves), an
 //! `annotation_id` (content-based), and `legacy_id` for state lookup; `search`
 //! filters cached metadata in memory and `sort` orders books.
 
@@ -18,6 +18,7 @@ pub mod home;
 pub mod language;
 pub mod previews;
 pub mod search;
+pub mod sleep;
 pub mod sort;
 pub mod worker;
 

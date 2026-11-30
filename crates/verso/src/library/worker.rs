@@ -5,7 +5,7 @@ use super::collections::{self, Collections, Navigation};
 use super::home::Summary;
 use super::previews;
 use super::sort::{self, Sort};
-use super::{Book, Cover, LibraryIndex, Metadata, PathChange, Stamp, assign_ids, covers, read_metadata};
+use super::{Book, Cover, LibraryIndex, Metadata, PathChange, Stamp, assign_ids, covers, read_metadata, sleep};
 use crate::platform::Waker;
 use crate::store::{BookState, FolderPreview, Store, book_id};
 use anyhow::Result;
@@ -134,6 +134,10 @@ struct Shared {
     /// Pending Home warm-up request and its completed result.
     warm_request: Option<WarmRequest>,
     warm_result: Option<WarmResult>,
+    /// The sleep settings changed: prepare sleep pictures without a scan.
+    sleep_requested: bool,
+    /// The latest sleep pictures pass.
+    sleep_pictures: Arc<sleep::Pictures>,
 }
 
 #[derive(Default)]
@@ -283,6 +287,14 @@ impl Channel {
             self.waker.wake();
         }
     }
+    fn sleep_pictures(&self, pictures: sleep::Pictures) {
+        let mut state = self.lock();
+        if *state.sleep_pictures != pictures {
+            state.sleep_pictures = Arc::new(pictures);
+            drop(state);
+            self.waker.wake();
+        }
+    }
 }
 
 enum Next {
@@ -322,6 +334,10 @@ struct Background {
     /// Roots changed via Settings: refresh Home's cached library counts even if
     /// the book index itself is unchanged.
     roots_changed: bool,
+    sleep: sleep::Sleep,
+    /// A sleep pictures pass is due (asked for, or interrupted), run once
+    /// cover work isn't paused, without a scan.
+    sleep_needed: bool,
 }
 impl Background {
     fn run(mut self) {
@@ -337,14 +353,18 @@ impl Background {
         covers::sweep_temps(&self.store);
         self.tile_sizes = covers::tile_sizes(&self.store);
         loop {
-            let (retry, scan, home, run_covers, repairs) = {
+            let (retry, scan, home, run_covers, repairs, run_sleep) = {
                 let mut state = self.channel.lock();
                 while !state.stop
                     && !state.requested
                     && !state.home_requested
                     && state.changes.is_empty()
                     && state.drawn_sizes.is_empty()
-                    && ((state.paused || state.covers_paused > 0) || (!self.covers_needed && state.repairs.is_empty()))
+                    && ((state.paused || state.covers_paused > 0)
+                        || (!self.covers_needed
+                            && !self.sleep_needed
+                            && !state.sleep_requested
+                            && state.repairs.is_empty()))
                     && (state.paused || state.warm_request.is_none())
                 {
                     state = self.channel.wait(state);
@@ -364,6 +384,7 @@ impl Background {
                     self.roots_changed = true;
                 }
                 let drawn = std::mem::take(&mut state.drawn_sizes);
+                self.sleep_needed |= std::mem::take(&mut state.sleep_requested);
                 drop(state);
                 if self.use_tile_sizes(&drawn) {
                     self.covers_needed = true;
@@ -375,7 +396,8 @@ impl Background {
                 let scan = requested || needs_scan;
                 let run_covers = !scan && covers_ok && std::mem::take(&mut self.covers_needed);
                 let repairs = !scan && !run_covers && covers_ok && !state.repairs.is_empty();
-                (retry, scan, std::mem::take(&mut state.home_requested), run_covers, repairs)
+                let run_sleep = !scan && !run_covers && !repairs && covers_ok && std::mem::take(&mut self.sleep_needed);
+                (retry, scan, std::mem::take(&mut state.home_requested), run_covers, repairs, run_sleep)
             };
             if home {
                 self.rebuild_home();
@@ -413,6 +435,8 @@ impl Background {
                 }
                 self.set_status(false, false, &errors);
                 self.last_errors = errors;
+            } else if run_sleep {
+                self.sleep_pictures();
             } else if let Some(request) = self.channel.take_warm_request() {
                 self.warm(request);
             }
@@ -503,6 +527,7 @@ impl Background {
             // A scan edit restarts the pass at once. A scan-free edit does not, so
             // leave the remaining identity work to the idle cover branch.
             self.covers_needed = true;
+            self.sleep_needed = true;
             self.publish();
             self.set_status(false, true, &errors);
             return true;
@@ -517,7 +542,30 @@ impl Background {
         self.set_status(false, false, &errors);
         self.last_errors = errors;
         log::info!("startup stage: background complete elapsed_us={}", self.startup.elapsed().as_micros());
+        // Last: the library comes first, and pictures new since the last
+        // pass are rare.
+        self.sleep_pictures();
         true
+    }
+
+    /// Prepares new sleep pictures and publishes the ready list.
+    fn sleep_pictures(&mut self) {
+        let (started, waited, prepared) = (Instant::now(), self.channel.waited.get(), self.sleep.prepared);
+        let channel = &self.channel;
+        match self.sleep.pass(&self.store, &|| channel.interrupted()) {
+            sleep::Outcome::Off => {}
+            sleep::Outcome::Interrupted => self.sleep_needed = !self.channel.stopped(),
+            sleep::Outcome::Done(pictures) => {
+                let took = working_time(started, self.channel.waited.get() - waited);
+                log::info!(
+                    "sleep pictures: {} ready, {} skipped, {} prepared in {took}",
+                    pictures.ready.len(),
+                    pictures.skipped,
+                    self.sleep.prepared - prepared
+                );
+                self.channel.sleep_pictures(pictures);
+            }
+        }
     }
 
     /// Hashes books whose identity is still unattempted. Returns whether
@@ -1072,6 +1120,8 @@ impl Worker {
                     published: false,
                     collections: None,
                     roots_changed: false,
+                    sleep: sleep::Sleep::default(),
+                    sleep_needed: false,
                 }
                 .run()
             })
@@ -1228,6 +1278,19 @@ impl Worker {
         state.warm_request = Some(request);
         state.warm_result = None;
         self.inner.shared.wake.notify_all();
+    }
+    /// Prepares sleep pictures without a scan, after the sleep settings
+    /// changed.
+    #[cfg_attr(not(test), allow(dead_code))] // Settings → Device → Sleep screen will ask.
+    pub fn prepare_sleep_pictures(&self) {
+        self.state().sleep_requested = true;
+        self.inner.shared.wake.notify_all();
+    }
+    /// The ready sleep pictures and the skipped count, from the latest pass:
+    /// none before the first.
+    #[cfg_attr(not(test), allow(dead_code))] // The sleep screen will choose from them.
+    pub fn sleep_pictures(&self) -> Arc<sleep::Pictures> {
+        self.state().sleep_pictures.clone()
     }
     /// The finished Home warm-up, if any.
     pub fn take_warm(&self) -> Option<WarmResult> {
@@ -2019,6 +2082,33 @@ mod tests {
         assert_eq!(store.book(&book.id).position, reading.position, "reading state survives");
         drop(worker);
         std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn passes_publish_sleep_pictures_and_a_settings_change_asks_for_one() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let books = dir.path().join("books");
+        std::fs::create_dir_all(&books)?;
+        let store = Store::at(dir.path().join("data")).with_panel((30, 40));
+        std::fs::create_dir_all(store.sleep_dir())?;
+        image::GrayImage::new(10, 10).save(store.sleep_dir().join("a.png"))?;
+        let worker = Worker::new(store.clone(), vec![books], Waker::new(|| {}));
+        let wait = |ready: usize| {
+            let started = Instant::now();
+            while worker.sleep_pictures().ready.len() != ready {
+                assert!(started.elapsed().as_secs() < 20, "worker timed out");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        // Book cover: the launch pass prepares nothing.
+        while worker.take_status().is_none_or(|s| s.working) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(worker.sleep_pictures().ready.len(), 0);
+        store.update_settings(|s| s.sleep_show = crate::store::SleepShow::Pictures)?;
+        worker.prepare_sleep_pictures();
+        wait(1);
         Ok(())
     }
 
