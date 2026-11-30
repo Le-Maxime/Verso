@@ -345,8 +345,10 @@ fn wifi_joining_for_another_hold_runs_a_due_check() {
     assert!(keeper.take_joined());
     assert!(!keeper.take_joined(), "once per connect");
     // What `check_on_connect` does: due under the 6-hour rule, over Wi-Fi
-    // that's on, held while it runs.
+    // that's on, held while it runs. The default route can still be missing.
+    radio.routeless.store(2, Ordering::SeqCst);
     assert!(b.check(false));
+    assert_eq!(radio.routeless.load(Ordering::SeqCst), 0, "waited for the route");
     assert_eq!(b.server.paths().len(), 2);
     assert_eq!(radio.calls(), ["wifi true"]);
     // Not due again.

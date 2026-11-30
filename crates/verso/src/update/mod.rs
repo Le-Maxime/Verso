@@ -682,8 +682,9 @@ impl Updates {
         let Some(keeper) = self.auto_wifi() else { return self.wifi_ready().map(|()| None) };
         if reach == Reach::Connected {
             self.wifi_ready()?;
-            return Ok(Some(keeper.hold(reason)));
         }
+        // Both wait: right after Wi-Fi joins, the address can be there
+        // before the default route, and a request would fail.
         let hold = keeper.hold(reason);
         match hold.wait_connected(self.timeouts.wifi) {
             Ok(()) => Ok(Some(hold)),

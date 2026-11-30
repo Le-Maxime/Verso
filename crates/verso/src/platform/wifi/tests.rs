@@ -146,7 +146,7 @@ pub(crate) struct FakeRadio {
     /// Wi-Fi that's on has joined a network.
     pub connects: AtomicBool,
     /// How many more readings find no default route yet.
-    routeless: AtomicUsize,
+    pub routeless: AtomicUsize,
     bluetooth: AtomicBool,
     calls: Mutex<Vec<String>>,
     /// Bringing Bluetooth back waits for a message here.
