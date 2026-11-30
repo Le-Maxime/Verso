@@ -101,6 +101,12 @@ def reopened(expected, seconds=15):
     return True
 
 
+def panel_point(orientation, x, y):
+    """The PW6 panel (touch) pixel showing canvas pixel (x, y)."""
+    return {'portrait': (x, y), 'landscape': (y, 1695 - x),
+            'portrait_flipped': (1271 - x, 1695 - y), 'landscape_flipped': (1271 - y, x)}[orientation]
+
+
 def main():
     global APP
     parser = argparse.ArgumentParser(description=__doc__)
@@ -125,7 +131,8 @@ def main():
     parser.add_argument('--failure-check', action='store_true',
                         help='Block only the isolated position temp file, check errors and recover')
     parser.add_argument('--home', action='store_true', help='Visit All books from the current Home screen')
-    parser.add_argument('--orientation', choices=['portrait', 'landscape'], default='portrait')
+    parser.add_argument('--orientation', choices=['portrait', 'landscape', 'portrait_flipped', 'landscape_flipped'],
+                        default='portrait')
     parser.add_argument('--page-flash', type=int, default=6,
                         help='Periodic full-refresh interval; 0 disables periodic flashes')
     parser.add_argument('--font-size-pt', type=float, default=10.,
@@ -232,10 +239,9 @@ def main():
         remote('sleep 2')
         sample('library')
         probe = f'VERSO_BENCH_TRACE={trace} {APP}/bin/probe tap {pid}'
-        landscape = args.orientation == 'landscape'
+        landscape = args.orientation.startswith('landscape')
         def tap(x, y, label):
-            if landscape:
-                x, y = y, 1695 - x
+            x, y = panel_point(args.orientation, x, y)
             return f'{probe} {x} {y} {label}'
         center = (848, 550) if landscape else (636, 848)
         forward = (1500, 600) if landscape else (1100, 1000)
@@ -270,7 +276,7 @@ def main():
                f'head -c 2157312 /dev/fb0 | sha256sum > {APP}/{run}.page.hash; '
                f'head -c 1928352 /dev/fb0 | tail -c 1699392 | sha256sum > {APP}/{run}.body.hash')
         # Keep private logs on-device. Export numeric frame/gesture data only.
-        frames = remote(f'grep -E "frame: drawn|Down\\(|Tap\\(|presented [0-9]+ update" {APP}/verso.log')
+        frames = remote(f'grep -E "frame: drawn|Down\\(|Tap\\(|presented [0-9]+ update|copied [0-9]+x" {APP}/verso.log')
         results = {'variant': args.variant, 'run': run, 'frames': frames,
                    'dictionary_cache_seeded': bool(args.dictionary_cache),
                    'binary_sha256': binary_sha256, 'identity_check_timing': 'before_launch',

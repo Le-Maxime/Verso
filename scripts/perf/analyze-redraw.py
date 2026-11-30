@@ -90,7 +90,11 @@ def summarize(path):
     rendered = [duration(*m) for m in re.findall(r'rendered in ([\d.]+)(ms|µs|ns|s)', r.get('render_log', ''))]
     bars = [int(v) / 1000 for v in re.findall(r'bars drawn in (\d+) us', r.get('bars_log', ''))]
     flash_ms = [(float(w[4]) - float(w[0])) * 1000 for w in waits]
-    for name, values in [('present', present), ('render', rendered), ('flash_wait', flash_ms), ('bars', bars)]:
+    # Full-page framebuffer copies only: the turn itself, in any orientation.
+    copies = [duration(v, u) for w, h, v, u in
+              re.findall(r'copied (\d+)x(\d+) \(\w+\) in ([\d.]+)(ms|µs|ns|s)', r['frames'])
+              if (w, h) == ('1272', '1696')]
+    for name, values in [('copy', copies), ('present', present), ('render', rendered), ('flash_wait', flash_ms), ('bars', bars)]:
         result[name + '_count'] = len(values)
         result[name + '_median_ms'] = round(statistics.median(values), 4) if values else 0
         result[name + '_p95_ms'] = percentile(values)

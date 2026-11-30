@@ -122,10 +122,12 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
   (4 bytes/px, when `has_color_panel && bpp == 32`) once at startup, branching
   per draw call rather than per pixel. Monochrome Kindles keep 1 byte/px
   buffers, 8-bit crengine rendering and grayscale cover caches.
-- Kindle panels cannot rotate in hardware (`canRotate = 0`). In `Landscape`
-  (90° clockwise), Verso draws onto a `height × width` canvas and rotates into
-  the framebuffer in 4×4 blocks with ARM `PLD` prefetch. Sleep covers stay
-  portrait by rendering upright and rotating 90° onto the landscape canvas.
+- Kindle panels cannot rotate in hardware (`canRotate = 0`), so Verso turns
+  frames as it copies them, in any of four orientations (`Orientation`, which
+  also maps rects and touches both ways). The landscape ones draw on a
+  `height × width` canvas and transpose it in 4×4 blocks with ARM `PLD`
+  prefetch; upside down reverses each row. Sleep covers stay portrait, upright
+  as the device is held (turned 90° onto a landscape canvas).
 - The simulator's `colorsoft` preset can preview Kaleido 3 color (`C` key,
   `platform/kaleido.rs`): 300-dpi luma with 2×2 averaged 150-dpi muted chroma.
 - **Dark mode:** screens draw light-polarity pixels; `Writer` flips them on the

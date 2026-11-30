@@ -158,8 +158,9 @@ CommonMark with GFM tables, strikethrough, task lists and footnotes).
   bottom edge for the **Reader Menu**, or down from the top edge for the **Top
   Drawer**.
 - **Page-turn buttons:** on an Oasis, the top button goes to the next page and the
-  bottom one back; in landscape, right is next and left is back. **Settings →
-  Reading → Swap page buttons** turns them round (remotes aren't affected).
+  bottom one back; in landscape, right is next and left is back. Turned the other
+  way up, the buttons trade places and jobs. **Settings → Reading → Swap page
+  buttons** turns them round (remotes aren't affected).
 - **Remotes:** Verso doesn't pair remotes, but reads the Kindle's. Amazon's
   **Kindle Click** needs no setup; with **HID Passthrough**, a paired remote's
   page, arrow, volume, Enter and Space keys turn pages. To remap buttons, use
@@ -180,8 +181,13 @@ or `☀` / battery in the Reader Menu) to open the **Top Drawer**:
   Amazon's Settings; switching off shows at once, though the Kindle may take
   about 20 s to finish), **SSH**, **Dark mode** (covers, book pictures and
   QR codes stay normal; colored text adjusts luminance to remain legible),
-  **Orientation** (Portrait / Landscape), **Refresh** (full-screen flash to
-  clear ghosting), **Transfer** and **Settings**.
+  **Orientation**, **Refresh** (full-screen flash to clear ghosting),
+  **Transfer** and **Settings**.
+
+**Orientation** (also in Settings → Display) has four arrows: tap the side that
+should be the top. Oasis Kindles add **Auto-rotate** (off by default), which
+follows the way you hold them, except lying flat; an arrow turns it off, and the
+tile reads **Auto** or **Locked**.
 
 **Automatic Wi-Fi** (on by default; **Settings → Device**) keeps Wi-Fi off while
 you read. Wikipedia, Translate, Wi-Fi transfer, updates, downloads and a running
@@ -428,7 +434,7 @@ and Atkinson Hyperlegible.
 **Settings** has five tabs:
 
 - **Reading:** tap zones, top-right bookmark corner, check KOReader progress.
-- **Display:** orientation, full page refresh interval, **Dark mode** and its refresh,
+- **Display:** orientation and Auto-rotate, full page refresh interval, **Dark mode** and its refresh,
   folder previews, series numbers. The dark mode sheet has the on/off switch and:
   - **Preset:** *Fewer flashes*, *Balanced* (default) or *Less ghosting* (with
     cleaner, more flickery updates where the screen supports them); sets the

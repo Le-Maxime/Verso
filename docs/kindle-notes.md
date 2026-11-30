@@ -23,10 +23,8 @@ behaviour on other models is **(to verify)**.
 - **Musl time zone:** the Kindle's `/etc/localtime` has an empty POSIX footer,
   which musl applies after the last transition (UTC); `clock.rs` reads the
   transitions itself.
-- **Self-contained binary:** system libraries under `/usr/lib` are not relied on
-  because firmware updates can change them; crengine, FreeType, HarfBuzz,
-  Hunspell, image codecs and FBInk are statically linked (with Zig's static
-  `libc++`).
+- **Self-contained binary:** firmware updates can change `/usr/lib`, so
+  everything (crengine, its libraries, FBInk, `libc++`) is statically linked.
 - **Tested device (measured):** Paperwhite 6 (*Sangria*, platform *Bellatrix4*,
   MediaTek MT8113, ~957 MB RAM / ~620 MB free with Kindle UI, 1272×1696 @ 300
   dpi Y8, `hwtcon_v2`, white+warm 0..=24).
@@ -105,10 +103,17 @@ behaviour on other models is **(to verify)**.
 - **Page-turn buttons:** probed only on profiles with `page_buttons` (or
   unknown models). `KEY_PAGEUP` (104) / `KEY_F23` (193) → previous and
   `KEY_PAGEDOWN` (109) / `KEY_YEN` (124) → next, swapped in landscape. Oasis
-  models are the other way round in both orientations: the top button sends 104
-  and goes forward (fw 5.18.2.1.1; landscape **(to verify)**). Any device that
+  models are the other way round: the top button sends 104 and goes forward
+  (fw 5.18.2.1.1). Upside down and counter-clockwise reverse portrait and
+  landscape; all but portrait are **(to verify)** on an Oasis. Any device that
   also exposes `KEY_POWER` (116) is **never grabbed**, so `powerd` keeps the
   power button.
+- **Motion sensor (Oasis 3 report):** `bma2x2` is silent (sysfs `enable` 0;
+  wrong evdev range), but its sysfs `value` reads live x y z (1 g ≈ 1024).
+  `bma_interrupt` sends `ABS_PRESSURE` 15–22 (15 + orientation, bit 2 face
+  down), one event per turn, while Amazon's UI is paused. 15 Portrait, 17 Landscape, 16 upside down, 18
+  counter-clockwise is inferred **(to verify)**, as are the x/y signs, whether
+  the code is current after a wake, and the Oasis 1 and 2.
 - **Remotes** (rules in `platform/remote.rs`): the Kindle Click's virtual
   `kindle-input-pt` is absent on PW6 fw 5.18.5.0.1 **(measured)**, present on
   Basic 5 fw 5.20.1. Remotes are never grabbed; on PW6 Xorg doesn't open
@@ -143,12 +148,10 @@ rather than stopping it:
   `app://com.lab126.booklet.home`, clear stray `preventScreenSaver` or port-80
   firewall markers, finish log writes, **then `SIGCONT volumd` last** (a pending
   USB plug may unmount `/mnt/us` immediately).
-- **Sleep screen:** Verso always draws its own (the book's cover, or a title
-  page) and `awesome` stays paused. Resuming `awesome` for Amazon's
-  screensaver (up to 0.1.0-beta.16, `SIGUSR1`/`SIGUSR2` to `verso.sh`, still
-  answered for a version it goes back to) showed Amazon's UI for a moment,
-  which users took for a crash, and Amazon's Home (`KPPMainApp`, never paused)
-  redrew over Verso 0.3–0.5 s after the wake frame **(measured)**.
+- **Sleep screen:** Verso draws its own and `awesome` stays paused: resuming it
+  for Amazon's screensaver (up to 0.1.0-beta.16; `verso.sh` still answers its
+  signals) flashed Amazon's UI, and Home (`KPPMainApp`, never paused) redrew
+  over Verso 0.3–0.5 s after the wake frame **(measured)**.
 - **Exit codes & updates:** `0` normal, `85` install staged update, `86` go back
   to `update/previous/`, `87` restart without saving (protocol 2, after
   developer live-data edits), `88` unsupported hardware. Updates use empty

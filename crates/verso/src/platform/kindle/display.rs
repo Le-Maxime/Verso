@@ -429,7 +429,9 @@ impl Display {
             let pixels = unsafe { std::slice::from_raw_parts_mut(self.fb, self.fb_len) };
             // The refresh region is in framebuffer coordinates: FBInk's
             // refresh doesn't add the viewport origin itself.
+            let copying = std::time::Instant::now();
             let Some(r) = self.writer.write(canvas, u.rect, self.orientation, pixels) else { continue };
+            log::debug!("copied {}x{} ({:?}) in {:?}", r.w, r.h, self.orientation, copying.elapsed());
             if self.session.has_color_panel {
                 self.cfg.cfa_mode = fb::CFA_MODE_INDEX_E_CFA_DEFAULT;
             }
