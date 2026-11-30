@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import shlex
+import statistics
 import subprocess
 import time
 from pathlib import Path
@@ -107,12 +108,107 @@ def panel_point(orientation, x, y):
             'portrait_flipped': (1271 - x, 1695 - y), 'landscape_flipped': (1271 - y, x)}[orientation]
 
 
+def stop(pid, executable, prefix):
+    """Stop the run's Verso and check the launcher gave the Kindle UI back."""
+    if pid:
+        remote(f'test "$(readlink /proc/{pid}/exe)" != {executable} || kill -TERM {pid}')
+    wait_for(f'test ! -e {prefix}.pid', 15)
+    states = remote('for n in awesome JunoStatusBarDriver; do p=$(pidof "$n"); '
+                    'awk \'/^State:/ {print $2}\' /proc/$p/status; done')
+    assert 'T' not in states.split(), 'Kindle UI still paused'
+
+
+def library_turns(args):
+    """Page a large Library folder forward in one view. Per turn: the time from
+    finger release to the first and the last display update it caused (Tiles may
+    present again as covers arrive), and the updates' waveforms and modes."""
+    ready()
+    remote(f'mkdir -p {APP}/bin/{args.variant}')
+    tools = [('probe', args.probe), (args.variant + '/verso', args.binary)]
+    for name, source in tools + ([('probe.so', args.preload)] if args.preload else []):
+        upload(APP + '/bin/' + name, source.read_bytes())
+    binary_sha256 = remote(f'sha256sum {APP}/bin/{args.variant}/verso').split()[0]
+    assert binary_sha256 == hashlib.sha256(args.binary.read_bytes()).hexdigest()
+    prefix = '/tmp/verso-redraw-launcher'
+    upload(APP + '/launcher.sh', patch_launcher(APP, prefix).encode())
+    run = args.variant + '-' + str(time.time_ns())
+    state, trace = APP + '/' + run + '.state', APP + '/' + run + '.trace'
+    remote(f'mkdir -p {state}; chmod 755 {APP}/bin/probe {APP}/bin/{args.variant}/verso')
+    # The folder's parent is the Library root, so the folder opens by saved navigation.
+    root = str(Path(args.library_folder).parent)
+    settings = {'library_folders': [root], 'library_sort': 'title', 'library_view': args.library_view,
+                'orientation': 'portrait', 'setup_done': True, 'check_updates': False,
+                'dark_mode': args.dark_mode}
+    upload(state + '/settings.json', json.dumps(settings).encode())
+    upload(state + '/library-navigation.json', json.dumps({'folder': args.library_folder}).encode())
+    wrapper = (f'#!/bin/sh\nexport VERSO_DATA={state}\nexport VERSO_CACHE={APP}/cache\n'
+               f'export VERSO_BENCH_TRACE={trace}\nexport RUST_LOG=info,verso=debug,verso::app=trace\n'
+               + (f'export LD_PRELOAD={APP}/bin/probe.so\n' if args.preload else '')
+               + ''.join(f'export {item}\n' for item in args.env)
+               + f'exec {APP}/bin/{args.variant}/verso\n')
+    upload(APP + '/verso', wrapper.encode())
+    executable = f'{APP}/bin/{args.variant}/verso'
+    pid = None
+    try:
+        remote(f'chmod 755 {APP}/verso; : > {APP}/verso.log; '
+               f'setsid sh {APP}/launcher.sh </dev/null >/dev/null 2>&1 &')
+        pid = app_pid(executable)
+        wait_for(f'grep -q "first frame on screen" {APP}/verso.log')
+        wait_for(f'grep -q " MARK {pid} process_start$" {trace}', 5)
+        # Let the first scan finish, then open the folder from Home.
+        remote('sleep 12')
+        probe = f'VERSO_BENCH_TRACE={trace} {APP}/bin/probe'
+        remote(f'{probe} tap {pid} 1 1 prime; sleep 2; {probe} tap {pid} 636 1559 library; sleep 8')
+        remote(f'cp {APP}/verso.log {APP}/{run}.setup.log; : > {APP}/verso.log; '
+               f'cat /proc/{pid}/stat > {APP}/{run}.start.stat')
+        remote(f'i=1; while [ "$i" -le {args.library_turns} ]; do '
+               f'{probe} swipe {pid} 1050 1000 250 1000 "turn_$i"; sleep {args.library_wait}; '
+               f'i=$((i+1)); done; {probe} mark turns_end; cat /proc/{pid}/stat > {APP}/{run}.end.stat')
+        lines = [line.split() for line in remote(f'cat {trace}').splitlines()]
+        marks = [float(s[0]) for s in lines if s[1] == 'MARK' and re.fullmatch(r'turn_\d+', s[3])]
+        end = next(float(s[0]) for s in lines if s[1] == 'MARK' and s[3] == 'turns_end')
+        sends = [s for s in lines if s[1] == 'IOCTL' and int(s[3], 16) & 0xffff == 0x462e]
+        assert len(marks) == args.library_turns
+        turns = []
+        # A swipe's finger-down feedback is sent before its own mark (the
+        # release), so each turn's window stops short of the next swipe.
+        for mark, until in zip(marks, [m - .2 for m in marks[1:]] + [end]):
+            updates = [s for s in sends if mark <= float(s[0]) < until]
+            assert updates and all(s[5] == '0' for s in updates), 'Turn without a successful update'
+            turns.append({'first_ms': round((float(updates[0][0]) - mark) * 1000, 1),
+                          'last_ms': round((float(updates[-1][0]) - mark) * 1000, 1),
+                          # waveform, update mode, left, top, width, height
+                          'updates': [[int(v) for v in s[7:]] for s in updates]})
+        def ticks(label):
+            fields = remote(f'cat {APP}/{run}.{label}.stat').rsplit(')', 1)[1].split()
+            return int(fields[11]) + int(fields[12])
+        results = {'variant': args.variant, 'view': args.library_view, 'dark_mode': args.dark_mode,
+                   'binary_sha256': binary_sha256, 'turns': turns,
+                   'cpu_ms_per_turn': round((ticks('end') - ticks('start')) * 10 / len(turns), 1),
+                   'frames': remote(f'grep -E "frame: drawn|presented [0-9]+ update" {APP}/verso.log')}
+        for key in ['first_ms', 'last_ms']:
+            values = sorted(t[key] for t in turns)
+            results[key] = {'median': statistics.median(values), 'max': values[-1]}
+        results['updates_per_turn'] = sum(len(t['updates']) for t in turns) / len(turns)
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(results, indent=2) + '\n')
+        print(args.output, {k: results[k] for k in
+                            ['first_ms', 'last_ms', 'updates_per_turn', 'cpu_ms_per_turn']}, flush=True)
+    finally:
+        stop(pid, executable, prefix)
+
+
 def main():
     global APP
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('variant')
     parser.add_argument('binary', type=Path)
-    parser.add_argument('--book', required=True, help='EPUB path already on Kindle')
+    parser.add_argument('--book', help='EPUB path already on Kindle (required except with --library-view)')
+    parser.add_argument('--library-view', choices=['tiles', 'list'],
+                        help='Instead of reading, page --library-folder in this Library view (portrait)')
+    parser.add_argument('--library-folder', help='A large folder under an isolated *-check folder on Kindle')
+    parser.add_argument('--library-turns', type=int, default=20)
+    parser.add_argument('--library-wait', type=int, default=2, help='Seconds after each library turn')
     parser.add_argument('--probe', type=Path, required=True)
     parser.add_argument('--preload', type=Path,
                         help='probe.so; omit for a binary with the probe linked in (static builds)')
@@ -169,6 +265,11 @@ def main():
                                                   or args.reopen), \
         'Position/failure/wake/reopen lifecycle coordinates currently require portrait'
     assert re.fullmatch(r'[a-z0-9-]+', args.variant)
+    if args.library_view:
+        assert args.library_folder and re.match(r'/mnt/us/verso/[a-z0-9-]+-check/', args.library_folder)
+        APP = '/mnt/us/verso/library-check'
+        return library_turns(args)
+    assert args.book, '--book is required'
     ready()
     remote(f'mkdir -p {APP}/bin {APP}/books')
     # Preserve the production executable, settings, and saved positions.
@@ -440,13 +541,7 @@ def main():
         if args.failure_check:
             remote(f'for f in {state}/books/*.json; do '
                    f'test ! -d "$f.tmp" || rmdir "$f.tmp"; done')
-        if pid:
-            remote(f'test "$(readlink /proc/{pid}/exe)" != {APP}/bin/{args.variant}/verso '
-                   f'|| kill -TERM {pid}')
-        wait_for('test ! -e /tmp/verso-redraw-launcher.pid', 15)
-        states = remote('for n in awesome JunoStatusBarDriver; do p=$(pidof "$n"); '
-                        'awk \'/^State:/ {print $2}\' /proc/$p/status; done')
-        assert 'T' not in states.split(), 'Kindle UI still paused'
+        stop(pid, f'{APP}/bin/{args.variant}/verso', '/tmp/verso-redraw-launcher')
 
 
 if __name__ == '__main__':

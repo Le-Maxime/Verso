@@ -1,4 +1,8 @@
 //! Paginated library, engine-independent discovery, and the existing reader flow.
+//!
+//! Library and Search show cover tiles or, in List, text rows (`rows`) in the
+//! same grid; Home always shows covers. Grid changes refresh with `Clean` in
+//! Tiles, which has pictures to clean, and with `Ui` in List.
 use crate::document::{
     FontFace, Layout, Typography,
     thread::{Command, Reply, Worker},

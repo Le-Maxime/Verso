@@ -81,21 +81,21 @@ removing a folder hides its books without deleting files or reading progress.
 
 - **Ordering:** subfolders first, by name (empty ones shown), then books. The
   **Sort** button here and in Search offers **Title** (default), **Author**,
-  **Series**, **Recently read** and **Recently added** (newest file); one
-  choice applies to both and is remembered.
+  **Series**, **Recently read** and **Recently added** (newest file).
+- **View** (bottom of the Sort menu): **Tiles** (covers) or **List** (title,
+  author, series, progress; no page flash). Sort and View apply to Library and
+  Search and are remembered; Home always shows covers.
 - **Series order:** books whose metadata (calibre or EPUB 3) names a series come
   first, by series and number; the rest follow by the first number in the file
-  name or title, so check the order where only some books have metadata.
-  Covers can show series numbers (**Settings → Library → Series numbers on
-  covers**).
+  name or title, so check the order where only some have metadata. Covers can
+  show numbers (**Settings → Library → Series numbers on covers**).
 - **Navigation:** tap a folder to enter it, the back arrow to go up, or the
   current path to see its full location. Swipe or tap the pager arrows to turn
   pages (they wrap: ‹ on the first page goes to the last). Tap the outlined
   page counter (`1 / N`) for a **Go to page** slider.
 - **Folder previews** (**Settings → Library → Folder previews**): **Stack**
-  (default, three stacked covers, most recently read in front), **Latest**
-  (most recent cover under a folder tab) or **Icon** (folder icon and book
-  count).
+  (default, three covers, last read in front), **Latest** (that cover under a
+  folder tab) or **Icon** (folder icon and book count).
 - **Finished books:** covers show a dark check badge and a full progress bar.
   Finishing is sticky: opening the book again keeps the badge and starts
   **re-reading** until you choose **Mark unfinished**.

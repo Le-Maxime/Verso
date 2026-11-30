@@ -31,6 +31,8 @@ when a run ends. Runs use isolated state under `/mnt/us/verso/*-check`.
 
 - `redraw.py`: page-turn runs (24 turns, isolated state), also the helper module
   (`remote`, `upload`, `ready`, …) the other scripts import.
+  With `--library-view tiles|list --library-folder DIR` it pages a Library
+  folder in that view instead (swipes, time to the first and last update).
 - `startup.py`: Home startup runs.
 - `analyze.py`, `analyze-redraw.py`, `analyze-startup.py`: summarize captures
   (`test_analyze_redraw.py` tests the analyzer).
