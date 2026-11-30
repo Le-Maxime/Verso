@@ -1019,6 +1019,9 @@ impl App {
     }
 
     pub fn on_background(&mut self) {
+        // Asleep, nothing is picked up: a finished report's toast would run
+        // out unseen. `on_wake` calls this right after clearing `asleep`, so
+        // a report that finished meanwhile shows its toast on waking.
         if self.asleep {
             return;
         }
@@ -2536,6 +2539,14 @@ mod tests {
         d.app.on_background();
         assert!(d.app.report.is_none());
         assert_eq!(d.app.toast.take().unwrap().text, "Report saved: report-20261201-120000.txt");
+        // One that finishes during sleep waits for the wake, so its toast is seen.
+        d.app.report = Some(crate::report::Building::done(Ok("report-20261201-120100.txt".into())));
+        d.app.on_sleep();
+        d.app.on_background();
+        assert!(d.app.report.is_some() && d.app.toast.is_none());
+        d.app.on_wake();
+        assert!(d.app.report.is_none());
+        assert_eq!(d.app.toast.take().unwrap().text, "Report saved: report-20261201-120100.txt");
     }
 
     #[test]
