@@ -52,7 +52,13 @@ pub struct Settings {
     /// The device's page-turn buttons the other way round; remotes have their
     /// own mapping. Settings → Reading, on devices with buttons.
     pub swap_page_buttons: bool,
+    /// The way the screen is turned when auto-rotate is off; auto turns
+    /// don't change it.
     pub orientation: Orientation,
+    /// Follow the motion sensor (`Platform::set_auto_rotate`). Settings →
+    /// Display and the drawer's rotation panel, on devices with the sensor;
+    /// ignored elsewhere. Switching it off saves the current orientation.
+    pub auto_rotate: bool,
     /// Developer options in Settings (tap the version five times).
     pub developer: bool,
     /// The name the device is found by on Wi-Fi while SSH runs, without
@@ -106,9 +112,6 @@ pub struct Settings {
     /// Dark page turns and menus redraw every pixel in the area (eclipse
     /// waveforms only). No row of its own: only the presets set it.
     pub dark_full_updates: bool,
-    /// Developer: log the motion sensor's raw events (`Platform::set_motion_log`).
-    /// Settings → Advanced → Developer, on devices with the sensor.
-    pub log_motion: bool,
     /// Automatic Wi-Fi: off until something needs it (`wifi::Keeper`).
     /// On for existing users too.
     pub wifi_auto: bool,
@@ -126,6 +129,7 @@ impl Default for Settings {
             bookmark_corner: true,
             swap_page_buttons: false,
             orientation: Orientation::Portrait,
+            auto_rotate: false,
             developer: false,
             hostname: verso_mdns::DEFAULT_LABEL.to_owned(),
             text_shaping: TextShaping::default(),
@@ -147,7 +151,6 @@ impl Default for Settings {
             dark_chapter_flash: false,
             dark_pictures: DarkPictures::default(),
             dark_full_updates: false,
-            log_motion: false,
             wifi_auto: true,
         }
     }
@@ -282,8 +285,12 @@ pub struct Store {
     page_buttons: bool,
     /// The panel has eclipse waveforms, so Settings offers dark mode's Updates row.
     eclipse_waveforms: bool,
-    /// The device has a motion sensor, so Settings offers to log it.
+    /// The device has a motion sensor, so Settings and the drawer offer
+    /// Auto-rotate.
     accelerometer: bool,
+    /// `Orientation::ALL` index of the way the screen is turned now, set by
+    /// the main loop; out of range until then.
+    shown: std::sync::Arc<std::sync::atomic::AtomicU8>,
 }
 impl Store {
     pub fn new() -> Self {
@@ -311,6 +318,7 @@ impl Store {
             page_buttons: false,
             eclipse_waveforms: false,
             accelerometer: false,
+            shown: std::sync::Arc::new(u8::MAX.into()),
         }
     }
     pub fn with_color(mut self, color: crate::gfx::ColorMode) -> Self {
@@ -337,6 +345,16 @@ impl Store {
     }
     pub fn has_accelerometer(&self) -> bool {
         self.accelerometer
+    }
+    /// The way the screen is turned now: where auto-rotate turned it, which
+    /// isn't saved, or else the saved orientation.
+    pub fn orientation(&self) -> Orientation {
+        let shown = self.shown.load(std::sync::atomic::Ordering::Relaxed) as usize;
+        Orientation::ALL.get(shown).copied().unwrap_or_else(|| self.settings().orientation)
+    }
+    pub fn set_orientation_shown(&self, orientation: Orientation) {
+        let index = Orientation::ALL.iter().position(|&o| o == orientation).unwrap_or(0);
+        self.shown.store(index as u8, std::sync::atomic::Ordering::Relaxed);
     }
     pub fn color_mode(&self) -> crate::gfx::ColorMode {
         self.color
@@ -734,6 +752,7 @@ impl Store {
             page_buttons: false,
             eclipse_waveforms: false,
             accelerometer: false,
+            shown: std::sync::Arc::new(u8::MAX.into()),
         }
     }
     fn book_path(&self, id: &str) -> PathBuf {
@@ -1175,6 +1194,10 @@ mod tests {
         std::fs::write(&path, r#"{"orientation":"sideways","page_flash":7}"#)?;
         let s = read_settings(&path);
         assert_eq!((s.orientation, s.page_flash), (Orientation::Portrait, 7));
+        // A removed setting (the motion probe's log_motion) is ignored.
+        std::fs::write(&path, r#"{"log_motion":true,"auto_rotate":true,"page_flash":7}"#)?;
+        let s = read_settings(&path);
+        assert_eq!((s.auto_rotate, s.page_flash), (true, 7));
         std::fs::write(&path, "not json")?;
         assert_eq!(read_settings(&path).page_flash, DEFAULT_PAGE_FLASH);
         let _ = std::fs::remove_dir_all(&dir);

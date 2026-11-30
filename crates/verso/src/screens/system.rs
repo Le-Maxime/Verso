@@ -286,6 +286,8 @@ pub struct SystemSettings {
     // numbers beside folder previews and dark mode, with refresh below both.
     /// Orientation: the edge tapped becomes the top.
     rotation: RotationPicker,
+    /// "Auto-rotate" under the orientation note, on devices with a motion sensor.
+    auto_rotate: Option<Toggle>,
     flash: Segmented,
     previews: Segmented,
     /// "Series numbers on covers", below orientation in landscape or at the bottom in portrait.
@@ -454,6 +456,8 @@ impl SystemSettings {
         let ssh = ssh::status();
         let ssh_read_at = Instant::now();
         let ssh_toggle = Toggle::new(ssh.running);
+        let rotation = RotationPicker::new(store.orientation());
+        let auto_rotate = store.has_accelerometer().then(|| Toggle::new(settings.auto_rotate));
         let mut this = Self {
             top,
             tabs,
@@ -471,7 +475,8 @@ impl SystemSettings {
             corner: Toggle::new(settings.bookmark_corner),
             koreader: Toggle::new(settings.koreader_progress),
             swap: Toggle::new(settings.swap_page_buttons),
-            rotation: RotationPicker::new(settings.orientation),
+            rotation,
+            auto_rotate,
             flash,
             previews,
             series_badges: Toggle::new(settings.series_badges),
@@ -662,15 +667,24 @@ impl SystemSettings {
         let mut col = Column::new(self.left, self.body);
         // The picker on the right, with its label and note beside it rather
         // than above: 6" screens have no height to spare.
+        // Auto-rotate's switch goes under the note, in the same column.
         let (w, h) = RotationPicker::size(t);
-        let block = col.take(h);
+        let text_w = col.w - w - t.mm(3.0);
+        let hint_h = note_h(cx, rotation_picker::HINT, text_w);
+        let auto_h = if self.auto_rotate.is_some() { t.mm(1.0) + t.target } else { 0 };
+        let block = col.take(h.max(t.mm(LABEL_MM + NOTE_GAP_MM) + hint_h + auto_h));
         self.rotation.place(Point::new(block.right() - w, block.y), t);
-        let text_w = block.w - w - t.mm(3.0);
         let label = Rect::new(block.x, block.y, text_w, t.mm(LABEL_MM));
         cx.section_label("Orientation", label);
         let note_y = label.bottom() + t.mm(NOTE_GAP_MM);
-        let note = Rect::new(block.x, note_y, text_w, note_h(cx, rotation_picker::HINT, text_w));
+        let note = Rect::new(block.x, note_y, text_w, hint_h);
         cx.paragraph(rotation_picker::HINT, t.small.gray(INK2), note, HAlign::Left);
+        if let Some(toggle) = &mut self.auto_rotate {
+            let row = Rect::new(block.x, note.bottom() + t.mm(1.0), text_w, t.target);
+            cx.line(rotation_picker::AUTO, t.body, row, HAlign::Left);
+            toggle.place(row.right(), row.center().y, t);
+            toggle.draw(cx);
+        }
         self.rotation.draw(cx);
         if self.left == self.right {
             // No gap: ▼'s box sits inside its touch target, and 6" has no
@@ -761,10 +775,34 @@ impl SystemSettings {
         {
             self.flash.selected = flash_choice(self.store.settings().page_flash);
         }
-        if let Some(orientation) = self.rotation.on_gesture(g)
-            && orientation != self.rotation.orientation
-            && self.save(cx, "orientation", |s| s.orientation = orientation)
+        if let Some(toggle) = &mut self.auto_rotate
+            && let Some(on) = toggle.on_gesture(g)
         {
+            // Off locks the screen where it is now.
+            let shown = self.store.orientation();
+            let saved = self.save(cx, "auto-rotate", |s| {
+                s.auto_rotate = on;
+                if !on {
+                    s.orientation = shown;
+                }
+            });
+            if !saved && let Some(toggle) = &mut self.auto_rotate {
+                toggle.on = !on;
+            }
+            return if saved { Action::AutoRotate(on) } else { Action::None };
+        }
+        // An arrow locks the screen that way, ▲ too while auto-rotate is on.
+        let auto = self.auto_rotate.as_ref().is_some_and(|t| t.on);
+        if let Some(orientation) = self.rotation.on_gesture(g)
+            && (orientation != self.rotation.orientation || auto)
+            && self.save(cx, "orientation", |s| {
+                s.orientation = orientation;
+                s.auto_rotate = false;
+            })
+        {
+            if let Some(toggle) = &mut self.auto_rotate {
+                toggle.on = false;
+            }
             return Action::Orientation(orientation);
         }
         Action::None
@@ -1034,11 +1072,7 @@ impl SystemSettings {
         }
         self.version_taps.0 = 0;
         let developer = !self.store.settings().developer;
-        let logging = self.store.settings().log_motion;
-        if !self.save(cx, "settings", |s| {
-            s.developer = developer;
-            s.log_motion &= developer;
-        }) {
+        if !self.save(cx, "settings", |s| s.developer = developer) {
             return Action::None;
         }
         self.developer = developer;
@@ -1051,7 +1085,7 @@ impl SystemSettings {
             text = "Developer mode off. Restart the Kindle to let it sleep.";
         }
         cx.toast(text, None);
-        if logging && !developer { Action::MotionLog(false) } else { Action::None }
+        Action::None
     }
 
     fn draw_device(&mut self, cx: &mut DrawCx) {
@@ -1465,7 +1499,7 @@ impl SystemSettings {
         if self.developer
             && let Some(ListEvent::Tapped(_)) = self.developer_entry.on_gesture(g)
         {
-            let screen = DeveloperScreen::new(cx.theme, self.screen, self.store.clone());
+            let screen = DeveloperScreen::new(cx.theme, self.screen);
             return Action::Push(Box::new(screen));
         }
         Action::None
@@ -1799,6 +1833,9 @@ impl Screen for SystemSettings {
             self.settings_seen = saves;
             self.refresh_dark_mode();
             self.refresh_translate();
+            if let Some(toggle) = &mut self.auto_rotate {
+                toggle.on = self.store.settings().auto_rotate;
+            }
             if let Some(sheet) = &mut self.translate_sheet {
                 sheet.sync(cx.theme, &self.store.settings());
             }
@@ -2741,6 +2778,20 @@ mod tests {
         assert_eq!(tap_action(&mut s, top), None);
         assert_eq!(tap_action(&mut s, left), Some(Landscape));
         assert_eq!(store.settings().orientation, Landscape);
+        assert!(s.auto_rotate.is_none(), "no sensor, no switch");
+        // With the sensor: auto-rotate turned the screen without saving, and
+        // switching it off saves where it is.
+        let store = store.with_accelerometer(true);
+        store.update_settings(|s| (s.orientation, s.auto_rotate) = (Portrait, true)).unwrap();
+        store.set_orientation_shown(PortraitFlipped);
+        let mut s = SystemSettings::new(&t, screen, store.clone(), Waker::new(|| {}));
+        s.tab = Tab::Display;
+        draw(&mut s, &t, 1272, 1696);
+        assert_eq!(s.rotation.orientation, PortraitFlipped, "▲ is the way it's shown");
+        let switch = s.auto_rotate.as_ref().unwrap().rect();
+        assert!(matches!(act(&mut s, &t, screen, switch), Action::AutoRotate(false)));
+        let settings = store.settings();
+        assert_eq!((settings.auto_rotate, settings.orientation), (false, PortraitFlipped));
     }
 
     fn act(s: &mut dyn Screen, t: &Theme, screen: Rect, rect: Rect) -> Action {
@@ -2762,7 +2813,7 @@ mod tests {
     #[test]
     fn developer_options_need_developer_mode_and_stop_with_it() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(dir.path().join("data")).with_accelerometer(true);
+        let store = Store::at(dir.path().join("data"));
         store.update_settings(|s| s.developer = true).unwrap();
         let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1264, 1680));
         let mut s = SystemSettings::new(&t, screen, store.clone(), Waker::new(|| {}));
@@ -2770,7 +2821,7 @@ mod tests {
         draw(&mut s, &t, screen.w, screen.h);
         let entry = s.developer_entry.row_rect(0);
         let Action::Push(mut developer) = act(&mut s, &t, screen, entry) else { panic!("no Developer screen") };
-        // Its two switches, below the top bar: keep awake, then the motion log.
+        // Its switch, below the top bar: keep awake.
         let mut canvas = crate::gfx::Canvas::new(screen.w as u32, screen.h as u32);
         let (mut text, mut icons) = (crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default());
         developer.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
@@ -2778,16 +2829,14 @@ mod tests {
         let y = t.top_bar + t.margin + t.mm(6.0);
         assert!(matches!(act(developer.as_mut(), &t, screen, Rect::new(x, y, 1, 1)), Action::None));
         assert!(awake::kept_awake().unwrap());
-        store.update_settings(|s| s.log_motion = true).unwrap();
-        // Leaving developer mode (five taps on the version) stops both.
+        // Leaving developer mode (five taps on the version) stops it.
         s.tab = Tab::Device;
         draw(&mut s, &t, screen.w, screen.h);
         let version = s.version;
-        let stopped: Vec<_> =
-            (0..5).map(|_| matches!(act(&mut s, &t, screen, version), Action::MotionLog(false))).collect();
-        assert_eq!(stopped, [false, false, false, false, true]);
-        let settings = store.settings();
-        assert!(!settings.developer && !settings.log_motion && !awake::kept_awake().unwrap());
+        for _ in 0..5 {
+            act(&mut s, &t, screen, version);
+        }
+        assert!(!store.settings().developer && !awake::kept_awake().unwrap());
         s.tab = Tab::Advanced;
         draw(&mut s, &t, screen.w, screen.h);
         // Downloads has widened into that space.

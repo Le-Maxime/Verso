@@ -58,8 +58,9 @@ pub enum Action {
     DarkMode(bool),
     /// Apply new dark-mode waveform settings (and flash if dark mode is on).
     DarkRefresh(DarkRefresh),
-    /// Start or stop logging the motion sensor (developer setting).
-    MotionLog(bool),
+    /// Auto-rotate was switched (and saved): start or stop following the
+    /// sensor.
+    AutoRotate(bool),
     /// Open the Top Drawer (quick settings) over this screen.
     OpenTopDrawer,
 }
@@ -225,6 +226,11 @@ pub trait Screen {
     fn on_wake(&mut self, _now: Instant) {}
     /// Switching dark mode live from the Top Drawer.
     fn set_dark(&mut self, _dark: bool, _cx: &mut EventCx) {}
+    /// A book is being laid out (opened, or after a turn): an auto-rotate
+    /// turn waits for it, so turning back and forth doesn't stack relayouts.
+    fn laying_out(&self) -> bool {
+        false
+    }
     /// True while re-rendering the current view for a new polarity.
     fn waiting_for_dark(&self) -> bool {
         false

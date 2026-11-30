@@ -6,8 +6,8 @@
 //! listeners for `powerd` (thread `verso-power`) and `hal`'s USB events
 //! (`verso-hal`, see `power`), and the one-shot
 //! startup frontlight thread (`verso-frontlight`). The motion sensor's
-//! `verso-motion` thread (`motion.rs`) runs only while its developer log is
-//! on, and sends nothing to the loop. Opening the touchscreen
+//! `verso-motion` thread (`motion.rs`) runs only while auto-rotate is on
+//! and the Kindle is awake, and sends turns through the same waker. Opening the touchscreen
 //! takes ~80 ms in the kernel, so `verso-input-init` does it while the first
 //! frame draws; `finish_startup` (or the first call needing input) joins it.
 //! Battery and cable state read `/sys/class/power_supply`
@@ -56,9 +56,9 @@ pub struct Kindle {
     /// `None` until `finish_startup` joins `opening`.
     inputs: Option<Inputs>,
     motion: motion::Found,
-    /// `Settings::log_motion`, and the thread doing it while awake.
-    motion_log: bool,
-    motion_logger: Option<motion::Logger>,
+    /// Auto-rotate is on, and the thread following the sensor while awake.
+    auto_rotate: bool,
+    motion_watcher: Option<motion::Watcher>,
     opening: Option<std::thread::JoinHandle<Result<Inputs>>>,
     queue: VecDeque<Event>,
     wake_fd: std::sync::Arc<std::os::fd::OwnedFd>,
@@ -231,7 +231,7 @@ impl Kindle {
         })?;
         let model = DeviceModel {
             eclipse_waveforms: display.session.has_eclipse_wfm,
-            accelerometer: motion.sensor.is_some(),
+            accelerometer: motion.can_auto_rotate(),
             ..kindle_profiles::model(profile, id, &display.name)
         };
         let lights = Lights::for_profile(profile);
@@ -316,8 +316,8 @@ impl Kindle {
             display,
             inputs: None,
             motion,
-            motion_log: false,
-            motion_logger: None,
+            auto_rotate: false,
+            motion_watcher: None,
             opening: Some(opening),
             queue: VecDeque::new(),
             wake_fd,
@@ -389,15 +389,16 @@ impl Kindle {
         }
     }
 
-    /// Runs the motion logger while it's wanted and the Kindle is awake.
-    fn sync_motion_logger(&mut self) {
-        let wanted = self.motion_log && !self.sleeping && !self.motion.is_empty();
+    /// Follows the sensor while auto-rotate is on and the Kindle is awake.
+    /// Each start sends the orientation it reads at once.
+    fn sync_motion(&mut self) {
+        let wanted = self.auto_rotate && !self.sleeping && self.motion.can_auto_rotate();
         if !wanted {
-            self.motion_logger = None;
-        } else if self.motion_logger.is_none() {
-            match motion::Logger::start(&self.motion) {
-                Ok(logger) => self.motion_logger = Some(logger),
-                Err(e) => log::warn!("couldn't start the motion logger: {e:#}"),
+            self.motion_watcher = None;
+        } else if self.motion_watcher.is_none() {
+            match motion::Watcher::start(&self.motion, self.waker()) {
+                Ok(watcher) => self.motion_watcher = Some(watcher),
+                Err(e) => log::warn!("couldn't start following the motion sensor: {e:#}"),
             }
         }
     }
@@ -489,7 +490,7 @@ impl Platform for Kindle {
     fn prepare_sleep(&mut self) -> Result<()> {
         self.finish_startup()?;
         self.sleeping = true;
-        self.sync_motion_logger();
+        self.sync_motion();
         self.queue.clear();
         Ok(())
     }
@@ -502,7 +503,7 @@ impl Platform for Kindle {
         self.grab_buttons(true);
         self.queue.clear();
         self.sleeping = false;
-        self.sync_motion_logger();
+        self.sync_motion();
         self.battery_due = Instant::now() + Duration::from_secs(60);
         Ok(())
     }
@@ -588,9 +589,13 @@ impl Platform for Kindle {
         self.display.set_dark_refresh(dark);
     }
 
-    fn set_motion_log(&mut self, on: bool) {
-        self.motion_log = on;
-        self.sync_motion_logger();
+    fn set_auto_rotate(&mut self, on: bool) {
+        self.auto_rotate = on;
+        self.sync_motion();
+    }
+
+    fn held_orientation(&mut self) -> Option<Orientation> {
+        self.motion.held()
     }
 
     fn next_event(&mut self, timeout: Option<Duration>) -> Result<Option<Event>> {
@@ -607,6 +612,9 @@ impl Platform for Kindle {
             }
             if let Ok(e) = self.power_rx.try_recv() {
                 return Ok(Some(self.system_event(e)));
+            }
+            if let Some(turn) = self.motion_watcher.as_ref().and_then(|w| w.turns.try_recv().ok()) {
+                return Ok(Some(Event::Turned(turn)));
             }
             if let Ok(e) = self.hal_rx.try_recv() {
                 match self.hal_event(e) {

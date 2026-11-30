@@ -2195,6 +2195,9 @@ impl Screen for Reader {
         }
     }
 
+    fn laying_out(&self) -> bool {
+        self.laying_out
+    }
     fn waiting_for_dark(&self) -> bool {
         self.error.is_none()
             && !matches!(self.overlay, Overlay::Layout(_))

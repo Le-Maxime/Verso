@@ -31,7 +31,6 @@ mod kindle;
 mod kindle_profiles;
 #[cfg(feature = "kindle")]
 pub mod mdns;
-#[cfg(any(feature = "kindle", test))]
 #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
 mod motion;
 #[cfg(any(feature = "kindle", test))]
@@ -115,7 +114,6 @@ impl Edge {
 }
 
 impl Orientation {
-    #[cfg(test)]
     pub const ALL: [Self; 4] = [Self::Portrait, Self::Landscape, Self::PortraitFlipped, Self::LandscapeFlipped];
 
     pub fn is_landscape(self) -> bool {
@@ -228,8 +226,8 @@ pub struct DeviceModel {
     pub page_buttons: bool,
     /// The panel has eclipse waveforms: Settings offers dark mode's Updates row.
     pub eclipse_waveforms: bool,
-    /// It has a motion sensor (`platform/motion.rs`): Settings offers to log it
-    /// in developer mode.
+    /// It has a motion sensor with an orientation interrupt
+    /// (`platform/motion.rs`): the drawer and Settings offer Auto-rotate.
     pub accelerometer: bool,
 }
 
@@ -290,6 +288,8 @@ pub enum Event {
         action: KeyAction,
         button: bool,
     },
+    /// Auto-rotate: the device is held another way (`Platform::set_auto_rotate`).
+    Turned(Orientation),
     /// Leave the app (window closed, or a signal on the device).
     Quit,
 }
@@ -456,9 +456,17 @@ pub trait Platform {
     /// Selects how dark mode refreshes the e-ink panel (waveforms and driver night mode).
     fn set_dark_refresh(&mut self, _dark: DarkRefresh) {}
 
-    /// Logs the motion sensor's raw events while on (the developer setting
-    /// `Settings::log_motion`), except in sleep. Only Kindles have one to log.
-    fn set_motion_log(&mut self, _on: bool) {}
+    /// Follows the motion sensor while on, except in sleep, sending
+    /// `Event::Turned` when the device is held another way: at once for the
+    /// reading when it starts (and on wake), after a second's dwell for a
+    /// turn. Only where `DeviceModel::accelerometer`.
+    fn set_auto_rotate(&mut self, _on: bool) {}
+
+    /// The way the device is held now, for the startup orientation with
+    /// auto-rotate on; `None` when the sensor can't tell.
+    fn held_orientation(&mut self) -> Option<Orientation> {
+        None
+    }
 
     /// Waits for the next event. Returns `None` if `timeout` passes first;
     /// `None` as the timeout waits forever.

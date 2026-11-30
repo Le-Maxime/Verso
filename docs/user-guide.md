@@ -449,8 +449,6 @@ and Atkinson Hyperlegible.
   Advanced:
   - **Keep awake:** no idle sleep, power button or sleep cover until the Kindle
     restarts, or you turn it or developer mode off.
-  - **Log motion sensor** (Kindles with one, like the Oasis): its raw readings
-    go to the log for up to 5 minutes, for a problem report.
 
 ### Problem reports
 

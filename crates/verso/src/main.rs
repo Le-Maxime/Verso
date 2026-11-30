@@ -287,26 +287,28 @@ fn run() -> Result<i32> {
     let store = store::Store::new();
     let settings = store.settings();
     platform.set_dark_refresh(settings.dark_refresh());
-    let orientation = settings.orientation;
+    let model = platform.model();
+    // Auto-rotate starts the way the device is held, else as saved.
+    let auto_rotate = settings.auto_rotate && model.accelerometer;
+    let orientation = if auto_rotate { platform.held_orientation() } else { None }.unwrap_or(settings.orientation);
     if orientation != platform::Orientation::Portrait {
         platform.set_orientation(orientation)?;
     }
+    platform.set_auto_rotate(auto_rotate);
     let info = platform.info().clone();
-    let model = platform.model();
     let store = store
         .with_color(info.color)
         .with_page_buttons(model.page_buttons)
         .with_eclipse_waveforms(model.eclipse_waveforms)
         .with_accelerometer(model.accelerometer);
-    if settings.log_motion {
-        platform.set_motion_log(true);
-    }
+    store.set_orientation_shown(orientation);
     let mut session = format!(
-        "=== Verso session ===\nversion: {} ({}, {})\norientation: {:?}\nscreen: {} {}x{} @ {} dpi",
+        "=== Verso session ===\nversion: {} ({}, {})\norientation: {:?}{}\nscreen: {} {}x{} @ {} dpi",
         env!("CARGO_PKG_VERSION"),
         env!("VERSO_GIT_COMMIT"),
         build_abi(),
         orientation,
+        if auto_rotate { ", auto-rotate" } else { "" },
         info.name,
         info.width,
         info.height,
@@ -345,6 +347,7 @@ fn run() -> Result<i32> {
     let app_us = t_app.elapsed().as_micros();
     let t_setup = Instant::now();
     app.set_orientation(orientation);
+    app.set_auto_rotate(auto_rotate);
     app.set_dark(settings.dark_mode);
     app.set_services(app::Services::device(store.clone(), platform.waker()));
     // After a rollback, the restored version says why with its first frame.
@@ -368,7 +371,6 @@ fn run() -> Result<i32> {
             ))));
         }
     }
-    let model = platform.model();
     app.set_light_range(model.light_range);
     // First-time setup over Home; it shows the untested-model line itself.
     if setup {
@@ -421,8 +423,9 @@ fn run() -> Result<i32> {
         if let Some(dark) = app.dark_refresh_request() {
             platform.set_dark_refresh(dark);
         }
-        if let Some(on) = app.motion_log_request() {
-            platform.set_motion_log(on);
+        if let Some(on) = app.auto_rotate_request() {
+            log::info!("auto-rotate {}", if on { "on" } else { "off" });
+            platform.set_auto_rotate(on);
         }
         let frame_started = Instant::now();
         let updates = app.frame();
@@ -508,6 +511,7 @@ fn run() -> Result<i32> {
             let info = platform.info().clone();
             log::info!("screen turned: {}x{}, {orientation:?}, {state:?}", info.width, info.height);
             gestures.reset();
+            store.set_orientation_shown(orientation);
             let name = opts.screen.as_deref();
             app.relayout(&info, orientation, |theme, rect| {
                 relayout_screens(name, theme, rect, worker.clone(), store.clone(), &state)
@@ -609,6 +613,7 @@ fn run() -> Result<i32> {
                     }
                 }
                 Some(Event::Frontlight(light)) => app.set_initial_frontlight(light),
+                Some(Event::Turned(orientation)) => app.on_turned(orientation),
                 Some(Event::Quit) => {
                     if cfg!(feature = "desktop") && opts.screenshot.is_none() {
                         app.request_exit();

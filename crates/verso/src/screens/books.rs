@@ -3844,6 +3844,9 @@ impl Screen for Books {
     fn waiting_for_dark(&self) -> bool {
         self.reader.as_ref().is_some_and(Screen::waiting_for_dark)
     }
+    fn laying_out(&self) -> bool {
+        self.reader.as_ref().is_some_and(Screen::laying_out)
+    }
     fn sleep_art(&self, width: u32, height: u32) -> Option<SleepArt> {
         let book = if let Some(reader) = &self.reader {
             if self.browsing_ready {

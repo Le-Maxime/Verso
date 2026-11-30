@@ -121,11 +121,16 @@ pub struct App {
     wake_cleanup: Option<Instant>,
     dark_pending: Option<(bool, Instant)>,
     dark_refresh_request: Option<DarkRefresh>,
-    /// `Action::MotionLog`, for the platform.
-    motion_log_request: Option<bool>,
+    /// Auto-rotate is on (and the device has the sensor).
+    auto_rotate: bool,
+    /// Auto-rotate switched, for the platform.
+    auto_rotate_request: Option<bool>,
     orientation: Orientation,
     /// A screen asked to turn the display; see `prepare_orientation`.
     orientation_request: Option<Orientation>,
+    /// Auto-rotate's latest turn, waiting while a finger is down or a book
+    /// is being laid out.
+    turn: Option<Orientation>,
     services: Option<Services>,
     /// The quick-settings drawer while it's open, over the top screen and
     /// under the prompts and toasts.
@@ -169,9 +174,11 @@ impl App {
             wake_cleanup: None,
             dark_pending: None,
             dark_refresh_request: None,
-            motion_log_request: None,
+            auto_rotate: false,
+            auto_rotate_request: None,
             orientation: Orientation::Portrait,
             orientation_request: None,
+            turn: None,
             services: None,
             drawer: None,
             net: None,
@@ -236,17 +243,74 @@ impl App {
         }
     }
 
+    /// Auto-rotate is on at startup (the platform was told already).
+    pub fn set_auto_rotate(&mut self, on: bool) {
+        self.auto_rotate = on;
+    }
+
+    /// Auto-rotate says the device is held another way. The turn waits
+    /// while a finger is down or a book is being laid out; the latest one
+    /// wins, and turning back cancels it.
+    pub fn on_turned(&mut self, orientation: Orientation) {
+        if self.auto_rotate {
+            self.turn = (orientation != self.orientation).then_some(orientation);
+        }
+    }
+
     /// Saves the screens before handing the pending orientation to the
     /// platform, with what they showed so `relayout` can rebuild the same.
     /// A failed save leaves the request pending so a later event can retry it.
     pub fn prepare_orientation(&mut self) -> Option<(Orientation, RelayoutState)> {
-        let orientation = self.orientation_request?;
+        let orientation = match (self.orientation_request, self.turn) {
+            (Some(o), _) => o,
+            (None, Some(o)) if !self.touch_down && !self.stack.iter().any(|s| s.laying_out()) => o,
+            _ => return None,
+        };
         let state = self.relayout_state();
         if !self.prepare_relayout() {
             return None;
         }
-        self.orientation_request = None;
+        (self.orientation_request, self.turn) = (None, None);
         Some((orientation, state))
+    }
+
+    /// Saves auto-rotate's switch. Off saves the current orientation as the
+    /// manual one, so the screen stays where it is.
+    fn switch_auto_rotate(&mut self, on: bool) -> bool {
+        let Some(services) = &self.services else { return false };
+        let orientation = self.orientation;
+        let saved = services.store.update_settings(|s| {
+            s.auto_rotate = on;
+            if !on {
+                s.orientation = orientation;
+            }
+        });
+        if let Err(e) = saved {
+            log::error!("saving auto-rotate: {e:#}");
+            self.toast = Some(Toast::new("Couldn't save auto-rotate", None, Instant::now()));
+            self.needs_redraw = true;
+            return false;
+        }
+        self.auto_rotate_changed(on);
+        true
+    }
+
+    /// Auto-rotate went on or off (saved already).
+    fn auto_rotate_changed(&mut self, on: bool) {
+        if self.auto_rotate != on {
+            self.auto_rotate = on;
+            self.auto_rotate_request = Some(on);
+        }
+        self.turn = None;
+    }
+
+    /// An arrow chose this orientation (saved already, with auto-rotate
+    /// off): auto-rotate stops, and the screen turns unless it's there.
+    fn lock_orientation(&mut self, orientation: Orientation) {
+        self.auto_rotate_changed(false);
+        if orientation != self.orientation {
+            self.orientation_request = Some(orientation);
+        }
     }
 
     /// What the screens show, bottom to top.
@@ -628,17 +692,20 @@ impl App {
             screen.top_drawer_opened();
         }
         let now = Instant::now();
-        self.drawer = Some(TopDrawer::new(
-            &self.theme,
-            self.canvas.bounds(),
-            self.orientation,
-            self.dark_mode(),
-            self.frontlight,
-            self.light_range,
-            net_state,
-            book,
-            now,
-        ));
+        self.drawer = Some(
+            TopDrawer::new(
+                &self.theme,
+                self.canvas.bounds(),
+                self.orientation,
+                self.dark_mode(),
+                self.frontlight,
+                self.light_range,
+                net_state,
+                book,
+                now,
+            )
+            .with_auto_rotate(&self.theme, services.store.has_accelerometer().then_some(self.auto_rotate)),
+        );
         self.needs_redraw = true;
     }
 
@@ -708,19 +775,29 @@ impl App {
             }
             DrawerEvent::Orientation(orientation) => {
                 self.close_drawer();
-                // ▲ in the rotation panel: the way it already is.
-                if orientation == self.orientation {
+                // ▲ in the rotation panel: the way it already is, which
+                // only locks it when auto-rotate is on.
+                if orientation == self.orientation && !self.auto_rotate {
                     return;
                 }
                 let Some(services) = &self.services else { return };
-                let mut settings = services.store.settings();
-                settings.orientation = orientation;
-                match services.store.save_settings(&settings) {
-                    Ok(()) => self.orientation_request = Some(orientation),
+                let saved = services.store.update_settings(|s| {
+                    s.orientation = orientation;
+                    s.auto_rotate = false;
+                });
+                match saved {
+                    Ok(_) => self.lock_orientation(orientation),
                     Err(e) => {
                         log::error!("saving orientation: {e:#}");
                         self.toast = Some(Toast::new("Couldn't save orientation", None, Instant::now()));
                     }
+                }
+            }
+            DrawerEvent::AutoRotate(on) => {
+                if !self.switch_auto_rotate(on)
+                    && let Some(drawer) = &mut self.drawer
+                {
+                    drawer.set_auto_rotate(!on);
                 }
             }
             DrawerEvent::Refresh => {
@@ -960,8 +1037,8 @@ impl App {
         self.dark_refresh_request.take()
     }
 
-    pub fn motion_log_request(&mut self) -> Option<bool> {
-        self.motion_log_request.take()
+    pub fn auto_rotate_request(&mut self) -> Option<bool> {
+        self.auto_rotate_request.take()
     }
 
     pub fn on_sleep(&mut self) {
@@ -979,6 +1056,8 @@ impl App {
         }
         self.asleep = true;
         self.touch_down = false;
+        // Waking reads the sensor again.
+        self.turn = None;
         self.wake_cleanup = None;
     }
 
@@ -1132,7 +1211,7 @@ impl App {
                 self.exit = true;
                 self.exit_code = Some(code);
             }
-            Action::Orientation(o) => self.orientation_request = Some(o),
+            Action::Orientation(o) => self.lock_orientation(o),
             Action::DarkMode(dark) => self.switch_dark(dark),
             Action::DarkRefresh(dark) => {
                 self.dark_refresh_request = Some(dark);
@@ -1140,7 +1219,7 @@ impl App {
                     self.refresh_all(RefreshMode::Full);
                 }
             }
-            Action::MotionLog(on) => self.motion_log_request = Some(on),
+            Action::AutoRotate(on) => self.auto_rotate_changed(on),
             Action::OpenTopDrawer => self.open_drawer(),
         }
         self.finish_dark_wait_if_ready();
@@ -2138,6 +2217,53 @@ mod tests {
     }
 
     #[test]
+    fn auto_rotate_waits_for_lift_off_and_locks_from_the_drawer() {
+        use crate::platform::Edge;
+        use top_drawer::{Tile, TileState};
+        let mut d = drawer_app(true, true);
+        let store = d.store.clone().with_accelerometer(true);
+        d.app.services.as_mut().unwrap().store = store.clone();
+        store.update_settings(|s| s.auto_rotate = true).unwrap();
+        d.app.set_auto_rotate(true);
+        // A turn during a touch is applied after lift-off, and isn't saved.
+        let p = Point::new(10, 10);
+        d.app.on_gesture(Gesture::Down(p));
+        d.app.on_turned(Orientation::Landscape);
+        assert!(d.app.prepare_orientation().is_none());
+        d.app.on_gesture(Gesture::End(p));
+        assert_eq!(d.app.prepare_orientation().map(|(o, _)| o), Some(Orientation::Landscape));
+        d.app.set_orientation(Orientation::Landscape);
+        assert_eq!(store.settings().orientation, Orientation::Portrait);
+        // The tile reads Auto and is on; switching off in the panel saves
+        // where the screen is.
+        tap(&mut d.app, Point::new(300, 600));
+        let view = |d: &DrawerApp| {
+            let (state, _, _, sub) = d.app.drawer.as_ref().unwrap().tile_view(Tile::Orientation);
+            (state, sub)
+        };
+        assert_eq!(view(&d), (TileState::On, "Auto".to_owned()));
+        let p = tile(&d.app, Tile::Orientation);
+        tap(&mut d.app, p);
+        let switch = d.app.drawer.as_ref().unwrap().auto_rotate_switch().unwrap();
+        tap(&mut d.app, switch.center());
+        let settings = store.settings();
+        assert_eq!((settings.auto_rotate, settings.orientation), (false, Orientation::Landscape));
+        assert_eq!(d.app.auto_rotate_request(), Some(false));
+        assert_eq!(view(&d), (TileState::Off, "Locked".to_owned()));
+        d.app.on_turned(Orientation::Portrait);
+        assert!(d.app.prepare_orientation().is_none(), "off: turns are ignored");
+        // On again, an arrow turns it off and saves that orientation.
+        tap(&mut d.app, switch.center());
+        assert_eq!((store.settings().auto_rotate, d.app.auto_rotate_request()), (true, Some(true)));
+        let left = d.app.drawer.as_ref().unwrap().rotation_arrow(Edge::Left).unwrap();
+        tap(&mut d.app, left.center());
+        let settings = store.settings();
+        assert_eq!((settings.auto_rotate, settings.orientation), (false, Orientation::PortraitFlipped));
+        assert_eq!(d.app.auto_rotate_request(), Some(false));
+        assert_eq!(d.app.orientation_request, Some(Orientation::PortraitFlipped));
+    }
+
+    #[test]
     fn drawer_tiles_flash_open_screens_turn_and_switch_wifi() {
         use top_drawer::Tile;
         let mut d = drawer_app(true, true);
@@ -2167,6 +2293,7 @@ mod tests {
         let p = tile(&d.app, Tile::Orientation);
         tap(&mut d.app, p);
         assert!(d.app.drawer.is_some());
+        assert!(d.app.drawer.as_ref().unwrap().auto_rotate_switch().is_none(), "no sensor, no switch");
         let up = d.app.drawer.as_ref().unwrap().rotation_arrow(crate::platform::Edge::Top).unwrap();
         tap(&mut d.app, up.center());
         assert!(d.app.drawer.is_none());

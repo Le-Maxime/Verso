@@ -10,7 +10,10 @@
 //! - Keys: Q / Esc quit · S sleep/wake · V toggle refresh visualisation ·
 //!   P save a screenshot to `screenshots/` · PgDn / PgUp the page-turn
 //!   buttons (on every preset, so the Oasis's buttons can be tried anywhere)
-//!   · C the Kaleido 3 preview, on color presets (kaleido.rs).
+//!   · C the Kaleido 3 preview, on color presets (kaleido.rs) · R turns the
+//!   simulated device a quarter turn clockwise, on presets with a motion
+//!   sensor: with auto-rotate on, the turn goes through the Kindle's code
+//!   mapping and dwell (`motion::Follower`).
 //! - A color preset (`colorsoft`) keeps an RGBA panel and saves RGB
 //!   screenshots; the others keep 8-bit gray.
 //! - Like the real panel, `Fast` refreshes show only black and white.
@@ -31,6 +34,7 @@ use winit::keyboard::{Key, NamedKey};
 use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
 use winit::window::{Window, WindowId};
 
+use super::motion::{self, Follower};
 use super::sim_device::SimDevice;
 use super::{
     DeviceInfo, Event, Frontlight, KeyAction, Orientation, Platform, RefreshMode, TextInput, Touch, TouchPhase, Update,
@@ -40,6 +44,8 @@ use crate::geom::{Point, Rect};
 use crate::gfx::{Canvas, luma, save_gray_png, save_rgba_png};
 
 const FLASH_TIME: Duration = Duration::from_millis(350);
+/// The sensor's x y z for the simulated device, held upright whichever way.
+const UPRIGHT: [i32; 3] = [0, -1024, 0];
 const LETTERBOX: u32 = 0x20_20_20;
 
 pub struct Desktop {
@@ -75,9 +81,11 @@ impl Desktop {
                 return Err(anyhow!("window closed during startup"));
             }
         }
+        sim.sensor = device.accelerometer;
         log::info!(
-            "simulator keys: Q/Esc quit · S sleep/wake · V refresh visualisation · P screenshot · PgDn/PgUp page buttons{}",
-            if device.color { " · C Kaleido 3 preview" } else { "" }
+            "simulator keys: Q/Esc quit · S sleep/wake · V refresh visualisation · P screenshot · PgDn/PgUp page buttons{}{}",
+            if device.color { " · C Kaleido 3 preview" } else { "" },
+            if device.accelerometer { " · R turn the device" } else { "" },
         );
         Ok(Self { info, native: (width, height), event_loop, sim, device })
     }
@@ -145,6 +153,25 @@ impl Platform for Desktop {
         Ok(())
     }
 
+    fn set_auto_rotate(&mut self, on: bool) {
+        self.sim.auto_rotate = on;
+        self.sim.sync_motion();
+    }
+
+    fn held_orientation(&mut self) -> Option<Orientation> {
+        self.sim.sensor.then_some(self.sim.held)
+    }
+
+    fn prepare_sleep(&mut self) -> Result<()> {
+        self.sim.sync_motion();
+        Ok(())
+    }
+
+    fn resume(&mut self) -> Result<()> {
+        self.sim.sync_motion();
+        Ok(())
+    }
+
     fn next_event(&mut self, timeout: Option<Duration>) -> Result<Option<Event>> {
         let deadline = timeout.map(|t| Instant::now() + t);
         // Even with a zero timeout, look at the window's events once.
@@ -165,11 +192,21 @@ impl Platform for Desktop {
             if self.sim.dirty {
                 self.sim.paint()?;
             }
+            if let Some(follower) = &mut self.sim.follower
+                && follower.due().is_some_and(|due| now >= due)
+            {
+                let (turn, line) = follower.settle(Some(UPRIGHT), now);
+                line.inspect(|line| log::info!("{line}"));
+                if let Some(turn) = turn {
+                    return Ok(Some(Event::Turned(turn)));
+                }
+            }
             if pumped && deadline.is_some_and(|d| now >= d) {
                 return Ok(None);
             }
             pumped = true;
-            let wake = [deadline, self.sim.flash_until].into_iter().flatten().min();
+            let dwell = self.sim.follower.as_ref().and_then(Follower::due);
+            let wake = [deadline, self.sim.flash_until, dwell].into_iter().flatten().min();
             let wait = wake.map(|w| w.saturating_duration_since(now));
             if let PumpStatus::Exit(_) = self.event_loop.pump_app_events(wait, &mut self.sim) {
                 return Ok(Some(Event::Quit));
@@ -230,6 +267,14 @@ struct Sim {
     flashes: Vec<Update>,
     flash_until: Option<Instant>,
     asleep: bool,
+    /// The preset has a motion sensor, so R turns the device.
+    sensor: bool,
+    /// The way the simulated device is held.
+    held: Orientation,
+    auto_rotate: bool,
+    /// Following the sensor, like the Kindle's `verso-motion` thread: while
+    /// auto-rotate is on and awake.
+    follower: Option<Follower>,
     /// `None`: the device has no frontlight.
     light: Option<Frontlight>,
     title: String,
@@ -256,6 +301,10 @@ impl Sim {
             flashes: Vec::new(),
             flash_until: None,
             asleep: false,
+            sensor: false,
+            held: Orientation::Portrait,
+            auto_rotate: false,
+            follower: None,
             light: None,
             title: "Verso simulator".into(),
             dirty: true,
@@ -419,6 +468,32 @@ impl Sim {
         Point::new(x as i32, y as i32)
     }
 
+    /// Starts or stops following the sensor; a start sends the way the
+    /// device is held at once, as on the Kindle.
+    fn sync_motion(&mut self) {
+        if !(self.sensor && self.auto_rotate && !self.asleep) {
+            self.follower = None;
+        } else if self.follower.is_none() {
+            let mut follower = Follower::default();
+            let (turn, line) = follower.start(motion::code_for(self.held), Some(UPRIGHT));
+            log::info!("{line}");
+            self.events.extend(turn.map(Event::Turned));
+            self.follower = Some(follower);
+        }
+    }
+
+    /// R: a quarter turn clockwise, so the screen's left edge goes up. With
+    /// auto-rotate on, the chip's code for it goes through the dwell.
+    fn turn_device(&mut self) {
+        self.held = self.held.with_top(super::Edge::Left);
+        log::info!("simulated device turned: held {:?}", self.held);
+        if let Some(follower) = &mut self.follower {
+            for line in follower.code(motion::code_for(self.held), Some(UPRIGHT), Instant::now()) {
+                log::info!("{line}");
+            }
+        }
+    }
+
     fn key(&mut self, key: &Key) {
         match key.as_ref() {
             Key::Named(NamedKey::Escape) | Key::Character("q" | "Q") => self.events.push_back(Event::Quit),
@@ -444,6 +519,7 @@ impl Sim {
                 self.visualize = !self.visualize;
                 log::info!("refresh visualisation {}", if self.visualize { "on" } else { "off" });
             }
+            Key::Character("r" | "R") if self.sensor => self.turn_device(),
             Key::Character("c" | "C") if self.color => {
                 self.kaleido = !self.kaleido;
                 log::info!("Kaleido 3 preview {}", if self.kaleido { "on" } else { "off" });
