@@ -7,8 +7,9 @@
 //! colour mode it was made for: a change to any of them never matches an old
 //! entry, and entries no picture needs are pruned at the end of a pass.
 //! Pictures are decoded one at a time and resized before any colour or alpha
-//! conversion, so the peak stays near one decoded picture. A picture that
-//! fails is skipped, counted and logged once a session. Nothing happens while
+//! conversion, so the peak stays near one decoded picture, and how big a
+//! picture may be depends on the device's memory. A picture that fails is
+//! skipped, counted and logged once a session. Nothing happens while
 //! Show is Book cover, and the cache is kept then.
 //!
 //! At sleep, [`Chooser`] picks the next ready picture (a shuffled deck, or
@@ -25,14 +26,30 @@ use image::{DynamicImage, GrayImage, ImageDecoder, ImageReader, RgbImage};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 const VERSION: u8 = 1;
 /// Photos are bigger than covers: up to this many pixels a side...
 const MAX_SIDE: u32 = 8192;
-/// ...and this many in all (a 24 MP phone photo).
-const MAX_PIXELS: u64 = 24_000_000;
-/// A decoded RGBA picture at the pixel limit, with room to spare.
-const MAX_ALLOC: u64 = MAX_PIXELS * 4 + (4 << 20);
+
+/// ...and this many in all, by the device's memory. On the PW6 a 24 MP JPEG
+/// took Verso to 139 MB while decoding (167 MB if progressive), and 512 MB
+/// Kindles can have under 150 MB available: they stop at 16 MP, or running
+/// out of memory could end Verso at every launch. Others take phones' "24 MP"
+/// photos, which are 5712x4284.
+fn max_pixels(memory_kib: Option<u64>) -> u64 {
+    // 512 MB Kindles report about 490,000 KiB, 1 GB ones about 980,000.
+    if memory_kib.is_some_and(|kib| kib > 768 * 1024) { 25_000_000 } else { 16_000_000 }
+}
+
+fn device_max_pixels() -> u64 {
+    static MAX: LazyLock<u64> = LazyLock::new(|| {
+        let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+        let total = meminfo.lines().find_map(|l| l.strip_prefix("MemTotal:"));
+        max_pixels(total.and_then(|t| t.split_whitespace().next()?.parse().ok()))
+    });
+    *MAX
+}
 /// The last picture shown in order, in the cache folder.
 pub const LAST: &str = "last";
 
@@ -191,11 +208,13 @@ pub fn prepare(path: &Path, target: Target) -> Result<CoverImage> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
-    limits.max_alloc = Some(MAX_ALLOC);
+    let max_pixels = device_max_pixels();
+    // A decoded RGBA picture at the pixel limit, with room to spare.
+    limits.max_alloc = Some(max_pixels * 4 + (4 << 20));
     reader.limits(limits);
     let mut decoder = reader.into_decoder().context("picture too large or unreadable")?;
     let (w, h) = decoder.dimensions();
-    ensure!(w > 0 && h > 0 && w as u64 * h as u64 <= MAX_PIXELS, "picture too large ({w}x{h})");
+    ensure!(w > 0 && h > 0 && w as u64 * h as u64 <= max_pixels, "picture too large ({w}x{h})");
     // Phone photos are often stored sideways with an EXIF turn.
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let image = DynamicImage::from_decoder(decoder)?;
@@ -527,6 +546,14 @@ mod tests {
         let failed = sleep.failed.len();
         assert_eq!(done(sleep.pass(&store, &|| false)).skipped, 3);
         assert_eq!(sleep.failed.len(), failed);
+    }
+
+    #[test]
+    fn the_pixel_limit_follows_the_devices_memory() {
+        // MemTotal on the PW6, a PW4, a PW5, and unreadable.
+        let limits = [Some(979_852), Some(502_340), Some(485_604), None].map(max_pixels);
+        assert_eq!(limits, [25_000_000, 16_000_000, 16_000_000, 16_000_000]);
+        assert!(5712 * 4284 <= limits[0]);
     }
 
     #[test]

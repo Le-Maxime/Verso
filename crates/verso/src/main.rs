@@ -578,6 +578,7 @@ fn run() -> Result<i32> {
                 }
                 Some(Event::Sleep) => {
                     log::info!("sleep");
+                    let sleeping = std::time::Instant::now();
                     perf.sleep();
                     watch.sleep();
                     app.finish_batch();
@@ -588,6 +589,7 @@ fn run() -> Result<i32> {
                     let rect = app.canvas().bounds();
                     platform.present(app.canvas(), &[platform::Update { rect, mode: RefreshMode::Full }])?;
                     platform.wait_for_complete()?;
+                    log::info!("sleep screen on the panel in {} ms", sleeping.elapsed().as_millis());
                     app.after_sleep_present();
                 }
                 Some(Event::Wake) => {

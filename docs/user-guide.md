@@ -368,7 +368,7 @@ minutes idle.
 - **Dictionaries:** upload StarDict archives or loose files and remove
   installed dictionaries (rescans automatically on **Done**).
 - **Files:** browse `/mnt/us` with shortcuts (*Books*, *Fonts*, *Dictionaries*,
-  *Exports*, *Reports*, *Everything*), upload, download, rename, move and delete. System
+  *Exports*, *Sleep pictures*, *Reports*, *Everything*), upload, download, rename, move and delete. System
   and jailbreak paths are hidden, Verso's own app and live data are read-only
   unless developer mode is on, and deleting library or KOReader folders asks
   for a second confirmation.
@@ -449,9 +449,8 @@ and Atkinson Hyperlegible.
     chapter starts** (default Off) and **Pictures and covers** (*No flash*,
     *Changed area* [default] or *Full flash*). Text sheets never flash.
 - **Library:** library folders, dictionaries, KOReader bulk import.
-- **Device:** Wi-Fi and Automatic Wi-Fi, Wi-Fi transfer, updates. While the Kindle sleeps,
-  Verso shows the cover of the book you're reading (or read last), or its title
-  when it has no cover.
+- **Device:** Wi-Fi and Automatic Wi-Fi, Wi-Fi transfer, updates, and
+  [Sleep screen](#sleep-screen).
 - **Advanced:** text shaping, **Translate** (Google / DeepL provider and API
   key), [Downloads](#downloads), **Run setup again** and **Create problem report**, plus the built-in
   **SSH server** switch (Dropbear + `sftp-server`, port 2222, key-only login via
@@ -461,6 +460,21 @@ and Atkinson Hyperlegible.
   Advanced:
   - **Keep awake:** no idle sleep, power button or sleep cover until the Kindle
     restarts, or you turn it or developer mode off.
+
+### Sleep screen
+
+A sleeping Kindle shows the cover of the book you're reading (or read last), or
+its title. For your own pictures, put PNG or JPEG files in `verso/sleep/` (USB,
+or Wi-Fi transfer's **Files → Sleep pictures**; no subfolders) and open
+**Settings → Device → Sleep screen**:
+
+- **Show:** *Book cover* (default), *Pictures*, or *Cover while reading* (the
+  cover if it sleeps in a book, otherwise a picture).
+- **Order:** *Shuffle* (default, no repeats until all have shown) or *In order*
+  of names. **Fit:** *Fill* (default, crops) or *Fit* (whole picture on black).
+
+The sheet counts pictures ready and skipped: damaged, another format, over 8,192
+pixels a side, or over 25 megapixels (16 on 512 MB Kindles).
 
 ### Problem reports
 

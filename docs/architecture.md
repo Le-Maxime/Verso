@@ -96,7 +96,7 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 | **Main UI thread** | Process | Owns `Platform`, `App`, `Canvas`, `FrameDiff`, `Screen` stack and `GestureDetector`. Never blocks on engine, disk scan or network I/O. |
 | `verso-book` | `document::thread::Worker` (`Rc`) | **Sole owner of `CreEngine` / `CreDocument`.** Registers fonts on `Command::Start`, opens books, lays out typography, renders pages + neighbor prefetch into a bounded `PixelPool` (≤4 buffers / 32 MiB), resolves TOC, links, selection, incremental search (60 ms slices) and annotations (a relayout keeps checked ones painted and only re-locates them), and calls `malloc_trim(0)` on book close. |
 | `verso --prelayout` | `document::prelayout::Runner` (child process) | Runs at idle (`nice 19`, `IOPRIO_CLASS_IDLE`, `PR_SET_PDEATHSIG(SIGKILL)`) to pre-populate crengine's `.cr3` cache for up to 8 likely-next books. Killed before any interactive book open, followed by `verso_cre_cache_reload()`. Never writes Verso JSON data. |
-| `verso-library` | Shared via `Weak` in `Store` | Incremental EPUB and Markdown scanning, metadata/cover extraction, tile thumbnails, `library.json`/`home.json`/`opened.json` rebuilds, folder hierarchy and off-thread Home/Library warm-up. Pauses while reading or during Wi-Fi transfer. |
+| `verso-library` | Shared via `Weak` in `Store` | Incremental EPUB and Markdown scanning, metadata/cover extraction, tile thumbnails, `library.json`/`home.json`/`opened.json` rebuilds, folder hierarchy, sleep pictures (prepared once each, so sleep never decodes a photo) and off-thread Home/Library warm-up. Pauses while reading or during Wi-Fi transfer. |
 | `verso-thumb` | `screens::books::Thumbnails` | Decodes cached cover PNGs (bounded cache: 6 MiB `Gray8`, 18 MiB `Color32`) and prefetches visible/nearby library pages and Home covers. |
 | `verso-dictionary` | `Store::dictionary_service` (`OnceLock`, lazy) | **Sole owner** of StarDict indexes/definitions, `dictionaries.json` writes, `.vwf` mmaps and Hunspell handles (with `malloc_trim(0)` on release). |
 | `verso-annotations` | Per open `Reader` | Checks KOReader `.sdr` mtime before hashing, computes SHA-256 book fingerprint, loads/commits immutable annotation records + manifest, KOReader highlight import and Markdown export. |
@@ -241,7 +241,9 @@ App-level files sit beside `data/` in `/mnt/us/verso/`: `installed.json`,
 `cache/` (crengine `.cr3` cache capped at 64 MiB, `fonts.list`, `prepared.json`),
 `running` (the launcher's session marker), `update/` (`state.json`, `staged/`,
 `previous/`, `trial`, `rollback.json`, `seen-version`, `journal-*`), `reports/`, `ssh/`, `bin/`,
-`tools/`, `fonts/` and `wordforms/`.
+`tools/`, `fonts/` and `wordforms/`. The user's pictures are in `sleep/`; their
+prepared copies, and the last one shown in order, in `cache/sleep/`
+(`library/sleep.rs`).
 
 ### Updates and modules (`verso-update`, `update/`)
 
