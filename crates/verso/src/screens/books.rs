@@ -2712,7 +2712,7 @@ impl Books {
         }
         if self.selection.is_none() && self.settings_action.on_gesture(g) {
             self.flush_navigation();
-            return Action::Push(Box::new(crate::screens::system::SystemSettings::new(
+            return Action::Push(Box::new(crate::screens::settings::SystemSettings::new(
                 cx.theme,
                 self.screen,
                 self.store.clone(),
@@ -2812,7 +2812,7 @@ impl Books {
         if self.home_folders.on_gesture(g) {
             self.flush_navigation();
             let (store, waker) = (self.store.clone(), self.worker.waker());
-            let settings = crate::screens::system::SystemSettings::new(cx.theme, self.screen, store, waker);
+            let settings = crate::screens::settings::SystemSettings::new(cx.theme, self.screen, store, waker);
             return Action::Push(Box::new(settings.on_library_tab()));
         }
         if self.show_sort() && self.sort_button.on_gesture(g) {
@@ -3979,7 +3979,7 @@ fn relayout_stack_from(
     let open = books.open_book_id().map(str::to_owned);
     let mut screens: Vec<Box<dyn Screen>> = vec![Box::new(books)];
     if state.in_settings {
-        let settings = crate::screens::system::SystemSettings::new(t, screen, store.clone(), waker.clone());
+        let settings = crate::screens::settings::SystemSettings::new(t, screen, store.clone(), waker.clone());
         screens.push(Box::new(settings.on_display_tab().with_open_book(open.clone())));
     }
     if let Some(setup) = &state.setup {
@@ -4506,7 +4506,7 @@ mod tests {
         // Settings and setup over a book come back on top of the reopened book.
         let mut books = browsing_books(&t, portrait, worker.clone(), store.clone());
         with_cx(&t, portrait, |cx| books.open(id.clone(), cx));
-        let settings = crate::screens::system::SystemSettings::new(&t, portrait, store.clone(), worker.waker());
+        let settings = crate::screens::settings::SystemSettings::new(&t, portrait, store.clone(), worker.waker());
         // Setup run again over Settings keeps its page.
         let resume = crate::screens::setup::SetupResume { page: 1, ..Default::default() };
         let setup = crate::screens::setup::SetupScreen::resume(&t, portrait, store.clone(), worker.waker(), &resume);

@@ -205,7 +205,7 @@ fn start_screen(
         "home" | "library" | "books" | "reader" => {
             Box::new(screens::books::Books::with_store(theme, rect, worker, store))
         }
-        "settings" => Box::new(screens::system::SystemSettings::new(theme, rect, store, worker.waker())),
+        "settings" => Box::new(screens::settings::SystemSettings::new(theme, rect, store, worker.waker())),
         "transfer" => Box::new(screens::transfer::TransferScreen::new(theme, rect, store, worker.waker())),
         "downloads" => Box::new(screens::downloads::DownloadsScreen::new(theme, rect, store.updates(), worker.waker())),
         other => bail!("unknown screen {other:?}; try home, library, settings, transfer, downloads or gallery"),
@@ -224,7 +224,7 @@ fn relayout_screens(
     match name.unwrap_or("home") {
         "home" | "library" | "books" | "reader" => screens::books::relayout_stack(state, theme, rect, worker, store),
         "settings" => {
-            vec![Box::new(screens::system::SystemSettings::new(theme, rect, store, worker.waker()).on_display_tab())]
+            vec![Box::new(screens::settings::SystemSettings::new(theme, rect, store, worker.waker()).on_display_tab())]
         }
         _ => vec![start_screen(name, theme, rect, worker, store).expect("checked at startup")],
     }

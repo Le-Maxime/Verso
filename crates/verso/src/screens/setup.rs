@@ -36,7 +36,7 @@ use crate::reader::{BOOKMARK_CORNER_MM, Zone, tap_zone};
 use crate::screens::folders::{FolderPicker, display_folder};
 use crate::screens::koreader_import::{self, Flow};
 use crate::screens::reader::layout::{LayoutView, sample_data, sample_toc};
-use crate::screens::system::{draw_zones, switch_row};
+use crate::screens::settings::{draw_zones, switch_row};
 use crate::screens::transfer::TransferScreen;
 use crate::screens::{Action, EventCx, RelayoutState, Screen, untested};
 use crate::store::{Settings, Store, TapZones, with_folder};

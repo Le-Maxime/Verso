@@ -13,7 +13,8 @@ fn every_sheet_fits_every_screen() {
     for (w, h, dpi) in SCREENS {
         let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
         let mut samples = super::books::fit_samples(&t, screen, &mut text);
-        samples.extend(super::system::fit_samples(&t, screen, &mut text));
+        samples.extend(super::settings::fit_samples(&t, screen, &mut text));
+        samples.extend(super::prompts::fit_samples(&t, screen, &mut text));
         samples.extend(super::transfer::fit_samples(&t, screen, &mut text));
         samples.extend(super::update::fit_samples(&t, screen, &mut text));
         samples.extend(super::downloads::fit_samples(&t, screen, &mut text));

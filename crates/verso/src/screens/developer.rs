@@ -7,7 +7,7 @@
 //! Verso and ends with a restart, or when developer mode goes off.
 use crate::geom::Rect;
 use crate::platform::awake;
-use crate::screens::system::switch_row;
+use crate::screens::settings::switch_row;
 use crate::screens::{Action, EventCx, Screen};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;

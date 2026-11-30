@@ -17,7 +17,7 @@ use crate::platform::{
     Battery, DarkRefresh, DeviceInfo, Frontlight, KeyAction, LightRange, Orientation, RefreshMode, TextInput, Update,
     Waker, wifi,
 };
-use crate::screens::system::{ExitChoice, ExitPrompt};
+use crate::screens::prompts::{ExitChoice, ExitPrompt};
 use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
 use crate::screens::untested::UntestedSheet;
 use crate::screens::update::{RollbackSheet, WhatsNewSheet};
@@ -372,7 +372,8 @@ impl App {
         self.stack = build(&self.theme, self.canvas.bounds());
         assert!(!self.stack.is_empty(), "relayout needs at least one screen");
         if self.usb_prompt.is_some() {
-            self.usb_prompt = Some(Box::new(crate::screens::system::UsbPrompt::new(&self.theme, self.canvas.bounds())));
+            self.usb_prompt =
+                Some(Box::new(crate::screens::prompts::UsbPrompt::new(&self.theme, self.canvas.bounds())));
         }
         self.toast_touch = false;
         self.touch_down = false;
@@ -822,7 +823,7 @@ impl App {
                     // The KOReader import leaves out a book open under Settings.
                     let open = self.relayout_state().open_book;
                     Box::new(
-                        crate::screens::system::SystemSettings::new(&self.theme, bounds, store, waker)
+                        crate::screens::settings::SystemSettings::new(&self.theme, bounds, store, waker)
                             .with_open_book(open),
                     )
                 } else {
@@ -1156,7 +1157,7 @@ impl App {
             self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
         }
         self.usb_prompt = connected.then(|| {
-            Box::new(crate::screens::system::UsbPrompt::new(&self.theme, self.canvas.bounds())) as Box<dyn Screen>
+            Box::new(crate::screens::prompts::UsbPrompt::new(&self.theme, self.canvas.bounds())) as Box<dyn Screen>
         });
         self.needs_redraw = true;
         true
