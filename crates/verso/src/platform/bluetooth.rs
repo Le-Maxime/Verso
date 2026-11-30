@@ -17,6 +17,12 @@ pub fn staying_on() -> bool {
     imp::staying_on()
 }
 
+/// Turns Bluetooth back on after an airplane-mode switch took it down.
+#[cfg(feature = "kindle")]
+pub fn bring_back() -> Result<()> {
+    imp::bring_back()
+}
+
 /// Turns Bluetooth on or off and waits until the device reports it, which
 /// can take tens of seconds.
 pub fn set_enabled(on: bool) -> Result<()> {
@@ -51,6 +57,18 @@ mod imp {
         // 0 is off; 1 is on (measured). Anything higher counts as on.
         let state: u32 = std::str::from_utf8(output.stdout.trim_ascii()).ok()?.parse().ok()?;
         Some(state != 0)
+    }
+
+    pub fn bring_back() -> Result<()> {
+        // Airplane mode takes Bluetooth down about a second after the switch
+        // (measured). Until then it reads as on, and a switch on sent that
+        // early is lost: Bluetooth ends up off. So wait for it to read off;
+        // if it never does, ask anyway.
+        let deadline = Instant::now() + SETTLE_TIMEOUT;
+        while enabled() == Some(true) && Instant::now() < deadline {
+            std::thread::sleep(SETTLE_POLL);
+        }
+        set_enabled(true)
     }
 
     pub fn set_enabled(on: bool) -> Result<()> {

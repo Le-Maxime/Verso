@@ -49,10 +49,19 @@ const RESTORE_ON_EXIT: Duration = Duration::from_secs(3);
 /// How long a feature waits for Wi-Fi to join a network (`Hold::wait_connected`).
 /// Joining took 5–9 s on the PW6.
 pub const CONNECT_WAIT: Duration = Duration::from_secs(45);
+/// How long `wait_connected` gives the default route to follow the address: a
+/// request sent between the two fails with "network unreachable" (seen on the
+/// PW6). A network without a gateway never gets one.
+const ROUTE_WAIT: Duration = Duration::from_secs(3);
+const ROUTE_POLL: Duration = Duration::from_millis(100);
 
 /// What the keeper switches: the device (`DeviceRadio`), or a fake in tests.
 pub trait Radio: Send + Sync {
     fn link(&self) -> Result<Link>;
+    /// Traffic can leave the local network: there's a default route.
+    fn has_default_route(&self) -> bool {
+        true
+    }
     /// Bluetooth is on and not on its way off, so an off has to bring it back.
     fn bluetooth_staying_on(&self) -> bool;
     /// Wi-Fi alone; Bluetooth comes back through `restore_bluetooth`.
@@ -579,9 +588,15 @@ impl Hold {
         self.wait(timeout, |core| core.wifi == Some(true))
     }
 
-    /// Blocks until Wi-Fi has joined a network. Off the UI thread only.
+    /// Blocks until Wi-Fi has joined a network and, if the network has one,
+    /// its default route is there. Off the UI thread only.
     pub fn wait_connected(&self, timeout: Duration) -> Result<(), Wait> {
-        self.wait(timeout, Core::connected)
+        self.wait(timeout, Core::connected)?;
+        let deadline = Instant::now() + ROUTE_WAIT;
+        while !self.shared.radio.has_default_route() && Instant::now() < deadline {
+            std::thread::sleep(ROUTE_POLL);
+        }
+        Ok(())
     }
 
     fn wait(&self, timeout: Duration, reached: impl Fn(&Core) -> bool) -> Result<(), Wait> {

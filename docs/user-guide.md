@@ -69,8 +69,7 @@ Verso opens on **Home**:
 - **Start reading:** when there are no other books in progress, up to eight
   unopened books to start with, newest files first (one row under Continue
   reading).
-- **No books:** *Finding your books…* while the first scan runs; when it finds no
-  books, **Send books over Wi-Fi** and **Choose folders** (Settings → Library).
+- **No books** (after the first scan): **Send books over Wi-Fi** or **Choose folders**.
 - **Notice bar:** appears above the Library card for an available update or an
   unexpected crash report.
 - **Library card:** tap to open the folder browser.
@@ -90,9 +89,7 @@ hides its books without deleting any files or reading progress.
   first, by series and number. The rest follow by the first number in the file
   name or title, so in a folder where only some books have metadata, check
   them if the order looks wrong.
-- **Series numbers:** in every sort, books with a series number in their
-  metadata show it in a cover corner; turn this off in **Settings → Display →
-  Series numbers on covers**.
+  Covers show series numbers (**Settings → Display → Series numbers on covers**).
 - **Navigation:** tap a folder to enter it, tap the back arrow to go up, or tap
   the current path to see its full location. Swipe left/right or tap the pager
   arrows to turn pages; the arrows wrap around, so ‹ on the first page goes to
@@ -105,7 +102,7 @@ hides its books without deleting any files or reading progress.
   progress bar. Finishing a book is sticky — opening it again keeps the badge
   and starts **re-reading** with live progress until you choose **Mark
   unfinished**.
-- **Rescan (`↻`):** incrementally picks up added, moved or changed books.
+- **Rescan (`↻`):** picks up added, moved or changed books.
 
 ### Search and touch keyboard
 
@@ -170,23 +167,29 @@ CommonMark with GFM tables, strikethrough, task lists and footnotes).
   **Kindle** tab's don't reach Verso, or follow your tap zones).
 - **Bookmark corner:** tapping the top-right corner toggles a page bookmark
   (configurable in **Settings → Reading**).
-- **Back pill:** after jumping via Contents, Notes, chapter arrows, the progress
-  slider or an internal link, a bottom pill (`← Back to p. N`) returns in one
-  tap and disappears once you resume turning pages.
+- **Back pill:** after a jump (Contents, Notes, arrows, slider or link),
+  `← Back to p. N` returns in one tap; it goes once you turn pages again.
 
 ### Top Drawer
 
 Pull down from the top edge anywhere (or tap the battery icon on Home/Library,
 or `☀` / battery in the Reader Menu) to open the **Top Drawer**:
 
-- **Light** and **Warmth** sliders (0–24; Warmth is hidden on models without
-  warm LEDs).
+- **Light** and **Warmth** sliders (0–24; no Warmth without warm LEDs).
 - Quick tiles for **Wi-Fi**, **Bluetooth** (Kindles that have it; pair devices in
   Amazon's Settings; switching off shows at once, though the Kindle may take
   about 20 s to finish), **SSH**, **Dark mode** (covers, book pictures and
   QR codes stay normal; colored text adjusts luminance to remain legible),
   **Orientation** (Portrait / Landscape), **Refresh** (full-screen flash to
   clear ghosting), **Transfer** and **Settings**.
+
+**Automatic Wi-Fi** (on by default; **Settings → Device**) keeps Wi-Fi off while
+you read. Wikipedia, Translate, Wi-Fi transfer, updates, downloads and a running
+SSH server turn it on themselves; it goes off 3 minutes after the last is done,
+and when the Kindle sleeps. The tile says **Auto**: tap it to keep Wi-Fi on
+until the Kindle sleeps (**On**), tap again to go back. Leaving Verso, even by a
+crash, puts Wi-Fi back as it was, unless an SSH server still runs. Bluetooth
+stays on, but a remote may drop briefly when Wi-Fi goes off.
 
 ### Reader Menu, Contents, Search and Footnotes
 
@@ -311,18 +314,19 @@ dictionary name to switch matches; tap `⤢` to expand in portrait. **Tap any
 word inside a definition** to look it up recursively (up to 24 levels deep;
 `←` steps back).
 
-The card opens expanded at first, then at whatever size you last left it with
-`⤢`. The smaller card stays at the bottom (on the right in landscape); turn
-off **Always at the bottom** in **Dictionaries → Lookup card** to have it open
-away from the word, so the word stays visible.
+The card opens expanded, then at the size you last left it with `⤢`. The small
+card stays at the bottom (right in landscape); turn off **Dictionaries → Lookup
+card → Always at the bottom** to have it open away from the word.
 
 ### Wikipedia and Translate
 
-Both use the Wi-Fi you already have on, and send the word or passage to
-Wikipedia or Google only when you open their tab; if that fails, tap **Retry**.
+Both send the word or passage to Wikipedia or Google only when you open their
+tab; if that fails, tap **Retry**. With Automatic Wi-Fi an open tab turns Wi-Fi
+on (“Connecting to Wi-Fi…”); otherwise they use Wi-Fi that's already on.
 
 - **Wikipedia** opens a clear match or lists the results (**Other matches**
   switches). It uses the book's language, else English; a choice is kept per book.
+  It takes up to 300 characters; dictionaries take any length.
 - **Translate** uses Google Translate by default (up to 4,000 characters), or an
   optional **DeepL** Free/Pro API key (**Settings → Advanced → Translate**, or
   paste it in Wi-Fi transfer's **Translate** tab — `:fx` keys select Free
@@ -333,8 +337,6 @@ Wikipedia or Google only when you open their tab; if that fails, tap **Retry**.
   It asks for a target language the first time and detects the source. Google
   may refuse some shared or VPN connections as busy.
 
-Dictionaries take a passage of any length, Wikipedia up to 300 characters.
-
 ---
 
 ## 7. Wi-Fi transfer web app
@@ -342,8 +344,8 @@ Dictionaries take a passage of any length, Wikipedia up to 300 characters.
 Start from the **Transfer** (`⇄`) icon on Home/Library, **Top Drawer → Wi-Fi transfer**
 or **Settings → Device → Wi-Fi transfer**.
 
-Verso turns Wi-Fi on if needed (turning it back off when you leave if it turned
-it on), opens port 80 temporarily, advertises **`http://verso.local`** over
+Verso turns Wi-Fi on if needed (and off again if it turned it on: at once with
+Automatic Wi-Fi off, else after the 3 minutes), opens port 80 temporarily, advertises **`http://verso.local`** over
 mDNS and shows a **4-digit pairing code** and **QR code** (scanning the QR code
 signs in automatically; otherwise enter the code at `http://verso.local` or the
 shown IP address). The server stops on **Done**, sleep, USB exit or after 10
@@ -359,8 +361,7 @@ minutes idle.
   and jailbreak paths are hidden, Verso's own app and live data are read-only
   unless developer mode is on, and deleting library or KOReader folders asks
   for a second confirmation.
-- **Translate:** switch between Google Translate and DeepL and paste or remove a
-  DeepL API key without typing it on e-ink.
+- **Translate:** pick the service and paste or remove a DeepL key.
 
 ---
 
@@ -389,9 +390,11 @@ KOReader's files.
 ## 9. Updates, downloads and rollback
 
 Verso checks `updates.verso-reader.app` (a mirror of the GitHub Releases) over
-HTTPS when it starts or the Kindle wakes, at most every 6 hours and only over
-Wi-Fi that is already on (**Settings → Device → Check automatically**), or on
-demand via **Check for updates**.
+HTTPS when it starts or the Kindle wakes, at most every 6 hours over Wi-Fi that
+is already on (**Settings → Device → Check automatically**), or on demand via
+**Check for updates**. With Automatic Wi-Fi a check also runs when Wi-Fi comes
+on for something else, and turns it on itself 24 hours after the last one (not
+below 20% battery, unless charging).
 
 - Every manifest is verified with a built-in **minisign** key before parsing,
   and every component by SHA-256. Downloads need at least 20% battery (or a
@@ -403,9 +406,8 @@ demand via **Check for updates**.
 - The offer shows the release notes, paged when long (swipe or ‹ ›). After an
   update, **What’s new** shows the notes of each version since yours (up to five)
   once; **Settings → Device → What’s new** reopens this version’s.
-- To undo the last update, open **Settings → Device → Go back**. Installing or
-  removing a download replaces the kept files, so Go back is then hidden until
-  the next update.
+- **Settings → Device → Go back** undoes the last update; after installing or
+  removing a download it's hidden until the next one.
 
 ### Downloads
 
@@ -435,7 +437,7 @@ and Atkinson Hyperlegible.
     chapter starts** (default Off) and **Pictures and covers** (*No flash*,
     *Changed area* [default] or *Full flash*). Text sheets never flash.
 - **Library:** library folders, dictionaries, KOReader bulk import.
-- **Device:** Wi-Fi toggle, Wi-Fi transfer, updates. While the Kindle sleeps,
+- **Device:** Wi-Fi and Automatic Wi-Fi, Wi-Fi transfer, updates. While the Kindle sleeps,
   Verso shows the cover of the book you're reading (or read last), or its title
   when it has no cover.
 - **Advanced:** text shaping, **Translate** (Google / DeepL provider and API
@@ -445,18 +447,16 @@ and Atkinson Hyperlegible.
   version line in **Device** five times toggles developer mode, allowing
   live-data edits in Wi-Fi transfer's Files tab, and adds **Developer** to
   Advanced:
-  - **Keep awake:** no idle sleep until the Kindle restarts, or until you turn
-    it or developer mode off. The power button and a sleep cover don't work
-    meanwhile.
+  - **Keep awake:** no idle sleep, power button or sleep cover until the Kindle
+    restarts, or you turn it or developer mode off.
   - **Log motion sensor** (Kindles with one, like the Oasis): its raw readings
     go to the log for up to 5 minutes, for a problem report.
 
 ### Problem reports
 
-**Settings → Advanced → Create problem report** (or **KUAL → Verso → Create
-problem report** if Verso cannot start) writes
-`/mnt/us/verso/reports/report-YYYYMMDD-HHMMSS.txt`. Crash reports
-(`crash-*.txt`, newest five kept) are saved when Verso exits unexpectedly.
+**Settings → Advanced → Create problem report** (if Verso can't start, **KUAL →
+Verso → Create problem report**) writes `report-<date>-<time>.txt` in
+`/mnt/us/verso/reports/`. Unexpected exits save `crash-*.txt` (newest five kept).
 
 Reports include a summary of recent sessions, version, update state,
 non-identifying settings, up to 1,000 log lines and hardware diagnostics.

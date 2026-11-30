@@ -1,7 +1,7 @@
 //! The keeper's rules against a fake clock (`Core`), and its threads
 //! against a fake radio.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -145,6 +145,8 @@ pub(crate) struct FakeRadio {
     pub wifi: Mutex<bool>,
     /// Wi-Fi that's on has joined a network.
     pub connects: AtomicBool,
+    /// How many more readings find no default route yet.
+    routeless: AtomicUsize,
     bluetooth: AtomicBool,
     calls: Mutex<Vec<String>>,
     /// Bringing Bluetooth back waits for a message here.
@@ -182,6 +184,12 @@ impl Radio for FakeRadio {
             (true, true) => Link::Connected,
         })
     }
+    fn has_default_route(&self) -> bool {
+        // Only the waiting test thread reads this.
+        let left = self.routeless.load(Ordering::SeqCst);
+        self.routeless.store(left.saturating_sub(1), Ordering::SeqCst);
+        left == 0
+    }
     fn bluetooth_staying_on(&self) -> bool {
         self.bluetooth.load(Ordering::SeqCst)
     }
@@ -214,6 +222,10 @@ fn wait_connected_times_out() {
     radio.connects.store(true, Ordering::SeqCst);
     assert_eq!(hold.wait_connected(Duration::from_secs(5)), Ok(()));
     assert_eq!(keeper.status().state, Some(State::On));
+    // A request waits for the default route, which can follow the address.
+    radio.routeless.store(2, Ordering::SeqCst);
+    assert_eq!(hold.wait_connected(Duration::from_secs(5)), Ok(()));
+    assert_eq!(radio.routeless.load(Ordering::SeqCst), 0);
 }
 
 #[test]

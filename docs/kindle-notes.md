@@ -214,19 +214,19 @@ rather than stopping it:
 - **Wi-Fi:** enables `com.lab126.cmd wirelessEnable` *before*
   `com.lab126.wifid enable` (reversed when disabling), then polls `wifid` up to
   2 s because it applies asynchronously **(measured)**. `wirelessEnable 1` alone
-  also sets `wifid enable` back to 1. From airplane mode, an address takes 5–9 s
-  **(measured, one network)**. Reads `wlan0` IP via
-  `getifaddrs` so gateway-less networks work. After wake, Wi-Fi takes ~50–60 s
-  to reconnect **(measured)**. `wifid enable 0` alone doesn't stay off while
-  `wirelessEnable` is 1: Wi-Fi is back on within 1 s (Verso running,
-  **measured**).
+  also sets `wifid enable` back to 1. From airplane mode, an address takes 5–9 s,
+  and the default route can follow it: a request in between gets "network
+  unreachable" **(measured, one network)**. Reads `wlan0` IP via `getifaddrs` so
+  gateway-less networks work. After wake, Wi-Fi takes ~50–60 s to reconnect
+  **(measured)**. `wifid enable 0` alone doesn't stay off while `wirelessEnable`
+  is 1: Wi-Fi is back on within 1 s (Verso running, **measured**).
 - **Bluetooth:** `com.lab126.btfd`: `BTstate` 0 off / 1 on, `BTenable` `1:1` / `0:1`
   **(measured, PW6)**. `btfd` queues switches and reconnects remembered devices
   itself; turning off just after on took ~20 s, with `BTstate` still 1 meanwhile; requests
-  run in order **(measured)**. Airplane mode (our Wi-Fi off) also stops
-  Bluetooth; `BTenable 1:1` brings it back in about 1 s and Wi-Fi stays off, also
-  through a short sleep and wake. With nothing connected, its current cost is
-  within the noise **(measured, nothing paired)**.
+  run in order **(measured)**. Airplane mode (our Wi-Fi off) takes Bluetooth down
+  about 0.9 s later. A `BTenable 1:1` sent before it reads 0 is lost; sent after,
+  it's back in 1–2.5 s and Wi-Fi stays off, also through a short sleep and wake.
+  With nothing connected, its cost is within the noise **(measured, nothing paired)**.
 - **Firewall:** Kindle drops inbound TCP/UDP by default. Verso adds/removes
   `iptables` `INPUT`/`OUTPUT` `conntrack` rules for port 2222 (SSH) and port 80
   (Wi-Fi transfer, cleaned up by `verso.sh` via `/tmp/verso-transfer-firewall`

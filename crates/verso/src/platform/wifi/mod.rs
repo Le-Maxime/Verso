@@ -23,6 +23,12 @@ impl Radio for DeviceRadio {
     fn link(&self) -> Result<Link> {
         link()
     }
+    fn has_default_route(&self) -> bool {
+        #[cfg(feature = "kindle")]
+        return imp::has_default_route();
+        #[cfg(not(feature = "kindle"))]
+        true
+    }
     fn bluetooth_staying_on(&self) -> bool {
         #[cfg(feature = "kindle")]
         return crate::platform::bluetooth::staying_on();
@@ -33,7 +39,11 @@ impl Radio for DeviceRadio {
         imp::set_enabled(on)
     }
     fn restore_bluetooth(&self) {
-        if let Err(e) = crate::platform::bluetooth::set_enabled(true) {
+        #[cfg(feature = "kindle")]
+        let result = crate::platform::bluetooth::bring_back();
+        #[cfg(not(feature = "kindle"))]
+        let result = crate::platform::bluetooth::set_enabled(true);
+        if let Err(e) = result {
             log::warn!("Bluetooth back on after Wi-Fi off: {e:#}");
         }
     }
@@ -112,6 +122,16 @@ mod imp {
     /// Wi-Fi has an address once it has joined a network.
     pub fn has_route() -> bool {
         super::address().is_some()
+    }
+
+    pub fn has_default_route() -> bool {
+        // Columns: interface, destination (all zeroes for the default), …
+        std::fs::read_to_string("/proc/net/route").is_ok_and(|routes| {
+            routes.lines().any(|line| {
+                let mut fields = line.split_ascii_whitespace();
+                fields.next() == Some(INTERFACE) && fields.next() == Some("00000000")
+            })
+        })
     }
 
     /// Wi-Fi only: the keeper brings Bluetooth back after an off.
