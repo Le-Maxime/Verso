@@ -7,6 +7,9 @@
 //! - **Without** (some Basic 3s): every batch names its fingers by tracking id,
 //!   which a later finger may have again. It never becomes -1: BTN_TOUCH = 0
 //!   says that the last finger lifted.
+//!
+//! A finger that comes down in one of the model's `ColdSpot`s is ignored
+//! until it lifts.
 
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -40,7 +43,27 @@ struct Slot {
     /// What we last told the app about this slot.
     reported_id: i32,
     reported: Point,
+    /// The tracking id of a finger that came down in a cold spot; -1 when none.
+    ignored_id: i32,
     changed: bool,
+}
+
+/// A circle in panel pixels (portrait, whatever the orientation) where a
+/// finger coming down is ignored: the edge next to the Voyage's page sensors,
+/// which a thumb pressing them brushes. The centers lie off the screen, so
+/// only a sliver of each circle is on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColdSpot {
+    pub x: i32,
+    pub y: i32,
+    pub r: i32,
+}
+
+impl ColdSpot {
+    fn contains(&self, p: Point) -> bool {
+        let (dx, dy) = (i64::from(self.x - p.x), i64::from(self.y - p.y));
+        dx * dx + dy * dy < i64::from(self.r) * i64::from(self.r)
+    }
 }
 
 /// Raw-to-screen coordinate mapping.
@@ -52,6 +75,8 @@ pub struct Mapping {
     pub mirror_x: bool,
     pub mirror_y: bool,
     pub orientation: Orientation,
+    /// Where a finger coming down is ignored (`ColdSpot`).
+    pub cold_spots: &'static [ColdSpot],
 }
 
 impl Mapping {
@@ -80,7 +105,15 @@ pub struct Decoder {
 
 impl Decoder {
     pub fn new(map: Mapping, x_range: (i32, i32), y_range: (i32, i32), slotted: bool) -> Self {
-        let empty = Slot { id: -1, x: None, y: None, reported_id: -1, reported: Point::default(), changed: false };
+        let empty = Slot {
+            id: -1,
+            x: None,
+            y: None,
+            reported_id: -1,
+            reported: Point::default(),
+            ignored_id: -1,
+            changed: false,
+        };
         Self { map, x_range, y_range, slotted, slots: [empty; MAX_SLOTS], slot: 0, dropping: false, held: false }
     }
 
@@ -101,6 +134,7 @@ impl Decoder {
         for slot in &mut self.slots {
             slot.id = -1;
             slot.reported_id = -1;
+            slot.ignored_id = -1;
             slot.changed = false;
         }
         self.slot = slot_index(slot);
@@ -176,10 +210,18 @@ impl Decoder {
                 out.push_back(touch(slot.reported_id, TouchPhase::Up, slot.reported, now));
                 slot.reported_id = -1;
             }
-            if s.id >= 0 {
+            if s.id != s.ignored_id {
+                slot.ignored_id = -1;
+            }
+            if s.id >= 0 && s.id != s.ignored_id {
                 let (Some(raw_x), Some(raw_y)) = (s.x, s.y) else { continue };
-                let pos = self.to_screen(raw_x, raw_y);
+                let panel = self.to_panel(raw_x, raw_y);
                 let slot = &mut self.slots[i];
+                if slot.reported_id < 0 && self.map.cold_spots.iter().any(|spot| spot.contains(panel)) {
+                    slot.ignored_id = s.id;
+                    continue;
+                }
+                let pos = self.map.rotate(panel);
                 if slot.reported_id < 0 {
                     out.push_back(touch(s.id, TouchPhase::Down, pos, now));
                 } else if pos != slot.reported {
@@ -191,7 +233,8 @@ impl Decoder {
         }
     }
 
-    fn to_screen(&self, raw_x: i32, raw_y: i32) -> Point {
+    /// Raw coordinates to a panel pixel (portrait, before the orientation).
+    fn to_panel(&self, raw_x: i32, raw_y: i32) -> Point {
         let (mut rx, mut ry, mut xr, mut yr) = (raw_x, raw_y, self.x_range, self.y_range);
         if self.map.swap_axes {
             (rx, ry, xr, yr) = (ry, rx, yr, xr);
@@ -204,7 +247,7 @@ impl Decoder {
         if self.map.mirror_y {
             y = self.map.height as i32 - 1 - y;
         }
-        self.map.rotate(Point::new(x, y))
+        Point::new(x, y)
     }
 }
 
@@ -246,6 +289,7 @@ mod tests {
             mirror_x: false,
             mirror_y: false,
             orientation: Orientation::Portrait,
+            cold_spots: &[],
         };
         Decoder::new(map, (0, 599), (0, 799), slotted)
     }
@@ -279,7 +323,15 @@ mod tests {
         let (w, h) = (6u32, 4u32);
         for orientation in Orientation::ALL {
             let (cw, ch) = orientation.screen_size(w, h);
-            let map = Mapping { width: w, height: h, swap_axes: false, mirror_x: false, mirror_y: false, orientation };
+            let map = Mapping {
+                width: w,
+                height: h,
+                swap_axes: false,
+                mirror_x: false,
+                mirror_y: false,
+                orientation,
+                cold_spots: &[],
+            };
             let mut d = Decoder::new(map, (0, w as i32 - 1), (0, h as i32 - 1), false);
             for (x, y) in [(0, 0), (cw - 1, 0), (1, ch - 1), (cw - 2, ch - 2)] {
                 // Draw one black canvas pixel and find it on the panel.
@@ -334,6 +386,27 @@ mod tests {
         assert_eq!(feed(&mut d, &[slot(0), (EV_ABS, ID, -1), SYN]), [(7, Up, 100, 200)]);
         // evdev leaves out an axis that didn't change.
         assert_eq!(feed(&mut d, &[(EV_ABS, ID, 9), (EV_ABS, X, 110), SYN]), [(9, Down, 110, 200)]);
+    }
+
+    #[test]
+    fn a_finger_coming_down_in_a_cold_spot_is_ignored_until_it_lifts() {
+        // The Voyage's spots on a 600x800 panel, in landscape: they are in
+        // panel pixels, so turning the device doesn't move them.
+        let mut d = decoder(true);
+        d.map.cold_spots = &[ColdSpot { x: 650, y: 400, r: 80 }];
+        d.map.orientation = Orientation::Landscape;
+        let lift = [(EV_ABS, ID, -1), SYN];
+        // Next to the sensor: no Down, Move or Up, even when it slides out.
+        assert_eq!(feed(&mut d, &[(EV_ABS, ID, 1), (EV_ABS, X, 590), (EV_ABS, Y, 400), SYN]), []);
+        assert_eq!(feed(&mut d, &[(EV_ABS, X, 300), SYN]), []);
+        assert_eq!(feed(&mut d, &lift), []);
+        // Far from it, or sliding into it, the finger counts.
+        assert_eq!(feed(&mut d, &[(EV_ABS, ID, 2), (EV_ABS, X, 560), (EV_ABS, Y, 400), SYN]), [(2, Down, 399, 560)]);
+        assert_eq!(feed(&mut d, &[(EV_ABS, X, 590), SYN]), [(2, Move, 399, 590)]);
+        assert_eq!(feed(&mut d, &lift), [(2, Up, 399, 590)]);
+        // Without spots (every other model), the same touch counts.
+        d.map.cold_spots = &[];
+        assert_eq!(feed(&mut d, &[(EV_ABS, ID, 3), (EV_ABS, X, 590), SYN]), [(3, Down, 399, 590)]);
     }
 
     #[test]

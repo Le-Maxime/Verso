@@ -8,10 +8,11 @@
 //! 1294bb3d, 2026-11-21). KOReader drives every Kindle's light through
 //! powerd's `flIntensity` and `currentAmberLevel` with 0..=24 steps.
 //! On the PW2, PW3 and Voyage (`canTurnFrontlightOff = no`) step 0 is dim,
-//! not off.
+//! not off. The Voyage's cold spots are KOReader's `cold_spots`.
 //!
 //! Only models with a report are `tested`.
 
+use super::touch::ColdSpot;
 use super::{DeviceModel, Frontlight, LightRange, PageButtons};
 
 /// Which lights the model has.
@@ -39,18 +40,30 @@ pub struct Profile {
     pub light: Light,
     pub range: LightRange,
     pub page_buttons: Option<PageButtons>,
+    /// Where a finger coming down is ignored.
+    pub cold_spots: &'static [ColdSpot],
     pub epdc: Epdc,
 }
 
 const STEPS: LightRange = LightRange { brightness: 24, warmth: 24 };
 
 const fn profile(ids: &'static [u16], model: &'static str, light: Light, epdc: Epdc) -> Profile {
-    Profile { ids, model, tested: false, light, range: STEPS, page_buttons: None, epdc }
+    Profile { ids, model, tested: false, light, range: STEPS, page_buttons: None, cold_spots: &[], epdc }
 }
 
 const fn with_buttons(profile: Profile, buttons: PageButtons) -> Profile {
     Profile { page_buttons: Some(buttons), ..profile }
 }
+
+/// Next to the Voyage's page sensors, on both long edges, as KOReader has
+/// them. They assume a 1080-pixel width where the panel has 1072, so the
+/// right edge loses less than the left: copied as they are, not "fixed".
+const VOYAGE_SENSORS: &[ColdSpot] = &[
+    ColdSpot { x: 1080 + 50, y: 485, r: 80 },
+    ColdSpot { x: 1080 + 70, y: 910, r: 120 },
+    ColdSpot { x: -50, y: 485, r: 80 },
+    ColdSpot { x: -70, y: 910, r: 120 },
+];
 
 use Epdc::{Imx, Mtk};
 use Light::{White, WhiteWarm};
@@ -122,10 +135,13 @@ pub const PROFILES: &[Profile] = &[
         Imx,
     ),
     profile(&[0x1BC, 0x269, 0x26A], "Kindle Basic 2 (2016)", Light::None, Imx),
-    with_buttons(
-        profile(&[0x13, 0x54, 0x2A, 0x4F, 0x52, 0x53], "Kindle Voyage (2014)", White, Imx),
-        PageButtons::Named,
-    ),
+    Profile {
+        cold_spots: VOYAGE_SENSORS,
+        ..with_buttons(
+            profile(&[0x13, 0x54, 0x2A, 0x4F, 0x52, 0x53], "Kindle Voyage (2014)", White, Imx),
+            PageButtons::Named,
+        )
+    },
     profile(
         &[0xD4, 0x5A, 0xD5, 0xD6, 0xD7, 0xD8, 0xF2, 0x17, 0x60, 0xF4, 0xF9, 0x62, 0x61, 0x5F],
         "Kindle Paperwhite 2 (2013)",
@@ -225,6 +241,8 @@ mod tests {
             && p.light == Light::WhiteWarm
             && p.epdc == Epdc::Imx));
         assert_eq!(lookup(0xFFFF).map(|p| p.model), None);
+        let cold: Vec<_> = PROFILES.iter().filter(|p| !p.cold_spots.is_empty()).map(|p| p.model).collect();
+        assert_eq!(cold, ["Kindle Voyage (2014)"]);
         let mut ids: Vec<u16> = PROFILES.iter().flat_map(|p| p.ids.iter().copied()).collect();
         let n = ids.len();
         ids.sort_unstable();

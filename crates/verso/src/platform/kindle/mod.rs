@@ -207,6 +207,7 @@ impl Kindle {
             mirror_y: display.touch_mirror_y,
             // `finish_startup` applies the settings' orientation.
             orientation: Orientation::Portrait,
+            cold_spots: profile.map_or(&[], |p| p.cold_spots),
         };
         use std::os::fd::FromRawFd;
         let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
