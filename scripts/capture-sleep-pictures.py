@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sleep pictures captures (pw6, portrait): the Sleep screen sheet (Settings →
+"""Sleep pictures captures (pw6, portrait): the Sleep screen page (Settings →
 Device → Sleep screen) with one picture ready, and the sleep screen showing
 that picture, filled and fitted.
 
@@ -33,7 +33,7 @@ if __name__ == '__main__':
     device_tab = [*sim.tap(sim.settings_button_center(s.size, dpi)), *sim.tap(sim.settings_tab_center(s.size, dpi, 3))]
     capture('device', device_tab, pictures)
     # Settled, so the note counts the picture.
-    capture('sheet', [*device_tab, *s.tap(*SLEEP_ROW), '--settle'], pictures)
+    capture('page', [*device_tab, *s.tap(*SLEEP_ROW), '--settle'], pictures)
     capture('sleep-fill', ['--sleep'], pictures)
     capture('sleep-fit', ['--sleep'], {**pictures, 'sleep_fit': 'fit'})
     print('captured', sorted(p.name for p in OUT.glob('*.png')))

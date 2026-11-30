@@ -1,8 +1,12 @@
 //! Settings: five tabs (Reading, Display, Library, Device, Advanced), each
-//! placed by hand, with the sheets they open in their own modules.
+//! placed by hand, and the pages they open (Dark mode, Sleep screen,
+//! Translate), described as data (`model`) and shown by `SettingsPage`
+//! (`screen`). The problem report is a sheet in its own module.
 mod dark_mode;
 mod layout;
+mod model;
 mod report;
+mod screen;
 mod sleep;
 mod translate;
 mod wifi;
@@ -15,8 +19,7 @@ use crate::clock::LocalDateTime;
 use crate::document::TextShaping;
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon};
-use crate::online::translate::parse_deepl_key;
-use crate::platform::{RefreshMode, TextInput, Waker, awake, ssh};
+use crate::platform::{RefreshMode, Waker, awake, ssh};
 use crate::screens::developer::DeveloperScreen;
 use crate::screens::dictionaries::Dictionaries;
 use crate::screens::downloads::DownloadsScreen;
@@ -26,7 +29,7 @@ use crate::screens::setup::SetupScreen;
 use crate::screens::transfer::TransferScreen;
 use crate::screens::update::{GoBackSheet, OfferEvent, OfferSheet, UpdateScreen, WhatsNewSheet};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
-use crate::store::{FolderPreview, Settings, Store, TapZones, TranslateProvider};
+use crate::store::{FolderPreview, Settings, Store, TapZones};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK2, LINE, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
@@ -38,13 +41,65 @@ use crate::update::{self, Job, Updates, whats_new};
 use verso_update::Version;
 use verso_update::check::CHECK_EVERY;
 
-use dark_mode::{DarkModeEvent, DarkModeSheet, DarkSettings, dark_summary};
+use dark_mode::DarkModePage;
 use layout::{CONTROL_MM, Column, LABEL_MM, NOTE_GAP_MM, SECTION_GAP_MM, button_w, note_beside, note_h};
 pub(super) use layout::{draw_zones, switch_row};
 use report::ReportSheet;
-use sleep::{SleepChoice, SleepEvent, SleepSheet, sleep_summary};
-use translate::{TranslateEvent, TranslateSheet, translate_summary};
+use screen::SettingsPage;
+use sleep::SleepPage;
+use translate::TranslatePage;
 use wifi::{SSH_RECHECK, SSH_RECHECK_FOR, wifi_switch_on};
+
+/// The settings pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PageId {
+    DarkMode,
+    SleepScreen,
+    Translate,
+}
+
+impl PageId {
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Self::DarkMode => "Dark mode",
+            Self::SleepScreen => "Sleep screen",
+            Self::Translate => "Translate",
+        }
+    }
+
+    /// The page's current values in a word or two, for the row that opens it.
+    fn summary(self, store: &Store) -> String {
+        let settings = store.settings();
+        match self {
+            Self::DarkMode => dark_mode::dark_summary(&settings, store.has_eclipse_waveforms()).into(),
+            Self::SleepScreen => sleep::sleep_summary(&settings).into(),
+            Self::Translate => translate::translate_summary(&settings),
+        }
+    }
+
+    /// The page as a screen to push.
+    fn open(self, t: &Theme, screen: Rect, store: Store, waker: Waker) -> Box<dyn Screen> {
+        let s = store.clone();
+        match self {
+            Self::DarkMode => Box::new(SettingsPage::new(t, screen, s, DarkModePage::new(store))),
+            Self::SleepScreen => Box::new(SettingsPage::new(t, screen, s, SleepPage::new(store))),
+            Self::Translate => Box::new(SettingsPage::new(t, screen, s, TranslatePage::new(t, screen, store, waker))),
+        }
+    }
+}
+
+/// Saves a change to the settings. A failure is logged and shown in a
+/// toast; the next draw shows the stored value again.
+fn save(store: &Store, cx: &mut EventCx, what: &str, change: impl FnOnce(&mut Settings)) -> bool {
+    match store.update_settings(change) {
+        Ok(_) => true,
+        Err(e) => {
+            log::error!("saving {what}: {e:#}");
+            cx.toast(format!("Couldn't save {what}"), None);
+            false
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tab {
@@ -105,10 +160,8 @@ pub struct SystemSettings {
     previews: Segmented,
     /// "Series numbers on covers", below orientation in landscape or at the bottom in portrait.
     series_badges: Toggle,
+    /// Opens the Dark mode page.
     dark_refresh_entry: List,
-    dark_refresh_sheet: Option<DarkModeSheet>,
-    /// The panel has eclipse waveforms: full updates count towards a dark preset.
-    eclipse: bool,
     // Library: folders on the left; the dictionaries and KOReader entries
     // below them side by side, or (landscape) one above the other on the right.
     library: Rect,
@@ -138,9 +191,8 @@ pub struct SystemSettings {
     wifi_toggle: Toggle,
     /// Settings → Device → Automatic Wi-Fi.
     wifi_auto_toggle: Toggle,
-    /// Settings → Device → Sleep screen, and its sheet.
+    /// Opens the Sleep screen page.
     sleep_entry: List,
-    sleep_sheet: Option<SleepSheet>,
     /// The switch to hand to the keeper once "Turning on/off…" is on screen.
     wifi_pending: Option<bool>,
     /// Opens Wi-Fi transfer, beside the Wi-Fi note.
@@ -175,11 +227,11 @@ pub struct SystemSettings {
     whats_new_sheet: Option<WhatsNewSheet>,
     // Advanced: text shaping, translation provider/key, then (or on the right)
     // help and the SSH switch.
+    /// Opens the Translate page.
     translate_entry: List,
     /// Opens Settings → Downloads, beside Translate: the Device tab has no
     /// room for it on 6" screens.
     downloads_entry: List,
-    translate_sheet: Option<TranslateSheet>,
     setup_button: Button,
     report_button: Button,
     report_rx: Option<std::sync::mpsc::Receiver<anyhow::Result<String>>>,
@@ -215,10 +267,9 @@ impl SystemSettings {
         let selected = FolderPreview::OFFERED.iter().position(|&m| m == settings.folder_preview).unwrap_or(0);
         // Covers is disabled for now; see FolderPreview::OFFERED.
         let previews = Segmented::texts(&["Stack", "Latest", "Icon"], selected);
-        let eclipse = store.has_eclipse_waveforms();
-        let dark_refresh_entry =
-            List::new(vec![Row::new("Dark mode").value(dark_summary(&settings, eclipse)).chevron()]);
-        let sleep_entry = List::new(vec![Row::new("Sleep screen").value(sleep_summary(&settings)).chevron()]);
+        let entry = |page: PageId| List::new(vec![Row::new(page.title()).value(page.summary(&store)).chevron()]);
+        let dark_refresh_entry = entry(PageId::DarkMode);
+        let sleep_entry = entry(PageId::SleepScreen);
 
         let mut add_folder = Button::new("Add folder", ButtonKind::Secondary).with_icon(Icon::Folder);
         add_folder.place(Rect::new(content.x, 0, content.w, t.mm(CONTROL_MM)), t);
@@ -271,7 +322,7 @@ impl SystemSettings {
         let shaping = Segmented::texts(&["Full", "Light", "FreeType"], selected);
         let whats_new_button =
             whats_new::notes_for(&update::app_version()).map(|_| Button::new("What’s new", ButtonKind::Secondary));
-        let translate_entry = List::new(vec![Row::new("Translate").value(translate_summary(&settings)).chevron()]);
+        let translate_entry = entry(PageId::Translate);
         let ssh = ssh::status();
         let ssh_read_at = Instant::now();
         let ssh_toggle = Toggle::new(ssh.running);
@@ -300,8 +351,6 @@ impl SystemSettings {
             previews,
             series_badges: Toggle::new(settings.series_badges),
             dark_refresh_entry,
-            dark_refresh_sheet: None,
-            eclipse,
             library,
             dictionaries,
             dictionary_entry,
@@ -323,7 +372,6 @@ impl SystemSettings {
             wifi_toggle,
             wifi_auto_toggle,
             sleep_entry,
-            sleep_sheet: None,
             wifi_pending: None,
             transfer: Button::new("Wi-Fi transfer", ButtonKind::Secondary),
             ssh,
@@ -346,7 +394,6 @@ impl SystemSettings {
             whats_new_sheet: None,
             translate_entry,
             downloads_entry: List::new(vec![Row::new("Downloads").chevron()]),
-            translate_sheet: None,
             setup_button: Button::new("Run setup again", ButtonKind::Secondary),
             report_button: Button::new("Create problem report", ButtonKind::Secondary),
             report_rx: None,
@@ -386,13 +433,28 @@ impl SystemSettings {
     // ---- Reading ----
 
     fn save(&mut self, cx: &mut EventCx, what: &str, change: impl FnOnce(&mut Settings)) -> bool {
-        match self.store.update_settings(change) {
-            Ok(_) => true,
-            Err(e) => {
-                log::error!("saving {what}: {e:#}");
-                cx.toast(format!("Couldn't save {what}"), None);
-                false
-            }
+        save(&self.store, cx, what, change)
+    }
+
+    fn open(&self, page: PageId, t: &Theme) -> Action {
+        Action::Push(page.open(t, self.screen, self.store.clone(), self.waker.clone()))
+    }
+
+    /// A page's row, after the page closed or settings changed elsewhere.
+    fn refresh_entry(&mut self, page: PageId) {
+        let entry = match page {
+            PageId::DarkMode => &mut self.dark_refresh_entry,
+            PageId::SleepScreen => &mut self.sleep_entry,
+            PageId::Translate => &mut self.translate_entry,
+        };
+        if let Some(row) = entry.rows.first_mut() {
+            row.value = Some(page.summary(&self.store));
+        }
+    }
+
+    fn refresh_entries(&mut self) {
+        for page in [PageId::DarkMode, PageId::SleepScreen, PageId::Translate] {
+            self.refresh_entry(page);
         }
     }
 
@@ -575,9 +637,7 @@ impl SystemSettings {
 
     fn display_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
         if let Some(ListEvent::Tapped(_)) = self.dark_refresh_entry.on_gesture(g) {
-            let settings = self.store.settings();
-            self.dark_refresh_sheet = Some(DarkModeSheet::new(cx.theme, self.screen, &settings, self.eclipse));
-            return Action::None;
+            return self.open(PageId::DarkMode, cx.theme);
         }
         // Collections shows the new previews when Settings closes.
         if let Some(i) = self.previews.on_gesture(g)
@@ -627,43 +687,6 @@ impl SystemSettings {
             return Action::Orientation(orientation);
         }
         Action::None
-    }
-
-    fn refresh_dark_mode(&mut self) {
-        let settings = self.store.settings();
-        if let Some(row) = self.dark_refresh_entry.rows.first_mut() {
-            row.value = Some(dark_summary(&settings, self.eclipse).into());
-        }
-        if let Some(sheet) = &mut self.dark_refresh_sheet {
-            sheet.sync(DarkSettings::of(&settings));
-        }
-    }
-
-    /// Saves a change from the dark mode sheet. Of the refresh settings only a
-    /// waveform change goes to the platform: the reader reads the cadence from
-    /// the settings.
-    fn handle_dark_mode_event(&mut self, event: DarkModeEvent, cx: &mut EventCx) -> Action {
-        let dark = match event {
-            DarkModeEvent::Close => {
-                self.dark_refresh_sheet = None;
-                return Action::None;
-            }
-            DarkModeEvent::Switch(on) => {
-                if self.save(cx, "dark mode", |s| s.dark_mode = on) {
-                    return Action::DarkMode(on);
-                }
-                if let Some(sheet) = &mut self.dark_refresh_sheet {
-                    sheet.on.on = !on;
-                }
-                return Action::None;
-            }
-            DarkModeEvent::Change(dark) => dark,
-        };
-        let before = self.store.settings().dark_refresh();
-        let saved = self.save(cx, "dark mode", |s| dark.apply(s));
-        self.refresh_dark_mode();
-        let after = self.store.settings().dark_refresh();
-        if saved && after != before { Action::DarkRefresh(after) } else { Action::None }
     }
 
     // ---- Library ----
@@ -1058,9 +1081,7 @@ impl SystemSettings {
 
     fn device_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
         if let Some(ListEvent::Tapped(_)) = self.sleep_entry.on_gesture(g) {
-            let pictures = self.store.running_library_worker().map(|w| w.sleep_pictures()).unwrap_or_default();
-            self.sleep_sheet = Some(SleepSheet::new(cx.theme, self.screen, &self.store.settings(), pictures));
-            return Action::None;
+            return self.open(PageId::SleepScreen, cx.theme);
         }
         if self.wifi_switching().is_none() && self.ssh_pending.is_none() && self.transfer.on_gesture(g) {
             let screen = TransferScreen::new(cx.theme, self.screen, self.store.clone(), self.waker.clone());
@@ -1090,32 +1111,6 @@ impl SystemSettings {
         Action::None
     }
 
-    fn refresh_sleep(&mut self) {
-        let settings = self.store.settings();
-        if let Some(row) = self.sleep_entry.rows.first_mut() {
-            row.value = Some(sleep_summary(&settings).into());
-        }
-        if let Some(sheet) = &mut self.sleep_sheet {
-            sheet.sync(SleepChoice::of(&settings));
-        }
-    }
-
-    /// Saves a change from the sleep screen sheet and asks the library
-    /// worker to prepare pictures for it.
-    fn handle_sleep_event(&mut self, event: SleepEvent, cx: &mut EventCx) {
-        match event {
-            SleepEvent::Close => self.sleep_sheet = None,
-            SleepEvent::Change(choice) => {
-                if self.save(cx, "sleep screen", |s| choice.apply(s))
-                    && let Some(worker) = self.store.running_library_worker()
-                {
-                    worker.prepare_sleep_pictures();
-                }
-                self.refresh_sleep();
-            }
-        }
-    }
-
     fn start_report(&mut self) {
         self.report_button.enabled = false;
         self.report_button.label = "Creating report…".into();
@@ -1136,13 +1131,6 @@ impl SystemSettings {
 
 impl SystemSettings {
     // ---- Advanced ----
-
-    fn refresh_translate(&mut self) {
-        let settings = self.store.settings();
-        if let Some(row) = self.translate_entry.rows.first_mut() {
-            row.value = Some(translate_summary(&settings));
-        }
-    }
 
     fn draw_advanced(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
@@ -1200,8 +1188,8 @@ impl SystemSettings {
         let developer = self.developer && self.left == self.right;
         let (count, gap) = if developer { (3, t.mm(4.0)) } else { (2, t.mm(6.0)) };
         let w = (row.w - gap * (count - 1)) / count;
-        // The provider shows where it fits (refresh_translate sets it again).
-        self.refresh_translate();
+        // The provider shows where it fits (refresh_entry sets it again).
+        self.refresh_entry(PageId::Translate);
         if let Some(entry) = self.translate_entry.rows.first_mut() {
             let summary = entry.value.as_deref().unwrap_or_default();
             let needed = cx.text.width(&format!("Translate {summary}"), t.body).ceil() as i32 + t.mm(10.0);
@@ -1259,8 +1247,7 @@ impl SystemSettings {
             self.shaping.selected = TextShaping::ALL.iter().position(|&m| m == current).unwrap_or(1);
         }
         if let Some(ListEvent::Tapped(_)) = self.translate_entry.on_gesture(g) {
-            self.translate_sheet = Some(TranslateSheet::new(cx.theme, self.screen, &self.store.settings()));
-            return Action::None;
+            return self.open(PageId::Translate, cx.theme);
         }
         if let Some(ListEvent::Tapped(_)) = self.downloads_entry.on_gesture(g) {
             let (updates, waker) = (self.updates.clone(), self.waker.clone());
@@ -1282,52 +1269,6 @@ impl SystemSettings {
         Action::None
     }
 
-    fn handle_translate_event(&mut self, event: TranslateEvent, cx: &mut EventCx) -> Action {
-        match event {
-            TranslateEvent::Close => self.translate_sheet = None,
-            TranslateEvent::Provider(provider) => {
-                if self.save(cx, "translation provider", |s| s.translate_provider = provider) {
-                    self.refresh_translate();
-                }
-                if let Some(sheet) = &mut self.translate_sheet {
-                    sheet.sync(cx.theme, &self.store.settings());
-                }
-            }
-            TranslateEvent::SaveKey(raw) => match parse_deepl_key(&raw) {
-                Ok(Some(key)) => {
-                    if self.save(cx, "DeepL API key", |s| {
-                        s.deepl_api_key = Some(key);
-                        s.translate_provider = TranslateProvider::DeepL;
-                    }) {
-                        self.refresh_translate();
-                        cx.toast("DeepL API key saved", None);
-                    }
-                    if let Some(sheet) = &mut self.translate_sheet {
-                        sheet.stop_editing(cx.theme, &self.store.settings());
-                    }
-                }
-                Ok(None) => cx.toast("Enter an API key", None),
-                Err(msg) => cx.toast(msg, None),
-            },
-            TranslateEvent::RemoveKey => {
-                if self.save(cx, "DeepL API key", |s| s.deepl_api_key = None) {
-                    self.refresh_translate();
-                    cx.toast("DeepL API key removed", None);
-                }
-                if let Some(sheet) = &mut self.translate_sheet {
-                    sheet.sync(cx.theme, &self.store.settings());
-                }
-            }
-            TranslateEvent::OpenTransfer => {
-                self.translate_sheet = None;
-                let screen = TransferScreen::new(cx.theme, self.screen, self.store.clone(), self.waker.clone());
-                return Action::Push(Box::new(screen));
-            }
-        }
-        Action::None
-    }
-}
-impl SystemSettings {
     fn import_closed(&mut self, outcome: Outcome, cx: &mut EventCx) {
         self.import_sheet = None;
         if let Outcome::Imported(message) = outcome {
@@ -1339,18 +1280,15 @@ impl SystemSettings {
 
 impl Screen for SystemSettings {
     fn on_return(&mut self, cx: &mut EventCx) {
-        self.refresh_dark_mode();
-        self.refresh_translate();
-        if let Some(sheet) = &mut self.translate_sheet {
-            sheet.sync(cx.theme, &self.store.settings());
-        }
+        self.refresh_entries();
         cx.redraw();
     }
     fn relayout_state(&self, state: &mut RelayoutState) {
         state.in_settings = true;
     }
     /// Only the Display tab with nothing open or pending: Settings comes
-    /// back on that tab (`on_display_tab`), without sheets.
+    /// back on that tab (`on_display_tab`), without sheets. A page over it
+    /// holds the turn too.
     fn can_auto_turn(&self) -> bool {
         self.tab == Tab::Display
             && self.offer.is_none()
@@ -1358,9 +1296,6 @@ impl Screen for SystemSettings {
             && self.whats_new_sheet.is_none()
             && self.report_sheet.is_none()
             && self.report_rx.is_none()
-            && self.translate_sheet.is_none()
-            && self.dark_refresh_sheet.is_none()
-            && self.sleep_sheet.is_none()
             && self.wifi_pending.is_none()
             && self.ssh_pending.is_none()
     }
@@ -1389,36 +1324,9 @@ impl Screen for SystemSettings {
         if let Some(sheet) = &self.import_sheet {
             sheet.draw(cx);
         }
-        if let Some(sheet) = &self.translate_sheet {
-            sheet.draw(cx);
-        }
-        if let Some(sheet) = &self.dark_refresh_sheet {
-            sheet.draw(cx);
-        }
-        if let Some(sheet) = &self.sleep_sheet {
-            sheet.draw(cx);
-        }
     }
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
-        if let Some(sheet) = &mut self.dark_refresh_sheet {
-            if let Some(event) = sheet.on_gesture(&g) {
-                return self.handle_dark_mode_event(event, cx);
-            }
-            return Action::None;
-        }
-        if let Some(sheet) = &mut self.sleep_sheet {
-            if let Some(event) = sheet.on_gesture(&g) {
-                self.handle_sleep_event(event, cx);
-            }
-            return Action::None;
-        }
-        if let Some(sheet) = &mut self.translate_sheet {
-            if let Some(event) = sheet.on_gesture(&g, cx.theme) {
-                return self.handle_translate_event(event, cx);
-            }
-            return Action::None;
-        }
         if let Some(sheet) = &mut self.import_sheet {
             if let Some(outcome) = sheet.on_gesture(&g, cx.theme) {
                 self.import_closed(outcome, cx);
@@ -1523,27 +1431,12 @@ impl Screen for SystemSettings {
                 cx.redraw();
             }
         }
-        // A pass finished: the sheet's counts.
-        if let Some(sheet) = &mut self.sleep_sheet
-            && let Some(worker) = self.store.running_library_worker()
-        {
-            let pictures = worker.sleep_pictures();
-            if !Arc::ptr_eq(&pictures, &sheet.pictures) {
-                sheet.pictures = pictures;
-                cx.redraw();
-            }
-        }
         let saves = self.store.settings_saves();
         if saves != self.settings_seen {
             self.settings_seen = saves;
-            self.refresh_dark_mode();
-            self.refresh_sleep();
-            self.refresh_translate();
+            self.refresh_entries();
             if let Some(toggle) = &mut self.auto_rotate {
                 toggle.on = self.store.settings().auto_rotate;
-            }
-            if let Some(sheet) = &mut self.translate_sheet {
-                sheet.sync(cx.theme, &self.store.settings());
             }
             let folders = self.store.library_folders();
             if folders != self.folders {
@@ -1551,15 +1444,6 @@ impl Screen for SystemSettings {
             }
             cx.redraw();
         }
-    }
-    fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
-        let Some(sheet) = &mut self.translate_sheet else { return false };
-        let Some(handled) = sheet.on_text_input(input) else { return false };
-        cx.redraw();
-        if let Some(event) = handled {
-            let _ = self.handle_translate_event(event, cx);
-        }
-        true
     }
     /// Re-reads the SSH status while Wi-Fi is still connecting, and once
     /// after a wake. Nothing otherwise.
@@ -1638,19 +1522,20 @@ impl Screen for SystemSettings {
     }
 }
 
-/// The settings sheets, for `screens/fit_tests.rs`.
+/// The problem report sheet and the panel for typing a DeepL key, for
+/// `screens/fit_tests.rs`. Pages have their own sweep
+/// (`every_page_fits_every_screen`).
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
     let mut samples = report::fit_samples(t, screen, text);
-    samples.extend(translate::fit_samples(t, screen, text));
-    samples.extend(sleep::fit_samples(t, screen, text));
-    samples.extend(dark_mode::fit_samples(t, screen, text));
+    samples.extend(translate::fit_samples(t, screen));
     samples
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::TranslateProvider;
     use crate::ui::theme::PAPER;
 
     pub(super) fn draw(s: &mut SystemSettings, t: &Theme, w: i32, h: i32) -> crate::gfx::Canvas {
@@ -1713,9 +1598,40 @@ mod tests {
         s.tab = Tab::Advanced;
         assert!(!s.can_auto_turn(), "it would come back on Display");
         s.tab = Tab::Display;
-        s.dark_refresh_sheet = Some(DarkModeSheet::new(&t, screen, &s.store.settings(), false));
+        s.report_sheet = Some(ReportSheet::new(&t, screen, "report.zip".into()));
         assert!(!s.can_auto_turn(), "a sheet would close");
         Ok(())
+    }
+
+    /// Every page in its fullest state: Sleep screen with many pictures
+    /// ready and skipped, Translate with DeepL with and without a key.
+    #[test]
+    fn every_page_fits_every_screen() {
+        use crate::library::sleep::{Pictures, Ready};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let key = Some("12345678-1234-1234-1234-1234567890ab:fx".to_owned());
+        let mut errors = Vec::new();
+        for (w, h, dpi) in crate::ui::fit::SCREENS {
+            let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
+            store.update_settings(|s| s.sleep_show = crate::store::SleepShow::Pictures).unwrap();
+            let dark = SettingsPage::new(&t, screen, store.clone(), DarkModePage::new(store.clone()));
+            errors.extend(dark.fit_errors(&t, screen));
+            let mut sleep = SettingsPage::new(&t, screen, store.clone(), SleepPage::new(store.clone()));
+            let ready = Ready { name: "a.png".into(), path: PathBuf::new() };
+            sleep.page.pictures = Arc::new(Pictures { ready: vec![ready; 1000], skipped: 1000 });
+            errors.extend(sleep.fit_errors(&t, screen));
+            for key in [key.clone(), None] {
+                store
+                    .update_settings(|s| (s.translate_provider, s.deepl_api_key) = (TranslateProvider::DeepL, key))
+                    .unwrap();
+                let page = TranslatePage::new(&t, screen, store.clone(), Waker::new(|| {}));
+                let translate = SettingsPage::new(&t, screen, store.clone(), page);
+                assert!(translate.row_ids().contains(&"transfer"));
+                errors.extend(translate.fit_errors(&t, screen));
+            }
+        }
+        assert!(errors.is_empty(), "{}", errors.join("\n"));
     }
 
     #[test]

@@ -1,13 +1,16 @@
-//! How the settings tabs and sheets are laid out: a column placed top to
-//! bottom as it's drawn, with measured notes, switch rows, and the tap-zone
-//! picture (also used by setup and the Developer screen).
+//! How settings are laid out: the tabs' column placed top to bottom as it's
+//! drawn, with measured notes, switch rows, and the tap-zone picture (also
+//! used by setup and the Developer screen); and a page's sections, measured
+//! and placed in one column, or two in landscape (`page`).
 use crate::geom::Rect;
-use crate::gfx::{HAlign, Icon};
+use crate::gfx::{HAlign, Icon, TextRenderer};
 use crate::reader::Zone;
 use crate::store::TapZones;
 use crate::ui::theme::{INK, INK_FILL, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, Toggle};
+
+use super::model::{Kind, Row, RowId, Section};
 
 // The vertical rhythm, in millimetres: a section is a label, a control and
 // a gray note, and sections are a gap apart.
@@ -19,6 +22,12 @@ pub(super) const LABEL_MM: f32 = 5.5;
 pub(super) const NOTE_GAP_MM: f32 = 1.5;
 /// Between sections.
 pub(super) const SECTION_GAP_MM: f32 = 5.0;
+/// Between rows of a section on a page.
+const ROW_GAP_MM: f32 = 3.0;
+/// A switch's label line, level with its toggle.
+const SWITCH_LINE_MM: f32 = 6.0;
+/// Between a page's two columns in landscape.
+const COLUMN_GAP_MM: f32 = 10.0;
 
 /// A column laid out top to bottom as it's drawn. Notes are measured, so
 /// sections never overlap however their text wraps on a narrower screen.
@@ -66,15 +75,21 @@ impl Column {
 
 /// The height of a gray note `w` wide.
 pub(super) fn note_h(cx: &mut DrawCx, text: &str, w: i32) -> i32 {
-    let style = cx.theme.small.gray(INK2);
-    cx.text.measure(text, style, Some(w as f32)).1.ceil() as i32
+    measure_note(cx.theme, cx.text, text, w)
+}
+
+fn measure_note(t: &Theme, text: &mut TextRenderer, note: &str, w: i32) -> i32 {
+    text.measure(note, t.small.gray(INK2), Some(w as f32)).1.ceil() as i32
 }
 
 /// A button wide enough for the longest of `labels`, at most half of `w`.
 pub(super) fn button_w(cx: &mut DrawCx, labels: &[&str], w: i32) -> i32 {
-    let t = cx.theme;
-    let text = labels.iter().map(|l| cx.text.width(l, t.button)).fold(0.0_f32, f32::max);
-    (text.ceil() as i32 + t.mm(8.0)).min(w / 2)
+    measure_button(cx.theme, cx.text, labels, w)
+}
+
+fn measure_button(t: &Theme, text: &mut TextRenderer, labels: &[&str], w: i32) -> i32 {
+    let widest = labels.iter().map(|l| text.width(l, t.button)).fold(0.0_f32, f32::max);
+    (widest.ceil() as i32 + t.mm(8.0)).min(w / 2)
 }
 
 /// A gray note with `button` (`button_w` wide) on its right, `button_dy`
@@ -103,6 +118,160 @@ pub(super) fn note_beside(
         button.place(col.control(t), t);
     }
     button.draw(cx);
+}
+
+/// Where one row of a page went; the parts it doesn't have are empty.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Placed {
+    /// The whole row.
+    pub(super) rect: Rect,
+    /// A choice's label above its segments, a switch's beside its toggle.
+    pub(super) label: Rect,
+    /// The segments, the switch's line (its toggle at the right end), the
+    /// button, or the custom row.
+    pub(super) control: Rect,
+    pub(super) note: Rect,
+}
+
+pub(super) struct PageLayout {
+    pub(super) labels: Vec<(&'static str, Rect)>,
+    /// Every row of every section, in order.
+    pub(super) rows: Vec<Placed>,
+}
+
+/// Places a page's `sections` in `area`: top to bottom, or in two columns
+/// (landscape) of about equal height, the first sections on the left and
+/// none split between them. `custom` measures a custom row at a width.
+pub(super) fn page(
+    t: &Theme,
+    text: &mut TextRenderer,
+    sections: &[Section],
+    area: Rect,
+    two_columns: bool,
+    custom: &mut dyn FnMut(RowId, i32, &mut TextRenderer) -> i32,
+) -> PageLayout {
+    let mut out = PageLayout { labels: Vec::new(), rows: Vec::new() };
+    if !two_columns {
+        place_sections(t, text, sections, area, custom, &mut out);
+        return out;
+    }
+    let w = (area.w - t.mm(COLUMN_GAP_MM)) / 2;
+    let (left, right) = (Rect { w, ..area }, Rect { x: area.right() - w, w, ..area });
+    let heights: Vec<i32> = sections
+        .iter()
+        .map(|s| place_section(t, text, s, (left.x, 0, w), custom, &mut PageLayout { labels: vec![], rows: vec![] }))
+        .collect();
+    let gap = t.mm(SECTION_GAP_MM);
+    let run = |hs: &[i32]| hs.iter().sum::<i32>() + gap * (hs.len() as i32 - 1).max(0);
+    // The fewest on the left that keeps the taller column lowest; a single
+    // section stays on the left.
+    let split =
+        (1..sections.len()).min_by_key(|&k| run(&heights[..k]).max(run(&heights[k..]))).unwrap_or(sections.len());
+    place_sections(t, text, &sections[..split], left, custom, &mut out);
+    place_sections(t, text, &sections[split..], right, custom, &mut out);
+    out
+}
+
+fn place_sections(
+    t: &Theme,
+    text: &mut TextRenderer,
+    sections: &[Section],
+    column: Rect,
+    custom: &mut dyn FnMut(RowId, i32, &mut TextRenderer) -> i32,
+    out: &mut PageLayout,
+) {
+    let mut y = column.y;
+    for (i, section) in sections.iter().enumerate() {
+        if i > 0 {
+            y += t.mm(SECTION_GAP_MM);
+        }
+        y = place_section(t, text, section, (column.x, y, column.w), custom, out);
+    }
+}
+
+/// Places a section from `(x, y)`, `w` wide; returns its bottom.
+fn place_section(
+    t: &Theme,
+    text: &mut TextRenderer,
+    section: &Section,
+    (x, mut y, w): (i32, i32, i32),
+    custom: &mut dyn FnMut(RowId, i32, &mut TextRenderer) -> i32,
+    out: &mut PageLayout,
+) -> i32 {
+    if let Some(label) = section.label {
+        out.labels.push((label, Rect::new(x, y, w, t.mm(LABEL_MM))));
+        y += t.mm(LABEL_MM);
+    }
+    for (i, row) in section.rows.iter().enumerate() {
+        if i > 0 {
+            y += t.mm(ROW_GAP_MM);
+        }
+        let placed = place_row(t, text, row, (x, y, w), custom);
+        y = placed.rect.bottom();
+        out.rows.push(placed);
+    }
+    y
+}
+
+/// A row's parts, as `switch_row`, `note_beside` and `Column` place them on
+/// the tabs.
+fn place_row(
+    t: &Theme,
+    text: &mut TextRenderer,
+    row: &Row,
+    (x, y, w): (i32, i32, i32),
+    custom: &mut dyn FnMut(RowId, i32, &mut TextRenderer) -> i32,
+) -> Placed {
+    // The note's height: the tallest of its texts at width `w`.
+    let note_h = |text: &mut TextRenderer, w: i32| {
+        row.note.iter().chain(&row.variants).map(|n| measure_note(t, text, n, w)).max().unwrap_or(0)
+    };
+    let control_h = t.mm(CONTROL_MM);
+    let mut p = Placed::default();
+    match &row.kind {
+        Kind::Choice { .. } => {
+            p.label = Rect::new(x, y, w, t.mm(LABEL_MM));
+            p.control = Rect::new(x, p.label.bottom(), w, control_h);
+            if row.note.is_some() {
+                p.note = Rect::new(x, p.control.bottom() + t.mm(NOTE_GAP_MM), w, note_h(text, w));
+            }
+        }
+        Kind::Switch { .. } => {
+            let line = t.mm(SWITCH_LINE_MM);
+            let label_w = w - Toggle::size(t).0 - t.mm(3.0);
+            // The note starts just below the label, as under a one-line label.
+            let top = if text.width(&row.label, t.body) <= label_w as f32 {
+                p.label = Rect::new(x, y, label_w, line);
+                y + line
+            } else {
+                let h = text.measure(&row.label, t.body, Some(label_w as f32)).1.ceil() as i32;
+                p.label = Rect::new(x, y + t.mm(1.0), label_w, h);
+                y + t.mm(1.5) + h
+            };
+            p.control = Rect::new(x, y, w, line);
+            let h = if row.note.is_some() { note_h(text, w) } else { 0 };
+            p.note = Rect::new(x, top, w, h);
+        }
+        Kind::Button { .. } => {
+            if row.note.is_none() {
+                p.control = Rect::new(x, y, w, control_h);
+            } else {
+                let button_w = measure_button(t, text, &[&row.label], w);
+                let note_w = w - button_w - t.mm(3.0);
+                if note_w >= t.mm(40.0) {
+                    p.note = Rect::new(x, y, note_w, note_h(text, note_w));
+                    p.control = Rect::new(x + w - button_w, y, button_w, control_h);
+                } else {
+                    p.note = Rect::new(x, y, w, note_h(text, w));
+                    p.control = Rect::new(x, p.note.bottom() + t.mm(2.0), w, control_h);
+                }
+            }
+        }
+        Kind::Custom => p.control = Rect::new(x, y, w, custom(row.id, w, text)),
+    }
+    let bottom = [p.label, p.control, p.note].iter().map(Rect::bottom).max().unwrap_or(y);
+    p.rect = Rect::new(x, y, w, bottom - y);
+    p
 }
 
 /// A switch row in a column `w` wide from `x`: its label beside the toggle
@@ -179,3 +348,78 @@ pub(in crate::screens) fn draw_zones(
 }
 /// The shaded back zone in the tap-zone preview (an exact panel gray).
 const FILL_ZONE: u8 = 0xdd;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::widgets::ButtonKind;
+
+    fn lay(t: &Theme, text: &mut TextRenderer, sections: &[Section], area: Rect, two: bool) -> PageLayout {
+        page(t, text, sections, area, two, &mut |_, _, _| t.mm(10.0))
+    }
+
+    #[test]
+    fn rows_never_overlap_and_notes_keep_room_for_their_tallest_variant() {
+        let (t, mut text) = (Theme::for_dpi(167), TextRenderer::new());
+        let long = "A note long enough to wrap over several lines on a 6 inch screen, \
+                    so that the rows below it would move if it had only the room it needs now.";
+        let wrapping = "A switch label long enough to need a second line beside its toggle";
+        let sections = [
+            Section::labelled(
+                "Section",
+                vec![
+                    Row::choice("choice", "Choice", vec!["One", "Two"], Some(0)).note("Short.").variants([long]),
+                    Row::switch("switch", wrapping, true).note(long),
+                    Row::switch("plain", "Plain", false),
+                ],
+            ),
+            Section::new(vec![
+                Row::button("beside", "Button", ButtonKind::Secondary).note(long),
+                Row::button("across", "Button", ButtonKind::Secondary),
+                Row::custom("custom", "Custom"),
+            ]),
+        ];
+        let area = Rect::new(33, 118, 534, 649);
+        let layout = lay(&t, &mut text, &sections, area, false);
+        assert_eq!(layout.labels, [("Section", Rect::new(33, 118, 534, t.mm(LABEL_MM)))]);
+        assert!(layout.rows[0].rect.y >= layout.labels[0].1.bottom());
+        for pair in layout.rows.windows(2) {
+            assert!(pair[0].rect.bottom() + t.mm(ROW_GAP_MM) <= pair[1].rect.y, "{pair:?}");
+        }
+        for p in &layout.rows {
+            for part in [p.label, p.control, p.note].into_iter().filter(|r| r.h > 0) {
+                assert!(p.rect.contains_rect(&part), "{part:?} outside {:?}", p.rect);
+            }
+            assert!(p.control.intersect(&p.note).is_none() && p.label.intersect(&p.note).is_none(), "{p:?}");
+        }
+        let [choice, switch, plain, beside, across, custom] = layout.rows[..] else { panic!("six rows") };
+        assert_eq!(choice.note.h, measure_note(&t, &mut text, long, choice.note.w));
+        assert!(choice.note.h > measure_note(&t, &mut text, "Short.", choice.note.w));
+        assert!(switch.label.h > t.mm(SWITCH_LINE_MM) && plain.rect.h == t.mm(SWITCH_LINE_MM));
+        assert!(beside.note.right() < beside.control.x && beside.control.right() == area.right());
+        assert_eq!(across.control.w, area.w);
+        assert_eq!(custom.control.h, t.mm(10.0));
+    }
+
+    #[test]
+    fn landscape_balances_two_columns_without_splitting_a_section() {
+        let (t, mut text) = (Theme::for_dpi(167), TextRenderer::new());
+        let area = Rect::new(33, 118, 734, 449);
+        let section = |ids: &[RowId]| Section::new(ids.iter().map(|&id| Row::custom(id, "")).collect());
+        let columns = |layout: &PageLayout| layout.rows.iter().map(|p| p.rect.x).collect::<Vec<_>>();
+        let (left, right) = (area.x, area.right() - (area.w - t.mm(COLUMN_GAP_MM)) / 2);
+        // A tall section alone on the left, three short ones on the right.
+        let sections = [section(&["a", "b", "c", "d"]), section(&["e"]), section(&["f"]), section(&["g"])];
+        let layout = lay(&t, &mut text, &sections, area, true);
+        assert_eq!(columns(&layout), [left, left, left, left, right, right, right]);
+        assert_eq!(layout.rows[4].rect.y, area.y);
+        // Four alike: two each.
+        let sections = [section(&["a"]), section(&["b"]), section(&["c"]), section(&["d"])];
+        let layout = lay(&t, &mut text, &sections, area, true);
+        assert_eq!(columns(&layout), [left, left, right, right]);
+        // One section stays in the left column, as wide as with others.
+        let layout = lay(&t, &mut text, &[section(&["a", "b"])], area, true);
+        assert_eq!(columns(&layout), [left, left]);
+        assert_eq!(layout.rows[0].rect.w, area.right() - right);
+    }
+}

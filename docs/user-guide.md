@@ -441,7 +441,7 @@ and Atkinson Hyperlegible.
 
 - **Reading:** tap zones, top-right bookmark corner, check KOReader progress.
 - **Display:** orientation and Auto-rotate, full page refresh interval, **Dark mode** and its refresh,
-  folder previews, series numbers. The dark mode sheet has the on/off switch and:
+  folder previews, series numbers. The Dark mode page has the on/off switch and:
   - **Preset:** *Fewer flashes*, *Balanced* (default) or *Less ghosting* (with
     cleaner, more flickery updates where the screen supports them); sets the
     next three rows. Your own mix shows as *Custom*.
