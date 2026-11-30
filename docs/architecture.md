@@ -53,6 +53,10 @@ come from `platform::storage::paths()` and the device's name in text from
 `platform::DEVICE_NAME` (the Wi-Fi page writes `{{DEVICE}}`); don't hardcode
 `/mnt/us` or add `cfg(feature = "kindle")` above `platform/`.
 
+Settings pages are data (`screens/settings/`): sections of rows built from the
+stored settings on every draw, which search also indexes, so a new setting is
+one row rather than drawing and touch code.
+
 ### Event loop (`crates/verso/src/main.rs`)
 
 1. If invoked with `--prelayout`, immediately enter `document::prelayout::run_child()`
@@ -259,7 +263,7 @@ prepared copies, and the last one shown in order, in `cache/sleep/`
   once installed. A release changing only absent modules is not an update.
 - **Installing a module** needs a device up to date with the newest manifest,
   the only release whose archives exist (`check::installable_module`).
-  `state.json` keeps the manifest's module list for Settings → Downloads.
+  `state.json` keeps the manifest's module list for the Downloads screen.
 - **Module changes go through the launcher** like updates (a staged plan, trial
   start, rollback), because fonts register at engine start and word-form packs
   are memory-mapped. The release version stays: a plan whose `from` equals its

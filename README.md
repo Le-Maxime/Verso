@@ -76,7 +76,7 @@ supported-devices list is at [verso-reader.app/install#devices](https://verso-re
 | **Not supported** | Paperwhite 2 (2013), Basic (2014), Voyage (2014) |
 
 On an untested model, Verso shows a one-time notice at launch. If you try it on
-another Kindle, **Settings → Advanced → Create problem report** (or **KUAL →
+another Kindle, **Settings → Help → Create problem report** (or **KUAL →
 Verso → Create problem report**) writes a redacted hardware and log report to
 `verso/reports/` that helps mark your model tested.
 
@@ -100,11 +100,12 @@ Verso → Create problem report**) writes a redacted hardware and log report to
   **KUAL → Verso → Start Verso** (included in the same zip).
 
 Once installed, Verso checks for signed updates over HTTPS (every 6 hours when Wi-Fi is
-connected, or manually from **Settings → Device → Check for updates**). Updates
-verify minisign signatures and SHA-256 hashes, switch files atomically through
-the launcher and roll back automatically if a new version fails to start. You
-can also revert manually from **Settings → Device → Go back**. Optional font
-packs and Russian word forms install from **Settings → Advanced → Downloads**.
+connected, or manually from **Settings → Updates & downloads → Check for
+updates**). Updates verify minisign signatures and SHA-256 hashes, switch files
+atomically through the launcher and roll back automatically if a new version
+fails to start. You can also revert manually from **Settings → Updates &
+downloads → Go back**. Optional font packs and Russian word forms install from
+**Settings → Updates & downloads → Downloads**.
 
 To uninstall, delete `verso/`, `extensions/verso/` and `documents/Verso.sh`
 (or run `;kpm uninstall verso`). Verso never modifies system files or books.

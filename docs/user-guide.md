@@ -45,7 +45,7 @@ asleep.
   in `/mnt/us/extensions/verso/`, reports in `/mnt/us/verso/reports/`.
 - **First launch:** a short setup (Welcome, Library folders, tap zones, page
   layout, KOReader import when KOReader is installed, gestures) runs over Home.
-  Every choice saves at once and can be skipped; **Settings → Advanced → Run
+  Every choice saves at once and can be skipped; **Settings → Help → Run
   setup again** reopens it. Folders holding books are found and ticked for you.
 - **Uninstall:** first copy `/mnt/us/verso/data/` to your computer to keep your
   progress, highlights, notes and exports. Then delete `/mnt/us/verso`,
@@ -187,12 +187,13 @@ or `☀` / battery in the Reader Menu) to open the **Top Drawer**:
 **Orientation** (also in Settings → Display) has four arrows: tap the side that
 should be the top. Oasis Kindles add **Auto-rotate** (off by default), which
 follows the way you hold them. It waits while they lie flat, or while a menu,
-sheet or other screen is open (in Settings, only **Display** turns). An arrow
-turns it off, and the tile reads **Auto** or **Locked**.
+sheet or other screen is open (Settings pages turn unless something is being
+typed or switched). An arrow turns it off, and the tile reads **Auto** or
+**Locked**.
 
-**Automatic Wi-Fi** (on by default; **Settings → Device**) keeps Wi-Fi off while
-you read. Wikipedia, Translate, Wi-Fi transfer, updates, downloads and a running
-SSH server turn it on themselves; it goes off 3 minutes after the last is done,
+**Automatic Wi-Fi** (on by default; **Settings → Wi-Fi & transfer**) keeps
+Wi-Fi off while you read. Wikipedia, Translate, Wi-Fi transfer, updates,
+downloads and a running SSH server turn it on themselves; it goes off 3 minutes after the last is done,
 and when the Kindle sleeps. The tile says **Auto**: tap it to keep Wi-Fi on
 until the Kindle sleeps (**On**), tap again to go back. Leaving Verso, even by a
 crash, puts Wi-Fi back as it was, unless that would cut a running SSH server. Bluetooth
@@ -299,14 +300,14 @@ dictionaries (`.ifo`/`.ifo.gz`, `.idx`/`.idx.gz`, `.dict`/`.dict.dz`, optional
   app's **Dictionaries** tab.
 - On the Kindle, Verso also includes `/mnt/us/koreader/data/dict` by default so
   existing KOReader dictionaries work immediately. Add or remove folders in
-  **Settings → Library → Dictionaries → Folders** and tap **Rescan** after
-  copying files by USB.
+  **Settings → Dictionaries & translation → Dictionaries →
+  Folders** and tap **Rescan** after copying files by USB.
 
 ### Sets, languages and word forms
 
-Open **Settings → Library → Dictionaries** (or **Manage dictionaries** from any
-lookup) to enable, disable and reorder dictionaries, create language-specific
-**sets** and assign language codes. Verso automatically picks a book's set
+Open **Settings → Dictionaries & translation → Dictionaries** (or **Manage
+dictionaries** from any lookup) to enable, disable and reorder dictionaries,
+create language-specific **sets** and assign language codes. Verso automatically picks a book's set
 override, its detected language, the word's script or **Default**.
 
 Inflected words are matched back to dictionary headwords automatically:
@@ -339,8 +340,8 @@ on (“Connecting to Wi-Fi…”); otherwise they use Wi-Fi that's already on.
   switches). It uses the book's language, else English; a choice is kept per book.
   It takes up to 300 characters; dictionaries take any length.
 - **Translate** uses Google Translate by default (up to 4,000 characters), or an
-  optional **DeepL** Free/Pro API key (**Settings → Advanced → Translate**, or
-  paste it in Wi-Fi transfer's **Translate** tab — `:fx` keys select Free
+  optional **DeepL** Free/Pro API key (**Settings → Dictionaries & translation →
+  Translate**, or paste it in Wi-Fi transfer's **Translate** tab — `:fx` keys select Free
   automatically, and unsupported languages or an empty key fall back to Google;
   the line under the translation then says why). With a key saved, the
   **Google ▾ / DeepL ▾** button beside the languages switches the service for
@@ -353,7 +354,7 @@ on (“Connecting to Wi-Fi…”); otherwise they use Wi-Fi that's already on.
 ## 7. Wi-Fi transfer web app
 
 Start from the **Transfer** (`⇄`) icon on Home/Library, **Top Drawer → Wi-Fi transfer**
-or **Settings → Device → Wi-Fi transfer**.
+or **Settings → Wi-Fi & transfer → Wi-Fi transfer**.
 
 Verso turns Wi-Fi on if needed (and off again if it turned it on: at once with
 Automatic Wi-Fi off, else after the 3 minutes), opens port 80 temporarily, advertises **`http://verso.local`** over
@@ -384,7 +385,7 @@ KOReader's files.
 - **On book open** (on by default; **Settings → Reading → Check KOReader
   progress**): if `Book.sdr/metadata.epub.lua` has a newer reading position on
   a different page, Verso offers a card with **Go there** and **Stay here**.
-- **Bulk library import** (**Settings → Library → KOReader → Import**):
+- **Bulk library import** (**Settings → Library → KOReader import**):
   scans every indexed book's `.sdr` sidecar and
   `/mnt/us/koreader/history.lua`, previews how many books will update or be
   marked finished and how many new highlights, notes and bookmarks it found,
@@ -402,7 +403,7 @@ KOReader's files.
 
 Verso checks `updates.verso-reader.app` (a mirror of the GitHub Releases) over
 HTTPS when it starts or the Kindle wakes, at most every 6 hours over Wi-Fi that
-is already on (**Settings → Device → Check automatically**), or on demand via
+is already on (**Settings → Updates & downloads → Check automatically**), or on demand via
 **Check for updates**. With Automatic Wi-Fi a check also runs when Wi-Fi comes
 on for something else. When Verso starts or the Kindle wakes a day after the
 last one, it turns Wi-Fi on itself, at most once a day (not below 20% battery,
@@ -417,13 +418,13 @@ unless charging).
   across power loss, the launcher **automatically rolls back** and explains why.
 - The offer shows the release notes, paged when long (swipe or ‹ ›). After an
   update, **What’s new** shows the notes of each version since yours (up to five)
-  once; **Settings → Device → What’s new** reopens this version’s.
-- **Settings → Device → Go back** undoes the last update; after installing or
+  once; **Settings → Updates & downloads → What’s new** reopens this version’s.
+- **Settings → Updates & downloads → Go back** undoes the last update; after installing or
   removing a download it's hidden until the next one.
 
 ### Downloads
 
-**Settings → Advanced → Downloads** lists optional extras that updates then keep
+**Settings → Updates & downloads → Downloads** lists optional extras that updates then keep
 current: Russian word forms, serif fonts (Charis, Source Serif 4, EB Garamond)
 and Atkinson Hyperlegible.
 
@@ -437,48 +438,57 @@ and Atkinson Hyperlegible.
 
 ## 10. Settings, sleep screen and problem reports
 
-**Settings** has five tabs:
+**Settings** (the gear on Home and Library, or the Top Drawer) lists eight
+categories with their current values; each opens its own page. A dot on Updates
+means an update is available.
 
-- **Reading:** tap zones, top-right bookmark corner, check KOReader progress.
-- **Display:** orientation and Auto-rotate, full page refresh interval, **Dark mode** and its refresh,
-  folder previews, series numbers. The Dark mode page has the on/off switch and:
+- **Reading:** tap zones, swap page buttons, bookmark corner, KOReader progress.
+- **Display:** orientation, full page refresh, [Sleep screen](#sleep-screen) and
+  **Dark mode**, a page with the on/off switch and:
   - **Preset:** *Fewer flashes*, *Balanced* (default) or *Less ghosting* (with
     cleaner, more flickery updates where the screen supports them); sets the
     next three rows. Your own mix shows as *Custom*.
   - **Full refresh** (*As light*, *Every 6*, *12*, *24* or *Never*), **Flash
     chapter starts** (default Off) and **Pictures and covers** (*No flash*,
     *Changed area* [default] or *Full flash*). Text sheets never flash.
-- **Library:** library folders, dictionaries, KOReader bulk import.
-- **Device:** Wi-Fi and Automatic Wi-Fi, Wi-Fi transfer, updates, and
-  [Sleep screen](#sleep-screen).
-- **Advanced:** text shaping, **Translate** (Google / DeepL provider and API
-  key), [Downloads](#downloads), **Run setup again** and **Create problem report**, plus the built-in
-  **SSH server** switch (Dropbear + `sftp-server`, port 2222, key-only login via
-  `/mnt/us/verso/ssh/authorized_keys`, advertised as `verso.local`). Tapping the
-  version line in **Device** five times toggles developer mode, allowing
-  live-data edits in Wi-Fi transfer's Files tab, and adds **Developer** to
-  Advanced:
-  - **Keep awake:** no idle sleep, power button or sleep cover until the Kindle
-    restarts, or you turn it or developer mode off.
+- **Library:** library folders, folder previews, series numbers, KOReader import.
+- **Dictionaries & translation:** dictionaries and Translate.
+- **Wi-Fi & transfer:** Wi-Fi, Automatic Wi-Fi, Wi-Fi transfer and the **SSH
+  server** (Dropbear + `sftp-server`, port 2222, key-only login via
+  `/mnt/us/verso/ssh/authorized_keys`, advertised as `verso.local`). Turning
+  Wi-Fi off here stops SSH too; turning it on again doesn't restart it.
+- **Updates & downloads:** check for updates, What’s new, Go back and
+  [Downloads](#downloads).
+- **Help:** run setup again, create a [problem report](#problem-reports).
+- **Advanced:** text shaping and hanging punctuation.
+
+**Search** (`🔍`, top of the list) finds a setting by its name or a related word
+(*night* finds Dark mode). Tap a result to open its page, with the row marked in
+the margin; Back returns to the results.
+
+**Developer mode:** tap the version line on **Updates & downloads** five times.
+It allows live-data edits in Wi-Fi transfer's Files tab and adds **Developer**
+to Advanced, with **Keep awake**: no idle sleep, power button or sleep cover
+until the Kindle restarts, or you turn it or developer mode off.
 
 ### Sleep screen
 
 A sleeping Kindle shows the cover of the book you're reading (or read last), or
 its title. For your own pictures, put PNG or JPEG files in `verso/sleep/` (USB,
 or Wi-Fi transfer's **Files → Sleep pictures**; no subfolders) and open
-**Settings → Device → Sleep screen**:
+**Settings → Display → Sleep screen**:
 
 - **Show:** *Book cover* (default), *Pictures*, or *Cover while reading* (the
   cover if it sleeps in a book, otherwise a picture).
 - **Order:** *Shuffle* (default, no repeats until all have shown) or *In order*
   of names. **Fit:** *Fill* (default, crops) or *Fit* (whole picture on black).
 
-The sheet counts pictures ready and skipped: damaged, another format, over 8,192
+The page counts pictures ready and skipped: damaged, another format, over 8,192
 pixels a side, or over 25 megapixels (16 on 512 MB Kindles).
 
 ### Problem reports
 
-**Settings → Advanced → Create problem report** (if Verso can't start, **KUAL →
+**Settings → Help → Create problem report** (if Verso can't start, **KUAL →
 Verso → Create problem report**) writes `report-<date>-<time>.txt` in
 `/mnt/us/verso/reports/`. Unexpected exits save `crash-*.txt` (newest five kept).
 
