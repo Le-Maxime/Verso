@@ -36,7 +36,7 @@ use super::{
 };
 use crate::gfx::Canvas;
 use display::Display;
-pub use display::restore_fb_grayscale;
+pub use display::{restore_fb_grayscale, restore_fb_rotate};
 use input::{KeySource, Remote, TouchInput};
 
 /// Set by SIGINT/SIGTERM/SIGHUP, so we can shut down cleanly.

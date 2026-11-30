@@ -69,6 +69,10 @@ if [ "${1:-}" = "--restore-fb-grayscale" ]; then
     echo "restore-fb-grayscale ${2:-}" >>"${T}/calls"
     exit 0
 fi
+if [ "${1:-}" = "--restore-fb-rotate" ]; then
+    echo "restore-fb-rotate ${2:-}" >>"${T}/calls"
+    exit 0
+fi
 echo "${V}" >>"${T}/runs"
 # Automatic Wi-Fi's launch state, as Verso notes it before its first switch.
 [ -f "${T}/wifi-launch-state" ] && cp "${T}/wifi-launch-state" "${VERSO_TMP}/verso-wifi-restore"
@@ -557,7 +561,9 @@ mkdir -p "${R}/verso/bin"
 cat >"${R}/verso/bin/verso-titlebar" <<'EOF'
 #!/bin/sh
 echo "titlebar $*" >>"${VERSO_TEST_DIR}/calls"
-[ "$1" = shrink ] && echo 41
+# Height: 41, or what a test left in titlebar-height (1 when a bar is still shrunk).
+[ "$1" = shrink ] && { cat "${VERSO_TEST_DIR}/titlebar-height" 2>/dev/null || echo 41; }
+[ "$1" = restore ] && [ -f "${VERSO_TEST_DIR}/titlebar-restore-fails" ] && exit 1
 exit 0
 EOF
 chmod 755 "${R}/verso/bin/verso-titlebar"
@@ -569,12 +575,44 @@ got="$(grep -E 'titlebar|awesome|appmgrd' "${W}/calls" | tr '\n' '|')"
 [ "${got}" = "titlebar shrink|killall -STOP awesome|killall -CONT awesome|lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home|titlebar restore 41|" ] ||
     fail "title bar calls out of order: ${got}"
 [ -z "$(ls "${W}/tmp"/verso-titlebar-* 2>/dev/null)" ] || fail "the tool's copy was left in /tmp"
+absent "${W}/tmp/verso-title-bar-height"
 for fw in 5.12.4 5.13.6; do
     : >"${W}/calls"
     echo "Kindle ${fw} (x)" >"${W}/prettyversion"
     launch
     ! grep -q titlebar "${W}/calls" || fail "title bar changed on ${fw}"
 done
+
+begin "title bar still shrunk by a launch that never restored it"
+fresh
+mkdir -p "${R}/verso/bin"
+cat >"${R}/verso/bin/verso-titlebar" <<'EOF'
+#!/bin/sh
+echo "titlebar $*" >>"${VERSO_TEST_DIR}/calls"
+[ "$1" = shrink ] && { cat "${VERSO_TEST_DIR}/titlebar-height" 2>/dev/null || echo 41; }
+[ "$1" = restore ] && [ -f "${VERSO_TEST_DIR}/titlebar-restore-fails" ] && exit 1
+exit 0
+EOF
+chmod 755 "${R}/verso/bin/verso-titlebar"
+echo "Kindle 5.12.2.2 (2955280010)" >"${W}/prettyversion"
+# The restore fails, as when the launcher is killed first: the height stays noted.
+: >"${W}/titlebar-restore-fails"
+launch
+[ "$(cat "${W}/tmp/verso-title-bar-height")" = 41 ] || fail "real height not noted"
+# The next launch finds the bar at 1 px and puts back the noted height.
+rm -f "${W}/titlebar-restore-fails"
+echo 1 >"${W}/titlebar-height"
+: >"${W}/calls"
+launch
+grep -q '^titlebar restore 41$' "${W}/calls" || fail "not restored to the noted height: $(cat "${W}/calls")"
+! grep -q '^titlebar restore 1$' "${W}/calls" || fail "restored to the shrunk height"
+absent "${W}/tmp/verso-title-bar-height"
+# With nothing noted, 1 px isn't a height to restore: leave the bar alone.
+: >"${W}/calls"
+launch
+! grep -q '^titlebar restore' "${W}/calls" || fail "restored an unknown height: $(cat "${W}/calls")"
+grep -q "height is unknown" "${R}/verso/verso.log" || fail "unknown height not logged"
+absent "${W}/tmp/verso-title-bar-height"
 
 begin "no room in /tmp to save the screen"
 fresh
@@ -944,6 +982,19 @@ grep -q '^restore-fb-grayscale 1$' "${W}/calls" || fail "grayscale not restored:
 restore_line="$(grep -n '^restore-fb-grayscale 1$' "${W}/calls" | head -n 1 | cut -d: -f1)"
 cont_line="$(grep -n '^killall -CONT awesome$' "${W}/calls" | head -n 1 | cut -d: -f1)"
 [ "${restore_line}" -lt "${cont_line}" ] || fail "grayscale restored after awesome resumed"
+
+begin "framebuffer rotation left turned"
+fresh
+echo 0 >"${W}/tmp/verso-fb-rotate"
+echo crash >"${W}/queue-0.1.0"
+launch
+runs_are "0.1.0"
+ui_restored_once
+absent "${W}/tmp/verso-fb-rotate"
+grep -q '^restore-fb-rotate 0$' "${W}/calls" || fail "rotation not restored: $(cat "${W}/calls")"
+restore_line="$(grep -n '^restore-fb-rotate 0$' "${W}/calls" | head -n 1 | cut -d: -f1)"
+cont_line="$(grep -n '^killall -CONT awesome$' "${W}/calls" | head -n 1 | cut -d: -f1)"
+[ "${restore_line}" -lt "${cont_line}" ] || fail "rotation restored after awesome resumed"
 
 begin "update"
 fresh

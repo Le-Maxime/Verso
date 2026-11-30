@@ -47,6 +47,11 @@ BOOT_ID="${VERSO_BOOT_ID:-/proc/sys/kernel/random/boot_id}"
 PRETTYVERSION="${VERSO_PRETTYVERSION:-/etc/prettyversion.txt}"
 # Shrinks the title bar on old firmware (see the pause), run from a copy.
 TITLE_BAR_TOOL="${TMP}/verso-titlebar-$$"
+# The bar's real height while it's shrunk, so a launch after one that was
+# killed (and never restored it) can still put it back. Under /tmp, as the
+# bar goes back to normal at a reboot. Below TITLE_BAR_MIN px it's shrunk.
+TITLE_BAR_MARKER="${TMP}/verso-title-bar-height"
+TITLE_BAR_MIN=10
 
 # Updates (crates/verso-update/src/launcher.rs has the same names).
 UPDATE_DIR="${APP_DIR}/update"
@@ -66,6 +71,8 @@ TRANSFER_PORT=80
 WIFI_RESTORE="${TMP}/verso-wifi-restore"
 # Driver night mode (crates/verso/src/platform/kindle/display.rs).
 FB_GRAYSCALE_MARKER="${TMP}/verso-fb-grayscale"
+# The framebuffer rotation Verso found when it turned it upright (display.rs).
+FB_ROTATE_MARKER="${TMP}/verso-fb-rotate"
 EXIT_INSTALL=85
 EXIT_GO_BACK=86
 EXIT_RESTART=87
@@ -299,6 +306,17 @@ restore() {
                 ;;
         esac
     fi
+    if [ -f "${FB_ROTATE_MARKER}" ]; then
+        orig_rot="$(cat "${FB_ROTATE_MARKER}" 2>/dev/null)"
+        rm -f "${FB_ROTATE_MARKER}"
+        case "${orig_rot}" in
+            '' | *[!0-9]*) ;;
+            *)
+                "${APP_DIR}/verso" --restore-fb-rotate "${orig_rot}" >>"${LOG}" 2>&1 || true
+                log "restored framebuffer rotation to ${orig_rot} after exit"
+                ;;
+        esac
+    fi
     [ "${STATUS_STOPPED}" = yes ] && killall -CONT JunoStatusBarDriver 2>/dev/null
     [ "${AWESOME_STOPPED}" = yes ] && killall -CONT awesome 2>/dev/null
     # Put back what was on screen before, so there's no flash of our UI
@@ -312,7 +330,10 @@ restore() {
     # After awesome is back: it applies the change.
     if [ -n "${TITLE_BAR_HEIGHT}" ]; then
         if "${TITLE_BAR_TOOL}" restore "${TITLE_BAR_HEIGHT}" >>"${LOG}" 2>&1; then
+            rm -f "${TITLE_BAR_MARKER}"
             log "restored the title bar"
+        else
+            log "couldn't restore the title bar to ${TITLE_BAR_HEIGHT} px; the next launch will try again"
         fi
     fi
     rm -f "${TITLE_BAR_TOOL}"
@@ -861,6 +882,25 @@ if [ -n "${FIRMWARE}" ] && [ "${FIRMWARE}" -lt 5012004 ] && [ -x "${APP_DIR}/bin
     cp -f "${APP_DIR}/bin/verso-titlebar" "${TITLE_BAR_TOOL}"; then
     TITLE_BAR_HEIGHT="$("${TITLE_BAR_TOOL}" shrink 2>>"${LOG}")"
     log "shrank the title bar from ${TITLE_BAR_HEIGHT:-an unknown height}"
+    case "${TITLE_BAR_HEIGHT}" in
+        '' | *[!0-9]*) TITLE_BAR_HEIGHT="" ;;
+    esac
+    if [ -n "${TITLE_BAR_HEIGHT}" ] && [ "${TITLE_BAR_HEIGHT}" -lt "${TITLE_BAR_MIN}" ]; then
+        # Already shrunk by a launch that was killed before it restored the
+        # bar: that isn't its height. Use the one noted then, else leave it.
+        TITLE_BAR_HEIGHT="$(cat "${TITLE_BAR_MARKER}" 2>/dev/null)"
+        case "${TITLE_BAR_HEIGHT}" in
+            '' | *[!0-9]*) TITLE_BAR_HEIGHT="" ;;
+        esac
+        if [ -n "${TITLE_BAR_HEIGHT}" ] && [ "${TITLE_BAR_HEIGHT}" -ge "${TITLE_BAR_MIN}" ]; then
+            log "the title bar was already shrunk; will restore it to ${TITLE_BAR_HEIGHT} px"
+        else
+            TITLE_BAR_HEIGHT=""
+            log "the title bar was already shrunk and its height is unknown; not restoring it"
+        fi
+    elif [ -n "${TITLE_BAR_HEIGHT}" ]; then
+        echo "${TITLE_BAR_HEIGHT}" >"${TITLE_BAR_MARKER}" 2>/dev/null
+    fi
 fi
 AWESOME_STOPPED=yes
 killall -STOP awesome 2>/dev/null  # window manager: stops the UI drawing over us

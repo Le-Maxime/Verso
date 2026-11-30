@@ -585,6 +585,14 @@ pub fn restore_fb_grayscale(value: u8) {
     let _ = value;
 }
 
+/// Restores the framebuffer's native rotation (called by the launcher on crash cleanup).
+pub fn restore_fb_rotate(value: u32) {
+    #[cfg(feature = "kindle")]
+    kindle::restore_fb_rotate(value);
+    #[cfg(feature = "desktop")]
+    let _ = value;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

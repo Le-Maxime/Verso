@@ -111,10 +111,21 @@ const KEEP_CURRENT_ROTATE: u32 = 1 << 7;
 const KEEP_CURRENT_BITDEPTH: u8 = 1 << 7;
 const KEEP_CURRENT_GRAYSCALE: u8 = 1 << 7;
 const FB_GRAYSCALE_MARKER: &str = "verso-fb-grayscale";
+/// Holds the native rotation found at launch while Verso has it turned, for
+/// the launcher to put back (`--restore-fb-rotate`) if Verso dies first.
+const FB_ROTATE_MARKER: &str = "verso-fb-rotate";
+
+fn marker_path(name: &str) -> std::path::PathBuf {
+    let tmp = std::env::var_os("VERSO_TMP").map(std::path::PathBuf::from).unwrap_or_else(|| "/tmp".into());
+    tmp.join(name)
+}
 
 fn grayscale_marker_path() -> std::path::PathBuf {
-    let tmp = std::env::var_os("VERSO_TMP").map(std::path::PathBuf::from).unwrap_or_else(|| "/tmp".into());
-    tmp.join(FB_GRAYSCALE_MARKER)
+    marker_path(FB_GRAYSCALE_MARKER)
+}
+
+fn rotate_marker_path() -> std::path::PathBuf {
+    marker_path(FB_ROTATE_MARKER)
 }
 
 impl Display {
@@ -141,16 +152,29 @@ impl Display {
             // Before anything reads the geometry: an Oasis launched while held
             // upside down is found turned, and would draw upside down all
             // session.
-            let launch_rotate = var_info().rotate;
-            let mut rotate = launch_rotate;
+            let found = var_info().rotate;
+            // A marker left by a Verso that died turned: its value is what
+            // Amazon's UI had, and the framebuffer may be at ours now.
+            let left_turned = std::fs::read_to_string(rotate_marker_path()).ok().and_then(|s| s.trim().parse().ok());
+            let launch_rotate = left_turned.unwrap_or(found);
+            let mut rotate = found;
             if let Some(upright) = kindle_profiles::lookup(st.device_id).and_then(|p| p.upright)
-                && upright != launch_rotate
+                && upright != found
             {
+                // Noted first: if Verso dies before handing it back, the launcher does.
+                if left_turned.is_none()
+                    && let Err(e) = std::fs::write(rotate_marker_path(), launch_rotate.to_string())
+                {
+                    log::warn!("couldn't note the framebuffer rotation for the launcher: {e}");
+                }
                 let rc = fb::fbink_set_fb_info(fd, upright, KEEP_CURRENT_BITDEPTH, KEEP_CURRENT_GRAYSCALE, &cfg);
                 if rc < 0 {
-                    log::warn!("framebuffer found at rotation {launch_rotate}; turning it to {upright} failed: {rc}");
+                    log::warn!("framebuffer found at rotation {found}; turning it to {upright} failed: {rc}");
+                    if left_turned.is_none() {
+                        let _ = std::fs::remove_file(rotate_marker_path());
+                    }
                 } else {
-                    log::info!("framebuffer found at rotation {launch_rotate}; turned it to {upright}");
+                    log::info!("framebuffer found at rotation {found}; turned it to {upright}");
                     rotate = upright;
                     fb::fbink_get_state(&cfg, &mut st);
                 }
@@ -317,6 +341,7 @@ impl Display {
     /// exit, if Verso turned it.
     fn hand_back_rotation(&mut self) {
         if self.launch_rotate == self.rotate {
+            let _ = std::fs::remove_file(rotate_marker_path());
             return;
         }
         self.wait_for_complete();
@@ -325,7 +350,10 @@ impl Display {
             fb::fbink_set_fb_info(self.fd, self.launch_rotate, KEEP_CURRENT_BITDEPTH, KEEP_CURRENT_GRAYSCALE, &self.cfg)
         };
         if rc < 0 {
+            // The marker stays, so the launcher tries too.
             log::warn!("couldn't hand back framebuffer rotation {}: {rc}", self.launch_rotate);
+        } else {
+            let _ = std::fs::remove_file(rotate_marker_path());
         }
     }
 
@@ -588,24 +616,34 @@ fn var_info() -> fb::fb_var_screeninfo {
 /// Restores the framebuffer's 8-bit grayscale flag outside a live `Display`
 /// session (called by the launcher after a crash).
 pub fn restore_fb_grayscale(orig: u8) {
+    set_fb_info_outside_session("restore-fb-grayscale", KEEP_CURRENT_ROTATE, orig);
+}
+
+/// Restores the framebuffer's native rotation outside a live `Display`
+/// session (called by the launcher after a crash).
+pub fn restore_fb_rotate(orig: u32) {
+    set_fb_info_outside_session("restore-fb-rotate", orig, KEEP_CURRENT_GRAYSCALE);
+}
+
+fn set_fb_info_outside_session(what: &str, rotate: u32, grayscale: u8) {
     // SAFETY: plain FFI calls; FBInkConfig is valid when zeroed.
     unsafe {
         let fd = fb::fbink_open();
         if fd < 0 {
-            eprintln!("restore-fb-grayscale: fbink_open failed: {fd}");
+            eprintln!("{what}: fbink_open failed: {fd}");
             return;
         }
         let mut cfg: fb::FBInkConfig = std::mem::zeroed();
         cfg.is_quiet = true;
         cfg.no_viewport = true;
         if fb::fbink_init(fd, &cfg) < 0 {
-            eprintln!("restore-fb-grayscale: fbink_init failed");
+            eprintln!("{what}: fbink_init failed");
             fb::fbink_close(fd);
             return;
         }
-        let rc = fb::fbink_set_fb_info(fd, KEEP_CURRENT_ROTATE, KEEP_CURRENT_BITDEPTH, orig, &cfg);
+        let rc = fb::fbink_set_fb_info(fd, rotate, KEEP_CURRENT_BITDEPTH, grayscale, &cfg);
         if rc < 0 {
-            eprintln!("restore-fb-grayscale: fbink_set_fb_info({orig}) failed: {rc}");
+            eprintln!("{what}: fbink_set_fb_info(rotate {rotate}, grayscale {grayscale}) failed: {rc}");
         }
         fb::fbink_close(fd);
     }

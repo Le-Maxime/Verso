@@ -85,6 +85,12 @@ fn main() {
         }
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("--restore-fb-rotate") {
+        if let Some(val) = std::env::args().nth(2).and_then(|s| s.parse::<u32>().ok()) {
+            platform::restore_fb_rotate(val);
+        }
+        return;
+    }
     logging::init();
     log::info!(
         "Verso {} ({}, {}) starting (pid={})",
