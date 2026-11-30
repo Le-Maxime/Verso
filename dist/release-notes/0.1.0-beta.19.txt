@@ -1,0 +1,11 @@
+Nineteenth closed beta of Verso.
+
+## New
+- Verso now runs on the Voyage with firmware 5.13.6, and on the Paperwhite 2
+  and Basic (2014) with firmware 5.12.2.2. Start it from KUAL. These models
+  are still untested on real hardware, so if you try one, please send a
+  problem report from Settings → Help, even when everything works.
+- On the Voyage, touches right next to the page buttons are ignored, so
+  pressing a page button doesn't also tap the page.
+- Known issue on the Voyage: the Kindle's title bar clock draws over Verso
+  once a minute.

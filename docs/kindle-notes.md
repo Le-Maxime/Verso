@@ -15,11 +15,11 @@ behaviour on other models is **(to verify)**.
   and soft-float firmware. Cortex-A9 enables NEON/VFPv3-D32 without emitting
   VFPv4 or hardware integer division that i.MX6SLL models (PW4, Basic 3) lack.
   `scripts/stage.sh` checks the ELF.
-- **Firmware:** 5.16.3+ (hard-float), plus PW3, Basic 2, Oasis 1 and Oasis 2 on
-  their soft-float 5.16.2.1.1 (kernel 3.0.35), where KUAL is the launcher and
-  KPM isn't built for them. Checked only in an emulated PW3; real hardware
-  (waveforms, touch, light, sleep, speed) is **(to verify)**. PW2, Basic 1 and
-  Voyage are not supported.
+- **Firmware:** 5.16.3+ (hard-float), plus older models on their last
+  soft-float firmware, where KUAL is the launcher and KPM isn't built for them:
+  PW3, Basic 2, Oasis 1 and 2 on 5.16.2.1.1, Voyage on 5.13.6, PW2 and Basic 1
+  on 5.12.2.2. Emulator-checked only. The title bar clock redraws over Verso each
+  minute on 5.13.6 (`verso-titlebar` shrinks it below 5.12.4).
 - **Musl time zone:** the Kindle's `/etc/localtime` has an empty POSIX footer,
   which musl applies after the last transition (UTC); `clock.rs` reads the
   transitions itself.

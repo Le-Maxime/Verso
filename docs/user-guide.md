@@ -12,9 +12,10 @@ alongside the [roadmap](https://verso-reader.app/roadmap).
 
 **Requirements:** a jailbroken Kindle on firmware **5.16.3+** with the
 **Universal Hotfix** (for direct library launch — no KUAL needed), **KPM**
-(recommended on 5.19.4+ where KUAL is broken) or **KUAL**. Paperwhite 3, Basic
-2, Oasis 1 and Oasis 2 are also supported on firmware **5.16.2.1.1**; start
-Verso from **KUAL** there. The supported-devices list is at
+(recommended on 5.19.4+ where KUAL is broken) or **KUAL**. Older models run
+on their last firmware and start Verso from **KUAL**: **5.16.2.1.1** on the
+Paperwhite 3, Basic 2, Oasis 1 and Oasis 2, **5.13.6** on the Voyage, and
+**5.12.2.2** on the Paperwhite 2 and Basic (2014). The supported-devices list is at
 [verso-reader.app/install#devices](https://verso-reader.app/install#devices).
 
 1. Download `verso-<version>.zip` from
