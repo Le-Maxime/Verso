@@ -20,6 +20,8 @@ SMALL = {'VERSO_SIM_SIZE': '600x800', 'VERSO_SIM_DPI': '167'}
 TILES = ['wifi', 'bluetooth', 'dark_mode', 'orientation', 'refresh', 'transfer', 'settings']
 OLD_TILES = ['wifi', 'bluetooth', 'ssh', 'dark_mode', 'orientation', 'refresh', 'transfer', 'settings']
 OLD = {'drawer_tiles': OLD_TILES}
+# A trimmed set: 3 + 2 in portrait, a shorter drawer.
+FIVE = {'drawer_tiles': ['wifi', 'dark_mode', 'ssh', 'exit', 'settings']}
 
 # Per screen: the top-edge swipe, the battery slot, Home → Library → book,
 # the menu's buttons and the drawer's tiles ('ssh' with OLD).
@@ -84,6 +86,7 @@ def main():
         'portrait-home-wifi-auto': ({}, [*P['swipe'], *tap(P, 'wifi'), *tap(P, 'wifi')]),
         'portrait-home-bluetooth': ({}, [*P['swipe'], *tap(P, 'bluetooth')]),
         'portrait-home-ssh': (OLD, [*P['swipe'], *tap(P, 'ssh')]),
+        'portrait-home-five': (FIVE, P['swipe']),
         'portrait-library': ({}, [*P['library'], *P['swipe']]),
         'portrait-reader': ({}, in_drawer),
         'portrait-reader-ssh': (OLD, [*in_drawer, *tap(P, 'ssh', True)]),

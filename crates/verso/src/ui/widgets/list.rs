@@ -6,7 +6,7 @@ use crate::gfx::{HAlign, Icon, Weight};
 use crate::platform::RefreshMode;
 use crate::ui::gesture::Gesture;
 use crate::ui::layout::Paging;
-use crate::ui::theme::{INK, INK_FILL, INK2, INK3, LINE, PAPER};
+use crate::ui::theme::{INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::toggle::{Toggle, draw_pill};
 
@@ -31,6 +31,9 @@ pub enum Lead {
     /// A filled circle with a 1-based position, or an empty circle for an
     /// item without one.
     Rank(Option<usize>),
+    /// A rank circle with a position that can't change: drawn like
+    /// `Rank`, it ignores taps.
+    Pinned(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -49,6 +52,9 @@ pub struct Row {
     pub enabled: bool,
     /// A dot after the label: something new there (an available update).
     pub dot: bool,
+    /// The row itself ignores taps (and shows no press); its lead and
+    /// reorder buttons still work.
+    pub inert: bool,
 }
 
 impl Row {
@@ -63,6 +69,7 @@ impl Row {
             dim: false,
             enabled: true,
             dot: false,
+            inert: false,
         }
     }
 
@@ -108,6 +115,16 @@ impl Row {
 
     pub fn dim(mut self) -> Self {
         self.dim = true;
+        self
+    }
+
+    pub fn pinned(mut self, rank: usize) -> Self {
+        self.lead = Lead::Pinned(rank);
+        self
+    }
+
+    pub fn inert(mut self) -> Self {
+        self.inert = true;
         self
     }
 }
@@ -196,7 +213,7 @@ impl List {
     fn part_at(&self, p: Point) -> Option<(usize, Part, Rect)> {
         let (i, r) = self.visible().find(|(i, r)| r.contains(p) && self.rows[*i].enabled)?;
         let row = &self.rows[i];
-        if row.lead != Lead::None && self.lead_rect(r).contains(p) {
+        if matches!(row.lead, Lead::Rank(_)) && self.lead_rect(r).contains(p) {
             return Some((i, Part::Lead, self.lead_rect(r)));
         }
         if let Accessory::Reorder { up, down } = row.accessory {
@@ -208,7 +225,7 @@ impl List {
                 return down.then_some((i, Part::Down, down_rect));
             }
         }
-        Some((i, Part::Row, r))
+        (!row.inert).then_some((i, Part::Row, r))
     }
 
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<ListEvent> {
@@ -271,7 +288,12 @@ impl List {
             };
             let inner = r.inset_xy(self.pad, 0);
             let mut left = inner.x;
-            if let Lead::Rank(rank) = row.lead {
+            let rank = match row.lead {
+                Lead::None => None,
+                Lead::Rank(rank) => Some(rank),
+                Lead::Pinned(rank) => Some(Some(rank)),
+            };
+            if let Some(rank) = rank {
                 let d = t.mm(6.5);
                 let circle = Rect::new(inner.x, r.center().y - d / 2, d, d);
                 draw_rank(cx, circle, rank, row.enabled, pressed == Some(Part::Lead), pressed == Some(Part::Row));
@@ -317,8 +339,7 @@ impl List {
                 label_right = right - w - t.mm(3.0);
             }
             let mut text = Rect::new(left, r.y, label_right - left, r.h);
-            let label_line =
-                if row.sub.is_some() { text.split_top(r.h / 2 + t.mm(0.4)).0.moved(0, t.mm(1.2)) } else { text };
+            let (label_line, sub_line) = if row.sub.is_some() { two_lines(t, text) } else { (text, text) };
             if let Some(icon) = row.icon {
                 cx.icon(icon, Rect::new(left, label_line.y, t.icon_small, label_line.h), t.icon_small, fg);
                 let shift = t.icon_small + t.mm(2.0);
@@ -327,9 +348,8 @@ impl List {
             let label = match &row.sub {
                 None => text,
                 Some(sub) => {
-                    let (top, bottom) = text.split_top(r.h / 2 + t.mm(0.4));
-                    cx.line(sub, t.small.gray(fg2), bottom.moved(0, -t.mm(1.0)), HAlign::Left);
-                    top.moved(0, t.mm(1.2))
+                    cx.line(sub, t.small.gray(fg2), Rect { x: text.x, w: text.w, ..sub_line }, HAlign::Left);
+                    Rect { x: text.x, w: text.w, ..label_line }
                 }
             };
             if row.dot {
@@ -348,6 +368,19 @@ impl List {
             }
         }
     }
+}
+
+/// A two-line row's label and sub-label lines in `text`. Rows lower than
+/// `row2` (the Top Drawer editor's) center the pair, which would overlap
+/// otherwise.
+fn two_lines(t: &Theme, text: Rect) -> (Rect, Rect) {
+    if text.h >= t.row2 {
+        let (top, bottom) = text.split_top(text.h / 2 + t.mm(0.4));
+        return (top.moved(0, t.mm(1.2)), bottom.moved(0, -t.mm(1.0)));
+    }
+    let (label_h, sub_h) = ((t.body.size * 1.2) as i32, (t.small.size * 1.2) as i32);
+    let top = text.y + (text.h - label_h - sub_h) / 2;
+    (Rect::new(text.x, top, text.w, label_h), Rect::new(text.x, top + label_h, text.w, sub_h))
 }
 
 /// A rank circle: filled with the number, or an empty outline. Pressed, it
@@ -475,7 +508,17 @@ mod tests {
         l.on_gesture(&Gesture::Down(p));
         l.on_gesture(&Gesture::Move(Point::new(300, 150)));
         assert_eq!(l.on_gesture(&Gesture::Tap(Point::new(300, 150))), None);
+        // An inert row ignores taps on itself, not on its parts; a pinned
+        // rank ignores them too.
+        l.rows[0] = Row::new("Inert").rank(Some(1)).reorder(true, true).inert();
+        assert_eq!(tap(&mut l, Point::new(300, 150)), None);
+        assert_eq!(tap(&mut l, Point::new(5, 150)), Some(ListEvent::Lead(0)));
+        assert_eq!(tap(&mut l, Point::new(460, 150)), Some(ListEvent::Up(0)));
+        l.rows[0] = Row::new("Pinned").pinned(2).inert();
+        assert_eq!(tap(&mut l, Point::new(5, 150)), None);
+        assert_eq!(tap(&mut l, Point::new(300, 150)), None);
         // A disabled row ignores its parts too.
+        l.rows[0] = Row::new("First").rank(Some(1)).reorder(true, true);
         l.rows[0].enabled = false;
         assert_eq!(tap(&mut l, Point::new(5, 150)), None);
         assert_eq!(tap(&mut l, Point::new(460, 150)), None);

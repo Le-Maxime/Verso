@@ -3,8 +3,9 @@
 //!
 //! The app owns the drawer (`App`), drawn above the screen stack and below
 //! its prompts and toasts. It shows the clock, battery, Light and Warmth, and
-//! a grid of up to 8 tiles the reader chooses (`Settings::drawer_tiles`, read
-//! each time the drawer opens), Settings always last. A Bluetooth tile shows
+//! a grid of up to 8 tiles the reader chooses in Settings → Display → Top
+//! Drawer (`Settings::drawer_tiles`, read each time the drawer opens),
+//! Settings always last. A Bluetooth tile shows
 //! once a reading finds the device has it. The Orientation tile swaps the
 //! grid for the rotation panel (`RotationPicker`) in place, growing the drawer only where the tiles are
 //! shorter than the picker; on devices with a motion sensor its title row
@@ -53,6 +54,69 @@ pub enum Tile {
     Sleep,
     Exit,
     Report,
+}
+
+/// The saved tiles (`Settings::drawer_tiles`) the drawer shows, in order:
+/// Bluetooth only where the device has it. A saved list can hold one more
+/// than fits when it has Bluetooth (`store::fix_drawer_tiles`): the last
+/// one before Settings gives way.
+pub fn shown_tiles(saved: &[Tile], bluetooth: bool) -> Vec<Tile> {
+    let mut shown: Vec<Tile> = saved.iter().copied().filter(|&k| k != Tile::Bluetooth || bluetooth).collect();
+    if shown.len() > MAX_DRAWER_TILES {
+        shown.drain(MAX_DRAWER_TILES - 1..shown.len() - 1);
+    }
+    shown
+}
+
+impl Tile {
+    /// Every tile, in the order the Top Drawer editor lists those not shown.
+    pub const ALL: [Tile; 11] = [
+        Tile::Wifi,
+        Tile::Bluetooth,
+        Tile::Ssh,
+        Tile::DarkMode,
+        Tile::Orientation,
+        Tile::Refresh,
+        Tile::Transfer,
+        Tile::Sleep,
+        Tile::Exit,
+        Tile::Report,
+        Tile::Settings,
+    ];
+
+    /// Its name in the Top Drawer editor.
+    pub fn name(self) -> &'static str {
+        match self {
+            Tile::Wifi => "Wi-Fi",
+            Tile::Bluetooth => "Bluetooth",
+            Tile::Ssh => "SSH",
+            Tile::DarkMode => "Dark mode",
+            Tile::Orientation => "Orientation",
+            Tile::Refresh => "Refresh",
+            Tile::Transfer => "Wi-Fi transfer",
+            Tile::Settings => "Settings",
+            Tile::Sleep => "Sleep",
+            Tile::Exit => "Exit",
+            Tile::Report => "Report",
+        }
+    }
+
+    /// Its picture (Orientation's turns with the screen in the drawer).
+    pub fn icon(self) -> Icon {
+        match self {
+            Tile::Wifi => Icon::Wifi,
+            Tile::Bluetooth => Icon::Bluetooth,
+            Tile::Ssh => Icon::Terminal,
+            Tile::DarkMode => Icon::Moon,
+            Tile::Orientation => Icon::Portrait,
+            Tile::Refresh => Icon::Refresh,
+            Tile::Transfer => Icon::Transfer,
+            Tile::Settings => Icon::Settings,
+            Tile::Sleep => Icon::Power,
+            Tile::Exit => Icon::Exit,
+            Tile::Report => Icon::Report,
+        }
+    }
 }
 
 /// How a tile looks.
@@ -816,12 +880,7 @@ impl TopDrawer {
     /// than fits when it has Bluetooth (`store::fix_drawer_tiles`): the
     /// last one before Settings gives way.
     pub fn tile_kinds(&self) -> Vec<Tile> {
-        let mut kinds: Vec<Tile> =
-            self.chosen.iter().copied().filter(|&k| k != Tile::Bluetooth || self.net.bluetooth.is_some()).collect();
-        if kinds.len() > MAX_DRAWER_TILES {
-            kinds.drain(MAX_DRAWER_TILES - 1..kinds.len() - 1);
-        }
-        kinds
+        shown_tiles(&self.chosen, self.net.bluetooth.is_some())
     }
 
     /// One step per powerd step, like the Kindle's own sliders.
@@ -960,7 +1019,7 @@ impl TopDrawer {
                     (None, None) if self.net.probing => (TileState::Off, "Checking…"),
                     (None, None) => (TileState::Off, "Unknown"),
                 };
-                (state, Icon::Wifi, "Wi-Fi", sub.to_owned())
+                (state, tile.icon(), "Wi-Fi", sub.to_owned())
             }
             Tile::Bluetooth => {
                 let (state, sub) = match (self.net.bluetooth_pending, self.net.bluetooth) {
@@ -970,7 +1029,7 @@ impl TopDrawer {
                     // 20 s over it, and a failure turns the tile back on.
                     (Some(false), _) | (None, _) => (TileState::Off, "Off"),
                 };
-                (state, Icon::Bluetooth, "Bluetooth", sub.to_owned())
+                (state, tile.icon(), "Bluetooth", sub.to_owned())
             }
             Tile::Ssh => {
                 let (state, sub) = match self.net.ssh_pending {
@@ -980,11 +1039,11 @@ impl TopDrawer {
                     None if self.net.ssh.unavailable.is_some() => (TileState::Off, "Unavailable".to_owned()),
                     None => (TileState::Off, "Off".to_owned()),
                 };
-                (state, Icon::Terminal, "SSH", sub)
+                (state, tile.icon(), "SSH", sub)
             }
             Tile::DarkMode => {
                 let (state, sub) = if self.dark { (TileState::On, "On") } else { (TileState::Off, "Off") };
-                (state, Icon::Moon, "Dark mode", sub.to_owned())
+                (state, tile.icon(), "Dark mode", sub.to_owned())
             }
             Tile::Orientation => {
                 let icon = if self.orientation.is_landscape() { Icon::Landscape } else { Icon::Portrait };
@@ -995,13 +1054,13 @@ impl TopDrawer {
                 };
                 (state, icon, "Orientation", sub.to_owned())
             }
-            Tile::Refresh => (TileState::Off, Icon::Refresh, "Refresh", "Clear screen".to_owned()),
-            Tile::Transfer if narrow => (TileState::Off, Icon::Transfer, "Transfer", "Web app".to_owned()),
-            Tile::Transfer => (TileState::Off, Icon::Transfer, "Wi-Fi transfer", "Books & files".to_owned()),
-            Tile::Settings => (TileState::Off, Icon::Settings, "Settings", "All options".to_owned()),
-            Tile::Sleep => (TileState::Off, Icon::Power, "Sleep", "Now".to_owned()),
-            Tile::Exit => (TileState::Off, Icon::Exit, "Exit", "To Kindle".to_owned()),
-            Tile::Report => (TileState::Off, Icon::Report, "Report", "Problem report".to_owned()),
+            Tile::Refresh => (TileState::Off, tile.icon(), "Refresh", "Clear screen".to_owned()),
+            Tile::Transfer if narrow => (TileState::Off, tile.icon(), "Transfer", "Web app".to_owned()),
+            Tile::Transfer => (TileState::Off, tile.icon(), "Wi-Fi transfer", "Books & files".to_owned()),
+            Tile::Settings => (TileState::Off, tile.icon(), "Settings", "All options".to_owned()),
+            Tile::Sleep => (TileState::Off, tile.icon(), "Sleep", "Now".to_owned()),
+            Tile::Exit => (TileState::Off, tile.icon(), "Exit", "To Kindle".to_owned()),
+            Tile::Report => (TileState::Off, tile.icon(), "Report", "Problem report".to_owned()),
         }
     }
 

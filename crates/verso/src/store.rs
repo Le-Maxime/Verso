@@ -405,6 +405,9 @@ pub struct Store {
     /// The device has a motion sensor, so Settings and the drawer offer
     /// Auto-rotate.
     accelerometer: bool,
+    /// A Bluetooth reading found the radio (`App::sync_drawer`), so the
+    /// Top Drawer editor lists its tile. Shared by every clone.
+    bluetooth: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// `Orientation::ALL` index of the way the screen is turned now, set by
     /// the main loop; out of range until then.
     shown: std::sync::Arc<std::sync::atomic::AtomicU8>,
@@ -442,6 +445,7 @@ impl Store {
             page_buttons: false,
             eclipse_waveforms: false,
             accelerometer: false,
+            bluetooth: Default::default(),
             shown: std::sync::Arc::new(u8::MAX.into()),
         }
     }
@@ -477,6 +481,13 @@ impl Store {
     }
     pub fn has_accelerometer(&self) -> bool {
         self.accelerometer
+    }
+    pub fn set_has_bluetooth(&self) {
+        self.bluetooth.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    /// Whether a reading this session found Bluetooth (`set_has_bluetooth`).
+    pub fn has_bluetooth(&self) -> bool {
+        self.bluetooth.load(std::sync::atomic::Ordering::Relaxed)
     }
     /// The way the screen is turned now: where auto-rotate turned it, which
     /// isn't saved, or else the saved orientation.
@@ -907,6 +918,7 @@ impl Store {
             page_buttons: false,
             eclipse_waveforms: false,
             accelerometer: false,
+            bluetooth: Default::default(),
             shown: std::sync::Arc::new(u8::MAX.into()),
         }
     }

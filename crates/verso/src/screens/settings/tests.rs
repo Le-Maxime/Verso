@@ -143,6 +143,7 @@ fn every_page_opens_from_its_row_and_back_returns() {
     let mut display = SettingsPage::new(&t, screen, store.clone(), display::DisplayPage::new(env.clone()));
     opens(&mut display, "dark_mode", PageId::DarkMode, &t, screen);
     opens(&mut display, "sleep", PageId::SleepScreen, &t, screen);
+    opens(&mut display, "top_drawer", PageId::TopDrawer, &t, screen);
     let mut lookup = SettingsPage::new(&t, screen, store.clone(), lookup::LookupPage::new(env.clone()));
     opens(&mut lookup, "translate", PageId::Translate, &t, screen);
     let mut library = SettingsPage::new(&t, screen, store.clone(), library::LibraryPage::new(env.clone()));

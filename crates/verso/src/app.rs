@@ -58,11 +58,11 @@ impl Services {
 /// A sheet shown once over whatever screen is open, until OK.
 pub enum Notice {
     /// Why the launcher went back to this version.
-    Rollback(RollbackSheet),
+    Rollback(Box<RollbackSheet>),
     /// What changed since the version before an update.
     WhatsNew(Box<WhatsNewSheet>),
     /// This Kindle model hasn't been tested yet.
-    Untested(UntestedSheet),
+    Untested(Box<UntestedSheet>),
 }
 
 impl Notice {
@@ -426,7 +426,7 @@ impl App {
     /// Shows why the launcher went back to this version, over whatever
     /// screen is open, until OK.
     pub fn show_rollback(&mut self, sheet: RollbackSheet) {
-        self.show_notice(Notice::Rollback(sheet));
+        self.show_notice(Notice::Rollback(Box::new(sheet)));
     }
 
     /// Queues a sheet shown once over whatever screen is open, after the
@@ -864,7 +864,8 @@ impl App {
     }
 
     /// Takes the worker's latest Wi-Fi/SSH state: into the open drawer,
-    /// failures as a toast, and a newly claimed SSH name into the settings.
+    /// failures as a toast, a newly claimed SSH name into the settings, and
+    /// a Bluetooth radio found into the store (for the Top Drawer editor).
     fn sync_drawer(&mut self) {
         let Some(net) = &self.net else { return };
         let now = Instant::now();
@@ -877,6 +878,9 @@ impl App {
             self.net_seen = state.finished;
             if let Some(services) = &self.services {
                 top_drawer::remember_hostname(&services.store, &state.ssh);
+                if state.bluetooth.is_some() {
+                    services.store.set_has_bluetooth();
+                }
             }
         }
         if let Some(drawer) = &mut self.drawer
@@ -2415,6 +2419,7 @@ mod tests {
         tap(&mut d.app, Point::new(300, 600));
         settle(&mut d.app);
         assert_eq!(d.app.drawer.as_ref().unwrap().net().wifi, Some(false), "Wi-Fi read in the background");
+        assert!(!d.store.has_bluetooth(), "no radio");
         let p = tile(&d.app, Tile::Refresh);
         tap(&mut d.app, p);
         assert!(d.app.drawer.is_none());
@@ -2457,6 +2462,11 @@ mod tests {
         tap(&mut d.app, p);
         assert!(d.app.drawer.is_none());
         assert_eq!(d.app.stack.len(), 2);
+        // A reading that finds Bluetooth tells the store, for the editor.
+        *d.ops.bluetooth.lock().unwrap() = Some(false);
+        d.app.probe_net();
+        settle(&mut d.app);
+        assert!(d.store.has_bluetooth());
     }
 
     #[test]

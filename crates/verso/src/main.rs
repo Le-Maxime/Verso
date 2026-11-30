@@ -407,12 +407,12 @@ fn run() -> Result<i32> {
         )));
     } else if screens::untested::due(&store.settings(), &model) {
         log::info!("showing the untested-model notice: {}", model.name);
-        app.show_notice(app::Notice::Untested(screens::untested::UntestedSheet::new(
+        app.show_notice(app::Notice::Untested(Box::new(screens::untested::UntestedSheet::new(
             &theme,
             bounds,
             store.clone(),
             &model,
-        )));
+        ))));
     }
     if let Some(light) = platform.initial_frontlight() {
         app.frontlight = light;

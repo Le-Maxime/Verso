@@ -2,7 +2,8 @@
 """Settings captures: the list and every page on pw6 in portrait (each page
 opened with `--screen settings/<page>`, over the list and its parents), the
 list and Reading on a 6" Basic in landscape, where they stand in two
-columns, Dark mode in landscape and with a hand-made mix (Custom), and
+columns, Dark mode in landscape and with a hand-made mix (Custom), the
+Top Drawer editor with 8 tiles shown and paged on a 6" Basic in landscape, and
 Translate with DeepL without and with a key, and typing a key. Search
 (`--screen settings/search`): typing on pw6, the keyboard down, a result
 opened with its row marked, and typing on a 6" Basic in landscape.
@@ -15,7 +16,12 @@ import sim
 OUT = sim.out_dir('settings-pages', clean=True)
 
 PAGES = ['reading', 'display', 'library', 'dictionaries', 'wifi', 'updates', 'help', 'advanced',
-         'dark-mode', 'sleep-screen', 'translate', 'library-folders']
+         'dark-mode', 'sleep-screen', 'translate', 'library-folders', 'top-drawer']
+# A new install's tiles; files without the key keep the old eight.
+NEW_DRAWER = {'drawer_tiles': ['wifi', 'bluetooth', 'dark_mode', 'orientation', 'refresh', 'transfer', 'settings']}
+# The Top Drawer editor at the limit: 8 shown with Bluetooth.
+FULL_DRAWER = {'drawer_tiles': ['wifi', 'bluetooth', 'ssh', 'dark_mode', 'orientation', 'refresh', 'sleep',
+                                'settings']}
 # Translate's key field with DeepL and no key, on pw6 in portrait.
 KEY_FIELD = (636, 645)
 
@@ -43,10 +49,12 @@ def capture(name, page=None, device='pw6', orientation='portrait', settings=None
 if __name__ == '__main__':
     capture('list')
     for page in PAGES:
-        capture(page, page)
+        capture(page, page, settings=NEW_DRAWER if page == 'top-drawer' else None)
     capture('list-basic-167-landscape', None, 'basic-167', 'landscape')
     capture('reading-basic-167-landscape', 'reading', 'basic-167', 'landscape')
     capture('dark-mode-landscape', 'dark-mode', orientation='landscape')
+    capture('top-drawer-full', 'top-drawer', settings=FULL_DRAWER)
+    capture('top-drawer-basic-167-landscape', 'top-drawer', 'basic-167', 'landscape', NEW_DRAWER)
     capture('dark-mode-custom', 'dark-mode', settings={'dark_mode': True, 'dark_page_flash': 24,
                                                        'dark_pictures': 'full'})
     capture('translate-deepl', 'translate', settings=DEEPL)

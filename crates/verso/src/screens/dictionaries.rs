@@ -926,7 +926,9 @@ mod tests {
             .map(|(d, r)| {
                 let rank = match r.lead {
                     crate::ui::widgets::list::Lead::Rank(rank) => rank,
-                    crate::ui::widgets::list::Lead::None => panic!("set rows have a rank"),
+                    crate::ui::widgets::list::Lead::None | crate::ui::widgets::list::Lead::Pinned(_) => {
+                        panic!("set rows have a rank")
+                    }
                 };
                 (d.id(), rank)
             })

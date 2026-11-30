@@ -493,6 +493,8 @@ mod tests {
         assert_eq!(names("ghosting")[0], "Full page refresh");
         assert_eq!(names("terminal"), ["SSH server"]);
         assert_eq!(names("screensaver")[0], "Sleep screen");
+        assert_eq!(names("drawer"), ["Top Drawer"]);
+        assert_eq!(names("quick settings"), ["Top Drawer"]);
         assert_eq!(
             names("flash"),
             [
