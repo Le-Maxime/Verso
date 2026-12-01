@@ -633,6 +633,10 @@ impl Store {
     pub fn book(&self, id: &str) -> BookState {
         read(&self.book_path(id)).unwrap_or_default()
     }
+    /// A book's state to change and save again (see `read_to_edit`).
+    pub(crate) fn book_to_edit(&self, id: &str) -> Result<BookState> {
+        Ok(read_to_edit(&self.book_path(id))?.unwrap_or_default())
+    }
     /// Changes whenever an external caller writes or removes a book record.
     pub(crate) fn book_saves(&self) -> u64 {
         self.book_saves.load(std::sync::atomic::Ordering::Acquire)
@@ -685,7 +689,13 @@ impl Store {
         let mut error = None;
         let now = crate::update::unix_now();
         for id in ids {
-            let mut state = self.book(id);
+            let mut state = match self.book_to_edit(id) {
+                Ok(state) => state,
+                Err(e) => {
+                    error = Some(e);
+                    break;
+                }
+            };
             let old = state.clone();
             if !state.mark_finished(finished, now) {
                 continue;
@@ -1099,6 +1109,27 @@ pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
                 log::warn!("reading {}: {e}", path.display());
             }
             None
+        }
+    }
+}
+/// Reads a file about to be rewritten. Unlike `read`, only a missing file
+/// is None: one that can't be read is an error, so a passing I/O failure
+/// never turns a whole history into the default. A file that doesn't parse
+/// is set aside as `<name>.bad` (it's lost either way) and read as missing.
+pub(crate) fn read_to_edit<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(anyhow::Error::from(e).context(format!("reading {}", path.display()))),
+    };
+    match serde_json::from_slice(&bytes) {
+        Ok(value) => Ok(Some(value)),
+        Err(e) => {
+            let mut bad = path.as_os_str().to_owned();
+            bad.push(".bad");
+            log::warn!("setting aside invalid {}: {e}", path.display());
+            std::fs::rename(path, &bad).with_context(|| format!("setting aside invalid {}", path.display()))?;
+            Ok(None)
         }
     }
 }
@@ -1689,6 +1720,20 @@ mod tests {
         elsewhere.save_settings(&Settings::default())?;
         assert!(other.path().join("settings.json").exists(), "another data folder still saves");
         assert!(!elsewhere.live_data_edited());
+        Ok(())
+    }
+    #[test]
+    fn edits_set_aside_an_invalid_book_record_and_stop_at_an_unreadable_one() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        std::fs::create_dir_all(dir.path().join("books"))?;
+        assert!(store.book_to_edit("missing")?.position.0.is_empty());
+        std::fs::write(dir.path().join("books/bad.json"), "{not json")?;
+        assert!(store.book_to_edit("bad")?.position.0.is_empty());
+        assert_eq!(std::fs::read(dir.path().join("books/bad.json.bad"))?, b"{not json");
+        // Not a passing failure to read as a new book, and overwrite.
+        std::fs::create_dir(dir.path().join("books/locked.json"))?;
+        assert!(store.book_to_edit("locked").is_err());
         Ok(())
     }
     #[test]

@@ -88,19 +88,19 @@ impl StoreBackend {
         let stats = Recorder::new(store.root(), id.clone());
         Self { store, id, fresh_open: true, home_dirty: false, cached: None, stats }
     }
-    fn take_state(&mut self) -> (BookState, u64) {
+    fn take_state(&mut self) -> Result<(BookState, u64)> {
         let generation = self.store.book_saves();
         if let Some((state, cached_gen)) = self.cached.take()
             && cached_gen == generation
         {
-            return (state, generation);
+            return Ok((state, generation));
         }
-        (self.store.book(&self.id), generation)
+        Ok((self.store.book_to_edit(&self.id)?, generation))
     }
 }
 impl Backend for StoreBackend {
     fn save(&mut self, p: &Presented) -> Result<()> {
-        let (mut state, generation) = self.take_state();
+        let (mut state, generation) = self.take_state()?;
         state.presented(p, self.fresh_open);
         // Update Home on the first presented save of an open session so this
         // book becomes the resume book; routine page turns defer Home until Flush.
@@ -143,21 +143,21 @@ impl Backend for StoreBackend {
         self.store.save_reading_speed(speed)
     }
     fn language(&mut self, detected: &DetectedLanguage) -> Result<()> {
-        let (mut state, generation) = self.take_state();
+        let (mut state, generation) = self.take_state()?;
         state.language = Some(detected.clone());
         self.store.save_book_record(&self.id, &state)?;
         self.cached = Some((state, generation));
         Ok(())
     }
     fn seen(&mut self, seen: &crate::koreader::Seen) -> Result<()> {
-        let (mut state, generation) = self.take_state();
+        let (mut state, generation) = self.take_state()?;
         state.koreader_seen = Some(seen.clone());
         self.store.save_book_record(&self.id, &state)?;
         self.cached = Some((state, generation));
         Ok(())
     }
     fn status(&mut self, status: Status) -> Result<()> {
-        let (mut state, generation) = self.take_state();
+        let (mut state, generation) = self.take_state()?;
         let old = state.clone();
         let changed = match status {
             Status::Finished(at) => state.mark_finished(true, at),
@@ -180,7 +180,7 @@ impl Backend for StoreBackend {
     }
     fn stats(&mut self, sittings: &[Sitting]) -> Result<()> {
         self.stats.write_sessions(sittings)?;
-        let (mut state, generation) = self.take_state();
+        let (mut state, generation) = self.take_state()?;
         let mut stats = state.stats.take().unwrap_or_default();
         self.stats.apply(sittings, &mut stats);
         state.stats = Some(stats);

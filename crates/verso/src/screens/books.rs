@@ -2155,7 +2155,13 @@ impl Books {
         if let Some(book) = self.book(id) {
             self.store.select_home_book(book);
         }
-        let mut state = self.store.book(id);
+        let mut state = match self.store.book_to_edit(id) {
+            Ok(state) => state,
+            Err(e) => {
+                cx.toast(format!("Couldn't save book status: {e:#}"), None);
+                return;
+            }
+        };
         state.mark_finished(finished, crate::update::unix_now());
         match self.store.save_book(id, &state) {
             Ok(()) => {
@@ -2170,7 +2176,13 @@ impl Books {
         if let Some(book) = self.book(id) {
             self.store.select_home_book(book);
         }
-        let mut state = self.store.book(id);
+        let mut state = match self.store.book_to_edit(id) {
+            Ok(state) => state,
+            Err(e) => {
+                cx.toast(format!("Couldn't save book status: {e:#}"), None);
+                return;
+            }
+        };
         state.hidden_from_continue = true;
         match self.store.save_book(id, &state) {
             Ok(()) => {

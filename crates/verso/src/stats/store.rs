@@ -114,7 +114,7 @@ pub fn read_summary(root: &Path) -> Option<StatsSummary> {
 /// Edits `books.json`, writing it only when something changed.
 fn update_books(root: &Path, edit: impl FnOnce(&mut Books)) -> Result<()> {
     let _lock = lock();
-    let before = read_books(root);
+    let before: Books = crate::store::read_to_edit(&dir(root).join("books.json"))?.unwrap_or_default();
     let mut books = before.clone();
     edit(&mut books);
     books.version = VERSION;
@@ -294,7 +294,12 @@ impl Recorder {
         for sitting in sittings {
             let Some(dated) = sitting.dated else { continue };
             let year = dated.day.year();
-            let file = years.entry(year).or_insert_with(|| read_year(&self.root, year));
+            let file = match years.entry(year) {
+                std::collections::btree_map::Entry::Occupied(file) => file.into_mut(),
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    slot.insert(crate::store::read_to_edit(&year_path(&self.root, year))?.unwrap_or_default())
+                }
+            };
             let mut applied = self.applied.get(&sitting.key).copied().unwrap_or_default();
             let date = dated.day.to_string();
             let found = applied
