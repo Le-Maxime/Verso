@@ -65,11 +65,18 @@ pub enum Icon {
     Report,
     /// Home's Reading stats card (Lucide `bar-chart-2`).
     BarChart,
+    /// The image viewer's zoom steps (Lucide `minus` and `plus`).
+    ZoomOut,
+    ZoomIn,
+    /// The image viewer's quarter turn (Lucide `rotate-cw-square`).
+    Rotate,
+    /// The image viewer's blank-margin trim (Lucide `crop`).
+    Crop,
 }
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 47] = [
+    pub const ALL: [Icon; 51] = [
         Icon::ArrowLeft,
         Icon::ChevronLeft,
         Icon::ChevronRight,
@@ -117,6 +124,10 @@ impl Icon {
         Icon::Power,
         Icon::Report,
         Icon::BarChart,
+        Icon::ZoomOut,
+        Icon::ZoomIn,
+        Icon::Rotate,
+        Icon::Crop,
     ];
 
     fn svg(self) -> &'static str {
@@ -168,6 +179,10 @@ impl Icon {
             Icon::Power => include_str!("../../../../assets/icons/power.svg"),
             Icon::Report => include_str!("../../../../assets/icons/triangle-alert.svg"),
             Icon::BarChart => include_str!("../../../../assets/icons/bar-chart-2.svg"),
+            Icon::ZoomOut => include_str!("../../../../assets/icons/minus.svg"),
+            Icon::ZoomIn => include_str!("../../../../assets/icons/plus.svg"),
+            Icon::Rotate => include_str!("../../../../assets/icons/rotate-cw-square.svg"),
+            Icon::Crop => include_str!("../../../../assets/icons/crop.svg"),
         }
     }
 }

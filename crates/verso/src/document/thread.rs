@@ -217,7 +217,6 @@ pub struct Page {
     pub links: Vec<(usize, Rect)>,
     /// Where each image is drawn; the index is the image's number for
     /// `Command::Image`.
-    #[allow(dead_code, reason = "for the reader's image viewer, still to come")]
     pub image_rects: Vec<Rect>,
 }
 
@@ -335,7 +334,6 @@ pub enum Command {
     /// Where a tapped link leads; replies with `Reply::Link`.
     Link(LinkRequest),
     /// Decodes an image for the viewer; replies with `Reply::Image`.
-    #[allow(dead_code, reason = "for the reader's image viewer, still to come")]
     Image(ImageRequest),
     /// The page holding `position`; replies with `Reply::Located`.
     Locate {
@@ -420,7 +418,6 @@ pub enum Reply {
         request: LinkRequest,
         result: Result<Option<Link>, String>,
     },
-    #[allow(dead_code, reason = "for the reader's image viewer, still to come")]
     Image {
         request: ImageRequest,
         result: Result<ViewerImage, String>,

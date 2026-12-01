@@ -11,7 +11,7 @@ mod search;
 mod selection;
 use crate::document::{
     FontFace, Link, Metadata, Position, SelectionQuery, TocEntry, Typography,
-    thread::{Command, LinkRequest, LocateRequest, Page, Reply, SelectionRequest, Worker},
+    thread::{Command, ImageRequest, LinkRequest, LocateRequest, Page, Reply, SelectionRequest, Worker},
 };
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
@@ -38,6 +38,7 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Toast;
 use book_language::BookLanguage;
 use end::{EndEvent, EndSheet};
+use image_viewer::ImageViewer;
 use layout::{LayoutEvent, LayoutView};
 use search::{BarEvent, Origin, SearchBar, SearchEvent, SearchView, Session};
 use selection::SelectionState;
@@ -118,6 +119,11 @@ pub struct Reader {
     /// A tapped link waiting for the book thread, and where it is on the page.
     link_pending: Option<(LinkRequest, Rect)>,
     next_link: u64,
+    /// A held image waiting for the book thread to decode it.
+    image_pending: Option<ImageRequest>,
+    next_image: u64,
+    /// The current touch held an image: its moves and lift are spent.
+    image_touch: bool,
     /// The bookmark mark changed over the bare page: the next draw updates
     /// just its corner, with the fast black-and-white waveform.
     mark_fast: bool,
@@ -206,6 +212,8 @@ enum Overlay {
     RemoveBookmark(Box<ConfirmDelete<bool>>),
     /// After a forward tap on the last page.
     End(Box<EndSheet>),
+    /// A held picture, full screen.
+    ImageViewer(Box<ImageViewer>),
 }
 impl Reader {
     pub fn book_id(&self) -> &str {
@@ -282,6 +290,9 @@ impl Reader {
             back_touch: false,
             link_pending: None,
             next_link: 0,
+            image_pending: None,
+            next_image: 0,
+            image_touch: false,
             mark_fast: false,
             koreader: koreader::Check::default(),
             finished: false,
@@ -451,6 +462,7 @@ impl Reader {
                 }
             }
             Reply::Link { request, result } => self.link_arrived(request, result, cx),
+            Reply::Image { request, result } => self.image_arrived(request, result, cx),
             Reply::Located { request, found } => self.koreader_located(request, found, cx),
             Reply::Opening { request, result } => {
                 let chapter =
@@ -1003,6 +1015,57 @@ impl Reader {
             Ok(Some(link)) => self.jump_away(None, link.target, cx),
             Ok(None) => {}
             Err(message) => log::warn!("link: {message}"),
+        }
+    }
+    /// Asks the book thread for the picture held at `p` on the displayed
+    /// page. Only pictures at least 8 mm across or down count: smaller ones
+    /// are inline icons and letters, which a hold selects like text. False
+    /// when there is none.
+    fn hold_image(&mut self, p: crate::geom::Point, t: &Theme) -> bool {
+        if self.laying_out || self.layout_at.is_some() {
+            return false;
+        }
+        let Some(page) = self.shown.as_ref().filter(|page| page.generation == self.cache.generation) else {
+            return false;
+        };
+        let min = t.mm(8.0);
+        let Some(image) = (page.image_rects.iter().enumerate())
+            .filter(|(_, r)| (r.w >= min || r.h >= min) && r.contains(p))
+            .min_by_key(|(_, r)| i64::from(r.w) * i64::from(r.h))
+            .map(|(i, _)| i)
+        else {
+            return false;
+        };
+        self.next_image += 1;
+        let request = ImageRequest { generation: page.generation, page: page.number, image, id: self.next_image };
+        self.image_pending = Some(request);
+        self.worker.send(Command::Image(request));
+        true
+    }
+    /// The held picture opens full screen, while its page is still shown
+    /// with nothing over it.
+    fn image_arrived(
+        &mut self,
+        request: ImageRequest,
+        result: Result<crate::document::ViewerImage, String>,
+        cx: &mut EventCx,
+    ) {
+        if self.image_pending.take_if(|pending| *pending == request).is_none() {
+            return;
+        }
+        let shown = self.shown.as_ref().is_some_and(|p| p.generation == request.generation && p.number == request.page);
+        if !shown || !matches!(self.overlay, Overlay::None) || self.selection.selected.is_some() {
+            return;
+        }
+        match result {
+            Ok(image) => {
+                self.overlay = Overlay::ImageViewer(Box::new(ImageViewer::new(image, self.screen, cx.theme)));
+                cx.refresh(self.screen, RefreshMode::Clean);
+            }
+            Err(message) => {
+                log::warn!("image: {message}");
+                cx.toast("Couldn’t open this picture", None);
+            }
         }
     }
     /// The back pill shows on the page a jump arrived at, over the bare page.
@@ -1632,6 +1695,15 @@ impl Reader {
             }
             return Action::None;
         }
+        // A held picture keeps the rest of its touch from the page and from
+        // the viewer that opens under the finger.
+        if matches!(g, Gesture::Down(_)) {
+            self.image_touch = false;
+        }
+        if self.image_touch {
+            self.image_touch = !g.ends_touch();
+            return Action::None;
+        }
         // The KOReader card's buttons answer it. A touch elsewhere counts as
         // Stay here, and does what it would have done anyway.
         if self.koreader_card_visible()
@@ -1736,6 +1808,18 @@ impl Reader {
         }
         if self.pending_turn && matches!(g, Gesture::LongPress(_)) {
             self.commit_turn(cx);
+        }
+        // Holding a picture opens it, before text selection under it.
+        if let Gesture::LongPress(p) = g
+            && matches!(self.overlay, Overlay::None)
+            && self.selection.selected.is_none()
+            && self.hold_image(p, cx.theme)
+        {
+            self.image_touch = true;
+            if self.highlight.take().is_some() {
+                cx.redraw();
+            }
+            return Action::None;
         }
         // A selection handle beside the dictionary card or the passage bar:
         // the overlay closes and the drag adjusts the selection, which
@@ -2071,6 +2155,11 @@ impl Reader {
                     None => {}
                 }
             }
+            Overlay::ImageViewer(viewer) => {
+                if viewer.on_gesture(&g, cx) {
+                    self.overlay = Overlay::None;
+                }
+            }
             Overlay::Contents(contents) => {
                 let before = contents.visual_state();
                 let event = contents.on_gesture(&g);
@@ -2246,6 +2335,10 @@ impl Screen for Reader {
             self.bars.live_due = false;
         }
         self.bars.drawn_bare = bare;
+        if let Overlay::ImageViewer(viewer) = &mut self.overlay {
+            viewer.draw(cx);
+            return;
+        }
         if let Overlay::Layout(view) = &self.overlay {
             // Full screen: the page underneath isn't drawn.
             let data = bar_data(&self.toc, &self.metadata, self.shown.as_deref(), self.target, self.pages, &self.bars);
@@ -2351,6 +2444,7 @@ impl Screen for Reader {
             Overlay::Footnote(note) => note.draw(cx),
             Overlay::RemoveBookmark(confirm) => confirm.draw(cx),
             Overlay::End(sheet) => sheet.draw(cx),
+            Overlay::ImageViewer(_) => {}
         }
         // Without a page, the centred message above is the only one.
         let settings_failed = self.settings_save_pending && self.settings_save_at.is_none();
@@ -2427,6 +2521,7 @@ impl Screen for Reader {
             || matches!(&self.overlay, Overlay::Search(_)) && self.search.running()
             || self.highlight_pending.is_some()
             || self.link_pending.is_some()
+            || self.image_pending.is_some()
             || self.jump != 0
             || self.selection.busy()
             || self.laying_out

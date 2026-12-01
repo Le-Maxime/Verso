@@ -58,6 +58,17 @@ class Screen:
     def swipe(self, x1, y1, x2, y2):
         return ['--swipe', f'{round(x1)},{round(y1)},{round(x2)},{round(y2)}']
 
+    def image_viewer_bar(self):
+        """The image viewer's bar buttons ('out', 'in', 'rotate', 'trim',
+        'close'), as taps. Trim is shown only for pictures with blank
+        margins; without it, Rotate takes its place."""
+        y = self.h - self.mm(14) / 2
+        size, gap, margin = self.mm(10), self.mm(2), self.mm(5)
+        close = self.w - margin - size / 2
+        trim = close - gap - size
+        return {'out': self.tap(margin + size / 2, y), 'in': self.tap(margin + size + self.mm(14) + size / 2, y),
+                'rotate': self.tap(trim - gap - size, y), 'trim': self.tap(trim, y), 'close': self.tap(close, y)}
+
     def open_book(self):
         """Home's Library card, then the first book in the grid."""
         return [*tap(library_card_center(self.size, self.dpi)), *self.tap(self.mm(5) + self.mm(9), self.mm(42))]

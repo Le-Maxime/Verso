@@ -1,4 +1,5 @@
 use super::*;
+use crate::document::thread::ImageRequest;
 use crate::stats::tracker::PageMark;
 use crate::store::BookState;
 
@@ -695,6 +696,101 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
             .any(|c| matches!(c, Command::Position { position, .. } if position == Position("chapter-2".into())))
     );
     assert_eq!(r.back.as_ref().map(|o| o.page), Some(3));
+}
+
+#[test]
+fn holding_a_picture_opens_the_viewer_before_text_selection() {
+    use crate::document::{ViewerImage, ViewerPixels};
+    use crate::geom::Point;
+    use crate::platform::Update;
+    let theme = Theme::for_dpi(150); // 8 mm is 47 px
+    let (mut r, commands) = test_reader("image-viewer");
+    r.pages = 20;
+    r.laying_out = false;
+    r.target = 3;
+    let mut page = (*test_page(1, 3)).clone();
+    let (picture, icon, strip) =
+        (Rect::new(100, 100, 300, 200), Rect::new(100, 500, 30, 30), Rect::new(50, 600, 500, 20));
+    page.image_rects = vec![picture, icon, strip];
+    page.links = vec![(2, picture)];
+    r.shown = Some(Arc::new(page));
+    let mut forced = vec![];
+    let mut play = |r: &mut Reader, gestures: &[Gesture]| {
+        let mut cx = EventCx {
+            theme: &theme,
+            screen: r.screen,
+            now: Instant::now(),
+            toast: &mut None,
+            forced: &mut forced,
+            needs_redraw: &mut false,
+            battery: None,
+            dark: false,
+        };
+        for g in gestures {
+            r.on_gesture(*g, &mut cx);
+        }
+        std::mem::take(cx.forced)
+    };
+    let hold =
+        |p: Point| [Gesture::Down(p), Gesture::LongPress(p), Gesture::Move(Point::new(p.x + 40, p.y)), Gesture::End(p)];
+    // (images asked for, selections asked for, links asked for)
+    let sent = || {
+        commands.try_iter().fold((vec![], 0, 0), |(mut images, selects, links), c| match c {
+            Command::Image(request) => {
+                images.push(request);
+                (images, selects, links)
+            }
+            Command::Select { .. } => (images, selects + 1, links),
+            Command::Link(_) => (images, selects, links + 1),
+            _ => (images, selects, links),
+        })
+    };
+
+    // A tap on a linked picture follows the link.
+    play(&mut r, &[Gesture::Down(picture.center()), Gesture::Tap(picture.center())]);
+    assert_eq!(sent(), (vec![], 0, 1));
+    r.link_pending = None;
+    // Holding text or a tiny inline icon selects; a thin wide strip opens.
+    for (p, images) in [(Point::new(300, 750), 0), (icon.center(), 0), (strip.center(), 1)] {
+        play(&mut r, &hold(p));
+        let (sent_images, selects, _) = sent();
+        assert_eq!((sent_images.len(), selects), (images, 1 - images), "{p:?}");
+        r.selection.clear();
+        r.image_pending = None;
+    }
+    // Holding the picture asks for it; the rest of the touch is spent.
+    play(&mut r, &hold(picture.center()));
+    let (images, selects, _) = sent();
+    assert_eq!((images.len(), selects, r.busy()), (1, 0, true));
+    assert_eq!((images[0].page, images[0].image), (3, 0));
+    assert!(r.selection.selected.is_none() && !r.image_touch);
+    // It opens full screen with a clean refresh, only for its own reply.
+    let image = || Ok(ViewerImage { width: 40, height: 30, pixels: ViewerPixels::Gray8(vec![0; 1200]) });
+    let clean = vec![Update { rect: r.screen, mode: RefreshMode::Clean }];
+    let request = images[0];
+    test_cx(&theme, |cx| r.receive(Reply::Image { request: ImageRequest { id: 99, ..request }, result: image() }, cx));
+    assert!(matches!(r.overlay, Overlay::None) && r.image_pending.is_some());
+    let mut cx_forced = vec![];
+    let mut cx = EventCx {
+        theme: &theme,
+        screen: r.screen,
+        now: Instant::now(),
+        toast: &mut None,
+        forced: &mut cx_forced,
+        needs_redraw: &mut false,
+        battery: None,
+        dark: false,
+    };
+    r.receive(Reply::Image { request, result: image() }, &mut cx);
+    assert_eq!(cx_forced, clean);
+    let Overlay::ImageViewer(viewer) = &r.overlay else { panic!("the viewer is open") };
+    let close = viewer.close_rect().center();
+    draw_reader(&mut r, &theme);
+    // × closes it with a clean refresh: the page holds the same picture.
+    assert_eq!(play(&mut r, &[Gesture::Down(close), Gesture::Tap(close)]), clean);
+    assert!(matches!(r.overlay, Overlay::None));
+    assert_eq!(r.shown.as_ref().unwrap().number, 3);
+    remove_store("image-viewer");
 }
 
 #[test]
