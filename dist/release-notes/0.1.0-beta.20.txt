@@ -1,0 +1,30 @@
+Twentieth closed beta of Verso.
+
+## New
+- Reading stats: a new card on Home shows how long you've read today or this
+  week. Open it for Overview (totals, a chart, streaks and an optional daily
+  goal), Calendar (tap a day to see its sessions) and Books. A book's Details
+  and the Finished sheet show its reading time too. Only time spent on a page
+  counts, from 2 seconds up to 5 minutes per page.
+- Browse by: the button beside Sort shows your Folders, or the whole library
+  grouped by Authors, Series, Genres or Status (Reading, Unread, Finished).
+  Long-press a group to open it, mark it all finished or search inside it.
+- The library has a List view (title, author, series and progress), chosen at
+  the bottom of the Sort menu. Turning pages in it doesn't flash.
+- Progress bars under covers and list rows can be Solid or Dotted, and can get
+  longer for longer books (Settings → Library → Progress bars). Right after
+  updating, a book's bar stays full width until the library has re-read the
+  book in the background.
+
+## Fixed
+- Browsing the library, changing text settings, closing a book, Wi-Fi transfer
+  and update checks pause the screen less often. Cancel and manual update
+  checks now respond right away.
+- Dictionary lookups flash less, lose their place less often, and keep working
+  when one dictionary file is bad.
+- Fixed selecting text across a page turn dropping part of the passage, a
+  failed Wi-Fi transfer keeping Wi-Fi on, and taps being registered while the
+  Kindle sleeps.
+- Many smaller fixes, speedups and robustness improvements across the reader,
+  library, reading progress, dictionaries and Wi-Fi transfer, so fewer things
+  can stall, flash or lose your place.
