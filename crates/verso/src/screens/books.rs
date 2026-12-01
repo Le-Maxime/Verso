@@ -734,6 +734,7 @@ impl Books {
         }
         self.index = index;
         self.index_revision = revision;
+        self.sort_keys.clear();
         let started = std::time::Instant::now();
         let prebuilt = self.use_collections(built, groups, replayed);
         log::info!(
@@ -784,17 +785,14 @@ impl Books {
             view.books.into_iter().filter(|&i| books.get(i).is_some_and(|b| b.available)).collect()
         } else {
             self.tiles = Vec::new();
-            (0..books.len())
-                .filter(|&i| {
-                    let b = &books[i];
-                    b.available
-                        && if let Some(search) = &self.search {
-                            search.cache.matches(b, &search.folded, &search.scope)
-                        } else {
-                            folder.is_some_and(|f| f.books.contains(collections::normalize_cow(&b.path).as_ref()))
-                        }
-                })
-                .collect()
+            if let Some(search) = &self.search {
+                (0..books.len())
+                    .filter(|&i| books[i].available && search.cache.matches(&books[i], &search.folded, &search.scope))
+                    .collect()
+            } else {
+                // The hierarchy was built from this index: its positions hold.
+                folder.map_or_else(Vec::new, |f| f.indices.clone())
+            }
         };
         if !in_series {
             sort::order_by_keys(books, self.sort_keys.get(books, self.sort, &ranks), &mut shown);
@@ -1097,9 +1095,10 @@ impl Books {
             Some((roots, collections)) if roots == self.roots && !replayed => {
                 self.collections = collections;
                 self.groups = groups;
+                // Previews pick by cover; the sort keys don't look at one
+                // (callers drop them when the index changed otherwise).
                 self.index_states_changed();
                 self.previews.index_changed();
-                self.sort_keys.clear();
                 true
             }
             _ => {
@@ -1567,6 +1566,7 @@ impl Books {
             }
             let started = std::time::Instant::now();
             cx.redraw();
+            self.sort_keys.index_changed(&self.index.books, &snapshot.index.books);
             self.index = snapshot.index;
             self.index_revision = snapshot.revision;
             self.prune_changes();

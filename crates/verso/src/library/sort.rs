@@ -263,6 +263,19 @@ impl Keys {
     pub fn clear(&mut self) {
         *self = Self::default();
     }
+    /// The index goes from `old` to `new` books. Keys of the same books in
+    /// the same places with the same names, metadata and times still hold:
+    /// the worker's cover batches change only covers.
+    pub fn index_changed(&mut self, old: &[Book], new: &[Book]) {
+        let same = old.len() == new.len()
+            && old
+                .iter()
+                .zip(new)
+                .all(|(a, b)| a.id == b.id && a.path == b.path && a.stamp == b.stamp && a.metadata == b.metadata);
+        if !same {
+            self.clear();
+        }
+    }
 }
 
 /// Orders `indices` (positions in `books`) by their `keys`.
@@ -607,5 +620,13 @@ mod tests {
                 assert_eq!(ids(&books, &picked), expected, "{sort:?} {start}..{end}");
             }
         }
+        // A cover batch keeps the keys; a new title drops them.
+        let mut next = books.clone();
+        next[0].cover = crate::library::Cover::Ready("0".into());
+        keys.index_changed(&books, &next);
+        assert!(!keys.keys.is_empty());
+        next[0].metadata.title = "omega".into();
+        keys.index_changed(&books, &next);
+        assert!(keys.keys.is_empty());
     }
 }
