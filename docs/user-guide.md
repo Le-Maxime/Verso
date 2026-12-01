@@ -60,8 +60,8 @@ asleep.
 
 Verso opens on **Home**:
 
-- **Top bar:** battery (tap to open the Top Drawer), **Search**, **Rescan**,
-  **Wi-Fi transfer**, **Settings** (a dot means an update is available) and
+- **Top bar:** battery (tap to open the Top Drawer), **Search**, **Rescan**
+  (picks up added, moved or changed books), **Wi-Fi transfer**, **Settings** (a dot means an update is available) and
   **Exit**.
 - **Continue reading** (the book in progress you opened last, or being
   re-read) and **Recent books** (up to four more; three in landscape). With
@@ -99,7 +99,22 @@ removing a folder hides its books without deleting files or reading progress.
 - **Finished books:** covers show a dark check badge and a full progress bar.
   Finishing is sticky: opening the book again keeps the badge and starts
   **re-reading** until you choose **Mark unfinished**.
-- **Rescan (`↻`):** picks up added, moved or changed books.
+
+### Browse by
+
+**Browse by** (the button beside Sort) shows your **Folders**, or the whole
+library grouped by **Authors**, **Series**, **Genres** or **Status**
+(**Reading**, **Unread**, **Finished**). Groups browse like folders, and Verso
+remembers the view and your place.
+
+- Authors go by surname, with shared books under each; series books stay in
+  series order. Inside an author or genre, two or more books of a series share a
+  sub-folder.
+- Genres come from the books' own tags, with variants merged and labels such as
+  *Retail* dropped. One needs two books; Verso can't rename them.
+- Moving, and making or renaming folders, only work in **Folders**. Long-press a
+  group for **Open**, **Mark all finished** / **unfinished** or **Search in this
+  group**.
 
 ### Search and touch keyboard
 
@@ -138,7 +153,8 @@ CommonMark with GFM tables, strikethrough, task lists and footnotes).
 
 - **Markdown frontmatter:** optional YAML at line 1: `title` (else the first
   `#` heading, then filename), `author`/`authors`, `lang`/`language`,
-  `description`/`synopsis`, `series`, `series_index` and `cover`.
+  `description`/`synopsis`, `series`, `series_index`, `tags` (a list or
+  comma-separated; its genres) and `cover`.
 - **Markdown images and covers:** relative `cover:` paths and `![](image.png)`
   resolve inside the `.md` folder (a single-file Wi-Fi **Books** upload sends
   only the `.md`; copy companion images by USB or **Files**).

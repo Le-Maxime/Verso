@@ -7,7 +7,8 @@
 //! (`FIC009030`), Library of Congress headings (`England--Fiction`), FB2 codes
 //! (`sf_horror`) and shop or tool labels (`Retail`, `Epub3`). Per subject:
 //!
-//! 1. BISAC codes go from the text; nothing left drops it.
+//! 1. BISAC codes go from the text, with brackets they leave empty; nothing
+//!    left drops it.
 //! 2. Category paths (several may be joined by `, `) give their second level
 //!    under `Fiction`, `Juvenile Fiction` or `Young Adult Fiction`, otherwise
 //!    their first. ` - ` separates levels as `/` does.
