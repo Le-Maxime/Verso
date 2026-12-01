@@ -24,6 +24,7 @@ use crate::screens::footnote::{Footnote, FootnoteEvent};
 use crate::screens::reader_menu::{MenuEvent, ReaderMenu};
 use crate::screens::text_sheet::{FontEvent, FontList, TextEvent, TextSheet};
 use crate::screens::{Action, EventCx, Screen, TopDrawerBook, TopDrawerBookAction};
+use crate::stats::tracker::{Moment, PageMark, ReadingTracker};
 use crate::store::{
     Settings, Store,
     position::{Presented, Status, Writer},
@@ -135,6 +136,12 @@ pub struct Reader {
     next_book: Option<Option<crate::library::Book>>,
     /// What to show once the book closes (`take_leave`).
     leave: Leave,
+    /// Reading time for the statistics, written at barriers and checkpoints.
+    stats: ReadingTracker,
+    /// How the page shown last came, for the statistics.
+    stats_turn: Turn,
+    /// The app shows something over this screen (`Screen::set_covered`).
+    covered: bool,
 }
 /// Where the reader goes when it closes.
 #[derive(Default)]
@@ -280,6 +287,9 @@ impl Reader {
             turned_forward: false,
             next_book: None,
             leave: Leave::Back,
+            stats: ReadingTracker::default(),
+            stats_turn: Turn::Jump,
+            covered: false,
         }
     }
     /// The book's saved reading speed and the average carried over from
@@ -303,6 +313,7 @@ impl Reader {
         self.koreader = koreader::Check::new(saved, check.is_some());
         self.finished = saved.finished;
         self.rereading = saved.finished && saved.rereading;
+        self.persistence.stats_title(crate::stats::Title::of(&book));
         self.annotations.service =
             Some(crate::annotations::worker::Worker::new(self.store.clone(), book, self.worker.waker(), check));
     }
@@ -732,6 +743,7 @@ impl Reader {
             }
             _ => Turn::Jump,
         };
+        self.stats_turn = turn;
         if turn == Turn::Forward {
             self.turned_forward_onto(page.number);
         }
@@ -1564,6 +1576,37 @@ impl Reader {
             self.bars.unsaved_seed = false;
         }
     }
+    /// Times the page for the statistics after a frame reached the screen:
+    /// the bare page reads on, anything over it pauses. A turn or pause
+    /// writes a checkpoint when one is due.
+    fn track_reading(&mut self, at: Moment) {
+        let bare = !self.covered
+            && matches!(self.overlay, Overlay::None)
+            && self.selection.selected.is_none()
+            && !self.selection.extending
+            && self.extension.is_none()
+            && self.search_bar.is_none();
+        match &self.shown {
+            Some(page) if bare => {
+                let mark = PageMark { generation: page.generation, number: page.number, offset: page.offset };
+                self.stats.show(at, mark, self.stats_turn);
+            }
+            _ => self.stats.pause(at),
+        }
+        if self.stats.checkpoint_due(at.mono) {
+            self.persistence.stats(self.stats.take(at.mono));
+        }
+    }
+    /// Sleep, close and quit: the sitting ends and goes to the position
+    /// writer ahead of its barrier.
+    fn stop_reading(&mut self) {
+        let at = Moment::now();
+        self.stats.stop(at);
+        let sittings = self.stats.take(at.mono);
+        if !sittings.is_empty() {
+            self.persistence.stats(sittings);
+        }
+    }
     fn flush_position(&mut self) -> anyhow::Result<()> {
         // Only after_present may submit a position. A page received immediately
         // before sleep/close may not have reached the display yet.
@@ -1579,6 +1622,7 @@ impl Reader {
         self.selection.clear();
         self.flush_text_settings()?;
         self.annotations.flush()?;
+        self.stop_reading();
         self.flush_position()?;
         self.save_seed();
         if let Some(worker) = &self.dictionary {
@@ -2599,6 +2643,13 @@ impl Screen for Reader {
             }
         }
         self.save();
+        self.track_reading(Moment::now());
+    }
+    fn set_covered(&mut self, covered: bool) {
+        self.covered = covered;
+        if covered {
+            self.stats.pause(Moment::now());
+        }
     }
     fn on_sleep(&mut self) {
         self.batching = false;
@@ -2617,6 +2668,7 @@ impl Screen for Reader {
         self.leave_layout();
         let _ = self.flush_text_settings();
         let _ = self.annotations.flush();
+        self.stop_reading();
         let _ = self.flush_position();
         self.save_seed();
         // Sleep interrupts reading; after wake the bars show the new time.
@@ -2632,6 +2684,7 @@ impl Screen for Reader {
         self.leave_layout();
         self.flush_text_settings()?;
         self.annotations.flush()?;
+        self.stop_reading();
         self.flush_position()?;
         self.save_seed();
         if let Some(worker) = &self.dictionary {
@@ -2856,6 +2909,48 @@ mod tests {
         assert_eq!(other.bars.speed.samples, crate::reader::speed::ESTABLISHED);
         drop(other);
         std::fs::remove_dir_all(std::env::temp_dir().join(format!("verso-reading-speed-{}", std::process::id())))?;
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_bare_page_is_timed_and_closing_writes_the_sitting() -> anyhow::Result<()> {
+        use crate::geom::Point;
+        let theme = Theme::for_dpi(150);
+        let (mut r, _commands) = test_reader("reading-stats");
+        let store = r.store.clone();
+        r.pages = 40;
+        r.laying_out = false;
+        let start = Instant::now();
+        let unix = crate::update::unix_now();
+        let moment = |secs: u64| Moment { mono: start + Duration::from_secs(secs), unix: unix + secs };
+        let close_menu = |r: &mut Reader| r.overlay = Overlay::None;
+        at(start, &theme, |cx| r.receive(Reply::Page(text_page(0)), cx));
+        r.track_reading(moment(0));
+        // The menu, then the Top Drawer (or a prompt) over the page.
+        test_cx(&theme, |cx| {
+            r.on_gesture(Gesture::Tap(Point::new(300, 400)), cx);
+        });
+        assert!(matches!(r.overlay, Overlay::Menu(_)));
+        r.track_reading(moment(20));
+        close_menu(&mut r);
+        r.track_reading(moment(30));
+        r.covered = true;
+        r.track_reading(moment(50));
+        r.covered = false;
+        r.track_reading(moment(60));
+        // A turn counts the page once; then the last page until close.
+        r.cache.insert(text_page(1), r.target);
+        at(start + Duration::from_secs(90), &theme, |cx| {
+            r.on_gesture(Gesture::Tap(Point::new(550, 400)), cx);
+        });
+        r.track_reading(moment(90));
+        r.stats.stop(moment(120));
+        r.close()?;
+        let stats = store.book("book").stats.expect("written on close");
+        assert_eq!((stats.read_secs, stats.read_pages, stats.sessions), (20 + 20 + 30 + 30, 2, 1));
+        assert_eq!(stats.read_chars, 0, "the first page was interrupted");
+        drop(r);
+        remove_store("reading-stats");
         Ok(())
     }
 

@@ -1039,7 +1039,12 @@ impl App {
     }
 
     pub fn after_present(&mut self) {
+        let covered = self.drawer.is_some()
+            || self.exit_prompt.is_some()
+            || self.usb_prompt.is_some()
+            || !self.notices.is_empty();
         if let Some(s) = self.stack.last_mut() {
+            s.set_covered(covered);
             s.after_present();
         }
     }
@@ -1277,6 +1282,13 @@ impl App {
         self.schedule_wake_cleanup();
     }
 
+    /// A screen is about to go on top of the current one.
+    fn cover_top(&mut self) {
+        if let Some(screen) = self.stack.last_mut() {
+            screen.set_covered(true);
+        }
+    }
+
     fn with_screen(&mut self, f: impl FnOnce(&mut dyn Screen, &mut EventCx) -> Action) {
         let dark = self.dark_mode();
         let Some(screen) = self.stack.last_mut() else { return };
@@ -1298,10 +1310,12 @@ impl App {
         match action {
             Action::None => {}
             Action::Push(screen) => {
+                self.cover_top();
                 self.stack.push(screen);
                 self.needs_redraw = true;
             }
             Action::PushAll(screens) => {
+                self.cover_top();
                 self.stack.extend(screens);
                 self.needs_redraw = true;
             }
@@ -2554,6 +2568,8 @@ mod tests {
         struct Lower {
             returns: Rc<Cell<usize>>,
             covered: Rc<Cell<usize>>,
+            /// What `set_covered` heard last.
+            under: Rc<Cell<Option<bool>>>,
         }
         impl Screen for Lower {
             fn draw(&mut self, _: &mut DrawCx) {}
@@ -2569,6 +2585,9 @@ mod tests {
             fn on_return(&mut self, _: &mut EventCx) {
                 self.returns.set(self.returns.get() + 1);
             }
+            fn set_covered(&mut self, covered: bool) {
+                self.under.set(Some(covered));
+            }
         }
         struct Upper;
         impl Screen for Upper {
@@ -2580,7 +2599,8 @@ mod tests {
         let (returns, covered) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
         let info =
             DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
-        let lower = Lower { returns: returns.clone(), covered: covered.clone() };
+        let under = Rc::new(Cell::new(None));
+        let lower = Lower { returns: returns.clone(), covered: covered.clone(), under: under.clone() };
         let mut app = App::new(&info, Theme::for_dpi(150), Box::new(lower));
         let dir = tempfile::tempdir().unwrap();
         let ops = Arc::new(top_drawer::tests::FakeNet::new(false, false));
@@ -2591,13 +2611,17 @@ mod tests {
             wifi: ops.keeper(),
         });
         tap(&mut app, Point::new(300, 400));
-        assert_eq!((app.stack.len(), returns.get()), (2, 0));
+        assert_eq!((app.stack.len(), returns.get(), under.get()), (2, 0, Some(true)));
         tap(&mut app, Point::new(300, 400));
         assert_eq!((app.stack.len(), returns.get()), (1, 1));
-        assert_eq!(covered.get(), 0);
+        app.after_present();
+        assert_eq!((covered.get(), under.get()), (0, Some(false)));
         swipe(&mut app, Point::new(300, 5), Point::new(300, 500));
         assert!(app.drawer.is_some());
         assert_eq!(covered.get(), 1);
+        // Frames drawn under the drawer say so.
+        app.after_present();
+        assert_eq!(under.get(), Some(true));
     }
 
     #[test]

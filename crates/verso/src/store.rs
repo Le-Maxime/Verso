@@ -384,6 +384,9 @@ pub struct BookState {
     /// The last KOReader position offered, taken or imported for this book.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub koreader_seen: Option<crate::koreader::Seen>,
+    /// Reading time, pages and pace, kept by `verso-position` (`stats`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stats: Option<crate::stats::BookStats>,
 }
 #[derive(Clone)]
 pub struct Store {
@@ -657,13 +660,21 @@ impl Store {
     }
     /// Sets the finished flag of many books, skipping those that already have
     /// it (see `BookState::mark_finished`). Home is updated once, for the books it shows, rather than per
-    /// book. Returns the saved states, and the error that stopped the rest.
-    pub fn set_finished(&self, ids: &[String], finished: bool) -> (Vec<(String, BookState)>, Option<anyhow::Error>) {
+    /// book, and so are the statistics' finished dates, naming books by `title`.
+    /// Returns the saved states, and the error that stopped the rest.
+    pub fn set_finished(
+        &self,
+        ids: &[String],
+        finished: bool,
+        title: &dyn Fn(&str) -> Option<crate::stats::Title>,
+    ) -> (Vec<(String, BookState)>, Option<anyhow::Error>) {
         let mut changed = Vec::new();
+        let mut finishes = Vec::new();
         let mut error = None;
         let now = crate::update::unix_now();
         for id in ids {
             let mut state = self.book(id);
+            let old = state.clone();
             if !state.mark_finished(finished, now) {
                 continue;
             }
@@ -671,8 +682,13 @@ impl Store {
                 error = Some(e);
                 break;
             }
+            finishes.extend(
+                crate::stats::store::Finish::between(id, &old, &state, crate::clock::utc_offset)
+                    .map(|f| (f, title(id))),
+            );
             changed.push((id.clone(), state));
         }
+        self.record_finished(&finishes);
         if !changed.is_empty() {
             self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         }
@@ -723,6 +739,16 @@ impl Store {
         }
         (written, error)
     }
+    /// Records finished changes in the statistics. Best effort: the
+    /// books' states already hold them.
+    pub(crate) fn record_finished(&self, changes: &[(crate::stats::store::Finish, Option<crate::stats::Title>)]) {
+        if changes.is_empty() {
+            return;
+        }
+        if let Err(e) = crate::stats::store::record_finished(&self.root, changes) {
+            log::warn!("saving finished dates in the statistics: {e:#}");
+        }
+    }
     /// Changes whenever `save_books` wrote something; compare to notice it.
     pub fn bulk_saves(&self) -> u64 {
         self.bulk_saves.load(std::sync::atomic::Ordering::Acquire)
@@ -747,7 +773,8 @@ impl Store {
         }
         Some(ids)
     }
-    /// Removes a deleted book's reading state. A missing record is fine.
+    /// Removes a deleted book's reading state. A missing record is fine. Its
+    /// statistics stay, named, under `stats/`.
     pub fn remove_book(&self, id: &str) -> Result<()> {
         if frozen(&self.book_path(id)) {
             return Ok(());
@@ -1041,7 +1068,7 @@ impl LegacyDarkVariant {
         s.dark_full_updates = matches!(self, Self::B | Self::C);
     }
 }
-fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     match std::fs::read(path) {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
             Ok(s) => Some(s),

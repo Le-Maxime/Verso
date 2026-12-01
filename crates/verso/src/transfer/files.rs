@@ -57,7 +57,7 @@ const COUNT_LIMIT: u64 = 100_000;
 pub enum Class {
     /// Read and write.
     User,
-    /// `verso/data/*.json`, `books`, `annotations`: read only; developer
+    /// `verso/data/*.json`, `books`, `annotations`, `stats`: read only; developer
     /// writes take effect after Restart to apply.
     LiveData,
     /// Everything else in `verso`, `extensions/verso`, and
@@ -139,6 +139,7 @@ pub fn classify(rel: &[String]) -> Class {
     }
     if under(&rel, &["verso", "data", "books"])
         || under(&rel, &["verso", "data", "annotations"])
+        || under(&rel, &["verso", "data", "stats"])
         || (rel.len() == 3 && rel[1] == "data" && rel[2].ends_with(".json"))
     {
         return Class::LiveData;

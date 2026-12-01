@@ -241,6 +241,7 @@ fn classifies_every_class_ignoring_case() {
         (&["verso", "data", "library.json"], Class::LiveData),
         (&["verso", "data", "books", "abc.json"], Class::LiveData),
         (&["verso", "data", "annotations"], Class::LiveData),
+        (&["verso", "data", "stats", "2026.json"], Class::LiveData),
         (&["verso"], Class::App),
         (&["verso", "verso"], Class::App),
         (&["verso", "verso.sh"], Class::App),

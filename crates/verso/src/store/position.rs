@@ -1,6 +1,9 @@
 //! One FIFO for presented positions. Barriers retry the latest failed save and
 //! acknowledge only after the durable write; speculative pages never enter it.
+//! Reading statistics ride the same FIFO, best effort: a failed write is
+//! logged and retried at the next barrier, never reported.
 use super::{BookState, Store};
+use crate::stats::{Sitting, Title, store::Finish, store::Recorder};
 use crate::{document::Position, library::language::DetectedLanguage, platform::Waker, reader::speed::ReadingSpeed};
 use anyhow::{Context, Result};
 use std::sync::mpsc;
@@ -38,6 +41,11 @@ enum Command {
     /// The KOReader position offered, taken or recorded on open, saved in
     /// order with positions for the same reason.
     Seen(crate::koreader::Seen),
+    /// Reading statistics: snapshots of sittings, in order with positions
+    /// so both update the same `BookState`.
+    Stats(Vec<Sitting>),
+    /// The book's name for the statistics.
+    Title(Title),
     Flush(mpsc::Sender<Result<()>>),
     Stop,
 }
@@ -56,6 +64,10 @@ trait Backend: Send + 'static {
     fn status(&mut self, _status: Status) -> Result<()> {
         Ok(())
     }
+    fn stats(&mut self, _sittings: &[Sitting]) -> Result<()> {
+        Ok(())
+    }
+    fn title(&mut self, _title: Title) {}
 }
 struct StoreBackend {
     store: Store,
@@ -66,10 +78,12 @@ struct StoreBackend {
     /// `Store::book_saves` generation it came from, so routine page turns
     /// avoid re-reading `books/<id>.json`.
     cached: Option<(BookState, u64)>,
+    stats: Recorder,
 }
 impl StoreBackend {
     fn new(store: Store, id: String) -> Self {
-        Self { store, id, fresh_open: true, home_dirty: false, cached: None }
+        let stats = Recorder::new(store.root(), id.clone());
+        Self { store, id, fresh_open: true, home_dirty: false, cached: None, stats }
     }
     fn take_state(&mut self) -> (BookState, u64) {
         let generation = self.store.book_saves();
@@ -141,6 +155,7 @@ impl Backend for StoreBackend {
     }
     fn status(&mut self, status: Status) -> Result<()> {
         let (mut state, generation) = self.take_state();
+        let old = state.clone();
         let changed = match status {
             Status::Finished(at) => state.mark_finished(true, at),
             Status::Unfinished(at) => state.mark_finished(false, at),
@@ -153,9 +168,42 @@ impl Backend for StoreBackend {
         if changed {
             // Home and Library show the new label on return.
             self.store.save_book_position(&self.id, &state, true)?;
+            if let Some(finish) = Finish::between(&self.id, &old, &state, self.stats.zone()) {
+                self.store.record_finished(&[(finish, self.stats.title().cloned())]);
+            }
         }
         self.cached = Some((state, generation));
         Ok(())
+    }
+    fn stats(&mut self, sittings: &[Sitting]) -> Result<()> {
+        self.stats.write_sessions(sittings)?;
+        let (mut state, generation) = self.take_state();
+        let mut stats = state.stats.take().unwrap_or_default();
+        self.stats.apply(sittings, &mut stats);
+        state.stats = Some(stats);
+        self.store.save_book_record(&self.id, &state)?;
+        self.stats.state_saved(sittings);
+        self.cached = Some((state, generation));
+        if let Err(e) = self.stats.write_derived() {
+            log::warn!("saving the statistics summary: {e:#}");
+        }
+        Ok(())
+    }
+    fn title(&mut self, title: Title) {
+        self.stats.set_title(title);
+    }
+}
+/// Writes statistics, keeping what failed (the latest snapshot of each
+/// sitting) for the next try.
+fn write_stats(backend: &mut impl Backend, failed: &mut Vec<Sitting>, sittings: Vec<Sitting>) {
+    failed.retain(|f| !sittings.iter().any(|s| s.key == f.key));
+    failed.extend(sittings);
+    if failed.is_empty() {
+        return;
+    }
+    match backend.stats(failed) {
+        Ok(()) => failed.clear(),
+        Err(e) => log::warn!("saving reading statistics: {e:#}"),
     }
 }
 fn coalesce(mut c: Command, rx: &mpsc::Receiver<Command>, pending: &mut Option<Command>) -> Command {
@@ -198,6 +246,7 @@ impl Writer {
             .spawn(move || {
                 let mut failed = None;
                 let mut failed_status = None;
+                let mut failed_stats = Vec::new();
                 let mut was_error = false;
                 let mut pending = None;
                 let report = |result: Result<()>, was_error: &mut bool| match &result {
@@ -234,6 +283,7 @@ impl Writer {
                             report(result, &mut was_error);
                         }
                         Command::Flush(done) => {
+                            write_stats(&mut backend, &mut failed_stats, Vec::new());
                             let result = failed
                                 .as_ref()
                                 .map_or(Ok(()), |p| backend.save(p))
@@ -269,7 +319,10 @@ impl Writer {
                                 log::warn!("saving the KOReader position seen: {e:#}");
                             }
                         }
+                        Command::Stats(sittings) => write_stats(&mut backend, &mut failed_stats, sittings),
+                        Command::Title(title) => backend.title(title),
                         Command::Stop => {
+                            write_stats(&mut backend, &mut failed_stats, Vec::new());
                             if let Some(status) = failed_status.take()
                                 && let Err(e) = backend.status(status)
                             {
@@ -302,6 +355,14 @@ impl Writer {
     /// next flush.
     pub fn status(&self, status: Status) {
         let _ = self.tx.send(Command::Status(status));
+    }
+    /// Queues sittings for the reading statistics; nothing waits for them.
+    pub fn stats(&self, sittings: Vec<Sitting>) {
+        let _ = self.tx.send(Command::Stats(sittings));
+    }
+    /// Names the book in the reading statistics.
+    pub fn stats_title(&self, title: Title) {
+        let _ = self.tx.send(Command::Title(title));
     }
     /// Queues the KOReader position dealt with on open; nothing waits for it.
     pub fn save_seen(&self, seen: crate::koreader::Seen) {
@@ -584,6 +645,44 @@ mod tests {
         writer.flush()?;
         let state = store.book(&book.id);
         assert!(!state.finished && !state.rereading && state.status_at == 700 && state.page == 9);
+        Ok(())
+    }
+    #[test]
+    fn statistics_ride_the_fifo_count_once_and_outlive_the_book() -> Result<()> {
+        use crate::stats::{Dated, Day, Totals, store};
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().to_path_buf();
+        let book = crate::library::selection_tests::book(5);
+        let s = Store::at(root.clone());
+        s.select_home_book(&book);
+        let writer = Writer::new(s.clone(), book.id.clone(), Waker::new(|| {}));
+        writer.stats_title(Title { title: "Emma".into(), authors: "Jane Austen".into() });
+        let day = Day::parse("2026-11-24").unwrap();
+        let start = day.start(crate::clock::utc_offset(day.start(0)).unwrap_or(0)) + 3600;
+        let sitting = |secs| Sitting {
+            key: 0,
+            dated: Some(Dated { day, start, end: start + secs, tz_offset_mins: 0 }),
+            totals: Totals { secs, pages: secs / 60, chars: 0, timed_secs: 0 },
+        };
+        // A checkpoint, a page turn, the finished mark and the barrier's
+        // snapshot of the same sitting.
+        writer.stats(vec![sitting(600)]);
+        writer.save(presented(9))?;
+        writer.status(Status::Finished(start + 900));
+        writer.stats(vec![sitting(900)]);
+        writer.flush()?;
+        let state = s.book(&book.id);
+        let stats = state.stats.clone().unwrap();
+        assert_eq!((state.page, state.finished), (9, true), "statistics keep the position and the mark");
+        assert_eq!((stats.read_secs, stats.read_pages, stats.sessions, stats.days_read), (900, 15, 1, 1));
+        assert_eq!(store::read_year(&root, 2026).sessions.iter().map(|s| s.secs).collect::<Vec<_>>(), [900]);
+        drop(writer);
+        // Deleting the book keeps its history, name and finished date.
+        s.remove_book(&book.id)?;
+        assert_eq!(store::read_year(&root, 2026).sessions.len(), 1);
+        let record = &store::read_books(&root).books[&book.id];
+        assert_eq!((record.title.as_str(), record.finished), ("Emma", true));
+        assert_eq!(record.finished_dates, [Day::at(start + 900, crate::clock::utc_offset).unwrap().to_string()]);
         Ok(())
     }
     #[test]

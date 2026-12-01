@@ -230,15 +230,37 @@ impl Zone {
     }
 }
 
+/// The local time zone's offset from UTC at `unix`, in seconds.
+pub fn utc_offset(unix: u64) -> Option<i32> {
+    let t = LocalDateTime::at(unix)?;
+    let local =
+        t.days() * 86_400 + i64::from(t.time.hour) * 3_600 + i64::from(t.time.minute) * 60 + i64::from(t.second);
+    i32::try_from(local - i64::try_from(unix).ok()?).ok()
+}
+
 /// Days since 1970-01-01 for a civil calendar date (Howard Hinnant's
 /// `days_from_civil`).
-fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
+pub(crate) fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
     let (m, d) = (i64::from(month), i64::from(day));
     let y = i64::from(year) - i64::from(m <= 2);
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
     let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
     era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+}
+
+/// The civil date `(year, month, day)` of a count of days since 1970-01-01
+/// (Howard Hinnant's `civil_from_days`).
+pub(crate) fn civil_from_days(days: i64) -> (i32, u8, u8) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u8;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u8;
+    ((yoe + era * 400 + i64::from(month <= 2)) as i32, month, day)
 }
 
 fn days_in_month(year: i32, month: u8) -> u8 {
@@ -307,6 +329,11 @@ mod tests {
         assert_eq!(at(2026, 3, 4, 8, 0).since(now), "on 4 Mar");
         assert_eq!(at(1970, 1, 1, 0, 0).days(), 0);
         assert_eq!(at(2000, 3, 1, 0, 0).days(), 11_017);
+        for days in [-1, 0, 59, 11_016, 11_017, 20_000, 2_932_896] {
+            let (year, month, day) = civil_from_days(days);
+            assert_eq!(days_from_civil(year, month, day), days);
+        }
+        assert_eq!(civil_from_days(11_016), (2000, 2, 29));
         // In days, for KOReader's last save.
         assert_eq!(at(2026, 3, 1, 0, 1).ago(now), "today");
         assert_eq!(at(2026, 2, 28, 23, 59).ago(now), "yesterday");

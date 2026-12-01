@@ -361,7 +361,7 @@ mod tests {
         // Mark finished ends the re-read; Mark unfinished brings it back. Each
         // status change is followed by the background reselection.
         let resume_after = |finished| -> Result<String> {
-            let (changed, error) = store.set_finished(&["11".into()], finished);
+            let (changed, error) = store.set_finished(&["11".into()], finished, &|_| None);
             assert!(error.is_none() && changed.len() == 1);
             store.rebuild_home_summary(&index)?;
             Ok(store.home_summary().unwrap().resume().unwrap().book.id.clone())

@@ -38,6 +38,7 @@ mod platform;
 mod reader;
 mod report;
 mod screens;
+mod stats;
 mod store;
 mod transfer;
 mod ui;

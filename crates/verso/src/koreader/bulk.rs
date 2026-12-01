@@ -15,6 +15,7 @@ use crate::annotations::{self, Annotation, Collection, Kind};
 use crate::library::LibraryIndex;
 use crate::library::collections::{Collections, normalize};
 use crate::platform::Waker;
+use crate::stats::store::Finish;
 use crate::store::{BookState, Store};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -258,12 +259,31 @@ pub fn import(
     progress: &mut dyn FnMut(ImportPhase, usize, usize),
 ) -> Imported {
     let started = Instant::now();
+    let mut finishes = Vec::new();
     let states: Vec<(String, BookState)> = scan
         .entries
         .iter()
-        .filter_map(|e| Some((e.id.clone(), super::import(&store.book(&e.id), &e.sidecar, e.opened).state?)))
+        .filter_map(|e| {
+            let old = store.book(&e.id);
+            let state = super::import(&old, &e.sidecar, e.opened).state?;
+            finishes.extend(Finish::between(&e.id, &old, &state, crate::clock::utc_offset));
+            Some((e.id.clone(), state))
+        })
         .collect();
     let (written, error) = store.save_books(&states, &mut |done, total| progress(ImportPhase::Progress, done, total));
+    // The statistics keep the finished dates of the books written (a prefix).
+    let written_ids: std::collections::HashSet<&str> = states[..written].iter().map(|(id, _)| id.as_str()).collect();
+    let titles: std::collections::HashMap<&str, &crate::library::Book> =
+        index.books.iter().map(|b| (b.id.as_str(), b)).collect();
+    let finishes: Vec<_> = finishes
+        .into_iter()
+        .filter(|f| written_ids.contains(f.id.as_str()))
+        .map(|f| {
+            let title = titles.get(f.id.as_str()).map(|b| crate::stats::Title::of(b));
+            (f, title)
+        })
+        .collect();
+    store.record_finished(&finishes);
     let books_ms = started.elapsed().as_millis();
     let annotations_started = Instant::now();
     let (highlights_written, records_written, highlights_error) =
@@ -685,7 +705,7 @@ mod tests {
         assert_eq!((store.book("1").finished, store.book("1").status_at), (true, day));
 
         // Marked unfinished in Verso: a re-run leaves both alone.
-        let (changed, error) = store.set_finished(&["0".into(), "1".into()], false);
+        let (changed, error) = store.set_finished(&["0".into(), "1".into()], false, &|_| None);
         assert_eq!((changed.len(), error.is_none()), (2, true));
         let again = run_scan(&store, &index, history, None);
         let p = &again.preview;

@@ -2176,7 +2176,7 @@ impl Books {
         ));
     }
     fn mark_books(&mut self, name: &str, ids: &[String], finished: bool, cx: &mut EventCx) {
-        let (changed, error) = self.store.set_finished(ids, finished);
+        let (changed, error) = self.store.set_finished(ids, finished, &|id| self.book(id).map(crate::stats::Title::of));
         let count = changed.len();
         for (id, state) in changed {
             self.set_book_state(id, state);
@@ -4163,6 +4163,11 @@ impl Screen for Books {
         self.persist_navigation();
         if let Some(r) = &mut self.reader {
             r.after_present();
+        }
+    }
+    fn set_covered(&mut self, covered: bool) {
+        if let Some(r) = &mut self.reader {
+            r.set_covered(covered);
         }
     }
     fn take_page_turn(&mut self) -> bool {
