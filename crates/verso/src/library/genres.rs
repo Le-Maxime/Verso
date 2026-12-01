@@ -57,7 +57,7 @@ pub fn merge<'a>(per_subject: impl IntoIterator<Item = &'a [Genre]>) -> Vec<Genr
 
 /// Rules 1 to 5 for one subject: the names it gives, not yet stoplisted.
 fn names(subject: &str) -> Vec<String> {
-    let text = without_bisac(subject);
+    let text = without_empty_brackets(without_bisac(subject));
     let text = trim(&text);
     if text.is_empty() || text.contains("--") {
         return Vec::new();
@@ -79,9 +79,27 @@ fn names(subject: &str) -> Vec<String> {
         .collect()
 }
 
-/// Trims spaces and the separators and brackets a removed code leaves.
+/// Trims spaces and the separators a removed code leaves.
 fn trim(text: &str) -> &str {
-    text.trim_matches(|c: char| c.is_whitespace() || "/-,;:()[]".contains(c))
+    text.trim_matches(|c: char| c.is_whitespace() || "/-,;:".contains(c))
+}
+
+/// `text` without the brackets a removed code leaves with no word inside.
+/// Others stay whole: `Dune (Imaginary place)`.
+fn without_empty_brackets(mut text: String) -> String {
+    for (open, close) in [('(', ')'), ('[', ']')] {
+        let mut from = 0;
+        while let Some(start) = text[from..].find(open).map(|i| from + i) {
+            let Some(end) = text[start..].find(close).map(|i| start + i) else { break };
+            if text[start..end].contains(char::is_alphanumeric) {
+                from = start + 1;
+            } else {
+                text.replace_range(start..=end, "");
+                from = start;
+            }
+        }
+    }
+    text
 }
 
 /// `text` without BISAC codes: three capitals and six digits, as a word.
@@ -230,6 +248,8 @@ const ALIASES: &[(&str, &str)] = &[
     ("horror fiction", "Horror"),
     ("horror tales", "Horror"),
     ("horror stories", "Horror"),
+    ("horror tales; american", "Horror"),
+    ("horror & ghost stories", "Horror"),
     ("sci-fi", "Science Fiction"),
     ("scifi", "Science Fiction"),
     ("sf", "Science Fiction"),
@@ -310,6 +330,11 @@ const STOP: &[&str] = &[
     "other",
     "misc",
     "miscellaneou",
+    "juvenile fiction",
+    "general & literary fiction",
+    "media tie-in",
+    "no data",
+    "on-the-nook",
 ];
 
 #[cfg(test)]
@@ -329,6 +354,7 @@ mod tests {
             (&["FIC009030"], &[]),
             (&["FIC015000 Fiction / Horror"], &["Horror"]),
             (&["Fantasy (FIC009000)"], &["Fantasy"]),
+            (&["Fantasy [FIC009000, FIC002000]", "Dune (Imaginary place)"], &["Fantasy", "Dune (Imaginary place)"]),
             // 2. Category paths: the second level under Fiction, else the first.
             (&["Fiction / Fantasy / Epic"], &["Fantasy"]),
             (&["Fiction / Fantasy / Epic, Fiction / Romance / General"], &["Fantasy", "Romance"]),

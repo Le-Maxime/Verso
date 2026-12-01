@@ -13,7 +13,9 @@
 //!   its most common sort name (`file-as`, or a name written "Last, First"),
 //!   else its most common name, ordered by the surname. Records read before
 //!   `creators` existed count their `authors` string as one creator. Books
-//!   without one are in **Unknown author**, last.
+//!   without one (calibre's `Unknown` included) are in **Unknown author**,
+//!   last. A `file-as` that may be another author's (calibre's joint or copied
+//!   sort names) is used only for the name it spells.
 //! - **Series** meet on the folded series name and show its most common
 //!   spelling; their books are in series order.
 //! - **Genres** come from `genres::subject`, folded once per distinct
@@ -29,6 +31,9 @@ use super::genres;
 use super::search::fold;
 use super::sort::{Natural, Position, parse_number};
 use super::{Book, LibraryIndex};
+
+/// calibre's placeholder for a missing author or sort name.
+const CALIBRE_UNKNOWN: &str = "unknown";
 
 /// What an author without a name is listed as.
 pub const UNKNOWN_AUTHOR: &str = "Unknown author";
@@ -301,7 +306,10 @@ impl Groups {
         let mut author_keys: HashMap<&str, String> = HashMap::new();
         for &i in &members {
             let mut seen: Vec<String> = Vec::new();
-            for (name, sort) in creators(&books[i]) {
+            let creators = creators(&books[i]);
+            let alone = creators.len() == 1;
+            for (name, sort) in creators {
+                let sort = own_sort(name, sort, alone);
                 let key = author_keys.entry(name).or_insert_with(|| author_key(name)).clone();
                 if key.is_empty() || seen.contains(&key) {
                     continue;
@@ -379,15 +387,43 @@ fn sort_groups(groups: &mut [Group]) {
 }
 
 /// A book's authors as (name, sort name). A record from before `creators`
-/// counts its `authors` string as one creator.
+/// counts its `authors` string as one creator. calibre writes `Unknown` for
+/// an author it doesn't have, and some tools end a name with `;`.
 fn creators(book: &Book) -> Vec<(&str, &str)> {
     let m = &book.metadata;
-    if m.creators.is_empty() {
-        let authors = m.authors.trim();
-        if authors.is_empty() { Vec::new() } else { vec![(authors, m.author_sort.trim())] }
+    let mut creators = if m.creators.is_empty() {
+        vec![(m.authors.as_str(), m.author_sort.as_str())]
     } else {
-        m.creators.iter().map(|c| (c.name.trim(), c.sort.trim())).collect()
+        m.creators.iter().map(|c| (c.name.as_str(), c.sort.as_str())).collect()
+    };
+    for (name, sort) in &mut creators {
+        *name = name.trim().trim_end_matches(';').trim_end();
+        *sort = sort.trim();
     }
+    creators.retain(|(name, _)| !name.is_empty() && !name.eq_ignore_ascii_case(CALIBRE_UNKNOWN));
+    creators
+}
+
+/// The part of the `file-as` `sort` that belongs to `name`, else nothing.
+/// calibre gives co-authors the book's joint sort name (`A, B & C, D`) or the
+/// first author's, which must not rename them. A book's only author keeps any
+/// single sort name, as it may be spelled another way (a transliteration);
+/// otherwise a part must have the name's words.
+fn own_sort<'a>(name: &str, sort: &'a str, alone: bool) -> &'a str {
+    if sort.eq_ignore_ascii_case(CALIBRE_UNKNOWN) {
+        return "";
+    }
+    if alone && !sort.contains(" & ") {
+        return sort;
+    }
+    let words = |text: &str| {
+        let text = fold(text).replace(['.', ','], " ");
+        let mut words: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+        words.sort_unstable();
+        words
+    };
+    let name = words(name);
+    sort.split(" & ").map(str::trim).find(|part| words(part) == name).unwrap_or_default()
 }
 
 /// The folded name in "First Last" order, without full stops, so
@@ -559,6 +595,28 @@ mod tests {
         assert_eq!(names(&groups.authors), ["Gaiman, Neil", "Le Guin, Ursula K.", "Terry Pratchett", UNKNOWN_AUTHOR]);
         let books: Vec<Vec<usize>> = groups.authors.iter().map(|g| g.books.clone()).collect();
         assert_eq!(books, [vec![3], vec![0, 1, 2], vec![3, 5], vec![4]]);
+    }
+
+    #[test]
+    fn calibres_joint_copied_and_unknown_sort_names_rename_nobody() {
+        let joint = "King, Stephen & King, Owen";
+        let (_, groups) = library(&[
+            (&[("Stephen King", joint), ("Owen King", joint)], "", "", &[]),
+            (&[("Yochai Benkler", "Benkler, Yochai"), ("Robert Faris", "Benkler, Yochai")], "", "", &[]),
+            (&[("Gwynne, John;", "Unknown")], "", "", &[]),
+            (&[("Фёдор Достоевский", "Dostoevsky, Fyodor")], "", "", &[]),
+            (&[("Unknown", "")], "", "", &[]),
+        ]);
+        let expected = [
+            "Benkler, Yochai",
+            "Dostoevsky, Fyodor",
+            "Robert Faris",
+            "Gwynne, John",
+            "King, Owen",
+            "King, Stephen",
+            UNKNOWN_AUTHOR,
+        ];
+        assert_eq!(names(&groups.authors), expected);
     }
 
     #[test]
