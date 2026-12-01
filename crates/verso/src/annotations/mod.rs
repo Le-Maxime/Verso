@@ -240,25 +240,36 @@ impl Collection {
     pub fn commit(&self, store: &Store, book: &str) -> Result<()> {
         // Validate the existing committed set before any mutation. Incompatible
         // records are recoverable errors, never silently replaced.
-        let (_, disk_bytes) = Self::load_with_bytes(store, book)?;
-        self.commit_records(store, book, &self.records, &disk_bytes)
+        let (_, mut disk_bytes) = Self::load_with_bytes(store, book)?;
+        self.commit_known(store, book, &mut disk_bytes)
+    }
+    /// `commit` against `known`, the record files validated by the load and
+    /// the commits since, which it adds to: the book's worker reads only the
+    /// files of records new since then.
+    fn commit_known(&self, store: &Store, book: &str, known: &mut HashMap<String, Vec<u8>>) -> Result<()> {
+        let checked = self.commit_records(store, book, &self.records, known)?;
+        known.extend(checked);
+        Ok(())
     }
     /// Commits only `self.records[start..]` and swaps the manifest. Used by
     /// bulk import right after `Collection::load` already validated the
     /// existing on-disk set and no reader has the book open.
     pub(crate) fn commit_from(&self, store: &Store, book: &str, start: usize) -> Result<()> {
-        self.commit_records(store, book, &self.records[start..], &HashMap::new())
+        self.commit_records(store, book, &self.records[start..], &HashMap::new()).map(drop)
     }
+    /// Returns the records it checked or wrote that weren't in `disk_bytes`,
+    /// with their bytes.
     fn commit_records(
         &self,
         store: &Store,
         book: &str,
         records: &[Annotation],
         disk_bytes: &HashMap<String, Vec<u8>>,
-    ) -> Result<()> {
+    ) -> Result<Vec<(String, Vec<u8>)>> {
         let manifest = manifest_path(store, book)?;
         let dir = store.annotation_dir();
         let mut to_write: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut on_disk: Vec<(String, Vec<u8>)> = Vec::new();
         let mut queued: HashMap<&str, usize> = HashMap::new();
         for a in records {
             ensure!(valid_id(&a.id), "invalid annotation ID");
@@ -275,6 +286,7 @@ impl Collection {
             match std::fs::read(dir.join(&name)) {
                 Ok(existing) => {
                     ensure!(existing == bytes, "annotation ID collision; existing record preserved");
+                    on_disk.push((a.id.clone(), bytes));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     queued.insert(a.id.as_str(), to_write.len());
@@ -286,7 +298,9 @@ impl Collection {
         if let (_, Some((_, err))) = atomic_batch(&dir, &to_write) {
             return Err(err);
         }
-        atomic(&manifest, &self.manifest)
+        atomic(&manifest, &self.manifest)?;
+        let written = to_write.into_iter().map(|(name, bytes)| (name.trim_end_matches(".json").to_owned(), bytes));
+        Ok(on_disk.into_iter().chain(written).collect())
     }
 }
 
@@ -481,6 +495,18 @@ mod tests {
         loaded.commit_from(&store, "book", start)?;
         assert_eq!(Collection::load(&store, "book")?.records.len(), 7);
         assert!(tmp_files().is_empty());
+
+        // The book's worker checks the records it loaded against their bytes
+        // then: a commit reads only the files of new records.
+        let (mut c, mut known) = Collection::load_with_bytes(&store, "book")?;
+        let one = store.annotation_dir().join("one.json");
+        let bytes = std::fs::read(&one)?;
+        std::fs::write(&one, b"{unread")?;
+        c.add(record("six"));
+        c.commit_known(&store, "book", &mut known)?;
+        assert!(known.contains_key("six"), "known for the next commit");
+        std::fs::write(&one, bytes)?;
+        assert_eq!(Collection::load(&store, "book")?.records.len(), 8);
         Ok(())
     }
     #[test]

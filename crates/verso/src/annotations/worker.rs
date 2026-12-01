@@ -80,23 +80,30 @@ impl Worker {
                         }
                         hash.update(&buffer[..n]);
                     }
-                    Ok((Collection::load(&store, &b.annotation_id)?, format!("{:x}", hash.finalize())))
+                    let (collection, known) = Collection::load_with_bytes(&store, &b.annotation_id)?;
+                    Ok(((collection, format!("{:x}", hash.finalize())), known))
                 })()
                 .map_err(|e| format!("{e:#}"));
+                // The record files validated so far: commits check only new ones.
+                // A failed load leaves none, and the first commit reads them all.
+                let (loaded, mut known) = match loaded {
+                    Ok((loaded, known)) => (Ok(loaded), Some(known)),
+                    Err(e) => (Err(e), None),
+                };
                 if let Ok((_, fingerprint)) = &loaded {
                     b.fingerprint = fingerprint.clone();
                 }
                 send(Reply::Loaded(loaded));
+                let mut commit = |c: &Collection| match &mut known {
+                    Some(known) => c.commit_known(&store, &b.annotation_id, known),
+                    None => c.commit(&store, &b.annotation_id),
+                };
                 let mut pending: Option<Collection> = None;
                 for command in commands {
                     match command {
                         Command::Save(c) => {
                             pending = Some(c);
-                            let result = pending
-                                .as_ref()
-                                .unwrap()
-                                .commit(&store, &b.annotation_id)
-                                .map_err(|e| format!("{e:#}"));
+                            let result = commit(pending.as_ref().unwrap()).map_err(|e| format!("{e:#}"));
                             if result.is_ok() {
                                 pending = None;
                             }
@@ -110,11 +117,8 @@ impl Worker {
                             .map_err(|e| format!("{e:#}")),
                         )),
                         Command::Flush(ack) => {
-                            let result = pending
-                                .as_ref()
-                                .map(|c| c.commit(&store, &b.annotation_id))
-                                .unwrap_or(Ok(()))
-                                .map_err(|e| format!("{e:#}"));
+                            let result =
+                                pending.as_ref().map(&mut commit).unwrap_or(Ok(())).map_err(|e| format!("{e:#}"));
                             if result.is_ok() && pending.take().is_some() {
                                 // A snapshot is pending only after a reported
                                 // failure. Report its retry in reply order so the
