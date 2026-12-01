@@ -1,4 +1,4 @@
-//! Browse by: Library's Folders, Authors, Series and Genres views. A view
+//! Browse by: Library's Folders, Authors, Series, Genres and Status views. A view
 //! other than Folders lists the worker's `Groups` as virtual folders
 //! (`GroupTile`s, ahead of any books in the grid, where folders go in
 //! Folders) and is browsed like folders: back, path, pages, Sort, Search in
@@ -8,8 +8,14 @@
 //! keys; `group_pages` keep each one's page. Group order is the groups'
 //! own (by name); Sort orders books inside a group, except inside a series,
 //! which is always in series order.
+//!
+//! Status groups are built here from `states` once every book's state is
+//! loaded: a large library asks the worker for them (a warm-up for the Status
+//! view), a few missing ones are read here. Until then the view shows the
+//! loading message. A state change drops them, so a book marked finished
+//! moves at the next refresh.
 use super::*;
-use crate::library::groups::{Browse, Group, Groups};
+use crate::library::groups::{self, Group, ReadingStatus};
 
 /// A view name's letters at most, in the button's style (Inter SemiBold,
 /// `small`): its slot is sized without text measurement, which layout
@@ -69,12 +75,66 @@ impl Books {
         self.groups = Some(groups.clone());
         groups
     }
+    /// The groups of the view shown; None while Status waits for states.
+    pub(super) fn view_groups(&mut self) -> Option<Arc<Groups>> {
+        if self.navigation.browse == Browse::Status { self.status_groups() } else { Some(self.groups()) }
+    }
+    /// The groups of the view shown, if built already.
+    fn built_groups(&self) -> Option<&Arc<Groups>> {
+        if self.navigation.browse == Browse::Status { self.status_groups.as_ref() } else { self.groups.as_ref() }
+    }
+    /// Status is waiting for reading states.
+    pub(super) fn status_waiting(&self) -> bool {
+        self.navigation.browse == Browse::Status && self.status_groups.is_none()
+    }
+    /// The Status groups, once every book's state is loaded. Asks the worker
+    /// for them when many are missing; reads a few missing ones here.
+    fn status_groups(&mut self) -> Option<Arc<Groups>> {
+        if let Some(groups) = &self.status_groups {
+            return Some(groups.clone());
+        }
+        let members = groups::members(&self.collections);
+        let books = &self.index.books;
+        let missing: Vec<Book> = if self.states_loaded {
+            Vec::new()
+        } else {
+            members.iter().map(|&i| &books[i]).filter(|b| !self.states.contains_key(&b.id)).cloned().collect()
+        };
+        if missing.len() > LISTED_STATES {
+            if self.status_states_seq != Some(self.warm_seq) {
+                self.warm_seq = self.warm_seq.wrapping_add(1);
+                self.status_states_seq = Some(self.warm_seq);
+                log::info!("status: {} reading states to load", missing.len());
+                self.library.warm(WarmRequest {
+                    seq: self.warm_seq,
+                    navigation: self.navigation.clone(),
+                    per_page: 0,
+                    folder_preview: FolderPreview::Icon,
+                    need_states: true,
+                    known_ranks: None,
+                    sort: self.sort,
+                });
+            }
+            return None;
+        }
+        load_states(&self.store, &mut self.states, &mut self.states_loaded, &missing);
+        let started = std::time::Instant::now();
+        let default = BookState::default();
+        let states = &self.states;
+        let status =
+            Groups::status(&members, |i| ReadingStatus::of(states.get(&self.index.books[i].id).unwrap_or(&default)));
+        log::debug!("status groups built in {:?}", started.elapsed());
+        self.previews.forget_groups(Browse::Status.label());
+        let groups = Arc::new(Groups { status, ..Groups::default() });
+        self.status_groups = Some(groups.clone());
+        Some(groups)
+    }
     /// Tiles and books of the current location in a view of groups.
     pub(super) fn group_view(&mut self) -> GroupView {
-        let groups = self.groups();
+        let empty = GroupView { tiles: Vec::new(), books: Vec::new(), in_series: false };
+        let Some(groups) = self.view_groups() else { return empty };
         let nav = &self.navigation;
         let browse = nav.browse;
-        let empty = GroupView { tiles: Vec::new(), books: Vec::new(), in_series: false };
         let Some(key) = &nav.group else {
             let tiles = groups.view(browse).iter().map(|g| GroupTile::new(browse, &g.key, None, g)).collect();
             return GroupView { tiles, ..empty };
@@ -98,13 +158,14 @@ impl Books {
             && self.navigation.group.is_some()
             && (self.navigation.series.is_some() || self.navigation.browse == Browse::Series)
     }
-    /// A group or series that a rescan removed falls back: a series to its
-    /// group, a group to its view's top.
+    /// A group or series that a rescan (or for Status, a state change)
+    /// removed falls back: a series to its group, a group to its view's top.
     pub(super) fn restore_group(&mut self) {
         if !self.in_groups() || self.navigation.group.is_none() {
             return;
         }
-        let groups = self.groups();
+        // Status keeps its place until the states are in.
+        let Some(groups) = self.view_groups() else { return };
         let nav = &mut self.navigation;
         let key = nav.group.as_deref().unwrap_or_default();
         if groups.find(nav.browse, key, None).is_none() {
@@ -118,7 +179,7 @@ impl Books {
     pub(super) fn breadcrumb(&self) -> Vec<String> {
         let nav = &self.navigation;
         let mut parts = vec![nav.browse.label().to_owned()];
-        if let (Some(groups), Some(key)) = (&self.groups, &nav.group) {
+        if let (Some(groups), Some(key)) = (self.built_groups(), &nav.group) {
             parts.extend(groups.find(nav.browse, key, None).map(|g| g.name.clone()));
             if let Some(series) = &nav.series {
                 parts.extend(groups.find(nav.browse, key, Some(series)).map(|s| s.name.clone()));
@@ -128,6 +189,9 @@ impl Books {
     }
     /// The header's second line in a view of groups.
     pub(super) fn group_subtitle(&self) -> String {
+        if self.status_waiting() {
+            return "Loading reading states…".into();
+        }
         if self.navigation.group.is_none() {
             return if self.tiles.is_empty() && self.scanning {
                 "Scanning…".into()
@@ -145,6 +209,9 @@ impl Books {
     pub(super) fn groups_empty_message(&self) -> String {
         if self.scanning {
             return "Finding books…".into();
+        }
+        if self.status_waiting() {
+            return "Loading reading states…".into();
         }
         match (self.navigation.browse, self.navigation.group.is_some()) {
             (_, true) => "This group is empty".into(),

@@ -2,7 +2,8 @@
 //! The library worker builds them beside [`Collections`] once per index
 //! revision and ships them in `worker::Snapshot`, so the screen never folds or
 //! parses names while drawing. Status groups need reading states, which live
-//! in the screen, so they aren't built here.
+//! in the screen: it builds them with [`Groups::status`] once every state is
+//! loaded, and again when one changes.
 //!
 //! Each view is a list of [`Group`]s in name order. Only books in
 //! [`Collections`] (available, beneath a library folder) are grouped.
@@ -42,15 +43,17 @@ pub enum Browse {
     Authors,
     Series,
     Genres,
+    Status,
 }
 impl Browse {
-    pub const ALL: [Browse; 4] = [Browse::Folders, Browse::Authors, Browse::Series, Browse::Genres];
+    pub const ALL: [Browse; 5] = [Browse::Folders, Browse::Authors, Browse::Series, Browse::Genres, Browse::Status];
     pub fn label(self) -> &'static str {
         match self {
             Browse::Folders => "Folders",
             Browse::Authors => "Authors",
             Browse::Series => "Series",
             Browse::Genres => "Genres",
+            Browse::Status => "Status",
         }
     }
     /// `count` groups of this view: `3 authors`, `1 series`.
@@ -60,6 +63,7 @@ impl Browse {
             Browse::Authors => ("author", "authors"),
             Browse::Series => ("series", "series"),
             Browse::Genres => ("genre", "genres"),
+            Browse::Status => ("group", "groups"),
         };
         format!("{count} {}", if count == 1 { one } else { many })
     }
@@ -93,6 +97,53 @@ pub struct Groups {
     pub authors: Vec<Group>,
     pub series: Vec<Group>,
     pub genres: Vec<Group>,
+    /// Filled only by the screen, from reading states.
+    pub status: Vec<Group>,
+}
+
+/// Where a book stands, for the Status view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadingStatus {
+    Reading,
+    Unread,
+    Finished,
+}
+impl ReadingStatus {
+    /// In the view's order.
+    pub const ALL: [ReadingStatus; 3] = [ReadingStatus::Reading, ReadingStatus::Unread, ReadingStatus::Finished];
+    /// Reading: opened and not finished, or re-read; Unread: never opened.
+    pub fn of(state: &crate::store::BookState) -> Self {
+        if state.done() {
+            ReadingStatus::Finished
+        } else if state.finished || !state.position.0.is_empty() || state.last_opened > 0 {
+            ReadingStatus::Reading
+        } else {
+            ReadingStatus::Unread
+        }
+    }
+    fn key(self) -> &'static str {
+        match self {
+            ReadingStatus::Reading => "reading",
+            ReadingStatus::Unread => "unread",
+            ReadingStatus::Finished => "finished",
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            ReadingStatus::Reading => "Reading",
+            ReadingStatus::Unread => "Unread",
+            ReadingStatus::Finished => "Finished",
+        }
+    }
+}
+
+/// The books [`Groups`] covers, as index positions in index order: those in
+/// [`Collections`].
+pub fn members(collections: &Collections) -> Vec<usize> {
+    let mut members: Vec<usize> = collections.folders.values().flat_map(|f| &f.indices).copied().collect();
+    members.sort_unstable();
+    members.dedup();
+    members
 }
 
 /// Counts spellings, to show the most common one.
@@ -150,6 +201,7 @@ impl Groups {
             Browse::Authors => &self.authors,
             Browse::Series => &self.series,
             Browse::Genres => &self.genres,
+            Browse::Status => &self.status,
         }
     }
     /// The group `key` of `browse`, or its series sub-folder `series`.
@@ -160,10 +212,28 @@ impl Groups {
             None => Some(group),
         }
     }
+    /// The Status groups of `members` (see [`members`]), in the view's order,
+    /// leaving out empty ones; books in index order.
+    pub fn status(members: &[usize], mut status_of: impl FnMut(usize) -> ReadingStatus) -> Vec<Group> {
+        let mut books: [Vec<usize>; 3] = Default::default();
+        for &i in members {
+            books[status_of(i) as usize].push(i);
+        }
+        ReadingStatus::ALL
+            .into_iter()
+            .zip(books)
+            .filter(|(_, books)| !books.is_empty())
+            .map(|(status, books)| Group {
+                key: status.key().to_owned(),
+                name: status.name().to_owned(),
+                order: Natural::default(),
+                books,
+                series: Vec::new(),
+            })
+            .collect()
+    }
     pub fn build(index: &LibraryIndex, collections: &Collections) -> Self {
-        let mut members: Vec<usize> = collections.folders.values().flat_map(|f| &f.indices).copied().collect();
-        members.sort_unstable();
-        members.dedup();
+        let members = members(collections);
         let books = &index.books;
 
         // Series first: authors and genres reuse their names and order.
@@ -300,7 +370,7 @@ impl Groups {
             .collect();
         sort_groups(&mut genre_groups);
 
-        Self { authors, series: series_groups, genres: genre_groups }
+        Self { authors, series: series_groups, genres: genre_groups, status: Vec::new() }
     }
 }
 
@@ -528,5 +598,26 @@ mod tests {
         ]);
         assert_eq!(names(&groups.genres), ["Horror"]);
         assert_eq!(groups.genres[0].books, [0, 1]);
+    }
+
+    #[test]
+    fn each_reading_state_lands_in_its_status_group() {
+        use crate::store::BookState;
+        let opened =
+            BookState { position: crate::document::Position("p".into()), last_opened: 5, ..Default::default() };
+        let finished = BookState { finished: true, ..opened.clone() };
+        let states = [
+            BookState::default(),
+            opened.clone(),
+            finished.clone(),
+            BookState { rereading: true, ..finished.clone() },
+            BookState { finished: true, ..Default::default() },
+            BookState { last_opened: 3, ..Default::default() },
+        ];
+        let groups = Groups::status(&[0, 1, 2, 3, 4, 5], |i| ReadingStatus::of(&states[i]));
+        let shown: Vec<(&str, &[usize])> = groups.iter().map(|g| (g.name.as_str(), g.books.as_slice())).collect();
+        let expected: [(&str, &[usize]); 3] = [("Reading", &[1, 3, 5]), ("Unread", &[0]), ("Finished", &[2, 4])];
+        assert_eq!(shown, expected, "re-reading is Reading; marked finished unopened is Finished");
+        assert_eq!(names(&Groups::status(&[0], |_| ReadingStatus::Unread)), ["Unread"], "empty groups left out");
     }
 }

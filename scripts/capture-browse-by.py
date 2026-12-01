@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Browse by captures, portrait: the Authors top level in Tiles and List, one
-author with a series sub-folder, the Genres top level and the Browse by menu.
+author with a series sub-folder, the Genres and Status top levels and the
+Browse by menu.
 
 Builds original text-only EPUBs with messy genre tags; no third-party
 content. Run `cargo build` first. Output and disposable state stay under
@@ -66,5 +67,6 @@ if __name__ == '__main__':
     capture('authors-list', {'browse': 'authors'}, view='list')
     capture('author-series', {'browse': 'authors', 'group': 'mara ellison'})
     capture('genres', {'browse': 'genres'})
+    capture('status', {'browse': 'status'})
     capture('browse-menu', {'browse': 'authors'}, sim.tap(browse_center(SIZE, DPI)))
     print('captured', sorted(p.name for p in OUT.glob('*.png')))

@@ -2,7 +2,7 @@
 //! separately: status is small and always delivered, while an index is cloned,
 //! published and saved only after its content actually changed.
 use super::collections::{self, Collections, Navigation};
-use super::groups::Groups;
+use super::groups::{self, Browse, Groups};
 use super::home::Summary;
 use super::previews;
 use super::sort::{self, Sort};
@@ -890,6 +890,28 @@ impl Background {
             return;
         }
         let collections = hierarchy(&mut self.collections, &self.index, &self.roots);
+        if request.navigation.browse == Browse::Status {
+            // Status needs every book's reading state, and prepares no page.
+            let members = groups::members(&collections);
+            let Some((loaded, complete, reads, listed)) =
+                load_warm_states(&self.store, &self.index.books, &members, &cancelled)
+            else {
+                return;
+            };
+            self.channel.warm(WarmResult {
+                seq: request.seq,
+                page: 0,
+                total_items: 0,
+                tiles: Vec::new(),
+                states: Some(loaded),
+                states_complete: complete,
+                opened_ranks: None,
+                reads,
+                listed,
+                elapsed: started.elapsed(),
+            });
+            return;
+        }
         let mut navigation = request.navigation;
         navigation.folder = collections.restore_for(navigation.folder.as_deref(), &self.roots);
         let folders = collections.children(navigation.folder.as_deref());

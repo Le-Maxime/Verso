@@ -13,7 +13,7 @@ use crate::library::{
     self, Book, Cover, LibraryIndex, PathChange,
     collections::{self, Collections, Navigation},
     covers, files,
-    groups::Groups,
+    groups::{Browse, Groups},
     home::Summary,
     previews::Previews,
     search::{self, Scope, SearchCache},
@@ -220,6 +220,12 @@ pub struct Books {
     /// The worker's groups for `index` (see `use_collections`); built
     /// here when needed if it couldn't send them.
     groups: Option<Arc<Groups>>,
+    /// The Status view's groups, built here from `states`; dropped when a
+    /// state or the index changes.
+    status_groups: Option<Arc<Groups>>,
+    /// The warm-up that asks the worker for every reading state, for Status,
+    /// by its `warm_seq`; None when none is under way.
+    status_states_seq: Option<u64>,
     /// Groups or series sub-folders shown in a view of groups, where
     /// `folders` go in Folders.
     tiles: Vec<GroupTile>,
@@ -449,6 +455,8 @@ impl Books {
             sort_keys: sort::Keys::default(),
             folders: Vec::new(),
             groups: None,
+            status_groups: None,
+            status_states_seq: None,
             tiles: Vec::new(),
             navigation,
             navigation_unsaved: false,
@@ -727,6 +735,14 @@ impl Books {
         } else {
             Vec::new()
         };
+        if in_groups && self.navigation.browse == Browse::Status {
+            // A state change can empty the open group.
+            let place = self.navigation.group_place();
+            self.restore_group();
+            if self.navigation.group_place() != place {
+                self.pager.page = self.navigation.page();
+            }
+        }
         let group_view = in_groups.then(|| self.group_view());
         let ranks = self.sort_ranks();
         let folder = self.navigation.folder.as_ref().and_then(|p| self.collections.folders.get(p));
@@ -1030,6 +1046,7 @@ impl Books {
     fn rebuild_collections(&mut self) {
         self.collections = Arc::new(Collections::from_index(&self.index, &self.roots));
         self.groups = None;
+        self.index_states_changed();
         self.previews.index_changed();
         self.sort_keys.clear();
     }
@@ -1046,6 +1063,7 @@ impl Books {
             Some((roots, collections)) if roots == self.roots && !replayed => {
                 self.collections = collections;
                 self.groups = groups;
+                self.index_states_changed();
                 self.previews.index_changed();
                 self.sort_keys.clear();
                 true
@@ -1805,10 +1823,18 @@ impl Books {
     fn set_book_state(&mut self, id: String, state: BookState) {
         self.warm_touched.insert(id.clone());
         self.states.insert(id, state);
+        self.status_groups = None;
     }
     pub(super) fn remove_book_state(&mut self, id: &str) {
         self.warm_touched.insert(id.to_owned());
         self.states.remove(id);
+        self.status_groups = None;
+    }
+    /// The index changed: Status groups are rebuilt, and a warm-up for
+    /// their states, which a scan may have cancelled, asked again.
+    fn index_states_changed(&mut self) {
+        self.status_groups = None;
+        self.status_states_seq = None;
     }
     /// When Home should prepare the library's first page: once the worker's
     /// index is in (preparing never reads it here), the scan is done and
@@ -1862,6 +1888,7 @@ impl Books {
                     self.states.insert(id, state);
                 }
             }
+            self.status_groups = None;
             if warm.states_complete {
                 self.states_loaded = true;
             }
@@ -2069,6 +2096,7 @@ impl Books {
         self.bulk_saves_seen = saves;
         self.states.clear();
         self.states_loaded = false;
+        self.index_states_changed();
         self.warm_seq = self.warm_seq.wrapping_add(1);
         self.warm_due = true;
         self.previews.forget_order();
@@ -4055,7 +4083,13 @@ impl Screen for Books {
             }
         }
         if let Some(warm) = self.library.take_warm() {
+            let waiting = self.status_waiting();
             self.apply_warm(warm, cx.theme);
+            if waiting && self.reader.is_none() && !self.is_home() {
+                let old_grid = self.grid.rect();
+                self.refresh(cx.theme);
+                self.refresh_grid(cx, old_grid);
+            }
         }
         let repaired = self.library.take_repaired();
         if !repaired.is_empty() {
@@ -8183,6 +8217,38 @@ mod tests {
         let books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
         assert_eq!(books.navigation.browse, library::groups::Browse::Authors);
         assert_eq!(names(&books), ["Hobb, Robin", "Ann Leckie"], "the saved index still has her");
+        drop(books);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn status_waits_for_states_then_follows_marking_finished() -> anyhow::Result<()> {
+        // 36 books: more states than are read on the UI thread.
+        let (store, root) = warm_fixture("status", 0)?;
+        let reading =
+            BookState { position: crate::document::Position("p".into()), last_opened: 5, ..Default::default() };
+        store.save_book("0", &reading)?;
+        store.save_book("1", &BookState { finished: true, ..reading })?;
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1272, 1696);
+        let mut books = browsing_books_live(&t, screen, Rc::new(Worker::stub()), store);
+        wait_while(&mut books, &t, screen, |b| b.scanning);
+        let shown = |b: &Books| b.tiles.iter().map(|t| (t.name.clone(), t.books.len())).collect::<Vec<_>>();
+        with_cx(&t, screen, |cx| books.set_browse(Browse::Status, cx));
+        assert!(books.status_waiting() && books.tiles.is_empty());
+        assert_eq!(books.groups_empty_message(), "Loading reading states…");
+        wait_while(&mut books, &t, screen, |b| b.status_waiting());
+        assert_eq!(shown(&books), [("Reading".into(), 1), ("Unread".into(), 34), ("Finished".into(), 1)]);
+
+        with_cx(&t, screen, |cx| {
+            books.open_group(Some("reading".into()), None, cx);
+            assert_eq!(books.books.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["0"]);
+            // Marked finished, the book moves and its emptied group goes.
+            books.mark_books("Reading", &["0".into()], true, cx);
+        });
+        assert!(books.is_top_level());
+        assert_eq!(shown(&books), [("Unread".into(), 34), ("Finished".into(), 2)]);
         drop(books);
         std::fs::remove_dir_all(root)?;
         Ok(())

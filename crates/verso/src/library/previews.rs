@@ -235,6 +235,11 @@ impl Previews {
             }
         }
     }
+    /// The groups of `view` (a `Browse` label) changed: the Status view's
+    /// follow reading states, which leave the index as it is.
+    pub fn forget_groups(&mut self, view: &str) {
+        self.group_picks.retain(|place, _| place.split('\u{1f}').next() != Some(view));
+    }
     pub fn get_group(&self, place: &str) -> Option<&[usize]> {
         self.group_picks.get(place).map(Vec::as_slice)
     }
