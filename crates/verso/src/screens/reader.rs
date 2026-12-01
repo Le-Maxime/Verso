@@ -1671,16 +1671,43 @@ impl Reader {
         }
         result.map_err(|e| anyhow::anyhow!("Couldn't save your place: {e:#}"))
     }
-    pub fn close(&mut self) -> anyhow::Result<()> {
-        self.selection.clear();
-        self.flush_text_settings()?;
-        self.annotations.flush()?;
-        self.stop_reading();
-        self.flush_position()?;
-        self.save_seed();
+    /// Sleep, close and quit: drops what is under way over the page, so no
+    /// reply lands on a reader that has stopped.
+    fn stop_pending(&mut self) {
+        self.batching = false;
+        self.pending_turn = false;
+        self.extension = None;
+        self.annotations.cancel_import();
+        self.selection.sleep();
+        self.search.cancel(&self.worker);
+        self.highlight = None;
+        self.highlight_pending = None;
+        self.link_pending = None;
         if let Some(worker) = &self.dictionary {
-            worker.flush()?;
+            worker.cancel();
         }
+    }
+    /// Sleep, close and quit: writes everything still pending, keeping what
+    /// was set on the layout screen. Every step runs even when one before it
+    /// fails (a settings error mustn't lose the place); the first error wins.
+    fn save_all(&mut self) -> anyhow::Result<()> {
+        self.leave_layout();
+        let settings = self.flush_text_settings();
+        let annotations = self.annotations.flush();
+        self.stop_reading();
+        let position = self.flush_position();
+        self.save_seed();
+        settings.and(annotations).and(position)
+    }
+    /// Close and quit also write the dictionary preferences; sleep doesn't wait for them.
+    fn save_all_and_dictionary(&mut self) -> anyhow::Result<()> {
+        let saved = self.save_all();
+        let dictionary = self.dictionary.as_ref().map_or(Ok(()), |w| w.flush());
+        saved.and(dictionary)
+    }
+    pub fn close(&mut self) -> anyhow::Result<()> {
+        self.stop_pending();
+        self.save_all_and_dictionary()?;
         // The page buffers go before the book thread trims the heap on Close.
         self.shown = None;
         self.cache.reset(self.cache.generation);
@@ -2720,25 +2747,11 @@ impl Screen for Reader {
         }
     }
     fn on_sleep(&mut self) {
-        self.batching = false;
-        self.pending_turn = false;
-        self.extension = None;
-        self.annotations.cancel_import();
-        self.selection.sleep();
-        self.search.cancel(&self.worker);
-        self.highlight = None;
-        self.highlight_pending = None;
-        self.link_pending = None;
-        if let Some(worker) = &self.dictionary {
-            worker.cancel();
+        self.stop_pending();
+        // Failures stay pending and show after wake; the log keeps them too.
+        if let Err(e) = self.save_all() {
+            log::error!("saving before sleep: {e:#}");
         }
-        // Sleep closes the layout screen; keep what was set there.
-        self.leave_layout();
-        let _ = self.flush_text_settings();
-        let _ = self.annotations.flush();
-        self.stop_reading();
-        let _ = self.flush_position();
-        self.save_seed();
         // Sleep interrupts reading; after wake the bars show the new time.
         self.bars.sampler.reset();
         self.bars.live_due = true;
@@ -2749,16 +2762,8 @@ impl Screen for Reader {
         }
     }
     fn on_quit(&mut self) -> anyhow::Result<()> {
-        self.leave_layout();
-        self.flush_text_settings()?;
-        self.annotations.flush()?;
-        self.stop_reading();
-        self.flush_position()?;
-        self.save_seed();
-        if let Some(worker) = &self.dictionary {
-            worker.flush()?;
-        }
-        Ok(())
+        self.stop_pending();
+        self.save_all_and_dictionary()
     }
 }
 
@@ -3869,13 +3874,16 @@ mod tests {
         let path = settings_path(&r);
         std::fs::create_dir_all(&path)?; // Atomic file replacement must fail.
         r.laying_out = false;
-        r.shown = Some(test_page(1, 0));
+        r.shown = Some(test_page(1, 3));
+        r.save_pending = true;
+        r.after_present();
         open_layout(&mut r, &theme);
         edit_layout(&mut r, |l| l.top.slots = [None, Some(crate::page_layout::BarItem::Author), None]);
         leave_layout_screen(&mut r, &theme);
         assert!(r.settings_save_pending, "a failed save stays pending");
         assert!(layouts(&commands).is_empty());
         assert!(r.on_quit().is_err(), "exit retries and reports a continuing failure");
+        assert_eq!(r.store.book(&r.id).page, 3, "the place is saved all the same");
         std::fs::remove_dir(&path)?;
         // Sleep with the screen open keeps its edits and retries the save.
         open_layout(&mut r, &theme);
@@ -3887,6 +3895,11 @@ mod tests {
         assert_eq!(saved.top.slots[1], Some(crate::page_layout::BarItem::Author));
         assert_eq!(saved.margins.bottom, 12);
         assert!(r.layout_at.is_some(), "the margin change lays out once, after wake");
+        // So does closing the book.
+        open_layout(&mut r, &theme);
+        edit_layout(&mut r, |l| l.margins.bottom = 14);
+        r.close()?;
+        assert_eq!(r.store.settings().page_layout.margins.bottom, 14);
         std::fs::remove_dir_all(path.parent().unwrap())?;
         Ok(())
     }
