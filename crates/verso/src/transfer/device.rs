@@ -261,6 +261,8 @@ pub mod fake {
         pub other_responder: Option<String>,
         pub ours: Option<i32>,
         pub wifi_fails: bool,
+        /// How long each firewall change takes (`iptables`).
+        pub slow_firewall: Duration,
         pub calls: Vec<String>,
     }
 
@@ -282,7 +284,14 @@ pub mod fake {
             }),
             firewall: Box::new({
                 let n = n();
-                move |open| n.lock().unwrap().calls.push(format!("firewall {open}"))
+                move |open| {
+                    let slow = {
+                        let mut net = n.lock().unwrap();
+                        net.calls.push(format!("firewall {open}"));
+                        net.slow_firewall
+                    };
+                    std::thread::sleep(slow);
+                }
             }),
             firewall_packets: Box::new(|| None),
             link_details: Box::new(|| None),

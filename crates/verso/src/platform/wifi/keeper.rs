@@ -262,6 +262,14 @@ impl Core {
             if on {
                 self.blocked = true;
                 self.failed += 1;
+                // The reader's switch shows off again, so a tap tries again
+                // instead of turning the manual hold off.
+                if self.auto && asked {
+                    self.manual = false;
+                }
+            } else if self.auto && !self.wanted() {
+                // `begin` forgot the off: try again after a grace.
+                self.off_at = Some(now + GRACE);
             }
             if asked {
                 self.errors.push(if on { "Couldn't turn Wi-Fi on" } else { "Couldn't turn Wi-Fi off" });

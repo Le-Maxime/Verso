@@ -319,6 +319,10 @@ impl Session {
             (self.device.clone(), self.shared.clone(), self.waker.clone(), self.label.clone());
         let thread = std::thread::Builder::new().name("transfer".into()).spawn(move || {
             run(&device, &shared, &waker, &label);
+            // Given back here, not by `stop` on the UI thread: stopping the
+            // server joins its connections, and the firewall and responder
+            // run commands.
+            release(&device, &shared);
         });
         match thread {
             Ok(thread) => self.thread = Some(thread),
@@ -451,16 +455,22 @@ impl Session {
     /// while a request is in progress or nothing is served.
     pub fn idle_deadline(&self) -> Option<Instant> {
         let state = self.shared.lock();
+        if state.stop {
+            return None;
+        }
         let since = state.running.server.as_ref()?.idle_since()?;
         Some(since + self.device.idle)
     }
 
     /// Stops serving and gives everything back except Wi-Fi, which stays as
-    /// it is until the screen closes (`close`).
+    /// it is until the screen closes (`close`). Doesn't wait: the session's
+    /// thread gives everything back as it ends (sleep and the idle stop call
+    /// this on the UI thread).
     pub fn stop(&mut self, why: Stop) {
-        self.halt();
         let mut state = self.shared.lock();
-        // Judged after `halt`: the session's thread may fail while it ends.
+        state.stop = true;
+        self.shared.wake.notify_all();
+        // A failure while the thread ends still shows as one.
         if !matches!(state.phase, Phase::Stopped(_) | Phase::Failed(_)) {
             log::info!("Wi-Fi transfer: stopped ({why:?})");
             state.phase = Phase::Stopped(why);
@@ -481,14 +491,7 @@ impl Session {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
-        let (running, api) = {
-            let mut state = self.shared.lock();
-            (std::mem::take(&mut state.running), state.api.clone())
-        };
-        running.release(&self.device);
-        if let Some(api) = api {
-            api.cleanup_batches();
-        }
+        release(&self.device, &self.shared);
     }
 
     /// Adds a line to the activity list (newest first) and redraws.
@@ -527,6 +530,19 @@ impl Running {
         if let Some(pid) = self.responder.take() {
             (device.stop_responder)(pid);
         }
+    }
+}
+
+/// Gives back what a session holds and drops unfinished uploads; once is
+/// enough, later calls find nothing left.
+fn release(device: &Device, shared: &Shared) {
+    let (running, api) = {
+        let mut state = shared.lock();
+        (std::mem::take(&mut state.running), state.api.clone())
+    };
+    running.release(device);
+    if let Some(api) = api {
+        api.cleanup_batches();
     }
 }
 

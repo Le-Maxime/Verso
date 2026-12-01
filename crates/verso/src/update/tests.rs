@@ -356,6 +356,23 @@ fn wifi_joining_for_another_hold_runs_a_due_check() {
     assert!(!b.check(false));
     assert_eq!(b.server.paths().len(), 2);
     drop(lookup);
+
+    // Settings asks while such a check finds Wi-Fi off: it turns Wi-Fi on.
+    let (radio, keeper) = FakeRadio::auto_keeper();
+    let mut b = bench_auto(serve(MANIFEST, SIG), &radio, &keeper);
+    b.install("0.1.0", false, &[]);
+    let updates = Arc::new(std::sync::OnceLock::<std::sync::Weak<Updates>>::new());
+    let (read, asks) = (radio.clone(), updates.clone());
+    Arc::get_mut(&mut b.updates).unwrap().device.link = Box::new(move || {
+        if let Some(updates) = asks.get().and_then(std::sync::Weak::upgrade) {
+            assert!(!updates.begin(true), "joins the running check");
+        }
+        read.link()
+    });
+    updates.set(Arc::downgrade(&b.updates)).unwrap();
+    assert!(b.check(false));
+    assert_eq!((b.updates.status().problem, radio.calls()), (None, vec!["wifi true".to_owned()]));
+    assert_eq!(b.server.paths().len(), 2);
 }
 
 #[test]
@@ -611,6 +628,21 @@ fn cancel_stops_the_download_and_restores_keep_awake() {
     // Cancel without a download does nothing.
     b.updates.cancel_download();
     assert_eq!(b.download("0.3.0", CHARGED), DownloadState::Ready(v("0.3.0")));
+
+    // Cancel while Automatic Wi-Fi waits for a network: no waiting it out.
+    let radio = FakeRadio::new(false);
+    let keeper = Arc::new(Keeper::new(radio.clone(), true));
+    let mut b = bench_auto(serve_release(), &radio, &keeper);
+    Arc::get_mut(&mut b.updates).unwrap().timeouts.wifi = Duration::from_secs(30);
+    assert!(b.updates.start(Job::Update(v("0.3.0")), CHARGED, &Waker::new(|| {})));
+    std::thread::sleep(Duration::from_millis(100));
+    let start = Instant::now();
+    b.updates.cancel_download();
+    while b.updates.status().download != Some(DownloadState::Failed(DownloadError::Cancelled)) {
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", b.updates.status().download);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(b.server.paths().is_empty());
 }
 
 #[test]

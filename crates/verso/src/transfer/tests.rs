@@ -168,8 +168,18 @@ fn sleep_stops_everything_but_wifi_and_a_new_start_has_a_new_code() {
     let mut session = f.start(device);
     let first = wait_for(&session, "ready", |s| s.phase == Phase::Ready && s.hostname.is_some());
     f.calls();
+    // Stopping doesn't wait for what's given back (the UI thread calls it).
+    f.net.lock().unwrap().slow_firewall = Duration::from_millis(500);
+    let start = Instant::now();
     session.stop(Stop::Slept);
+    assert!(start.elapsed() < Duration::from_millis(400), "stop waited {:?}", start.elapsed());
     assert_eq!(session.snapshot().phase, Phase::Stopped(Stop::Slept));
+    assert!(session.idle_deadline().is_none());
+    while !session.thread.as_ref().is_none_or(|t| t.is_finished()) {
+        assert!(start.elapsed() < Duration::from_secs(5), "the session's thread didn't end");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    f.net.lock().unwrap().slow_firewall = Duration::ZERO;
     assert_eq!(f.calls(), ["firewall false", "stop responder 4242"]);
     assert!(!f.marker());
     let postponed = f.postponed();
@@ -177,7 +187,6 @@ fn sleep_stops_everything_but_wifi_and_a_new_start_has_a_new_code() {
     assert_eq!(f.postponed(), postponed, "the Kindle may sleep again once stopped");
     // The server's own state: once released, its port may go to another test.
     assert!(session.shared.lock().running.server.is_none(), "the server is stopped");
-    assert!(session.idle_deadline().is_none());
 
     session.restart();
     let second = wait_for(&session, "ready again", |s| s.phase == Phase::Ready && s.hostname.is_some());

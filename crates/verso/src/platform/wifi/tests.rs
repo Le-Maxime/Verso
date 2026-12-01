@@ -139,6 +139,27 @@ fn automatic_off_passes_switches_straight_through() {
     assert_eq!(step(&mut c, t), None, "it was already on");
 }
 
+#[test]
+fn a_failed_switch_leaves_the_manual_switch_off_and_retries_an_off_after_a_grace() {
+    let t = Instant::now();
+    let failed = |c: &mut Core, now: Instant, wifi: bool| {
+        let on = c.target(now).unwrap();
+        let asked = c.begin(on);
+        let link = if wifi { Link::Connected } else { Link::Off };
+        c.finish(on, &Err(anyhow::anyhow!("no")), (Some(wifi), Some(link)), asked, now);
+        on
+    };
+    let mut c = core(true, false, t);
+    c.set_manual(true, t);
+    assert!(failed(&mut c, t, false));
+    assert!(!c.status(t).manual, "a tap turns it on again");
+    let mut c = core(true, true, t);
+    c.start_grace(t);
+    assert!(!failed(&mut c, t + GRACE, true));
+    assert_eq!(step(&mut c, t + GRACE * 2 - Duration::from_secs(1)), None);
+    assert_eq!(step(&mut c, t + GRACE * 2), Some(false), "the off is tried again");
+}
+
 /// A radio for keeper tests here and for the features that hold Wi-Fi.
 #[derive(Default)]
 pub(crate) struct FakeRadio {

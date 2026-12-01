@@ -43,6 +43,8 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 /// An archive download gives up when no data arrives for this long; a
 /// retry continues where it stopped.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(20);
+/// How often a wait for Wi-Fi looks at Cancel.
+const WIFI_POLL: Duration = Duration::from_millis(250);
 /// After a wake Wi-Fi takes about a minute to reconnect, so a due check
 /// looks at it every [`WAKE_POLL`] until [`WAKE_WINDOW`] has passed.
 const WAKE_POLL: Duration = Duration::from_secs(5);
@@ -221,10 +223,18 @@ impl From<FetchError> for CheckError {
 }
 
 /// Downloads and verifies the manifest: the signature is checked over the
-/// raw bytes before anything parses them.
-pub fn fetch_release(source: &Source, timeouts: Timeouts) -> Result<Manifest, CheckError> {
+/// raw bytes before anything parses them. `cancelled` is asked between the
+/// two files; when it says yes, the error is for the caller to replace.
+pub fn fetch_release(
+    source: &Source,
+    timeouts: Timeouts,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Manifest, CheckError> {
     let client = Client::new(timeouts.connect, timeouts.total, source.https_only());
     let manifest = client.get(&source.url, MAX_MANIFEST_BYTES as u64)?;
+    if cancelled() {
+        return Err(CheckError::Fetch(FetchError::Other("cancelled".into())));
+    }
     let signature = client.get(&source.signature_url(), MAX_SIGNATURE_BYTES as u64)?;
     let signature =
         String::from_utf8(signature).map_err(|_| CheckError::Release(verso_update::Error::BadSignatureFile))?;
@@ -341,6 +351,8 @@ struct Inner {
     wake_until: Option<Instant>,
     problem: Option<CheckError>,
     revision: u64,
+    /// Counts changes of `state` handed to `save`, to write them in order.
+    saves: u64,
 }
 
 impl Inner {
@@ -409,6 +421,8 @@ pub struct Updates {
     /// button meanwhile.
     awake: AtomicBool,
     inner: Mutex<Inner>,
+    /// The last of `Inner::saves` written to `state.json`.
+    written: Mutex<u64>,
 }
 
 impl Updates {
@@ -428,9 +442,11 @@ impl Updates {
             wake_until: None,
             problem: None,
             revision: 0,
+            saves: 0,
         };
         let (cancel, awake) = (AtomicBool::new(false), AtomicBool::new(false));
-        Self { paths, source, app, timeouts: Timeouts::default(), device, cancel, awake, inner: Mutex::new(inner) }
+        let (inner, written) = (Mutex::new(inner), Mutex::new(0));
+        Self { paths, source, app, timeouts: Timeouts::default(), device, cancel, awake, inner, written }
     }
 
     /// Locks the shared state, reading the files on first use.
@@ -634,7 +650,7 @@ impl Updates {
             } else if daily && inner.daily_due(now) {
                 // Saved first: a sleep or a crash while waiting counts too.
                 inner.state.woke_wifi = Some(now);
-                self.save(&inner.state);
+                self.save(inner);
                 Reach::TurnOn
             } else {
                 Reach::Connected
@@ -642,16 +658,20 @@ impl Updates {
         };
         let started = Instant::now();
         // Kept until the check is done.
-        let hold = self.reach(reach, "an update check");
-        let result = hold.as_ref().map(|_| ()).map_err(Clone::clone);
+        let mut hold = self.reach(reach, "an update check", &|| false);
         let mut manual = self.inner.lock().unwrap_or_else(|e| e.into_inner()).manual;
+        // Settings asked meanwhile: that check turns Wi-Fi on.
+        if manual && reach == Reach::Connected && hold.as_ref().is_err_and(CheckError::before_network) {
+            hold = self.reach(Reach::TurnOn, "an update check", &|| false);
+        }
+        let result = hold.as_ref().map(|_| ()).map_err(Clone::clone);
         let result = result.and_then(|()| {
             if !manual {
                 let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 inner.checking = true;
                 inner.revision += 1;
             }
-            let manifest = fetch_release(&self.source, self.timeouts)?;
+            let manifest = fetch_release(&self.source, self.timeouts, &|| false)?;
             let inner = self.lock();
             let installed = inner.installed.as_ref().and_then(Option::as_ref);
             let outcome = check::evaluate(&manifest, installed, &self.app, inner.state.newest_seen.as_ref())
@@ -661,7 +681,7 @@ impl Updates {
         let mut inner = self.lock();
         manual |= inner.manual;
         let current = inner.installed.as_ref().and_then(Option::as_ref).map_or(&self.app, |i| &i.version).clone();
-        match result {
+        let save = match result {
             Err(e)
                 if e.before_network()
                     || !manual
@@ -671,11 +691,12 @@ impl Updates {
                 log::info!("update check: skipped, {e:?}");
                 // Only someone who asked hears about Wi-Fi.
                 inner.problem = manual.then_some(e);
+                false
             }
             Err(e) => {
                 log::warn!("update check failed after {:?}: {e:?}", started.elapsed());
                 inner.state.record_failure(e.plain(), now);
-                self.save(&inner.state);
+                true
             }
             Ok((manifest, outcome)) => {
                 log::info!(
@@ -684,17 +705,26 @@ impl Updates {
                     started.elapsed()
                 );
                 inner.state.record_success(&manifest, outcome, &current, now);
-                self.save(&inner.state);
+                true
             }
-        }
+        };
         (inner.running, inner.manual, inner.checking) = (false, false, false);
         inner.revision += 1;
+        if save {
+            self.save(inner);
+        }
         true
     }
 
     /// Gets on the network for `reason`. In Automatic Wi-Fi mode, a hold
-    /// kept until the work is done: `TurnOn` waits for a network.
-    fn reach(&self, reach: Reach, reason: &'static str) -> Result<Option<Hold>, CheckError> {
+    /// kept until the work is done: `TurnOn` waits for a network, or until
+    /// `cancelled` says so (then the error is for the caller to replace).
+    fn reach(
+        &self,
+        reach: Reach,
+        reason: &'static str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Hold>, CheckError> {
         let Some(keeper) = self.auto_wifi() else { return self.wifi_ready().map(|()| None) };
         if reach == Reach::Connected {
             self.wifi_ready()?;
@@ -702,11 +732,16 @@ impl Updates {
         // Both wait: right after Wi-Fi joins, the address can be there
         // before the default route, and a request would fail.
         let hold = keeper.hold(reason);
-        match hold.wait_connected(self.timeouts.wifi) {
-            Ok(()) => Ok(Some(hold)),
-            Err(e) => {
-                log::info!("{reason}: no Wi-Fi ({e:?})");
-                Err(CheckError::NoConnection)
+        let deadline = Instant::now() + self.timeouts.wifi;
+        loop {
+            let slice = deadline.saturating_duration_since(Instant::now()).min(WIFI_POLL);
+            match hold.wait_connected(slice) {
+                Ok(()) => return Ok(Some(hold)),
+                Err(wifi::Wait::TimedOut) if Instant::now() < deadline && !cancelled() => {}
+                Err(e) => {
+                    log::info!("{reason}: no Wi-Fi ({e:?})");
+                    return Err(CheckError::NoConnection);
+                }
             }
         }
     }
@@ -725,10 +760,21 @@ impl Updates {
         }
     }
 
-    fn save(&self, state: &State) {
-        if let Err(e) = crate::store::atomic(&self.paths.state(), state) {
+    /// Saves `inner.state` once the lock is let go, so `status` and
+    /// `revision`, which the UI thread reads every frame, never wait for a
+    /// sync. Saves stay in order: one that finds a newer state written skips.
+    fn save(&self, mut inner: MutexGuard<'_, Inner>) {
+        inner.saves += 1;
+        let (state, number) = (inner.state.clone(), inner.saves);
+        drop(inner);
+        let mut written = self.written.lock().unwrap_or_else(|e| e.into_inner());
+        if *written >= number {
+            return;
+        }
+        if let Err(e) = crate::store::atomic(&self.paths.state(), &state) {
             log::error!("saving the update check: {e:#}");
         }
+        *written = number;
     }
 
     /// A check is running (scripted screenshots wait for it).
@@ -743,16 +789,16 @@ impl Updates {
         let now = (self.device.clock)();
         let mut inner = self.lock();
         inner.state.postpone(now);
-        self.save(&inner.state);
         inner.revision += 1;
+        self.save(inner);
     }
 
     /// "Skip this version": hides Home's notice until a newer version.
     pub fn skip(&self, version: &Version) {
         let mut inner = self.lock();
         inner.state.skip(version);
-        self.save(&inner.state);
         inner.revision += 1;
+        self.save(inner);
     }
 
     /// "Update", or Install or Remove in Settings → Updates & downloads →
@@ -853,7 +899,7 @@ impl Updates {
         let _awake = self.prepare(battery, report)?;
         // The release again: the person agreed to `version`, and the
         // download needs the archives' hashes from a verified manifest.
-        let manifest = fetch_release(&self.source, self.timeouts).map_err(DownloadError::Check)?;
+        let manifest = self.fetch_for_download()?;
         let (outcome, installed) = self.record_release(&manifest);
         let record = match outcome.map_err(|r| DownloadError::Check(CheckError::Refused(r)))? {
             Outcome::UpToDate => return Err(DownloadError::UpToDate),
@@ -875,7 +921,7 @@ impl Updates {
         report: &mut dyn FnMut(Step) -> bool,
     ) -> Result<Staged, DownloadError> {
         let _awake = self.prepare(battery, report)?;
-        let manifest = fetch_release(&self.source, self.timeouts).map_err(DownloadError::Check)?;
+        let manifest = self.fetch_for_download()?;
         let (outcome, installed) = self.record_release(&manifest);
         if let Err(stale @ Refusal::Stale { .. }) = outcome {
             return Err(DownloadError::Check(CheckError::Refused(stale)));
@@ -921,11 +967,27 @@ impl Updates {
         {
             return Err(DownloadError::LowBattery(b.percent));
         }
-        let hold = self.reach(Reach::TurnOn, "an update download").map_err(DownloadError::Check)?;
+        let cancelled = || self.cancel.load(Ordering::Relaxed);
+        let hold = self.reach(Reach::TurnOn, "an update download", &cancelled);
+        if cancelled() {
+            return Err(DownloadError::Cancelled);
+        }
+        let hold = hold.map_err(DownloadError::Check)?;
         if !report(Step::Preparing) {
             return Err(DownloadError::Cancelled);
         }
         Ok((self.keep_awake(), hold))
+    }
+
+    /// The release, fetched again for a download; Cancel is noticed between
+    /// its two files and after them.
+    fn fetch_for_download(&self) -> Result<Manifest, DownloadError> {
+        let cancelled = || self.cancel.load(Ordering::Relaxed);
+        let manifest = fetch_release(&self.source, self.timeouts, &cancelled);
+        if cancelled() {
+            return Err(DownloadError::Cancelled);
+        }
+        manifest.map_err(DownloadError::Check)
     }
 
     /// What a manifest fetched for a download offers, saved like any
@@ -937,8 +999,8 @@ impl Updates {
         if let Ok(outcome) = &outcome {
             let current = installed.as_ref().map_or(&self.app, |i| &i.version).clone();
             inner.state.record_success(manifest, outcome.clone(), &current, (self.device.clock)());
-            self.save(&inner.state);
             inner.revision += 1;
+            self.save(inner);
         }
         (outcome, installed)
     }
@@ -1078,8 +1140,8 @@ impl Updates {
         }
         log::info!("the launcher went back from Verso {version} ({:?}); skipping that version", rollback.reason);
         inner.state.skip(&version);
-        self.save(&inner.state);
         inner.revision += 1;
+        self.save(inner);
     }
 }
 
