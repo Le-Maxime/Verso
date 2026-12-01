@@ -2772,6 +2772,36 @@ fn status(state: &BookState) -> String {
     }
     text
 }
+/// The Reading stats block of Book details, from the totals cached in the
+/// book's state; None until the book has recorded time or a pace. Pace
+/// falls back to the time-left estimate's speed before any timed turn.
+fn reading_stats(state: &BookState) -> Option<String> {
+    let stats = state.stats.clone().unwrap_or_default();
+    let pace = stats.totals().words_per_min().or_else(|| {
+        let chars_per_sec = state.reading_speed.as_ref()?.value()?;
+        Some((chars_per_sec * 12.0).round() as u32)
+    });
+    if stats.read_secs == 0 && pace.is_none() {
+        return None;
+    }
+    let mut lines = vec!["Reading stats".to_owned()];
+    if stats.read_secs > 0 {
+        lines.push(format!("Time read: {}", crate::reader::speed::format_duration(stats.read_secs as f32)));
+    }
+    if let Some(pace) = pace {
+        lines.push(format!("Reading pace: {pace} words/min"));
+    }
+    if stats.read_pages > 0 {
+        lines.push(format!("Pages read: {}", stats.read_pages));
+    }
+    if stats.days_read > 0 {
+        lines.push(format!("Days read: {}", stats.days_read));
+    }
+    if let Some(first) = crate::clock::LocalDateTime::at(stats.first_read).filter(|_| stats.first_read > 0) {
+        lines.push(format!("First read: {}", first.date()));
+    }
+    Some(lines.join("\n"))
+}
 /// A folder holding only empty folders is not itself "Empty".
 fn folder_subtitle(folder: &collections::Folder) -> String {
     match (folder.count, folder.children.len()) {
@@ -4315,7 +4345,7 @@ impl Details {
             if state.hidden_from_continue { " (removed from continue reading)" } else { "" },
             book.path.display(),
             book.error.as_ref().map(|e| format!("\n\nMetadata error: {e}")).unwrap_or_default()
-        );
+        ) + &reading_stats(state).map(|stats| format!("\n\n{stats}")).unwrap_or_default();
         Self::from_text(t, screen, "Book details", content)
     }
     pub(crate) fn from_text(t: &Theme, screen: Rect, title: &str, content: String) -> Self {
@@ -8411,6 +8441,41 @@ mod tests {
         drop(books);
         std::fs::remove_dir_all(root)?;
         Ok(())
+    }
+
+    #[test]
+    fn book_details_show_reading_stats_once_recorded() {
+        use crate::reader::speed::ReadingSpeed;
+        let established = ReadingSpeed { chars_per_sec: 20.0, samples: 40 };
+        assert_eq!(reading_stats(&BookState::default()), None, "nothing read");
+        let young = BookState { reading_speed: Some(ReadingSpeed { samples: 1, ..established }), ..Default::default() };
+        assert_eq!(reading_stats(&young), None, "a speed not yet established");
+        // Speed only: the pace falls back to it.
+        let speed = BookState { reading_speed: Some(established), ..Default::default() };
+        assert_eq!(reading_stats(&speed).as_deref(), Some("Reading stats\nReading pace: 240 words/min"));
+        // Recorded time: the pace comes from timed turns, not the estimate.
+        let stats = crate::stats::BookStats {
+            read_secs: 6 * 3600 + 12 * 60,
+            read_pages: 248,
+            read_chars: 250 * 60 * 5,
+            timed_secs: 3600,
+            days_read: 8,
+            first_read: 1_795_000_000,
+            ..Default::default()
+        };
+        let read = BookState { stats: Some(stats), ..speed };
+        let first = crate::clock::LocalDateTime::at(1_795_000_000).unwrap().date();
+        let text = reading_stats(&read).unwrap();
+        assert_eq!(
+            text,
+            format!(
+                "Reading stats\nTime read: 6 h 12 min\nReading pace: 250 words/min\nPages read: 248\nDays read: 8\nFirst read: {first}"
+            )
+        );
+        let book = crate::library::selection_tests::book(0);
+        let t = Theme::for_dpi(300);
+        let details = Details::new(&t, Rect::new(0, 0, 1272, 1696), &book, &read);
+        assert!(details.content.ends_with(&format!("\n\n{text}")), "{}", details.content);
     }
 
     #[test]

@@ -100,6 +100,8 @@ pub struct ReadingTracker {
     open: Option<Open>,
     /// Sittings ended since the last `take`.
     ended: Vec<Sitting>,
+    /// Every sitting ended and kept, written or not, as it ended.
+    history: Vec<Sitting>,
     next_key: u64,
     last_checkpoint: Option<Instant>,
 }
@@ -110,7 +112,16 @@ impl Default for ReadingTracker {
 }
 impl ReadingTracker {
     pub fn with_zone(zone: Zone) -> Self {
-        Self { zone, page: None, dwell: None, open: None, ended: Vec::new(), next_key: 0, last_checkpoint: None }
+        Self {
+            zone,
+            page: None,
+            dwell: None,
+            open: None,
+            ended: Vec::new(),
+            history: Vec::new(),
+            next_key: 0,
+            last_checkpoint: None,
+        }
     }
 
     /// The bare page `mark` is on screen, having come by `turn` if it is
@@ -196,6 +207,12 @@ impl ReadingTracker {
         sittings
     }
 
+    /// Everything this tracker timed, written or not: ended sittings and
+    /// the open one as it stands (the dwell running now isn't in it).
+    pub fn sittings(&self) -> Vec<Sitting> {
+        self.history.iter().cloned().chain(self.open.as_ref().map(Open::snapshot)).collect()
+    }
+
     /// Ends the dwell; its length when it is kept.
     fn end_dwell(&mut self, at: Moment) -> Option<Duration> {
         let from = self.dwell.take()?;
@@ -279,6 +296,9 @@ impl ReadingTracker {
         let keep = if open.committed { open.dirty } else { open.long_enough() };
         if keep {
             self.ended.push(open.snapshot());
+        }
+        if open.committed || open.long_enough() {
+            self.history.push(open.snapshot());
         }
     }
 }

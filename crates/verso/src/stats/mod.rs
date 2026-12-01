@@ -150,6 +150,33 @@ pub struct BookStats {
     pub last_read_day: String,
 }
 
+impl BookStats {
+    pub fn totals(&self) -> Totals {
+        Totals { secs: self.read_secs, pages: self.read_pages, chars: self.read_chars, timed_secs: self.timed_secs }
+    }
+    /// These totals with `sittings` not yet written added, for a live view:
+    /// each of their days after `last_read_day` counts once. `sessions` is
+    /// left alone, since storage may merge a sitting into the last session.
+    pub fn with(&self, sittings: &[Sitting]) -> BookStats {
+        let mut stats = self.clone();
+        for sitting in sittings {
+            let totals = stats.totals().plus(sitting.totals);
+            (stats.read_secs, stats.read_pages, stats.read_chars, stats.timed_secs) =
+                (totals.secs, totals.pages, totals.chars, totals.timed_secs);
+            if let Some(dated) = sitting.dated {
+                if stats.first_read == 0 || dated.start < stats.first_read {
+                    stats.first_read = dated.start;
+                }
+                if Day::parse(&stats.last_read_day).is_none_or(|last| dated.day > last) {
+                    stats.days_read += 1;
+                    stats.last_read_day = dated.day.to_string();
+                }
+            }
+        }
+        stats
+    }
+}
+
 /// How a book is named in `stats/books.json`, so its history keeps its
 /// name after the file is deleted.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

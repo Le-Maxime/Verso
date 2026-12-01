@@ -138,6 +138,9 @@ pub struct Reader {
     leave: Leave,
     /// Reading time for the statistics, written at barriers and checkpoints.
     stats: ReadingTracker,
+    /// The book's statistics as this open loaded them; with `stats`'
+    /// sittings, what it has read so far.
+    stats_saved: crate::stats::BookStats,
     /// How the page shown last came, for the statistics.
     stats_turn: Turn,
     /// The app shows something over this screen (`Screen::set_covered`).
@@ -288,6 +291,7 @@ impl Reader {
             next_book: None,
             leave: Leave::Back,
             stats: ReadingTracker::default(),
+            stats_saved: Default::default(),
             stats_turn: Turn::Jump,
             covered: false,
         }
@@ -313,6 +317,7 @@ impl Reader {
         self.koreader = koreader::Check::new(saved, check.is_some());
         self.finished = saved.finished;
         self.rereading = saved.finished && saved.rereading;
+        self.stats_saved = saved.stats.clone().unwrap_or_default();
         self.persistence.stats_title(crate::stats::Title::of(&book));
         self.annotations.service =
             Some(crate::annotations::worker::Worker::new(self.store.clone(), book, self.worker.waker(), check));
@@ -849,7 +854,11 @@ impl Reader {
         } else {
             self.metadata.title.clone()
         };
-        self.overlay = Overlay::End(Box::new(EndSheet::new(cx.theme, self.screen, &title, next_title.as_deref())));
+        // The sheet covers the page: its dwell ends now and counts.
+        self.stats.pause(Moment::now());
+        let read = end::read_line(&self.stats_saved.with(&self.stats.sittings()));
+        self.overlay =
+            Overlay::End(Box::new(EndSheet::new(cx.theme, self.screen, &title, read, next_title.as_deref())));
         cx.redraw();
     }
     /// What to show after this reader closed: Home, the Library or the next
@@ -5186,6 +5195,40 @@ mod tests {
         assert!(r.store.book("book").finished, "saved on close");
         drop(r);
         remove_store(name);
+    }
+
+    #[test]
+    fn the_finished_sheet_counts_saved_and_unwritten_reading() {
+        let theme = Theme::for_dpi(150);
+        let name = "end-read";
+        // The sheet's line after the last page was read for `secs`, unwritten.
+        let read_line = |saved: BookState, secs: u64| {
+            let (mut r, _commands) = end_reader(name, 5, 4, saved.clone());
+            r.stats_saved = saved.stats.unwrap_or_default();
+            if secs > 0 {
+                let at =
+                    Moment { mono: Instant::now() - Duration::from_secs(secs), unix: crate::update::unix_now() - secs };
+                r.stats.show(at, PageMark { generation: 1, number: 4, offset: None }, Turn::Jump);
+            }
+            tap_side(&mut r, &theme, true, 4);
+            let Overlay::End(sheet) = &r.overlay else { panic!("the sheet opens") };
+            let line = sheet.read().map(str::to_owned);
+            drop(r);
+            remove_store(name);
+            line
+        };
+        let earlier = crate::stats::BookStats {
+            read_secs: 3600,
+            days_read: 2,
+            last_read_day: "2020-01-02".into(),
+            ..Default::default()
+        };
+        let saved = BookState { stats: Some(earlier), ..Default::default() };
+        assert_eq!(read_line(saved.clone(), 0).as_deref(), Some("Read in 1 h across 2 days"));
+        // Today's sitting, not yet written, adds its time and its day.
+        assert_eq!(read_line(saved, 120).as_deref(), Some("Read in 1 h 2 min across 3 days"));
+        assert_eq!(read_line(BookState::default(), 120).as_deref(), Some("Read in 2 min"), "read in one sitting");
+        assert_eq!(read_line(BookState::default(), 30), None, "under a minute");
     }
 
     #[test]

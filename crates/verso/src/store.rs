@@ -139,6 +139,9 @@ pub struct Settings {
     /// (`read_drawer_tiles`).
     #[serde(default = "legacy_drawer_tiles", deserialize_with = "read_drawer_tiles")]
     pub drawer_tiles: Vec<Tile>,
+    /// Minutes a day the reader means to read, for Reading Stats' goal bar
+    /// and streaks; 0 is off. One of `DAILY_GOALS`, set in Reading Stats.
+    pub daily_reading_goal_mins: u32,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -184,6 +187,7 @@ impl Default for Settings {
             sleep_fit: SleepFit::default(),
             sleep_background: SleepBackground::default(),
             drawer_tiles: DRAWER_TILES.to_vec(),
+            daily_reading_goal_mins: 0,
         }
     }
 }
@@ -202,8 +206,13 @@ impl Settings {
         }
         self.deepl_api_key =
             self.deepl_api_key.as_deref().and_then(|key| crate::online::translate::parse_deepl_key(key).ok().flatten());
+        let goal = self.daily_reading_goal_mins;
+        self.daily_reading_goal_mins = DAILY_GOALS.into_iter().min_by_key(|g| g.abs_diff(goal)).unwrap_or(0);
     }
 }
+/// The daily reading goals offered, in minutes; 0 is off. Any other saved
+/// value reads as the nearest.
+pub const DAILY_GOALS: [u32; 5] = [0, 15, 30, 45, 60];
 pub const DEFAULT_PAGE_FLASH: u32 = 0;
 /// The Top Drawer's tiles on a new install.
 pub const DRAWER_TILES: [Tile; 7] =
@@ -1600,6 +1609,17 @@ mod tests {
         assert!(json.contains(r#""tap_zones":"mirrored""#), "{json}");
         let restored: Settings = serde_json::from_str(&json)?;
         assert_eq!((restored.page_flash, restored.tap_zones, restored.bookmark_corner), (6, TapZones::Mirrored, false));
+        // The daily goal starts off, round-trips and snaps to an offered one.
+        assert_eq!(restored.daily_reading_goal_mins, 0);
+        let goal = |mins: u32| -> Result<u32> {
+            let mut s: Settings = serde_json::from_str(&serde_json::to_string(&Settings {
+                daily_reading_goal_mins: mins,
+                ..Settings::default()
+            })?)?;
+            s.normalize();
+            Ok(s.daily_reading_goal_mins)
+        };
+        assert_eq!([goal(45)?, goal(20)?, goal(7)?, goal(500)?], [45, 15, 0, 60]);
         Ok(())
     }
     #[test]
