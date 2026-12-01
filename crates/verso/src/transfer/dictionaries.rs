@@ -14,9 +14,9 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use super::Activity;
-use super::books::{ActivitySink, FREE_SPACE_RESERVE, UploadGuard, create_part, err, read_error, write_error};
 use super::device::FreeSpace;
 use super::http::{BUFFER, Body, Request, Response};
+use super::upload::{ActivitySink, UploadGuard, check_free_space, create_part, err, read_error, receive, write_error};
 use crate::dictionary::{self, Info, basename, companion, discover_catalog, is_gzip, sibling};
 use crate::store::Store;
 
@@ -348,19 +348,10 @@ impl Dictionaries {
             Err(e) => return write_error("Couldn't start saving dictionary file", e),
         };
         // The body is at most its Content-Length, which the plan counted.
-        let mut buf = vec![0u8; BUFFER];
         let mut written = 0u64;
-        loop {
-            match body.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    written = written.saturating_add(n as u64);
-                    if let Err(e) = part.write_all(&buf[..n]) {
-                        return write_error("Couldn't write dictionary file", e);
-                    }
-                }
-                Err(e) => return read_error(e),
-            }
+        let count = |chunk: &[u8]| written += chunk.len() as u64;
+        if let Err(response) = receive(body, &mut part, &mut vec![0u8; BUFFER], "the dictionary file", count) {
+            return response;
         }
         if let Err(e) = part.sync_and_close() {
             return write_error("Couldn't finish writing dictionary file", e);
@@ -503,16 +494,7 @@ impl Dictionaries {
         let dir = self.store.dictionary_dir();
         let probe = if dir.exists() { dir } else { self.store.root() };
         let _ = fs::create_dir_all(&probe);
-        match (self.free_space)(&probe) {
-            Ok(free) if free < needed.saturating_add(FREE_SPACE_RESERVE) => {
-                Err(err(507, "Not enough free space on the Kindle (50 MB is kept in reserve)."))
-            }
-            Ok(_) => Ok(()),
-            Err(e) => {
-                log::warn!("web app: reading free space for {}: {e}", probe.display());
-                Err(err(500, "Couldn't check free space on the Kindle."))
-            }
-        }
+        check_free_space(&self.free_space, &probe, needed)
     }
 
     fn unpack_zip_upload(
@@ -524,16 +506,7 @@ impl Dictionaries {
     ) -> Result<(), Response> {
         let mut part = create_part(staging, "upload.zip")
             .map_err(|e| write_error("Couldn't start saving dictionary archive", e))?;
-        let mut buf = vec![0u8; BUFFER];
-        loop {
-            match body.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    part.write_all(&buf[..n]).map_err(|e| write_error("Couldn't write dictionary archive", e))?;
-                }
-                Err(e) => return Err(read_error(e)),
-            }
-        }
+        receive(body, &mut part, &mut vec![0u8; BUFFER], "the dictionary archive", |_| {})?;
         part.sync_and_close().map_err(|e| write_error("Couldn't finish saving dictionary archive", e))?;
 
         let file = File::open(part.path()).map_err(|e| write_error("Couldn't open dictionary archive", e))?;
@@ -729,16 +702,7 @@ impl<'a> UnpackTracker<'a> {
 
     /// Room for `needed` more bytes, beyond the reserve.
     fn check_free_for(&self, needed: u64) -> Result<(), Response> {
-        match (self.free_space)(self.probe_dir) {
-            Ok(free) if free < needed.saturating_add(FREE_SPACE_RESERVE) => {
-                Err(err(507, "Not enough free space on the Kindle (50 MB is kept in reserve)."))
-            }
-            Ok(_) => Ok(()),
-            Err(e) => {
-                log::warn!("web app: reading free space while unpacking: {e}");
-                Err(err(500, "Couldn't check free space on the Kindle."))
-            }
-        }
+        check_free_space(self.free_space, self.probe_dir, needed)
     }
 }
 

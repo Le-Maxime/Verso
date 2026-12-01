@@ -6,6 +6,7 @@ use super::*;
 use crate::transfer::api::{Api, Context};
 use crate::transfer::auth::Auth;
 use crate::transfer::server::{Server, Timeouts};
+use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::Mutex;
 use std::time::Duration;

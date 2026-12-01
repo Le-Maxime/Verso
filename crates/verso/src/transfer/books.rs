@@ -20,6 +20,9 @@ use super::Activity;
 use super::device::FreeSpace;
 use super::http::{BUFFER, Body, Request, Response};
 use super::server::PartFile;
+use super::upload::{
+    ActivitySink, UploadGuard, check_free_space, create_part, err, read_error, read_json, receive, write_error,
+};
 use crate::annotations::{self, Collection, Manifest, export};
 use crate::library::collections::{self, Collections};
 use crate::library::format::BookFormat;
@@ -27,46 +30,9 @@ use crate::library::{self, Book, Cover, LibraryIndex, PathChange, epub, files, s
 use crate::markdown;
 use crate::store::{BookState, Store, book_id};
 
-/// Free space kept in reserve before writing an uploaded book (50 MiB).
-pub const FREE_SPACE_RESERVE: u64 = 50 * 1024 * 1024;
-
 const ZIP_HEADER: &[u8; 4] = b"PK\x03\x04";
 const WINDOWS_UNSAFE: [char; 7] = [':', '*', '?', '"', '<', '>', '|'];
 const MAX_FILENAME_BYTES: usize = 235;
-
-/// Reports uploads and deletes to the Kindle screen's activity list.
-pub trait ActivitySink: Send + Sync {
-    fn begin_receiving(&self, name: String) -> u64;
-    fn finish_receiving(&self, id: u64, received: Option<Activity>);
-    fn push(&self, activity: Activity);
-}
-
-/// Keeps a `Receiving` row on the Kindle screen until the upload finishes,
-/// fails or is cancelled.
-pub(super) struct UploadGuard<'a> {
-    sink: &'a dyn ActivitySink,
-    id: Option<u64>,
-}
-
-impl<'a> UploadGuard<'a> {
-    pub(super) fn start(sink: &'a dyn ActivitySink, name: String) -> Self {
-        Self { sink, id: Some(sink.begin_receiving(name)) }
-    }
-
-    pub(super) fn finish(mut self, received: Activity) {
-        if let Some(id) = self.id.take() {
-            self.sink.finish_receiving(id, Some(received));
-        }
-    }
-}
-
-impl Drop for UploadGuard<'_> {
-    fn drop(&mut self) {
-        if let Some(id) = self.id.take() {
-            self.sink.finish_receiving(id, None);
-        }
-    }
-}
 
 /// Everything the Books API handlers need.
 pub struct Books {
@@ -173,16 +139,7 @@ impl Books {
         if format == BookFormat::Markdown && size > markdown::MAX_BYTES as u64 {
             return Err(err(413, "Markdown files can be at most 16 MB."));
         }
-        match (self.free_space)(&dest_dir) {
-            Ok(free) if free < size.saturating_add(FREE_SPACE_RESERVE) => {
-                return Err(err(507, "Not enough free space on the Kindle (50 MB is kept in reserve)."));
-            }
-            Ok(_) => {}
-            Err(e) => {
-                log::warn!("web app: reading free space for {}: {e}", dest_dir.display());
-                return Err(err(500, "Couldn't check free space on the Kindle."));
-            }
-        }
+        check_free_space(&self.free_space, &dest_dir, size)?;
         Ok((roots, dest_dir, name, format))
     }
 
@@ -212,100 +169,21 @@ impl Books {
             Ok(n) => n,
             Err(e) => return read_error(e),
         };
-        match format {
-            BookFormat::Epub => {
-                if first_len < ZIP_HEADER.len() || &buf[..ZIP_HEADER.len()] != ZIP_HEADER {
-                    return err(400, "This file isn't a valid EPUB. Use the Files tab for other files.");
-                }
-            }
-            BookFormat::Markdown => {
-                let first = &buf[..first_len];
-                let invalid_utf8 = std::str::from_utf8(first).err().is_some_and(|e| e.error_len().is_some());
-                if first.contains(&0) || invalid_utf8 {
-                    return err(400, "This file isn't valid UTF-8 Markdown. Use the Files tab for other files.");
-                }
-            }
+        if let Err(response) = sniff(format, &buf[..first_len]) {
+            return response;
         }
 
         let display_stem = Path::new(&name).file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let guard = UploadGuard::start(&*self.activity, display_stem);
-
-        // A hidden `.verso-upload*.part` name, so a part file left by a crash
-        // or power loss is recognized and swept like the Files tab's.
-        super::files::sweep_stale_parts(&dest_dir);
-        let mut part = match create_part(&dest_dir, super::files::UPLOAD_PART) {
-            Ok(part) => part,
-            Err(e) => return write_error("Couldn't start saving the book", e),
-        };
-        let mut hasher = Sha256::new();
-        if let Err(e) = part.write_all(&buf[..first_len]) {
-            return write_error("Couldn't write the book", e);
-        }
-        hasher.update(&buf[..first_len]);
-        loop {
-            match body.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    if let Err(e) = part.write_all(&buf[..n]) {
-                        return write_error("Couldn't write the book", e);
-                    }
-                    hasher.update(&buf[..n]);
-                }
-                Err(e) => return read_error(e),
-            }
-        }
-        if let Err(e) = part.sync_and_close() {
-            return write_error("Couldn't finish writing the book", e);
-        }
-
-        // Validate the book the exact same way the library scanner does.
-        let metadata = match format {
-            BookFormat::Epub => {
-                epub::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid EPUB: {e:#}")))
-            }
-            BookFormat::Markdown => {
-                markdown::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid Markdown file: {e:#}")))
-            }
-        };
-        let mut metadata = match metadata {
-            Ok(metadata) => metadata,
+        let (target, metadata, fingerprint) = match receive_book(body, &mut buf, first_len, &dest_dir, &name, format) {
+            Ok(received) => received,
             Err(response) => return response,
         };
-
-        // Pick a free name (Name (2).<ext> on clash) and rename without overwriting.
-        let target = match finish_book_part(&mut part, &dest_dir, &name) {
-            Ok(target) => target,
-            Err(e) => return write_error("Couldn't save the book", e),
+        let book = match library_book(&target, metadata, fingerprint) {
+            Ok(book) => book,
+            Err(response) => return response,
         };
-        if metadata.title.is_empty() {
-            metadata.title = target.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        }
-        let stamp =
-            match std::fs::metadata(&target).map_err(anyhow::Error::from).and_then(|m| library::worker::stamp(&m)) {
-                Ok(stamp) => stamp,
-                Err(e) => {
-                    log::warn!("web app: stat {}: {e:#}", target.display());
-                    return err(500, "Couldn't read the saved book.");
-                }
-            };
-        let legacy_id = book_id(&target).unwrap_or_default();
-        let fingerprint = format!("{:x}", hasher.finalize());
-
-        let incoming = Book {
-            path: collections::normalize(&target),
-            id: String::new(),
-            annotation_id: String::new(),
-            legacy_id,
-            fingerprint,
-            fingerprint_attempted: true,
-            stamp,
-            metadata,
-            error: None,
-            cover: Cover::Pending,
-            available: true,
-            metadata_pending: false,
-        };
-        let Some(book) = self.library.add_book(incoming) else {
+        let Some(book) = self.library.add_book(book) else {
             return err(503, "Wi-Fi transfer is stopping.");
         };
 
@@ -323,16 +201,14 @@ impl Books {
         if let Some(locked) = self.locked() {
             return locked;
         }
-        let Ok(Some(bytes)) = body.read_small(4096) else {
-            return err(413, "Request too large.");
-        };
         #[derive(serde::Deserialize)]
         struct Input {
             parent: String,
             name: String,
         }
-        let Ok(input) = serde_json::from_slice::<Input>(&bytes) else {
-            return err(400, "Expected {\"parent\": \"…\", \"name\": \"…\"}.");
+        let input: Input = match read_json(body, 4096, "Expected {\"parent\": \"…\", \"name\": \"…\"}.") {
+            Ok(input) => input,
+            Err(response) => return response,
         };
         let roots = self.store.library_folders();
         let parent = match validate_destination(&input.parent, &roots) {
@@ -534,24 +410,82 @@ fn annotation_id_of(book: &Book) -> &str {
     if book.annotation_id.is_empty() { &book.id } else { &book.annotation_id }
 }
 
-pub(super) fn err(status: u16, message: &str) -> Response {
-    Response::json(status, &json!({ "error": message }))
+/// Refuses a book whose first bytes show it isn't one: an EPUB starts with
+/// a zip header; Markdown is UTF-8 without NUL bytes.
+fn sniff(format: BookFormat, first: &[u8]) -> Result<(), Response> {
+    match format {
+        BookFormat::Epub => {
+            if first.len() < ZIP_HEADER.len() || &first[..ZIP_HEADER.len()] != ZIP_HEADER {
+                return Err(err(400, "This file isn't a valid EPUB. Use the Files tab for other files."));
+            }
+        }
+        BookFormat::Markdown => {
+            let invalid_utf8 = std::str::from_utf8(first).err().is_some_and(|e| e.error_len().is_some());
+            if first.contains(&0) || invalid_utf8 {
+                return Err(err(400, "This file isn't valid UTF-8 Markdown. Use the Files tab for other files."));
+            }
+        }
+    }
+    Ok(())
 }
 
-pub(super) fn read_error(e: io::Error) -> Response {
-    match e.kind() {
-        io::ErrorKind::Interrupted => err(503, "Wi-Fi transfer is stopping."),
-        io::ErrorKind::TimedOut => err(408, "The upload timed out."),
-        _ => err(400, "The upload didn't finish."),
-    }
+/// Saves a book's body (`buf` holds its first `first_len` bytes) under a
+/// free name in `dir`, once it reads as a book the way the library scanner
+/// reads it. Its path, metadata and SHA-256 fingerprint.
+fn receive_book(
+    body: &mut Body<'_>,
+    buf: &mut [u8],
+    first_len: usize,
+    dir: &Path,
+    name: &str,
+    format: BookFormat,
+) -> Result<(PathBuf, library::Metadata, String), Response> {
+    // A hidden `.verso-upload*.part` name, so a part file left by a crash
+    // or power loss is recognized and swept like the Files tab's.
+    super::files::sweep_stale_parts(dir);
+    let mut part =
+        create_part(dir, super::files::UPLOAD_PART).map_err(|e| write_error("Couldn't start saving the book", e))?;
+    let mut hasher = Sha256::new();
+    hasher.update(&buf[..first_len]);
+    part.write_all(&buf[..first_len]).map_err(|e| write_error("Couldn't write the book", e))?;
+    receive(body, &mut part, buf, "the book", |chunk| hasher.update(chunk))?;
+    part.sync_and_close().map_err(|e| write_error("Couldn't finish writing the book", e))?;
+
+    let metadata = match format {
+        BookFormat::Epub => epub::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid EPUB: {e:#}"))),
+        BookFormat::Markdown => {
+            markdown::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid Markdown file: {e:#}")))
+        }
+    }?;
+    // Pick a free name (Name (2).<ext> on clash) and rename without overwriting.
+    let target = finish_book_part(&mut part, dir, name).map_err(|e| write_error("Couldn't save the book", e))?;
+    Ok((target, metadata, format!("{:x}", hasher.finalize())))
 }
 
-pub(super) fn write_error(context: &str, e: io::Error) -> Response {
-    if e.raw_os_error() == Some(libc::ENOSPC) {
-        return err(507, "Not enough free space on the Kindle.");
+/// The library's entry for a book just saved at `target`.
+fn library_book(target: &Path, mut metadata: library::Metadata, fingerprint: String) -> Result<Book, Response> {
+    if metadata.title.is_empty() {
+        metadata.title = target.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     }
-    log::warn!("web app: {context}: {e}");
-    err(500, &format!("{context}: {e}"))
+    let stamp = std::fs::metadata(target).map_err(anyhow::Error::from).and_then(|m| library::worker::stamp(&m));
+    let stamp = stamp.map_err(|e| {
+        log::warn!("web app: stat {}: {e:#}", target.display());
+        err(500, "Couldn't read the saved book.")
+    })?;
+    Ok(Book {
+        path: collections::normalize(target),
+        id: String::new(),
+        annotation_id: String::new(),
+        legacy_id: book_id(target).unwrap_or_default(),
+        fingerprint,
+        fingerprint_attempted: true,
+        stamp,
+        metadata,
+        error: None,
+        cover: Cover::Pending,
+        available: true,
+        metadata_pending: false,
+    })
 }
 
 /// Reads the first chunk from `body`. For EPUBs, loops until at least 4 bytes
@@ -570,24 +504,6 @@ fn read_first_chunk(body: &mut Body<'_>, buf: &mut [u8], format: BookFormat) -> 
         filled += n;
     }
     Ok(filled)
-}
-
-pub(super) fn create_part(dir: &Path, name: &str) -> io::Result<PartFile> {
-    let first = dir.join(format!("{name}.part"));
-    match PartFile::create(first) {
-        Ok(part) => return Ok(part),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e),
-    }
-    for n in 2u32..=64 {
-        let candidate = dir.join(format!("{name}.{n}.part"));
-        match PartFile::create(candidate) {
-            Ok(part) => return Ok(part),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e),
-        }
-    }
-    Err(io::Error::new(io::ErrorKind::AlreadyExists, "too many simultaneous uploads with the same name"))
 }
 
 /// Renames `part` to `name` in `dir`, or `Name (2).<ext>`, `Name (3).<ext>`, …
@@ -860,6 +776,7 @@ mod tests {
     use crate::transfer::api::{Api, Context};
     use crate::transfer::auth::{self, Auth};
     use crate::transfer::server::{Server, Timeouts};
+    use crate::transfer::upload::FREE_SPACE_RESERVE;
     use std::net::TcpStream;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};

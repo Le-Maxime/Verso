@@ -10,7 +10,7 @@
 //! is noted (`Store::note_live_data_edit`) for Restart to apply.
 
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,9 +19,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use super::Activity;
-use super::books::{ActivitySink, FREE_SPACE_RESERVE, UploadGuard, create_part, err, read_error, write_error};
 use super::device::FreeSpace;
 use super::http::{BUFFER, Body, Request, Response, STALL};
+use super::upload::{ActivitySink, UploadGuard, check_free_space, create_part, err, read_json, receive, write_error};
 use crate::library::{collections, files as names};
 use crate::store::Store;
 
@@ -698,16 +698,7 @@ impl Files {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(write_error("Couldn't check the name", e)),
         }
-        match (self.free_space)(&folder.canon) {
-            Ok(free) if free < size.saturating_add(FREE_SPACE_RESERVE) => {
-                return Err(err(507, "Not enough free space on the Kindle (50 MB is kept in reserve)."));
-            }
-            Ok(_) => {}
-            Err(e) => {
-                log::warn!("web app: reading free space for {}: {e}", folder.canon.display());
-                return Err(err(500, "Couldn't check free space on the Kindle."));
-            }
-        }
+        check_free_space(&self.free_space, &folder.canon, size)?;
         Ok((folder, name, target))
     }
 
@@ -741,17 +732,8 @@ impl Files {
             Ok(part) => part,
             Err(e) => return write_error("Couldn't start saving the file", e),
         };
-        let mut buf = vec![0u8; BUFFER];
-        loop {
-            match body.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    if let Err(e) = part.write_all(&buf[..n]) {
-                        return write_error("Couldn't write the file", e);
-                    }
-                }
-                Err(e) => return read_error(e),
-            }
+        if let Err(response) = receive(body, &mut part, &mut vec![0u8; BUFFER], "the file", |_| {}) {
+            return response;
         }
         let finished = if overwrite {
             // The overwrite was asked for; rename replaces in one step.
@@ -789,7 +771,7 @@ impl Files {
             path: String,
             name: String,
         }
-        let input: Input = match read_json(body) {
+        let input: Input = match read_input(body) {
             Ok(input) => input,
             Err(response) => return response,
         };
@@ -847,7 +829,7 @@ impl Files {
             path: String,
             name: String,
         }
-        let input: Input = match read_json(body) {
+        let input: Input = match read_input(body) {
             Ok(input) => input,
             Err(response) => return response,
         };
@@ -886,7 +868,7 @@ impl Files {
             path: String,
             to: String,
         }
-        let input: Input = match read_json(body) {
+        let input: Input = match read_input(body) {
             Ok(input) => input,
             Err(response) => return response,
         };
@@ -1047,11 +1029,8 @@ fn conflict(message: &str) -> Response {
     Response::json(409, &json!({ "error": message, "exists": true }))
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(body: &mut Body<'_>) -> Result<T, Response> {
-    let Ok(Some(bytes)) = body.read_small(8192) else {
-        return Err(err(413, "Request too large."));
-    };
-    serde_json::from_slice(&bytes).map_err(|_| err(400, "Unexpected request."))
+fn read_input<T: serde::de::DeserializeOwned>(body: &mut Body<'_>) -> Result<T, Response> {
+    read_json(body, 8192, "Unexpected request.")
 }
 
 /// The simulator's Files root (VERSO_SIM_FILES, or a folder in the temporary

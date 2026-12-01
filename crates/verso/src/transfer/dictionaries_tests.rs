@@ -6,6 +6,7 @@ use crate::platform::Waker;
 use crate::transfer::api::{Api, Context};
 use crate::transfer::auth::Auth;
 use crate::transfer::server::{Server, Timeouts};
+use crate::transfer::upload::FREE_SPACE_RESERVE;
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 

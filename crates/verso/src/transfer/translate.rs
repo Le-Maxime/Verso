@@ -9,8 +9,8 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::Activity;
-use super::books::ActivitySink;
 use super::http::{Body, Response};
+use super::upload::{ActivitySink, err, read_json};
 use crate::online::translate::{deepl_tier, parse_deepl_key};
 use crate::store::{Settings, Store, TranslateProvider};
 
@@ -39,21 +39,19 @@ impl Translate {
                 &json!({ "error": "Restart Verso to apply your edits first: tap Done on the Kindle.", "restart": true }),
             );
         }
-        let Ok(Some(bytes)) = body.read_small(MAX_BODY) else {
-            return Response::json(413, &json!({ "error": "Request body is too large." }));
-        };
         #[derive(serde::Deserialize)]
         struct Update {
             provider: Option<TranslateProvider>,
             api_key: Option<String>,
         }
-        let Ok(update) = serde_json::from_slice::<Update>(&bytes) else {
-            return Response::json(400, &json!({ "error": "Invalid JSON body." }));
+        let update: Update = match read_json(body, MAX_BODY, "Invalid JSON body.") {
+            Ok(update) => update,
+            Err(response) => return response,
         };
         let parsed_key = match update.api_key {
             Some(raw_key) => match parse_deepl_key(&raw_key) {
                 Ok(parsed) => Some(parsed),
-                Err(msg) => return Response::json(400, &json!({ "error": msg })),
+                Err(msg) => return err(400, msg),
             },
             None => None,
         };
@@ -77,7 +75,7 @@ impl Translate {
             updated = Some(settings.clone());
         }) {
             log::error!("web app: saving translation settings: {e:#}");
-            return Response::json(500, &json!({ "error": "Couldn't save translation settings." }));
+            return err(500, "Couldn't save translation settings.");
         }
         let settings = updated.unwrap();
         log::info!(

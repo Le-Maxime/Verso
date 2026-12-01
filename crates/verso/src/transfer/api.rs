@@ -15,6 +15,7 @@ use super::files::Files;
 use super::http::{Body, Method, Request, Response};
 use super::server::Handler;
 use super::translate::Translate;
+use super::upload::{err, read_json};
 
 /// The page as written: `{{DEVICE}}` stands for `platform::DEVICE_NAME`.
 const PAGE_SOURCE: &str = include_str!("page.html");
@@ -86,11 +87,12 @@ impl Api {
     }
 
     fn route(&self, request: &Request, body: &mut Body<'_>) -> Response {
-        if !self.host_ok(request) {
-            return Response::text(403, "This address doesn't name this Kindle.");
-        }
         let method = request.method;
         let path = request.path.as_str();
+        if !self.host_ok(request) {
+            const WHY: &str = "This address doesn't name this Kindle.";
+            return if path.starts_with("/api/") { err(403, WHY) } else { Response::text(403, WHY) };
+        }
         if !path.starts_with("/api/") {
             return match (method, path) {
                 (Method::Get, "/") => page(),
@@ -100,7 +102,7 @@ impl Api {
         // Another site's page can't add this header without a CORS
         // preflight, which this server never grants.
         if method.writes() && request.header("x-verso-request") != Some("1") {
-            return Response::text(403, "Missing X-Verso-Request.");
+            return err(403, "Missing X-Verso-Request.");
         }
         if (method, path) == (Method::Post, "/api/login") {
             return self.login(body);
@@ -182,15 +184,13 @@ impl Api {
     }
 
     fn login(&self, body: &mut Body<'_>) -> Response {
-        let Ok(Some(bytes)) = body.read_small(256) else {
-            return Response::text(413, "Too large.");
-        };
         #[derive(serde::Deserialize)]
         struct Attempt {
             code: String,
         }
-        let Ok(attempt) = serde_json::from_slice::<Attempt>(&bytes) else {
-            return Response::text(400, "Expected {\"code\": \"…\"}.");
+        let attempt: Attempt = match read_json(body, 256, "Expected {\"code\": \"…\"}.") {
+            Ok(attempt) => attempt,
+            Err(response) => return response,
         };
         let result = self.auth().login(&attempt.code, Instant::now());
         match result {

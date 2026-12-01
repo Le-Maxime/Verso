@@ -19,6 +19,7 @@ mod files;
 pub(crate) mod http;
 mod server;
 mod translate;
+mod upload;
 
 use std::net::Ipv4Addr;
 use std::path::Path;
@@ -32,11 +33,12 @@ use crate::platform::{Battery, Waker, wifi};
 use crate::store::Store;
 use api::{Api, Context};
 use auth::Auth;
-use books::{ActivitySink, Books};
+use books::Books;
 use dictionaries::Dictionaries;
 use files::Files;
 use server::{Server, Timeouts};
 use translate::Translate;
+use upload::ActivitySink;
 
 pub use device::Device;
 #[cfg(test)]
