@@ -1172,7 +1172,7 @@ impl Books {
     /// The covers on the pages either side of the current one, next page
     /// first, for the prefetcher to decode while this one is on screen.
     fn neighbour_covers(&self, t: &Theme) -> Vec<CoverSpec> {
-        if self.is_home() || self.list() {
+        if self.list() {
             return Vec::new();
         }
         let page = self.grid.page;
@@ -3779,8 +3779,11 @@ impl Screen for Books {
         if !sizes.is_empty() {
             self.library.drew_cover_sizes(sizes);
         }
-        let neighbours = self.neighbour_covers(t);
-        self.thumbnails.prefetch(neighbours);
+        // Home's own covers and the warm-up's own the prefetcher there.
+        if !self.is_home() {
+            let neighbours = self.neighbour_covers(t);
+            self.thumbnails.prefetch(neighbours);
+        }
     }
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         self.last_input = cx.now;
@@ -7832,7 +7835,7 @@ mod tests {
             assert!(books.thumbnails.failed.is_empty(), "{w}x{h}: every Home cover must hit prefetch");
             assert!(books.thumbnails.requests.is_empty());
             assert_eq!(books.thumbnails.images.len(), specs.len());
-            // Home's empty neighbour_covers must not wipe the startup prefetch set.
+            // Home's draw must not cancel the startup prefetch set.
             assert!(!books.thumbnails.prefetching.is_empty());
             drop(books);
             std::fs::remove_dir_all(root).ok();

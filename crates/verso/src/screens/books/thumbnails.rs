@@ -366,7 +366,9 @@ impl Thumbnails {
                     && seen.insert(key)
             })
             .collect();
-        if seen.is_subset(&self.prefetching) {
+        // Nothing left to decode cancels the last list's queue.
+        let unchanged = if seen.is_empty() { self.prefetching.is_empty() } else { seen.is_subset(&self.prefetching) };
+        if unchanged {
             return;
         }
         self.prefetching = seen;
@@ -699,6 +701,12 @@ mod tests {
         cache.clear();
         cache.wait_prefetch();
         assert!(cache.images.is_empty());
+        // A page with nothing to decode drops the last page's queue.
+        let generation = |c: &Thumbnails| c.prefetcher.as_ref().unwrap().shared.0.lock().unwrap().generation;
+        cache.prefetch(vec![spec("c", Fit::Cover)]);
+        let queued = generation(&cache);
+        cache.prefetch(Vec::new());
+        assert!(cache.prefetching.is_empty() && generation(&cache) != queued);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
