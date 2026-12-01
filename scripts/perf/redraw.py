@@ -32,6 +32,28 @@ def copy_dictionary_cache(source, state):
     remote(f'test -d {Q(source)}/dictionary-cache && cp -r {Q(source)}/dictionary-cache {Q(state)}/')
 
 
+def seed_reading_states(folder, state):
+    """Reading states for the books directly in `folder`, cycling in name
+    order: unopened, reading at 5, 35 and 70 percent, finished."""
+    listing = remote(f'cd {Q(folder)} && for f in *; do [ -f "$f" ] && echo "$(stat -c %s "$f") $f"; done')
+    books = sorted((name, int(size)) for size, name in (line.split(' ', 1) for line in listing.splitlines()))
+    remote(f'mkdir -p {state}/books')
+    for i, (name, size) in enumerate(books):
+        progress = [None, 500, 3500, 7000, 10000][i % 5]
+        if progress is None:
+            continue
+        record = {'position': 'seeded', 'progress': progress, 'finished': progress == 10000}
+        upload(f'{state}/books/{book_id(name, size)}.json', json.dumps(record).encode())
+
+
+def book_id(name, size):
+    """Verso's id for a book (`store::book_id`): FNV-1a of its file name and size."""
+    value = 0xcbf29ce484222325
+    for byte in name.encode() + b'\0' + size.to_bytes(8, 'little'):
+        value = ((value ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+    return f'{value:016x}'
+
+
 def app_pid(executable, seconds=30):
     """The app's PID. `pidof verso` can also list the background pre-layout
     child (same executable, a verso parent) or the wrapper shell during exec."""
@@ -138,9 +160,17 @@ def library_turns(args):
     root = str(Path(args.library_folder).parent)
     settings = {'library_folders': [root], 'library_sort': 'title', 'library_view': args.library_view,
                 'orientation': 'portrait', 'setup_done': True, 'check_updates': False,
-                'dark_mode': args.dark_mode}
+                'dark_mode': args.dark_mode, 'library_progress_style': args.progress_style,
+                'library_progress_by_length': args.by_length}
     upload(state + '/settings.json', json.dumps(settings).encode())
     upload(state + '/library-navigation.json', json.dumps({'folder': args.library_folder}).encode())
+    if args.library_cache:
+        # The index and covers of an earlier run, so this one only reads
+        # what changed.
+        assert re.fullmatch(r'/mnt/us/verso/[a-z0-9-]+-check/[A-Za-z0-9._-]+', args.library_cache)
+        remote(f'cp -r {args.library_cache}/library.json {args.library_cache}/covers {state}/')
+    if args.seed_states:
+        seed_reading_states(args.library_folder, state)
     wrapper = (f'#!/bin/sh\nexport VERSO_DATA={state}\nexport VERSO_CACHE={APP}/cache\n'
                f'export VERSO_BENCH_TRACE={trace}\nexport RUST_LOG=info,verso=debug,verso::app=trace\n'
                + (f'export LD_PRELOAD={APP}/bin/probe.so\n' if args.preload else '')
@@ -155,8 +185,9 @@ def library_turns(args):
         pid = app_pid(executable)
         wait_for(f'grep -q "first frame on screen" {APP}/verso.log')
         wait_for(f'grep -q " MARK {pid} process_start$" {trace}', 5)
-        # Let the first scan finish, then open the folder from Home.
-        remote('sleep 12')
+        # Let the first scan and its covers finish, then open the folder from Home.
+        wait_for(f'grep -q "startup stage: background complete" {APP}/verso.log', 600)
+        remote('sleep 3')
         probe = f'VERSO_BENCH_TRACE={trace} {APP}/bin/probe'
         remote(f'{probe} tap {pid} 1 1 prime; sleep 2; {probe} tap {pid} 636 1559 library; sleep 8')
         remote(f'cp {APP}/verso.log {APP}/{run}.setup.log; : > {APP}/verso.log; '
@@ -183,6 +214,8 @@ def library_turns(args):
             fields = remote(f'cat {APP}/{run}.{label}.stat').rsplit(')', 1)[1].split()
             return int(fields[11]) + int(fields[12])
         results = {'variant': args.variant, 'view': args.library_view, 'dark_mode': args.dark_mode,
+                   'progress_style': args.progress_style, 'by_length': args.by_length,
+                   'seeded_states': args.seed_states,
                    'binary_sha256': binary_sha256, 'turns': turns,
                    'cpu_ms_per_turn': round((ticks('end') - ticks('start')) * 10 / len(turns), 1),
                    'frames': remote(f'grep -E "frame: drawn|presented [0-9]+ update" {APP}/verso.log')}
@@ -192,6 +225,10 @@ def library_turns(args):
         results['updates_per_turn'] = sum(len(t['updates']) for t in turns) / len(turns)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(results, indent=2) + '\n')
+        # The last page, to check by eye what the turns left on screen.
+        screen = args.output.with_suffix('.png').resolve()
+        subprocess.run([str(Path(__file__).resolve().parents[1] / 'kindle-screenshot.sh'), str(screen)],
+                       check=True, stdout=subprocess.DEVNULL, timeout=55)
         print(args.output, {k: results[k] for k in
                             ['first_ms', 'last_ms', 'updates_per_turn', 'cpu_ms_per_turn']}, flush=True)
     finally:
@@ -209,6 +246,13 @@ def main():
     parser.add_argument('--library-folder', help='A large folder under an isolated *-check folder on Kindle')
     parser.add_argument('--library-turns', type=int, default=20)
     parser.add_argument('--library-wait', type=int, default=2, help='Seconds after each library turn')
+    parser.add_argument('--progress-style', choices=['solid', 'dotted'], default='solid',
+                        help='Library progress bar style')
+    parser.add_argument('--by-length', action='store_true', help="Library bar length follows book length")
+    parser.add_argument('--seed-states', action='store_true',
+                        help='Give the library folder a mix of unopened, reading and finished books')
+    parser.add_argument('--library-cache', metavar='STATE',
+                        help="Copy an earlier run's library.json and covers into the run state")
     parser.add_argument('--probe', type=Path, required=True)
     parser.add_argument('--preload', type=Path,
                         help='probe.so; omit for a binary with the probe linked in (static builds)')

@@ -1,4 +1,10 @@
 //! Bounded, in-memory EPUB package inspection. Never invokes crengine or extracts files.
+//!
+//! A book's length (`Metadata::length`, for progress bars that follow it) is
+//! counted here too, by streaming every HTML spine item through
+//! `TextCounter`: text characters, because file sizes mostly measure images,
+//! fonts and markup, and page counts need the book opened. It is most of a
+//! metadata read's time, on the library worker only.
 use super::Metadata;
 use anyhow::{Context, Result, ensure};
 use quick_xml::{Reader, events::Event};

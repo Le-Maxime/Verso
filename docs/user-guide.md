@@ -76,7 +76,7 @@ Verso opens on **Home**:
 
 Verso scans `/mnt/us/documents`, plus any folders setup found books in,
 recursively for `.epub`, `.md` and `.markdown` files (ignoring dotfiles, `.sdr`
-folders and symlinks). Manage them in **Settings → Library → Add folder**;
+folders and symlinks). Manage them in **Settings → Library → Library folders**;
 removing a folder hides its books without deleting files or reading progress.
 
 - **Ordering:** subfolders first, by name (empty ones shown), then books. The
@@ -96,6 +96,13 @@ removing a folder hides its books without deleting files or reading progress.
 - **Folder previews** (**Settings → Library → Folder previews**): **Stack**
   (default, three covers, last read in front), **Latest** (that cover under a
   folder tab) or **Icon** (folder icon and book count).
+- **Progress bars** show under covers and under List rows, as set in
+  **Settings → Library → Progress bars**: **Style** *Solid* (default) or
+  *Dotted* (small dots, the read ones larger). **Bar length follows book
+  length** (default off) gives longer books longer bars (about a million
+  characters fills the width) and shows unopened books' empty bars. After
+  updating, a book's bar stays full width until the library has re-read it in
+  the background.
 - **Finished books:** covers show a dark check badge and a full progress bar.
   Finishing is sticky: opening the book again keeps the badge and starts
   **re-reading** until you choose **Mark unfinished**.
