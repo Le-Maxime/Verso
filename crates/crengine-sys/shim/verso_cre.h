@@ -44,6 +44,7 @@ typedef struct VersoCrePageInfo {
     int has_images;
     int position_len;
     int link_rects;
+    int image_rects;
 } VersoCrePageInfo;
 
 /* Resolve a word (0), extend geometry (1), extract a full range and clipped
@@ -71,6 +72,22 @@ int verso_cre_link(VersoCreDoc *doc, int page, int link);
 /* Snapshot fields: 0=target position, 1=the note as simple HTML (footnotes
  * only), 2=link text without brackets, 3=the rule that decided (for logs). */
 int verso_cre_link_text(VersoCreDoc *doc, int field, char *buf, int len);
+
+/* Images: <img>, <image>, <embed>, image <object>s and inline <svg>. List
+ * the images drawn on page (0-based), in document order, as window
+ * rectangles; rectangle i is image i below. Call with rects NULL first: it
+ * lists the page and returns the count; then with a buffer to copy at most
+ * capacity. Images without a rectangle on the page are left out. -1 on error. */
+int verso_cre_page_images(VersoCreDoc *doc, int page, VersoCreRect *rects, int capacity);
+/* Decodes image `image` of page (as verso_cre_page_images lists it) onto
+ * opaque white paper, as packed rows of 8-bit gray (channels 1) or RGB
+ * (channels 3). Raster images keep their own size, box-averaged down to at
+ * most max_pixels; scalable ones (SVG) render at about scalable_pixels (at
+ * most max_pixels). Sets *width and *height; with buf NULL that's all, else
+ * buf (len bytes) gets the pixels. Returns 0, or -1 when there's no such
+ * image, it doesn't decode or len is too short. */
+int verso_cre_image_decode(VersoCreDoc *doc, int page, int image, int channels, int max_pixels,
+                           int scalable_pixels, int *width, int *height, uint8_t *buf, int len);
 
 /* Book search. Start a literal, case-insensitive search from the beginning,
  * keeping matches that start a word when the query starts with a letter or
@@ -172,8 +189,8 @@ int verso_cre_get_prop(VersoCreDoc *doc, const char *key, char *buf, int buf_len
 int verso_cre_position(VersoCreDoc *doc, char *buf, int len);
 /* Snapshot of the current page's metadata in a single getBookmark() + single
  * page-range scan: page number, position XPointer, progress, text offset,
- * image presence, and internal link rectangles (cached for verso_cre_page_links
- * with non-NULL rects). When `skip_pos` is non-NULL and matches the current
+ * image presence, internal link rectangles and image rectangles (cached for
+ * verso_cre_page_links and verso_cre_page_images with non-NULL rects). When `skip_pos` is non-NULL and matches the current
  * position while text offsets are not yet built, skips counting offsets
  * (setting progress = -1, text_offset = -1). Returns 0 on success, -1 on error. */
 int verso_cre_page_info(VersoCreDoc *doc, const char *skip_pos, char *pos_buf, int pos_len,

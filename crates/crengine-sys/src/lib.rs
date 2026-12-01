@@ -47,6 +47,7 @@ pub struct VersoCrePageInfo {
     pub has_images: c_int,
     pub position_len: c_int,
     pub link_rects: c_int,
+    pub image_rects: c_int,
 }
 
 unsafe extern "C" {
@@ -79,6 +80,25 @@ unsafe extern "C" {
         capacity: c_int,
     ) -> c_int;
     pub fn verso_cre_link(doc: *mut VersoCreDoc, page: c_int, link: c_int) -> c_int;
+    pub fn verso_cre_page_images(
+        doc: *mut VersoCreDoc,
+        page: c_int,
+        rects: *mut VersoCreRect,
+        capacity: c_int,
+    ) -> c_int;
+    #[allow(clippy::too_many_arguments)]
+    pub fn verso_cre_image_decode(
+        doc: *mut VersoCreDoc,
+        page: c_int,
+        image: c_int,
+        channels: c_int,
+        max_pixels: c_int,
+        scalable_pixels: c_int,
+        width: *mut c_int,
+        height: *mut c_int,
+        buf: *mut u8,
+        len: c_int,
+    ) -> c_int;
     pub fn verso_cre_link_text(doc: *mut VersoCreDoc, field: c_int, buf: *mut c_char, len: c_int) -> c_int;
     pub fn verso_cre_selection_rects(doc: *mut VersoCreDoc, rects: *mut VersoCreRect, capacity: c_int) -> c_int;
     pub fn verso_cre_search_start(doc: *mut VersoCreDoc, query: *const c_char) -> c_int;

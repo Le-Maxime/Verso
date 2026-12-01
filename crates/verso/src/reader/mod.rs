@@ -342,6 +342,7 @@ mod tests {
                 annotations: vec![],
                 painted: vec![],
                 links: vec![],
+                image_rects: vec![],
             })
         };
         c.insert(page(1, 10), 10);
@@ -374,6 +375,7 @@ mod tests {
                 annotations: vec![],
                 painted: vec![],
                 links: vec![],
+                image_rects: vec![],
             })
         };
         c.insert(sized(5, 100), 5);

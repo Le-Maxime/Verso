@@ -27,6 +27,28 @@ pub struct PageInfo {
     pub offset: Option<u64>,
     pub has_images: bool,
     pub links: Vec<(usize, crate::geom::Rect)>,
+    /// Where each image is drawn; the index is the image's number for
+    /// `CreDocument::image`.
+    pub images: Vec<crate::geom::Rect>,
+}
+
+/// The most pixels an image decodes to for the viewer: 4 MiB as gray,
+/// 12 MiB as RGB. Larger raster images are averaged down to fit.
+pub const MAX_IMAGE_PIXELS: u32 = 4_000_000;
+
+/// A book image decoded for the image viewer, on opaque white paper.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewerImage {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: ViewerPixels,
+}
+
+/// Packed rows: one byte a pixel on gray panels, three (RGB) on color ones.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ViewerPixels {
+    Gray8(Vec<u8>),
+    Rgb8(Vec<u8>),
 }
 
 /// Page layout settings, in pixels.
@@ -561,6 +583,7 @@ mod tests {
         missing_mimetype_checks(&engine, &layout, &book, pages);
         color_draw_checks(&engine, &layout);
         image_scaling_checks(&engine, &layout);
+        viewer_image_checks(&engine, &layout);
         bookmark_checks(&engine, &layout, &book);
         textless_bookmark_checks(&engine, &layout);
         alignment_checks(&engine, &layout);
@@ -925,8 +948,127 @@ mod tests {
         // page before it doesn't, though its range ends at that picture.
         for (page, images) in [(1, false), (2, true)] {
             doc.go_to_page(page);
-            assert_eq!(doc.page_info().unwrap().has_images, images, "page {page}");
+            let info = doc.page_info().unwrap();
+            assert_eq!(info.has_images, images, "page {page}");
+            assert_eq!(info.images.len(), images as usize, "page {page}");
         }
+        drop(doc);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Viewer images: rectangles where an <img> and an inline <svg> are
+    /// drawn, decoding onto white paper (transparency included) as gray or
+    /// RGB, SVGs rendered at about twice the screen's pixels, an oversized
+    /// raster averaged down under `MAX_IMAGE_PIXELS`, and no reply to a press
+    /// from another layout.
+    fn viewer_image_checks(engine: &CreEngine, layout: &Layout) {
+        use crate::gfx::ColorMode;
+        use std::io::Write;
+        use thread::{ImageRequest, Reply, image_reply};
+        let path = std::env::temp_dir().join(format!("verso-viewer-images-{}.epub", std::process::id()));
+        let png = |image: image::DynamicImage| {
+            let mut out = std::io::Cursor::new(Vec::new());
+            image.write_to(&mut out, image::ImageFormat::Png).unwrap();
+            out.into_inner()
+        };
+        // Transparent, with a black square in the middle.
+        let mark = png(image::RgbaImage::from_fn(200, 100, |x, y| {
+            image::Rgba(if (75..125).contains(&x) && (25..75).contains(&y) { [0, 0, 0, 255] } else { [0; 4] })
+        })
+        .into());
+        let big =
+            png(image::GrayImage::from_fn(3000, 2000, |x, _| image::Luma([if x < 1500 { 0 } else { 255 }])).into());
+        let chapters = [
+            ("mark.xhtml", r#"<p>Before</p><div><img src="mark.png" alt=""/></div><p>After</p>"#),
+            (
+                "svg.xhtml",
+                r##"<p>A drawing:</p><svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="0 0 100 50"><rect x="25" y="10" width="50" height="30" fill="#000000"/></svg>"##,
+            ),
+            ("big.xhtml", r#"<div><img src="big.png" alt=""/></div>"#),
+        ];
+        let mut out = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        out.start_file("mimetype", opts.compression_method(zip::CompressionMethod::Stored)).unwrap();
+        out.write_all(b"application/epub+zip").unwrap();
+        out.start_file("META-INF/container.xml", opts).unwrap();
+        out.write_all(
+            br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+        )
+        .unwrap();
+        out.start_file("content.opf", opts).unwrap();
+        let items: String = chapters
+            .iter()
+            .map(|(name, _)| format!(r#"<item id="{name}" href="{name}" media-type="application/xhtml+xml"/>"#))
+            .collect();
+        let spine: String = chapters.iter().map(|(name, _)| format!(r#"<itemref idref="{name}"/>"#)).collect();
+        write!(
+            out,
+            r#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Viewer</dc:title></metadata><manifest>{items}<item id="mark" href="mark.png" media-type="image/png"/><item id="big" href="big.png" media-type="image/png"/></manifest><spine>{spine}</spine></package>"#
+        )
+        .unwrap();
+        for (name, bytes) in [("mark.png", &mark), ("big.png", &big)] {
+            out.start_file(name, opts).unwrap();
+            out.write_all(bytes).unwrap();
+        }
+        for (name, body) in chapters {
+            out.start_file(name, opts).unwrap();
+            write!(out, r#"<html xmlns="http://www.w3.org/1999/xhtml"><body>{body}</body></html>"#).unwrap();
+        }
+        out.finish().unwrap();
+
+        let mut doc = engine.open(&path, layout, None).unwrap();
+        let (w, h) = (layout.width as usize, layout.height as usize);
+        let gray = |image: &ViewerImage, x: u32, y: u32| match &image.pixels {
+            ViewerPixels::Gray8(p) => p[(y * image.width + x) as usize],
+            ViewerPixels::Rgb8(_) => panic!("expected gray"),
+        };
+        // The <img> (page 0) and the inline <svg> (page 1): each listed where
+        // it's drawn, its black middle inside, white paper at its corners.
+        for page in [0, 1] {
+            doc.go_to_page(page);
+            let info = doc.page_info().unwrap();
+            assert_eq!(info.images.len(), 1, "page {page}: {:?}", info.images);
+            assert_eq!(info.images, doc.page_images(page));
+            let r = info.images[0];
+            assert!((r.w - 2 * r.h).abs() <= 3, "page {page}: a 2:1 image drawn as {r:?}");
+            let mut drawn = vec![255u8; w * h];
+            doc.draw(&mut drawn, w, false).unwrap();
+            let at = |x: i32, y: i32| drawn[y as usize * w + x as usize];
+            assert!(at(r.x + r.w / 2, r.y + r.h / 2) < 64, "page {page}: middle of {r:?} is dark");
+            assert!(at(r.x + 2, r.y + 2) > 240 && at(r.right() - 3, r.bottom() - 3) > 240, "page {page}");
+        }
+        let mark = doc.image(0, 0, ColorMode::Gray8).unwrap();
+        assert_eq!((mark.width, mark.height), (200, 100), "rasters keep their size");
+        assert_eq!((gray(&mark, 0, 0), gray(&mark, 199, 99), gray(&mark, 100, 50)), (255, 255, 0));
+        let color = doc.image(0, 0, ColorMode::Color32).unwrap();
+        let ViewerPixels::Rgb8(rgb) = &color.pixels else { panic!("expected RGB") };
+        assert_eq!(rgb.len(), 200 * 100 * 3);
+        assert_eq!((&rgb[..3], &rgb[(50 * 200 + 100) * 3..][..3]), (&[255, 255, 255][..], &[0, 0, 0][..]));
+        assert!(doc.image(0, 1, ColorMode::Gray8).is_err(), "no second image on the page");
+
+        let svg = doc.image(1, 0, ColorMode::Gray8).unwrap();
+        let pixels = u64::from(svg.width) * u64::from(svg.height);
+        let screen = 2 * w as u64 * h as u64;
+        assert!(pixels <= screen && pixels > screen * 9 / 10, "SVG renders sharp: {}x{}", svg.width, svg.height);
+        assert!(svg.width.abs_diff(2 * svg.height) <= 2);
+        let (cx, cy) = (svg.width / 2, svg.height / 2);
+        assert_eq!((gray(&svg, 0, 0), gray(&svg, svg.width - 1, svg.height - 1), gray(&svg, cx, cy)), (255, 255, 0));
+
+        let big = doc.image(2, 0, ColorMode::Gray8).unwrap();
+        let pixels = u64::from(big.width) * u64::from(big.height);
+        assert!(pixels <= u64::from(MAX_IMAGE_PIXELS) && pixels > 3_900_000, "{}x{}", big.width, big.height);
+        assert!((big.width * 2).abs_diff(big.height * 3) <= 3, "keeps 3:2: {}x{}", big.width, big.height);
+        assert_eq!(
+            (gray(&big, big.width / 4, big.height / 2), gray(&big, big.width * 3 / 4, big.height / 2)),
+            (0, 255)
+        );
+
+        let request = ImageRequest { generation: 1, page: 0, image: 0, id: 7 };
+        assert!(image_reply(Some(&mut doc), 2, request, ColorMode::Gray8).is_none(), "stale press: no reply");
+        let reply = image_reply(Some(&mut doc), 1, request, ColorMode::Gray8);
+        assert!(
+            matches!(reply, Some(Reply::Image { request: r, result: Ok(ref i) }) if r == request && i.width == 200)
+        );
         drop(doc);
         let _ = std::fs::remove_file(&path);
     }

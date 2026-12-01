@@ -12,7 +12,7 @@
 use super::prelayout::{self, Job, Runner};
 use super::{
     CreDocument, CreEngine, Document, FontFace, Layout, Link, Metadata, Opening, Paths, Position, SearchBatch,
-    SearchStatus, Selection, SelectionQuery, TocEntry, Typography,
+    SearchStatus, Selection, SelectionQuery, TocEntry, Typography, ViewerImage,
 };
 use crate::annotations::{Annotation, Kind};
 use crate::geom::Rect;
@@ -215,6 +215,10 @@ pub struct Page {
     /// Internal links on the page: (link number, rectangle) for each piece
     /// of link text, for `Command::Link`.
     pub links: Vec<(usize, Rect)>,
+    /// Where each image is drawn; the index is the image's number for
+    /// `Command::Image`.
+    #[allow(dead_code, reason = "for the reader's image viewer, still to come")]
+    pub image_rects: Vec<Rect>,
 }
 
 #[derive(Clone, Debug)]
@@ -258,6 +262,15 @@ pub struct LinkRequest {
     pub generation: u64,
     pub page: usize,
     pub link: usize,
+    pub id: u64,
+}
+/// A press on image `image` of a displayed page (an index into
+/// `Page::image_rects`); IDs are never reused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImageRequest {
+    pub generation: u64,
+    pub page: usize,
+    pub image: usize,
     pub id: u64,
 }
 /// A page whose opening words a new page bookmark needs; IDs are never reused.
@@ -321,6 +334,9 @@ pub enum Command {
     },
     /// Where a tapped link leads; replies with `Reply::Link`.
     Link(LinkRequest),
+    /// Decodes an image for the viewer; replies with `Reply::Image`.
+    #[allow(dead_code, reason = "for the reader's image viewer, still to come")]
+    Image(ImageRequest),
     /// The page holding `position`; replies with `Reply::Located`.
     Locate {
         request: LocateRequest,
@@ -403,6 +419,11 @@ pub enum Reply {
     Link {
         request: LinkRequest,
         result: Result<Option<Link>, String>,
+    },
+    #[allow(dead_code, reason = "for the reader's image viewer, still to come")]
+    Image {
+        request: ImageRequest,
+        result: Result<ViewerImage, String>,
     },
     Opening {
         request: OpeningRequest,
@@ -736,6 +757,12 @@ impl Worker {
                                 }
                                 return Ok(());
                             }
+                            Command::Image(request) => {
+                                if let Some(reply) = image_reply(doc.as_mut(), generation, request, color) {
+                                    send(reply);
+                                }
+                                return Ok(());
+                            }
                             Command::Locate { request, position } => {
                                 if request.generation == generation
                                     && let Some(d) = &mut doc
@@ -1029,6 +1056,18 @@ fn coalesce(
     }
     Some(c)
 }
+/// Decodes the image `request` asks for; None when it was pressed in
+/// another layout (its page and rectangles are gone).
+pub(super) fn image_reply(
+    doc: Option<&mut CreDocument>,
+    generation: u64,
+    request: ImageRequest,
+    color: ColorMode,
+) -> Option<Reply> {
+    let d = doc.filter(|_| request.generation == generation)?;
+    let result = d.image(request.page, request.image, color).map_err(|e| format!("{e:#}"));
+    Some(Reply::Image { request, result })
+}
 /// Whether checking `a` would give what checking `b` gave: the same records
 /// in the same order, as far as `holds` reads them.
 fn same_checks(a: &[Annotation], b: &[Annotation]) -> bool {
@@ -1144,6 +1183,7 @@ fn render(
         painted,
         annotations: geometry,
         links: info.links,
+        image_rects: info.images,
     };
     log::info!("page {} rendered in {:?}", page.number + 1, started.elapsed());
     Ok(Arc::new(page))

@@ -15,7 +15,14 @@ const MARKDOWN_CSS: &str = include_str!("markdown.css");
 use super::{
     Alignment, Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, Paragraphs, Paths, Position,
     SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange, TextShaping, TocEntry, Typography,
+    ViewerImage, ViewerPixels,
 };
+use crate::geom::Rect;
+use crate::gfx::ColorMode;
+
+fn screen_rect(r: &sys::VersoCreRect) -> Rect {
+    Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top)
+}
 
 /// crengine's gamma table without correction; `Typography::contrast` steps from it.
 const GAMMA_NONE: c_int = 15;
@@ -468,19 +475,22 @@ impl Document for CreDocument {
             let copied =
                 unsafe { sys::verso_cre_page_links(self.raw, raw.page, rects.as_mut_ptr(), ids.as_mut_ptr(), n) };
             if copied == n {
-                ids.into_iter()
-                    .zip(rects)
-                    .map(|(id, r)| {
-                        (id as usize, crate::geom::Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top))
-                    })
-                    .collect()
+                ids.into_iter().zip(rects).map(|(id, r)| (id as usize, screen_rect(&r))).collect()
             } else {
                 Vec::new()
             }
         } else {
             Vec::new()
         };
-        Ok(PageInfo { page, position, progress, offset, has_images: raw.has_images > 0, links })
+        let images = if (1..=10000).contains(&raw.image_rects) {
+            let n = raw.image_rects;
+            let mut rects = vec![sys::VersoCreRect::default(); n as usize];
+            let copied = unsafe { sys::verso_cre_page_images(self.raw, raw.page, rects.as_mut_ptr(), n) };
+            if copied == n { rects.iter().map(screen_rect).collect() } else { Vec::new() }
+        } else {
+            Vec::new()
+        };
+        Ok(PageInfo { page, position, progress, offset, has_images: raw.has_images > 0, links, images })
     }
 
     fn go_to_position(&mut self, p: &Position) -> Result<()> {
@@ -796,10 +806,64 @@ impl CreDocument {
         if copied != n {
             return Vec::new();
         }
-        ids.into_iter()
-            .zip(rects)
-            .map(|(id, r)| (id as usize, crate::geom::Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top)))
-            .collect()
+        ids.into_iter().zip(rects).map(|(id, r)| (id as usize, screen_rect(&r))).collect()
+    }
+
+    /// Where the images on `page` are drawn, listed like `PageInfo::images`.
+    #[cfg(test)]
+    pub fn page_images(&mut self, page: usize) -> Vec<Rect> {
+        let Ok(page) = c_int::try_from(page) else { return Vec::new() };
+        let n = unsafe { sys::verso_cre_page_images(self.raw, page, std::ptr::null_mut(), 0) };
+        if !(1..=10000).contains(&n) {
+            return Vec::new();
+        }
+        let mut rects = vec![sys::VersoCreRect::default(); n as usize];
+        if unsafe { sys::verso_cre_page_images(self.raw, page, rects.as_mut_ptr(), n) } != n {
+            return Vec::new();
+        }
+        rects.iter().map(screen_rect).collect()
+    }
+
+    /// Decodes image `image` of `page` (an index into `PageInfo::images`)
+    /// onto white for the viewer: gray, or RGB for a color screen. Raster
+    /// images keep their own size up to `MAX_IMAGE_PIXELS`; SVGs render at
+    /// up to twice the screen's pixels, so zooming in stays sharp.
+    pub fn image(&mut self, page: usize, image: usize, color: ColorMode) -> Result<ViewerImage> {
+        let started = Instant::now();
+        let (page, image) = (c_int::try_from(page)?, c_int::try_from(image)?);
+        let channels: c_int = match color {
+            ColorMode::Gray8 => 1,
+            ColorMode::Color32 => 3,
+        };
+        let max = super::MAX_IMAGE_PIXELS;
+        let scalable = (2 * u64::from(self.width) * u64::from(self.height)).min(u64::from(max)) as c_int;
+        let decode = |buf: &mut [u8], w: &mut c_int, h: &mut c_int| unsafe {
+            let ptr = if buf.is_empty() { std::ptr::null_mut() } else { buf.as_mut_ptr() };
+            sys::verso_cre_image_decode(
+                self.raw,
+                page,
+                image,
+                channels,
+                max as c_int,
+                scalable,
+                w,
+                h,
+                ptr,
+                c_int::try_from(buf.len()).unwrap_or(c_int::MAX),
+            )
+        };
+        let (mut w, mut h) = (0, 0);
+        anyhow::ensure!(decode(&mut [], &mut w, &mut h) == 0, "no image {image} on page {}", page + 1);
+        anyhow::ensure!(
+            w > 0 && h > 0 && w as u64 * h as u64 <= u64::from(max),
+            "image {image} on page {} has a bad size {w}x{h}",
+            page + 1
+        );
+        let mut buf = vec![255u8; w as usize * h as usize * channels as usize];
+        anyhow::ensure!(decode(&mut buf, &mut w, &mut h) == 0, "image {image} on page {} doesn't decode", page + 1);
+        log::info!("image {image} on page {}: {w}x{h} decoded in {:?}", page + 1, started.elapsed());
+        let pixels = if channels == 1 { ViewerPixels::Gray8(buf) } else { ViewerPixels::Rgb8(buf) };
+        Ok(ViewerImage { width: w as u32, height: h as u32, pixels })
     }
 
     /// Where link number `link` of `page` (from `page_links`) leads, and

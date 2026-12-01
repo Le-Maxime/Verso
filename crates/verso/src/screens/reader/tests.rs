@@ -98,6 +98,7 @@ fn test_page(generation: u64, number: usize) -> Arc<Page> {
         annotations: vec![],
         painted: vec![],
         links: vec![],
+        image_rects: vec![],
     })
 }
 fn test_cx(theme: &Theme, f: impl FnOnce(&mut EventCx)) {
@@ -1711,6 +1712,7 @@ fn selection_composes_on_canvas_and_dismissal_or_sleep_restores_cached_pixels() 
             annotations: vec![],
             painted: vec![],
             links: vec![],
+            image_rects: vec![],
         });
         let mut r = Reader::new(
             screen,
@@ -1787,6 +1789,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
             annotations: vec![],
             painted: vec![],
             links: vec![],
+            image_rects: vec![],
         })
     };
     r.pages = 10;
@@ -1954,6 +1957,7 @@ fn grayscale_pages_restore_after_menus_usb_and_wake_with_or_without_bars() {
                 annotations: vec![],
                 painted: vec![],
                 links: vec![],
+                image_rects: vec![],
             })
         };
         let mut reader = Reader::new(
@@ -2050,6 +2054,7 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
             annotations: vec![],
             painted: vec![],
             links: vec![],
+            image_rects: vec![],
         }))
     };
     r.receive(
@@ -2215,6 +2220,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
             annotations: vec![],
             painted: vec![],
             links: vec![],
+            image_rects: vec![],
         })
     };
     r.receive(

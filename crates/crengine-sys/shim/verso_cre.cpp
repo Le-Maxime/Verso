@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 
 #include "lvdocview.h"
 #include "lvdrawbuf.h"
@@ -18,6 +19,7 @@
 #include "hyphman.h"
 #include "textlang.h"
 #include "fb2def.h"
+#include "lvrend.h"
 
 struct VersoCreDoc {
     LVDocView *view;
@@ -45,6 +47,8 @@ struct VersoCreDoc {
     // Internal links on the last page listed, and the last link resolved.
     std::vector<VersoCreRect> link_rects;
     std::vector<int> link_ids;
+    // Images on the last page listed.
+    std::vector<VersoCreRect> image_rects;
     lString32 link_target, link_label;
     lString8 link_note, link_rule;
     // Cached UTF-8 XPointer from the last verso_cre_page_info call.
@@ -505,15 +509,18 @@ static int classify(ldomNode *a, ldomNode *t, ldomNode *note, const lString32 &l
     return 2;
 }
 
-// Walks a page's DOM range once to check for images and/or collect internal
-// links in document order (matching LVDocView::getCurrentPageLinks, including
-// an <a> wrapping the page's first text node).
-static void scan_page_range(const LVRef<ldomXRange> &range, bool *has_images, std::vector<ldomNode *> *anchors) {
-    if (has_images) *has_images = false;
+// Walks a page's DOM range once to collect images and/or internal links in
+// document order (links matching LVDocView::getCurrentPageLinks, including an
+// <a> wrapping the page's first text node). isImage() covers <img>, <image>,
+// <embed>, image <object>s and inline <svg>; the walk doesn't enter them, so
+// an <image> inside an <svg> isn't listed apart from it.
+static void scan_page_range(const LVRef<ldomXRange> &range, std::vector<ldomNode *> *images,
+                            std::vector<ldomNode *> *anchors) {
+    if (images) images->clear();
     if (anchors) anchors->clear();
     if (range.isNull()) return;
     class PageScanner : public ldomNodeCallback {
-        bool *has_images;
+        std::vector<ldomNode *> *images;
         std::vector<ldomNode *> *anchors;
         std::vector<ldomNode *> seen;
         bool checked_first_text = false;
@@ -525,7 +532,7 @@ static void scan_page_range(const LVRef<ldomXRange> &range, bool *has_images, st
             anchors->push_back(link_target(elem) ? elem : NULL);
         }
     public:
-        PageScanner(bool *img, std::vector<ldomNode *> *a) : has_images(img), anchors(a) {}
+        PageScanner(std::vector<ldomNode *> *img, std::vector<ldomNode *> *a) : images(img), anchors(a) {}
         virtual void onText(ldomXRange *r) {
             if (!anchors || checked_first_text) return;
             ldomNode *node = r->getStart().getNode();
@@ -536,29 +543,163 @@ static void scan_page_range(const LVRef<ldomXRange> &range, bool *has_images, st
         }
         virtual bool onElement(ldomXPointerEx *ptr) {
             ldomNode *elem = ptr->getNode();
-            lUInt16 id = elem->getNodeId();
-            if (has_images && (id == el_img || id == el_image))
-                *has_images = true;
-            if (anchors && id == el_a)
+            if (elem->isImage()) {
+                if (images) images->push_back(elem);
+                return false;
+            }
+            if (anchors && elem->getNodeId() == el_a)
                 add_anchor(elem);
             return true;
         }
     };
-    PageScanner scanner(has_images, anchors);
+    PageScanner scanner(images, anchors);
     range->forEach(&scanner);
 }
 
 // The range stops before its end node, so an image there is missed by the walk:
 // the last thing on a page, or the whole of a picture-only page (start == end).
 // The end can also be the next page's first node, hence the page check.
-static bool ends_with_image(LVDocView *v, const LVRef<ldomXRange> &range) {
-    if (range.isNull()) return false;
+static ldomNode *end_image(LVDocView *v, const LVRef<ldomXRange> &range) {
+    if (range.isNull()) return NULL;
     ldomXPointer end = range->getEnd();
     ldomNode *node = end.getNode();
-    if (!node || !node->isElement()) return false;
-    lUInt16 id = node->getNodeId();
-    return (id == el_img || id == el_image) && v->getBookmarkPage(end) == v->getCurPage();
+    if (!node || !node->isElement() || !node->isImage()) return NULL;
+    return v->getBookmarkPage(end) == v->getCurPage() ? node : NULL;
 }
+
+// Where an image is drawn, in document coordinates. getRect gives its line's
+// height, so the box comes from its formatted word in the final block, as
+// LFormattedText::Draw places it; the line box is the fallback (floats).
+static bool image_rect(ldomNode *node, lvRect &out) {
+    ldomNode *final_node = node->getParentNode();
+    while (final_node && final_node->getRendMethod() != erm_final)
+        final_node = final_node->getParentNode();
+    if (final_node) {
+        RenderRectAccessor fmt(final_node);
+        if (RENDER_RECT_HAS_FLAG(fmt, INNER_FIELDS_SET)) {
+            lvRect rc;
+            final_node->getAbsRect(rc, true);
+            LFormattedTextRef txt;
+            final_node->renderFinalBlock(txt, &fmt, fmt.getInnerWidth());
+            for (int i = 0; !txt.isNull() && i < txt->GetLineCount(); ++i) {
+                const formatted_line_t *line = txt->GetLineInfo(i);
+                for (int j = 0; j < (int)line->word_count; ++j) {
+                    const formatted_word_t *word = &line->words[j];
+                    if (!(word->flags & LTEXT_WORD_IS_IMAGE)
+                        || txt->GetSrcInfo(word->src_text_index)->object != node)
+                        continue;
+                    out.left = rc.left + line->x + word->x;
+                    out.top = rc.top + line->y + line->baseline - word->o.height + word->y;
+                    out.right = out.left + word->width;
+                    out.bottom = out.top + word->o.height;
+                    return true;
+                }
+            }
+        }
+    }
+    // Extended: the image's width, not a caret at its start.
+    return ldomXPointer(node, 0).getRect(out, true);
+}
+
+// Keeps the images that have a rectangle in the window and lists those
+// rectangles: rects[i] is where nodes[i] is drawn.
+static void visible_images(LVDocView *v, std::vector<ldomNode *> &nodes, std::vector<VersoCreRect> &rects) {
+    rects.clear();
+    std::vector<ldomNode *> found;
+    found.swap(nodes);
+    for (ldomNode *node : found) {
+        lvRect rc;
+        if (!image_rect(node, rc)) continue;
+        lvPoint a = rc.topLeft();
+        lvPoint b = rc.bottomRight();
+        if (v->docToWindowPoint(a) && v->docToWindowPoint(b, true) && b.x > a.x && b.y > a.y) {
+            VersoCreRect r;
+            r.left = a.x; r.top = a.y; r.right = b.x; r.bottom = b.y;
+            rects.push_back(r);
+            nodes.push_back(node);
+        }
+    }
+}
+
+// The current page's images with their window rectangles.
+static void current_images(LVDocView *v, std::vector<ldomNode *> &nodes, std::vector<VersoCreRect> &rects) {
+    LVRef<ldomXRange> range = v->getPageDocumentRange(-1);
+    scan_page_range(range, &nodes, nullptr);
+    if (ldomNode *end = end_image(v, range)) nodes.push_back(end);
+    visible_images(v, nodes, rects);
+}
+
+// The size an image decodes at: its own, scaled to about `cap` pixels
+// (never past them; only scalable images `grow`), keeping its aspect.
+static void fit_pixels(int w, int h, long long cap, bool grow, int &ow, int &oh) {
+    double s = std::sqrt((double)cap / ((double)w * h));
+    if (!grow && s > 1) s = 1;
+    ow = std::max(1, (int)(w * s));
+    oh = std::max(1, (int)(h * s));
+    while ((long long)ow * oh > cap) {
+        if (ow >= oh) ow--; else oh--;
+    }
+}
+
+// Receives decoded rows, composites them onto white (crengine's alpha is
+// inverted: 0 opaque, 255 transparent) and box-averages them down to the
+// output size one row at a time, so a large image is never held whole.
+class WhiteDecoder : public LVImageDecoderCallback {
+    int sw, sh, dw, dh, channels;
+    bool target;
+    uint8_t *out;
+    std::vector<uint64_t> sums;
+    std::vector<uint32_t> counts;
+    int row = -1;
+    void flush() {
+        if (row < 0) return;
+        uint8_t *dst = out + (size_t)row * dw * channels;
+        for (int x = 0; x < dw; ++x) {
+            if (!counts[x]) continue;
+            for (int c = 0; c < channels; ++c)
+                dst[x * channels + c] = (uint8_t)((sums[x * channels + c] + counts[x] / 2) / counts[x]);
+        }
+        std::fill(sums.begin(), sums.end(), 0);
+        std::fill(counts.begin(), counts.end(), 0);
+    }
+public:
+    // `target`: the source renders itself at dw x dh (scalable images).
+    WhiteDecoder(int sw, int sh, int dw, int dh, int channels, bool target, uint8_t *out)
+        : sw(target ? dw : sw), sh(target ? dh : sh), dw(dw), dh(dh), channels(channels), target(target), out(out),
+          sums((size_t)dw * channels), counts(dw) {}
+    virtual bool GetTargetSize(int &width, int &height) const {
+        if (!target) return false;
+        width = dw;
+        height = dh;
+        return true;
+    }
+    virtual void OnStartDecode(LVImageSource *) {}
+    virtual bool OnLineDecoded(LVImageSource *, int y, lUInt32 *__restrict data) {
+        if (y < 0 || y >= sh) return true;
+        int dy = (int)((long long)y * dh / sh);
+        if (dy != row) {
+            flush();
+            row = dy;
+        }
+        for (int x = 0; x < sw; ++x) {
+            lUInt32 cl = data[x];
+            unsigned a = 255 - ((cl >> 24) & 0xFF);
+            unsigned r = (((cl >> 16) & 0xFF) * a + 255 * (255 - a) + 127) / 255;
+            unsigned g = (((cl >> 8) & 0xFF) * a + 255 * (255 - a) + 127) / 255;
+            unsigned b = ((cl & 0xFF) * a + 255 * (255 - a) + 127) / 255;
+            int dx = (int)((long long)x * dw / sw);
+            uint64_t *s = &sums[(size_t)dx * channels];
+            if (channels == 1) {
+                s[0] += (r * 299 + g * 587 + b * 114 + 500) / 1000;
+            } else {
+                s[0] += r; s[1] += g; s[2] += b;
+            }
+            counts[dx]++;
+        }
+        return true;
+    }
+    virtual void OnEndDecode(LVImageSource *, bool) { flush(); row = -1; }
+};
 
 static void collect_link_rects(LVDocView *v, const std::vector<ldomNode *> &anchors,
                                std::vector<VersoCreRect> &rects, std::vector<int> &ids) {
@@ -1504,13 +1645,16 @@ int verso_cre_page_info(VersoCreDoc *doc, const char *skip_pos, char *pos_buf, i
                 ? std::min(10000, (int)(off * 10000 / (long long)doc->text_length))
                 : 0;
         }
-        bool has_images = false;
         std::vector<ldomNode *> anchors;
+        std::vector<ldomNode *> images;
         LVRef<ldomXRange> range = v->getPageDocumentRange(-1);
-        scan_page_range(range, &has_images, &anchors);
-        out->has_images = has_images || ends_with_image(v, range) ? 1 : 0;
+        scan_page_range(range, &images, &anchors);
+        if (ldomNode *end = end_image(v, range)) images.push_back(end);
+        out->has_images = images.empty() ? 0 : 1;
         collect_link_rects(v, anchors, doc->link_rects, doc->link_ids);
         out->link_rects = (int)doc->link_rects.size();
+        visible_images(v, images, doc->image_rects);
+        out->image_rects = (int)doc->image_rects.size();
         return 0;
     })
 }
@@ -1671,6 +1815,59 @@ int verso_cre_page_links(VersoCreDoc *doc, int page, VersoCreRect *rects, int *l
             if (links) std::copy_n(doc->link_ids.begin(), n, links);
         }
         return (int)doc->link_rects.size();
+    })
+}
+
+int verso_cre_page_images(VersoCreDoc *doc, int page, VersoCreRect *rects, int capacity) {
+    GUARD(-1, {
+        LVDocView *v = doc->view;
+        if (!rects) {
+            doc->image_rects.clear();
+            if (page < 0 || page >= v->getPageCount()) return -1;
+            if (v->getCurPage() != page)
+                v->goToPage(page, false, true, false);
+            std::vector<ldomNode *> nodes;
+            current_images(v, nodes, doc->image_rects);
+        } else {
+            int n = std::min((int)doc->image_rects.size(), capacity);
+            std::copy_n(doc->image_rects.begin(), n, rects);
+        }
+        return (int)doc->image_rects.size();
+    })
+}
+
+int verso_cre_image_decode(VersoCreDoc *doc, int page, int image, int channels, int max_pixels,
+                           int scalable_pixels, int *width, int *height, uint8_t *buf, int len) {
+    GUARD(-1, {
+        LVDocView *v = doc->view;
+        if (page < 0 || page >= v->getPageCount() || (channels != 1 && channels != 3) || max_pixels <= 0)
+            return -1;
+        if (v->getCurPage() != page)
+            v->goToPage(page, false, true, false);
+        std::vector<ldomNode *> nodes;
+        std::vector<VersoCreRect> rects;
+        current_images(v, nodes, rects);
+        if (image < 0 || image >= (int)nodes.size()) return -1;
+        LVImageSourceRef img = nodes[image]->getObjectImageSource();
+        if (img.isNull()) return -1;
+        int sw = img->GetWidth();
+        int sh = img->GetHeight();
+        if (sw <= 0 || sh <= 0) return -1;
+        bool scalable = img->IsScalable();
+        int dw = 0;
+        int dh = 0;
+        if (scalable)
+            fit_pixels(sw, sh, std::max(1, std::min(scalable_pixels, max_pixels)), true, dw, dh);
+        else
+            fit_pixels(sw, sh, max_pixels, false, dw, dh);
+        if (width) *width = dw;
+        if (height) *height = dh;
+        if (!buf) return 0;
+        long long need = (long long)dw * dh * channels;
+        if (len < need) return -1;
+        memset(buf, 255, need);
+        WhiteDecoder decoder(sw, sh, dw, dh, channels, scalable, buf);
+        return img->Decode(&decoder) ? 0 : -1;
     })
 }
 
