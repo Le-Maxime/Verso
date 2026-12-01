@@ -111,35 +111,57 @@ pub fn pick(
     folder: &Path,
     ranks: &HashMap<String, u32>,
 ) -> Vec<usize> {
-    let mut best: Vec<Candidate> = Vec::with_capacity(SLOTS + 1);
+    let mut best = Best::default();
     let mut stack = vec![folder];
     while let Some(path) = stack.pop() {
         let Some(node) = collections.folders.get(path) else { continue };
         let nested = path != folder;
         for &i in &node.indices {
-            let Some(book) = index.books.get(i) else { continue };
-            let recent = ranks.get(book.id.as_str()).copied().unwrap_or(u32::MAX);
-            let candidate = Candidate {
-                no_art: matches!(book.cover, Cover::Unavailable(_)),
-                recent,
-                // The opened order alone ranks books read before.
-                nested: nested && recent == u32::MAX,
-                book,
-                index: i,
-            };
-            if best.len() == SLOTS && candidate.order(best.last().unwrap()) != Ordering::Less {
-                continue;
-            }
-            let place = best.partition_point(|other| other.order(&candidate) == Ordering::Less);
-            best.insert(place, candidate);
-            best.truncate(SLOTS);
+            best.offer(index, i, nested, ranks);
         }
         stack.extend(node.children.iter().map(PathBuf::as_path));
     }
-    if best.first().is_none_or(|c| c.no_art) {
-        return Vec::new();
+    best.picks()
+}
+
+/// [`pick`] for a group of books (Browse by), which has nothing nested.
+pub fn pick_books(index: &LibraryIndex, books: &[usize], ranks: &HashMap<String, u32>) -> Vec<usize> {
+    let mut best = Best::default();
+    for &i in books {
+        best.offer(index, i, false, ranks);
     }
-    best.into_iter().map(|c| c.index).collect()
+    best.picks()
+}
+
+/// The best `SLOTS` candidates offered so far, best first.
+#[derive(Default)]
+struct Best<'a>(Vec<Candidate<'a>>);
+impl<'a> Best<'a> {
+    fn offer(&mut self, index: &'a LibraryIndex, i: usize, nested: bool, ranks: &HashMap<String, u32>) {
+        let Some(book) = index.books.get(i) else { return };
+        let recent = ranks.get(book.id.as_str()).copied().unwrap_or(u32::MAX);
+        let candidate = Candidate {
+            no_art: matches!(book.cover, Cover::Unavailable(_)),
+            recent,
+            // The opened order alone ranks books read before.
+            nested: nested && recent == u32::MAX,
+            book,
+            index: i,
+        };
+        let best = &mut self.0;
+        if best.len() == SLOTS && candidate.order(best.last().unwrap()) != Ordering::Less {
+            return;
+        }
+        let place = best.partition_point(|other| other.order(&candidate) == Ordering::Less);
+        best.insert(place, candidate);
+        best.truncate(SLOTS);
+    }
+    fn picks(self) -> Vec<usize> {
+        if self.0.first().is_none_or(|c| c.no_art) {
+            return Vec::new();
+        }
+        self.0.into_iter().map(|c| c.index).collect()
+    }
 }
 
 /// Picks for the folders shown so far. Positions refer to the current index,
@@ -149,6 +171,8 @@ pub struct Previews {
     /// None until the opened order is first needed.
     ranks: Option<Arc<HashMap<String, u32>>>,
     picks: HashMap<PathBuf, Vec<usize>>,
+    /// Picks of group tiles (Browse by), by the place they open.
+    group_picks: HashMap<String, Vec<usize>>,
 }
 impl Previews {
     pub fn has_order(&self) -> bool {
@@ -160,6 +184,7 @@ impl Previews {
     pub fn set_ranks(&mut self, ranks: Arc<HashMap<String, u32>>) {
         self.ranks = Some(ranks);
         self.picks.clear();
+        self.group_picks.clear();
     }
     pub fn set_order(&mut self, opened: &Opened) {
         self.set_ranks(Arc::new(opened.ranks()));
@@ -168,10 +193,12 @@ impl Previews {
     pub fn forget_order(&mut self) {
         self.ranks = None;
         self.picks.clear();
+        self.group_picks.clear();
     }
     /// The index, its folders or a cover state changed.
     pub fn index_changed(&mut self) {
         self.picks.clear();
+        self.group_picks.clear();
     }
     /// True when `id` leads the loaded order.
     pub fn leads(&self, id: &str) -> bool {
@@ -193,6 +220,23 @@ impl Previews {
     }
     pub fn get(&self, folder: &Path) -> Option<&[usize]> {
         self.picks.get(folder).map(Vec::as_slice)
+    }
+    /// Computes the picks of group tiles not yet known, given as (place,
+    /// books). Needs the order loaded.
+    pub fn update_groups<'a>(
+        &mut self,
+        index: &LibraryIndex,
+        groups: impl IntoIterator<Item = (&'a str, &'a [usize])>,
+    ) {
+        let Some(ranks) = &self.ranks else { return };
+        for (place, books) in groups {
+            if !self.group_picks.contains_key(place) {
+                self.group_picks.insert(place.to_owned(), pick_books(index, books, ranks));
+            }
+        }
+    }
+    pub fn get_group(&self, place: &str) -> Option<&[usize]> {
+        self.group_picks.get(place).map(Vec::as_slice)
     }
 }
 

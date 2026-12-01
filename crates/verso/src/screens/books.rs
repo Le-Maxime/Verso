@@ -13,6 +13,7 @@ use crate::library::{
     self, Book, Cover, LibraryIndex, PathChange,
     collections::{self, Collections, Navigation},
     covers, files,
+    groups::Groups,
     home::Summary,
     previews::Previews,
     search::{self, Scope, SearchCache},
@@ -46,11 +47,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 use verso_update::check::Offer;
 
+mod browse;
 mod folder_tile;
 mod moving;
 mod rows;
 mod selection;
 mod thumbnails;
+use browse::GroupTile;
 use moving::{Carry, ClashSheet, PasteEnd};
 use rows::library_grid;
 use selection::Selection;
@@ -72,7 +75,8 @@ struct SearchSession {
     folded: String,
     debounce_at: Option<std::time::Instant>,
     scope: Scope,
-    collection: Option<PathBuf>,
+    /// What *This folder* searches: the folder or group Search was opened in.
+    here: Option<Scope>,
     page: usize,
     cache: SearchCache,
     all: Button,
@@ -84,6 +88,8 @@ struct SearchSession {
 enum Target {
     Book(String),
     Folder(PathBuf),
+    /// A group of Browse by (its key), or a series sub-folder in it.
+    Group(String, Option<String>),
 }
 
 #[derive(Clone)]
@@ -211,6 +217,12 @@ pub struct Books {
     /// Every book's key in `sort`; cleared with preview picks.
     sort_keys: sort::Keys,
     folders: Vec<PathBuf>,
+    /// The worker's groups for `index` (see `use_collections`); built
+    /// here when needed if it couldn't send them.
+    groups: Option<Arc<Groups>>,
+    /// Groups or series sub-folders shown in a view of groups, where
+    /// `folders` go in Folders.
+    tiles: Vec<GroupTile>,
     navigation: Navigation,
     /// Navigation changed since it was last sent to the writer; see `persist_navigation`.
     navigation_unsaved: bool,
@@ -224,6 +236,10 @@ pub struct Books {
     /// Opens `sort_menu`, in the Library folder header and the Search header.
     sort_button: IconButton,
     sort_menu: Option<PopupMenu>,
+    /// Browse by: the button in the Library header and its menu.
+    browse_rect: Rect,
+    browse_press: Press,
+    browse_menu: Option<PopupMenu>,
     path_rect: Rect,
     path_press: Press,
     states: HashMap<String, BookState>,
@@ -432,6 +448,8 @@ impl Books {
             view: settings.library_view,
             sort_keys: sort::Keys::default(),
             folders: Vec::new(),
+            groups: None,
+            tiles: Vec::new(),
             navigation,
             navigation_unsaved: false,
             choices_unsaved: false,
@@ -442,6 +460,9 @@ impl Books {
             new_folder: IconButton::new(Icon::FolderPlus),
             sort_button: IconButton::new(Icon::Sort),
             sort_menu: None,
+            browse_rect: Rect::default(),
+            browse_press: Press::default(),
+            browse_menu: None,
             path_rect: Rect::default(),
             path_press: Press::default(),
             states: HashMap::new(),
@@ -534,6 +555,9 @@ impl Books {
     /// True when Library is at its top level (either the single active root or
     /// the multi-root chooser `None`).
     fn is_top_level(&self) -> bool {
+        if self.in_groups() {
+            return self.navigation.group.is_none();
+        }
         self.navigation.folder.as_deref() == self.collections.single_root(&self.roots)
     }
     /// Subtitle for Home's Library card from cached counts, without touching the index.
@@ -583,14 +607,21 @@ impl Books {
     /// `New folder` is shown inside any folder during normal browsing and
     /// Cut-and-paste carrying, hidden at the multi-root list and during multi-select.
     pub(super) fn show_new_folder(&self) -> bool {
-        self.navigation.folder.is_some() && (self.selection.is_none() || self.carrying())
+        !self.in_groups() && self.navigation.folder.is_some() && (self.selection.is_none() || self.carrying())
     }
     /// The sort button shows in Search and, like `New folder`, inside folders
-    /// outside multi-select (the multi-root list holds only folders).
+    /// outside multi-select (the multi-root list holds only folders). In a
+    /// view of groups it shows except inside a series, always in series
+    /// order; at the top it still switches Tiles and List.
     pub(super) fn show_sort(&self) -> bool {
-        !self.is_home()
-            && (self.search.is_some() || self.navigation.folder.is_some())
-            && (self.selection.is_none() || self.carrying())
+        let here = if self.search.is_some() {
+            true
+        } else if self.in_groups() {
+            !self.in_series()
+        } else {
+            self.navigation.folder.is_some()
+        };
+        !self.is_home() && here && (self.selection.is_none() || self.carrying())
     }
     /// Updates the Library or Search header bounds when controls
     /// (Back, Sort and `New folder`, compact pager) appear or hide.
@@ -625,6 +656,7 @@ impl Books {
         } else {
             self.screen.right() - t.margin
         };
+        let right = self.place_browse(right, t);
         self.path_rect = Rect::new(left, header_y, (right - left).max(0), header_h);
     }
     /// Library folder header subtitle: `paste_reason()` whenever Paste is
@@ -633,6 +665,8 @@ impl Books {
     pub(super) fn library_subtitle(&self) -> String {
         if let Some(reason) = self.paste_reason() {
             reason.to_owned()
+        } else if self.in_groups() {
+            self.group_subtitle()
         } else if self.scanning {
             "Scanning…".into()
         } else {
@@ -648,8 +682,8 @@ impl Books {
         // hierarchy by now; reading and building them here is the fallback.
         let snapshot = self.pending.take();
         let complete = snapshot.as_ref().is_none_or(|s| !s.partial);
-        let (mut index, revision, built) =
-            snapshot.map_or_else(|| (self.store.library(), 0, None), |s| (s.index, s.revision, s.collections));
+        let (mut index, revision, built, groups) = snapshot
+            .map_or_else(|| (self.store.library(), 0, None, None), |s| (s.index, s.revision, s.collections, s.groups));
         // Before browsing, only Home deletions can be queued. Their removals
         // are idempotent, so replaying them over the saved index is safe even
         // when the worker already saved them.
@@ -663,7 +697,7 @@ impl Books {
         self.index = index;
         self.index_revision = revision;
         let started = std::time::Instant::now();
-        let prebuilt = self.use_collections(built, replayed);
+        let prebuilt = self.use_collections(built, groups, replayed);
         log::info!(
             "startup stage: collections books={} elapsed_us={} prebuilt={prebuilt}",
             self.index.books.len(),
@@ -671,6 +705,7 @@ impl Books {
         );
         if complete {
             self.navigation.folder = self.collections.restore_for(self.navigation.folder.as_deref(), &self.roots);
+            self.restore_group();
         }
         self.browsing_ready = true;
     }
@@ -686,23 +721,38 @@ impl Books {
         let top_level = self.is_top_level();
         self.back.enabled = !top_level;
         self.new_folder.enabled = self.navigation.folder.as_deref().is_some_and(|p| self.folder_creatable(p));
-        self.folders =
-            if in_library { self.collections.children(self.navigation.folder.as_deref()) } else { Vec::new() };
+        let in_groups = in_library && self.in_groups();
+        self.folders = if in_library && !in_groups {
+            self.collections.children(self.navigation.folder.as_deref())
+        } else {
+            Vec::new()
+        };
+        let group_view = in_groups.then(|| self.group_view());
         let ranks = self.sort_ranks();
         let folder = self.navigation.folder.as_ref().and_then(|p| self.collections.folders.get(p));
         let books = &self.index.books;
-        let mut shown: Vec<usize> = (0..books.len())
-            .filter(|&i| {
-                let b = &books[i];
-                b.available
-                    && if let Some(search) = &self.search {
-                        search.cache.matches(b, &search.folded, &search.scope)
-                    } else {
-                        folder.is_some_and(|f| f.books.contains(collections::normalize_cow(&b.path).as_ref()))
-                    }
-            })
-            .collect();
-        sort::order_by_keys(books, self.sort_keys.get(books, self.sort, &ranks), &mut shown);
+        let mut in_series = false;
+        let mut shown: Vec<usize> = if let Some(view) = group_view {
+            self.tiles = view.tiles;
+            in_series = view.in_series;
+            view.books.into_iter().filter(|&i| books.get(i).is_some_and(|b| b.available)).collect()
+        } else {
+            self.tiles = Vec::new();
+            (0..books.len())
+                .filter(|&i| {
+                    let b = &books[i];
+                    b.available
+                        && if let Some(search) = &self.search {
+                            search.cache.matches(b, &search.folded, &search.scope)
+                        } else {
+                            folder.is_some_and(|f| f.books.contains(collections::normalize_cow(&b.path).as_ref()))
+                        }
+                })
+                .collect()
+        };
+        if !in_series {
+            sort::order_by_keys(books, self.sort_keys.get(books, self.sort, &ranks), &mut shown);
+        }
         self.books = shown.into_iter().map(|i| books[i].clone()).collect();
         // Only shown books need a state, for their reading status.
         // Folder-only views read none.
@@ -768,7 +818,7 @@ impl Books {
             let header_y = t.top_bar + t.mm(LIBRARY_HEADER_TOP_MM);
             let back_cy = header_y + t.mm(3.6);
             let controls_cy = header_y + t.mm(5.7);
-            self.grid = self.browsing_grid(self.folders.len() + self.books.len(), self.folders_only(), t);
+            self.grid = self.browsing_grid(self.lead() + self.books.len(), self.folders_only(), t);
             self.pager.set(self.pager.page, self.grid.paging().pages());
             self.grid.page = self.pager.page;
             let pager_rect =
@@ -781,7 +831,9 @@ impl Books {
                 self.screen.right() - t.margin - t.icon / 2
             };
             self.new_folder.place_at(Point::new(new_folder_cx, controls_cy), t);
-            self.sort_button.place_at(Point::new(new_folder_cx - t.target, controls_cy), t);
+            // No New folder in a view of groups: Sort takes its place.
+            let sort_cx = if self.in_groups() { new_folder_cx } else { new_folder_cx - t.target };
+            self.sort_button.place_at(Point::new(sort_cx, controls_cy), t);
             self.update_header_rect(t);
             self.header = Rect::default();
         }
@@ -907,6 +959,11 @@ impl Books {
         for folder in self.visible_folders() {
             ids.extend(self.preview_books(folder).map(|b| b.id.clone()));
         }
+        for (i, _) in self.grid.cells() {
+            if let Some(tile) = self.tile(i) {
+                ids.extend(self.tile_previews(tile).into_iter().map(|b| b.id.clone()));
+            }
+        }
         self.library.prioritize(ids);
     }
     /// The books `folder`'s tile shows: the prefix of its pick the mode uses.
@@ -928,7 +985,14 @@ impl Books {
     /// either side, which the prefetcher prepares. The opened order is read
     /// on first need, so views without folders read nothing.
     fn pick_previews(&mut self) {
-        if self.folder_preview == FolderPreview::Icon || self.nearby_folders().next().is_none() {
+        let page = self.grid.page;
+        let nearby_tiles: Vec<usize> = (page.saturating_sub(1)..=page + 1)
+            .flat_map(|p| self.grid.cells_for_page(p))
+            .filter_map(|(i, _)| self.tile(i).map(|_| i - self.folders.len()))
+            .collect();
+        if self.folder_preview == FolderPreview::Icon
+            || (self.nearby_folders().next().is_none() && nearby_tiles.is_empty())
+        {
             return;
         }
         if !self.previews.has_order() {
@@ -940,7 +1004,14 @@ impl Books {
         let started = std::time::Instant::now();
         let folders: Vec<_> = self.nearby_folders().cloned().collect();
         self.previews.update(&self.index, &self.collections, &folders);
-        log::debug!("folder previews: {} folders in {:?}", folders.len(), started.elapsed());
+        let tiles = nearby_tiles.iter().map(|&i| (self.tiles[i].place.as_str(), self.tiles[i].books.as_slice()));
+        self.previews.update_groups(&self.index, tiles);
+        log::debug!(
+            "folder previews: {} folders, {} groups in {:?}",
+            folders.len(),
+            nearby_tiles.len(),
+            started.elapsed()
+        );
     }
     /// The opened order when the sort needs it (Recently read), read on first
     /// need as folder previews read it.
@@ -958,16 +1029,23 @@ impl Books {
     /// sort keys, which hold index positions, never outlive their index.
     fn rebuild_collections(&mut self) {
         self.collections = Arc::new(Collections::from_index(&self.index, &self.roots));
+        self.groups = None;
         self.previews.index_changed();
         self.sort_keys.clear();
     }
     /// Takes a hierarchy the worker built for the index just applied, unless
     /// the folder list changed since or edits were replayed over that index.
     /// Returns whether it could.
-    fn use_collections(&mut self, built: Option<(Vec<PathBuf>, Arc<Collections>)>, replayed: bool) -> bool {
+    fn use_collections(
+        &mut self,
+        built: Option<(Vec<PathBuf>, Arc<Collections>)>,
+        groups: Option<Arc<Groups>>,
+        replayed: bool,
+    ) -> bool {
         match built {
             Some((roots, collections)) if roots == self.roots && !replayed => {
                 self.collections = collections;
+                self.groups = groups;
                 self.previews.index_changed();
                 self.sort_keys.clear();
                 true
@@ -1069,6 +1147,15 @@ impl Books {
                     {
                         add(picks[k], rect, fit);
                     }
+                } else if let Some(tile) = self.tile(i) {
+                    let picks = self.tile_previews(tile);
+                    let r = self.folder_rect(cell, false, t);
+                    for (k, rect, fit) in folder_tile::layout(self.folder_preview, picks.len(), r, t)
+                        .map(|l| l.covers)
+                        .unwrap_or_default()
+                    {
+                        add(picks[k], rect, fit);
+                    }
                 } else if let Some(book) = self.grid_book(i) {
                     add(book, self.cover_rect(cell, t), Fit::Cover);
                 }
@@ -1076,8 +1163,12 @@ impl Books {
         }
         specs
     }
+    /// Items ahead of the books in the grid: folders, or group tiles.
+    fn lead(&self) -> usize {
+        self.folders.len() + self.tiles.len()
+    }
     fn grid_book(&self, i: usize) -> Option<&Book> {
-        i.checked_sub(self.folders.len()).and_then(|i| self.books.get(i))
+        i.checked_sub(self.lead()).and_then(|i| self.books.get(i))
     }
     fn visible_book_ids(&self) -> Vec<String> {
         self.grid.cells().into_iter().filter_map(|(i, _)| self.grid_book(i).map(|b| b.id.clone())).collect()
@@ -1163,6 +1254,9 @@ impl Books {
         if let Some(path) = self.folders.get(i) {
             return collections::name(path);
         }
+        if let Some(tile) = self.tile(i) {
+            return tile.name.clone();
+        }
         self.grid_book(i).map_or_else(String::new, |b| self.sort.page_label(b))
     }
     fn open_sort_menu(&mut self, t: &Theme) {
@@ -1191,8 +1285,9 @@ impl Books {
         self.warm_seq = self.warm_seq.wrapping_add(1);
         let previous = self.grid.rect();
         self.pager.page = 0;
-        if !self.navigation.folder_pages.is_empty() {
+        if !self.navigation.folder_pages.is_empty() || !self.navigation.group_pages.is_empty() {
             self.navigation.folder_pages.clear();
+            self.navigation.group_pages.clear();
             self.navigation_unsaved = true;
         }
         self.refresh(cx.theme);
@@ -1308,8 +1403,9 @@ impl Books {
             self.choices_unsaved = false;
             self.warm_seq = self.warm_seq.wrapping_add(1);
             self.pager.page = 0;
-            if !self.navigation.folder_pages.is_empty() {
+            if !self.navigation.folder_pages.is_empty() || !self.navigation.group_pages.is_empty() {
                 self.navigation.folder_pages.clear();
+                self.navigation.group_pages.clear();
                 self.navigation_unsaved = true;
             }
             if self.is_home() {
@@ -1358,6 +1454,7 @@ impl Books {
     fn overlay_open(&self) -> bool {
         self.menu.is_some()
             || self.sort_menu.is_some()
+            || self.browse_menu.is_some()
             || self.details.is_some()
             || self.synopsis.is_some()
             || self.confirm.is_some()
@@ -1415,19 +1512,21 @@ impl Books {
             self.index = snapshot.index;
             self.index_revision = snapshot.revision;
             self.prune_changes();
-            self.use_collections(snapshot.collections.take(), replayed);
+            self.use_collections(snapshot.collections.take(), snapshot.groups.take(), replayed);
             if let Some(search) = &mut self.search {
                 search.cache.sync(&self.index);
             }
             let old_navigation = self.navigation.clone();
-            let old_folder = self.navigation.folder.clone();
+            let place = |n: &Navigation| (n.folder.clone(), n.group.clone(), n.series.clone());
+            let old_folder = place(&self.navigation);
             // Initial metadata checkpoints may not yet contain the saved folder.
             if !snapshot.partial {
                 self.navigation.folder = self.collections.restore_for(self.navigation.folder.as_deref(), &self.roots);
                 self.navigation.folder_pages.retain(|p, _| self.collections.folders.contains_key(p));
+                self.restore_group();
                 self.home.set_library_counts(self.collections.top_level_counts(&self.roots));
             }
-            if old_folder != self.navigation.folder && !self.carrying() {
+            if old_folder != place(&self.navigation) && !self.carrying() {
                 self.end_selection(cx);
             }
             let page = self.pager.page;
@@ -1440,7 +1539,7 @@ impl Books {
                 }
                 self.navigation_unsaved |= old_navigation != self.navigation;
             }
-            if self.search.is_none() && (self.pager.page != page || old_folder != self.navigation.folder) {
+            if self.search.is_none() && (self.pager.page != page || old_folder != place(&self.navigation)) {
                 self.refresh_grid(cx, old_grid);
                 grid_flashed = true;
             }
@@ -1475,9 +1574,15 @@ impl Books {
             let started = std::time::Instant::now();
             cache.sync(&self.index);
             log::info!("search cache: {} books in {:?}", self.index.books.len(), started.elapsed());
-            let collection = (!self.home_active).then(|| self.navigation.folder.clone()).flatten();
+            let here = if self.home_active {
+                None
+            } else if self.in_groups() {
+                self.group_scope()
+            } else {
+                self.navigation.folder.clone().map(Scope::Collection)
+            };
             let mut current = Button::new("This folder", ButtonKind::Secondary);
-            current.enabled = collection.is_some();
+            current.enabled = here.is_some();
             let mut keyboard = Keyboard::default();
             keyboard.visible = true;
             keyboard.place(self.screen, cx.theme);
@@ -1488,7 +1593,7 @@ impl Books {
                 folded: String::new(),
                 debounce_at: None,
                 scope: Scope::All,
-                collection,
+                here,
                 page: 0,
                 cache,
                 all: Button::new("All books", ButtonKind::Primary),
@@ -1709,7 +1814,9 @@ impl Books {
     /// index is in (preparing never reads it here), the scan is done and
     /// nothing was touched for a moment.
     fn warm_at(&self) -> Option<std::time::Instant> {
+        // Only Folders is warmed; a view of groups draws from the newest snapshot.
         (self.warm_due
+            && !self.in_groups()
             && self.is_home()
             && self.reader.is_none()
             && self.selection.is_none()
@@ -1878,6 +1985,9 @@ impl Books {
         }
         if !self.is_home() {
             items.push((Some(Icon::SquareCheck), "Select".into()));
+        }
+        // Moving is about folders: not in Search's or Browse by's groups.
+        if !self.is_home() && !(self.search.is_none() && self.in_groups()) {
             items.push((Some(Icon::FolderInput), "Move".into()));
         }
         items.push((Some(Icon::Trash), "Delete…".into()));
@@ -1988,25 +2098,31 @@ impl Books {
     }
     fn ask_mark_folder(&mut self, path: PathBuf, finished: bool, cx: &mut EventCx) {
         let ids = self.folder_book_ids(&path);
-        let count = ids.iter().filter(|id| self.is_finished(id) != finished).count();
-        let name = collections::name(&path);
+        self.ask_mark_books(collections::name(&path), ids, finished, true, cx);
+    }
+    /// Asks before marking `ids`, the books of the folder or group `name`
+    /// (a folder's include its subfolders').
+    pub(super) fn ask_mark_books(
+        &mut self,
+        name: String,
+        ids: Vec<String>,
+        finished: bool,
+        folder: bool,
+        cx: &mut EventCx,
+    ) {
+        let count = counted(ids.iter().filter(|id| self.is_finished(id) != finished).count(), "book");
+        let place = if folder { format!("“{name}” and its subfolders") } else { format!("“{name}”") };
         let (title, message, action, icon) = if finished {
             (
-                "Mark folder finished?",
-                format!(
-                    "Mark {} in “{name}” and its subfolders as finished? Reading positions are kept.",
-                    counted(count, "book")
-                ),
+                if folder { "Mark folder finished?" } else { "Mark all finished?" },
+                format!("Mark {count} in {place} as finished? Reading positions are kept."),
                 "Mark finished",
                 Icon::Check,
             )
         } else {
             (
-                "Mark folder unfinished?",
-                format!(
-                    "Mark {} in “{name}” and its subfolders as unfinished? They return to where you stopped reading.",
-                    counted(count, "book")
-                ),
+                if folder { "Mark folder unfinished?" } else { "Mark all unfinished?" },
+                format!("Mark {count} in {place} as unfinished? They return to where you stopped reading."),
                 "Mark unfinished",
                 Icon::Close,
             )
@@ -2014,16 +2130,15 @@ impl Books {
         self.confirm = Some(ConfirmDelete::with_action(
             cx.theme,
             self.screen,
-            ConfirmRequest::MarkFolder(path, finished),
+            ConfirmRequest::Mark(name, ids, finished),
             title,
             message,
             action,
             icon,
         ));
     }
-    fn mark_folder(&mut self, path: &std::path::Path, finished: bool, cx: &mut EventCx) {
-        let ids = self.folder_book_ids(path);
-        let (changed, error) = self.store.set_finished(&ids, finished);
+    fn mark_books(&mut self, name: &str, ids: &[String], finished: bool, cx: &mut EventCx) {
+        let (changed, error) = self.store.set_finished(ids, finished);
         let count = changed.len();
         for (id, state) in changed {
             self.set_book_state(id, state);
@@ -2031,7 +2146,6 @@ impl Books {
         if count > 0 {
             self.state_changed(cx);
         }
-        let name = collections::name(path);
         let word = if finished { "finished" } else { "unfinished" };
         cx.toast(
             match error {
@@ -2156,6 +2270,7 @@ impl Books {
             self.rebuild_collections();
             self.navigation.folder = self.collections.restore_for(self.navigation.folder.as_deref(), &self.roots);
             self.navigation.folder_pages.retain(|p, _| self.collections.folders.contains_key(p));
+            self.restore_group();
             self.home.set_library_counts(self.collections.top_level_counts(&self.roots));
             if let Some(search) = &mut self.search {
                 search.cache.sync(&self.index);
@@ -2195,13 +2310,14 @@ impl Books {
                 self.delete_selection(targets, cx);
                 return;
             }
-            ConfirmRequest::MarkFolder(path, finished) => {
-                self.mark_folder(&path, finished, cx);
+            ConfirmRequest::Mark(name, ids, finished) => {
+                self.mark_books(&name, &ids, finished, cx);
                 return;
             }
         };
         match target {
             Target::Book(id) => self.delete(&id, cx),
+            Target::Group(..) => {}
             Target::Folder(path) => {
                 if self.folder_protected(&path) {
                     return;
@@ -2710,7 +2826,7 @@ impl Books {
     fn normal_visual_state(
         &self,
     ) -> (
-        [bool; 16],
+        [bool; 17],
         Option<(bool, usize, bool, bool, bool, bool, bool)>,
         Option<(bool, bool, bool, bool, bool)>,
         (usize, usize, bool, bool, bool),
@@ -2726,6 +2842,7 @@ impl Books {
                 self.home_action.is_pressed(),
                 self.new_folder.is_pressed(),
                 self.sort_button.is_pressed(),
+                self.browse_press.is_down(),
                 self.back.is_pressed(),
                 self.notice_press.is_down(),
                 self.library_card_press.is_down(),
@@ -2816,7 +2933,7 @@ impl Books {
             let scope = if search.all.on_gesture(g) {
                 Some(Scope::All)
             } else if search.current.on_gesture(g) {
-                search.collection.clone().map(Scope::Collection)
+                search.here.clone()
             } else {
                 None
             };
@@ -2875,6 +2992,10 @@ impl Books {
             let library = crate::screens::settings::PageId::Library;
             return Action::Push(library.open(cx.theme, self.screen, &self.settings_env()));
         }
+        if self.show_browse() && self.browse_press.on_gesture(g, self.browse_rect) == Some(PressEvent::Tap) {
+            self.open_browse_menu(cx.theme);
+            return Action::None;
+        }
         if self.show_sort() && self.sort_button.on_gesture(g) {
             self.open_sort_menu(cx.theme);
             return Action::None;
@@ -2892,6 +3013,11 @@ impl Books {
                     self.end_selection(cx);
                     return Action::None;
                 }
+                if self.in_groups() {
+                    self.group_back(cx);
+                    self.apply_pending(cx);
+                    return Action::None;
+                }
                 let parent = self
                     .navigation
                     .folder
@@ -2903,6 +3029,7 @@ impl Books {
                 return Action::None;
             }
             if matches!(self.path_press.on_gesture(g, self.path_rect), Some(PressEvent::Tap | PressEvent::LongPress))
+                && !self.in_groups()
                 && let Some(path) = &self.navigation.folder
             {
                 self.details =
@@ -2952,6 +3079,16 @@ impl Books {
                     self.open_folder_menu(path, g.pos(), cx.theme);
                 } else {
                     self.navigate(Some(path), cx);
+                }
+                self.apply_pending(cx);
+                return Action::None;
+            }
+            if let Some(tile) = self.tile(i) {
+                if long {
+                    self.open_group_menu(i, g.pos(), cx.theme);
+                } else {
+                    let (group, series) = (tile.group.clone(), tile.series.clone());
+                    self.open_group(Some(group), series, cx);
                 }
                 self.apply_pending(cx);
                 return Action::None;
@@ -3108,6 +3245,7 @@ impl Screen for Books {
                 Scope::Collection(folder) => {
                     format!("{} · {}", counted(self.books.len(), "result"), collections::name(folder))
                 }
+                Scope::Group(name, _) => format!("{} · {name}", counted(self.books.len(), "result")),
             };
             cx.line(&label, t.heading, self.header, HAlign::Left);
             if self.show_sort() {
@@ -3119,7 +3257,16 @@ impl Screen for Books {
             if !self.is_top_level() {
                 self.back.draw(cx);
             }
-            let title = self.navigation.folder.as_deref().map(collections::name).unwrap_or_else(|| "Library".into());
+            let title = if self.in_groups() {
+                browse::fit_breadcrumb(
+                    cx.text,
+                    &self.breadcrumb(),
+                    folder_title_style(t, self.screen),
+                    self.path_rect.w,
+                )
+            } else {
+                self.navigation.folder.as_deref().map(collections::name).unwrap_or_else(|| "Library".into())
+            };
             cx.line(
                 &title,
                 folder_title_style(t, self.screen),
@@ -3145,6 +3292,7 @@ impl Screen for Books {
             if self.show_sort() {
                 self.sort_button.draw(cx);
             }
+            self.draw_browse(cx);
             self.pager.draw(cx);
         }
         if let Some(book) = self.continue_id.as_ref().filter(|_| self.is_home()).and_then(|id| self.book(id)).cloned() {
@@ -3285,7 +3433,11 @@ impl Screen for Books {
                 self.draw_tick(cx, Target::Folder(path.clone()), cell, front);
                 continue;
             }
-            let book = &self.books[i - self.folders.len()];
+            if self.tile(i).is_some() {
+                self.draw_group_tile(cx, i, cell);
+                continue;
+            }
+            let book = &self.books[i - self.lead()];
             let cover = self.cover_rect(cell, t);
             draw_cover(cx, book, cover, &self.store, &mut self.thumbnails);
             if self.grid.pressed() == Some(i) {
@@ -3349,13 +3501,15 @@ impl Screen for Books {
                 self.draw_tick(cx, Target::Book(book.id.clone()), cell, cover);
             }
         }
-        if !self.is_home() && self.books.is_empty() && self.folders.is_empty() {
+        if !self.is_home() && self.books.is_empty() && self.folders.is_empty() && self.tiles.is_empty() {
             let message = if let Some(search) = &self.search {
                 if search.folded.is_empty() {
                     "No books in this scope.".into()
                 } else {
                     "No matching books. Try another title, author or filename.".into()
                 }
+            } else if self.in_groups() {
+                self.groups_empty_message()
             } else if !self.is_top_level() {
                 "This folder is empty".into()
             } else if self.scanning {
@@ -3414,6 +3568,9 @@ impl Screen for Books {
             menu.draw(cx);
         }
         if let Some(menu) = &self.sort_menu {
+            menu.draw(cx);
+        }
+        if let Some(menu) = &self.browse_menu {
             menu.draw(cx);
         }
         if let Some(jump) = &self.jump {
@@ -3578,6 +3735,18 @@ impl Screen for Books {
             } else if (details.sheet.is_pressed(), details.pager.visual_state()) != before {
                 cx.redraw();
             }
+        } else if let Some(menu) = &mut self.browse_menu {
+            let before = menu.is_pressed();
+            let event = menu.on_gesture(&g, cx.theme);
+            if let Some(event) = event {
+                self.browse_menu = None;
+                if let MenuEvent::Chosen(i) = event {
+                    self.set_browse(library::groups::Browse::ALL[i], cx);
+                }
+                cx.redraw();
+            } else if menu.is_pressed() != before {
+                cx.redraw();
+            }
         } else if let Some(menu) = &mut self.sort_menu {
             let before = menu.is_pressed();
             let event = menu.on_gesture(&g, cx.theme);
@@ -3642,6 +3811,10 @@ impl Screen for Books {
                         "Remove from continue reading" => self.hide_from_continue(&id, cx),
                         _ => {}
                     },
+                    (Target::Group(group, series), MenuEvent::Chosen(i)) => {
+                        self.group_menu_chosen(group, series, i, cx)
+                    }
+                    (Target::Group(..), _) => {}
                     (Target::Folder(path), event) => match event {
                         MenuEvent::Chosen(0) => self.navigate(Some(path), cx),
                         MenuEvent::Chosen(1) => self.folder_details(&path, cx.theme),
@@ -3749,6 +3922,7 @@ impl Screen for Books {
         // Entry overlays retain ownership until their touch is released.
         if self.menu.is_some()
             || self.sort_menu.is_some()
+            || self.browse_menu.is_some()
             || self.details.is_some()
             || self.synopsis.is_some()
             || self.jump.is_some()
@@ -4151,7 +4325,8 @@ enum ConfirmRequest {
     Item(Target),
     Selection(Vec<Target>),
     /// Mark every book beneath a folder finished (true) or unfinished.
-    MarkFolder(PathBuf, bool),
+    /// Mark the books (ids) of a folder or group (its name) finished or not.
+    Mark(String, Vec<String>, bool),
 }
 
 /// "Delete book?" with Cancel and Delete. Nothing is removed until Delete.
@@ -4213,7 +4388,7 @@ impl ConfirmDelete<ConfirmRequest> {
     fn start_working(&mut self) {
         let count = match &self.target {
             ConfirmRequest::Selection(targets) => targets.len(),
-            ConfirmRequest::Item(_) | ConfirmRequest::MarkFolder(..) => 1,
+            ConfirmRequest::Item(_) | ConfirmRequest::Mark(..) => 1,
         };
         self.message = format!("Deleting {}…", counted(count, "item"));
         self.cancel.enabled = false;
@@ -7906,6 +8081,113 @@ mod tests {
         Ok(())
     }
 
+    /// Robin Hobb: 14 loose books and a two-book series (two pages inside
+    /// her); Ann Leckie: one book.
+    fn browse_fixture(label: &str) -> anyhow::Result<(Store, PathBuf)> {
+        let root = temp_root(&format!("browse-{label}"));
+        let store = Store::at(root.clone());
+        let mut settings = store.settings();
+        settings.library_folders = Some(vec!["/books".into()]);
+        store.save_settings(&settings)?;
+        let books = (0..17)
+            .map(|i| {
+                let mut b = book(i);
+                b.path = format!("/books/{i}.epub").into();
+                let m = &mut b.metadata;
+                m.creators = vec![if i == 16 {
+                    library::Creator { name: "Ann Leckie".into(), sort: String::new() }
+                } else {
+                    library::Creator { name: "Robin Hobb".into(), sort: "Hobb, Robin".into() }
+                }];
+                if (14..16).contains(&i) {
+                    // Numbered against their order in the index.
+                    (m.series, m.series_index) = ("Farseer".into(), (16 - i).to_string());
+                }
+                b
+            })
+            .collect();
+        store.save_library(&LibraryIndex { books, ..Default::default() })?;
+        Ok((store, root))
+    }
+
+    #[test]
+    fn browse_by_groups_navigate_like_folders_without_folder_actions() -> anyhow::Result<()> {
+        let (store, root) = browse_fixture("navigate")?;
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1272, 1696);
+        let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+        let names = |b: &Books| b.tiles.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
+        let ids = |b: &Books| b.books.iter().map(|b| b.id.clone()).collect::<Vec<_>>();
+        with_cx(&t, screen, |cx| {
+            let p = books.browse_rect.center();
+            tap(&mut books, p, cx);
+            let item = books.browse_menu.as_ref().unwrap().item_rects(&t)[1].center();
+            tap(&mut books, item, cx);
+            assert_eq!(books.navigation.browse, library::groups::Browse::Authors);
+            assert_eq!(names(&books), ["Hobb, Robin", "Ann Leckie"]);
+            assert!(books.is_top_level() && books.books.is_empty());
+            assert!(!books.show_new_folder(), "no New folder in a view of groups");
+
+            let hobb = books.grid.cells()[0].1.center();
+            tap(&mut books, hobb, cx);
+            assert_eq!(books.breadcrumb(), ["Authors", "Hobb, Robin"]);
+            assert_eq!((names(&books), books.books.len(), books.pager.pages), (vec!["Farseer".into()], 14, 2));
+            // Book actions: no Move, in the menu or the selection.
+            books.open_menu("0".into(), Point::new(600, 600), &t);
+            let labels: Vec<_> = books.menu.take().unwrap().1.items.into_iter().map(|(_, l)| l).collect();
+            assert!(labels.contains(&"Select".into()) && !labels.contains(&"Move".into()), "{labels:?}");
+            books.start_selection(Target::Book("0".into()), cx);
+            assert!(!books.selection.as_ref().unwrap().can_move);
+            books.end_selection(cx);
+
+            let next = books.pager.rect().split_right(t.target).0.center();
+            tap(&mut books, next, cx);
+            assert_eq!(books.pager.page, 1);
+            let (group, series) = (books.tiles[0].group.clone(), books.tiles[0].series.clone());
+            books.open_group(Some(group), series, cx);
+            assert_eq!(books.breadcrumb(), ["Authors", "Hobb, Robin", "Farseer"]);
+            assert_eq!(ids(&books), ["15", "14"], "series order, whatever the sort");
+            assert!(!books.show_sort());
+            let back = books.back.rect().center();
+            tap(&mut books, back, cx);
+            assert_eq!((books.breadcrumb().len(), books.pager.page), (2, 1), "back to the author at its page");
+            tap(&mut books, back, cx);
+            assert!(books.is_top_level());
+
+            // A group's menu: no folder actions; its search finds only its books.
+            books.open_group_menu(1, Point::new(600, 600), &t);
+            let labels: Vec<_> = books.menu.as_ref().unwrap().1.items.iter().map(|(_, l)| l.clone()).collect();
+            assert_eq!(labels, ["Open", "Mark all finished", "Search in this group"]);
+            let item = books.menu.as_ref().unwrap().1.item_rects(&t)[2].center();
+            tap(&mut books, item, cx);
+            assert_eq!(ids(&books), ["16"]);
+            books.search.as_mut().unwrap().keyboard.visible = false;
+            let all = books.search.as_ref().unwrap().all.rect().center();
+            tap(&mut books, all, cx);
+            assert_eq!(books.books.len(), 17);
+            let close = books.search_action.rect().center();
+            tap(&mut books, close, cx);
+            assert_eq!(books.breadcrumb(), ["Authors", "Ann Leckie"]);
+
+            // A rescan without her book: back to the view's top.
+            let mut index = store.library();
+            index.books.retain(|b| b.id != "16");
+            books.receive(Snapshot { index, revision: 1, ..Default::default() }, cx);
+            assert!(books.is_top_level());
+            assert_eq!(names(&books), ["Hobb, Robin"]);
+            books.after_present();
+            books.navigation_writer.flush().unwrap();
+        });
+        drop(books);
+        // The view is remembered across restarts.
+        let books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
+        assert_eq!(books.navigation.browse, library::groups::Browse::Authors);
+        assert_eq!(names(&books), ["Hobb, Robin", "Ann Leckie"], "the saved index still has her");
+        drop(books);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
     #[test]
     fn library_header_row_controls_spacing_and_folder_path_sheet() -> anyhow::Result<()> {
         let (store, root) = collection_fixture("library-header-row")?;
@@ -7918,7 +8200,8 @@ mod tests {
             assert!(books.is_top_level());
             assert!(!books.pager.visible());
             assert_eq!(books.path_rect.x, t.margin);
-            assert_eq!(books.path_rect.right(), screen.right() - t.margin);
+            assert_eq!(books.browse_rect.right(), screen.right() - t.margin, "Browse by at the top level too");
+            assert!(books.path_rect.right() < books.browse_rect.x);
             assert!(books.path_rect.y >= t.top_bar && books.path_rect.bottom() < books.grid.rect().y);
             // Subfolder with 20 books (2 pages): Back arrow, New folder, 6 mm gap, compact pager.
             books.navigate(Some("/books/Fiction/Nested".into()), cx);
@@ -7926,7 +8209,8 @@ mod tests {
             assert!(books.back.enabled && books.new_folder.enabled && books.pager.visible());
             assert!(books.back.rect().y >= t.top_bar && books.back.rect().bottom() < books.grid.rect().y);
             assert!(books.back.rect().right() <= books.path_rect.x);
-            assert!(books.path_rect.right() <= books.sort_button.rect().x);
+            assert!(books.path_rect.right() < books.browse_rect.x, "Browse by right of the path");
+            assert!(books.browse_rect.right() < books.sort_button.rect().x, "and left of Sort");
             assert_eq!(books.sort_button.rect().right(), books.new_folder.rect().x, "Sort sits left of New folder");
             assert!(books.new_folder.rect().right() < books.pager.rect().x);
             let visual_gap = books.pager.rect().x - (books.new_folder.rect().center().x + t.icon / 2);
@@ -8106,7 +8390,7 @@ mod tests {
             books.open_folder_menu(nested.clone(), Point::new(200, 600), &t);
             assert_eq!(label(&books), "Mark all finished");
             books.menu = None;
-            books.mark_folder(&nested, false, cx);
+            books.mark_books("Nested", &ids, false, cx);
             assert!(ids.iter().all(|id| !store.book(id).finished));
         });
         drop(books);

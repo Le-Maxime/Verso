@@ -4,7 +4,7 @@
 //! right); views of only folders use one-line rows that touch, like the sort
 //! menu's. No covers or previews are drawn or requested, so pages refresh
 //! with `Ui` instead of `Clean`.
-use super::{Books, Target, folder_subtitle, library_grid_dims, library_grid_gaps, path_tail};
+use super::{Books, Target, counted, folder_subtitle, library_grid_dims, library_grid_gaps, path_tail};
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::library::{self, Book, collections};
@@ -80,7 +80,7 @@ impl Books {
 
     /// The view holds only folders: one-line rows.
     pub(super) fn folders_only(&self) -> bool {
-        self.books.is_empty() && !self.folders.is_empty()
+        self.books.is_empty() && (!self.folders.is_empty() || !self.tiles.is_empty())
     }
 
     /// Item `i` as a row in `cell`: a hairline below, inverted while pressed,
@@ -103,6 +103,10 @@ impl Books {
         let target = if let Some(path) = self.folders.get(i) {
             self.draw_folder_row(cx, path, inner, one_line, shared_names.contains(&collections::name(path)), fg, sub);
             Target::Folder(path.clone())
+        } else if let Some(tile) = self.tile(i) {
+            // Groups aren't selected: no tick.
+            self.draw_named_row(cx, &tile.name, &counted(tile.books.len(), "book"), inner, one_line, fg, sub);
+            return;
         } else if let Some(book) = self.grid_book(i) {
             self.draw_book_row(cx, book, inner, fg, sub);
             Target::Book(book.id.clone())
@@ -126,38 +130,51 @@ impl Books {
         fg: u8,
         sub: u8,
     ) {
-        let t = cx.theme;
         let Some(folder) = self.collections.folders.get(path) else { return };
+        let name = collections::name(path);
+        let (end, rest) = self.draw_named_row(cx, &name, &folder_subtitle(folder), r, one_line, fg, sub);
+        // Two roots with one name: the parent tells them apart.
+        let t = cx.theme;
+        if one_line && parent_line && rest > t.mm(8.0) {
+            let context = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+            let context = path_tail(cx.text, &context, t.caption, rest);
+            cx.line(&context, t.caption.gray(sub), Rect::new(end, r.y, rest, r.h), HAlign::Left);
+        }
+    }
+
+    /// A folder or group row: the folder icon, its name and count. One-line
+    /// rows return where free room after the name starts, and its width.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw_named_row(
+        &self,
+        cx: &mut DrawCx,
+        name: &str,
+        count: &str,
+        r: Rect,
+        one_line: bool,
+        fg: u8,
+        sub: u8,
+    ) -> (i32, i32) {
+        let t = cx.theme;
         let icon = t.icon;
         cx.icon(Icon::Folder, Rect::new(r.x, r.y, icon, r.h), icon, fg);
         let x = r.x + icon + t.mm(2.5);
         let w = (r.right() - x).max(0);
-        let name = collections::name(path);
         let name_style = t.body.weight(Weight::SemiBold).gray(fg);
-        let count = folder_subtitle(folder);
         let count_style = t.small.gray(sub);
         if one_line {
-            let count_w = cx.text.width(&count, count_style).ceil() as i32 + 1;
-            cx.line(&count, count_style, Rect::new(r.right() - count_w, r.y, count_w, r.h), HAlign::Right);
+            let count_w = cx.text.width(count, count_style).ceil() as i32 + 1;
+            cx.line(count, count_style, Rect::new(r.right() - count_w, r.y, count_w, r.h), HAlign::Right);
             let room = (r.right() - count_w - t.mm(3.0) - x).max(0);
-            let name_w = (cx.text.width(&name, name_style).ceil() as i32 + 1).min(room);
-            cx.line(&name, name_style, Rect::new(x, r.y, name_w, r.h), HAlign::Left);
-            // Two roots with one name: the parent tells them apart.
-            if parent_line {
-                let gap = t.mm(2.0);
-                let rest = room - name_w - gap;
-                let context = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
-                if rest > t.mm(8.0) {
-                    let context = path_tail(cx.text, &context, t.caption, rest);
-                    let at = Rect::new(x + name_w + gap, r.y, rest, r.h);
-                    cx.line(&context, t.caption.gray(sub), at, HAlign::Left);
-                }
-            }
-            return;
+            let name_w = (cx.text.width(name, name_style).ceil() as i32 + 1).min(room);
+            cx.line(name, name_style, Rect::new(x, r.y, name_w, r.h), HAlign::Left);
+            let gap = t.mm(2.0);
+            return (x + name_w + gap, room - name_w - gap);
         }
         let (top, bottom) = two_lines(r, t);
-        cx.line(&name, name_style, Rect { x, w, ..top }, HAlign::Left);
-        cx.line(&count, count_style, Rect { x, w, ..bottom }, HAlign::Left);
+        cx.line(name, name_style, Rect { x, w, ..top }, HAlign::Left);
+        cx.line(count, count_style, Rect { x, w, ..bottom }, HAlign::Left);
+        (r.right(), 0)
     }
 
     fn draw_book_row(&self, cx: &mut DrawCx, book: &Book, r: Rect, fg: u8, sub: u8) {

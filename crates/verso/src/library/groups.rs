@@ -32,6 +32,39 @@ use super::{Book, LibraryIndex};
 /// What an author without a name is listed as.
 pub const UNKNOWN_AUTHOR: &str = "Unknown author";
 
+/// What Library browses: its folders, or the groups of one view. Saved in
+/// `library-navigation.json`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Browse {
+    #[default]
+    Folders,
+    Authors,
+    Series,
+    Genres,
+}
+impl Browse {
+    pub const ALL: [Browse; 4] = [Browse::Folders, Browse::Authors, Browse::Series, Browse::Genres];
+    pub fn label(self) -> &'static str {
+        match self {
+            Browse::Folders => "Folders",
+            Browse::Authors => "Authors",
+            Browse::Series => "Series",
+            Browse::Genres => "Genres",
+        }
+    }
+    /// `count` groups of this view: `3 authors`, `1 series`.
+    pub fn counted(self, count: usize) -> String {
+        let (one, many) = match self {
+            Browse::Folders => ("folder", "folders"),
+            Browse::Authors => ("author", "authors"),
+            Browse::Series => ("series", "series"),
+            Browse::Genres => ("genre", "genres"),
+        };
+        format!("{count} {}", if count == 1 { one } else { many })
+    }
+}
+
 /// One virtual folder.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Group {
@@ -48,10 +81,9 @@ pub struct Group {
     pub series: Vec<Group>,
 }
 impl Group {
-    /// Books in the group, sub-folders included.
-    #[allow(dead_code)] // For the Browse by screen, still to come.
-    pub fn count(&self) -> usize {
-        self.books.len() + self.series.iter().map(|s| s.books.len()).sum::<usize>()
+    /// Every book in the group: the loose ones, then each sub-folder's.
+    pub fn all_books(&self) -> impl Iterator<Item = usize> + '_ {
+        self.books.iter().chain(self.series.iter().flat_map(|s| &s.books)).copied()
     }
 }
 
@@ -111,6 +143,23 @@ struct Series {
 }
 
 impl Groups {
+    /// The groups `browse` lists; none for Folders.
+    pub fn view(&self, browse: Browse) -> &[Group] {
+        match browse {
+            Browse::Folders => &[],
+            Browse::Authors => &self.authors,
+            Browse::Series => &self.series,
+            Browse::Genres => &self.genres,
+        }
+    }
+    /// The group `key` of `browse`, or its series sub-folder `series`.
+    pub fn find(&self, browse: Browse, key: &str, series: Option<&str>) -> Option<&Group> {
+        let group = self.view(browse).iter().find(|g| g.key == key)?;
+        match series {
+            Some(series) => group.series.iter().find(|s| s.key == series),
+            None => Some(group),
+        }
+    }
     pub fn build(index: &LibraryIndex, collections: &Collections) -> Self {
         let mut members: Vec<usize> = collections.folders.values().flat_map(|f| &f.indices).copied().collect();
         members.sort_unstable();
@@ -464,7 +513,7 @@ mod tests {
         assert_eq!(names(&hobb.series), ["Farseer"]);
         assert_eq!(hobb.series[0].books, [2, 0, 4], "numbered first, in series order");
         assert_eq!(hobb.books, [1, 3], "a lone series book stays loose");
-        assert_eq!(hobb.count(), 5);
+        assert_eq!(hobb.all_books().count(), 5);
         assert_eq!(names(&groups.series), ["Farseer", "Liveship"]);
         let fantasy = &groups.genres[0];
         assert_eq!((names(&fantasy.series), fantasy.books.as_slice()), (vec!["Farseer"], &[1][..]));

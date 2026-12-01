@@ -1,6 +1,7 @@
 //! A filesystem-free view of the available index. Paths identify folders;
 //! book identities and all reading/cover state remain in the library.
 use super::LibraryIndex;
+use super::groups::Browse;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -12,6 +13,14 @@ pub struct Navigation {
     pub folder: Option<PathBuf>,
     pub home_page: usize,
     pub folder_pages: BTreeMap<PathBuf, usize>,
+    /// Folders, where `folder` is the place, or a view of groups.
+    pub browse: Browse,
+    /// In a view of groups: the open group's key (none at the top), and the
+    /// series sub-folder's key inside it.
+    pub group: Option<String>,
+    pub series: Option<String>,
+    /// Pages in views of groups, by [`Navigation::group_place`].
+    pub group_pages: BTreeMap<String, usize>,
 }
 impl Navigation {
     pub fn move_path(&mut self, from: &Path, to: &Path) {
@@ -27,10 +36,23 @@ impl Navigation {
             .collect();
     }
 
+    /// The place in a view of groups, as `group_pages` keys it: the view,
+    /// then the group and series keys, apart by U+001F (keys can hold any
+    /// other text, and Unknown author's is empty).
+    pub fn group_place(&self) -> String {
+        group_place(self.browse, self.group.as_deref(), self.series.as_deref())
+    }
     pub fn page(&self) -> usize {
+        if self.browse != Browse::Folders {
+            return self.group_pages.get(&self.group_place()).copied().unwrap_or(0);
+        }
         self.folder.as_ref().map_or(self.home_page, |p| self.folder_pages.get(p).copied().unwrap_or(0))
     }
     pub fn set_page(&mut self, page: usize) {
+        if self.browse != Browse::Folders {
+            self.group_pages.insert(self.group_place(), page);
+            return;
+        }
         match &self.folder {
             Some(path) => {
                 self.folder_pages.insert(path.clone(), page);
@@ -38,6 +60,16 @@ impl Navigation {
             None => self.home_page = page,
         }
     }
+}
+
+/// See [`Navigation::group_place`].
+pub fn group_place(browse: Browse, group: Option<&str>, series: Option<&str>) -> String {
+    let mut place = browse.label().to_owned();
+    for key in [group, series].into_iter().flatten() {
+        place.push('\u{1f}');
+        place.push_str(key);
+    }
+    place
 }
 
 #[derive(Default)]
@@ -383,6 +415,21 @@ mod normalize_tests {
 mod folder_action_tests {
     use super::*;
     use crate::library::selection_tests::book;
+    #[test]
+    fn an_old_navigation_file_opens_in_folders_and_group_places_keep_their_pages() {
+        let old = r#"{"folder":"/books/Tolkien","home_page":1,"folder_pages":{"/books/Tolkien":2}}"#;
+        let mut nav: Navigation = serde_json::from_str(old).unwrap();
+        assert_eq!((nav.browse, nav.page()), (Browse::Folders, 2));
+        nav.browse = Browse::Authors;
+        nav.set_page(3);
+        nav.group = Some(String::new()); // Unknown author: not the top.
+        assert_eq!(nav.page(), 0);
+        nav.set_page(1);
+        nav.group = None;
+        assert_eq!(nav.page(), 3);
+        nav.browse = Browse::Folders;
+        assert_eq!(nav.page(), 2, "folder pages stay apart");
+    }
     #[test]
     fn empty_ancestors_and_component_rewrites_keep_identities_and_pages() {
         let mut b = book(42);

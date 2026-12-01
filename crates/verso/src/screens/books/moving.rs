@@ -107,6 +107,7 @@ impl Books {
             .filter_map(|target| match target {
                 Target::Book(id) => self.book(id).map(|b| MoveItem::Book(b.path.clone())),
                 Target::Folder(p) => Some(MoveItem::Folder(p.clone())),
+                Target::Group(..) => None,
             })
             .collect();
         if items.len() != targets.len() {
@@ -123,6 +124,8 @@ impl Books {
         self.search_action.icon = Icon::Search;
         self.home_active = false;
         self.prepare_browsing();
+        // A paste goes into a folder: from Search over a view of groups, Folders.
+        self.navigation.browse = crate::library::groups::Browse::Folders;
         self.navigation.folder = self.collections.restore_for(self.navigation.folder.as_deref(), &self.roots);
         self.pager.page = self.navigation.page();
         self.refresh(cx.theme);

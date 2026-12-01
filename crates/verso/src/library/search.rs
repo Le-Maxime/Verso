@@ -15,6 +15,8 @@ pub enum Scope {
     #[default]
     All,
     Collection(PathBuf),
+    /// A group of Browse by: its name, and its books' paths.
+    Group(String, std::sync::Arc<std::collections::HashSet<PathBuf>>),
 }
 
 struct Entry {
@@ -84,6 +86,7 @@ impl SearchCache {
                 (match scope {
                     Scope::All => true,
                     Scope::Collection(folder) => entry.path.starts_with(folder),
+                    Scope::Group(_, paths) => paths.contains(&book.path),
                 }) && (query.is_empty() || entry.fields.iter().any(|field| field.contains(query)))
             })
     }

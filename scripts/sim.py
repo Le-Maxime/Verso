@@ -187,14 +187,15 @@ def books(folder, *fixtures):
     return folder
 
 
-def epub(path, title, author='Verso', series=None, index=None):
+def epub(path, title, author='Verso', series=None, index=None, subjects=()):
     """A small original text-only EPUB with the given metadata (Calibre's
-    series fields when `series` is set)."""
+    series fields when `series` is set, a dc:subject for each of `subjects`)."""
     from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
     from xml.sax.saxutils import escape
     path.parent.mkdir(parents=True, exist_ok=True)
     meta = (f'<dc:title>{escape(title)}</dc:title><dc:creator>{escape(author)}</dc:creator>'
             f'<dc:language>en</dc:language><dc:identifier id="id">verso-{abs(hash((title, author)))}</dc:identifier>')
+    meta += ''.join(f'<dc:subject>{escape(s)}</dc:subject>' for s in subjects)
     if series:
         meta += f'<meta name="calibre:series" content="{escape(series)}"/>'
         if index is not None:

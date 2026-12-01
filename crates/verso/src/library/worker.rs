@@ -45,7 +45,6 @@ pub struct Snapshot {
     pub collections: Option<(Vec<PathBuf>, Arc<Collections>)>,
     /// The Authors, Series and Genres groups of `index`, built with
     /// `collections` and for the same folders.
-    #[allow(dead_code)] // For the Browse by screen, still to come.
     pub groups: Option<Arc<Groups>>,
     /// The index as saved before this launch, unchanged. The first pass
     /// publishes it so browsing needn't read `library.json` on the UI thread.

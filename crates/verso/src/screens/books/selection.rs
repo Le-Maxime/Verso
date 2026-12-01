@@ -19,6 +19,8 @@ pub(super) struct Selection {
     pub(super) paste: Button,
     pub(super) carrying: bool,
     pub(super) cancel: Button,
+    /// False in Browse by's groups, where nothing moves.
+    pub(super) can_move: bool,
 }
 impl Selection {
     #[cfg(test)]
@@ -57,7 +59,16 @@ impl Selection {
             paste,
             carrying: false,
             cancel,
+            can_move: true,
         }
+    }
+    /// Drops Move; Select all takes its place.
+    fn without_move(&mut self, t: &Theme) {
+        self.can_move = false;
+        let all = self.all.rect();
+        let shift = self.move_items.rect().right() - all.right();
+        self.all.place(Rect { x: all.x + shift, ..all }, t);
+        self.count.w += shift;
     }
     pub(super) fn draw(&mut self, cx: &mut DrawCx) {
         self.delete.enabled = !self.items.is_empty();
@@ -93,7 +104,9 @@ impl Selection {
             self.paste.draw(cx);
         } else {
             self.all.draw(cx);
-            self.move_items.draw(cx);
+            if self.can_move {
+                self.move_items.draw(cx);
+            }
             self.delete.draw(cx);
         }
         self.cancel.draw(cx);
@@ -131,7 +144,11 @@ impl Books {
             search.field.focused = false;
             search.keyboard.visible = false;
         }
-        self.selection = Some(Selection::new(cx.theme, self.screen, target));
+        let mut selection = Selection::new(cx.theme, self.screen, target);
+        if self.search.is_none() && self.in_groups() {
+            selection.without_move(cx.theme);
+        }
+        self.selection = Some(selection);
         self.update_header_rect(cx.theme);
         cx.refresh(self.screen, RefreshMode::Ui);
     }
@@ -202,7 +219,7 @@ impl Books {
             return g.pos().y < cx.theme.top_bar;
         }
         selection.move_items.enabled = !selection.items.is_empty();
-        if selection.move_items.on_gesture(g) {
+        if selection.can_move && selection.move_items.on_gesture(g) {
             let targets = self.selected_targets();
             self.start_move(targets, cx);
             return true;
@@ -233,6 +250,7 @@ impl Books {
             .filter_map(|target| match target {
                 Target::Book(id) => self.book(id).map(files::DeleteItem::book),
                 Target::Folder(path) => Some(files::DeleteItem::Folder(path.clone())),
+                Target::Group(..) => None,
             })
             .collect()
     }
