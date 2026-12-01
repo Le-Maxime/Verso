@@ -120,7 +120,9 @@ impl Books {
         selection.items = targets.into_iter().collect();
         selection.carrying = true;
         self.carry = Some(Carry { items, paste: None });
-        self.search = None;
+        if let Some(search) = self.search.take() {
+            self.search_cache = search.cache;
+        }
         self.search_action.icon = Icon::Search;
         self.home_active = false;
         self.prepare_browsing();

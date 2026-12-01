@@ -101,20 +101,7 @@ impl Books {
             members.iter().map(|&i| &books[i]).filter(|b| !self.states.contains_key(&b.id)).cloned().collect()
         };
         if missing.len() > LISTED_STATES {
-            if self.status_states_seq != Some(self.warm_seq) {
-                self.warm_seq = self.warm_seq.wrapping_add(1);
-                self.status_states_seq = Some(self.warm_seq);
-                log::info!("status: {} reading states to load", missing.len());
-                self.library.warm(WarmRequest {
-                    seq: self.warm_seq,
-                    navigation: self.navigation.clone(),
-                    per_page: 0,
-                    folder_preview: FolderPreview::Icon,
-                    need_states: true,
-                    known_ranks: None,
-                    sort: self.sort,
-                });
-            }
+            self.request_states(missing.len());
             return None;
         }
         load_states(&self.store, &mut self.states, &mut self.states_loaded, &missing);

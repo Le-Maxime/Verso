@@ -226,9 +226,9 @@ pub struct Books {
     /// The Status view's groups, built here from `states`; dropped when a
     /// state or the index changes.
     status_groups: Option<Arc<Groups>>,
-    /// The warm-up that asks the worker for every reading state, for Status,
-    /// by its `warm_seq`; None when none is under way.
-    status_states_seq: Option<u64>,
+    /// The warm-up that asks the worker for every reading state (for Status
+    /// or a large list), by its `warm_seq`; None when none is under way.
+    states_seq: Option<u64>,
     /// Groups or series sub-folders shown in a view of groups, where
     /// `folders` go in Folders.
     tiles: Vec<GroupTile>,
@@ -317,6 +317,8 @@ pub struct Books {
     scanned: Option<Vec<PathBuf>>,
     /// The manual rescan whose finished pass toasts, by [`library::worker::Status::rescan`].
     manual_rescan: Option<u64>,
+    /// Search's folded fields, kept between searches and updated per book.
+    search_cache: SearchCache,
     errors: Vec<String>,
     thumbnails: Thumbnails,
     reader: Option<Reader>,
@@ -465,7 +467,7 @@ impl Books {
             folders: Vec::new(),
             groups: None,
             status_groups: None,
-            status_states_seq: None,
+            states_seq: None,
             tiles: Vec::new(),
             navigation,
             navigation_unsaved: false,
@@ -530,6 +532,7 @@ impl Books {
             working: true,
             scanned: None,
             manual_rescan: None,
+            search_cache: SearchCache::default(),
             errors: Vec::new(),
             thumbnails,
             reader: None,
@@ -798,14 +801,6 @@ impl Books {
             sort::order_by_keys(books, self.sort_keys.get(books, self.sort, &ranks), &mut shown);
         }
         self.books = shown.into_iter().map(|i| books[i].clone()).collect();
-        // Only shown books need a state, for their reading status.
-        // Folder-only views read none.
-        let states_started = std::time::Instant::now();
-        let (reads, listed) = load_states(&self.store, &mut self.states, &mut self.states_loaded, &self.books);
-        log::debug!(
-            "startup stage: cached states reads={reads} listed={listed} elapsed_us={}",
-            states_started.elapsed().as_micros()
-        );
         // The resume card lives on Home only; Library and Search are plain grids.
         self.continue_id = None;
         self.continue_rect = Rect::default();
@@ -882,6 +877,7 @@ impl Books {
             self.update_header_rect(t);
             self.header = Rect::default();
         }
+        self.load_page_states();
         self.retain_selection();
         self.prioritize();
         log::debug!("startup stage: view books={} elapsed_us={}", self.books.len(), started.elapsed().as_micros());
@@ -1294,6 +1290,7 @@ impl Books {
     fn go_to_page(&mut self, page: usize, cx: &mut EventCx) {
         self.pager.set(page, self.pager.pages);
         self.grid.page = self.pager.page;
+        self.load_page_states();
         self.prioritize();
         self.save_navigation();
         self.refresh_grid(cx, self.grid.rect());
@@ -1368,6 +1365,7 @@ impl Books {
         self.refresh(t);
         self.pager.set(first / self.grid.paging().per_page.max(1), self.pager.pages);
         self.grid.page = self.pager.page;
+        self.load_page_states();
         self.save_navigation();
         self.prioritize();
     }
@@ -1435,17 +1433,15 @@ impl Books {
                 cx.refresh(self.screen, RefreshMode::Clean);
             }
         }
+        // Badges and progress bars are lines and text over still covers: the
+        // tiles' own hints refresh what changed, without a flash.
         if settings.series_badges != self.series_badges {
             self.series_badges = settings.series_badges;
-            if !self.is_home() {
-                self.refresh_grid(cx, self.grid.rect());
-            }
+            cx.redraw();
         }
         if progress::Look::of(&settings) != self.progress {
             self.progress = progress::Look::of(&settings);
-            if !self.is_home() {
-                self.refresh_grid(cx, self.grid.rect());
-            }
+            cx.redraw();
         }
         if settings.library_view != self.view {
             self.choices_unsaved = false;
@@ -1620,7 +1616,8 @@ impl Books {
     }
     fn toggle_search(&mut self, cx: &mut EventCx) {
         self.end_selection(cx);
-        if self.search.take().is_some() {
+        if let Some(search) = self.search.take() {
+            self.search_cache = search.cache;
             self.search_action.icon = Icon::Search;
             self.pager.page = self.navigation.page();
             self.refresh(cx.theme);
@@ -1628,7 +1625,7 @@ impl Books {
         } else {
             self.save_navigation();
             self.prepare_browsing();
-            let mut cache = SearchCache::default();
+            let mut cache = std::mem::take(&mut self.search_cache);
             let started = std::time::Instant::now();
             cache.sync(&self.index);
             log::info!("search cache: {} books in {:?}", self.index.books.len(), started.elapsed());
@@ -1881,11 +1878,53 @@ impl Books {
         self.states.remove(id);
         self.status_groups = None;
     }
+    /// Reads the reading states the page shown needs, and those of the other
+    /// books shown when few are missing. Many go to the worker, which lists
+    /// them off the UI thread; folder-only views read none.
+    fn load_page_states(&mut self) {
+        if self.states_loaded {
+            return;
+        }
+        let started = std::time::Instant::now();
+        let page: Vec<Book> = self.grid.cells().into_iter().filter_map(|(i, _)| self.grid_book(i).cloned()).collect();
+        let (mut reads, mut listed) = load_states(&self.store, &mut self.states, &mut self.states_loaded, &page);
+        if !self.states_loaded {
+            let missing = self.books.iter().filter(|b| !self.states.contains_key(&b.id)).count();
+            if missing > LISTED_STATES {
+                self.request_states(missing);
+            } else {
+                let rest = load_states(&self.store, &mut self.states, &mut self.states_loaded, &self.books);
+                (reads, listed) = (reads + rest.0, listed || rest.1);
+            }
+        }
+        log::debug!(
+            "startup stage: cached states reads={reads} listed={listed} elapsed_us={}",
+            started.elapsed().as_micros()
+        );
+    }
+    /// Asks the worker for every reading state, once per warm-up.
+    pub(super) fn request_states(&mut self, missing: usize) {
+        if self.states_seq == Some(self.warm_seq) {
+            return;
+        }
+        self.warm_seq = self.warm_seq.wrapping_add(1);
+        self.states_seq = Some(self.warm_seq);
+        log::info!("{missing} reading states to load");
+        self.library.warm(WarmRequest {
+            seq: self.warm_seq,
+            navigation: self.navigation.clone(),
+            per_page: 0,
+            folder_preview: FolderPreview::Icon,
+            need_states: true,
+            known_ranks: None,
+            sort: self.sort,
+        });
+    }
     /// The index changed: Status groups are rebuilt, and a warm-up for
     /// their states, which a scan may have cancelled, asked again.
     fn index_states_changed(&mut self) {
         self.status_groups = None;
-        self.status_states_seq = None;
+        self.states_seq = None;
     }
     /// When Home should prepare the library's first page: once the worker's
     /// index is in (preparing never reads it here), the scan is done and
@@ -2050,7 +2089,11 @@ impl Books {
         cx.refresh(self.screen, RefreshMode::Clean);
     }
     fn open_menu(&mut self, id: String, anchor: Point, t: &Theme) {
-        let state = self.store.book(&id);
+        let state = match self.states.get(&id) {
+            Some(state) => state.clone(),
+            None if self.states_loaded => BookState::default(),
+            None => self.store.book(&id),
+        };
         let mut items = vec![(Some(Icon::BookOpen), "Open".into()), (Some(Icon::Info), "Details".into())];
         if self.book(&id).is_some_and(|b| b.metadata.synopsis == Some(true)) {
             items.push((Some(Icon::List), "Synopsis".into()));
@@ -5998,7 +6041,18 @@ mod tests {
         let mut settings = store.settings();
         settings.series_badges = false;
         store.save_settings(&settings)?;
-        with_cx(&t, screen, |cx| books.apply_folder_changes(cx));
+        let mut forced = Vec::new();
+        books.apply_folder_changes(&mut EventCx {
+            theme: &t,
+            screen,
+            now: std::time::Instant::now(),
+            toast: &mut None,
+            forced: &mut forced,
+            needs_redraw: &mut false,
+            battery: None,
+            dark: false,
+        });
+        assert!(forced.is_empty(), "covers don't flash for a badge: {forced:?}");
         assert_eq!(draw_px(&mut books), 200, "the setting turns number badges off");
 
         // Search header expands into sort_button's space during multi-select (with and without pager).
@@ -6269,10 +6323,13 @@ mod tests {
         assert_eq!((reads, listed, loaded), (2, true, true));
         books.navigation.folder = Some("/books/Fiction/Nested".into());
         books.refresh(&t);
-        assert!(books.states_loaded);
-        assert_eq!(books.states.len(), 2);
-        assert_eq!(books.states["40"].progress, 2500);
+        // Opening it reads the page's states here and asks the worker for the rest.
+        assert!(!books.states_loaded);
+        assert!(books.visible_book_ids().iter().all(|id| books.states.contains_key(id)));
+        assert_eq!(books.states_seq, Some(books.warm_seq));
         // Once listed, later refreshes read nothing.
+        let (reads, listed) = load_states(&store, &mut books.states, &mut books.states_loaded, &books.index.books);
+        assert_eq!((reads, listed), (2, true));
         let (reads, listed) = load_states(&store, &mut books.states, &mut books.states_loaded, &books.index.books);
         assert_eq!((reads, listed), (0, false));
         drop(books);
@@ -6520,17 +6577,15 @@ mod tests {
                 ("saved-position", true, false, false),
                 ("saved-position", false, true, false),
             ] {
-                store
-                    .save_book(
-                        "0",
-                        &BookState {
-                            position: crate::document::Position(position.into()),
-                            hidden_from_continue: hidden,
-                            finished,
-                            ..Default::default()
-                        },
-                    )
-                    .unwrap();
+                let state = BookState {
+                    position: crate::document::Position(position.into()),
+                    hidden_from_continue: hidden,
+                    finished,
+                    ..Default::default()
+                };
+                store.save_book("0", &state).unwrap();
+                // The menu reads the screen's cached state, kept in step with saves.
+                books.set_book_state("0".into(), state);
                 books.open_menu("0".into(), Point::new(600, 600), &t);
                 let menu = &books.menu.as_ref().unwrap().1;
                 assert_eq!(menu.items.iter().any(|(_, label)| label == "Remove from continue reading"), can_remove);
@@ -6543,12 +6598,10 @@ mod tests {
                 assert_eq!(store.book("0").hidden_from_continue, hidden);
                 books.confirm = None;
             }
-            store
-                .save_book(
-                    "0",
-                    &BookState { position: crate::document::Position("saved-position".into()), ..Default::default() },
-                )
-                .unwrap();
+            let state =
+                BookState { position: crate::document::Position("saved-position".into()), ..Default::default() };
+            store.save_book("0", &state).unwrap();
+            books.set_book_state("0".into(), state);
             books.open_menu("0".into(), Point::new(600, 600), &t);
             let rect = books.menu.as_ref().unwrap().1.rect();
             let remove = Point::new(rect.center().x, rect.y + t.mm(1.0) + 3 * t.row + t.row / 2);
