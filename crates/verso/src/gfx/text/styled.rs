@@ -3,7 +3,8 @@
 //! Pagination owns its input blocks and keeps only lightweight line records,
 //! never layouts. It runs incrementally, one piece of at most 16 KiB at a time,
 //! so the first page can be drawn before a long entry is finished. Only
-//! drawing and hit-testing populate its separate four-layout cache.
+//! drawing and hit-testing populate its separate layout cache, which holds
+//! the drawn page's pieces (at least four).
 
 use std::collections::{BTreeSet, VecDeque};
 use std::ops::Range;
@@ -16,6 +17,8 @@ use super::*;
 use crate::geom::Point;
 
 pub const MAX_PARAGRAPH_BYTES: usize = 16 * 1024;
+/// Layouts the drawing cache keeps at least; a page with more pieces keeps
+/// them all, so redrawing it (press feedback, a lift's cleanup) shapes nothing.
 const DRAW_CACHE_LIMIT: usize = 4;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -514,8 +517,8 @@ impl TextRenderer {
     /// Draw a finished page laid out at `rect`'s size, the size used for
     /// pagination. Ink is limited to `clip`, so accents and descenders that
     /// reach past the first or last line can stay visible when the caller
-    /// allows some margin. Only the page's pieces are shaped, reusing at most
-    /// four layouts.
+    /// allows some margin. Only the page's pieces are shaped, and their
+    /// layouts stay cached for the next draw or hit-test of the page.
     pub fn draw_styled_page(
         &mut self,
         canvas: &mut Canvas,
@@ -531,6 +534,7 @@ impl TextRenderer {
         );
         ensure!(page < pagination.pages.len(), "page is not paginated yet");
         ensure!(hairline > 0, "underline hairline must be positive");
+        let keep = pagination.pages[page].paragraphs.len();
         let mut missing = BTreeSet::new();
         for &(y, thickness, gray) in &pagination.pages[page].rules {
             let rule = Rect::new(rect.x, rect.y + y.round() as i32, rect.w, thickness);
@@ -547,6 +551,7 @@ impl TextRenderer {
                 &pagination.paragraphs,
                 part.paragraph,
                 rect.w as f32,
+                keep,
             )?;
             let mut top = None;
             // Only the paragraph's own first line has the bullet, not a piece's
@@ -608,7 +613,11 @@ impl TextRenderer {
     }
 
     /// The cached layout of `paragraphs[index]`, removed from the cache, or
-    /// a new one. Put it back with `push_back` to mark it most recent.
+    /// a new one. Put it back with `push_back` to mark it most recent. The
+    /// cache keeps the `keep` pieces of the page in use (at least
+    /// `DRAW_CACHE_LIMIT`): with fewer, drawing a page's pieces in order
+    /// would evict each one before its next use.
+    #[allow(clippy::too_many_arguments)]
     fn take_layout(
         &mut self,
         layouts: &mut VecDeque<(usize, Buffer)>,
@@ -616,12 +625,13 @@ impl TextRenderer {
         paragraphs: &[PaginatedParagraph],
         index: usize,
         width: f32,
+        keep: usize,
     ) -> Result<Buffer> {
         if let Some(at) = layouts.iter().position(|(i, _)| *i == index) {
             return Ok(layouts.remove(at).unwrap().1);
         }
-        // Evict before shaping to keep the live-layout bound at four.
-        if layouts.len() == DRAW_CACHE_LIMIT {
+        // Evict before shaping to keep the live-layout bound.
+        while layouts.len() >= keep.max(DRAW_CACHE_LIMIT) {
             layouts.pop_front();
         }
         let piece = &paragraphs[index];
@@ -673,8 +683,16 @@ impl TextRenderer {
         if paragraph.inert {
             return None;
         }
+        let keep = pagination.pages[page].paragraphs.len();
         let buffer = self
-            .take_layout(&mut pagination.layouts, &pagination.blocks, &pagination.paragraphs, index, rect.w as f32)
+            .take_layout(
+                &mut pagination.layouts,
+                &pagination.blocks,
+                &pagination.paragraphs,
+                index,
+                rect.w as f32,
+                keep,
+            )
             .inspect_err(|e| log::warn!("styled hit-test: {e:#}"))
             .ok()?;
         let at = buffer.layout_runs().nth(line).and_then(|run| {
@@ -700,7 +718,8 @@ impl TextRenderer {
         bytes: Range<usize>,
     ) -> Vec<Rect> {
         let mut rects = Vec::new();
-        for p in 0..pagination.pages[page].paragraphs.len() {
+        let keep = pagination.pages[page].paragraphs.len();
+        for p in 0..keep {
             let part = &pagination.pages[page].paragraphs[p];
             let (index, lines, y) = (part.paragraph, part.lines.clone(), part.y);
             let piece = &pagination.paragraphs[index];
@@ -716,6 +735,7 @@ impl TextRenderer {
                 &pagination.paragraphs,
                 index,
                 rect.w as f32,
+                keep,
             ) else {
                 continue;
             };
@@ -1407,12 +1427,14 @@ mod tests {
     #[test]
     fn drawing_only_shapes_visible_paragraphs_and_missing_glyphs_are_page_scoped() {
         let mut renderer = TextRenderer::new();
-        let blocks: Vec<_> = (0..12).map(|_| StyledBlock::Paragraph(paragraph("word \u{10ffff} \u{10ffff}"))).collect();
-        let mut pagination = renderer.paginate_styled(blocks, 300, 60).unwrap();
-        let mut canvas = Canvas::new(300, 60);
-        let rect = Rect::new(0, 0, 300, 60);
+        let blocks: Vec<_> = (0..40).map(|_| StyledBlock::Paragraph(paragraph("word \u{10ffff} \u{10ffff}"))).collect();
+        let mut pagination = renderer.paginate_styled(blocks, 300, 200).unwrap();
+        let mut canvas = Canvas::new(300, 200);
+        let rect = Rect::new(0, 0, 300, 200);
         renderer.draw_styled_page(&mut canvas, &mut pagination, 2, rect, rect, 1).unwrap();
         let visible: Vec<_> = pagination.pages()[2].paragraphs.iter().map(|part| part.paragraph).collect();
+        // More pieces than the minimum: all stay cached for the next draw.
+        assert!(visible.len() > DRAW_CACHE_LIMIT);
         assert_eq!(pagination.layouts.len(), visible.len());
         assert!(pagination.layouts.iter().all(|(index, _)| visible.contains(index)));
         assert_eq!(pagination.missing_logged.iter().filter(|&&logged| logged).count(), 1);

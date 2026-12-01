@@ -49,8 +49,9 @@ impl Fallback for InterFirst {
     }
 }
 
-/// Laid-out texts kept at most. The cache is simply cleared when it's full;
-/// a screen only shows a few dozen texts.
+/// Laid-out texts kept at most, in two generations: when the newer one is
+/// full it becomes the older one, and texts still drawn move back from it,
+/// so a full cache never makes a frame shape everything again.
 const CACHE_LIMIT: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -165,6 +166,8 @@ pub struct TextRenderer {
     book_families: Vec<String>,
     glyphs: SwashCache,
     layouts: HashMap<u64, Layout>,
+    /// The generation before `layouts` (`CACHE_LIMIT`).
+    older: HashMap<u64, Layout>,
 }
 
 impl TextRenderer {
@@ -188,6 +191,7 @@ impl TextRenderer {
             book_families: Vec::new(),
             glyphs: SwashCache::new(),
             layouts: HashMap::new(),
+            older: HashMap::new(),
         }
     }
 
@@ -398,12 +402,19 @@ impl TextRenderer {
         (text, &params).hash(&mut hasher);
         let key = hasher.finish();
         // A colliding hash replaces the other layout: rare, and still right.
-        if !self.layouts.get(&key).is_some_and(|l| l.text == text && l.params == params) {
-            if self.layouts.len() >= CACHE_LIMIT {
-                self.layouts.clear();
+        let same = |l: &Layout| l.text == text && l.params == params;
+        if !self.layouts.get(&key).is_some_and(same) {
+            let layout = match self.older.remove(&key) {
+                Some(layout) if same(&layout) => layout,
+                _ => {
+                    let buffer = self.shape(text, style, width, max_lines, align);
+                    Layout { text: text.to_owned(), params, buffer }
+                }
+            };
+            if self.layouts.len() >= CACHE_LIMIT / 2 {
+                self.older = std::mem::take(&mut self.layouts);
             }
-            let buffer = self.shape(text, style, width, max_lines, align);
-            self.layouts.insert(key, Layout { text: text.to_owned(), params, buffer });
+            self.layouts.insert(key, layout);
         }
         key
     }
