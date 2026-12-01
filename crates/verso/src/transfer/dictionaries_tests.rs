@@ -354,10 +354,13 @@ fn refuses_path_escapes_and_links_in_every_format() {
     let env = Env::new();
     let files = dict_files("Escape", "x", Syn::None);
     for kind in Kind::ALL {
-        let cases: [(&str, Vec<E>); 3] = [
+        let cases: [(&str, Vec<E>); 5] = [
             ("parent", vec![E::File("../evil.ifo", &files[0].1), E::File("x.idx", &files[1].1)]),
             ("absolute", vec![E::File("/abs.ifo", &files[0].1)]),
             ("link", vec![E::File("x.ifo", &files[0].1), E::File("x.idx", &files[1].1), E::Link("x.dict")]),
+            // One file on the Kindle's storage, which ignores letter case.
+            ("case", vec![E::File("d/x.ifo", &files[0].1), E::File("D/X.IFO", &files[0].1)]),
+            ("file and folder", vec![E::File("d/x", &files[0].1), E::File("d/X/x.ifo", &files[0].1)]),
         ];
         for (case, entries) in cases {
             let (status, body) = env.upload(kind.name(), &archive(kind, &entries));
@@ -366,7 +369,8 @@ fn refuses_path_escapes_and_links_in_every_format() {
             let expected = match case {
                 "parent" => "path escape",
                 "absolute" => "absolute path",
-                _ => "links",
+                "link" => "links",
+                _ => "more than one entry",
             };
             assert!(error.contains(expected), "{kind:?} {case}: {error}");
             assert!(env.installed().is_empty());
@@ -415,6 +419,12 @@ fn checks_free_space_before_and_while_unpacking() {
         assert_eq!(status, 507, "{kind:?}: {body}");
         env.assert_clean();
     }
+    // A zip stays on storage while it unpacks: what it unpacks to must fit
+    // beside it before anything is unpacked.
+    env.free_later.store(FREE_SPACE_RESERVE + 4, Ordering::SeqCst);
+    let (status, body) = env.upload("d.zip", &archive_of(Kind::Zip, "d", &dict_files("Space", "s", Syn::None)));
+    assert_eq!(status, 507, "{body}");
+    env.assert_clean();
     assert!(env.installed().is_empty());
 }
 
@@ -600,9 +610,43 @@ fn loose_names_get_lowercase_suffixes_and_refuse_windows_unsafe_characters() {
 }
 
 #[test]
+fn a_batch_file_being_received_holds_its_name_and_the_batch() {
+    let env = Env::new();
+    let (_, batch) = env.json("POST", "/api/dictionaries/batch", b"");
+    let id = batch["id"].as_str().unwrap().to_owned();
+    // An upload that has sent its head and part of its body.
+    let mut slow = TcpStream::connect(env.server.addr()).unwrap();
+    slow.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let head = format!(
+        "PUT /api/dictionaries/batch/{id}?name=a.dict HTTP/1.1\r\nHost: verso.local\r\nCookie: {}\r\n\
+         X-Verso-Request: 1\r\nContent-Length: 10\r\nConnection: close\r\n\r\nfruit",
+        env.cookie
+    );
+    slow.write_all(head.as_bytes()).unwrap();
+    let check = format!("/api/dictionaries/check?batch={id}&name=A.dict&size=5");
+    let started = Instant::now();
+    while env.json("GET", &check, b"").0 != 409 {
+        assert!(started.elapsed() < Duration::from_secs(5), "the upload didn't start");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(env.json("PUT", &format!("/api/dictionaries/batch/{id}?name=A.dict"), b"x").0, 409);
+    assert_eq!(env.json("POST", &format!("/api/dictionaries/batch/{id}/commit"), b"").0, 409);
+    // Cancelled meanwhile: the upload ends refused, and takes the batch with it.
+    assert_eq!(env.json("DELETE", &format!("/api/dictionaries/batch/{id}"), b"").0, 200);
+    slow.write_all(b"fruit").unwrap();
+    let mut answer = String::new();
+    let _ = slow.read_to_string(&mut answer);
+    assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
+    env.assert_clean();
+}
+
+#[test]
 fn archive_paths_are_cleaned_or_refused() {
     assert_eq!(validate_archive_path("./a/./b.ifo").ok(), Some(PathBuf::from("a/b.ifo")));
-    for bad in ["../a", "a/../../b", "/etc/passwd", "C:/x", "a\\..\\b", "a\0b"] {
+    let long = format!("d/{}.ifo", "x".repeat(252));
+    for bad in
+        ["../a", "a/../../b", "/etc/passwd", "C:/x", "a\\..\\b", "a\0b", "a\u{1}b", "d./a.ifo", "d/a.ifo ", &long]
+    {
         assert!(validate_archive_path(bad).is_err(), "{bad}");
     }
     assert_eq!(safe_folder_name(" ..Ozhegov: Толковый*  словарь.. "), "Ozhegov_ Толковый_ словарь");

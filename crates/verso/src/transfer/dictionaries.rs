@@ -26,6 +26,8 @@ pub const MAX_UNPACKED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub const MAX_ENTRIES: usize = 10_000;
 /// Check free space every 1 MiB while unpacking so storage can't fill up.
 const FREE_SPACE_CHECK_STEP: u64 = 1024 * 1024;
+/// And every this many archive entries.
+const FREE_SPACE_CHECK_ENTRIES: usize = 64;
 const MAX_FOLDER_BYTES: usize = 120;
 
 const LOOSE_SUFFIXES: [&str; 8] = [".ifo", ".ifo.gz", ".idx", ".idx.gz", ".dict", ".dict.dz", ".syn", ".syn.dz"];
@@ -79,10 +81,54 @@ impl Drop for StagingDir {
     }
 }
 
+/// Loose files staged for one install. Names are keyed in lowercase, as the
+/// Kindle's storage compares them.
 struct Batch {
     dir: PathBuf,
-    files: usize,
-    bytes: u64,
+    /// Saved files: their name as sent and size.
+    files: HashMap<String, (String, u64)>,
+    /// Files being received, with their declared sizes. A name can be sent
+    /// once at a time, and commit waits for none.
+    receiving: HashMap<String, u64>,
+    /// Cancelled while files were being received: the last of them removes it.
+    cancelled: bool,
+}
+
+impl Batch {
+    fn new(dir: PathBuf) -> Self {
+        Self { dir, files: HashMap::new(), receiving: HashMap::new(), cancelled: false }
+    }
+
+    /// Files and bytes once `key` (`size` bytes) is in, replacing any file of that name.
+    fn totals_with(&self, key: &str, size: u64) -> (usize, u64) {
+        let others = self.files.iter().filter(|(k, _)| *k != key);
+        let entries = others.clone().count() + self.receiving.len() + 1;
+        let bytes =
+            others.map(|(_, (_, n))| *n).chain(self.receiving.values().copied()).fold(size, u64::saturating_add);
+        (entries, bytes)
+    }
+}
+
+/// A file a batch is receiving: its name is freed however the upload ends.
+struct Receiving<'a> {
+    batches: &'a Mutex<HashMap<String, Batch>>,
+    batch: String,
+    key: String,
+}
+
+impl Drop for Receiving<'_> {
+    fn drop(&mut self) {
+        let mut batches = self.batches.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(batch) = batches.get_mut(&self.batch) else { return };
+        batch.receiving.remove(&self.key);
+        if batch.cancelled && batch.receiving.is_empty() {
+            let dir = batches.remove(&self.batch).map(|b| b.dir);
+            drop(batches);
+            if let Some(dir) = dir {
+                let _ = fs::remove_dir_all(dir);
+            }
+        }
+    }
 }
 
 /// Everything the Dictionaries API handlers need.
@@ -180,13 +226,15 @@ impl Dictionaries {
     }
 
     /// Checks a loose-file batch upload before reading its body. Shared with
-    /// `GET /api/dictionaries/check?batch=…`.
+    /// `GET /api/dictionaries/check?batch=…`. `receive`: the name is taken
+    /// until the returned guard drops, and its size counts against the limits.
     fn plan_batch_file_upload(
         &self,
         batch_id: &str,
         name_param: Option<String>,
         size: u64,
-    ) -> Result<(String, PathBuf, u64), Response> {
+        receive: bool,
+    ) -> Result<(String, PathBuf, Option<Receiving<'_>>), Response> {
         let Some(name_param) = name_param else {
             return Err(err(400, "Missing file name."));
         };
@@ -194,21 +242,28 @@ impl Dictionaries {
             Ok(name) => name,
             Err(msg) => return Err(err(400, msg)),
         };
-        let (batch_dir, current_files, current_bytes) = {
-            let batches = self.batches.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(batch) = batches.get(batch_id) else {
-                return Err(err(404, "Dictionary upload batch not found."));
-            };
-            (batch.dir.clone(), batch.files, batch.bytes)
+        self.check_free_space(size)?;
+        let key = name.to_lowercase();
+        let mut batches = self.batches.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(batch) = batches.get_mut(batch_id).filter(|b| !b.cancelled) else {
+            return Err(err(404, "Dictionary upload batch not found."));
         };
-        if current_files + 1 > self.limits.max_entries {
+        if batch.receiving.contains_key(&key) {
+            return Err(err(409, "This file is already being uploaded."));
+        }
+        let (entries, bytes) = batch.totals_with(&key, size);
+        if entries > self.limits.max_entries {
             return Err(err(413, "Too many files in this dictionary upload."));
         }
-        if current_bytes.saturating_add(size) > self.limits.max_bytes {
+        if bytes > self.limits.max_bytes {
             return Err(err(413, "Dictionary upload exceeds the 2 GB limit."));
         }
-        self.check_free_space(size)?;
-        Ok((name, batch_dir, current_bytes))
+        let dir = batch.dir.clone();
+        let receiving = receive.then(|| {
+            batch.receiving.insert(key.clone(), size);
+            Receiving { batches: &self.batches, batch: batch_id.to_owned(), key }
+        });
+        Ok((name, dir, receiving))
     }
 
     /// `GET /api/dictionaries/check?name=…&size=…[&batch=…]`: `200` if a `PUT`
@@ -218,7 +273,7 @@ impl Dictionaries {
             return err(400, "Missing size.");
         };
         let result = if let Some(batch_id) = request.param("batch") {
-            self.plan_batch_file_upload(&batch_id, request.param("name"), size).map(|_| ())
+            self.plan_batch_file_upload(&batch_id, request.param("name"), size, false).map(|_| ())
         } else {
             self.plan_archive_upload(request.param("name"), size).map(|_| ())
         };
@@ -274,23 +329,25 @@ impl Dictionaries {
         if let Err(e) = fs::create_dir(&dir) {
             return write_error("Couldn't create dictionary batch", e);
         }
-        self.batches.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), Batch { dir, files: 0, bytes: 0 });
+        self.batches.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), Batch::new(dir));
         Response::json(201, &json!({ "id": id }))
     }
 
     /// `PUT /api/dictionaries/batch/<id>?name=…`
     pub fn upload_batch_file(&self, batch_id: &str, request: &Request, body: &mut Body<'_>) -> Response {
-        let (name, batch_dir, current_bytes) =
-            match self.plan_batch_file_upload(batch_id, request.param("name"), request.content_length) {
+        let (name, batch_dir, receiving) =
+            match self.plan_batch_file_upload(batch_id, request.param("name"), request.content_length, true) {
                 Ok(plan) => plan,
                 Err(resp) => return resp,
             };
+        let receiving = receiving.expect("asked for");
 
         let guard = UploadGuard::start(&*self.activity, name.clone());
         let mut part = match create_part(&batch_dir, &name) {
             Ok(part) => part,
             Err(e) => return write_error("Couldn't start saving dictionary file", e),
         };
+        // The body is at most its Content-Length, which the plan counted.
         let mut buf = vec![0u8; BUFFER];
         let mut written = 0u64;
         loop {
@@ -298,9 +355,6 @@ impl Dictionaries {
                 Ok(0) => break,
                 Ok(n) => {
                     written = written.saturating_add(n as u64);
-                    if current_bytes.saturating_add(written) > self.limits.max_bytes {
-                        return err(413, "Dictionary upload exceeds the 2 GB limit.");
-                    }
                     if let Err(e) = part.write_all(&buf[..n]) {
                         return write_error("Couldn't write dictionary file", e);
                     }
@@ -316,16 +370,21 @@ impl Dictionaries {
             return write_error("Couldn't save dictionary file", e);
         }
 
-        {
+        let replaced = {
             let mut batches = self.batches.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(batch) = batches.get_mut(batch_id) {
-                batch.files += 1;
-                batch.bytes = batch.bytes.saturating_add(written);
-            } else {
-                // Batch was removed/cleaned up while uploading.
-                let _ = fs::remove_file(&target);
-                return err(404, "Dictionary upload batch was cancelled.");
+            match batches.get_mut(batch_id).filter(|b| !b.cancelled) {
+                Some(batch) => batch.files.insert(receiving.key.clone(), (name.clone(), written)),
+                // Cancelled while uploading: the last upload removes the folder.
+                None => return err(404, "Dictionary upload batch was cancelled."),
             }
+        };
+        drop(receiving);
+        // The same name in other letter case is one file on the Kindle's
+        // storage, but two elsewhere.
+        if let Some((old, _)) = replaced
+            && old != name
+        {
+            let _ = fs::remove_file(batch_dir.join(old));
         }
         // Clear the temporary Receiving row without adding a finished row yet;
         // commit_batch posts the installed Activity::Dictionary row.
@@ -335,8 +394,17 @@ impl Dictionaries {
 
     /// `DELETE /api/dictionaries/batch/<id>`
     pub fn cancel_batch(&self, batch_id: &str) -> Response {
-        let Some(batch) = self.batches.lock().unwrap_or_else(|e| e.into_inner()).remove(batch_id) else {
-            return err(404, "Dictionary upload batch not found.");
+        let batch = {
+            let mut batches = self.batches.lock().unwrap_or_else(|e| e.into_inner());
+            match batches.get_mut(batch_id).filter(|b| !b.cancelled) {
+                None => return err(404, "Dictionary upload batch not found."),
+                // Uploads still running remove it as the last one ends.
+                Some(batch) if !batch.receiving.is_empty() => {
+                    batch.cancelled = true;
+                    return Response::json(200, &json!({ "ok": true }));
+                }
+                Some(_) => batches.remove(batch_id).expect("just found"),
+            }
         };
         let _ = fs::remove_dir_all(&batch.dir);
         let _ = fs::remove_dir(&self.staging_root);
@@ -345,13 +413,20 @@ impl Dictionaries {
 
     /// `POST /api/dictionaries/batch/<id>/commit`
     pub fn commit_batch(&self, batch_id: &str) -> Response {
-        let Some(batch) = self.batches.lock().unwrap_or_else(|e| e.into_inner()).remove(batch_id) else {
-            return err(404, "Dictionary upload batch not found.");
+        let batch = {
+            let mut batches = self.batches.lock().unwrap_or_else(|e| e.into_inner());
+            match batches.get(batch_id).filter(|b| !b.cancelled) {
+                None => return err(404, "Dictionary upload batch not found."),
+                Some(batch) if !batch.receiving.is_empty() => {
+                    return err(409, "Some files of this dictionary are still uploading.");
+                }
+                Some(_) => batches.remove(batch_id).expect("just found"),
+            }
         };
         let staging = StagingDir { path: batch.dir };
         let mut tracker = UnpackTracker::new(self.limits, &self.free_space, staging.path());
-        tracker.bytes = batch.bytes;
-        tracker.entries = batch.files;
+        tracker.bytes = batch.files.values().map(|(_, n)| *n).fold(0, u64::saturating_add);
+        tracker.entries = batch.files.len();
         self.install_staged(staging.path(), &mut tracker, None)
     }
 
@@ -464,7 +539,17 @@ impl Dictionaries {
         let file = File::open(part.path()).map_err(|e| write_error("Couldn't open dictionary archive", e))?;
         let mut archive =
             zip::ZipArchive::new(file).map_err(|e| err(400, &format!("Not a valid .zip archive: {e}")))?;
+        // The zip stays until it's unpacked, so the check before the upload
+        // (the zip alone) isn't enough: refuse what can't fit before unpacking.
+        if let Some(size) = archive.decompressed_size() {
+            let size = u64::try_from(size).unwrap_or(u64::MAX);
+            if size > tracker.limits.max_bytes {
+                return Err(err(413, "Archive exceeds the 2 GB unpacked limit."));
+            }
+            tracker.check_free_for(size)?;
+        }
 
+        let mut paths = ArchivePaths::default();
         for i in 0..archive.len() {
             tracker.count_entry()?;
             let mut entry =
@@ -480,19 +565,8 @@ impl Dictionaries {
                     return Err(err(400, "Archive contains links or special files, which aren't allowed."));
                 }
             }
-            if clean.as_os_str().is_empty() || is_macos_leftover(&clean) {
-                continue;
-            }
-            let dest = unpacked.join(&clean);
-            if entry.is_dir() {
-                fs::create_dir_all(&dest).map_err(|e| write_error("Couldn't unpack dictionary folder", e))?;
-            } else {
-                if let Some(parent) = dest.parent() {
-                    fs::create_dir_all(parent).map_err(|e| write_error("Couldn't unpack dictionary folder", e))?;
-                }
-                let mut out = File::create(&dest).map_err(|e| write_error("Couldn't unpack dictionary file", e))?;
-                copy_limited(&mut entry, &mut out, tracker)?;
-            }
+            let is_dir = entry.is_dir();
+            paths.unpack(unpacked, &clean, is_dir, &mut entry, tracker)?;
         }
         // `part` drops here and deletes the temporary .part zip file.
         drop(part);
@@ -614,11 +688,13 @@ struct UnpackTracker<'a> {
     entries: usize,
     bytes: u64,
     bytes_since_check: u64,
+    /// One copy buffer for every entry.
+    buf: Vec<u8>,
 }
 
 impl<'a> UnpackTracker<'a> {
     fn new(limits: Limits, free_space: &'a FreeSpace, probe_dir: &'a Path) -> Self {
-        Self { limits, free_space, probe_dir, entries: 0, bytes: 0, bytes_since_check: 0 }
+        Self { limits, free_space, probe_dir, entries: 0, bytes: 0, bytes_since_check: 0, buf: Vec::new() }
     }
 
     fn count_entry(&mut self) -> Result<(), Response> {
@@ -626,7 +702,12 @@ impl<'a> UnpackTracker<'a> {
         if self.entries > self.limits.max_entries {
             return Err(err(413, "Archive has too many entries (limit 10,000)."));
         }
-        self.check_free()
+        // Empty files and folders take room too, but too little to read
+        // free space for each.
+        if self.entries % FREE_SPACE_CHECK_ENTRIES == 1 {
+            return self.check_free();
+        }
+        Ok(())
     }
 
     fn add_bytes(&mut self, n: u64) -> Result<(), Response> {
@@ -643,8 +724,13 @@ impl<'a> UnpackTracker<'a> {
     }
 
     fn check_free(&self) -> Result<(), Response> {
+        self.check_free_for(0)
+    }
+
+    /// Room for `needed` more bytes, beyond the reserve.
+    fn check_free_for(&self, needed: u64) -> Result<(), Response> {
         match (self.free_space)(self.probe_dir) {
-            Ok(free) if free < FREE_SPACE_RESERVE => {
+            Ok(free) if free < needed.saturating_add(FREE_SPACE_RESERVE) => {
                 Err(err(507, "Not enough free space on the Kindle (50 MB is kept in reserve)."))
             }
             Ok(_) => Ok(()),
@@ -659,6 +745,7 @@ impl<'a> UnpackTracker<'a> {
 fn unpack_tar<R: Read>(reader: R, unpacked: &Path, tracker: &mut UnpackTracker<'_>) -> Result<(), Response> {
     let mut archive = tar::Archive::new(reader);
     let entries = archive.entries().map_err(tar_read_error)?;
+    let mut paths = ArchivePaths::default();
     for entry in entries {
         tracker.count_entry()?;
         let mut entry = entry.map_err(tar_read_error)?;
@@ -677,21 +764,72 @@ fn unpack_tar<R: Read>(reader: R, unpacked: &Path, tracker: &mut UnpackTracker<'
         let raw_path =
             std::str::from_utf8(&path_bytes).map_err(|_| err(400, "Archive contains a non-UTF-8 file name."))?;
         let clean = validate_archive_path(raw_path)?;
-        if clean.as_os_str().is_empty() || is_macos_leftover(&clean) {
-            continue;
-        }
-        let dest = unpacked.join(&clean);
-        if entry_type.is_dir() {
-            fs::create_dir_all(&dest).map_err(|e| write_error("Couldn't unpack dictionary folder", e))?;
-        } else {
-            if let Some(parent) = dest.parent() {
-                fs::create_dir_all(parent).map_err(|e| write_error("Couldn't unpack dictionary folder", e))?;
-            }
-            let mut out = File::create(&dest).map_err(|e| write_error("Couldn't unpack dictionary file", e))?;
-            copy_limited(&mut entry, &mut out, tracker)?;
-        }
+        paths.unpack(unpacked, &clean, entry_type.is_dir(), &mut entry, tracker)?;
     }
     Ok(())
+}
+
+/// The paths an archive unpacked, compared in lowercase as the Kindle's
+/// storage does, so no two entries land on one file (`A.ifo` and `a.ifo`)
+/// and no file takes a folder's name.
+#[derive(Default)]
+struct ArchivePaths {
+    files: HashSet<PathBuf>,
+    dirs: HashSet<PathBuf>,
+}
+
+impl ArchivePaths {
+    /// Unpacks one entry at `clean` (from `validate_archive_path`) under
+    /// `unpacked`. Skips macOS leftovers.
+    fn unpack(
+        &mut self,
+        unpacked: &Path,
+        clean: &Path,
+        is_dir: bool,
+        entry: &mut impl Read,
+        tracker: &mut UnpackTracker<'_>,
+    ) -> Result<(), Response> {
+        if clean.as_os_str().is_empty() || is_macos_leftover(clean) {
+            return Ok(());
+        }
+        self.claim(clean, is_dir)?;
+        let dest = unpacked.join(clean);
+        if is_dir {
+            return fs::create_dir_all(&dest).map_err(|e| write_error("Couldn't unpack dictionary folder", e));
+        }
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(|e| write_error("Couldn't unpack dictionary folder", e))?;
+        }
+        let mut out = File::create(&dest).map_err(|e| write_error("Couldn't unpack dictionary file", e))?;
+        copy_limited(entry, &mut out, tracker)
+    }
+
+    fn claim(&mut self, clean: &Path, is_dir: bool) -> Result<(), Response> {
+        let folded = PathBuf::from(clean.to_string_lossy().to_lowercase());
+        let clash = || {
+            err(
+                400,
+                &format!(
+                    "Archive has more than one entry named {:?} (the Kindle doesn't tell capital letters apart).",
+                    clean.to_string_lossy()
+                ),
+            )
+        };
+        for dir in folded.ancestors().skip(1).filter(|d| !d.as_os_str().is_empty()) {
+            if self.files.contains(dir) {
+                return Err(clash());
+            }
+            self.dirs.insert(dir.to_path_buf());
+        }
+        let taken = if is_dir {
+            let taken = self.files.contains(&folded);
+            self.dirs.insert(folded);
+            taken
+        } else {
+            self.dirs.contains(&folded) || !self.files.insert(folded)
+        };
+        if taken { Err(clash()) } else { Ok(()) }
+    }
 }
 
 fn tar_read_error(e: io::Error) -> Response {
@@ -701,14 +839,26 @@ fn tar_read_error(e: io::Error) -> Response {
     }
 }
 
-fn copy_limited<R: Read, W: Write>(
+fn copy_limited<R: Read + ?Sized, W: Write>(
     reader: &mut R,
     writer: &mut W,
     tracker: &mut UnpackTracker<'_>,
 ) -> Result<(), Response> {
-    let mut buf = vec![0u8; BUFFER];
+    let mut buf = std::mem::take(&mut tracker.buf);
+    buf.resize(BUFFER, 0);
+    let result = copy_with(reader, writer, tracker, &mut buf);
+    tracker.buf = buf;
+    result
+}
+
+fn copy_with<R: Read + ?Sized, W: Write>(
+    reader: &mut R,
+    writer: &mut W,
+    tracker: &mut UnpackTracker<'_>,
+    buf: &mut [u8],
+) -> Result<(), Response> {
     loop {
-        let n = match reader.read(&mut buf) {
+        let n = match reader.read(buf) {
             Ok(0) => return Ok(()),
             Ok(n) => n,
             Err(e) if matches!(e.kind(), io::ErrorKind::Interrupted | io::ErrorKind::TimedOut) => {
@@ -788,8 +938,9 @@ fn normalize_suffix(path: PathBuf) -> PathBuf {
     }
 }
 
-/// Validates an archive entry path against absolute paths, `..`, backslashes
-/// and NUL bytes, returning a clean relative path.
+/// Validates an archive entry path against absolute paths, `..`, backslashes,
+/// control characters and names the Kindle's storage can't keep as they are,
+/// returning a clean relative path.
 pub(crate) fn validate_archive_path(raw: &str) -> Result<PathBuf, Response> {
     if raw.contains('\0') {
         return Err(err(400, "Archive contains an invalid path."));
@@ -810,6 +961,19 @@ pub(crate) fn validate_archive_path(raw: &str) -> Result<PathBuf, Response> {
             Component::CurDir => {}
             Component::Normal(part) => {
                 let text = part.to_string_lossy();
+                if text.chars().any(char::is_control) {
+                    return Err(err(400, "Archive contains an invalid path."));
+                }
+                // FAT drops them, so `a.ifo.` would land on `a.ifo`.
+                if text.ends_with(['.', ' ']) {
+                    return Err(err(
+                        400,
+                        &format!("Archive file name {text:?} ends with a dot or space, which the Kindle can't keep."),
+                    ));
+                }
+                if part.len() > 255 {
+                    return Err(err(400, "Archive contains a file name that's too long."));
+                }
                 if text.contains(WINDOWS_UNSAFE) {
                     return Err(err(
                         400,
