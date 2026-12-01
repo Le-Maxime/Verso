@@ -84,7 +84,7 @@ Background threads wake the blocking event wait through a cloneable
 `platform::Waker` (`eventfd` polled alongside evdev on Kindle; `EventLoopProxy`
 on desktop; condvar in headless mode).
 
-### Overlay stack (`crates/verso/src/app.rs`)
+### Overlay stack (`crates/verso/src/app.rs`, Top Drawer in `app/drawer.rs`)
 
 `App` owns `stack: Vec<Box<dyn Screen>>` and draws app-wide layers in fixed
 z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup

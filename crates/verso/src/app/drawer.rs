@@ -1,0 +1,941 @@
+//! Top Drawer coordination: opens the drawer over the top screen, routes its
+//! touches and events to the app, and keeps the Wi-Fi/SSH worker and the
+//! drawer's tiles in step.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use super::App;
+use crate::platform::{RefreshMode, SleepRefusal, Waker, wifi};
+use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
+use crate::screens::{Screen, TopDrawerBookAction};
+use crate::store::Store;
+use crate::ui::gesture::{Direction, Gesture};
+use crate::ui::widgets::Toast;
+
+/// What the Top Drawer needs from the rest of Verso: settings, screens to
+/// open, Wi-Fi, and a way to wake the UI when Wi-Fi or SSH finishes switching.
+pub struct Services {
+    pub store: Store,
+    pub waker: Waker,
+    pub net: Arc<dyn NetOps>,
+    /// The store's keeper (`Store::wifi`); the app tells it about sleep.
+    pub wifi: Arc<wifi::Keeper>,
+}
+
+impl Services {
+    /// The device's controls. Wi-Fi is read now, in the background.
+    pub fn device(store: Store, waker: Waker) -> Self {
+        let wifi = store.wifi();
+        wifi.set_waker(waker.clone());
+        wifi.refresh();
+        Self { store, waker, net: Arc::new(top_drawer::DeviceNet), wifi }
+    }
+
+    fn drawer_worker(&self) -> DrawerWorker {
+        DrawerWorker::new(self.net.clone(), self.wifi.clone(), self.waker.clone())
+    }
+}
+
+impl App {
+    /// Routes a touch to the open drawer, or opens it on a swipe down from
+    /// the top edge. False when the touch is the screen's.
+    pub(super) fn drawer_takes(&mut self, g: Gesture) -> bool {
+        if self.drawer.is_some() {
+            self.drawer_gesture(g);
+            return true;
+        }
+        if let Gesture::Swipe { dir: Direction::Down, from, .. } = g
+            && from.y < self.theme.top_bar.max(self.canvas.bounds().h / 10)
+            && self.stack.last().is_some_and(|s| s.allows_top_drawer())
+        {
+            // The screen saw this touch start: end it there without acting on it.
+            self.with_screen(|screen, cx| screen.on_gesture(Gesture::Cancel(g.pos()), cx));
+            self.open_drawer();
+            return true;
+        }
+        false
+    }
+
+    /// Reads Wi-Fi and Bluetooth ahead of the first Top Drawer, so it opens
+    /// with the tiles this device has.
+    pub fn probe_net(&mut self) {
+        let Some(services) = &self.services else { return };
+        self.net.get_or_insert_with(|| services.drawer_worker()).probe();
+    }
+
+    /// Opens the Top Drawer over the top screen, unless a prompt is up.
+    pub(super) fn open_drawer(&mut self) {
+        if self.drawer.is_some()
+            || self.asleep
+            || self.exit_prompt.is_some()
+            || self.usb_prompt.is_some()
+            || !self.notices.is_empty()
+        {
+            return;
+        }
+        let Some(services) = &self.services else {
+            log::warn!("Top Drawer: no services");
+            return;
+        };
+        let net = self.net.get_or_insert_with(|| services.drawer_worker());
+        // SSH is read here (no subprocess); Wi-Fi and Bluetooth in the background.
+        net.read_ssh();
+        net.probe();
+        let net_state = net.state();
+        let tiles = services.store.settings().drawer_tiles;
+        let book = self.stack.last().and_then(|s| s.top_drawer_book());
+        if let Some(screen) = self.stack.last_mut() {
+            screen.top_drawer_opened();
+        }
+        let now = Instant::now();
+        self.drawer = Some(
+            TopDrawer::new(
+                &self.theme,
+                self.canvas.bounds(),
+                self.orientation,
+                self.dark_mode(),
+                self.frontlight,
+                self.light_range,
+                net_state,
+                tiles,
+                book,
+                now,
+            )
+            .with_auto_rotate(&self.theme, services.store.has_accelerometer().then_some(self.auto_rotate)),
+        );
+        self.needs_redraw = true;
+    }
+
+    pub(super) fn close_drawer(&mut self) {
+        if self.drawer.take().is_some() {
+            self.needs_redraw = true;
+        }
+    }
+
+    fn drawer_gesture(&mut self, g: Gesture) {
+        let Some(drawer) = &mut self.drawer else { return };
+        let before = drawer.visual_state();
+        let event = drawer.on_gesture(&g);
+        if event.is_some() || drawer.visual_state() != before {
+            self.needs_redraw = true;
+        }
+        let Some(event) = event else { return };
+        let bounds = self.canvas.bounds();
+        match event {
+            DrawerEvent::Close => self.close_drawer(),
+            DrawerEvent::CloseBook => {
+                self.close_drawer();
+                self.with_screen(|screen, cx| screen.on_top_drawer_book(TopDrawerBookAction::CloseBook, cx));
+            }
+            DrawerEvent::Search => {
+                self.close_drawer();
+                self.with_screen(|screen, cx| screen.on_top_drawer_book(TopDrawerBookAction::Search, cx));
+            }
+            DrawerEvent::Light(light) => {
+                self.frontlight = Some(light);
+                self.light_request = Some(light);
+            }
+            DrawerEvent::Wifi(on) => {
+                if let Some(net) = &mut self.net {
+                    net.set_wifi(on);
+                }
+                self.sync_drawer();
+            }
+            DrawerEvent::Bluetooth(on) => {
+                if let Some(net) = &mut self.net {
+                    net.set_bluetooth(on);
+                }
+                self.sync_drawer();
+            }
+            DrawerEvent::Probe => {
+                if let Some(net) = &mut self.net {
+                    net.probe();
+                }
+                self.sync_drawer();
+            }
+            DrawerEvent::Ssh(on) => {
+                if let (Some(net), Some(services)) = (&mut self.net, &self.services) {
+                    net.set_ssh(on, services.store.settings().hostname);
+                }
+                self.sync_drawer();
+            }
+            DrawerEvent::DarkMode(dark) => {
+                self.close_drawer();
+                let Some(services) = &self.services else { return };
+                if let Err(e) = services.store.update_settings(|s| s.dark_mode = dark) {
+                    log::error!("saving dark mode: {e:#}");
+                    self.toast = Some(Toast::new("Couldn't save dark mode", None, Instant::now()));
+                    self.needs_redraw = true;
+                    return;
+                }
+                self.switch_dark(dark);
+            }
+            DrawerEvent::Orientation(orientation) => {
+                self.close_drawer();
+                // ▲ in the rotation panel: the way it already is, which
+                // only locks it when auto-rotate is on.
+                if orientation == self.orientation && !self.auto_rotate {
+                    return;
+                }
+                let Some(services) = &self.services else { return };
+                let saved = services.store.update_settings(|s| {
+                    s.orientation = orientation;
+                    s.auto_rotate = false;
+                });
+                match saved {
+                    Ok(_) => self.lock_orientation(orientation),
+                    Err(e) => {
+                        log::error!("saving orientation: {e:#}");
+                        self.toast = Some(Toast::new("Couldn't save orientation", None, Instant::now()));
+                    }
+                }
+            }
+            DrawerEvent::AutoRotate(on) => {
+                if !self.switch_auto_rotate(on)
+                    && let Some(drawer) = &mut self.drawer
+                {
+                    drawer.set_auto_rotate(!on);
+                }
+            }
+            DrawerEvent::Refresh => {
+                self.close_drawer();
+                self.refresh_all(RefreshMode::Full);
+            }
+            DrawerEvent::Sleep => {
+                self.close_drawer();
+                if self.services.as_ref().is_some_and(|s| s.store.updates().keeping_awake()) {
+                    // powerd would ignore the request.
+                    self.on_sleep_refused(SleepRefusal::KeptAwake);
+                } else {
+                    self.sleep_request = true;
+                }
+            }
+            DrawerEvent::Exit => {
+                self.close_drawer();
+                self.request_exit();
+            }
+            DrawerEvent::Report => {
+                self.close_drawer();
+                let Some(services) = &self.services else { return };
+                if self.report.is_none() {
+                    let data = services.store.root();
+                    self.report = Some(crate::report::Building::start(data, services.waker.clone()));
+                }
+                self.toast = Some(Toast::new("Creating problem report…", None, Instant::now()));
+            }
+            DrawerEvent::Transfer | DrawerEvent::Settings => {
+                self.close_drawer();
+                let Some(services) = &self.services else { return };
+                let (store, waker) = (services.store.clone(), services.waker.clone());
+                let screen: Box<dyn Screen> = if event == DrawerEvent::Settings {
+                    // The KOReader import leaves out a book open under Settings.
+                    let open_book = self.relayout_state().open_book;
+                    let env = crate::screens::settings::Env { store, waker, open_book };
+                    crate::screens::settings::open_list(&self.theme, bounds, &env)
+                } else {
+                    Box::new(crate::screens::transfer::TransferScreen::new(&self.theme, bounds, store, waker))
+                };
+                self.stack.push(screen);
+            }
+        }
+    }
+
+    /// Takes the worker's latest Wi-Fi/SSH state: into the open drawer,
+    /// failures as a toast, a newly claimed SSH name into the settings, and
+    /// a Bluetooth radio found into the store (for the Top Drawer editor).
+    pub(super) fn sync_drawer(&mut self) {
+        let Some(net) = &self.net else { return };
+        let now = Instant::now();
+        if let Some(message) = net.take_errors().pop() {
+            self.toast = Some(Toast::new(message, None, now));
+            self.needs_redraw = true;
+        }
+        let state = net.state();
+        if state.finished != self.net_seen {
+            self.net_seen = state.finished;
+            if let Some(services) = &self.services {
+                services.store.remember_hostname(state.ssh.hostname.as_deref());
+                if state.bluetooth.is_some() {
+                    services.store.set_has_bluetooth();
+                }
+            }
+        }
+        if let Some(drawer) = &mut self.drawer
+            && drawer.net() != &state
+        {
+            drawer.set_net(&self.theme, state, now);
+            self.needs_redraw = true;
+        }
+    }
+
+    /// Runs the drawer's timer: Wi-Fi and SSH states it polls while open.
+    pub(super) fn drawer_tick(&mut self, now: Instant) {
+        if let (Some(drawer), Some(net)) = (&mut self.drawer, &self.net)
+            && drawer.deadline().is_some_and(|d| now >= d)
+        {
+            if drawer.on_tick(now, net) {
+                self.needs_redraw = true;
+            }
+            if let Some(services) = &self.services {
+                services.store.remember_hostname(drawer.net().ssh.hostname.as_deref());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::super::tests::*;
+    use super::*;
+    use crate::platform::DeviceInfo;
+    use crate::screens::{Action, EventCx};
+    use crate::ui::theme::Theme;
+    use crate::ui::widget::DrawCx;
+    use std::time::Duration;
+    use std::{cell::Cell, rc::Rc};
+
+    /// A screen that counts what reaches it and can ask for the drawer.
+    struct Under {
+        allows: bool,
+        taps: Rc<Cell<usize>>,
+        cancels: Rc<Cell<usize>>,
+        swipes: Rc<Cell<usize>>,
+        open_on_tap: bool,
+    }
+    impl Screen for Under {
+        fn draw(&mut self, cx: &mut DrawCx) {
+            cx.canvas.fill(0xcc);
+        }
+        fn on_gesture(&mut self, g: Gesture, _: &mut EventCx) -> Action {
+            match g {
+                Gesture::Tap(_) if self.open_on_tap => return Action::OpenTopDrawer,
+                Gesture::Tap(_) => self.taps.set(self.taps.get() + 1),
+                Gesture::Cancel(_) => self.cancels.set(self.cancels.get() + 1),
+                Gesture::Swipe { .. } => self.swipes.set(self.swipes.get() + 1),
+                _ => {}
+            }
+            Action::None
+        }
+        fn allows_top_drawer(&self) -> bool {
+            self.allows
+        }
+        fn can_auto_turn(&self) -> bool {
+            true
+        }
+    }
+    pub(in crate::app) struct DrawerApp {
+        pub app: App,
+        taps: Rc<Cell<usize>>,
+        cancels: Rc<Cell<usize>>,
+        swipes: Rc<Cell<usize>>,
+        ops: Arc<top_drawer::tests::FakeNet>,
+        pub store: Store,
+        _dir: tempfile::TempDir,
+    }
+    pub(in crate::app) fn drawer_app(allows: bool, open_on_tap: bool) -> DrawerApp {
+        let (taps, cancels, swipes) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let info =
+            DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        let under = Under { allows, taps: taps.clone(), cancels: cancels.clone(), swipes: swipes.clone(), open_on_tap };
+        let mut app = App::new(&info, Theme::for_dpi(150), Box::new(under));
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_path_buf());
+        let ops = Arc::new(top_drawer::tests::FakeNet::new(false, false));
+        app.set_services(Services {
+            store: store.clone(),
+            waker: Waker::new(|| {}),
+            net: ops.clone(),
+            wifi: ops.keeper(),
+        });
+        app.frame();
+        DrawerApp { app, taps, cancels, swipes, ops, store, _dir: dir }
+    }
+    fn swipe(app: &mut App, from: crate::geom::Point, to: crate::geom::Point) {
+        app.on_gesture(Gesture::Down(from));
+        app.on_gesture(Gesture::Move(to));
+        let dir = if to.y > from.y { Direction::Down } else { Direction::Up };
+        app.on_gesture(Gesture::Swipe { dir, from, to });
+    }
+    fn tile(app: &App, kind: top_drawer::Tile) -> crate::geom::Point {
+        let drawer = app.drawer.as_ref().expect("drawer open");
+        let i = drawer.tile_kinds().iter().position(|&k| k == kind).unwrap();
+        drawer.layout().tiles[i].center()
+    }
+    fn settle(app: &mut App) {
+        let started = Instant::now();
+        while app.net.as_ref().is_some_and(DrawerWorker::busy) {
+            assert!(started.elapsed() < Duration::from_secs(10), "worker finishes");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        app.on_background();
+    }
+    use crate::geom::Point;
+
+    #[test]
+    fn top_edge_swipe_down_opens_the_drawer_and_cancels_the_touch_below() {
+        let mut d = drawer_app(true, false);
+        // The zone is the larger of the top bar and a tenth of the screen.
+        let zone = d.app.theme.top_bar.max(80);
+        swipe(&mut d.app, Point::new(300, zone + 5), Point::new(300, 500));
+        assert!(d.app.drawer.is_none(), "below the top edge it's an ordinary swipe");
+        assert_eq!(d.swipes.get(), 1);
+        swipe(&mut d.app, Point::new(300, zone - 5), Point::new(300, 500));
+        assert!(d.app.drawer.is_some());
+        assert_eq!((d.cancels.get(), d.swipes.get()), (1, 1), "the screen sees its touch cancelled");
+        let updates = d.app.frame();
+        let panel = d.app.drawer.as_ref().unwrap().rect();
+        assert!(!updates.is_empty() && updates.iter().all(|u| u.mode == RefreshMode::Ui), "{updates:?}");
+        assert!(updates.iter().all(|u| u.rect.y < panel.bottom() + 32), "only the drawer area changes");
+        // Touches on the drawer stay there; a tap below closes it without reaching the screen.
+        let status = d.app.drawer.as_ref().unwrap().layout().status.center().y;
+        tap(&mut d.app, Point::new(300, status));
+        assert!(d.app.drawer.is_some());
+        tap(&mut d.app, Point::new(300, 780));
+        assert!(d.app.drawer.is_none());
+        assert_eq!(d.taps.get(), 0);
+        assert!(!d.app.frame().is_empty(), "closing redraws the screen below");
+        tap(&mut d.app, Point::new(300, 780));
+        assert_eq!(d.taps.get(), 1);
+        // Swipe up on the drawer closes it too.
+        swipe(&mut d.app, Point::new(300, 10), Point::new(300, 400));
+        swipe(&mut d.app, Point::new(300, 200), Point::new(300, 10));
+        assert!(d.app.drawer.is_none());
+    }
+
+    #[test]
+    fn screens_and_prompts_can_keep_the_drawer_closed() {
+        let mut d = drawer_app(false, false);
+        swipe(&mut d.app, Point::new(300, 10), Point::new(300, 500));
+        assert!(d.app.drawer.is_none(), "this screen's state doesn't allow it");
+        assert_eq!(d.swipes.get(), 1);
+        let mut d = drawer_app(true, true);
+        d.app.on_usb(true);
+        swipe(&mut d.app, Point::new(300, 10), Point::new(300, 500));
+        assert!(d.app.drawer.is_none(), "the USB prompt comes first");
+        d.app.on_usb(false);
+        // A screen can ask for the drawer (the battery tap).
+        tap(&mut d.app, Point::new(300, 600));
+        assert!(d.app.drawer.is_some());
+        // Prompts that appear draw and take touches above it.
+        d.app.on_usb(true);
+        tap(&mut d.app, Point::new(300, 100));
+        assert!(d.app.usb_prompt.is_none(), "the tap dismissed the USB prompt");
+        assert!(d.app.drawer.is_some(), "and didn't reach the drawer");
+        assert!(d.app.on_text_input(&TextInput::Insert("q".into())), "typing doesn't reach the screen below");
+        assert!(d.app.on_text_input(&TextInput::Dismiss));
+        assert!(d.app.drawer.is_none());
+    }
+
+    #[test]
+    fn sleep_closes_the_drawer_and_a_late_frontlight_reading_fills_it() {
+        let mut d = drawer_app(true, true);
+        tap(&mut d.app, Point::new(300, 600));
+        assert!(d.app.drawer.as_ref().unwrap().layout().sliders.is_empty(), "no reading yet");
+        d.app.set_initial_frontlight(Some(Frontlight { brightness: 9, warmth: Some(4) }));
+        assert_eq!(d.app.drawer.as_ref().unwrap().layout().sliders.len(), 2);
+        // Dragging light reaches the hardware.
+        let row = d.app.drawer.as_ref().unwrap().layout().sliders[0];
+        let p = Point::new(row.right() - d.app.theme.mm(8.0), row.center().y);
+        d.app.on_gesture(Gesture::Down(p));
+        let light = d.app.light_request().expect("light changed");
+        assert!(light.brightness > 9 && light.warmth == Some(4), "{light:?}");
+        assert_eq!(d.app.frontlight, Some(light));
+        d.app.on_gesture(Gesture::Tap(p));
+        d.app.on_sleep();
+        assert!(d.app.drawer.is_none());
+        d.app.on_wake();
+        assert!(d.app.drawer.is_none());
+    }
+
+    #[test]
+    fn auto_rotate_waits_for_lift_off_and_locks_from_the_drawer() {
+        use crate::platform::Edge;
+        use top_drawer::{Tile, TileState};
+        let mut d = drawer_app(true, true);
+        let store = d.store.clone().with_accelerometer(true);
+        d.app.services.as_mut().unwrap().store = store.clone();
+        store.update_settings(|s| s.auto_rotate = true).unwrap();
+        d.app.set_auto_rotate(true);
+        // A turn during a touch is applied after lift-off, and isn't saved.
+        let p = Point::new(10, 10);
+        d.app.on_gesture(Gesture::Down(p));
+        d.app.on_turned(Orientation::Landscape);
+        assert!(d.app.prepare_orientation().is_none());
+        d.app.on_gesture(Gesture::End(p));
+        assert_eq!(d.app.prepare_orientation().map(|(o, _)| o), Some(Orientation::Landscape));
+        d.app.set_orientation(Orientation::Landscape);
+        assert_eq!(store.settings().orientation, Orientation::Portrait);
+        // The tile reads Auto and is on; switching off in the panel saves
+        // where the screen is.
+        tap(&mut d.app, Point::new(300, 600));
+        let view = |d: &DrawerApp| {
+            let (state, _, _, sub) = d.app.drawer.as_ref().unwrap().tile_view(Tile::Orientation);
+            (state, sub)
+        };
+        assert_eq!(view(&d), (TileState::On, "Auto".to_owned()));
+        let p = tile(&d.app, Tile::Orientation);
+        tap(&mut d.app, p);
+        let switch = d.app.drawer.as_ref().unwrap().auto_rotate_switch().unwrap();
+        tap(&mut d.app, switch.center());
+        let settings = store.settings();
+        assert_eq!((settings.auto_rotate, settings.orientation), (false, Orientation::Landscape));
+        assert_eq!(d.app.auto_rotate_request(), Some(false));
+        assert_eq!(view(&d), (TileState::Off, "Locked".to_owned()));
+        d.app.on_turned(Orientation::Portrait);
+        assert!(d.app.prepare_orientation().is_none(), "off: turns are ignored");
+        // On again, an arrow turns it off and saves that orientation.
+        tap(&mut d.app, switch.center());
+        assert_eq!((store.settings().auto_rotate, d.app.auto_rotate_request()), (true, Some(true)));
+        let left = d.app.drawer.as_ref().unwrap().rotation_arrow(Edge::Left).unwrap();
+        tap(&mut d.app, left.center());
+        let settings = store.settings();
+        assert_eq!((settings.auto_rotate, settings.orientation), (false, Orientation::PortraitFlipped));
+        assert_eq!(d.app.auto_rotate_request(), Some(false));
+        assert_eq!(d.app.orientation_request, Some(Orientation::PortraitFlipped));
+    }
+
+    #[test]
+    fn drawer_tiles_flash_open_screens_turn_and_switch_wifi() {
+        use top_drawer::Tile;
+        let mut d = drawer_app(true, true);
+        tap(&mut d.app, Point::new(300, 600));
+        settle(&mut d.app);
+        assert_eq!(d.app.drawer.as_ref().unwrap().net().wifi, Some(false), "Wi-Fi read in the background");
+        assert!(!d.store.has_bluetooth(), "no radio");
+        let p = tile(&d.app, Tile::Refresh);
+        tap(&mut d.app, p);
+        assert!(d.app.drawer.is_none());
+        assert_eq!(d.app.frame(), vec![Update { rect: Rect::new(0, 0, 600, 800), mode: RefreshMode::Full }]);
+        // Wi-Fi switches in the background; the drawer shows it pending, then on.
+        tap(&mut d.app, Point::new(300, 600));
+        let gate = d.ops.gated();
+        let p = tile(&d.app, Tile::Wifi);
+        tap(&mut d.app, p);
+        assert_eq!(d.app.drawer.as_ref().unwrap().net().wifi_pending, Some(true));
+        assert!(d.app.busy());
+        tap(&mut d.app, p);
+        gate.send(()).unwrap();
+        settle(&mut d.app);
+        assert_eq!(d.ops.calls(), ["wifi true"], "the second tap was ignored while pending");
+        let net = d.app.drawer.as_ref().unwrap().net().clone();
+        assert_eq!((net.wifi, net.wifi_pending), (Some(true), None));
+        drop(gate);
+        // Orientation opens the rotation panel; an arrow saves the choice
+        // and asks for the turn. ▲ only closes the drawer.
+        let p = tile(&d.app, Tile::Orientation);
+        tap(&mut d.app, p);
+        assert!(d.app.drawer.is_some());
+        assert!(d.app.drawer.as_ref().unwrap().auto_rotate_switch().is_none(), "no sensor, no switch");
+        let up = d.app.drawer.as_ref().unwrap().rotation_arrow(crate::platform::Edge::Top).unwrap();
+        tap(&mut d.app, up.center());
+        assert!(d.app.drawer.is_none());
+        assert_eq!(d.app.orientation_request, None);
+        tap(&mut d.app, Point::new(300, 600));
+        tap(&mut d.app, p);
+        let left = d.app.drawer.as_ref().unwrap().rotation_arrow(crate::platform::Edge::Left).unwrap();
+        tap(&mut d.app, left.center());
+        assert!(d.app.drawer.is_none());
+        assert_eq!(d.app.orientation_request, Some(Orientation::Landscape));
+        assert_eq!(d.store.settings().orientation, Orientation::Landscape);
+        d.app.orientation_request = None;
+        // Settings opens over the screen.
+        tap(&mut d.app, Point::new(300, 600));
+        let p = tile(&d.app, Tile::Settings);
+        tap(&mut d.app, p);
+        assert!(d.app.drawer.is_none());
+        assert_eq!(d.app.stack.len(), 2);
+        // A reading that finds Bluetooth tells the store, for the editor.
+        *d.ops.bluetooth.lock().unwrap() = Some(false);
+        d.app.probe_net();
+        settle(&mut d.app);
+        assert!(d.store.has_bluetooth());
+    }
+
+    #[test]
+    fn ssh_tile_starts_the_server_with_the_saved_name_and_failures_show() {
+        use top_drawer::Tile;
+        let mut d = drawer_app(true, true);
+        let mut settings = d.store.settings();
+        settings.developer = true;
+        settings.hostname = "reader".into();
+        // The drawer shows the saved tiles, in their order.
+        settings.drawer_tiles = vec![Tile::Refresh, Tile::Ssh, Tile::Settings];
+        d.store.save_settings(&settings).unwrap();
+        *d.ops.calls.lock().unwrap() = Vec::new();
+        tap(&mut d.app, Point::new(300, 600));
+        settle(&mut d.app);
+        assert_eq!(d.app.drawer.as_ref().unwrap().tile_kinds(), settings.drawer_tiles);
+        let p = tile(&d.app, Tile::Ssh);
+        tap(&mut d.app, p);
+        settle(&mut d.app);
+        assert_eq!(d.ops.calls(), ["ssh start reader"]);
+        assert!(d.app.drawer.as_ref().unwrap().net().ssh.running);
+        d.ops.fail_stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        tap(&mut d.app, p);
+        settle(&mut d.app);
+        assert!(d.app.toast.is_some(), "a failed stop says so");
+        assert!(d.app.drawer.as_ref().unwrap().net().ssh.running);
+    }
+
+    #[test]
+    fn sleep_exit_and_report_tiles_close_the_drawer_and_ask_for_their_actions() {
+        use top_drawer::Tile;
+        let mut d = drawer_app(true, true);
+        let mut settings = d.store.settings();
+        settings.drawer_tiles = vec![Tile::Sleep, Tile::Exit, Tile::Report, Tile::Settings];
+        d.store.save_settings(&settings).unwrap();
+        let open_and_tap = |d: &mut DrawerApp, kind: Tile| {
+            tap(&mut d.app, Point::new(300, 600));
+            let p = tile(&d.app, kind);
+            tap(&mut d.app, p);
+            assert!(d.app.drawer.is_none(), "{kind:?} closes the drawer");
+        };
+        // Sleep asks the platform once, after the frame that closed the drawer.
+        open_and_tap(&mut d, Tile::Sleep);
+        assert!(d.app.take_sleep_request());
+        assert!(!d.app.take_sleep_request());
+        // While a download keeps the Kindle awake powerd would ignore it.
+        let updates = d.store.updates();
+        updates.set_keeping_awake(true);
+        open_and_tap(&mut d, Tile::Sleep);
+        assert!(!d.app.take_sleep_request());
+        assert_eq!(d.app.toast.take().unwrap().text, "Can't sleep while an update downloads");
+        updates.set_keeping_awake(false);
+        d.app.on_sleep_refused(SleepRefusal::KeptAwake);
+        assert_eq!(d.app.toast.take().unwrap().text, "Can't sleep while Keep awake is on");
+        // Exit asks about a running SSH server first.
+        d.app.services.as_mut().unwrap().net = Arc::new(top_drawer::tests::FakeNet::new(false, true));
+        open_and_tap(&mut d, Tile::Exit);
+        assert!(d.app.exit_prompt.is_some() && !d.app.wants_exit());
+        assert!(d.app.on_text_input(&TextInput::Dismiss));
+        d.app.services.as_mut().unwrap().net = d.ops.clone();
+        open_and_tap(&mut d, Tile::Exit);
+        assert!(d.app.wants_exit());
+        d.app.exit = false;
+        // A finished report says where it went.
+        d.app.report = Some(crate::report::Building::done(Ok("report-20261201-120000.txt".into())));
+        assert!(d.app.busy());
+        d.app.on_background();
+        assert!(d.app.report.is_none());
+        assert_eq!(d.app.toast.take().unwrap().text, "Report saved: report-20261201-120000.txt");
+        // One that finishes during sleep waits for the wake, so its toast is seen.
+        d.app.report = Some(crate::report::Building::done(Ok("report-20261201-120100.txt".into())));
+        d.app.on_sleep();
+        d.app.on_background();
+        assert!(d.app.report.is_some() && d.app.toast.is_none());
+        d.app.on_wake();
+        assert!(d.app.report.is_none());
+        assert_eq!(d.app.toast.take().unwrap().text, "Report saved: report-20261201-120100.txt");
+    }
+
+    #[test]
+    fn popping_tells_the_screen_below_and_the_drawer_tells_the_screen_it_covers() {
+        struct Lower {
+            returns: Rc<Cell<usize>>,
+            covered: Rc<Cell<usize>>,
+            /// What `set_covered` heard last.
+            under: Rc<Cell<Option<bool>>>,
+        }
+        impl Screen for Lower {
+            fn draw(&mut self, _: &mut DrawCx) {}
+            fn on_gesture(&mut self, g: Gesture, _: &mut EventCx) -> Action {
+                if matches!(g, Gesture::Tap(_)) { Action::Push(Box::new(Upper)) } else { Action::None }
+            }
+            fn allows_top_drawer(&self) -> bool {
+                true
+            }
+            fn top_drawer_opened(&mut self) {
+                self.covered.set(self.covered.get() + 1);
+            }
+            fn on_return(&mut self, _: &mut EventCx) {
+                self.returns.set(self.returns.get() + 1);
+            }
+            fn set_covered(&mut self, covered: bool) {
+                self.under.set(Some(covered));
+            }
+        }
+        struct Upper;
+        impl Screen for Upper {
+            fn draw(&mut self, _: &mut DrawCx) {}
+            fn on_gesture(&mut self, g: Gesture, _: &mut EventCx) -> Action {
+                if matches!(g, Gesture::Tap(_)) { Action::Pop } else { Action::None }
+            }
+        }
+        let (returns, covered) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let info =
+            DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        let under = Rc::new(Cell::new(None));
+        let lower = Lower { returns: returns.clone(), covered: covered.clone(), under: under.clone() };
+        let mut app = App::new(&info, Theme::for_dpi(150), Box::new(lower));
+        let dir = tempfile::tempdir().unwrap();
+        let ops = Arc::new(top_drawer::tests::FakeNet::new(false, false));
+        app.set_services(Services {
+            store: Store::at(dir.path().to_path_buf()),
+            waker: Waker::new(|| {}),
+            net: ops.clone(),
+            wifi: ops.keeper(),
+        });
+        tap(&mut app, Point::new(300, 400));
+        assert_eq!((app.stack.len(), returns.get(), under.get()), (2, 0, Some(true)));
+        tap(&mut app, Point::new(300, 400));
+        assert_eq!((app.stack.len(), returns.get()), (1, 1));
+        app.after_present();
+        assert_eq!((covered.get(), under.get()), (0, Some(false)));
+        swipe(&mut app, Point::new(300, 5), Point::new(300, 500));
+        assert!(app.drawer.is_some());
+        assert_eq!(covered.get(), 1);
+        // Frames drawn under the drawer say so.
+        app.after_present();
+        assert_eq!(under.get(), Some(true));
+    }
+
+    #[test]
+    fn in_book_drawer_header_closes_the_book_and_opens_search() {
+        use crate::screens::TopDrawerBook;
+        struct InBook {
+            closed: Rc<Cell<usize>>,
+            searched: Rc<Cell<usize>>,
+        }
+        impl Screen for InBook {
+            fn draw(&mut self, _: &mut DrawCx) {}
+            fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
+                Action::None
+            }
+            fn allows_top_drawer(&self) -> bool {
+                true
+            }
+            fn top_drawer_book(&self) -> Option<TopDrawerBook> {
+                Some(TopDrawerBook { title: "Ender's Game".into() })
+            }
+            fn on_top_drawer_book(&mut self, action: TopDrawerBookAction, _: &mut EventCx) -> Action {
+                match action {
+                    TopDrawerBookAction::CloseBook => self.closed.set(self.closed.get() + 1),
+                    TopDrawerBookAction::Search => self.searched.set(self.searched.get() + 1),
+                }
+                Action::None
+            }
+        }
+        let (closed, searched) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let info = DeviceInfo {
+            name: "test".into(),
+            width: 1272,
+            height: 1696,
+            dpi: 300,
+            color: crate::gfx::ColorMode::Gray8,
+        };
+        let screen = InBook { closed: closed.clone(), searched: searched.clone() };
+        let mut app = App::new(&info, Theme::for_dpi(300), Box::new(screen));
+        let dir = tempfile::tempdir().unwrap();
+        let ops = Arc::new(top_drawer::tests::FakeNet::new(false, false));
+        app.set_services(Services {
+            store: Store::at(dir.path().to_path_buf()),
+            waker: Waker::new(|| {}),
+            net: ops.clone(),
+            wifi: ops.keeper(),
+        });
+        // Swipe down opens the in-book drawer; Search closes it and triggers Search.
+        swipe(&mut app, Point::new(636, 20), Point::new(636, 900));
+        let search = app.drawer.as_ref().unwrap().search_rect().expect("in-book search button").center();
+        tap(&mut app, search);
+        assert!(app.drawer.is_none());
+        assert_eq!((closed.get(), searched.get()), (0, 1));
+        // Swipe down again; Back closes it and triggers CloseBook.
+        swipe(&mut app, Point::new(636, 20), Point::new(636, 900));
+        let back = app.drawer.as_ref().unwrap().back_rect().expect("in-book back button").center();
+        tap(&mut app, back);
+        assert!(app.drawer.is_none());
+        assert_eq!((closed.get(), searched.get()), (1, 1));
+    }
+
+    #[test]
+    fn dark_mode_tile_saves_relayouts_and_ignores_failed_save() {
+        use top_drawer::Tile;
+        let mut d = drawer_app(true, true);
+        tap(&mut d.app, Point::new(300, 600));
+        let p = tile(&d.app, Tile::DarkMode);
+        tap(&mut d.app, p);
+        assert!(d.app.drawer.is_none());
+        assert!(d.store.settings().dark_mode);
+        assert!(d.app.canvas.is_dark());
+        assert_eq!(d.app.frame(), vec![Update { rect: Rect::new(0, 0, 600, 800), mode: RefreshMode::Full }]);
+        let landscape =
+            DeviceInfo { name: "test".into(), width: 800, height: 600, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        d.app.relayout(&landscape, Orientation::Landscape, |_, _| {
+            vec![Box::new(Under {
+                allows: true,
+                taps: d.taps.clone(),
+                cancels: d.cancels.clone(),
+                swipes: d.swipes.clone(),
+                open_on_tap: true,
+            })]
+        });
+        assert!(d.app.canvas.is_dark(), "dark polarity survives relayout");
+
+        // A failed settings save leaves polarity unchanged and shows a toast.
+        let settings_path = d._dir.path().join("settings.json");
+        std::fs::remove_file(&settings_path).unwrap();
+        std::fs::create_dir_all(settings_path.join("block-rename")).unwrap();
+        tap(&mut d.app, Point::new(300, 600));
+        let p = tile(&d.app, Tile::DarkMode);
+        tap(&mut d.app, p);
+        assert!(d.app.canvas.is_dark(), "failed save leaves dark mode on");
+        assert!(d.app.toast.is_some(), "failed save reports toast");
+    }
+
+    #[test]
+    fn dark_mode_wait_freezes_canvas_and_commits_on_reply_timeout_sleep_or_relayout() {
+        use top_drawer::Tile;
+        struct WaitingScreen {
+            waiting: Rc<Cell<bool>>,
+            calls: Rc<std::cell::RefCell<Vec<bool>>>,
+        }
+        impl Screen for WaitingScreen {
+            fn draw(&mut self, cx: &mut DrawCx) {
+                cx.canvas.fill(0xcc);
+            }
+            fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
+                Action::None
+            }
+            fn allows_top_drawer(&self) -> bool {
+                true
+            }
+            fn set_dark(&mut self, dark: bool, _: &mut EventCx) {
+                self.calls.borrow_mut().push(dark);
+            }
+            fn waiting_for_dark(&self) -> bool {
+                self.waiting.get()
+            }
+        }
+        let info =
+            DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        let waiting = Rc::new(Cell::new(true));
+        let calls = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut app = App::new(
+            &info,
+            Theme::for_dpi(150),
+            Box::new(WaitingScreen { waiting: waiting.clone(), calls: calls.clone() }),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_path_buf());
+        let ops = Arc::new(top_drawer::tests::FakeNet::new(false, false));
+        app.set_services(Services {
+            store: store.clone(),
+            waker: Waker::new(|| {}),
+            net: ops.clone(),
+            wifi: ops.keeper(),
+        });
+        app.frame();
+        let light_pixels = app.canvas.raw().to_vec();
+
+        // 1. Reply arriving within 500 ms commits cleanly.
+        swipe(&mut app, Point::new(300, 5), Point::new(300, 500));
+        settle(&mut app);
+        let p = tile(&app, Tile::DarkMode);
+        tap(&mut app, p);
+        assert_eq!(*calls.borrow(), [true]);
+        assert!(app.busy() && app.deadline().is_some());
+        assert!(!app.canvas.is_dark(), "canvas stays light while waiting");
+        assert!(app.frame().is_empty(), "closing the drawer must not draw a light frame during the wait");
+        assert_eq!(app.canvas.raw(), light_pixels.as_slice(), "canvas pixels stay untouched during wait");
+        waiting.set(false);
+        app.on_background();
+        assert!(app.canvas.is_dark() && !app.busy());
+        assert_eq!(app.frame(), vec![Update { rect: Rect::new(0, 0, 600, 800), mode: RefreshMode::Full }]);
+
+        // 2. Timeout (500 ms) commits canvas.dark even while screen still waits.
+        waiting.set(true);
+        swipe(&mut app, Point::new(300, 5), Point::new(300, 500));
+        let p = tile(&app, Tile::DarkMode);
+        tap(&mut app, p);
+        let due = app.dark_pending.expect("wait started").1;
+        assert!(app.canvas.is_dark()); // still dark while switching back to light
+        app.on_tick(due);
+        assert!(app.dark_pending.is_none() && !app.canvas.is_dark());
+        assert_eq!(app.frame(), vec![Update { rect: Rect::new(0, 0, 600, 800), mode: RefreshMode::Full }]);
+
+        // 3. Sleep mid-wait cancels wait and commits canvas.dark immediately.
+        swipe(&mut app, Point::new(300, 5), Point::new(300, 500));
+        let p = tile(&app, Tile::DarkMode);
+        tap(&mut app, p);
+        assert!(app.dark_pending.is_some());
+        app.on_sleep();
+        assert!(app.dark_pending.is_none() && app.canvas.is_dark());
+        app.on_wake();
+
+        // 4. Orientation preparation mid-wait cancels wait and commits canvas.dark immediately.
+        swipe(&mut app, Point::new(300, 5), Point::new(300, 500));
+        let p = tile(&app, Tile::DarkMode);
+        tap(&mut app, p);
+        assert!(app.dark_pending.is_some());
+        app.orientation_request = Some(Orientation::Landscape);
+        assert_eq!(app.prepare_orientation(), Some((Orientation::Landscape, RelayoutState::default())));
+        assert!(app.dark_pending.is_none() && !app.canvas.is_dark());
+    }
+
+    #[test]
+    fn dark_mode_broadcasts_across_stack_without_waiting_on_buried_screens() {
+        use top_drawer::Tile;
+        struct Stacked {
+            calls: Rc<std::cell::RefCell<Vec<bool>>>,
+            waiting: bool,
+            allows: bool,
+        }
+        impl Screen for Stacked {
+            fn draw(&mut self, _: &mut DrawCx) {}
+            fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
+                Action::None
+            }
+            fn allows_top_drawer(&self) -> bool {
+                self.allows
+            }
+            fn set_dark(&mut self, dark: bool, _: &mut EventCx) {
+                self.calls.borrow_mut().push(dark);
+            }
+            fn waiting_for_dark(&self) -> bool {
+                self.waiting
+            }
+        }
+        let info =
+            DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        let buried = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let top = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut app = App::new(
+            &info,
+            Theme::for_dpi(150),
+            Box::new(Stacked { calls: buried.clone(), waiting: true, allows: false }),
+        );
+        app.push_screen(Box::new(Stacked { calls: top.clone(), waiting: false, allows: true }));
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_path_buf());
+        let ops = Arc::new(top_drawer::tests::FakeNet::new(false, false));
+        app.set_services(Services { store, waker: Waker::new(|| {}), net: ops.clone(), wifi: ops.keeper() });
+        app.frame();
+        swipe(&mut app, Point::new(300, 5), Point::new(300, 500));
+        let p = tile(&app, Tile::DarkMode);
+        tap(&mut app, p);
+        assert_eq!(*buried.borrow(), [true], "buried screen receives set_dark");
+        assert_eq!(*top.borrow(), [true]);
+        assert!(app.dark_pending.is_none() && app.canvas.is_dark(), "does not wait on buried screen");
+    }
+
+    #[test]
+    fn drawer_ignores_noop_gestures_but_keeps_press_and_cancel_feedback() {
+        use top_drawer::Tile;
+        let mut d = drawer_app(true, true);
+        tap(&mut d.app, Point::new(300, 600));
+        d.app.frame();
+        // Down outside the drawer changes nothing visually.
+        d.app.on_gesture(Gesture::Down(Point::new(300, 780)));
+        assert!(!d.app.needs_redraw);
+        assert!(d.app.frame().is_empty());
+        // Down on a tile shows immediate Fast pressed feedback; Cancel clears it.
+        let p = tile(&d.app, Tile::Refresh);
+        d.app.on_gesture(Gesture::Down(p));
+        assert!(d.app.needs_redraw);
+        assert!(d.app.frame().iter().any(|u| u.mode == RefreshMode::Fast));
+        d.app.on_gesture(Gesture::Cancel(p));
+        assert!(d.app.needs_redraw);
+        assert!(d.app.frame().iter().any(|u| u.mode == RefreshMode::Ui));
+    }
+}
