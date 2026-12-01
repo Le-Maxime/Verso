@@ -581,6 +581,18 @@ impl Reader {
                     self.display(page, cx);
                 }
             }
+            // Painted under a resolution since replaced: asked for again if
+            // wanted now, and never left in `requested`.
+            Reply::Page(page) if page.generation == self.cache.generation => {
+                self.cache.failed(page.number);
+                if page.number == self.target && !self.pending_turn && self.cache.request(page.number) {
+                    self.worker.send(Command::Page {
+                        generation: page.generation,
+                        number: page.number,
+                        dark: self.dark,
+                    });
+                }
+            }
             Reply::PageFailed { generation, number, message } if generation == self.cache.generation => {
                 self.cache.failed(number);
                 log::error!("page {}: {message}", number + 1);
@@ -589,7 +601,10 @@ impl Reader {
                     self.target = self.shown.as_ref().map_or(0, |p| p.number);
                     self.turn_pending = false;
                     self.pending_turn = false;
-                    self.error = Some(message.clone());
+                    // Over a page still shown, the toast is enough: reading goes on.
+                    if self.shown.is_none() {
+                        self.error = Some(message.clone());
+                    }
                     self.report_error(message, cx);
                 }
             }
@@ -597,6 +612,8 @@ impl Reader {
                 log::error!("{message}");
                 self.koreader.abandon();
                 self.error = Some(message.clone());
+                // A failed layout drops the resolution it would have started.
+                self.annotations.resolving = false;
                 self.opening_notice_at = None;
                 self.laying_out = false;
                 self.layout_at = None;
@@ -717,6 +734,10 @@ impl Reader {
             if page.number == self.target {
                 self.turn_pending = false;
                 self.bars.stepping = false;
+                // Drawn again (a polarity change, say): the engine works again.
+                if self.error.take().is_some() {
+                    cx.redraw();
+                }
             }
             if let Some(shown) = &self.shown
                 && (shown.annotation_revision != page.annotation_revision
@@ -2617,9 +2638,8 @@ impl Screen for Reader {
                 cx.toast("Couldn't save your place", None);
             }
         }
-        if self.save_error.is_some() {
-            cx.toast("Couldn't save your place", None);
-        } else if had_error {
+        // A failure that persists stays in the pill `draw` shows; it isn't toasted again on every wakeup.
+        if had_error && self.save_error.is_none() {
             cx.redraw();
         }
     }
@@ -3480,6 +3500,7 @@ mod tests {
             assert!(!r.cache.request(6), "a stale failure must not release this generation's request");
             r.receive(Reply::PageFailed { generation: 1, number: 6, message: "transient".into() }, cx);
             assert_eq!(r.target, 5);
+            assert!(r.error.is_none() && cx.toast.is_some(), "over a shown page, a failure is only toasted");
             assert!(!r.cache.request(4), "another in-flight page stays requested");
             assert!(commands.try_iter().next().is_none(), "errors do not automatically retry");
             r.go(6, cx);
@@ -3490,6 +3511,13 @@ mod tests {
             assert!(r.cache.request(4));
             r.receive(Reply::Page(test_page(1, 6)), cx);
             assert_eq!(r.shown.as_ref().unwrap().number, 6);
+            assert!(r.error.is_none());
+            // An engine error stays until the shown page draws again (after a
+            // polarity change, say), and ends a resolution it dropped.
+            r.annotations.resolving = true;
+            r.receive(Reply::Error { generation: 1, message: "engine".into() }, cx);
+            assert!(r.error.is_some() && !r.annotations.resolving);
+            r.receive(Reply::Page(test_page(1, 6)), cx);
             assert!(r.error.is_none());
         });
     }
@@ -5015,6 +5043,9 @@ mod tests {
         r.on_background(&mut cx);
         assert!(cx.toast.is_some());
         assert!(r.save_error.is_some());
+        *cx.toast = None;
+        r.on_background(&mut cx);
+        assert!(cx.toast.is_none(), "an unrelated wakeup doesn't toast the same failure again");
         assert!(r.close().is_err());
         assert!(r.on_quit().is_err());
         r.on_sleep();
@@ -5812,6 +5843,15 @@ mod tests {
         assert!(!resolve(&mut r, on(0, 1), 4));
         assert_eq!(rendered(), vec![0, 1]);
         assert!(r.annotations.paint_pending);
+        // A page painted under the replaced resolution is dropped, and can be asked for again.
+        let mut old = (*test_page(1, 1)).clone();
+        old.annotation_revision = 2;
+        let book = crate::library::selection_tests::book(1);
+        r.annotations.service =
+            Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
+        test_cx(&theme, |cx| r.receive(Reply::Page(Arc::new(old)), cx));
+        assert!(r.cache.get(1).is_none() && r.cache.request(1));
+        r.annotations.service = None;
         let mut page = (*test_page(1, 0)).clone();
         page.annotation_revision = 4;
         page.painted = vec![crate::document::thread::Paint { rect: Rect::new(0, 0, 10, 10), pixels: vec![] }];
