@@ -391,6 +391,12 @@ impl Runner {
         }
     }
 
+    /// Whether the record holds books at settings other than `key`: a late
+    /// report at `key` would start it over and drop them.
+    fn moved_on(&mut self, key: &str) -> bool {
+        self.record_path.is_some() && !self.record().key.is_empty() && self.record().key != key
+    }
+
     /// The app laid `path` out at `key` (an open or a settings change).
     pub fn laid_out(&mut self, key: &str, path: &Path) {
         if let Some(stamp) = stamp_of(path) {
@@ -486,16 +492,21 @@ impl Runner {
                             r.current = Some(path);
                         }
                     }
-                    // Valid even from a run since stopped: the book is in the cache.
+                    // Valid even from a run since stopped (the book is in the
+                    // cache), unless the record moved on to other settings.
                     Report::Prepared { key, path, stamp, .. } => {
                         if let Some(r) = current {
                             r.current = None;
+                        } else if self.moved_on(&key) {
+                            return;
                         }
                         self.note(&key, &path, stamp, false);
                     }
                     Report::Failed { key, path, stamp, .. } => {
                         if let Some(r) = current {
                             r.current = None;
+                        } else if self.moved_on(&key) {
+                            return;
                         }
                         self.note(&key, &path, stamp, true);
                     }
@@ -732,6 +743,27 @@ mod tests {
         std::fs::write(&path, b"{").unwrap();
         assert_eq!(Record::load(&path), Record::default(), "a damaged record reads as empty");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_runs_late_report_keeps_books_at_newer_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = dir.path().join("book.epub");
+        std::fs::write(&book, b"book").unwrap();
+        let stamp = stamp_of(&book).unwrap();
+        let mut runner = Runner::new(Some(dir.path()));
+        runner.laid_out("new", &book);
+        let late = |path: &str| Report::Prepared {
+            key: "old".into(),
+            path: path.into(),
+            stamp: stamp.clone(),
+            parse_ms: 0,
+            layout_ms: 0,
+            close_ms: 0,
+            pages: 1,
+        };
+        runner.on_event(Event::Report { run: 1, report: late("/other.epub") });
+        assert!(runner.record().has("new", &book, &stamp));
     }
 
     #[test]
