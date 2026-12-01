@@ -42,6 +42,15 @@ impl Node {
     pub(super) fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Node> {
         self.children.iter().filter(move |n| n.name == name)
     }
+    /// A manifest's items by id (the first of a repeated id), so a spine of
+    /// thousands of items isn't matched against it item by item.
+    pub(super) fn items_by_id(&self) -> std::collections::HashMap<&str, &Node> {
+        let mut items = std::collections::HashMap::new();
+        for item in self.all("item") {
+            items.entry(item.attr("id")).or_insert(item);
+        }
+        items
+    }
 }
 fn local(name: &[u8]) -> String {
     String::from_utf8_lossy(name.rsplit(|&b| b == b':').next().unwrap_or_default()).into_owned()
@@ -266,8 +275,9 @@ fn spine_length<R: Read + Seek>(zip: &mut ZipArchive<R>, package_path: &str, pac
     let mut remaining = limit;
     let mut total = 0u64;
     let mut buffer = vec![0; 32 * 1024];
+    let items = manifest.items_by_id();
     for itemref in spine.all("itemref") {
-        let Some(item) = manifest.all("item").find(|n| n.attr("id") == itemref.attr("idref")) else { continue };
+        let Some(item) = items.get(itemref.attr("idref")) else { continue };
         if !item.attr("media-type").contains("html") {
             continue;
         }

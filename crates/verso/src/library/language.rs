@@ -183,14 +183,16 @@ fn spine<R: Read + Seek>(zip: &mut ZipArchive<R>, limits: Limits) -> Result<Vec<
     let manifest = package.find("manifest").context("EPUB has no manifest")?;
     let spine = package.find("spine").context("EPUB has no spine")?;
     let mut documents = Vec::new();
+    let items = manifest.items_by_id();
+    let mut seen = std::collections::HashSet::new();
     for itemref in spine.all("itemref").filter(|n| n.attr("linear") != "no") {
-        let Some(item) = manifest.all("item").find(|n| n.attr("id") == itemref.attr("idref")) else { continue };
+        let Some(item) = items.get(itemref.attr("idref")) else { continue };
         let href = item.attr("href");
         let html = item.attr("media-type").contains("html")
             || (item.attr("media-type").is_empty()
                 && [".xhtml", ".html", ".htm"].iter().any(|ext| href.to_ascii_lowercase().ends_with(ext)));
         let Ok(name) = epub::resolve(&package_path, href) else { continue };
-        if !html || documents.iter().any(|d: &Document| d.name == name) {
+        if !html || !seen.insert(name.clone()) {
             continue;
         }
         let Ok(size) = zip.by_name(&name).map(|f| f.size()) else { continue };

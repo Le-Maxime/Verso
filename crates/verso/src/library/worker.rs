@@ -1620,7 +1620,16 @@ pub fn scan_roots(
     let mut books = Vec::new();
     let mut dirty = HashSet::new();
     let mut reads = 0;
-    let possible_moves = previous.books.iter().any(|b| !found.contains(&b.path));
+    // A new file can take over a missing book's identity only with the same
+    // content, so only one of a missing book's sizes is hashed before identity
+    // assignment. Missing includes old tombstones: re-adding a deleted book
+    // elsewhere keeps its reading state.
+    let missing_sizes: HashSet<u64> = previous
+        .books
+        .iter()
+        .filter(|b| !b.fingerprint.is_empty() && !found.contains(&b.path))
+        .map(|b| b.stamp.size)
+        .collect();
     for path in paths {
         if cancelled() {
             return None;
@@ -1651,13 +1660,14 @@ pub fn scan_roots(
             continue;
         }
         let legacy_id = book_id(&path).unwrap_or_default();
-        let (fingerprint, fingerprint_attempted) = if changed && (cached.is_some() || possible_moves) {
-            fingerprint_status(&path, fingerprint(&path, cancelled), &mut errors)
-        } else if changed {
-            (String::new(), false)
-        } else {
-            cached.map_or_else(|| (String::new(), false), |b| (b.fingerprint.clone(), b.fingerprint_attempted))
-        };
+        let (fingerprint, fingerprint_attempted) =
+            if changed && (cached.is_some() || missing_sizes.contains(&file_stamp.size)) {
+                fingerprint_status(&path, fingerprint(&path, cancelled), &mut errors)
+            } else if changed {
+                (String::new(), false)
+            } else {
+                cached.map_or_else(|| (String::new(), false), |b| (b.fingerprint.clone(), b.fingerprint_attempted))
+            };
         let mut metadata = Metadata {
             title: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
             ..Metadata::default()
@@ -1888,6 +1898,13 @@ mod tests {
         std::fs::remove_file(&moved_path)?;
         let missing = run(&root, &changed.index, false);
         assert!(!missing.index.books.iter().find(|b| b.path == moved_path).unwrap().available);
+        // A new book unlike the missing one's size isn't hashed in the scan:
+        // fingerprinting it waits until metadata and covers are shown.
+        let added = root.join("added.epub");
+        std::fs::write(&added, b"not the missing book")?;
+        let scanned = scan(&root, &missing.index, false, &|| false, |_| {}).unwrap();
+        assert!(!scanned.index.books.iter().find(|b| b.path == added).unwrap().fingerprint_attempted);
+        std::fs::remove_file(&added)?;
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&root, root.join("nested/loop"))?;
