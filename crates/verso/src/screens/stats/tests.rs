@@ -316,6 +316,8 @@ fn books_tag_those_deleted_in_verso_and_say_when_no_time_was_recorded() {
     let sides: Vec<_> = all.iter().map(|b| super::books::right_side(b, Filter::All, today)).collect();
     let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
     assert_eq!(sides, [pair("1h 30m", "Reading"), pair("1h", "Finished"), pair("Finished", "No time logged")]);
+    let again = crate::stats::aggregate::BookLine { finished: false, ..all[1].clone() };
+    assert_eq!(super::books::right_side(&again, Filter::All, today).1, "Reading again", "a re-read left unfinished");
     let kept: Vec<_> = ["a", "gone", "kim"].map(|id| s.books.is_kept(id)).into();
     assert_eq!(kept, [true, false, true], "a book deleted in Verso has no reading state");
     // Finished: latest finish first, by date.

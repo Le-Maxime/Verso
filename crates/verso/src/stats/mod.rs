@@ -30,6 +30,10 @@ pub const MIN_SESSION_SECS: u64 = 10;
 pub const CHECKPOINT: Duration = Duration::from_secs(10 * 60);
 /// 2020-01-01: a wall clock before it isn't set, so nothing is dated by it.
 pub const CLOCK_SET: u64 = 1_577_836_800;
+/// 2007-01-01: a finish time before it is unknown (0) or was read from an
+/// unset clock. Unlike a clock reading now, a finish may be years old: it
+/// can come from KOReader's `summary.modified` date.
+pub const FINISHES_SINCE: u64 = 1_167_609_600;
 
 /// The local time zone's offset from UTC at a Unix time, in seconds.
 pub type Zone = fn(u64) -> Option<i32>;
@@ -46,6 +50,11 @@ impl Day {
     /// clock isn't set.
     pub fn at(unix: u64, zone: Zone) -> Option<Self> {
         (unix >= CLOCK_SET).then(|| Self::of(unix, zone(unix).unwrap_or(0)))
+    }
+    /// The day a book was finished at `unix` (`BookState.status_at`) in
+    /// `zone`; None when unknown.
+    pub fn finished_at(unix: u64, zone: Zone) -> Option<Self> {
+        (unix >= FINISHES_SINCE).then(|| Self::of(unix, zone(unix).unwrap_or(0)))
     }
     /// Today in the local time zone; None while the clock isn't set.
     pub fn today() -> Option<Self> {

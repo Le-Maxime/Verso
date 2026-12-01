@@ -281,10 +281,11 @@ fn duration(secs: u64) -> String {
     }
 }
 
-/// Home's card: `38 min`, `4h 10m`, `2h`.
+/// Home's card: `< 1 min`, `38 min`, `4h 10m`, `2h`.
 pub fn short_duration(secs: u64) -> String {
     let mins = (secs + 30) / 60;
     match (mins / 60, mins % 60) {
+        (0, 0) if secs > 0 => "< 1 min".into(),
         (0, m) => format!("{m} min"),
         (h, 0) => format!("{h}h"),
         (h, m) => format!("{h}h {m}m"),

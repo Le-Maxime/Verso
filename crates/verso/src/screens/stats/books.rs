@@ -215,6 +215,16 @@ fn finished(book: &BookLine) -> String {
     }
 }
 
+/// Where the book stands now. A book unfinished with finishes before is
+/// being read again (a re-read, or a finish undone after one).
+fn status(book: &BookLine) -> &'static str {
+    match (book.finished, book.finished_dates.is_empty()) {
+        (true, _) => "Finished",
+        (false, true) => "Reading",
+        (false, false) => "Reading again",
+    }
+}
+
 /// One book in the list.
 struct Row<'a, 'b> {
     book: &'b BookLine<'a>,
@@ -233,7 +243,7 @@ pub(super) fn right_side(b: &BookLine, filter: Filter, today: Day) -> (String, S
     let time = |none: &str| if b.totals.secs > 0 { short_duration(b.totals.secs) } else { none.to_owned() };
     match filter {
         Filter::All if b.totals.secs == 0 => ("Finished".into(), "No time logged".into()),
-        Filter::All => (time(""), (if b.finished { "Finished" } else { "Reading" }).into()),
+        Filter::All => (time(""), status(b).into()),
         Filter::Finished => {
             let day = b.finished_dates.last().map_or_else(|| "Finished".into(), |&d| short_date(d, today));
             (day, time("No time logged"))
@@ -409,7 +419,7 @@ impl BookSheet {
         if self.removed {
             sub.push("Removed from library".into());
         }
-        sub.push(if book.finished { finished(&book) } else { "Reading".into() });
+        sub.push(if book.finished { finished(&book) } else { status(&book).into() });
         cx.line(&sub.join(" · "), t.small.gray(INK2), self.l.sub, HAlign::Left);
         if book.totals.secs == 0 {
             let note = match book.finished_dates.last() {

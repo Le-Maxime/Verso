@@ -2700,9 +2700,9 @@ fn stats_subtitle(summary: Option<&crate::stats::store::StatsSummary>, today: Op
     use crate::stats::Day;
     let Some(summary) = summary else { return "No reading yet".into() };
     let on = |date: &str, day: Option<Day>| day.is_some() && Day::parse(date) == day;
-    if on(&summary.date, today) && summary.today_secs >= 60 {
+    if on(&summary.date, today) && summary.today_secs > 0 {
         format!("{} today", short_duration(summary.today_secs))
-    } else if on(&summary.week_start, today.map(Day::monday)) && summary.week_secs >= 60 {
+    } else if on(&summary.week_start, today.map(Day::monday)) && summary.week_secs > 0 {
         format!("{} this week", short_duration(summary.week_secs))
     } else {
         "None this week".into()
@@ -7998,6 +7998,8 @@ mod tests {
         assert_eq!(on("2026-12-01"), "38 min today");
         assert_eq!(on("2026-12-02"), "4h 10m this week", "a new day");
         assert_eq!(on("2026-12-07"), "None this week", "a new week");
+        let glance = StatsSummary { today_secs: 25, week_secs: 25, ..summary.clone() };
+        assert_eq!(stats_subtitle(Some(&glance), Day::parse("2026-12-01")), "< 1 min today", "as in Overview");
         assert_eq!(stats_subtitle(None, Day::parse("2026-12-01")), "No reading yet");
         let (store, root) = collection_fixture("stats-card")?;
         let t = Theme::for_dpi(300);

@@ -214,7 +214,9 @@ impl History {
             .into_iter()
             .map(|(id, r)| {
                 let mut dates: Vec<Day> = r.finished_dates.iter().filter_map(|d| Day::parse(d)).collect();
+                // A day twice was two finishes that day: one in the views.
                 dates.sort();
+                dates.dedup();
                 (id, Record { title: r.title, authors: r.authors, finished: r.finished, dates })
             })
             .collect();
