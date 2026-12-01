@@ -199,12 +199,23 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
     let global = store.reading_speed().expect("carried over to other books");
     assert_eq!(global, store.book("book").reading_speed.unwrap());
 
-    // Another book starts from it; this book from its own.
+    // Another book starts from it, and adding a sample grows the global
+    // sample count rather than resetting it to the book's seeded count.
     let (mut other, _) = test_reader("reading-speed");
     other.reading_speed(store.book("other").reading_speed, store.reading_speed());
     assert_eq!(other.bars.speed.value(), Some(20.0));
     assert_eq!(other.bars.speed.samples, crate::reader::speed::ESTABLISHED);
+    other.pages = 40;
+    other.laying_out = false;
+    at(clock, &theme, |cx| other.receive(Reply::Page(text_page(0)), cx));
+    other.cache.insert(text_page(1), 0);
+    at(clock + Duration::from_secs(30), &theme, |cx| {
+        other.on_gesture(Gesture::Tap(Point::new(550, 400)), cx);
+    });
+    other.after_present();
+    other.close()?;
     drop(other);
+    assert_eq!(store.reading_speed().unwrap().samples, global.samples + 1);
     std::fs::remove_dir_all(std::env::temp_dir().join(format!("verso-reading-speed-{}", std::process::id())))?;
     Ok(())
 }

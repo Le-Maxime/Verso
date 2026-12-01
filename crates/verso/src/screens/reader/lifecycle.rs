@@ -30,11 +30,11 @@ impl Reader {
             }
         }
     }
-    /// Carries this book's reading speed over to the next new book. Written
+    /// Carries the global reading speed over to the next new book. Written
     /// on close and sleep, not per page turn.
     pub(super) fn save_seed(&mut self) {
-        if self.bars.unsaved_seed && self.bars.speed.value().is_some() {
-            self.persistence.seed(self.bars.speed);
+        if self.bars.unsaved_seed && self.bars.global_speed.value().is_some() {
+            self.persistence.seed(self.bars.global_speed);
             self.bars.unsaved_seed = false;
         }
     }

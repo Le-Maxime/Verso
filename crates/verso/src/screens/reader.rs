@@ -169,6 +169,9 @@ struct BarState {
     opened: u64,
     text: Option<Arc<TextMap>>,
     speed: ReadingSpeed,
+    /// The global reading speed across books, updated alongside `speed` so a
+    /// freshly seeded book never overwrites the global history with 5 samples.
+    global_speed: ReadingSpeed,
     sampler: Sampler,
     /// The next page shown came from a single step (`go`), not a jump.
     stepping: bool,
@@ -310,6 +313,7 @@ impl Reader {
     /// previous books, for the time-left items.
     pub fn reading_speed(&mut self, book: Option<ReadingSpeed>, global: Option<ReadingSpeed>) {
         self.bars.speed = ReadingSpeed::start(book, global);
+        self.bars.global_speed = global.filter(ReadingSpeed::valid).unwrap_or_default();
     }
     /// Starts the book's I/O thread: annotations and, when the setting is
     /// on, the KOReader check against `saved`, the state this open loaded.
@@ -760,6 +764,7 @@ impl Reader {
         }
         if let Some(sample) = self.bars.sampler.shown(cx.now, page.offset, turn) {
             self.bars.speed.add(sample);
+            self.bars.global_speed.add(sample);
             self.bars.unsaved_seed = true;
         }
         self.bars.stepping = false;

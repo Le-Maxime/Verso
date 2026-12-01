@@ -7,10 +7,22 @@ use std::time::{Duration, Instant};
 pub const MIN_SAMPLE: Duration = Duration::from_secs(2);
 /// A page read slower than this means the reader stepped away.
 pub const MAX_SAMPLE: Duration = Duration::from_secs(5 * 60);
+/// Anything faster than ~960 words/min is skimming or flipping through pages.
+pub const MAX_CHARS_PER_SEC: f32 = 80.0;
 /// Samples before an average is trusted. A seed counts as this many.
 pub const ESTABLISHED: u32 = 5;
 /// Weight of a new sample once the average has ten or more.
 const ALPHA: f32 = 0.1;
+
+/// Reading rate for a forward page turn, or None when it was empty, too fast
+/// (skimmed) or too slow (stepped away).
+pub fn sample_rate(chars: u64, took: Duration) -> Option<f32> {
+    if chars == 0 || !(MIN_SAMPLE..=MAX_SAMPLE).contains(&took) {
+        return None;
+    }
+    let rate = chars as f32 / took.as_secs_f32();
+    (rate.is_finite() && rate > 0.0 && rate <= MAX_CHARS_PER_SEC).then_some(rate)
+}
 
 /// An average reading speed and how many samples it holds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -29,8 +41,11 @@ impl ReadingSpeed {
         }
     }
     /// Adds a sample: a plain mean for the first ten, then an exponential
-    /// moving average.
+    /// moving average. Implausible rates are ignored.
     pub fn add(&mut self, chars_per_sec: f32) {
+        if !(chars_per_sec.is_finite() && chars_per_sec > 0.0 && chars_per_sec <= MAX_CHARS_PER_SEC) {
+            return;
+        }
         self.samples = self.samples.saturating_add(1);
         let weight = (1.0 / self.samples as f32).max(ALPHA);
         self.chars_per_sec += weight * (chars_per_sec - self.chars_per_sec);
@@ -39,8 +54,8 @@ impl ReadingSpeed {
     pub fn value(&self) -> Option<f32> {
         (self.samples >= ESTABLISHED && self.valid()).then_some(self.chars_per_sec)
     }
-    fn valid(&self) -> bool {
-        self.chars_per_sec.is_finite() && self.chars_per_sec > 0.0
+    pub fn valid(&self) -> bool {
+        self.chars_per_sec.is_finite() && self.chars_per_sec > 0.0 && self.chars_per_sec <= MAX_CHARS_PER_SEC
     }
 }
 
@@ -67,8 +82,7 @@ impl Sampler {
         let previous = self.start.take();
         let sample = match (turn, previous, offset) {
             (Turn::Forward, Some((at, from)), Some(to)) if to > from => {
-                let took = now.saturating_duration_since(at);
-                ((MIN_SAMPLE..=MAX_SAMPLE).contains(&took)).then(|| (to - from) as f32 / took.as_secs_f32())
+                sample_rate(to - from, now.saturating_duration_since(at))
             }
             _ => None,
         };
@@ -110,11 +124,12 @@ mod tests {
         let mut s = Sampler::default();
         assert_eq!(s.shown(t, Some(1000), Turn::Jump), None, "opening starts the timer");
         assert_eq!(s.shown(t + secs(30), Some(1600), Turn::Forward), Some(20.0));
-        // Too short: skimmed. Too long: stepped away. Neither is a sample,
-        // but each starts timing the new page.
+        // Too short: skimmed. Too long: stepped away. Too fast for the text:
+        // flipped through. None is a sample, and each starts timing the new page.
         assert_eq!(s.shown(t + secs(31), Some(2200), Turn::Forward), None);
         assert_eq!(s.shown(t + secs(31) + secs(301), Some(2800), Turn::Forward), None);
-        assert_eq!(s.shown(t + secs(31) + secs(301) + secs(60), Some(4000), Turn::Forward), Some(20.0));
+        assert_eq!(s.shown(t + secs(31) + secs(301) + secs(3), Some(3800), Turn::Forward), None);
+        assert_eq!(s.shown(t + secs(31) + secs(301) + secs(3) + secs(60), Some(5000), Turn::Forward), Some(20.0));
         // Exactly at the limits still counts.
         let mut s = Sampler::default();
         s.shown(t, Some(0), Turn::Jump);
@@ -158,8 +173,12 @@ mod tests {
         }
         assert_eq!(speed.samples, 10);
         // From then on a new sample moves it by a tenth of the difference.
-        speed.add(130.0);
-        assert!((speed.value().unwrap() - 40.0).abs() < 1e-3);
+        speed.add(80.0);
+        assert!((speed.value().unwrap() - 35.0).abs() < 1e-3);
+        // Implausible samples are ignored.
+        speed.add(250.0);
+        assert_eq!(speed.samples, 11);
+        assert!((speed.value().unwrap() - 35.0).abs() < 1e-3);
     }
 
     #[test]
@@ -181,6 +200,10 @@ mod tests {
         assert_eq!(ReadingSpeed::start(None, Some(young)), ReadingSpeed::default());
         let broken = ReadingSpeed { chars_per_sec: f32::NAN, samples: 9 };
         assert_eq!(ReadingSpeed::start(Some(broken), None), ReadingSpeed::default());
+        // Persisted speeds above the cap are discarded cleanly.
+        let skewed = ReadingSpeed { chars_per_sec: 269.0, samples: 6 };
+        assert_eq!(ReadingSpeed::start(Some(skewed), Some(skewed)), ReadingSpeed::default());
+        assert_eq!(ReadingSpeed::start(Some(skewed), Some(global)), started);
     }
 
     #[test]

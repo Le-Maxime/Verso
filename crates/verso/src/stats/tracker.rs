@@ -150,6 +150,7 @@ impl ReadingTracker {
             if let (Turn::Forward, true, true, Some(took), Some(from), Some(to)) =
                 (turn, next, page.timed, kept, page.mark.offset, mark.offset)
                 && to > from
+                && crate::reader::speed::sample_rate(to - from, took).is_some()
             {
                 open.chars += to - from;
                 open.timed += took;
@@ -422,12 +423,13 @@ mod tests {
         t.show(clock.at(140), page(2), Turn::Jump);
         t.show(clock.at(150), page(3), Turn::Forward); // interrupted by the menu
         t.show(clock.at(160), page(2), Turn::Back);
-        t.show(clock.at(161), page(3), Turn::Forward); // skimmed
-        t.show(clock.at(190), page(5), Turn::Forward); // two turns in one frame
-        t.stop(clock.at(191));
-        let sum = totals(&t.take(clock.at(191).mono));
+        t.show(clock.at(161), page(3), Turn::Forward); // skimmed (< 2 s)
+        t.show(clock.at(166), page(4), Turn::Forward); // flipped through (1000 chars in 5 s)
+        t.show(clock.at(195), page(6), Turn::Forward); // two turns in one frame
+        t.stop(clock.at(196));
+        let sum = totals(&t.take(clock.at(196).mono));
         assert_eq!((sum.chars, sum.timed_secs), (2000, 60));
-        assert_eq!(sum.secs, 30 * 4 + 15 + 10 + 10 + 29);
+        assert_eq!(sum.secs, 30 * 4 + 15 + 10 + 10 + 5 + 29);
     }
 
     #[test]
