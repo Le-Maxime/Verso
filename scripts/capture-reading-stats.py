@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Reading statistics: the Finished sheet's reading-time line and Book
 Details' Reading stats block (portrait, PW6 and a 6" screen), then Home's
-Reading stats card and the Reading Stats Overview (Week and Year, portrait
-and landscape) over a seeded year and a half of sessions.
+Reading stats card and the Reading Stats tabs over a seeded year and a half
+of sessions, in portrait and landscape: Overview (Week and Year), Calendar
+(November 2026, six rows, with a day's sessions: its sheet in portrait, the
+panel in landscape) and Books (the list and a Book Stats sheet).
 
 A first run opens the book so the library knows its id; its saved state then
 gets recorded statistics. The Finished sheet comes first, so Book Details
@@ -36,7 +38,8 @@ def seeded(name, books, device):
 
 def seed_history(state, book_id):
     """Sessions most days for the last 500 days, a goal of 30 min, and the
-    summary Home reads."""
+    summary Home reads. Mornings of the last 60 days also read a book since
+    deleted, and one book was finished before statistics."""
     today = datetime.date.today()
     years, ids = {}, {}
     week = today_secs = week_secs = 0
@@ -51,6 +54,14 @@ def seed_history(state, book_id):
             {'id': ids[day.year], 'book_id': book_id, 'date': day.isoformat(), 'start': start,
              'end': start + mins * 60, 'tz_offset_mins': 0, 'secs': mins * 60, 'pages': mins * 2 // 3,
              'chars': mins * 1300, 'timed_secs': mins * 60})
+        if back < 60 and back % 3 != 1:
+            ids[day.year] += 1
+            morning = start - 12 * 3600
+            years[day.year].append(
+                {'id': ids[day.year], 'book_id': 'gone', 'date': day.isoformat(), 'start': morning,
+                 'end': morning + 1500, 'tz_offset_mins': 0, 'secs': 1500, 'pages': 17, 'chars': 30000,
+                 'timed_secs': 1500})
+            mins += 25
         if day >= today - datetime.timedelta(days=today.weekday()):
             week_secs += mins * 60
         if back == 0:
@@ -59,7 +70,12 @@ def seed_history(state, book_id):
         sim.write_json(state / 'stats' / f'{year}.json', {'version': 1, 'sessions': sessions})
     finished = (today - datetime.timedelta(days=40)).isoformat()
     sim.write_json(state / 'stats' / 'books.json', {'version': 1, 'seeded': True, 'books': {
-        book_id: {'title': 'The Quiet Harbour', 'authors': 'A. Verso', 'finished': True, 'finished_dates': [finished]}}})
+        book_id: {'title': 'The Quiet Harbour', 'authors': 'A. Verso', 'finished': True, 'finished_dates': [finished]},
+        'gone': {'title': 'Letters from the Lighthouse', 'authors': 'M. Keeper', 'finished': False, 'finished_dates': []},
+        'before': {'title': 'An Atlas of Small Islands', 'authors': 'R. Cartographer', 'finished': True,
+                   'finished_dates': ['2025-03-02']}}})
+    # Finished before statistics: still in the library, so it has a state.
+    sim.write_json(state / 'books' / 'before.json', {'finished': True})
     monday = today - datetime.timedelta(days=today.weekday())
     sim.write_json(state / 'stats' / 'summary.json', {'version': 1, 'date': today.isoformat(), 'today_secs': today_secs,
                                                      'week_start': monday.isoformat(), 'week_secs': week_secs})
@@ -78,8 +94,66 @@ def span_center(s, index):
     return s.mm(5) + width * (2 * index + 1) // 8, y + s.mm(7.2 if compact else 7.8) // 2
 
 
+def body(s):
+    """Reading Stats' tabs and the area under them: (tabs y, tabs h, body y,
+    body bottom), and whether the screen is a 6" one."""
+    compact = s.w < s.mm(100) or s.h < s.mm(100)
+    tabs_y = s.mm(13) + s.mm(2.0 if compact else 2.6)
+    tabs_h = s.mm(7.8 if compact else 8.5)
+    body_y = tabs_y + tabs_h + s.mm(1.8 if compact else 2.6)
+    return tabs_y, tabs_h, body_y, s.h - s.mm(3.2), compact
+
+
+def tab_center(s, index):
+    """Overview, Calendar or Books."""
+    tabs_y, tabs_h, _, _, _ = body(s)
+    return s.mm(5) + (s.w - 2 * s.mm(5)) * (2 * index + 1) // 6, tabs_y + tabs_h // 2
+
+
+def line_h(s, points):
+    return round(round(points * s.dpi / 72) * 1.2)
+
+
+def day_center(s, year, month, day):
+    """A day of the Calendar showing that month."""
+    _, _, y, bottom, compact = body(s)
+    width = s.w - 2 * s.mm(5)
+    landscape = s.w > s.h
+    if landscape:
+        width = width * 54 // 100
+    y += s.mm(7.6 if compact else 8.8)
+    if not landscape:
+        y += line_h(s, 7.5) + s.mm(1.8)
+    y += line_h(s, 6.5) + s.mm(1.0)
+    area_h = bottom - y - max(line_h(s, 6.5), s.mm(2.5)) - s.mm(2.0)
+    gap = max(s.mm(0.8), 1) if landscape else s.mm(1.2)
+    lead = datetime.date(year, month, 1).weekday()
+    last = (datetime.date(year + month // 12, month % 12 + 1, 1) - datetime.timedelta(days=1)).day
+    rows = (lead + last + 6) // 7
+    col_w = (width - 6 * gap) // 7
+    row_h = min((area_h - (rows - 1) * gap) // rows, col_w * 6 // 5)
+    i = lead + day - 1
+    return s.mm(5) + (i % 7) * (col_w + gap) + col_w // 2, y + (i // 7) * (row_h + gap) + row_h // 2
+
+
+def book_row_center(s, index):
+    """A book on the Books tab's first page."""
+    _, _, y, _, compact = body(s)
+    short = s.h < s.mm(100)
+    row_h = s.mm(12.2 if short else (13.6 if compact else 14.5))
+    y += s.mm(7.2 if compact else 7.8) + s.mm(1.6)
+    return s.w // 2, y + index * row_h + row_h // 2
+
+
+def months_back(s, months):
+    """‹ on the Calendar, `months` times."""
+    _, _, y, _, compact = body(s)
+    nav_h = s.mm(7.6 if compact else 8.8)
+    return [*sim.tap((s.mm(5) + nav_h // 2, y + nav_h // 2))] * months
+
+
 def overview(books):
-    """Home and the Overview, seeded with a history."""
+    """Home and the Reading Stats tabs, seeded with a history."""
     for device, orientation, s in sim.device_screens():
         name = f'{device}-{orientation}'
         state = sim.state(OUT / 'state' / f'overview-{name}', books)
@@ -89,6 +163,21 @@ def overview(books):
         sim.run(OUT / f'home-{name}.png', [], state, books, size=(s.size, s.dpi))
         sim.run(OUT / f'overview-week-{name}.png', stats, state, books, size=(s.size, s.dpi))
         sim.run(OUT / f'overview-year-{name}.png', [*stats, *sim.tap(span_center(s, 2))], state, books,
+                size=(s.size, s.dpi))
+        # November 2026: six rows.
+        today = datetime.date.today()
+        back = (today.year - 2026) * 12 + today.month - 11
+        calendar = [*stats, *sim.tap(tab_center(s, 1)), *months_back(s, back)]
+        sim.run(OUT / f'calendar-{name}.png', calendar, state, books, size=(s.size, s.dpi))
+        sim.run(OUT / f'calendar-day-{name}.png', [*calendar, *sim.tap(day_center(s, 2026, 11, 26))], state, books,
+                size=(s.size, s.dpi))
+        listed = [*stats, *sim.tap(tab_center(s, 2))]
+        sim.run(OUT / f'books-{name}.png', listed, state, books, size=(s.size, s.dpi))
+        sim.run(OUT / f'book-sheet-{name}.png', [*listed, *sim.tap(book_row_center(s, 1))], state, books,
+                size=(s.size, s.dpi))
+        finished = [*listed, *sim.tap((s.mm(5) + s.mm(30), book_row_center(s, 0)[1] - s.mm(10)))]
+        sim.run(OUT / f'books-finished-{name}.png', finished, state, books, size=(s.size, s.dpi))
+        sim.run(OUT / f'book-sheet-untimed-{name}.png', [*finished, *sim.tap(book_row_center(s, 1))], state, books,
                 size=(s.size, s.dpi))
 
 

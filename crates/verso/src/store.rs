@@ -796,6 +796,11 @@ impl Store {
             }
         }
     }
+    /// Whether the book has a reading state; deleting a book in Verso
+    /// removes it (`remove_book`).
+    pub fn has_book_state(&self, id: &str) -> bool {
+        self.book_path(id).exists()
+    }
     pub fn library(&self) -> LibraryIndex {
         let started = std::time::Instant::now();
         let index = read::<LibraryIndex>(&self.root.join("library.json"))

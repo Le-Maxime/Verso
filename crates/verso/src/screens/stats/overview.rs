@@ -7,7 +7,7 @@
 //! The goal area is as tall as the picker, so opening it never moves the
 //! chart.
 
-use super::{compact, duration, grouped};
+use super::{MONTHS, compact, days, duration, grouped, line_h, runs};
 use crate::clock::civil_from_days;
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
@@ -21,21 +21,6 @@ use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{IconButton, Segmented};
 
 const SPANS: [Span; 4] = [Span::Week, Span::Month, Span::Year, Span::AllTime];
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
 /// Where everything goes; see `Overview::place`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Layout {
@@ -257,9 +242,9 @@ impl Overview {
 }
 
 /// Sizes that depend on the screen: 6" Kindles get tighter ones.
-struct Sizes {
-    seg_h: i32,
-    nav_h: i32,
+pub(super) struct Sizes {
+    pub(super) seg_h: i32,
+    pub(super) nav_h: i32,
     gap: i32,
     pill_h: i32,
     /// The picker's label row, with its Done button.
@@ -267,13 +252,13 @@ struct Sizes {
     kpi_pad: i32,
     kpi_inset: i32,
     pill_w: i32,
-    kpi_value: TextStyle,
+    pub(super) kpi_value: TextStyle,
     bar_value: TextStyle,
     bar_label: TextStyle,
 }
 
 impl Sizes {
-    fn new(t: &Theme, compact: bool) -> Self {
+    pub(super) fn new(t: &Theme, compact: bool) -> Self {
         let pick = |small: f32, large: f32| if compact { small } else { large };
         Self {
             seg_h: t.mm(pick(7.2, 7.8)),
@@ -294,27 +279,12 @@ impl Sizes {
         2 * self.kpi_pad + line_h(self.kpi_value) + t.mm(0.45) + line_h(t.section)
     }
 
-    fn kpis_h(&self, t: &Theme) -> i32 {
+    pub(super) fn kpis_h(&self, t: &Theme) -> i32 {
         2 * self.kpi_cell_h(t)
     }
 
     fn picker_h(&self, t: &Theme) -> i32 {
         self.header_h + t.mm(1.1) + self.seg_h
-    }
-}
-
-/// One line of text in a single line's height.
-fn line_h(style: TextStyle) -> i32 {
-    (style.size * 1.2).round() as i32
-}
-
-/// Pieces of one line in different styles, left to right.
-fn runs(cx: &mut DrawCx, r: Rect, parts: &[(&str, TextStyle)]) {
-    let mut x = r.x;
-    for &(text, style) in parts {
-        let w = cx.text.width(text, style).ceil() as i32;
-        cx.line(text, style, Rect::new(x, r.y, (r.right() - x).max(0), r.h), HAlign::Left);
-        x += w;
     }
 }
 
@@ -333,7 +303,7 @@ fn pill(cx: &mut DrawCx, r: Rect, label: &str, pressed: bool) {
 }
 
 /// Four totals in a 2×2 box: values over their labels.
-fn draw_kpis(cx: &mut DrawCx, r: Rect, cells: &[(String, &str); 4], z: &Sizes) {
+pub(super) fn draw_kpis(cx: &mut DrawCx, r: Rect, cells: &[(String, &str); 4], z: &Sizes) {
     let t = cx.theme;
     let top = r.split_top(r.h / 2).0;
     let line = t.hairline;
@@ -349,7 +319,7 @@ fn draw_kpis(cx: &mut DrawCx, r: Rect, cells: &[(String, &str); 4], z: &Sizes) {
 }
 
 /// The text area of each of the 2×2 cells at `r`.
-fn kpi_cells(r: Rect, z: &Sizes) -> [Rect; 4] {
+pub(super) fn kpi_cells(r: Rect, z: &Sizes) -> [Rect; 4] {
     let (top, bottom) = r.split_top(r.h / 2);
     let [(a, b), (c, d)] = [top.split_left(top.w / 2), bottom.split_left(bottom.w / 2)];
     [a, b, c, d].map(|cell| cell.inset_xy(z.kpi_inset, z.kpi_pad))
@@ -363,10 +333,6 @@ fn draw_streaks(cx: &mut DrawCx, r: Rect, current: u32, longest: u32) {
     let longest = days(longest);
     let w = cx.text.width("Longest: ", label).ceil() as i32 + cx.text.width(&longest, value).ceil() as i32;
     runs(cx, Rect { x: r.right() - w, w, ..r }, &[("Longest: ", label), (&longest, value)]);
-}
-
-fn days(n: u32) -> String {
-    if n == 1 { "1 day".into() } else { format!("{n} days") }
 }
 
 /// `30 Nov – 6 Dec 2026`, `29 Dec – 4 Jan 2026`, `November 2026`, `2026`,

@@ -1,26 +1,34 @@
 //! Reading Stats: the statistics files summed up for reading, in three tabs
 //! under one top bar: Overview (a period's totals, the streaks, the daily
-//! goal and a bar chart), Calendar and Books.
+//! goal and a bar chart), Calendar (a month of days shaded by time read, and
+//! a day's sessions) and Books (every book read or finished, and one book's
+//! sessions).
 //!
 //! Everything is read once, when the screen opens or the day changes under
-//! it (`stats::aggregate::History`): switching tabs or periods, or picking a
-//! goal, reads nothing from disk. Each change redraws the whole scene and
-//! `FrameDiff` refreshes only what changed, with `Ui`; nothing here forces a
-//! refresh. A goal picked is saved to `Settings::daily_reading_goal_mins` at
-//! once.
+//! it (`stats::aggregate::History`): switching tabs, periods, months or
+//! pages, or picking a goal, reads nothing from disk but the existence of the
+//! listed books' reading states (`books::BooksTab`). Each change redraws the
+//! whole scene and `FrameDiff` refreshes only what changed, with `Ui`;
+//! nothing here forces a refresh. A goal picked is saved to
+//! `Settings::daily_reading_goal_mins` at once. The Day and Book Stats
+//! sheets take the touches while they are open.
 
+mod books;
+mod calendar;
 mod overview;
 
 use crate::geom::Rect;
-use crate::gfx::{HAlign, Icon};
+use crate::gfx::{HAlign, Icon, TextStyle, Weight};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::stats::Day;
-use crate::stats::aggregate::{History, Period};
+use crate::stats::aggregate::{Entry, Filter, History, Period, Span};
 use crate::store::Store;
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK2, INK3, Theme};
+use crate::ui::theme::{INK2, INK3, LINE, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Segmented, TopBar};
+use books::BooksTab;
+use calendar::Calendar;
 use overview::Overview;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,6 +50,16 @@ pub struct Resume {
     pub tab: Tab,
     pub period: Period,
     pub goal_picker: bool,
+    /// The Calendar's month, its day picked, and whether that day's sheet
+    /// is open (portrait).
+    pub month: Period,
+    pub day: Option<Day>,
+    pub day_sheet: bool,
+    pub filter: Filter,
+    /// The first book on the Books page shown.
+    pub first_book: usize,
+    /// The book whose Book Stats sheet is open.
+    pub book: Option<String>,
 }
 
 pub struct StatsScreen {
@@ -53,6 +71,8 @@ pub struct StatsScreen {
     /// Everything under the tabs.
     body: Rect,
     overview: Overview,
+    calendar: Calendar,
+    books: BooksTab,
 }
 
 impl StatsScreen {
@@ -66,6 +86,17 @@ impl StatsScreen {
         s.set_tab(resume.tab);
         s.overview.show(resume.period);
         s.overview.picker = resume.goal_picker;
+        s.calendar.show(resume.month, resume.day);
+        if resume.day_sheet
+            && let Some(day) = resume.day
+        {
+            s.calendar.open_day(t, day, &s.history);
+        }
+        s.books.set_filter(resume.filter, &s.history);
+        s.books.show_first(resume.first_book, &s.history);
+        if let Some(id) = &resume.book {
+            s.books.open_book(t, id, &s.history);
+        }
         s
     }
 
@@ -75,7 +106,9 @@ impl StatsScreen {
         log::debug!("reading stats loaded in {:?}", started.elapsed());
         let goal = store.settings().daily_reading_goal_mins;
         let mut s = Self {
-            overview: Overview::new(history.period(crate::stats::aggregate::Span::Week), goal),
+            overview: Overview::new(history.period(Span::Week), goal),
+            calendar: Calendar::new(history.period(Span::Month)),
+            books: BooksTab::new(store.clone()),
             store,
             history,
             top_bar: TopBar::new("Reading stats", true),
@@ -84,6 +117,7 @@ impl StatsScreen {
             body: Rect::default(),
         };
         s.place(t, screen);
+        s.books.set_filter(Filter::All, &s.history);
         s
     }
 
@@ -96,6 +130,8 @@ impl StatsScreen {
         let body_y = tabs.bottom() + t.mm(if compact { 1.8 } else { 2.6 });
         self.body = Rect::new(tabs.x, body_y, tabs.w, screen.bottom() - t.mm(3.2) - body_y);
         self.overview.place(t, self.body, screen);
+        self.calendar.place(t, self.body, screen);
+        self.books.place(t, self.body, screen);
     }
 
     fn set_tab(&mut self, tab: Tab) {
@@ -121,8 +157,17 @@ impl Screen for StatsScreen {
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {
-        state.in_stats =
-            Some(Resume { tab: self.tab, period: self.overview.period, goal_picker: self.overview.picker });
+        state.in_stats = Some(Resume {
+            tab: self.tab,
+            period: self.overview.period,
+            goal_picker: self.overview.picker,
+            month: self.calendar.month,
+            day: self.calendar.selected,
+            day_sheet: self.calendar.sheet.is_some(),
+            filter: self.books.filter,
+            first_book: self.books.first_shown(),
+            book: self.books.sheet.as_ref().map(|s| s.id.clone()),
+        });
     }
 
     fn draw(&mut self, cx: &mut DrawCx) {
@@ -134,39 +179,54 @@ impl Screen for StatsScreen {
         }
         match self.tab {
             Tab::Overview => self.overview.draw(cx, &self.history),
-            Tab::Calendar | Tab::Books => cx.paragraph(
-                "Coming soon.",
-                cx.theme.body.gray(INK2),
-                self.body.center_box(self.body.w, cx.theme.target),
-                HAlign::Center,
-            ),
+            Tab::Calendar => self.calendar.draw(cx, &self.history, self.overview.goal),
+            Tab::Books => self.books.draw(cx, &self.history),
         }
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+        cx.redraw();
+        let empty = self.history.is_empty();
+        // An open sheet takes every touch.
+        match self.tab {
+            Tab::Calendar if self.calendar.sheet.is_some() => {
+                self.calendar.on_gesture(&g, cx.theme, &self.history);
+                return Action::None;
+            }
+            Tab::Books if self.books.sheet.is_some() => {
+                self.books.on_gesture(&g, cx.theme, &self.history);
+                return Action::None;
+            }
+            _ => {}
+        }
         if self.top_bar.on_gesture(&g) {
             return Action::Pop;
         }
         if let Some(i) = self.tabs.on_gesture(&g) {
             self.tab = Tab::ALL[i];
         }
-        if self.tab == Tab::Overview
-            && !self.history.is_empty()
-            && let Some(goal) = self.overview.on_gesture(&g, &self.history)
-        {
-            self.save_goal(goal, cx);
+        match self.tab {
+            _ if empty => {}
+            Tab::Overview => {
+                if let Some(goal) = self.overview.on_gesture(&g, &self.history) {
+                    self.save_goal(goal, cx);
+                }
+            }
+            Tab::Calendar => self.calendar.on_gesture(&g, cx.theme, &self.history),
+            Tab::Books => self.books.on_gesture(&g, cx.theme, &self.history),
         }
-        cx.redraw();
         Action::None
     }
 
     /// Reads the files again after midnight passed, back to the current
-    /// period: "today" moved.
+    /// periods: "today" moved.
     fn on_wake(&mut self, _now: std::time::Instant) {
         let today = today();
         if today != self.history.today() {
             self.history = History::load(&self.store.root(), today);
             self.overview.show(self.history.period(self.overview.period.span));
+            self.calendar.show(self.history.period(Span::Month), None);
+            self.books.set_filter(self.books.filter, &self.history);
         }
     }
 }
@@ -197,6 +257,21 @@ fn draw_empty(cx: &mut DrawCx, body: Rect) {
     y += heading + gap;
     cx.paragraph(note, t.body.gray(INK2), Rect::new(body.center().x - text_w / 2, y, text_w, note_h), HAlign::Center);
 }
+
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
 
 /// `6 h 12 min`, `45 min`, `0 min`.
 fn duration(secs: u64) -> String {
@@ -229,9 +304,90 @@ fn grouped(n: u64) -> String {
     out
 }
 
+fn days(n: u32) -> String {
+    if n == 1 { "1 day".into() } else { format!("{n} days") }
+}
+
+fn pages(n: u64) -> String {
+    if n == 1 { "1 page".into() } else { format!("{} pages", grouped(n)) }
+}
+
+/// `29 Nov 2026`.
+fn long_date(day: Day) -> String {
+    let (y, m, d) = crate::clock::civil_from_days(day.0);
+    format!("{d} {} {y}", &MONTHS[usize::from(m - 1)][..3])
+}
+
+/// `29 Nov`, with the year when it isn't this one: `3 Mar 2025`.
+fn short_date(day: Day, today: Day) -> String {
+    let (y, m, d) = crate::clock::civil_from_days(day.0);
+    let month = &MONTHS[usize::from(m - 1)][..3];
+    if y == today.year() { format!("{d} {month}") } else { format!("{d} {month} {y}") }
+}
+
+/// One line of text in a single line's height.
+fn line_h(style: TextStyle) -> i32 {
+    (style.size * 1.2).round() as i32
+}
+
+/// Pieces of one line in different styles, left to right.
+fn runs(cx: &mut DrawCx, r: Rect, parts: &[(&str, TextStyle)]) {
+    let mut x = r.x;
+    for &(text, style) in parts {
+        let w = cx.text.width(text, style).ceil() as i32;
+        cx.line(text, style, Rect::new(x, r.y, (r.right() - x).max(0), r.h), HAlign::Left);
+        x += w;
+    }
+}
+
+/// How tall one session's row is.
+fn session_h(t: &Theme) -> i32 {
+    2 * t.mm(1.45) + line_h(t.body) + t.mm(0.45) + line_h(t.small)
+}
+
+/// A page of sessions in rows of `session_h`: `title` names each one
+/// (the book, or the day), over its start and end; its time over its
+/// pages on the right. Dividers between rows.
+fn draw_sessions(cx: &mut DrawCx, r: Rect, sessions: &[Entry], title: impl Fn(&Entry) -> String) {
+    let t = cx.theme;
+    let row_h = session_h(t);
+    let bold = t.body.weight(Weight::SemiBold);
+    for (i, entry) in sessions.iter().enumerate() {
+        let row = Rect::new(r.x, r.y + i as i32 * row_h, r.w, row_h);
+        if i > 0 {
+            cx.fill(Rect { h: t.hairline, ..row }, LINE);
+        }
+        let inner = row.inset_xy(0, t.mm(1.45));
+        let (top, rest) = inner.split_top(line_h(t.body));
+        let bottom = Rect { y: rest.y + t.mm(0.45), h: line_h(t.small), ..rest };
+        let time = duration(entry.session.secs);
+        let read = pages(entry.session.pages);
+        let right_w = (cx.text.width(&time, bold).max(cx.text.width(&read, t.caption)).ceil() as i32).min(r.w / 2);
+        let left_w = r.w - right_w - t.mm(2.2);
+        let (start, end) = entry.times();
+        cx.line(&title(entry), bold, Rect { w: left_w, ..top }, HAlign::Left);
+        cx.line(
+            &format!("{} – {}", start.h24(), end.h24()),
+            t.small.gray(INK2),
+            Rect { w: left_w, ..bottom },
+            HAlign::Left,
+        );
+        cx.line(&time, bold, top, HAlign::Right);
+        cx.line(
+            &read,
+            t.caption.gray(INK2),
+            Rect { y: top.bottom() + t.mm(0.35), h: line_h(t.caption), ..top },
+            HAlign::Right,
+        );
+    }
+}
+
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect, _text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
-    overview::fit_samples(t, screen)
+    let mut parts = overview::fit_samples(t, screen);
+    parts.extend(calendar::fit_samples(t, screen));
+    parts.extend(books::fit_samples(t, screen));
+    parts
 }
 
 #[cfg(test)]
