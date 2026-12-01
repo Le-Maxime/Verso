@@ -260,8 +260,8 @@ Typography and layout are **global**, so books reopen instantly from cache.
     *Clock (24 h)*, *Clock (12 h)*, *Battery*. Time-left estimates learn your
     reading pace.
   - **Progress line:** Off, Top or Bottom (default), with optional **Chapter
-    marks**. With its bar off it sits alone in a thin strip, leaving more room
-    for text.
+    marks**, in a thin strip between the text and its bar (or alone when the bar
+    is off). Bars hug the screen edge, so they take little room from the text.
   - **Margins:** Side (default 3 mm), Top (2 mm) and Bottom (2 mm), each
     2–20 mm. Landscape centres the text column.
 - **Refresh interval** (**Settings → Display → Full page refresh**): *Every

@@ -76,8 +76,7 @@ def main():
         }
         for name, page_layout in LAYOUTS.items():
             scenes['layout-' + name] = (page_layout, layout)
-            if name != 'default':
-                scenes['reader-' + name] = (page_layout, opened)
+            scenes['reader-' + name] = (page_layout, opened)
         for name, (page_layout, steps) in scenes.items():
             if only and not any(o in f'{orientation}-{name}' for o in only):
                 continue

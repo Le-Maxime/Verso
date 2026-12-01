@@ -11,7 +11,7 @@ use crate::clock::LocalTime;
 use crate::document::{Alignment, Position, TocEntry, Typography};
 use crate::geom::{Point, Rect};
 use crate::gfx::HAlign;
-use crate::page_layout::{BAR_MM, Bar, BarItem, MAX_MARGIN_MM, MIN_MARGIN_MM, PageLayout, ProgressLine};
+use crate::page_layout::{BAR_MM, Bar, BarItem, MAX_MARGIN_MM, MIN_MARGIN_MM, PageLayout, ProgressLine, TICK_MM};
 use crate::platform::{Battery, RefreshMode};
 use crate::reader::bars::{BarData, ItemText};
 use crate::ui::gesture::Gesture;
@@ -152,7 +152,7 @@ impl LayoutView {
         // half must hold the largest top or bottom margin with its bar.
         let half = (area.h - t.mm(SKETCH_GAP_MM)) / 2;
         let caption = Rect::new(area.x, area.y + half, inner_w, area.h - 2 * half);
-        let tallest = t.mm(MAX_MARGIN_MM as f32 / 2.0 + BAR_MM + 2.0);
+        let tallest = t.mm(MAX_MARGIN_MM as f32 / 2.0 + BAR_MM + TICK_MM + 2.0);
         let scale = (area.w as f32 / screen.w as f32).min(half as f32 / tallest as f32).min(1.0);
         let sketch_w = (screen.w as f32 * scale) as i32;
         let sketch = Rect::new(area.center().x - sketch_w / 2, area.y, sketch_w, area.h);

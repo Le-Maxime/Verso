@@ -50,7 +50,7 @@ pub fn draw(cx: &mut DrawCx, layout: &PageLayout, geometry: &PageGeometry, data:
         slots(cx, &texts(bar, data, style.text.gray), rect, &style);
     }
     if let Some(rect) = geometry.progress_line {
-        // On its bar's edge towards the text, or filling its own strip.
+        // In its strip, between the text and its bar.
         progress(cx, rect, layout.progress == ProgressLine::Bottom, layout.chapter_marks, data, &style);
     }
 }
@@ -168,22 +168,24 @@ mod tests {
         layout.top.slots = [Some(BarItem::BookTitle), Some(BarItem::PageTotal), Some(BarItem::Author)];
         layout.progress = ProgressLine::Bottom;
         let (pixels, g) = render(&layout, "One");
-        let (top, bottom) = (g.top_bar.unwrap(), g.bottom_bar.unwrap());
+        let (top, bottom, strip) = (g.top_bar.unwrap(), g.bottom_bar.unwrap(), g.progress_line.unwrap());
         let all = ink(&pixels, Rect::new(0, 0, 600, 800));
         assert!(ink(&pixels, top) > 0 && ink(&pixels, bottom) > 0);
-        assert_eq!(all, ink(&pixels, top) + ink(&pixels, bottom), "nothing outside the bars");
-        // The progress line runs along the bottom bar's top edge, a quarter filled.
-        let line = |x| pixels[bottom.y as usize * 600 + x as usize];
-        assert_eq!(line(bottom.x + bottom.w / 8), INK2);
-        assert_eq!(line(bottom.x + bottom.w * 3 / 4), LINE);
-        // A tick at the second chapter (page 10 of 20) reaches into the bar.
-        let tick_y = (bottom.y + Theme::for_dpi(150).mm(TICK_MM) - 1) as usize;
-        assert_eq!(pixels[tick_y * 600 + (bottom.x + bottom.w / 2) as usize], INK2);
+        assert_eq!(all, ink(&pixels, top) + ink(&pixels, bottom) + ink(&pixels, strip), "nothing outside the bars");
+        // The progress line runs along its strip's top edge, a quarter filled,
+        // and its chapter ticks stay in the strip, above the bar's text.
+        let line = |x| pixels[strip.y as usize * 600 + x as usize];
+        assert_eq!(line(strip.x + strip.w / 8), INK2);
+        assert_eq!(line(strip.x + strip.w * 3 / 4), LINE);
+        assert_eq!(strip.bottom(), bottom.y);
+        // A tick at the second chapter (page 10 of 20) fills the strip.
+        let tick_y = (strip.bottom() - 1) as usize;
+        assert_eq!(pixels[tick_y * 600 + (strip.x + strip.w / 2) as usize], INK2);
         // Without chapter marks the line is plain.
         layout.chapter_marks = false;
         let (plain, _) = render(&layout, "One");
-        assert_eq!(plain[tick_y * 600 + (bottom.x + bottom.w / 2) as usize], PAPER);
-        assert_eq!(plain[bottom.y as usize * 600 + (bottom.x + bottom.w / 8) as usize], INK2);
+        assert_eq!(plain[tick_y * 600 + (strip.x + strip.w / 2) as usize], PAPER);
+        assert_eq!(plain[strip.y as usize * 600 + (strip.x + strip.w / 8) as usize], INK2);
     }
 
     /// Draws only a battery item in the bottom bar's right slot at 300 dpi.
