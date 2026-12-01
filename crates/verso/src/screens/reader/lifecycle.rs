@@ -1,0 +1,127 @@
+//! Saving as the reader goes and when it stops: positions reach the
+//! position writer only after they are on screen (`after_present`), and
+//! sleep, close and quit share one teardown (`stop_pending`, `save_all`).
+use super::{Overlay, Reader};
+use crate::document::thread::Command;
+use crate::stats::tracker::{Moment, PageMark};
+use crate::store::position::Presented;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+impl Reader {
+    pub(super) fn save(&mut self) {
+        if !self.save_pending {
+            return;
+        }
+        let Some(page) = &self.shown else {
+            return;
+        };
+        let position = Presented {
+            position: page.position.clone(),
+            page: page.number,
+            progress: page.progress,
+            speed: (self.bars.speed.samples > 0).then_some(self.bars.speed),
+            at: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+        };
+        match self.persistence.save(position) {
+            Ok(()) => self.save_pending = false,
+            Err(e) => {
+                self.save_error = Some(format!("{e:#}"));
+                self.worker.waker().wake();
+            }
+        }
+    }
+    /// Carries this book's reading speed over to the next new book. Written
+    /// on close and sleep, not per page turn.
+    pub(super) fn save_seed(&mut self) {
+        if self.bars.unsaved_seed && self.bars.speed.value().is_some() {
+            self.persistence.seed(self.bars.speed);
+            self.bars.unsaved_seed = false;
+        }
+    }
+    /// Times the page for the statistics after a frame reached the screen:
+    /// the bare page reads on, anything over it pauses. A turn or pause
+    /// writes a checkpoint when one is due.
+    pub(super) fn track_reading(&mut self, at: Moment) {
+        let bare = !self.covered
+            && matches!(self.overlay, Overlay::None)
+            && self.selection.selected.is_none()
+            && !self.selection.extending
+            && self.extension.is_none()
+            && self.search_bar.is_none()
+            && !self.koreader_card_visible();
+        match &self.shown {
+            Some(page) if bare => {
+                let mark = PageMark { generation: page.generation, number: page.number, offset: page.offset };
+                self.stats.show(at, mark, self.stats_turn);
+            }
+            _ => self.stats.pause(at),
+        }
+        if self.stats.checkpoint_due(at.mono) {
+            self.persistence.stats(self.stats.take(at.mono));
+        }
+    }
+    /// Sleep, close and quit: the sitting ends and goes to the position
+    /// writer ahead of its barrier.
+    pub(super) fn stop_reading(&mut self) {
+        let at = Moment::now();
+        self.stats.stop(at);
+        let sittings = self.stats.take(at.mono);
+        if !sittings.is_empty() {
+            self.persistence.stats(sittings);
+        }
+    }
+    pub(super) fn flush_position(&mut self) -> anyhow::Result<()> {
+        // Only after_present may submit a position. A page received immediately
+        // before sleep/close may not have reached the display yet.
+        let result = self.persistence.flush();
+        self.persistence.drain().for_each(drop);
+        self.save_error = result.as_ref().err().map(|e| format!("{e:#}"));
+        if let Err(e) = &result {
+            log::error!("completing position saves: {e:#}");
+        }
+        result.map_err(|e| anyhow::anyhow!("Couldn't save your place: {e:#}"))
+    }
+    /// Sleep, close and quit: drops what is under way over the page, so no
+    /// reply lands on a reader that has stopped.
+    pub(super) fn stop_pending(&mut self) {
+        self.batching = false;
+        self.pending_turn = false;
+        self.extension = None;
+        self.annotations.cancel_import();
+        self.selection.sleep();
+        self.search.cancel(&self.worker);
+        self.highlight = None;
+        self.highlight_pending = None;
+        self.link_pending = None;
+        if let Some(worker) = &self.dictionary {
+            worker.cancel();
+        }
+    }
+    /// Sleep, close and quit: writes everything still pending, keeping what
+    /// was set on the layout screen. Every step runs even when one before it
+    /// fails (a settings error mustn't lose the place); the first error wins.
+    pub(super) fn save_all(&mut self) -> anyhow::Result<()> {
+        self.leave_layout();
+        let settings = self.flush_text_settings();
+        let annotations = self.annotations.flush();
+        self.stop_reading();
+        let position = self.flush_position();
+        self.save_seed();
+        settings.and(annotations).and(position)
+    }
+    /// Close and quit also write the dictionary preferences; sleep doesn't wait for them.
+    pub(super) fn save_all_and_dictionary(&mut self) -> anyhow::Result<()> {
+        let saved = self.save_all();
+        let dictionary = self.dictionary.as_ref().map_or(Ok(()), |w| w.flush());
+        saved.and(dictionary)
+    }
+    pub fn close(&mut self) -> anyhow::Result<()> {
+        self.stop_pending();
+        self.save_all_and_dictionary()?;
+        // The page buffers go before the book thread trims the heap on Close.
+        self.shown = None;
+        self.cache.reset(self.cache.generation);
+        self.worker.send(Command::Close);
+        Ok(())
+    }
+}
