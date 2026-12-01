@@ -713,6 +713,11 @@ impl Reader {
         let layout_changed = self.laying_out;
         let different = self.shown.as_ref().is_none_or(|p| p.generation != page.generation || p.number != page.number);
         if !different {
+            // A jump to the page already shown: it has arrived.
+            if page.number == self.target {
+                self.turn_pending = false;
+                self.bars.stepping = false;
+            }
             if let Some(shown) = &self.shown
                 && (shown.annotation_revision != page.annotation_revision
                     || shown.contrast != page.contrast
@@ -1176,11 +1181,15 @@ impl Reader {
         cx.redraw();
     }
     fn on_bar(&mut self, event: BarEvent, cx: &mut EventCx) {
-        // After a relayout the old hits are useless, so restart first. After a
-        // sleep interruption they are still valid: step through them, then
-        // restart the search so it streams the rest.
+        // After a relayout the old hits are useless, so restart first; during
+        // the layout debounce the book thread would drop that, so on_tick
+        // restarts it once Layout is queued and a hit opened meanwhile goes by
+        // its text position. After a sleep interruption the hits are still
+        // valid: step through them, then restart the search so it streams the
+        // rest. Closing the bar or returning never restarts it.
+        let restart = matches!(event, BarEvent::Previous | BarEvent::Next) && self.layout_at.is_none();
         let stale = self.search.stale(self.cache.generation);
-        if stale {
+        if restart && stale {
             self.search.refresh(self.cache.generation, &self.worker);
         }
         let current = self.search.current.unwrap_or(0);
@@ -1197,7 +1206,7 @@ impl Reader {
                 self.highlight_pending = None;
             }
         }
-        if !stale {
+        if restart && !stale {
             self.search.refresh(self.cache.generation, &self.worker);
         }
     }
@@ -1753,6 +1762,22 @@ impl Reader {
             }
             return Action::None;
         }
+        // The search bar owns its touches, before links and highlights under it.
+        if matches!(self.overlay, Overlay::None)
+            && let Some(bar) = &mut self.search_bar
+        {
+            let (owned, event) = bar.on_gesture(&g);
+            if owned {
+                cx.redraw(); // pressed feedback
+                if let Some(event) = event {
+                    if self.pending_turn {
+                        self.commit_turn(cx);
+                    }
+                    self.on_bar(event, cx);
+                }
+                return Action::None;
+            }
+        }
         // A tap on a link follows it; one beside a link, outside any
         // highlight, still does, since markers are small.
         let page_tap = match g {
@@ -1801,21 +1826,6 @@ impl Reader {
                 return Action::None;
             }
             if self.follow_link(p, cx.theme.mm(2.0)) {
-                return Action::None;
-            }
-        }
-        if matches!(self.overlay, Overlay::None)
-            && let Some(bar) = &mut self.search_bar
-        {
-            let (owned, event) = bar.on_gesture(&g);
-            if owned {
-                cx.redraw(); // pressed feedback
-                if let Some(event) = event {
-                    if self.pending_turn {
-                        self.commit_turn(cx);
-                    }
-                    self.on_bar(event, cx);
-                }
                 return Action::None;
             }
         }
@@ -4564,13 +4574,22 @@ mod tests {
         };
         r.receive(Reply::Selection { request: highlight, result: Ok(Some(found.clone())) }, &mut cx);
         assert_eq!(r.highlight.as_ref().map(|(_, r)| r.clone()), Some(rects));
+        // Opening the hit already shown settles at once: no turn stays pending.
+        r.open_hit(0, &mut cx);
+        assert!(!r.turn_pending);
+        drain();
 
-        // Touches on the bar never turn pages; touches above it still do.
+        // Touches on the bar never turn pages or follow a link under it;
+        // touches above it still do.
         let bar = r.search_bar.as_ref().unwrap().rect();
         let on_bar = Point::new(bar.center().x - 60, bar.center().y);
+        let mut linked = (**r.shown.as_ref().unwrap()).clone();
+        linked.links = vec![(0, Rect::new(on_bar.x - 20, on_bar.y - 10, 40, 20))];
+        r.shown = Some(Arc::new(linked));
         r.on_gesture(Gesture::Down(on_bar), &mut cx);
         r.on_gesture(Gesture::Tap(on_bar), &mut cx);
         assert_eq!(r.shown.as_ref().unwrap().number, 3);
+        assert!(r.link_pending.is_none());
 
         // An uncached hit asks the book thread to locate it; only that jump's
         // reply decides the page, not an earlier prefetch.
@@ -4610,13 +4629,24 @@ mod tests {
         assert!(drain().is_empty());
         r.overlay = Overlay::None;
         r.changed();
-        r.on_tick(&mut EventCx { now: Instant::now() + Duration::from_secs(1), ..cx });
+        // A hit stepped to during the debounce keeps the old hits and goes by
+        // its text position; the search waits for the Layout.
+        r.on_bar(BarEvent::Previous, &mut cx);
+        assert!(drain().is_empty());
+        assert_eq!((r.search.hits.len(), r.pending_position.clone()), (2, Some(Position("hit-3".into()))));
+        cx.now = Instant::now() + Duration::from_secs(1);
+        r.on_tick(&mut cx);
         match drain().as_slice() {
             [Command::Layout { generation: 2, .. }, Command::Search { request, query }] => {
                 assert_eq!((request.generation, query.as_str()), (2, "Ada"));
             }
             _ => panic!("expected a relayout and a fresh search"),
         }
+        // Closing the bar after a sleep interrupted the search doesn't restart it.
+        r.search.cancel(&r.worker);
+        drain();
+        r.on_bar(BarEvent::Close, &mut cx);
+        assert!(drain().is_empty());
     }
 
     #[test]

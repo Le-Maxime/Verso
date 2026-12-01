@@ -675,7 +675,9 @@ impl SearchBar {
         self.next.enabled = current + 1 < session.hits.len();
         let total =
             if session.running() { format!("{}…", session.hits.len()) } else { session.hits.len().to_string() };
-        cx.line(&format!("{} of {total}", current + 1), t.small, self.counter, HAlign::Center);
+        // While a restarted search streams hits again, the opened one may not be back yet.
+        let counter = if current < session.hits.len() { format!("{} of {total}", current + 1) } else { total };
+        cx.line(&counter, t.small, self.counter, HAlign::Center);
         self.previous.draw(cx);
         self.next.draw(cx);
         self.results.draw(cx);
