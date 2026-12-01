@@ -393,20 +393,34 @@ impl Conn {
             }
             ResponseBody::File { file, len } => {
                 self.write_all(&out)?;
-                let mut buf = vec![0u8; BUFFER];
-                let mut remaining = *len;
-                while remaining > 0 {
-                    let want = remaining.min(buf.len() as u64) as usize;
-                    let n = file.read(&mut buf[..want])?;
-                    if n == 0 {
-                        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "file shrank during download"));
-                    }
-                    self.write_all(&buf[..n])?;
-                    remaining -= n as u64;
+                // The read buffer, unless it holds the start of a next request.
+                let mut buf = if self.start == self.end {
+                    (self.start, self.end) = (0, 0);
+                    std::mem::take(&mut self.buf)
+                } else {
+                    vec![0u8; BUFFER].into_boxed_slice()
+                };
+                let sent = self.send_file(file, *len, &mut buf);
+                if self.buf.is_empty() {
+                    self.buf = buf;
                 }
-                Ok(())
+                sent
             }
         }
+    }
+
+    fn send_file(&mut self, file: &mut std::fs::File, len: u64, buf: &mut [u8]) -> io::Result<()> {
+        let mut remaining = len;
+        while remaining > 0 {
+            let want = remaining.min(buf.len() as u64) as usize;
+            let n = file.read(&mut buf[..want])?;
+            if n == 0 {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "file shrank during download"));
+            }
+            self.write_all(&buf[..n])?;
+            remaining -= n as u64;
+        }
+        Ok(())
     }
 
     /// Closes after an answer that left part of a request body unread:

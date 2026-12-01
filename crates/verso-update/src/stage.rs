@@ -254,6 +254,7 @@ pub fn unpack(
     fs::create_dir(dest).map_err(StageError::Io)?;
     let expected: BTreeMap<&str, &crate::FileEntry> = component.files.iter().map(|f| (f.path.as_str(), f)).collect();
     let mut seen = BTreeSet::new();
+    let mut buf = vec![0; 64 * 1024];
     let mut tar = tar::Archive::new(GzDecoder::new(archive));
     for entry in tar.entries().map_err(corrupt)? {
         if cancelled() {
@@ -286,7 +287,6 @@ pub fn unpack(
         }
         let mut out = OpenOptions::new().write(true).create_new(true).open(&target).map_err(StageError::Io)?;
         let mut hasher = Sha256::new();
-        let mut buf = vec![0; 64 * 1024];
         let mut copied = 0u64;
         loop {
             let n = entry.read(&mut buf).map_err(corrupt)?;
