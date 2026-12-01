@@ -670,6 +670,7 @@ impl Background {
         let mut home = home_books(&self.store);
         let mut since_publish = Instant::now();
         let (mut confirmed, mut changed, mut unsaved) = (0, 0, 0);
+        let listed = covers::Listing::of(&self.store);
         while !pending.is_empty() {
             if self.channel.take_home_request() {
                 self.rebuild_home();
@@ -692,7 +693,7 @@ impl Background {
                 Next::Cover(i) => i,
             };
             pending.remove(&next);
-            match covers::generate(&self.index.books[next], &self.store, &self.tile_sizes) {
+            match covers::generate(&self.index.books[next], &self.store, &self.tile_sizes, &listed) {
                 Ok(cover) if cover != self.index.books[next].cover => {
                     let next_key = match &cover {
                         Cover::Ready(k) | Cover::Unavailable(k) => Some(k.as_str()),

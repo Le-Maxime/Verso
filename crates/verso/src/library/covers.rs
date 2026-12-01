@@ -456,19 +456,36 @@ pub fn sleep_cover(book: &Book, width: u32, height: u32, background: u8, color: 
     }
 }
 
-/// Reuses current cache files after a size check, without decoding them. The
+/// The names of the files in `covers/`, listed once for a pass of
+/// [`generate`]. FAT has no directory index: a stat per file would scan the
+/// directory each time, several times per book. Files written or removed
+/// since only cost a needless backfill or a visible failure's repair.
+#[derive(Default)]
+pub struct Listing(std::collections::HashSet<std::ffi::OsString>);
+impl Listing {
+    pub fn of(store: &Store) -> Self {
+        let dir = store.tile_sizes_path().parent().unwrap().to_owned();
+        let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        Self(files.filter(|e| e.file_type().is_ok_and(|t| t.is_file())).map(|e| e.file_name()).collect())
+    }
+    fn has(&self, path: &Path) -> bool {
+        path.file_name().is_some_and(|name| self.0.contains(name))
+    }
+}
+
+/// Reuses current cache files that `listed` has, without reading them. The
 /// key includes the source stamp and color mode, so a changed book or preset
 /// switch never matches an old entry. Missing small and tile thumbnails (one
 /// per `sizes` entry) are made from the full one, without reading the book.
 /// Visible-load failures go through [`repair`], which decodes the files. Cache
 /// I/O failures are surfaced; absent/unsupported source art is a normal fallback.
-pub fn generate(book: &Book, store: &Store, sizes: &[(u32, u32)]) -> Result<Cover> {
+pub fn generate(book: &Book, store: &Store, sizes: &[(u32, u32)], listed: &Listing) -> Result<Cover> {
     let color = store.color_mode();
     let key = key(book, color);
-    if matches!(&book.cover, Cover::Ready(old) if old == &key && cached(&store.cover_path(&key))) {
-        let small = !cached(&store.small_cover_path(&key));
+    if matches!(&book.cover, Cover::Ready(old) if old == &key && listed.has(&store.cover_path(&key))) {
+        let small = !listed.has(&store.small_cover_path(&key));
         let tiles: Vec<_> =
-            sizes.iter().copied().filter(|&(w, h)| !cached(&store.tile_cover_path(&key, w, h))).collect();
+            sizes.iter().copied().filter(|&(w, h)| !listed.has(&store.tile_cover_path(&key, w, h))).collect();
         if !small && tiles.is_empty() {
             return Ok(book.cover.clone());
         }
@@ -658,6 +675,11 @@ pub fn benchmark(store: &Store, index: &LibraryIndex) -> serde_json::Value {
 mod tests {
     use super::*;
     use crate::library::worker::scan;
+    /// [`generate`] with the files as they are now, as a pass lists them.
+    fn listed_generate(book: &Book, store: &Store, sizes: &[(u32, u32)]) -> Result<Cover> {
+        generate(book, store, sizes, &Listing::of(store))
+    }
+
     #[test]
     fn png_svg_invalidation_and_corrupt_cache_recovery() -> Result<()> {
         let root = std::env::temp_dir().join(format!("verso-covers-{}", std::process::id()));
@@ -671,7 +693,7 @@ mod tests {
         }
         let scan = scan(&root, &Default::default(), false, &|| false, |_| {}).unwrap();
         for mut book in scan.index.books {
-            let Cover::Ready(k) = generate(&book, &store, &[])? else { panic!("fixture cover missing") };
+            let Cover::Ready(k) = listed_generate(&book, &store, &[])? else { panic!("fixture cover missing") };
             let CoverImage::Gray(image) = load(&store.cover_path(&k), ColorMode::Gray8)? else {
                 panic!("expected gray thumbnail");
             };
@@ -685,19 +707,16 @@ mod tests {
             assert!(sleep.pixels().any(|p| p[0] < 200));
             book.cover = Cover::Ready(k.clone());
             std::fs::write(store.cover_path(&k), b"broken")?;
-            assert_eq!(generate(&book, &store, &[])?, Cover::Ready(k.clone()));
+            assert_eq!(listed_generate(&book, &store, &[])?, Cover::Ready(k.clone()));
             assert!(load(&store.cover_path(&k), ColorMode::Gray8).is_err(), "unchanged confirmations do not decode");
             assert_eq!(repair(&book, &store, &[])?, Cover::Ready(k.clone()));
             assert!(load(&store.cover_path(&k), ColorMode::Gray8).is_ok());
-            std::fs::write(store.cover_path(&k), b"")?;
-            assert_eq!(generate(&book, &store, &[])?, Cover::Ready(k.clone()));
-            assert!(load(&store.cover_path(&k), ColorMode::Gray8).is_ok(), "empty files are regenerated");
             std::fs::remove_file(store.cover_path(&k))?;
-            assert_eq!(generate(&book, &store, &[])?, Cover::Ready(k.clone()));
+            assert_eq!(listed_generate(&book, &store, &[])?, Cover::Ready(k.clone()));
             book.stamp.modified_nanos += 1;
             assert_ne!(key(&book, ColorMode::Gray8), k);
             book.metadata.cover = None;
-            assert!(matches!(generate(&book, &store, &[])?, Cover::Unavailable(_)));
+            assert!(matches!(listed_generate(&book, &store, &[])?, Cover::Unavailable(_)));
         }
         assert!(
             svg(br##"<svg xmlns="http://www.w3.org/2000/svg"><image href="/tmp/private.png"/></svg>"##, WIDTH, HEIGHT)
@@ -717,7 +736,7 @@ mod tests {
         let scan = scan(&root, &Default::default(), false, &|| false, |_| {}).unwrap();
         let mut book = scan.index.books[0].clone();
         // A new book gets both thumbnails from one source read.
-        let Cover::Ready(k) = generate(&book, &store, &[])? else { panic!("fixture cover missing") };
+        let Cover::Ready(k) = listed_generate(&book, &store, &[])? else { panic!("fixture cover missing") };
         let (full, small) = (store.cover_path(&k), store.small_cover_path(&k));
         let CoverImage::Gray(image) = load_small_file(&small, ColorMode::Gray8)? else {
             panic!("expected gray small thumbnail");
@@ -731,11 +750,11 @@ mod tests {
         // Missing: the slot shows the full thumbnail until the backfill writes it.
         std::fs::remove_file(&small)?;
         assert_eq!(load_small(&store, &k)?.dimensions(), (WIDTH, HEIGHT));
-        assert_eq!(generate(&book, &store, &[])?, Cover::Ready(k.clone()));
+        assert_eq!(listed_generate(&book, &store, &[])?, Cover::Ready(k.clone()));
         assert_eq!(load_small(&store, &k)?.dimensions(), (SMALL_WIDTH, SMALL_HEIGHT));
         // Corrupt: the pass only checks its size; a visible failure repairs it.
         std::fs::write(&small, b"broken")?;
-        assert_eq!(generate(&book, &store, &[])?, Cover::Ready(k.clone()));
+        assert_eq!(listed_generate(&book, &store, &[])?, Cover::Ready(k.clone()));
         assert!(load_small(&store, &k).is_err(), "a broken small file is not hidden by the full one");
         assert_eq!(repair(&book, &store, &[])?, Cover::Ready(k.clone()));
         assert_eq!(load_small(&store, &k)?.dimensions(), (SMALL_WIDTH, SMALL_HEIGHT));
@@ -761,7 +780,7 @@ mod tests {
         let mut book = scan.index.books[0].clone();
         let sizes = [(243, 365), (209, 313)];
         // A new book gets every tile from the same source read.
-        let Cover::Ready(k) = generate(&book, &store, &sizes)? else { panic!("fixture cover missing") };
+        let Cover::Ready(k) = listed_generate(&book, &store, &sizes)? else { panic!("fixture cover missing") };
         book.cover = Cover::Ready(k.clone());
         let full = load(&store.cover_path(&k), ColorMode::Gray8)?;
         for (w, h) in sizes {
@@ -770,11 +789,11 @@ mod tests {
         std::fs::remove_file(root.join("3.epub"))?;
         // A size added later is made from the full thumbnail.
         assert_eq!(load_tile(&store, &k, 180, 270)?, None, "not written yet");
-        assert_eq!(generate(&book, &store, &[(180, 270)])?, Cover::Ready(k.clone()));
+        assert_eq!(listed_generate(&book, &store, &[(180, 270)])?, Cover::Ready(k.clone()));
         assert_eq!(load_tile(&store, &k, 180, 270)?.map(|i| i.dimensions()), Some((180, 270)));
         // A broken tile is only size-checked by a pass and fixed by a repair.
         std::fs::write(store.tile_cover_path(&k, 243, 365), b"broken")?;
-        assert_eq!(generate(&book, &store, &sizes)?, Cover::Ready(k.clone()));
+        assert_eq!(listed_generate(&book, &store, &sizes)?, Cover::Ready(k.clone()));
         assert!(load_tile(&store, &k, 243, 365).is_err());
         assert_eq!(repair(&book, &store, &sizes)?, Cover::Ready(k.clone()));
         assert!(load_tile(&store, &k, 243, 365)?.is_some());
@@ -824,8 +843,8 @@ mod tests {
 
         let gray_store = Store::at(root.join("data")).with_color(ColorMode::Gray8);
         let color_store = Store::at(root.join("data")).with_color(ColorMode::Color32);
-        assert_eq!(generate(book, &gray_store, &[(200, 300)])?, Cover::Ready(gray_key.clone()));
-        assert_eq!(generate(book, &color_store, &[(200, 300)])?, Cover::Ready(color_key.clone()));
+        assert_eq!(listed_generate(book, &gray_store, &[(200, 300)])?, Cover::Ready(gray_key.clone()));
+        assert_eq!(listed_generate(book, &color_store, &[(200, 300)])?, Cover::Ready(color_key.clone()));
 
         // Verify the on-disk PNG color types: Gray8 writes L8, Color32 writes Rgb8.
         let gray_on_disk = image::open(gray_store.cover_path(&gray_key))?;
@@ -969,7 +988,7 @@ mod tests {
         let find = |name: &str| scanned.books.iter().find(|b| b.path.ends_with(name)).unwrap().clone();
 
         let rich = find("rich.md");
-        let Cover::Ready(k_png) = generate(&rich, &store, &[])? else { panic!("rich.md cover missing") };
+        let Cover::Ready(k_png) = listed_generate(&rich, &store, &[])? else { panic!("rich.md cover missing") };
         assert_eq!(load(&store.cover_path(&k_png), ColorMode::Gray8)?.dimensions(), (WIDTH, HEIGHT));
         assert_eq!(sleep_cover(&rich, 600, 800, 0, ColorMode::Gray8)?.dimensions(), (600, 800));
 
@@ -978,32 +997,32 @@ mod tests {
         bigger.save(root.join("markdown-cover.png"))?;
         let k_png_edited = key(&rich, ColorMode::Gray8);
         assert_ne!(k_png_edited, k_png, "external cover edit must invalidate cache key");
-        let Cover::Ready(k_new) = generate(&rich, &store, &[])? else { panic!("edited cover failed") };
+        let Cover::Ready(k_new) = listed_generate(&rich, &store, &[])? else { panic!("edited cover failed") };
         assert_eq!(k_new, k_png_edited);
 
         let svg_book = find("svg.md");
-        let Cover::Ready(k_svg) = generate(&svg_book, &store, &[])? else { panic!("svg.md cover missing") };
+        let Cover::Ready(k_svg) = listed_generate(&svg_book, &store, &[])? else { panic!("svg.md cover missing") };
         assert_eq!(load(&store.cover_path(&k_svg), ColorMode::Gray8)?.dimensions(), (WIDTH, HEIGHT));
 
         let prose = find("prose.markdown");
-        assert!(matches!(generate(&prose, &store, &[])?, Cover::Unavailable(_)));
+        assert!(matches!(listed_generate(&prose, &store, &[])?, Cover::Unavailable(_)));
 
         let mut missing = find("missing.md");
-        let Cover::Unavailable(k_miss) = generate(&missing, &store, &[])? else {
+        let Cover::Unavailable(k_miss) = listed_generate(&missing, &store, &[])? else {
             panic!("missing cover should fall back")
         };
         missing.cover = Cover::Unavailable(k_miss.clone());
         // Adding the cover image later changes the key and generates the thumbnail.
         std::fs::copy(fixtures.join("markdown-cover.png"), root.join("soon.png"))?;
         assert_ne!(key(&missing, ColorMode::Gray8), k_miss);
-        assert!(matches!(generate(&missing, &store, &[])?, Cover::Ready(_)));
+        assert!(matches!(listed_generate(&missing, &store, &[])?, Cover::Ready(_)));
 
         // Escaping cover paths are rejected by sleep_cover and fall back cleanly.
         std::fs::write(root.join("outside.png"), std::fs::read(fixtures.join("markdown-cover.png"))?)?;
         let mut escaping = prose.clone();
         escaping.metadata.cover = Some("../outside.png".into());
         assert!(sleep_cover(&escaping, WIDTH, HEIGHT, 255, ColorMode::Gray8).is_err());
-        assert!(matches!(generate(&escaping, &store, &[])?, Cover::Unavailable(_)));
+        assert!(matches!(listed_generate(&escaping, &store, &[])?, Cover::Unavailable(_)));
 
         #[cfg(unix)]
         {
@@ -1013,7 +1032,7 @@ mod tests {
             let mut symlink_book = prose;
             symlink_book.metadata.cover = Some("escape.png".into());
             assert!(sleep_cover(&symlink_book, WIDTH, HEIGHT, 255, ColorMode::Gray8).is_err());
-            assert!(matches!(generate(&symlink_book, &store, &[])?, Cover::Unavailable(_)));
+            assert!(matches!(listed_generate(&symlink_book, &store, &[])?, Cover::Unavailable(_)));
         }
 
         Ok(())
