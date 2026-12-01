@@ -85,16 +85,15 @@ impl Parser<'_> {
             self.at = begin;
             return Ok(None);
         }
-        let mut end = vec![b']'];
-        end.extend(vec![b'='; equals]);
-        end.push(b']');
         let _ = self.take(b"\r\n") || self.take(b"\n"); // Lua drops an initial newline.
         let start = self.at;
+        // `]`, as many `=` as opened it, `]`.
+        let close = |w: &[u8]| w[0] == b']' && w[equals + 1] == b']' && w[1..=equals].iter().all(|&b| b == b'=');
         let offset = self.bytes[start..]
-            .windows(end.len())
-            .position(|w| w == end)
+            .windows(equals + 2)
+            .position(close)
             .ok_or_else(|| anyhow::anyhow!("unterminated long string"))?;
-        self.at += offset + end.len();
+        self.at += offset + equals + 2;
         Ok(Some(start..start + offset))
     }
     fn space(&mut self) -> Result<()> {
@@ -142,8 +141,18 @@ impl Parser<'_> {
                     self.space()?;
                     // A skipped key isn't built, but it can't be a table either.
                     ensure!(build || self.bytes.get(self.at) != Some(&b'{'), "unsupported Lua key");
+                    let from = self.at;
                     key = match self.value(depth + 1, if build { Keep::All } else { Keep::Nothing })? {
-                        None => None,
+                        // Nor anything but a string or a whole number.
+                        None => {
+                            let string = matches!(self.bytes[from], b'\'' | b'"' | b'[');
+                            let number = || {
+                                std::str::from_utf8(&self.bytes[from..self.at])
+                                    .is_ok_and(|s| s.parse::<usize>().is_ok())
+                            };
+                            ensure!(string || number(), "unsupported Lua key");
+                            None
+                        }
                         Some(Value::String(s)) => Some(s),
                         Some(Value::Scalar(s)) => {
                             ensure!(s.parse::<usize>().is_ok(), "unsupported Lua key");
@@ -331,6 +340,8 @@ return { ["annotations"] = { [1] = {text="\208\159\209\128\208\184\208\178\208\1
             "return { a = os.execute('x'), last_xpointer = '/p' }",
             "return { last_xpointer = '/p', z = { function() end } }",
             "return { a = { [{}] = 1 } , last_xpointer = '/p' }",
+            "return { a = { [1.5] = 1 }, last_xpointer = '/p' }",
+            "return { a = { [true] = 2 }, last_xpointer = '/p' }",
             "return { a = 'unterminated, last_xpointer = '/p' }",
             "return { last_xpointer = '/p' } evil()",
             "return { last_xpointer = '/p', last_xpointer = '/q' }",
