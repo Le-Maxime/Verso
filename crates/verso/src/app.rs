@@ -101,6 +101,9 @@ pub struct App {
     /// Areas last refreshed with `Fast` (black and white only). They get a
     /// clean `Ui` refresh once the finger lifts, even if nothing changed.
     fast_debt: Vec<Rect>,
+    /// The canvas a screen keeps (`keeps_canvas`) was drawn over by an
+    /// overlay or the sleep screen, so it no longer shows the kept frame.
+    kept_dirty: bool,
     touch_down: bool,
     needs_redraw: bool,
     asleep: bool,
@@ -161,6 +164,7 @@ impl App {
             toast_touch: false,
             forced: Vec::new(),
             fast_debt: Vec::new(),
+            kept_dirty: false,
             touch_down: false,
             needs_redraw: true,
             asleep: false,
@@ -486,15 +490,15 @@ impl App {
             forced.extend(self.fast_debt.drain(..).map(|rect| Update { rect, mode: RefreshMode::Ui }));
         }
         let bounds = self.canvas.bounds();
+        let keeps = self.stack.last().is_some_and(|s| s.keeps_canvas());
+        let overlays = self.drawer.is_some()
+            || !self.notices.is_empty()
+            || self.usb_prompt.is_some()
+            || self.exit_prompt.is_some()
+            || self.toast.is_some();
         // Nothing draws over a kept canvas, so diffing it would find nothing:
         // only forced refreshes (a pressed cover's cleanup) go out.
-        if self.stack.last().is_some_and(|s| s.keeps_canvas())
-            && self.drawer.is_none()
-            && self.notices.is_empty()
-            && self.usb_prompt.is_none()
-            && self.exit_prompt.is_none()
-            && self.toast.is_none()
-        {
+        if keeps && !overlays && !self.kept_dirty {
             let updates = damage::plan(&damage::Tiles::clean(bounds), bounds, &[], RefreshMode::Ui, &forced);
             self.remember_fast_debt(&updates);
             log::trace!("frame: canvas kept, {} update(s)", updates.len());
@@ -519,9 +523,12 @@ impl App {
         };
 
         let draw_started = Instant::now();
-        if !self.stack.last().is_some_and(|s| s.fills_canvas()) {
+        // A kept canvas an overlay or the sleep screen drew over can't show
+        // the kept frame again: it goes blank until the screen draws.
+        if !self.stack.last().is_some_and(|s| s.fills_canvas()) || keeps && !overlays {
             self.canvas.fill(PAPER);
         }
+        self.kept_dirty = keeps && overlays;
         let mut hints = Vec::new();
         {
             let mut cx = DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, &self.theme, &mut hints);
@@ -1189,6 +1196,7 @@ impl App {
             }
         }
         self.diff.mark_canvas_as_baseline();
+        self.kept_dirty = true;
     }
 
     /// The sleep screen is on the panel.
@@ -1562,6 +1570,10 @@ mod tests {
                 self.kept.get()
             }
             fn draw(&mut self, cx: &mut DrawCx) {
+                // Like a book opening: drawing leaves the kept canvas.
+                if self.kept.get() {
+                    return;
+                }
                 cx.canvas.fill(self.bg.get());
                 if self.dot.get() {
                     cx.fill(Rect::new(20, 20, 4, 4), 0);
@@ -1575,7 +1587,7 @@ mod tests {
         let dot = Rc::new(Cell::new(false));
         let kept = Rc::new(Cell::new(false));
         let info =
-            DeviceInfo { name: "test".into(), width: 160, height: 96, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+            DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
         let screen = PageScreen { bg: bg.clone(), dot: dot.clone(), kept: kept.clone() };
         let mut app = App::new(&info, Theme::for_dpi(150), Box::new(screen));
         let initial_copies = app.diff.full_copies();
@@ -1610,6 +1622,28 @@ mod tests {
         app.needs_redraw = true;
         assert_eq!(app.frame(), vec![Update { rect: Rect::new(16, 16, 16, 16), mode: RefreshMode::Ui }]);
         assert_eq!(app.diff.full_copies(), initial_copies + 1);
+        // A toast drawn over a kept canvas doesn't stay once it's gone, nor
+        // does the sleep screen after waking.
+        kept.set(true);
+        let px = |app: &App, p: Point| app.canvas.raw()[(p.y * app.canvas.width() as i32 + p.x) as usize];
+        app.with_screen(|_, cx| {
+            cx.toast("Saved", None);
+            Action::None
+        });
+        assert!(!app.frame().is_empty());
+        let toast = app.toast_rect.center();
+        assert_ne!(px(&app, toast), 180);
+        app.toast = None;
+        app.needs_redraw = true;
+        assert!(!app.frame().is_empty());
+        assert_eq!(px(&app, toast), PAPER);
+        app.canvas.fill(180);
+        app.on_sleep();
+        app.draw_sleep_screen();
+        app.on_wake();
+        let center = app.canvas.bounds().center();
+        assert_eq!(app.frame(), vec![Update { rect: app.canvas.bounds(), mode: RefreshMode::Full }]);
+        assert!((0..app.canvas.width() as i32).all(|x| px(&app, Point::new(x, center.y)) == PAPER));
     }
 
     #[test]
