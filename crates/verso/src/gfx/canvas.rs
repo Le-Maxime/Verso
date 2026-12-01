@@ -147,16 +147,56 @@ impl Canvas {
         }
     }
 
-    /// The rows of `r` (inside the canvas) as byte slices, and the bytes
-    /// per pixel.
-    fn rows_mut(&mut self, r: Rect) -> (usize, impl Iterator<Item = &mut [u8]>) {
-        let bpp = self.bytes_per_pixel();
-        let stride = self.width as usize * bpp;
-        let (x0, x1) = (r.x as usize * bpp, r.right() as usize * bpp);
-        let buf = match &mut self.pixels {
-            Pixels::Gray(p) | Pixels::Rgba(p) => p,
-        };
-        (bpp, buf.chunks_exact_mut(stride).skip(r.y as usize).take(r.h as usize).map(move |row| &mut row[x0..x1]))
+    /// Runs `gray` on each row of `r` (inside the canvas) of a gray canvas,
+    /// or `rgba` on each row of pixels of a color one, with the row's index
+    /// in `r`. One format check for the whole area keeps it out of the row
+    /// loops.
+    #[inline(always)]
+    fn rows_mut(
+        &mut self,
+        r: Rect,
+        mut gray: impl FnMut(usize, &mut [u8]),
+        mut rgba: impl FnMut(usize, &mut [[u8; 4]]),
+    ) {
+        let (w, x0, x1) = (self.width as usize, r.x as usize, r.right() as usize);
+        let (y0, h) = (r.y as usize, r.h as usize);
+        match &mut self.pixels {
+            Pixels::Gray(p) => {
+                for (i, row) in p.chunks_exact_mut(w).skip(y0).take(h).enumerate() {
+                    gray(i, &mut row[x0..x1]);
+                }
+            }
+            Pixels::Rgba(p) => {
+                for (i, row) in p.as_chunks_mut::<4>().0.chunks_exact_mut(w).skip(y0).take(h).enumerate() {
+                    rgba(i, &mut row[x0..x1]);
+                }
+            }
+        }
+    }
+
+    /// `rows_mut` for copying rows out into `dst`, which both closures get.
+    #[inline(always)]
+    fn rows_into(
+        &self,
+        r: Rect,
+        dst: &mut [u8],
+        mut gray: impl FnMut(&mut [u8], usize, &[u8]),
+        mut rgba: impl FnMut(&mut [u8], usize, &[[u8; 4]]),
+    ) {
+        let (w, x0, x1) = (self.width as usize, r.x as usize, r.right() as usize);
+        let (y0, h) = (r.y as usize, r.h as usize);
+        match &self.pixels {
+            Pixels::Gray(p) => {
+                for (i, row) in p.chunks_exact(w).skip(y0).take(h).enumerate() {
+                    gray(dst, i, &row[x0..x1]);
+                }
+            }
+            Pixels::Rgba(p) => {
+                for (i, row) in p.as_chunks::<4>().0.chunks_exact(w).skip(y0).take(h).enumerate() {
+                    rgba(dst, i, &row[x0..x1]);
+                }
+            }
+        }
     }
 
     pub fn fill(&mut self, gray: u8) {
@@ -186,9 +226,7 @@ impl Canvas {
         match &mut self.pixels {
             Pixels::Gray(p) => {
                 assert_eq!(p.len() * 4, pixels.len(), "page size");
-                for (out, px) in p.iter_mut().zip(pixels.as_chunks::<4>().0) {
-                    *out = luma(px[0], px[1], px[2]);
-                }
+                rgba_to_luma(p, pixels.as_chunks::<4>().0);
             }
             Pixels::Rgba(p) => {
                 p.copy_from_slice(pixels);
@@ -206,9 +244,7 @@ impl Canvas {
         match &mut self.pixels {
             Pixels::Gray(p) => {
                 assert_eq!(p.len() * 4, pixels.len(), "page size");
-                for (out, px) in p.iter_mut().zip(pixels.as_chunks::<4>().0) {
-                    *out = luma(px[0], px[1], px[2]);
-                }
+                rgba_to_luma(p, pixels.as_chunks::<4>().0);
             }
             Pixels::Rgba(p) => {
                 debug_assert!(
@@ -233,18 +269,11 @@ impl Canvas {
     pub fn fade_rect(&mut self, rect: Rect) {
         let Some(r) = rect.intersect(&self.bounds()) else { return };
         let fade = |v: u8| 153 + (v as u16 * 102 / 255) as u8;
-        let (bpp, rows) = self.rows_mut(r);
-        for row in rows {
-            if bpp == 1 {
-                for pixel in row {
-                    *pixel = fade(*pixel);
-                }
-            } else {
-                for px in row.as_chunks_mut::<4>().0 {
-                    *px = [fade(px[0]), fade(px[1]), fade(px[2]), 255];
-                }
-            }
-        }
+        self.rows_mut(
+            r,
+            |_, row| row.iter_mut().for_each(|v| *v = fade(*v)),
+            |_, row| row.iter_mut().for_each(|px| *px = [fade(px[0]), fade(px[1]), fade(px[2]), 255]),
+        );
     }
 
     /// A saved highlight: light gray (or pre-flipped dark gray) on a gray
@@ -253,18 +282,11 @@ impl Canvas {
         let Some(r) = rect.intersect(&self.bounds()) else { return };
         let gray = highlight_gray(self.dark);
         let [hr, hg, hb, _] = highlight_color(self.dark).rgba();
-        let (bpp, rows) = self.rows_mut(r);
-        for row in rows {
-            if bpp == 1 {
-                for pixel in row {
-                    *pixel = (*pixel).min(gray);
-                }
-            } else {
-                for px in row.as_chunks_mut::<4>().0 {
-                    *px = [px[0].min(hr), px[1].min(hg), px[2].min(hb), 255];
-                }
-            }
-        }
+        self.rows_mut(
+            r,
+            |_, row| row.iter_mut().for_each(|v| *v = (*v).min(gray)),
+            |_, row| row.iter_mut().for_each(|px| *px = [px[0].min(hr), px[1].min(hg), px[2].min(hb), 255]),
+        );
     }
 
     pub fn fill_rect(&mut self, rect: Rect, gray: u8) {
@@ -274,31 +296,18 @@ impl Canvas {
     /// Fills `rect` with `color`; a gray canvas gets its brightness.
     pub fn fill_rect_color(&mut self, rect: Rect, color: Color) {
         let Some(r) = rect.intersect(&self.bounds()) else { return };
-        let (bpp, rows) = self.rows_mut(r);
-        for row in rows {
-            if bpp == 1 {
-                row.fill(color.to_luma());
-            } else {
-                row.as_chunks_mut::<4>().0.fill(color.rgba());
-            }
-        }
+        let (gray, rgba) = (color.to_luma(), color.rgba());
+        self.rows_mut(r, |_, row| row.fill(gray), |_, row| row.fill(rgba));
     }
 
     /// Selection is composed on the canvas after copying cached page pixels.
     pub fn invert_rect(&mut self, rect: Rect) {
         let Some(r) = rect.intersect(&self.bounds()) else { return };
-        let (bpp, rows) = self.rows_mut(r);
-        for row in rows {
-            if bpp == 1 {
-                for pixel in row {
-                    *pixel = 255 - *pixel;
-                }
-            } else {
-                for px in row.as_chunks_mut::<4>().0 {
-                    *px = [255 - px[0], 255 - px[1], 255 - px[2], 255];
-                }
-            }
-        }
+        self.rows_mut(
+            r,
+            |_, row| row.iter_mut().for_each(|v| *v = 255 - *v),
+            |_, row| row.iter_mut().for_each(|px| *px = [255 - px[0], 255 - px[1], 255 - px[2], 255]),
+        );
     }
 
     /// Turns the pixels in `rect` that differ from `prev` (a frame laid out
@@ -307,30 +316,31 @@ impl Canvas {
     /// `FrameDiff::binarize_fast`.
     pub fn binarize_changed(&mut self, rect: Rect, prev: &[u8]) -> bool {
         let Some(r) = rect.intersect(&self.bounds()) else { return false };
-        let stride = self.width as usize * self.bytes_per_pixel();
-        let (bpp, rows) = self.rows_mut(r);
-        let mut differs = false;
-        for (y, row) in (r.y as usize..).zip(rows) {
-            let start = y * stride + r.x as usize * bpp;
-            let old = &prev[start..start + row.len()];
-            if bpp == 1 {
-                for (px, &o) in row.iter_mut().zip(old) {
+        // The pixel index in `prev` where row `i` of `r` starts.
+        let width = self.width as usize;
+        let start = |i: usize| (r.y as usize + i) * width + r.x as usize;
+        let (mut gray_differs, mut rgba_differs) = (false, false);
+        self.rows_mut(
+            r,
+            |i, row| {
+                for (px, &o) in row.iter_mut().zip(&prev[start(i)..]) {
                     if *px != o {
                         *px = if *px < 128 { 0 } else { 255 };
-                        differs |= *px != o;
+                        gray_differs |= *px != o;
                     }
                 }
-            } else {
-                for (px, o) in row.as_chunks_mut::<4>().0.iter_mut().zip(old.as_chunks::<4>().0) {
+            },
+            |i, row| {
+                for (px, o) in row.iter_mut().zip(&prev.as_chunks::<4>().0[start(i)..]) {
                     if px != o {
                         let v = if luma(px[0], px[1], px[2]) < 128 { 0 } else { 255 };
                         *px = [v, v, v, 255];
-                        differs |= px != o;
+                        rgba_differs |= px != o;
                     }
                 }
-            }
-        }
-        differs
+            },
+        );
+        gray_differs || rgba_differs
     }
 
     pub fn fill_rounded_rect(&mut self, rect: Rect, radius: f32, gray: u8) {
@@ -588,31 +598,27 @@ impl Canvas {
         let blend = |v: &mut u8, a: u32| {
             *v = if a == 255 { gray } else { ((*v as u32 * (255 - a) + gray as u32 * a + 127) / 255) as u8 }
         };
-        let width = self.width as usize;
-        let mask_rows = (area.y..area.bottom()).map(|py| {
-            let mrow = (py - y) as usize * w as usize + (area.x - x) as usize;
-            (py as usize * width + area.x as usize, &mask[mrow..mrow + area.w as usize])
-        });
-        match &mut self.pixels {
-            Pixels::Gray(p) => {
-                for (at, mask) in mask_rows {
-                    for (out, &a) in p[at..at + mask.len()].iter_mut().zip(mask) {
-                        if a != 0 {
-                            blend(out, a as u32);
-                        }
+        let mask_row = |i: usize| {
+            let at = (area.y - y) as usize * w as usize + i * w as usize + (area.x - x) as usize;
+            &mask[at..at + area.w as usize]
+        };
+        self.rows_mut(
+            area,
+            |i, row| {
+                for (out, &a) in row.iter_mut().zip(mask_row(i)) {
+                    if a != 0 {
+                        blend(out, a as u32);
                     }
                 }
-            }
-            Pixels::Rgba(p) => {
-                for (at, mask) in mask_rows {
-                    for (px, &a) in p[at * 4..(at + mask.len()) * 4].as_chunks_mut::<4>().0.iter_mut().zip(mask) {
-                        if a != 0 {
-                            px[..3].iter_mut().for_each(|v| blend(v, a as u32));
-                        }
+            },
+            |i, row| {
+                for (px, &a) in row.iter_mut().zip(mask_row(i)) {
+                    if a != 0 {
+                        px[..3].iter_mut().for_each(|v| blend(v, a as u32));
                     }
                 }
-            }
-        }
+            },
+        );
     }
 
     /// Copies an 8-bit grayscale image (`stride` bytes per row) onto the
@@ -631,27 +637,17 @@ impl Canvas {
     fn blit_gray_inner(&mut self, rect: Rect, src: &[u8], stride: usize, invert: bool) {
         let Some(r) = rect.intersect(&self.bounds()) else { return };
         let flip = if invert { 0xff } else { 0 };
-        for y in r.y..r.bottom() {
-            let s = (y - rect.y) as usize * stride + (r.x - rect.x) as usize;
-            let d = y as usize * self.width as usize + r.x as usize;
-            let src = &src[s..s + r.w as usize];
-            match &mut self.pixels {
-                Pixels::Gray(p) => {
-                    let dst = &mut p[d..d + r.w as usize];
-                    if invert {
-                        copy_inverted(dst, src);
-                    } else {
-                        dst.copy_from_slice(src);
-                    }
+        let src = |i: usize| &src[source_at(rect, r, stride, i)..][..r.w as usize];
+        self.rows_mut(
+            r,
+            |i, row| if invert { copy_inverted(row, src(i)) } else { row.copy_from_slice(src(i)) },
+            |i, row| {
+                for (px, &g) in row.iter_mut().zip(src(i)) {
+                    let g = g ^ flip;
+                    *px = [g, g, g, 255];
                 }
-                Pixels::Rgba(p) => {
-                    for (px, &g) in p[d * 4..(d + r.w as usize) * 4].as_chunks_mut::<4>().0.iter_mut().zip(src) {
-                        let g = g ^ flip;
-                        *px = [g, g, g, 255];
-                    }
-                }
-            }
-        }
+            },
+        );
     }
 
     /// Copies a 24-bit RGB picture (`stride` pixels per row) onto the canvas,
@@ -661,25 +657,20 @@ impl Canvas {
     pub fn blit_rgb_picture(&mut self, rect: Rect, src: &[u8], stride: usize) {
         let Some(r) = rect.intersect(&self.bounds()) else { return };
         let flip = if self.dark { 0xff } else { 0 };
-        for y in r.y..r.bottom() {
-            let s = (y - rect.y) as usize * stride + (r.x - rect.x) as usize;
-            let src = &src[s * 3..(s + r.w as usize) * 3];
-            let d = y as usize * self.width as usize + r.x as usize;
-            match &mut self.pixels {
-                Pixels::Gray(p) => {
-                    for (out, px) in p[d..d + r.w as usize].iter_mut().zip(src.as_chunks::<3>().0) {
-                        *out = luma(px[0], px[1], px[2]) ^ flip;
-                    }
+        let src = |i: usize| &src.as_chunks::<3>().0[source_at(rect, r, stride, i)..][..r.w as usize];
+        self.rows_mut(
+            r,
+            |i, row| {
+                for (out, px) in row.iter_mut().zip(src(i)) {
+                    *out = luma(px[0], px[1], px[2]) ^ flip;
                 }
-                Pixels::Rgba(p) => {
-                    for (out, px) in
-                        p[d * 4..(d + r.w as usize) * 4].as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<3>().0)
-                    {
-                        *out = [px[0] ^ flip, px[1] ^ flip, px[2] ^ flip, 255];
-                    }
+            },
+            |i, row| {
+                for (out, px) in row.iter_mut().zip(src(i)) {
+                    *out = [px[0] ^ flip, px[1] ^ flip, px[2] ^ flip, 255];
                 }
-            }
-        }
+            },
+        );
     }
 
     /// Draws a picture over the canvas: `src` holds its colours already on
@@ -695,31 +686,34 @@ impl Canvas {
             ((c as u32 + (under + 127) / 255).min(255) as u8) ^ flip
         };
         let n = r.w as usize;
-        for y in r.y..r.bottom() {
-            let s = (y - rect.y) as usize * stride + (r.x - rect.x) as usize;
-            let d = y as usize * self.width as usize + r.x as usize;
-            let (src, alpha) = (&src[s * channels..(s + n) * channels], &alpha[s..s + n]);
-            let gray = |i: usize| match channels {
-                1 => src[i],
-                _ => luma(src[3 * i], src[3 * i + 1], src[3 * i + 2]),
-            };
-            match &mut self.pixels {
-                Pixels::Gray(p) => {
-                    for (i, out) in p[d..d + n].iter_mut().enumerate() {
-                        *out = over(gray(i), *out, alpha[i]);
-                    }
+        // Row `i` of `r`: its source colours and alpha.
+        let row_src = |i: usize| {
+            let s = source_at(rect, r, stride, i);
+            (&src[s * channels..(s + n) * channels], &alpha[s..s + n])
+        };
+        self.rows_mut(
+            r,
+            |i, row| {
+                let (src, alpha) = row_src(i);
+                for (j, out) in row.iter_mut().enumerate() {
+                    let gray = match channels {
+                        1 => src[j],
+                        _ => luma(src[3 * j], src[3 * j + 1], src[3 * j + 2]),
+                    };
+                    *out = over(gray, *out, alpha[j]);
                 }
-                Pixels::Rgba(p) => {
-                    for (i, px) in p[d * 4..(d + n) * 4].as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                        for k in 0..3 {
-                            let c = if channels == 1 { src[i] } else { src[3 * i + k] };
-                            px[k] = over(c, px[k], alpha[i]);
-                        }
-                        px[3] = 255;
+            },
+            |i, row| {
+                let (src, alpha) = row_src(i);
+                for (j, px) in row.iter_mut().enumerate() {
+                    for k in 0..3 {
+                        let c = if channels == 1 { src[j] } else { src[3 * j + k] };
+                        px[k] = over(c, px[k], alpha[j]);
                     }
+                    px[3] = 255;
                 }
-            }
-        }
+            },
+        );
     }
 
     /// Copies an RGBA image (`stride` pixels per row, alpha ignored) onto
@@ -728,25 +722,16 @@ impl Canvas {
     #[cfg_attr(not(test), allow(dead_code))] // color covers and illustrations come with the color content
     pub fn blit_rgba(&mut self, rect: Rect, src: &[u8], stride: usize) {
         let Some(r) = rect.intersect(&self.bounds()) else { return };
-        for y in r.y..r.bottom() {
-            let s = (y - rect.y) as usize * stride + (r.x - rect.x) as usize;
-            let src = &src[s * 4..(s + r.w as usize) * 4];
-            let d = y as usize * self.width as usize + r.x as usize;
-            match &mut self.pixels {
-                Pixels::Gray(p) => {
-                    for (out, px) in p[d..d + r.w as usize].iter_mut().zip(src.as_chunks::<4>().0) {
-                        *out = luma(px[0], px[1], px[2]);
-                    }
+        let src = |i: usize| &src.as_chunks::<4>().0[source_at(rect, r, stride, i)..][..r.w as usize];
+        self.rows_mut(
+            r,
+            |i, row| rgba_to_luma(row, src(i)),
+            |i, row| {
+                for (px, s) in row.iter_mut().zip(src(i)) {
+                    *px = [s[0], s[1], s[2], 255];
                 }
-                Pixels::Rgba(p) => {
-                    let dst = &mut p[d * 4..(d + r.w as usize) * 4];
-                    dst.copy_from_slice(src);
-                    for px in dst.as_chunks_mut::<4>().0 {
-                        px[3] = 255;
-                    }
-                }
-            }
-        }
+            },
+        );
     }
 
     /// Copies `rect` into a screen-layout grayscale buffer, preserving padding.
@@ -766,26 +751,20 @@ impl Canvas {
             return;
         }
         let flip = if invert { 0xff } else { 0 };
-        for y in r.y..r.bottom() {
-            let s = y as usize * self.width as usize + r.x as usize;
-            let d = y as usize * stride + r.x as usize;
-            let dst = &mut dst[d..d + r.w as usize];
-            match &self.pixels {
-                Pixels::Gray(p) => {
-                    let src = &p[s..s + r.w as usize];
-                    if invert {
-                        copy_inverted(dst, src);
-                    } else {
-                        dst.copy_from_slice(src);
-                    }
+        let (w, at) = (r.w as usize, |i: usize| (r.y as usize + i) * stride + r.x as usize);
+        self.rows_into(
+            r,
+            dst,
+            |dst, i, src| {
+                let out = &mut dst[at(i)..][..w];
+                if invert { copy_inverted(out, src) } else { out.copy_from_slice(src) }
+            },
+            |dst, i, src| {
+                for (out, px) in dst[at(i)..][..w].iter_mut().zip(src) {
+                    *out = luma(px[0], px[1], px[2]) ^ flip;
                 }
-                Pixels::Rgba(p) => {
-                    for (out, px) in dst.iter_mut().zip(p[s * 4..(s + r.w as usize) * 4].as_chunks::<4>().0) {
-                        *out = luma(px[0], px[1], px[2]) ^ flip;
-                    }
-                }
-            }
-        }
+            },
+        );
     }
 
     /// Copies `rect` into a screen-layout RGBA buffer (`stride` pixels per
@@ -811,27 +790,25 @@ impl Canvas {
             }
             return;
         }
-        for y in r.y..r.bottom() {
-            let s = y as usize * self.width as usize + r.x as usize;
-            let d = y as usize * stride + r.x as usize;
-            let dst = &mut dst[d * 4..(d + r.w as usize) * 4];
-            match &self.pixels {
-                Pixels::Gray(p) => {
-                    for (px, &g) in dst.as_chunks_mut::<4>().0.iter_mut().zip(&p[s..s + r.w as usize]) {
-                        let g = g ^ flip;
-                        *px = [g, g, g, 255];
-                    }
+        let (w, at) = (r.w as usize, |i: usize| (r.y as usize + i) * stride + r.x as usize);
+        self.rows_into(
+            r,
+            dst,
+            |dst, i, src| {
+                for (px, &g) in dst.as_chunks_mut::<4>().0[at(i)..][..w].iter_mut().zip(src) {
+                    let g = g ^ flip;
+                    *px = [g, g, g, 255];
                 }
-                Pixels::Rgba(p) => {
-                    let src = &p[s * 4..(s + r.w as usize) * 4];
-                    if invert || swap_rb {
-                        panel_rgba(dst.as_chunks_mut::<4>().0, src.as_chunks::<4>().0.iter(), flip, swap_rb);
-                    } else {
-                        dst.copy_from_slice(src);
-                    }
+            },
+            |dst, i, src| {
+                let out = &mut dst.as_chunks_mut::<4>().0[at(i)..][..w];
+                if invert || swap_rb {
+                    panel_rgba(out, src.iter(), flip, swap_rb);
+                } else {
+                    out.copy_from_slice(src);
                 }
-            }
-        }
+            },
+        );
     }
 
     /// Copies `rect` as stored (gray or RGBA) into a buffer laid out like
@@ -901,53 +878,51 @@ impl Canvas {
         Some(orientation.canvas_to_panel(r, self.width as i32, self.height as i32))
     }
 
+    /// Where row `i` of `r` starts in a 180° panel (`stride` pixels per
+    /// row): the mirrored row, from the mirrored right edge.
+    fn flipped_row(&self, r: Rect, stride: usize) -> impl Fn(usize) -> usize {
+        let (cw, ch) = (self.width as usize, self.height as usize);
+        let (y0, x) = (r.y as usize, cw - r.right() as usize);
+        move |i| (ch - 1 - (y0 + i)) * stride + x
+    }
+
     /// 180°: each canvas row is a panel row read backwards, so it's written
     /// straight into `dst`. `r` lies inside the canvas.
     #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
     fn copy_gray_flipped(&self, r: Rect, dst: &mut [u8], stride: usize, invert: bool) {
-        let (cw, ch) = (self.width as usize, self.height as usize);
-        let (x0, w) = (r.x as usize, r.w as usize);
         let flip = if invert { 0xff } else { 0 };
-        for y in r.y as usize..r.bottom() as usize {
-            let s = y * cw + x0;
-            let d = (ch - 1 - y) * stride + (cw - x0 - w);
-            let out = &mut dst[d..d + w];
-            match &self.pixels {
-                Pixels::Gray(p) => {
-                    for (o, &v) in out.iter_mut().zip(p[s..s + w].iter().rev()) {
-                        *o = v ^ flip;
-                    }
+        let (w, at) = (r.w as usize, self.flipped_row(r, stride));
+        self.rows_into(
+            r,
+            dst,
+            |dst, i, src| {
+                for (o, &v) in dst[at(i)..][..w].iter_mut().zip(src.iter().rev()) {
+                    *o = v ^ flip;
                 }
-                Pixels::Rgba(p) => {
-                    for (o, px) in out.iter_mut().zip(p[s * 4..(s + w) * 4].as_chunks::<4>().0.iter().rev()) {
-                        *o = luma(px[0], px[1], px[2]) ^ flip;
-                    }
+            },
+            |dst, i, src| {
+                for (o, px) in dst[at(i)..][..w].iter_mut().zip(src.iter().rev()) {
+                    *o = luma(px[0], px[1], px[2]) ^ flip;
                 }
-            }
-        }
+            },
+        );
     }
 
     /// `copy_gray_flipped` for an RGBA panel, whole pixels reversed.
     fn copy_rgba_flipped(&self, r: Rect, dst: &mut [u8], stride: usize, invert: bool, swap_rb: bool) {
-        let (cw, ch) = (self.width as usize, self.height as usize);
-        let (x0, w) = (r.x as usize, r.w as usize);
         let flip = if invert { 0xff } else { 0 };
-        for y in r.y as usize..r.bottom() as usize {
-            let s = y * cw + x0;
-            let d = (ch - 1 - y) * stride + (cw - x0 - w);
-            let out = dst[d * 4..(d + w) * 4].as_chunks_mut::<4>().0;
-            match &self.pixels {
-                Pixels::Gray(p) => {
-                    for (o, &g) in out.iter_mut().zip(p[s..s + w].iter().rev()) {
-                        let g = g ^ flip;
-                        *o = [g, g, g, 255];
-                    }
+        let (w, at) = (r.w as usize, self.flipped_row(r, stride));
+        self.rows_into(
+            r,
+            dst,
+            |dst, i, src| {
+                for (o, &g) in dst.as_chunks_mut::<4>().0[at(i)..][..w].iter_mut().zip(src.iter().rev()) {
+                    let g = g ^ flip;
+                    *o = [g, g, g, 255];
                 }
-                Pixels::Rgba(p) => {
-                    panel_rgba(out, p[s * 4..(s + w) * 4].as_chunks::<4>().0.iter().rev(), flip, swap_rb)
-                }
-            }
-        }
+            },
+            |dst, i, src| panel_rgba(&mut dst.as_chunks_mut::<4>().0[at(i)..][..w], src.iter().rev(), flip, swap_rb),
+        );
     }
 
     /// A quarter turn: canvas column x becomes a panel row, in band
@@ -1290,6 +1265,19 @@ pub fn save_rgba_png(path: &std::path::Path, width: u32, height: u32, rgba: &[u8
     let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
     image::save_buffer(path, &rgb, width, height, image::ColorType::Rgb8)?;
     Ok(())
+}
+
+/// Where row `i` of `r` (a part of `rect`) starts in a picture drawn at
+/// `rect` with `stride` pixels per row, in pixels.
+fn source_at(rect: Rect, r: Rect, stride: usize, i: usize) -> usize {
+    (r.y - rect.y) as usize * stride + i * stride + (r.x - rect.x) as usize
+}
+
+/// Each RGBA pixel's brightness.
+fn rgba_to_luma(dst: &mut [u8], src: &[[u8; 4]]) {
+    for (out, px) in dst.iter_mut().zip(src) {
+        *out = luma(px[0], px[1], px[2]);
+    }
 }
 
 /// Copies `src` into `dst` while flipping every byte (`v ^ 0xff`), writing
@@ -1791,6 +1779,10 @@ mod tests {
         let mut out = vec![0u8; 12];
         c.copy_gray(c.bounds(), &mut out, 4, false);
         assert_eq!(out, [255, 255, 255, 255, 255, 10, 20, 30, 255, 40, 50, 60]);
+        // Partly off the top-left corner: the picture is cut, not shifted.
+        c.blit_gray(Rect::new(-1, -1, 3, 2), &src, 3);
+        c.copy_gray(c.bounds(), &mut out, 4, false);
+        assert_eq!(out, [50, 60, 255, 255, 255, 10, 20, 30, 255, 40, 50, 60]);
     }
 
     #[test]
