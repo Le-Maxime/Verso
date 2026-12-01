@@ -2154,10 +2154,8 @@ impl Books {
         self.warm_due = true;
         self.previews.forget_order();
         self.opened_touched = true;
-        // A summary the worker left while another screen was on top predates
-        // the import and would replace what's read here. One it is about to
-        // leave is followed by the fresh one asked for.
-        self.library.take_home();
+        // A summary the worker is about to leave predates the import: the
+        // fresh one asked for follows it.
         self.reload_home();
         self.library.refresh_home();
         // An open book's return to the library reloads the rest then.
@@ -2457,6 +2455,13 @@ impl Books {
         }
     }
     fn reload_home(&mut self) {
+        // A summary the worker left (while another screen was on top, or
+        // before a book opened) is in `home.json` already and may predate
+        // writes since: it would replace what's read here. Keep its revision.
+        if let Some((_, revision)) = self.library.take_home() {
+            self.worker_home_revision = revision;
+            self.prune_changes();
+        }
         self.pending_home = self.store.home_summary().map(|mut summary| {
             if self.browsing_ready {
                 summary.books.retain_mut(|e| {
@@ -2472,9 +2477,11 @@ impl Books {
             summary
         });
         // Browsing patched paths from the index, which has every edit. Before
-        // browsing, the saved summary may predate a Home deletion: replay all,
-        // which only holds idempotent removals then.
-        self.pending_home_revision = if self.browsing_ready { self.changes.last().map_or(0, |(r, _)| *r) } else { 0 };
+        // browsing, the saved summary may predate a Home deletion: replay the
+        // ones the worker's summaries don't have. A removal's count isn't
+        // idempotent, so one the worker saved must not be replayed again.
+        self.pending_home_revision =
+            if self.browsing_ready { self.changes.last().map_or(0, |(r, _)| *r) } else { self.worker_home_revision };
     }
     fn prune_changes(&mut self) {
         let acknowledged = self.index_revision.min(self.worker_home_revision);
@@ -6203,7 +6210,7 @@ mod tests {
         };
         let finished = BookState { finished: true, ..store.book("3") };
         // A scan that ended under Settings or setup left its summary untaken.
-        books.library.post_home(store.home_summary().unwrap());
+        books.library.post_home(store.home_summary().unwrap(), 0);
         let (written, error) = store.save_books(&[("7".into(), imported), ("3".into(), finished)], &mut |_, _| {});
         assert_eq!((written, error.is_none()), (2, true));
         store.rebuild_home_summary(&index)?;
@@ -7534,6 +7541,15 @@ mod tests {
             books.reload_home();
             books.apply_pending(cx);
             assert!(!on_home(&books), "a saved summary predating the delete is patched");
+            // The worker catches up: its saved summary has the delete, counted once.
+            let mut index = store.library();
+            index.books.retain(|b| b.id != book.id);
+            let caught_up = store.rebuild_home_summary(&index).unwrap();
+            books.library.post_home(caught_up.clone(), books.changes.last().unwrap().0);
+            books.reload_home();
+            assert!(books.library.take_home().is_none(), "the older summary is dropped");
+            books.apply_pending(cx);
+            assert_eq!(books.home.library_books, caught_up.library_books, "the delete isn't replayed");
             books.prepare_browsing();
             assert!(books.browsing_ready);
             assert!(!books.index.books.iter().any(|b| b.id == book.id));

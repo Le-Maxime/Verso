@@ -1321,8 +1321,8 @@ impl Worker {
     }
     /// Leaves `summary` for the UI, as a finished rebuild does.
     #[cfg(test)]
-    pub fn post_home(&self, summary: Summary) {
-        self.state().latest_home = Some((summary, 0));
+    pub fn post_home(&self, summary: Summary, revision: u64) {
+        self.state().latest_home = Some((summary, revision));
     }
     /// Marks `opened.json` changed for the UI, as a rebuild does.
     #[cfg(test)]
