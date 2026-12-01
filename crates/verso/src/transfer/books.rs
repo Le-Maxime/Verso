@@ -8,9 +8,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
-use std::io::{self, Cursor, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -92,8 +93,10 @@ impl Books {
         let query = request.param("q").map(|q| search::fold(q.trim())).unwrap_or_default();
 
         let (default_folder, folders) = destination_folders(&index, &roots);
-        let states = load_book_states(&self.store, &index);
-        let annotated = annotated_book_ids(&self.store);
+        // One listing each of the saved states and annotations, then only
+        // the books shown are read.
+        let saved = self.store.book_state_ids();
+        let annotated = annotation_manifests(&self.store);
 
         let books = title_order(&index.books);
 
@@ -105,10 +108,10 @@ impl Books {
             if !query.is_empty() && !matches_query(book, &filename, &group, &query) {
                 continue;
             }
-            let state = states.get(&book.id);
+            let state = saved.as_ref().is_none_or(|ids| ids.contains(&book.id)).then(|| self.store.book(&book.id));
             let ann_id = annotation_id_of(book);
-            let highlight_count = annotated.get(ann_id).copied().unwrap_or(0);
-            out.push(book_json(book, folder, &group, &filename, state, highlight_count));
+            let highlight_count = if annotated.contains(ann_id) { highlight_count(&self.store, ann_id) } else { 0 };
+            out.push(book_json(book, folder, &group, &filename, state.as_ref(), highlight_count));
         }
 
         let folder_list: Vec<Value> = folders
@@ -438,7 +441,13 @@ impl Books {
         let books = title_order(&index.books);
 
         let exported = annotations::exported_now();
-        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        // Built in a file rather than memory: a large library's highlights
+        // can take megabytes.
+        let file = match scratch_file(&self.store.root()) {
+            Ok(file) => file,
+            Err(e) => return write_error("Couldn't build the highlights archive", e),
+        };
+        let mut writer = zip::ZipWriter::new(file);
         let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         let mut used_names = HashSet::new();
         let mut count = 0usize;
@@ -489,15 +498,29 @@ impl Books {
         if count == 0 {
             return err(404, "No highlights to download.");
         }
-        let cursor = match writer.finish() {
-            Ok(c) => c,
-            Err(e) => {
-                log::warn!("web app: finishing highlights zip: {e}");
-                return err(500, "Couldn't build the highlights archive.");
-            }
-        };
-        Response::download(cursor.into_inner(), "verso-highlights.zip")
+        let finished = writer.finish().map_err(io::Error::other).and_then(|mut file| {
+            let len = file.seek(SeekFrom::End(0))?;
+            file.rewind()?;
+            Ok((file, len))
+        });
+        match finished {
+            Ok((file, len)) => Response::file(file, len, "verso-highlights.zip"),
+            Err(e) => write_error("Couldn't build the highlights archive", e),
+        }
     }
+}
+
+/// A file for scratch work in `dir`, removed as soon as it's created, so
+/// nothing is left behind however the work ends.
+fn scratch_file(dir: &Path) -> io::Result<std::fs::File> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let path = dir.join(format!(".verso-scratch-{}-{n}.tmp", std::process::id()));
+    let file = std::fs::File::options().read(true).write(true).create_new(true).open(&path)?;
+    if let Err(e) = std::fs::remove_file(&path) {
+        log::warn!("web app: removing {}: {e}", path.display());
+    }
+    Ok(file)
 }
 
 /// Available books in Title order: the web listing doesn't follow the library's sort.
@@ -767,39 +790,27 @@ fn destination_folders(index: &LibraryIndex, roots: &[PathBuf]) -> (Option<PathB
     (default_folder, folders)
 }
 
-fn load_book_states(store: &Store, index: &LibraryIndex) -> HashMap<String, BookState> {
-    let mut states = HashMap::new();
-    if let Some(ids) = store.book_state_ids() {
-        for id in ids {
-            states.insert(id.clone(), store.book(&id));
-        }
-        return states;
-    }
-    for book in index.books.iter().filter(|b| b.available) {
-        states.insert(book.id.clone(), store.book(&book.id));
-    }
-    states
+/// The `annotation_id`s with a manifest, from one listing of `data/annotations/`.
+fn annotation_manifests(store: &Store) -> HashSet<String> {
+    let Ok(entries) = std::fs::read_dir(store.annotation_dir()) else { return HashSet::new() };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let id = name.to_str()?.strip_prefix("book-")?.strip_suffix(".json")?;
+            Some(id.to_owned())
+        })
+        .collect()
 }
 
-/// Returns the `annotation_id`s that currently have at least one saved
-/// highlight or note, mapped to their saved record count, from one listing of
-/// `data/annotations/`.
-fn annotated_book_ids(store: &Store) -> HashMap<String, usize> {
-    let mut ids = HashMap::new();
-    let Ok(entries) = std::fs::read_dir(store.annotation_dir()) else { return ids };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
-        let Some(id) = name.strip_prefix("book-").and_then(|s| s.strip_suffix(".json")) else { continue };
-        let Ok(bytes) = std::fs::read(entry.path()) else { continue };
-        if let Ok(manifest) = serde_json::from_slice::<Manifest>(&bytes)
-            && manifest.version == 1
-            && !manifest.records.is_empty()
-        {
-            ids.insert(id.to_owned(), manifest.records.len());
-        }
+/// How many highlights and notes a book's manifest lists (0 if it can't be read).
+fn highlight_count(store: &Store, annotation_id: &str) -> usize {
+    let path = store.annotation_dir().join(format!("book-{annotation_id}.json"));
+    let Ok(bytes) = std::fs::read(path) else { return 0 };
+    match serde_json::from_slice::<Manifest>(&bytes) {
+        Ok(manifest) if manifest.version == 1 => manifest.records.len(),
+        _ => 0,
     }
-    ids
 }
 
 fn matches_query(book: &Book, filename: &str, group: &str, folded_query: &str) -> bool {
