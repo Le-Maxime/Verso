@@ -334,11 +334,7 @@ fn plain_text(html: &str) -> String {
             _ => {}
         }
     }
-    let text = match quick_xml::escape::unescape(&text) {
-        Ok(decoded) => decoded.into_owned(),
-        Err(_) => text,
-    };
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    crate::dictionary::entities(&text).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// An extract's headings (`== Title ==`) and paragraphs. Sections without text
@@ -526,6 +522,6 @@ pub(super) mod tests {
     fn snippets_lose_their_html() {
         let html = "<span class=\"searchmatch\">War</span> &amp; &quot;Peace&quot;&nbsp;(1867) by\n Tolstoy&#039;s";
         assert_eq!(plain_text(html), "War & \"Peace\" (1867) by Tolstoy's");
-        assert_eq!(plain_text("AT&T &unknown; x"), "AT&T &unknown; x");
+        assert_eq!(plain_text("AT&T &amp; &unknown; x"), "AT&T & &unknown; x");
     }
 }

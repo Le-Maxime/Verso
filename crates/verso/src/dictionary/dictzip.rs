@@ -8,6 +8,9 @@ use std::{
     path::Path,
 };
 
+/// Decompressed blocks kept for nearby definitions.
+const CACHED: usize = 8;
+
 pub struct Definitions {
     file: File,
     zip: Option<Zip>,
@@ -17,6 +20,9 @@ struct Zip {
     chunk: usize,
     offsets: Vec<u64>,
     cache: VecDeque<(usize, Vec<u8>)>,
+    /// Kept between blocks: a new inflater allocates tens of KiB.
+    decoder: Decompress,
+    compressed: Vec<u8>,
 }
 fn u16le(b: &[u8]) -> usize {
     u16::from_le_bytes([b[0], b[1]]) as usize
@@ -86,7 +92,9 @@ impl Definitions {
             len > (offsets.len() as u64 - 2) * chunk as u64 && len <= (offsets.len() as u64 - 1) * chunk as u64,
             "Invalid dictzip uncompressed size"
         );
-        Ok(Self { file, zip: Some(Zip { chunk, offsets, cache: VecDeque::new() }), len })
+        let zip =
+            Zip { chunk, offsets, cache: VecDeque::new(), decoder: Decompress::new(false), compressed: Vec::new() };
+        Ok(Self { file, zip: Some(zip), len })
     }
     pub fn read(&mut self, offset: u64, size: u32) -> Result<Vec<u8>> {
         ensure!(size <= 1024 * 1024, "Definition exceeds the 1 MiB limit");
@@ -106,12 +114,17 @@ impl Definitions {
                 zip.cache.remove(i).unwrap().1
             } else {
                 self.file.seek(SeekFrom::Start(zip.offsets[number]))?;
-                let mut compressed = vec![0; (zip.offsets[number + 1] - zip.offsets[number]) as usize];
-                self.file.read_exact(&mut compressed)?;
+                let compressed = &mut zip.compressed;
+                compressed.resize((zip.offsets[number + 1] - zip.offsets[number]) as usize, 0);
+                self.file.read_exact(compressed)?;
                 let expected = (self.len - number as u64 * zip.chunk as u64).min(zip.chunk as u64) as usize;
-                let mut block = vec![0; expected + 1];
-                let mut decoder = Decompress::new(false);
-                decoder.decompress(&compressed, &mut block, FlushDecompress::Sync)?;
+                // A full cache gives up its oldest block's buffer.
+                let mut block = if zip.cache.len() >= CACHED { zip.cache.pop_front().unwrap().1 } else { Vec::new() };
+                block.clear();
+                block.resize(expected + 1, 0);
+                let decoder = &mut zip.decoder;
+                decoder.reset(false);
+                decoder.decompress(compressed, &mut block, FlushDecompress::Sync)?;
                 ensure!(
                     decoder.total_out() == expected as u64 && decoder.total_in() == compressed.len() as u64,
                     "Corrupt dictzip block"
@@ -124,7 +137,7 @@ impl Definitions {
             output.extend_from_slice(&block[start..start + count]);
             at += count as u64;
             zip.cache.push_back((number, block));
-            if zip.cache.len() > 8 {
+            if zip.cache.len() > CACHED {
                 zip.cache.pop_front();
             }
         }

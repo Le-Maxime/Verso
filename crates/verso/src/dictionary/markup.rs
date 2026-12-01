@@ -25,27 +25,43 @@ fn void(name: &str) -> bool {
 fn ipa(c: char) -> bool {
     matches!(c, '\u{0250}'..='\u{02af}' | 'ː' | 'ˈ' | 'ˌ')
 }
+/// Whether `value` is one of `words`, ignoring ASCII case.
+fn one_of(value: &str, words: &[&str]) -> bool {
+    words.iter().any(|w| value.eq_ignore_ascii_case(w))
+}
 fn black(value: &str) -> bool {
-    let value: String = value.trim_end_matches("!important").chars().filter(|c| !c.is_whitespace()).collect();
-    matches!(
-        value.as_str(),
-        "" | "black"
-            | "#000"
-            | "#000f"
-            | "#000000"
-            | "#000000ff"
-            | "rgb(0,0,0)"
-            | "inherit"
-            | "initial"
-            | "unset"
-            | "currentcolor"
-            | "windowtext"
+    let value = value.trim();
+    let value = match value.len().checked_sub(10) {
+        Some(n) if value.get(n..).is_some_and(|end| end.eq_ignore_ascii_case("!important")) => &value[..n],
+        _ => value,
+    };
+    let value: std::borrow::Cow<str> = if value.contains(char::is_whitespace) {
+        value.chars().filter(|c| !c.is_whitespace()).collect::<String>().into()
+    } else {
+        value.into()
+    };
+    one_of(
+        &value,
+        &[
+            "",
+            "black",
+            "#000",
+            "#000f",
+            "#000000",
+            "#000000ff",
+            "rgb(0,0,0)",
+            "inherit",
+            "initial",
+            "unset",
+            "currentcolor",
+            "windowtext",
+        ],
     )
 }
 
 struct Tag<'a> {
     name: String,
-    attrs: Vec<(String, String)>,
+    attrs: Vec<(String, std::borrow::Cow<'a, str>)>,
     closing: bool,
     self_closing: bool,
     rest: &'a str,
@@ -115,11 +131,12 @@ impl<'a> Tag<'a> {
         void(&self.name) || kind == b'x' && self.self_closing
     }
     fn attr(&self, key: &str) -> Option<&str> {
-        self.attrs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+        self.attrs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_ref())
     }
     fn audio(&self) -> bool {
         self.name == "rref"
-            || self.name == "a" && self.attr("href").is_some_and(|v| v.to_ascii_lowercase().starts_with("sound://"))
+            || self.name == "a"
+                && self.attr("href").is_some_and(|v| v.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("sound://")))
     }
     fn hidden(&self) -> bool {
         self.audio() || matches!(self.name.as_str(), "script" | "style" | "object" | "audio" | "video" | "iframe")
@@ -134,37 +151,38 @@ impl<'a> Tag<'a> {
             "tr" if kind == b'x' => Style::PHONETIC,
             _ => Style::default(),
         };
+        // Keys and values compare ignoring case, without lowercased copies.
         let mut apply = |key: &str, value: &str| {
-            let value = value.trim().to_ascii_lowercase();
-            match key.trim() {
-                "font-weight" | "weight" | "font_weight"
-                    if matches!(value.as_str(), "bold" | "semibold" | "heavy" | "ultrabold")
-                        || value.parse::<u16>().is_ok_and(|v| v >= 600) =>
+            let (key, value) = (key.trim(), value.trim());
+            let italic = |word: &str| one_of(word, &["italic", "oblique"]);
+            if one_of(key, &["font-weight", "weight", "font_weight"]) {
+                if one_of(value, &["bold", "semibold", "heavy", "ultrabold"])
+                    || value.parse::<u16>().is_ok_and(|v| v >= 600)
                 {
                     s = s.union(Style::BOLD)
                 }
-                "font-style" | "style" | "font_style" if value == "italic" || value == "oblique" => {
+            } else if one_of(key, &["font-style", "style", "font_style"]) {
+                if italic(value) {
                     s = s.union(Style::ITALIC)
                 }
+            } else if one_of(key, &["font", "font_desc"]) {
                 // Pango font descriptions, such as `font="Serif Bold Italic 12"`.
-                "font" | "font_desc" => {
-                    for word in value.split_whitespace() {
-                        match word {
-                            "bold" | "semi-bold" | "semibold" | "heavy" | "ultra-bold" => s = s.union(Style::BOLD),
-                            "italic" | "oblique" => s = s.union(Style::ITALIC),
-                            _ => (),
-                        }
+                for word in value.split_whitespace() {
+                    if one_of(word, &["bold", "semi-bold", "semibold", "heavy", "ultra-bold"]) {
+                        s = s.union(Style::BOLD)
+                    } else if italic(word) {
+                        s = s.union(Style::ITALIC)
                     }
                 }
-                "color" | "foreground" | "fgcolor" if !black(&value) => s = s.union(Style::MUTED),
-                _ => (),
+            } else if one_of(key, &["color", "foreground", "fgcolor"]) && !black(value) {
+                s = s.union(Style::MUTED)
             }
         };
         for (key, value) in &self.attrs {
             if key == "style" && value.contains(':') {
                 for declaration in value.split(';') {
                     if let Some((k, v)) = declaration.split_once(':') {
-                        apply(&k.trim().to_ascii_lowercase(), v);
+                        apply(k, v);
                     }
                 }
             } else {

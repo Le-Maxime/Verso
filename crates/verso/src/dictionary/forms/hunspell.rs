@@ -15,9 +15,11 @@ use verso_wordforms::{fold, is_word};
 /// listing.
 const MAX_ENTRIES: usize = 4096;
 /// Words from the start of the `.dic` stemmed after opening; a dictionary
-/// that stems none of them is reported as giving nothing.
-const SAMPLE_WORDS: usize = 100;
-/// Bytes of the `.dic` read for those words.
+/// that stems none of them is reported as giving nothing. Entries that
+/// aren't words (numbers, punctuation) don't count.
+const SAMPLE_WORDS: usize = 1000;
+/// Bytes of the `.dic` read for those words. Stemming stops at the first
+/// word that gives a stem, so only a broken dictionary stems them all.
 const SAMPLE_BYTES: u64 = 64 * 1024;
 
 /// One `.aff` file found in the folder, with the `.dic` of the same name
@@ -77,7 +79,8 @@ pub(super) fn discover(dir: &Path) -> Vec<(String, Vec<Found>)> {
                     continue;
                 }
                 let path = entry.path();
-                if path.is_dir() {
+                // As in StarDict discovery, a symlinked folder isn't followed.
+                if entry.file_type().is_ok_and(|t| t.is_dir()) {
                     next.push((path, relative.join(file_name)));
                 } else if let Some(name) = file_name.strip_suffix(".aff")
                     && !name.is_empty()
@@ -179,7 +182,7 @@ fn sample_words(dic: &Path, encoding: Encoding) -> std::io::Result<Vec<String>> 
             Encoding::Utf8 => String::from_utf8(word).ok(),
             Encoding::Latin1 => Some(word.iter().map(|&b| char::from(b)).collect()),
         };
-        if let Some(word) = word.filter(|w| !w.is_empty()) {
+        if let Some(word) = word.filter(|w| is_word(w)) {
             words.push(word);
             if words.len() == SAMPLE_WORDS {
                 break;

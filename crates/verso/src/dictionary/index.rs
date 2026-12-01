@@ -33,6 +33,8 @@ const KEY_VERSION: &[u8] = b"key-v2";
 /// A lookup that walks more records than this in one bucket is refused: a
 /// sound index holds a handful, so only crafted collisions get this long.
 const MAX_CHAIN: usize = 20_000;
+/// Entries one lookup returns for a word; more are dropped.
+const MAX_ENTRIES: usize = 128;
 /// How long an index build's temp file must sit untouched before another
 /// process's leftovers are swept: a build keeps writing it.
 const STALE_BUILD: std::time::Duration = std::time::Duration::from_secs(600);
@@ -42,8 +44,9 @@ type Entry = (String, u64, u32);
 /// the `.ifo` counts, which the cache fingerprint covers, so building and
 /// opening always agree.
 fn bucket_count(info: &Info) -> usize {
-    let entries = info.count as usize + info.syn_count as usize;
-    (entries / 2).next_power_of_two().clamp(MIN_BUCKETS, MAX_BUCKETS)
+    // In u64: on the Kindle's 32-bit usize two large counts would wrap.
+    let entries = u64::from(info.count) + u64::from(info.syn_count);
+    (entries / 2).clamp(MIN_BUCKETS as u64, MAX_BUCKETS as u64).next_power_of_two() as usize
 }
 fn header_len(buckets: usize) -> u64 {
     SIGNATURE + buckets as u64 * 8
@@ -288,7 +291,13 @@ fn cache_location(path: &Path, cache: &Path) -> Result<(PathBuf, String)> {
         if source.exists() {
             let meta = source.metadata()?;
             signature.update(meta.len().to_le_bytes());
-            signature.update(meta.modified()?.duration_since(std::time::UNIX_EPOCH)?.as_nanos().to_le_bytes());
+            // Signed, so a file dated before 1970 still opens; later dates
+            // hash as before.
+            let modified = match meta.modified()?.duration_since(std::time::UNIX_EPOCH) {
+                Ok(after) => after.as_nanos() as i128,
+                Err(before) => -(before.duration().as_nanos() as i128),
+            };
+            signature.update(modified.to_le_bytes());
         }
     }
     let fingerprint = format!("{:x}", signature.finalize());
@@ -560,7 +569,11 @@ impl Index {
                         entries.remove(i);
                     }
                     entries.push((entry_word.to_owned(), hdr.offset, hdr.size));
-                    ensure!(entries.len() <= 128, "Too many entries for this word");
+                    // Keep the first sources' entries rather than failing the
+                    // whole dictionary: the chain runs from the last source.
+                    if entries.len() > MAX_ENTRIES {
+                        entries.remove(0);
+                    }
                 }
                 Ok(hdr.next)
             })?;
@@ -688,6 +701,21 @@ mod tests {
         for query in ["apple", "Apple", "fruit", "tree", "coffee", "ежик", "ёж", "missing"] {
             assert_eq!(slab_idx.find(query, &|| true).unwrap(), disk_idx.find(query, &|| true).unwrap(), "{query}");
         }
+    }
+
+    #[test]
+    fn many_homographs_and_files_dated_before_1970_still_look_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let defs: Vec<String> = (0..MAX_ENTRIES + 2).map(|i| format!("{i:03}")).collect();
+        let words: Vec<_> = defs.iter().map(|d| ("word", d.as_str())).collect();
+        let (ifo, info, data_len) = write_fixture(dir.path(), &words, &[], false);
+        let old = std::time::UNIX_EPOCH - std::time::Duration::from_secs(86_400 * 365 * 10);
+        File::options().write(true).open(ifo.with_extension("dict")).unwrap().set_modified(old).unwrap();
+        let mut index = Index::open(&ifo, &dir.path().join("cache"), &info, || Ok(data_len), &|| true, &|| {}).unwrap();
+        let found = index.find("word", &|| true).unwrap();
+        // The first sources' entries, in source order.
+        assert_eq!(found.len(), MAX_ENTRIES);
+        assert_eq!((found[0].1, found[MAX_ENTRIES - 1].1), (0, (MAX_ENTRIES as u64 - 1) * 3));
     }
 
     #[test]

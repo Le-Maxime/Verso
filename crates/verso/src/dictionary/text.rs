@@ -1,6 +1,7 @@
 //! StarDict field framing. Markup never loads resources or executes scripts.
 use super::{Block, BlockKind, markup};
 use anyhow::{Context, Result, ensure};
+use std::borrow::Cow;
 
 pub fn definition(mut data: &[u8], sequence: &str) -> Result<Vec<Block>> {
     let mut output = Vec::new();
@@ -48,13 +49,22 @@ pub fn definition(mut data: &[u8], sequence: &str) -> Result<Vec<Block>> {
     markup::normalize(&mut output);
     Ok(output)
 }
-pub(super) fn entities(source: &str) -> String {
+/// Decodes character references. A `&` without a `;` before the next space,
+/// `<` or `&` (as in `AT&T`) stays as it is.
+pub(crate) fn entities(source: &str) -> Cow<'_, str> {
+    if !source.contains('&') {
+        return Cow::Borrowed(source);
+    }
     let mut out = String::with_capacity(source.len());
     let mut rest = source;
     while let Some(start) = rest.find('&') {
         out.push_str(&rest[..start]);
         rest = &rest[start..];
-        let end = rest.char_indices().take_while(|(i, _)| *i < 64).find_map(|(i, c)| (c == ';').then_some(i));
+        let end = rest
+            .char_indices()
+            .skip(1)
+            .take_while(|&(i, c)| i < 64 && !c.is_whitespace() && c != '<' && c != '&')
+            .find_map(|(i, c)| (c == ';').then_some(i));
         if let Some(end) = end {
             let entity = &rest[..=end];
             match quick_xml::escape::unescape(entity) {
@@ -68,7 +78,7 @@ pub(super) fn entities(source: &str) -> String {
         }
     }
     out.push_str(rest);
-    out
+    Cow::Owned(out)
 }
 
 #[cfg(test)]
@@ -81,6 +91,7 @@ mod tests {
     fn framing_entities_and_errors() -> Result<()> {
         assert_eq!(plain(b"<p>A &eacute; &amp; &#x416;</p><p>B<br>C</p><script>bad()</script>", "h")?, "A é & Ж\nB\nC");
         assert_eq!(plain(b"a\n\nb &lt;c&gt; &unknown;", "m")?, "a\n\nb <c> &unknown;");
+        assert_eq!(plain(b"AT&T &amp; 1 & 2&lt;", "m")?, "AT&T & 1 & 2<");
         assert_eq!(plain(b"mmeaning\0h<p>other</p>\0W\0\0\0\x02ab", "")?, "meaning\n\nother");
         assert_eq!(plain(b"phonetic\0meaning", "tm")?, "phonetic\n\nmeaning");
         assert_eq!(plain(b"\0\0\0\x02abword", "Wm")?, "word");

@@ -315,6 +315,13 @@ fn broken_hunspell_dictionaries_report_errors_and_reset_retries_them() {
     forms.reset();
     assert_eq!(lemmas(&mut forms, &["de"], "Häuser").unwrap(), ["Haus"]);
     assert_eq!(lemmas(&mut forms, &["fr"], "chevaux").unwrap(), ["cheval"]);
+    // A dictionary opens whose first hundred entries don't stem alone.
+    let parts: String =
+        (0..150u8).map(|n| format!("part{}{}/c\n", char::from(b'a' + n / 26), char::from(b'a' + n % 26))).collect();
+    write_hunspell(&h, "es_ES", "SET UTF-8\nONLYINCOMPOUND c\n", &format!("151\n{parts}casa\n"));
+    forms.reset();
+    forms.warm(&languages(&["es"]));
+    assert_eq!(forms.open_language(), Some("es"));
 }
 
 #[test]
