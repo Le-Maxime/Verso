@@ -23,6 +23,11 @@ pub(super) struct Selection {
     pub(super) can_move: bool,
 }
 impl Selection {
+    /// Carrying, the count and the bar's buttons, for `NormalVisual`.
+    pub(super) fn visual_state(&self) -> (bool, usize, [bool; 5]) {
+        let buttons = [&self.cancel, &self.paste, &self.move_items, &self.all, &self.delete];
+        (self.carrying, self.items.len(), buttons.map(Button::is_pressed))
+    }
     #[cfg(test)]
     pub(super) fn new_for_test(t: &Theme, screen: Rect) -> Self {
         Self::new(t, screen, Target::Book("0".into()))

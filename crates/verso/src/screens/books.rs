@@ -87,6 +87,30 @@ struct SearchSession {
     keyboard: Keyboard,
 }
 
+impl SearchSession {
+    /// Focus, keyboard and scope buttons, for `NormalVisual`.
+    fn visual_state(&self) -> (bool, bool, bool, bool, bool) {
+        let all = matches!(self.scope, Scope::All);
+        (self.field.focused, self.keyboard.visible, self.all.is_pressed(), self.current.is_pressed(), all)
+    }
+}
+
+/// What a touch on Home, Library or Search changed, compared before and
+/// after it (see `Books::normal_visual_state`).
+#[derive(PartialEq)]
+struct NormalVisual {
+    /// The top bar's and Library header's icon buttons, pressed.
+    header: [bool; 9],
+    browse: bool,
+    home: [bool; 6],
+    scanning: bool,
+    overlay: bool,
+    selection: Option<(bool, usize, [bool; 5])>,
+    search: Option<(bool, bool, bool, bool, bool)>,
+    pager: (usize, usize, bool, bool, bool),
+    grid: Option<usize>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Target {
     Book(String),
@@ -2623,62 +2647,32 @@ fn draw_cover(cx: &mut DrawCx, book: &Book, rect: Rect, store: &Store, cache: &m
     );
 }
 impl Books {
-    /// Snapshot of visible state on Home/Library/Search that `normal_gesture`
-    /// can change without calling `cx.refresh` or returning a stack action.
-    #[allow(clippy::type_complexity)]
-    fn normal_visual_state(
-        &self,
-    ) -> (
-        [bool; 18],
-        Option<(bool, usize, bool, bool, bool, bool, bool)>,
-        Option<(bool, bool, bool, bool, bool)>,
-        (usize, usize, bool, bool, bool),
-        Option<usize>,
-    ) {
-        (
-            [
-                self.settings_action.is_pressed(),
-                self.transfer_action.is_pressed(),
-                self.search_action.is_pressed(),
-                self.exit.is_pressed(),
-                self.rescan_action.is_pressed(),
-                self.home_action.is_pressed(),
-                self.new_folder.is_pressed(),
-                self.sort_button.is_pressed(),
-                self.browse_press.is_down(),
-                self.back.is_pressed(),
-                self.home_view.notice_press.is_down(),
-                self.home_view.library_card_press.is_down(),
-                self.home_view.stats_card_press.is_down(),
-                self.home_view.continue_press.is_down(),
-                self.home_view.transfer.is_pressed(),
-                self.home_view.folders.is_pressed(),
-                self.scanning,
-                self.overlay_open(),
-            ],
-            self.selection.as_ref().map(|s| {
-                (
-                    s.carrying,
-                    s.items.len(),
-                    s.cancel.is_pressed(),
-                    s.paste.is_pressed(),
-                    s.move_items.is_pressed(),
-                    s.all.is_pressed(),
-                    s.delete.is_pressed(),
-                )
-            }),
-            self.search.as_ref().map(|s| {
-                (
-                    s.field.focused,
-                    s.keyboard.visible,
-                    s.all.is_pressed(),
-                    s.current.is_pressed(),
-                    matches!(s.scope, Scope::All),
-                )
-            }),
-            self.pager.visual_state(),
-            self.grid.pressed(),
-        )
+    /// What `normal_gesture` can change on Home, Library or Search without
+    /// calling `cx.refresh` or returning a stack action. Each part's owner
+    /// lists its own presses, next to the widgets it adds.
+    fn normal_visual_state(&self) -> NormalVisual {
+        let header = [
+            &self.settings_action,
+            &self.transfer_action,
+            &self.search_action,
+            &self.exit,
+            &self.rescan_action,
+            &self.home_action,
+            &self.new_folder,
+            &self.sort_button,
+            &self.back,
+        ];
+        NormalVisual {
+            header: header.map(IconButton::is_pressed),
+            browse: self.browse_press.is_down(),
+            home: self.home_view.visual_state(),
+            scanning: self.scanning,
+            overlay: self.overlay_open(),
+            selection: self.selection.as_ref().map(Selection::visual_state),
+            search: self.search.as_ref().map(SearchSession::visual_state),
+            pager: self.pager.visual_state(),
+            grid: self.grid.pressed(),
+        }
     }
 
     /// What the settings screens opened from here need.

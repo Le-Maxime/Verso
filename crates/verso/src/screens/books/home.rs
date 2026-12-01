@@ -33,6 +33,17 @@ pub(super) struct HomeView {
     pub notice_press: Press,
 }
 impl HomeView {
+    /// Its cards, notice and buttons, pressed, for `NormalVisual`.
+    pub fn visual_state(&self) -> [bool; 6] {
+        [
+            self.notice_press.is_down(),
+            self.library_card_press.is_down(),
+            self.stats_card_press.is_down(),
+            self.continue_press.is_down(),
+            self.transfer.is_pressed(),
+            self.folders.is_pressed(),
+        ]
+    }
     pub fn new() -> Self {
         Self {
             continue_id: None,
