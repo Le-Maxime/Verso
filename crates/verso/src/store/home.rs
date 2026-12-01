@@ -175,6 +175,30 @@ impl Store {
     pub(super) fn update_home_after_save(&self, id: &str, state: &BookState) -> Result<()> {
         let _guard = SUMMARY_WRITE.lock().unwrap();
         self.update_opened_after_save(id, state);
+        let selected = self.selected_home.lock().unwrap();
+        self.update_home_locked([(id, state)], selected.as_ref().filter(|book| book.id == id))
+    }
+
+    /// Many books' saved states (marking a folder finished): the entries of
+    /// those Home shows, in one write.
+    pub(super) fn update_shown_after_saves(&self, saved: &[(String, BookState)]) -> Result<()> {
+        if saved.is_empty() {
+            return Ok(());
+        }
+        let _guard = SUMMARY_WRITE.lock().unwrap();
+        for (id, state) in saved {
+            self.update_opened_after_save(id, state);
+        }
+        self.update_home_locked(saved.iter().map(|(id, state)| (id.as_str(), state)), None)
+    }
+
+    /// Replaces the entries of the books saved that Home shows, or adds
+    /// `staged`, the book opened, when it is among them.
+    fn update_home_locked<'a>(
+        &self,
+        saved: impl IntoIterator<Item = (&'a str, &'a BookState)>,
+        staged: Option<&Book>,
+    ) -> Result<()> {
         let existing = self.home_summary();
         let (complete, counts, mut books) = match &existing {
             Some(summary) => (
@@ -184,16 +208,20 @@ impl Store {
             ),
             None => (false, (0, 0, 0), Vec::new()),
         };
-        let selected = self.selected_home.lock().unwrap();
-        let source = selected
-            .as_ref()
-            .filter(|book| book.id == id)
-            .or_else(|| books.iter().find(|entry| entry.book.id == id).map(|entry| &entry.book));
-        let Some(book) = source else { return Ok(()) };
-        let entry = Entry::new(book, state);
-        drop(selected);
-        books.retain(|entry| entry.book.id != id);
-        books.push(entry);
+        let mut changed = false;
+        for (id, state) in saved {
+            let source = staged
+                .filter(|book| book.id == id)
+                .or_else(|| books.iter().find(|entry| entry.book.id == id).map(|entry| &entry.book));
+            let Some(book) = source else { continue };
+            let entry = Entry::new(book, state);
+            books.retain(|entry| entry.book.id != id);
+            books.push(entry);
+            changed = true;
+        }
+        if !changed {
+            return Ok(());
+        }
         let mut summary = Summary::select(books);
         summary.complete = complete;
         summary.set_library_counts(counts);
@@ -309,6 +337,29 @@ mod tests {
         assert_eq!(store.home_summary().unwrap().resume().unwrap().status.progress, 1300);
         assert!(store.home_summary().unwrap().complete);
         std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn marking_books_finished_syncs_their_states_once_and_updates_those_home_shows() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let index = LibraryIndex { books: (0..3).map(book).collect(), ..Default::default() };
+        let ids: Vec<String> = index.books.iter().map(|b| b.id.clone()).collect();
+        for (at, id) in ids.iter().enumerate() {
+            let state =
+                BookState { position: Position("anchor".into()), last_opened: at as u64 + 1, ..Default::default() };
+            store.save_book(id, &state)?;
+        }
+        store.rebuild_home_summary(&index)?;
+        let before = crate::store::batch_sync_count();
+        let (changed, error) = store.set_finished(&ids, true, &|_| None);
+        assert_eq!((changed.len(), error.is_none()), (3, true));
+        assert_eq!(crate::store::batch_sync_count(), before + 1, "one data sync for the three");
+        assert!(ids.iter().all(|id| store.book(id).finished));
+        let summary = store.home_summary().unwrap();
+        assert_eq!(summary.books.len(), 3);
+        assert!(summary.books.iter().all(|e| e.status.finished));
         Ok(())
     }
 

@@ -254,6 +254,8 @@ pub struct Recorder {
     root: PathBuf,
     book_id: String,
     title: Option<Title>,
+    /// `title` is in `books.json`: checkpoints don't read it again.
+    named: bool,
     applied: HashMap<u64, Applied>,
     /// The years last written, kept for `write_derived` until it runs.
     written: Option<BTreeMap<i32, Year>>,
@@ -266,6 +268,7 @@ impl Recorder {
             root,
             book_id,
             title: None,
+            named: false,
             applied: HashMap::new(),
             written: None,
             zone: crate::clock::utc_offset,
@@ -274,6 +277,7 @@ impl Recorder {
     }
     pub fn set_title(&mut self, title: Title) {
         self.title = Some(title);
+        self.named = false;
     }
     pub fn title(&self) -> Option<&Title> {
         self.title.as_ref()
@@ -401,8 +405,9 @@ impl Recorder {
     /// Still due after a failure, to try again on the next idle.
     pub fn write_derived(&mut self) -> Result<()> {
         let Some(written) = &self.written else { return Ok(()) };
-        if let Some(title) = &self.title {
+        if let Some(title) = self.title.as_ref().filter(|_| !self.named) {
             update_books(&self.root, |books| name(books.books.entry(self.book_id.clone()).or_default(), title))?;
+            self.named = true;
         }
         let now = (self.now)();
         let Some(today) = Day::at(now, self.zone) else {
@@ -496,7 +501,13 @@ mod tests {
         // A checkpoint, then the same sitting grown, twice (a retry).
         record(&mut r, &mut stats, &[sitting(0, "2026-11-24", 3600, 4200, 600)]);
         record(&mut r, &mut stats, &[sitting(0, "2026-11-24", 3600, 4500, 900)]);
+        // Named once: the next checkpoints don't read books.json again.
+        assert_eq!(read_books(root).books["book"].title, "Emma");
+        let books = root.join("stats").join("books.json");
+        let named = std::fs::read(&books).unwrap();
+        std::fs::write(&books, b"{unreadable").unwrap();
         record(&mut r, &mut stats, &[sitting(0, "2026-11-24", 3600, 4500, 900)]);
+        std::fs::write(&books, named).unwrap();
         assert_eq!(sessions(root, 2026), [(1, "2026-11-24".into(), 3600, 4500, 900)]);
         assert_eq!((stats.read_secs, stats.read_pages, stats.sessions, stats.days_read), (900, 30, 1, 1));
         // Reopened (or relaid out) four minutes later: the same session.

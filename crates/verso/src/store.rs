@@ -685,6 +685,7 @@ impl Store {
         title: &dyn Fn(&str) -> Option<crate::stats::Title>,
     ) -> (Vec<(String, BookState)>, Option<anyhow::Error>) {
         let mut changed = Vec::new();
+        let mut files = Vec::new();
         let mut finishes = Vec::new();
         let mut error = None;
         let now = crate::update::unix_now();
@@ -700,28 +701,32 @@ impl Store {
             if !state.mark_finished(finished, now) {
                 continue;
             }
-            if let Err(e) = atomic(&self.book_path(id), &state) {
-                error = Some(e);
-                break;
+            match serde_json::to_vec(&state) {
+                Ok(bytes) => files.push((format!("{id}.json"), bytes)),
+                Err(e) => {
+                    error = Some(e.into());
+                    break;
+                }
             }
-            finishes.extend(
+            finishes.push(
                 crate::stats::store::Finish::between(id, &old, &state, crate::clock::utc_offset)
                     .map(|f| (f, title(id))),
             );
             changed.push((id.clone(), state));
         }
-        self.record_finished(&finishes);
+        // One data sync for them all; a failure keeps those renamed before it.
+        let (written, failed) = atomic_batch(&self.root.join("books"), &files);
+        if let Some((_, e)) = failed {
+            error = Some(e);
+        }
+        changed.truncate(written);
+        finishes.truncate(written);
+        self.record_finished(&finishes.into_iter().flatten().collect::<Vec<_>>());
         if !changed.is_empty() {
             self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         }
-        let shown: std::collections::HashSet<String> = self
-            .home_summary()
-            .map(|summary| summary.books.iter().map(|entry| entry.book.id.clone()).collect())
-            .unwrap_or_default();
-        for (id, state) in changed.iter().filter(|(id, _)| shown.contains(id)) {
-            if let Err(e) = self.update_home_after_save(id, state) {
-                log::warn!("updating Home summary: {e:#}");
-            }
+        if let Err(e) = self.update_shown_after_saves(&changed) {
+            log::warn!("updating Home summary: {e:#}");
         }
         (changed, error)
     }
