@@ -338,6 +338,11 @@ pub fn plan(tiles: &Tiles, bounds: Rect, hints: &[Update], default: RefreshMode,
             updates.push(u);
         }
     }
+    // Forced refreshes that overlap or touch (a drag's `Fast` debt cleaned up
+    // on lift) or a changed area of their mode go out as one refresh.
+    let mut rects: Vec<(Rect, RefreshMode)> = updates.iter().map(|u| (u.rect, u.mode)).collect();
+    merge_touching(&mut rects);
+    let mut updates: Vec<Update> = rects.into_iter().map(|(rect, mode)| Update { rect, mode }).collect();
     // Send non-flashing updates before flashing ones so Display::present never
     // blocks on a flash it just started in the same frame.
     updates.sort_by_key(|u| u.mode >= RefreshMode::Clean);
@@ -349,24 +354,34 @@ fn tile_mode(tile: Rect, hints: &[Update], default: RefreshMode) -> RefreshMode 
     hints.iter().filter(|h| h.rect.intersect(&tile).is_some()).map(|h| h.mode).max().unwrap_or(default)
 }
 
-/// Merges same-mode rectangles that overlap or touch into their bounding
-/// box. Fewer, larger refreshes are cheaper on e-ink than many small ones.
+/// Merges same-mode rectangles that overlap or share an edge into their
+/// bounding box. Fewer, larger refreshes are cheaper on e-ink than many
+/// small ones, but rectangles meeting only at a corner stay apart: their box
+/// would be mostly unchanged pixels.
 fn merge_touching(rects: &mut Vec<(Rect, RefreshMode)>) {
-    loop {
-        let mut merged = false;
-        'outer: for i in 0..rects.len() {
-            for j in i + 1..rects.len() {
+    let touch = |a: &Rect, b: &Rect| {
+        let (x, y) = (a.x <= b.right() && b.x <= a.right(), a.y <= b.bottom() && b.y <= a.bottom());
+        x && y && (a.x < b.right() && b.x < a.right() || a.y < b.bottom() && b.y < a.bottom())
+    };
+    let mut merged = true;
+    while merged {
+        merged = false;
+        let mut i = 0;
+        while i < rects.len() {
+            // A grown rectangle may now touch ones already passed: look again.
+            let mut j = i + 1;
+            while j < rects.len() {
                 let ((a, ma), (b, mb)) = (rects[i], rects[j]);
-                if ma == mb && a.inset(-1).intersect(&b).is_some() {
+                if ma == mb && touch(&a, &b) {
                     rects[i].0 = a.union(&b);
                     rects.swap_remove(j);
                     merged = true;
-                    break 'outer;
+                    j = i + 1;
+                } else {
+                    j += 1;
                 }
             }
-        }
-        if !merged {
-            return;
+            i += 1;
         }
     }
 }
@@ -594,6 +609,12 @@ mod tests {
         canvas.fill_rect(Rect::new(100, 60, 4, 4), 0);
         let updates = plan(&diff.changed(&canvas), bounds(), &[], Ui, &[]);
         assert_eq!(updates.len(), 2);
+        // Tiles meeting only at a corner aren't merged into their box.
+        let (mut canvas, mut diff) = setup();
+        canvas.fill_rect(Rect::new(0, 0, 4, 4), 0);
+        canvas.fill_rect(Rect::new(16, 16, 4, 4), 0);
+        let updates = plan(&diff.changed(&canvas), bounds(), &[], Ui, &[]);
+        assert_eq!(updates.len(), 2);
     }
 
     #[test]
@@ -631,6 +652,11 @@ mod tests {
         let clean = Canvas::new(W, H);
         let forced = [Update { rect: Rect::new(0, 0, 10, 10), mode: Ui }];
         assert_eq!(plan(&diff.changed(&clean), bounds(), &[], Ui, &forced), forced.to_vec());
+        // Overlapping ones (a slider thumb's debt along a drag) go out as one.
+        let forced = [Rect::new(0, 0, 20, 10), Rect::new(12, 0, 20, 10), Rect::new(24, 0, 20, 10)]
+            .map(|rect| Update { rect, mode: Ui });
+        let one = vec![Update { rect: Rect::new(0, 0, 44, 10), mode: Ui }];
+        assert_eq!(plan(&diff.changed(&clean), bounds(), &[], Ui, &forced), one);
     }
 
     #[test]

@@ -581,11 +581,14 @@ impl App {
     }
 
     /// `Fast` updates leave debt that gets a `Ui` pass once the finger lifts.
+    /// Overlapping debt (a dragged slider thumb) is kept as one area.
     fn remember_fast_debt(&mut self, updates: &[Update]) {
         for u in updates.iter().filter(|u| u.mode == RefreshMode::Fast) {
-            if !self.fast_debt.iter().any(|d| d.union(&u.rect) == *d) {
-                self.fast_debt.push(u.rect);
+            let mut rect = u.rect;
+            while let Some(i) = self.fast_debt.iter().position(|d| d.intersect(&rect).is_some()) {
+                rect = rect.union(&self.fast_debt.swap_remove(i));
             }
+            self.fast_debt.push(rect);
         }
     }
 
