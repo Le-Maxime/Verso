@@ -54,6 +54,8 @@ LAYOUTS = {
         'margins': {'sides': 2, 'top': 20, 'bottom': 2},
     },
     'off': {'top': bar(False), 'bottom': bar(False), 'progress': 'off'},
+    # Without chapter marks the line's strip is only the line.
+    'no-marks': {'chapter_marks': False},
     # The line alone: the old way (a bar with empty slots), and in its own strip.
     'empty-bar': {'top': bar(False), 'bottom': bar(True), 'progress': 'bottom', 'standalone_line': True},
     'line-bottom': {'top': bar(False), 'bottom': bar(False), 'progress': 'bottom', 'standalone_line': True},

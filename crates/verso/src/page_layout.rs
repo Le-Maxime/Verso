@@ -7,9 +7,11 @@ use serde::{Deserialize, Serialize};
 /// Height of a bar, in millimetres: one caption line with little air, so
 /// the bar takes as few text lines as it can.
 pub const BAR_MM: f32 = 3.0;
-/// Height of a progress line's strip: the line and its chapter ticks. It
-/// sits between the text and its bar, or alone when the bar is off.
+/// Height of a progress line's strip with chapter marks: the line and its
+/// ticks. It sits between the text and its bar, or alone when the bar is off.
 pub const TICK_MM: f32 = 1.2;
+/// The progress line's thickness, and its strip without chapter marks.
+pub const LINE_MM: f32 = 0.5;
 /// Margin range, in millimetres.
 pub const MIN_MARGIN_MM: u32 = 2;
 pub const MAX_MARGIN_MM: u32 = 20;
@@ -130,7 +132,7 @@ pub enum ProgressLine {
 
 /// White space between the screen edge and the text when that side has
 /// neither a bar nor a progress line, in whole millimetres. An enabled bar
-/// adds `BAR_MM`; a progress line adds `TICK_MM`.
+/// adds `BAR_MM`; a progress line adds `TICK_MM` with chapter marks, else `LINE_MM`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Margins {
@@ -163,13 +165,19 @@ pub struct PageGeometry {
 struct Band {
     bar: bool,
     line: bool,
+    /// Chapter marks on a line that is on this side.
+    marks: bool,
 }
 impl Band {
     fn bar_mm(self) -> f32 {
         if self.bar { BAR_MM } else { 0.0 }
     }
     fn line_mm(self) -> f32 {
-        if self.line { TICK_MM } else { 0.0 }
+        match (self.line, self.marks) {
+            (false, _) => 0.0,
+            (true, true) => TICK_MM,
+            (true, false) => LINE_MM,
+        }
     }
 }
 
@@ -202,8 +210,8 @@ impl PageLayout {
     }
 
     /// True when going from `other` to this layout moves the text: margins,
-    /// bar toggles and the progress line's side do; slot contents and
-    /// chapter marks don't.
+    /// bar toggles, the progress line's side and its chapter marks do; slot
+    /// contents don't.
     pub fn moves_text(&self, other: &PageLayout) -> bool {
         self.margins != other.margins
             || self.band(ProgressLine::Top) != other.band(ProgressLine::Top)
@@ -213,7 +221,8 @@ impl PageLayout {
     /// What the `Top` or `Bottom` side holds besides its margin.
     fn band(&self, side: ProgressLine) -> Band {
         let bar = if side == ProgressLine::Top { &self.top } else { &self.bottom };
-        Band { bar: bar.on, line: self.progress == side }
+        let line = self.progress == side;
+        Band { bar: bar.on, line, marks: line && self.chapter_marks }
     }
 
     pub fn normalize(&mut self) {
@@ -280,6 +289,12 @@ mod tests {
         let line = Rect::new(mm(4.0), 1696 - mm(5.2), column, mm(5.2) - mm(4.0));
         assert_eq!(g.progress_line, Some(line), "the line sits between the text and its bar");
         assert_eq!(g.bottom, mm(6.2));
+        // Without chapter marks the strip is just the line.
+        layout.chapter_marks = false;
+        let g = layout.geometry(1272, 1696, 300.0, 42);
+        assert_eq!(g.progress_line.map(|r| (r.y, r.bottom())), Some((1696 - mm(4.5), 1696 - mm(4.0))));
+        assert_eq!(g.bottom, mm(5.5));
+        layout.chapter_marks = true;
         // With its bar off, the line keeps a strip of its own, split by the margin like a bar.
         layout.bottom.on = false;
         let g = layout.geometry(1272, 1696, 300.0, 42);
@@ -329,8 +344,11 @@ mod tests {
         let mut slots = base.clone();
         slots.top.slots = [None, Some(BarItem::Battery), None];
         slots.bottom.slots[1] = Some(BarItem::PageTotal);
-        slots.chapter_marks = false;
-        assert!(!slots.moves_text(&base), "slot contents and marks keep the layout");
+        assert!(!slots.moves_text(&base), "slot contents keep the layout");
+        let no_marks = PageLayout { chapter_marks: false, ..base.clone() };
+        assert!(no_marks.moves_text(&base), "ticks need a taller strip");
+        let off = PageLayout { progress: ProgressLine::Off, ..base.clone() };
+        assert!(!off.moves_text(&PageLayout { chapter_marks: false, ..off.clone() }), "marks without a line");
         let mut bar = base.clone();
         bar.top.on = true;
         assert!(bar.moves_text(&base));

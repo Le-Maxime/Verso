@@ -2,15 +2,13 @@
 //! same bars in miniature for the Page layout sketch.
 use crate::geom::Rect;
 use crate::gfx::{HAlign, TextStyle};
-use crate::page_layout::{Bar, PageGeometry, PageLayout, ProgressLine, TICK_MM};
+use crate::page_layout::{Bar, LINE_MM, PageGeometry, PageLayout, ProgressLine, TICK_MM};
 use crate::reader::bars::{BarData, ItemText, Need, fit};
 use crate::ui::theme::{INK2, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 
 /// Space kept between items in a bar.
 const GAP_MM: f32 = 3.0;
-/// The progress line; its chapter ticks are `TICK_MM` long.
-const LINE_MM: f32 = 0.5;
 
 /// Sizes for drawing a bar: the page's own, or the sketch's smaller ones.
 #[derive(Clone, Copy, Debug)]
@@ -181,11 +179,13 @@ mod tests {
         // A tick at the second chapter (page 10 of 20) fills the strip.
         let tick_y = (strip.bottom() - 1) as usize;
         assert_eq!(pixels[tick_y * 600 + (strip.x + strip.w / 2) as usize], INK2);
-        // Without chapter marks the line is plain.
+        // Without chapter marks the line is plain and its strip only the line.
         layout.chapter_marks = false;
-        let (plain, _) = render(&layout, "One");
-        assert_eq!(plain[tick_y * 600 + (strip.x + strip.w / 2) as usize], PAPER);
-        assert_eq!(plain[strip.y as usize * 600 + (strip.x + strip.w / 8) as usize], INK2);
+        let (plain, g) = render(&layout, "One");
+        let strip = g.progress_line.unwrap();
+        assert_eq!(strip.bottom(), g.bottom_bar.unwrap().y);
+        assert!((strip.y..strip.bottom()).all(|y| plain[y as usize * 600 + (strip.x + strip.w / 8) as usize] == INK2));
+        assert_eq!(ink(&plain, strip), strip.w as usize * strip.h as usize, "no ticks, just the line");
     }
 
     /// Draws only a battery item in the bottom bar's right slot at 300 dpi.
