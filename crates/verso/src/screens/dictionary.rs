@@ -1,8 +1,10 @@
 //! Lookup is an overlay over the unchanged cached book page: a card with
 //! three tabs. This file holds the card and its Dictionary tab; `tabs.rs`
 //! holds the online ones (`wikipedia.rs` and `translate.rs`), `pickers.rs`
-//! what they choose with and `passage_bar.rs` the bar beside a passage.
+//! what they choose with, `picker.rs` the dictionary picker and
+//! `passage_bar.rs` the bar beside a passage.
 mod passage_bar;
+mod picker;
 mod pickers;
 mod tabs;
 mod translate;
@@ -33,6 +35,7 @@ use crate::{
         widgets::{Button, ButtonKind, IconButton, Keyboard, List, ListEvent, Pager, Row, Sheet, TextField},
     },
 };
+use picker::{DictionaryPicker, PickerEvent};
 use pickers::{Chooser, Chosen, DropDown};
 use std::rc::Rc;
 use tabs::{Replies, too_long};
@@ -234,16 +237,6 @@ enum Choosing {
     Provider,
 }
 
-struct Picker {
-    sets: bool,
-    list: List,
-    pager: Pager,
-    set: Button,
-    back: Button,
-    manage: Button,
-    status: Rect,
-}
-
 pub struct Lookup {
     screen: Rect,
     /// Where the looked-up text is on the book page: the card stands away
@@ -276,7 +269,7 @@ pub struct Lookup {
     tabs: Tabs,
     /// The page each tab showed when it was last left.
     tab_pages: [usize; 3],
-    picker: Option<Picker>,
+    picker: Option<DictionaryPicker>,
     chooser: Option<(Choosing, Chooser)>,
     /// What the body lists instead of text, paged by `pager`: Wikipedia's
     /// matches, or the languages to translate into while none is chosen.
@@ -744,17 +737,7 @@ impl Lookup {
             chooser.place(area, t);
         }
         if let Some(p) = &mut self.picker {
-            let area = Rect::new(c.x, header_bottom + gap, c.w, frame.bottom() - t.mm(2.4) - header_bottom - gap);
-            let gap = t.mm(2.0);
-            let footer = Rect::new(area.x, area.bottom() - t.target, area.w, t.target);
-            let back_w = t.mm(17.0);
-            p.back.place(Rect::new(area.x, footer.y, back_w, footer.h), t);
-            p.manage.place(Rect::new(area.x + back_w + gap, footer.y, area.w - back_w - gap, footer.h), t);
-            p.pager.place(Rect::new(area.x, footer.y - t.target - gap, area.w, t.target), t);
-            p.status = Rect::new(area.x, p.pager.rect().y - t.mm(6.5), area.w, t.mm(6.5));
-            p.set.place(Rect::new(area.x, area.y, area.w, t.target), t);
-            let list_y = area.y + t.target + gap;
-            p.list.place(Rect::new(area.x, list_y, area.w, p.status.y - list_y), t.row2, 0);
+            p.place(Rect::new(c.x, header_bottom + gap, c.w, frame.bottom() - t.mm(2.4) - header_bottom - gap), t);
         }
     }
     /// Wikipedia's matches, or the first choice of a language to translate
@@ -1252,25 +1235,14 @@ impl Lookup {
         parts.join(" · ")
     }
     fn open_picker(&mut self, t: &Theme) {
-        let button = |label| Button::new(label, ButtonKind::Secondary);
-        self.picker = Some(Picker {
-            sets: false,
-            list: List::new(vec![]),
-            pager: Pager::new(1),
-            set: button(""),
-            back: button("Back"),
-            manage: button("Manage dictionaries"),
-            status: Rect::default(),
-        });
+        self.picker = Some(DictionaryPicker::new());
         self.refresh_picker(t);
         self.place(t);
         self.refresh_picker(t);
     }
     fn refresh_picker(&mut self, _t: &Theme) {
-        if self.picker.is_none() {
-            return;
-        }
-        let rows = if self.picker.as_ref().is_some_and(|p| p.sets) {
+        let Some(sets) = self.picker.as_ref().map(|p| p.sets) else { return };
+        let rows = if sets {
             self.sets
                 .iter()
                 .map(|s| {
@@ -1306,11 +1278,7 @@ impl Lookup {
         };
         let set_name = self.sets.iter().find(|s| s.id == self.active_set).map_or("Default", |s| s.name.as_str());
         if let Some(p) = &mut self.picker {
-            p.set.label =
-                if p.sets { "Choose a set for this book".into() } else { format!("Set: {set_name} · Change") };
-            p.list.rows = rows;
-            p.pager.set(p.list.page, p.list.paging().pages());
-            p.list.page = p.pager.page;
+            p.set_rows(rows, set_name);
         }
     }
     pub fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
@@ -1408,40 +1376,21 @@ impl Lookup {
             };
         }
         if let Some(p) = &mut self.picker {
-            if p.manage.on_gesture(g) {
-                return Some(self.manage_event());
-            }
-            if p.back.on_gesture(g) {
-                if p.sets {
-                    p.sets = false;
-                    p.list.page = 0;
-                    self.refresh_picker(t);
-                } else {
-                    self.picker = None;
-                }
-                return None;
-            }
-            if p.set.on_gesture(g) {
-                p.sets = !p.sets;
-                p.list.page = 0;
-                self.refresh_picker(t);
-                return None;
-            }
-            p.pager.on_gesture(g);
-            if let Gesture::Swipe { dir, .. } = g {
-                p.pager.on_swipe(*dir);
-            }
-            p.list.page = p.pager.page;
-            if let Some(ListEvent::Tapped(index)) = p.list.on_gesture(g) {
-                if p.sets {
+            match p.on_gesture(g)? {
+                PickerEvent::Manage => return Some(self.manage_event()),
+                PickerEvent::Close => self.picker = None,
+                PickerEvent::Rows => self.refresh_picker(t),
+                PickerEvent::Set(index) => {
                     let id = self.sets[index].id.clone();
                     self.selection.book_set = Some(id.clone());
                     self.picker = None;
                     self.repeat(false);
                     return Some(LookupEvent::Set(id));
                 }
-                self.choose(index);
-                self.picker = None;
+                PickerEvent::Match(index) => {
+                    self.choose(index);
+                    self.picker = None;
+                }
             }
             return None;
         }
@@ -1801,12 +1750,7 @@ impl Lookup {
         }
         let rule = |cx: &mut DrawCx, y: i32, r: Rect| cx.fill(Rect::new(r.x, y, r.w, t.hairline), LINE);
         if let Some(p) = &mut self.picker {
-            p.set.draw(cx);
-            p.list.draw(cx);
-            p.pager.draw(cx);
-            p.back.draw(cx);
-            p.manage.draw(cx);
-            cx.line(&status, t.small.gray(INK2), p.status, HAlign::Left);
+            p.draw(cx, &status);
             return;
         }
         if let Some((_, chooser)) = &mut self.chooser {

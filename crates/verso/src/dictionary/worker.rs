@@ -659,6 +659,87 @@ impl Inner {
     }
 }
 
+/// The worker thread's commands that do more than a line or two.
+impl Inner {
+    fn folders_changed(&self) -> bool {
+        self.folders_seen != self.store.dictionary_folder_revision.load(Ordering::Relaxed)
+    }
+    /// Discovers again unless the catalog is fresh and `rescan` isn't asked;
+    /// `false` when that discovery was cancelled.
+    fn ensure_catalog(&mut self, rescan: bool, current: &impl Fn() -> bool) -> bool {
+        (self.fresh && !rescan && !self.folders_changed()) || self.discover(current)
+    }
+    /// Shows another of the session's matches.
+    fn open(&mut self, request: &Request, dictionary: String, current: &impl Fn() -> bool) {
+        let session = request.mailbox.session.lock().unwrap().clone();
+        let Some(session) = session.filter(|s| current() && s.revision == request.revision) else { return };
+        let Some(matched) = session.matches.iter().find(|m| m.dictionary == dictionary) else { return };
+        self.apply_set(&session.active_set);
+        let state = match self.render_match(matched, &session.query, current) {
+            Ok(state) => {
+                self.clear_error(&dictionary);
+                state
+            }
+            Err(error) if current() => {
+                self.read_error(&dictionary, &session.query, &session.form_languages, error);
+                State::Error(UNREADABLE.into())
+            }
+            Err(_) => return,
+        };
+        let mut reply = self.reply(request.id, Some(dictionary), Some(state));
+        reply.matches = session.matches;
+        publish(request, reply, current);
+    }
+    /// Edits survive closing the requesting screen, so Forget's own check
+    /// runs to the end unless `alive` says the service stops.
+    fn edit(&mut self, request: &Request, edit: Edit, alive: &impl Fn() -> bool, current: &impl Fn() -> bool) {
+        let set = edit.set().to_owned();
+        if matches!(edit, Edit::Forget { .. }) && !self.ensure_catalog(false, alive) {
+            return;
+        }
+        let error = if let Edit::Forget { dictionary, .. } = &edit
+            && self.catalog.dictionaries.iter().any(|d| d.id == *dictionary)
+        {
+            Some("Only a missing dictionary can be forgotten. Rescan first.".into())
+        } else {
+            self.edit_preferences(edit).err().map(|e| e.to_string())
+        };
+        // Only a fresh catalog is published. The edit itself is already
+        // applied and saved, even if this is cancelled.
+        if current() && !self.ensure_catalog(false, current) {
+            return;
+        }
+        // Reply with the edited set (Default after a deletion).
+        self.apply_set(&set);
+        let mut reply = self.catalog_reply(request.id);
+        reply.change_error = error;
+        publish(request, reply, current);
+    }
+    /// Reopens a dictionary that failed and repeats what failed in it.
+    fn retry(&mut self, request: &Request, set: &str, dictionary: &str, current: &impl Fn() -> bool) {
+        if !self.ensure_catalog(false, current) {
+            return;
+        }
+        self.close(dictionary);
+        let cache = self.store.dictionary_cache();
+        if let Some(d) = self.catalog.dictionaries.iter_mut().find(|d| d.id == dictionary) {
+            let result = retry_read(d, &cache, self.failed_queries.get(dictionary), &mut self.word_forms, current);
+            if !current() {
+                return;
+            }
+            d.error = result.err().map(|e| format!("{e:#}"));
+            if d.error.is_none() {
+                self.failed_queries.remove(dictionary);
+                if let Ok(info) = super::Info::read(&d.path) {
+                    d.name = info.name;
+                }
+            }
+        }
+        self.apply_set(set);
+        publish(request, self.catalog_reply(request.id), current);
+    }
+}
+
 impl Service {
     pub(crate) fn new(store: Store) -> Self {
         let (tx, commands) = mpsc::channel();
@@ -700,42 +781,18 @@ impl Service {
                     // service) cancels; other clients' edits are queued in order.
                     let alive = || !stopping.load(Ordering::Relaxed);
                     let is_current = |r: &Request| alive() && r.mailbox.latest.load(Ordering::Relaxed) == r.id;
-                    let folders_changed = |inner: &Inner| {
-                        inner.folders_seen != inner.store.dictionary_folder_revision.load(Ordering::Relaxed)
-                    };
+                    let unchanged = |r: &Request| generation.load(Ordering::Relaxed) == r.revision;
                     match command {
                         Command::Stop => break,
                         Command::Open { request, dictionary } => {
-                            let current =
-                                || is_current(&request) && generation.load(Ordering::Relaxed) == request.revision;
-                            let session = request.mailbox.session.lock().unwrap().clone();
-                            if let Some(session) = session.filter(|s| current() && s.revision == request.revision)
-                                && let Some(matched) = session.matches.iter().find(|m| m.dictionary == dictionary)
-                            {
-                                inner.apply_set(&session.active_set);
-                                let state = match inner.render_match(matched, &session.query, &current) {
-                                    Ok(state) => {
-                                        inner.clear_error(&dictionary);
-                                        state
-                                    }
-                                    Err(error) if current() => {
-                                        inner.read_error(&dictionary, &session.query, &session.form_languages, error);
-                                        State::Error(UNREADABLE.into())
-                                    }
-                                    Err(_) => continue,
-                                };
-                                let mut reply = inner.reply(request.id, Some(dictionary), Some(state));
-                                reply.matches = session.matches;
-                                publish(&request, reply, &current);
-                            }
+                            inner.open(&request, dictionary, &|| is_current(&request) && unchanged(&request));
                         }
                         // Any command sent after it moves the send count on and stops it.
                         Command::Prepare { ticket, selection } => {
                             let current = || alive() && sent_seen.load(Ordering::Relaxed) == ticket;
-                            if (!inner.fresh || folders_changed(&inner)) && !inner.discover(&current) {
-                                continue;
+                            if inner.ensure_catalog(false, &current) {
+                                inner.prepare(&selection, &current);
                             }
-                            inner.prepare(&selection, &current);
                         }
                         // A client that looked words up closed (the reader):
                         // free the Hunspell dictionary.
@@ -760,76 +817,19 @@ impl Service {
                             }
                             let _ = done.send(inner.save_error.clone().map_or(Ok(()), Err));
                         }
-                        Command::Edit { request, edit } => {
-                            // Edits survive closing the requesting screen, so
-                            // Forget's own check runs to the end unless stopping.
-                            let set = edit.set().to_owned();
-                            if matches!(edit, Edit::Forget { .. })
-                                && (!inner.fresh || folders_changed(&inner))
-                                && !inner.discover(&alive)
-                            {
-                                continue;
-                            }
-                            let error = if let Edit::Forget { dictionary, .. } = &edit
-                                && inner.catalog.dictionaries.iter().any(|d| d.id == *dictionary)
-                            {
-                                Some("Only a missing dictionary can be forgotten. Rescan first.".into())
-                            } else {
-                                inner.edit_preferences(edit).err().map(|e| e.to_string())
-                            };
-                            // Only a fresh catalog is published. The edit itself
-                            // is already applied and saved, even if this is cancelled.
-                            let current = || is_current(&request);
-                            if current() && (!inner.fresh || folders_changed(&inner)) && !inner.discover(&current) {
-                                continue;
-                            }
-                            // Reply with the edited set (Default after a deletion).
-                            inner.apply_set(&set);
-                            let mut reply = inner.catalog_reply(request.id);
-                            reply.change_error = error;
-                            publish(&request, reply, &current);
-                        }
+                        Command::Edit { request, edit } => inner.edit(&request, edit, &alive, &|| is_current(&request)),
                         Command::Retry { request, set, dictionary } => {
                             let current = || is_current(&request);
-                            if !current() {
-                                continue;
+                            if current() {
+                                inner.retry(&request, &set, &dictionary, &current);
                             }
-                            if (!inner.fresh || folders_changed(&inner)) && !inner.discover(&current) {
-                                continue;
-                            }
-                            inner.close(&dictionary);
-                            if let Some(d) = inner.catalog.dictionaries.iter_mut().find(|d| d.id == dictionary) {
-                                let result = retry_read(
-                                    d,
-                                    &inner.store.dictionary_cache(),
-                                    inner.failed_queries.get(&dictionary),
-                                    &mut inner.word_forms,
-                                    &current,
-                                );
-                                if !current() {
-                                    continue;
-                                }
-                                d.error = result.err().map(|e| format!("{e:#}"));
-                                if d.error.is_none() {
-                                    inner.failed_queries.remove(&dictionary);
-                                    if let Ok(info) = super::Info::read(&d.path) {
-                                        d.name = info.name;
-                                    }
-                                }
-                            }
-                            inner.apply_set(&set);
-                            publish(&request, inner.catalog_reply(request.id), &current);
                         }
                         Command::Catalog { request, set, rescan } => {
-                            if !is_current(&request) {
-                                continue;
-                            }
                             let current = || is_current(&request);
-                            if (!inner.fresh || rescan || folders_changed(&inner)) && !inner.discover(&current) {
-                                continue;
+                            if current() && inner.ensure_catalog(rescan, &current) {
+                                inner.apply_set(&set);
+                                publish(&request, inner.catalog_reply(request.id), &current);
                             }
-                            inner.apply_set(&set);
-                            publish(&request, inner.catalog_reply(request.id), &current);
                         }
                         Command::Lookup { request, query, selection, rescan } => {
                             if !is_current(&request) {
@@ -839,15 +839,14 @@ impl Service {
                             let folders = folders_revision.load(Ordering::Relaxed);
                             let current = || {
                                 is_current(&request)
-                                    && generation.load(Ordering::Relaxed) == request.revision
+                                    && unchanged(&request)
                                     && folders_revision.load(Ordering::Relaxed) == folders
                             };
-                            if (!inner.fresh || rescan || folders_changed(&inner)) && !inner.discover(&current) {
-                                continue;
+                            if inner.ensure_catalog(rescan, &current) {
+                                let set = inner.preferences.choose(&selection, &query).id.clone();
+                                inner.apply_set(&set);
+                                inner.lookup_session(&request, &query, &selection.language, &current);
                             }
-                            let set = inner.preferences.choose(&selection, &query).id.clone();
-                            inner.apply_set(&set);
-                            inner.lookup_session(&request, &query, &selection.language, &current);
                         }
                     }
                 }
