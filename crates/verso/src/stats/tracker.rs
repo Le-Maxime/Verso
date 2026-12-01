@@ -59,6 +59,9 @@ struct Open {
     timed: Duration,
     pages: u64,
     chars: u64,
+    /// Seconds of the same sitting in its other piece, split off at
+    /// midnight: together they decide `MIN_SESSION_SECS`.
+    carried: u64,
     /// When its last dwell ended, on the monotonic clock.
     last: Instant,
     /// Handed out by `take` before.
@@ -67,6 +70,9 @@ struct Open {
     dirty: bool,
 }
 impl Open {
+    fn long_enough(&self) -> bool {
+        self.secs.as_secs() + self.carried >= MIN_SESSION_SECS
+    }
     fn snapshot(&self) -> Sitting {
         Sitting {
             key: self.key,
@@ -181,7 +187,7 @@ impl ReadingTracker {
         let mut sittings = std::mem::take(&mut self.ended);
         if let Some(open) = &mut self.open
             && open.dirty
-            && open.secs.as_secs() >= MIN_SESSION_SECS
+            && open.long_enough()
         {
             open.dirty = false;
             open.committed = true;
@@ -227,10 +233,16 @@ impl ReadingTracker {
             open.end = midnight;
             open.last = from.mono + before;
             open.dirty = true;
+            // The piece before midnight is ended now, so it counts the
+            // sitting so far (this dwell's rest too) toward the minimum.
+            let after = took - before;
+            let so_far = open.secs.as_secs() + open.carried;
+            open.carried += after.as_secs();
             let offset = (self.zone)(midnight).unwrap_or(offset);
             self.begin(day.map(Day::next), offset, midnight, from.mono + before);
             let open = self.open.as_mut().expect("begun");
-            open.secs += took - before;
+            open.carried = so_far;
+            open.secs += after;
             open.end = end;
             open.last = to.mono;
             return;
@@ -253,6 +265,7 @@ impl ReadingTracker {
             timed: Duration::ZERO,
             pages: 0,
             chars: 0,
+            carried: 0,
             last: at,
             committed: false,
             dirty: true,
@@ -263,7 +276,7 @@ impl ReadingTracker {
     /// Ends the open sitting: a glance never written is dropped.
     fn end_sitting(&mut self) {
         let Some(open) = self.open.take() else { return };
-        let keep = if open.committed { open.dirty } else { open.secs.as_secs() >= MIN_SESSION_SECS };
+        let keep = if open.committed { open.dirty } else { open.long_enough() };
         if keep {
             self.ended.push(open.snapshot());
         }
@@ -442,6 +455,14 @@ mod tests {
                 ("2027-01-01".to_string(), midnight, midnight + 90, 240, 90, 2),
             ]
         );
+        // Five seconds before midnight are part of the sitting, not a glance.
+        let clock = Clock::new(midnight - 5);
+        let mut t = ReadingTracker::with_zone(plus4);
+        t.show(clock.at(0), page(0), Turn::Jump);
+        t.show(clock.at(60), page(1), Turn::Forward);
+        t.stop(clock.at(61));
+        let secs: Vec<_> = t.take(clock.at(61).mono).iter().map(|s| s.totals.secs).collect();
+        assert_eq!(secs, [5, 55]);
     }
 
     #[test]

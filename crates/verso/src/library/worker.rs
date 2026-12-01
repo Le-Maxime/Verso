@@ -553,6 +553,10 @@ impl Background {
         self.set_status(false, false, &errors);
         self.last_errors = errors;
         log::info!("startup stage: background complete elapsed_us={}", self.startup.elapsed().as_micros());
+        let channel = &self.channel;
+        if let Err(e) = crate::stats::store::sync_books(&self.store, &self.index, &|| channel.stopped()) {
+            log::warn!("naming books in the statistics: {e:#}");
+        }
         // Last: the library comes first, and pictures new since the last
         // pass are rare.
         self.sleep_pictures();

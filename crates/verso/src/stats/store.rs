@@ -4,10 +4,12 @@
 //! - `YYYY.json`: the sessions of one local calendar year, the source of
 //!   truth. Written only by `verso-position` (`Recorder`).
 //! - `books.json`: each book's name and finished dates, so the history of a
-//!   deleted book keeps both. Written by `verso-position`, `Store::set_finished`
-//!   and the KOReader import, under one lock.
+//!   deleted book keeps both. Written by `verso-position`, `Store::set_finished`,
+//!   the KOReader import and the library worker (`sync_books`: names, and
+//!   once the books finished before statistics existed), under one lock.
 //! - `summary.json`: today's and this week's time, for Home. Derived; written
-//!   only by `verso-position`.
+//!   only by `verso-position`, once its queue is idle, so sleep doesn't wait
+//!   for it. It is current once the book's writer has stopped.
 //!
 //! `Recorder` takes cumulative `Sitting` snapshots. It remembers where each
 //! sitting went (its own session, or the one it continued) and what it last
@@ -68,6 +70,8 @@ pub struct BookRecord {
 #[serde(default)]
 pub struct Books {
     pub version: u32,
+    /// The books finished before statistics existed were added (`sync_books`).
+    pub seeded: bool,
     pub books: BTreeMap<String, BookRecord>,
 }
 
@@ -171,6 +175,51 @@ fn name(record: &mut BookRecord, title: &Title) {
     }
 }
 
+/// Library worker, after each pass: names the recorded books as the library
+/// now does, and the first time adds the books already finished in their
+/// reading states (finished before statistics existed, or imported from
+/// KOReader) with the day they were finished, when known. Stops without
+/// writing when `cancelled`, to try again on the next pass.
+pub fn sync_books(
+    store: &crate::store::Store,
+    index: &crate::library::LibraryIndex,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
+    let root = store.root();
+    let mut finished = Vec::new();
+    if !read_books(&root).seeded {
+        let Some(ids) = store.book_state_ids() else { return Ok(()) };
+        for id in ids {
+            if cancelled() {
+                return Ok(());
+            }
+            let state = store.book(&id);
+            if state.finished {
+                finished.push((id, Day::at(state.status_at, crate::clock::utc_offset)));
+            }
+        }
+    }
+    let titles: HashMap<&str, &crate::library::Book> = index.books.iter().map(|b| (b.id.as_str(), b)).collect();
+    update_books(&root, |books| {
+        if !books.seeded {
+            for (id, day) in finished {
+                // A record already there came from a change since: it knows better.
+                books.books.entry(id).or_insert_with(|| BookRecord {
+                    finished: true,
+                    finished_dates: day.map(|d| d.to_string()).into_iter().collect(),
+                    ..Default::default()
+                });
+            }
+            books.seeded = true;
+        }
+        for (id, record) in &mut books.books {
+            if let Some(book) = titles.get(id.as_str()) {
+                name(record, &Title::of(book));
+            }
+        }
+    })
+}
+
 /// Where a sitting was written and what it last added to the book's totals.
 #[derive(Clone, Copy, Debug, Default)]
 struct Applied {
@@ -190,6 +239,8 @@ pub struct Recorder {
     book_id: String,
     title: Option<Title>,
     applied: HashMap<u64, Applied>,
+    /// The years last written, kept for `write_derived` until it runs.
+    written: Option<BTreeMap<i32, Year>>,
     zone: Zone,
     now: fn() -> u64,
 }
@@ -200,6 +251,7 @@ impl Recorder {
             book_id,
             title: None,
             applied: HashMap::new(),
+            written: None,
             zone: crate::clock::utc_offset,
             now: crate::update::unix_now,
         }
@@ -217,11 +269,12 @@ impl Recorder {
     /// Writes the dated sittings into their yearly files: a sitting already
     /// written updates its session; a new one continues the year's last
     /// session when that is this book's, on the same day, ended at most
-    /// `SESSION_MERGE_GAP` before; otherwise it starts a session.
+    /// `SESSION_MERGE_GAP` before; otherwise it starts a session. Then
+    /// `write_derived` is due.
     pub fn write_sessions(&mut self, sittings: &[Sitting]) -> Result<()> {
         let _lock = lock();
         let mut years: BTreeMap<i32, Year> = BTreeMap::new();
-        let mut placed = Vec::new();
+        let mut placed: BTreeMap<i32, Vec<(u64, Applied)>> = BTreeMap::new();
         for sitting in sittings {
             let Some(dated) = sitting.dated else { continue };
             let year = dated.day.year();
@@ -268,13 +321,17 @@ impl Recorder {
             session.chars = total.chars;
             session.timed_secs = total.timed_secs;
             session.end = session.end.max(dated.end).max(session.start);
-            placed.push((sitting.key, applied));
+            placed.entry(year).or_default().push((sitting.key, applied));
         }
         for (year, file) in &mut years {
             file.version = VERSION;
             crate::store::atomic(&year_path(&self.root, *year), file)?;
+            // Remembered per file: when a later year fails, a retry finds
+            // these sittings in their sessions instead of merging them
+            // into themselves.
+            self.applied.extend(placed.remove(year).unwrap_or_default());
         }
-        self.applied.extend(placed);
+        self.written.get_or_insert_default().extend(years);
         Ok(())
     }
 
@@ -312,8 +369,10 @@ impl Recorder {
         }
     }
 
-    /// Names the book in `books.json` and brings `summary.json` up to date.
-    pub fn write_derived(&self) -> Result<()> {
+    /// After `write_sessions`: names the book in `books.json` and brings
+    /// `summary.json` up to date, from the years just written where it can.
+    pub fn write_derived(&mut self) -> Result<()> {
+        let Some(mut written) = self.written.take() else { return Ok(()) };
         if let Some(title) = &self.title {
             update_books(&self.root, |books| name(books.books.entry(self.book_id.clone()).or_default(), title))?;
         }
@@ -329,7 +388,8 @@ impl Recorder {
         let mut years = vec![monday.year(), today.year()];
         years.dedup();
         for year in years {
-            for session in read_year(&self.root, year).sessions {
+            let file = written.remove(&year).unwrap_or_else(|| read_year(&self.root, year));
+            for session in file.sessions {
                 let Some(day) = Day::parse(&session.date) else { continue };
                 if (monday..=today).contains(&day) {
                     summary.week_secs += session.secs;
@@ -410,14 +470,61 @@ mod tests {
         let summary = read_summary(root).unwrap();
         assert_eq!((summary.date.as_str(), summary.week_start.as_str()), ("2026-11-25", "2026-11-23"));
         assert_eq!((summary.today_secs, summary.week_secs), (40, 1039));
-        // A sitting across New Year goes to both years' files.
-        record(
-            &mut r,
-            &mut stats,
-            &[sitting(2, "2026-12-31", 86_300, 86_400, 100), sitting(3, "2027-01-01", 0, 50, 50)],
-        );
+        // A sitting across New Year goes to both years' files. When the
+        // second can't be written, the retry doesn't count the first twice.
+        let new_year = [sitting(2, "2026-12-31", 86_300, 86_400, 100), sitting(3, "2027-01-01", 0, 50, 50)];
+        let blocked = root.join("stats").join("2027.json");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(r.write_sessions(&new_year).is_err());
+        std::fs::remove_dir(&blocked).unwrap();
+        record(&mut r, &mut stats, &new_year);
         assert_eq!(sessions(root, 2027), [(1, "2027-01-01".into(), 0, 50, 50)]);
-        assert_eq!(sessions(root, 2026).len(), 4);
+        assert_eq!(sessions(root, 2026).iter().map(|s| s.4).collect::<Vec<_>>(), [960, 39, 40, 100]);
+    }
+
+    #[test]
+    fn the_library_names_books_and_adds_those_finished_before_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let store = crate::store::Store::at(root.into());
+        let at = |day: &str| Day::parse(day).unwrap().start(0) + 12 * 3600;
+        let finished = |status_at| BookState { finished: true, status_at, ..Default::default() };
+        store.save_book("1", &finished(at("2025-03-01"))).unwrap();
+        store.save_book("2", &finished(0)).unwrap();
+        store.save_book("3", &BookState::default()).unwrap();
+        // Finished again since the update: its record already knows both days.
+        store.save_book("4", &finished(at("2026-11-24"))).unwrap();
+        let again = ["2025-03-01", "2026-11-24"]
+            .map(|day| (Finish { id: "4".into(), finished: true, day: Day::parse(day) }, None));
+        record_finished(root, &again).unwrap();
+        let mut index = crate::library::LibraryIndex {
+            books: (1..=4).map(crate::library::selection_tests::book).collect(),
+            ..Default::default()
+        };
+        // Shutdown during the pass: nothing yet.
+        sync_books(&store, &index, &|| true).unwrap();
+        assert!(!read_books(root).seeded);
+        sync_books(&store, &index, &|| false).unwrap();
+        let books = read_books(root);
+        let summary: Vec<_> = books
+            .books
+            .iter()
+            .map(|(id, r)| (id.as_str(), r.title.as_str(), r.finished, r.finished_dates.join(",")))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("1", "Title 1", true, "2025-03-01".into()),
+                ("2", "Title 2", true, String::new()),
+                ("4", "Title 4", true, "2025-03-01,2026-11-24".into()),
+            ]
+        );
+        // Once: later passes only follow the library's names.
+        store.save_book("3", &finished(at("2026-11-30"))).unwrap();
+        index.books[0].metadata.title = "Emma".into();
+        sync_books(&store, &index, &|| false).unwrap();
+        let books = read_books(root);
+        assert_eq!((books.books["1"].title.as_str(), books.books.contains_key("3")), ("Emma", false));
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! One FIFO for presented positions. Barriers retry the latest failed save and
 //! acknowledge only after the durable write; speculative pages never enter it.
 //! Reading statistics ride the same FIFO, best effort: a failed write is
-//! logged and retried at the next barrier, never reported.
+//! logged and retried at the next barrier, never reported. Their derived
+//! files wait until the queue is idle, after the barrier's acknowledgement.
 use super::{BookState, Store};
 use crate::stats::{Sitting, Title, store::Finish, store::Recorder};
 use crate::{document::Position, library::language::DetectedLanguage, platform::Waker, reader::speed::ReadingSpeed};
@@ -68,6 +69,8 @@ trait Backend: Send + 'static {
         Ok(())
     }
     fn title(&mut self, _title: Title) {}
+    /// Nothing is queued: deferred, derived writes may run.
+    fn idle(&mut self) {}
 }
 struct StoreBackend {
     store: Store,
@@ -184,13 +187,15 @@ impl Backend for StoreBackend {
         self.store.save_book_record(&self.id, &state)?;
         self.stats.state_saved(sittings);
         self.cached = Some((state, generation));
-        if let Err(e) = self.stats.write_derived() {
-            log::warn!("saving the statistics summary: {e:#}");
-        }
         Ok(())
     }
     fn title(&mut self, title: Title) {
         self.stats.set_title(title);
+    }
+    fn idle(&mut self) {
+        if let Err(e) = self.stats.write_derived() {
+            log::warn!("saving the statistics summary: {e:#}");
+        }
     }
 }
 /// Writes statistics, keeping what failed (the latest snapshot of each
@@ -266,9 +271,17 @@ impl Writer {
                 loop {
                     let command = match pending.take() {
                         Some(command) => command,
-                        None => match commands.recv() {
+                        None => match commands.try_recv() {
                             Ok(command) => command,
-                            Err(_) => break,
+                            // After a barrier's acknowledgement rather than before it.
+                            Err(mpsc::TryRecvError::Empty) => {
+                                backend.idle();
+                                match commands.recv() {
+                                    Ok(command) => command,
+                                    Err(_) => break,
+                                }
+                            }
+                            Err(mpsc::TryRecvError::Disconnected) => break,
                         },
                     };
                     match coalesce(command, &commands, &mut pending) {
@@ -335,6 +348,7 @@ impl Writer {
                         }
                     }
                 }
+                backend.idle();
             })
             .expect("start position thread");
         Self { tx, results: rx, join: Some(join) }
