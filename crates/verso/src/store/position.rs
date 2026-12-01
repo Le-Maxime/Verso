@@ -211,6 +211,19 @@ fn write_stats(backend: &mut impl Backend, failed: &mut Vec<Sitting>, sittings: 
         Err(e) => log::warn!("saving reading statistics: {e:#}"),
     }
 }
+/// Retries the failed position save and the failed status change,
+/// forgetting each once it's written. Returns the first error.
+fn retry(backend: &mut impl Backend, failed: &mut Option<Presented>, failed_status: &mut Option<Status>) -> Result<()> {
+    let saved = failed.as_ref().map_or(Ok(()), |p| backend.save(p));
+    if saved.is_ok() {
+        *failed = None;
+    }
+    let status = failed_status.map_or(Ok(()), |s| backend.status(s));
+    if status.is_ok() {
+        *failed_status = None;
+    }
+    saved.and(status)
+}
 fn coalesce(mut c: Command, rx: &mpsc::Receiver<Command>, pending: &mut Option<Command>) -> Command {
     while matches!(c, Command::Save(_)) {
         match rx.try_recv() {
@@ -254,14 +267,16 @@ impl Writer {
                 let mut failed_stats = Vec::new();
                 let mut was_error = false;
                 let mut pending = None;
-                let report = |result: Result<()>, was_error: &mut bool| match &result {
+                // `clean`: nothing failed is left to retry, so a success
+                // after an error is a recovery.
+                let report = |result: Result<()>, was_error: &mut bool, clean: bool| match &result {
                     Err(e) => {
                         log::error!("saving position: {e:#}");
                         *was_error = true;
                         let _ = results.send(result);
                         waker.wake();
                     }
-                    Ok(()) if *was_error => {
+                    Ok(()) if *was_error && clean => {
                         *was_error = false;
                         let _ = results.send(result);
                         waker.wake();
@@ -288,29 +303,24 @@ impl Writer {
                         Command::Save(p) => {
                             let result = backend.save(&p);
                             failed = result.is_err().then_some(p);
-                            report(result, &mut was_error);
+                            report(result, &mut was_error, failed_status.is_none());
                         }
                         Command::Status(status) => {
                             let result = backend.status(status);
                             failed_status = result.is_err().then_some(status);
-                            report(result, &mut was_error);
+                            report(result, &mut was_error, failed.is_none());
                         }
                         Command::Flush(done) => {
                             write_stats(&mut backend, &mut failed_stats, Vec::new());
-                            let result = failed
-                                .as_ref()
-                                .map_or(Ok(()), |p| backend.save(p))
-                                .and_then(|()| failed_status.map_or(Ok(()), |s| backend.status(s)));
+                            let result = retry(&mut backend, &mut failed, &mut failed_status);
                             if result.is_ok() {
-                                failed = None;
-                                failed_status = None;
                                 was_error = false;
                                 backend.flush_home();
                             }
                             // The UI can consume failure/recovery notifications even
                             // while waiting at a barrier. Keep the acknowledgement separate.
                             if let Err(e) = &result {
-                                report(Err(anyhow::anyhow!("{e:#}")), &mut was_error);
+                                report(Err(anyhow::anyhow!("{e:#}")), &mut was_error, false);
                             }
                             let _ = done.send(result);
                         }
@@ -336,10 +346,8 @@ impl Writer {
                         Command::Title(title) => backend.title(title),
                         Command::Stop => {
                             write_stats(&mut backend, &mut failed_stats, Vec::new());
-                            if let Some(status) = failed_status.take()
-                                && let Err(e) = backend.status(status)
-                            {
-                                log::error!("saving finished status: {e:#}");
+                            if let Err(e) = retry(&mut backend, &mut failed, &mut failed_status) {
+                                log::error!("saving position: {e:#}");
                             }
                             if failed.is_none() {
                                 backend.flush_home();
@@ -464,16 +472,18 @@ mod tests {
         assert!(writer.drain().last().unwrap().is_ok());
     }
     #[test]
-    fn drop_completes_submitted_saves() {
+    fn drop_completes_submitted_saves_and_retries_a_failed_one() {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let saved = seen.clone();
         let writer = Writer::start(Waker::new(|| {}), move |p| {
-            saved.lock().unwrap().push(p.page);
+            let mut seen = saved.lock().unwrap();
+            seen.push(p.page);
+            anyhow::ensure!(seen.len() > 1, "disk busy");
             Ok(())
         });
         writer.save(presented(7)).unwrap();
         drop(writer);
-        assert_eq!(*seen.lock().unwrap(), vec![7]);
+        assert_eq!(*seen.lock().unwrap(), vec![7, 7]);
     }
     #[test]
     fn initial_failure_keeps_fresh_open_flags_until_a_successful_write() -> Result<()> {
