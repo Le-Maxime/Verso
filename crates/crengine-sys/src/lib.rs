@@ -563,4 +563,124 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn standalone_images_ignore_paragraph_indent() {
+        let _guard = CRE_LOCK.lock().unwrap();
+        init_cre();
+
+        let dir = std::env::temp_dir().join(format!("verso-cre-img-indent-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let left_rgb = [220u8, 40, 40];
+        let wide_rgb = [40u8, 180, 40];
+        let center_rgb = [40u8, 80, 220];
+        let inline_rgb = [200u8, 150, 20];
+        std::fs::write(dir.join("left.png"), valid_rgb_png(60, 20, left_rgb)).unwrap();
+        std::fs::write(dir.join("wide.png"), valid_rgb_png(260, 20, wide_rgb)).unwrap();
+        std::fs::write(dir.join("center.png"), valid_rgb_png(60, 20, center_rgb)).unwrap();
+        std::fs::write(dir.join("inline.png"), valid_rgb_png(16, 16, inline_rgb)).unwrap();
+
+        let html = concat!(
+            r#"<?xml version="1.0" encoding="utf-8"?>"#,
+            r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><style>"#,
+            r#"html, body { margin: 0; padding: 0; background: #ffffff; }"#,
+            r#"</style></head><body>"#,
+            r#"<p><img src="left.png"/></p>"#,
+            r#"<p><img src="wide.png"/></p>"#,
+            r#"<p style="text-align:center"><img src="center.png"/></p>"#,
+            r#"<p><img src="inline.png"/> hello</p>"#,
+            r#"</body></html>"#,
+        );
+
+        let css =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/crengine/cr3gui/data/epub.css");
+        let ccss = CString::new(css.to_str().unwrap()).unwrap();
+        let cdir = CString::new(dir.to_str().unwrap()).unwrap();
+        let cname = CString::new("indent.xhtml").unwrap();
+        let clang = CString::new("en").unwrap();
+        let cface = CString::new("serif").unwrap();
+
+        let x_bounds = |buf: &[u8], w: i32, h: i32, target: [u8; 3]| -> (i32, i32) {
+            let mut min_x = w;
+            let mut max_x = -1;
+            for y in 0..h {
+                for x in 0..w {
+                    let i = ((y * w + x) * 4) as usize;
+                    if (buf[i] as i32 - target[0] as i32).abs() <= 4
+                        && (buf[i + 1] as i32 - target[1] as i32).abs() <= 4
+                        && (buf[i + 2] as i32 - target[2] as i32).abs() <= 4
+                    {
+                        min_x = min_x.min(x);
+                        max_x = max_x.max(x);
+                    }
+                }
+            }
+            assert!(max_x >= min_x, "missing swatch {target:?}");
+            (min_x, max_x)
+        };
+
+        unsafe {
+            let (w, h, margin) = (240, 600, 20);
+            let doc = verso_cre_new(w, h, 96);
+            assert!(!doc.is_null());
+            assert_eq!(verso_cre_set_stylesheet_file(doc, ccss.as_ptr()), 0);
+            assert_eq!(
+                verso_cre_load_html(
+                    doc,
+                    html.as_ptr().cast(),
+                    html.len() as c_int,
+                    cdir.as_ptr(),
+                    cname.as_ptr(),
+                    clang.as_ptr()
+                ),
+                0
+            );
+
+            for book_styles in [1, 0] {
+                let typo = VersoCreTypography {
+                    face: cface.as_ptr(),
+                    px: 20,
+                    line_spacing: 120,
+                    margin,
+                    top: 10,
+                    bottom: 10,
+                    alignment: 0,
+                    publisher: 1,
+                    weight: 400,
+                    gamma_index: 15,
+                    word_spacing: 100,
+                    paragraphs: 1, // Indent: p { text-indent: 1.2em !important; ... }
+                    hyphenate: 0,
+                    book_styles,
+                };
+                assert_eq!(verso_cre_typography(doc, &typo), 0);
+                assert_eq!(verso_cre_page_count(doc), 1);
+
+                let mut rgba = vec![0u8; (w * h * 4) as usize];
+                assert_eq!(verso_cre_draw_rgba(doc, rgba.as_mut_ptr(), w, h, w * 4, 0), 0);
+
+                // Standalone left-aligned image sits flush at left margin.
+                let (lx0, lx1) = x_bounds(&rgba, w, h, left_rgb);
+                assert_eq!((lx0, lx1), (margin, margin + 60 - 1), "left (book_styles={book_styles})");
+
+                // Standalone wide image fits strictly inside [margin, w - margin).
+                let (wx0, wx1) = x_bounds(&rgba, w, h, wide_rgb);
+                assert_eq!((wx0, wx1), (margin, w - margin - 1), "wide (book_styles={book_styles})");
+
+                // Centered standalone image stays centered when book styles are on.
+                if book_styles == 1 {
+                    let (cx0, cx1) = x_bounds(&rgba, w, h, center_rgb);
+                    assert_eq!((cx0, cx1), (90, 149), "center (book_styles=1)");
+                }
+
+                // Inline image alongside text keeps normal paragraph indentation.
+                let (ix0, _) = x_bounds(&rgba, w, h, inline_rgb);
+                assert!(ix0 >= margin + 16, "inline image lost indent: ix0={ix0} (book_styles={book_styles})");
+            }
+
+            verso_cre_free(doc);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

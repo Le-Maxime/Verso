@@ -1098,6 +1098,16 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
     return (color & 0xFF000000) | (out ^ 0x00FFFFFF);
 }"#,
     ),
+    // Don't apply first-line paragraph text-indent to standalone images
+    // (e.g. <p><img/></p> when Paragraphs is Indent/Both or Book styles is
+    // off). crengine caps inline images to the full block width without
+    // subtracting text-indent, so indenting them shifts centered images off
+    // center and makes full-width images overflow/clip on the right.
+    (
+        "crengine/src/lvtextfm.cpp",
+        "        m_allow_strut_confining = has_non_space && m_pbuffer->strut_height > 0;",
+        "        m_allow_strut_confining = has_non_space && m_pbuffer->strut_height > 0;\n        if ( !m_indent_first_line_done && m_has_images && !m_has_inline_boxes && !has_non_space ) {\n            m_indent_current = 0;\n        }",
+    ),
 ];
 
 /// crengine's own source list (CRE_SRCS in its CMakeLists.txt).
