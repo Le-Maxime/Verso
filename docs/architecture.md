@@ -105,7 +105,7 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 | `verso-thumb` | `screens::books::Thumbnails` | Decodes cached cover PNGs (bounded cache: 6 MiB `Gray8`, 18 MiB `Color32`) and prefetches visible/nearby library pages and Home covers. |
 | `verso-dictionary` | `Store::dictionary_service` (`OnceLock`, lazy) | **Sole owner** of StarDict indexes/definitions, `dictionaries.json` writes, `.vwf` mmaps and Hunspell handles (with `malloc_trim(0)` on release). |
 | `verso-annotations` | Per open `Reader` | Checks KOReader `.sdr` mtime before hashing, computes SHA-256 book fingerprint, loads/commits immutable annotation records + manifest, KOReader highlight import and Markdown export. |
-| `verso-position` | Per open `Reader` | Single ordered FIFO writing `books/<id>.json` (`Presented`, `Status`, `Language`, `Seen`), `reading-speed.json` and syncing `home.json`/`opened.json`. |
+| `verso-position` | Per open `Reader` | Single ordered FIFO writing `books/<id>.json` (`Presented`, `Status`, `Language`, `Seen`), `reading-speed.json`, reading statistics (`stats/`) and syncing `home.json`/`opened.json`. |
 | `verso-navigation` | `Books` | Coalescing async writer for `library-navigation.json` and the library sort choice (`library_sort` in `settings.json`, serialized with other settings writers through `Store::update_settings`), queued after the frame presents, so FUSE fsyncs never stall UI turns. |
 | `verso-wifi` / `verso-wifi-bt` | `wifi::Keeper` (one, in `Store`) | **Sole owner of Wi-Fi switches.** Features take a `Hold` (workers may block in `wait_connected`); screens only read `Status`. `-bt` brings Bluetooth back after an off. In Automatic mode it also notes the launch state for `verso.sh` to restore. Rules: `platform/wifi/keeper.rs`. |
 | `verso-net` | `App` (`DrawerWorker`, lazy) | Reads Wi-Fi, Bluetooth and SSH state and runs SSH start/stop off the UI thread. Each Bluetooth switch gets a one-shot `verso-bluetooth` thread, as it can take tens of seconds. |
@@ -231,7 +231,11 @@ support are checked once per run).
   library-navigation.json      Saved Library view (Browse by), folder or group, and pages
   reading-speed.json           Global seed reading speed (chars/sec)
   books/<id>.json              Authoritative BookState (XPointer, page, progress, finished,
-                               status_at, rereading, language, reading_speed, koreader_seen, wikipedia_language)
+                               status_at, rereading, language, reading_speed, koreader_seen, wikipedia_language,
+                               stats: this book's cached reading totals)
+  stats/YYYY.json              Reading sessions of one local year: the source of truth
+  stats/books.json             Names and finished dates, kept after a book is deleted
+  stats/summary.json           Derived today/week time, so Home never parses a year
   covers/<key>[-s|-WxH].png    Cached cover thumbnails (sizes tracked in covers/sizes.json)
   annotations/book-<id>.json   Atomic per-book manifest (v1, record ids + import tombstones)
   annotations/<rec-id>.json    Immutable highlight/bookmark records (never edited in place)
@@ -293,7 +297,9 @@ quietly; a newer one shows up to five versions’ notes until OK.
    prefetched pages never enter the FIFO.
 2. **Single FIFO:** `Presented`, `Status` (finished/unfinished/rereading),
    `Language`, `Seen` (KOReader) and `Seed` all serialize through `verso-position`
-   so background metadata never clobbers a newer reading position. Consecutive
+   so background metadata never clobbers a newer reading position. `Stats`
+   uses the same FIFO but is best effort: sent with `Flush`, or on a turn or
+   pause 10 minutes after the last, and a failure never blocks close. Consecutive
    `Presented` saves coalesce to the newest without crossing barriers or status
    changes.
 3. **Authoritative vs derived:** `books/<id>.json` is authoritative; `home.json`
@@ -307,8 +313,8 @@ quietly; a newer one shows up to five versions’ notes until OK.
 
 ### Freezing writes for live-data restart
 
-When developer-mode Wi-Fi transfer edits live files under `data/`, `Store` sets
-`live_data_edited`. Choosing **Restart** calls `Store::freeze()`, registering
+When developer-mode Wi-Fi transfer edits live files under `data/` (`stats/`
+included), `Store` sets `live_data_edited`. Choosing **Restart** calls `Store::freeze()`, registering
 the data root so `atomic_bytes` and `remove_book` become no-ops during teardown
 and Verso exits with `EXIT_RESTART` (87) for the launcher to relaunch cleanly.
 

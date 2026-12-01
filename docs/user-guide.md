@@ -69,8 +69,17 @@ Verso opens on **Home**:
   newest first.
 - **No books** (after the first scan): **Send books over Wi-Fi** or **Choose
   folders**.
-- **Notice bar:** above the Library card, for an available update or an
+- **Notice bar:** above the bottom cards, for an available update or an
   unexpected crash report. The **Library card** opens the folder browser.
+
+### Reading stats
+
+The **Reading stats** card shows today's or this week's time. Only a page with
+nothing over it counts, for 2 seconds to 5 minutes. Its tabs are **Overview**
+(week to all-time totals, a chart, streaks and an optional daily **goal**),
+**Calendar** (swipe between months; tap a day for its sessions) and **Books**
+(**All** or **Finished**, deleted books included). *Details* shows a book's
+stats; the **Finished** sheet shows its reading time.
 
 ### Folder browser
 
