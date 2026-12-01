@@ -651,7 +651,8 @@ pub(crate) fn validate_destination(folder: &str, roots: &[PathBuf]) -> Result<Pa
 fn has_hidden_or_sidecar(rel: &Path) -> bool {
     rel.components().any(|c| {
         let name = c.as_os_str().to_string_lossy();
-        name.starts_with('.') || name.to_ascii_lowercase().ends_with(".sdr")
+        // FAT drops trailing dots and spaces: `Book.sdr.` is `Book.sdr`.
+        name.starts_with('.') || name.trim_end_matches(['.', ' ']).to_ascii_lowercase().ends_with(".sdr")
     })
 }
 
@@ -1188,6 +1189,10 @@ mod tests {
         std::fs::create_dir(&sidecar).unwrap();
         assert_eq!(env.upload(&hidden, "a.epub", &bytes).0, 403);
         assert_eq!(env.upload(&sidecar, "a.epub", &bytes).0, 403);
+        // The same folder on FAT, which drops the trailing dot.
+        let alias = env.library_dir.join("Book.sdr.");
+        std::fs::create_dir(&alias).unwrap();
+        assert_eq!(env.upload(&alias, "a.epub", &bytes).0, 403);
         // Symlink inside library pointing outside.
         #[cfg(unix)]
         {
