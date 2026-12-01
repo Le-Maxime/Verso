@@ -803,7 +803,13 @@ impl Worker {
                             Command::Layout { generation: g, typography, page, position } => {
                                 generation = g;
                                 if let Some(d) = &mut doc {
-                                    d.go_to_position(&position)?;
+                                    // Before the opening page reached the reader, its anchor is
+                                    // empty (or a lost saved place): keep the place it opened at.
+                                    if !position.0.is_empty()
+                                        && let Err(e) = d.go_to_position(&position)
+                                    {
+                                        log::warn!("relayout keeps the current place: {e}");
+                                    }
                                     d.set_typography(&typography, dpi, &page)?;
                                     if let Some((path, layout)) = &open_book {
                                         prelayout.laid_out(&prelayout::key(layout, &typography, &page, dpi, font_hash), path);
