@@ -395,39 +395,38 @@ impl Inner {
                     return;
                 }
                 let preparing = || snapshot.borrow_mut().preparing = Some(id.clone());
-                let outcome = self.open_probe(&id, &progress, &preparing).and_then(|probe| {
+                // Opened once; `probes` is borrowed alone so word forms stay usable.
+                let outcome = self.open_probe(&id, &progress, &preparing).map(|_| ()).and_then(|()| {
+                    let probe = self.probes.get_mut(&id).expect("opened above");
                     if !probe.displayable() {
-                        return Ok(None);
+                        return Ok(Hits { records: vec![], forms: None });
                     }
-                    probe.find(query, &progress).map(Some)
+                    let hits = probe.find(query, &progress)?;
+                    if !hits.records.is_empty() {
+                        return Ok(hits);
+                    }
+                    let forms = forms.get_or_insert_with(|| {
+                        let generating = Instant::now();
+                        // After a definition is shown, a later dictionary's
+                        // base forms don't wait for a Hunspell dictionary to load.
+                        let forms = if snapshot.borrow().selected.is_some() {
+                            self.word_forms.loaded_candidates(&languages, query)
+                        } else {
+                            self.word_forms.candidates(&languages, query)
+                        };
+                        log::debug!(
+                            "dictionary query: languages {languages:?}, {} generated candidates in {:?}",
+                            forms.as_ref().map_or(0, forms::Candidates::count),
+                            generating.elapsed()
+                        );
+                        forms
+                    });
+                    let Some(forms) = forms else { return Ok(hits) };
+                    let checking = Instant::now();
+                    let hits = probe.find_forms(forms, &progress);
+                    log::debug!("dictionary base forms checked: {:?}", checking.elapsed());
+                    hits
                 });
-                let outcome = match outcome {
-                    Ok(Some(hits)) if hits.records.is_empty() => {
-                        let forms = forms.get_or_insert_with(|| {
-                            let generating = Instant::now();
-                            let forms = self.word_forms.candidates(&languages, query);
-                            log::debug!(
-                                "dictionary query: languages {languages:?}, {} generated candidates in {:?}",
-                                forms.as_ref().map_or(0, forms::Candidates::count),
-                                generating.elapsed()
-                            );
-                            forms
-                        });
-                        match forms {
-                            Some(forms) => {
-                                let checking = Instant::now();
-                                let hits = self
-                                    .open_probe(&id, &progress, &preparing)
-                                    .and_then(|probe| probe.find_forms(forms, &progress));
-                                log::debug!("dictionary base forms checked: {:?}", checking.elapsed());
-                                hits
-                            }
-                            None => Ok(hits),
-                        }
-                    }
-                    Ok(hits) => Ok(hits.unwrap_or(Hits { records: vec![], forms: None })),
-                    Err(error) => Err(error),
-                };
                 snapshot.borrow_mut().preparing = None;
                 if !current() {
                     return;

@@ -171,7 +171,21 @@ impl WordForms {
     /// skipped; a pack that turns out corrupt while reading gives no
     /// candidates and shows its error in Settings until a rescan.
     pub fn candidates(&mut self, languages: &[String], word: &str) -> Option<Candidates> {
+        self.candidates_loading(languages, word, true)
+    }
+
+    /// As `candidates`, but none when they'd need a Hunspell dictionary
+    /// loaded first: loading takes seconds on the Kindle and can't be
+    /// cancelled.
+    pub fn loaded_candidates(&mut self, languages: &[String], word: &str) -> Option<Candidates> {
+        self.candidates_loading(languages, word, false)
+    }
+
+    fn candidates_loading(&mut self, languages: &[String], word: &str, load: bool) -> Option<Candidates> {
         for language in languages {
+            if !load && self.would_load(language) {
+                return None;
+            }
             let Some(analyzer) = self.analyzer(language) else { continue };
             return match analyzer.candidates(word) {
                 Ok(candidates) => candidates,
@@ -266,6 +280,14 @@ impl WordForms {
             return self.table(language).map(Analyzers::Table);
         }
         self.hunspell(language).map(Analyzers::Hunspell)
+    }
+
+    /// Whether `analyzer` would load a Hunspell dictionary for `language`.
+    fn would_load(&mut self, language: &str) -> bool {
+        language != "en"
+            && !self.tables().iter().any(|(l, _)| l == language)
+            && self.open.as_ref().is_none_or(|(open, _)| open != language)
+            && self.hunspell_languages().iter().any(|h| h.language == language && !matches!(h.state, Some(Err(_))))
     }
 
     fn tables(&mut self) -> &mut Vec<(String, Slot)> {

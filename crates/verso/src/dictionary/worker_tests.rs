@@ -1426,6 +1426,24 @@ fn one_hunspell_dictionary_is_open_and_closing_the_reader_frees_it() {
 }
 
 #[test]
+fn a_shown_definition_does_not_wait_for_a_hunspell_dictionary_to_load() {
+    let f = Fixture::new();
+    hunspell(&f, "de_DE");
+    install(&f.join("dictionaries/a.ifo"), "A", "Häuser");
+    install(&f.join("dictionaries/b.ifo"), "B", "Haus");
+    let (reader, _) = Fixture::worker(&f.store);
+    let reply = lookup_client(&reader, "Häuser", "de");
+    let matched: Vec<_> = reply.matches.iter().map(|m| m.dictionary.as_str()).collect();
+    assert_eq!(matched, ["a.ifo"]);
+    assert_eq!(loaded(&f.catalog()), [("de", false)]);
+    // Loaded by a miss in both, it gives the later dictionary's base form too.
+    assert_eq!(lookup_client(&reader, "Mäuse", "de").state, Some(State::NoResult));
+    assert_eq!(loaded(&f.catalog()), [("de", true)]);
+    let matched: Vec<_> = lookup_client(&reader, "Häuser", "de").matches.into_iter().map(|m| m.dictionary).collect();
+    assert_eq!(matched, ["a.ifo", "b.ifo"]);
+}
+
+#[test]
 fn prepare_warms_the_book_languages_hunspell_dictionary() {
     let f = Fixture::new();
     hunspell(&f, "de_DE");
