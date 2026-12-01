@@ -6,8 +6,8 @@
 //! sleep, close, quit). Dwells outside `MIN_DWELL..=MAX_DWELL` are dropped.
 //! A page counts once, when it is left after a kept dwell or at a barrier,
 //! however often an overlay paused it. Pace (`chars`, `timed_secs`) comes
-//! only from forward turns off a page timed whole since it arrived by a
-//! forward turn or jump, like `reader::speed::Sampler`.
+//! only from forward turns onto the next page off a page timed whole since
+//! it arrived by a forward turn or jump, like `reader::speed::Sampler`.
 //!
 //! Durations are monotonic; the wall clock only dates sittings, and a
 //! sitting never spans local midnight or a pause over `SESSION_MERGE_GAP`.
@@ -144,8 +144,11 @@ impl ReadingTracker {
                 open.pages += 1;
                 open.dirty = true;
             }
-            if let (Turn::Forward, true, Some(took), Some(from), Some(to)) =
-                (turn, page.timed, kept, page.mark.offset, mark.offset)
+            // Only off the page just before: two turns can reach the screen
+            // in one frame, and one dwell isn't the time for both pages.
+            let next = (mark.generation, mark.number) == (page.mark.generation, page.mark.number + 1);
+            if let (Turn::Forward, true, true, Some(took), Some(from), Some(to)) =
+                (turn, next, page.timed, kept, page.mark.offset, mark.offset)
                 && to > from
             {
                 open.chars += to - from;
@@ -208,9 +211,11 @@ impl ReadingTracker {
     }
 
     /// Everything this tracker timed, written or not: ended sittings and
-    /// the open one as it stands (the dwell running now isn't in it).
+    /// the open one as it stands unless it is still a glance (the dwell
+    /// running now isn't in it).
     pub fn sittings(&self) -> Vec<Sitting> {
-        self.history.iter().cloned().chain(self.open.as_ref().map(Open::snapshot)).collect()
+        let open = self.open.as_ref().filter(|o| o.long_enough());
+        self.history.iter().cloned().chain(open.map(Open::snapshot)).collect()
     }
 
     /// Ends the dwell; its length when it is kept.
@@ -231,8 +236,10 @@ impl ReadingTracker {
     /// pause or on a new local day, and splitting it at midnight.
     fn add(&mut self, from: Moment, to: Moment, took: Duration) {
         let start = from.unix;
-        // A wall clock set back during the dwell never ends it before it began.
-        let end = to.unix.max(start);
+        // A wall clock set back during the dwell never ends it before it
+        // began, nor one set forward (or whole seconds against `took`'s
+        // fraction) after it ended: a piece past midnight is never empty.
+        let end = to.unix.clamp(start, start + took.as_secs());
         let offset = (self.zone)(start).unwrap_or(0);
         let day = (start >= CLOCK_SET).then(|| Day::of(start, offset));
         let continues = self
@@ -410,10 +417,11 @@ mod tests {
         t.show(clock.at(150), page(3), Turn::Forward); // interrupted by the menu
         t.show(clock.at(160), page(2), Turn::Back);
         t.show(clock.at(161), page(3), Turn::Forward); // skimmed
-        t.stop(clock.at(170));
-        let sum = totals(&t.take(clock.at(170).mono));
+        t.show(clock.at(190), page(5), Turn::Forward); // two turns in one frame
+        t.stop(clock.at(191));
+        let sum = totals(&t.take(clock.at(191).mono));
         assert_eq!((sum.chars, sum.timed_secs), (2000, 60));
-        assert_eq!(sum.secs, 30 * 4 + 15 + 10 + 10 + 9);
+        assert_eq!(sum.secs, 30 * 4 + 15 + 10 + 10 + 29);
     }
 
     #[test]
@@ -442,6 +450,8 @@ mod tests {
     fn sittings_under_ten_seconds_are_dropped() {
         let clock = Clock::new(MORNING);
         let mut t = read(&clock, &[(0, 0, Turn::Jump)]);
+        t.pause(clock.at(9));
+        assert_eq!(t.sittings(), vec![], "nor shown live");
         t.stop(clock.at(9));
         assert_eq!(t.take(clock.at(9).mono), vec![]);
         t.show(clock.at(20), page(0), Turn::Jump);
@@ -483,6 +493,14 @@ mod tests {
         t.stop(clock.at(61));
         let secs: Vec<_> = t.take(clock.at(61).mono).iter().map(|s| s.totals.secs).collect();
         assert_eq!(secs, [5, 55]);
+        // The wall clock in whole seconds ends 0.3 s past midnight by the
+        // monotonic one: no empty piece on the new day.
+        let mono = Instant::now();
+        let mut t = ReadingTracker::with_zone(plus4);
+        t.show(Moment { mono, unix: midnight - 10 }, page(0), Turn::Jump);
+        t.stop(Moment { mono: mono + Duration::from_millis(10_300), unix: midnight + 1 });
+        let parts: Vec<_> = t.take(mono).iter().map(|s| (s.dated.unwrap().day.to_string(), s.totals.secs)).collect();
+        assert_eq!(parts, [("2026-12-31".to_string(), 10)]);
     }
 
     #[test]
@@ -498,6 +516,13 @@ mod tests {
         let sittings = t.take(clock.at(61).mono);
         let d = sittings[0].dated.unwrap();
         assert_eq!((d.start, d.end, sittings[0].totals.secs), (MORNING, MORNING, 60));
+        // Set a day forward during a page: 30 s on the day it began.
+        let mut t = read(&clock, &[(0, 0, Turn::Jump)]);
+        t.stop(Moment { mono: clock.at(30).mono, unix: MORNING + 86_400 + 30 });
+        let sittings = t.take(clock.at(30).mono);
+        let d =
+            sittings.iter().map(|s| (s.dated.unwrap().day, s.dated.unwrap().end, s.totals.secs)).collect::<Vec<_>>();
+        assert_eq!(d, [(Day::of(MORNING, 0), MORNING + 30, 30)]);
         // Before the clock is set: time and pages, no date.
         let clock = Clock::new(1_000);
         let mut t = read(&clock, &[(0, 0, Turn::Jump), (30, 1, Turn::Forward)]);

@@ -199,7 +199,10 @@ impl History {
     }
 
     pub fn new(sessions: Vec<ReadingSession>, books: Books, today: Day) -> Self {
-        let mut sessions: Vec<_> = sessions.into_iter().filter_map(|s| Some((Day::parse(&s.date)?, s))).collect();
+        // A session with no whole second read (an older build split one at
+        // midnight that way) reads as nothing: no day read, no untimed book.
+        let sessions = sessions.into_iter().filter(|s| s.secs > 0);
+        let mut sessions: Vec<_> = sessions.filter_map(|s| Some((Day::parse(&s.date)?, s))).collect();
         sessions.sort_by_key(|(day, s)| (*day, s.start));
         let mut days: BTreeMap<Day, Totals> = BTreeMap::new();
         for (day, s) in &sessions {
@@ -570,6 +573,8 @@ mod tests {
                 session("reread", "2026-11-24", 9, 20),
                 session("reread", "2026-11-24", 20, 20),
                 session("open", "2026-11-25", 9, 90),
+                // Empty, from an older build: reads as nothing.
+                session("empty", "2026-11-26", 9, 0),
             ],
             &[
                 // Its file was deleted; its record keeps the name.

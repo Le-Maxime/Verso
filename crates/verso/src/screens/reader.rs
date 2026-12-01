@@ -1594,7 +1594,8 @@ impl Reader {
             && self.selection.selected.is_none()
             && !self.selection.extending
             && self.extension.is_none()
-            && self.search_bar.is_none();
+            && self.search_bar.is_none()
+            && !self.koreader_card_visible();
         match &self.shown {
             Some(page) if bare => {
                 let mark = PageMark { generation: page.generation, number: page.number, offset: page.offset };
@@ -3033,6 +3034,11 @@ mod tests {
         assert!(card.detail.ends_with("ahead of this page"), "{}", card.detail);
         assert!(!r.busy());
         assert!(r.koreader_card_visible());
+        // The card covers the page: nothing is timed under it.
+        let at = Moment::now();
+        r.track_reading(at);
+        r.stats.stop(Moment { mono: at.mono + Duration::from_secs(30), unix: at.unix + 30 });
+        assert!(r.stats.sittings().is_empty());
         draw_reader(&mut r, &theme);
         let (stay, _) = r.koreader.card().unwrap().buttons();
         tap_at(&mut r, &theme, stay.center());
