@@ -161,6 +161,13 @@ impl GrayscaleFlag {
         self.refused = Some(to);
     }
 
+    /// The driver was found holding `value` (it may reset the flag while the
+    /// Kindle sleeps), so the next `switch` sets the wanted one again.
+    pub fn observed(&mut self, value: u8) {
+        self.current = value;
+        self.refused = None;
+    }
+
     /// Whether the driver is in night mode.
     pub fn night(&self) -> bool {
         self.current == GRAYSCALE_8BIT_INVERTED
@@ -393,6 +400,12 @@ mod tests {
         flag.refused(GRAYSCALE_8BIT);
         assert_eq!(flag.switch(Some(false)), None);
         assert_eq!(flag.switch(None), Some(GRAYSCALE_8BIT));
+
+        // The driver went back to day mode while Verso slept dark: set again.
+        let mut flag = GrayscaleFlag::new(GRAYSCALE_8BIT);
+        flag.switched(GRAYSCALE_8BIT_INVERTED);
+        flag.observed(GRAYSCALE_8BIT);
+        assert_eq!(flag.switch(Some(true)), Some(GRAYSCALE_8BIT_INVERTED));
     }
 
     #[test]

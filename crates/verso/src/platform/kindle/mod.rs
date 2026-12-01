@@ -94,14 +94,15 @@ struct Inputs {
 }
 
 impl Inputs {
-    /// Takes in what the remote threads sent.
-    fn take_remotes(&mut self, queue: &mut VecDeque<Event>) {
+    /// Takes in what the remote threads sent. Presses while `asleep` are
+    /// dropped.
+    fn take_remotes(&mut self, queue: &mut VecDeque<Event>, asleep: bool) {
         while let Ok(remote) = self.remotes.try_recv() {
             match remote {
                 Remote::Found(source) => self.keys.push(source),
                 Remote::Page(action) => {
                     log::debug!("remote port: {action:?}");
-                    if self.gate.accept((input::PORT_ID, 0), Instant::now()) {
+                    if !asleep && self.gate.accept((input::PORT_ID, 0), Instant::now()) {
                         queue.push_back(Event::Key { action, button: false });
                         self.remote_used();
                     }
@@ -111,8 +112,15 @@ impl Inputs {
     }
 
     /// Reads the key devices whose poll flags are set. Losing one isn't worth
-    /// ending the session over: the touchscreen still turns pages.
-    fn read_keys(&mut self, pfds: &[libc::pollfd], orientation: Orientation, queue: &mut VecDeque<Event>) {
+    /// ending the session over: the touchscreen still turns pages. A remote
+    /// pressed while `asleep` doesn't postpone the Kindle's suspend.
+    fn read_keys(
+        &mut self,
+        pfds: &[libc::pollfd],
+        orientation: Orientation,
+        queue: &mut VecDeque<Event>,
+        asleep: bool,
+    ) {
         let mut remote_used = false;
         for i in (0..pfds.len()).rev().filter(|&i| pfds[i].revents != 0) {
             let source = &mut self.keys[i];
@@ -128,7 +136,7 @@ impl Inputs {
                 self.keys.remove(i);
             }
         }
-        if remote_used {
+        if remote_used && !asleep {
             self.remote_used();
         }
     }
@@ -655,7 +663,7 @@ impl Platform for Kindle {
                 }
             }
             let inputs = self.inputs.as_mut().expect("finish_startup opened the inputs");
-            inputs.take_remotes(&mut self.queue);
+            inputs.take_remotes(&mut self.queue, self.sleeping);
             if let Some(e) = self.queue.pop_front() {
                 return Ok(Some(e));
             }
@@ -722,7 +730,12 @@ impl Platform for Kindle {
                     bail!("the touchscreen stopped working (poll flags {:#x})", pfd.revents);
                 }
                 inputs.touch.read(&mut self.queue)?;
-                inputs.read_keys(&pfds[2..], self.display.orientation, &mut self.queue);
+                inputs.read_keys(&pfds[2..], self.display.orientation, &mut self.queue, self.sleeping);
+                if self.sleeping {
+                    // Read only to drain the devices: touches and presses
+                    // while asleep would arm gesture timers for nothing.
+                    self.queue.clear();
+                }
             }
             if self.queue.is_empty() && deadline.is_some_and(|d| Instant::now() >= d) {
                 return Ok(None);

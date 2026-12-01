@@ -361,6 +361,8 @@ impl Display {
     /// while Verso slept. Amazon's UI, running for its sleep screen, turned
     /// an Oasis 3 held upside down: Verso's frame showed upside down while
     /// touches still mapped the old way. The wake's full redraw follows.
+    /// Under driver night mode it also notes the grayscale flag the driver
+    /// has now, so the next frame sets it back if it changed while asleep.
     pub fn restore_rotation(&mut self) {
         // SAFETY: valid fd and config.
         let rc = unsafe { fb::fbink_reinit(self.fd, &self.cfg) };
@@ -368,7 +370,14 @@ impl Display {
             log::warn!("fbink_reinit after wake failed: {rc}");
             return;
         }
-        let found = var_info().rotate;
+        let vinfo = var_info();
+        if let Some(flag) = &mut self.grayscale
+            && vinfo.grayscale as u8 != flag.current()
+        {
+            log::info!("driver night mode: fb grayscale {} -> {} while asleep", flag.current(), vinfo.grayscale);
+            flag.observed(vinfo.grayscale as u8);
+        }
+        let found = vinfo.rotate;
         if found != self.rotate {
             // SAFETY: valid fd and config.
             let rc = unsafe {
