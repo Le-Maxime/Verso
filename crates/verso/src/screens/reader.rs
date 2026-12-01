@@ -3,6 +3,7 @@ mod annotations;
 mod bars;
 mod book_language;
 mod end;
+mod image_viewer;
 mod koreader;
 pub(crate) mod layout;
 mod lifecycle;
