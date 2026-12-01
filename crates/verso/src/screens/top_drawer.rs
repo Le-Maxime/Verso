@@ -714,12 +714,10 @@ fn run_jobs(ops: &dyn NetOps, wifi: &wifi::Keeper, shared: &Mutex<Shared>, waker
 /// `verso`), so the device is found by the same name next time.
 pub fn remember_hostname(store: &Store, ssh: &ssh::Status) {
     let Some(name) = &ssh.hostname else { return };
-    let mut settings = store.settings();
-    if &settings.hostname == name {
+    if &store.settings().hostname == name {
         return;
     }
-    settings.hostname = name.clone();
-    if let Err(e) = store.save_settings(&settings) {
+    if let Err(e) = store.update_settings(|s| s.hostname = name.clone()) {
         log::error!("saving the device name: {e:#}");
     }
 }

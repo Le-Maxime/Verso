@@ -589,6 +589,9 @@ impl Store {
         *slot = Some(s.clone());
         s
     }
+    /// Overwrites all settings. Tests only: elsewhere `update_settings`
+    /// changes them, so concurrent edits of other fields aren't lost.
+    #[cfg(test)]
     pub fn save_settings(&self, s: &Settings) -> Result<()> {
         let _guard = self.settings_write.lock().unwrap_or_else(|e| e.into_inner());
         self.write_settings_locked(s).map(|_| ())

@@ -366,10 +366,8 @@ impl SetupScreen {
     }
 
     fn save(&self, cx: &mut EventCx, what: &str, change: impl FnOnce(&mut Settings)) -> bool {
-        let mut settings = self.store.settings();
-        change(&mut settings);
-        match self.store.save_settings(&settings) {
-            Ok(()) => true,
+        match self.store.update_settings(change) {
+            Ok(_) => true,
             Err(e) => {
                 log::error!("saving {what}: {e:#}");
                 cx.toast(format!("Couldn't save {what}"), None);

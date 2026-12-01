@@ -155,12 +155,10 @@ impl WifiPage {
     fn remember_hostname(&mut self) {
         let Some(name) = &self.ssh.hostname else { return };
         let store = &self.env.store;
-        let mut settings = store.settings();
-        if &settings.hostname == name {
+        if &store.settings().hostname == name {
             return;
         }
-        settings.hostname = name.clone();
-        if let Err(e) = store.save_settings(&settings) {
+        if let Err(e) = store.update_settings(|s| s.hostname = name.clone()) {
             log::error!("saving the device name: {e:#}");
         }
     }

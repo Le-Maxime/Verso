@@ -19,10 +19,12 @@ pub fn due(settings: &Settings, model: &DeviceModel) -> bool {
 
 /// Remembers that the notice for `key` was seen.
 pub fn mark_seen(store: &Store, key: &str) -> Result<()> {
-    let mut settings = store.settings();
-    if !settings.untested_seen.iter().any(|k| k == key) {
-        settings.untested_seen.push(key.to_owned());
-        store.save_settings(&settings)?;
+    if !store.settings().untested_seen.iter().any(|k| k == key) {
+        store.update_settings(|s| {
+            if !s.untested_seen.iter().any(|k| k == key) {
+                s.untested_seen.push(key.to_owned());
+            }
+        })?;
     }
     Ok(())
 }
