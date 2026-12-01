@@ -77,6 +77,11 @@ impl SelectionState {
     pub fn extend(&mut self) {
         self.extending = true;
         self.released = false;
+        // A dragged handle left the anchor at the other end only: the
+        // passage selected so far is what extends.
+        if let Some(s) = &self.selected {
+            self.anchor = Some(s.range.clone());
+        }
     }
     pub fn page(&mut self, context: SelectionRequest, worker: &Worker) {
         if !self.extending {
@@ -439,7 +444,8 @@ mod tests {
         with_context(|state, worker, commands, cx| {
             let initial = selected("passage");
             state.selected = Some(initial.clone());
-            state.anchor = Some(initial.range.clone());
+            // As a dragged start handle leaves it.
+            state.anchor = Some(TextRange { start: initial.range.end.clone(), end: initial.range.end.clone() });
             state.extend();
             let next_page = SelectionRequest { page: 4, ..CONTEXT };
             state.page(next_page, worker);
