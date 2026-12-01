@@ -44,7 +44,7 @@ pub struct ReadingSession {
     pub timed_secs: u64,
 }
 impl ReadingSession {
-    fn totals(&self) -> Totals {
+    pub fn totals(&self) -> Totals {
         Totals { secs: self.secs, pages: self.pages, chars: self.chars, timed_secs: self.timed_secs }
     }
 }

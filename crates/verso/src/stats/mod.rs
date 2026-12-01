@@ -9,6 +9,8 @@
 //! adds what grew since the last snapshot to `BookState.stats`, and updates
 //! `stats/books.json` and `stats/summary.json`. Statistics are best effort:
 //! a failed write never blocks closing a book or exiting.
+#[cfg_attr(not(test), allow(dead_code))] // Until the Reading Stats screen reads it.
+pub mod aggregate;
 pub mod store;
 pub mod tracker;
 
