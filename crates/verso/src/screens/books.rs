@@ -49,12 +49,14 @@ use verso_update::check::Offer;
 
 mod browse;
 mod folder_tile;
+mod home;
 mod moving;
 mod progress;
 mod rows;
 mod selection;
 mod thumbnails;
 use browse::GroupTile;
+use home::{CrashSheet, HomeMessage, HomeView, home_recent_cover_rect};
 use moving::{Carry, ClashSheet, PasteEnd};
 use rows::library_grid;
 use selection::Selection;
@@ -290,24 +292,8 @@ pub struct Books {
     search: Option<SearchSession>,
     grid: Grid,
     pager: Pager,
-    continue_id: Option<String>,
-    continue_rect: Rect,
-    continue_press: Press,
-    home_divider_y: Option<i32>,
-    library_card: Rect,
-    library_card_press: Press,
-    /// Home's Reading stats card, beside the Library card.
-    stats_card: Rect,
-    stats_card_press: Press,
-    /// Its subtitle, from `stats/summary.json`; see `reload_stats_card`.
-    stats_subtitle: String,
-    /// Where Home's message goes, and the two ways to get books under it.
-    home_prompt: Rect,
-    home_transfer: Button,
-    home_folders: Button,
-    /// Home's message and Library subtitle as last drawn.
-    drawn_home: Option<(Option<HomeMessage>, String)>,
     header: Rect,
+    home_view: HomeView,
     /// The one menu or sheet open over Home, Library or Search.
     overlay: Option<Overlay>,
     selection: Option<Selection>,
@@ -351,9 +337,6 @@ pub struct Books {
     notice: Option<Offer>,
     /// An update is available, even if skipped or postponed.
     update_dot: bool,
-    /// The notice's spot, kept free on Home whether or not there is one.
-    notice_rect: Rect,
-    notice_press: Press,
     /// Unseen crash report from the previous run, shown in Home's notice spot.
     crash_notice: Option<crate::report::CrashNotice>,
     /// Background pre-layout should run at the next idle moment: set on start,
@@ -507,20 +490,8 @@ impl Books {
             search: None,
             grid: Grid::new(0, 4, 3),
             pager,
-            continue_id: None,
-            continue_rect: Rect::default(),
-            continue_press: Press::default(),
-            home_divider_y: None,
-            library_card: Rect::default(),
-            library_card_press: Press::default(),
-            stats_card: Rect::default(),
-            stats_card_press: Press::default(),
-            stats_subtitle: String::new(),
-            home_prompt: Rect::default(),
-            home_transfer: Button::new("Send books over Wi-Fi", ButtonKind::Primary).with_icon(Icon::Transfer),
-            home_folders: Button::new("Choose folders", ButtonKind::Secondary).with_icon(Icon::Folder),
-            drawn_home: None,
             header: Rect::default(),
+            home_view: HomeView::new(),
             overlay: None,
             selection: None,
             carry: None,
@@ -547,8 +518,6 @@ impl Books {
             update_dot: update_status.update().is_some(),
             update_revision: update_status.revision,
             updates,
-            notice_rect: Rect::default(),
-            notice_press: Press::default(),
             crash_notice,
             prelayout_due: true,
             last_input: std::time::Instant::now(),
@@ -583,67 +552,6 @@ impl Books {
             return self.navigation.group.is_none();
         }
         self.navigation.folder.as_deref() == self.collections.single_root(&self.roots)
-    }
-    /// Subtitle for Home's Library card from cached counts, without touching the index.
-    fn library_card_subtitle(&self) -> String {
-        if self.home.library_folders > 0 || self.home.library_books > 0 {
-            smart_counts(self.home.library_folders, self.home.library_books)
-        } else if self.scanning || self.home_message() == Some(HomeMessage::Finding) {
-            "Scanning…".into()
-        } else {
-            "Empty".into()
-        }
-    }
-    /// What Home says when it has no book to show. The worker marks the Home
-    /// of an unscanned, empty index complete, and the Library counts include
-    /// empty folders: only a finished scan of these folders says there are no
-    /// books.
-    fn home_message(&self) -> Option<HomeMessage> {
-        if self.continue_id.is_some() || !self.books.is_empty() {
-            return None;
-        }
-        if !self.home.books.is_empty() {
-            return Some(HomeMessage::OpenLibrary);
-        }
-        // Building Home failed: nothing is known either way.
-        if !self.home.complete && !self.scanning {
-            return Some(HomeMessage::OpenLibrary);
-        }
-        let scanned = !self.scanning && self.scanned.as_ref() == Some(&self.roots);
-        let unapplied = self.changes.last().is_some_and(|(revision, _)| *revision > self.worker_home_revision);
-        Some(if scanned && self.pending_home.is_none() && !unapplied {
-            HomeMessage::NoBooks
-        } else {
-            HomeMessage::Finding
-        })
-    }
-    /// The Library subtitle where the whole one doesn't fit: books only.
-    fn library_card_fallback(&self) -> String {
-        match self.home.library_books {
-            0 => self.library_card_subtitle(),
-            books => counted(books, "book"),
-        }
-    }
-    /// Reads `stats/summary.json` again for the Reading stats card, at
-    /// startup, back on Home and on waking (today may have changed). Not
-    /// while a book is open: its writer updates the file when it goes idle,
-    /// so it is current only once the reader is dropped.
-    fn reload_stats_card(&mut self) {
-        if self.reader.is_none() {
-            let summary = crate::stats::store::read_summary(&self.store.root());
-            self.stats_subtitle = stats_subtitle(summary.as_ref(), crate::stats::Day::today());
-        }
-    }
-    fn home_status(&self) -> (Option<HomeMessage>, String) {
-        (self.home_message(), self.library_card_subtitle())
-    }
-    /// Scan results change Home's message and subtitle without changing its
-    /// books.
-    fn redraw_home_status(&self, cx: &mut EventCx) {
-        if self.is_home() && self.reader.is_none() && self.drawn_home.as_ref().is_some_and(|d| *d != self.home_status())
-        {
-            cx.redraw();
-        }
     }
     /// `New folder` is shown inside any folder during normal browsing and
     /// Cut-and-paste carrying, hidden at the multi-root list and during multi-select.
@@ -802,11 +710,11 @@ impl Books {
         }
         self.books = shown.into_iter().map(|i| books[i].clone()).collect();
         // The resume card lives on Home only; Library and Search are plain grids.
-        self.continue_id = None;
-        self.continue_rect = Rect::default();
-        self.home_divider_y = None;
-        self.library_card = Rect::default();
-        self.stats_card = Rect::default();
+        self.home_view.continue_id = None;
+        self.home_view.continue_rect = Rect::default();
+        self.home_view.divider_y = None;
+        self.home_view.library_card = Rect::default();
+        self.home_view.stats_card = Rect::default();
         let landscape = self.screen.w > self.screen.h;
         let width = self.screen.w - 2 * t.margin;
         let pager_w = Pager::compact_width(t);
@@ -882,114 +790,6 @@ impl Books {
         self.prioritize();
         log::debug!("startup stage: view books={} elapsed_us={}", self.books.len(), started.elapsed().as_micros());
     }
-    /// Home's grid: the recents, or the shelf while there are none. Never both.
-    fn home_grid_books(&self, recents: usize, shelf: usize) -> Vec<Book> {
-        let mut entries = self.home.recents(recents);
-        if entries.is_empty() {
-            entries = self.home.shelf(shelf);
-        }
-        entries.iter().map(|e| e.book.clone()).collect()
-    }
-    fn refresh_home(&mut self, t: &Theme) {
-        let width = self.screen.w - 2 * t.margin;
-        let landscape = self.screen.w > self.screen.h;
-        let narrow = self.screen.w < t.mm(100.0);
-        let short = self.screen.h < t.mm(100.0);
-        let card_h = t.mm(13.2).min(self.screen.h / 8).max(t.target);
-        let cards = Rect::new(t.margin, self.screen.bottom() - t.margin - card_h, width, card_h);
-        let card_w = (width - t.mm(HOME_CARD_GAP_MM)) / 2;
-        self.library_card = Rect { w: card_w, ..cards };
-        self.stats_card = Rect { x: cards.right() - card_w, w: card_w, ..cards };
-        self.folders.clear();
-        self.continue_id = self.home.resume().map(|e| e.book.id.clone());
-        self.home_divider_y = None;
-
-        // The update notice's spot stays reserved inside the gap above the
-        // bottom cards (or under Recent books in landscape), so a check
-        // finishing never moves anything.
-        let notice_h = t.mm(8.2);
-        let notice_y = self.library_card.y - t.mm(1.5) - notice_h;
-        let content_top = t.top_bar + t.mm(if narrow || short { 2.5 } else { 3.5 });
-        let content_bottom = notice_y - t.mm(1.4);
-        let header_h = t.mm(4.5);
-        let header_gap = t.mm(if narrow || short { 2.0 } else { 2.7 });
-        let recent_labels_h = t.mm(HOME_RECENT_LABELS_MM);
-
-        let prompt_top = t.top_bar + t.mm(4.0);
-        self.home_prompt = Rect::new(t.margin, prompt_top, width, (notice_y - prompt_top).max(t.target));
-        let button_w = width.min(t.mm(70.0));
-        let button = Rect::new(self.screen.w / 2 - button_w / 2, 0, button_w, t.button_h);
-        let block_h = t.mm(HOME_PROMPT_MM) + 2 * t.button_h + t.mm(2.0);
-        let button_y = self.home_prompt.center().y - block_h / 2 + t.mm(HOME_PROMPT_MM);
-        self.home_transfer.place(Rect { y: button_y, ..button }, t);
-        self.home_folders.place(Rect { y: button_y + t.button_h + t.mm(2.0), ..button }, t);
-
-        if landscape && self.continue_id.is_some() {
-            // Continue reading on the left, Recent books + reserved notice on
-            // the right, the Library and Reading stats cards along the bottom.
-            let col_gap = t.mm(if short { 4.5 } else { 5.0 });
-            let left_w = (width - col_gap) / 2;
-            let right_x = t.margin + left_w + col_gap;
-            let right_w = width - left_w - col_gap;
-            let max_cover_w = left_w * 42 / 100;
-            let max_h_from_w = max_cover_w * 3 / 2;
-            let max_h_from_band = (self.library_card.y - t.mm(3.0) - content_top).max(t.target);
-            let continue_h = t.mm(39.6).min(max_h_from_w).min(max_h_from_band);
-            self.continue_rect = Rect::new(t.margin, content_top, left_w, continue_h);
-
-            self.header = Rect::new(right_x, content_top, right_w, header_h);
-            let cols = (right_w / t.mm(17.0)).clamp(1, 3) as usize;
-            let gap_x = t.mm(if right_w < t.mm(60.0) { 2.4 } else { 3.0 });
-            let cell_w = (right_w - gap_x * (cols as i32 - 1)).max(1) / cols as i32;
-            let ideal_grid_h = cell_w * 3 / 2 + recent_labels_h;
-            self.books = self.home_grid_books(cols, cols);
-            self.grid = Grid::new(self.books.len(), cols, 1);
-            let grid_y = self.header.bottom() + header_gap;
-            let grid_h = (content_bottom - grid_y).min(ideal_grid_h).max(t.target);
-            self.grid.place(Rect::new(right_x, grid_y, right_w, grid_h), gap_x, 0);
-            self.notice_rect = Rect::new(right_x, notice_y, right_w, notice_h);
-        } else {
-            let cols = if width >= t.mm(75.0) { 4 } else { (width / t.mm(19.0)).clamp(1, 4) as usize };
-            let gap_x = t.mm(if narrow { 2.6 } else { 3.4 });
-            let cell_w = (width - gap_x * (cols as i32 - 1)).max(1) / cols as i32;
-            let ideal_grid_h = cell_w * 3 / 2 + recent_labels_h;
-            // A shelf alone on Home takes two rows where they fit, with
-            // covers a little smaller on a short screen.
-            let gap_y = t.mm(3.4);
-            let alone_h = content_bottom - content_top - header_h - header_gap;
-            let two_rows = self.continue_id.is_none()
-                && self.home.recents(1).is_empty()
-                && (alone_h - gap_y) / 2 >= ideal_grid_h * 85 / 100;
-            let rows = if two_rows { 2 } else { 1 };
-            self.books = self.home_grid_books(cols, cols * rows);
-            self.grid = Grid::new(self.books.len(), cols, rows);
-            let ideal_grid_h = if two_rows { 2 * ideal_grid_h + gap_y } else { ideal_grid_h };
-
-            if self.continue_id.is_some() {
-                let div_gap_top = t.mm(if narrow { 3.2 } else { 5.2 });
-                let div_gap_bot = t.mm(if narrow { 2.6 } else { 3.8 });
-                let overhead = div_gap_top + div_gap_bot + header_h + header_gap;
-                let max_continue_h = t.mm(39.6);
-                let spare = content_bottom - content_top - overhead - ideal_grid_h;
-                let continue_h =
-                    spare.clamp(t.mm(28.0), max_continue_h).min((content_bottom - content_top).max(t.target));
-                self.continue_rect = Rect::new(t.margin, content_top, width, continue_h);
-                let div_y = self.continue_rect.bottom() + div_gap_top;
-                if !self.books.is_empty() {
-                    self.home_divider_y = Some(div_y);
-                }
-                self.header = Rect::new(t.margin, div_y + div_gap_bot, width, header_h);
-            } else {
-                self.continue_rect = Rect::default();
-                self.header = Rect::new(t.margin, content_top, width, header_h);
-            }
-            let grid_y = self.header.bottom() + header_gap;
-            let grid_h = (content_bottom - grid_y).min(ideal_grid_h).max(t.target);
-            self.grid.place(Rect::new(t.margin, grid_y, width, grid_h), gap_x, gap_y);
-            self.notice_rect = Rect::new(t.margin, notice_y, width, notice_h);
-        }
-        self.prioritize();
-    }
     /// Covers of visible books come first, then those of visible previews.
     /// List shows neither.
     fn prioritize(&mut self) {
@@ -998,7 +798,7 @@ impl Books {
             return;
         }
         self.pick_previews();
-        let mut ids: Vec<_> = self.continue_id.iter().cloned().collect();
+        let mut ids: Vec<_> = self.home_view.continue_id.iter().cloned().collect();
         ids.extend(self.grid.cells().iter().filter_map(|(i, _)| self.grid_book(*i)).map(|b| b.id.clone()));
         for folder in self.visible_folders() {
             ids.extend(self.preview_books(folder).map(|b| b.id.clone()));
@@ -1135,24 +935,6 @@ impl Books {
     /// same size in every cell, like covers.
     fn folder_rect(&self, cell: Rect, parent_line: bool, t: &Theme) -> Rect {
         grid_folder_rect(&self.grid, cell, parent_line, t)
-    }
-    /// The covers Home's first draw will load: the resume card first, then
-    /// the Recent books row. Shared geometry with `draw` guarantees cache hits.
-    fn home_covers(&self, t: &Theme) -> Vec<CoverSpec> {
-        if !self.is_home() {
-            return Vec::new();
-        }
-        let mut specs = Vec::new();
-        let mut add = |book: &Book, rect: Rect| specs.extend(CoverSpec::of(&book.id, &book.cover, rect, Fit::Cover));
-        if let Some(book) = self.continue_id.as_ref().and_then(|id| self.book(id)) {
-            add(book, continue_cover_rect(self.continue_rect));
-        }
-        for (i, cell) in self.grid.cells() {
-            if let Some(book) = self.grid_book(i) {
-                add(book, self.cover_rect(cell, t));
-            }
-        }
-        specs
     }
     /// The covers on the pages either side of the current one, next page
     /// first, for the prefetcher to decode while this one is on screen.
@@ -2088,7 +1870,7 @@ impl Books {
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
         let menu = PopupMenu::open(items, anchor, area, t);
         self.overlay = Some(Overlay::Menu(Target::Book(id), menu));
-        self.continue_press = Press::default();
+        self.home_view.continue_press = Press::default();
         self.grid.on_gesture(&Gesture::Cancel(anchor));
     }
     /// Reads the book's synopsis from its file and shows it.
@@ -2544,32 +2326,10 @@ impl Books {
         );
     }
 }
-const HOME_RECENT_LABELS_MM: f32 = 8.0;
-/// The no-books line above its buttons, which it is centred over.
-const HOME_PROMPT_MM: f32 = 16.0;
 const LIBRARY_BOOK_LABELS_MM: f32 = 8.0;
 const LIBRARY_HEADER_TOP_MM: f32 = 2.2;
 const LIBRARY_HEADER_H_MM: f32 = 11.0;
 const LIBRARY_HEADER_GAP_MM: f32 = 2.9;
-
-/// What Home says in place of books.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum HomeMessage {
-    /// No book known yet, and a scan is due or running.
-    Finding,
-    /// A finished scan found nothing.
-    NoBooks,
-    OpenLibrary,
-}
-impl HomeMessage {
-    fn text(self) -> &'static str {
-        match self {
-            Self::Finding => "Finding your books…",
-            Self::NoBooks => "No books yet. Verso reads EPUB and Markdown files.",
-            Self::OpenLibrary => "Open a book from Library to start reading",
-        }
-    }
-}
 
 /// Grid dimensions for Library and Search: 4 × 3 on Paperwhite portrait,
 /// 6 × 2 in landscape, and 3 × 3 on narrow 6" portrait screens (< 100 mm).
@@ -2601,10 +2361,6 @@ fn library_grid_gaps(cols: usize, t: &Theme) -> (i32, i32) {
         _ => t.mm(2.6),
     };
     (gap_x, t.mm(2.0))
-}
-
-fn continue_cover_rect(r: Rect) -> Rect {
-    Rect::new(r.x, r.y, r.h * 2 / 3, r.h)
 }
 
 /// A finished book's title, a shade lighter than unread and in-progress ones.
@@ -2649,15 +2405,6 @@ fn cover_outline(t: &Theme) -> i32 {
     t.mm(0.17).max(1)
 }
 
-/// Home's Recent books row and shelf fill each column flush with the margins
-/// (2:3 cover with 1-line title + 1-line author below).
-fn home_recent_cover_rect(grid: &Grid, cell: Rect, t: &Theme) -> Rect {
-    let (w, h) = grid.base_cell_size();
-    let cover_h = (h - t.mm(HOME_RECENT_LABELS_MM)).min(w * 3 / 2).max(1);
-    let cover_w = (cover_h * 2 / 3).max(1);
-    Rect::new(cell.x, cell.y, cover_w, cover_h)
-}
-
 /// Left-aligned 2:3 book cover in a Library or Search grid cell (`214 × 321`
 /// on Paperwhite portrait 4 × 3), aligning with labels and folder front covers.
 fn grid_cover_rect(grid: &Grid, cell: Rect, t: &Theme) -> Rect {
@@ -2683,82 +2430,6 @@ fn folder_title_style(t: &Theme, screen: Rect) -> TextStyle {
     if screen.w < t.mm(100.0) { t.title } else { TextStyle::new(t.pt(13.4), Weight::SemiBold, Family::Serif) }
 }
 
-/// The gap between Home's two bottom cards.
-const HOME_CARD_GAP_MM: f32 = 3.0;
-/// A bottom card narrower than this (a 6" Kindle upright) shows its short
-/// title, a little smaller.
-const HOME_CARD_NARROW_MM: f32 = 46.0;
-
-/// Where a bottom card's icon and lines go, and its title's style.
-struct HomeCard {
-    icon: Rect,
-    title: Rect,
-    subtitle: Rect,
-    title_style: TextStyle,
-    narrow: bool,
-}
-impl HomeCard {
-    fn at(t: &Theme, r: Rect) -> Self {
-        let narrow = r.w < t.mm(HOME_CARD_NARROW_MM);
-        let size = t.mm(5.2).min(r.h - t.mm(3.0));
-        let icon = Rect::new(r.x + t.mm(2.8), r.y + (r.h - size) / 2, size, size);
-        let text_x = icon.right() + t.mm(2.4);
-        let text_w = (r.right() - t.mm(2.4) - text_x).max(0);
-        let (title_h, gap, sub_h) = (t.mm(4.8), t.mm(0.45), t.mm(3.8));
-        let y = r.y + (r.h - title_h - gap - sub_h) / 2;
-        Self {
-            icon,
-            title: Rect::new(text_x, y, text_w, title_h),
-            subtitle: Rect::new(text_x, y + title_h + gap, text_w, sub_h),
-            title_style: TextStyle::new(t.pt(if narrow { 9.2 } else { 10.0 }), Weight::SemiBold, Family::Sans),
-            narrow,
-        }
-    }
-}
-
-/// A card in Home's bottom row: icon, title and subtitle. No chevron, so two
-/// fit side by side on a 6" Kindle: a narrow card shows the short title, and
-/// a subtitle too long for the card gives way to `fallback`.
-fn draw_home_card(
-    cx: &mut DrawCx,
-    r: Rect,
-    icon: Icon,
-    (title, short): (&str, &str),
-    (subtitle, fallback): (&str, String),
-    pressed: bool,
-) {
-    let t = cx.theme;
-    let (fg, sub_fg) = if pressed {
-        cx.canvas.fill_rounded_rect(r, t.radius, INK_FILL);
-        cx.hint(r, RefreshMode::Fast);
-        (PAPER, PAPER)
-    } else {
-        cx.canvas.stroke_rounded_rect(r, t.radius, t.border as f32, INK);
-        (INK, INK2)
-    };
-    let card = HomeCard::at(t, r);
-    cx.icon(icon, card.icon, card.icon.w, fg);
-    cx.line(if card.narrow { short } else { title }, card.title_style.gray(fg), card.title, HAlign::Left);
-    let fits = cx.text.width(subtitle, t.small) <= card.subtitle.w as f32;
-    cx.line(if fits { subtitle } else { &fallback }, t.small.gray(sub_fg), card.subtitle, HAlign::Left);
-}
-
-/// The Reading stats card's subtitle as of `today`: today's time, else this
-/// week's. A summary from an earlier day or week counts for nothing there.
-fn stats_subtitle(summary: Option<&crate::stats::store::StatsSummary>, today: Option<crate::stats::Day>) -> String {
-    use crate::screens::stats::short_duration;
-    use crate::stats::Day;
-    let Some(summary) = summary else { return "No reading yet".into() };
-    let on = |date: &str, day: Option<Day>| day.is_some() && Day::parse(date) == day;
-    if on(&summary.date, today) && summary.today_secs > 0 {
-        format!("{} today", short_duration(summary.today_secs))
-    } else if on(&summary.week_start, today.map(Day::monday)) && summary.week_secs > 0 {
-        format!("{} this week", short_duration(summary.week_secs))
-    } else {
-        "None this week".into()
-    }
-}
-
 /// Smart folder/book count omitting zero parts:
 /// `"23 folders · 7 books"`, `"14 books"`, `"5 folders"`, or `"Empty"`.
 fn smart_counts(folders: usize, books: usize) -> String {
@@ -2767,72 +2438,6 @@ fn smart_counts(folders: usize, books: usize) -> String {
         (f, 0) => counted(f, "folder"),
         (0, b) => counted(b, "book"),
         (f, b) => format!("{} · {}", counted(f, "folder"), counted(b, "book")),
-    }
-}
-
-/// One-line notice bar in Home's reserved spot (crash notice or update notice).
-fn draw_notice_bar(cx: &mut DrawCx, message_text: &str, action: &str, r: Rect, pressed: bool) {
-    let t = cx.theme;
-    let (text, accent) = if pressed {
-        cx.canvas.fill_rounded_rect(r, t.radius, INK_FILL);
-        cx.hint(r, RefreshMode::Fast);
-        (crate::ui::theme::PAPER, crate::ui::theme::PAPER)
-    } else {
-        cx.canvas.stroke_rounded_rect(r, t.radius, t.hairline as f32, LINE);
-        cx.hint(r, RefreshMode::Ui);
-        (INK2, INK)
-    };
-    let tight = r.w < t.mm(60.0);
-    let inner = r.inset_xy(t.mm(if tight { 2.0 } else { 3.0 }), 0);
-    let (msg_style, act_style) = if tight { (t.small, t.small.weight(Weight::SemiBold)) } else { (t.body, t.button) };
-    let action_w = cx.text.width(action, act_style).ceil() as i32;
-    let chevron = Rect::new(inner.right() - t.icon_small, inner.y, t.icon_small, inner.h);
-    let label = Rect::new(chevron.x - t.mm(1.0) - action_w, inner.y, action_w + 1, inner.h);
-    cx.line(action, act_style.gray(accent), label, HAlign::Left);
-    cx.icon(Icon::ChevronRight, chevron, t.icon_small, accent);
-    let gap = t.mm(if tight { 1.5 } else { 3.0 });
-    let message = Rect { w: (label.x - gap - inner.x).max(0), ..inner };
-    cx.line(message_text, msg_style.gray(text), message, HAlign::Left);
-}
-
-/// "Verso 0.3.0 is available · Update ›": one line in its reserved spot.
-fn draw_notice(cx: &mut DrawCx, offer: &Offer, r: Rect, pressed: bool) {
-    draw_notice_bar(cx, &format!("Verso {} is available", offer.version), "Update", r, pressed);
-}
-
-/// Explanation sheet shown when tapping Home's crash notice.
-struct CrashSheet {
-    sheet: Sheet,
-    notice: crate::report::CrashNotice,
-    body: Rect,
-    ok: Button,
-}
-
-impl CrashSheet {
-    fn new(t: &Theme, screen: Rect, notice: crate::report::CrashNotice) -> Self {
-        let sheet = Sheet::open("Verso closed unexpectedly", t.mm(68.0).min(screen.h), screen, t);
-        let c = sheet.content(t);
-        let mut ok = Button::new("OK", ButtonKind::Primary);
-        ok.place(Rect::new(c.x, c.bottom() - t.margin - t.button_h, c.w, t.button_h), t);
-        let body = Rect { h: (ok.rect().y - c.y - t.mm(3.0)).max(0), ..c };
-        Self { sheet, notice, body, ok }
-    }
-
-    fn message(&self) -> String {
-        format!(
-            "A crash report was saved to:\n{}\n\nCopy it with Wi-Fi transfer → Files → Reports (or over USB) and attach it to a bug report. For full device details, use Settings → Help → Create problem report.",
-            self.notice.display_path(),
-        )
-    }
-
-    fn draw(&self, cx: &mut DrawCx) {
-        self.sheet.draw(cx);
-        cx.paragraph(&self.message(), cx.theme.small.gray(INK2), self.body, HAlign::Left);
-        self.ok.draw(cx);
-    }
-
-    fn on_gesture(&mut self, g: &Gesture) -> bool {
-        self.sheet.on_gesture(g) || self.ok.on_gesture(g)
     }
 }
 
@@ -3042,12 +2647,12 @@ impl Books {
                 self.sort_button.is_pressed(),
                 self.browse_press.is_down(),
                 self.back.is_pressed(),
-                self.notice_press.is_down(),
-                self.library_card_press.is_down(),
-                self.stats_card_press.is_down(),
-                self.continue_press.is_down(),
-                self.home_transfer.is_pressed(),
-                self.home_folders.is_pressed(),
+                self.home_view.notice_press.is_down(),
+                self.home_view.library_card_press.is_down(),
+                self.home_view.stats_card_press.is_down(),
+                self.home_view.continue_press.is_down(),
+                self.home_view.transfer.is_pressed(),
+                self.home_view.folders.is_pressed(),
                 self.scanning,
                 self.overlay_open(),
             ],
@@ -3113,7 +2718,7 @@ impl Books {
         if self.is_home()
             && self.selection.is_none()
             && (self.crash_notice.is_some() || self.notice.is_some())
-            && let Some(PressEvent::Tap) = self.notice_press.on_gesture(g, self.notice_rect)
+            && let Some(PressEvent::Tap) = self.home_view.notice_press.on_gesture(g, self.home_view.notice_rect)
         {
             if let Some(crash) = self.crash_notice.clone() {
                 self.overlay = Some(Overlay::Crash(CrashSheet::new(cx.theme, self.screen, crash)));
@@ -3166,7 +2771,7 @@ impl Books {
         }
         if self.is_home()
             && self.selection.is_none()
-            && let Some(PressEvent::Tap) = self.library_card_press.on_gesture(g, self.library_card)
+            && let Some(PressEvent::Tap) = self.home_view.library_card_press.on_gesture(g, self.home_view.library_card)
         {
             self.open_library(cx);
             self.apply_pending(cx);
@@ -3174,16 +2779,16 @@ impl Books {
         }
         if self.is_home()
             && self.selection.is_none()
-            && let Some(PressEvent::Tap) = self.stats_card_press.on_gesture(g, self.stats_card)
+            && let Some(PressEvent::Tap) = self.home_view.stats_card_press.on_gesture(g, self.home_view.stats_card)
         {
             self.flush_navigation();
             let stats = crate::screens::stats::StatsScreen::new(cx.theme, self.screen, self.store.clone());
             return Action::Push(Box::new(stats));
         }
         let no_books = self.is_home() && self.selection.is_none() && self.home_message() == Some(HomeMessage::NoBooks);
-        self.home_transfer.enabled = no_books;
-        self.home_folders.enabled = no_books && !Store::library_folders_overridden();
-        if self.home_transfer.on_gesture(g) {
+        self.home_view.transfer.enabled = no_books;
+        self.home_view.folders.enabled = no_books && !Store::library_folders_overridden();
+        if self.home_view.transfer.on_gesture(g) {
             self.flush_navigation();
             return Action::Push(Box::new(crate::screens::transfer::TransferScreen::new(
                 cx.theme,
@@ -3192,7 +2797,7 @@ impl Books {
                 self.worker.waker(),
             )));
         }
-        if self.home_folders.on_gesture(g) {
+        if self.home_view.folders.on_gesture(g) {
             self.flush_navigation();
             let library = crate::screens::settings::PageId::Library;
             return Action::Push(library.open(cx.theme, self.screen, &self.settings_env()));
@@ -3305,8 +2910,8 @@ impl Books {
             }
             selected = self.grid_book(i).map(|b| (b.id.clone(), long));
         }
-        if let Some(event) = self.continue_press.on_gesture(g, self.continue_rect)
-            && let Some(id) = &self.continue_id
+        if let Some(event) = self.home_view.continue_press.on_gesture(g, self.home_view.continue_rect)
+            && let Some(id) = &self.home_view.continue_id
         {
             match event {
                 PressEvent::Tap => selected = Some((id.clone(), false)),
@@ -3505,62 +3110,8 @@ impl Screen for Books {
             self.draw_browse(cx);
             self.pager.draw(cx);
         }
-        if let Some(book) = self.continue_id.as_ref().filter(|_| self.is_home()).and_then(|id| self.book(id)).cloned() {
-            let r = self.continue_rect;
-            let cover = continue_cover_rect(r);
-            draw_cover(cx, &book, cover, &self.store, &mut self.thumbnails);
-            cx.hint(cover, RefreshMode::Ui);
-            if self.continue_press.is_down() {
-                cx.canvas.stroke_rounded_rect(r, t.radius, t.border as f32, INK);
-                cx.hint(r, RefreshMode::Fast);
-            }
-            let landscape = self.screen.w > self.screen.h;
-            let narrow = self.screen.w < t.mm(100.0);
-            let text_gap = t.mm(if narrow || landscape { 3.2 } else { 3.7 });
-            let x = cover.right() + text_gap;
-            let w = (r.right() - x).max(1);
-            let bar_h = t.mm(0.5).max(2);
-            let pct_style = t.small.gray(INK2);
-            let progress = self.home.resume().map_or(0, |e| e.status.progress).min(10000);
-            let pct_text = format!("{}%", progress / 100);
-            let pct_w = cx.text.width(&pct_text, pct_style).ceil() as i32 + 2;
-            let pct_gap = t.mm(2.0);
-            let bar_cy = r.bottom() - t.mm(2.4);
-            let bar = Rect::new(x, bar_cy - bar_h / 2, (w - pct_w - pct_gap).max(1), bar_h);
-            cx.fill(bar, LINE);
-            cx.fill(Rect { w: (bar.w as i64 * progress as i64 / 10000) as i32, ..bar }, INK);
-            let pct_h = t.mm(3.6);
-            let progress_top = bar_cy - pct_h / 2;
-            cx.line(&pct_text, pct_style, Rect::new(r.right() - pct_w, progress_top, pct_w, pct_h), HAlign::Right);
-
-            let section_y = r.y + t.mm(0.9);
-            let section_h = t.mm(2.8);
-            cx.section_label("Continue reading", Rect::new(x, section_y, w, section_h));
-            let title_style =
-                if narrow || landscape { t.title } else { TextStyle::new(t.pt(14.4), Weight::SemiBold, Family::Serif) };
-            let title_y = section_y + section_h + t.mm(1.0);
-            let lh = title_style.line_height().round() as i32;
-            let author_style = if narrow || landscape { t.small.gray(INK2) } else { t.body.gray(INK2) };
-            let author_gap = t.mm(1.2);
-            let author_h = t.mm(3.8);
-            let (_, measured_h) = cx.text.measure(&book.metadata.title, title_style, Some(w as f32));
-            let needed_lines = ((measured_h / title_style.line_height()).round() as i32).clamp(1, 2);
-            let max_lines =
-                if title_y + 2 * lh + author_gap + author_h <= progress_top - t.mm(1.0) { needed_lines } else { 1 };
-            let title_rect = Rect::new(x, title_y, w, max_lines * lh);
-            cx.text.draw_lines(
-                cx.canvas,
-                &book.metadata.title,
-                title_style,
-                title_rect,
-                HAlign::Left,
-                max_lines as usize,
-            );
-            let author_y = title_rect.bottom() + author_gap;
-            cx.line(&book.metadata.authors, author_style, Rect::new(x, author_y, w, author_h), HAlign::Left);
-            if let Some(div_y) = self.home_divider_y {
-                cx.hline(div_y, r.x, r.right(), t.hairline, INK);
-            }
+        if self.is_home() {
+            self.draw_continue(cx);
         }
         if self.is_home() && !self.books.is_empty() {
             let heading = if self.home.recents(1).is_empty() { "Start reading" } else { "Recent books" };
@@ -3689,40 +3240,7 @@ impl Screen for Books {
             );
         }
         if self.is_home() {
-            let status = self.home_status();
-            if let Some(message) = status.0 {
-                let area = if message == HomeMessage::NoBooks {
-                    self.home_transfer.enabled = true;
-                    self.home_folders.enabled = !Store::library_folders_overridden();
-                    self.home_transfer.draw(cx);
-                    self.home_folders.draw(cx);
-                    let h = t.mm(HOME_PROMPT_MM);
-                    Rect { y: self.home_transfer.rect().y - h, h, ..self.home_prompt }
-                } else {
-                    self.home_prompt
-                };
-                cx.paragraph(message.text(), t.body.gray(INK2), area, HAlign::Center);
-            }
-            if self.selection.is_none() {
-                if self.crash_notice.is_some() {
-                    draw_notice_bar(
-                        cx,
-                        "Verso closed unexpectedly. A report was saved.",
-                        "Details",
-                        self.notice_rect,
-                        self.notice_press.is_down(),
-                    );
-                } else if let Some(offer) = &self.notice {
-                    draw_notice(cx, offer, self.notice_rect, self.notice_press.is_down());
-                }
-            }
-            let library = (status.1.as_str(), self.library_card_fallback());
-            let pressed = self.library_card_press.is_down();
-            draw_home_card(cx, self.library_card, Icon::Folder, ("Library", "Library"), library, pressed);
-            let stats = (self.stats_subtitle.as_str(), self.stats_subtitle.clone());
-            let pressed = self.stats_card_press.is_down();
-            draw_home_card(cx, self.stats_card, Icon::BarChart, ("Reading stats", "Stats"), stats, pressed);
-            self.drawn_home = Some(status);
+            self.draw_home_footer(cx);
         }
         if let Some(search) = &self.search {
             search.keyboard.draw(cx);

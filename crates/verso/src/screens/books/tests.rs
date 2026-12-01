@@ -1,3 +1,4 @@
+use super::home::{HOME_CARD_GAP_MM, HomeCard, continue_cover_rect, stats_subtitle};
 use super::*;
 use crate::library::selection_tests::book;
 
@@ -723,15 +724,15 @@ fn home_is_summary_only_and_defers_updates_under_touch_and_details() -> anyhow::
     assert!(books.is_home());
     assert!(!books.browsing_ready);
     assert!(books.index.books.is_empty() && books.states.is_empty() && books.collections.folders.is_empty());
-    assert_eq!(books.continue_id.as_deref(), Some("5"));
+    assert_eq!(books.home_view.continue_id.as_deref(), Some("5"));
     assert_eq!(books.books.len(), 4);
     with_cx(&t, screen, |cx| {
-        let point = books.continue_rect.center();
+        let point = books.home_view.continue_rect.center();
         books.on_gesture(Gesture::Down(point), cx);
         books.pending_home = Some(Summary::default());
         books.pending = Some(Snapshot { index: index.clone(), ..Default::default() });
         books.apply_pending(cx);
-        assert_eq!(books.continue_id.as_deref(), Some("5"));
+        assert_eq!(books.home_view.continue_id.as_deref(), Some("5"));
         books.on_gesture(Gesture::LongPress(point), cx);
         books.on_gesture(Gesture::End(point), cx);
         assert!(books.menu().is_some());
@@ -743,7 +744,7 @@ fn home_is_summary_only_and_defers_updates_under_touch_and_details() -> anyhow::
         assert!(books.pending_home.is_some());
         books.overlay = None;
         books.apply_pending(cx);
-        assert!(books.books.is_empty() && books.continue_id.is_none());
+        assert!(books.books.is_empty() && books.home_view.continue_id.is_none());
         assert!(books.pending.is_some());
         assert!(!books.browsing_ready && books.states.is_empty());
         // Search from Home prepares the index once, then closes back to Home.
@@ -822,7 +823,7 @@ fn home_reader_uses_authoritative_position_and_returns_to_home() -> anyhow::Resu
     assert!(books.home.books.iter().any(|entry| entry.book.id == book.id && entry.book.metadata.language.is_empty()));
     assert_eq!(books.reading_book(&book.id).unwrap().metadata.language, "ru");
     with_cx(&t, screen, |cx| {
-        let point = Point::new(t.margin + 10, books.continue_rect.y + 10);
+        let point = Point::new(t.margin + 10, books.home_view.continue_rect.y + 10);
         tap(&mut books, point, cx);
         assert!(books.reader.is_some());
         // Reader-owned overlays can push management through the outer
@@ -878,7 +879,7 @@ fn failed_open_from_home_returns_home_and_leaves_history_unchanged() -> anyhow::
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let mut books = Books::with_store(&t, screen, Rc::new(Worker::stub()), store.clone());
-    assert_eq!(books.continue_id.as_deref(), Some("2"));
+    assert_eq!(books.home_view.continue_id.as_deref(), Some("2"));
     with_cx(&t, screen, |cx| {
         // Open the oldest recent book, then fail before any page is shown.
         books.open("0".into(), cx);
@@ -1453,7 +1454,7 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
     b.metadata = library::epub::read(&path)?;
     let id = b.id.clone();
     books.set_book_state(id, BookState { last_opened: 10, ..Default::default() });
-    books.continue_id = None;
+    books.home_view.continue_id = None;
     let cover = |books: &mut Books| matches!(books.sleep_art(600, 800), Some(SleepArt::Cover(_)));
     assert!(cover(&mut books));
     with_cx(&t, screen, |cx| books.toggle_search(cx));
@@ -1485,7 +1486,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
     b.metadata = library::epub::read(&path)?;
     let book = b.clone();
     books.set_book_state(book.id.clone(), BookState { last_opened: 10, ..Default::default() });
-    books.continue_id = None;
+    books.home_view.continue_id = None;
     // Prepared pictures: uniform grays, one that doesn't decode.
     let cache = store.sleep_cache_dir();
     std::fs::create_dir_all(&cache)?;
@@ -2161,7 +2162,7 @@ fn collections_share_state_and_restore_folder_pages_after_reader_and_restart() -
         let home_btn = books.home_action.rect().center();
         tap(&mut books, home_btn, cx);
         assert!(books.is_home());
-        let card = books.library_card.center();
+        let card = books.home_view.library_card.center();
         tap(&mut books, card, cx);
         assert!(!books.is_home());
         assert_eq!(books.navigation.folder, Some("/books/Fiction/Nested".into()));
@@ -2514,7 +2515,7 @@ fn home_prepares_the_remembered_library_page_and_stays_as_it_was() -> anyhow::Re
     // The first visit draws from memory: with the files gone, nothing fails.
     let covers = store.cover_path("0").parent().unwrap().to_owned();
     std::fs::rename(&covers, root.join("covers-away"))?;
-    let card = books.library_card.center();
+    let card = books.home_view.library_card.center();
     with_cx(&t, screen, |cx| tap(&mut books, card, cx));
     assert_eq!(books.navigation.folder, Some("/books/F0".into()));
     draw(&mut books);
@@ -3115,7 +3116,7 @@ fn a_check_finishing_waits_for_the_finger_and_moves_nothing() -> anyhow::Result<
     let mut books = Books::with_store(&t, screen, Rc::new(Worker::stub()), Store::at(root.clone()));
     books.refresh(&t);
     assert!(books.notice.is_some() && books.update_dot, "the notice is there from the first frame");
-    let layout = (books.continue_rect, books.notice_rect);
+    let layout = (books.home_view.continue_rect, books.home_view.notice_rect);
     // The library worker reports its first scan whenever it ends, which
     // redraws the status line; let it finish so only the check changes.
     wait_while(&mut books, &t, screen, |b| b.scanning || b.working);
@@ -3134,7 +3135,7 @@ fn a_check_finishing_waits_for_the_finger_and_moves_nothing() -> anyhow::Result<
     });
     assert!(books.notice.is_none(), "the notice goes once the finger lifts");
     assert!(books.update_dot, "the Settings dot stays while an update exists");
-    assert_eq!((books.continue_rect, books.notice_rect), layout, "its spot stays reserved");
+    assert_eq!((books.home_view.continue_rect, books.home_view.notice_rect), layout, "its spot stays reserved");
     std::fs::remove_dir_all(root).ok();
     Ok(())
 }
@@ -3217,7 +3218,7 @@ fn a_single_root_library_skips_the_chooser() -> anyhow::Result<()> {
     let home_battery = books.battery_rect;
     // Tapping the Library card skips the root chooser because only My Library has books.
     with_cx(&t, screen, |cx| {
-        let card = books.library_card.center();
+        let card = books.home_view.library_card.center();
         tap(&mut books, card, cx);
         books.scanning = false;
         assert!(!books.is_home());
@@ -3320,12 +3321,12 @@ fn home_portrait_layout_matches_mockup_dimensions_and_cover_outlines() -> anyhow
     let mut books =
         Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
     // Continue reading cover matches 312 × 468 at 300 dpi.
-    let continue_cover = continue_cover_rect(books.continue_rect);
+    let continue_cover = continue_cover_rect(books.home_view.continue_rect);
     assert_eq!((continue_cover.w, continue_cover.h), (312, 468));
     assert_eq!(continue_cover.x, t.margin);
     // Divider separates Continue reading from Recent books.
-    let div_y = books.home_divider_y.expect("divider between Continue and Recent");
-    assert!(div_y > books.continue_rect.bottom() && div_y < books.header.y);
+    let div_y = books.home_view.divider_y.expect("divider between Continue and Recent");
+    assert!(div_y > books.home_view.continue_rect.bottom() && div_y < books.header.y);
     // 4-column flush Recent books row with 258 × 387 covers.
     let cells = books.grid.cells();
     assert_eq!(cells[0].1.x, t.margin);
@@ -3334,7 +3335,7 @@ fn home_portrait_layout_matches_mockup_dimensions_and_cover_outlines() -> anyhow
         let cover = books.cover_rect(*cell, &t);
         assert_eq!((cover.w, cover.h), (258, 387));
     }
-    assert_eq!(books.library_card.h, 156);
+    assert_eq!(books.home_view.library_card.h, 156);
     // Drawing paints a 3 px black divider.
     let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
     let mut hints = Vec::new();
@@ -3342,15 +3343,15 @@ fn home_portrait_layout_matches_mockup_dimensions_and_cover_outlines() -> anyhow
     let px = |canvas: &crate::gfx::Canvas, x: i32, y: i32| canvas.gray_data()[y as usize * 1272 + x as usize];
     assert_eq!(px(&canvas, t.margin + 100, div_y), INK);
     // Pressing the Library card inverts it with a Fast hint.
-    let card_pt = books.library_card.center();
+    let card_pt = books.home_view.library_card.center();
     with_cx(&t, screen, |cx| {
         books.on_gesture(Gesture::Down(card_pt), cx);
     });
     hints.clear();
     canvas.fill(PAPER);
     books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
-    assert!(hints.iter().any(|h| h.rect == books.library_card && h.mode == RefreshMode::Fast));
-    assert_eq!(px(&canvas, books.library_card.x + 20, books.library_card.y + 20), INK_FILL);
+    assert!(hints.iter().any(|h| h.rect == books.home_view.library_card && h.mode == RefreshMode::Fast));
+    assert_eq!(px(&canvas, books.home_view.library_card.x + 20, books.home_view.library_card.y + 20), INK_FILL);
     drop(books);
     std::fs::remove_dir_all(root)?;
     Ok(())
@@ -3366,7 +3367,7 @@ fn home_bottom_cards_fit_their_text_and_reading_stats_opens() -> anyhow::Result<
         let mut books =
             Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
         // Where the cards go: books_layout_fits_six_screens.
-        let stats = books.stats_card;
+        let stats = books.home_view.stats_card;
         let card = HomeCard::at(&t, stats);
         assert_eq!(card.narrow, (w, h) == (600, 800), "only a 6\" Kindle upright shortens the title");
         for title in [if card.narrow { "Stats" } else { "Reading stats" }, "Library"] {
@@ -3409,7 +3410,7 @@ fn the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking() -> anyhow::
     let screen = Rect::new(0, 0, 1272, 1696);
     let mut books =
         Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
-    assert_eq!(books.stats_subtitle, "No reading yet");
+    assert_eq!(books.home_view.stats_subtitle, "No reading yet");
     let today = Day::today().unwrap();
     let written = StatsSummary {
         date: today.to_string(),
@@ -3421,7 +3422,7 @@ fn the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking() -> anyhow::
     std::fs::create_dir_all(crate::stats::store::dir(&root))?;
     crate::store::atomic(&crate::stats::store::dir(&root).join("summary.json"), &written)?;
     books.on_wake(std::time::Instant::now());
-    assert_eq!(books.stats_subtitle, "45 min today");
+    assert_eq!(books.home_view.stats_subtitle, "45 min today");
     drop(books);
     std::fs::remove_dir_all(root)?;
     Ok(())
@@ -3435,18 +3436,18 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
     let mut books =
         Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
     // 1. Fresh launch before scan completes: empty Home, "Scanning…" subtitle, card at bottom.
-    assert!(books.continue_id.is_none() && books.books.is_empty());
-    assert!(books.home_divider_y.is_none());
+    assert!(books.home_view.continue_id.is_none() && books.books.is_empty());
+    assert!(books.home_view.divider_y.is_none());
     assert_eq!(books.library_card_subtitle(), "Scanning…");
     assert_eq!(books.home_message(), Some(HomeMessage::Finding));
-    assert_eq!(books.library_card.bottom(), screen.bottom() - t.margin);
-    let empty_card = books.library_card;
-    let empty_notice = books.notice_rect;
+    assert_eq!(books.home_view.library_card.bottom(), screen.bottom() - t.margin);
+    let empty_card = books.home_view.library_card;
+    let empty_notice = books.home_view.notice_rect;
     // Prompt draws inside the empty region above notice_rect.
     let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
     books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     let gray = canvas.gray_data();
-    let prompt_ink = (t.top_bar..books.notice_rect.y)
+    let prompt_ink = (t.top_bar..books.home_view.notice_rect.y)
         .flat_map(|y| (t.margin..screen.right() - t.margin).map(move |x| gray[y as usize * 1272 + x as usize]))
         .any(|p| p < PAPER);
     assert!(prompt_ink, "empty Home shows the muted prompt above the Library card");
@@ -3484,8 +3485,9 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
     });
     // No books: both ways to get some. Choose folders opens Settings'
     // Library page alone, so Back comes back here.
-    for (button, opens) in [(books.home_transfer.rect(), None), (books.home_folders.rect(), Some("Library"))] {
-        assert!(button.y > t.top_bar && button.bottom() < books.notice_rect.y);
+    for (button, opens) in [(books.home_view.transfer.rect(), None), (books.home_view.folders.rect(), Some("Library"))]
+    {
+        assert!(button.y > t.top_bar && button.bottom() < books.home_view.notice_rect.y);
         with_cx(&t, screen, |cx| {
             books.on_gesture(Gesture::Down(button.center()), cx);
             let Action::Push(mut pushed) = books.on_gesture(Gesture::Tap(button.center()), cx) else {
@@ -3515,7 +3517,7 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
         store.rebuild_home_summary(&index)?;
         books.home = store.home_summary().unwrap();
         books.refresh(&t);
-        assert_eq!((books.continue_id.is_some(), books.books.len()), (continues, shown), "{opened} opened");
+        assert_eq!((books.home_view.continue_id.is_some(), books.books.len()), (continues, shown), "{opened} opened");
         assert_eq!(books.home_message(), None);
         assert_eq!(books.home.shelf(8).is_empty(), opened == 2);
     }
@@ -3535,20 +3537,20 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
     store.rebuild_home_summary(&index)?;
     books.home = store.home_summary().unwrap();
     books.refresh(&t);
-    assert!(books.continue_id.is_none() && books.home_divider_y.is_none());
+    assert!(books.home_view.continue_id.is_none() && books.home_view.divider_y.is_none());
     assert_eq!(books.books.len(), 3);
     assert!(books.header.y < t.top_bar + t.mm(5.0), "Recent books starts near the top without Continue reading");
-    assert_eq!(books.library_card, empty_card);
-    assert_eq!(books.notice_rect, empty_notice);
+    assert_eq!(books.home_view.library_card, empty_card);
+    assert_eq!(books.home_view.notice_rect, empty_notice);
 
     // 3. Continue-only (no Recent books): Continue reading shown, no orphan divider, card stays at bottom.
     books.home.books.truncate(1);
     books.home.books[0].status.hidden_from_continue = false;
     books.refresh(&t);
-    assert!(books.continue_id.is_some() && books.books.is_empty());
-    assert!(books.home_divider_y.is_none(), "no divider without Recent books below");
-    assert_eq!(books.library_card, empty_card);
-    assert_eq!(books.notice_rect, empty_notice);
+    assert!(books.home_view.continue_id.is_some() && books.books.is_empty());
+    assert!(books.home_view.divider_y.is_none(), "no divider without Recent books below");
+    assert_eq!(books.home_view.library_card, empty_card);
+    assert_eq!(books.home_view.notice_rect, empty_notice);
     drop(books);
     std::fs::remove_dir_all(root)?;
     Ok(())
@@ -3600,24 +3602,24 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
         assert!(books.exit.rect().right() <= screen.right(), "{w}x{h}");
 
         // Home: Continue, Recent books, the notice and the two bottom cards in bounds.
-        assert!(books.continue_rect.y >= t.top_bar, "{w}x{h}");
-        assert!(books.continue_rect.bottom() <= books.library_card.y, "{w}x{h}");
-        let (library, stats) = (books.library_card, books.stats_card);
+        assert!(books.home_view.continue_rect.y >= t.top_bar, "{w}x{h}");
+        assert!(books.home_view.continue_rect.bottom() <= books.home_view.library_card.y, "{w}x{h}");
+        let (library, stats) = (books.home_view.library_card, books.home_view.stats_card);
         assert!(library.x == t.margin && stats.right() == w - t.margin, "{w}x{h}");
         assert_eq!((library.y, library.w, library.h), (stats.y, stats.w, stats.h), "{w}x{h}");
         assert!((stats.x - library.right() - t.mm(HOME_CARD_GAP_MM)).abs() <= 1, "{w}x{h}");
-        assert!(books.library_card.bottom() == h - t.margin, "{w}x{h}");
-        assert!(books.notice_rect.bottom() < books.library_card.y, "{w}x{h}");
-        assert!(books.grid.rect().bottom() < books.notice_rect.y, "{w}x{h}");
+        assert!(books.home_view.library_card.bottom() == h - t.margin, "{w}x{h}");
+        assert!(books.home_view.notice_rect.bottom() < books.home_view.library_card.y, "{w}x{h}");
+        assert!(books.grid.rect().bottom() < books.home_view.notice_rect.y, "{w}x{h}");
         if landscape {
-            assert!(books.home_divider_y.is_none(), "{w}x{h}: no horizontal divider side-by-side");
-            assert!(books.continue_rect.right() < books.header.x, "{w}x{h}: Continue left, Recent right");
-            assert_eq!(books.notice_rect.x, books.header.x, "{w}x{h}: notice sits under Recent books");
-            assert_eq!(books.notice_rect.w, books.header.w, "{w}x{h}");
+            assert!(books.home_view.divider_y.is_none(), "{w}x{h}: no horizontal divider side-by-side");
+            assert!(books.home_view.continue_rect.right() < books.header.x, "{w}x{h}: Continue left, Recent right");
+            assert_eq!(books.home_view.notice_rect.x, books.header.x, "{w}x{h}: notice sits under Recent books");
+            assert_eq!(books.home_view.notice_rect.w, books.header.w, "{w}x{h}");
             assert!((2..=3).contains(&books.books.len()), "{w}x{h}: 2-3 recent books in landscape");
         } else {
-            assert!(books.home_divider_y.is_some(), "{w}x{h}");
-            assert!(books.continue_rect.bottom() < books.header.y, "{w}x{h}: Continue above Recent");
+            assert!(books.home_view.divider_y.is_some(), "{w}x{h}");
+            assert!(books.home_view.continue_rect.bottom() < books.header.y, "{w}x{h}: Continue above Recent");
             assert_eq!(books.books.len(), 4, "{w}x{h}: 4 recent books in portrait");
         }
         let mut canvas = crate::gfx::Canvas::new(w as u32, h as u32);
@@ -3630,12 +3632,12 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
         for resume in [None, resume] {
             books.home = Summary::select(unopened.clone().chain(resume.clone()));
             books.refresh(&t);
-            assert_eq!(books.continue_id.is_some(), resume.is_some(), "{w}x{h}");
+            assert_eq!(books.home_view.continue_id.is_some(), resume.is_some(), "{w}x{h}");
             let cols = books.grid.cells().iter().filter(|(_, c)| c.y == books.grid.cells()[0].1.y).count();
             let rows = if landscape || resume.is_some() { 1 } else { 2 };
             assert_eq!(books.books.len(), cols * rows, "{w}x{h}: {rows} shelf rows");
             assert!(books.header.y >= t.top_bar && books.header.bottom() < books.grid.rect().y, "{w}x{h}");
-            assert!(books.grid.rect().bottom() < books.notice_rect.y, "{w}x{h}");
+            assert!(books.grid.rect().bottom() < books.home_view.notice_rect.y, "{w}x{h}");
             for (_, cell) in books.grid.cells() {
                 let cover = books.cover_rect(cell, &t);
                 assert!(cover.h * 100 >= cell.w * 3 / 2 * 80, "{w}x{h}: covers fill the cell: {cover:?} {cell:?}");
@@ -3923,8 +3925,8 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
     books.scanning = false;
     books.navigation.folder = Some("/books/Fiction/Nested".into());
     books.refresh(&t);
-    assert!(books.continue_id.is_none(), "a resumable book stays on Home only");
-    assert_eq!(books.continue_rect, Rect::default());
+    assert!(books.home_view.continue_id.is_none(), "a resumable book stays on Home only");
+    assert_eq!(books.home_view.continue_rect, Rect::default());
     // Set book 0 in progress (50%), book 1 finished, book 2 unread.
     let id0 = books.books[0].id.clone();
     let id1 = books.books[1].id.clone();
@@ -4147,7 +4149,7 @@ fn noop_gestures_and_settled_home_status_do_not_redraw_but_presses_do() -> anyho
     assert!(!run(&mut books, Gesture::Move(empty)));
     assert!(!run(&mut books, Gesture::Cancel(empty)));
     // Pressing and cancelling the Library card keeps immediate feedback.
-    let card = books.library_card.center();
+    let card = books.home_view.library_card.center();
     assert!(run(&mut books, Gesture::Down(card)), "press on library card redraws");
     assert!(run(&mut books, Gesture::Cancel(card)), "cancel on library card redraws");
     assert!(!run(&mut books, Gesture::Cancel(card)), "second cancel is a no-op");
