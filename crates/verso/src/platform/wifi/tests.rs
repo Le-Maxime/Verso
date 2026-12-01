@@ -222,8 +222,10 @@ impl Radio for FakeRadio {
         }
         Ok(())
     }
-    fn restore_bluetooth(&self) {
+    fn restore_bluetooth(&self, asked: &dyn Fn()) {
         self.calls.lock().unwrap().push("bluetooth restoring".into());
+        asked();
+        // Bluetooth takes its time to come back.
         if let Some(gate) = &*self.restore_gate.lock().unwrap() {
             gate.recv_timeout(Duration::from_secs(10)).expect("permit");
         }
@@ -263,6 +265,22 @@ fn wait_connected_times_out() {
     radio.routeless.store(2, Ordering::SeqCst);
     assert_eq!(hold.wait_connected(Duration::from_secs(5)), Ok(()));
     assert_eq!(radio.routeless.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn leaving_waits_for_bluetooth_to_be_asked_back_not_for_it_to_be_back() {
+    let radio = Arc::new(FakeRadio { wifi: Mutex::new(true), ..Default::default() });
+    radio.bluetooth.store(true, Ordering::SeqCst);
+    let (gate, rx) = mpsc::channel();
+    *radio.restore_gate.lock().unwrap() = Some(rx);
+    let keeper = Keeper::new(radio.clone(), true);
+    keeper.set_manual(true);
+    keeper.set_manual(false);
+    radio.wait_for_call("bluetooth restoring");
+    let started = Instant::now();
+    keeper.shutdown();
+    assert!(started.elapsed() < Duration::from_secs(1), "waited {:?}", started.elapsed());
+    gate.send(()).unwrap();
 }
 
 #[test]

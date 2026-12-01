@@ -44,8 +44,10 @@ use crate::platform::Waker;
 pub const GRACE: Duration = Duration::from_secs(180);
 /// How often the link is read while something waits for a connection.
 const LINK_POLL: Duration = Duration::from_millis(500);
-/// How long leaving Verso waits for Bluetooth on its way back.
-const RESTORE_ON_EXIT: Duration = Duration::from_secs(3);
+/// How long leaving Verso waits for a Bluetooth restore to ask for Bluetooth,
+/// which waits for it to go down first (about a second after the off). Once
+/// asked, it comes back without Verso.
+const RESTORE_ON_EXIT: Duration = Duration::from_secs(12);
 /// How long a feature waits for Wi-Fi to join a network (`Hold::wait_connected`).
 /// Joining took 5–9 s on the PW6.
 pub const CONNECT_WAIT: Duration = Duration::from_secs(45);
@@ -66,8 +68,9 @@ pub trait Radio: Send + Sync {
     fn bluetooth_staying_on(&self) -> bool;
     /// Wi-Fi alone; Bluetooth comes back through `restore_bluetooth`.
     fn set_wifi(&self, on: bool) -> Result<()>;
-    /// Turns Bluetooth back on after an off. Can take tens of seconds.
-    fn restore_bluetooth(&self);
+    /// Turns Bluetooth back on after an off. Can take tens of seconds;
+    /// `asked` is called once the switch on was sent.
+    fn restore_bluetooth(&self, asked: &dyn Fn());
     /// Airplane mode's switch (`wirelessEnable`) and Wi-Fi's (`wifid enable`),
     /// for the restore marker.
     fn switches(&self) -> Result<(bool, bool)> {
@@ -157,6 +160,8 @@ pub(super) struct Core {
     /// restore is owed after it.
     restoring: bool,
     restore_owed: bool,
+    /// The restore running hasn't asked for Bluetooth yet.
+    restore_unasked: bool,
     /// Threads in `Hold::wait_*`: the link is read for them.
     waiters: usize,
     /// Automatic mode: Wi-Fi joined a network for a hold, since `take_joined`.
@@ -189,6 +194,7 @@ impl Core {
             blocked: false,
             failed: 0,
             restoring: false,
+            restore_unasked: false,
             restore_owed: false,
             waiters: 0,
             joined: false,
@@ -384,6 +390,7 @@ impl Core {
         [self.off_at, poll].into_iter().flatten().min()
     }
 
+    #[cfg(test)]
     fn idle(&self, now: Instant) -> bool {
         self.switching.is_none() && self.target(now).is_none() && !self.restoring
     }
@@ -550,12 +557,17 @@ impl Keeper {
 
     /// Waits until no switch runs or is due now and Bluetooth is back. True
     /// if that happened within `timeout`.
+    #[cfg(test)]
     pub fn wait_idle(&self, timeout: Duration) -> bool {
+        self.wait_until(timeout, Core::idle)
+    }
+
+    fn wait_until(&self, timeout: Duration, done: impl Fn(&Core, Instant) -> bool) -> bool {
         let deadline = Instant::now() + timeout;
         let mut core = self.shared.lock();
         loop {
             let now = Instant::now();
-            if core.idle(now) {
+            if done(&core, now) {
                 return true;
             }
             if now >= deadline {
@@ -566,14 +578,17 @@ impl Keeper {
     }
 
     /// Lets a switch that's running or due finish, then stops the thread.
-    /// Waits a little for Bluetooth on its way back.
+    /// Waits for a Bluetooth restore to ask for Bluetooth, not for it to be back.
     pub fn shutdown(&self) {
         self.shared.lock().quit = true;
         self.shared.changed.notify_all();
         if let Some(thread) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = thread.join();
         }
-        self.wait_idle(RESTORE_ON_EXIT);
+        let asked = |core: &Core, _| !core.restoring || (!core.restore_owed && !core.restore_unasked);
+        if !self.wait_until(RESTORE_ON_EXIT, asked) {
+            log::warn!("Wi-Fi: leaving before Bluetooth was asked back on");
+        }
     }
 
     fn change<T>(&self, f: impl FnOnce(&mut Core, Instant) -> T) -> T {
@@ -789,12 +804,17 @@ fn restore(shared: &Shared) {
             let mut core = shared.lock();
             if !std::mem::take(&mut core.restore_owed) {
                 core.restoring = false;
+                core.restore_unasked = false;
                 drop(core);
                 shared.wake();
                 return;
             }
+            core.restore_unasked = true;
         }
         log::info!("Wi-Fi: Bluetooth back on");
-        shared.radio.restore_bluetooth();
+        shared.radio.restore_bluetooth(&|| {
+            shared.lock().restore_unasked = false;
+            shared.wake();
+        });
     }
 }

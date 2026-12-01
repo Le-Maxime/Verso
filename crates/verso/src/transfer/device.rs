@@ -186,7 +186,7 @@ mod sim {
             self.0.store(on, Ordering::Relaxed);
             Ok(())
         }
-        fn restore_bluetooth(&self) {}
+        fn restore_bluetooth(&self, _: &dyn Fn()) {}
     }
 }
 
@@ -247,7 +247,7 @@ pub mod fake {
             net.wifi = on;
             Ok(())
         }
-        fn restore_bluetooth(&self) {}
+        fn restore_bluetooth(&self, _: &dyn Fn()) {}
     }
 
     #[derive(Default)]

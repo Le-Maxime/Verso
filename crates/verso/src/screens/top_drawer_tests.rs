@@ -666,7 +666,7 @@ impl wifi::Radio for FakeNet {
         *self.wifi.lock().unwrap() = on;
         Ok(())
     }
-    fn restore_bluetooth(&self) {}
+    fn restore_bluetooth(&self, _: &dyn Fn()) {}
 }
 
 impl NetOps for FakeNet {

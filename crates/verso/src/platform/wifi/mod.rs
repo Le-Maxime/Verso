@@ -38,11 +38,11 @@ impl Radio for DeviceRadio {
     fn set_wifi(&self, on: bool) -> Result<()> {
         imp::set_enabled(on)
     }
-    fn restore_bluetooth(&self) {
+    fn restore_bluetooth(&self, asked: &dyn Fn()) {
         #[cfg(feature = "kindle")]
-        let result = crate::platform::bluetooth::bring_back();
+        let result = crate::platform::bluetooth::bring_back(asked);
         #[cfg(not(feature = "kindle"))]
-        let result = crate::platform::bluetooth::set_enabled(true);
+        let result = crate::platform::bluetooth::set_enabled(true).inspect(|()| asked());
         if let Err(e) = result {
             log::warn!("Bluetooth back on after Wi-Fi off: {e:#}");
         }

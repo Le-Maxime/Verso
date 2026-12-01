@@ -144,8 +144,13 @@ fn reports_wifi_and_port_failures() {
     let f = Fixture::new(Net { wifi_fails: true, ..Net::default() });
     let mut session = f.start(f.device());
     wait_for(&session, "no Wi-Fi", |s| s.phase == Phase::Failed(Failure::Wifi));
+    // Nothing is kept on for the failure screen.
+    let started = Instant::now();
+    while f.calls() != ["wifi true", "wifi false"] {
+        assert!(started.elapsed() < Duration::from_secs(5), "Wi-Fi is put back at the failure: {:?}", f.calls());
+        std::thread::sleep(Duration::from_millis(5));
+    }
     session.close();
-    assert_eq!(f.calls(), ["wifi true", "wifi false"], "Wi-Fi is put back even after a failure");
 
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();
     let f = Fixture::new(Net { wifi: true, address: Some(IP), ..Net::default() });

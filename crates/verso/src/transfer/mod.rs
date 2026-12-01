@@ -601,8 +601,9 @@ fn run(device: &Device, shared: &Shared, waker: &Waker, label: &str) {
         waker.wake();
     };
 
-    // Kept from here until the screen closes, also after a failure. A stop
-    // while Wi-Fi is still turning on lets go of it.
+    // Kept from here until the screen closes, also after a failure once Wi-Fi
+    // is on. A stop while Wi-Fi is still turning on, or Wi-Fi that didn't
+    // come on, lets go of it.
     let hold = device.wifi.hold("Wi-Fi transfer");
     let started = Instant::now();
     let enabled = loop {
@@ -614,11 +615,12 @@ fn run(device: &Device, shared: &Shared, waker: &Waker, label: &str) {
             Err(wifi::Wait::TimedOut) => {}
         }
     };
-    shared.lock().wifi = Some(hold);
     if !enabled {
         log::error!("Wi-Fi transfer: Wi-Fi didn't turn on");
+        drop(hold);
         return fail(Failure::Wifi);
     }
+    shared.lock().wifi = Some(hold);
     if stopping() {
         return;
     }

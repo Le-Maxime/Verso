@@ -17,10 +17,11 @@ pub fn staying_on() -> bool {
     imp::staying_on()
 }
 
-/// Turns Bluetooth back on after an airplane-mode switch took it down.
+/// Turns Bluetooth back on after an airplane-mode switch took it down;
+/// `asked` is called once the switch on was sent.
 #[cfg(feature = "kindle")]
-pub fn bring_back() -> Result<()> {
-    imp::bring_back()
+pub fn bring_back(asked: &dyn Fn()) -> Result<()> {
+    imp::bring_back(asked)
 }
 
 /// Turns Bluetooth on or off and waits until the device reports it, which
@@ -59,7 +60,7 @@ mod imp {
         Some(state != 0)
     }
 
-    pub fn bring_back() -> Result<()> {
+    pub fn bring_back(asked: &dyn Fn()) -> Result<()> {
         // Airplane mode takes Bluetooth down about a second after the switch
         // (measured). Until then it reads as on, and a switch on sent that
         // early is lost: Bluetooth ends up off. So wait for it to read off;
@@ -68,21 +69,24 @@ mod imp {
         while enabled() == Some(true) && Instant::now() < deadline {
             std::thread::sleep(SETTLE_POLL);
         }
-        set_enabled(true)
+        TURNING_OFF.store(false, Ordering::Relaxed);
+        switch(true, asked)
     }
 
     pub fn set_enabled(on: bool) -> Result<()> {
         TURNING_OFF.store(!on, Ordering::Relaxed);
-        let result = switch(on);
+        let result = switch(on, &|| {});
         TURNING_OFF.store(false, Ordering::Relaxed);
         result
     }
 
-    fn switch(on: bool) -> Result<()> {
+    /// `asked`: called once `btfd` took the switch, before it's done.
+    fn switch(on: bool, asked: &dyn Fn()) -> Result<()> {
         let value = if on { "1:1" } else { "0:1" };
         let output =
             Command::new("lipc-set-prop").args([SERVICE, "BTenable", value]).output().context("switching Bluetooth")?;
         ensure!(output.status.success(), "couldn't set {SERVICE} BTenable");
+        asked();
         let deadline = Instant::now() + SETTLE_TIMEOUT;
         while enabled() != Some(on) {
             ensure!(Instant::now() < deadline, "Bluetooth didn't switch within {SETTLE_TIMEOUT:?}");
