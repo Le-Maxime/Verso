@@ -13,7 +13,7 @@ use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
 use crate::platform::RefreshMode;
 use crate::stats::Day;
-use crate::stats::aggregate::{Bar, History, Period, Span};
+use crate::stats::aggregate::{Bar, History, Period, Span, mins};
 use crate::store::DAILY_GOALS;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
@@ -186,7 +186,7 @@ impl Overview {
             self.goals.selected = DAILY_GOALS.iter().position(|&m| m == self.goal).unwrap_or(0);
             self.draw_picker(cx, &z);
         } else {
-            self.draw_goal(cx, history.totals_on(history.today()).secs / 60);
+            self.draw_goal(cx, mins(history.totals_on(history.today()).secs));
         }
         let chart = Chart {
             bars: history.bars(self.period),
@@ -371,9 +371,9 @@ impl Chart {
         }
     }
 
-    /// The dashed goal line shows on a week's days.
-    fn goal_secs(&self) -> Option<u64> {
-        (self.span == Span::Week && self.goal > 0).then(|| u64::from(self.goal) * 60)
+    /// The dashed goal line shows on a week's days, in minutes.
+    fn goal_mins(&self) -> Option<u64> {
+        (self.span == Span::Week && self.goal > 0).then(|| u64::from(self.goal))
     }
 
     fn label(&self, bar: &Bar) -> String {
@@ -391,7 +391,7 @@ impl Chart {
     /// Minutes under an hour; hours and minutes for days and weeks, whole
     /// hours for months and years.
     fn value(&self, secs: u64) -> String {
-        let mins = (secs + 30) / 60;
+        let mins = mins(secs);
         match (mins / 60, mins % 60) {
             (0, 0) => "<1m".into(),
             (0, m) => format!("{m}m"),
@@ -414,7 +414,7 @@ impl Chart {
         cx.section_label(self.title(), header);
         // The meta gives way, the goal first, where the chart is narrow.
         let read = format!("{} read", days(self.days_read));
-        let goal = self.goal_secs().map(|goal| format!("{read} · {}m goal", goal / 60));
+        let goal = self.goal_mins().map(|goal| format!("{read} · {goal}m goal"));
         let room = header.w - t.mm(2.0) - cx.text.width(&self.title().to_uppercase(), t.section).ceil() as i32;
         let meta = goal.into_iter().chain([read]).find(|m| cx.text.width(m, t.caption) <= room as f32);
         if let Some(meta) = meta {
@@ -426,12 +426,17 @@ impl Chart {
         // Room above the tallest bar for its value.
         let bars_top = plot_y + t.mm(3.0);
         let bars_h = (baseline - bars_top).max(1);
-        let most = self.bars.iter().map(|b| b.secs).max().unwrap_or(0).max(self.goal_secs().unwrap_or(0));
+        let goal_secs = self.goal_mins().map(|goal| goal * 60);
+        let most = self.bars.iter().map(|b| b.secs).max().unwrap_or(0).max(goal_secs.unwrap_or(0));
         let scale = (most * 115 / 100).max(1);
         let height = |secs: u64| (secs * bars_h as u64 / scale) as i32;
         let gap = t.mm(if self.bars.len() >= 10 { 0.9 } else { 1.8 });
         let columns = Rect::new(inner.x, plot_y, inner.w, baseline - plot_y).columns(self.bars.len(), gap);
         let value_h = line_h(z.bar_value);
+        // Drawn over the goal line. Where neighbours would touch (twelve
+        // months on a small screen are narrow) the current bar's value and
+        // then the tallest bars' show.
+        let mut values: Vec<(bool, u64, String, TextStyle, Rect)> = Vec::new();
         for (bar, col) in self.bars.iter().zip(&columns) {
             let current = (bar.first..=bar.last).contains(&self.today);
             let w = col.w.min(t.mm(9.5));
@@ -441,22 +446,23 @@ impl Chart {
             } else {
                 let h = height(bar.secs).max(bars_h * 4 / 100).max(1);
                 let rect = Rect::new(x, baseline - h, w, h);
-                let under_goal = self.goal_secs().is_some_and(|goal| bar.secs < goal);
+                let under_goal = self.goal_mins().is_some_and(|goal| mins(bar.secs) < goal);
                 let gray = if under_goal { INK2 } else { INK_FILL };
                 let radius = t.mm(0.5).min(h);
                 cx.canvas.fill_rounded_rect(rect, radius as f32, gray);
                 cx.fill(Rect { y: rect.bottom() - radius, h: radius, ..rect }, gray);
                 let style = if current { z.bar_value.gray(INK).weight(Weight::SemiBold) } else { z.bar_value };
-                // Over the gaps too: twelve months on a 6" Kindle are narrow.
-                let value = Rect::new(col.x - gap, rect.y - t.mm(0.6) - value_h, col.w + 2 * gap, value_h);
-                cx.line(&self.value(bar.secs), style, value, HAlign::Center);
+                let text = self.value(bar.secs);
+                let text_w = cx.text.width(&text, style).ceil() as i32;
+                let value = Rect::new(col.center().x - text_w / 2, rect.y - t.mm(0.6) - value_h, text_w, value_h);
+                values.push((current, bar.secs, text, style, value));
             }
             let style = if current { z.bar_label.gray(INK).weight(Weight::SemiBold) } else { z.bar_label };
             let label = Rect::new(col.x, baseline + t.mm(1.1), col.w, label_h);
             cx.line(&self.label(bar), style, label, HAlign::Center);
         }
         cx.fill(Rect::new(inner.x, baseline, inner.w, t.hairline), INK);
-        if let Some(goal) = self.goal_secs() {
+        if let Some(goal) = goal_secs {
             let y = baseline - height(goal) - t.border / 2;
             let (dash, space) = (t.mm(1.2), t.mm(0.8));
             let mut x = inner.x;
@@ -464,6 +470,21 @@ impl Chart {
                 cx.fill(Rect::new(x, y, dash.min(inner.right() - x), t.border), INK2);
                 x += dash + space;
             }
+        }
+        values.sort_by_key(|&(current, secs, ..)| std::cmp::Reverse((current, secs)));
+        let mut shown: Vec<(String, TextStyle, Rect)> = Vec::new();
+        for (_, _, text, style, r) in values {
+            let room = r.inset_xy(-t.mm(0.4), 0);
+            if shown.iter().all(|(_, _, other)| room.intersect(other).is_none()) {
+                shown.push((text, style, r));
+            }
+        }
+        for (_, _, r) in &shown {
+            cx.fill(r.inset_xy(-t.mm(0.4), 0), PAPER);
+        }
+        for (text, style, r) in shown {
+            // A pixel to spare: a rect as wide as the text may cut its end.
+            cx.line(&text, style, r.inset_xy(-1, 0), HAlign::Center);
         }
     }
 }

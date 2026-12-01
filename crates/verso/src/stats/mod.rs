@@ -157,6 +157,9 @@ pub struct BookStats {
     pub sessions: u32,
     /// When the first recorded session started (Unix seconds, 0 = never).
     pub first_read: u64,
+    /// `YYYY-MM-DD` of the local day it was read on, wherever the Kindle is
+    /// now; empty for none, or in files from before it was kept.
+    pub first_read_day: String,
     pub days_read: u32,
     /// `YYYY-MM-DD` of the latest day read; empty for none.
     pub last_read_day: String,
@@ -178,6 +181,7 @@ impl BookStats {
             if let Some(dated) = sitting.dated {
                 if stats.first_read == 0 || dated.start < stats.first_read {
                     stats.first_read = dated.start;
+                    stats.first_read_day = dated.day.to_string();
                 }
                 if Day::parse(&stats.last_read_day).is_none_or(|last| dated.day > last) {
                     stats.days_read += 1;

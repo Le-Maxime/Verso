@@ -404,10 +404,11 @@ fn draw_cell(cx: &mut DrawCx, r: Rect, day: Day, s: CellState, picked: bool, z: 
     }
 }
 
-/// `35m`, `1h05`, `2h`; under a minute shows as `1m`.
+/// `35m`, `1h05`, `2h`, `<1m`.
 fn cell_time(secs: u64) -> String {
-    let mins = (secs / 60).max(1);
+    let mins = crate::stats::aggregate::mins(secs);
     match (mins / 60, mins % 60) {
+        (0, 0) => "<1m".into(),
         (0, m) => format!("{m}m"),
         (h, 0) => format!("{h}h"),
         (h, m) => format!("{h}h{m:02}"),

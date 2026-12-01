@@ -11,14 +11,31 @@
 //! one of its finished dates falls in, once per period; a book finished on a
 //! day nobody knows (before statistics, or imported) counts only in
 //! All-time. Pace comes only from timed forward turns: `chars / timed_secs`.
+//!
+//! Every view counts minutes the same way, with [`mins`]: rounded to the
+//! nearest, so 29 min 50 s is 30 min in the totals, the goal line, the bars,
+//! the calendar and its shades, and meets a 30 min goal.
+//!
+//! The loaded history is fixed while the screen is open, so what a view
+//! asks for on every touch is cheap: the Books lists are built once, and a
+//! day's sessions are found by binary search.
 use super::store::{self, Books, ReadingSession};
 use super::{Day, Totals};
 use crate::clock::{LocalTime, civil_from_days, days_from_civil};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-/// Seconds a day needs to keep a streak going when no goal is set.
-pub const STREAK_MIN_SECS: u64 = 60;
+/// Minutes a day needs to keep a streak going when no goal is set.
+pub const STREAK_MIN_MINS: u64 = 1;
+/// Timed forward turns shorter than this in total give no pace: a few
+/// pages can say anything.
+pub const MIN_PACE_SECS: u64 = 120;
+
+/// Whole minutes as every view shows them: rounded to the nearest. A time
+/// that rounds to 0 shows as `< 1 min`.
+pub fn mins(secs: u64) -> u64 {
+    (secs + 30) / 60
+}
 
 /// How long an Overview period runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,10 +75,12 @@ impl Summary {
 }
 
 impl Totals {
-    /// Words per minute, taking five characters as a word; None with no
-    /// timed turns.
+    /// Words per minute, taking five characters as a word; None under
+    /// `MIN_PACE_SECS` of timed turns, or below one word a minute (a
+    /// title page stared at), so callers fall back to another estimate.
     pub fn words_per_min(&self) -> Option<u32> {
-        (self.timed_secs > 0).then(|| (self.chars * 12 / self.timed_secs) as u32)
+        let wpm = (self.timed_secs >= MIN_PACE_SECS).then(|| (self.chars * 12 / self.timed_secs) as u32);
+        wpm.filter(|&w| w > 0)
     }
 }
 
@@ -90,7 +109,7 @@ impl Calendar {
 /// How dark a calendar day is: 0 (not read) to 3. With a goal, 2 means it
 /// was met; without one, half an hour.
 pub fn shade(secs: u64, goal_mins: u32) -> u8 {
-    let mins = secs / 60;
+    let mins = mins(secs);
     let (light, full) = match u64::from(goal_mins) {
         0 => (30, 55),
         goal => (goal, (goal * 8 / 5).max(50)),
@@ -147,11 +166,11 @@ pub enum Filter {
 
 /// A book's line in the Books tab and its Book Stats sheet.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BookLine<'a> {
-    pub id: &'a str,
+pub struct BookLine {
+    pub id: String,
     /// Empty when no record names the book.
-    pub title: &'a str,
-    pub authors: &'a str,
+    pub title: String,
+    pub authors: String,
     /// Zero for a book finished without time recorded in Verso.
     pub totals: Totals,
     pub sessions: u32,
@@ -162,7 +181,7 @@ pub struct BookLine<'a> {
     pub finished_dates: Vec<Day>,
     pub finished: bool,
 }
-impl BookLine<'_> {
+impl BookLine {
     fn ever_finished(&self) -> bool {
         self.finished || !self.finished_dates.is_empty()
     }
@@ -182,13 +201,19 @@ pub struct History {
     sessions: Vec<(Day, ReadingSession)>,
     days: BTreeMap<Day, Totals>,
     books: BTreeMap<String, Record>,
-    /// The first day read or finished; today without either.
+    /// The first and the last day read or finished; today without either.
     earliest: Day,
+    latest: Day,
+    /// Books read or finished, most time first.
+    lines: Vec<BookLine>,
+    /// Those finished, latest finish first, as indexes into `lines`.
+    finished: Vec<usize>,
 }
 
 impl History {
-    /// Reads every yearly file and `books.json`.
-    pub fn load(root: &Path, today: Day) -> Self {
+    /// Reads every yearly file and `books.json`. `today` is None while the
+    /// clock isn't set: the last day read or finished stands for it.
+    pub fn load(root: &Path, today: Option<Day>) -> Self {
         let years = std::fs::read_dir(store::dir(root)).into_iter().flatten().flatten().filter_map(|entry| {
             let name = entry.file_name();
             let year = name.to_str()?.strip_suffix(".json")?;
@@ -198,7 +223,7 @@ impl History {
         Self::new(sessions.collect(), store::read_books(root), today)
     }
 
-    pub fn new(sessions: Vec<ReadingSession>, books: Books, today: Day) -> Self {
+    pub fn new(sessions: Vec<ReadingSession>, books: Books, today: Option<Day>) -> Self {
         // A session with no whole second read (an older build split one at
         // midnight that way) reads as nothing: no day read, no untimed book.
         let sessions = sessions.into_iter().filter(|s| s.secs > 0);
@@ -220,9 +245,20 @@ impl History {
                 (id, Record { title: r.title, authors: r.authors, finished: r.finished, dates })
             })
             .collect();
-        let finished = books.values().filter_map(|r| r.dates.first().copied());
-        let earliest = sessions.first().map(|(day, _)| *day).into_iter().chain(finished).min().unwrap_or(today);
-        Self { today, sessions, days, books, earliest: earliest.min(today) }
+        let first = books.values().filter_map(|r| r.dates.first().copied());
+        let last = books.values().filter_map(|r| r.dates.last().copied());
+        let earliest = sessions.first().map(|(day, _)| *day).into_iter().chain(first).min();
+        let latest = sessions.last().map(|(day, _)| *day).into_iter().chain(last).max();
+        // An empty history with no clock shows nothing, so any day will do.
+        let today = today.or(latest).unwrap_or(Day(0));
+        let (earliest, latest) = (earliest.unwrap_or(today).min(today), latest.unwrap_or(today));
+        let lines = book_lines(&sessions, &books);
+        let mut finished: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].ever_finished()).collect();
+        finished.sort_by(|&a, &b| {
+            let (a, b) = (&lines[a], &lines[b]);
+            b.finished_dates.last().cmp(&a.finished_dates.last()).then((&a.title, &a.id).cmp(&(&b.title, &b.id)))
+        });
+        Self { today, sessions, days, books, earliest, latest, lines, finished }
     }
 
     pub fn today(&self) -> Day {
@@ -255,7 +291,8 @@ impl History {
                 (Day(days_from_civil(y, m, 1)), Day(days_from_civil(next.0, next.1, 1) - 1))
             }
             Span::Year => year(day.year()),
-            Span::AllTime => (year(self.earliest.year()).0, year(self.today.year()).1),
+            // Through a year after today a clock once jumped to.
+            Span::AllTime => (year(self.earliest.year()).0, year(self.latest.max(self.today).year()).1),
         };
         Period { span, first, last }
     }
@@ -329,18 +366,21 @@ impl History {
     }
 
     pub fn day(&self, day: Day) -> DayDetail<'_> {
-        let sessions = self.entries().filter(|e| e.day == day).collect();
+        let first = self.sessions.partition_point(|(d, _)| *d < day);
+        let last = self.sessions.partition_point(|(d, _)| *d <= day);
+        let sessions = self.entries(&self.sessions[first..last]).collect();
         DayDetail { totals: self.days.get(&day).copied().unwrap_or_default(), sessions }
     }
 
     /// Consecutive days with at least the goal read, or
-    /// `STREAK_MIN_SECS` without one.
+    /// `STREAK_MIN_MINS` without one.
     pub fn streaks(&self, goal_mins: u32) -> Streaks {
         let threshold = match goal_mins {
-            0 => STREAK_MIN_SECS,
-            goal => u64::from(goal) * 60,
+            0 => STREAK_MIN_MINS,
+            goal => u64::from(goal),
         };
-        let read = |day: Day| self.days.get(&day).is_some_and(|t| t.secs >= threshold);
+        let met = |total: &Totals| mins(total.secs) >= threshold;
+        let read = |day: Day| self.days.get(&day).is_some_and(met);
         let mut day = if read(self.today) { self.today } else { Day(self.today.0 - 1) };
         let mut current = 0;
         while read(day) {
@@ -349,7 +389,7 @@ impl History {
         }
         let (mut longest, mut run, mut previous) = (0, 0, None);
         for (&day, total) in &self.days {
-            if total.secs < threshold {
+            if !met(total) {
                 continue;
             }
             run = if previous == Some(Day(day.0 - 1)) { run + 1 } else { 1 };
@@ -359,9 +399,9 @@ impl History {
         Streaks { current, longest }
     }
 
-    /// Newest first.
-    fn entries(&self) -> impl Iterator<Item = Entry<'_>> {
-        self.sessions.iter().rev().map(|(day, session)| Entry {
+    /// `sessions`, newest first.
+    fn entries<'a>(&'a self, sessions: &'a [(Day, ReadingSession)]) -> impl Iterator<Item = Entry<'a>> {
+        sessions.iter().rev().map(|(day, session)| Entry {
             day: *day,
             session,
             title: self.books.get(&session.book_id).map_or("", |r| r.title.as_str()),
@@ -370,59 +410,58 @@ impl History {
 
     /// A book's sessions, newest first.
     pub fn sessions_of(&self, book_id: &str) -> Vec<Entry<'_>> {
-        self.entries().filter(|e| e.session.book_id == book_id).collect()
+        self.entries(&self.sessions).filter(|e| e.session.book_id == book_id).collect()
     }
 
-    pub fn books(&self, filter: Filter) -> Vec<BookLine<'_>> {
-        let mut lines: HashMap<&str, BookLine<'_>> = HashMap::new();
-        fn line(id: &str) -> BookLine<'_> {
-            BookLine {
-                id,
-                title: "",
-                authors: "",
-                totals: Totals::default(),
-                sessions: 0,
-                days_read: 0,
-                first_read: None,
-                last_read: None,
-                finished_dates: Vec::new(),
-                finished: false,
-            }
-        }
-        for (day, s) in &self.sessions {
-            let book = lines.entry(&s.book_id).or_insert_with(|| line(&s.book_id));
-            book.totals = book.totals.plus(s.totals());
-            book.sessions += 1;
-            if book.last_read != Some(*day) {
-                book.days_read += 1;
-            }
-            book.first_read.get_or_insert(*day);
-            book.last_read = Some(*day);
-        }
-        for (id, record) in &self.books {
-            let book = lines.entry(id).or_insert_with(|| line(id));
-            book.title = &record.title;
-            book.authors = &record.authors;
-            book.finished = record.finished;
-            book.finished_dates.clone_from(&record.dates);
-        }
-        let mut lines: Vec<_> = lines
-            .into_values()
-            .filter(|b| match filter {
-                Filter::All => b.sessions > 0 || b.ever_finished(),
-                Filter::Finished => b.ever_finished(),
-            })
-            .collect();
+    /// The books `filter` lists, in its order.
+    pub fn books(&self, filter: Filter) -> Vec<&BookLine> {
         match filter {
-            Filter::All => {
-                lines.sort_by(|a, b| b.totals.secs.cmp(&a.totals.secs).then((a.title, a.id).cmp(&(b.title, b.id))))
-            }
-            Filter::Finished => lines.sort_by(|a, b| {
-                b.finished_dates.last().cmp(&a.finished_dates.last()).then((a.title, a.id).cmp(&(b.title, b.id)))
-            }),
+            Filter::All => self.lines.iter().collect(),
+            Filter::Finished => self.finished.iter().map(|&i| &self.lines[i]).collect(),
         }
-        lines
     }
+
+    /// A book read or finished.
+    pub fn book(&self, id: &str) -> Option<&BookLine> {
+        self.lines.iter().find(|b| b.id == id)
+    }
+}
+
+/// Every book read or finished, most time first.
+fn book_lines(sessions: &[(Day, ReadingSession)], books: &BTreeMap<String, Record>) -> Vec<BookLine> {
+    let mut lines: HashMap<&str, BookLine> = HashMap::new();
+    let line = |id: &str| BookLine {
+        id: id.to_owned(),
+        title: String::new(),
+        authors: String::new(),
+        totals: Totals::default(),
+        sessions: 0,
+        days_read: 0,
+        first_read: None,
+        last_read: None,
+        finished_dates: Vec::new(),
+        finished: false,
+    };
+    for (day, s) in sessions {
+        let book = lines.entry(&s.book_id).or_insert_with(|| line(&s.book_id));
+        book.totals = book.totals.plus(s.totals());
+        book.sessions += 1;
+        if book.last_read != Some(*day) {
+            book.days_read += 1;
+        }
+        book.first_read.get_or_insert(*day);
+        book.last_read = Some(*day);
+    }
+    for (id, record) in books {
+        let book = lines.entry(id).or_insert_with(|| line(id));
+        book.title.clone_from(&record.title);
+        book.authors.clone_from(&record.authors);
+        book.finished = record.finished;
+        book.finished_dates.clone_from(&record.dates);
+    }
+    let mut lines: Vec<_> = lines.into_values().filter(|b| b.sessions > 0 || b.ever_finished()).collect();
+    lines.sort_by(|a, b| b.totals.secs.cmp(&a.totals.secs).then((&a.title, &a.id).cmp(&(&b.title, &b.id))));
+    lines
 }
 
 #[cfg(test)]
@@ -459,7 +498,7 @@ mod tests {
     fn history(sessions: Vec<ReadingSession>, books: &[(&str, BookRecord)], today: &str) -> History {
         let books =
             Books { books: books.iter().map(|(id, r)| (id.to_string(), r.clone())).collect(), ..Default::default() };
-        History::new(sessions, books, day(today))
+        History::new(sessions, books, Some(day(today)))
     }
     fn mins(bars: &[Bar]) -> Vec<u64> {
         bars.iter().map(|b| b.secs / 60).collect()
@@ -510,6 +549,15 @@ mod tests {
         let all = h.period(Span::AllTime);
         assert_eq!(bounds(all), ("2025-01-01".into(), "2026-12-31".into()));
         assert_eq!((mins(&h.bars(all)), h.summary(all).days_read, h.step(all, false)), (vec![45, 130], 5, None));
+        // A year a clock once jumped to stays in All-time; with the clock
+        // unset, the last day read stands for today.
+        let ahead = vec![session("a", "2026-11-30", 9, 10), session("a", "2027-02-01", 9, 10)];
+        let h2 = History::new(ahead.clone(), Books::default(), Some(day("2026-12-01")));
+        let all = h2.period(Span::AllTime);
+        assert_eq!((bounds(all).1.as_str(), mins(&h2.bars(all))), ("2027-12-31", vec![10, 10]));
+        let h2 = History::new(ahead, Books::default(), None);
+        assert_eq!(h2.today(), day("2027-02-01"));
+        assert_eq!(h2.summary(h2.period(Span::Month)).totals.secs, 600);
         // The calendar: November's 1st is a Sunday, six rows; its days.
         let calendar = h.calendar(november);
         assert_eq!((calendar.lead, calendar.days.len(), calendar.rows()), (6, 30, 6));
@@ -524,6 +572,7 @@ mod tests {
         let shades: Vec<_> = [10, 45, 71, 72].map(|m| shade(m * 60, 45)).into();
         assert_eq!(shades, [1, 2, 2, 3]);
         assert_eq!(shade(30, 0), 1, "under a minute still shows");
+        assert_eq!(shade(44 * 60 + 30, 45), 2, "minutes round as every view shows them");
     }
 
     #[test]
@@ -531,6 +580,8 @@ mod tests {
         let pace = |chars, timed_secs| Totals { secs: 9_999, chars, timed_secs, ..Default::default() }.words_per_min();
         assert_eq!(pace(6_000, 300), Some(240));
         assert_eq!(pace(6_000, 0), None, "no timed turns: no pace");
+        assert_eq!(pace(1_000, 60), None, "too little timed to tell");
+        assert_eq!(pace(10, 180), None, "a title page stared at: no pace rather than 0");
         let h = history(vec![session("a", "2026-11-30", 9, 10)], &[], "2026-12-01");
         assert_eq!(h.summary(h.period(Span::Week)).totals.words_per_min(), Some(240));
     }
@@ -539,7 +590,8 @@ mod tests {
     fn the_current_streak_waits_for_today_and_follows_the_goal() {
         let mut sessions =
             ["2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30"].map(|d| session("a", d, 9, 20)).to_vec();
-        sessions[1].secs = 59;
+        // Under half a minute: no minute read.
+        sessions[1].secs = 29;
         let h = history(sessions.clone(), &[], "2026-12-01");
         // Not read yet today: the streak through yesterday still stands.
         assert_eq!(h.streaks(0), Streaks { current: 2, longest: 2 });
@@ -594,13 +646,16 @@ mod tests {
         assert_eq!(finished(Span::Year, "2025-01-01"), 1, "the re-read's first finish");
         assert_eq!(finished(Span::Week, "2026-11-23"), 1, "two sessions, one finish");
         assert_eq!(finished(Span::AllTime, "2026-01-01"), 4, "once each, with the undated");
-        let all: Vec<_> =
-            h.books(Filter::All).iter().map(|b| (b.title, b.totals.secs / 60, b.sessions, b.days_read)).collect();
+        let all: Vec<_> = h
+            .books(Filter::All)
+            .iter()
+            .map(|b| (b.title.as_str(), b.totals.secs / 60, b.sessions, b.days_read))
+            .collect();
         assert_eq!(
             all,
             [("Ulysses", 90, 1, 1), ("Emma", 70, 3, 2), ("Dune", 50, 1, 1), ("Earthsea", 0, 0, 0), ("Kim", 0, 0, 0)]
         );
-        let list: Vec<_> = h.books(Filter::Finished).iter().map(|b| b.title).collect();
+        let list: Vec<_> = h.books(Filter::Finished).iter().map(|b| b.title.as_str()).collect();
         assert_eq!(list, ["Emma", "Dune", "Earthsea", "Kim"], "latest finish first, undated last");
         let emma = &h.books(Filter::Finished)[0];
         assert_eq!((emma.first_read, emma.last_read), (Day::parse("2025-03-01"), Day::parse("2026-11-24")));
@@ -641,7 +696,7 @@ mod tests {
     #[test]
     fn an_empty_history_has_zeros_and_only_the_current_periods() {
         let dir = tempfile::tempdir().unwrap();
-        let h = History::load(dir.path(), day("2026-12-01"));
+        let h = History::load(dir.path(), Some(day("2026-12-01")));
         assert!(h.is_empty());
         for span in [Span::Week, Span::Month, Span::Year, Span::AllTime] {
             let period = h.period(span);
@@ -668,7 +723,7 @@ mod tests {
         let books =
             Books { books: [("a".to_string(), record("Emma", true, &["2026-11-24"]))].into(), ..Default::default() };
         crate::store::atomic(&stats.join("books.json"), &books).unwrap();
-        let h = History::load(root, day("2026-12-01"));
+        let h = History::load(root, Some(day("2026-12-01")));
         assert_eq!(mins(&h.bars(h.period(Span::AllTime))), [10, 10]);
         assert_eq!(h.books(Filter::Finished)[0].title, "Emma");
     }

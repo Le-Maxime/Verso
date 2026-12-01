@@ -2874,8 +2874,13 @@ fn reading_stats(state: &BookState) -> Option<String> {
     if stats.days_read > 0 {
         lines.push(format!("Days read: {}", stats.days_read));
     }
-    if let Some(first) = crate::clock::LocalDateTime::at(stats.first_read).filter(|_| stats.first_read > 0) {
-        lines.push(format!("First read: {}", first.date()));
+    // The day it was read on; files from before that was kept have only
+    // the time, shown in the zone the Kindle is in now.
+    let first = crate::stats::Day::parse(&stats.first_read_day).map(crate::screens::stats::long_date).or_else(|| {
+        crate::clock::LocalDateTime::at(stats.first_read).filter(|_| stats.first_read > 0).map(|t| t.date())
+    });
+    if let Some(first) = first {
+        lines.push(format!("First read: {first}"));
     }
     Some(lines.join("\n"))
 }
@@ -8635,9 +8640,13 @@ mod tests {
             first_read: 1_795_000_000,
             ..Default::default()
         };
-        let read = BookState { stats: Some(stats), ..speed };
+        let read = BookState { stats: Some(stats.clone()), ..speed.clone() };
         let first = crate::clock::LocalDateTime::at(1_795_000_000).unwrap().date();
         let text = reading_stats(&read).unwrap();
+        // The day it was recorded on, after travel to another zone.
+        let recorded = crate::stats::BookStats { first_read_day: "2026-11-17".into(), ..stats };
+        let travelled = reading_stats(&BookState { stats: Some(recorded), ..speed }).unwrap();
+        assert!(travelled.ends_with("First read: 17 Nov 2026"), "{travelled}");
         assert_eq!(
             text,
             format!(

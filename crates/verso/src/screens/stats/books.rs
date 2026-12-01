@@ -113,10 +113,26 @@ impl BooksTab {
     }
 
     pub fn open_book(&mut self, t: &Theme, id: &str, history: &History) {
-        let Some(book) = history.books(Filter::All).into_iter().find(|b| b.id == id) else { return };
+        let Some(book) = history.book(id) else { return };
         let removed = !self.is_kept(id);
         let sessions = history.sessions_of(id).len();
-        self.sheet = Some(BookSheet::new(t, self.screen, &book, sessions, removed));
+        self.sheet = Some(BookSheet::new(t, self.screen, book, sessions, removed));
+    }
+
+    /// After the files were read again: books may have been deleted or
+    /// imported meanwhile. Keeps the page and the sheet open.
+    pub fn reload(&mut self, history: &History) {
+        self.kept.clear();
+        self.show_first(self.first_shown(), history);
+        if let Some(id) = self.sheet.as_ref().map(|s| s.id.clone()) {
+            match history.book(&id) {
+                Some(_) => {
+                    let removed = !self.is_kept(&id);
+                    self.sheet.as_mut().unwrap().removed = removed;
+                }
+                None => self.sheet = None,
+            }
+        }
     }
 
     pub(super) fn is_kept(&mut self, id: &str) -> bool {
@@ -146,6 +162,7 @@ impl BooksTab {
             && matches!(dir, Direction::Left | Direction::Right)
         {
             self.pressed = None;
+            self.press = Press::default();
             self.pager.on_swipe(dir);
             return;
         }
@@ -159,7 +176,7 @@ impl BooksTab {
         let Some(i) = self.pressed else { return };
         let row = self.rows(books.len()).into_iter().find(|&(j, _)| j == i).map(|(_, r)| r).unwrap_or_default();
         if self.press.on_gesture(g, row) == Some(PressEvent::Tap) {
-            let id = books[i].id.to_owned();
+            let id = books[i].id.clone();
             self.open_book(t, &id, history);
         }
         if !self.press.is_down() {
@@ -181,8 +198,8 @@ impl BooksTab {
         let most = books.iter().map(|b| b.totals.secs).max().unwrap_or(0).max(1);
         let rows = self.rows(books.len());
         for (k, &(i, r)) in rows.iter().enumerate() {
-            let book = &books[i];
-            let removed = !self.is_kept(book.id);
+            let book = books[i];
+            let removed = !self.is_kept(&book.id);
             let pressed = self.pressed == Some(i) && self.press.is_down();
             let row =
                 Row { book, removed, filter: self.filter, most, today: history.today(), last: k + 1 == rows.len() };
@@ -203,8 +220,8 @@ impl BooksTab {
 }
 
 /// A book's name, or what stands for it when no record names it.
-fn title<'a>(book: &BookLine<'a>) -> &'a str {
-    if book.title.is_empty() { "Untitled" } else { book.title }
+fn title(book: &BookLine) -> &str {
+    if book.title.is_empty() { "Untitled" } else { &book.title }
 }
 
 /// `Finished 14 Oct 2026`, or `Finished` on a day nobody knows.
@@ -226,8 +243,8 @@ fn status(book: &BookLine) -> &'static str {
 }
 
 /// One book in the list.
-struct Row<'a, 'b> {
-    book: &'b BookLine<'a>,
+struct Row<'a> {
+    book: &'a BookLine,
     removed: bool,
     filter: Filter,
     /// The most time any listed book has, for the bars.
@@ -251,7 +268,7 @@ pub(super) fn right_side(b: &BookLine, filter: Filter, today: Day) -> (String, S
     }
 }
 
-impl Row<'_, '_> {
+impl Row<'_> {
     fn draw(&self, cx: &mut DrawCx, r: Rect, pressed: bool) {
         let t = cx.theme;
         let b = self.book;
@@ -289,9 +306,9 @@ impl Row<'_, '_> {
         let tag_style = t.caption.weight(Weight::SemiBold).gray(fg2);
         let tag_w = if self.removed { cx.text.width(tag, tag_style).ceil() as i32 + 2 * t.mm(1.0) } else { 0 };
         let name = title(b);
-        let name_w =
-            (cx.text.width(name, bold).ceil() as i32).min(left.w - if self.removed { tag_w + t.mm(1.2) } else { 0 });
-        cx.line(name, bold, Rect::new(left.x, y, name_w.max(0), main_h), HAlign::Left);
+        let room = left.w - if self.removed { tag_w + t.mm(1.2) } else { 0 };
+        let name_w = (cx.text.width(name, bold).ceil() as i32).min(room).max(0);
+        cx.line(name, bold, Rect::new(left.x, y, name_w, main_h), HAlign::Left);
         if self.removed {
             let h = line_h(t.caption);
             let pill = Rect::new(left.x + name_w + t.mm(1.2), y + (main_h - h) / 2, tag_w, h);
@@ -306,7 +323,7 @@ impl Row<'_, '_> {
         y += main_h + t.mm(0.45);
         let mut parts: Vec<String> = Vec::new();
         if !b.authors.is_empty() {
-            parts.push(b.authors.to_owned());
+            parts.push(b.authors.clone());
         }
         if b.totals.secs > 0 {
             parts.push(pages(b.totals.pages));
@@ -391,7 +408,7 @@ impl BookSheet {
         let pager_y = if landscape { c.bottom() - pad - pager_h } else { list.bottom() };
         pager.place(Rect { y: pager_y, h: pager_h, ..c }, t);
         let l = SheetLayout { sub, kpis, dates, label, list, note: Rect { y: c.y + sub_h, h: note_h, ..c } };
-        Self { id: book.id.to_owned(), sheet, pager, l, per_page, removed, compact }
+        Self { id: book.id.clone(), sheet, pager, l, per_page, removed, compact }
     }
 
     /// True when it should close.
@@ -411,15 +428,15 @@ impl BookSheet {
     fn draw(&mut self, cx: &mut DrawCx, history: &History) {
         let t = cx.theme;
         self.sheet.draw(cx);
-        let Some(book) = history.books(Filter::All).into_iter().find(|b| b.id == self.id) else { return };
+        let Some(book) = history.book(&self.id) else { return };
         let mut sub: Vec<String> = Vec::new();
         if !book.authors.is_empty() {
-            sub.push(book.authors.to_owned());
+            sub.push(book.authors.clone());
         }
         if self.removed {
             sub.push("Removed from library".into());
         }
-        sub.push(if book.finished { finished(&book) } else { status(&book).into() });
+        sub.push(if book.finished { finished(book) } else { status(book).into() });
         cx.line(&sub.join(" · "), t.small.gray(INK2), self.l.sub, HAlign::Left);
         if book.totals.secs == 0 {
             let note = match book.finished_dates.last() {
@@ -484,9 +501,9 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
     let left = b.l.list.w - right - t.icon_small - t.mm(1.4) - t.mm(2.5);
     parts.push(Parts::new("Reading stats book row", panel, []).title(Rect { w: left, ..b.l.list }, t.mm(30.0)));
     let book = BookLine {
-        id: "a",
-        title: "The Left Hand of Darkness",
-        authors: "Ursula K. Le Guin",
+        id: "a".into(),
+        title: "The Left Hand of Darkness".into(),
+        authors: "Ursula K. Le Guin".into(),
         totals: Totals { secs: 3600, pages: 40, chars: 60_000, timed_secs: 3000 },
         sessions: 40,
         days_read: 30,

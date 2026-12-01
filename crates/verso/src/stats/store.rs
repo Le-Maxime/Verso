@@ -373,6 +373,7 @@ impl Recorder {
             if let Some(dated) = sitting.dated {
                 if stats.first_read == 0 || dated.start < stats.first_read {
                     stats.first_read = dated.start;
+                    stats.first_read_day = dated.day.to_string();
                 }
                 if Day::parse(&stats.last_read_day).is_none_or(|last| dated.day > last) {
                     stats.days_read += 1;
@@ -513,6 +514,7 @@ mod tests {
         assert_eq!(ids, [(1, 960), (2, 39), (3, 40)]);
         assert_eq!((stats.read_secs, stats.sessions, stats.days_read), (1039, 3, 2));
         assert_eq!((stats.first_read % 86_400, stats.last_read_day.as_str()), (3600, "2026-11-25"));
+        assert_eq!(stats.first_read_day, Day::of(stats.first_read, 0).to_string());
         let summary = read_summary(root).unwrap();
         assert_eq!((summary.date.as_str(), summary.week_start.as_str()), ("2026-11-25", "2026-11-23"));
         assert_eq!((summary.today_secs, summary.week_secs), (40, 1039));

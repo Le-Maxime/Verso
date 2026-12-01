@@ -32,6 +32,14 @@ fn screen_of(
 ) -> (tempfile::TempDir, StatsScreen) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().to_path_buf());
+    write_files(&store, sessions, records);
+    let s = StatsScreen::load(t, screen, store, Some(day("2026-12-01")));
+    (dir, s)
+}
+
+/// The statistics files and reading states `screen_of` reads.
+fn write_files(store: &Store, sessions: &[(&str, &str, u64)], records: &[(&str, &str, &[&str])]) {
+    let dir = store.root();
     let mut books = files::Books::default();
     for &(id, title, dates) in records {
         let finished_dates = dates.iter().map(|d| d.to_string()).collect();
@@ -46,8 +54,8 @@ fn screen_of(
             store.save_book(id, &Default::default()).unwrap();
         }
     }
-    std::fs::create_dir_all(files::dir(dir.path())).unwrap();
-    crate::store::atomic(&files::dir(dir.path()).join("books.json"), &books).unwrap();
+    std::fs::create_dir_all(files::dir(&dir)).unwrap();
+    crate::store::atomic(&files::dir(&dir).join("books.json"), &books).unwrap();
     let mut years: std::collections::BTreeMap<i32, Year> = Default::default();
     for (i, &(book, date, mins)) in sessions.iter().enumerate() {
         let start = day(date).start(0) + 9 * 3600 + i as u64 * 60;
@@ -64,17 +72,15 @@ fn screen_of(
         years.entry(day(date).year()).or_default().sessions.push(session);
     }
     for (year, file) in years {
-        crate::store::atomic(&files::dir(dir.path()).join(format!("{year}.json")), &file).unwrap();
+        crate::store::atomic(&files::dir(&dir).join(format!("{year}.json")), &file).unwrap();
     }
-    let s = StatsScreen::load(t, screen, store, day("2026-12-01"));
-    (dir, s)
 }
 
 /// An empty screen laid out for `screen`, for fit checks: nothing is ever
 /// read or written in its folder.
 pub(super) fn sample(t: &Theme, screen: Rect) -> StatsScreen {
     let store = Store::at(std::env::temp_dir().join("verso-stats-fit-never-written"));
-    StatsScreen::load(t, screen, store, day("2026-12-01"))
+    StatsScreen::load(t, screen, store, Some(day("2026-12-01")))
 }
 
 fn tap(s: &mut StatsScreen, at: impl FnOnce(&StatsScreen) -> Point, t: &Theme, screen: Rect) -> Action {
@@ -192,7 +198,7 @@ fn a_goal_picked_inline_is_saved_and_shows_at_once() {
     tap(&mut s, |s| s.overview.l.done.center(), &t, PORTRAIT);
     assert!(!s.overview.picker);
     // A new screen opens with the saved goal.
-    let reopened = StatsScreen::load(&t, PORTRAIT, Store::at(dir.path().to_path_buf()), day("2026-12-01"));
+    let reopened = StatsScreen::load(&t, PORTRAIT, Store::at(dir.path().to_path_buf()), Some(day("2026-12-01")));
     assert_eq!(reopened.overview.goal, 30);
 }
 
@@ -328,6 +334,35 @@ fn books_tag_those_deleted_in_verso_and_say_when_no_time_was_recorded() {
     assert_eq!(sides, [pair("20 Nov", "1h"), pair("14 Oct", "No time logged")]);
     tap(&mut s, |s| Point::new(PORTRAIT.center().x, s.books.l.list.y + s.books.row_h / 2), &t, PORTRAIT);
     assert_eq!(s.books.sheet.as_ref().map(|b| b.id.as_str()), Some("gone"));
+}
+
+#[test]
+fn returning_over_the_screen_reads_the_files_again() {
+    let t = Theme::for_dpi(300);
+    let records: [(&str, &str, &[&str]); 1] = [("a", "Emma", &[])];
+    let (_dir, mut s) = screen_of(&[("a", "2026-12-01", 20)], &records, &t, PORTRAIT);
+    tap(&mut s, |s| segment(s.tabs.rect(), 3, 2), &t, PORTRAIT);
+    s.books.open_book(&t, "a", &s.history);
+    assert!(s.books.is_kept("a"));
+    // Over it, Settings sets a goal and imports a day; Wi-Fi transfer deletes the book.
+    s.store.update_settings(|x| x.daily_reading_goal_mins = 30).unwrap();
+    write_files(&s.store, &[("a", "2026-11-30", 40), ("a", "2026-12-01", 20)], &records);
+    s.store.remove_book("a").unwrap();
+    let mut cx_needs = false;
+    let mut cx = EventCx {
+        theme: &t,
+        screen: PORTRAIT,
+        now: std::time::Instant::now(),
+        toast: &mut None,
+        forced: &mut Vec::new(),
+        needs_redraw: &mut cx_needs,
+        battery: None,
+        dark: false,
+    };
+    s.on_return(&mut cx);
+    assert_eq!((s.history.book("a").unwrap().totals.secs, s.overview.goal), (3600, 30));
+    assert_eq!((s.tab, s.books.sheet.as_ref().map(|b| b.id.as_str())), (Tab::Books, Some("a")), "what it showed stays");
+    assert!(!s.books.is_kept("a"), "the book deleted shows as Removed");
 }
 
 #[test]

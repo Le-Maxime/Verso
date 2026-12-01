@@ -4,8 +4,9 @@
 //! a day's sessions) and Books (every book read or finished, and one book's
 //! sessions).
 //!
-//! Everything is read once, when the screen opens or the day changes under
-//! it (`stats::aggregate::History`): switching tabs, periods, months or
+//! Everything is read once, when the screen opens, the day changes under
+//! it, or a screen opened over it (Settings, Wi-Fi transfer) closes
+//! (`stats::aggregate::History`): switching tabs, periods, months or
 //! pages, or picking a goal, reads nothing from disk but the existence of the
 //! listed books' reading states (`books::BooksTab`). Each change redraws the
 //! whole scene and `FrameDiff` refreshes only what changed, with `Ui`;
@@ -21,7 +22,7 @@ use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, TextStyle, Weight};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::stats::Day;
-use crate::stats::aggregate::{Entry, Filter, History, Period, Span};
+use crate::stats::aggregate::{Entry, Filter, History, Period, Span, mins};
 use crate::store::Store;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, INK3, LINE, Theme};
@@ -65,6 +66,8 @@ pub struct Resume {
 pub struct StatsScreen {
     store: Store,
     history: History,
+    /// The day the history was loaded on; None while the clock isn't set.
+    today: Option<Day>,
     top_bar: TopBar,
     tabs: Segmented,
     tab: Tab,
@@ -77,7 +80,7 @@ pub struct StatsScreen {
 
 impl StatsScreen {
     pub fn new(t: &Theme, screen: Rect, store: Store) -> Self {
-        Self::load(t, screen, store, today())
+        Self::load(t, screen, store, Day::today())
     }
 
     /// As it was before the display turned.
@@ -100,7 +103,7 @@ impl StatsScreen {
         s
     }
 
-    fn load(t: &Theme, screen: Rect, store: Store, today: Day) -> Self {
+    fn load(t: &Theme, screen: Rect, store: Store, today: Option<Day>) -> Self {
         let started = std::time::Instant::now();
         let history = History::load(&store.root(), today);
         log::debug!("reading stats loaded in {:?}", started.elapsed());
@@ -111,6 +114,7 @@ impl StatsScreen {
             books: BooksTab::new(store.clone()),
             store,
             history,
+            today,
             top_bar: TopBar::new("Reading stats", true),
             tabs: Segmented::texts(&Tab::LABELS, 0),
             tab: Tab::Overview,
@@ -137,6 +141,21 @@ impl StatsScreen {
     fn set_tab(&mut self, tab: Tab) {
         self.tab = tab;
         self.tabs.selected = Tab::ALL.iter().position(|&t| t == tab).unwrap_or(0);
+    }
+
+    /// Reads the files again, keeping what each tab shows; after midnight,
+    /// back to the current periods: "today" moved.
+    fn reload(&mut self) {
+        let today = Day::today();
+        self.history = History::load(&self.store.root(), today);
+        self.overview.goal = self.store.settings().daily_reading_goal_mins;
+        if today != self.today {
+            self.today = today;
+            self.overview.show(self.history.period(self.overview.period.span));
+            self.calendar.show(self.history.period(Span::Month), None);
+            self.books.set_filter(self.books.filter, &self.history);
+        }
+        self.books.reload(&self.history);
     }
 
     fn save_goal(&mut self, goal: u32, cx: &mut EventCx) {
@@ -202,8 +221,10 @@ impl Screen for StatsScreen {
         if self.top_bar.on_gesture(&g) {
             return Action::Pop;
         }
+        // The tap that picks a tab is only that.
         if let Some(i) = self.tabs.on_gesture(&g) {
             self.tab = Tab::ALL[i];
+            return Action::None;
         }
         match self.tab {
             _ if empty => {}
@@ -218,22 +239,18 @@ impl Screen for StatsScreen {
         Action::None
     }
 
-    /// Reads the files again after midnight passed, back to the current
-    /// periods: "today" moved.
     fn on_wake(&mut self, _now: std::time::Instant) {
-        let today = today();
-        if today != self.history.today() {
-            self.history = History::load(&self.store.root(), today);
-            self.overview.show(self.history.period(self.overview.period.span));
-            self.calendar.show(self.history.period(Span::Month), None);
-            self.books.set_filter(self.books.filter, &self.history);
+        if Day::today() != self.today {
+            self.reload();
         }
     }
-}
 
-/// Today, or the UTC day while the clock isn't set.
-fn today() -> Day {
-    Day::today().unwrap_or_else(|| Day::of(crate::update::unix_now(), 0))
+    /// Settings (a KOReader import, the goal) or Wi-Fi transfer (a book
+    /// deleted) may have changed what it shows.
+    fn on_return(&mut self, cx: &mut EventCx) {
+        self.reload();
+        cx.redraw();
+    }
 }
 
 /// A 6" screen in either orientation: tighter spacing and type.
@@ -273,17 +290,21 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
-/// `6 h 12 min`, `45 min`, `0 min`.
+/// `6 h 12 min`, `45 min`, `< 1 min`, `0 min`.
 fn duration(secs: u64) -> String {
-    match secs {
-        0 => "0 min".into(),
-        secs => crate::reader::speed::format_duration(secs as f32),
+    let mins = mins(secs);
+    match (mins / 60, mins % 60) {
+        _ if secs == 0 => "0 min".into(),
+        (0, 0) => "< 1 min".into(),
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
     }
 }
 
 /// Home's card: `< 1 min`, `38 min`, `4h 10m`, `2h`.
 pub fn short_duration(secs: u64) -> String {
-    let mins = (secs + 30) / 60;
+    let mins = mins(secs);
     match (mins / 60, mins % 60) {
         (0, 0) if secs > 0 => "< 1 min".into(),
         (0, m) => format!("{m} min"),
@@ -314,7 +335,7 @@ fn pages(n: u64) -> String {
 }
 
 /// `29 Nov 2026`.
-fn long_date(day: Day) -> String {
+pub fn long_date(day: Day) -> String {
     let (y, m, d) = crate::clock::civil_from_days(day.0);
     format!("{d} {} {y}", &MONTHS[usize::from(m - 1)][..3])
 }
