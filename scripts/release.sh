@@ -16,6 +16,21 @@ need_gh() {
     gh auth status >/dev/null 2>&1 || die "gh is not logged in; run 'gh auth login'"
 }
 
+watch_mirror() {
+    local tag="$1" run_id="" i
+    echo "==> waiting for Mirror release to R2 ($tag)"
+    for i in $(seq 1 15); do
+        run_id="$(gh run list --workflow=updates-mirror.yml --event=release --limit 5 \
+            --json databaseId,headBranch \
+            -q ".[] | select(.headBranch == \"$tag\") | .databaseId" | head -n 1 || true)"
+        [ -n "$run_id" ] && break
+        sleep 2
+    done
+    [ -n "$run_id" ] || die "Mirror release to R2 did not start for $tag; run: gh workflow run updates-mirror.yml -f tag=$tag"
+    gh run watch "$run_id" --exit-status \
+        || die "Mirror release to R2 failed (run $run_id); rerun with: gh run rerun $run_id"
+}
+
 cmd_tag() {
     local version tag branch
     version="$(crate_version)"
@@ -52,6 +67,7 @@ cmd_publish() {
     gh release upload "$tag" "$out/latest.json.minisig" --clobber
     gh release edit "$tag" --draft=false --prerelease=false --latest
     echo "==> published $tag: $(gh release view "$tag" --json url -q .url)"
+    watch_mirror "$tag"
 }
 
 cmd_publish_local() {
@@ -84,6 +100,7 @@ cmd_publish_local() {
     rm -f "$body"
     git fetch origin tag "$tag" >/dev/null 2>&1 || true
     echo "==> published $tag: $(gh release view "$tag" --json url -q .url)"
+    watch_mirror "$tag"
 }
 
 case "${1:-}" in

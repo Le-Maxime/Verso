@@ -56,8 +56,17 @@ jobs:
 
       - name: Download release assets
         run: |
-          mkdir assets
-          gh release download "$TAG" --dir assets
+          # GitHub's asset API occasionally returns a transient 5xx right after
+          # latest.json.minisig is uploaded and the release is published.
+          for attempt in 1 2 3 4 5; do
+            rm -rf assets && mkdir assets
+            if gh release download "$TAG" --dir assets; then
+              break
+            fi
+            [ "$attempt" -lt 5 ] || exit 1
+            echo "gh release download failed (attempt $attempt/5); retrying in 10s..." >&2
+            sleep 10
+          done
           for f in latest.json latest.json.minisig; do
             [ -s "assets/$f" ] || { echo "Release $TAG has no $f" >&2; exit 1; }
           done
