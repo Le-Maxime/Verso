@@ -107,12 +107,12 @@ fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme) -> Opti
             toggle.place(placed.control.right(), placed.control.center().y, t);
             Widget::Switch(toggle)
         }
-        (&Kind::Button { kind, icon }, widget) => {
+        (&Kind::Button { kind }, widget) => {
             let mut button = match widget {
                 Some(Widget::Button(button)) => button,
                 _ => Button::new(row.label.clone(), kind),
             };
-            (button.kind, button.enabled, button.icon) = (kind, row.enabled, icon);
+            (button.kind, button.enabled) = (kind, row.enabled);
             button.label.clone_from(&row.label);
             button.place(placed.control, t);
             Widget::Button(button)

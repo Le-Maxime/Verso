@@ -8,7 +8,7 @@ use super::model::RowId;
 use super::screen::tests::{back, draw, env, tap};
 use super::*;
 use crate::screens::Action;
-use crate::store::{SleepShow, TranslateProvider};
+use crate::store::{ProgressStyle, SleepShow, TranslateProvider};
 use crate::ui::fit::SCREENS;
 
 fn store(dir: &tempfile::TempDir) -> Store {
@@ -56,6 +56,7 @@ fn every_page_fits_every_screen() {
         errors.extend(fit(&t, screen, &store, reading::ReadingPage::new(screen, store.clone())));
         errors.extend(fit(&t, screen, &store, display::DisplayPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, library::LibraryPage::new(env.clone())));
+        errors.extend(fit(&t, screen, &store, library::ProgressBarsPage::new(store.clone())));
         errors.extend(fit(&t, screen, &store, lookup::LookupPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, wifi::WifiPage::new(env.clone()).with_reachable_ssh()));
         let mut status = store.updates().status();
@@ -125,8 +126,6 @@ fn opens<P: Page>(parent: &mut SettingsPage<P>, row: RowId, id: PageId, t: &Them
 fn every_page_opens_from_its_row_and_back_returns() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(&dir);
-    // Three folders: Library links to their page.
-    store.update_settings(|s| s.library_folders = Some(["/a", "/b", "/c"].map(PathBuf::from).to_vec())).unwrap();
     let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
     let env = env(&store);
     let mut list = list::SettingsList::new(&t, screen, env.clone());
@@ -148,6 +147,7 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut lookup, "translate", PageId::Translate, &t, screen);
     let mut library = SettingsPage::new(&t, screen, store.clone(), library::LibraryPage::new(env.clone()));
     opens(&mut library, "folders", PageId::LibraryFolders, &t, screen);
+    opens(&mut library, "progress_bars", PageId::ProgressBars, &t, screen);
     for id in PageId::ALL {
         assert_eq!(id.parent().is_none(), PageId::CATEGORIES.contains(&id), "{id:?}");
     }
@@ -207,4 +207,9 @@ fn summaries_follow_the_settings() {
     assert_eq!(PageId::Display.summary(&store), "Portrait · no full refresh · dark mode");
     assert_eq!(PageId::DarkMode.summary(&store), "Balanced");
     assert_eq!(PageId::Advanced.summary(&store), "Light text shaping · hanging punctuation");
+    assert_eq!(PageId::ProgressBars.summary(&store), "Solid");
+    store
+        .update_settings(|s| (s.library_progress_style, s.library_progress_by_length) = (ProgressStyle::Dotted, true))
+        .unwrap();
+    assert_eq!(PageId::ProgressBars.summary(&store), "Dotted · by length");
 }

@@ -187,9 +187,10 @@ def books(folder, *fixtures):
     return folder
 
 
-def epub(path, title, author='Verso', series=None, index=None, subjects=()):
+def epub(path, title, author='Verso', series=None, index=None, subjects=(), chars=0):
     """A small original text-only EPUB with the given metadata (Calibre's
-    series fields when `series` is set, a dc:subject for each of `subjects`)."""
+    series fields when `series` is set, a dc:subject for each of `subjects`),
+    padded to about `chars` characters of text for its length."""
     from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
     from xml.sax.saxutils import escape
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -211,7 +212,8 @@ def epub(path, title, author='Verso', series=None, index=None, subjects=()):
                          f'<manifest><item id="text" href="text.xhtml" media-type="application/xhtml+xml"/></manifest>'
                          f'<spine><itemref idref="text"/></spine></package>').encode(),
         'OPS/text.xhtml': (f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>{escape(title)}</title></head>'
-                           f'<body><h1>{escape(title)}</h1><p>An original little book for captures.</p></body></html>')
+                           f'<body><h1>{escape(title)}</h1><p>An original little book for captures.</p>'
+                           f'{_padding(chars)}</body></html>')
         .encode(),
     }
     with ZipFile(path, 'w') as archive:
@@ -220,6 +222,12 @@ def epub(path, title, author='Verso', series=None, index=None, subjects=()):
             info.compress_type = 0 if name == 'mimetype' else ZIP_DEFLATED
             archive.writestr(info, data)
     return path
+
+
+def _padding(chars):
+    """About `chars` characters of original filler text, in paragraphs."""
+    paragraph = '<p>' + 'The lamps along the quay came on one by one as the tide turned. ' * 16 + '</p>'
+    return paragraph * (chars // (len(paragraph) - 7))
 
 
 def state(path, library=None, settings=None, files=None):

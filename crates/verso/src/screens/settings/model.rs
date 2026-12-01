@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use crate::geom::Rect;
-use crate::gfx::{Icon, TextRenderer};
+use crate::gfx::TextRenderer;
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx};
 use crate::ui::gesture::Gesture;
@@ -66,7 +66,7 @@ pub(super) enum Kind {
     /// A label beside an on/off switch.
     Switch { on: bool },
     /// A button across the column, or beside its note.
-    Button { kind: ButtonKind, icon: Option<Icon> },
+    Button { kind: ButtonKind },
     /// A row that opens something (a page, a screen, a dialog): the label,
     /// a gray value on the right, an optional second line, and a chevron.
     Link { value: Option<String>, sub: Option<String> },
@@ -100,7 +100,7 @@ impl Row {
     }
 
     pub(super) fn button(id: RowId, label: &str, kind: ButtonKind) -> Self {
-        Self::new(id, label, Kind::Button { kind, icon: None })
+        Self::new(id, label, Kind::Button { kind })
     }
 
     pub(super) fn link(id: RowId, label: impl Into<String>) -> Self {
@@ -185,14 +185,6 @@ impl Row {
     pub(super) fn sub(mut self, text: impl Into<String>) -> Self {
         if let Kind::Link { sub, .. } = &mut self.kind {
             *sub = Some(text.into());
-        }
-        self
-    }
-
-    /// A button's icon before its label.
-    pub(super) fn icon(mut self, with: Icon) -> Self {
-        if let Kind::Button { icon, .. } = &mut self.kind {
-            *icon = Some(with);
         }
         self
     }

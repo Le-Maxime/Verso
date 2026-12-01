@@ -1,15 +1,15 @@
-//! Settings → Library: the library folders (one or two listed with ×, more
-//! behind a link to the Library folders screen), folder previews, series
-//! numbers and the KOReader import; and that screen, the one settings page
-//! that pages, since it's a list rather than settings.
+//! Settings → Library: links to the library folders and the progress bars,
+//! folder previews, series numbers and the KOReader import; the Progress
+//! bars page; and the Library folders screen, the one settings page that
+//! pages, since it's a list rather than settings.
 use std::path::PathBuf;
 
 use crate::geom::Rect;
-use crate::gfx::{HAlign, Icon, TextRenderer};
+use crate::gfx::{HAlign, Icon};
 use crate::screens::folders::{FolderPicker, display_folder};
 use crate::screens::koreader_import::{ImportSheet, Outcome};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
-use crate::store::{FolderPreview, Settings, Store};
+use crate::store::{FolderPreview, ProgressStyle, Settings, Store};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, LINE, Theme};
 use crate::ui::widget::DrawCx;
@@ -18,9 +18,6 @@ use crate::ui::widgets::{Button, ButtonKind, IconButton, Pager, PagerEvent, TopB
 use super::layout::CONTROL_MM;
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, SettingsScreen, join, save};
-
-/// Up to this many folders are listed on the Library page itself.
-const INLINE_FOLDERS: usize = 2;
 
 const PREVIEW_NAMES: [&str; 3] = ["Stack", "Latest", "Icon"];
 
@@ -107,14 +104,12 @@ fn folder_picker(cx: &EventCx, store: &Store) -> Action {
 
 pub(super) struct LibraryPage {
     env: Env,
-    /// The listed folders' × buttons, as last drawn.
-    removes: Vec<IconButton>,
     import: Option<ImportSheet>,
 }
 
 impl LibraryPage {
     pub(super) fn new(env: Env) -> Self {
-        Self { env, removes: Vec::new(), import: None }
+        Self { env, import: None }
     }
 
     fn import_closed(&mut self, outcome: Outcome, cx: &mut EventCx) {
@@ -134,25 +129,14 @@ impl Page for LibraryPage {
     fn sections(&self) -> Vec<Section> {
         let store = &self.env.store;
         let s = store.settings();
-        let count = store.library_folders().len();
-        let folders = if count <= INLINE_FOLDERS {
-            Row::custom("folders", "Library folders").keywords(&["books", "location"])
-        } else {
-            Row::link("folders", folders_summary(count)).opens(PageId::LibraryFolders)
-        };
         let preview = FolderPreview::OFFERED.iter().position(|&p| p == s.folder_preview);
         vec![
-            Section::labelled(
-                "Library folders",
-                vec![
-                    folders,
-                    Row::button("add_folder", "Add folder", ButtonKind::Secondary)
-                        .keywords(&["books", "library"])
-                        .icon(Icon::Folder)
-                        .enabled(!Store::library_folders_overridden()),
-                    Row::text("folders_note", folders_note(count)).variants([folders_note(1), folders_note(2)]),
-                ],
-            ),
+            Section::new(vec![
+                Row::link("folders", PageId::LibraryFolders.title())
+                    .value(PageId::LibraryFolders.summary(store))
+                    .keywords(&["books", "location", "add folder"])
+                    .opens(PageId::LibraryFolders),
+            ]),
             Section::new(vec![
                 // Covers is disabled for now; see FolderPreview::OFFERED.
                 Row::choice("previews", "Folder previews", PREVIEW_NAMES.to_vec(), preview)
@@ -164,6 +148,9 @@ impl Page for LibraryPage {
                 Row::switch("series", "Series numbers on covers", s.series_badges)
                     .note("From each book’s series metadata.")
                     .keywords(&["badges"]),
+                Row::link("progress_bars", PageId::ProgressBars.title())
+                    .value(PageId::ProgressBars.summary(store))
+                    .opens(PageId::ProgressBars),
                 Row::link("koreader", "KOReader import").keywords(&["progress", "positions"]),
             ]),
         ]
@@ -175,7 +162,9 @@ impl Page for LibraryPage {
             ("folders", RowEvent::Tap) => {
                 return Action::Push(PageId::LibraryFolders.open(cx.theme, cx.screen, &self.env));
             }
-            ("add_folder", RowEvent::Tap) => return folder_picker(cx, store),
+            ("progress_bars", RowEvent::Tap) => {
+                return Action::Push(PageId::ProgressBars.open(cx.theme, cx.screen, &self.env));
+            }
             // Collections shows the new previews when Settings closes.
             ("previews", RowEvent::Choose(i)) => {
                 save(store, cx, "folder previews", |s| s.folder_preview = FolderPreview::OFFERED[i]);
@@ -188,32 +177,6 @@ impl Page for LibraryPage {
                 self.import = Some(ImportSheet::open(cx.theme, cx.screen, store, waker, open));
             }
             _ => {}
-        }
-        Action::None
-    }
-
-    fn custom_height(&self, _id: RowId, _w: i32, t: &Theme, _text: &mut TextRenderer) -> i32 {
-        self.env.store.library_folders().len().min(INLINE_FOLDERS) as i32 * t.target
-    }
-
-    fn draw_custom(&mut self, _id: RowId, rect: Rect, cx: &mut DrawCx) {
-        let folders = self.env.store.library_folders();
-        if self.removes.len() != folders.len() {
-            self.removes = remove_buttons(cx.theme, folders.len());
-        }
-        // Touch-target high, not list rows: the page has to fit a 6" screen.
-        let h = cx.theme.target;
-        for (i, (folder, remove)) in folders.iter().zip(&mut self.removes).enumerate() {
-            draw_folder(cx, Rect { y: rect.y + i as i32 * h, h, ..rect }, folder, remove);
-        }
-    }
-
-    fn custom_gesture(&mut self, _id: RowId, _rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
-        if let Some(i) = self.removes.iter_mut().position(|b| b.on_gesture(g)) {
-            let folders = self.env.store.library_folders();
-            if i < folders.len() {
-                remove_folder(&self.env.store, folders, i, cx);
-            }
         }
         Action::None
     }
@@ -250,6 +213,59 @@ impl Page for LibraryPage {
 
     fn busy(&self) -> bool {
         self.import.as_ref().is_some_and(ImportSheet::busy)
+    }
+}
+
+const PROGRESS_STYLES: [ProgressStyle; 2] = [ProgressStyle::Solid, ProgressStyle::Dotted];
+const PROGRESS_STYLE_NAMES: [&str; 2] = ["Solid", "Dotted"];
+
+/// "Solid", "Dotted", "Solid · by length" or "Dotted · by length".
+pub(super) fn progress_summary(s: &Settings) -> String {
+    let i = PROGRESS_STYLES.iter().position(|&p| p == s.library_progress_style).unwrap_or(0);
+    join(&[Some(PROGRESS_STYLE_NAMES[i].into()), s.library_progress_by_length.then(|| "by length".into())])
+}
+
+/// Settings → Library → Progress bars: how the bars under library books
+/// look. `Books` picks the change up when Settings closes.
+pub(super) struct ProgressBarsPage {
+    store: Store,
+}
+
+impl ProgressBarsPage {
+    pub(super) fn new(store: Store) -> Self {
+        Self { store }
+    }
+}
+
+impl Page for ProgressBarsPage {
+    fn id(&self) -> PageId {
+        PageId::ProgressBars
+    }
+
+    fn sections(&self) -> Vec<Section> {
+        let s = self.store.settings();
+        let style = PROGRESS_STYLES.iter().position(|&p| p == s.library_progress_style);
+        vec![Section::new(vec![
+            Row::choice("progress_style", "Style", PROGRESS_STYLE_NAMES.to_vec(), style)
+                .search("Progress bar style")
+                .keywords(&["reading", "percent", "dots"]),
+            Row::switch("progress_length", "Bar length follows book length", s.library_progress_by_length)
+                .note("Longer books get longer bars.")
+                .keywords(&["size", "pages"]),
+        ])]
+    }
+
+    fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
+        match (id, event) {
+            ("progress_style", RowEvent::Choose(i)) => {
+                save(&self.store, cx, "progress bars", |s| s.library_progress_style = PROGRESS_STYLES[i]);
+            }
+            ("progress_length", RowEvent::Switch(on)) => {
+                save(&self.store, cx, "progress bars", |s| s.library_progress_by_length = on);
+            }
+            _ => {}
+        }
+        Action::None
     }
 }
 
@@ -390,33 +406,36 @@ mod tests {
         store.update_settings(|s| s.library_folders = Some(names.iter().map(PathBuf::from).collect())).unwrap();
     }
 
-    /// One or two folders are listed with their ×, a last one stays; more
-    /// are a link to the Library folders screen, which pages them above
+    /// Library links to the Library folders screen with their count,
+    /// however many there are. There a folder is removed with its ×, a last
+    /// one stays, Add folder opens the picker, and many folders page above
     /// the bottom margin.
     #[test]
-    fn folders_are_listed_removed_and_added() {
+    fn folders_are_linked_listed_removed_and_added() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
         folders(&store, &["/a", "/b"]);
         let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
         let mut page = SettingsPage::new(&t, screen, store.clone(), LibraryPage::new(env(&store)));
         draw(&mut page, &t, screen);
-        let remove = page.page.removes[0].rect();
-        let (_, toast) = tap(&mut page, &t, screen, remove);
+        assert_eq!(PageId::LibraryFolders.summary(&store), "2 folders");
+        let link = page.control("folders");
+        assert!(matches!(tap(&mut page, &t, screen, link).0, Action::Push(_)));
+        let mut s = FoldersScreen::new(&t, screen, store.clone());
+        draw(&mut s, &t, screen);
+        let remove = s.removes[0].rect();
+        let (_, toast) = tap(&mut s, &t, screen, remove);
         assert_eq!(toast.as_deref(), Some("Removed /a"));
         assert_eq!(store.library_folders(), [PathBuf::from("/b")]);
-        draw(&mut page, &t, screen);
-        assert!(!page.page.removes[0].enabled, "the last folder stays");
-        let add = page.control("add_folder");
-        let (Action::Push(picker), _) = tap(&mut page, &t, screen, add) else { panic!("Add folder opens the picker") };
+        draw(&mut s, &t, screen);
+        assert!(!s.removes[0].enabled, "the last folder stays");
+        let add = s.add.rect();
+        let (Action::Push(picker), _) = tap(&mut s, &t, screen, add) else { panic!("Add folder opens the picker") };
         assert_eq!(picker.name(), "FolderPicker");
 
         let many: Vec<String> = (0..12).map(|i| format!("/folder-{i}")).collect();
         folders(&store, &many.iter().map(String::as_str).collect::<Vec<_>>());
-        draw(&mut page, &t, screen);
         assert_eq!(PageId::LibraryFolders.summary(&store), "12 folders");
-        let link = page.control("folders");
-        assert!(matches!(tap(&mut page, &t, screen, link).0, Action::Push(_)));
         for (w, h, dpi) in crate::ui::fit::SCREENS {
             let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
             let mut s = FoldersScreen::new(&t, screen, store.clone());

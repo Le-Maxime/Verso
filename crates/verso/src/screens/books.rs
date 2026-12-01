@@ -30,7 +30,7 @@ use crate::screens::{
     Action, EventCx, RelayoutState, SEARCH_DEBOUNCE, Screen, SleepArt, TopDrawerBook, TopDrawerBookAction,
 };
 use crate::store::{
-    BookState, FolderPreview, LibraryView, SleepOrder, SleepShow, Store,
+    BookState, FolderPreview, LibraryView, ProgressStyle, SleepOrder, SleepShow, Store,
     navigation::{Choices, Writer as NavigationWriter},
 };
 use crate::ui::gesture::Gesture;
@@ -50,6 +50,7 @@ use verso_update::check::Offer;
 mod browse;
 mod folder_tile;
 mod moving;
+mod progress;
 mod rows;
 mod selection;
 mod thumbnails;
@@ -212,6 +213,8 @@ pub struct Books {
     sort: Sort,
     /// Series numbers on covers (Settings → Library).
     series_badges: bool,
+    /// How progress bars look (Settings → Library → Progress bars).
+    progress: progress::Look,
     /// Tiles or rows in Library and Search, chosen in the sort menu.
     view: LibraryView,
     /// Every book's key in `sort`; cleared with preview picks.
@@ -451,6 +454,7 @@ impl Books {
             folder_preview: settings.folder_preview,
             sort: settings.library_sort,
             series_badges: settings.series_badges,
+            progress: progress::Look::of(&settings),
             view: settings.library_view,
             sort_keys: sort::Keys::default(),
             folders: Vec::new(),
@@ -1404,6 +1408,12 @@ impl Books {
         }
         if settings.series_badges != self.series_badges {
             self.series_badges = settings.series_badges;
+            if !self.is_home() {
+                self.refresh_grid(cx, self.grid.rect());
+            }
+        }
+        if progress::Look::of(&settings) != self.progress {
+            self.progress = progress::Look::of(&settings);
             if !self.is_home() {
                 self.refresh_grid(cx, self.grid.rect());
             }
@@ -2515,9 +2525,6 @@ fn continue_cover_rect(r: Rect) -> Rect {
     Rect::new(r.x, r.y, r.h * 2 / 3, r.h)
 }
 
-/// Crisp 2 px cover outline at 300 dpi (1 px at 167 dpi).
-/// Thickness of the reading progress bar under a library cover.
-const PROGRESS_BAR_MM: f32 = 0.8;
 /// A finished book's title, a shade lighter than unread and in-progress ones.
 const FINISHED_TITLE: u8 = 0x30;
 
@@ -2555,6 +2562,7 @@ fn draw_number_badge(cx: &mut DrawCx, cover: Rect, number: &str) {
     cx.line(number, style, badge, HAlign::Center);
 }
 
+/// Crisp 2 px cover outline at 300 dpi (1 px at 167 dpi).
 fn cover_outline(t: &Theme) -> i32 {
     t.mm(0.17).max(1)
 }
@@ -3501,20 +3509,14 @@ impl Screen for Books {
                     HAlign::Left,
                 );
             } else {
-                let state = self.states.get(&book.id);
-                let bar_h = t.mm(PROGRESS_BAR_MM).max(2);
-                if let Some(state) = state {
-                    if state.done() {
-                        // 100% solid bar with a 2 px white gap below the cover outline
-                        // so it stays distinct from dark covers.
-                        let bar = Rect::new(cover.x, cover.bottom() + cover_outline(t), cover.w, bar_h);
-                        cx.fill(bar, INK);
-                    } else if !state.position.0.is_empty() {
-                        let bar = Rect::new(cover.x, cover.bottom(), cover.w, bar_h);
-                        let progress = state.progress.min(10000);
-                        cx.fill(bar, crate::ui::theme::INK3);
-                        cx.fill(Rect { w: (bar.w as i64 * progress as i64 / 10000) as i32, ..bar }, INK);
-                    }
+                if let Some(fill) = progress::Fill::of(self.states.get(&book.id), self.progress) {
+                    // A solid bar being read sits flush under the cover; a
+                    // finished one, and dots always, leave a paper gap the
+                    // outline's width so they stay apart from dark covers.
+                    let flush = self.progress.style == ProgressStyle::Solid && fill != progress::Fill::Done;
+                    let y = cover.bottom() + if flush { 0 } else { cover_outline(t) };
+                    let bar = Rect::new(cover.x, y, cover.w, progress::height(t));
+                    progress::draw(cx, bar, book.metadata.length, fill, self.progress, false);
                 }
                 let y = cover.bottom() + t.mm(1.4);
                 let title_h = t.mm(3.4);
@@ -8390,6 +8392,17 @@ mod tests {
         assert_eq!(px(c3.right() - 10, c3.bottom() + 2), crate::ui::theme::INK3, "re-reading remaining track");
         let (bx, by) = badge(c3);
         assert_eq!(px(bx, by), INK_FILL, "a re-reading cover keeps its check badge");
+        // Dotted by length: dots start below the outline's gap, and the
+        // unread book (length unknown) shows its full-width track.
+        books.progress = progress::Look { style: ProgressStyle::Dotted, by_length: true };
+        canvas.fill(PAPER);
+        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        let px = |x: i32, y: i32| canvas.gray_data()[y as usize * 1272 + x as usize];
+        let outline = cover_outline(&t);
+        assert_eq!(px(c0.x + 1, c0.bottom() + outline - 1), PAPER, "a gap below the cover outline");
+        assert_eq!(px(c0.x + 1, c0.bottom() + outline), INK, "the first read dot");
+        let small = (c2.x + 4, c2.bottom() + outline + 4);
+        assert_eq!(px(small.0, small.1), INK, "an unread book's track, by length");
         drop(books);
         std::fs::remove_dir_all(root)?;
         Ok(())

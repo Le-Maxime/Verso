@@ -81,6 +81,11 @@ pub struct Settings {
     /// Library and Search items as cover tiles or rows of text, chosen in
     /// the sort menu.
     pub library_view: LibraryView,
+    /// How the progress bars under library books look. Settings → Library →
+    /// Progress bars, like the one below.
+    pub library_progress_style: ProgressStyle,
+    /// Each bar as long as its book (`Metadata::length`), not the full width.
+    pub library_progress_by_length: bool,
     /// Untested Kindle models whose notice was dismissed
     /// (`DeviceModel::key`), so it shows once per model.
     pub untested_seen: Vec<String>,
@@ -158,6 +163,8 @@ impl Default for Settings {
             library_sort: Default::default(),
             series_badges: true,
             library_view: LibraryView::default(),
+            library_progress_style: ProgressStyle::default(),
+            library_progress_by_length: false,
             untested_seen: Vec::new(),
             koreader_progress: true,
             dictionary_expanded: true,
@@ -301,6 +308,16 @@ pub enum LibraryView {
 impl LibraryView {
     /// In the order the sort menu offers them.
     pub const ALL: [LibraryView; 2] = [LibraryView::Tiles, LibraryView::List];
+}
+/// How the progress bars under library books are drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressStyle {
+    /// A gray track with the read part in ink.
+    #[default]
+    Solid,
+    /// A row of small dots, the read ones larger.
+    Dotted,
 }
 /// What a folder tile in Collections shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1421,10 +1438,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("verso-settings-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         let path = dir.join("settings.json");
-        std::fs::write(&path, r#"{"series_badges":"yes","page_flash":7,"developer":true,"library_view":"shelf"}"#)?;
+        std::fs::write(
+            &path,
+            r#"{"series_badges":"yes","page_flash":7,"developer":true,"library_view":"shelf","library_progress_style":"wavy"}"#,
+        )?;
         let s = read_settings(&path);
         assert_eq!(s.series_badges, Settings::default().series_badges);
         assert_eq!(s.library_view, LibraryView::Tiles);
+        assert_eq!(s.library_progress_style, ProgressStyle::Solid);
         assert_eq!(s.page_flash, 7);
         assert!(s.developer);
         // Saved orientations keep their names; an unknown one (a newer

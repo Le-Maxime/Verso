@@ -1,9 +1,10 @@
 //! List view: Library and Search items as rows of text in the same `Grid`,
 //! one column (two in landscape) of one row height per view. Views with
 //! books use two-line rows (title, then author · series, status at the
-//! right); views of only folders use one-line rows that touch, like the sort
-//! menu's. No covers or previews are drawn or requested, so pages refresh
+//! right; book rows add their progress bar below, from `progress`); views
+//! of only folders use one-line rows that touch, like the sort menu's. No covers or previews are drawn or requested, so pages refresh
 //! with `Ui` instead of `Clean`.
+use super::progress::{self, Fill};
 use super::{Books, Target, counted, folder_subtitle, library_grid_dims, library_grid_gaps, path_tail};
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, Weight};
@@ -108,7 +109,7 @@ impl Books {
             self.draw_named_row(cx, &tile.name, &counted(tile.books.len(), "book"), inner, one_line, fg, sub);
             return;
         } else if let Some(book) = self.grid_book(i) {
-            self.draw_book_row(cx, book, inner, fg, sub);
+            self.draw_book_row(cx, book, inner, pressed, fg, sub);
             Target::Book(book.id.clone())
         } else {
             return;
@@ -177,7 +178,7 @@ impl Books {
         (r.right(), 0)
     }
 
-    fn draw_book_row(&self, cx: &mut DrawCx, book: &Book, r: Rect, fg: u8, sub: u8) {
+    fn draw_book_row(&self, cx: &mut DrawCx, book: &Book, r: Rect, pressed: bool, fg: u8, sub: u8) {
         let t = cx.theme;
         let state = self.states.get(&book.id);
         // A check when finished, the percent while reading, nothing unopened.
@@ -194,10 +195,26 @@ impl Books {
             right -= w + t.mm(3.0);
         }
         let w = (right - r.x).max(0);
-        let (top, bottom) = two_lines(r, t);
+        let (top, bottom, bar) = book_lines(r, t);
         cx.line(&book.metadata.title, t.body.weight(Weight::SemiBold).gray(fg), Rect { w, ..top }, HAlign::Left);
         cx.line(&byline(book), t.small.gray(sub), Rect { w, ..bottom }, HAlign::Left);
+        if let Some(fill) = Fill::of(state, self.progress) {
+            // One strip for every row, clear of the widest status, so bars
+            // by length compare across rows whatever their percent says.
+            let status = (cx.text.width("100%", t.small).ceil() as i32 + 1).max(t.icon_small);
+            let bar = Rect { w: (r.w - status - t.mm(3.0)).max(0), ..bar };
+            progress::draw(cx, bar, book.metadata.length, fill, self.progress, pressed);
+        }
     }
+}
+
+/// A book row's title, byline and progress bar, centred together in `r`.
+/// Every book row keeps this layout, bar or not, so rows line up.
+fn book_lines(r: Rect, t: &Theme) -> (Rect, Rect, Rect) {
+    let (title_h, sub_h, gap, bar_h) = (t.mm(4.6), t.mm(3.8), t.mm(0.6), progress::height(t));
+    let y = r.y + (r.h - title_h - sub_h - gap - bar_h) / 2;
+    let bar_y = y + title_h + sub_h + gap;
+    (Rect::new(r.x, y, r.w, title_h), Rect::new(r.x, y + title_h, r.w, sub_h), Rect::new(r.x, bar_y, r.w, bar_h))
 }
 
 /// A two-line row's title and second line, centred together in `r`.

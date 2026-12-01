@@ -1,6 +1,6 @@
 //! Settings: a list of eight categories (`list`), each a page of its own,
 //! with deeper pages under some (Dark mode, Sleep screen, Top Drawer,
-//! Translate, Library folders). A page is data (`model`): sections of rows rebuilt from
+//! Translate, Library folders, Progress bars). A page is data (`model`): sections of rows rebuilt from
 //! the stored settings on every draw, laid out (`layout`) and shown by
 //! `SettingsPage` (`screen`). Every page is an ordinary screen on the app
 //! stack, so Back and links from elsewhere work like the rest of the app,
@@ -57,6 +57,7 @@ pub enum PageId {
     SleepScreen,
     Translate,
     LibraryFolders,
+    ProgressBars,
     TopDrawer,
 }
 
@@ -74,7 +75,7 @@ impl PageId {
     ];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 13] = [
+    pub const ALL: [PageId; 14] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -87,6 +88,7 @@ impl PageId {
         Self::SleepScreen,
         Self::Translate,
         Self::LibraryFolders,
+        Self::ProgressBars,
         Self::TopDrawer,
     ];
 
@@ -104,6 +106,7 @@ impl PageId {
             Self::SleepScreen => "Sleep screen",
             Self::Translate => "Translate",
             Self::LibraryFolders => "Library folders",
+            Self::ProgressBars => "Progress bars",
             Self::TopDrawer => "Top Drawer",
         }
     }
@@ -123,7 +126,7 @@ impl PageId {
         match self {
             Self::Reading => Icon::BookOpen,
             Self::Display => Icon::Sun,
-            Self::Library | Self::LibraryFolders => Icon::Folder,
+            Self::Library | Self::LibraryFolders | Self::ProgressBars => Icon::Folder,
             Self::Lookup => Icon::TextSize,
             Self::Wifi => Icon::Wifi,
             Self::Updates => Icon::Refresh,
@@ -141,7 +144,7 @@ impl PageId {
         match self {
             Self::DarkMode | Self::SleepScreen | Self::TopDrawer => Some(Self::Display),
             Self::Translate => Some(Self::Lookup),
-            Self::LibraryFolders => Some(Self::Library),
+            Self::LibraryFolders | Self::ProgressBars => Some(Self::Library),
             _ => None,
         }
     }
@@ -168,6 +171,7 @@ impl PageId {
             Self::SleepScreen => &["screensaver", "wallpaper"],
             Self::Translate => &["deepl", "google"],
             Self::TopDrawer => &["tiles", "quick settings"],
+            Self::ProgressBars => &["reading", "percent", "dots"],
             Self::Reading | Self::Advanced => &[],
         }
     }
@@ -187,6 +191,7 @@ impl PageId {
             Self::SleepScreen => "sleep-screen",
             Self::Translate => "translate",
             Self::LibraryFolders => "library-folders",
+            Self::ProgressBars => "progress-bars",
             Self::TopDrawer => "top-drawer",
         }
     }
@@ -209,6 +214,7 @@ impl PageId {
             Self::SleepScreen => sleep::sleep_summary(&s).into(),
             Self::Translate => translate::translate_summary(&s),
             Self::LibraryFolders => library::folders_summary(store.library_folders().len()),
+            Self::ProgressBars => library::progress_summary(&s),
             Self::TopDrawer => drawer::summary(store),
         }
     }
@@ -243,6 +249,7 @@ impl PageId {
             Self::SleepScreen => page!(sleep::SleepPage::new(store)),
             Self::Translate => page!(translate::TranslatePage::new(t, screen, store, env.waker.clone())),
             Self::LibraryFolders => Box::new(library::FoldersScreen::new(t, screen, store)),
+            Self::ProgressBars => page!(library::ProgressBarsPage::new(store)),
             Self::TopDrawer => Box::new(drawer::DrawerScreen::new(t, screen, store)),
         }
     }
@@ -264,6 +271,7 @@ impl PageId {
             Self::DarkMode => dark_mode::DarkModePage::new(store).sections(),
             Self::SleepScreen => sleep::SleepPage::new(store).sections(),
             Self::Translate => translate::TranslatePage::new(t, screen, store, env.waker.clone()).sections(),
+            Self::ProgressBars => library::ProgressBarsPage::new(store).sections(),
             Self::LibraryFolders | Self::TopDrawer => Vec::new(),
         }
     }
