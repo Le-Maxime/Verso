@@ -244,6 +244,12 @@ when Wi-Fi goes off.
 - **Footnotes and links:** a footnote marker opens a paged **Note** sheet (with
   **Go to note** for the full passage). Other internal links jump, with the back
   pill.
+- **Image viewer:** long-press any diagram, illustration or inline SVG on a page
+  (tiny inline icons and nearby text still select text; tapping a linked image
+  follows its link) to open it full screen. Blank margins trim automatically on
+  open (tap **Trim** to restore them); **Rotate** turns 90°, **−** / **+** step
+  through `Fit`–`4×`, dragging pans on lift, and tapping elsewhere toggles the
+  bar.
 - **End of book:** turning onto the last page marks the book **Finished**.
   Tapping forward again opens the **Finished** sheet: **Undo**, **Next** (the
   next book in the folder, if any) and **Home**.

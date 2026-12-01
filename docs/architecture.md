@@ -137,7 +137,7 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
   `platform/kaleido.rs`): 300-dpi luma with 2×2 averaged 150-dpi muted chroma.
 - **Dark mode:** screens draw light-polarity pixels; `Writer` flips them on the
   copy into `/dev/fb0` (and simulators), while covers, behind-cover strips,
-  sleep covers and crengine book images/colored text pre-flip so pictures stay
+  sleep covers, viewer images and crengine book images/colored text pre-flip so pictures stay
   normal and colored text keeps its hue with inverted luma. Live switching defers
   `canvas.dark` and `App::frame()` up to 500 ms while `Reader` re-renders, then
   commits with one `Full` refresh. `DarkRefresh` (`dark_full_updates`,
@@ -172,6 +172,12 @@ against the previous frame in **16×16 tiles**:
 - **Frame check (`frame_watch.rs`):** after the launch and wake frames the log
   says whether the framebuffer still holds Verso's frame (2 s later on the
   Kindle, and at the first touch).
+- **Image viewer (`screens/reader/image_viewer.rs`):** `Page.image_rects`
+  indexes rendered `<img>`/`<svg>` boxes; long-pressing an eligible image
+  (`≥ 8 mm` on either side) requests `Command::Image`, which decodes once onto
+  white paper within a 4M-pixel cap (LunaSVG at up to `2×` screen size for
+  SVGs) so `ImageViewer` can crop-then-scale on the UI thread (`Clean` on
+  open/zoom/rotate/trim/close, `Ui` on pan-on-lift and bar toggle).
 - **`Fast` is binarized:** in changed tiles that resolve to `Fast`, the pixels
   that differ from `prev` are set to black or white (luma < 128 is black)
   before presenting and committing (`FrameDiff::binarize_fast`). On i.MX, `DU`
