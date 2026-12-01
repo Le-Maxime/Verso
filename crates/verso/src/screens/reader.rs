@@ -71,6 +71,8 @@ pub struct Reader {
     persistence: Writer,
     save_error: Option<String>,
     settings_save_pending: bool,
+    /// When text sheet changes are saved, once its steppers rest.
+    settings_save_at: Option<Instant>,
     /// `Store::settings_saves` when settings were last synced.
     settings_seen: u64,
     error: Option<String>,
@@ -188,6 +190,9 @@ const DICTIONARY_PREPARE_DELAY: std::time::Duration = std::time::Duration::from_
 /// Delay before showing `"Opening book…"` so cached books land directly on
 /// their first page without an intermediate white screen.
 const OPENING_NOTICE_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
+/// How long text sheet changes wait to be saved: each save is a synced
+/// write (up to most of a second on the Kindle), and steppers repeat.
+const TEXT_SAVE_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
 enum Overlay {
     None,
     Menu(Box<ReaderMenu>),
@@ -254,6 +259,7 @@ impl Reader {
             save_pending: false,
             save_error: None,
             settings_save_pending: false,
+            settings_save_at: None,
             error: None,
             opened_at: Some(Instant::now()),
             opening_notice_at: Some(Instant::now() + OPENING_NOTICE_DELAY),
@@ -321,6 +327,11 @@ impl Reader {
         self.persistence.stats_title(crate::stats::Title::of(&book));
         self.annotations.service =
             Some(crate::annotations::worker::Worker::new(self.store.clone(), book, self.worker.waker(), check));
+    }
+    /// The book after this one in its folder, for the end-of-book sheet;
+    /// without it, the sheet looks in the saved library.
+    pub fn next_book(&mut self, next: Option<crate::library::Book>) {
+        self.next_book = Some(next);
     }
     /// The language saved in the book's state, if any.
     pub fn detected_language(&mut self, detected: Option<DetectedLanguage>) {
@@ -1501,13 +1512,14 @@ impl Reader {
         if rest == *before {
             self.contrast_changed();
         } else {
-            self.changed();
+            self.relayout();
         }
+        self.settings_save_pending = true;
+        self.settings_save_at = Some(Instant::now() + TEXT_SAVE_DELAY);
     }
     /// Contrast only changes how pages draw: the page on screen is drawn
     /// again in the same layout, and its neighbours once it shows.
     fn contrast_changed(&mut self) {
-        self.save_text_settings();
         self.worker.send(Command::Contrast(self.contrast()));
         // Every page cached or on its way has the old contrast.
         self.cache.reset(self.cache.generation);
@@ -1538,6 +1550,7 @@ impl Reader {
         self.layout_at = Some(Instant::now() + Duration::from_millis(180));
     }
     fn flush_text_settings(&mut self) -> anyhow::Result<()> {
+        self.settings_save_at = None;
         if !self.settings_save_pending {
             return Ok(());
         }
@@ -1668,6 +1681,9 @@ impl Reader {
         if let Some(worker) = &self.dictionary {
             worker.flush()?;
         }
+        // The page buffers go before the book thread trims the heap on Close.
+        self.shown = None;
+        self.cache.reset(self.cache.generation);
         self.worker.send(Command::Close);
         Ok(())
     }
@@ -2469,18 +2485,19 @@ impl Screen for Reader {
             Overlay::End(sheet) => sheet.draw(cx),
         }
         // Without a page, the centred message above is the only one.
+        let settings_failed = self.settings_save_pending && self.settings_save_at.is_none();
         if self.shown.is_some()
             && (self.laying_out
                 || self.layout_at.is_some()
                 || self.error.is_some()
                 || self.save_error.is_some()
-                || self.settings_save_pending)
+                || settings_failed)
         {
             let message = self
                 .error
                 .as_deref()
                 .or(self.save_error.as_ref().map(|_| "Couldn't save your place"))
-                .or(self.settings_save_pending.then_some("Couldn't save text settings"))
+                .or(settings_failed.then_some("Couldn't save text settings"))
                 .unwrap_or("Laying out…");
             // Styled like the back pill, its top where the plain line's was.
             let pill = Toast { text: message.to_owned(), icon: None, until: Instant::now() };
@@ -2555,10 +2572,17 @@ impl Screen for Reader {
             Overlay::Layout(view) => view.deadline(),
             _ => None,
         };
-        [self.layout_at, step, self.opening_notice_at, self.dictionary_prepare_at, self.language_detect_at]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.layout_at,
+            step,
+            self.opening_notice_at,
+            self.dictionary_prepare_at,
+            self.language_detect_at,
+            self.settings_save_at,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
     fn has_idle_work(&self) -> bool {
         matches!(&self.overlay, Overlay::Lookup(lookup) if lookup.paginating())
@@ -2577,6 +2601,10 @@ impl Screen for Reader {
         if let Overlay::Layout(view) = &mut self.overlay
             && view.on_tick(cx.now)
         {
+            cx.redraw();
+        }
+        // A failure shows in the pill.
+        if self.settings_save_at.is_some_and(|t| cx.now >= t) && self.flush_text_settings().is_err() {
             cx.redraw();
         }
         if self.opening_notice_at.is_some_and(|t| cx.now >= t) {
@@ -5016,6 +5044,8 @@ mod tests {
         assert_eq!(store.book("book").page, 1);
         r.close()?;
         assert_eq!(store.book("book").page, 1);
+        // Close let the pages go; page 3 arrives again for the rest.
+        r.receive(Reply::Page(page(3)), &mut cx);
         r.after_present();
         r.on_sleep();
         assert_eq!(store.book("book").page, 3);
@@ -5908,6 +5938,15 @@ mod tests {
         };
         r.on_tick(&mut cx);
         assert!(needs_redraw, "held stepper tick updates visible font size");
+        let due = r.settings_save_at.expect("the step waits to be saved");
+        assert_ne!(r.store.settings().typography, r.settings.typography, "a step isn't written at once");
+        r.overlay = Overlay::None;
+        test_cx(&theme, |cx| {
+            cx.now = due;
+            r.on_tick(cx);
+        });
+        assert_eq!(r.store.settings().typography, r.settings.typography);
+        assert!(r.settings_save_at.is_none() && !r.settings_save_pending);
         let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
     }
 

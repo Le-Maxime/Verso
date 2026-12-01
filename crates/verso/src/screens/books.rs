@@ -1825,6 +1825,17 @@ impl Books {
         self.reader.as_mut().unwrap().annotations(annotation_book, &saved);
         self.reader.as_mut().unwrap().reading_speed(saved.reading_speed, self.store.reading_speed());
         self.reader.as_mut().unwrap().detected_language(saved.language);
+        // The end-of-book sheet's Next, from an index already in memory: the
+        // reader would otherwise read the library on the UI thread.
+        let index = if self.browsing_ready {
+            Some(&self.index)
+        } else {
+            self.pending.as_ref().filter(|s| !s.partial).map(|s| &s.index)
+        };
+        if let Some(index) = index {
+            let next = crate::document::prelayout::next_in_folder(index, &path).cloned();
+            self.reader.as_mut().unwrap().next_book(next);
+        }
         self.worker.send(Command::Open {
             generation: self.generation,
             path,
