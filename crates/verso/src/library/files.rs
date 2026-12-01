@@ -335,7 +335,10 @@ pub fn next_free_name(parent: &Path, name: &std::ffi::OsStr, book: bool) -> Resu
     for n in 2u64.. {
         let number = format!(" ({n})");
         let extension = if book { name.extension() } else { None };
-        let tail = number.len() + extension.map_or(0, |e| e.len() + 1);
+        // A book's `.sdr` sidecar name must fit too, even beside a shorter
+        // extension (`.md`) or none.
+        let suffix = extension.map_or(0, |e| e.len() + 1);
+        let tail = number.len() + if book { suffix.max(".sdr".len()) } else { suffix };
         let mut numbered = fit_stem(stem, MAX_NAME_BYTES.saturating_sub(tail));
         numbered.push(&number);
         if let Some(extension) = extension {
@@ -635,6 +638,11 @@ mod tests {
         let next = next_free_name(&root, std::ffi::OsStr::new(&name), true)?;
         let next = next.file_name().unwrap().to_str().unwrap().to_owned();
         assert!(next.len() <= MAX_NAME_BYTES && next.ends_with(" (2).epub"));
+        // The sidecar's `.sdr` is longer than `.md`: it must fit as well.
+        let name = format!("{}.md", "a".repeat(MAX_NAME_BYTES - 3));
+        let next = next_free_name(&root, std::ffi::OsStr::new(&name), true)?;
+        assert!(sidecar(&next).file_name().unwrap().len() <= MAX_NAME_BYTES);
+        assert!(next.to_str().unwrap().ends_with(" (2).md"));
         Ok(())
     }
     #[test]
