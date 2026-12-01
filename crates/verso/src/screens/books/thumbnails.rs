@@ -36,6 +36,13 @@ pub(super) struct CoverSpec {
     pub h: i32,
     pub fit: Fit,
 }
+impl CoverSpec {
+    /// The thumbnail a cover drawn in `rect` needs, if it has one.
+    pub fn of(book_id: &str, cover: &Cover, rect: Rect, fit: Fit) -> Option<Self> {
+        let Cover::Ready(key) = cover else { return None };
+        Some(Self { book_id: book_id.to_owned(), key: key.clone(), w: rect.w, h: rect.h, fit })
+    }
+}
 
 /// Decoded cover pixels (grayscale or RGB) ready to blit onto the canvas.
 pub(super) enum CachedCover {

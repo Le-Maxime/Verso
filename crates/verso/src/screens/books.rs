@@ -1143,17 +1143,7 @@ impl Books {
             return Vec::new();
         }
         let mut specs = Vec::new();
-        let mut add = |book: &Book, rect: Rect| {
-            if let Cover::Ready(key) = &book.cover {
-                specs.push(CoverSpec {
-                    book_id: book.id.clone(),
-                    key: key.clone(),
-                    w: rect.w,
-                    h: rect.h,
-                    fit: Fit::Cover,
-                });
-            }
-        };
+        let mut add = |book: &Book, rect: Rect| specs.extend(CoverSpec::of(&book.id, &book.cover, rect, Fit::Cover));
         if let Some(book) = self.continue_id.as_ref().and_then(|id| self.book(id)) {
             add(book, continue_cover_rect(self.continue_rect));
         }
@@ -1177,30 +1167,20 @@ impl Books {
     fn page_covers(&self, t: &Theme, pages: impl IntoIterator<Item = usize>) -> Vec<CoverSpec> {
         let shared_names = self.shared_names();
         let mut specs = Vec::new();
-        let mut add = |book: &Book, rect: Rect, fit: Fit| {
-            if let Cover::Ready(key) = &book.cover {
-                specs.push(CoverSpec { book_id: book.id.clone(), key: key.clone(), w: rect.w, h: rect.h, fit });
-            }
-        };
+        let mut add = |book: &Book, rect: Rect, fit: Fit| specs.extend(CoverSpec::of(&book.id, &book.cover, rect, fit));
         for p in pages {
             for (i, cell) in self.grid.cells_for_page(p) {
                 if let Some(path) = self.folders.get(i) {
                     let parent_line = shared_names.contains(&collections::name(path));
                     let picks: Vec<&Book> = self.preview_books(path).collect();
                     let r = self.folder_rect(cell, parent_line, t);
-                    for (k, rect, fit) in folder_tile::layout(self.folder_preview, picks.len(), r, t)
-                        .map(|l| l.covers)
-                        .unwrap_or_default()
-                    {
+                    for (k, rect, fit) in folder_tile::covers(self.folder_preview, picks.len(), r, t) {
                         add(picks[k], rect, fit);
                     }
                 } else if let Some(tile) = self.tile(i) {
                     let picks = self.tile_previews(tile);
                     let r = self.folder_rect(cell, false, t);
-                    for (k, rect, fit) in folder_tile::layout(self.folder_preview, picks.len(), r, t)
-                        .map(|l| l.covers)
-                        .unwrap_or_default()
-                    {
+                    for (k, rect, fit) in folder_tile::covers(self.folder_preview, picks.len(), r, t) {
                         add(picks[k], rect, fit);
                     }
                 } else if let Some(book) = self.grid_book(i) {
@@ -1869,6 +1849,12 @@ impl Books {
         self.states.remove(id);
         self.status_groups = None;
     }
+    /// Drops a deleted book's state and its place on Home at once; the
+    /// worker's changes settle the rest.
+    pub(super) fn forget_deleted(&mut self, id: &str) {
+        self.remove_book_state(id);
+        self.home.books.retain(|e| e.book.id != id);
+    }
     /// Reads the reading states the page shown needs, and those of the other
     /// books shown when few are missing. Many go to the worker, which lists
     /// them off the UI thread; folder-only views read none.
@@ -2005,19 +1991,12 @@ impl Books {
         }
         let grid = self.browsing_grid(warm.total_items, false, t);
         let mut specs = Vec::new();
-        let mut add = |id: &str, cover: &Cover, rect: Rect, fit: Fit| {
-            if let Cover::Ready(key) = cover {
-                specs.push(CoverSpec { book_id: id.to_owned(), key: key.clone(), w: rect.w, h: rect.h, fit });
-            }
-        };
+        let mut add = |id: &str, cover: &Cover, rect: Rect, fit: Fit| specs.extend(CoverSpec::of(id, cover, rect, fit));
         for ((_, cell), tile) in grid.cells_for_page(warm.page).into_iter().zip(&warm.tiles) {
             match tile {
                 WarmTile::Folder { parent_line, picks } => {
                     let r = grid_folder_rect(&grid, cell, *parent_line, t);
-                    for (k, rect, fit) in folder_tile::layout(self.folder_preview, picks.len(), r, t)
-                        .map(|l| l.covers)
-                        .unwrap_or_default()
-                    {
+                    for (k, rect, fit) in folder_tile::covers(self.folder_preview, picks.len(), r, t) {
                         let (id, cover) = &picks[k];
                         add(id, cover, rect, fit);
                     }
@@ -2457,7 +2436,7 @@ impl Books {
                 }
                 let deletion = files::delete_folder(&path, &self.index, &self.store);
                 for (id, _) in &deletion.books {
-                    self.remove_book_state(id);
+                    self.forget_deleted(id);
                 }
                 match deletion.error {
                     None => {
@@ -2554,8 +2533,7 @@ impl Books {
             }
         };
         let changes = self.library.change_paths(deletion.changes);
-        self.remove_book_state(&book.id);
-        self.home.books.retain(|e| e.book.id != book.id);
+        self.forget_deleted(&book.id);
         self.apply_changes(changes, cx);
         cx.toast(
             match deletion.sidecar_error {
@@ -3608,59 +3586,27 @@ impl Screen for Books {
                     .take(self.folder_preview.slots())
                     .filter_map(|&i| self.index.books.get(i))
                     .collect();
-                let preview = folder_tile::draw(
-                    cx,
-                    self.folder_preview,
-                    &picks,
-                    folder.count,
+                let pressed = self.grid.pressed() == Some(i);
+                let tile = folder_tile::Tile {
+                    mode: self.folder_preview,
+                    books: &picks,
+                    count: folder.count,
                     r,
-                    &self.store,
-                    &mut self.thumbnails,
-                );
-                let front = match preview {
+                    cell,
+                    name: &name,
+                    subtitle: folder_subtitle(folder),
+                    pressed,
                     // Like book covers: no Ui hint while selecting, so the
                     // fast circular badge keeps its own mode.
-                    Some(drawn) => {
-                        if self.grid.pressed() != Some(i) && self.selection.is_none() {
-                            cx.hint(drawn.bounds, RefreshMode::Ui);
-                        }
-                        drawn.front
-                    }
-                    None => {
-                        let outline = Rect::new(r.x + t.mm(1.0), r.y + r.h / 5, r.w - t.mm(2.0), r.h / 2);
-                        cx.icons.draw(cx.canvas, Icon::Folder, outline, INK);
-                        let sub_y = outline.bottom() + t.mm(1.0);
-                        let sub_h = (r.bottom() - sub_y).min(t.mm(4.5)).max(0);
-                        cx.line(
-                            &folder_subtitle(folder),
-                            t.small.gray(INK2),
-                            Rect::new(r.x, sub_y, r.w, sub_h),
-                            HAlign::Center,
-                        );
-                        r
-                    }
+                    ui_hint: !pressed && self.selection.is_none(),
                 };
-                let name_y = r.bottom() + t.mm(1.1);
-                let name_h = t.mm(3.5);
-                cx.line(
-                    &name,
-                    t.small.weight(Weight::SemiBold),
-                    Rect::new(cell.x, name_y, cell.w, name_h),
-                    HAlign::Left,
-                );
+                let front = folder_tile::draw_tile(cx, tile, &self.store, &mut self.thumbnails);
                 if parent_line {
                     let context = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
                     let context = path_tail(cx.text, &context, t.caption, cell.w);
-                    cx.line(
-                        &context,
-                        t.caption.gray(INK2),
-                        Rect::new(cell.x, name_y + name_h, cell.w, t.mm(3.2)),
-                        HAlign::Left,
-                    );
-                }
-                if self.grid.pressed() == Some(i) {
-                    cx.canvas.stroke_rounded_rect(r, t.radius, (2 * t.border) as f32, INK);
-                    cx.hint(r, RefreshMode::Fast);
+                    // Under the name.
+                    let y = r.bottom() + t.mm(1.1) + t.mm(3.5);
+                    cx.line(&context, t.caption.gray(INK2), Rect::new(cell.x, y, cell.w, t.mm(3.2)), HAlign::Left);
                 }
                 self.draw_tick(cx, Target::Folder(path.clone()), cell, front);
                 continue;
@@ -3693,37 +3639,23 @@ impl Screen for Books {
             } else {
                 t.small.weight(Weight::SemiBold)
             };
-            if self.is_home() {
-                let y = cover.bottom() + t.mm(1.4);
-                let title_h = t.mm(3.4);
-                let author_h = t.mm(3.2);
-                cx.line(&book.metadata.title, title_style, Rect::new(cell.x, y, cell.w, title_h), HAlign::Left);
-                cx.line(
-                    &book.metadata.authors,
-                    t.caption.gray(INK2),
-                    Rect::new(cell.x, y + title_h, cell.w, author_h),
-                    HAlign::Left,
-                );
-            } else {
-                if let Some(fill) = progress::Fill::of(self.states.get(&book.id), self.progress) {
-                    // A solid bar being read sits flush under the cover; a
-                    // finished one, and dots always, leave a paper gap the
-                    // outline's width so they stay apart from dark covers.
-                    let flush = self.progress.style == ProgressStyle::Solid && fill != progress::Fill::Done;
-                    let y = cover.bottom() + if flush { 0 } else { cover_outline(t) };
-                    let bar = Rect::new(cover.x, y, cover.w, progress::height(t));
-                    progress::draw(cx, bar, book.metadata.length, fill, self.progress, false);
-                }
-                let y = cover.bottom() + t.mm(1.4);
-                let title_h = t.mm(3.4);
-                let author_h = t.mm(3.2);
-                cx.line(&book.metadata.title, title_style, Rect::new(cell.x, y, cell.w, title_h), HAlign::Left);
-                cx.line(
-                    &book.metadata.authors,
-                    t.caption.gray(INK2),
-                    Rect::new(cell.x, y + title_h, cell.w, author_h),
-                    HAlign::Left,
-                );
+            // Home shows no progress bars or ticks.
+            let fill = progress::Fill::of(self.states.get(&book.id), self.progress).filter(|_| !self.is_home());
+            if let Some(fill) = fill {
+                // A solid bar being read sits flush under the cover; a
+                // finished one, and dots always, leave a paper gap the
+                // outline's width so they stay apart from dark covers.
+                let flush = self.progress.style == ProgressStyle::Solid && fill != progress::Fill::Done;
+                let y = cover.bottom() + if flush { 0 } else { cover_outline(t) };
+                let bar = Rect::new(cover.x, y, cover.w, progress::height(t));
+                progress::draw(cx, bar, book.metadata.length, fill, self.progress, false);
+            }
+            let y = cover.bottom() + t.mm(1.4);
+            let title_h = t.mm(3.4);
+            cx.line(&book.metadata.title, title_style, Rect::new(cell.x, y, cell.w, title_h), HAlign::Left);
+            let authors = Rect::new(cell.x, y + title_h, cell.w, t.mm(3.2));
+            cx.line(&book.metadata.authors, t.caption.gray(INK2), authors, HAlign::Left);
+            if !self.is_home() {
                 self.draw_tick(cx, Target::Book(book.id.clone()), cell, cover);
             }
         }

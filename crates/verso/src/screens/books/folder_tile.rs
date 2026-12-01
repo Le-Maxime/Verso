@@ -91,6 +91,61 @@ pub(super) fn layout(mode: FolderPreview, books: usize, r: Rect, t: &Theme) -> O
     })
 }
 
+/// The covers a preview of `books` books in tile `r` draws: which book,
+/// where and how; none when the tile shows the folder icon.
+pub(super) fn covers(mode: FolderPreview, books: usize, r: Rect, t: &Theme) -> Vec<(usize, Rect, Fit)> {
+    layout(mode, books, r, t).map(|l| l.covers).unwrap_or_default()
+}
+
+/// A folder or group tile, shared by Folders and the views of groups.
+pub(super) struct Tile<'a> {
+    pub mode: FolderPreview,
+    pub books: &'a [&'a Book],
+    pub count: usize,
+    /// The preview or icon area, above the name.
+    pub r: Rect,
+    pub cell: Rect,
+    pub name: &'a str,
+    /// Under the folder icon when there is no preview.
+    pub subtitle: String,
+    pub pressed: bool,
+    /// The preview takes the `Ui` refresh hint (not while pressed or
+    /// selecting, so the outline and tick keep their fast mode).
+    pub ui_hint: bool,
+}
+
+/// Draws `tile`: its preview, or the folder icon over its subtitle, its
+/// name, and an outline while pressed. Returns the rect the selection tick
+/// sits on.
+pub(super) fn draw_tile(cx: &mut DrawCx, tile: Tile, store: &Store, cache: &mut Thumbnails) -> Rect {
+    let t = cx.theme;
+    let r = tile.r;
+    let front = match draw(cx, tile.mode, tile.books, tile.count, r, store, cache) {
+        Some(drawn) => {
+            if tile.ui_hint {
+                cx.hint(drawn.bounds, RefreshMode::Ui);
+            }
+            drawn.front
+        }
+        None => {
+            let outline = Rect::new(r.x + t.mm(1.0), r.y + r.h / 5, r.w - t.mm(2.0), r.h / 2);
+            cx.icons.draw(cx.canvas, Icon::Folder, outline, INK);
+            let sub_y = outline.bottom() + t.mm(1.0);
+            let sub_h = (r.bottom() - sub_y).min(t.mm(4.5)).max(0);
+            cx.line(&tile.subtitle, t.small.gray(INK2), Rect::new(r.x, sub_y, r.w, sub_h), HAlign::Center);
+            r
+        }
+    };
+    let name_y = r.bottom() + t.mm(1.1);
+    let cell = tile.cell;
+    cx.line(tile.name, t.small.weight(Weight::SemiBold), Rect::new(cell.x, name_y, cell.w, t.mm(3.5)), HAlign::Left);
+    if tile.pressed {
+        cx.canvas.stroke_rounded_rect(r, t.radius, (2 * t.border) as f32, INK);
+        cx.hint(r, RefreshMode::Fast);
+    }
+    front
+}
+
 /// Drawn preview geometry: `bounds` for the refresh hint, `front` for the
 /// top-left selection badge (matching the cover that holds the count badge).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -388,27 +388,18 @@ impl Books {
             .take(self.folder_preview.slots())
             .filter_map(|&i| self.index.books.get(i))
             .collect();
-        let preview = folder_tile::draw(cx, self.folder_preview, &picks, count, r, &self.store, &mut self.thumbnails);
-        match preview {
-            Some(drawn) => {
-                if self.grid.pressed() != Some(i) && self.selection.is_none() {
-                    cx.hint(drawn.bounds, RefreshMode::Ui);
-                }
-            }
-            None => {
-                let outline = Rect::new(r.x + t.mm(1.0), r.y + r.h / 5, r.w - t.mm(2.0), r.h / 2);
-                cx.icons.draw(cx.canvas, Icon::Folder, outline, INK);
-                let sub_y = outline.bottom() + t.mm(1.0);
-                let sub_h = (r.bottom() - sub_y).min(t.mm(4.5)).max(0);
-                cx.line(&counted(count, "book"), t.small.gray(INK2), Rect::new(r.x, sub_y, r.w, sub_h), HAlign::Center);
-            }
-        }
-        let name_y = r.bottom() + t.mm(1.1);
-        cx.line(&name, t.small.weight(Weight::SemiBold), Rect::new(cell.x, name_y, cell.w, t.mm(3.5)), HAlign::Left);
-        if self.grid.pressed() == Some(i) {
-            cx.canvas.stroke_rounded_rect(r, t.radius, (2 * t.border) as f32, INK);
-            cx.hint(r, RefreshMode::Fast);
-        }
+        let tile = folder_tile::Tile {
+            mode: self.folder_preview,
+            books: &picks,
+            count,
+            r,
+            cell,
+            name: &name,
+            subtitle: counted(count, "book"),
+            pressed: self.grid.pressed() == Some(i),
+            ui_hint: self.grid.pressed() != Some(i) && self.selection.is_none(),
+        };
+        folder_tile::draw_tile(cx, tile, &self.store, &mut self.thumbnails);
     }
 }
 

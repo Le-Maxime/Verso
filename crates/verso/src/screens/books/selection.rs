@@ -291,8 +291,7 @@ impl Books {
         );
         self.selection = None;
         for id in &result.removed_books {
-            self.remove_book_state(id);
-            self.home.books.retain(|e| &e.book.id != id);
+            self.forget_deleted(id);
         }
         if !result.changes.is_empty() {
             let changes = self.library.change_paths(result.changes);
