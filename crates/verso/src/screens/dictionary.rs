@@ -184,10 +184,6 @@ struct Snapshot {
     state: State,
     active_set: String,
     set_known: bool,
-    catalog: Vec<Dictionary>,
-    sources: Vec<Source>,
-    warnings: Vec<String>,
-    sets: Vec<Set>,
 }
 
 /// An earlier lookup in a chain: Back returns to its word, tab, dictionary
@@ -928,10 +924,6 @@ impl Lookup {
                 state: self.state.clone(),
                 active_set: self.active_set.clone(),
                 set_known: self.set_known,
-                catalog: self.catalog.clone(),
-                sources: self.sources.clone(),
-                warnings: self.warnings.clone(),
-                sets: self.sets.clone(),
             })
         });
         let tab = self.tabs.current();
@@ -988,10 +980,6 @@ impl Lookup {
                 self.state = s.state;
                 self.active_set = s.active_set;
                 self.set_known = s.set_known;
-                self.catalog = s.catalog;
-                self.sources = s.sources;
-                self.warnings = s.warnings;
-                self.sets = s.sets;
                 self.selected = visit.selected;
                 self.asked = true;
                 self.pending = false;
@@ -1040,7 +1028,9 @@ impl Lookup {
         }
         self.returning = false;
         let first_frame = drawing && self.on_dictionary() && std::mem::take(&mut self.first_frame);
-        let reply = if first_frame && self.pending && self.selected.is_none() && self.pages.is_none() {
+        // Also after choosing another dictionary: its definition is usually
+        // here within the wait, which saves showing "Looking up…" first.
+        let reply = if first_frame && self.pending && self.pages.is_none() {
             self.worker.receive_wait(FIRST_DRAW_WAIT)
         } else {
             self.worker.receive()
@@ -1236,6 +1226,7 @@ impl Lookup {
         self.selected = Some(dictionary);
         self.restore_page = None;
         self.pending = true;
+        self.first_frame = true;
         self.reset_layout();
     }
     fn cycle(&mut self, delta: isize) {
@@ -1276,6 +1267,9 @@ impl Lookup {
         self.refresh_picker(t);
     }
     fn refresh_picker(&mut self, _t: &Theme) {
+        if self.picker.is_none() {
+            return;
+        }
         let rows = if self.picker.as_ref().is_some_and(|p| p.sets) {
             self.sets
                 .iter()
@@ -1392,9 +1386,12 @@ impl Lookup {
         if self.expand.on_gesture(g) {
             if self.on_wikipedia() {
                 // Only for now: its size isn't the card's.
+                self.restore_page = Some(self.restore_page.unwrap_or(self.pager.page));
                 self.folded = !self.folded;
                 return None;
             }
+            // The resized card lays out again as far as this page.
+            self.restore_page = Some(self.restore_page.unwrap_or(self.pager.page));
             self.expanded = !self.expanded;
             return Some(LookupEvent::Resized(self.expanded));
         }

@@ -325,6 +325,16 @@ fn tabs_ask_when_first_shown_and_once_per_word() {
     go(&mut lookup, Tab::Dictionary);
     wait(&mut lookup, &t, screen);
     assert_eq!(lookup.matches.len(), 13);
+    // Left before its answer, a request is cancelled (it holds Wi-Fi too)
+    // and asked again if its tab shows again.
+    let mut lookup =
+        Lookup::new("fox", worker.clone(), &t, screen, None, Default::default(), tabs(Tab::Dictionary, None));
+    let p = lookup.tab_point(Tab::Wikipedia);
+    tap(&mut lookup, p, &t, screen);
+    assert!(lookup.tabs.wikipedia().waiting());
+    let p = lookup.tab_point(Tab::Dictionary);
+    tap(&mut lookup, p, &t, screen);
+    assert!(lookup.tabs.wikipedia().is_unasked());
     worker.flush().unwrap();
     drop(lookup);
     drop(worker);
@@ -1520,6 +1530,7 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
         Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
     wait(&mut lookup, &t, screen);
     lookup.cycle(1);
+    assert!(lookup.first_frame, "the next draw waits briefly for the definition");
     wait(&mut lookup, &t, screen);
     let chosen = lookup.selected.clone();
     assert!(chosen.is_some());
@@ -1589,6 +1600,11 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
     assert_eq!(lookup.selected, chosen);
     draw_hints(&mut lookup, &t, screen, &mut text);
     assert_eq!(lookup.pager.page, 2);
+    // Expanding keeps the page rather than starting over.
+    let expand = lookup.expand.rect().center();
+    tap(&mut lookup, expand, &t, screen);
+    draw_hints(&mut lookup, &t, screen, &mut text);
+    assert!(lookup.expanded && lookup.pager.page > 0);
     worker.flush().unwrap();
     drop(lookup);
     drop(worker);

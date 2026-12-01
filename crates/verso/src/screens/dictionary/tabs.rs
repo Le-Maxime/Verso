@@ -172,6 +172,11 @@ impl Tabs {
     pub fn show(&mut self, tab: Tab) {
         self.current = tab;
         self.bar.selected = tab.index();
+        // A request on its way holds Wi-Fi too: back on the dictionaries,
+        // it's cancelled and asked again if its tab shows again.
+        if tab == Tab::Dictionary {
+            self.replies = self.take_replies();
+        }
         self.hold_wifi();
     }
 
