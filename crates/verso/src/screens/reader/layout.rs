@@ -11,7 +11,9 @@ use crate::clock::LocalTime;
 use crate::document::{Alignment, Position, TocEntry, Typography};
 use crate::geom::{Point, Rect};
 use crate::gfx::HAlign;
-use crate::page_layout::{BAR_MM, Bar, BarItem, MAX_MARGIN_MM, MIN_MARGIN_MM, PageLayout, ProgressLine, TICK_MM};
+use crate::page_layout::{
+    BAR_MM, Bar, BarItem, MAX_MARGIN_MM, MIN_MARGIN_MM, PageGeometry, PageLayout, ProgressLine, TICK_MM,
+};
 use crate::platform::{Battery, RefreshMode};
 use crate::reader::bars::{BarData, ItemText};
 use crate::ui::gesture::Gesture;
@@ -25,6 +27,12 @@ const LABELS: [&str; 7] =
 const LINES: [ProgressLine; 3] = [ProgressLine::Off, ProgressLine::Top, ProgressLine::Bottom];
 /// The rows setup shows: the bars, the progress line and chapter marks.
 const SETUP_ROWS: usize = 4;
+/// The control rows, which shrink towards the lower height where the sketch
+/// needs the room. Controls are a 9 mm target tall at either.
+const ROW_MM: f32 = 11.0;
+const SHORT_ROW_MM: f32 = 10.0;
+/// Page left showing past the bar and the progress line in each sketch piece.
+const SKETCH_SPARE_MM: f32 = 2.0;
 /// Space between the sketch's top and bottom pieces, where the caption goes.
 const SKETCH_GAP_MM: f32 = 5.0;
 const CAPTION: &str = "Tap a slot to change what it shows";
@@ -81,10 +89,12 @@ pub(crate) struct LayoutView {
     /// None when embedded.
     top_bar: Option<TopBar>,
     /// The sketch: the top and bottom of the page, `half` tall each, with
-    /// the middle left out. `scale` maps page pixels to sketch pixels.
+    /// the middle left out. `scale` maps page pixels to sketch pixels;
+    /// `blank` further shortens the top and bottom margins.
     sketch: Rect,
     half: i32,
     scale: f32,
+    blank: f32,
     target: i32,
     caption: Rect,
     /// One per label shown: all seven, or `SETUP_ROWS` embedded.
@@ -125,7 +135,7 @@ impl LayoutView {
         typography: &Typography,
     ) -> Self {
         let full = top_bar.is_some();
-        let (pad, row_h) = (t.mm(4.0), t.mm(11.0));
+        let pad = t.mm(4.0);
         // Embedded, the frame already keeps clear of the margins and edges.
         let (edge, inset) = if full { (pad, t.margin) } else { (0, 0) };
         let count = if full { LABELS.len() } else { SETUP_ROWS };
@@ -133,8 +143,17 @@ impl LayoutView {
         // two columns in landscape.
         let columns = if screen.w > screen.h { 2 } else { 1 };
         let per_column = count.div_ceil(columns);
-        let controls_h = per_column as i32 * row_h;
         let inner_w = frame.w - 2 * inset;
+        // The sketch takes the full width, so its bar text is as large as the
+        // screen allows. Each half would ideally hold the largest top or
+        // bottom margin to scale, with its bar.
+        let scale = (inner_w as f32 / screen.w as f32).min(1.0);
+        let around_bar = t.mm(BAR_MM + TICK_MM + SKETCH_SPARE_MM) as f32;
+        let outer_margin = t.mm(MAX_MARGIN_MM as f32 / 2.0) as f32;
+        let wanted = ((around_bar + outer_margin) * scale).ceil() as i32;
+        let rows_room = frame.h - 2 * edge - pad - t.mm(SKETCH_GAP_MM) - 2 * wanted;
+        let row_h = (rows_room / per_column as i32).clamp(t.mm(SHORT_ROW_MM), t.mm(ROW_MM));
+        let controls_h = per_column as i32 * row_h;
         let controls = Rect::new(frame.x + inset, frame.bottom() - edge - controls_h, inner_w, controls_h);
         let area_y = frame.y + edge;
         let area = Rect::new(controls.x, area_y, inner_w, controls.y - pad - area_y);
@@ -148,12 +167,11 @@ impl LayoutView {
                 Rect::new(column.x, column.y + (i % per_column) as i32 * row_h, column.w, row_h)
             })
             .collect();
-        // Near full width, so the bars show their real text and fitting. Each
-        // half must hold the largest top or bottom margin with its bar.
         let half = (area.h - t.mm(SKETCH_GAP_MM)) / 2;
         let caption = Rect::new(area.x, area.y + half, inner_w, area.h - 2 * half);
-        let tallest = t.mm(MAX_MARGIN_MM as f32 / 2.0 + BAR_MM + TICK_MM + 2.0);
-        let scale = (area.w as f32 / screen.w as f32).min(half as f32 / tallest as f32).min(1.0);
+        // Where a half is too short for that, margins are drawn shorter, all by
+        // the same factor, so stepping a margin still moves the bar.
+        let blank = ((half as f32 / scale - around_bar) / outer_margin).clamp(0.0, 1.0);
         let sketch_w = (screen.w as f32 * scale) as i32;
         let sketch = Rect::new(area.center().x - sketch_w / 2, area.y, sketch_w, area.h);
         // Labels are at most about 21.2 mm wide (8.5 pt "Chapter marks").
@@ -193,6 +211,7 @@ impl LayoutView {
             sketch,
             half,
             scale,
+            blank,
             target: t.target,
             caption,
             label_w: rows[0].w - control_w - label_gap,
@@ -279,9 +298,26 @@ impl LayoutView {
         Rect::new(x, y, right - x, bottom - y)
     }
 
+    /// The page's geometry as the sketch shows it: on short screens the blank
+    /// space above and below the bars is shortened (see `blank`).
+    fn sketch_geometry(&self, dpi: f32) -> PageGeometry {
+        let mut g = self.layout.geometry(self.screen.w, self.screen.h, dpi, self.font_px);
+        let m = &self.layout.margins;
+        // What leaves each half of a margin: outside the bar, and by the text.
+        let [top, bottom] = [m.top, m.bottom].map(|mm| {
+            let half = mm as f32 / 2.0 * dpi / 25.4;
+            (half * (1.0 - self.blank)).round() as i32
+        });
+        let shift = |r: Rect| r.moved(0, if r.center().y < self.screen.h / 2 { -top } else { bottom });
+        g.top -= 2 * top;
+        g.bottom -= 2 * bottom;
+        [g.top_bar, g.bottom_bar, g.progress_line] = [g.top_bar, g.bottom_bar, g.progress_line].map(|r| r.map(shift));
+        g
+    }
+
     /// The bars that are on, as drawn in the sketch: (bar, rect).
     fn sketch_bars(&self, dpi: f32) -> Vec<(usize, Rect)> {
-        let g = self.layout.geometry(self.screen.w, self.screen.h, dpi, self.font_px);
+        let g = self.sketch_geometry(dpi);
         [g.top_bar, g.bottom_bar].into_iter().enumerate().filter_map(|(k, r)| Some((k, self.map(r?)))).collect()
     }
 
@@ -428,10 +464,10 @@ impl LayoutView {
         }
     }
 
-    /// The page's top and bottom at near real size: margins to scale, grey
-    /// lines for text, and the bars with their real values. Empty slots show
-    /// "+" in a thin outline; the middle of the page is left out, and the
-    /// caption goes there.
+    /// The page's top and bottom at near real size: margins to scale (top and
+    /// bottom ones shortened on short screens), grey lines for text, and the
+    /// bars with their real values. Empty slots show "+" in a thin outline; the
+    /// middle of the page is left out, and the caption goes there.
     fn draw_sketch(&self, cx: &mut DrawCx, data: &BarData) {
         let t = cx.theme;
         let s = self.scale;
@@ -453,7 +489,7 @@ impl LayoutView {
         let gap = Rect::new(top.x - 2 * t.border, top.bottom(), top.w + 4 * t.border, bottom.y - top.bottom());
         cx.fill(gap, PAPER);
         cx.line(CAPTION, t.small.gray(INK2), self.caption, HAlign::Center);
-        let g = self.layout.geometry(self.screen.w, self.screen.h, t.dpi, self.font_px);
+        let g = self.sketch_geometry(t.dpi);
         let (width, height) = (self.screen.w, self.screen.h);
         let half_page = self.half_page();
         let mut y = g.top as f32;
@@ -635,13 +671,39 @@ mod tests {
             let frame = view.frame;
             let last = *view.rows.last().unwrap();
             assert!(view.sketch.y >= frame.y && last.bottom() <= frame.bottom() && view.rows[0].y >= frame.y);
-            assert!(view.sketch.w >= t.mm(20.0), "{size:?}: the sketch is big enough to read ({:?})", view.sketch);
+            // Its text is only as readable as it is wide, however short the screen.
+            assert!(view.sketch.w >= screen.w * 85 / 100, "{size:?}: narrow sketch {:?}", view.sketch);
             let controls = view.rows[0].union(&last);
             assert!(view.sketch.intersect(&controls).is_none(), "{size:?}");
             let [top, bottom] = view.pieces();
             assert!(view.caption.y >= top.bottom() && view.caption.bottom() <= bottom.y, "{size:?}");
-            // Each half of the sketch shows a bar and its margin legibly.
-            assert!(view.half >= t.mm(5.0), "{size:?}: half {}", view.half);
+            // At any margin each half holds its bar and line, and a larger
+            // margin draws the bar further in.
+            let embedded = view.top_bar.is_none().then_some(&view);
+            let mut inward: Vec<[i32; 2]> = Vec::new();
+            for margin in MIN_MARGIN_MM..=MAX_MARGIN_MM {
+                let mut layout = PageLayout::default();
+                layout.top.on = true;
+                layout.progress = ProgressLine::Top;
+                (layout.margins.top, layout.margins.bottom) = (margin, margin);
+                let view = like(embedded, &t, screen, &layout);
+                let [top, bottom] = view.pieces();
+                let bars = view.sketch_bars(t.dpi);
+                let line = view.map(view.sketch_geometry(t.dpi).progress_line.unwrap());
+                assert!(line.y >= top.y && line.bottom() <= top.bottom(), "{size:?} {margin} mm: line {line:?}");
+                let depths = [bars[0].1.y - top.y, bottom.bottom() - bars[1].1.bottom()];
+                for (k, piece) in [top, bottom].into_iter().enumerate() {
+                    let bar = bars[k].1;
+                    assert!(bar.y >= piece.y && bar.bottom() <= piece.bottom(), "{size:?} {margin} mm: {bar:?}");
+                    // Never back, and 2 mm always shows (1 mm can round away).
+                    assert!(inward.last().is_none_or(|d| depths[k] >= d[k]), "{size:?} {margin} mm: bar {k}");
+                    assert!(
+                        inward.iter().rev().nth(1).is_none_or(|d| depths[k] > d[k]),
+                        "{size:?} {margin} mm: bar {k}"
+                    );
+                }
+                inward.push(depths);
+            }
             // Slot taps are full targets and stay off the top bar and the controls.
             let mut layout = PageLayout::default();
             layout.top.on = true;
