@@ -61,13 +61,16 @@ pub struct Metadata {
     /// built, so changing those rules needs no re-read.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub subjects: Vec<String>,
+    /// The book's length in text characters; 0 when unknown (and in records
+    /// older than metadata version 4).
+    pub length: u32,
     /// The `read_metadata` version that produced this record. The scan
     /// re-reads older records in the background while they stay shown.
     pub version: u32,
 }
 impl Metadata {
     /// Bumped when `read_metadata` learns a field or changes parsing.
-    pub const VERSION: u32 = 3;
+    pub const VERSION: u32 = 4;
 
     /// `Mistborn · Book 3`, `Mistborn` without a number, `None` without a series.
     pub fn series_label(&self) -> Option<String> {

@@ -245,7 +245,187 @@ pub fn read_metadata(path: &Path) -> Result<Metadata> {
             break;
         }
     }
+    result.length = spine_length(&mut zip, &package_path, &package, LENGTH_LIMIT);
     Ok(result)
+}
+
+/// Decompressed spine bytes read when counting a book's length.
+pub const LENGTH_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// The book's length in text characters: every HTML spine item streamed
+/// through [`TextCounter`], reading at most `limit` decompressed bytes in
+/// all. Best effort: a missing, corrupt or non-HTML item counts 0.
+fn spine_length<R: Read + Seek>(zip: &mut ZipArchive<R>, package_path: &str, package: &Node, limit: u64) -> u32 {
+    let (Some(manifest), Some(spine)) = (package.find("manifest"), package.find("spine")) else { return 0 };
+    let mut remaining = limit;
+    let mut total = 0u64;
+    let mut buffer = vec![0; 32 * 1024];
+    for itemref in spine.all("itemref") {
+        let Some(item) = manifest.all("item").find(|n| n.attr("id") == itemref.attr("idref")) else { continue };
+        if !item.attr("media-type").contains("html") {
+            continue;
+        }
+        let Ok(name) = resolve(package_path, item.attr("href")) else { continue };
+        let Ok(file) = zip.by_name(&name) else { continue };
+        let mut file = file.take(remaining);
+        let mut counter = TextCounter::default();
+        let ok = loop {
+            match file.read(&mut buffer) {
+                Ok(0) => break true,
+                Ok(n) => {
+                    remaining -= n as u64;
+                    buffer[..n].iter().for_each(|&b| counter.feed(b));
+                }
+                Err(_) => break false,
+            }
+        };
+        if ok {
+            total += counter.finish();
+        }
+        if remaining == 0 {
+            break;
+        }
+    }
+    total.min(u32::MAX as u64) as u32
+}
+
+/// Counts the characters a reader sees in (X)HTML, one byte at a time so
+/// chunk boundaries don't matter: UTF-8 characters outside tags, a run of
+/// ASCII whitespace as one, an entity as one. Nothing inside `<head>`,
+/// `<script>`, `<style>` or comments counts. Not a parser: unclosed or odd
+/// markup only makes the count a little off.
+#[derive(Default)]
+struct TextCounter {
+    count: u64,
+    space: bool,
+    state: Lex,
+    /// The element whose content is skipped until its end tag.
+    skip: Option<&'static [u8]>,
+}
+
+#[derive(Default)]
+enum Lex {
+    #[default]
+    Text,
+    /// After `&`: the name or number read so far, counted as text if no `;` ends it.
+    Entity(u8),
+    Tag(Tag),
+    /// Inside `<!-- -->`, with the run of `-` just seen.
+    Comment(u8),
+}
+
+#[derive(Default)]
+struct Tag {
+    name: [u8; 8],
+    len: usize,
+    /// The name is complete (or too long to be one we skip).
+    named: bool,
+    closing: bool,
+    /// The last byte outside quotes that wasn't whitespace was `/`.
+    slash: bool,
+    quote: Option<u8>,
+}
+
+const SKIPPED: [&[u8]; 3] = [b"head", b"script", b"style"];
+/// Longer than any entity name in practice; a bare `&` stops being one here.
+const ENTITY_MAX: u8 = 16;
+
+impl TextCounter {
+    fn feed(&mut self, b: u8) {
+        match &mut self.state {
+            Lex::Text => self.text(b),
+            Lex::Entity(len) => {
+                if b == b';' {
+                    self.state = Lex::Text;
+                } else if (b.is_ascii_alphanumeric() || b == b'#') && *len < ENTITY_MAX {
+                    *len += 1;
+                } else {
+                    // A bare `&` (AT&T): what followed it was text.
+                    self.count += *len as u64;
+                    self.state = Lex::Text;
+                    self.text(b);
+                }
+            }
+            Lex::Comment(dashes) => {
+                if b == b'>' && *dashes >= 2 {
+                    self.state = Lex::Text;
+                } else {
+                    *dashes = if b == b'-' { *dashes + 1 } else { 0 };
+                }
+            }
+            Lex::Tag(tag) => {
+                // Script and style hold code, not attributes: a quote there
+                // isn't one, and a `<` starts over (`if (a<b)` … `</script>`).
+                let raw = matches!(self.skip, Some(name) if name != b"head");
+                if let Some(quote) = tag.quote {
+                    if b == quote {
+                        tag.quote = None;
+                    }
+                } else if b == b'>' {
+                    let tag = std::mem::take(tag);
+                    self.state = Lex::Text;
+                    self.end_tag(tag);
+                } else if b == b'<' && raw {
+                    *tag = Tag::default();
+                } else if !tag.named && tag.len == 0 && b == b'/' && !tag.closing {
+                    tag.closing = true;
+                } else if !tag.named && (b.is_ascii_alphanumeric() || b == b'!' || b == b'-') {
+                    if tag.len == tag.name.len() {
+                        tag.named = true;
+                        tag.len = 0;
+                    } else {
+                        tag.name[tag.len] = b.to_ascii_lowercase();
+                        tag.len += 1;
+                        if &tag.name[..tag.len] == b"!--" {
+                            self.state = Lex::Comment(0);
+                        }
+                    }
+                } else {
+                    tag.named = true;
+                    if !b.is_ascii_whitespace() {
+                        tag.slash = b == b'/';
+                    }
+                    if (b == b'"' || b == b'\'') && !raw {
+                        tag.quote = Some(b);
+                    }
+                }
+            }
+        }
+    }
+
+    fn text(&mut self, b: u8) {
+        if b == b'<' {
+            self.state = Lex::Tag(Tag::default());
+        } else if self.skip.is_some() {
+        } else if b.is_ascii_whitespace() {
+            if !self.space {
+                self.count += 1;
+                self.space = true;
+            }
+        } else {
+            self.space = false;
+            // UTF-8 continuation bytes belong to a character already counted.
+            if b & 0xC0 != 0x80 {
+                self.count += 1;
+            }
+            if b == b'&' {
+                self.state = Lex::Entity(0);
+            }
+        }
+    }
+
+    fn end_tag(&mut self, tag: Tag) {
+        let name = &tag.name[..tag.len];
+        match self.skip {
+            Some(skip) if tag.closing && name == skip => self.skip = None,
+            None if !tag.closing && !tag.slash => self.skip = SKIPPED.into_iter().find(|s| *s == name),
+            _ => {}
+        }
+    }
+
+    fn finish(self) -> u64 {
+        self.count + if let Lex::Entity(len) = self.state { len as u64 } else { 0 }
+    }
 }
 
 /// EPUB 3 `<meta refines="#id" property="…">` text for an element's id.
@@ -387,6 +567,47 @@ pub(crate) mod tests {
         zip.finish()?;
         Ok(())
     }
+
+    #[test]
+    fn length_counts_visible_text() {
+        let length = |html: &str| {
+            let mut counter = TextCounter::default();
+            html.bytes().for_each(|b| counter.feed(b));
+            counter.finish()
+        };
+        for (html, expected) in [
+            ("<p class=\"a\">Hello</p>", 5),
+            ("<html><head><title>Title</title></head><body><p>ab</p></body></html>", 2),
+            ("<SCRIPT>if (a<b) x = \"</p>\";</SCRIPT>ab<style>p { color: red }</style>", 2),
+            ("<!-- a > b -- c -->ab", 2),
+            ("<script src=\"x.js\"/>ab<head/>cd<style/>ef", 6),
+            ("<header>ab</header>", 2),
+            ("<p title=\"a>b\">c</p>", 1),
+            ("AT&T &amp; b&#233; &", 11),
+            ("a  \n\t b</p>\n  <p> c", 5),
+            ("é世😀", 3),
+        ] {
+            assert_eq!(length(html), expected, "{html}");
+        }
+    }
+
+    #[test]
+    fn length_sums_html_spine_items_within_the_byte_limit() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("verso-length-{}.epub", std::process::id()));
+        let one = b"<html><body><p>Hello</p></body></html>";
+        fixture(
+            &path,
+            r#"<package><manifest><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/><item id="gone" href="gone.xhtml" media-type="application/xhtml+xml"/><item id="pic" href="pic.png" media-type="image/png"/><item id="two" href="text/two.html" media-type="text/html"/></manifest><spine><itemref idref="one"/><itemref idref="gone"/><itemref idref="pic"/><itemref idref="none"/><itemref idref="two"/></spine></package>"#,
+            &[("OPS/one.xhtml", one), ("OPS/pic.png", b"png bytes"), ("OPS/text/two.html", b"abcdef")],
+        )?;
+        assert_eq!(read(&path)?.length, 11);
+        let mut zip = open(&path)?;
+        let (package_path, package) = package(&mut zip)?;
+        assert_eq!(spine_length(&mut zip, &package_path, &package, one.len() as u64 + 3), 8);
+        std::fs::remove_file(path)?;
+        Ok(())
+    }
+
     #[test]
     fn epub2_and_3_metadata_and_cover_paths() -> Result<()> {
         let path = std::env::temp_dir().join(format!("verso-metadata-{}.epub", std::process::id()));

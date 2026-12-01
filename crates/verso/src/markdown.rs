@@ -410,8 +410,23 @@ fn extract_metadata(book_path: Option<&Path>, input: &str) -> Metadata {
         author_sort: String::new(),
         creators,
         subjects,
+        length: text_length(body),
         version: Metadata::VERSION,
     }
+}
+
+/// The body's length in characters, a run of ASCII whitespace counting as
+/// one, like an EPUB's text. Markup characters count too: close enough.
+fn text_length(body: &str) -> u32 {
+    let mut space = false;
+    let count = body
+        .chars()
+        .filter(|c| {
+            let was = std::mem::replace(&mut space, c.is_ascii_whitespace());
+            !(space && was)
+        })
+        .count();
+    count.min(u32::MAX as usize) as u32
 }
 
 fn resolve_title(fm: &Frontmatter, body: &str, fallback_title: &str) -> String {
@@ -1250,6 +1265,9 @@ Body
         )?;
         assert_eq!(meta.subjects, ["horror", "ghosts"]);
         assert!(meta.creators.is_empty());
+        // Length counts the body only, a whitespace run as one character.
+        let meta = metadata_from_bytes("---\nsynopsis: Not counted\n---\nOne  two\n\nthrée".as_bytes())?;
+        assert_eq!(meta.length, 13);
         Ok(())
     }
 
