@@ -250,7 +250,13 @@ impl ReadingTracker {
             self.begin(day, offset, start, from.mono);
         }
         let open = self.open.as_mut().expect("begun");
-        let midnight = day.map(|d| d.next().start(open.offset));
+        // The offset at the end of the day, not when the sitting began: a
+        // daylight saving change between them moves midnight.
+        let zone = self.zone;
+        let midnight = day.map(|d| {
+            let late = d.next().start(open.offset).saturating_sub(1);
+            d.next().start(zone(late).unwrap_or(open.offset))
+        });
         if let Some(midnight) = midnight.filter(|&m| end > m) {
             let before = Duration::from_secs(midnight.saturating_sub(start)).min(took);
             open.secs += before;
@@ -501,6 +507,32 @@ mod tests {
         t.stop(Moment { mono: mono + Duration::from_millis(10_300), unix: midnight + 1 });
         let parts: Vec<_> = t.take(mono).iter().map(|s| (s.dated.unwrap().day.to_string(), s.totals.secs)).collect();
         assert_eq!(parts, [("2026-12-31".to_string(), 10)]);
+        // Clocks go back an hour before midnight in a sitting begun before:
+        // the day ends an hour later.
+        let shifted: Zone = |unix| {
+            let change = Day::parse("2027-01-01").unwrap().start(4 * 3600) - 1800;
+            Some(if unix < change { 4 * 3600 } else { 3 * 3600 })
+        };
+        let clock = Clock::new(midnight - 2400);
+        let mut t = ReadingTracker::with_zone(shifted);
+        t.show(clock.at(0), page(0), Turn::Jump);
+        for (i, at) in (200..=6200).step_by(200).enumerate() {
+            t.show(clock.at(at), page(i + 1), Turn::Forward);
+        }
+        t.stop(clock.at(6200));
+        let parts: Vec<_> = t
+            .take(clock.at(6200).mono)
+            .iter()
+            .map(|s| s.dated.unwrap())
+            .map(|d| (d.day.to_string(), d.start, d.end, d.tz_offset_mins))
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                ("2026-12-31".to_string(), midnight - 2400, midnight + 3600, 240),
+                ("2027-01-01".to_string(), midnight + 3600, midnight + 3800, 180),
+            ]
+        );
     }
 
     #[test]

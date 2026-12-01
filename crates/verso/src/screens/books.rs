@@ -2155,16 +2155,20 @@ impl Books {
         if let Some(book) = self.book(id) {
             self.store.select_home_book(book);
         }
-        let mut state = match self.store.book_to_edit(id) {
-            Ok(state) => state,
+        let old = match self.store.book_to_edit(id) {
+            Ok(old) => old,
             Err(e) => {
                 cx.toast(format!("Couldn't save book status: {e:#}"), None);
                 return;
             }
         };
+        let mut state = old.clone();
         state.mark_finished(finished, crate::update::unix_now());
         match self.store.save_book(id, &state) {
             Ok(()) => {
+                if let Some(finish) = crate::stats::store::Finish::between(id, &old, &state, crate::clock::utc_offset) {
+                    self.store.record_finished(&[(finish, self.book(id).map(crate::stats::Title::of))]);
+                }
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
                 cx.toast(if finished { "Marked finished" } else { "Marked unfinished" }, None);
@@ -8807,6 +8811,7 @@ mod tests {
             assert!(store.book(&ids[0]).finished && books.is_finished(&ids[0]));
             assert!(store.book(&ids[0]).status_at > 0, "Mark finished dates the book");
             assert!(status(&store.book(&ids[0])).starts_with("Finished · "), "Details shows the date");
+            assert!(crate::stats::store::read_books(&store.root()).books[&ids[0]].finished, "and the statistics");
             books.open_menu(ids[0].clone(), Point::new(200, 600), &t);
             assert_eq!(books.menu.as_ref().unwrap().1.items[2].1, "Mark unfinished");
             books.open_menu(ids[1].clone(), Point::new(200, 600), &t);

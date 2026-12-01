@@ -313,7 +313,9 @@ impl Recorder {
                         applied.place.is_none()
                             && last.book_id == self.book_id
                             && last.date == date
-                            && dated.start.saturating_sub(last.end) <= gap
+                            // Not across a wall clock set back.
+                            && dated.start >= last.end
+                            && dated.start - last.end <= gap
                     });
                     if let Some(last) = continues {
                         applied =
@@ -533,6 +535,11 @@ mod tests {
         record(&mut r, &mut stats, &new_year);
         assert_eq!(sessions(root, 2027), [(1, "2027-01-01".into(), 0, 50, 50)]);
         assert_eq!(sessions(root, 2026).iter().map(|s| s.4).collect::<Vec<_>>(), [960, 39, 40, 100]);
+        // Reopened after the clock was set back: before the last session
+        // ended, so not part of it.
+        let mut r = recorder(root);
+        record(&mut r, &mut stats, &[sitting(0, "2027-01-01", 20, 45, 25)]);
+        assert_eq!(sessions(root, 2027).iter().map(|s| (s.0, s.4)).collect::<Vec<_>>(), [(1, 50), (2, 25)]);
     }
 
     #[test]
