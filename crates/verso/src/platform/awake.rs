@@ -73,15 +73,30 @@ mod imp {
     use anyhow::Result;
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    #[cfg(not(test))]
     static AWAKE: AtomicBool = AtomicBool::new(false);
 
+    // One per test thread: tests running at once (an update download keeps
+    // awake) don't see each other's.
+    #[cfg(test)]
+    thread_local! {
+        static AWAKE: AtomicBool = const { AtomicBool::new(false) };
+    }
+
+    fn awake<T>(f: impl FnOnce(&AtomicBool) -> T) -> T {
+        #[cfg(not(test))]
+        return f(&AWAKE);
+        #[cfg(test)]
+        AWAKE.with(f)
+    }
+
     pub fn get() -> Result<bool> {
-        Ok(AWAKE.load(Ordering::Relaxed))
+        Ok(awake(|a| a.load(Ordering::Relaxed)))
     }
 
     pub fn set(on: bool) -> Result<()> {
         log::info!("simulator: keep awake {on}");
-        AWAKE.store(on, Ordering::Relaxed);
+        awake(|a| a.store(on, Ordering::Relaxed));
         Ok(())
     }
 
