@@ -93,6 +93,26 @@ enum Target {
     Group(String, Option<String>),
 }
 
+/// A menu or sheet over Home, Library or Search; one at a time, and it
+/// takes every touch until it closes.
+// Books holds one, so the variants' sizes don't matter.
+#[allow(clippy::large_enum_variant)]
+enum Overlay {
+    /// A book's, folder's or group's menu.
+    Menu(Target, PopupMenu),
+    Sort(PopupMenu),
+    Browse(PopupMenu),
+    Jump(PageJump),
+    Details(Details),
+    /// A book's synopsis, opened from its menu.
+    Synopsis(StyledSheet),
+    Confirm(ConfirmDelete<ConfirmRequest>),
+    Clash(ClashSheet),
+    Name(NameSheet),
+    Offer(OfferSheet),
+    Crash(CrashSheet),
+}
+
 #[derive(Clone)]
 enum NameOperation {
     Create(PathBuf),
@@ -242,13 +262,11 @@ pub struct Books {
     home_action: IconButton,
     back: IconButton,
     new_folder: IconButton,
-    /// Opens `sort_menu`, in the Library folder header and the Search header.
+    /// Opens the sort menu, in the Library folder header and the Search header.
     sort_button: IconButton,
-    sort_menu: Option<PopupMenu>,
-    /// Browse by: the button in the Library header and its menu.
+    /// Browse by: the button in the Library header.
     browse_rect: Rect,
     browse_press: Press,
-    browse_menu: Option<PopupMenu>,
     path_rect: Rect,
     path_press: Press,
     states: HashMap<String, BookState>,
@@ -290,15 +308,10 @@ pub struct Books {
     /// Home's message and Library subtitle as last drawn.
     drawn_home: Option<(Option<HomeMessage>, String)>,
     header: Rect,
-    menu: Option<(Target, PopupMenu)>,
-    name_sheet: Option<NameSheet>,
-    details: Option<Details>,
-    /// A book's synopsis, opened from its menu.
-    synopsis: Option<StyledSheet>,
-    confirm: Option<ConfirmDelete<ConfirmRequest>>,
+    /// The one menu or sheet open over Home, Library or Search.
+    overlay: Option<Overlay>,
     selection: Option<Selection>,
     carry: Option<Carry>,
-    clash: Option<ClashSheet>,
     /// Edits after a publication's revision are replayed in order. Acknowledged
     /// publications are never patched twice, including rename chains and reuse.
     changes: Vec<(u64, PathChange)>,
@@ -306,7 +319,6 @@ pub struct Books {
     /// Edits at or below both are acknowledged and dropped from `changes`.
     index_revision: u64,
     worker_home_revision: u64,
-    jump: Option<PageJump>,
     touching: bool,
     pending: Option<Snapshot>,
     /// `opened.json` changed in the background while browsing; consumed in `apply_pending`.
@@ -342,10 +354,8 @@ pub struct Books {
     /// The notice's spot, kept free on Home whether or not there is one.
     notice_rect: Rect,
     notice_press: Press,
-    offer: Option<OfferSheet>,
     /// Unseen crash report from the previous run, shown in Home's notice spot.
     crash_notice: Option<crate::report::CrashNotice>,
-    crash_sheet: Option<CrashSheet>,
     /// Background pre-layout should run at the next idle moment: set on start,
     /// on returning from a book, on settings and library changes and on sleep.
     prelayout_due: bool,
@@ -478,10 +488,8 @@ impl Books {
             back: IconButton::new(Icon::ArrowLeft),
             new_folder: IconButton::new(Icon::FolderPlus),
             sort_button: IconButton::new(Icon::Sort),
-            sort_menu: None,
             browse_rect: Rect::default(),
             browse_press: Press::default(),
-            browse_menu: None,
             path_rect: Rect::default(),
             path_press: Press::default(),
             states: HashMap::new(),
@@ -513,18 +521,12 @@ impl Books {
             home_folders: Button::new("Choose folders", ButtonKind::Secondary).with_icon(Icon::Folder),
             drawn_home: None,
             header: Rect::default(),
-            menu: None,
-            name_sheet: None,
-            details: None,
-            synopsis: None,
-            confirm: None,
+            overlay: None,
             selection: None,
             carry: None,
-            clash: None,
             changes: Vec::new(),
             index_revision: 0,
             worker_home_revision: 0,
-            jump: None,
             touching: false,
             pending: None,
             pending_opened: false,
@@ -547,9 +549,7 @@ impl Books {
             updates,
             notice_rect: Rect::default(),
             notice_press: Press::default(),
-            offer: None,
             crash_notice,
-            crash_sheet: None,
             prelayout_due: true,
             last_input: std::time::Instant::now(),
             warm_due: true,
@@ -1318,7 +1318,7 @@ impl Books {
         let choice = Some(("View".to_owned(), view));
         let mut menu = PopupMenu::open_with_choice(items, anchor, area, t, t.mm(SORT_ROW_MM), choice);
         menu.set_checked(Sort::ALL.iter().position(|&s| s == self.sort));
-        self.sort_menu = Some(menu);
+        self.overlay = Some(Overlay::Sort(menu));
     }
     /// Switches to `sort` and shows page 1 in it; persistence goes to
     /// `verso-navigation` after the frame presents. Only the grid flashes, as
@@ -1505,16 +1505,7 @@ impl Books {
     }
     /// A menu, sheet or dialog is open over the screen.
     fn overlay_open(&self) -> bool {
-        self.menu.is_some()
-            || self.sort_menu.is_some()
-            || self.browse_menu.is_some()
-            || self.details.is_some()
-            || self.synopsis.is_some()
-            || self.confirm.is_some()
-            || self.clash.is_some()
-            || self.name_sheet.is_some()
-            || self.jump.is_some()
-            || self.offer.is_some()
+        self.overlay.is_some()
     }
     fn apply_pending(&mut self, cx: &mut EventCx) {
         if self.touching || self.overlay_open() || self.reader.is_some() {
@@ -2117,7 +2108,7 @@ impl Books {
         // Keep the top bar readable; on a short screen the menu opens beside the book.
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
         let menu = PopupMenu::open(items, anchor, area, t);
-        self.menu = Some((Target::Book(id), menu));
+        self.overlay = Some(Overlay::Menu(Target::Book(id), menu));
         self.continue_press = Press::default();
         self.grid.on_gesture(&Gesture::Cancel(anchor));
     }
@@ -2129,14 +2120,14 @@ impl Books {
             Ok(Some(text)) => {
                 let sheet = Sheet::open("Synopsis", self.screen.h * 3 / 4, self.screen, cx.theme);
                 let html = synopsis_html(&text);
-                self.synopsis = Some(StyledSheet::new(
+                self.overlay = Some(Overlay::Synopsis(StyledSheet::new(
                     sheet,
                     self.screen,
                     &html,
                     "This book has no synopsis.",
                     "synopsis",
                     cx.theme,
-                ));
+                )));
                 log::debug!("synopsis read in {:?}", started.elapsed());
             }
             Ok(None) => cx.toast("This book has no synopsis", None),
@@ -2265,7 +2256,7 @@ impl Books {
                 Icon::Close,
             )
         };
-        self.confirm = Some(ConfirmDelete::with_action(
+        self.overlay = Some(Overlay::Confirm(ConfirmDelete::with_action(
             cx.theme,
             self.screen,
             ConfirmRequest::Mark(name, ids, finished),
@@ -2273,7 +2264,7 @@ impl Books {
             message,
             action,
             icon,
-        ));
+        )));
     }
     fn mark_books(&mut self, name: &str, ids: &[String], finished: bool, cx: &mut EventCx) {
         // A folder's subfolders and a group's books aren't all shown: name
@@ -2332,12 +2323,12 @@ impl Books {
         menu.set_enabled(6, self.folder_creatable(&path));
         menu.set_enabled(7, !protected);
         menu.set_enabled(8, !protected);
-        self.menu = Some((Target::Folder(path), menu));
+        self.overlay = Some(Overlay::Menu(Target::Folder(path), menu));
         self.grid.on_gesture(&Gesture::Cancel(anchor));
     }
     fn folder_details(&mut self, path: &std::path::Path, t: &Theme) {
         let count = self.collections.folders.get(path).map_or(0, |f| f.count);
-        self.details = Some(Details::from_text(
+        self.overlay = Some(Overlay::Details(Details::from_text(
             t,
             self.screen,
             "Folder details",
@@ -2347,13 +2338,13 @@ impl Books {
                 counted(count, "book"),
                 path.display()
             ),
-        ));
+        )));
     }
     fn start_name(&mut self, operation: NameOperation, t: &Theme) {
-        self.name_sheet = Some(NameSheet::new(t, self.screen, operation));
+        self.overlay = Some(Overlay::Name(NameSheet::new(t, self.screen, operation)));
     }
     fn submit_name(&mut self, cx: &mut EventCx) {
-        let Some(sheet) = &self.name_sheet else { return };
+        let Some(Overlay::Name(sheet)) = &self.overlay else { return };
         let operation = sheet.operation.clone();
         let name = sheet.field.value().to_owned();
         let result = match &operation {
@@ -2373,7 +2364,7 @@ impl Books {
         match result {
             // An unchanged name: nothing moved, so there is nothing to rescan.
             Ok(path) if matches!(&operation, NameOperation::Rename(from) if *from == path) => {
-                self.name_sheet = None;
+                self.overlay = None;
                 cx.redraw();
             }
             Ok(path) => {
@@ -2381,12 +2372,12 @@ impl Books {
                     NameOperation::Create(_) => (self.library.add_empty_folder(path), "Folder created"),
                     NameOperation::Rename(from) => (self.library.move_paths(vec![(from, path)]), "Folder renamed"),
                 };
-                self.name_sheet = None;
+                self.overlay = None;
                 self.apply_changes(changes, cx);
                 cx.toast(message, None);
             }
             Err(e) => {
-                let sheet = self.name_sheet.as_mut().unwrap();
+                let Some(Overlay::Name(sheet)) = &mut self.overlay else { unreachable!() };
                 sheet.error = format!("{e:#}");
                 sheet.field.focused = true;
                 sheet.keyboard.visible = true;
@@ -2434,13 +2425,13 @@ impl Books {
         match files::count_contents(&path) {
             Ok(contents) => {
                 let message = folder_delete_message(&collections::name(&path), &contents);
-                self.confirm = Some(ConfirmDelete::new(
+                self.overlay = Some(Overlay::Confirm(ConfirmDelete::new(
                     cx.theme,
                     self.screen,
                     ConfirmRequest::Item(Target::Folder(path)),
                     "Delete folder?",
                     message,
-                ));
+                )));
             }
             Err(e) => cx.toast(format!("{e:#}"), None),
         }
@@ -3147,9 +3138,9 @@ impl Books {
             && let Some(PressEvent::Tap) = self.notice_press.on_gesture(g, self.notice_rect)
         {
             if let Some(crash) = self.crash_notice.clone() {
-                self.crash_sheet = Some(CrashSheet::new(cx.theme, self.screen, crash));
+                self.overlay = Some(Overlay::Crash(CrashSheet::new(cx.theme, self.screen, crash)));
             } else if let Some(offer) = &self.notice {
-                self.offer = Some(OfferSheet::new(cx.theme, self.screen, offer.clone()));
+                self.overlay = Some(Overlay::Offer(OfferSheet::new(cx.theme, self.screen, offer.clone())));
             }
             return Action::None;
         }
@@ -3268,15 +3259,20 @@ impl Books {
                 && !self.in_groups()
                 && let Some(path) = &self.navigation.folder
             {
-                self.details =
-                    Some(Details::from_text(cx.theme, self.screen, "Folder path", path.display().to_string()));
+                self.overlay = Some(Overlay::Details(Details::from_text(
+                    cx.theme,
+                    self.screen,
+                    "Folder path",
+                    path.display().to_string(),
+                )));
                 return Action::None;
             }
         }
         if !self.is_home() {
             let old_page = self.pager.page;
             if self.pager.on_gesture(g) == Some(PagerEvent::Jump) {
-                self.jump = Some(PageJump::new(cx.theme, self.screen, self.pager.page, self.pager.pages));
+                self.overlay =
+                    Some(Overlay::Jump(PageJump::new(cx.theme, self.screen, self.pager.page, self.pager.pages)));
                 return Action::None;
             }
             if let Gesture::Swipe { dir, .. } = *g {
@@ -3799,39 +3795,20 @@ impl Screen for Books {
         if let Some(search) = &self.search {
             search.keyboard.draw(cx);
         }
-        if let Some((_, menu)) = &self.menu {
-            menu.draw(cx);
-        }
-        if let Some(menu) = &self.sort_menu {
-            menu.draw(cx);
-        }
-        if let Some(menu) = &self.browse_menu {
-            menu.draw(cx);
-        }
-        if let Some(jump) = &self.jump {
+        if let Some(Overlay::Jump(jump)) = &self.overlay {
             let start = self.page_start(jump.page());
             jump.draw(cx, self.pager.pages, &start);
         }
-        if let Some(details) = &mut self.details {
-            details.draw(cx);
-        }
-        if let Some(synopsis) = &mut self.synopsis {
-            synopsis.draw(cx);
-        }
-        if let Some(confirm) = &self.confirm {
-            confirm.draw(cx);
-        }
-        if let Some(clash) = &self.clash {
-            clash.draw(cx);
-        }
-        if let Some(sheet) = &mut self.name_sheet {
-            sheet.draw(cx);
-        }
-        if let Some(offer) = &mut self.offer {
-            offer.draw(cx);
-        }
-        if let Some(sheet) = &self.crash_sheet {
-            sheet.draw(cx);
+        match &mut self.overlay {
+            Some(Overlay::Menu(_, menu) | Overlay::Sort(menu) | Overlay::Browse(menu)) => menu.draw(cx),
+            Some(Overlay::Details(details)) => details.draw(cx),
+            Some(Overlay::Synopsis(synopsis)) => synopsis.draw(cx),
+            Some(Overlay::Confirm(confirm)) => confirm.draw(cx),
+            Some(Overlay::Clash(clash)) => clash.draw(cx),
+            Some(Overlay::Name(sheet)) => sheet.draw(cx),
+            Some(Overlay::Offer(offer)) => offer.draw(cx),
+            Some(Overlay::Crash(sheet)) => sheet.draw(cx),
+            Some(Overlay::Jump(_)) | None => {}
         }
         if !self.thumbnails.requests.is_empty() {
             self.library.repair(std::mem::take(&mut self.thumbnails.requests));
@@ -3861,11 +3838,11 @@ impl Screen for Books {
             }
             return Action::None;
         }
-        if let Some(sheet) = &mut self.crash_sheet {
+        if let Some(Overlay::Crash(sheet)) = &mut self.overlay {
             let before = (sheet.sheet.is_pressed(), sheet.ok.is_pressed());
             let closed = sheet.on_gesture(&g);
             if closed {
-                if let Some(done) = self.crash_sheet.take()
+                if let Some(Overlay::Crash(done)) = self.overlay.take()
                     && let Err(e) = crate::report::dismiss_crash(&self.store.root(), &done.notice.filename)
                 {
                     log::warn!("dismissing crash notice: {e:#}");
@@ -3875,10 +3852,10 @@ impl Screen for Books {
             } else if (sheet.sheet.is_pressed(), sheet.ok.is_pressed()) != before {
                 cx.redraw();
             }
-        } else if let Some(offer) = &mut self.offer {
+        } else if let Some(Overlay::Offer(offer)) = &mut self.overlay {
             let before = offer.visual_state();
             if let Some(event) = offer.on_gesture(&g) {
-                let offer = self.offer.take().unwrap();
+                let Some(Overlay::Offer(offer)) = self.overlay.take() else { unreachable!() };
                 offer.apply(&event, &self.updates);
                 cx.redraw();
                 if event == OfferEvent::Update {
@@ -3889,7 +3866,7 @@ impl Screen for Books {
             } else if offer.visual_state() != before {
                 cx.redraw();
             }
-        } else if let Some(sheet) = &mut self.name_sheet {
+        } else if let Some(Overlay::Name(sheet)) = &mut self.overlay {
             let before = (
                 sheet.keyboard.visual_state(),
                 sheet.sheet.is_pressed(),
@@ -3911,17 +3888,17 @@ impl Screen for Books {
                     sheet.error.clone(),
                 ) != before;
             match event {
-                Some(NameEvent::Cancel) => self.name_sheet = None,
+                Some(NameEvent::Cancel) => self.overlay = None,
                 Some(NameEvent::Submit) => self.submit_name(cx),
                 None => {}
             }
             if changed {
                 cx.redraw();
             }
-        } else if let Some(clash) = &mut self.clash {
+        } else if let Some(Overlay::Clash(clash)) = &mut self.overlay {
             let before = clash.visual_state();
             if let Some(answer) = clash.on_gesture(&g) {
-                self.clash = None;
+                self.overlay = None;
                 cx.redraw();
                 match answer {
                     Some(choice) => self.continue_paste(Some(choice), cx),
@@ -3930,7 +3907,7 @@ impl Screen for Books {
             } else if clash.visual_state() != before {
                 cx.redraw();
             }
-        } else if let Some(confirm) = &mut self.confirm {
+        } else if let Some(Overlay::Confirm(confirm)) = &mut self.overlay {
             let before =
                 (confirm.sheet.is_pressed(), confirm.cancel.is_pressed(), confirm.delete.is_pressed(), confirm.working);
             let answer = confirm.on_gesture(&g);
@@ -3949,35 +3926,36 @@ impl Screen for Books {
                 // in `run_pending_work` once that frame is on screen.
                 Some(true) if matches!(confirm.target, ConfirmRequest::Selection(_)) => confirm.start_working(),
                 Some(true) => {
-                    let target = self.confirm.take().unwrap().target;
+                    let Some(Overlay::Confirm(confirm)) = self.overlay.take() else { unreachable!() };
+                    let target = confirm.target;
                     self.delete_target(target, cx);
                 }
-                Some(false) => self.confirm = None,
+                Some(false) => self.overlay = None,
                 None => {}
             }
-        } else if let Some(synopsis) = &mut self.synopsis {
+        } else if let Some(Overlay::Synopsis(synopsis)) = &mut self.overlay {
             let (before, page) = (synopsis.visual_state(), synopsis.text.pager.page);
             if synopsis.on_gesture(&g).is_some() {
-                self.synopsis = None;
+                self.overlay = None;
                 cx.redraw();
             } else if synopsis.text.pager.page != page {
                 refresh_sheet_page(synopsis.sheet.rect(), cx);
             } else if synopsis.visual_state() != before {
                 cx.redraw();
             }
-        } else if let Some(details) = &mut self.details {
+        } else if let Some(Overlay::Details(details)) = &mut self.overlay {
             let before = (details.sheet.is_pressed(), details.pager.visual_state());
             if details.on_gesture(&g, cx) {
-                self.details = None;
+                self.overlay = None;
                 cx.redraw();
             } else if (details.sheet.is_pressed(), details.pager.visual_state()) != before {
                 cx.redraw();
             }
-        } else if let Some(menu) = &mut self.browse_menu {
+        } else if let Some(Overlay::Browse(menu)) = &mut self.overlay {
             let before = menu.is_pressed();
             let event = menu.on_gesture(&g, cx.theme);
             if let Some(event) = event {
-                self.browse_menu = None;
+                self.overlay = None;
                 if let MenuEvent::Chosen(i) = event {
                     self.set_browse(library::groups::Browse::ALL[i], cx);
                 }
@@ -3985,11 +3963,11 @@ impl Screen for Books {
             } else if menu.is_pressed() != before {
                 cx.redraw();
             }
-        } else if let Some(menu) = &mut self.sort_menu {
+        } else if let Some(Overlay::Sort(menu)) = &mut self.overlay {
             let before = menu.is_pressed();
             let event = menu.on_gesture(&g, cx.theme);
             if let Some(event) = event {
-                self.sort_menu = None;
+                self.overlay = None;
                 match event {
                     MenuEvent::Chosen(i) => self.set_sort(Sort::ALL[i], cx),
                     MenuEvent::Switched(i) => self.set_view(LibraryView::ALL[i], cx),
@@ -3999,7 +3977,7 @@ impl Screen for Books {
             } else if menu.is_pressed() != before {
                 cx.redraw();
             }
-        } else if let Some((target, menu)) = &mut self.menu {
+        } else if let Some(Overlay::Menu(target, menu)) = &mut self.overlay {
             let before = menu.is_pressed();
             let event = menu.on_gesture(&g, cx.theme);
             let delete_index = menu.items.len() - 1;
@@ -4011,7 +3989,7 @@ impl Screen for Books {
             };
             let target = target.clone();
             if let Some(event) = event {
-                self.menu = None;
+                self.overlay = None;
                 if matches!(event, MenuEvent::Chosen(i) if Some(i) == select_index) {
                     self.start_selection(target, cx);
                     return Action::None;
@@ -4027,7 +4005,12 @@ impl Screen for Books {
                         "Details" => {
                             // Home entries are stripped summaries; show the full record.
                             if let Some(book) = self.reading_book(&id) {
-                                self.details = Some(Details::new(cx.theme, self.screen, &book, &self.store.book(&id)));
+                                self.overlay = Some(Overlay::Details(Details::new(
+                                    cx.theme,
+                                    self.screen,
+                                    &book,
+                                    &self.store.book(&id),
+                                )));
                             }
                         }
                         "Synopsis" => self.show_synopsis(&id, cx),
@@ -4037,13 +4020,13 @@ impl Screen for Books {
                                 let title: String = book.metadata.title.chars().take(160).collect();
                                 let message =
                                     format!("“{title}” and its reading progress will be removed from this device.");
-                                self.confirm = Some(ConfirmDelete::new(
+                                self.overlay = Some(Overlay::Confirm(ConfirmDelete::new(
                                     cx.theme,
                                     self.screen,
                                     ConfirmRequest::Item(Target::Book(id)),
                                     "Delete book?",
                                     message,
-                                ));
+                                )));
                             }
                         }
                         "Remove from continue reading" => self.hide_from_continue(&id, cx),
@@ -4079,14 +4062,14 @@ impl Screen for Books {
             } else if menu.is_pressed() != before {
                 cx.redraw();
             }
-        } else if let Some(jump) = &mut self.jump {
+        } else if let Some(Overlay::Jump(jump)) = &mut self.overlay {
             let before = (jump.sheet.is_pressed(), jump.slider.value.to_bits());
             let event = jump.on_gesture(&g);
             let changed = event.is_some() || (jump.sheet.is_pressed(), jump.slider.value.to_bits()) != before;
             match event {
-                Some(JumpEvent::Close) => self.jump = None,
+                Some(JumpEvent::Close) => self.overlay = None,
                 Some(JumpEvent::Go(page)) => {
-                    self.jump = None;
+                    self.overlay = None;
                     self.go_to_page(page, cx);
                 }
                 None => {}
@@ -4143,7 +4126,7 @@ impl Screen for Books {
         if let Some(reader) = &mut self.reader {
             return reader.on_text_input(input, cx);
         }
-        if let Some(sheet) = &mut self.name_sheet {
+        if let Some(Overlay::Name(sheet)) = &mut self.overlay {
             let event = sheet.edit(input);
             if matches!(event, Some(NameEvent::Submit)) {
                 self.submit_name(cx);
@@ -4151,21 +4134,14 @@ impl Screen for Books {
             cx.redraw();
             return true;
         }
-        if self.confirm.is_some() || self.carrying() {
+        if matches!(self.overlay, Some(Overlay::Confirm(_))) || self.carrying() {
             return true;
         }
         if self.search.is_none() {
             return false;
         }
         // Entry overlays retain ownership until their touch is released.
-        if self.menu.is_some()
-            || self.sort_menu.is_some()
-            || self.browse_menu.is_some()
-            || self.details.is_some()
-            || self.synopsis.is_some()
-            || self.jump.is_some()
-            || self.touching
-        {
+        if self.overlay.is_some() || self.touching {
             return true;
         }
         if !self.search.as_ref().is_some_and(|s| s.field.focused) {
@@ -4183,10 +4159,11 @@ impl Screen for Books {
         )
     }
     fn has_pending_work(&self) -> bool {
-        self.reader.is_none() && self.confirm.as_ref().is_some_and(|c| c.working)
+        self.reader.is_none() && matches!(&self.overlay, Some(Overlay::Confirm(c)) if c.working)
     }
     fn run_pending_work(&mut self, cx: &mut EventCx) -> Action {
-        if let Some(confirm) = self.confirm.take_if(|c| c.working) {
+        if let Some(Overlay::Confirm(confirm)) = self.overlay.take_if(|o| matches!(o, Overlay::Confirm(c) if c.working))
+        {
             self.delete_target(confirm.target, cx);
         }
         Action::None
@@ -4413,7 +4390,7 @@ impl Screen for Books {
     fn can_auto_turn(&self) -> bool {
         match &self.reader {
             Some(reader) => reader.can_auto_turn(),
-            None => self.allows_top_drawer() && self.crash_sheet.is_none(),
+            None => self.allows_top_drawer(),
         }
     }
     fn sleep_art(&mut self, width: u32, height: u32) -> Option<SleepArt> {

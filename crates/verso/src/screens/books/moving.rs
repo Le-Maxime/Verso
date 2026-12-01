@@ -174,7 +174,8 @@ impl Books {
         while let Some(item) = carry.items.get(paste.next) {
             match item.move_to(&paste.destination, once.take().or(paste.choice)) {
                 Ok(MoveOutcome::Clash) => {
-                    self.clash = Some(ClashSheet::new(cx.theme, self.screen, item, &paste.destination));
+                    self.overlay =
+                        Some(Overlay::Clash(ClashSheet::new(cx.theme, self.screen, item, &paste.destination)));
                     return;
                 }
                 Ok(MoveOutcome::Skipped) => paste.skipped += 1,
@@ -199,7 +200,7 @@ impl Books {
     /// The only way a paste ends: it saves the finished moves and resumes the
     /// library worker paused by `start_paste`.
     pub(super) fn finish_paste(&mut self, end: PasteEnd, cx: &mut EventCx) {
-        self.clash = None;
+        self.overlay = None;
         let Some(carry) = self.carry.take() else { return };
         let Some(mut paste) = carry.paste else { return };
         self.selection = None;
@@ -221,7 +222,7 @@ impl Books {
             self.library.rescan();
             let report = format!("Moved {} of {total} ({} skipped):\n\n{error}", paste.moved, paste.skipped);
             cx.toast(format!("Moved {} of {total}", paste.moved), None);
-            self.details = Some(Details::from_text(cx.theme, self.screen, "Move incomplete", report));
+            self.overlay = Some(Overlay::Details(Details::from_text(cx.theme, self.screen, "Move incomplete", report)));
         } else if end == PasteEnd::Cancelled {
             let skipped = if paste.skipped > 0 { format!(" · {} skipped", paste.skipped) } else { String::new() };
             cx.toast(format!("Moved {} of {total}{skipped} · rest left in place", paste.moved), None);
@@ -396,24 +397,24 @@ mod tests {
                 b.start_move(vec![Target::Book("0".into()), Target::Book("1".into()), Target::Book("2".into())], cx);
                 b.navigate(Some(dest.clone()), cx);
                 b.start_paste(cx);
-                assert!(b.clash.is_some());
-                let sheet = b.clash.as_ref().unwrap();
+                assert!(b.clash().is_some());
+                let sheet = b.clash().unwrap();
                 if all {
                     let p = sheet.all.rect().center();
                     tap(&mut b, p, cx);
                 }
-                let sheet = b.clash.as_ref().unwrap();
+                let sheet = b.clash().unwrap();
                 let p =
                     if first == ClashChoice::Skip { sheet.skip.rect().center() } else { sheet.keep.rect().center() };
                 tap(&mut b, p, cx);
                 if all {
-                    assert!(b.clash.is_none() && !b.carrying());
+                    assert!(b.clash().is_none() && !b.carrying());
                 } else {
-                    assert!(b.clash.is_some(), "the second clash asks again");
-                    let p = b.clash.as_ref().unwrap().keep.rect().center();
+                    assert!(b.clash().is_some(), "the second clash asks again");
+                    let p = b.clash().unwrap().keep.rect().center();
                     tap(&mut b, p, cx);
-                    assert!(b.clash.is_some(), "a sidecar-only clash also asks");
-                    let p = b.clash.as_ref().unwrap().skip.rect().center();
+                    assert!(b.clash().is_some(), "a sidecar-only clash also asks");
+                    let p = b.clash().unwrap().skip.rect().center();
                     tap(&mut b, p, cx);
                 }
                 assert!(!b.carrying() && b.selection.is_none());
@@ -463,7 +464,7 @@ mod tests {
             assert!(!b.carrying());
             assert!(dest.join("A.epub").is_file() && dest.join("A.sdr").is_dir());
             assert!(root.join("Library/Source/C.epub").is_file());
-            assert!(b.details.as_ref().unwrap().content.contains("Moved 1 of 3"));
+            assert!(b.details().unwrap().content.contains("Moved 1 of 3"));
             assert_eq!(b.index.books.iter().find(|e| e.id == "0").unwrap().path, dest.join("A.epub"));
             assert_eq!(store.book("0").progress, 3700);
             assert!(cx.forced.iter().any(|update| update.mode == RefreshMode::Clean));
@@ -486,15 +487,15 @@ mod tests {
                 );
                 b.navigate(Some(dest.clone()), cx);
                 b.start_paste(cx);
-                let clash = b.clash.as_ref().expect("the folder clashes");
+                let clash = b.clash().expect("the folder clashes");
                 assert_eq!(clash.message, "A folder named “Tree” already exists here.");
                 if end_selection {
                     b.end_selection(cx);
                 } else {
                     tap(&mut b, Point::new(screen.x + 4, screen.y + 4), cx);
                 }
-                assert!(b.clash.is_none() && !b.carrying() && b.selection.is_none());
-                assert!(b.details.is_none(), "cancelling is not reported as a failure");
+                assert!(b.clash().is_none() && !b.carrying() && b.selection.is_none());
+                assert!(b.details().is_none(), "cancelling is not reported as a failure");
                 assert_eq!(cx.toast.as_ref().unwrap().text, "Moved 1 of 3 · rest left in place");
                 assert!(tree.is_dir() && root.join("Library/Source/C.epub").is_file());
                 assert_eq!(b.index.books.iter().find(|e| e.id == "0").unwrap().path, dest.join("A.epub"));
@@ -524,9 +525,9 @@ mod tests {
             );
             b.navigate(Some(dest.clone()), cx);
             b.start_paste(cx);
-            assert!(b.clash.is_some(), "B.epub clashes");
+            assert!(b.clash().is_some(), "B.epub clashes");
             b.continue_paste(Some((ClashChoice::Skip, false)), cx);
-            assert_eq!(b.clash.as_ref().expect("Tree clashes").message, "“Tree” already exists here.");
+            assert_eq!(b.clash().expect("Tree clashes").message, "“Tree” already exists here.");
             tap(&mut b, Point::new(screen.x + 4, screen.y + 4), cx);
             assert_eq!(cx.toast.as_ref().unwrap().text, "Moved 1 of 4 · 1 skipped · rest left in place");
         });
@@ -543,7 +544,7 @@ mod tests {
             b.start_move(vec![Target::Book("0".into()), Target::Book("1".into())], cx);
             b.navigate(Some(dest.clone()), cx);
             b.start_paste(cx);
-            assert!(b.clash.is_some() && dest.join("A.epub").exists());
+            assert!(b.clash().is_some() && dest.join("A.epub").exists());
             b.on_quit().unwrap();
         });
         drop(b);

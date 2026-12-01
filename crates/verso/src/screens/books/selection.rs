@@ -263,13 +263,13 @@ impl Books {
         match files::selection_contents(&self.delete_items(&targets)) {
             Ok(contents) => {
                 let message = selection_delete_message(&contents, has_folders);
-                self.confirm = Some(ConfirmDelete::new(
+                self.overlay = Some(Overlay::Confirm(ConfirmDelete::new(
                     cx.theme,
                     self.screen,
                     ConfirmRequest::Selection(targets),
                     "Delete selection?",
                     message,
-                ));
+                )));
             }
             Err(e) => cx.toast(format!("{e:#}"), None),
         }
@@ -323,7 +323,8 @@ impl Books {
                 report.push_str("\n\nDeleted, but their KOReader data stayed behind:\n\n");
                 report.push_str(&result.sidecar_errors.join("\n\n"));
             }
-            self.details = Some(Details::from_text(cx.theme, self.screen, "Deletion incomplete", report));
+            self.overlay =
+                Some(Overlay::Details(Details::from_text(cx.theme, self.screen, "Deletion incomplete", report)));
         }
     }
 }

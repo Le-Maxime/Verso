@@ -1,6 +1,64 @@
 use super::*;
 use crate::library::selection_tests::book;
 
+/// The open overlay, when it is the one asked for.
+impl Books {
+    pub(super) fn menu(&self) -> Option<&PopupMenu> {
+        match &self.overlay {
+            Some(Overlay::Menu(_, menu)) => Some(menu),
+            _ => None,
+        }
+    }
+    pub(super) fn sort_menu(&self) -> Option<&PopupMenu> {
+        match &self.overlay {
+            Some(Overlay::Sort(it)) => Some(it),
+            _ => None,
+        }
+    }
+    pub(super) fn browse_menu(&self) -> Option<&PopupMenu> {
+        match &self.overlay {
+            Some(Overlay::Browse(it)) => Some(it),
+            _ => None,
+        }
+    }
+    pub(super) fn name_sheet(&self) -> Option<&NameSheet> {
+        match &self.overlay {
+            Some(Overlay::Name(it)) => Some(it),
+            _ => None,
+        }
+    }
+    pub(super) fn details(&self) -> Option<&Details> {
+        match &self.overlay {
+            Some(Overlay::Details(it)) => Some(it),
+            _ => None,
+        }
+    }
+    pub(super) fn synopsis(&self) -> Option<&StyledSheet> {
+        match &self.overlay {
+            Some(Overlay::Synopsis(it)) => Some(it),
+            _ => None,
+        }
+    }
+    pub(super) fn confirm(&self) -> Option<&ConfirmDelete<ConfirmRequest>> {
+        match &self.overlay {
+            Some(Overlay::Confirm(it)) => Some(it),
+            _ => None,
+        }
+    }
+    pub(super) fn clash(&self) -> Option<&ClashSheet> {
+        match &self.overlay {
+            Some(Overlay::Clash(it)) => Some(it),
+            _ => None,
+        }
+    }
+    pub(super) fn jump(&self) -> Option<&PageJump> {
+        match &self.overlay {
+            Some(Overlay::Jump(it)) => Some(it),
+            _ => None,
+        }
+    }
+}
+
 #[test]
 fn library_grid_columns_follow_the_screen_size() {
     let cases = [
@@ -338,7 +396,7 @@ fn top_drawer_opens_from_the_battery_only_in_normal_home_and_library_states() ->
     let id = books.books[0].id.clone();
     books.open_menu(id.clone(), Point::new(600, 800), &t);
     assert!(!books.allows_top_drawer(), "a menu is open");
-    books.menu = None;
+    books.overlay = None;
     with_cx(&t, screen, |cx| books.start_selection(Target::Book(id.clone()), cx));
     assert!(!books.allows_top_drawer(), "Multi-select");
     books.selection = None;
@@ -358,7 +416,7 @@ fn selection_across_pages_and_ending_rules() -> anyhow::Result<()> {
         books.navigate(Some("/books/Fiction/Nested".into()), cx);
         let first = Target::Book(books.books[0].id.clone());
         books.open_menu(books.books[0].id.clone(), Point::new(190, 650), &t);
-        let menu = &books.menu.as_ref().unwrap().1;
+        let menu = &books.menu().unwrap();
         let row = menu.items.iter().position(|(_, label)| label == "Select").unwrap();
         let p = Point::new(menu.rect().center().x, menu.rect().y + t.mm(1.0) + row as i32 * t.row + t.row / 2);
         tap(&mut books, p, cx);
@@ -374,7 +432,7 @@ fn selection_across_pages_and_ending_rules() -> anyhow::Result<()> {
         books.on_gesture(Gesture::Down(p), cx);
         books.on_gesture(Gesture::LongPress(p), cx);
         books.on_gesture(Gesture::End(p), cx);
-        assert!(books.menu.is_none() && books.reader.is_none());
+        assert!(books.menu().is_none() && books.reader.is_none());
         assert_eq!(books.selection.as_ref().unwrap().items.len(), 19);
         books.navigate(None, cx);
         assert!(books.selection.is_none());
@@ -421,12 +479,12 @@ fn selection_across_pages_and_ending_rules() -> anyhow::Result<()> {
         assert!(books.folders.contains(&nested));
         books.roots.push(nested.join("Deep"));
         books.open_folder_menu(nested.clone(), Point::new(190, 650), &t);
-        let menu = &books.menu.as_ref().unwrap().1;
+        let menu = &books.menu().unwrap();
         let row = menu.items.iter().position(|(_, label)| label == "Select").unwrap();
         let p = Point::new(menu.rect().center().x, menu.rect().y + t.mm(1.0) + row as i32 * t.row + t.row / 2);
         tap(&mut books, p, cx);
-        assert!(books.menu.is_some() && books.selection.is_none(), "Select is disabled");
-        books.menu = None;
+        assert!(books.menu().is_some() && books.selection.is_none(), "Select is disabled");
+        books.overlay = None;
         books.start_selection(Target::Folder(nested.clone()), cx);
         assert!(books.selection.is_none());
         books.roots.pop();
@@ -534,7 +592,7 @@ fn multi_select_hides_new_folder_and_keeps_header_and_pager() -> anyhow::Result<
 
         // Tapping where New folder used to be does not open NameSheet.
         tap(&mut books, new_folder_pt, cx);
-        assert!(books.name_sheet.is_none());
+        assert!(books.name_sheet().is_none());
 
         // Tapping the top-left Home icon position does not leave Library while selecting.
         tap(&mut books, home_pt, cx);
@@ -595,7 +653,7 @@ fn mixed_selection_delete_confirms_once_and_batches_updates() -> anyhow::Result<
         tap(&mut books, all, cx);
         let delete = books.selection.as_ref().unwrap().delete.rect().center();
         tap(&mut books, delete, cx);
-        let confirm = books.confirm.as_ref().unwrap();
+        let confirm = books.confirm().unwrap();
         assert_eq!(
             confirm.message,
             "The selection and everything in its folders will be removed from this device: \
@@ -605,18 +663,18 @@ fn mixed_selection_delete_confirms_once_and_batches_updates() -> anyhow::Result<
         tap(&mut books, cancel, cx);
         assert!(folder.exists() && books.selection.is_some());
         tap(&mut books, delete, cx);
-        let delete = books.confirm.as_ref().unwrap().delete.rect().center();
+        let delete = books.confirm().unwrap().delete.rect().center();
         tap(&mut books, delete, cx);
         // The sheet shows progress first; deleting waits for that frame.
-        let confirm = books.confirm.as_ref().unwrap();
+        let confirm = books.confirm().unwrap();
         assert!(confirm.working && confirm.message == "Deleting 2 items…");
         assert!(books.has_pending_work() && folder.exists());
         let cancel = confirm.cancel.rect().center();
         tap(&mut books, cancel, cx);
-        assert!(books.confirm.is_some(), "the sheet ignores touches while deleting");
+        assert!(books.confirm().is_some(), "the sheet ignores touches while deleting");
         books.run_pending_work(cx);
         assert!(!books.has_pending_work());
-        assert!(books.selection.is_none() && books.confirm.is_none());
+        assert!(books.selection.is_none() && books.confirm().is_none());
         assert!(!folder.exists() && !library.join("loose.epub").exists());
         assert!(books.index.books.is_empty());
         assert_eq!(store.book("0").progress, 0);
@@ -635,7 +693,7 @@ fn mixed_selection_delete_confirms_once_and_batches_updates() -> anyhow::Result<
         books.refresh(&t);
         books.start_selection(Target::Book("2".into()), cx);
         books.delete_selection(vec![Target::Book("2".into())], cx);
-        assert!(books.details.as_ref().unwrap().content.starts_with("Deleted 0 of 1:"));
+        assert!(books.details().unwrap().content.starts_with("Deleted 0 of 1:"));
         assert!(books.index.books.iter().any(|b| b.id == "2"));
     });
     drop(books);
@@ -676,14 +734,14 @@ fn home_is_summary_only_and_defers_updates_under_touch_and_details() -> anyhow::
         assert_eq!(books.continue_id.as_deref(), Some("5"));
         books.on_gesture(Gesture::LongPress(point), cx);
         books.on_gesture(Gesture::End(point), cx);
-        assert!(books.menu.is_some());
+        assert!(books.menu().is_some());
         books.apply_pending(cx);
         assert!(books.pending_home.is_some());
-        books.menu = None;
-        books.details = Some(Details::from_text(&t, screen, "Book", "details".into()));
+        books.overlay = None;
+        books.overlay = Some(Overlay::Details(Details::from_text(&t, screen, "Book", "details".into())));
         books.apply_pending(cx);
         assert!(books.pending_home.is_some());
-        books.details = None;
+        books.overlay = None;
         books.apply_pending(cx);
         assert!(books.books.is_empty() && books.continue_id.is_none());
         assert!(books.pending.is_some());
@@ -849,25 +907,25 @@ fn page_jump_moves_browsing_and_search_pages_and_defers_updates() -> anyhow::Res
     assert_eq!(books.pager.pages, 2);
     let counter = books.pager.rect().center();
     let last = |books: &Books| {
-        let r = books.jump.as_ref().unwrap().slider.rect();
+        let r = books.jump().unwrap().slider.rect();
         Point::new(r.right() - 1, r.center().y)
     };
     with_cx(&t, screen, |cx| {
         // Tapping above the sheet closes it without moving.
         tap(&mut books, counter, cx);
-        assert!(books.jump.is_some());
+        assert!(books.jump().is_some());
         assert_eq!(books.page_start(1), books.books[12].metadata.title);
         books.pending = Some(Snapshot { index: books.index.clone(), ..Default::default() });
         books.apply_pending(cx);
         assert!(books.pending.is_some(), "library updates wait for the sheet");
         tap(&mut books, Point::new(600, 400), cx);
-        assert!(books.jump.is_none());
+        assert!(books.jump().is_none());
         assert_eq!(books.pager.page, 0);
         // Releasing the slider jumps and saves the page.
         tap(&mut books, counter, cx);
         let p = last(&books);
         tap(&mut books, p, cx);
-        assert!(books.jump.is_none());
+        assert!(books.jump().is_none());
         assert_eq!((books.pager.page, books.grid.page), (1, 1));
         // Navigation goes to the writer once the frame showing it is presented.
         assert_ne!(store.navigation().page(), 1);
@@ -903,11 +961,11 @@ fn sort_menu_checks_the_sort_and_a_choice_persists_on_page_one() -> anyhow::Resu
         books.go_to_page(1, cx);
         let button = books.sort_button.rect().center();
         tap(&mut books, button, cx);
-        let menu = books.sort_menu.as_ref().unwrap();
+        let menu = books.sort_menu().unwrap();
         assert_eq!(menu.checked(), Some(0), "Title is the default");
         let author = menu.item_rects(&t)[1].center();
         tap(&mut books, author, cx);
-        assert!(books.sort_menu.is_none());
+        assert!(books.sort_menu().is_none());
         assert_eq!(books.sort, Sort::Author);
         assert_eq!(store.settings().library_sort, Sort::Title, "sort write waits for after_present");
         assert_eq!((books.pager.page, books.grid.page), (0, 0));
@@ -916,16 +974,16 @@ fn sort_menu_checks_the_sort_and_a_choice_persists_on_page_one() -> anyhow::Resu
         assert_eq!(store.settings().library_sort, Sort::Author);
         assert_eq!(store.navigation().page(), 0);
         tap(&mut books, button, cx);
-        assert_eq!(books.sort_menu.as_ref().unwrap().checked(), Some(1));
+        assert_eq!(books.sort_menu().unwrap().checked(), Some(1));
         // Search has the button too, and shares the choice.
-        books.sort_menu = None;
+        books.overlay = None;
         books.toggle_search(cx);
         assert!(books.show_sort());
         let button = books.sort_button.rect().center();
         assert!(books.header.right() <= books.sort_button.rect().x);
         tap(&mut books, button, cx);
         tap(&mut books, button, cx);
-        assert_eq!(books.sort_menu.as_ref().unwrap().checked(), Some(1));
+        assert_eq!(books.sort_menu().unwrap().checked(), Some(1));
     });
     drop(books);
     // A new start takes the saved sort.
@@ -1159,7 +1217,7 @@ fn opened_changed_reorders_recently_read_with_grid_flash_and_defers_for_touch_an
     assert!(updates.is_empty());
 
     // Closing the overlay consumes pending_opened and flashes the grid.
-    books.sort_menu = None;
+    books.overlay = None;
     let updates = run_cx(&mut books, &|b, cx| b.apply_pending(cx));
     assert!(!books.pending_opened);
     assert_eq!(books.visible_book_ids()[0], deferred_id);
@@ -1687,11 +1745,11 @@ fn search_snapshots_capture_touches_update_matches_and_never_broaden_missing_sco
         books.pending = Some(Snapshot::default());
         books.apply_pending(cx);
         assert!(books.pending.is_some());
-        books.menu = None;
-        books.details = Some(Details::from_text(&t, screen, "Details", "body".into()));
+        books.overlay = None;
+        books.overlay = Some(Overlay::Details(Details::from_text(&t, screen, "Details", "body".into())));
         books.apply_pending(cx);
         assert!(books.pending.is_some());
-        books.details = None;
+        books.overlay = None;
         books.apply_pending(cx);
         assert!(books.books.is_empty());
         assert_eq!(books.search.as_ref().unwrap().scope, Scope::Collection("/books/Fiction".into()));
@@ -1813,8 +1871,8 @@ fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::R
         )
         .unwrap();
     books.open_menu("0".into(), Point::new(600, 600), &t);
-    assert!(!books.menu.as_ref().unwrap().1.items.iter().any(|(_, l)| l == "Remove from continue reading"));
-    books.menu = None;
+    assert!(!books.menu().unwrap().items.iter().any(|(_, l)| l == "Remove from continue reading"));
+    books.overlay = None;
     books.home_active = true;
     with_cx(&t, screen, |cx| {
         for (position, hidden, finished, can_remove) in [
@@ -1833,26 +1891,26 @@ fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::R
             // The menu reads the screen's cached state, kept in step with saves.
             books.set_book_state("0".into(), state);
             books.open_menu("0".into(), Point::new(600, 600), &t);
-            let menu = &books.menu.as_ref().unwrap().1;
+            let menu = &books.menu().unwrap();
             assert_eq!(menu.items.iter().any(|(_, label)| label == "Remove from continue reading"), can_remove);
             assert_eq!(menu.items.len(), if can_remove { 5 } else { 4 });
             let rect = menu.rect();
             let delete =
                 Point::new(rect.center().x, rect.y + t.mm(1.0) + (menu.items.len() as i32 - 1) * t.row + t.row / 2);
             tap(&mut books, delete, cx);
-            assert!(books.confirm.is_some(), "the last row always asks to delete");
+            assert!(books.confirm().is_some(), "the last row always asks to delete");
             assert_eq!(store.book("0").hidden_from_continue, hidden);
-            books.confirm = None;
+            books.overlay = None;
         }
         let state = BookState { position: crate::document::Position("saved-position".into()), ..Default::default() };
         store.save_book("0", &state).unwrap();
         books.set_book_state("0".into(), state);
         books.open_menu("0".into(), Point::new(600, 600), &t);
-        let rect = books.menu.as_ref().unwrap().1.rect();
+        let rect = books.menu().unwrap().rect();
         let remove = Point::new(rect.center().x, rect.y + t.mm(1.0) + 3 * t.row + t.row / 2);
         tap(&mut books, remove, cx);
         assert!(store.book("0").hidden_from_continue);
-        assert!(books.confirm.is_none());
+        assert!(books.confirm().is_none());
     });
     drop(books);
     std::fs::remove_dir_all(root)?;
@@ -1889,7 +1947,7 @@ fn delete_asks_first_then_removes_file_state_index_and_cover() -> anyhow::Result
     books.navigation.folder = Some(library.clone());
     books.refresh(&t);
     let item = |books: &Books| {
-        let menu = &books.menu.as_ref().unwrap().1;
+        let menu = &books.menu().unwrap();
         Point::new(
             menu.rect().center().x,
             menu.rect().y + t.mm(1.0) + (menu.items.len() as i32 - 1) * t.row + t.row / 2,
@@ -1901,17 +1959,17 @@ fn delete_asks_first_then_removes_file_state_index_and_cover() -> anyhow::Result
         books.open_menu("0".into(), Point::new(600, 600), &t);
         let p = item(&books);
         tap(&mut books, p, cx);
-        assert!(books.confirm.is_some());
-        let cancel = books.confirm.as_ref().unwrap().cancel.rect().center();
+        assert!(books.confirm().is_some());
+        let cancel = books.confirm().unwrap().cancel.rect().center();
         tap(&mut books, cancel, cx);
-        assert!(books.confirm.is_none() && file.exists());
+        assert!(books.confirm().is_none() && file.exists());
         // Delete removes the file and reading state, and the view updates at once.
         books.open_menu("0".into(), Point::new(600, 600), &t);
         let p = item(&books);
         tap(&mut books, p, cx);
-        let delete = books.confirm.as_ref().unwrap().delete.rect().center();
+        let delete = books.confirm().unwrap().delete.rect().center();
         tap(&mut books, delete, cx);
-        assert!(books.confirm.is_none());
+        assert!(books.confirm().is_none());
         assert!(!file.exists());
         assert_eq!(store.book("0").progress, 0);
         assert!(!books.books.iter().any(|b| b.id == "0"));
@@ -1983,7 +2041,7 @@ fn paging_sorting_and_folder_navigation_flash_only_the_grid() -> anyhow::Result<
     let back_pos = books.back.rect().center();
     let sort_pos = books.sort_button.rect().center();
     books.open_sort_menu(&t);
-    let menu = books.sort_menu.take().unwrap();
+    let Some(Overlay::Sort(menu)) = books.overlay.take() else { panic!("the sort menu is open") };
     let author_pos = menu.item_rects(&t)[1].center();
     let choice = menu.choice_rect().unwrap();
     let list_pos = Point::new(choice.right() - choice.w / 4, choice.center().y);
@@ -2150,14 +2208,14 @@ fn collection_snapshots_defer_under_touch_and_overlays_then_fall_back_safely() -
         books.on_gesture(Gesture::End(p), cx);
         books.apply_pending(cx);
         assert_eq!(books.books.len(), 20, "menu captures the old book identity");
-        books.menu = None;
-        books.details = Some(Details::from_text(&t, screen, "Folder", "path".into()));
+        books.overlay = None;
+        books.overlay = Some(Overlay::Details(Details::from_text(&t, screen, "Folder", "path".into())));
         books.apply_pending(cx);
         assert!(books.pending.is_some());
         let outside = Point::new(1, 1);
         books.on_gesture(Gesture::Down(outside), cx);
         assert!(matches!(books.on_gesture(Gesture::Tap(outside), cx), Action::None));
-        assert!(books.details.is_none());
+        assert!(books.details().is_none());
         assert_eq!(books.books.len(), 1, "closing Details applies the waiting update");
         assert_eq!((books.pager.page, books.grid.cells().len()), (0, 1), "the page clamps");
         books.pending =
@@ -2694,39 +2752,39 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
     with_cx(&t, screen, |cx| {
         books.navigate(Some(library.clone()), cx);
         books.open_folder_menu(library.clone(), Point::new(200, 600), &t);
-        let rect = books.menu.as_ref().unwrap().1.rect();
+        let rect = books.menu().unwrap().rect();
         let rename = Point::new(rect.center().x, rect.y + t.mm(1.0) + 7 * t.row + t.row / 2);
         tap(&mut books, rename, cx);
-        assert!(books.menu.is_some() && books.name_sheet.is_none(), "root rename is disabled");
+        assert!(books.menu().is_some() && books.name_sheet().is_none(), "root rename is disabled");
         let delete = Point::new(rename.x, rename.y + t.row);
         tap(&mut books, delete, cx);
-        assert!(books.menu.is_some() && books.confirm.is_none(), "root delete is disabled");
-        books.menu = None;
+        assert!(books.menu().is_some() && books.confirm().is_none(), "root delete is disabled");
+        books.overlay = None;
         // A folder that only contains a library folder lies outside every
         // root: nothing there could be created and ever shown.
         let parent = root.clone();
         assert!(!books.folder_creatable(&parent) && books.folder_creatable(&library));
         books.open_folder_menu(parent.clone(), Point::new(200, 600), &t);
-        let rect = books.menu.as_ref().unwrap().1.rect();
+        let rect = books.menu().unwrap().rect();
         let new_row = Point::new(rect.center().x, rect.y + t.mm(1.0) + 6 * t.row + t.row / 2);
         tap(&mut books, new_row, cx);
-        assert!(books.menu.is_some() && books.name_sheet.is_none(), "New folder is disabled above a root");
-        books.menu = None;
+        assert!(books.menu().is_some() && books.name_sheet().is_none(), "New folder is disabled above a root");
+        books.overlay = None;
         books.start_name(NameOperation::Create(parent.clone()), &t);
         books.on_text_input(&TextInput::Insert("Lost".into()), cx);
         books.on_text_input(&TextInput::Submit, cx);
         assert!(!parent.join("Lost").exists());
-        books.name_sheet = None;
+        books.overlay = None;
         let create = books.new_folder.rect().center();
         tap(&mut books, create, cx);
-        assert!(books.name_sheet.is_some());
+        assert!(books.name_sheet().is_some());
         books.on_text_input(&TextInput::Insert(".hidden".into()), cx);
         books.on_text_input(&TextInput::Submit, cx);
-        assert!(!books.name_sheet.as_ref().unwrap().error.is_empty());
+        assert!(!books.name_sheet().unwrap().error.is_empty());
         books.on_text_input(&TextInput::Clear, cx);
         books.on_text_input(&TextInput::Insert("Old".into()), cx);
         books.on_text_input(&TextInput::Submit, cx);
-        assert!(books.name_sheet.is_none());
+        assert!(books.name_sheet().is_none());
         let old = library.join("Old");
         assert!(books.folders.contains(&old));
         let before = books.index.clone();
@@ -2751,7 +2809,7 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         let queued = books.changes.len();
         books.start_name(NameOperation::Rename(new.clone()), &t);
         books.on_text_input(&TextInput::Submit, cx);
-        assert!(books.name_sheet.is_none() && books.changes.len() == queued);
+        assert!(books.name_sheet().is_none() && books.changes.len() == queued);
         // Reuse Old after rename. An acknowledged snapshot must keep it.
         books.start_name(NameOperation::Create(library.clone()), &t);
         books.on_text_input(&TextInput::Insert("Old".into()), cx);
@@ -2761,11 +2819,11 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         books.apply_pending(cx);
         assert!(books.index.empty_folders.contains(&old));
         books.ask_delete_folder(new.clone(), cx);
-        let cancel = books.confirm.as_ref().unwrap().cancel.rect().center();
+        let cancel = books.confirm().unwrap().cancel.rect().center();
         tap(&mut books, cancel, cx);
         assert!(new.exists());
         books.ask_delete_folder(new.clone(), cx);
-        let delete = books.confirm.as_ref().unwrap().delete.rect().center();
+        let delete = books.confirm().unwrap().delete.rect().center();
         tap(&mut books, delete, cx);
         assert!(!new.exists());
         assert_eq!(books.navigation.folder, Some(library.clone()));
@@ -2989,9 +3047,8 @@ fn synopsis_shows_from_the_menu_only_for_books_that_have_one() -> anyhow::Result
     let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
     books.pager.page = 1;
     books.refresh(&t);
-    let labels = |books: &Books| -> Vec<String> {
-        books.menu.as_ref().unwrap().1.items.iter().map(|(_, l)| l.clone()).collect()
-    };
+    let labels =
+        |books: &Books| -> Vec<String> { books.menu().unwrap().items.iter().map(|(_, l)| l.clone()).collect() };
     books.open_menu("1".into(), Point::new(600, 800), &t);
     assert!(!labels(&books).iter().any(|l| l == "Synopsis"));
     books.open_menu("0".into(), Point::new(600, 800), &t);
@@ -2999,7 +3056,7 @@ fn synopsis_shows_from_the_menu_only_for_books_that_have_one() -> anyhow::Result
     assert_eq!(items[..4], ["Open", "Details", "Synopsis", "Mark finished"]);
     let tap = |books: &mut Books, cx: &mut EventCx, label: &str| {
         let (menu_items, rects) = {
-            let menu = &books.menu.as_ref().unwrap().1;
+            let menu = &books.menu().unwrap();
             (labels(books), menu.item_rects(cx.theme))
         };
         let at = rects[menu_items.iter().position(|l| l == label).unwrap()].center();
@@ -3008,7 +3065,7 @@ fn synopsis_shows_from_the_menu_only_for_books_that_have_one() -> anyhow::Result
     };
     with_cx(&t, screen, |cx| {
         tap(&mut books, cx, "Synopsis");
-        let sheet = books.synopsis.as_ref().expect("the synopsis opens");
+        let sheet = books.synopsis().expect("the synopsis opens");
         let crate::gfx::StyledBlock::Paragraph(p) = &sheet.text.blocks()[0] else { panic!() };
         assert_eq!(p.text, "A sweeping saga.");
         assert!(
@@ -3019,14 +3076,14 @@ fn synopsis_shows_from_the_menu_only_for_books_that_have_one() -> anyhow::Result
         let outside = Point::new(1, 1);
         books.on_gesture(Gesture::Down(outside), cx);
         books.on_gesture(Gesture::Tap(outside), cx);
-        assert!(books.synopsis.is_none());
+        assert!(books.synopsis().is_none());
         // The items after it still do what they say.
         books.open_menu("0".into(), Point::new(600, 800), &t);
         tap(&mut books, cx, "Mark finished");
         // Markdown synopsis dispatches through library::read_synopsis.
         books.open_menu("2".into(), Point::new(600, 800), &t);
         tap(&mut books, cx, "Synopsis");
-        let sheet = books.synopsis.as_ref().expect("markdown synopsis opens");
+        let sheet = books.synopsis().expect("markdown synopsis opens");
         let crate::gfx::StyledBlock::Paragraph(p) = &sheet.text.blocks()[0] else { panic!() };
         assert_eq!(p.text, "Plain Markdown synopsis.");
     });
@@ -3702,7 +3759,7 @@ fn browse_by_groups_navigate_like_folders_without_folder_actions() -> anyhow::Re
     with_cx(&t, screen, |cx| {
         let p = books.browse_rect.center();
         tap(&mut books, p, cx);
-        let item = books.browse_menu.as_ref().unwrap().item_rects(&t)[1].center();
+        let item = books.browse_menu().unwrap().item_rects(&t)[1].center();
         tap(&mut books, item, cx);
         assert_eq!(books.navigation.browse, library::groups::Browse::Authors);
         assert_eq!(names(&books), ["Hobb, Robin", "Ann Leckie"]);
@@ -3715,7 +3772,8 @@ fn browse_by_groups_navigate_like_folders_without_folder_actions() -> anyhow::Re
         assert_eq!((names(&books), books.books.len(), books.pager.pages), (vec!["Farseer".into()], 14, 2));
         // Book actions: no Move, in the menu or the selection.
         books.open_menu("0".into(), Point::new(600, 600), &t);
-        let labels: Vec<_> = books.menu.take().unwrap().1.items.into_iter().map(|(_, l)| l).collect();
+        let labels: Vec<_> = books.menu().unwrap().items.iter().map(|(_, l)| l.clone()).collect();
+        books.overlay = None;
         assert!(labels.contains(&"Select".into()) && !labels.contains(&"Move".into()), "{labels:?}");
         books.start_selection(Target::Book("0".into()), cx);
         assert!(!books.selection.as_ref().unwrap().can_move);
@@ -3737,9 +3795,9 @@ fn browse_by_groups_navigate_like_folders_without_folder_actions() -> anyhow::Re
 
         // A group's menu: no folder actions; its search finds only its books.
         books.open_group_menu(1, Point::new(600, 600), &t);
-        let labels: Vec<_> = books.menu.as_ref().unwrap().1.items.iter().map(|(_, l)| l.clone()).collect();
+        let labels: Vec<_> = books.menu().unwrap().items.iter().map(|(_, l)| l.clone()).collect();
         assert_eq!(labels, ["Open", "Mark all finished", "Search in this group"]);
-        let item = books.menu.as_ref().unwrap().1.item_rects(&t)[2].center();
+        let item = books.menu().unwrap().item_rects(&t)[2].center();
         tap(&mut books, item, cx);
         assert_eq!(ids(&books), ["16"]);
         books.search.as_mut().unwrap().keyboard.visible = false;
@@ -3832,8 +3890,8 @@ fn library_header_row_controls_spacing_and_folder_path_sheet() -> anyhow::Result
         // Tapping the folder title/subtitle area opens the "Folder path" sheet.
         let p = books.path_rect.center();
         tap(&mut books, p, cx);
-        assert_eq!(books.details.as_ref().unwrap().content, "/books/Fiction/Nested");
-        books.details = None;
+        assert_eq!(books.details().unwrap().content, "/books/Fiction/Nested");
+        books.overlay = None;
         // Single-page folder hides the pager and expands the title's max width.
         books.navigate(Some("/books/Fiction".into()), cx);
         assert!(!books.pager.visible());
@@ -4016,7 +4074,7 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
     let nested = std::path::PathBuf::from("/books/Fiction/Nested");
     let ids = books.folder_book_ids(&nested);
     assert_eq!(ids.len(), 20);
-    let label = |books: &Books| books.menu.as_ref().unwrap().1.items[3].1.clone();
+    let label = |books: &Books| books.menu().unwrap().items[3].1.clone();
     with_cx(&t, screen, |cx| {
         // A partly finished folder offers "Mark all finished"; the book menu follows each book.
         books.mark_book(&ids[0], true, cx);
@@ -4025,16 +4083,17 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         assert!(status(&store.book(&ids[0])).starts_with("Finished · "), "Details shows the date");
         assert!(crate::stats::store::read_books(&store.root()).books[&ids[0]].finished, "and the statistics");
         books.open_menu(ids[0].clone(), Point::new(200, 600), &t);
-        assert_eq!(books.menu.as_ref().unwrap().1.items[2].1, "Mark unfinished");
+        assert_eq!(books.menu().unwrap().items[2].1, "Mark unfinished");
         books.open_menu(ids[1].clone(), Point::new(200, 600), &t);
-        assert_eq!(books.menu.as_ref().unwrap().1.items[2].1, "Mark finished");
+        assert_eq!(books.menu().unwrap().items[2].1, "Mark finished");
         books.open_folder_menu(nested.clone(), Point::new(200, 600), &t);
         assert_eq!(label(&books), "Mark all finished");
-        books.menu = None;
+        books.overlay = None;
         // Marking the folder finishes every book in it and its subfolders, and nothing else.
         books.ask_mark_folder("/books/Fiction".into(), true, cx);
-        assert!(books.confirm.is_some());
-        let request = books.confirm.take().unwrap().target;
+        assert!(books.confirm().is_some());
+        let Some(Overlay::Confirm(confirm)) = books.overlay.take() else { panic!("the confirmation is open") };
+        let request = confirm.target;
         books.delete_target(request, cx);
         assert!(books.folder_book_ids("/books/Fiction".as_ref()).iter().all(|id| store.book(id).finished));
         assert!(!store.book("20").finished, "a book outside the folder is untouched");
@@ -4046,7 +4105,7 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         );
         books.open_folder_menu(nested.clone(), Point::new(200, 600), &t);
         assert_eq!(label(&books), "Mark all unfinished");
-        books.menu = None;
+        books.overlay = None;
         // Unmarking one book turns the folder back to "Mark all finished"; positions stay.
         let before = store.book(&ids[3]).position.clone();
         store.save_book(&ids[3], &BookState { status_at: 1, rereading: true, ..store.book(&ids[3]) }).unwrap();
@@ -4056,7 +4115,7 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         assert_eq!(store.book(&ids[3]).position, before);
         books.open_folder_menu(nested.clone(), Point::new(200, 600), &t);
         assert_eq!(label(&books), "Mark all finished");
-        books.menu = None;
+        books.overlay = None;
         books.mark_books("Nested", &ids, false, cx);
         assert!(ids.iter().all(|id| !store.book(id).finished));
     });

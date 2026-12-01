@@ -292,7 +292,7 @@ impl Books {
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
         let menu = PopupMenu::open(items, anchor, area, t);
         let target = Target::Group(tile.group.clone(), tile.series.clone());
-        self.menu = Some((target, menu));
+        self.overlay = Some(Overlay::Menu(target, menu));
         self.grid.on_gesture(&Gesture::Cancel(anchor));
     }
     /// A group's menu choice; the tile is found again by where it leads.
@@ -370,7 +370,7 @@ impl Books {
         let anchor = Point::new(self.browse_rect.center().x, self.browse_rect.bottom());
         let mut menu = PopupMenu::open_with_row(items, anchor, area, t, t.mm(SORT_ROW_MM));
         menu.set_checked(Browse::ALL.iter().position(|&b| b == self.navigation.browse));
-        self.browse_menu = Some(menu);
+        self.overlay = Some(Overlay::Browse(menu));
     }
 
     /// A group's tile: its preview or the folder icon, its name below.
