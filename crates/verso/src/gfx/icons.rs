@@ -63,11 +63,13 @@ pub enum Icon {
     Power,
     /// The Top Drawer's Report tile (Lucide `triangle-alert`).
     Report,
+    /// Home's Reading stats card (Lucide `bar-chart-2`).
+    BarChart,
 }
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 46] = [
+    pub const ALL: [Icon; 47] = [
         Icon::ArrowLeft,
         Icon::ChevronLeft,
         Icon::ChevronRight,
@@ -114,6 +116,7 @@ impl Icon {
         Icon::Sort,
         Icon::Power,
         Icon::Report,
+        Icon::BarChart,
     ];
 
     fn svg(self) -> &'static str {
@@ -164,6 +167,7 @@ impl Icon {
             Icon::Sort => include_str!("../../../../assets/icons/arrow-down-up.svg"),
             Icon::Power => include_str!("../../../../assets/icons/power.svg"),
             Icon::Report => include_str!("../../../../assets/icons/triangle-alert.svg"),
+            Icon::BarChart => include_str!("../../../../assets/icons/bar-chart-2.svg"),
         }
     }
 }

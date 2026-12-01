@@ -9,7 +9,7 @@
 //! adds what grew since the last snapshot to `BookState.stats`, and updates
 //! `stats/books.json` and `stats/summary.json`. Statistics are best effort:
 //! a failed write never blocks closing a book or exiting.
-#[cfg_attr(not(test), allow(dead_code))] // Until the Reading Stats screen reads it.
+#[cfg_attr(not(test), allow(dead_code))] // Until the Calendar and Books tabs read the rest.
 pub mod aggregate;
 pub mod store;
 pub mod tracker;
@@ -47,6 +47,10 @@ impl Day {
     /// clock isn't set.
     pub fn at(unix: u64, zone: Zone) -> Option<Self> {
         (unix >= CLOCK_SET).then(|| Self::of(unix, zone(unix).unwrap_or(0)))
+    }
+    /// Today in the local time zone; None while the clock isn't set.
+    pub fn today() -> Option<Self> {
+        Self::at(crate::update::unix_now(), crate::clock::utc_offset)
     }
     /// Its local midnight as a Unix time, with `offset`.
     pub fn start(self, offset: i32) -> u64 {

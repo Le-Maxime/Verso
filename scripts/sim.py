@@ -82,10 +82,18 @@ def hold(point):
 # Positions on Home and in Library, by screen size (w, h) and dpi.
 
 def library_card_center(size, dpi):
+    """Home's Library card, the left of the two bottom cards."""
     w, h = size
     margin, target = mm(5.0, dpi), mm(9.0, dpi)
     card_h = max(target, min(mm(13.2, dpi), h // 8))
-    return w // 2, h - margin - card_h // 2
+    card_w = (w - 2 * margin - mm(3.0, dpi)) // 2
+    return margin + card_w // 2, h - margin - card_h // 2
+
+
+def stats_card_center(size, dpi):
+    """Home's Reading stats card, beside the Library card."""
+    x, y = library_card_center(size, dpi)
+    return size[0] - x, y
 
 
 def grid_cell_center(size, dpi, col, row, search=False):

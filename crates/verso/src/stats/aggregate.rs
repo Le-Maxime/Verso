@@ -220,6 +220,15 @@ impl History {
         Self { today, sessions, days, books, earliest: earliest.min(today) }
     }
 
+    pub fn today(&self) -> Day {
+        self.today
+    }
+
+    /// What `day` read, all books together.
+    pub fn totals_on(&self, day: Day) -> Totals {
+        self.days.get(&day).copied().unwrap_or_default()
+    }
+
     /// Nothing read and nothing finished.
     pub fn is_empty(&self) -> bool {
         self.sessions.is_empty() && !self.books.values().any(|r| r.finished || !r.dates.is_empty())
@@ -230,7 +239,8 @@ impl History {
         self.around(span, self.today)
     }
 
-    fn around(&self, span: Span, day: Day) -> Period {
+    /// The period of `span` holding `day`.
+    pub fn around(&self, span: Span, day: Day) -> Period {
         let year = |y: i32| (Day(days_from_civil(y, 1, 1)), Day(days_from_civil(y, 12, 31)));
         let (first, last) = match span {
             Span::Week => (day.monday(), Day(day.monday().0 + 6)),

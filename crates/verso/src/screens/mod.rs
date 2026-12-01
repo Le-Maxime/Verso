@@ -22,6 +22,7 @@ pub mod reader_menu;
 pub mod release_notes;
 pub mod settings;
 pub mod setup;
+pub mod stats;
 pub mod styled_sheet;
 pub mod text_sheet;
 pub mod top_drawer;
@@ -74,8 +75,8 @@ pub enum Action {
 
 /// What the screens were showing before the display turned, so the screens
 /// rebuilt at the new size show the same: Home or the Library folder and
-/// page (saved in `Navigation`), the open book at its saved position, the
-/// settings screens, and setup on top.
+/// page (saved in `Navigation`), the open book at its saved position,
+/// Reading Stats, the settings screens, and setup on top.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RelayoutState {
     /// The open book's id.
@@ -84,6 +85,8 @@ pub struct RelayoutState {
     pub library_open: bool,
     /// The settings screens open over the other screens, bottom first.
     pub settings: Vec<settings::SettingsScreen>,
+    /// Reading Stats was open over Home, showing this.
+    pub in_stats: Option<stats::Resume>,
     /// First-time setup was open on top, on this page.
     pub setup: Option<setup::SetupResume>,
     /// The last book generation used, so the reopened book's replies never

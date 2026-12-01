@@ -278,6 +278,11 @@ pub struct Books {
     home_divider_y: Option<i32>,
     library_card: Rect,
     library_card_press: Press,
+    /// Home's Reading stats card, beside the Library card.
+    stats_card: Rect,
+    stats_card_press: Press,
+    /// Its subtitle, from `stats/summary.json`; see `reload_stats_card`.
+    stats_subtitle: String,
     /// Where Home's message goes, and the two ways to get books under it.
     home_prompt: Rect,
     home_transfer: Button,
@@ -498,6 +503,9 @@ impl Books {
             home_divider_y: None,
             library_card: Rect::default(),
             library_card_press: Press::default(),
+            stats_card: Rect::default(),
+            stats_card_press: Press::default(),
+            stats_subtitle: String::new(),
             home_prompt: Rect::default(),
             home_transfer: Button::new("Send books over Wi-Fi", ButtonKind::Primary).with_icon(Icon::Transfer),
             home_folders: Button::new("Choose folders", ButtonKind::Secondary).with_icon(Icon::Folder),
@@ -547,6 +555,7 @@ impl Books {
             opened_touched: false,
         };
         s.pager.page = s.navigation.page();
+        s.reload_stats_card();
         let t_ref = std::time::Instant::now();
         s.refresh(t);
         let refresh_us = t_ref.elapsed().as_micros();
@@ -604,6 +613,23 @@ impl Books {
         } else {
             HomeMessage::Finding
         })
+    }
+    /// The Library subtitle where the whole one doesn't fit: books only.
+    fn library_card_fallback(&self) -> String {
+        match self.home.library_books {
+            0 => self.library_card_subtitle(),
+            books => counted(books, "book"),
+        }
+    }
+    /// Reads `stats/summary.json` again for the Reading stats card, at
+    /// startup, back on Home and on waking (today may have changed). Not
+    /// while a book is open: its writer updates the file when it goes idle,
+    /// so it is current only once the reader is dropped.
+    fn reload_stats_card(&mut self) {
+        if self.reader.is_none() {
+            let summary = crate::stats::store::read_summary(&self.store.root());
+            self.stats_subtitle = stats_subtitle(summary.as_ref(), crate::stats::Day::today());
+        }
     }
     fn home_status(&self) -> (Option<HomeMessage>, String) {
         (self.home_message(), self.library_card_subtitle())
@@ -787,6 +813,7 @@ impl Books {
         self.continue_rect = Rect::default();
         self.home_divider_y = None;
         self.library_card = Rect::default();
+        self.stats_card = Rect::default();
         let landscape = self.screen.w > self.screen.h;
         let width = self.screen.w - 2 * t.margin;
         let pager_w = Pager::compact_width(t);
@@ -875,13 +902,16 @@ impl Books {
         let narrow = self.screen.w < t.mm(100.0);
         let short = self.screen.h < t.mm(100.0);
         let card_h = t.mm(13.2).min(self.screen.h / 8).max(t.target);
-        self.library_card = Rect::new(t.margin, self.screen.bottom() - t.margin - card_h, width, card_h);
+        let cards = Rect::new(t.margin, self.screen.bottom() - t.margin - card_h, width, card_h);
+        let card_w = (width - t.mm(HOME_CARD_GAP_MM)) / 2;
+        self.library_card = Rect { w: card_w, ..cards };
+        self.stats_card = Rect { x: cards.right() - card_w, w: card_w, ..cards };
         self.folders.clear();
         self.continue_id = self.home.resume().map(|e| e.book.id.clone());
         self.home_divider_y = None;
 
         // The update notice's spot stays reserved inside the gap above the
-        // Library card (or under Recent books in landscape), so a check
+        // bottom cards (or under Recent books in landscape), so a check
         // finishing never moves anything.
         let notice_h = t.mm(8.2);
         let notice_y = self.library_card.y - t.mm(1.5) - notice_h;
@@ -902,7 +932,7 @@ impl Books {
 
         if landscape && self.continue_id.is_some() {
             // Continue reading on the left, Recent books + reserved notice on
-            // the right, Library card full-width along the bottom.
+            // the right, the Library and Reading stats cards along the bottom.
             let col_gap = t.mm(if short { 4.5 } else { 5.0 });
             let left_w = (width - col_gap) / 2;
             let right_x = t.margin + left_w + col_gap;
@@ -1989,6 +2019,8 @@ impl Books {
                 self.opened_touched = true;
             }
         }
+        // The reader is dropped, which joined its writer: the summary is current.
+        self.reload_stats_card();
         self.apply_pending(cx);
         self.refresh(cx.theme);
         self.save_navigation();
@@ -2601,8 +2633,50 @@ fn folder_title_style(t: &Theme, screen: Rect) -> TextStyle {
     if screen.w < t.mm(100.0) { t.title } else { TextStyle::new(t.pt(13.4), Weight::SemiBold, Family::Serif) }
 }
 
-/// Bottom-anchored Library card on Home: folder icon, `"Library"`, cached counts, chevron.
-fn draw_library_card(cx: &mut DrawCx, r: Rect, subtitle: &str, pressed: bool) {
+/// The gap between Home's two bottom cards.
+const HOME_CARD_GAP_MM: f32 = 3.0;
+/// A bottom card narrower than this (a 6" Kindle upright) shows its short
+/// title, a little smaller.
+const HOME_CARD_NARROW_MM: f32 = 46.0;
+
+/// Where a bottom card's icon and lines go, and its title's style.
+struct HomeCard {
+    icon: Rect,
+    title: Rect,
+    subtitle: Rect,
+    title_style: TextStyle,
+    narrow: bool,
+}
+impl HomeCard {
+    fn at(t: &Theme, r: Rect) -> Self {
+        let narrow = r.w < t.mm(HOME_CARD_NARROW_MM);
+        let size = t.mm(5.2).min(r.h - t.mm(3.0));
+        let icon = Rect::new(r.x + t.mm(2.8), r.y + (r.h - size) / 2, size, size);
+        let text_x = icon.right() + t.mm(2.4);
+        let text_w = (r.right() - t.mm(2.4) - text_x).max(0);
+        let (title_h, gap, sub_h) = (t.mm(4.8), t.mm(0.45), t.mm(3.8));
+        let y = r.y + (r.h - title_h - gap - sub_h) / 2;
+        Self {
+            icon,
+            title: Rect::new(text_x, y, text_w, title_h),
+            subtitle: Rect::new(text_x, y + title_h + gap, text_w, sub_h),
+            title_style: TextStyle::new(t.pt(if narrow { 9.2 } else { 10.0 }), Weight::SemiBold, Family::Sans),
+            narrow,
+        }
+    }
+}
+
+/// A card in Home's bottom row: icon, title and subtitle. No chevron, so two
+/// fit side by side on a 6" Kindle: a narrow card shows the short title, and
+/// a subtitle too long for the card gives way to `fallback`.
+fn draw_home_card(
+    cx: &mut DrawCx,
+    r: Rect,
+    icon: Icon,
+    (title, short): (&str, &str),
+    (subtitle, fallback): (&str, String),
+    pressed: bool,
+) {
     let t = cx.theme;
     let (fg, sub_fg) = if pressed {
         cx.canvas.fill_rounded_rect(r, t.radius, INK_FILL);
@@ -2612,24 +2686,27 @@ fn draw_library_card(cx: &mut DrawCx, r: Rect, subtitle: &str, pressed: bool) {
         cx.canvas.stroke_rounded_rect(r, t.radius, t.border as f32, INK);
         (INK, INK2)
     };
-    let icon_size = t.mm(6.1).min(r.h - t.mm(3.0));
-    let pad = t.mm(3.9);
-    let icon_rect = Rect::new(r.x + pad, r.y + (r.h - icon_size) / 2, icon_size, icon_size);
-    cx.icon(Icon::Folder, icon_rect, icon_size, fg);
-    let chevron_size = t.mm(4.7).min(icon_size);
-    let chevron_pad = t.mm(2.8);
-    let chevron_rect =
-        Rect::new(r.right() - chevron_pad - chevron_size, r.y + (r.h - chevron_size) / 2, chevron_size, chevron_size);
-    cx.icon(Icon::ChevronRight, chevron_rect, chevron_size, fg);
-    let text_x = icon_rect.right() + t.mm(2.9);
-    let text_w = (chevron_rect.x - text_x - t.mm(2.0)).max(0);
-    let title_style = TextStyle::new(t.pt(10.5), Weight::SemiBold, Family::Sans).gray(fg);
-    let title_h = t.mm(4.8);
-    let sub_h = t.mm(3.8);
-    let gap = t.mm(0.4);
-    let block_y = r.y + (r.h - title_h - gap - sub_h) / 2;
-    cx.line("Library", title_style, Rect::new(text_x, block_y, text_w, title_h), HAlign::Left);
-    cx.line(subtitle, t.small.gray(sub_fg), Rect::new(text_x, block_y + title_h + gap, text_w, sub_h), HAlign::Left);
+    let card = HomeCard::at(t, r);
+    cx.icon(icon, card.icon, card.icon.w, fg);
+    cx.line(if card.narrow { short } else { title }, card.title_style.gray(fg), card.title, HAlign::Left);
+    let fits = cx.text.width(subtitle, t.small) <= card.subtitle.w as f32;
+    cx.line(if fits { subtitle } else { &fallback }, t.small.gray(sub_fg), card.subtitle, HAlign::Left);
+}
+
+/// The Reading stats card's subtitle as of `today`: today's time, else this
+/// week's. A summary from an earlier day or week counts for nothing there.
+fn stats_subtitle(summary: Option<&crate::stats::store::StatsSummary>, today: Option<crate::stats::Day>) -> String {
+    use crate::screens::stats::short_duration;
+    use crate::stats::Day;
+    let Some(summary) = summary else { return "No reading yet".into() };
+    let on = |date: &str, day: Option<Day>| day.is_some() && Day::parse(date) == day;
+    if on(&summary.date, today) && summary.today_secs >= 60 {
+        format!("{} today", short_duration(summary.today_secs))
+    } else if on(&summary.week_start, today.map(Day::monday)) && summary.week_secs >= 60 {
+        format!("{} this week", short_duration(summary.week_secs))
+    } else {
+        "None this week".into()
+    }
 }
 
 /// Smart folder/book count omitting zero parts:
@@ -2892,7 +2969,7 @@ impl Books {
     fn normal_visual_state(
         &self,
     ) -> (
-        [bool; 17],
+        [bool; 18],
         Option<(bool, usize, bool, bool, bool, bool, bool)>,
         Option<(bool, bool, bool, bool, bool)>,
         (usize, usize, bool, bool, bool),
@@ -2912,6 +2989,7 @@ impl Books {
                 self.back.is_pressed(),
                 self.notice_press.is_down(),
                 self.library_card_press.is_down(),
+                self.stats_card_press.is_down(),
                 self.continue_press.is_down(),
                 self.home_transfer.is_pressed(),
                 self.home_folders.is_pressed(),
@@ -3040,6 +3118,14 @@ impl Books {
             self.open_library(cx);
             self.apply_pending(cx);
             return Action::None;
+        }
+        if self.is_home()
+            && self.selection.is_none()
+            && let Some(PressEvent::Tap) = self.stats_card_press.on_gesture(g, self.stats_card)
+        {
+            self.flush_navigation();
+            let stats = crate::screens::stats::StatsScreen::new(cx.theme, self.screen, self.store.clone());
+            return Action::Push(Box::new(stats));
         }
         let no_books = self.is_home() && self.selection.is_none() && self.home_message() == Some(HomeMessage::NoBooks);
         self.home_transfer.enabled = no_books;
@@ -3618,7 +3704,12 @@ impl Screen for Books {
                     draw_notice(cx, offer, self.notice_rect, self.notice_press.is_down());
                 }
             }
-            draw_library_card(cx, self.library_card, &status.1, self.library_card_press.is_down());
+            let library = (status.1.as_str(), self.library_card_fallback());
+            let pressed = self.library_card_press.is_down();
+            draw_home_card(cx, self.library_card, Icon::Folder, ("Library", "Library"), library, pressed);
+            let stats = (self.stats_subtitle.as_str(), self.stats_subtitle.clone());
+            let pressed = self.stats_card_press.is_down();
+            draw_home_card(cx, self.stats_card, Icon::BarChart, ("Reading stats", "Stats"), stats, pressed);
             self.drawn_home = Some(status);
         }
         if let Some(search) = &self.search {
@@ -4072,6 +4163,7 @@ impl Screen for Books {
     /// states, and leave a book whose file the transfer deleted.
     fn on_return(&mut self, cx: &mut EventCx) {
         self.reload_bulk_states(cx);
+        self.reload_stats_card();
         let Some(reader) = &mut self.reader else { return };
         if self.reader_path.as_ref().is_none_or(|path| path.exists()) {
             return;
@@ -4216,6 +4308,8 @@ impl Screen for Books {
     fn on_wake(&mut self, now: std::time::Instant) {
         // Waking is usually for reading: wait for the idle delay again.
         self.last_input = now;
+        // A new day or week since the card was drawn.
+        self.reload_stats_card();
     }
     fn set_dark(&mut self, dark: bool, cx: &mut EventCx) {
         self.worker.set_dark(dark);
@@ -4290,6 +4384,9 @@ fn relayout_stack_from(
     // The KOReader import leaves out the book open under Settings.
     let open = books.open_book_id().map(str::to_owned);
     let mut screens: Vec<Box<dyn Screen>> = vec![Box::new(books)];
+    if let Some(stats) = &state.in_stats {
+        screens.push(Box::new(crate::screens::stats::StatsScreen::resume(t, screen, store.clone(), stats)));
+    }
     let env = crate::screens::settings::Env { store: store.clone(), waker: waker.clone(), open_book: open.clone() };
     screens.extend(crate::screens::settings::rebuild(&state.settings, t, screen, &env));
     if let Some(setup) = &state.setup {
@@ -4795,6 +4892,7 @@ mod tests {
                 open_book: Some(id.clone()),
                 library_open: true,
                 settings: Vec::new(),
+                in_stats: None,
                 setup: None,
                 book_generation: 1
             }
@@ -7856,6 +7954,75 @@ mod tests {
     }
 
     #[test]
+    fn home_bottom_cards_fit_their_text_and_reading_stats_opens() -> anyhow::Result<()> {
+        let (store, root) = collection_fixture("home-cards")?;
+        let mut text = crate::gfx::TextRenderer::new();
+        for (w, h, dpi) in crate::ui::fit::SCREENS {
+            let t = Theme::for_dpi(dpi);
+            let screen = Rect::new(0, 0, w, h);
+            let mut books =
+                Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+            // Where the cards go: books_layout_fits_six_screens.
+            let stats = books.stats_card;
+            let card = HomeCard::at(&t, stats);
+            assert_eq!(card.narrow, (w, h) == (600, 800), "only a 6\" Kindle upright shortens the title");
+            for title in [if card.narrow { "Stats" } else { "Reading stats" }, "Library"] {
+                assert!(text.width(title, card.title_style) <= card.title.w as f32, "{title} at {w}x{h}");
+            }
+            for subtitle in ["38 min today", "12h 45m this week", "No reading yet", "None this week", "345 books"] {
+                assert!(text.width(subtitle, t.small) <= card.subtitle.w as f32, "{subtitle} at {w}x{h}");
+            }
+            // Tapping the card opens Reading Stats.
+            let mut pushed = false;
+            with_cx(&t, screen, |cx| {
+                books.on_gesture(Gesture::Down(stats.center()), cx);
+                pushed = matches!(books.on_gesture(Gesture::Tap(stats.center()), cx), Action::Push(_));
+            });
+            assert!(pushed, "{w}x{h}");
+        }
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking() -> anyhow::Result<()> {
+        use crate::stats::{Day, store::StatsSummary};
+        let summary = StatsSummary {
+            version: 1,
+            date: "2026-12-01".into(),
+            today_secs: 38 * 60,
+            week_start: "2026-11-30".into(),
+            week_secs: 250 * 60,
+        };
+        let on = |date: &str| stats_subtitle(Some(&summary), Day::parse(date));
+        assert_eq!(on("2026-12-01"), "38 min today");
+        assert_eq!(on("2026-12-02"), "4h 10m this week", "a new day");
+        assert_eq!(on("2026-12-07"), "None this week", "a new week");
+        assert_eq!(stats_subtitle(None, Day::parse("2026-12-01")), "No reading yet");
+        let (store, root) = collection_fixture("stats-card")?;
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1272, 1696);
+        let mut books =
+            Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+        assert_eq!(books.stats_subtitle, "No reading yet");
+        let today = Day::today().unwrap();
+        let written = StatsSummary {
+            date: today.to_string(),
+            week_start: today.monday().to_string(),
+            today_secs: 45 * 60,
+            week_secs: 45 * 60,
+            ..summary
+        };
+        std::fs::create_dir_all(crate::stats::store::dir(&root))?;
+        crate::store::atomic(&crate::stats::store::dir(&root).join("summary.json"), &written)?;
+        books.on_wake(std::time::Instant::now());
+        assert_eq!(books.stats_subtitle, "45 min today");
+        drop(books);
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
     fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
         let (store, root) = collection_fixture("home-states")?;
         let t = Theme::for_dpi(300);
@@ -8032,10 +8199,13 @@ mod tests {
             assert!(books.home_action.rect().right() <= books.battery_rect.x, "{w}x{h}");
             assert!(books.exit.rect().right() <= screen.right(), "{w}x{h}");
 
-            // Home: Continue, Recent books, the notice and the Library card in bounds.
+            // Home: Continue, Recent books, the notice and the two bottom cards in bounds.
             assert!(books.continue_rect.y >= t.top_bar, "{w}x{h}");
             assert!(books.continue_rect.bottom() <= books.library_card.y, "{w}x{h}");
-            assert!(books.library_card.x == t.margin && books.library_card.right() == w - t.margin, "{w}x{h}");
+            let (library, stats) = (books.library_card, books.stats_card);
+            assert!(library.x == t.margin && stats.right() == w - t.margin, "{w}x{h}");
+            assert_eq!((library.y, library.w, library.h), (stats.y, stats.w, stats.h), "{w}x{h}");
+            assert!((stats.x - library.right() - t.mm(HOME_CARD_GAP_MM)).abs() <= 1, "{w}x{h}");
             assert!(books.library_card.bottom() == h - t.margin, "{w}x{h}");
             assert!(books.notice_rect.bottom() < books.library_card.y, "{w}x{h}");
             assert!(books.grid.rect().bottom() < books.notice_rect.y, "{w}x{h}");
