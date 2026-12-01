@@ -1204,7 +1204,10 @@ int verso_cre_hyphenate(const char *lang, const char *word, char *buf, int len) 
         for (int i = 0; i < n; i++)
             widths[i] = (lUInt16)(i + 1);
         std::vector<lUInt8> flags(n, 0);
-        HyphMethod *method = TextLangMan::getTextLangCfg(Utf8ToUnicode(lang), true)->getHyphMethod();
+        // Use the language's pattern method directly; getHyphMethod() respects
+        // the global TextLangMan hyphenation toggle that verso_cre_typography
+        // flips per document.
+        HyphMethod *method = TextLangMan::getTextLangCfg(Utf8ToUnicode(lang), true)->getDefaultHyphMethod();
         method->hyphenate(w.c_str(), n, widths.data(), flags.data(), 0, 0xFFFF, 1);
         lString32 out;
         for (int i = 0; i < n; i++) {
