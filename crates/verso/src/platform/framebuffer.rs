@@ -6,7 +6,7 @@
 //! in the panel's channel order (`RGBA`/`RGB32` or `BGRA`/`BGR32`).
 
 use crate::geom::Rect;
-use crate::gfx::{Canvas, ColorMode, RotateScratch};
+use crate::gfx::{Canvas, RotateScratch};
 use crate::platform::{FrameCheck, Orientation};
 
 /// Panel rows `Writer::check` compares: enough to notice a status bar.
@@ -94,17 +94,13 @@ impl Layout {
 
 pub struct Writer {
     layout: Layout,
-    /// 32-bit landscape only: the turned frame in cached RAM, so channel
-    /// swizzling never reads back from mmap'd `/dev/fb0`. Allocated with
-    /// the first landscape frame; portrait writes straight from the canvas.
-    shadow: Vec<u8>,
     /// The landscape transpose's bands, kept between frames.
     scratch: RotateScratch,
 }
 
 impl Writer {
     pub fn new(layout: Layout) -> Self {
-        Self { layout, shadow: Vec::new(), scratch: RotateScratch::default() }
+        Self { layout, scratch: RotateScratch::default() }
     }
 
     pub fn inverted(&self) -> bool {
@@ -132,45 +128,12 @@ impl Writer {
                 canvas.copy_gray_oriented(rect, orientation, dst, l.stride, &mut self.scratch, flip)?
             }
             Format::Rgba32 | Format::Bgra32 => {
-                let pixel = Pixel {
-                    swap_rb: l.format == Format::Bgra32,
-                    invert: if flip { 0xff } else { 0 },
-                    reverse: orientation.is_flipped(),
-                };
+                // Rows of whole pixels: FBInk's 32-bit line length is
+                // `xres_virtual * 4`.
+                debug_assert_eq!(l.stride % 4, 0, "a 32-bit row isn't whole pixels");
                 let dst = &mut fb[l.offset()..];
-                if orientation.is_landscape() {
-                    let w = l.width as usize;
-                    if self.shadow.is_empty() {
-                        self.shadow = vec![255; w * l.height as usize * 4];
-                    }
-                    let r =
-                        canvas.copy_rgba_oriented(rect, orientation, &mut self.shadow, w, &mut self.scratch, false)?;
-                    let (x0, len) = (r.x as usize * 4, r.w as usize * 4);
-                    let pixel = Pixel { reverse: false, ..pixel };
-                    for y in r.y as usize..r.bottom() as usize {
-                        pixel.rgba(&mut dst[y * l.stride + x0..][..len], &self.shadow[y * w * 4 + x0..][..len]);
-                    }
-                    r
-                } else {
-                    // Portrait and upside down: each canvas row is a panel
-                    // row, read backwards when flipped.
-                    let c = rect.intersect(&canvas.bounds())?;
-                    let (cw, ch) = (canvas.width() as usize, canvas.height() as usize);
-                    let r = orientation.canvas_to_panel(c, cw as i32, ch as i32);
-                    let (cx, px, w) = (c.x as usize, r.x as usize, c.w as usize);
-                    let gray = canvas.mode() == ColorMode::Gray8;
-                    let src = canvas.raw();
-                    for y in c.y as usize..c.bottom() as usize {
-                        let row = if pixel.reverse { ch - 1 - y } else { y };
-                        let out = &mut dst[row * l.stride + px * 4..][..w * 4];
-                        if gray {
-                            pixel.gray(out, &src[y * cw + cx..][..w]);
-                        } else {
-                            pixel.rgba(out, &src[(y * cw + cx) * 4..][..w * 4]);
-                        }
-                    }
-                    r
-                }
+                let swap_rb = l.format == Format::Bgra32;
+                canvas.copy_rgba_oriented(rect, orientation, dst, l.stride / 4, &mut self.scratch, flip, swap_rb)?
             }
         };
         Some(Rect::new(r.x + l.origin.0 as i32, r.y + l.origin.1 as i32, r.w, r.h))
@@ -197,62 +160,6 @@ impl Writer {
             }
         }
         check
-    }
-}
-
-/// How a 32-bit panel wants its pixels: channel order, inversion, and
-/// whether a row is read backwards (upside down).
-#[derive(Clone, Copy)]
-struct Pixel {
-    swap_rb: bool,
-    invert: u8,
-    reverse: bool,
-}
-
-impl Pixel {
-    /// One row of RGBA pixels into the panel row `out`, which is only
-    /// written, never read.
-    fn rgba(self, out: &mut [u8], src: &[u8]) {
-        let (out, src) = (out.as_chunks_mut::<4>().0, src.as_chunks::<4>().0);
-        if self.reverse {
-            self.rgba_from(out, src.iter().rev());
-        } else if !self.swap_rb && self.invert == 0 {
-            out.copy_from_slice(src);
-        } else {
-            self.rgba_from(out, src.iter());
-        }
-    }
-
-    #[inline(always)]
-    fn rgba_from<'a>(self, out: &mut [[u8; 4]], src: impl Iterator<Item = &'a [u8; 4]>) {
-        let i = self.invert;
-        if self.swap_rb {
-            for (o, s) in out.iter_mut().zip(src) {
-                *o = [s[2] ^ i, s[1] ^ i, s[0] ^ i, 0xff];
-            }
-        } else {
-            for (o, s) in out.iter_mut().zip(src) {
-                *o = [s[0] ^ i, s[1] ^ i, s[2] ^ i, 0xff];
-            }
-        }
-    }
-
-    /// One row of gray pixels into the panel row `out`.
-    fn gray(self, out: &mut [u8], src: &[u8]) {
-        let out = out.as_chunks_mut::<4>().0;
-        let px = |g: u8| {
-            let g = g ^ self.invert;
-            [g, g, g, 0xff]
-        };
-        if self.reverse {
-            for (o, &g) in out.iter_mut().zip(src.iter().rev()) {
-                *o = px(g);
-            }
-        } else {
-            for (o, &g) in out.iter_mut().zip(src) {
-                *o = px(g);
-            }
-        }
     }
 }
 
@@ -284,8 +191,8 @@ mod tests {
     }
 
     fn layout(format: Format, origin: (u32, u32), inverted: bool) -> Layout {
-        // Two spare bytes at the end of every row, like a padded stride.
-        let stride = (origin.0 + W) as usize * format.bytes() + 2;
+        // Two spare pixels at the end of every row, like a padded stride.
+        let stride = (origin.0 + W + 2) as usize * format.bytes();
         Layout { format, stride, origin, width: W, height: H, inverted }
     }
 

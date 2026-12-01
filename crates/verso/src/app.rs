@@ -1924,7 +1924,7 @@ mod tests {
                             app.canvas.copy_gray_oriented(bounds, orientation, &mut out, 600, scratch, invert)
                         }
                         crate::gfx::ColorMode::Color32 => {
-                            app.canvas.copy_rgba_oriented(bounds, orientation, &mut out, 600, scratch, invert)
+                            app.canvas.copy_rgba_oriented(bounds, orientation, &mut out, 600, scratch, invert, false)
                         }
                     };
                     out
