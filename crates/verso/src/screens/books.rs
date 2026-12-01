@@ -315,8 +315,8 @@ pub struct Books {
     working: bool,
     /// The folders of the last finished scan (`LibraryWorker::scanned`).
     scanned: Option<Vec<PathBuf>>,
-    /// User tapped Refresh; toast once the scan completes.
-    manual_rescan: bool,
+    /// The manual rescan whose finished pass toasts, by [`library::worker::Status::rescan`].
+    manual_rescan: Option<u64>,
     errors: Vec<String>,
     thumbnails: Thumbnails,
     reader: Option<Reader>,
@@ -529,7 +529,7 @@ impl Books {
             scanning: true,
             working: true,
             scanned: None,
-            manual_rescan: false,
+            manual_rescan: None,
             errors: Vec::new(),
             thumbnails,
             reader: None,
@@ -3119,14 +3119,12 @@ impl Books {
             return Action::Pop;
         }
         if self.selection.is_none() && self.rescan_action.on_gesture(g) {
-            // Drop any unconsumed completion from an earlier pass so the
-            // completion toast waits for this manual rescan.
-            let _ = self.library.take_status();
+            // The completion toast waits for this rescan's pass, not one
+            // that ends meanwhile.
             self.errors.clear();
-            self.library.rescan();
+            self.manual_rescan = Some(self.library.rescan());
             self.scanning = true;
             self.working = true;
-            self.manual_rescan = true;
             return Action::None;
         }
         if !self.is_home() && self.search.is_none() && self.selection.is_none() && self.home_action.on_gesture(g) {
@@ -4256,9 +4254,11 @@ impl Screen for Books {
         // Status only redraws when the displayed scanning label actually changes.
         if let Some(status) = status {
             let was_scanning = self.scanning;
-            self.scanning = status.scanning;
-            self.working = status.working;
-            if self.reader.is_none() && was_scanning != status.scanning && !self.is_home() && self.search.is_none() {
+            // An earlier pass ending doesn't end the asked rescan.
+            let asked = self.manual_rescan.filter(|&asked| status.rescan < asked);
+            self.scanning = status.scanning || asked.is_some();
+            self.working = status.working || asked.is_some();
+            if self.reader.is_none() && was_scanning != self.scanning && !self.is_home() && self.search.is_none() {
                 cx.redraw();
             }
             for error in &status.errors {
@@ -4267,8 +4267,8 @@ impl Screen for Books {
                     cx.toast(error.clone(), None);
                 }
             }
-            if was_scanning && !status.scanning && self.manual_rescan {
-                self.manual_rescan = false;
+            if was_scanning && !self.scanning && self.manual_rescan.is_some() {
+                self.manual_rescan = None;
                 if status.errors.is_empty() {
                     cx.toast("Library updated", None);
                 }
@@ -7904,9 +7904,25 @@ mod tests {
         let toasts = wait_while(&mut books, &t, screen, |b| b.scanning || b.working);
         assert!(toasts.is_empty(), "startup scan never toasts: {toasts:?}");
         // Tapping Refresh triggers a rescan and toasts once it finishes.
+        // An earlier pass ending meanwhile (held here) doesn't count.
+        books.library.pause(true);
         let btn = books.rescan_action.rect().center();
         with_cx(&t, screen, |cx| tap(&mut books, btn, cx));
-        assert!(books.manual_rescan && books.scanning);
+        let asked = books.manual_rescan.expect("a rescan was asked");
+        assert!(books.scanning);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        books.library.post_status(crate::library::worker::Status {
+            scanning: false,
+            working: false,
+            errors: Vec::new(),
+            rescan: asked - 1,
+        });
+        with_cx(&t, screen, |cx| {
+            books.on_background(cx);
+            assert!(cx.toast.is_none(), "an earlier pass doesn't announce the rescan");
+        });
+        assert!(books.scanning && books.manual_rescan.is_some());
+        books.library.pause(false);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let mut toasted = None;
         while toasted.is_none() && std::time::Instant::now() < deadline {
@@ -7919,7 +7935,7 @@ mod tests {
             });
         }
         assert_eq!(toasted.as_deref(), Some("Library updated"));
-        assert!(!books.manual_rescan);
+        assert!(books.manual_rescan.is_none());
         drop(books);
         std::fs::remove_dir_all(root)?;
         Ok(())

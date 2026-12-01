@@ -26,11 +26,14 @@ pub struct Status {
     pub scanning: bool,
     pub working: bool,
     pub errors: Vec<String>,
+    /// The newest [`Worker::rescan`] the current or last pass covers: a pass
+    /// that ends before an asked rescan starts doesn't announce it.
+    pub rescan: u64,
 }
 impl Default for Status {
     /// Matches the UI's initial state: a launch always starts with a pass.
     fn default() -> Self {
-        Self { scanning: true, working: true, errors: Vec::new() }
+        Self { scanning: true, working: true, errors: Vec::new(), rescan: 0 }
     }
 }
 /// A changed library index. `partial` marks a scan checkpoint whose metadata or
@@ -106,6 +109,8 @@ pub struct WarmResult {
 struct Shared {
     stop: bool,
     requested: bool,
+    /// Counts [`Worker::rescan`] calls; see [`Status::rescan`].
+    rescans: u64,
     retry: bool,
     paused: bool,
     /// Number of active [`CoverPause`] guards (e.g. Wi-Fi transfer or KOReader import).
@@ -360,7 +365,7 @@ impl Background {
         covers::sweep_temps(&self.store);
         self.tile_sizes = covers::tile_sizes(&self.store);
         loop {
-            let (retry, scan, home, run_covers, repairs, run_sleep) = {
+            let (retry, rescans, scan, home, run_covers, repairs, run_sleep) = {
                 let mut state = self.channel.lock();
                 while !state.stop
                     && !state.requested
@@ -383,6 +388,7 @@ impl Background {
                 // With the folders: a request made once the lock is released
                 // belongs to the next pass, which takes its folders too.
                 let requested = std::mem::take(&mut state.requested);
+                let rescans = state.rescans;
                 let retry = std::mem::take(&mut state.retry);
                 if let Some(roots) = state.roots.take()
                     && roots != self.roots
@@ -404,12 +410,13 @@ impl Background {
                 let run_covers = !scan && covers_ok && std::mem::take(&mut self.covers_needed);
                 let repairs = !scan && !run_covers && covers_ok && !state.repairs.is_empty();
                 let run_sleep = !scan && !run_covers && !repairs && covers_ok && std::mem::take(&mut self.sleep_needed);
-                (retry, scan, std::mem::take(&mut state.home_requested), run_covers, repairs, run_sleep)
+                (retry, rescans, scan, std::mem::take(&mut state.home_requested), run_covers, repairs, run_sleep)
             };
             if home {
                 self.rebuild_home();
             }
             if scan {
+                self.status.rescan = rescans;
                 if !self.pass(retry) {
                     break;
                 }
@@ -861,7 +868,7 @@ impl Background {
         if self.status.scanning == scanning && self.status.working == working && self.status.errors == errors {
             return;
         }
-        self.status = Status { scanning, working, errors: errors.to_vec() };
+        self.status = Status { scanning, working, errors: errors.to_vec(), rescan: self.status.rescan };
         self.channel.status(self.status.clone());
     }
 
@@ -1277,11 +1284,14 @@ impl Worker {
         state.drawn_sizes.extend(sizes);
         self.inner.shared.wake.notify_all();
     }
-    pub fn rescan(&self) {
+    /// Returns the number its pass's [`Status::rescan`] reaches.
+    pub fn rescan(&self) -> u64 {
         let mut state = self.state();
         state.requested = true;
         state.retry = true;
+        state.rescans += 1;
         self.inner.shared.wake.notify_all();
+        state.rescans
     }
     /// Scan a new folder list. A running pass stops at its next cover or
     /// identity check; books outside the new folders become unavailable but
@@ -1324,6 +1334,11 @@ impl Worker {
     #[cfg(test)]
     pub fn post_home(&self, summary: Summary, revision: u64) {
         self.state().latest_home = Some((summary, revision));
+    }
+    /// Leaves `status` for the UI, as a pass does.
+    #[cfg(test)]
+    pub fn post_status(&self, status: Status) {
+        self.state().status = Some(status);
     }
     /// Marks `opened.json` changed for the UI, as a rebuild does.
     #[cfg(test)]
