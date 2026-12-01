@@ -459,6 +459,11 @@ impl Background {
         // queued index edits even when shutdown interrupted the current pass.
         let changes = std::mem::take(&mut self.channel.lock().changes);
         self.change_paths(&changes);
+        // Covers and fingerprints since the last checkpoint are done: keep them
+        // rather than redo up to `SAVE_EVERY` of them next launch.
+        let mut errors = Vec::new();
+        self.save(&mut errors, "library");
+        errors.iter().for_each(|e| log::warn!("{e}"));
         self.channel.notify_applied();
     }
 
