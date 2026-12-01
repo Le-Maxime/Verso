@@ -221,6 +221,8 @@ impl TextRenderer {
 
     /// Split at shaped line boundaries, including empty paragraph lines.
     /// Shape at most 16 KiB at once, keeping long dictionary entries bounded.
+    /// A piece's last, partial page is shaped again with the next piece, so
+    /// the cut between pieces doesn't end a page early.
     pub fn pages(&mut self, source: &str, style: TextStyle, width: i32, height: i32) -> Vec<String> {
         let lines = (height as f32 / style.line_height()).floor().max(1.0) as usize;
         let mut pages = Vec::new();
@@ -235,6 +237,10 @@ impl TextRenderer {
                 && space > end / 2
             {
                 end = space + remaining[space..].chars().next().unwrap().len_utf8();
+                // One CRLF is one break: never cut between its two bytes.
+                if remaining[..end].ends_with('\r') && remaining[end..].starts_with('\n') {
+                    end += 1;
+                }
             }
             let text = &remaining[..end];
             let buffer = self.shape(text, style, Some(width.max(1) as f32), 0, HAlign::Left);
@@ -248,6 +254,10 @@ impl TextRenderer {
                         start = boundary;
                     }
                 }
+            }
+            if end < remaining.len() && start > 0 {
+                remaining = &remaining[start..];
+                continue;
             }
             if start < text.len() {
                 pages.push(text[start..].to_owned());
@@ -586,6 +596,13 @@ mod tests {
             let pages = renderer.pages(&text, STYLE, 300, 250);
             assert_eq!(pages.concat(), text);
             assert!(pages.len() > 1);
+            if text.starts_with("word ") {
+                // Only the last page is short, not the ones ending a 16 KiB piece.
+                let full = renderer.measure(pages[0].trim_end(), STYLE, Some(300.0)).1;
+                for page in &pages[..pages.len() - 1] {
+                    assert_eq!(renderer.measure(page.trim_end(), STYLE, Some(300.0)).1, full);
+                }
+            }
             for page in pages {
                 let height = renderer.measure(page.trim_end(), STYLE, Some(300.0)).1;
                 assert!(height <= 250.0, "page exceeds its area: {height}: {page:?}");
