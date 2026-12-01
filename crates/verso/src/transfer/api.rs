@@ -426,6 +426,20 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_doesnt_wait_for_the_body() {
+        let c = client();
+        let mut stream = TcpStream::connect(c.server.addr()).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        // Signed out, with a body that never comes.
+        let head =
+            "PUT /api/books HTTP/1.1\r\nHost: verso.local\r\nX-Verso-Request: 1\r\nContent-Length: 60000\r\n\r\n";
+        stream.write_all(head.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 401"), "{response}");
+    }
+
+    #[test]
     fn throttles_logins_and_changes_the_code() {
         let c = client();
         assert_eq!(login(&c, "0000").0, 401);

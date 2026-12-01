@@ -308,8 +308,11 @@ fn serve(stream: TcpStream, client: IpAddr, shared: &Shared, handler: &dyn Handl
         log::debug!("web app: {:?} {} → {}", request.method, request.path, response.status);
         let received = request.content_length - body.remaining();
         let failure = body.failure().map(str::to_owned);
-        // An unread body is dropped if it's small; a broken one ends the connection.
-        let finished = !body.failed() && (body.remaining() == 0 || body.skip(DRAIN).unwrap_or(false));
+        // An unread body is dropped if it's small; a broken one ends the
+        // connection. So does one refused unread (signed out, forbidden, too
+        // large): a client that isn't signed in can't keep it by sending slowly.
+        let drain = !matches!(response.status, 401 | 403 | 413);
+        let finished = !body.failed() && (body.remaining() == 0 || drain && body.skip(DRAIN).unwrap_or(false));
         let broken = body.failed();
         let keep_alive = request.keep_alive && finished && !shared.cancelled();
         let sending = response.body.len();
@@ -625,6 +628,25 @@ mod tests {
         let (status, _) = response(&mut c);
         assert_eq!(status, 400);
         assert!(closed(&mut c));
+        assert!(!handler.dir.join("upload.part").exists());
+    }
+
+    #[test]
+    fn a_client_that_sends_a_byte_now_and_then_is_given_up() {
+        let stall = Duration::from_millis(500);
+        let (server, handler, _dir) = server(Timeouts { keep_alive: KEEP_ALIVE, stall });
+        let mut c = connect(&server);
+        c.write_all(b"PUT /upload HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n").unwrap();
+        let started = Instant::now();
+        // Never quiet for a whole STALL, but far below the minimum rate.
+        while c.write_all(b"a").is_ok() && started.elapsed() < Duration::from_secs(5) {
+            c.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+            let mut byte = [0];
+            if c.read(&mut byte).is_ok_and(|n| n > 0) {
+                break;
+            }
+        }
+        assert!(started.elapsed() < Duration::from_secs(3), "held for {:?}", started.elapsed());
         assert!(!handler.dir.join("upload.part").exists());
     }
 

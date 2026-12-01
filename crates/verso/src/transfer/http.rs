@@ -20,6 +20,10 @@ pub const SOCKET_TIMEOUT: Duration = Duration::from_secs(1);
 pub const STALL: Duration = Duration::from_secs(30);
 /// A request head must arrive this soon after its first byte.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
+/// After its first STALL, a body must keep arriving at this average rate
+/// (bytes a second), so a client can't hold a connection with a byte now
+/// and then.
+const MIN_BODY_RATE: f64 = 1024.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
@@ -338,7 +342,14 @@ impl Conn {
     /// client waits for `100 Continue`, which is sent when the body is first
     /// read, so a request refused without reading it never invites the body.
     pub fn body(&mut self, length: u64, expect_continue: bool) -> Body<'_> {
-        Body { conn: self, remaining: length, failure: None, expect_continue: expect_continue && length > 0 }
+        Body {
+            conn: self,
+            remaining: length,
+            failure: None,
+            expect_continue: expect_continue && length > 0,
+            started: None,
+            read: 0,
+        }
     }
 
     /// Writes all of `data`, waiting through timeouts while the client
@@ -450,6 +461,9 @@ pub struct Body<'a> {
     failure: Option<String>,
     /// The client waits for `100 Continue` before sending the body.
     expect_continue: bool,
+    /// When the body was first read, and how much of it has been since.
+    started: Option<Instant>,
+    read: u64,
 }
 
 impl Body<'_> {
@@ -504,9 +518,17 @@ impl Read for Body<'_> {
         }
         if conn.start == conn.end {
             (conn.start, conn.end) = (0, 0);
-            let read = match conn.fill(Instant::now() + conn.stall) {
-                Ok(0) => Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the client closed mid-request")),
-                other => other,
+            let now = Instant::now();
+            let started = *self.started.get_or_insert(now);
+            let earned = Duration::from_secs_f64(self.read as f64 / MIN_BODY_RATE);
+            let deadline = (now + conn.stall).min(started + conn.stall + earned);
+            let read = if now >= deadline {
+                Err(io::Error::new(io::ErrorKind::TimedOut, "the client sends too slowly"))
+            } else {
+                match conn.fill(deadline) {
+                    Ok(0) => Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the client closed mid-request")),
+                    other => other,
+                }
             };
             match read {
                 Ok(n) => conn.end = n,
@@ -520,6 +542,7 @@ impl Read for Body<'_> {
         out[..n].copy_from_slice(&conn.buf[conn.start..conn.start + n]);
         conn.start += n;
         self.remaining -= n as u64;
+        self.read += n as u64;
         Ok(n)
     }
 }
