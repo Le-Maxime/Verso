@@ -371,26 +371,12 @@ impl Recorder {
         for sitting in sittings {
             let applied = self.applied.get(&sitting.key).copied().unwrap_or_default();
             let grew = sitting.totals.minus(applied.state.unwrap_or_default());
-            stats.read_secs += grew.secs;
-            stats.read_pages += grew.pages;
-            stats.read_chars += grew.chars;
-            stats.timed_secs += grew.timed_secs;
-            if applied.state.is_some() {
-                continue;
-            }
-            if !applied.merged {
+            // A sitting saved there before already counted its session and day.
+            let first = applied.state.is_none();
+            if first && !applied.merged {
                 stats.sessions += 1;
             }
-            if let Some(dated) = sitting.dated {
-                if stats.first_read == 0 || dated.start < stats.first_read {
-                    stats.first_read = dated.start;
-                    stats.first_read_day = dated.day.to_string();
-                }
-                if Day::parse(&stats.last_read_day).is_none_or(|last| dated.day > last) {
-                    stats.days_read += 1;
-                    stats.last_read_day = dated.day.to_string();
-                }
-            }
+            stats.apply_sitting(grew, sitting.dated.filter(|_| first));
         }
     }
 

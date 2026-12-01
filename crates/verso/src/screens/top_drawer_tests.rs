@@ -2,7 +2,7 @@ use super::*;
 use crate::geom::Point;
 use crate::gfx::Canvas;
 use crate::gfx::{IconRenderer, TextRenderer};
-use crate::store::LEGACY_DRAWER_TILES;
+use crate::store::{LEGACY_DRAWER_TILES, Store};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const ALL_TILES: [Tile; 11] = [
@@ -937,9 +937,9 @@ fn claimed_hostname_is_remembered() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let store = Store::at(dir.path().to_path_buf());
     let before = store.settings().hostname;
-    remember_hostname(&store, &status(true, false));
+    store.remember_hostname(status(true, false).hostname.as_deref());
     assert_eq!(store.settings().hostname, before, "no name yet: nothing saved");
-    remember_hostname(&store, &status(true, true));
+    store.remember_hostname(status(true, true).hostname.as_deref());
     assert_eq!(store.settings().hostname, "verso-2");
     Ok(())
 }

@@ -175,21 +175,26 @@ impl BookStats {
     pub fn with(&self, sittings: &[Sitting]) -> BookStats {
         let mut stats = self.clone();
         for sitting in sittings {
-            let totals = stats.totals().plus(sitting.totals);
-            (stats.read_secs, stats.read_pages, stats.read_chars, stats.timed_secs) =
-                (totals.secs, totals.pages, totals.chars, totals.timed_secs);
-            if let Some(dated) = sitting.dated {
-                if stats.first_read == 0 || dated.start < stats.first_read {
-                    stats.first_read = dated.start;
-                    stats.first_read_day = dated.day.to_string();
-                }
-                if Day::parse(&stats.last_read_day).is_none_or(|last| dated.day > last) {
-                    stats.days_read += 1;
-                    stats.last_read_day = dated.day.to_string();
-                }
-            }
+            stats.apply_sitting(sitting.totals, sitting.dated);
         }
         stats
+    }
+    /// Adds `totals` read in a sitting `dated` when it has a day: an
+    /// earlier start moves the first read, and a day after `last_read_day`
+    /// counts once.
+    pub fn apply_sitting(&mut self, totals: Totals, dated: Option<Dated>) {
+        let sum = self.totals().plus(totals);
+        (self.read_secs, self.read_pages, self.read_chars, self.timed_secs) =
+            (sum.secs, sum.pages, sum.chars, sum.timed_secs);
+        let Some(dated) = dated else { return };
+        if self.first_read == 0 || dated.start < self.first_read {
+            self.first_read = dated.start;
+            self.first_read_day = dated.day.to_string();
+        }
+        if Day::parse(&self.last_read_day).is_none_or(|last| dated.day > last) {
+            self.days_read += 1;
+            self.last_read_day = dated.day.to_string();
+        }
     }
 }
 

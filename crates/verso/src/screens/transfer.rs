@@ -317,17 +317,11 @@ impl TransferScreen {
 
     /// Keeps the name the responder won (`verso-2` after a conflict), as
     /// the SSH row does, so the Kindle keeps its name next time.
-    fn remember_hostname(&mut self) {
-        let Some(name) = &self.snapshot.hostname else { return };
+    fn remember_hostname(&self) {
         if self.store.live_data_edited() {
             return; // It would save over a hand-edited settings.json.
         }
-        if &self.store.settings().hostname == name {
-            return;
-        }
-        if let Err(e) = self.store.update_settings(|settings| settings.hostname = name.clone()) {
-            log::error!("saving the device name: {e:#}");
-        }
+        self.store.remember_hostname(self.snapshot.hostname.as_deref());
     }
 
     fn has_again(&self) -> bool {

@@ -23,7 +23,7 @@ use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::platform::{Edge, Frontlight, LightRange, Orientation, RefreshMode, Waker, bluetooth, ssh, wifi};
 use crate::screens::TopDrawerBook;
-use crate::store::{MAX_DRAWER_TILES, Store};
+use crate::store::MAX_DRAWER_TILES;
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
@@ -707,18 +707,6 @@ fn run_jobs(ops: &dyn NetOps, wifi: &wifi::Keeper, shared: &Mutex<Shared>, waker
             }
         }
         waker.wake();
-    }
-}
-
-/// Keeps the name the responder won (`verso-2` if another device had
-/// `verso`), so the device is found by the same name next time.
-pub fn remember_hostname(store: &Store, ssh: &ssh::Status) {
-    let Some(name) = &ssh.hostname else { return };
-    if &store.settings().hostname == name {
-        return;
-    }
-    if let Err(e) = store.update_settings(|s| s.hostname = name.clone()) {
-        log::error!("saving the device name: {e:#}");
     }
 }
 

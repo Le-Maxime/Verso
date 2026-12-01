@@ -596,6 +596,17 @@ impl Store {
         let _guard = self.settings_write.lock().unwrap_or_else(|e| e.into_inner());
         self.write_settings_locked(s).map(|_| ())
     }
+    /// Keeps the name the mDNS responder won (`verso-2` if another device
+    /// had `verso`), so the Kindle is found by the same name next time.
+    pub fn remember_hostname(&self, name: Option<&str>) {
+        let Some(name) = name else { return };
+        if self.settings().hostname == name {
+            return;
+        }
+        if let Err(e) = self.update_settings(|s| s.hostname = name.to_owned()) {
+            log::error!("saving the device name: {e:#}");
+        }
+    }
     /// Serialized read-modify-write of `settings.json`, returning the
     /// `(before, after)` `settings_saves` counters for this write.
     pub fn update_settings(&self, edit: impl FnOnce(&mut Settings)) -> Result<(u64, u64)> {

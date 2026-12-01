@@ -132,7 +132,7 @@ impl WifiPage {
     fn read_ssh(&mut self) {
         self.ssh = ssh::status();
         self.ssh_read_at = Instant::now();
-        self.remember_hostname();
+        self.env.store.remember_hostname(self.ssh.hostname.as_deref());
     }
 
     /// The server runs and Wi-Fi is on, but there's no address yet, or the
@@ -148,19 +148,6 @@ impl WifiPage {
     /// Still re-reading an incomplete status (see SSH_RECHECK).
     fn ssh_rechecking(&self) -> bool {
         self.ssh_incomplete() && self.ssh_read_at < self.ssh_recheck_until
-    }
-
-    /// Keeps the name the responder won (`verso-2` if another device had
-    /// `verso`), so the device is found by the same name next time.
-    fn remember_hostname(&mut self) {
-        let Some(name) = &self.ssh.hostname else { return };
-        let store = &self.env.store;
-        if &store.settings().hostname == name {
-            return;
-        }
-        if let Err(e) = store.update_settings(|s| s.hostname = name.clone()) {
-            log::error!("saving the device name: {e:#}");
-        }
     }
 }
 

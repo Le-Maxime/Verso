@@ -887,7 +887,7 @@ impl App {
         if state.finished != self.net_seen {
             self.net_seen = state.finished;
             if let Some(services) = &self.services {
-                top_drawer::remember_hostname(&services.store, &state.ssh);
+                services.store.remember_hostname(state.ssh.hostname.as_deref());
                 if state.bluetooth.is_some() {
                     services.store.set_has_bluetooth();
                 }
@@ -999,7 +999,7 @@ impl App {
                 self.needs_redraw = true;
             }
             if let Some(services) = &self.services {
-                top_drawer::remember_hostname(&services.store, &drawer.net().ssh);
+                services.store.remember_hostname(drawer.net().ssh.hostname.as_deref());
             }
         }
         if let Some((dark, due)) = self.dark_pending
