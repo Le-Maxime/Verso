@@ -2217,7 +2217,11 @@ impl Books {
         ));
     }
     fn mark_books(&mut self, name: &str, ids: &[String], finished: bool, cx: &mut EventCx) {
-        let (changed, error) = self.store.set_finished(ids, finished, &|id| self.book(id).map(crate::stats::Title::of));
+        // A folder's subfolders and a group's books aren't all shown: name
+        // them from the index for the reading statistics.
+        let indexed: HashMap<&str, &Book> = self.index.books.iter().map(|b| (b.id.as_str(), b)).collect();
+        let title = |id: &str| self.book(id).or_else(|| indexed.get(id).copied()).map(crate::stats::Title::of);
+        let (changed, error) = self.store.set_finished(ids, finished, &title);
         let count = changed.len();
         for (id, state) in changed {
             self.set_book_state(id, state);
@@ -8753,6 +8757,11 @@ mod tests {
             assert!(books.folder_book_ids("/books/Fiction".as_ref()).iter().all(|id| store.book(id).finished));
             assert!(!store.book("20").finished, "a book outside the folder is untouched");
             assert!(ids.iter().all(|id| store.book(id).status_at > 0), "Mark all finished dates every book");
+            let named = crate::stats::store::read_books(&store.root());
+            assert!(
+                ids[1..].iter().all(|id| named.books.get(id).is_some_and(|b| !b.title.is_empty())),
+                "statistics name subfolders' books"
+            );
             books.open_folder_menu(nested.clone(), Point::new(200, 600), &t);
             assert_eq!(label(&books), "Mark all unfinished");
             books.menu = None;
