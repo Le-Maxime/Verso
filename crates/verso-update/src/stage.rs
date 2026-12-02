@@ -56,12 +56,21 @@ pub struct Staged {
 
 impl Staged {
     /// The record for staging `ids` of a verified `manifest` over
-    /// `installed` (None: nothing recorded, so nothing to remove).
+    /// `installed` (None: nothing recorded, so nothing to remove). A
+    /// component the release no longer lists goes: its record, and its files
+    /// that no other component owns.
     pub fn plan(manifest: &Manifest, ids: &[String], installed: Option<&Installed>) -> Self {
+        Self::planned(manifest, ids, installed, true)
+    }
+
+    /// [`Staged::plan`]; `release` false keeps the components `manifest`
+    /// doesn't list.
+    fn planned(manifest: &Manifest, ids: &[String], installed: Option<&Installed>, release: bool) -> Self {
         let staged: Vec<&Component> = manifest.components.iter().filter(|c| ids.contains(&c.id)).collect();
         // The new installed.json: staged components replace their old
         // records, in manifest order; the rest stay as they were.
         let old = installed.map_or(&[][..], |i| &i.components[..]);
+        let unlisted = |o: &&InstalledComponent| manifest.component(&o.id).is_none();
         let mut components: Vec<InstalledComponent> = Vec::new();
         for c in &manifest.components {
             if ids.contains(&c.id) {
@@ -70,8 +79,10 @@ impl Staged {
                 components.push(had.clone());
             }
         }
-        components.extend(old.iter().filter(|o| manifest.component(&o.id).is_none()).cloned());
-        let remove = removals(old.iter().filter(|o| ids.contains(&o.id)), &components);
+        if !release {
+            components.extend(old.iter().filter(unlisted).cloned());
+        }
+        let remove = removals(old.iter().filter(|o| ids.contains(&o.id) || release && unlisted(o)), &components);
         Staged {
             format: FORMAT,
             version: manifest.version.clone(),
@@ -85,9 +96,10 @@ impl Staged {
     /// The record for installing the module `module` (an optional component
     /// of the newest verified manifest, which `installed` is up to date
     /// with: see `check::installable_module`). The release version stays
-    /// `installed`'s, and so does every other component's record.
+    /// `installed`'s, and so does every other component's record, even
+    /// one the manifest no longer lists.
     pub fn install_module(manifest: &Manifest, module: &Component, installed: &Installed) -> Self {
-        let mut staged = Staged::plan(manifest, std::slice::from_ref(&module.id), Some(installed));
+        let mut staged = Staged::planned(manifest, std::slice::from_ref(&module.id), Some(installed), false);
         staged.version = installed.version.clone();
         staged.installed.version = installed.version.clone();
         staged.installed.dev = installed.dev;
@@ -584,12 +596,13 @@ mod tests {
             staged.components.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
             ["app", "fonts", "launcher", "scriptlet"]
         );
-        assert_eq!(staged.remove, ["verso/fonts/A.ttf", "verso/fonts/B.ttf", "verso/fonts/OFL.txt"]);
+        // "gone" isn't in the release any more: its files go too.
+        assert_eq!(staged.remove, ["verso/fonts/A.ttf", "verso/fonts/B.ttf", "verso/fonts/OFL.txt", "verso/gone/g"]);
         let after = &staged.installed;
         assert!(!after.dev);
         assert_eq!(after.version.to_string(), "0.3.0");
         let ids: Vec<&str> = after.components.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["app", "fonts", "data", "launcher", "scriptlet", "gone"]);
+        assert_eq!(ids, ["app", "fonts", "data", "launcher", "scriptlet"]);
         assert_eq!(after.component("fonts").unwrap().install, "verso/fonts2");
         assert_eq!(after.component("data").unwrap(), installed.component("data").unwrap(), "unchanged stays");
         // data's moved.bin is still listed by the old data record, and now
@@ -602,7 +615,7 @@ mod tests {
         assert_eq!(
             staged.plan_text(),
             "verso-plan\t1\nversion\t0.3.0\nfrom\t0.2.0\n\
-             remove\tverso/fonts/A.ttf\nremove\tverso/fonts/B.ttf\nremove\tverso/fonts/OFL.txt\n\
+             remove\tverso/fonts/A.ttf\nremove\tverso/fonts/B.ttf\nremove\tverso/fonts/OFL.txt\nremove\tverso/gone/g\n\
              install\tverso/update/staged/app/data/moved.bin\tverso/data/moved.bin\n\
              install\tverso/update/staged/app/verso\tverso/verso\n\
              install\tverso/update/staged/fonts/A.ttf\tverso/fonts2/A.ttf\n\
@@ -629,7 +642,14 @@ mod tests {
                 comp("wordforms-ru", "verso/wordforms", &["ru.vwf"]),
             ],
         );
-        let installed = Installed::from_manifest(&old, &["app", "wordforms-ru"], false);
+        let mut installed = Installed::from_manifest(&old, &["app", "wordforms-ru"], false);
+        // A pack no release lists any more stays: only a release update drops it.
+        installed.components.push(InstalledComponent {
+            id: "old-pack".into(),
+            hash: "h".into(),
+            install: "verso/old".into(),
+            files: vec!["o".into()],
+        });
         // A newer release that adds an optional font pack sharing a folder
         // and a licence file name with "fonts".
         let mut new = release(
@@ -646,7 +666,7 @@ mod tests {
         assert!(add.remove.is_empty());
         assert_eq!(add.components.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["fonts-serif"]);
         let ids: Vec<&str> = add.installed.components.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["app", "wordforms-ru", "fonts-serif"]);
+        assert_eq!(ids, ["app", "wordforms-ru", "fonts-serif", "old-pack"]);
         for c in &installed.components {
             assert_eq!(add.installed.component(&c.id), Some(c), "{} untouched", c.id);
         }
