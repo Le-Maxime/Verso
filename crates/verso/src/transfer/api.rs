@@ -105,7 +105,7 @@ impl Api {
             return err(403, "Missing X-Verso-Request.");
         }
         if (method, path) == (Method::Post, "/api/login") {
-            return self.login(body);
+            return self.login(request, body);
         }
         if !self.auth().signed_in(request.cookie(auth::COOKIE)) {
             return Response::json(401, &json!({ "error": "signin" }));
@@ -183,7 +183,7 @@ impl Api {
         self.cx.translate.as_ref()
     }
 
-    fn login(&self, body: &mut Body<'_>) -> Response {
+    fn login(&self, request: &Request, body: &mut Body<'_>) -> Response {
         #[derive(serde::Deserialize)]
         struct Attempt {
             code: String,
@@ -192,7 +192,7 @@ impl Api {
             Ok(attempt) => attempt,
             Err(response) => return response,
         };
-        let result = self.auth().login(&attempt.code, Instant::now());
+        let result = self.auth().login(request.client, &attempt.code, Instant::now());
         match result {
             Login::Ok(token) => Response::json(200, &json!({ "ok": true }))
                 .header("Set-Cookie", format!("{}={token}; Path=/; HttpOnly; SameSite=Strict", auth::COOKIE)),
@@ -201,7 +201,8 @@ impl Api {
                 (self.cx.changed)();
                 Response::json(401, &json!({ "error": "new-code" }))
             }
-            Login::Throttled => Response::json(429, &json!({ "error": "busy" })).header("Retry-After", "1"),
+            Login::Throttled(left) => Response::json(429, &json!({ "error": "busy" }))
+                .header("Retry-After", (left.as_secs() + u64::from(left.subsec_nanos() > 0)).to_string()),
         }
     }
 }
@@ -459,7 +460,11 @@ mod tests {
         let (code, revision) = c.api.code();
         assert_ne!(code, "4827");
         assert_eq!(revision, 1);
-        std::thread::sleep(auth::THROTTLE);
+        // This address now waits twice as long between attempts.
+        let (status, head, _) = login(&c, &code);
+        assert_eq!(status, 429);
+        assert!(head.contains("Retry-After: 2"), "{head}");
+        std::thread::sleep(2 * auth::THROTTLE);
         assert_eq!(login(&c, &code).0, 200);
         assert_eq!(send(&c, LOGIN, &"x".repeat(300)).0, 413);
     }

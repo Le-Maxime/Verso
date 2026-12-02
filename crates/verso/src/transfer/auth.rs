@@ -1,15 +1,24 @@
 //! Who may use the web app a 4-digit code shown on the Kindle, a session cookie for a
 //! browser that entered it, and the Host check against DNS rebinding.
 
+use std::collections::HashMap;
 use std::io::Read;
+use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 /// The session cookie's name.
 pub const COOKIE: &str = "verso_session";
-/// Wrong codes in a row before the Kindle shows a new one.
+/// Wrong codes in a row from one address before the Kindle shows a new one.
 pub const ATTEMPTS: u32 = 5;
-/// At most one login attempt per this long, from anyone.
+/// At most one login attempt per this long from each address. Counted per
+/// address, so another device on the network can't lock the owner out.
 pub const THROTTLE: Duration = Duration::from_secs(1);
+/// Each new code an address brings doubles its wait between attempts, up
+/// to this: guessing the code takes days, not hours.
+pub const MAX_THROTTLE: Duration = Duration::from_secs(60);
+/// Addresses whose attempts are remembered; the longest quiet is forgotten
+/// beyond this.
+const CLIENTS: usize = 64;
 /// Browsers signed in at once; the oldest is forgotten beyond this.
 const SESSIONS: usize = 32;
 
@@ -20,14 +29,23 @@ pub enum Login {
     Wrong,
     /// Too many wrong codes: the Kindle shows a new one now.
     NewCode,
-    /// Another attempt came less than THROTTLE ago.
-    Throttled,
+    /// Another attempt from this address came too soon after its last:
+    /// how long until the next is taken.
+    Throttled(Duration),
+}
+
+/// One address's login attempts.
+struct Attempts {
+    last: Instant,
+    /// Wrong codes since its last new code.
+    failures: u32,
+    /// The least time between its attempts.
+    wait: Duration,
 }
 
 pub struct Auth {
     code: String,
-    failures: u32,
-    last_attempt: Option<Instant>,
+    attempts: HashMap<IpAddr, Attempts>,
     sessions: Vec<String>,
     /// Counts code changes, so the screen knows to redraw it.
     revision: u64,
@@ -35,7 +53,7 @@ pub struct Auth {
 
 impl Auth {
     pub fn with_code(code: String) -> Self {
-        Self { code, failures: 0, last_attempt: None, sessions: Vec::new(), revision: 0 }
+        Self { code, attempts: HashMap::new(), sessions: Vec::new(), revision: 0 }
     }
 
     pub fn code(&self) -> &str {
@@ -46,13 +64,21 @@ impl Auth {
         self.revision
     }
 
-    pub fn login(&mut self, attempt: &str, now: Instant) -> Login {
-        if self.last_attempt.is_some_and(|last| now.saturating_duration_since(last) < THROTTLE) {
-            return Login::Throttled;
+    pub fn login(&mut self, client: IpAddr, attempt: &str, now: Instant) -> Login {
+        if let Some(seen) = self.attempts.get(&client)
+            && let left = seen.wait.saturating_sub(now.saturating_duration_since(seen.last))
+            && !left.is_zero()
+        {
+            return Login::Throttled(left);
         }
-        self.last_attempt = Some(now);
+        if !self.attempts.contains_key(&client)
+            && self.attempts.len() >= CLIENTS
+            && let Some(quiet) = self.attempts.iter().min_by_key(|(_, a)| a.last).map(|(ip, _)| *ip)
+        {
+            self.attempts.remove(&quiet);
+        }
         if same(attempt.trim().as_bytes(), self.code.as_bytes()) {
-            self.failures = 0;
+            self.attempts.remove(&client);
             let token = random_hex(32);
             if self.sessions.len() == SESSIONS {
                 self.sessions.remove(0);
@@ -60,12 +86,15 @@ impl Auth {
             self.sessions.push(token.clone());
             return Login::Ok(token);
         }
-        self.failures += 1;
-        if self.failures < ATTEMPTS {
+        let seen = self.attempts.entry(client).or_insert(Attempts { last: now, failures: 0, wait: THROTTLE });
+        seen.last = now;
+        seen.failures += 1;
+        if seen.failures < ATTEMPTS {
             return Login::Wrong;
         }
+        seen.failures = 0;
+        seen.wait = (seen.wait * 2).min(MAX_THROTTLE);
         // Browsers already signed in stay signed in.
-        self.failures = 0;
         let old = std::mem::take(&mut self.code);
         self.code = loop {
             let code = random_code();
@@ -143,19 +172,25 @@ pub fn host_allowed(host: &str, names: &[String], port: u16) -> bool {
 mod tests {
     use super::*;
 
+    const OWNER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 1, 20));
+    const OTHER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 1, 66));
+
     #[test]
     fn signs_in_with_the_code_and_throttles_attempts() {
         let start = Instant::now();
         let mut auth = Auth::with_code("4827".into());
         assert!(!auth.signed_in(None));
-        assert_eq!(auth.login("1111", start), Login::Wrong);
-        assert_eq!(auth.login("4827", start + Duration::from_millis(500)), Login::Throttled);
-        let Login::Ok(token) = auth.login(" 4827 ", start + Duration::from_secs(1)) else { panic!() };
+        assert_eq!(auth.login(OWNER, "1111", start), Login::Wrong);
+        assert_eq!(
+            auth.login(OWNER, "4827", start + Duration::from_millis(500)),
+            Login::Throttled(Duration::from_millis(500))
+        );
+        let Login::Ok(token) = auth.login(OWNER, " 4827 ", start + Duration::from_secs(1)) else { panic!() };
         assert_eq!(token.len(), 64);
         assert!(auth.signed_in(Some(&token)));
         assert!(!auth.signed_in(Some("0".repeat(64).as_str())));
         assert!(!auth.signed_in(Some(&token[..63])));
-        let Login::Ok(second) = auth.login("4827", start + Duration::from_secs(2)) else { panic!() };
+        let Login::Ok(second) = auth.login(OWNER, "4827", start + Duration::from_secs(2)) else { panic!() };
         assert_ne!(token, second);
         assert!(auth.signed_in(Some(&token)) && auth.signed_in(Some(&second)));
     }
@@ -164,20 +199,26 @@ mod tests {
     fn five_wrong_codes_bring_a_new_one_and_keep_sessions() {
         let start = Instant::now();
         let mut auth = Auth::with_code("4827".into());
-        let Login::Ok(token) = auth.login("4827", start) else { panic!() };
+        let Login::Ok(token) = auth.login(OWNER, "4827", start) else { panic!() };
         let at = |s| start + Duration::from_secs(s);
         for s in 1..ATTEMPTS as u64 {
-            assert_eq!(auth.login("0000", at(s)), Login::Wrong);
+            assert_eq!(auth.login(OTHER, "0000", at(s)), Login::Wrong);
         }
-        // A throttled try doesn't count.
-        assert_eq!(auth.login("0000", at(4) + Duration::from_millis(10)), Login::Throttled);
-        assert_eq!(auth.login("0000", at(5)), Login::NewCode);
+        // A throttled try doesn't count, and doesn't hold back another address.
+        assert_eq!(
+            auth.login(OTHER, "0000", at(4) + Duration::from_millis(10)),
+            Login::Throttled(Duration::from_millis(990))
+        );
+        assert_eq!(auth.login(OWNER, "1111", at(4) + Duration::from_millis(20)), Login::Wrong);
+        assert_eq!(auth.login(OTHER, "0000", at(5)), Login::NewCode);
         assert_ne!(auth.code(), "4827");
         assert_eq!(auth.revision(), 1);
-        assert_eq!(auth.login("4827", at(6)), Login::Wrong, "the old code no longer works");
         assert!(auth.signed_in(Some(&token)));
+        // The guesser now waits twice as long between attempts.
+        assert_eq!(auth.login(OTHER, "4827", at(6)), Login::Throttled(Duration::from_secs(1)));
+        assert_eq!(auth.login(OTHER, "4827", at(7)), Login::Wrong, "the old code no longer works");
         let code = auth.code().to_owned();
-        assert!(matches!(auth.login(&code, at(7)), Login::Ok(_)));
+        assert!(matches!(auth.login(OWNER, &code, at(6)), Login::Ok(_)));
     }
 
     #[test]

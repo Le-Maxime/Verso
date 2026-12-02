@@ -286,7 +286,7 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, handler: &Arc<dyn H
 fn serve(stream: TcpStream, client: IpAddr, shared: &Shared, handler: &dyn Handler) {
     let mut conn = Conn::new(stream, shared.cancel.clone(), shared.timeouts.stall);
     loop {
-        let request = match conn.read_head(shared.timeouts.keep_alive) {
+        let mut request = match conn.read_head(shared.timeouts.keep_alive) {
             Ok(request) => request,
             Err(HeadError::Closed) => return,
             Err(HeadError::Status(status, why)) => {
@@ -300,6 +300,7 @@ fn serve(stream: TcpStream, client: IpAddr, shared: &Shared, handler: &dyn Handl
                 return;
             }
         };
+        request.client = client;
         shared.stats().requests += 1;
         let active = Active::begin(shared);
         let started = Instant::now();

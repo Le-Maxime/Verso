@@ -4,7 +4,7 @@
 //! wait can notice a stop, and gives up after a while without progress.
 
 use std::io::{self, Read, Write};
-use std::net::TcpStream;
+use std::net::{IpAddr, Ipv4Addr, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -63,6 +63,8 @@ pub struct Request {
     /// The client sent `Expect: 100-continue` and waits for `100 Continue`
     /// before sending the body.
     pub expect_continue: bool,
+    /// The client's address, set by the server (unspecified until then).
+    pub client: IpAddr,
 }
 
 impl Request {
@@ -227,6 +229,7 @@ pub fn parse_head(head: &[u8]) -> Result<Request, HeadError> {
         content_length: content_length.unwrap_or(0),
         keep_alive,
         expect_continue,
+        client: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
     })
 }
 
