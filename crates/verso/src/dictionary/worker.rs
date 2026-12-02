@@ -179,6 +179,10 @@ pub struct Service {
     folders: Arc<AtomicU64>,
     /// Commands sent other than Prepare, which a running Prepare yields to.
     sent: Arc<AtomicU64>,
+    /// Edits sent and not yet applied, and whether the last save failed:
+    /// a flush with neither has nothing to wait for.
+    unsaved: Arc<AtomicU64>,
+    save_failed: Arc<AtomicBool>,
 }
 /// A screen's client, not a separate thread. Its replies and cancellation are
 /// private; a Settings catalog can never replace a reader lookup.
@@ -381,20 +385,22 @@ impl Inner {
         self.probes.clear();
         self.definitions = None;
         let folder = Folder::new(self.store.dictionary_downloads_dir());
-        let ids = downloads::swap_in(&folder, pack, staged, &self.store.dictionary_cache())?;
-        let mut candidate = self.preferences.clone();
-        if self.prefs_error.is_none() && candidate.assign(&ids, &pack.languages.from) {
-            match preference_bytes(&candidate) {
-                Ok(_) => {
-                    self.preferences = candidate;
-                    self.save();
+        // Rescan even after a failure: files may already have moved.
+        let result = downloads::swap_in(&folder, pack, staged, &self.store.dictionary_cache()).map(|ids| {
+            let mut candidate = self.preferences.clone();
+            if self.prefs_error.is_none() && candidate.assign(&ids, &pack.languages.from) {
+                match preference_bytes(&candidate) {
+                    Ok(_) => {
+                        self.preferences = candidate;
+                        self.save();
+                    }
+                    Err(e) => log::warn!("dictionary {}: not added to a set: {e:#}", pack.id),
                 }
-                Err(e) => log::warn!("dictionary {}: not added to a set: {e:#}", pack.id),
             }
-        }
+        });
         self.fresh = false;
         self.discover(alive);
-        Ok(())
+        result
     }
     /// Deletes a downloaded pack and forgets its dictionaries in every set,
     /// so installing it again starts afresh.
@@ -402,17 +408,19 @@ impl Inner {
         self.probes.clear();
         self.definitions = None;
         let folder = Folder::new(self.store.dictionary_downloads_dir());
-        let ids = downloads::remove(&folder, id, &self.store.dictionary_cache())?;
-        if self.prefs_error.is_none() {
-            for dictionary in ids {
-                // Forget only fails for an unknown set, and it names Default.
-                let _ = self.preferences.edit(Edit::Forget { set: DEFAULT.into(), dictionary });
+        // Rescan even after a failure: files may already have moved.
+        let result = downloads::remove(&folder, id, &self.store.dictionary_cache()).map(|ids| {
+            if self.prefs_error.is_none() {
+                for dictionary in ids {
+                    // Forget only fails for an unknown set, and it names Default.
+                    let _ = self.preferences.edit(Edit::Forget { set: DEFAULT.into(), dictionary });
+                }
+                self.save();
             }
-            self.save();
-        }
+        });
         self.fresh = false;
         self.discover(alive);
-        Ok(())
+        result
     }
     fn apply_set(&mut self, set: &str) {
         let set = self.preferences.set(set);
@@ -830,6 +838,10 @@ impl Service {
         let folders = store.dictionary_folder_revision.clone();
         let sent = Arc::new(AtomicU64::new(0));
         let sent_seen = sent.clone();
+        let unsaved = Arc::new(AtomicU64::new(0));
+        let applied = unsaved.clone();
+        let save_failed = Arc::new(AtomicBool::new(false));
+        let save_seen = save_failed.clone();
         // Do not retain Store's service registry from its own thread.
         let store = store.dictionary_context();
         std::thread::Builder::new()
@@ -863,6 +875,7 @@ impl Service {
                     let alive = || !stopping.load(Ordering::Relaxed);
                     let is_current = |r: &Request| alive() && r.mailbox.latest.load(Ordering::Relaxed) == r.id;
                     let unchanged = |r: &Request| generation.load(Ordering::Relaxed) == r.revision;
+                    let is_edit = matches!(command, Command::Edit { .. });
                     match command {
                         Command::Stop => break,
                         Command::Open { request, dictionary } => {
@@ -920,10 +933,7 @@ impl Service {
                                 publish(&request, inner.catalog_reply(request.id), &current);
                             }
                         }
-                        Command::Lookup { request, query, selection, rescan } => {
-                            if !is_current(&request) {
-                                continue;
-                            }
+                        Command::Lookup { request, query, selection, rescan } if is_current(&request) => {
                             let folders_revision = inner.store.dictionary_folder_revision.clone();
                             let folders = folders_revision.load(Ordering::Relaxed);
                             let current = || {
@@ -937,15 +947,25 @@ impl Service {
                                 inner.lookup_session(&request, &query, &selection.language, &current);
                             }
                         }
+                        Command::Lookup { .. } => {}
+                    }
+                    // Any save may set or clear the error; publish it before
+                    // the edit counts as applied, which a flush reads first.
+                    save_seen.store(inner.save_error.is_some(), Ordering::SeqCst);
+                    if is_edit {
+                        applied.fetch_sub(1, Ordering::SeqCst);
                     }
                 }
             })
             .expect("spawn dictionary worker");
-        Self { tx, revision, stopped, folders, sent }
+        Self { tx, revision, stopped, folders, sent, unsaved, save_failed }
     }
     fn send(&self, command: Command) {
         if !matches!(command, Command::Prepare { .. }) {
             self.sent.fetch_add(1, Ordering::Relaxed);
+        }
+        if matches!(command, Command::Edit { .. }) {
+            self.unsaved.fetch_add(1, Ordering::SeqCst);
         }
         let _ = self.tx.send(command);
     }
@@ -1106,8 +1126,15 @@ impl Worker {
         *self.mailbox.session.lock().unwrap() = None;
         self.service.send(Command::Release);
     }
+    /// Waits until every edit sent so far is saved, retrying a failed save.
+    /// With none pending and the last save fine it returns at once: closing
+    /// a book must not wait behind a Hunspell load or a pack install, which
+    /// can't be cancelled.
     pub fn flush(&self) -> anyhow::Result<()> {
         self.cancel();
+        if self.service.unsaved.load(Ordering::SeqCst) == 0 && !self.service.save_failed.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         let (tx, rx) = mpsc::channel();
         self.service.send(Command::Flush(tx));
         rx.recv()?.map_err(|e| anyhow::anyhow!("Couldn't save dictionary preferences: {e}"))

@@ -244,21 +244,23 @@ pub fn swap_in(folder: &Folder, pack: &Pack, staged: &Path, cache: &Path) -> any
     }
     // Discovery's IDs and index cache names use the real path.
     let real = fs::canonicalize(&target)?;
+    // Listed before the loop below renames files in the same folder.
+    let ifos = fs::read_dir(&real)?
+        .map(|entry| entry.map(|e| e.path()))
+        .filter(|path| path.as_ref().map_or(true, |p| p.extension().is_some_and(|e| e == "ifo")))
+        .collect::<io::Result<Vec<_>>>()?;
     let mut ids = Vec::new();
-    for entry in fs::read_dir(&real)? {
-        let path = entry?.path();
-        if path.extension().is_some_and(|e| e == "ifo") {
-            ids.push(path.to_string_lossy().into_owned());
-            let prebuilt = path.with_extension("vindex");
-            if prebuilt.exists() {
-                match verso_dict::adopt(&prebuilt, &path, cache) {
-                    Ok(true) => {}
-                    Ok(false) => log::info!("dictionary {}: index to be built on first use", pack.id),
-                    Err(e) => log::warn!("dictionary {}: adopting its index: {e:#}", pack.id),
-                }
-                // Left behind only when it wasn't adopted.
-                let _ = fs::remove_file(&prebuilt);
+    for path in ifos {
+        ids.push(path.to_string_lossy().into_owned());
+        let prebuilt = path.with_extension("vindex");
+        if prebuilt.exists() {
+            match verso_dict::adopt(&prebuilt, &path, cache) {
+                Ok(true) => {}
+                Ok(false) => log::info!("dictionary {}: index to be built on first use", pack.id),
+                Err(e) => log::warn!("dictionary {}: adopting its index: {e:#}", pack.id),
             }
+            // Left behind only when it wasn't adopted.
+            let _ = fs::remove_file(&prebuilt);
         }
     }
     let mut installed = Installed::read(folder);
@@ -295,7 +297,10 @@ pub fn remove(folder: &Folder, id: &str, cache: &Path) -> anyhow::Result<Vec<Str
     fs::rename(&target, &removing)?;
     let mut installed = Installed::read(folder);
     installed.packs.retain(|p| p.id != id);
-    installed.write(folder)?;
+    // The pack is already gone; `recover` drops a record without one.
+    if let Err(e) = installed.write(folder) {
+        log::error!("dictionary {id}: recording the removal: {e:#}");
+    }
     remove_all(&removing);
     ids.sort();
     Ok(ids)

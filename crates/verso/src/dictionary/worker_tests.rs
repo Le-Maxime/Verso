@@ -407,10 +407,12 @@ fn lookup_cancelled_before_it_starts_publishes_nothing() {
     worker.catalog(false);
     wake.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(worker.receive().is_some());
+    // No edit pending: a flush doesn't wait behind the busy thread.
+    worker.flush().unwrap();
     worker.lookup("thunders".into(), false);
     worker.cancel();
     release.send(()).unwrap();
-    worker.flush().unwrap();
+    worker.service.close_sync(""); // Waits for the thread.
     assert!(worker.receive().is_none());
     assert!(wake.try_recv().is_err(), "a cancelled lookup never wakes the UI");
 }
