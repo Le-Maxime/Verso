@@ -43,6 +43,9 @@ const CONFLICT_WINDOW: Duration = Duration::from_secs(10);
 const CONFLICT_BACKOFF: Duration = Duration::from_secs(5);
 /// Losing a simultaneous probe tiebreak waits this long before probing again (§8.2).
 const TIEBREAK_DELAY: Duration = Duration::from_secs(1);
+/// Distinct querying addresses to remember for the log: bounds memory and log
+/// lines if a peer floods queries from spoofed addresses.
+const MAX_ASKERS: usize = 64;
 
 /// The network interface we answer on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,7 +194,7 @@ impl Responder {
         let on_link = self.link.is_some_and(|link| link.on_link(*src.ip()));
         if !message.is_response() && message.questions.iter().any(|q| q.name == self.name) {
             self.queries += 1;
-            if !self.askers.contains(src.ip()) {
+            if self.askers.len() < MAX_ASKERS && !self.askers.contains(src.ip()) {
                 self.askers.push(*src.ip());
                 self.new_askers.push((*src.ip(), on_link));
             }
@@ -533,6 +536,20 @@ mod tests {
         r.on_packet(from(PEER, PORT), &ours, now);
         assert_eq!(r.take_new_askers(), vec![(PEER, true), (Ipv4Addr::new(10, 0, 0, 5), false)]);
         assert_eq!(r.queries(), (3, 2));
+    }
+
+    #[test]
+    fn caps_recorded_askers() {
+        let mut now = Instant::now();
+        let mut r = announced(&mut now);
+        let ours = query(&["verso", "local"], TYPE_A, false).encode();
+        let total = MAX_ASKERS + 10;
+        for i in 0..total {
+            let ip = Ipv4Addr::new(10, 0, (i >> 8) as u8, i as u8);
+            r.on_packet(from(ip, PORT), &ours, now);
+        }
+        assert_eq!(r.queries(), (total, MAX_ASKERS));
+        assert_eq!(r.take_new_askers().len(), MAX_ASKERS);
     }
 
     #[test]

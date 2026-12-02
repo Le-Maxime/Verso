@@ -89,6 +89,9 @@ impl<S: Read + Write> X<S> {
         }
         // 32 fixed bytes, the vendor name padded to 4, 8 bytes per pixmap
         // format, then the first screen, which starts with its root window.
+        if data.len() < 32 {
+            return Err(error("short X setup reply"));
+        }
         let vendor = usize::from(u16le(&data[16..]));
         let at = 32 + vendor.div_ceil(4) * 4 + 8 * usize::from(data[21]);
         let root = data.get(at..at + 4).map(u32le).ok_or_else(|| error("short X setup reply"))?;
@@ -278,5 +281,29 @@ mod tests {
         assert_eq!(x.geometry(bar).unwrap(), Geometry { x: 0, y: 0, width: 758, height: 1 });
         x.resize(bar, 41, 1).unwrap();
         assert_eq!(x.s.height, 41);
+    }
+
+    #[test]
+    fn rejects_short_setup_reply_without_panicking() {
+        struct ShortX(io::Cursor<Vec<u8>>);
+        impl Write for ShortX {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        impl Read for ShortX {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.0.read(buf)
+            }
+        }
+        for words in [0u16, 4, 5] {
+            let mut reply = vec![1, 0, 11, 0, 0, 0];
+            reply.extend_from_slice(&words.to_le_bytes());
+            reply.resize(8 + usize::from(words) * 4, 0);
+            assert!(X::connect(ShortX(io::Cursor::new(reply))).is_err());
+        }
     }
 }
