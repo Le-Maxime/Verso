@@ -42,8 +42,26 @@ use input::{KeySource, Remote, TouchInput};
 /// Set by SIGINT/SIGTERM/SIGHUP, so we can shut down cleanly.
 static QUIT: AtomicBool = AtomicBool::new(false);
 
+/// A copy of the wake eventfd that the signal handler writes to, so a signal
+/// landing between the `QUIT` check and `poll` still ends the wait. -1 until
+/// the eventfd exists; the copy is never closed, so a late signal can't write
+/// into a reused descriptor.
+static SIGNAL_WAKE_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
 extern "C" fn on_signal(_: libc::c_int) {
     QUIT.store(true, Ordering::Relaxed);
+    let fd = SIGNAL_WAKE_FD.load(Ordering::Relaxed);
+    if fd >= 0 {
+        // SAFETY: write(2) is async-signal-safe; errno is put back for the
+        // interrupted code.
+        unsafe {
+            let errno = libc::__errno_location();
+            let saved = *errno;
+            let one = 1u64;
+            libc::write(fd, (&one as *const u64).cast(), 8);
+            *errno = saved;
+        }
+    }
 }
 
 pub struct Kindle {
@@ -226,6 +244,11 @@ impl Kindle {
             return Err(io::Error::last_os_error().into());
         }
         let wake_fd = std::sync::Arc::new(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) });
+        // SAFETY: duplicates a live descriptor; the copy is kept on purpose (see `SIGNAL_WAKE_FD`).
+        let signal_fd = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
+        if signal_fd >= 0 {
+            SIGNAL_WAKE_FD.store(signal_fd, Ordering::Relaxed);
+        }
         let waker = fd_waker(wake_fd.clone());
         let motion = motion::Found::scan();
         let motion_probe = motion.clone();
@@ -762,8 +785,9 @@ impl Platform for Kindle {
 }
 
 fn install_signal_handlers() {
-    // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
-    // No SA_RESTART, so a blocking poll() returns EINTR and we notice the flag.
+    // SAFETY: the handler only stores to an atomic and writes the wake eventfd,
+    // both async-signal-safe. No SA_RESTART, so a blocking poll() returns EINTR
+    // and we notice the flag; the eventfd covers a signal just before poll.
     unsafe {
         let mut sa: libc::sigaction = std::mem::zeroed();
         sa.sa_sigaction = on_signal as *const () as usize;
@@ -845,7 +869,6 @@ impl Listener {
         tx: std::sync::mpsc::Sender<T>,
         waker: Waker,
     ) -> Result<Self> {
-        use std::io::BufRead;
         let child = std::sync::Arc::new(std::sync::Mutex::new(None));
         let shutdown = std::sync::Arc::new(AtomicBool::new(false));
         let (started_tx, started) = std::sync::mpsc::channel();
@@ -870,7 +893,7 @@ impl Listener {
                     }
                 }
             };
-            for line in spawned.into_iter().flat_map(|out| std::io::BufReader::new(out).lines().map_while(Result::ok)) {
+            for line in spawned.into_iter().flat_map(|out| lossy_lines(std::io::BufReader::new(out))) {
                 log::log!(level(&line), "{publisher}: {line}");
                 let Some(e) = parse(&line) else { continue };
                 if tx.send(e).is_err() {
@@ -894,6 +917,22 @@ impl Listener {
         }
         Ok(())
     }
+}
+
+/// Lines up to a read error, with invalid UTF-8 replaced: a stray byte in an
+/// event must not end the listener, whose end reads as the publisher stopping.
+fn lossy_lines(mut reader: impl std::io::BufRead) -> impl Iterator<Item = String> {
+    let mut buf = Vec::new();
+    std::iter::from_fn(move || {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => {
+                let line = String::from_utf8_lossy(&buf);
+                Some(line.trim_end_matches(['\n', '\r']).to_owned())
+            }
+        }
+    })
 }
 
 fn listener_command(publisher: &str, events: &str) -> std::process::Command {

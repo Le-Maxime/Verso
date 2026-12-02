@@ -142,6 +142,9 @@ pub(super) struct Core {
     request: Option<bool>,
     /// Automatic mode off: holds turned Wi-Fi on, so it goes off after them.
     turned_on: bool,
+    /// Manual mode: the last off nobody asked for failed, and the reader has
+    /// been told once (cleared by the next off that works).
+    off_failed: bool,
     wifi: Option<bool>,
     link: Option<Link>,
     read_once: bool,
@@ -167,7 +170,7 @@ pub(super) struct Core {
     /// Automatic mode: Wi-Fi joined a network for a hold, since `take_joined`.
     joined: bool,
     /// Failures of switches the reader asked for, to show as toasts.
-    errors: Vec<&'static str>,
+    pub(super) errors: Vec<&'static str>,
     /// Automatic mode was turned off: the restore marker goes.
     forget_launch_state: bool,
     quit: bool,
@@ -184,6 +187,7 @@ impl Core {
             manual_off: false,
             request: None,
             turned_on: false,
+            off_failed: false,
             wifi: None,
             link: None,
             read_once: false,
@@ -230,7 +234,8 @@ impl Core {
             return if self.held() {
                 (self.wifi == Some(false) && !self.turned_on && !self.blocked).then_some(true)
             } else {
-                self.turned_on.then_some(false)
+                // After a failed off, `off_at` is when to try again.
+                (self.turned_on && self.off_at.is_none_or(|at| now >= at)).then_some(false)
             };
         }
         if self.wanted() {
@@ -264,6 +269,9 @@ impl Core {
     pub(super) fn finish(&mut self, on: bool, result: &Result<()>, reading: Reading, asked: bool, now: Instant) {
         self.switching = None;
         self.apply(reading, now);
+        if result.is_ok() && !on {
+            self.off_failed = false;
+        }
         if result.is_err() {
             if on {
                 self.blocked = true;
@@ -276,6 +284,14 @@ impl Core {
             } else if self.auto && !self.wanted() {
                 // `begin` forgot the off: try again after a grace.
                 self.off_at = Some(now + GRACE);
+            } else if !self.auto && !asked {
+                // The off after the last hold: Wi-Fi is still on, so try again
+                // after a grace, and say so once.
+                self.turned_on = true;
+                self.off_at = Some(now + GRACE);
+                if !std::mem::replace(&mut self.off_failed, true) {
+                    self.errors.push("Couldn't turn Wi-Fi off");
+                }
             }
             if asked {
                 self.errors.push(if on { "Couldn't turn Wi-Fi on" } else { "Couldn't turn Wi-Fi off" });
@@ -295,9 +311,7 @@ impl Core {
         self.next_hold += 1;
         self.holds.insert(self.next_hold, self.epoch);
         self.blocked = false;
-        if self.auto {
-            self.off_at = None;
-        }
+        self.off_at = None;
         self.next_hold
     }
 

@@ -158,6 +158,17 @@ fn a_failed_switch_leaves_the_manual_switch_off_and_retries_an_off_after_a_grace
     assert!(!failed(&mut c, t + GRACE, true));
     assert_eq!(step(&mut c, t + GRACE * 2 - Duration::from_secs(1)), None);
     assert_eq!(step(&mut c, t + GRACE * 2), Some(false), "the off is tried again");
+    // Manual mode: the off after the last hold is retried after a grace and reported once.
+    let mut c = core(false, false, t);
+    let hold = c.hold();
+    assert_eq!(step(&mut c, t), Some(true));
+    c.release(hold, t);
+    assert!(!failed(&mut c, t, true));
+    assert_eq!(c.errors, ["Couldn't turn Wi-Fi off"]);
+    assert_eq!(step(&mut c, t + GRACE - Duration::from_secs(1)), None);
+    assert!(!failed(&mut c, t + GRACE, true));
+    assert_eq!(c.errors.len(), 1, "the retry isn't reported again");
+    assert_eq!(step(&mut c, t + GRACE * 2), Some(false));
 }
 
 /// A radio for keeper tests here and for the features that hold Wi-Fi.

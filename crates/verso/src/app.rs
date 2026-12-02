@@ -112,6 +112,9 @@ pub struct App {
     /// Auto-rotate's latest turn, waiting while a finger is down or a book
     /// is being laid out.
     turn: Option<Orientation>,
+    /// The save before the pending turn failed (and was shown): no retry
+    /// until the next touch ends or a new turn is asked for.
+    relayout_blocked: bool,
     services: Option<Services>,
     /// The quick-settings drawer while it's open, over the top screen and
     /// under the prompts and toasts.
@@ -165,6 +168,7 @@ impl App {
             orientation: Orientation::Portrait,
             orientation_request: None,
             turn: None,
+            relayout_blocked: false,
             services: None,
             drawer: None,
             net: None,
@@ -242,14 +246,19 @@ impl App {
     /// up; the latest one wins, and turning back cancels it.
     pub fn on_turned(&mut self, orientation: Orientation) {
         if self.auto_rotate {
+            self.relayout_blocked = false;
             self.turn = (orientation != self.orientation).then_some(orientation);
         }
     }
 
     /// Saves the screens before handing the pending orientation to the
     /// platform, with what they showed so `relayout` can rebuild the same.
-    /// A failed save leaves the request pending so a later event can retry it.
+    /// A failed save leaves the request pending, and it's tried again only
+    /// after the next touch or a new turn, not on every loop iteration.
     pub fn prepare_orientation(&mut self) -> Option<(Orientation, RelayoutState)> {
+        if self.relayout_blocked {
+            return None;
+        }
         let orientation = match (self.orientation_request, self.turn) {
             (Some(o), _) => o,
             (None, Some(o)) if self.can_auto_turn() => o,
@@ -257,6 +266,7 @@ impl App {
         };
         let state = self.relayout_state();
         if !self.prepare_relayout() {
+            self.relayout_blocked = true;
             return None;
         }
         (self.orientation_request, self.turn) = (None, None);
@@ -307,6 +317,7 @@ impl App {
     fn lock_orientation(&mut self, orientation: Orientation) {
         self.auto_rotate_changed(false);
         if orientation != self.orientation {
+            self.relayout_blocked = false;
             self.orientation_request = Some(orientation);
         }
     }
@@ -597,6 +608,7 @@ impl App {
             self.toast_touch = self.toast.is_some() && self.toast_rect.contains(g.pos());
         } else if g.ends_touch() {
             self.touch_down = false;
+            self.relayout_blocked = false;
             // Fast pressed/drag feedback needs a grayscale cleanup even when
             // the release itself changes no pixels.
             self.needs_redraw |= !self.fast_debt.is_empty();
@@ -1750,6 +1762,8 @@ mod tests {
         assert_eq!(app.canvas.bounds(), Rect::new(0, 0, 600, 800));
         assert!(app.toast.is_some());
         assert!(!app.frame().is_empty(), "the save error must be visible");
+        assert!(app.prepare_orientation().is_none(), "no retry until the next touch ends");
+        app.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
         assert_eq!(app.prepare_orientation().map(|(o, _)| o), Some(Orientation::Landscape));
         assert!(app.prepare_orientation().is_none(), "a successful preparation consumes the request once");
     }

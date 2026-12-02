@@ -231,6 +231,18 @@ impl Display {
                     session.inverted,
                 );
                 print_refusal(fd, &msg);
+                if rotate != launch_rotate {
+                    // Nothing else hands the rotation back when Verso never starts.
+                    fb::fbink_wait_for_complete(fd, 0);
+                    let rc =
+                        fb::fbink_set_fb_info(fd, launch_rotate, KEEP_CURRENT_BITDEPTH, KEEP_CURRENT_GRAYSCALE, &cfg);
+                    if rc < 0 {
+                        // The marker stays, so the launcher tries too.
+                        log::warn!("couldn't hand back framebuffer rotation {launch_rotate}: {rc}");
+                    } else {
+                        let _ = std::fs::remove_file(rotate_marker_path());
+                    }
+                }
                 fb::fbink_close(fd);
                 Err(Unsupported(msg).into())
             };
