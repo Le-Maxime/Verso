@@ -164,6 +164,16 @@ fn reports_wifi_and_port_failures() {
     session.restart();
     wait_for(&session, "ready after trying again", |s| s.phase == Phase::Ready);
     session.close();
+
+    // Crash recovery needs the marker: without it the port stays shut.
+    let f = Fixture::new(Net { wifi: true, address: Some(IP), ..Net::default() });
+    let mut device = f.device();
+    device.markers = f.dir.path().join("not-a-folder");
+    std::fs::write(&device.markers, "").unwrap();
+    let mut session = f.start(device);
+    wait_for(&session, "no marker", |s| s.phase == Phase::Failed(Failure::Server));
+    assert!(f.calls().is_empty(), "the port is never opened");
+    session.close();
 }
 
 #[test]

@@ -649,8 +649,11 @@ fn run(device: &Device, shared: &Shared, waker: &Waker, label: &str) {
             return fail(Failure::Server);
         }
     }
+    // Crash recovery (here and in the launcher) closes the port only when
+    // the marker says it's open, so no marker, no open port.
     if let Err(e) = write_marker(&device.markers, FIREWALL_MARKER) {
-        log::warn!("Wi-Fi transfer: writing the firewall marker: {e}");
+        log::error!("Wi-Fi transfer: writing the firewall marker: {e}");
+        return fail(Failure::Server);
     }
     shared.lock().running.firewall = true;
     (device.firewall)(true);
