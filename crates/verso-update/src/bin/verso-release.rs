@@ -6,6 +6,9 @@
 //! verso-release installed --components dist/components.json --stage DIR --version 0.3.0 [--dev] --out FILE
 //! verso-release trusted-comment --manifest latest.json
 //! verso-release verify --release DIR [--key FILE]...
+//! verso-release catalog --entries DIR --generated 2026-12-01 --out FILE
+//! verso-release trusted-comment --catalog catalog.json
+//! verso-release verify-catalog --catalog FILE --archives DIR [--key FILE]...
 //! ```
 //!
 //! `pack` writes one archive per component, `latest.json`, the first-install
@@ -14,19 +17,31 @@
 //! `trusted-comment` prints what the signature must carry. `verify` checks a
 //! signed release folder with the keys built into this binary, or with `--key`
 //! files.
+//!
+//! `catalog` gathers the `<id>.json` entries `vdict-build` wrote into the
+//! dictionary catalog, and `verify-catalog` checks a signed catalog
+//! (`FILE.minisig`) with the built-in catalog key and every archive it names
+//! in `--archives`. The dictionaries workflow runs them.
 use anyhow::{Context, Result, bail, ensure};
-use std::{fs, path::PathBuf};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 use verso_update::{
-    Manifest, Version,
+    CATALOG_FORMAT, Catalog, MAX_CATALOG_BYTES, Manifest, Pack, Version, catalog_keys, catalog_trusted_comment,
     release::{self, PackOptions},
-    release_key_names, release_keys, trusted_comment,
+    release_key_names, release_keys, trusted_comment, verify_catalog,
 };
 
 const USAGE: &str =
     "usage: verso-release pack --components FILE --stage DIR --out DIR --version V --released DATE --notes FILE [--kpm DIR]
        verso-release installed --components FILE --stage DIR --version V [--dev] --out FILE
        verso-release trusted-comment --manifest FILE
-       verso-release verify --release DIR [--key FILE]...";
+       verso-release verify --release DIR [--key FILE]...
+       verso-release catalog --entries DIR --generated DATE --out FILE
+       verso-release trusted-comment --catalog FILE
+       verso-release verify-catalog --catalog FILE --archives DIR [--key FILE]...";
 
 fn main() {
     if let Err(e) = run() {
@@ -48,6 +63,10 @@ struct Args {
     release: Option<PathBuf>,
     keys: Vec<PathBuf>,
     dev: bool,
+    entries: Option<PathBuf>,
+    generated: Option<String>,
+    catalog: Option<PathBuf>,
+    archives: Option<PathBuf>,
 }
 
 fn run() -> Result<()> {
@@ -68,6 +87,10 @@ fn run() -> Result<()> {
             "--release" => args.release = Some(value()?.into()),
             "--key" => args.keys.push(value()?.into()),
             "--dev" => args.dev = true,
+            "--entries" => args.entries = Some(value()?.into()),
+            "--generated" => args.generated = Some(value()?),
+            "--catalog" => args.catalog = Some(value()?.into()),
+            "--archives" => args.archives = Some(value()?.into()),
             other => bail!("unknown argument {other:?}\n{USAGE}"),
         }
     }
@@ -104,17 +127,49 @@ fn run() -> Result<()> {
             }
         }
         "trusted-comment" => {
-            // Validated, so a malformed manifest is never signed.
-            let manifest = Manifest::parse(&fs::read(need(args.manifest, "manifest")?)?)?;
-            println!("{}", trusted_comment(&manifest.version));
+            // Validated, so a malformed manifest or catalog is never signed.
+            if let Some(path) = args.catalog {
+                println!("{}", catalog_trusted_comment(&Catalog::parse(&fs::read(path)?)?));
+            } else {
+                let manifest = Manifest::parse(&fs::read(need(args.manifest, "manifest")?)?)?;
+                println!("{}", trusted_comment(&manifest.version));
+            }
+        }
+        "catalog" => {
+            let generated = args.generated.context("catalog needs --generated")?;
+            let catalog = gather_catalog(&need(args.entries, "entries")?, generated)?;
+            let mut json = serde_json::to_vec_pretty(&catalog)?;
+            json.push(b'\n');
+            ensure!(json.len() <= MAX_CATALOG_BYTES, "the catalog is {} bytes, over the app's limit", json.len());
+            let out = need(args.out, "out")?;
+            fs::write(&out, json).with_context(|| out.display().to_string())?;
+            for p in &catalog.packs {
+                println!("{:<24} {:>11} bytes  {}", p.id, p.download, p.version);
+            }
+        }
+        "verify-catalog" => {
+            let path = need(args.catalog, "catalog")?;
+            let archives = need(args.archives, "archives")?;
+            let files = read_keys(&args.keys)?;
+            let keys: Vec<&str> = if files.is_empty() {
+                let keys = catalog_keys();
+                ensure!(!keys.is_empty(), "no catalog key is built in: add crates/verso-update/keys/catalog.pub");
+                keys
+            } else {
+                files.iter().map(String::as_str).collect()
+            };
+            let bytes = fs::read(&path).with_context(|| path.display().to_string())?;
+            let signature = fs::read_to_string(format!("{}.minisig", path.display()))
+                .with_context(|| format!("{}.minisig", path.display()))?;
+            let catalog = verify_catalog(&bytes, &signature, &keys)?;
+            for p in &catalog.packs {
+                check_archive(&archives.join(&p.archive), p)?;
+            }
+            println!("{}: signature and {} archives verified", path.display(), catalog.packs.len());
         }
         "verify" => {
             let dir = need(args.release, "release")?;
-            let files: Vec<String> = args
-                .keys
-                .iter()
-                .map(|k| fs::read_to_string(k).with_context(|| k.display().to_string()))
-                .collect::<Result<_>>()?;
+            let files = read_keys(&args.keys)?;
             let (keys, from): (Vec<&str>, String) = if files.is_empty() {
                 let names = release_key_names();
                 ensure!(!names.is_empty(), "no release keys are built in: add crates/verso-update/keys/main.pub");
@@ -133,5 +188,39 @@ fn run() -> Result<()> {
         "-h" | "--help" => println!("{USAGE}"),
         other => bail!("unknown command {other:?}\n{USAGE}"),
     }
+    Ok(())
+}
+
+fn read_keys(paths: &[PathBuf]) -> Result<Vec<String>> {
+    paths.iter().map(|k| fs::read_to_string(k).with_context(|| k.display().to_string())).collect()
+}
+
+/// The catalog of every `<id>.json` directly in `dir`, sorted by id and
+/// validated as the app will.
+fn gather_catalog(dir: &Path, generated: String) -> Result<Catalog> {
+    let mut packs = Vec::new();
+    for item in fs::read_dir(dir).with_context(|| dir.display().to_string())? {
+        let path = item?.path();
+        if path.is_file() && path.extension().is_some_and(|e| e == "json") {
+            let text = fs::read(&path).with_context(|| path.display().to_string())?;
+            let pack: Pack = serde_json::from_slice(&text).with_context(|| path.display().to_string())?;
+            ensure!(path.file_stem().is_some_and(|s| *s == *pack.id), "{} holds pack {:?}", path.display(), pack.id);
+            packs.push(pack);
+        }
+    }
+    ensure!(!packs.is_empty(), "no pack entries in {}", dir.display());
+    packs.sort_by(|a, b| a.id.cmp(&b.id));
+    let catalog = Catalog { format: CATALOG_FORMAT, generated, packs };
+    catalog.validate()?;
+    Ok(catalog)
+}
+
+fn check_archive(path: &Path, pack: &Pack) -> Result<()> {
+    let mut file = fs::File::open(path).with_context(|| format!("pack {:?}: {}", pack.id, path.display()))?;
+    let mut hash = Sha256::new();
+    let size = std::io::copy(&mut file, &mut hash)?;
+    ensure!(size == pack.download, "{}: {size} bytes, the catalog says {}", path.display(), pack.download);
+    let sha = format!("{:x}", hash.finalize());
+    ensure!(sha == pack.sha256, "{}: its hash differs from the catalog's", path.display());
     Ok(())
 }

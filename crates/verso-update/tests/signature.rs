@@ -1,6 +1,6 @@
 //! Signature checks against fixtures signed with the minisign tool (see
 //! testdata/README.md).
-use verso_update::{Error, verify_manifest};
+use verso_update::{Error, verify_catalog, verify_manifest};
 
 const MANIFEST: &[u8] = include_bytes!("../testdata/latest.json");
 const SIG: &str = include_str!("../testdata/latest.json.minisig");
@@ -9,6 +9,11 @@ const SIG_COMMENT: &str = include_str!("../testdata/latest.json.comment.minisig"
 const SIG_LEGACY: &str = include_str!("../testdata/latest.json.legacy.minisig");
 const TEST_KEY: &str = include_str!("../testdata/test.pub");
 const OTHER_KEY: &str = include_str!("../testdata/other.pub");
+const CATALOG: &[u8] = include_bytes!("../testdata/catalog.json");
+const CATALOG_SIG: &str = include_str!("../testdata/catalog.json.minisig");
+const CATALOG_SIG_RELEASE: &str = include_str!("../testdata/catalog.json.release.minisig");
+const SIG_CATALOG_KEY: &str = include_str!("../testdata/latest.json.catalog.minisig");
+const CATALOG_KEY: &str = include_str!("../testdata/catalog.pub");
 
 #[test]
 fn good_signature() {
@@ -73,4 +78,24 @@ fn trusted_comment_must_name_the_version() {
 #[test]
 fn legacy_signatures_are_refused() {
     assert_eq!(verify_manifest(MANIFEST, SIG_LEGACY, &[TEST_KEY]), Err(Error::BadSignature));
+}
+
+#[test]
+fn catalog_signature() {
+    let c = verify_catalog(CATALOG, CATALOG_SIG, &[CATALOG_KEY]).unwrap();
+    assert_eq!(c.generated, "2026-12-01");
+    assert!(c.pack("en-wordnet").is_some());
+    let tampered = std::str::from_utf8(CATALOG).unwrap().replacen("\"download\": 1", "\"download\": 2", 1);
+    assert_eq!(verify_catalog(tampered.as_bytes(), CATALOG_SIG, &[CATALOG_KEY]), Err(Error::BadSignature));
+}
+
+#[test]
+fn catalog_and_release_keys_dont_cross() {
+    // The catalog signed with a release key.
+    assert_eq!(verify_catalog(CATALOG, CATALOG_SIG_RELEASE, &[CATALOG_KEY]), Err(Error::UnknownKey));
+    // A manifest signed with the catalog key.
+    assert_eq!(verify_manifest(MANIFEST, SIG_CATALOG_KEY, &[TEST_KEY, OTHER_KEY]), Err(Error::UnknownKey));
+    // Even under a key that signs both, neither file passes as the other.
+    assert!(verify_catalog(MANIFEST, SIG, &[TEST_KEY]).is_err());
+    assert!(verify_manifest(CATALOG, CATALOG_SIG_RELEASE, &[TEST_KEY]).is_err());
 }

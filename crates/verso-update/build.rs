@@ -1,5 +1,6 @@
-//! Builds the release public keys in `keys/*.pub` into the crate. Missing
-//! keys give an empty list: such a build can't verify any release.
+//! Builds the public keys in `keys/*.pub` into the crate: `catalog.pub` as
+//! the dictionary catalog key, every other one as a release key. Missing keys
+//! give empty lists: such a build can't verify a release or a catalog.
 use std::{env, fmt::Write, fs, path::PathBuf};
 
 fn main() {
@@ -16,12 +17,17 @@ fn main() {
             }
         }
     }
+    // The catalog key is CI's: it must never sign a release.
+    let (catalog, mut release): (Vec<_>, Vec<_>) = keys.into_iter().partition(|(name, _)| name == "catalog");
     // The main key first, then the rest by name.
-    keys.sort_by(|a, b| (a.0 != "main", &a.0).cmp(&(b.0 != "main", &b.0)));
-    let mut out = String::from("pub const RELEASE_KEYS: &[(&str, &str)] = &[\n");
-    for (name, key) in keys {
-        writeln!(out, "    ({name:?}, {key:?}),").unwrap();
+    release.sort_by(|a, b| (a.0 != "main", &a.0).cmp(&(b.0 != "main", &b.0)));
+    let mut out = String::new();
+    for (constant, keys) in [("RELEASE_KEYS", release), ("CATALOG_KEYS", catalog)] {
+        writeln!(out, "pub const {constant}: &[(&str, &str)] = &[").unwrap();
+        for (name, key) in keys {
+            writeln!(out, "    ({name:?}, {key:?}),").unwrap();
+        }
+        out.push_str("];\n");
     }
-    out.push_str("];\n");
-    fs::write(PathBuf::from(env::var("OUT_DIR").unwrap()).join("release_keys.rs"), out).unwrap();
+    fs::write(PathBuf::from(env::var("OUT_DIR").unwrap()).join("keys.rs"), out).unwrap();
 }

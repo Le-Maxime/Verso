@@ -1,7 +1,9 @@
 //! Verso's in-app updates, the shared part: release manifests, the record of
 //! what is installed, version ordering, component hashes and signature
-//! checks, and staging a downloaded update. The app reads, verifies and
+//! checks, and staging a downloaded update; also the signed dictionary
+//! catalog. The app reads, verifies and
 //! stages with it; `verso-release` (the `release` feature) writes releases.
+mod catalog;
 pub mod check;
 pub mod launcher;
 mod manifest;
@@ -11,11 +13,17 @@ mod sign;
 pub mod stage;
 mod version;
 
+pub use catalog::{
+    CATALOG_FORMAT, Catalog, Languages, MAX_CATALOG_BYTES, MAX_PACK_DOWNLOAD, MAX_PACK_UNPACKED, MAX_PACKS, Pack,
+};
 pub use manifest::{
     Archive, Component, FORMAT, FileEntry, INSTALLED_PATH, Installed, InstalledComponent, MAX_MANIFEST_BYTES,
     MAX_NOTES, MAX_SIGNATURE_BYTES, MODE_EXEC, MODE_FILE, Manifest, component_hash, is_safe_path, sha256_hex,
 };
-pub use sign::{release_key_names, release_keys, trusted_comment, verify_manifest};
+pub use sign::{
+    catalog_keys, catalog_trusted_comment, release_key_names, release_keys, trusted_comment, verify_catalog,
+    verify_manifest,
+};
 pub use version::{ParseVersionError, Version};
 
 use std::fmt;
@@ -38,6 +46,8 @@ pub enum Error {
     UnsupportedFormat(u32),
     /// The manifest is malformed or unsafe.
     Manifest(String),
+    /// The dictionary catalog is malformed or unsafe.
+    Catalog(String),
 }
 
 impl fmt::Display for Error {
@@ -53,6 +63,7 @@ impl fmt::Display for Error {
             }
             Error::UnsupportedFormat(n) => write!(f, "release format {n} needs a newer Verso"),
             Error::Manifest(msg) => write!(f, "the release manifest is invalid: {msg}"),
+            Error::Catalog(msg) => write!(f, "the dictionary catalog is invalid: {msg}"),
         }
     }
 }

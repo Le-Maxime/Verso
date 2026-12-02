@@ -84,3 +84,7 @@ Packs of other sources than Wiktionary build one at a time.
 Builds are deterministic: the same source and builder give the same bytes.
 A pack's version is a hash of its content, so a rebuild that changes nothing
 keeps it.
+
+The published packs come from `.github/workflows/dictionaries.yml`, which
+runs this script monthly, uploads the archives that changed and publishes the
+signed catalog.

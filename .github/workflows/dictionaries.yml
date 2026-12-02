@@ -1,0 +1,147 @@
+name: Dictionaries
+
+# Builds every dictionary pack in dist/dictionaries/packs.toml from its
+# upstream source and publishes them to the R2 bucket behind
+# updates.verso-reader.app, under dictionaries/. Builds are deterministic, so
+# an unchanged pack keeps its archive name and isn't uploaded again, and a
+# catalog whose packs are unchanged isn't published. New archives go up first,
+# then the catalog's signature, then the catalog, so the catalog never names a
+# missing file. The catalog is signed with the catalog key (secret
+# DICTIONARY_CATALOG_KEY, public half crates/verso-update/keys/catalog.pub),
+# which the app trusts only for the catalog.
+on:
+  schedule:
+    # Monthly, after kaikki.org has processed the start-of-month Wiktionary dumps.
+    - cron: '0 4 8 * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Publish a new catalog even if no pack changed'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: dictionaries
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  BUCKET: verso-updates
+  PREFIX: dictionaries
+  PUBLIC: https://updates.verso-reader.app/dictionaries
+
+jobs:
+  publish:
+    name: Build, sign and upload
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT }}
+      AWS_DEFAULT_REGION: auto
+      # R2 rejects the default checksum headers of recent AWS CLI versions.
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      HAS_CATALOG_KEY: ${{ secrets.DICTIONARY_CATALOG_KEY != '' }}
+    steps:
+      - name: Check secrets
+        run: |
+          [ -n "$AWS_ACCESS_KEY_ID" ] && [ -n "$AWS_SECRET_ACCESS_KEY" ] && [ -n "$AWS_ENDPOINT_URL" ] \
+            || { echo "R2 secrets are not set" >&2; exit 1; }
+          [ "$HAS_CATALOG_KEY" = true ] || { echo "DICTIONARY_CATALOG_KEY is not set" >&2; exit 1; }
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Free disk space
+        run: |
+          # The English Wiktionary download is about 3 GB and its packs several more.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h .
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dictionaries
+
+      - name: Install minisign
+        run: sudo apt-get update -q && sudo apt-get install -y -q minisign
+
+      - name: Build the tools
+        run: cargo build --release --locked -p verso-update --bin verso-release
+
+      - name: Build the packs
+        run: scripts/build-dictionaries.sh
+
+      - name: Make the catalog
+        id: catalog
+        run: |
+          mkdir -p publish
+          target/release/verso-release catalog --entries target/dictionaries \
+            --generated "$(date -u +%F)" --out publish/catalog.json
+          # The query string skips any cached copy. A first run has none.
+          if curl -fsS "$PUBLIC/catalog.json?run=$GITHUB_RUN_ID" -o current.json \
+            && [ "$(jq -S .packs current.json)" = "$(jq -S .packs publish/catalog.json)" ] \
+            && [ "${{ inputs.force }}" != true ]; then
+            echo "No pack changed; not publishing."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Sign the catalog
+        if: steps.catalog.outputs.changed == 'true'
+        env:
+          CATALOG_KEY: ${{ secrets.DICTIONARY_CATALOG_KEY }}
+        run: |
+          key="$RUNNER_TEMP/catalog.key"
+          (umask 077 && printf '%s\n' "$CATALOG_KEY" > "$key")
+          comment="$(target/release/verso-release trusted-comment --catalog publish/catalog.json)"
+          minisign -S -s "$key" -m publish/catalog.json -t "$comment" -x publish/catalog.json.minisig
+          rm -f "$key"
+          # With the key built into the app: fails if the secret doesn't match
+          # keys/catalog.pub, or an archive doesn't match its entry.
+          target/release/verso-release verify-catalog --catalog publish/catalog.json --archives target/dictionaries
+
+      - name: Upload new archives
+        if: steps.catalog.outputs.changed == 'true'
+        run: |
+          for archive in $(jq -r '.packs[].archive' publish/catalog.json); do
+            # Archive names carry their hash: one that is there already is this one.
+            if aws s3api head-object --bucket "$BUCKET" --key "$PREFIX/$archive" >/dev/null 2>&1; then
+              echo "$archive is already uploaded"
+              continue
+            fi
+            aws s3 cp "target/dictionaries/$archive" "s3://$BUCKET/$PREFIX/$archive" --no-progress \
+              --content-type application/gzip --cache-control "public, max-age=31536000, immutable"
+          done
+
+      - name: Upload signature, then catalog
+        if: steps.catalog.outputs.changed == 'true'
+        run: |
+          aws s3 cp publish/catalog.json.minisig "s3://$BUCKET/$PREFIX/catalog.json.minisig" --no-progress \
+            --content-type "text/plain; charset=utf-8" --cache-control "public, max-age=300"
+          aws s3 cp publish/catalog.json "s3://$BUCKET/$PREFIX/catalog.json" --no-progress \
+            --content-type "application/json" --cache-control "public, max-age=300"
+
+      - name: Check the public files
+        if: steps.catalog.outputs.changed == 'true'
+        run: |
+          for f in catalog.json catalog.json.minisig; do
+            curl -fsS "$PUBLIC/$f?run=$GITHUB_RUN_ID" -o "public-$f"
+            cmp "publish/$f" "public-$f" || { echo "Public $f differs from the one built" >&2; exit 1; }
+          done
+          for archive in $(jq -r '.packs[].archive' publish/catalog.json); do
+            size="$(curl -fsSI "$PUBLIC/$archive" | tr -d '\r' | awk 'tolower($1) == "content-length:" { print $2 }')"
+            [ "$size" = "$(stat -c %s "target/dictionaries/$archive")" ] || { echo "Public $archive has size '$size'" >&2; exit 1; }
+          done
+          echo "$PUBLIC/catalog.json lists $(jq '.packs | length' publish/catalog.json) packs"

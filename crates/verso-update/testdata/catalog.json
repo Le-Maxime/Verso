@@ -1,0 +1,69 @@
+{
+  "format": 1,
+  "generated": "2026-12-01",
+  "packs": [
+    {
+      "id": "en-gcide",
+      "version": "1b6de34404b507be",
+      "name": "English (classic, Webster's 1913)",
+      "description": "Webster's 1913 dictionary with its quotations and etymologies, revised and extended as GCIDE.",
+      "kind": "dictionary",
+      "languages": {
+        "from": "en",
+        "to": "en"
+      },
+      "variant": "full",
+      "download": 15888955,
+      "unpacked": 21668124,
+      "sha256": "c86c4b11abdef7e9f3f9f9c53ede1f8653e6308c6d4ef14157b673fdc1a3d8e4",
+      "archive": "en-gcide-c86c4b11abdef7e9.tar.gz",
+      "index_format": 2,
+      "licence": "GPL 3.0 or later",
+      "attribution": "From GCIDE 0.54, the GNU Collaborative International Dictionary of English, by Patrick J. Cassidy, Sergey Poznyakoff and its contributors: Webster's Revised Unabridged Dictionary (1913) with additions from WordNet and others.",
+      "source_url": "https://ftp.gnu.org/gnu/gcide/gcide-0.54.tar.xz",
+      "min_app": "0.1.0-beta.21"
+    },
+    {
+      "id": "en-moby-thesaurus",
+      "version": "c1c859bdb0b42b33",
+      "name": "English thesaurus (Moby)",
+      "description": "Synonyms and related words for 30,000 English words, from the Moby Thesaurus.",
+      "kind": "thesaurus",
+      "languages": {
+        "from": "en",
+        "to": "en"
+      },
+      "variant": "full",
+      "download": 10650594,
+      "unpacked": 11748411,
+      "sha256": "3f4cfd9b4b32d4f514d6ac022dae833f5e917303bba53e0b607a3c886416d222",
+      "archive": "en-moby-thesaurus-3f4cfd9b4b32d4f5.tar.gz",
+      "index_format": 2,
+      "licence": "Public domain",
+      "attribution": "The Moby Thesaurus by Grady Ward, from Project Gutenberg.",
+      "source_url": "https://gutenberg.pglaf.org/3/2/0/3202/files/mthesaur.txt",
+      "min_app": "0.1.0-beta.21"
+    },
+    {
+      "id": "en-wordnet",
+      "version": "65d892562f246c00",
+      "name": "English (WordNet)",
+      "description": "English words with pronunciation, short definitions, synonyms and examples, from Open English WordNet.",
+      "kind": "dictionary",
+      "languages": {
+        "from": "en",
+        "to": "en"
+      },
+      "variant": "full",
+      "download": 11860265,
+      "unpacked": 17956551,
+      "sha256": "7b04f02d457397961e4d5e2b29d4d74649771e622fb4a08caf1dd140a7fdd79e",
+      "archive": "en-wordnet-7b04f02d45739796.tar.gz",
+      "index_format": 2,
+      "licence": "CC BY 4.0",
+      "attribution": "From Open English WordNet 2025 by John P. McCrae and the Open English WordNet contributors, based on Princeton WordNet 3.0.",
+      "source_url": "https://github.com/globalwordnet/english-wordnet/releases/download/2025-edition/english-wordnet-2025.xml.gz",
+      "min_app": "0.1.0-beta.21"
+    }
+  ]
+}
