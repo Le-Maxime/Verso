@@ -151,7 +151,7 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
     let mut tap = |r: &mut Reader, x: i32, wait: u64| {
         clock += Duration::from_secs(wait);
         let next = if x > 400 { r.target + 1 } else { r.target.saturating_sub(1) };
-        r.cache.insert(text_page(next), r.target);
+        r.cache.insert(text_page(next), (r.target, 0));
         at(clock, &theme, |cx| {
             r.on_gesture(Gesture::Tap(Point::new(x, 400)), cx);
         });
@@ -210,7 +210,7 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
     other.pages = 40;
     other.laying_out = false;
     at(clock, &theme, |cx| other.receive(Reply::Page(text_page(0)), cx));
-    other.cache.insert(text_page(1), 0);
+    other.cache.insert(text_page(1), (0, 0));
     at(clock + Duration::from_secs(30), &theme, |cx| {
         other.on_gesture(Gesture::Tap(Point::new(550, 400)), cx);
     });
@@ -249,7 +249,7 @@ fn only_the_bare_page_is_timed_and_closing_writes_the_sitting() -> anyhow::Resul
     r.covered = false;
     r.track_reading(moment(60));
     // A turn counts the page once; then the last page until close.
-    r.cache.insert(text_page(1), r.target);
+    r.cache.insert(text_page(1), (r.target, 0));
     at(start + Duration::from_secs(90), &theme, |cx| {
         r.on_gesture(Gesture::Tap(Point::new(550, 400)), cx);
     });
@@ -285,6 +285,7 @@ fn koreader_reader(name: &str, theme: &Theme) -> (Reader, std::sync::mpsc::Recei
                 toc: vec![],
                 pages: 20,
                 current: 0,
+                part: 0,
                 pdf: None,
                 lost: false,
             },
@@ -384,7 +385,7 @@ fn koreader_page_turns_before_and_after_the_reply() {
     let (mut r, commands) = koreader_reader("koreader-turn-before", &theme);
     r.koreader_checked(Ok(Some((crate::koreader::OnOpen::Offer, koreader_progress("/k")))));
     let (request, _) = locate_sent(&commands).unwrap();
-    r.cache.insert(test_page(1, 1), 0);
+    r.cache.insert(test_page(1, 1), (0, 0));
     tap_at(&mut r, &theme, Point::new(590, 400));
     assert_eq!(r.shown.as_ref().unwrap().number, 1);
     test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
@@ -397,7 +398,7 @@ fn koreader_page_turns_before_and_after_the_reply() {
     let (request, _) = locate_sent(&commands).unwrap();
     test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
     assert!(r.koreader.card().is_some());
-    r.cache.insert(test_page(1, 1), 0);
+    r.cache.insert(test_page(1, 1), (0, 0));
     tap_at(&mut r, &theme, Point::new(590, 400));
     assert_eq!(r.shown.as_ref().unwrap().number, 1, "the page still turns");
     assert!(r.koreader.card().is_none());
@@ -456,6 +457,7 @@ fn koreader_positions_without_a_card_are_recorded() {
                 toc: vec![],
                 pages: 20,
                 current: 0,
+                part: 0,
                 pdf: None,
                 lost: false,
             },
@@ -470,7 +472,7 @@ fn koreader_positions_without_a_card_are_recorded() {
 fn an_imported_position_not_in_the_book_says_so() {
     let theme = Theme::for_dpi(150);
     let opened =
-        |lost| Reply::Opened { generation: 1, metadata: Metadata::default(), toc: vec![], pages: 20, current: 0, pdf: None, lost };
+        |lost| Reply::Opened { generation: 1, metadata: Metadata::default(), toc: vec![], pages: 20, current: 0, part: 0, pdf: None, lost };
     let toast_for = |saved: &BookState, lost: bool| {
         let (mut r, _commands) = test_reader("koreader-lost");
         r.koreader = koreader::Check::new(saved, false);
@@ -614,7 +616,7 @@ fn jumps_offer_one_tap_back_until_the_next_page_turn() {
     test_cx(&theme, |cx| r.jump_away(None, Position("page-9".into()), cx));
     arrive(&mut r, 9);
     assert!(!draw(&mut r).is_empty());
-    r.cache.insert(test_page(1, 10), 9);
+    r.cache.insert(test_page(1, 10), (9, 0));
     tap(&mut r, Point::new(590, 400));
     assert_eq!(r.shown.as_ref().unwrap().number, 10);
     assert!(r.back.is_none());
@@ -655,7 +657,7 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     };
 
     // Away from links a tap turns the page as before.
-    r.cache.insert(test_page(1, 4), 3);
+    r.cache.insert(test_page(1, 4), (3, 0));
     tap(&mut r, Point::new(590, 700));
     assert!(link_sent().is_none());
     assert_eq!(r.shown.as_ref().unwrap().number, 4);
@@ -836,7 +838,7 @@ fn bars_take_the_clock_and_battery_only_on_reader_redraws() {
     r.overlay = Overlay::None;
     draw(&mut r, 77);
     assert_eq!(r.bars.battery.map(|b| b.percent), Some(77));
-    r.cache.insert(test_page(1, 4), 3);
+    r.cache.insert(test_page(1, 4), (3, 0));
     test_cx(&theme, |cx| r.go(4, cx));
     draw(&mut r, 76);
     assert_eq!(r.bars.battery.map(|b| b.percent), Some(76));
@@ -852,24 +854,24 @@ fn failed_page_requests_retry_without_releasing_other_inflight_pages() {
     r.laying_out = false;
     r.target = 5;
     r.shown = Some(test_page(1, 5));
-    r.cache.insert(test_page(1, 5), 5);
-    assert!(r.cache.request(4));
-    assert!(r.cache.request(6));
+    r.cache.insert(test_page(1, 5), (5, 0));
+    assert!(r.cache.request(4, 0));
+    assert!(r.cache.request(6, 0));
     test_cx(&Theme::for_dpi(150), |cx| {
         r.go(6, cx);
         r.receive(Reply::PageFailed { generation: 0, number: 6, message: "stale".into() }, cx);
-        assert!(!r.cache.request(6), "a stale failure must not release this generation's request");
+        assert!(!r.cache.request(6, 0), "a stale failure must not release this generation's request");
         r.receive(Reply::PageFailed { generation: 1, number: 6, message: "transient".into() }, cx);
         assert_eq!(r.target, 5);
         assert!(r.error.is_none() && cx.toast.is_some(), "over a shown page, a failure is only toasted");
-        assert!(!r.cache.request(4), "another in-flight page stays requested");
+        assert!(!r.cache.request(4, 0), "another in-flight page stays requested");
         assert!(commands.try_iter().next().is_none(), "errors do not automatically retry");
         r.go(6, cx);
         assert!(matches!(commands.try_recv(), Ok(Command::Page { generation: 1, number: 6, .. })));
         // A failed speculative page must not discard this retry's target.
         r.receive(Reply::PageFailed { generation: 1, number: 4, message: "prefetch".into() }, cx);
         assert_eq!(r.target, 6);
-        assert!(r.cache.request(4));
+        assert!(r.cache.request(4, 0));
         r.receive(Reply::Page(test_page(1, 6)), cx);
         assert_eq!(r.shown.as_ref().unwrap().number, 6);
         assert!(r.error.is_none());
@@ -919,6 +921,7 @@ fn repagination_keeps_the_latest_stable_destination_and_disables_old_page_number
                 toc: vec![],
                 pages: 40,
                 current: 1,
+                part: 0,
                 pdf: None,
                 lost: false,
             },
@@ -993,6 +996,7 @@ fn in_flight_jump_survives_repagination() {
                 toc: vec![],
                 pages: 20,
                 current: 0,
+                part: 0,
                 pdf: None,
                 lost: false,
             },
@@ -1015,7 +1019,7 @@ fn contents_opened_before_repagination_uses_positions_after_it_finishes() {
     r.cache.reset(2);
     r.target = 0;
     r.shown = Some(test_page(2, 0));
-    r.cache.insert(test_page(2, 1), 0);
+    r.cache.insert(test_page(2, 1), (0, 0));
     let old_toc = vec![TocEntry { title: "Chapter".into(), level: 1, page: 1, position: Position("chapter".into()) }];
     r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &old_toc, 0, false)));
     r.laying_out = false; // The new layout has finished since opening Contents.
@@ -1048,6 +1052,7 @@ fn contents_opened_while_book_is_opening_populates_when_opened_arrives() {
                 toc,
                 pages: 10,
                 current: 0,
+                part: 0,
                 pdf: None,
                 lost: false,
             },
@@ -1084,6 +1089,7 @@ fn text_settings_errors_survive_rendering_and_retry_without_overwriting_other_se
                 toc: vec![],
                 pages: 10,
                 current: 0,
+                part: 0,
                 pdf: None,
                 lost: false,
             },
@@ -1842,7 +1848,7 @@ fn selection_composes_on_canvas_and_dismissal_or_sleep_restores_cached_pixels() 
             Position::default(),
         );
         r.shown = Some(page.clone());
-        r.cache.insert(page.clone(), 0);
+        r.cache.insert(page.clone(), (0, 0));
         r.pages = 3;
         r.laying_out = false;
         r.selection.selected = Some(Selection {
@@ -1915,8 +1921,8 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     r.laying_out = false;
     r.shown = Some(page(2));
     r.target = 2;
-    r.cache.insert(page(2), 2);
-    r.cache.insert(page(3), 2);
+    r.cache.insert(page(2), (2, 0));
+    r.cache.insert(page(3), (2, 0));
     let mut cx = EventCx {
         theme: &theme,
         screen,
@@ -2016,7 +2022,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     };
     r.receive(Reply::Jumped { jump, page: page(2) }, &mut cx);
     assert_eq!(r.shown.as_ref().unwrap().number, 2);
-    r.cache.insert(page(3), 2);
+    r.cache.insert(page(3), (2, 0));
     assert!(r.search.origin.is_none() && r.search_bar.is_none());
     let forward = Point::new(590, 700);
     r.on_gesture(Gesture::Down(forward), &mut cx);
@@ -2099,7 +2105,7 @@ fn grayscale_pages_restore_after_menus_usb_and_wake_with_or_without_bars() {
             Position::default(),
         );
         reader.shown = Some(page(0));
-        reader.cache.insert(page(1), 0);
+        reader.cache.insert(page(1), (0, 0));
         reader.pages = 3;
         reader.laying_out = false;
         let mut app = App::new(&info, Theme::for_dpi(150), Box::new(reader));
@@ -2188,6 +2194,7 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
             toc: Vec::new(),
             pages: 10,
             current: 0,
+            part: 0,
             pdf: None,
             lost: false,
         },
@@ -2203,7 +2210,7 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
         assert!(!*cx.needs_redraw);
         assert!(cx.forced.is_empty());
     }
-    assert!(r.cache.get(1).is_some());
+    assert!(r.cache.get(1, 0).is_some());
     // Only inward swipes up from the bottom edge open the controls (the
     // top edge belongs to the Top Drawer, in `App`). Opening them
     // preserves the displayed page and requests a redraw.
@@ -2326,7 +2333,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
     r.receive(Reply::Error { generation: 1, message: "failed open".into() }, &mut cx);
     assert!(cx.toast.is_none(), "without a page, the error is shown once, by the screen itself");
     r.after_present();
-    assert!(r.failed_open());
+    assert!(r.open_error().is_some());
     assert!(store.book("book").finished && store.book("book").hidden_from_continue);
     assert_eq!(store.book("book").last_opened, 10);
     let page = |number| {
@@ -2357,6 +2364,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
             toc: Vec::new(),
             pages: 10,
             current: 0,
+            part: 0,
             pdf: None,
             lost: false,
         },
@@ -2462,7 +2470,7 @@ fn place(r: &mut Reader, number: usize) {
     r.shown = Some(test_page(1, number));
 }
 fn tap_side(r: &mut Reader, theme: &Theme, forward: bool, next: usize) -> Action {
-    r.cache.insert(test_page(1, next), r.target);
+    r.cache.insert(test_page(1, next), (r.target, 0));
     let p = crate::geom::Point::new(if forward { 550 } else { 50 }, 400);
     let mut action = Action::None;
     test_cx(theme, |cx| {
@@ -2488,13 +2496,13 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
         place(r, 3);
     };
     // The progress slider, even by one page.
-    r.cache.insert(test_page(1, 4), 3);
+    r.cache.insert(test_page(1, 4), (3, 0));
     test_cx(&theme, |cx| r.go_to(4, false, cx));
     r.after_present();
     not_marked(&mut r, "the slider");
     // Contents, search hits, links, footnotes, bookmarks and Go there all
     // jump to a position: one already laid out, and one the book thread finds.
-    r.cache.insert(test_page(1, 4), 3);
+    r.cache.insert(test_page(1, 4), (3, 0));
     test_cx(&theme, |cx| {
         r.jump_position(Some(4), Position("page-4".into()), cx);
     });
@@ -2524,6 +2532,7 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
                 toc: Vec::new(),
                 pages: 5,
                 current: 4,
+                part: 0,
                 pdf: None,
                 lost: false,
             },
@@ -2597,7 +2606,7 @@ fn a_tap_past_the_last_page_opens_the_sheet_with_undo_next_and_home() {
     tap_at(&mut r, &theme, Point::new(300, 100));
     assert!(matches!(r.overlay, Overlay::None) && r.target == 4);
     open(&mut r);
-    r.cache.insert(test_page(1, 3), 4);
+    r.cache.insert(test_page(1, 3), (4, 0));
     test_cx(&theme, |cx| {
         r.on_gesture(
             Gesture::Swipe { dir: Direction::Right, from: Point::new(100, 400), to: Point::new(500, 400) },
@@ -2607,7 +2616,7 @@ fn a_tap_past_the_last_page_opens_the_sheet_with_undo_next_and_home() {
     assert!(matches!(r.overlay, Overlay::None) && r.shown.as_ref().unwrap().number == 3, "closed and turned back");
     place(&mut r, 4);
     open(&mut r);
-    r.cache.insert(test_page(1, 3), 4);
+    r.cache.insert(test_page(1, 3), (4, 0));
     test_cx(&theme, |cx| {
         r.on_key(KeyAction::PageNext, cx);
         assert!(matches!(r.overlay, Overlay::End(_)), "forward does nothing over the sheet");
@@ -2684,7 +2693,7 @@ fn turning_pages_in_a_finished_book_rereads_it_until_the_end_again() {
     let (mut r, _commands) = end_reader(name, 5, 1, finished.clone());
     // Looking around: a backward turn and a jump don't start a re-read.
     tap_side(&mut r, &theme, false, 0);
-    r.cache.insert(test_page(1, 2), 2);
+    r.cache.insert(test_page(1, 2), (2, 0));
     test_cx(&theme, |cx| {
         r.jump_position(Some(2), Position("page-2".into()), cx);
     });
@@ -2729,8 +2738,8 @@ fn queued_turns_in_one_batch_skip_intermediate_pages() {
     r.laying_out = false;
     r.target = 5;
     r.shown = Some(test_page(1, 5));
-    r.cache.insert(test_page(1, 5), 5);
-    r.cache.insert(test_page(1, 6), 5); // already prefetched
+    r.cache.insert(test_page(1, 5), (5, 0));
+    r.cache.insert(test_page(1, 6), (5, 0)); // already prefetched
     let forward = crate::geom::Point::new(500, 400);
     let back = crate::geom::Point::new(50, 400);
 
@@ -2764,7 +2773,7 @@ fn queued_turns_in_one_batch_skip_intermediate_pages() {
     });
 
     // Forward then back in the same batch cancels out with no redraw or request.
-    r.cache.insert(test_page(1, 9), 8);
+    r.cache.insert(test_page(1, 9), (8, 0));
     test_cx(&theme, |cx| {
         r.begin_batch();
         r.on_gesture(Gesture::Tap(forward), cx);
@@ -2801,7 +2810,7 @@ fn queued_turns_in_one_batch_skip_intermediate_pages() {
     // A turn followed by opening the menu in the same batch commits the turn first.
     r.shown = Some(test_page(1, 9));
     r.target = 9;
-    r.cache.insert(test_page(1, 10), 9);
+    r.cache.insert(test_page(1, 10), (9, 0));
     test_cx(&theme, |cx| {
         r.begin_batch();
         r.on_gesture(Gesture::Tap(forward), cx);
@@ -2822,14 +2831,14 @@ fn page_buttons_turn_pages_in_plain_reading_only() {
     r.laying_out = false;
     r.target = 5;
     r.shown = Some(test_page(1, 5));
-    r.cache.insert(test_page(1, 5), 5);
-    r.cache.insert(test_page(1, 6), 5);
-    r.cache.insert(test_page(1, 4), 5);
+    r.cache.insert(test_page(1, 5), (5, 0));
+    r.cache.insert(test_page(1, 6), (5, 0));
+    r.cache.insert(test_page(1, 4), (5, 0));
     test_cx(&theme, |cx| {
         r.on_key(KeyAction::PageNext, cx);
         assert_eq!(r.target, 6);
         assert_eq!(r.shown.as_ref().unwrap().number, 6, "a cached page shows at once");
-        r.cache.insert(test_page(1, 5), 6);
+        r.cache.insert(test_page(1, 5), (6, 0));
         r.on_key(KeyAction::PagePrev, cx);
         r.on_key(KeyAction::PagePrev, cx);
         assert_eq!(r.target, 4);
@@ -2863,8 +2872,8 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
     r.laying_out = false;
     r.target = 3;
     r.shown = Some(test_page(1, 3));
-    r.cache.insert(test_page(1, 3), 3);
-    r.cache.insert(test_page(1, 4), 3);
+    r.cache.insert(test_page(1, 3), (3, 0));
+    r.cache.insert(test_page(1, 4), (3, 0));
     r.annotations.ready = true;
     let corner = Point::new(598, 2);
     let tap = |r: &mut Reader, p: Point, cx: &mut EventCx| {
@@ -3213,7 +3222,7 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
     // Located again after a relayout (painted under the same revision):
     // the pages it painted stay.
     assert!(!resolve(&mut r, on(1, 1), 2));
-    assert!(rendered().is_empty() && r.cache.get(1).is_some());
+    assert!(rendered().is_empty() && r.cache.get(1, 0).is_some());
     // Spreading onto the shown page renders it again, and draws it.
     assert!(!resolve(&mut r, on(0, 1), 4));
     assert_eq!(rendered(), vec![0, 1]);
@@ -3225,7 +3234,7 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
     r.annotations.service =
         Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
     test_cx(&theme, |cx| r.receive(Reply::Page(Arc::new(old)), cx));
-    assert!(r.cache.get(1).is_none() && r.cache.request(1));
+    assert!(r.cache.get(1, 0).is_none() && r.cache.request(1, 0));
     r.annotations.service = None;
     let mut page = (*test_page(1, 0)).clone();
     page.annotation_revision = 4;
@@ -3314,7 +3323,7 @@ fn contrast_draws_the_page_again_in_the_same_layout() {
     r.laying_out = false;
     r.target = 3;
     r.shown = Some(test_page(1, 3));
-    r.cache.insert(test_page(1, 4), 3);
+    r.cache.insert(test_page(1, 4), (3, 0));
     r.text(&theme);
     // Contrast's + is on the first row of the sheet's second page.
     let more = crate::geom::Point::new(
@@ -3330,7 +3339,7 @@ fn contrast_draws_the_page_again_in_the_same_layout() {
     assert_eq!(r.settings.typography.contrast, Typography::CONTRAST.step);
     assert!(r.layout_at.is_none() && !r.laying_out, "no layout");
     assert_eq!(r.cache.generation, 1);
-    assert!(r.cache.get(4).is_none(), "pages drawn at the old contrast are dropped");
+    assert!(r.cache.get(4, 0).is_none(), "pages drawn at the old contrast are dropped");
     let sent: Vec<_> = commands.try_iter().collect();
     assert!(matches!(sent.as_slice(), [Command::Contrast(1), Command::Page { generation: 1, number: 3, .. }]));
     // A page drawn before the change is asked for again, not shown.
@@ -3368,7 +3377,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
         start_visible: true,
         end_visible: true,
     });
-    r.cache.insert(test_page(1, 4), 3);
+    r.cache.insert(test_page(1, 4), (3, 0));
     let _: Vec<_> = commands.try_iter().collect();
 
     // Switch to dark mode: cache resets (including requested), shown stays, position/selection/sampler untouched.
@@ -3376,7 +3385,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     assert!(r.waiting_for_dark());
     assert!(!r.fills_canvas(), "timeout frame clears to dark paper");
     assert_eq!(r.cache.generation, 1);
-    assert!(r.cache.get(4).is_none());
+    assert!(r.cache.get(4, 0).is_none());
     assert!(!r.save_pending && r.selection.selected.is_some());
     let sent: Vec<_> = commands.try_iter().collect();
     assert!(matches!(sent.as_slice(), [Command::Page { generation: 1, number: 3, part: 0, dark: true }]));
@@ -3473,3 +3482,82 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
     let _ = std::fs::remove_dir_all(settings_path(&opening).parent().unwrap());
 }
+
+fn serve_pdf(r: &mut Reader, commands: &std::sync::mpsc::Receiver<Command>, parts: &[usize], cx: &mut EventCx) {
+    while let Ok(command) = commands.try_recv() {
+        if let Command::Page { generation, number, part, dark } = command {
+            let part = part.min(parts[number] - 1);
+            let mut page = (*test_page(generation, number)).clone();
+            (page.part, page.parts, page.dark) = (part, parts[number], dark);
+            page.position = pdf::position(number, part);
+            r.receive(Reply::Page(Arc::new(page)), cx);
+        }
+    }
+}
+
+#[test]
+fn pdf_turns_step_through_parts_then_pages_in_each_view_forward_and_back() {
+    use crate::document::Document;
+    let theme = Theme::for_dpi(150);
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/columns.pdf");
+    for view in [pdf::View::Page, pdf::View::Width, pdf::View::Columns] {
+        let view = PdfView { view, ..PdfView::default() };
+        // Each page's part count in this view, from the document itself.
+        let mut d =
+            pdf::PdfDocument::open(&path, (600, 800), 150, &PageLayout::default(), Some(view.clone()), 0).unwrap();
+        let parts: Vec<usize> = (0..d.page_count()).map(|n| d.parts(n).unwrap().len()).collect();
+        assert_eq!(parts.iter().any(|&n| n > 1), view.view != pdf::View::Page, "{view:?}: {parts:?}");
+        let order: Vec<(usize, usize)> =
+            parts.iter().enumerate().flat_map(|(n, &count)| (0..count).map(move |k| (n, k))).collect();
+
+        let (mut r, commands) = test_reader(&format!("pdf-turns-{:?}", view.view));
+        // Only chapter starts flash.
+        r.refresh = Refresh::new(0);
+        let chapter = TocEntry { title: "Two".into(), level: 1, page: 1, position: pdf::position(1, 0) };
+        // Shows the first page (x = 0) or taps at x: what shows, and whether it flashed.
+        let turn = |r: &mut Reader, x: i32| {
+            let mut forced = vec![];
+            let mut cx = EventCx {
+                theme: &theme,
+                screen: Rect::new(0, 0, 600, 800),
+                now: Instant::now(),
+                toast: &mut None,
+                forced: &mut forced,
+                needs_redraw: &mut false,
+                battery: None,
+                dark: false,
+            };
+            if x == 0 {
+                let opened = Reply::Opened {
+                    generation: 1,
+                    metadata: Default::default(),
+                    toc: vec![chapter.clone()],
+                    pages: parts.len(),
+                    current: 0,
+                    part: 0,
+                    lost: false,
+                    pdf: Some(view.clone()),
+                };
+                r.receive(opened, &mut cx);
+                r.receive(Reply::Page(Arc::new(Page { parts: parts[0], ..(*test_page(1, 0)).clone() })), &mut cx);
+            } else {
+                let p = crate::geom::Point::new(x, 400);
+                r.on_gesture(Gesture::Down(p), &mut cx);
+                r.on_gesture(Gesture::Tap(p), &mut cx);
+            }
+            serve_pdf(r, &commands, &parts, &mut cx);
+            let page = r.shown.as_ref().unwrap();
+            ((page.number, page.part), forced.iter().any(|u| u.mode == RefreshMode::Full))
+        };
+        let (shown, flashes): (Vec<_>, Vec<_>) =
+            (0..order.len()).map(|i| turn(&mut r, if i == 0 { 0 } else { 550 })).unzip();
+        assert_eq!(shown, order, "{view:?} forward");
+        let starts: Vec<bool> = order.iter().map(|&spot| spot == (1, 0)).collect();
+        assert_eq!(flashes[1..], starts[1..], "{view:?}: a chapter flashes on its first part only");
+        let shown: Vec<_> = (1..order.len()).map(|_| turn(&mut r, 50).0).collect();
+        let back: Vec<_> = order.iter().rev().skip(1).copied().collect();
+        assert_eq!(shown, back, "{view:?} back");
+        remove_store(&format!("pdf-turns-{:?}", view.view));
+    }
+}
+

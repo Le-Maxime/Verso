@@ -885,7 +885,7 @@ fn failed_open_from_home_returns_home_and_leaves_history_unchanged() -> anyhow::
         books.open("0".into(), cx);
         let reader = books.reader.as_mut().unwrap();
         reader.receive(Reply::Error { generation: books.generation, message: "fixture open failure".into() }, cx);
-        assert!(reader.failed_open());
+        assert!(reader.open_error().is_some());
         books.returned(cx);
         assert!(books.is_home() && books.reader.is_none());
         assert_eq!(books.home.resume().unwrap().book.id, "2", "a failed open never becomes the resume book");
@@ -1688,7 +1688,7 @@ fn search_preserves_scope_query_result_page_and_underlying_navigation() -> anyho
         books.open(id, cx);
         let reader = books.reader.as_mut().unwrap();
         reader.receive(Reply::Error { generation: books.generation, message: "fixture open failure".into() }, cx);
-        assert!(reader.failed_open());
+        assert!(reader.open_error().is_some());
         books.returned(cx);
         assert_eq!(books.pager.page, 1, "failed opens preserve the search too");
         books.toggle_search(cx);

@@ -1822,6 +1822,17 @@ impl Books {
         let (layout, typography, page) = self.open_settings(&self.store.settings(), cx.theme);
         self.worker.send(Command::Prelayout { layout, typography, page });
     }
+    /// A book thread reply for the open reader. A book that didn't open
+    /// closes it at once, its message shown over the screen it returns to.
+    fn reader_reply(&mut self, reply: Reply, cx: &mut EventCx) {
+        let Some(r) = &mut self.reader else { return };
+        r.receive(reply, cx);
+        if let Some(message) = r.open_error() {
+            cx.toast(message.to_owned(), None);
+            self.worker.send(Command::Close);
+            self.returned(cx);
+        }
+    }
     fn returned(&mut self, cx: &mut EventCx) {
         let leave = self.reader.as_mut().map_or(Leave::Back, Reader::take_leave);
         self.library.pause(false);
@@ -3780,15 +3791,7 @@ impl Screen for Books {
                         self.returned(cx);
                     }
                 }
-                reply => {
-                    if let Some(r) = &mut self.reader {
-                        r.receive(reply, cx);
-                        if r.failed_open() {
-                            self.worker.send(Command::Close);
-                            self.returned(cx);
-                        }
-                    }
-                }
+                reply => self.reader_reply(reply, cx),
             }
         }
     }

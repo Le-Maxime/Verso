@@ -11,7 +11,8 @@ mod search;
 mod selection;
 use crate::document::{
     FontFace, Link, Metadata, Position, SelectionQuery, TocEntry, Typography,
-    thread::{Command, ImageRequest, LinkRequest, LocateRequest, Page, Reply, SelectionRequest, Worker},
+    pdf::{self, PdfView},
+    thread::{Command, ImageRequest, LAST_PART, LinkRequest, LocateRequest, Page, Reply, SelectionRequest, Worker},
 };
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
@@ -60,6 +61,11 @@ pub struct Reader {
     toc: Vec<TocEntry>,
     pages: usize,
     target: usize,
+    /// The part of `target` to show: 0 for books; `LAST_PART` for a PDF
+    /// page turned back onto, until it arrives.
+    target_part: usize,
+    /// How the open PDF is shown; None for books.
+    pdf: Option<PdfView>,
     cache: PageCache,
     shown: Option<Arc<Page>>,
     refresh: Refresh,
@@ -256,6 +262,8 @@ impl Reader {
             toc: Vec::new(),
             pages: 0,
             target: 0,
+            target_part: 0,
+            pdf: None,
             cache,
             shown: None,
             refresh,
@@ -372,8 +380,9 @@ impl Reader {
             self.dictionary_service().prepare(selection);
         }
     }
-    pub fn failed_open(&self) -> bool {
-        self.error.is_some() && self.shown.is_none()
+    /// Why the book didn't open (a broken file, a password-protected PDF).
+    pub fn open_error(&self) -> Option<&str> {
+        self.error.as_deref().filter(|_| self.shown.is_none())
     }
     pub fn generation(&self) -> u64 {
         self.cache.generation
@@ -402,20 +411,13 @@ impl Reader {
                         self.cache.evict(stale);
                         let shown = self.shown.as_ref().is_some_and(|p| {
                             p.generation == self.cache.generation
-                                && p.number == self.target
+                                && self.is_target(p)
                                 && p.dark == self.dark
                                 && !stale(p)
                         });
-                        if !shown && self.cache.get(self.target).is_none() {
+                        if !shown && self.cache.get(self.target, self.target_part).is_none() {
                             self.annotations.paint_pending = true;
-                            if self.cache.request(self.target) {
-                                self.worker.send(Command::Page {
-                                    generation: self.cache.generation,
-                                    number: self.target,
-                                    part: 0,
-                                    dark: self.dark,
-                                });
-                            }
+                            self.request_target();
                         }
                         self.prefetch();
                     }
@@ -449,25 +451,21 @@ impl Reader {
                     self.jump = 0;
                     self.jump_destination = None;
                     self.target = page.number;
+                    self.target_part = page.part;
                 }
                 let dark_ok = page.dark == self.dark;
                 let current = page.contrast == self.contrast() && dark_ok;
                 if current {
-                    self.cache.insert(page.clone(), self.target);
+                    self.cache.insert(page.clone(), (self.target, self.target_part));
                 }
-                if page.number == self.target {
+                if self.is_target(&page) {
                     if dark_ok {
                         self.display(page, cx);
-                    } else if let Some(cached) = self.cache.get(self.target) {
+                    } else if let Some(cached) = self.cache.get(self.target, self.target_part) {
                         self.display(cached, cx);
                     }
-                    if !current && self.cache.request(self.target) {
-                        self.worker.send(Command::Page {
-                            generation: self.cache.generation,
-                            number: self.target,
-                            part: 0,
-                            dark: self.dark,
-                        });
+                    if !current {
+                        self.request_target();
                     }
                 }
             }
@@ -497,12 +495,13 @@ impl Reader {
                     cx.redraw();
                 }
             }
-            Reply::Opened { generation, metadata, toc, pages, current, lost, .. }
+            Reply::Opened { generation, metadata, toc, pages, current, part, lost, pdf }
                 if generation == self.cache.generation =>
             {
                 self.metadata = metadata;
                 self.toc = toc;
                 self.pages = pages.max(1);
+                self.pdf = pdf;
                 // Not lost progress: a KOReader position that doesn't fit.
                 if lost && generation == self.bars.opened && self.koreader.saved_from_koreader() {
                     cx.toast(koreader::LOST, None);
@@ -510,6 +509,7 @@ impl Reader {
                 self.koreader_locate();
                 self.annotations.resolve(generation, &self.worker);
                 self.target = current.min(self.pages - 1);
+                self.target_part = part;
                 if matches!(self.overlay, Overlay::Contents(_)) {
                     self.overlay = Overlay::Contents(Box::new(Contents::new(
                         cx.theme,
@@ -547,15 +547,15 @@ impl Reader {
                 if page.generation == self.cache.generation
                     && (page.contrast != self.contrast() || page.dark != self.dark) =>
             {
-                if page.number == self.target
+                if self.is_target(&page)
                     && !self.pending_turn
-                    && self.cache.get(self.target).is_none()
-                    && self.cache.request(page.number)
+                    && self.cache.get(self.target, self.target_part).is_none()
+                    && self.cache.request(page.number, page.part)
                 {
                     self.worker.send(Command::Page {
                         generation: page.generation,
                         number: page.number,
-                        part: 0,
+                        part: page.part,
                         dark: self.dark,
                     });
                 }
@@ -566,8 +566,8 @@ impl Reader {
                         || self.annotations.resolving
                         || page.annotation_revision == self.annotations.painted) =>
             {
-                self.cache.insert(page.clone(), self.target);
-                if page.number == self.target && !self.pending_turn {
+                self.cache.insert(page.clone(), (self.target, self.target_part));
+                if self.is_target(&page) && !self.pending_turn {
                     self.annotations.paint_pending = false;
                     self.display(page, cx);
                 }
@@ -576,7 +576,7 @@ impl Reader {
             // wanted now, and never left in `requested`.
             Reply::Page(page) if page.generation == self.cache.generation => {
                 self.cache.failed(page.number);
-                if page.number == self.target && !self.pending_turn && self.cache.request(page.number) {
+                if page.number == self.target && !self.pending_turn && self.cache.request(page.number, page.part) {
                     self.worker.send(Command::Page {
                         generation: page.generation,
                         number: page.number,
@@ -590,7 +590,7 @@ impl Reader {
                 log::error!("page {}: {message}", number + 1);
                 // A speculative failure must not abandon another pending turn.
                 if number == self.target {
-                    self.target = self.shown.as_ref().map_or(0, |p| p.number);
+                    self.target_shown();
                     self.turn_pending = false;
                     self.pending_turn = false;
                     // Over a page still shown, the toast is enough: reading goes on.
@@ -614,7 +614,7 @@ impl Reader {
                 self.jump_destination = None;
                 self.turn_pending = false;
                 self.pending_turn = false;
-                self.target = self.shown.as_ref().map_or(0, |p| p.number);
+                self.target_shown();
                 if self.shown.is_none() {
                     cx.refresh(self.screen, RefreshMode::Ui);
                 }
@@ -722,7 +722,10 @@ impl Reader {
     }
     fn display(&mut self, page: Arc<Page>, cx: &mut EventCx) {
         let layout_changed = self.laying_out;
-        let different = self.shown.as_ref().is_none_or(|p| p.generation != page.generation || p.number != page.number);
+        let different = self
+            .shown
+            .as_ref()
+            .is_none_or(|p| p.generation != page.generation || (p.number, p.part) != (page.number, page.part));
         if !different {
             // A jump to the page already shown: it has arrived.
             if page.number == self.target {
@@ -755,12 +758,16 @@ impl Reader {
         }
         self.laying_out = false;
         self.opening_notice_at = None;
-        let previous = self.shown.as_ref().map(|p| p.number);
-        let turn = match previous {
-            Some(n) if std::mem::take(&mut self.bars.stepping) && !layout_changed => {
-                if page.number == n + 1 {
+        let turn = match self.shown.as_deref() {
+            Some(p) if std::mem::take(&mut self.bars.stepping) && !layout_changed => {
+                let last = p.part + 1 >= p.parts;
+                if (page.number, page.part) == (p.number, p.part + 1)
+                    || page.number == p.number + 1 && page.part == 0 && last
+                {
                     Turn::Forward
-                } else if page.number + 1 == n {
+                } else if page.number == p.number && page.part + 1 == p.part
+                    || page.number + 1 == p.number && page.part + 1 >= page.parts && p.part == 0
+                {
                     Turn::Back
                 } else {
                     Turn::Jump
@@ -785,6 +792,10 @@ impl Reader {
         self.highlight = None;
         self.anchor = page.position.clone();
         self.koreader.shown(page.generation, page.number);
+        if page.number == self.target {
+            // A last part asked for is now known.
+            self.target_part = page.part;
+        }
         self.shown = Some(page.clone());
         if self.selection.extending
             && let Some(context) = self.selection_context()
@@ -793,7 +804,9 @@ impl Reader {
         }
         self.save_pending = true;
         self.error = None;
-        let chapter_start = self.toc.iter().any(|c| c.level <= 2 && c.page == page.number);
+        // Each part of a PDF page is a turn of its own; its chapter starts
+        // on the first part.
+        let chapter_start = page.part == 0 && self.toc.iter().any(|c| c.level <= 2 && c.page == page.number);
         let mode = if layout_changed {
             RefreshMode::Full
         } else if self.turn_pending {
@@ -814,26 +827,58 @@ impl Reader {
         }
     }
     fn prefetch(&mut self) {
-        self.cache.retain_neighbours(self.target);
+        self.cache.retain_neighbours((self.target, self.target_part));
         // Forward first: it is the common direction.
-        for n in [self.target.checked_add(1), self.target.checked_sub(1)].into_iter().flatten() {
-            if n < self.pages && self.cache.request(n) {
-                self.worker.send(Command::Page {
-                    generation: self.cache.generation,
-                    number: n,
-                    part: 0,
-                    dark: self.dark,
-                });
+        for (number, part) in [self.neighbour(true), self.neighbour(false)].into_iter().flatten() {
+            if self.cache.request(number, part) {
+                self.worker.send(Command::Page { generation: self.cache.generation, number, part, dark: self.dark });
             }
         }
     }
-    /// A page turn: one page back, or forward, or past the last page, which
-    /// opens the end-of-book sheet.
+    /// The page and part one turn forward or back from the target: the
+    /// next part of a PDF page, else the next page (onto its last part going
+    /// back). A page whose parts aren't known yet turns as a whole.
+    fn neighbour(&self, forward: bool) -> Option<(usize, usize)> {
+        let (page, part) = (self.target, self.cache.resolve(self.target, self.target_part));
+        let parts = self.cache.parts(page);
+        if forward {
+            match parts {
+                Some(parts) if part + 1 < parts => Some((page, part + 1)),
+                _ => (page + 1 < self.pages).then_some((page + 1, 0)),
+            }
+        } else if part > 0 && part != LAST_PART {
+            Some((page, part - 1))
+        } else {
+            let last = if self.pdf.is_some() { LAST_PART } else { 0 };
+            page.checked_sub(1).map(|p| (p, last))
+        }
+    }
+    /// Whether `p` is the page and part the reader wants on screen.
+    fn is_target(&self, p: &Page) -> bool {
+        reader::shows(p, self.target, self.target_part)
+    }
+    /// The target goes back to the page on screen.
+    fn target_shown(&mut self) {
+        (self.target, self.target_part) = self.shown.as_ref().map_or((0, 0), |p| (p.number, p.part));
+    }
+    /// Asks for the target page unless it is cached or on its way.
+    fn request_target(&mut self) {
+        if self.cache.request(self.target, self.target_part) {
+            self.worker.send(Command::Page {
+                generation: self.cache.generation,
+                number: self.target,
+                part: self.target_part,
+                dark: self.dark,
+            });
+        }
+    }
+    /// A page turn: one part or page back, or forward, or past the last
+    /// page, which opens the end-of-book sheet.
     fn step(&mut self, step: isize, cx: &mut EventCx) {
         if step > 0 && self.at_end() {
             self.open_end(cx);
-        } else {
-            self.go(self.target.saturating_add_signed(step), cx);
+        } else if let Some((page, part)) = self.neighbour(step > 0) {
+            self.go_to_part(page, part, true, cx);
         }
     }
     /// The last page is on screen, laid out, with no turn under way.
@@ -843,7 +888,10 @@ impl Reader {
             && !self.pending_turn
             && self.pages > 0
             && self.target + 1 == self.pages
-            && self.shown.as_ref().is_some_and(|p| p.generation == self.cache.generation && p.number == self.target)
+            && self
+                .shown
+                .as_ref()
+                .is_some_and(|p| p.generation == self.cache.generation && self.is_target(p) && p.part + 1 >= p.parts)
     }
     /// A forward page turn showed page `number`. Onto the last page it marks
     /// the book finished; the session's first one elsewhere in a finished
@@ -911,17 +959,22 @@ impl Reader {
     /// `stepping`: a page turn rather than a jump (the progress slider), for
     /// reading speed and the end of the book.
     fn go_to(&mut self, page: usize, stepping: bool, cx: &mut EventCx) {
+        self.go_to_part(page, 0, stepping, cx);
+    }
+    /// `go_to` a part of a PDF page (`LAST_PART` for its last).
+    fn go_to_part(&mut self, page: usize, part: usize, stepping: bool, cx: &mut EventCx) {
         if self.laying_out || self.layout_at.is_some() || self.pages == 0 {
             return;
         }
         let page = page.min(self.pages - 1);
-        if self.target == page {
+        if (self.target, self.target_part) == (page, part) {
             return;
         }
         self.back = None;
         self.jump = 0;
         self.jump_destination = None;
         self.target = page;
+        self.target_part = part;
         self.turn_pending = true;
         self.bars.stepping = stepping;
         if self.batching {
@@ -939,21 +992,15 @@ impl Reader {
         if self.laying_out || self.layout_at.is_some() || self.pages == 0 {
             return;
         }
-        let page = self.target;
-        if self.shown.as_ref().is_some_and(|p| p.number == page && p.dark == self.dark) {
+        if self.shown.as_ref().is_some_and(|p| self.is_target(p) && p.dark == self.dark) {
             self.turn_pending = false;
             self.bars.stepping = false;
             return;
         }
-        if let Some(p) = self.cache.get(page) {
+        if let Some(p) = self.cache.get(self.target, self.target_part) {
             self.display(p, cx);
-        } else if self.cache.request(page) {
-            self.worker.send(Command::Page {
-                generation: self.cache.generation,
-                number: page,
-                part: 0,
-                dark: self.dark,
-            });
+        } else {
+            self.request_target();
         }
     }
     /// `page` is the position's page in the current layout, when known.
@@ -970,16 +1017,20 @@ impl Reader {
         self.pending_position = None;
         self.turn_pending = true;
         self.bars.stepping = false;
-        if let Some(p) = page.map(|p| p.min(self.pages.saturating_sub(1))).and_then(|p| self.cache.get(p)) {
+        // A PDF position names its part too.
+        let part = pdf::parse_position(&position).filter(|_| self.pdf.is_some()).map_or(0, |(_, part)| part);
+        if let Some(p) = page.map(|p| p.min(self.pages.saturating_sub(1))).and_then(|p| self.cache.get(p, part)) {
             self.jump = 0;
             self.jump_destination = None;
             self.target = p.number;
+            self.target_part = p.part;
             self.display(p, cx);
         } else {
             self.next_jump += 1;
             self.jump = self.next_jump;
             if let Some(page) = page {
                 self.target = page.min(self.pages.saturating_sub(1));
+                self.target_part = part;
             }
             self.jump_destination = Some(position.clone());
             self.worker.send(Command::Position { generation: self.cache.generation, position, jump: self.jump });
@@ -1149,7 +1200,7 @@ impl Reader {
     fn koreader_located(&mut self, request: LocateRequest, found: Option<(usize, u32)>, cx: &mut EventCx) {
         // The page on screen, unless a turn is under way.
         let here = (self.shown.as_ref())
-            .filter(|p| p.number == self.target && !self.pending_turn && !self.turn_pending)
+            .filter(|p| self.is_target(p) && !self.pending_turn && !self.turn_pending)
             .map(|p| (p.generation, p.number));
         match self.koreader.located(request, found, here, self.cache.generation) {
             koreader::Located::Ignore => {}
@@ -1565,21 +1616,25 @@ impl Reader {
     /// Contrast only changes how pages draw: the page on screen is drawn
     /// again in the same layout, and its neighbours once it shows.
     fn contrast_changed(&mut self) {
+        self.save_text_settings();
+        // A PDF keeps its own contrast, in its view.
+        if self.pdf.is_some() {
+            return;
+        }
         self.worker.send(Command::Contrast(self.contrast()));
         // Every page cached or on its way has the old contrast.
         self.cache.reset(self.cache.generation);
         // A layout under way draws its first page again when it arrives.
-        if !self.laying_out && self.layout_at.is_none() && self.pages > 0 && self.cache.request(self.target) {
-            self.worker.send(Command::Page {
-                generation: self.cache.generation,
-                number: self.target,
-                part: 0,
-                dark: self.dark,
-            });
+        if !self.laying_out && self.layout_at.is_none() && self.pages > 0 {
+            self.request_target();
         }
     }
+    /// The contrast pages are drawn with: the PDF view's, or the text settings'.
     fn contrast(&self) -> i32 {
-        Typography::CONTRAST.clamp(self.settings.typography.contrast)
+        match &self.pdf {
+            Some(view) => view.contrast,
+            None => Typography::CONTRAST.clamp(self.settings.typography.contrast),
+        }
     }
     /// Lays the book out again (debounced) for new text settings.
     fn relayout(&mut self) {
@@ -1649,8 +1704,9 @@ impl Reader {
         }
     }
 
+    /// The page text can be selected on; PDFs have no selection (or lookup).
     fn selection_context(&self) -> Option<SelectionRequest> {
-        if self.laying_out || self.layout_at.is_some() {
+        if self.laying_out || self.layout_at.is_some() || self.pdf.is_some() {
             return None;
         }
         self.shown.as_ref().filter(|p| p.generation == self.cache.generation).map(|p| SelectionRequest {
@@ -2310,13 +2366,8 @@ impl Screen for Reader {
         if self.shown.is_none() {
             cx.redraw();
         }
-        if !self.laying_out && self.layout_at.is_none() && self.pages > 0 && self.cache.request(self.target) {
-            self.worker.send(Command::Page {
-                generation: self.cache.generation,
-                number: self.target,
-                part: 0,
-                dark: self.dark,
-            });
+        if !self.laying_out && self.layout_at.is_none() && self.pages > 0 {
+            self.request_target();
         }
     }
 
@@ -2594,7 +2645,7 @@ impl Screen for Reader {
             || self.selection.busy()
             || self.laying_out
             || self.layout_at.is_some()
-            || self.shown.as_ref().is_some_and(|p| p.number != self.target || p.dark != self.dark)
+            || self.shown.as_ref().is_some_and(|p| !self.is_target(p) || p.dark != self.dark)
     }
     fn deadline(&self) -> Option<Instant> {
         let step = match &self.overlay {
@@ -2735,9 +2786,11 @@ impl Screen for Reader {
             && let Some(started) = self.opened_at.take()
         {
             log::info!("startup stage: book first page requested elapsed_us={}", started.elapsed().as_micros());
-            self.dictionary_prepare_at = Some(Instant::now() + DICTIONARY_PREPARE_DELAY);
+            let at = Instant::now() + DICTIONARY_PREPARE_DELAY;
+            // Nothing is looked up in a PDF.
+            self.dictionary_prepare_at = self.pdf.is_none().then_some(at);
             if self.language.needs_detection() {
-                self.language.detect_at = self.dictionary_prepare_at;
+                self.language.detect_at = Some(at);
             }
         }
         self.save();

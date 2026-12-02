@@ -40,7 +40,6 @@ const SEARCH_PROGRESS: Duration = Duration::from_millis(300);
 /// Maximum buffers kept in a page pixel pool (capped further by byte budget).
 const POOL_MAX_BUFFERS: usize = 4;
 /// In `Command::Page`, the last part of the page, whatever its part count.
-#[allow(dead_code)] // For turning back onto a PDF page in the reader.
 pub const LAST_PART: usize = usize::MAX;
 /// Byte budget for pooled page buffers (matches `PageCache::DEFAULT_MAX_BYTES`:
 /// 4 buffers on Gray8 PW6, 3 buffers on Color32 Colorsoft).
@@ -202,9 +201,7 @@ pub struct Page {
     pub number: usize,
     /// The part of a PDF page shown, of `parts` in its view; books have
     /// one part per page.
-    #[allow(dead_code)] // Read once the reader turns through PDF parts.
     pub part: usize,
-    #[allow(dead_code)]
     pub parts: usize,
     /// `Gray8` (1 byte/px) or `Color32` (4 bytes/px, opaque RGBA).
     pub color: ColorMode,
@@ -455,11 +452,12 @@ pub enum Reply {
         toc: Vec<TocEntry>,
         pages: usize,
         current: usize,
+        /// The part of `current` shown first (0 for books).
+        part: usize,
         /// Opening: the saved position isn't in the book, so it opened at
         /// the start. Always false after a relayout.
         lost: bool,
         /// A PDF's view, with its crop computed if it had none; None for books.
-        #[allow(dead_code)] // Saved by the reader once it opens PDFs.
         pdf: Option<PdfView>,
     },
     /// Sent once per open, after the first page: the book's text length and
@@ -1009,7 +1007,7 @@ impl Worker {
                             let toc = d.doc().toc()?;
                             let chapters: Vec<_> =
                                 toc.iter().filter(|e| e.level <= 2).map(|e| e.position.clone()).collect();
-                            send(Reply::Opened { generation, metadata, toc, pages, current, lost, pdf });
+                            send(Reply::Opened { generation, metadata, toc, pages, current, part, lost, pdf });
                             send(Reply::Page(render(
                                 d,
                                 generation,
