@@ -38,7 +38,7 @@ use dictionaries::Dictionaries;
 use files::Files;
 use server::{Server, Timeouts};
 use translate::Translate;
-use upload::ActivitySink;
+use upload::{ActivitySink, Space};
 
 pub use device::Device;
 #[cfg(test)]
@@ -319,7 +319,10 @@ impl Session {
         }
         let (device, shared, waker, label) =
             (self.device.clone(), self.shared.clone(), self.waker.clone(), self.label.clone());
+        let data = self.store.root();
         let thread = std::thread::Builder::new().name("transfer".into()).spawn(move || {
+            // Off the UI thread: a scan of Verso's data folder.
+            books::sweep_scratch(&data);
             run(&device, &shared, &waker, &label);
             // Given back here, not by `stop` on the UI thread: stopping the
             // server joins its connections, and the firewall and responder
@@ -371,18 +374,15 @@ impl Session {
             }
         };
         let activity: Arc<dyn ActivitySink> = Arc::new(SessionActivity { shared: weak, waker: self.waker.clone() });
-        let books =
-            Books::new(self.store.clone(), self.library.clone(), self.device.free_space.clone(), activity.clone());
-        let dictionaries = Dictionaries::new(
-            self.store.clone(),
-            self.device.free_space.clone(),
-            activity.clone(),
-            self.dictionaries_changed.clone(),
-        );
+        // One for all three tabs, so their uploads see each other's.
+        let space = Space::new(self.device.free_space.clone());
+        let books = Books::new(self.store.clone(), self.library.clone(), space.clone(), activity.clone());
+        let dictionaries =
+            Dictionaries::new(self.store.clone(), space.clone(), activity.clone(), self.dictionaries_changed.clone());
         let files = Files::new(
             self.device.files_root.clone(),
             self.store.clone(),
-            self.device.free_space.clone(),
+            space,
             activity.clone(),
             self.developer,
             self.library_changed.clone(),

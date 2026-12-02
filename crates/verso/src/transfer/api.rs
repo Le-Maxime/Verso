@@ -314,8 +314,11 @@ mod tests {
         let policy = page_policy();
         assert!(policy.starts_with("default-src 'none'; script-src 'sha256-"), "{policy}");
         assert!(policy.contains("connect-src 'self'") && policy.contains("frame-ancestors 'none'"));
-        // The footer's link to the website is navigation, not a request.
-        let page = page_html().replace("href=\"https://verso-reader.app\"", "");
+        // The footer's links to the website and the source (AGPLv3 §13) are
+        // navigation, not requests.
+        let source = "href=\"https://github.com/ShaderCompilation/Verso\"";
+        assert!(page_html().contains(source), "the page offers its source");
+        let page = page_html().replace("href=\"https://verso-reader.app\"", "").replace(source, "");
         for outside in ["http://", "https://", "//fonts", "src=\"/", "@import", "url("] {
             assert!(!page.contains(outside), "the page refers to {outside}");
         }

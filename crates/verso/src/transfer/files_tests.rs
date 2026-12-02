@@ -106,7 +106,7 @@ impl Env {
         let files = Files::new(
             root.clone(),
             store.clone(),
-            Arc::new(|_| Ok(10 * 1024 * 1024 * 1024)),
+            Space::new(Arc::new(|_| Ok(10 * 1024 * 1024 * 1024))),
             activity.clone(),
             developer,
             library_changed.clone(),
@@ -252,6 +252,15 @@ fn classifies_every_class_ignoring_case() {
         (&["verso", "data", "sub", "x.json"], Class::App),
         (&["extensions", "verso", "menu.json"], Class::App),
         (&["documents", "Verso.sh"], Class::App),
+        (&["extensions", "kual", "menu.json"], Class::App),
+        (&["extensions", "MRInstaller"], Class::App),
+        (&["usbnet", "bin", "dropbear"], Class::App),
+        (&["linkss"], Class::App),
+        (&["linkfonts", "fonts"], Class::App),
+        (&["python3"], Class::App),
+        (&["documents", "KUAL-KDK-2.0.azw2"], Class::App),
+        (&["documents", "kual.azw2.epub"], Class::User),
+        (&["documents", "KUAL", "x.azw2"], Class::User),
         (&["verso", "cache", "x"], Class::Cache),
         (&["verso", "data", "covers"], Class::Cache),
         (&["verso", "data", "cre", "a.cache"], Class::Cache),
@@ -561,6 +570,29 @@ fn new_paths_under_verso_stay_read_only() {
     assert_eq!(env.post("mkdir", json!({ "path": "documents", "name": "Russian" })).0, 409);
     assert!(!env.root.join("verso/update").exists());
     env.no_part_files();
+}
+
+#[test]
+fn jailbreak_tools_are_read_only_outside_developer_mode() {
+    for developer in [false, true] {
+        let env = Env::with_developer(developer);
+        fs::create_dir_all(env.root.join("extensions/kual")).unwrap();
+        fs::create_dir_all(env.root.join("usbnet/bin")).unwrap();
+        fs::write(env.root.join("extensions/kual/menu.json"), "{}").unwrap();
+        fs::write(env.root.join("documents/KUAL-KDK-2.0.azw2"), "kual").unwrap();
+        let expected = if developer { 201 } else { 403 };
+        assert_eq!(env.entry("extensions", "kual")["readonly"], !developer);
+        assert_eq!(env.put("extensions/kual/menu.json", true, b"x").0, expected);
+        assert_eq!(env.put("usbnet/bin/new", false, b"x").0, expected);
+        assert_eq!(env.put("documents/kual-kdk-2.0.azw2", true, b"x").0, expected);
+        assert_eq!(env.post("mkdir", json!({ "path": "", "name": "LinkSS" })).0, expected);
+        if !developer {
+            assert_eq!(env.delete("extensions/kual", false).0, 403);
+            assert_eq!(env.delete("documents/KUAL-KDK-2.0.azw2", false).0, 403);
+            assert_eq!(env.post("rename", json!({ "path": "usbnet", "name": "old" })).0, 403);
+            assert_eq!(fs::read_to_string(env.root.join("extensions/kual/menu.json")).unwrap(), "{}");
+        }
+    }
 }
 
 #[test]

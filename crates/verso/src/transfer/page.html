@@ -216,6 +216,7 @@ footer a { color: inherit; }
     <button class="primary" id="go">Connect</button>
   </form>
   <p class="error" id="error" role="alert"></p>
+  <p>This page isn’t encrypted: use Wi-Fi transfer only on a network you trust.</p>
 </section>
 
 <section id="gone" class="card" hidden>
@@ -394,13 +395,14 @@ footer a { color: inherit; }
             <button type="submit" class="primary" id="deepl-save">Save key</button>
             <button type="button" id="deepl-cancel" hidden>Cancel</button>
           </form>
-          <p class="settings-hint">Free keys (up to 500,000 characters/month at deepl.com) end with :fx; Pro keys are detected automatically. Languages DeepL doesn’t support fall back to Google Translate. Your key is stored only on this {{DEVICE}} and omitted from problem reports.</p>
+          <p class="settings-hint">Free keys (up to 500,000 characters/month at deepl.com) end with :fx; Pro keys are detected automatically. Languages DeepL doesn’t support fall back to Google Translate. Your key is stored only on this {{DEVICE}} and omitted from problem reports. This page isn’t encrypted, so others on the network could read the key: paste it only on a network you trust.</p>
         </div>
       </div>
     </section>
   </main>
-  <footer><a href="https://verso-reader.app" target="_blank" rel="noopener noreferrer">verso-reader.app</a></footer>
 </div>
+<footer><a href="https://verso-reader.app" target="_blank" rel="noopener noreferrer">verso-reader.app</a> ·
+  <a href="https://github.com/ShaderCompilation/Verso" target="_blank" rel="noopener noreferrer">Source code (AGPLv3)</a></footer>
 
 <div id="confirm-backdrop" class="modal-backdrop" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">

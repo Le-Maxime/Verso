@@ -430,10 +430,12 @@ sleep, USB exit or after 10 minutes idle.
   installed dictionaries (rescans automatically on **Done**).
 - **Files:** browse `/mnt/us` with shortcuts (*Books*, *Fonts*, *Dictionaries*,
   *Exports*, *Sleep pictures*, *Reports*, *Everything*), upload, download,
-  rename, move and delete. System and jailbreak paths are hidden, Verso's own
-  app and live data are read-only unless developer mode is on, and deleting
-  library or KOReader folders asks for a second confirmation.
-- **Translate:** pick the service and paste or remove a DeepL key.
+  rename, move and delete. System paths are hidden; Verso's own app and live
+  data and common jailbreak tools (KUAL, MRInstaller, usbnet…) are read-only
+  unless developer mode is on, and deleting library or KOReader folders asks
+  for a second confirmation.
+- **Translate:** pick the service and paste or remove a DeepL key. The page
+  isn't encrypted, so do this only on a network you trust.
 
 ---
 

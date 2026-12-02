@@ -19,10 +19,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use super::Activity;
-use super::device::FreeSpace;
 use super::http::{BUFFER, Body, Request, Response, STALL, Stop};
 use super::server;
-use super::upload::{ActivitySink, UploadGuard, check_free_space, create_part, err, read_json, receive, write_error};
+use super::upload::{ActivitySink, Reservation, Space, UploadGuard, create_part, err, read_json, receive, write_error};
 use crate::library::{collections, files as names};
 use crate::store::Store;
 
@@ -39,6 +38,12 @@ const PINNED: [&[&str]; 3] = [&["verso", "data", "dictionaries"], &["verso", "da
 /// KOReader's folders: deleting one (or a library folder) asks twice in the
 /// page, and the server wants `confirm=2`.
 const KOREADER: [&[&str]; 2] = [&["koreader"], &["extensions", "koreader"]];
+
+/// Common jailbreak tools and their KUAL entries: shown, but read only
+/// outside developer mode, so a stray delete or upload can't break the
+/// jailbreak the user needs to run Verso at all. Lowercase.
+const JAILBREAK: [&[&str]; 6] =
+    [&["extensions", "kual"], &["extensions", "mrinstaller"], &["usbnet"], &["linkss"], &["linkfonts"], &["python3"]];
 
 /// The part file uploads write to: `.verso-upload.part`, or
 /// `.verso-upload.2.part` and so on while several go to one folder.
@@ -62,7 +67,8 @@ pub enum Class {
     /// writes take effect after Restart to apply.
     LiveData,
     /// Everything else in `verso`, `extensions/verso`, and
-    /// `documents/Verso.sh`: read only; developers may write.
+    /// `documents/Verso.sh`, plus the jailbreak tools (`JAILBREAK` and
+    /// `documents/KUAL*.azw2`): read only; developers may write.
     App,
     /// Jailbreak and system files: hidden, read only in developer mode.
     System,
@@ -124,7 +130,11 @@ pub fn classify(rel: &[String]) -> Class {
     if SYSTEM.contains(&first.as_str()) {
         return Class::System;
     }
-    if under(&rel, &["extensions", "verso"]) || under(&rel, &["documents", "verso.sh"]) {
+    if under(&rel, &["extensions", "verso"])
+        || under(&rel, &["documents", "verso.sh"])
+        || JAILBREAK.iter().any(|p| under(&rel, p))
+        || (rel.len() == 2 && rel[0] == "documents" && rel[1].starts_with("kual") && rel[1].ends_with(".azw2"))
+    {
         return Class::App;
     }
     if first != "verso" {
@@ -249,7 +259,7 @@ impl Target {
 pub struct Files {
     root: PathBuf,
     store: Store,
-    free_space: FreeSpace,
+    space: Space,
     activity: Arc<dyn ActivitySink>,
     developer: bool,
     /// Set when a change may have touched a library folder: Done rescans.
@@ -264,13 +274,13 @@ impl Files {
     pub fn new(
         root: PathBuf,
         store: Store,
-        free_space: FreeSpace,
+        space: Space,
         activity: Arc<dyn ActivitySink>,
         developer: bool,
         library_changed: Arc<AtomicBool>,
         dictionaries_changed: Arc<AtomicBool>,
     ) -> Self {
-        Self { root, store, free_space, activity, developer, library_changed, dictionaries_changed, list: list_names }
+        Self { root, store, space, activity, developer, library_changed, dictionaries_changed, list: list_names }
     }
 
     /// Lists folders with `list` instead of reading them.
@@ -712,7 +722,12 @@ impl Files {
     /// for `size` bytes. Shared with `GET /api/files/check`, which the page
     /// asks first: an answer sent before a large body is read can reach the
     /// browser as a reset connection instead of the answer.
-    fn plan_upload(&self, raw: &str, size: u64, overwrite: bool) -> Result<(Target, String, PathBuf), Response> {
+    fn plan_upload(
+        &self,
+        raw: &str,
+        size: u64,
+        overwrite: bool,
+    ) -> Result<(Target, String, PathBuf, Reservation), Response> {
         let rel = parse_rel(raw)?;
         let Some((name, parent)) = rel.split_last() else {
             return Err(err(400, "Missing file name."));
@@ -732,8 +747,8 @@ impl Files {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(write_error("Couldn't check the name", e)),
         }
-        check_free_space(&self.free_space, &folder.canon, size)?;
-        Ok((folder, name, target))
+        let reserved = self.space.reserve(&folder.canon, size)?;
+        Ok((folder, name, target, reserved))
     }
 
     /// `GET /api/files/check?path=…&size=…[&overwrite=1]`: `200` if a `PUT`
@@ -754,7 +769,7 @@ impl Files {
     pub fn upload(&self, request: &Request, body: &mut Body<'_>) -> Response {
         let overwrite = request.param("overwrite").as_deref() == Some("1");
         let raw = request.param("path").unwrap_or_default();
-        let (folder, name, target) = match self.plan_upload(&raw, request.content_length, overwrite) {
+        let (folder, name, target, mut reserved) = match self.plan_upload(&raw, request.content_length, overwrite) {
             Ok(plan) => plan,
             Err(response) => return response,
         };
@@ -766,7 +781,7 @@ impl Files {
             Ok(part) => part,
             Err(e) => return write_error("Couldn't start saving the file", e),
         };
-        if let Err(response) = receive(body, &mut part, &mut vec![0u8; BUFFER], "the file", |_| {}) {
+        if let Err(response) = receive(body, &mut part, &mut vec![0u8; BUFFER], "the file", &mut reserved, |_| {}) {
             return response;
         }
         let finished = if overwrite {

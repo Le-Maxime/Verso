@@ -5,6 +5,7 @@ use super::*;
 use crate::platform::Waker;
 use crate::transfer::api::{Api, Context};
 use crate::transfer::auth::Auth;
+use crate::transfer::device::FreeSpace;
 use crate::transfer::server::{Server, Timeouts};
 use crate::transfer::upload::FREE_SPACE_RESERVE;
 use std::net::TcpStream;
@@ -65,7 +66,8 @@ impl Env {
         });
         let changed = Arc::new(AtomicBool::new(false));
         let activity = Arc::new(Recorded::default());
-        let dictionaries = Dictionaries::with_limits(store.clone(), free, activity.clone(), changed.clone(), limits);
+        let dictionaries =
+            Dictionaries::with_limits(store.clone(), Space::new(free), activity.clone(), changed.clone(), limits);
         let api = Arc::new(Api::new(
             Auth::with_code("4827".into()),
             Context {
@@ -403,6 +405,17 @@ fn enforces_entry_and_unpacked_size_limits() {
     let (status, _) = env.json("PUT", &format!("/api/dictionaries/batch/{id}?name=x.dict"), &vec![0u8; 8192]);
     assert_eq!(status, 413);
     assert!(env.installed().is_empty());
+
+    // A `res/` folder shared by several dictionaries is copied to each, and
+    // the copies count: this one unpacks within the limit, not twice over.
+    let env = Env::with_limits(Limits { max_bytes: 4096, max_entries: 100 });
+    let mut files = dict_files("First", "a", Syn::None);
+    files.extend(dict_files("Second", "b", Syn::None));
+    files.push(("res/pic.png".into(), vec![0u8; 2000]));
+    let (status, body) = env.upload("two.zip", &archive_of(Kind::Zip, "pack", &files));
+    assert_eq!(status, 413, "{body}");
+    assert!(env.installed().is_empty());
+    env.assert_clean();
 }
 
 #[test]
@@ -532,7 +545,8 @@ fn abandoned_batches_are_deleted_on_cancel_stop_and_at_the_next_start() {
     fs::create_dir_all(&leftover).unwrap();
     fs::write(leftover.join("x.ifo"), b"x").unwrap();
     let free: FreeSpace = Arc::new(|_| Ok(PLENTY));
-    let _fresh = Dictionaries::new(env.store.clone(), free, env.activity.clone(), Arc::new(AtomicBool::new(false)));
+    let _fresh =
+        Dictionaries::new(env.store.clone(), Space::new(free), env.activity.clone(), Arc::new(AtomicBool::new(false)));
     assert!(!staging.exists());
 }
 
@@ -645,14 +659,15 @@ fn a_batch_file_being_received_holds_its_name_and_the_batch() {
 fn unpacking_and_copying_give_up_when_the_server_stops() {
     // Stopping joins handler threads: work after the body must notice it.
     let dir = tempfile::tempdir().unwrap();
-    let free: FreeSpace = Arc::new(|_| Ok(u64::MAX));
-    let mut tracker = UnpackTracker::new(Limits::default(), &free, dir.path(), Stop::stopped());
+    let space = Space::new(Arc::new(|_| Ok(u64::MAX)));
+    let mut tracker = UnpackTracker::new(Limits::default(), &space, dir.path(), Stop::stopped());
     let response = copy_limited(&mut &[1u8; 100][..], &mut io::sink(), &mut tracker).unwrap_err();
     assert_eq!(response.status, 503);
     fs::create_dir_all(dir.path().join("res/img")).unwrap();
     fs::write(dir.path().join("res/img/a.png"), "x").unwrap();
-    let copied = copy_dir_recursive(&dir.path().join("res"), &dir.path().join("copy"), &Stop::stopped());
-    assert_eq!(copied.unwrap_err().kind(), io::ErrorKind::Interrupted);
+    let failed = |e| write_error("copying", e);
+    let copied = copy_dir_recursive(&dir.path().join("res"), &dir.path().join("copy"), &mut tracker, &failed);
+    assert_eq!(copied.unwrap_err().status, 503);
 }
 
 #[test]

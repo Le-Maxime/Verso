@@ -18,11 +18,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::Activity;
-use super::device::FreeSpace;
-use super::http::{BUFFER, Body, Request, Response};
+use super::http::{BUFFER, Body, Request, Response, ScratchPath};
 use super::server::PartFile;
 use super::upload::{
-    ActivitySink, UploadGuard, check_free_space, create_part, err, read_error, read_json, receive, write_error,
+    ActivitySink, Reservation, Space, UploadGuard, create_part, err, read_error, read_json, receive, write_error,
 };
 use crate::annotations::{self, Collection, Manifest, export};
 use crate::library::collections::{self, Collections};
@@ -45,18 +44,13 @@ const MAX_FILENAME_BYTES: usize = 235;
 pub struct Books {
     store: Store,
     library: library::worker::Worker,
-    free_space: FreeSpace,
+    space: Space,
     activity: Arc<dyn ActivitySink>,
 }
 
 impl Books {
-    pub fn new(
-        store: Store,
-        library: library::worker::Worker,
-        free_space: FreeSpace,
-        activity: Arc<dyn ActivitySink>,
-    ) -> Self {
-        Self { store, library, free_space, activity }
+    pub fn new(store: Store, library: library::worker::Worker, space: Space, activity: Arc<dyn ActivitySink>) -> Self {
+        Self { store, library, space, activity }
     }
 
     /// `GET /api/books[?q=…]`
@@ -123,7 +117,7 @@ impl Books {
         folder_param: Option<String>,
         name_param: Option<String>,
         size: u64,
-    ) -> Result<(Vec<PathBuf>, PathBuf, String, BookFormat), Response> {
+    ) -> Result<(Vec<PathBuf>, PathBuf, String, BookFormat, Reservation), Response> {
         if let Some(locked) = self.locked() {
             return Err(locked);
         }
@@ -146,8 +140,8 @@ impl Books {
         if format == BookFormat::Markdown && size > markdown::MAX_BYTES as u64 {
             return Err(err(413, "Markdown files can be at most 16 MB."));
         }
-        check_free_space(&self.free_space, &dest_dir, size)?;
-        Ok((roots, dest_dir, name, format))
+        let reserved = self.space.reserve(&dest_dir, size)?;
+        Ok((roots, dest_dir, name, format, reserved))
     }
 
     /// `GET /api/books/check?folder=…&name=…&size=…`: `200` if a `PUT` with
@@ -164,7 +158,7 @@ impl Books {
 
     /// `PUT /api/books?folder=…&name=…`
     pub fn upload(&self, request: &Request, body: &mut Body<'_>) -> Response {
-        let (roots, dest_dir, name, format) =
+        let (roots, dest_dir, name, format, mut reserved) =
             match self.plan_upload(request.param("folder"), request.param("name"), request.content_length) {
                 Ok(plan) => plan,
                 Err(response) => return response,
@@ -182,10 +176,11 @@ impl Books {
 
         let display_stem = Path::new(&name).file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let guard = UploadGuard::start(&*self.activity, display_stem);
-        let (target, metadata, fingerprint) = match receive_book(body, &mut buf, first_len, &dest_dir, &name, format) {
-            Ok(received) => received,
-            Err(response) => return response,
-        };
+        let (target, metadata, fingerprint) =
+            match receive_book(body, &mut buf, first_len, &mut reserved, &dest_dir, &name, format) {
+                Ok(received) => received,
+                Err(response) => return response,
+            };
         let book = match library_book(&target, metadata, fingerprint) {
             Ok(book) => book,
             Err(response) => return response,
@@ -326,9 +321,16 @@ impl Books {
 
         let exported = annotations::exported_now();
         // Built in a file rather than memory: a large library's highlights
-        // can take megabytes.
-        let file = match scratch_file(&self.store.root()) {
-            Ok(file) => file,
+        // can take megabytes. Markdown compresses well, so the reserve covers
+        // the archive; running out mid-way answers 507.
+        let dir = self.store.root();
+        if let Err(response) = self.space.check(&dir, 0) {
+            return response;
+        }
+        // Declared before the writer, which owns the file: on an early
+        // return the file closes first, then this removes it.
+        let (file, scratch) = match scratch_file(&dir) {
+            Ok(made) => made,
             Err(e) => return write_error("Couldn't build the highlights archive", e),
         };
         let mut writer = zip::ZipWriter::new(file);
@@ -389,23 +391,40 @@ impl Books {
             Ok((file, len))
         });
         match finished {
-            Ok((file, len)) => Response::file(file, len, "verso-highlights.zip"),
+            Ok((file, len)) => Response::scratch_file(file, len, Some(scratch), "verso-highlights.zip"),
             Err(e) => write_error("Couldn't build the highlights archive", e),
         }
     }
 }
 
-/// A file for scratch work in `dir`, removed as soon as it's created, so
-/// nothing is left behind however the work ends.
-fn scratch_file(dir: &Path) -> io::Result<std::fs::File> {
+const SCRATCH_PREFIX: &str = ".verso-scratch-";
+const SCRATCH_SUFFIX: &str = ".tmp";
+
+/// A file for scratch work in `dir` and the guard that removes it. Kept
+/// until the file is closed: Kindle FUSE storage doesn't tolerate unlinking
+/// an open file. One left by a crash goes in `sweep_scratch`.
+fn scratch_file(dir: &Path) -> io::Result<(std::fs::File, ScratchPath)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let path = dir.join(format!(".verso-scratch-{}-{n}.tmp", std::process::id()));
+    let path = dir.join(format!("{SCRATCH_PREFIX}{}-{n}{SCRATCH_SUFFIX}", std::process::id()));
     let file = std::fs::File::options().read(true).write(true).create_new(true).open(&path)?;
-    if let Err(e) = std::fs::remove_file(&path) {
-        log::warn!("web app: removing {}: {e}", path.display());
+    Ok((file, ScratchPath(path)))
+}
+
+/// Removes scratch files a crash left in `dir` (Verso's data folder). Run
+/// as the server starts, before any download can make one.
+pub(super) fn sweep_scratch(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(SCRATCH_PREFIX)
+            && name.ends_with(SCRATCH_SUFFIX)
+            && let Err(e) = std::fs::remove_file(entry.path())
+        {
+            log::warn!("web app: removing {}: {e}", entry.path().display());
+        }
     }
-    Ok(file)
 }
 
 /// Available books in Title order: the web listing doesn't follow the library's sort.
@@ -461,6 +480,7 @@ fn receive_book(
     body: &mut Body<'_>,
     buf: &mut [u8],
     first_len: usize,
+    reserved: &mut Reservation,
     dir: &Path,
     name: &str,
     format: BookFormat,
@@ -473,7 +493,8 @@ fn receive_book(
     let mut hasher = Sha256::new();
     hasher.update(&buf[..first_len]);
     part.write_all(&buf[..first_len]).map_err(|e| write_error("Couldn't write the book", e))?;
-    receive(body, &mut part, buf, "the book", |chunk| hasher.update(chunk))?;
+    reserved.wrote(first_len as u64);
+    receive(body, &mut part, buf, "the book", reserved, |chunk| hasher.update(chunk))?;
     part.sync_and_close().map_err(|e| write_error("Couldn't finish writing the book", e))?;
 
     let metadata = match format {
@@ -890,10 +911,10 @@ mod tests {
             let books = Books::new(
                 store.clone(),
                 worker.clone(),
-                Arc::new({
+                Space::new(Arc::new({
                     let free = free_bytes.clone();
                     move |_| Ok(free.load(Ordering::SeqCst))
-                }),
+                })),
                 activity.clone(),
             );
             let api = Arc::new(Api::new(
@@ -1537,6 +1558,31 @@ mod tests {
         entry.read_to_string(&mut zipped).unwrap();
         let strip = |s: &str| s.lines().filter(|l| !l.contains("exported from Verso")).collect::<Vec<_>>().join("\n");
         assert_eq!(strip(&zipped), strip(&md));
+
+        // The scratch archive goes once the response is sent (the server
+        // drops it just after the last byte), and with an error.
+        let scratch = || {
+            std::fs::read_dir(env.store.root())
+                .unwrap()
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with(SCRATCH_PREFIX))
+                .count()
+        };
+        let started = Instant::now();
+        while scratch() > 0 {
+            assert!(started.elapsed() < Duration::from_secs(5), "scratch file left after streaming");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        env.free_bytes.store(FREE_SPACE_RESERVE - 1, Ordering::SeqCst);
+        assert_eq!(env.req("GET", "/api/highlights.zip", b"").0, 507);
+        env.free_bytes.store(500 * 1024 * 1024, Ordering::SeqCst);
+        assert_eq!(env.json("DELETE", &format!("/api/books/{id1}"), b"").0, 200);
+        assert_eq!(env.req("GET", "/api/highlights.zip", b"").0, 404, "nothing to zip");
+        assert_eq!(scratch(), 0);
+        // One a crash left is swept as the server starts.
+        std::fs::write(env.store.root().join(".verso-scratch-1-0.tmp"), b"x").unwrap();
+        sweep_scratch(&env.store.root());
+        assert_eq!(scratch(), 0);
     }
 
     #[test]

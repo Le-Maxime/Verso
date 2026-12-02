@@ -424,7 +424,7 @@ impl Conn {
                 self.write_all(&out)?;
                 self.write_all(body)
             }
-            ResponseBody::File { file, len } => {
+            ResponseBody::File { file, len, .. } => {
                 self.write_all(&out)?;
                 // The read buffer, unless it holds the start of a next request.
                 let mut buf = if self.start == self.end {
@@ -579,7 +579,29 @@ impl Read for Body<'_> {
 #[derive(Debug)]
 pub enum ResponseBody {
     Bytes(Vec<u8>),
-    File { file: std::fs::File, len: u64 },
+    /// `_scratch` is declared after `file` so the file closes before it's
+    /// removed.
+    File {
+        file: std::fs::File,
+        len: u64,
+        _scratch: Option<ScratchPath>,
+    },
+}
+
+/// A scratch file a response streams, removed when the body is dropped:
+/// after streaming, on a client abort or on an error. Not before: unlinking
+/// a file that's still open fails on the Kindle's FUSE storage.
+#[derive(Debug)]
+pub struct ScratchPath(pub std::path::PathBuf);
+
+impl Drop for ScratchPath {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_file(&self.0)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            log::warn!("web app: removing {}: {e}", self.0.display());
+        }
+    }
 }
 
 impl ResponseBody {
@@ -616,7 +638,16 @@ impl Response {
 
     /// Streams `file` (`len` bytes) as a safe attachment download.
     pub fn file(file: std::fs::File, len: u64, download_name: &str) -> Self {
-        Self { status: 200, headers: download_headers(download_name), body: ResponseBody::File { file, len } }
+        Self::scratch_file(file, len, None, download_name)
+    }
+
+    /// Like `file`, removing `scratch` (the file's path) once sent.
+    pub fn scratch_file(file: std::fs::File, len: u64, scratch: Option<ScratchPath>, download_name: &str) -> Self {
+        Self {
+            status: 200,
+            headers: download_headers(download_name),
+            body: ResponseBody::File { file, len, _scratch: scratch },
+        }
     }
 
     /// Sends in-memory `bytes` as a safe attachment download.

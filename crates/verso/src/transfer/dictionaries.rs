@@ -14,9 +14,10 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use super::Activity;
-use super::device::FreeSpace;
 use super::http::{BUFFER, Body, Request, Response, Stop};
-use super::upload::{ActivitySink, UploadGuard, check_free_space, create_part, err, read_error, receive, write_error};
+use super::upload::{
+    ActivitySink, Reservation, Space, UploadGuard, create_part, err, read_error, receive, write_error,
+};
 use crate::dictionary::{self, Info, basename, companion, discover_catalog, is_gzip, sibling};
 use crate::store::Store;
 
@@ -134,7 +135,7 @@ impl Drop for Receiving<'_> {
 /// Everything the Dictionaries API handlers need.
 pub struct Dictionaries {
     store: Store,
-    free_space: FreeSpace,
+    space: Space,
     activity: Arc<dyn ActivitySink>,
     changed: Arc<AtomicBool>,
     staging_root: PathBuf,
@@ -144,13 +145,13 @@ pub struct Dictionaries {
 }
 
 impl Dictionaries {
-    pub fn new(store: Store, free_space: FreeSpace, activity: Arc<dyn ActivitySink>, changed: Arc<AtomicBool>) -> Self {
-        Self::with_limits(store, free_space, activity, changed, Limits::default())
+    pub fn new(store: Store, space: Space, activity: Arc<dyn ActivitySink>, changed: Arc<AtomicBool>) -> Self {
+        Self::with_limits(store, space, activity, changed, Limits::default())
     }
 
     pub(crate) fn with_limits(
         store: Store,
-        free_space: FreeSpace,
+        space: Space,
         activity: Arc<dyn ActivitySink>,
         changed: Arc<AtomicBool>,
         limits: Limits,
@@ -160,7 +161,7 @@ impl Dictionaries {
         let _ = fs::remove_dir_all(&staging_root);
         Self {
             store,
-            free_space,
+            space,
             activity,
             changed,
             staging_root,
@@ -213,7 +214,11 @@ impl Dictionaries {
 
     /// Checks a dictionary archive upload before reading its body. Shared with
     /// `GET /api/dictionaries/check`.
-    fn plan_archive_upload(&self, name_param: Option<String>, size: u64) -> Result<(String, ArchiveKind), Response> {
+    fn plan_archive_upload(
+        &self,
+        name_param: Option<String>,
+        size: u64,
+    ) -> Result<(String, ArchiveKind, Reservation), Response> {
         let Some(name_param) = name_param else {
             return Err(err(400, "Missing archive file name."));
         };
@@ -221,8 +226,8 @@ impl Dictionaries {
             Ok(kind) => kind,
             Err(msg) => return Err(err(400, msg)),
         };
-        self.check_free_space(size)?;
-        Ok((name_param, kind))
+        let reserved = self.reserve(size)?;
+        Ok((name_param, kind, reserved))
     }
 
     /// Checks a loose-file batch upload before reading its body. Shared with
@@ -234,7 +239,7 @@ impl Dictionaries {
         name_param: Option<String>,
         size: u64,
         receive: bool,
-    ) -> Result<(String, PathBuf, Option<Receiving<'_>>), Response> {
+    ) -> Result<(String, PathBuf, Option<Receiving<'_>>, Reservation), Response> {
         let Some(name_param) = name_param else {
             return Err(err(400, "Missing file name."));
         };
@@ -242,7 +247,7 @@ impl Dictionaries {
             Ok(name) => name,
             Err(msg) => return Err(err(400, msg)),
         };
-        self.check_free_space(size)?;
+        let reserved = self.reserve(size)?;
         let key = name.to_lowercase();
         let mut batches = self.batches.lock().unwrap_or_else(|e| e.into_inner());
         let Some(batch) = batches.get_mut(batch_id).filter(|b| !b.cancelled) else {
@@ -263,7 +268,7 @@ impl Dictionaries {
             batch.receiving.insert(key.clone(), size);
             Receiving { batches: &self.batches, batch: batch_id.to_owned(), key }
         });
-        Ok((name, dir, receiving))
+        Ok((name, dir, receiving, reserved))
     }
 
     /// `GET /api/dictionaries/check?name=…&size=…[&batch=…]`: `200` if a `PUT`
@@ -285,7 +290,8 @@ impl Dictionaries {
 
     /// `PUT /api/dictionaries?name=…`
     pub fn upload_archive(&self, request: &Request, body: &mut Body<'_>) -> Response {
-        let (name_param, kind) = match self.plan_archive_upload(request.param("name"), request.content_length) {
+        let (name_param, kind, reserved) = match self.plan_archive_upload(request.param("name"), request.content_length)
+        {
             Ok(plan) => plan,
             Err(resp) => return resp,
         };
@@ -306,11 +312,18 @@ impl Dictionaries {
             return write_error("Couldn't prepare dictionary staging", e);
         }
 
-        let mut tracker = UnpackTracker::new(self.limits, &self.free_space, staging.path(), body.stop());
+        let mut tracker = UnpackTracker::new(self.limits, &self.space, staging.path(), body.stop());
         let unpack_result = match kind {
-            ArchiveKind::Zip => self.unpack_zip_upload(staging.path(), &unpacked, body, &mut tracker),
-            ArchiveKind::TarGz => unpack_tar(flate2::read::GzDecoder::new(body), &unpacked, &mut tracker),
-            ArchiveKind::TarBz2 => unpack_tar(bzip2_rs::DecoderReader::new(body), &unpacked, &mut tracker),
+            ArchiveKind::Zip => self.unpack_zip_upload(staging.path(), &unpacked, body, reserved, &mut tracker),
+            ArchiveKind::TarGz | ArchiveKind::TarBz2 => {
+                // Streamed straight into files: what they unpack to is
+                // what reaches storage.
+                tracker.reserved = Some(reserved);
+                match kind {
+                    ArchiveKind::TarGz => unpack_tar(flate2::read::GzDecoder::new(body), &unpacked, &mut tracker),
+                    _ => unpack_tar(bzip2_rs::DecoderReader::new(body), &unpacked, &mut tracker),
+                }
+            }
         };
         if let Err(resp) = unpack_result {
             return resp;
@@ -335,7 +348,7 @@ impl Dictionaries {
 
     /// `PUT /api/dictionaries/batch/<id>?name=…`
     pub fn upload_batch_file(&self, batch_id: &str, request: &Request, body: &mut Body<'_>) -> Response {
-        let (name, batch_dir, receiving) =
+        let (name, batch_dir, receiving, mut reserved) =
             match self.plan_batch_file_upload(batch_id, request.param("name"), request.content_length, true) {
                 Ok(plan) => plan,
                 Err(resp) => return resp,
@@ -350,7 +363,9 @@ impl Dictionaries {
         // The body is at most its Content-Length, which the plan counted.
         let mut written = 0u64;
         let count = |chunk: &[u8]| written += chunk.len() as u64;
-        if let Err(response) = receive(body, &mut part, &mut vec![0u8; BUFFER], "the dictionary file", count) {
+        if let Err(response) =
+            receive(body, &mut part, &mut vec![0u8; BUFFER], "the dictionary file", &mut reserved, count)
+        {
             return response;
         }
         if let Err(e) = part.sync_and_close() {
@@ -421,7 +436,7 @@ impl Dictionaries {
             }
         };
         let staging = StagingDir { path: batch.dir };
-        let mut tracker = UnpackTracker::new(self.limits, &self.free_space, staging.path(), stop.clone());
+        let mut tracker = UnpackTracker::new(self.limits, &self.space, staging.path(), stop.clone());
         tracker.bytes = batch.files.values().map(|(_, n)| *n).fold(0, u64::saturating_add);
         tracker.entries = batch.files.len();
         self.install_staged(staging.path(), &mut tracker, None)
@@ -501,11 +516,11 @@ impl Dictionaries {
         Response::json(200, &json!({ "ok": true }))
     }
 
-    fn check_free_space(&self, needed: u64) -> Result<(), Response> {
+    fn reserve(&self, needed: u64) -> Result<Reservation, Response> {
         let dir = self.store.dictionary_dir();
         let probe = if dir.exists() { dir } else { self.store.root() };
         let _ = fs::create_dir_all(&probe);
-        check_free_space(&self.free_space, &probe, needed)
+        self.space.reserve(&probe, needed)
     }
 
     fn unpack_zip_upload(
@@ -513,11 +528,13 @@ impl Dictionaries {
         staging: &Path,
         unpacked: &Path,
         body: &mut Body<'_>,
+        mut reserved: Reservation,
         tracker: &mut UnpackTracker<'_>,
     ) -> Result<(), Response> {
         let mut part = create_part(staging, "upload.zip")
             .map_err(|e| write_error("Couldn't start saving dictionary archive", e))?;
-        receive(body, &mut part, &mut vec![0u8; BUFFER], "the dictionary archive", |_| {})?;
+        receive(body, &mut part, &mut vec![0u8; BUFFER], "the dictionary archive", &mut reserved, |_| {})?;
+        drop(reserved);
         part.sync_and_close().map_err(|e| write_error("Couldn't finish saving dictionary archive", e))?;
 
         let file = File::open(part.path()).map_err(|e| write_error("Couldn't open dictionary archive", e))?;
@@ -639,12 +656,9 @@ impl Dictionaries {
                 }
             };
             installed_dirs.push(dest_dir.clone());
-            if let Err(e) = move_dictionary_files(&item.base, &dest_dir, &dir_counts, &tracker.stop) {
+            if let Err(response) = move_dictionary_files(&item.base, &dest_dir, &dir_counts, tracker) {
                 roll_back(&installed_dirs);
-                if e.kind() == io::ErrorKind::Interrupted {
-                    return read_error(e);
-                }
-                return write_error("Couldn't install dictionary files", e);
+                return response;
             }
             installed_names.push(item.info.name.clone());
             installed.push(json!({
@@ -676,8 +690,10 @@ struct UnpackTracker<'a> {
     limits: Limits,
     /// Unpacking gives up when the server stops.
     stop: Stop,
-    free_space: &'a FreeSpace,
+    space: &'a Space,
     probe_dir: &'a Path,
+    /// A streamed archive's upload, released as it unpacks.
+    reserved: Option<Reservation>,
     entries: usize,
     bytes: u64,
     bytes_since_check: u64,
@@ -686,8 +702,18 @@ struct UnpackTracker<'a> {
 }
 
 impl<'a> UnpackTracker<'a> {
-    fn new(limits: Limits, free_space: &'a FreeSpace, probe_dir: &'a Path, stop: Stop) -> Self {
-        Self { limits, stop, free_space, probe_dir, entries: 0, bytes: 0, bytes_since_check: 0, buf: Vec::new() }
+    fn new(limits: Limits, space: &'a Space, probe_dir: &'a Path, stop: Stop) -> Self {
+        Self {
+            limits,
+            stop,
+            space,
+            probe_dir,
+            reserved: None,
+            entries: 0,
+            bytes: 0,
+            bytes_since_check: 0,
+            buf: Vec::new(),
+        }
     }
 
     fn count_entry(&mut self) -> Result<(), Response> {
@@ -706,6 +732,9 @@ impl<'a> UnpackTracker<'a> {
 
     fn add_bytes(&mut self, n: u64) -> Result<(), Response> {
         self.stop.check().map_err(read_error)?;
+        if let Some(reserved) = &mut self.reserved {
+            reserved.wrote(n);
+        }
         self.bytes = self.bytes.saturating_add(n);
         if self.bytes > self.limits.max_bytes {
             return Err(err(413, "Archive exceeds the 2 GB unpacked limit."));
@@ -724,7 +753,7 @@ impl<'a> UnpackTracker<'a> {
 
     /// Room for `needed` more bytes, beyond the reserve.
     fn check_free_for(&self, needed: u64) -> Result<(), Response> {
-        check_free_space(self.free_space, self.probe_dir, needed)
+        self.space.check(self.probe_dir, needed)
     }
 }
 
@@ -1067,19 +1096,23 @@ fn move_dictionary_files(
     base: &Path,
     dest_dir: &Path,
     dir_counts: &HashMap<PathBuf, usize>,
-    stop: &Stop,
-) -> io::Result<()> {
+    tracker: &mut UnpackTracker<'_>,
+) -> Result<(), Response> {
+    let failed = |e: io::Error| match e.kind() {
+        io::ErrorKind::Interrupted => read_error(e),
+        _ => write_error("Couldn't install dictionary files", e),
+    };
     let mut moved_any = false;
     for ext in COMPANION_EXTS {
         let src = sibling(base, ext);
         if src.is_file() {
-            let file_name = src.file_name().ok_or_else(|| io::Error::other("missing file name"))?;
-            fs::rename(&src, dest_dir.join(file_name))?;
+            let file_name = src.file_name().ok_or_else(|| failed(io::Error::other("missing file name")))?;
+            fs::rename(&src, dest_dir.join(file_name)).map_err(failed)?;
             moved_any = true;
         }
     }
     if !moved_any {
-        return Err(io::Error::new(io::ErrorKind::NotFound, "no dictionary files to install"));
+        return Err(failed(io::Error::new(io::ErrorKind::NotFound, "no dictionary files to install")));
     }
     if let Some(parent) = base.parent() {
         let res_src = parent.join("res");
@@ -1089,27 +1122,59 @@ fn move_dictionary_files(
             // A folder shared by several dictionaries is copied to each; a
             // folder of its own is moved, or copied if it can't be.
             if shared || fs::rename(&res_src, &res_dst).is_err() {
-                copy_dir_recursive(&res_src, &res_dst, stop)?;
+                copy_dir_recursive(&res_src, &res_dst, tracker, &failed)?;
             }
         }
     }
     Ok(())
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path, stop: &Stop) -> io::Result<()> {
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)? {
-        stop.check()?;
-        let entry = entry?;
-        let ft = entry.file_type()?;
+/// Copies `src` into `dst`, charging every byte to `tracker` like an
+/// unpacked one: a `res/` folder shared by many dictionaries is copied to
+/// each, so a small archive could otherwise fill the storage.
+fn copy_dir_recursive(
+    src: &Path,
+    dst: &Path,
+    tracker: &mut UnpackTracker<'_>,
+    failed: &impl Fn(io::Error) -> Response,
+) -> Result<(), Response> {
+    fs::create_dir_all(dst).map_err(failed)?;
+    for entry in fs::read_dir(src).map_err(failed)? {
+        let entry = entry.map_err(failed)?;
+        let ft = entry.file_type().map_err(failed)?;
         let to = dst.join(entry.file_name());
         if ft.is_dir() {
-            copy_dir_recursive(&entry.path(), &to, stop)?;
+            tracker.count_entry()?;
+            copy_dir_recursive(&entry.path(), &to, tracker, failed)?;
         } else if ft.is_file() {
-            fs::copy(entry.path(), to)?;
+            tracker.count_entry()?;
+            let mut from = File::open(entry.path()).map_err(failed)?;
+            let mut out = File::create(&to).map_err(failed)?;
+            let mut buf = std::mem::take(&mut tracker.buf);
+            buf.resize(BUFFER, 0);
+            let copied = copy_charged(&mut from, &mut out, tracker, &mut buf, failed);
+            tracker.buf = buf;
+            copied?;
         }
     }
     Ok(())
+}
+
+fn copy_charged(
+    from: &mut File,
+    out: &mut File,
+    tracker: &mut UnpackTracker<'_>,
+    buf: &mut [u8],
+    failed: &impl Fn(io::Error) -> Response,
+) -> Result<(), Response> {
+    loop {
+        let n = from.read(buf).map_err(failed)?;
+        if n == 0 {
+            return Ok(());
+        }
+        tracker.add_bytes(n as u64)?;
+        out.write_all(&buf[..n]).map_err(failed)?;
+    }
 }
 
 fn folder_has_other_dictionary(dir: &Path) -> bool {

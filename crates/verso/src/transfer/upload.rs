@@ -2,9 +2,15 @@
 //! Kindle screen's Receiving row, part files, the free-space reserve,
 //! streaming a body to storage, small JSON bodies, and the JSON errors every
 //! `/api/` call answers with (`{"error": …}`).
+//!
+//! Free space is checked through one `Space` shared by the three tabs:
+//! each upload reserves its size until its bytes are written, so uploads
+//! running side by side can't each see the same free space and together
+//! eat into `FREE_SPACE_RESERVE`.
 
 use std::io::{self, Read, Write};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 
@@ -73,27 +79,86 @@ pub(super) fn write_error(context: &str, e: io::Error) -> Response {
     err(500, &format!("{context}: {e}"))
 }
 
-/// `Ok` if `dir`'s storage has room for `size` more bytes and the reserve.
-pub(super) fn check_free_space(free_space: &FreeSpace, dir: &Path, size: u64) -> Result<(), Response> {
-    match free_space(dir) {
-        Ok(free) if free < size.saturating_add(FREE_SPACE_RESERVE) => {
-            Err(err(507, "Not enough free space on the Kindle (50 MB is kept in reserve)."))
-        }
-        Ok(_) => Ok(()),
-        Err(e) => {
-            log::warn!("web app: reading free space for {}: {e}", dir.display());
-            Err(err(500, "Couldn't check free space on the Kindle."))
+/// Free space on the Kindle's storage, less what running uploads have
+/// reserved but not written yet.
+#[derive(Clone)]
+pub struct Space {
+    free: FreeSpace,
+    /// Bytes reserved and not yet written, across every upload.
+    pending: Arc<Mutex<u64>>,
+}
+
+impl Space {
+    pub fn new(free: FreeSpace) -> Self {
+        Self { free, pending: Arc::new(Mutex::new(0)) }
+    }
+
+    /// `Ok` if `dir`'s storage has room for `size` more bytes and the
+    /// reserve, beside what's reserved.
+    pub(super) fn check(&self, dir: &Path, size: u64) -> Result<(), Response> {
+        let pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        self.fits(dir, size, *pending)
+    }
+
+    /// Like `check`, and holds `size` bytes for the caller until it has
+    /// written them (`Reservation::wrote`) or drops the reservation.
+    pub(super) fn reserve(&self, dir: &Path, size: u64) -> Result<Reservation, Response> {
+        // Held across the reading, so two uploads can't both pass on it.
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        self.fits(dir, size, *pending)?;
+        *pending = pending.saturating_add(size);
+        Ok(Reservation { pending: self.pending.clone(), left: size })
+    }
+
+    fn fits(&self, dir: &Path, size: u64, pending: u64) -> Result<(), Response> {
+        match (self.free)(dir) {
+            Ok(free) if free.saturating_sub(pending) < size.saturating_add(FREE_SPACE_RESERVE) => {
+                Err(err(507, "Not enough free space on the Kindle (50 MB is kept in reserve)."))
+            }
+            Ok(_) => Ok(()),
+            Err(e) => {
+                log::warn!("web app: reading free space for {}: {e}", dir.display());
+                Err(err(500, "Couldn't check free space on the Kindle."))
+            }
         }
     }
 }
 
+/// Bytes an upload will still write; released as they reach storage (where
+/// free space shows them) or when dropped.
+pub(super) struct Reservation {
+    pending: Arc<Mutex<u64>>,
+    left: u64,
+}
+
+impl Reservation {
+    /// `n` more bytes reached storage.
+    pub(super) fn wrote(&mut self, n: u64) {
+        let n = n.min(self.left);
+        if n > 0 {
+            self.left -= n;
+            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            *pending = pending.saturating_sub(n);
+        }
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        let left = self.left;
+        self.wrote(left);
+    }
+}
+
 /// Writes the rest of `body` to `out` through `buf`, showing each chunk to
-/// `seen` (to hash it). `what` names it in errors ("the book").
+/// `seen` (to hash it) and releasing it from `reserved`. `what` names it
+/// in errors ("the book").
 pub(super) fn receive(
     body: &mut Body<'_>,
     out: &mut impl Write,
     buf: &mut [u8],
     what: &str,
+    reserved: &mut Reservation,
     mut seen: impl FnMut(&[u8]),
 ) -> Result<(), Response> {
     loop {
@@ -102,6 +167,7 @@ pub(super) fn receive(
             Ok(n) => {
                 seen(&buf[..n]);
                 out.write_all(&buf[..n]).map_err(|e| write_error(&format!("Couldn't write {what}"), e))?;
+                reserved.wrote(n as u64);
             }
             Err(e) => return Err(read_error(e)),
         }
@@ -136,4 +202,26 @@ pub(super) fn create_part(dir: &Path, name: &str) -> io::Result<PartFile> {
         }
     }
     Err(io::Error::new(io::ErrorKind::AlreadyExists, "too many simultaneous uploads with the same name"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_reservations_keep_the_reserve() {
+        let space = Space::new(Arc::new(|_| Ok(FREE_SPACE_RESERVE + 100)));
+        let dir = Path::new("/");
+        let mut first = space.reserve(dir, 60).unwrap();
+        // Alone it would fit; beside the first upload's 60 bytes it doesn't.
+        assert_eq!(space.reserve(dir, 60).err().unwrap().status, 507);
+        assert_eq!(space.check(dir, 60).err().unwrap().status, 507);
+        assert!(space.reserve(dir, 40).is_ok());
+        // Written bytes show in free space (a fixed fake here), so they leave
+        // the reservation; the rest goes when the upload ends.
+        first.wrote(30);
+        assert!(space.check(dir, 70).is_ok());
+        drop(first);
+        assert!(space.reserve(dir, 100).is_ok());
+    }
 }
