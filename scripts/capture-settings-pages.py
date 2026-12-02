@@ -4,8 +4,9 @@ opened with `--screen settings/<page>`, over the list and its parents), the
 list and Reading on a 6" Basic in landscape, where they stand in two
 columns, Dark mode in landscape and with a hand-made mix (Custom), the
 Top Drawer editor with 8 tiles shown and paged on a 6" Basic in landscape, and
-Translate with DeepL without and with a key, and typing a key. Search
-(`--screen settings/search`): typing on pw6, the keyboard down, a result
+Translate with DeepL without and with a key, and typing a key. Keyboard
+layouts with two on. Search (`--screen settings/search`): typing on pw6 with
+one keyboard layout (no Globe key) and with two, the keyboard down, a result
 opened with its row marked, and typing on a 6" Basic in landscape.
 
 Run `cargo build` first. Output and disposable state stay under
@@ -16,7 +17,7 @@ import sim
 OUT = sim.out_dir('settings-pages', clean=True)
 
 PAGES = ['reading', 'display', 'library', 'dictionaries', 'wifi', 'updates', 'help', 'advanced',
-         'dark-mode', 'sleep-screen', 'translate', 'library-folders', 'top-drawer']
+         'dark-mode', 'sleep-screen', 'translate', 'library-folders', 'top-drawer', 'keyboard-layouts']
 # A new install's tiles; files without the key keep the old eight.
 NEW_DRAWER = {'drawer_tiles': ['wifi', 'bluetooth', 'dark_mode', 'orientation', 'refresh', 'transfer', 'settings']}
 # The Top Drawer editor at the limit: 8 shown with Bluetooth.
@@ -29,6 +30,7 @@ TWO_FOLDERS = ['/mnt/us/documents', '/mnt/us/books']
 FOLDERS = [*TWO_FOLDERS, '/mnt/us/comics', '/mnt/us/documents/Calibre', '/mnt/us/papers']
 DEEPL = {'translate_provider': 'deepl'}
 KEY = {**DEEPL, 'deepl_api_key': '12345678-1234-1234-1234-1234567890ab:fx'}
+TWO_LAYOUTS = {'keyboard_layouts': ['en', 'ru']}
 
 
 def result_center(device, index):
@@ -60,7 +62,9 @@ if __name__ == '__main__':
     capture('translate-deepl', 'translate', settings=DEEPL)
     capture('translate-key', 'translate', settings=KEY)
     capture('translate-typing', 'translate', settings=DEEPL, steps=[*sim.tap(KEY_FIELD), '--text', 'abc-123'])
+    capture('keyboard-layouts-two', 'keyboard-layouts', settings=TWO_LAYOUTS)
     capture('search-typing', 'search', steps=['--text', 'dark'])
+    capture('search-typing-two-layouts', 'search', settings=TWO_LAYOUTS, steps=['--text', 'dark'])
     capture('search-done', 'search', steps=['--text', 'sleep', '--edit', 'submit'])
     capture('search-result', 'search', steps=['--text', 'sleep', '--edit', 'submit',
                                               *sim.tap(result_center('pw6', 1))])

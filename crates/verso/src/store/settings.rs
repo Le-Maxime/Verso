@@ -4,6 +4,7 @@ use super::{DarkPictures, DarkRefresh, Orientation, TapZones, TranslateProvider,
 use crate::document::{TextShaping, Typography};
 use crate::page_layout::PageLayout;
 use crate::screens::top_drawer::Tile;
+use crate::ui::widgets::{KeyboardLayout, fix_keyboard_layouts};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -124,6 +125,11 @@ pub struct Settings {
     /// Ask before exiting (about a running SSH server when there is one);
     /// off, exits never ask and SSH keeps running. Settings → Reading.
     pub confirm_exit: bool,
+    /// The on-screen keyboard's layouts, which Globe cycles; English alone
+    /// for everyone until chosen. Settings → Reading → Keyboard layouts.
+    /// Read forgivingly (`read_keyboard_layouts`).
+    #[serde(deserialize_with = "read_keyboard_layouts")]
+    pub keyboard_layouts: Vec<KeyboardLayout>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -172,6 +178,7 @@ impl Default for Settings {
             daily_reading_goal_mins: 0,
             stats_group_by_book: false,
             confirm_exit: false,
+            keyboard_layouts: vec![KeyboardLayout::En],
         }
     }
 }
@@ -245,6 +252,14 @@ pub fn fix_drawer_tiles(tiles: impl IntoIterator<Item = Tile>) -> Vec<Tile> {
     }
     fixed.push(Tile::Settings);
     fixed
+}
+/// Skips codes this build doesn't know (a newer build's layout, after a
+/// rollback) and repeats, in the keyboard's order; English when none is
+/// left or the value isn't a list.
+fn read_keyboard_layouts<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<KeyboardLayout>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    let codes = value.as_array().map(Vec::as_slice).unwrap_or_default();
+    Ok(fix_keyboard_layouts(codes.iter().filter_map(|code| KeyboardLayout::deserialize(code).ok())))
 }
 /// What the sleep screen shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -494,6 +509,27 @@ mod tests {
                 Tile::Settings
             ]
         );
+        Ok(())
+    }
+    #[test]
+    fn keyboard_layouts_default_to_english_and_read_forgivingly() -> Result<()> {
+        use KeyboardLayout::{Da, En, Ru};
+        let read = |json: &str| serde_json::from_str::<Settings>(json);
+        assert_eq!(read("{}")?.keyboard_layouts, [En], "existing users too");
+        assert_eq!(serde_json::to_value(Settings::default())?["keyboard_layouts"], serde_json::json!(["en"]));
+        // Unknown codes and repeats go, the keyboard's order is kept, and
+        // the rest of the file still reads.
+        let s = read(r#"{"keyboard_layouts":["da","de","en","da"],"page_flash":3}"#)?;
+        assert_eq!((s.keyboard_layouts.as_slice(), s.page_flash), ([En, Da].as_slice(), 3));
+        assert_eq!(read(r#"{"keyboard_layouts":["ru"]}"#)?.keyboard_layouts, [Ru]);
+        for nothing in ["[]", r#"["de","fr"]"#, r#""ru""#, "null", "7"] {
+            let s = read(&format!(r#"{{"keyboard_layouts":{nothing},"page_flash":3,"developer":true}}"#))?;
+            assert_eq!(
+                (s.keyboard_layouts.as_slice(), s.page_flash, s.developer),
+                ([En].as_slice(), 3, true),
+                "{nothing}"
+            );
+        }
         Ok(())
     }
     #[test]

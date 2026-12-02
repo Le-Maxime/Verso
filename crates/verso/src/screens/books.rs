@@ -37,8 +37,8 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{
-    Button, ButtonKind, Grid, GridEvent, IconButton, Keyboard, MenuEvent, Pager, PagerEvent, PopupMenu, Segmented,
-    Sheet, Slider, SliderEvent, TextField,
+    Button, ButtonKind, Grid, GridEvent, IconButton, Keyboard, KeyboardLayout, MenuEvent, Pager, PagerEvent, PopupMenu,
+    Segmented, Sheet, Slider, SliderEvent, TextField,
 };
 use crate::update::Job;
 use std::collections::{HashMap, HashSet};
@@ -159,12 +159,12 @@ struct NameSheet {
     error_rect: Rect,
 }
 impl NameSheet {
-    fn new(t: &Theme, screen: Rect, operation: NameOperation) -> Self {
+    fn new(t: &Theme, screen: Rect, operation: NameOperation, layouts: &[KeyboardLayout]) -> Self {
         let (title, label, value) = match &operation {
             NameOperation::Create(_) => ("New folder", "Create", String::new()),
             NameOperation::Rename(path) => ("Rename folder", "Rename", collections::name(path)),
         };
-        let mut keyboard = Keyboard::default();
+        let mut keyboard = Keyboard::new(layouts);
         keyboard.set_submit(label);
         keyboard.visible = true;
         keyboard.place(screen, t);
@@ -1415,7 +1415,7 @@ impl Books {
             };
             let mut current = Button::new("This folder", ButtonKind::Secondary);
             current.enabled = here.is_some();
-            let mut keyboard = Keyboard::default();
+            let mut keyboard = Keyboard::new(&self.store.settings().keyboard_layouts);
             keyboard.visible = true;
             keyboard.place(self.screen, cx.theme);
             let mut field = TextField::new("Title, author or filename");
@@ -2172,7 +2172,8 @@ impl Books {
         )));
     }
     fn start_name(&mut self, operation: NameOperation, t: &Theme) {
-        self.overlay = Some(Overlay::Name(NameSheet::new(t, self.screen, operation)));
+        self.overlay =
+            Some(Overlay::Name(NameSheet::new(t, self.screen, operation, &self.store.settings().keyboard_layouts)));
     }
     fn submit_name(&mut self, cx: &mut EventCx) {
         let Some(Overlay::Name(sheet)) = &self.overlay else { return };
@@ -4206,7 +4207,7 @@ fn detail_pages(
 pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::{Parts, text_h};
     let line = |style: crate::gfx::TextStyle| style.line_height().ceil() as i32;
-    let name = NameSheet::new(t, screen, NameOperation::Rename("/books/A folder with a long name".into()));
+    let name = NameSheet::new(t, screen, NameOperation::Rename("/books/A folder with a long name".into()), &[]);
     let error = text_h(text, "A folder with this name already exists.", t.caption, name.error_rect.w);
     let crash = CrashSheet::new(t, screen, crate::report::CrashNotice { filename: "crash-20261122-123000.txt".into() });
     let details = Details::from_text(t, screen, "Book details", "A long line of details. ".repeat(200));

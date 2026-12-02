@@ -167,7 +167,7 @@ impl SettingsSearch {
         let x = screen.x + t.margin + t.target - t.mm(1.0);
         let bar = top.rect();
         field.place(Rect::new(x, bar.center().y - t.target / 2, screen.right() - t.margin - x, t.target));
-        let mut keyboard = Keyboard::default();
+        let mut keyboard = Keyboard::new(&env.store.settings().keyboard_layouts);
         keyboard.set_submit("Done");
         keyboard.place(screen, t);
         (keyboard.visible, field.focused) = (query.is_empty(), query.is_empty());

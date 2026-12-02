@@ -31,6 +31,6 @@ pub use toast::Toast;
 pub use toggle::Toggle;
 pub use top_bar::TopBar;
 
-pub use keyboard::Keyboard;
+pub use keyboard::{Keyboard, KeyboardLayout, fix_keyboard_layouts};
 pub use text_area::TextArea;
 pub use text_field::TextField;

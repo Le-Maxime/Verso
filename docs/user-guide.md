@@ -141,9 +141,10 @@ Tap **Search** (`🔍`) on Home or in any folder to filter by title, author or
 filename across **All books** or **This folder** (with subfolders). Accents
 don't matter: `di tim` finds *Đi tìm*, `елка` finds *Ёлка*.
 
-The touch keyboard has **English**, **Русский** and **Dansk** layouts (globe
-key), Shift (double-tap for Caps Lock), `123`/`ABC` symbols, cursor arrows
-(`←`/`→`) and a submit key.
+The touch keyboard types in **English** by default; turn on **Русский** or
+**Dansk** in **Settings → Reading → Keyboard layouts**, and the globe key
+switches between the layouts that are on. It has Shift (double-tap for Caps
+Lock), `123`/`ABC` symbols, cursor arrows (`←`/`→`) and a submit key.
 
 ### Book actions, multi-select and moving
 

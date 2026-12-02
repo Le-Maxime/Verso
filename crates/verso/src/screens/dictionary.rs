@@ -32,7 +32,9 @@ use crate::{
         gesture::Gesture,
         theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme},
         widget::{DrawCx, Press, PressEvent},
-        widgets::{Button, ButtonKind, IconButton, Keyboard, List, ListEvent, Pager, Row, Sheet, TextField},
+        widgets::{
+            Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, Sheet, TextField,
+        },
     },
     update::file_size,
 };
@@ -253,6 +255,9 @@ enum Choosing {
     Provider,
 }
 
+/// The keyboard's submit key.
+const SUBMIT: &str = "Look up";
+
 pub struct Lookup {
     screen: Rect,
     /// Where the looked-up text is on the book page: the card stands away
@@ -391,7 +396,7 @@ impl Lookup {
         let asked = tabs.current() == Tab::Dictionary;
         let request = if asked { worker.lookup_in(query.into(), false, selection.clone()) } else { 0 };
         let mut keyboard = Keyboard::default();
-        keyboard.set_submit("Look up");
+        keyboard.set_submit(SUBMIT);
         keyboard.place(screen, t);
         let revision = worker.revision();
         let action = |label| Button::new(label, ButtonKind::Secondary);
@@ -476,6 +481,15 @@ impl Lookup {
     pub fn expanded(mut self, t: &Theme) -> Self {
         self.expanded = true;
         self.place(t);
+        self
+    }
+    /// Types in `layouts` (`Settings::keyboard_layouts`), not English alone.
+    pub fn with_keyboard_layouts(mut self, layouts: &[KeyboardLayout], t: &Theme) -> Self {
+        let visible = self.keyboard.visible;
+        self.keyboard = Keyboard::new(layouts);
+        self.keyboard.set_submit(SUBMIT);
+        self.keyboard.visible = visible;
+        self.keyboard.place(self.screen, t);
         self
     }
     /// Offers `module`, the Russian word-forms pack, under Russian misses.

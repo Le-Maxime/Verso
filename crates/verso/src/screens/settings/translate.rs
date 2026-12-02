@@ -65,7 +65,7 @@ pub(super) struct TranslatePage {
 
 impl TranslatePage {
     pub(super) fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
-        let mut keyboard = Keyboard::default();
+        let mut keyboard = Keyboard::new(&store.settings().keyboard_layouts);
         keyboard.set_submit("Save");
         keyboard.place(screen, t);
         let mut this = Self {

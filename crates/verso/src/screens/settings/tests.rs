@@ -31,7 +31,8 @@ pub(super) fn offer() -> verso_update::check::Offer {
     }
 }
 
-/// Every page in its fullest state: page buttons, a motion sensor, two
+/// Every page in its fullest state: page buttons (on the 300 dpi screens,
+/// as only the Voyage and Oasis have them), a motion sensor, two
 /// folders with long names, SSH running and reachable, an update and a
 /// version to go back to (and Go back without the update), developer
 /// mode, many sleep pictures, Translate with DeepL with and without a key.
@@ -53,7 +54,14 @@ fn every_page_fits_every_screen() {
     for (w, h, dpi) in SCREENS {
         let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
         let env = env(&store);
-        errors.extend(fit(&t, screen, &store, reading::ReadingPage::new(screen, store.clone())));
+        let buttons = store.clone().with_page_buttons(dpi >= 300);
+        errors.extend(fit(
+            &t,
+            screen,
+            &buttons,
+            reading::ReadingPage::new(screen, super::screen::tests::env(&buttons)),
+        ));
+        errors.extend(fit(&t, screen, &store, reading::KeyboardLayoutsPage::new(store.clone())));
         errors.extend(fit(&t, screen, &store, display::DisplayPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, library::LibraryPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, library::ProgressBarsPage::new(store.clone())));
@@ -139,6 +147,8 @@ fn every_page_opens_from_its_row_and_back_returns() {
     }
     assert!(matches!(tap(&mut list, &t, screen, back(&t)).0, Action::Pop));
     // The deeper pages, from their parents.
+    let mut reading = SettingsPage::new(&t, screen, store.clone(), reading::ReadingPage::new(screen, env.clone()));
+    opens(&mut reading, "keyboard", PageId::KeyboardLayouts, &t, screen);
     let mut display = SettingsPage::new(&t, screen, store.clone(), display::DisplayPage::new(env.clone()));
     opens(&mut display, "dark_mode", PageId::DarkMode, &t, screen);
     opens(&mut display, "sleep", PageId::SleepScreen, &t, screen);
@@ -190,7 +200,7 @@ fn summaries_follow_the_settings() {
     let mut list = list::SettingsList::new(&t, screen, env(&store));
     draw(&mut list, &t, screen);
     assert_eq!(list.summary(0), "Standard tap zones · bookmark corner · KOReader check");
-    let mut reading = SettingsPage::new(&t, screen, store.clone(), reading::ReadingPage::new(screen, store.clone()));
+    let mut reading = SettingsPage::new(&t, screen, store.clone(), reading::ReadingPage::new(screen, env(&store)));
     draw(&mut reading, &t, screen);
     let halves = reading.control("zones").columns(3, 0)[2];
     tap(&mut reading, &t, screen, halves);

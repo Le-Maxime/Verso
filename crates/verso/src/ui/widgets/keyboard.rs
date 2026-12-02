@@ -1,5 +1,10 @@
 //! Bottom keyboard overlay; its owner consumes every touch while it is open.
+//! It types in the layouts enabled in Settings → Reading → Keyboard layouts
+//! (`Settings::keyboard_layouts`); the Globe key cycles them and is left
+//! out, its slot going to Space, when only one is enabled.
 use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
 
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
@@ -7,6 +12,51 @@ use crate::platform::{RefreshMode, TextInput};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
+
+/// A layout the keyboard can type in, saved by its language code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeyboardLayout {
+    En,
+    Ru,
+    Da,
+}
+
+impl KeyboardLayout {
+    /// Every layout, in the order the Globe key cycles them.
+    pub const ALL: [KeyboardLayout; 3] = [Self::En, Self::Ru, Self::Da];
+
+    /// Its name on the Space key and in Settings.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::En => "English",
+            Self::Ru => "Русский",
+            Self::Da => "Dansk",
+        }
+    }
+
+    /// Half-units across, the three letter rows, the second row's offset
+    /// and the width of Shift and Backspace beside the third.
+    fn rows(self) -> (i32, &'static str, &'static str, i32, &'static str, i32) {
+        match self {
+            Self::Ru => (24, "йцукенгшщзхъ", "фывапролджэё", 0, "ячсмитьбю", 3),
+            Self::Da => (22, "qwertyuiopå", "asdfghjklæø", 0, "zxcvbnm", 4),
+            Self::En => (20, "qwertyuiop", "asdfghjkl", 1, "zxcvbnm", 3),
+        }
+    }
+}
+
+/// `layouts` without repeats, in `KeyboardLayout::ALL`'s order; English
+/// when none is left.
+pub fn fix_keyboard_layouts(layouts: impl IntoIterator<Item = KeyboardLayout>) -> Vec<KeyboardLayout> {
+    let mut fixed: Vec<_> = layouts.into_iter().collect();
+    fixed.sort();
+    fixed.dedup();
+    if fixed.is_empty() {
+        fixed.push(KeyboardLayout::En);
+    }
+    fixed
+}
 
 /// Maximum interval between two Shift taps to engage Caps Lock.
 const SHIFT_DOUBLE_TAP: Duration = Duration::from_millis(400);
@@ -128,6 +178,9 @@ impl Key {
 #[derive(Default)]
 pub struct Keyboard {
     pub visible: bool,
+    /// The enabled layouts; empty types in English.
+    layouts: Vec<KeyboardLayout>,
+    /// The current layout's index in `layouts`.
     language: usize,
     shift: Shift,
     shift_at: Option<Instant>,
@@ -141,6 +194,21 @@ pub struct Keyboard {
 }
 
 impl Keyboard {
+    /// A keyboard typing in `layouts` (`Settings::keyboard_layouts`),
+    /// starting with the first.
+    pub fn new(layouts: &[KeyboardLayout]) -> Self {
+        Self { layouts: fix_keyboard_layouts(layouts.iter().copied()), ..Self::default() }
+    }
+
+    fn layout(&self) -> KeyboardLayout {
+        self.layouts.get(self.language).copied().unwrap_or(KeyboardLayout::En)
+    }
+
+    /// The Globe key shows with more than one layout to cycle.
+    fn has_globe(&self) -> bool {
+        self.layouts.len() > 1
+    }
+
     /// Names the submit key (for example "Save"); call before `place`.
     pub fn set_submit(&mut self, label: &'static str) {
         self.submit = label;
@@ -179,12 +247,7 @@ impl Keyboard {
             );
             y += key_h + gap;
         } else {
-            let (total_half, row1, row2, row2_offset, row3, side_span): (i32, &str, &str, i32, &str, i32) =
-                match self.language {
-                    1 => (24, "йцукенгшщзхъ", "фывапролджэё", 0, "ячсмитьбю", 3),
-                    2 => (22, "qwertyuiopå", "asdfghjklæø", 0, "zxcvbnm", 4),
-                    _ => (20, "qwertyuiop", "asdfghjkl", 1, "zxcvbnm", 3),
-                };
+            let (total_half, row1, row2, row2_offset, row3, side_span) = self.layout().rows();
             self.add_chars(row1, 0, total_half, y, x0, w_span, key_h, gap, true);
             y += key_h + gap;
             self.add_chars(row2, row2_offset, total_half, y, x0, w_span, key_h, gap, true);
@@ -225,21 +288,27 @@ impl Keyboard {
 
         // Shared bottom row, always 10 units (20 half-units) wide:
         // 123/ABC (1.5) · Globe (1) · Space (4) · ← (1) · → (1) · Search/Save (1.5)
+        // Without Globe, Space takes its slot (5).
         let sym_label = if self.symbols { "ABC" } else { "123" };
-        let lang_label = match self.language {
-            1 => "Русский",
-            2 => "Dansk",
-            _ => "English",
-        };
+        let lang_label = self.layout().name();
         let submit_label = if self.submit.is_empty() { "Search" } else { self.submit };
-        let bottom = [
-            (0, 3, KeyFace::Text(sym_label.into()), KeyStyle::Function, KeyAction::Symbols),
-            (3, 5, KeyFace::Icon(Icon::Globe), KeyStyle::Function, KeyAction::Language),
-            (5, 13, KeyFace::Text(lang_label.into()), KeyStyle::Space, KeyAction::Input(TextInput::Insert(" ".into()))),
+        let mut bottom = vec![(0, 3, KeyFace::Text(sym_label.into()), KeyStyle::Function, KeyAction::Symbols)];
+        if self.has_globe() {
+            bottom.push((3, 5, KeyFace::Icon(Icon::Globe), KeyStyle::Function, KeyAction::Language));
+        }
+        let space_start = if self.has_globe() { 5 } else { 3 };
+        bottom.extend([
+            (
+                space_start,
+                13,
+                KeyFace::Text(lang_label.into()),
+                KeyStyle::Space,
+                KeyAction::Input(TextInput::Insert(" ".into())),
+            ),
             (13, 15, KeyFace::Text("←".into()), KeyStyle::Function, KeyAction::Input(TextInput::Left)),
             (15, 17, KeyFace::Text("→".into()), KeyStyle::Function, KeyAction::Input(TextInput::Right)),
             (17, 20, KeyFace::Text(submit_label.into()), KeyStyle::Primary, KeyAction::Input(TextInput::Submit)),
-        ];
+        ]);
         for (u0, u1, face, style, action) in bottom {
             self.add_key(u0, u1, 20, y, x0, w_span, key_h, gap, face, style, action);
         }
@@ -384,7 +453,7 @@ impl Keyboard {
                 Some(input)
             }
             KeyAction::Language => {
-                self.language = (self.language + 1) % 3;
+                self.language = (self.language + 1) % self.layouts.len().max(1);
                 self.symbols = false;
                 self.shift = Shift::Off;
                 self.shift_at = None;
@@ -465,7 +534,7 @@ mod tests {
     fn touch_entry_switches_layout_edits_and_submits() {
         let t = Theme::for_dpi(300);
         let t0 = Instant::now();
-        let mut k = Keyboard::default();
+        let mut k = Keyboard::new(&KeyboardLayout::ALL);
         k.place(Rect::new(0, 0, 1272, 1696), &t);
 
         assert_eq!(tap_label(&mut k, "q", &t, t0), Some(TextInput::Insert("q".into())));
@@ -511,7 +580,7 @@ mod tests {
     fn shift_once_caps_lock_and_resets() {
         let t = Theme::for_dpi(300);
         let t0 = Instant::now();
-        let mut k = Keyboard::default();
+        let mut k = Keyboard::new(&KeyboardLayout::ALL);
         k.place(Rect::new(0, 0, 1272, 1696), &t);
 
         // Slow second tap (> 400 ms) turns Shift off instead of locking.
@@ -550,14 +619,49 @@ mod tests {
     }
 
     #[test]
+    fn only_enabled_layouts_cycle_and_one_hides_the_globe() {
+        let t = Theme::for_dpi(300);
+        let t0 = Instant::now();
+        let has_globe = |k: &Keyboard| k.keys.iter().any(|key| key.action == KeyAction::Language);
+        let mut k = Keyboard::new(&crate::store::Settings::default().keyboard_layouts);
+        k.place(Rect::new(0, 0, 1272, 1696), &t);
+        assert!(!has_globe(&k), "English alone by default");
+        assert_eq!(tap_label(&mut k, "English", &t, t0), Some(TextInput::Insert(" ".into())));
+
+        let mut k = Keyboard::new(&[KeyboardLayout::Da, KeyboardLayout::En]);
+        k.place(Rect::new(0, 0, 1272, 1696), &t);
+        assert!(has_globe(&k));
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            seen.push(k.layout());
+            tap_globe(&mut k, &t, t0);
+        }
+        use KeyboardLayout::{Da, En};
+        assert_eq!(seen, [En, Da, En, Da]);
+    }
+
+    #[test]
     fn layouts_have_usable_nonoverlapping_keys_and_all_russian_letters() {
+        use KeyboardLayout::{Da, En, Ru};
+        let sets: [&[KeyboardLayout]; 4] = [&KeyboardLayout::ALL, &[En], &[Ru], &[Da]];
         for (w, h, dpi) in [(1272, 1696, 300), (600, 800, 167), (1696, 1272, 300), (800, 600, 167)] {
             let t = Theme::for_dpi(dpi);
-            let mut k = Keyboard::default();
-            for (language, symbols) in [(0, false), (1, false), (2, false), (0, true)] {
+            for (layouts, language, symbols) in
+                sets.iter().flat_map(|&set| (0..set.len()).map(move |i| (set, i, false)).chain([(set, 0, true)]))
+            {
+                let mut k = Keyboard::new(layouts);
                 k.language = language;
                 k.symbols = symbols;
                 k.place(Rect::new(0, 0, w, h), &t);
+                let language = k.layout() as usize;
+                let globe = k.keys.iter().any(|key| key.action == KeyAction::Language);
+                assert_eq!(globe, layouts.len() > 1, "{layouts:?}");
+                // The bottom row still spans the keyboard, Space filling Globe's slot.
+                let bottom: Vec<_> = k.keys.iter().filter(|key| key.rect.y == k.keys.last().unwrap().rect.y).collect();
+                let span = bottom.last().unwrap().rect.right() - bottom[0].rect.x;
+                let gaps = t.mm(0.65).max(1) * (bottom.len() as i32 - 1);
+                let widths: i32 = bottom.iter().map(|key| key.rect.w).sum();
+                assert!((span - gaps - widths).abs() <= 1, "{w}x{h} {layouts:?}: bottom row has a hole");
                 assert!(k.rect.y > t.top_bar + 2 * t.target + t.mm(10.0), "{w}x{h} lang={language} sym={symbols}");
                 let rows: BTreeSet<i32> = k.keys.iter().map(|key| key.rect.y).collect();
                 assert_eq!(rows.len(), 4, "{w}x{h} lang={language} sym={symbols} should have 4 rows");

@@ -22,7 +22,7 @@ use crate::{
         gesture::Gesture,
         theme::{INK2, Theme},
         widget::DrawCx,
-        widgets::{Button, ButtonKind, Keyboard, List, ListEvent, Pager, Row, TextField, TopBar},
+        widgets::{Button, ButtonKind, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, TextField, TopBar},
     },
     update::file_size,
 };
@@ -64,14 +64,14 @@ struct Editor {
     hint: Rect,
 }
 impl Editor {
-    fn new(field: Field, value: String, t: &Theme, screen: Rect) -> Self {
+    fn new(field: Field, value: String, t: &Theme, screen: Rect, layouts: &[KeyboardLayout]) -> Self {
         let area = screen.split_top(t.top_bar).1.inset(t.margin);
         let mut input =
             TextField::new(if matches!(field, Field::Languages(_)) { "Language codes" } else { "Set name" });
         input.edit(&TextInput::Insert(value));
         input.focused = true;
         input.place(Rect { h: t.target, ..area });
-        let mut keyboard = Keyboard::default();
+        let mut keyboard = Keyboard::new(layouts);
         keyboard.set_submit("Save");
         keyboard.visible = true;
         keyboard.place(screen, t);
@@ -537,7 +537,7 @@ impl Dictionaries {
         Action::None
     }
     fn start_editor(&mut self, field: Field, value: String, t: &Theme) {
-        self.editor = Some(Editor::new(field, value, t, self.screen));
+        self.editor = Some(Editor::new(field, value, t, self.screen, &self.store.settings().keyboard_layouts));
         self.layout(t);
     }
     fn save_editor(&mut self, cx: &mut EventCx) {

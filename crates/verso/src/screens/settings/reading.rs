@@ -1,15 +1,16 @@
 //! Settings → Reading: tap zones with a picture of them, the page buttons
-//! (on Kindles with buttons), the bookmark corner, KOReader's progress and
-//! confirming exit.
+//! (on Kindles with buttons), the bookmark corner, KOReader's progress,
+//! confirming exit and the link to Keyboard layouts, the page below it.
 use crate::geom::Rect;
 use crate::gfx::{HAlign, TextRenderer};
 use crate::screens::{Action, EventCx};
 use crate::store::{Settings, Store, TapZones};
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
+use crate::ui::widgets::{KeyboardLayout, fix_keyboard_layouts};
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
-use super::{PageId, draw_zones, join, save};
+use super::{Env, PageId, draw_zones, join, save};
 
 const ZONE_NAMES: [&str; 3] = ["Standard", "Left-handed", "Halves"];
 
@@ -37,14 +38,14 @@ pub(super) fn summary(s: &Settings) -> String {
 }
 
 pub(super) struct ReadingPage {
-    store: Store,
+    env: Env,
     /// The whole screen, whose shape the picture takes.
     screen: Rect,
 }
 
 impl ReadingPage {
-    pub(super) fn new(screen: Rect, store: Store) -> Self {
-        Self { store, screen }
+    pub(super) fn new(screen: Rect, env: Env) -> Self {
+        Self { env, screen }
     }
 
     /// The picture's size: a page shaped like the screen, a quarter of the
@@ -75,6 +76,70 @@ impl ReadingPage {
     }
 }
 
+/// The layouts' names, in the keyboard's order.
+pub(super) fn keyboard_summary(s: &Settings) -> String {
+    s.keyboard_layouts.iter().map(|l| l.name()).collect::<Vec<_>>().join(", ")
+}
+
+/// Settings → Reading → Keyboard layouts: a switch per layout. The last
+/// one on can't be switched off.
+pub(super) struct KeyboardLayoutsPage {
+    store: Store,
+}
+
+impl KeyboardLayoutsPage {
+    pub(super) fn new(store: Store) -> Self {
+        Self { store }
+    }
+}
+
+/// A layout's row.
+fn layout_row(layout: KeyboardLayout) -> RowId {
+    match layout {
+        KeyboardLayout::En => "en",
+        KeyboardLayout::Ru => "ru",
+        KeyboardLayout::Da => "da",
+    }
+}
+
+impl Page for KeyboardLayoutsPage {
+    fn id(&self) -> PageId {
+        PageId::KeyboardLayouts
+    }
+
+    fn sections(&self) -> Vec<Section> {
+        let on = self.store.settings().keyboard_layouts;
+        let mut rows: Vec<_> = KeyboardLayout::ALL
+            .into_iter()
+            .map(|layout| {
+                let enabled = on.contains(&layout);
+                Row::switch(layout_row(layout), layout.name(), enabled)
+                    .enabled(!(enabled && on.len() == 1))
+                    .keywords(&["keyboard", "layout", "language"])
+            })
+            .collect();
+        rows.push(Row::text(
+            "keyboard_note",
+            "With more than one on, the globe key on the keyboard switches between them.",
+        ));
+        vec![Section::new(rows)]
+    }
+
+    fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
+        let layout = KeyboardLayout::ALL.into_iter().find(|&l| layout_row(l) == id);
+        if let (Some(layout), RowEvent::Switch(on)) = (layout, event) {
+            save(&self.store, cx, "keyboard layouts", |s| {
+                let others = s.keyboard_layouts.iter().copied().filter(|&l| l != layout);
+                let chosen: Vec<_> = others.chain(on.then_some(layout)).collect();
+                if !chosen.is_empty() {
+                    s.keyboard_layouts = fix_keyboard_layouts(chosen);
+                }
+            });
+        }
+        Action::None
+    }
+}
+
 fn note_height(t: &Theme, text: &mut TextRenderer, note: &str, w: i32) -> i32 {
     text.measure(note, t.small.gray(INK2), Some(w as f32)).1.ceil() as i32
 }
@@ -85,9 +150,9 @@ impl Page for ReadingPage {
     }
 
     fn sections(&self) -> Vec<Section> {
-        let s = self.store.settings();
+        let s = self.env.store.settings();
         let mut switches = Vec::new();
-        if self.store.has_page_buttons() {
+        if self.env.store.has_page_buttons() {
             switches.push(
                 Row::switch("swap", "Swap page buttons", s.swap_page_buttons)
                     .note("Each button turns the other way.")
@@ -96,7 +161,7 @@ impl Page for ReadingPage {
         }
         switches.push(
             Row::switch("corner", "Tap the top-right corner to bookmark", s.bookmark_corner)
-                .note("Tap it again to remove the bookmark."),
+                .keywords(&["remove bookmark"]),
         );
         switches.push(
             Row::switch("koreader", "Check KOReader progress", s.koreader_progress)
@@ -107,6 +172,12 @@ impl Page for ReadingPage {
             Row::switch("confirm_exit", "Confirm before exiting", s.confirm_exit)
                 .note("Ask before closing Verso, and whether to stop SSH if it’s running.")
                 .keywords(&["quit", "close", "ssh"]),
+        );
+        switches.push(
+            Row::link("keyboard", PageId::KeyboardLayouts.title())
+                .value(PageId::KeyboardLayouts.summary(&self.env.store))
+                .keywords(&["language", "typing", "russian", "danish"])
+                .opens(PageId::KeyboardLayouts),
         );
         vec![
             Section::new(vec![
@@ -122,13 +193,16 @@ impl Page for ReadingPage {
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
-        let store = &self.store;
+        let store = &self.env.store;
         match (id, event) {
             ("zones", RowEvent::Choose(i)) => save(store, cx, "tap zones", |s| s.tap_zones = TapZones::ALL[i]),
             ("swap", RowEvent::Switch(on)) => save(store, cx, "the page buttons", |s| s.swap_page_buttons = on),
             ("corner", RowEvent::Switch(on)) => save(store, cx, "the corner tap", |s| s.bookmark_corner = on),
             ("koreader", RowEvent::Switch(on)) => save(store, cx, "KOReader progress", |s| s.koreader_progress = on),
             ("confirm_exit", RowEvent::Switch(on)) => save(store, cx, "exit confirmation", |s| s.confirm_exit = on),
+            ("keyboard", RowEvent::Tap) => {
+                return Action::Push(PageId::KeyboardLayouts.open(cx.theme, cx.screen, &self.env));
+            }
             _ => false,
         };
         Action::None
@@ -141,7 +215,7 @@ impl Page for ReadingPage {
 
     fn draw_custom(&mut self, _id: RowId, rect: Rect, cx: &mut DrawCx) {
         let t = cx.theme;
-        let s = self.store.settings();
+        let s = self.env.store.settings();
         let (picture, note) = self.zones_layout(t, cx.text, rect);
         // The corner square at the picture's scale.
         let corner = s.bookmark_corner.then(|| t.mm(crate::reader::BOOKMARK_CORNER_MM) * picture.w / self.screen.w);
@@ -153,7 +227,7 @@ impl Page for ReadingPage {
 #[cfg(test)]
 mod tests {
     use super::super::screen::SettingsPage;
-    use super::super::screen::tests::{draw, tap};
+    use super::super::screen::tests::{draw, env, tap};
     use super::*;
 
     #[test]
@@ -161,7 +235,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
         let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
-        let mut page = SettingsPage::new(&t, screen, store.clone(), ReadingPage::new(screen, store.clone()));
+        let mut page = SettingsPage::new(&t, screen, store.clone(), ReadingPage::new(screen, env(&store)));
         draw(&mut page, &t, screen);
         assert!(!page.row_ids().contains(&"swap"));
         for on in [false, true] {
@@ -177,10 +251,30 @@ mod tests {
         tap(&mut page, &t, screen, left_handed);
         assert_eq!(store.settings().tap_zones, TapZones::Mirrored);
         let buttons = store.clone().with_page_buttons(true);
-        let mut page = SettingsPage::new(&t, screen, buttons.clone(), ReadingPage::new(screen, buttons));
+        let mut page = SettingsPage::new(&t, screen, buttons.clone(), ReadingPage::new(screen, env(&buttons)));
         draw(&mut page, &t, screen);
         let swap = page.control("swap");
         tap(&mut page, &t, screen, swap);
         assert!(store.settings().swap_page_buttons);
+    }
+
+    #[test]
+    fn keyboard_layouts_switch_and_the_last_stays_on() {
+        use KeyboardLayout::{Da, En};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+        let mut page = SettingsPage::new(&t, screen, store.clone(), KeyboardLayoutsPage::new(store.clone()));
+        draw(&mut page, &t, screen);
+        let mut flip = |id| {
+            let at = page.control(id);
+            tap(&mut page, &t, screen, at);
+            draw(&mut page, &t, screen);
+            store.settings().keyboard_layouts
+        };
+        assert_eq!(flip("da"), [En, Da]);
+        assert_eq!(flip("en"), [Da]);
+        assert_eq!(flip("da"), [Da], "the last one on can't go");
+        assert_eq!(PageId::KeyboardLayouts.summary(&store), "Dansk");
     }
 }

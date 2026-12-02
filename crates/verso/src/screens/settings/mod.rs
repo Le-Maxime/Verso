@@ -1,6 +1,6 @@
 //! Settings: a list of eight categories (`list`), each a page of its own,
-//! with deeper pages under some (Dark mode, Sleep screen, Top Drawer,
-//! Translate, Library folders, Progress bars). A page is data (`model`): sections of rows rebuilt from
+//! with deeper pages under some (Keyboard layouts, Dark mode, Sleep screen,
+//! Top Drawer, Translate, Library folders, Progress bars). A page is data (`model`): sections of rows rebuilt from
 //! the stored settings on every draw, laid out (`layout`) and shown by
 //! `SettingsPage` (`screen`). Every page is an ordinary screen on the app
 //! stack, so Back and links from elsewhere work like the rest of the app,
@@ -59,6 +59,7 @@ pub enum PageId {
     LibraryFolders,
     ProgressBars,
     TopDrawer,
+    KeyboardLayouts,
 }
 
 impl PageId {
@@ -75,7 +76,7 @@ impl PageId {
     ];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 14] = [
+    pub const ALL: [PageId; 15] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -90,6 +91,7 @@ impl PageId {
         Self::LibraryFolders,
         Self::ProgressBars,
         Self::TopDrawer,
+        Self::KeyboardLayouts,
     ];
 
     pub fn title(self) -> &'static str {
@@ -108,6 +110,7 @@ impl PageId {
             Self::LibraryFolders => "Library folders",
             Self::ProgressBars => "Progress bars",
             Self::TopDrawer => "Top Drawer",
+            Self::KeyboardLayouts => "Keyboard layouts",
         }
     }
 
@@ -124,7 +127,7 @@ impl PageId {
     /// Its picture on the list (and in search results).
     pub fn icon(self) -> Icon {
         match self {
-            Self::Reading => Icon::BookOpen,
+            Self::Reading | Self::KeyboardLayouts => Icon::BookOpen,
             Self::Display => Icon::Sun,
             Self::Library | Self::LibraryFolders | Self::ProgressBars => Icon::Folder,
             Self::Lookup => Icon::TextSize,
@@ -145,6 +148,7 @@ impl PageId {
             Self::DarkMode | Self::SleepScreen | Self::TopDrawer => Some(Self::Display),
             Self::Translate => Some(Self::Lookup),
             Self::LibraryFolders | Self::ProgressBars => Some(Self::Library),
+            Self::KeyboardLayouts => Some(Self::Reading),
             _ => None,
         }
     }
@@ -172,6 +176,7 @@ impl PageId {
             Self::Translate => &["deepl", "google"],
             Self::TopDrawer => &["tiles", "quick settings"],
             Self::ProgressBars => &["reading", "percent", "dots"],
+            Self::KeyboardLayouts => &["typing", "language"],
             Self::Reading | Self::Advanced => &[],
         }
     }
@@ -193,6 +198,7 @@ impl PageId {
             Self::LibraryFolders => "library-folders",
             Self::ProgressBars => "progress-bars",
             Self::TopDrawer => "top-drawer",
+            Self::KeyboardLayouts => "keyboard-layouts",
         }
     }
 
@@ -216,6 +222,7 @@ impl PageId {
             Self::LibraryFolders => library::folders_summary(store.library_folders().len()),
             Self::ProgressBars => library::progress_summary(&s),
             Self::TopDrawer => drawer::summary(store),
+            Self::KeyboardLayouts => reading::keyboard_summary(&s),
         }
     }
 
@@ -237,7 +244,7 @@ impl PageId {
         }
         let store = env.store.clone();
         match self {
-            Self::Reading => page!(reading::ReadingPage::new(screen, store)),
+            Self::Reading => page!(reading::ReadingPage::new(screen, env.clone())),
             Self::Display => page!(display::DisplayPage::new(env.clone())),
             Self::Library => page!(library::LibraryPage::new(env.clone())),
             Self::Lookup => page!(lookup::LookupPage::new(env.clone())),
@@ -251,6 +258,7 @@ impl PageId {
             Self::LibraryFolders => Box::new(library::FoldersScreen::new(t, screen, store)),
             Self::ProgressBars => page!(library::ProgressBarsPage::new(store)),
             Self::TopDrawer => Box::new(drawer::DrawerScreen::new(t, screen, store)),
+            Self::KeyboardLayouts => page!(reading::KeyboardLayoutsPage::new(store)),
         }
     }
 
@@ -260,7 +268,7 @@ impl PageId {
     fn sections(self, t: &Theme, screen: Rect, env: &Env) -> Vec<Section> {
         let store = env.store.clone();
         match self {
-            Self::Reading => reading::ReadingPage::new(screen, store).sections(),
+            Self::Reading => reading::ReadingPage::new(screen, env.clone()).sections(),
             Self::Display => display::DisplayPage::new(env.clone()).sections(),
             Self::Library => library::LibraryPage::new(env.clone()).sections(),
             Self::Lookup => lookup::LookupPage::new(env.clone()).sections(),
@@ -272,6 +280,7 @@ impl PageId {
             Self::SleepScreen => sleep::SleepPage::new(store).sections(),
             Self::Translate => translate::TranslatePage::new(t, screen, store, env.waker.clone()).sections(),
             Self::ProgressBars => library::ProgressBarsPage::new(store).sections(),
+            Self::KeyboardLayouts => reading::KeyboardLayoutsPage::new(store).sections(),
             Self::LibraryFolders | Self::TopDrawer => Vec::new(),
         }
     }

@@ -12,7 +12,10 @@ use crate::{
         gesture::Gesture,
         theme::{INK2, PAPER, Theme},
         widget::DrawCx,
-        widgets::{Button, ButtonKind, Keyboard, List, ListEvent, Pager, Row, Segmented, TextArea, TextField, TopBar},
+        widgets::{
+            Button, ButtonKind, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, Segmented, TextArea, TextField,
+            TopBar,
+        },
     },
 };
 use std::path::PathBuf;
@@ -719,6 +722,7 @@ impl View {
         page_map: &PageMap,
         ids: Option<Vec<usize>>,
         here: Option<usize>,
+        layouts: &[KeyboardLayout],
     ) -> Self {
         let mut top = TopBar::new("Notes", true);
         top.place(screen, t);
@@ -764,7 +768,7 @@ impl View {
                 w.book.path.with_extension("sdr").join("metadata.epub.lua").display().to_string(),
             ));
         }
-        let mut keyboard = Keyboard::default();
+        let mut keyboard = Keyboard::new(layouts);
         keyboard.place(screen, t);
         let mut v = Self {
             top,
@@ -1691,7 +1695,7 @@ mod tests {
         let empty_map = PageMap::default();
         for (w, h) in [(1072, 1448), (1448, 1072), (1272, 1696), (1696, 1272)] {
             let screen = Rect::new(0, 0, w, h);
-            let mut view = View::new(&t, screen, &state, &empty_map, None, None);
+            let mut view = View::new(&t, screen, &state, &empty_map, None, None, &[]);
             view.detail(0);
             view.edit_note(NoteTarget::Existing(0), &state, &t);
             let mut canvas = Canvas::new(w as u32, h as u32);
@@ -1705,7 +1709,7 @@ mod tests {
             assert!(view.save_note.rect().h >= t.target, "{w}x{h}");
         }
         // The flow, once.
-        let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None);
+        let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None, &[]);
         view.detail(0);
         view.edit_note(NoteTarget::Existing(0), &state, &t);
         assert!(view.editing_note() && view.keyboard.visible);
@@ -1732,7 +1736,7 @@ mod tests {
         for (w, h, dpi) in [(600, 800, 167), (800, 600, 167), (1072, 1448, 300), (1696, 1272, 300)] {
             let t = Theme::for_dpi(dpi);
             let screen = Rect::new(0, 0, w, h);
-            let mut view = View::new(&t, screen, &state, &empty_map, None, Some(6));
+            let mut view = View::new(&t, screen, &state, &empty_map, None, Some(6), &[]);
             assert_eq!(view.ids, vec![0, 1, 3, 4, 2], "{w}x{h}: reading order, both kinds");
             assert!(view.import.rect().bottom() < view.filter.rect().y, "{w}x{h}");
             assert!(view.filter.rect().bottom() < view.list_rect.y, "{w}x{h}");
@@ -1744,10 +1748,14 @@ mod tests {
             assert_eq!(view.pager.page, view.list.paging().page_of(4), "{w}x{h}");
             let mut canvas = Canvas::new(w as u32, h as u32);
             view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, &empty_map);
-            assert_eq!(View::new(&t, screen, &state, &empty_map, None, Some(0)).pager.page, 0, "before every entry");
+            assert_eq!(
+                View::new(&t, screen, &state, &empty_map, None, Some(0), &[]).pager.page,
+                0,
+                "before every entry"
+            );
         }
         let t = Theme::for_dpi(300);
-        let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None);
+        let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None, &[]);
         let rows = &view.list.rows;
         assert_eq!((rows[0].icon, rows[1].icon), (Some(Icon::Highlighter), Some(Icon::BookmarkFilled)));
         assert_eq!(rows[0].label, "Quote h0");
@@ -1756,11 +1764,11 @@ mod tests {
         // Publisher page map appends `(book <label>)`; synthetic map does not.
         let pub_map =
             PageMap { publisher: true, entries: vec![crate::document::PageMapEntry { label: "12".into(), page: 4 }] };
-        let pub_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &pub_map, None, None);
+        let pub_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &pub_map, None, None, &[]);
         assert_eq!(pub_view.list.rows[0].sub.as_deref(), Some("Chapter · p. 3"), "before first marker");
         assert_eq!(pub_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 5 (book 12)"));
         let synth_map = PageMap { publisher: false, ..pub_map };
-        let synth_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &synth_map, None, None);
+        let synth_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &synth_map, None, None, &[]);
         assert_eq!(synth_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 5"));
         // The filter, from its segments' taps.
         let tap = |view: &mut View, segment: usize| {
@@ -1776,7 +1784,7 @@ mod tests {
         tap(&mut view, 0);
         assert_eq!(view.ids.len(), 5);
         // A tapped overlap subset has no filter; removing returns to the full list.
-        let mut subset = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, Some(vec![2]), None);
+        let mut subset = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, Some(vec![2]), None, &[]);
         assert_eq!(subset.list_rect.y, subset.body.y, "no room kept for a filter");
         subset.after_remove(&state, &empty_map, &t);
         assert_eq!((subset.ids.len(), subset.list_rect.y > subset.filter.rect().bottom()), (5, true));
@@ -1785,7 +1793,7 @@ mod tests {
         state.collection.records[1].quotation.clear();
         state.resolved.retain(|e| e.index != 3);
         state.resolved.push(Resolved { index: 3, page: None, last: 0 });
-        let view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None);
+        let view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None, &[]);
         assert_eq!(view.list.rows[1].label, "A page without text");
         assert_eq!(view.list.rows[4].sub.as_deref(), Some("Chapter · Unresolved"));
     }
@@ -1817,7 +1825,7 @@ mod tests {
         let screen = Rect::new(0, 0, 1072, 1448);
         let mut state = State::default();
         let empty_map = PageMap::default();
-        let mut full = View::new(&t, screen, &state, &empty_map, None, None);
+        let mut full = View::new(&t, screen, &state, &empty_map, None, None, &[]);
         assert!(full.ids.is_empty(), "empty while loading");
 
         let mut loaded = Collection::default();
@@ -1829,7 +1837,7 @@ mod tests {
         assert_eq!(full.ids, vec![0, 1], "full list populates once the collection loads");
         assert_eq!(full.list.rows.len(), 2);
 
-        let mut subset = View::new(&t, screen, &state, &empty_map, Some(vec![1]), None);
+        let mut subset = View::new(&t, screen, &state, &empty_map, Some(vec![1]), None, &[]);
         subset.refresh_keep(&state, &empty_map, &t);
         assert_eq!(subset.ids, vec![1], "overlap subset stays narrowed across refreshes");
     }

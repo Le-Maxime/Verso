@@ -241,7 +241,7 @@ impl GetDictionaries {
         downloads.fetch_catalog(&waker);
         let mut top = TopBar::new("Get dictionaries", true);
         top.place(screen, t);
-        let mut keyboard = Keyboard::default();
+        let mut keyboard = Keyboard::new(&store.settings().keyboard_layouts);
         keyboard.set_submit("Done");
         keyboard.place(screen, t);
         keyboard.visible = false;

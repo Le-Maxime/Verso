@@ -13,7 +13,7 @@ use crate::reader;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{Button, ButtonKind, IconButton, Keyboard, Pager, TextField, TopBar};
+use crate::ui::widgets::{Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, Pager, TextField, TopBar};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Must match `SNIPPET_BEFORE` in the crengine shim: a context this long was cut.
@@ -169,7 +169,7 @@ pub(super) struct SearchView {
 }
 
 impl SearchView {
-    pub fn new(t: &Theme, screen: Rect, session: &Session, focus: bool) -> Self {
+    pub fn new(t: &Theme, screen: Rect, session: &Session, focus: bool, layouts: &[KeyboardLayout]) -> Self {
         let mut top = TopBar::new("Search in book", true);
         top.place(screen, t);
         let gap = t.mm(2.0);
@@ -190,7 +190,7 @@ impl SearchView {
         pager.place(Rect::new(content.x, screen.bottom() - t.mm(11.0), content.w, t.mm(11.0)), t);
         let row_h = t.caption.line_height().ceil() as i32 + 2 * t.body.line_height().ceil() as i32 + 2 * t.mm(2.0);
         let list = Rect::new(screen.x, row.bottom() + gap, screen.w, pager.rect().y - row.bottom() - gap);
-        let mut keyboard = Keyboard::default();
+        let mut keyboard = Keyboard::new(layouts);
         keyboard.place(screen, t);
         keyboard.visible = focus;
         let mut view = Self {

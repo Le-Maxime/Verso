@@ -722,8 +722,9 @@ impl Reader {
         let languages = self.online_languages(&state, &settings);
         let tabs = Tabs::new(tab, self.store.online(), self.worker.waker(), languages);
         let offer = self.store.updates().offer("wordforms-ru");
-        let mut lookup =
-            Lookup::new(query, service, cx.theme, self.screen, word, selection, tabs).with_forms_offer(offer, cx.theme);
+        let mut lookup = Lookup::new(query, service, cx.theme, self.screen, word, selection, tabs)
+            .with_keyboard_layouts(&settings.keyboard_layouts, cx.theme)
+            .with_forms_offer(offer, cx.theme);
         if settings.dictionary_expanded {
             lookup = lookup.expanded(cx.theme);
         }
@@ -1303,7 +1304,13 @@ impl Reader {
             self.search.refresh(generation, &self.worker);
         }
         self.selection.clear();
-        let mut view = SearchView::new(cx.theme, self.screen, &self.search, self.search.query.is_empty());
+        let mut view = SearchView::new(
+            cx.theme,
+            self.screen,
+            &self.search,
+            self.search.query.is_empty(),
+            &self.store.settings().keyboard_layouts,
+        );
         view.reveal(&mut self.search);
         self.overlay = Overlay::Search(Box::new(view));
         cx.redraw();
@@ -1425,6 +1432,7 @@ impl Reader {
             &self.page_map,
             ids,
             here,
+            &self.store.settings().keyboard_layouts,
         )));
         cx.redraw();
     }
