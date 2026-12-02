@@ -357,12 +357,14 @@ impl Background {
             self.channel.lock().current = Some(Arc::new(self.index.clone()));
             self.channel.notify_applied();
         }
+        // Before the Home rebuild: Home already loads thumbnails from their
+        // shards, so legacy flat ones should move there as soon as possible.
+        covers::sweep(&self.store);
         if self.store.home_summary().is_none_or(|summary| !summary.complete)
             || self.store.opened().is_none_or(|opened| !opened.complete)
         {
             self.rebuild_home();
         }
-        covers::sweep(&self.store);
         self.tile_sizes = covers::tile_sizes(&self.store);
         loop {
             let (retry, rescans, scan, home, run_covers, repairs, run_sleep) = {

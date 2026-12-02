@@ -410,7 +410,14 @@ impl Thumbnails {
             match decode_cover(store, key, w, h, fit) {
                 Ok(cover) => self.insert(cache_key.clone(), cover),
                 Err(e) => {
-                    log::warn!("cover cache for {} failed to load: {e:#}", book.id);
+                    // Missing is expected while the worker's first sweep after
+                    // an update still moves thumbnails into their shards; the
+                    // repair finds the moved file.
+                    if covers::is_not_found(&e) {
+                        log::debug!("cover cache for {} missing: {e:#}", book.id);
+                    } else {
+                        log::warn!("cover cache for {} failed to load: {e:#}", book.id);
+                    }
                     self.failed.insert(failure);
                     self.requests.push(book.id.clone());
                     return None;

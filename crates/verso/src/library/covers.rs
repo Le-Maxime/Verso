@@ -146,7 +146,7 @@ pub fn load(path: &Path, color: ColorMode) -> Result<CoverImage> {
 fn load_small_file(path: &Path, color: ColorMode) -> Result<CoverImage> {
     decode(read_cache(path)?, SMALL_WIDTH, SMALL_HEIGHT, color)
 }
-fn is_not_found(e: &anyhow::Error) -> bool {
+pub(crate) fn is_not_found(e: &anyhow::Error) -> bool {
     e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 /// The small thumbnail for a preview slot. While the worker hasn't written it
