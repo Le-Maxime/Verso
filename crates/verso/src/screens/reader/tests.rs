@@ -471,8 +471,16 @@ fn koreader_positions_without_a_card_are_recorded() {
 #[test]
 fn an_imported_position_not_in_the_book_says_so() {
     let theme = Theme::for_dpi(150);
-    let opened =
-        |lost| Reply::Opened { generation: 1, metadata: Metadata::default(), toc: vec![], pages: 20, current: 0, part: 0, pdf: None, lost };
+    let opened = |lost| Reply::Opened {
+        generation: 1,
+        metadata: Metadata::default(),
+        toc: vec![],
+        pages: 20,
+        current: 0,
+        part: 0,
+        pdf: None,
+        lost,
+    };
     let toast_for = |saved: &BookState, lost: bool| {
         let (mut r, _commands) = test_reader("koreader-lost");
         r.koreader = koreader::Check::new(saved, false);
@@ -3718,4 +3726,3 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
     assert!(r.hit_shown(request, &at) && !r.hit_shown(request, &pdf::position(2, 0)));
     remove_store("pdf-hit");
 }
-

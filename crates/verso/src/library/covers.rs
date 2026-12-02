@@ -1058,7 +1058,9 @@ mod tests {
         let find = |name: &str| scanned.books.iter().find(|b| b.path.ends_with(name)).unwrap().clone();
 
         let text = find("text.pdf");
-        let Cover::Ready(k) = generate(&text, &store, &[], &Listing::default())? else { panic!("text.pdf cover missing") };
+        let Cover::Ready(k) = generate(&text, &store, &[], &Listing::default())? else {
+            panic!("text.pdf cover missing")
+        };
         assert_eq!(load(&store.cover_path(&k), ColorMode::Gray8)?.dimensions(), (WIDTH, HEIGHT));
         // Page 1 holds a two-line title in wide margins: cropped, it fills the
         // width and is much shorter than the page.
