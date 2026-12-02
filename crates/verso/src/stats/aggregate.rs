@@ -291,8 +291,13 @@ impl History {
                 (Day(days_from_civil(y, m, 1)), Day(days_from_civil(next.0, next.1, 1) - 1))
             }
             Span::Year => year(day.year()),
-            // Through a year after today a clock once jumped to.
-            Span::AllTime => (year(self.earliest.year()).0, year(self.latest.max(self.today).year()).1),
+            // Through a year after today a clock once jumped to, no further:
+            // one boot with the clock decades ahead must not widen the chart
+            // for good.
+            Span::AllTime => {
+                let last = self.latest.max(self.today).year().min(self.today.year() + 1);
+                (year(self.earliest.year()).0, year(last).1)
+            }
         };
         Period { span, first, last }
     }
@@ -555,6 +560,11 @@ mod tests {
         let h2 = History::new(ahead.clone(), Books::default(), Some(day("2026-12-01")));
         let all = h2.period(Span::AllTime);
         assert_eq!((bounds(all).1.as_str(), mins(&h2.bars(all))), ("2027-12-31", vec![10, 10]));
+        // A clock decades ahead is not charted.
+        let far = vec![session("a", "2026-11-30", 9, 10), session("a", "2090-02-01", 9, 10)];
+        let h3 = History::new(far, Books::default(), Some(day("2026-12-01")));
+        let all = h3.period(Span::AllTime);
+        assert_eq!((bounds(all).1.as_str(), h3.bars(all).len()), ("2027-12-31", 2));
         let h2 = History::new(ahead, Books::default(), None);
         assert_eq!(h2.today(), day("2027-02-01"));
         assert_eq!(h2.summary(h2.period(Span::Month)).totals.secs, 600);

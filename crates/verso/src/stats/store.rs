@@ -257,8 +257,8 @@ pub struct Recorder {
     /// `title` is in `books.json`: checkpoints don't read it again.
     named: bool,
     applied: HashMap<u64, Applied>,
-    /// The years last written, kept for `write_derived` until it runs.
-    written: Option<BTreeMap<i32, Year>>,
+    /// Sessions were written since `write_derived` last ran.
+    derived_due: bool,
     zone: Zone,
     now: fn() -> u64,
 }
@@ -270,7 +270,7 @@ impl Recorder {
             title: None,
             named: false,
             applied: HashMap::new(),
-            written: None,
+            derived_due: false,
             zone: crate::clock::utc_offset,
             now: crate::update::unix_now,
         }
@@ -360,7 +360,7 @@ impl Recorder {
         }
         // Undated sittings were written nowhere: nothing to derive.
         if !years.is_empty() {
-            self.written.get_or_insert_default().extend(years);
+            self.derived_due = true;
         }
         Ok(())
     }
@@ -387,17 +387,20 @@ impl Recorder {
     }
 
     /// After `write_sessions`: names the book in `books.json` and brings
-    /// `summary.json` up to date, from the years just written where it can.
+    /// `summary.json` up to date, from the years on disk: another book's
+    /// recorder may have appended since this one wrote.
     /// Still due after a failure, to try again on the next idle.
     pub fn write_derived(&mut self) -> Result<()> {
-        let Some(written) = &self.written else { return Ok(()) };
+        if !self.derived_due {
+            return Ok(());
+        }
         if let Some(title) = self.title.as_ref().filter(|_| !self.named) {
             update_books(&self.root, |books| name(books.books.entry(self.book_id.clone()).or_default(), title))?;
             self.named = true;
         }
         let now = (self.now)();
         let Some(today) = Day::at(now, self.zone) else {
-            self.written = None;
+            self.derived_due = false;
             return Ok(());
         };
         let monday = today.monday();
@@ -409,16 +412,11 @@ impl Recorder {
         };
         let mut years = vec![monday.year(), today.year()];
         years.dedup();
+        // Under the lock, so a writer can't change a year between reading it
+        // and writing the summary.
+        let _lock = lock();
         for year in years {
-            let read;
-            let file = match written.get(&year) {
-                Some(file) => file,
-                None => {
-                    read = read_year(&self.root, year);
-                    &read
-                }
-            };
-            for session in &file.sessions {
+            for session in &read_year(&self.root, year).sessions {
                 let Some(day) = Day::parse(&session.date) else { continue };
                 if (monday..=today).contains(&day) {
                     summary.week_secs += session.secs;
@@ -429,10 +427,9 @@ impl Recorder {
             }
         }
         if read_summary(&self.root).as_ref() != Some(&summary) {
-            let _lock = lock();
             crate::store::atomic(&dir(&self.root).join("summary.json"), &summary)?;
         }
-        self.written = None;
+        self.derived_due = false;
         Ok(())
     }
 }
@@ -471,6 +468,20 @@ mod tests {
             .into_iter()
             .map(|s| (s.id, s.date, s.start % 86_400, s.end % 86_400, s.secs))
             .collect()
+    }
+
+    #[test]
+    fn summary_counts_what_another_book_wrote_since() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut first = recorder(root);
+        first.write_sessions(&[sitting(0, "2026-11-25", 100, 160, 60)]).unwrap();
+        let mut other = recorder(root);
+        other.book_id = "other".into();
+        other.write_sessions(&[sitting(0, "2026-11-25", 3000, 3100, 100)]).unwrap();
+        first.write_derived().unwrap();
+        let summary = read_summary(root).unwrap();
+        assert_eq!((summary.today_secs, summary.week_secs), (160, 160));
     }
 
     #[test]
