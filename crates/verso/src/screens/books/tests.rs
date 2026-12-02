@@ -3855,6 +3855,11 @@ fn status_waits_for_states_then_follows_marking_finished() -> anyhow::Result<()>
     });
     assert!(books.is_top_level());
     assert_eq!(shown(&books), [("Unread".into(), 34), ("Finished".into(), 2)]);
+    // Returning to Home clears group tiles so Recent books aren't displaced by them.
+    with_cx(&t, screen, |cx| books.open_home(cx));
+    assert!(books.is_home() && books.tiles.is_empty() && books.tile(0).is_none());
+    assert!(!books.books.is_empty());
+    assert_eq!(books.grid_book(0).map(|b| b.id.as_str()), Some(books.books[0].id.as_str()));
     drop(books);
     std::fs::remove_dir_all(root)?;
     Ok(())

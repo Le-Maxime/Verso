@@ -148,6 +148,7 @@ impl Books {
         self.home_view.library_card = Rect { w: card_w, ..cards };
         self.home_view.stats_card = Rect { x: cards.right() - card_w, w: card_w, ..cards };
         self.folders.clear();
+        self.tiles.clear();
         self.home_view.continue_id = self.home.resume().map(|e| e.book.id.clone());
         self.home_view.divider_y = None;
 
