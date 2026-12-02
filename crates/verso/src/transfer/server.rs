@@ -11,7 +11,7 @@
 //! Wi-Fi transfer asks.
 
 use std::collections::HashMap;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
@@ -384,13 +384,54 @@ fn progress(done: u64, total: u64, took: Duration) -> String {
 pub struct PartFile {
     path: PathBuf,
     file: Option<File>,
+    /// Its real path, while it's in `PARTS`.
+    live: Option<PathBuf>,
+}
+
+/// The real paths of the part files being written, which a sweep of
+/// stale ones must leave alone whatever their dates say: the clock can
+/// jump forward while Wi-Fi brings the time.
+static PARTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn parts() -> MutexGuard<'static, Vec<PathBuf>> {
+    PARTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Removes `path`, a part file nothing has written to for a long time,
+/// unless one of this process's uploads is writing it.
+pub fn remove_stale_part(path: &Path) -> io::Result<bool> {
+    let parts = parts();
+    if fs::canonicalize(path).is_ok_and(|real| parts.contains(&real)) {
+        return Ok(false);
+    }
+    fs::remove_file(path)?;
+    Ok(true)
+}
+
+/// Renames without replacing what's at `to`. Where the storage can't
+/// refuse that itself (the Kindle's), `rename_free` checks first; the lock
+/// keeps two of this server's handlers from passing that check together.
+pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    static RENAMES: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = RENAMES.lock().unwrap_or_else(|e| e.into_inner());
+    crate::library::files::rename_free(from, to)
 }
 
 impl PartFile {
     /// Creates `path`, which must not exist yet.
     pub fn create(path: PathBuf) -> io::Result<Self> {
+        let mut parts = parts();
         let file = File::options().write(true).create_new(true).open(&path)?;
-        Ok(Self { path, file: Some(file) })
+        let live = fs::canonicalize(&path).ok();
+        parts.extend(live.clone());
+        Ok(Self { path, file: Some(file), live })
+    }
+
+    /// No longer protected from a sweep: renamed or about to be deleted.
+    fn retire(&mut self) {
+        if let Some(live) = self.live.take() {
+            parts().retain(|p| *p != live);
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -412,6 +453,7 @@ impl PartFile {
         self.sync_and_close()?;
         std::fs::rename(&self.path, to)?;
         self.path = PathBuf::new();
+        self.retire();
         Ok(())
     }
 
@@ -420,8 +462,9 @@ impl PartFile {
     /// delete it.
     pub fn try_finish_noreplace(&mut self, to: &Path) -> io::Result<()> {
         self.sync_and_close()?;
-        crate::library::files::rename_free(&self.path, to)?;
+        rename_noreplace(&self.path, to)?;
         self.path = PathBuf::new();
+        self.retire();
         Ok(())
     }
 }
@@ -439,6 +482,7 @@ impl Write for PartFile {
 impl Drop for PartFile {
     fn drop(&mut self) {
         drop(self.file.take());
+        self.retire();
         if !self.path.as_os_str().is_empty()
             && let Err(e) = std::fs::remove_file(&self.path)
             && e.kind() != io::ErrorKind::NotFound

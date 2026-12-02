@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use super::Activity;
 use super::device::FreeSpace;
 use super::http::{BUFFER, Body, Request, Response, STALL};
+use super::server;
 use super::upload::{ActivitySink, UploadGuard, check_free_space, create_part, err, read_json, receive, write_error};
 use crate::library::{collections, files as names};
 use crate::store::Store;
@@ -908,7 +909,7 @@ impl Files {
     /// path's.
     fn finish_move(&self, from: &Path, to: &Path, folder: &[String], name: &str, classes: [Class; 2]) -> Response {
         let affects = self.affects(&[from, to]);
-        match names::rename_free(from, to) {
+        match server::rename_noreplace(from, to) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return err(409, "That name is already taken there."),
             Err(e) if e.kind() == io::ErrorKind::NotFound => return err(404, "That no longer exists."),
@@ -1011,14 +1012,15 @@ fn is_upload_part(name: &str) -> bool {
 
 /// Removes a part file that no upload has written to for `STALE_PART`: it was
 /// left by a crash or power loss, and it's hidden, so nobody would see it
-/// taking space.
+/// taking space. One this process is writing stays, whatever its date.
 fn remove_stale_part(path: &Path, meta: &fs::Metadata) {
     let age = meta.modified().ok().and_then(|t| SystemTime::now().duration_since(t).ok());
     if age.is_none_or(|age| age < STALE_PART) {
         return;
     }
-    match fs::remove_file(path) {
-        Ok(()) => log::info!("web app: removed an unfinished upload, {}", path.display()),
+    match server::remove_stale_part(path) {
+        Ok(true) => log::info!("web app: removed an unfinished upload, {}", path.display()),
+        Ok(false) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => log::warn!("web app: removing {}: {e}", path.display()),
     }
