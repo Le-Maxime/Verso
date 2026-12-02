@@ -17,14 +17,17 @@ OUT = sim.out_dir('page-layout')
 # Home → Library → book → menu → Text or Layout, per orientation.
 _PW6_PORTRAIT = sim.Screen(*sim.DEVICES['pw6'])
 _PW6_LANDSCAPE = sim.Screen(sim.DEVICES['pw6'][1], sim.DEVICES['pw6'][0], sim.DEVICES['pw6'][2])
+_BASIC_PORTRAIT = sim.Screen(*sim.DEVICES['basic-167'])
 STEPS = {
     'portrait': {
+        'screen': _PW6_PORTRAIT,
         'open': ['--tap', '636,1560', '--tap', '165,500'],
         'menu': ['--tap', '636,848'],
         'text': _PW6_PORTRAIT.menu_button(2),
         'layout': _PW6_PORTRAIT.menu_button(3),
     },
     'landscape': {
+        'screen': _PW6_LANDSCAPE,
         'open': ['--tap', '848,1135', '--tap', '165,500'],
         'menu': ['--tap', '848,636'],
         'text': _PW6_LANDSCAPE.menu_button(2),
@@ -72,10 +75,14 @@ def main():
     only = sys.argv[1:]  # Optional: capture only names containing one of these.
     books = sim.books(OUT / 'books', 'search.epub')
     for orientation, s in STEPS.items():
+        scr = s['screen']
         opened = [*s['open'], '--swipe', '1000,700,300,700']  # page 2: a chapter title and progress
+        text = [*opened, *s['menu'], *s['text']]
         layout = [*opened, *s['menu'], *s['layout']]
         scenes = {
-            'sheet': (None, [*opened, *s['menu'], *s['text']]),
+            'sheet': (None, text),
+            'format': (None, [*text, *scr.text_sheet_tab(1)]),
+            'font': (None, [*text, *scr.text_sheet_font()]),
             'picker': (None, [*layout, '--tap', CENTRE_SLOT[orientation]]),
         }
         for name, page_layout in LAYOUTS.items():
@@ -85,15 +92,27 @@ def main():
             if only and not any(o in f'{orientation}-{name}' for o in only):
                 continue
             capture(f'{orientation}-{name}', orientation, page_layout, steps, books)
+    # 6" Basic portrait: Text, Format and Font sheets.
+    basic = _BASIC_PORTRAIT
+    basic_opened = [*basic.open_book(), *basic.swipe(basic.w * 0.8, basic.h / 2, basic.w * 0.2, basic.h / 2)]
+    basic_text = [*basic_opened, *basic.tap(basic.w / 2, basic.h / 2), *basic.menu_button(2)]
+    for name, steps in {
+        'basic-portrait-sheet': basic_text,
+        'basic-portrait-format': [*basic_text, *basic.text_sheet_tab(1)],
+        'basic-portrait-font': [*basic_text, *basic.text_sheet_font()],
+    }.items():
+        if only and not any(o in name for o in only):
+            continue
+        capture(name, 'portrait', None, steps, books, device='basic-167')
     print(OUT)
 
 
-def capture(name, orientation, page_layout, steps, books):
+def capture(name, orientation, page_layout, steps, books, *, device=None):
     settings = {'orientation': orientation, **({'page_layout': page_layout} if page_layout else {})}
     # A reading speed carried over from earlier books, so time left shows.
     state = sim.state(OUT / 'state' / name, books, settings,
                       {'reading-speed.json': {'chars_per_sec': 20.0, 'samples': 30}})
-    sim.run(OUT / (name + '.png'), steps, state, books)
+    sim.run(OUT / (name + '.png'), steps, state, books, device=device)
 
 
 if __name__ == '__main__':

@@ -587,7 +587,7 @@ fn jumps_offer_one_tap_back_until_the_next_page_turn() {
             .expect("a jump was sent");
         test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, page) }, cx));
     };
-    let tap = |r: &mut Reader, p: Point| {
+    let tap = |r: &mut Reader, p: crate::geom::Point| {
         test_cx(&theme, |cx| {
             r.on_gesture(Gesture::Down(p), cx);
             r.on_gesture(Gesture::Tap(p), cx);
@@ -651,7 +651,7 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     let linked = Arc::new(page);
     r.shown = Some(linked.clone());
     r.target = 3;
-    let tap = |r: &mut Reader, p: Point| {
+    let tap = |r: &mut Reader, p: crate::geom::Point| {
         test_cx(&theme, |cx| {
             r.on_gesture(Gesture::Down(p), cx);
             r.on_gesture(Gesture::Tap(p), cx);
@@ -1320,7 +1320,7 @@ fn the_dictionary_card_acts_on_the_book_selection_and_yields_handles_beside_it()
         lookup.rect(&theme)
     };
     let open = |r: &mut Reader| open_at(r, word);
-    let tap = |r: &mut Reader, p: Point| {
+    let tap = |r: &mut Reader, p: crate::geom::Point| {
         test_cx(&theme, |cx| {
             r.on_gesture(Gesture::Down(p), cx);
             r.on_gesture(Gesture::Tap(p), cx);
@@ -1567,7 +1567,7 @@ fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
         let Overlay::SelectionActions(bar) = &r.overlay else { panic!("no passage bar") };
         bar.rect()
     };
-    let tap = |r: &mut Reader, p: Point| {
+    let tap = |r: &mut Reader, p: crate::geom::Point| {
         test_cx(&theme, |cx| {
             r.on_gesture(Gesture::Down(p), cx);
             r.on_gesture(Gesture::Tap(p), cx);
@@ -3719,4 +3719,57 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
     // Rects for another part of the page aren't drawn over this one.
     assert!(r.hit_shown(request, &at) && !r.hit_shown(request, &pdf::position(2, 0)));
     remove_store("pdf-hit");
+}
+
+#[test]
+fn font_picker_back_returns_to_text_sheet_and_close_returns_to_book() {
+    let (mut r, _) = test_reader("font-picker-routing");
+    let theme = Theme::for_dpi(300);
+    r.screen = Rect::new(0, 0, 1272, 1696);
+    r.fonts = vec![
+        crate::document::FontFace { name: "Bookerly".into(), file: None },
+        crate::document::FontFace { name: "Literata".into(), file: None },
+    ];
+    let tap = |r: &mut Reader, p: crate::geom::Point| {
+        test_cx(&theme, |cx| {
+            r.on_gesture(Gesture::Down(p), cx);
+            r.on_gesture(Gesture::Tap(p), cx);
+        });
+    };
+
+    // Open TextSheet → FontList, then tap `← Font` → returns to TextSheet.
+    r.text(&theme);
+    let font_p = match &r.overlay {
+        Overlay::Text(sheet) => sheet.font_rect().center(),
+        _ => panic!("expected TextSheet"),
+    };
+    tap(&mut r, font_p);
+    let back_p = match &r.overlay {
+        Overlay::Fonts(list) => list.back_rect().center(),
+        _ => panic!("expected FontList"),
+    };
+    tap(&mut r, back_p);
+    assert!(matches!(r.overlay, Overlay::Text(_)), "`← Font` returns to TextSheet");
+
+    // Re-open FontList and tap `×` → closes straight to the book.
+    tap(&mut r, font_p);
+    let close_p = match &r.overlay {
+        Overlay::Fonts(list) => list.close_rect().center(),
+        _ => panic!("expected FontList"),
+    };
+    tap(&mut r, close_p);
+    assert!(matches!(r.overlay, Overlay::None), "`×` closes straight to the book");
+
+    // Re-open FontList and pick a font → updates typography and returns to TextSheet.
+    r.text(&theme);
+    tap(&mut r, font_p);
+    let pick_p = match &r.overlay {
+        Overlay::Fonts(list) => list.row_rect(0).center(),
+        _ => panic!("expected FontList"),
+    };
+    tap(&mut r, pick_p);
+    assert_eq!(r.settings.typography.font, "Bookerly");
+    assert!(matches!(r.overlay, Overlay::Text(_)), "picking a font returns to TextSheet");
+
+    let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
 }

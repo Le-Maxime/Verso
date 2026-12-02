@@ -14,6 +14,7 @@ once. Run `cargo build` first.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -90,6 +91,54 @@ class Screen:
             m + left_w + gap + aa_w + layout_w / 2,
         ]
         return self.tap(xs[index], y)
+
+    def _text_sheet_top(self):
+        wide = self.w > self.h
+        top_pad = self.mm(1.5 if wide else 2.0)
+        bottom_pad = self.mm(2.5 if wide else 3.0)
+        head_h = self.mm(10.0)
+        head_gap = self.mm(1.2 if wide else 1.6)
+        body_gap = self.mm(1.2 if wide else 1.6)
+        caption_h = math.ceil((6.5 * self.dpi / 72.0) * 1.2)
+        caption_gap = self.mm(0.7)
+        ctl_h = self.mm(10.0)
+        field_h = caption_h + caption_gap + ctl_h
+        toggle_h = max(self.mm(9.0), self.mm(9.5))
+        div_gap = self.mm(0.6 if wide else 0.8)
+        hairline = max(1, self.mm(0.25))
+        if wide:
+            text_h = (top_pad + head_h + head_gap + field_h + body_gap + field_h
+                      + body_gap + hairline + div_gap + toggle_h + bottom_pad)
+        else:
+            text_h = (top_pad + head_h + head_gap + ctl_h + body_gap + field_h
+                      + body_gap + field_h + body_gap + hairline + div_gap + toggle_h + bottom_pad)
+        return self.h - text_h
+
+    def text_sheet_tab(self, index):
+        """TextSheet header tab (on the Text tab): 0=Text, 1=Format."""
+        wide = self.w > self.h
+        m = self.mm(5.0)
+        top_pad = self.mm(1.5 if wide else 2.0)
+        head_h = self.mm(10.0)
+        close_x = self.w - m - self.mm(9.0)
+        tabs_w = min(close_x - m - self.mm(3.0), self.mm(60.0))
+        return self.tap(m + tabs_w * (2 * index + 1) / 4, self._text_sheet_top() + top_pad + head_h / 2)
+
+    def text_sheet_font(self):
+        """TextSheet Font pill button (on the Text tab)."""
+        wide = self.w > self.h
+        m = self.mm(5.0)
+        cw = self.w - 2 * m
+        top_pad = self.mm(1.5 if wide else 2.0)
+        head_h = self.mm(10.0)
+        head_gap = self.mm(1.2 if wide else 1.6)
+        ctl_h = self.mm(10.0)
+        y = self._text_sheet_top() + top_pad + head_h + head_gap
+        if wide:
+            caption_h = math.ceil((6.5 * self.dpi / 72.0) * 1.2)
+            col_w = (cw - 2 * self.mm(2.8)) / 3
+            return self.tap(m + col_w / 2, y + caption_h + self.mm(0.7) + ctl_h / 2)
+        return self.tap(m + cw / 2, y + ctl_h / 2)
 
 
 def device_screens(devices=('pw6', 'basic-167')):

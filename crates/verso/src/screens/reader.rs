@@ -2258,7 +2258,8 @@ impl Reader {
                     cx.redraw();
                 }
                 match event {
-                    Some(FontEvent::Close) => self.text(cx.theme),
+                    Some(FontEvent::Back) => self.text(cx.theme),
+                    Some(FontEvent::Close) => self.overlay = Overlay::None,
                     Some(FontEvent::Chosen(name)) => {
                         self.settings.typography.font = name;
                         self.changed();
