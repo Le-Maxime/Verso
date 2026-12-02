@@ -1,7 +1,8 @@
 //! The Page layout screen: a sketch of the page with the bars' real values,
-//! and controls for the bars, the progress line and the margins. It edits a
-//! copy of the layout; the reader applies it when the screen closes, so the
-//! book is laid out at most once per visit.
+//! and compact controls for the bars (2-up), progress line (`Chapter marks`
+//! beside the heading), and 3-column margins with `Reset`. It edits a copy of
+//! the layout; the reader applies it when the screen closes, so the book is
+//! laid out at most once per visit.
 //!
 //! First-time setup shows the same editor [embedded](LayoutView::embedded)
 //! in its own page: no top bar, only the bar rows (margins need the real

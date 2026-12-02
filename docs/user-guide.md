@@ -241,8 +241,9 @@ when Wi-Fi goes off.
 
 - **Reader Menu:** a top bar (back, title, **Bookmark ribbon**, **Search**,
   light, battery) and a bottom panel with progress, a jump slider with chapter
-  buttons (`‹` / `›`), and **Contents** (paged, opening at the current chapter,
-  `•`), **Notes**, **Text** (or **Page view** for PDFs and comics) and **Layout**.
+  buttons (`‹` / `›`), and two action pills: **Contents** (paged, opening at
+  the current chapter, `•`) | **Notes**, and **Aa** (opens **Text**, or **Page
+  view** for PDFs and comics) | **Layout**.
 - **Search in book:** streams matches with chapter, page and context; tapping
   one shows a bottom bar (Prev / Next / Results / Return / Close).
 - **Footnotes and links:** a footnote marker opens a paged **Note** sheet (with
@@ -264,19 +265,19 @@ when Wi-Fi goes off.
 
 Typography and layout are **global**, so books reopen instantly from cache.
 
-- **Text** (Reader Menu → **Text**, two pages, live preview above the sheet):
-  - **Font:** bundled **Literata** (default), the Kindle's fonts (Bookerly,
-    Caecilia, Baskerville, Palatino, …), the font packs from
-    [Downloads](#downloads), and any `.ttf`/`.otf` files in `/mnt/us/fonts/`.
-    Books with embedded fonts also list **Publisher font** first.
-  - **Size** 6–24 pt, **Weight** 300–700 (400 regular; fonts without that
-    weight are thickened or thinned), **Line spacing** 90–200% and
-    **Hyphenation**.
-  - Second page: **Contrast** (darker or lighter letters, without laying the
-    book out again), **Word spacing** 50–200%, **Paragraphs** (the book's,
-    *Indent*, *Spaced*, or *Both*), **Alignment** (the book's, *Left* or
-    *Justify*) and **Book styles** (off ignores the book's own CSS). Hold a
-    side of a number to repeat.
+- **Text** (Reader Menu → **Aa**, two tabs — **Text** and **Format**, tap or
+  swipe between them — with live preview above the sheet):
+  - **Text tab:** **Font** (bundled **Literata** default, the Kindle's fonts,
+    font packs from [Downloads](#downloads), `/mnt/us/fonts/` `.ttf`/`.otf`
+    files, plus **Publisher font** when embedded; **← Font** returns to the
+    sheet and **×** closes to the book), **Size** 6–24 pt, **Weight** 300–700
+    (400 regular; fonts without that weight are thickened or thinned), **Line
+    spacing** 90–200%, **Contrast** (darker or lighter letters, without laying
+    the book out again), **Hyphenation** and **Book styles** (off ignores the
+    book's own CSS).
+  - **Format tab:** **Word spacing** 50–200%, **Alignment** (the book's,
+    *Left* or *Justify*) and **Paragraphs** (the book's, *Indent*, *Spaced* or
+    *Both*). Hold `−` / `+` on a number to repeat.
 - **Page view** (Reader Menu → **Page view** for PDFs and comics, remembered per
   book): **View** (*Page* fits the page, *Width* steps down in overlapping
   screen-high parts, *Columns* steps down the left half then the right),
@@ -294,7 +295,8 @@ Typography and layout are **global**, so books reopen instantly from cache.
     marks**, in a thin strip between the text and its bar (or alone when the bar
     is off). Bars hug the screen edge, so they take little room from the text.
   - **Margins:** Side (default 3 mm), Top (2 mm) and Bottom (2 mm), each
-    2–20 mm. Landscape centres the text column.
+    2–20 mm, with **Reset** to restore defaults. Landscape centres the text
+    column.
 - **Refresh interval** (**Settings → Display → Full page refresh**): *Every
   page*, *Every 6*, *Every 12* or *Never* (default). Chapter starts and images
   always flash; rapid flipping defers periodic flashes. Dark mode has its own

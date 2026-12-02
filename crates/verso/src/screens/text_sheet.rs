@@ -1,7 +1,9 @@
 //! Typography and font picker, with the page left visible above them.
 //!
 //! `TextSheet` is a headerless 2-tab (`Text | Format`) bottom sheet sized to
-//! the active tab and orientation, using Outlined (Round) pills.
+//! the active tab and orientation, using Outlined (Round) pills. `FontList`
+//! adds `← Font` (back to `TextSheet`) alongside `×` (close to the book) and
+//! highlights the active font with an outlined pill.
 use crate::document::{Alignment, FontFace, Paragraphs, Steps, Typography};
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon};
