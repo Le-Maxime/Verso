@@ -33,7 +33,7 @@ def notes_taps(s):
     """The menu's Notes button and, in the Notes list: the filter's
     segments, the first row, and the details' buttons."""
     margin, target, gap = s.mm(5), s.mm(9), s.mm(3)
-    notes = s.tap(margin + 1.5 * (s.w - 2 * margin) / 4, s.h - s.mm(9.5))
+    notes = s.menu_button(1)
     filter_y = s.mm(13) + s.mm(2) + target + gap + target / 2
     segment = lambda i: s.tap(margin + (i + 0.5) * (s.w - 2 * margin) / 3, filter_y)
     row = s.tap(s.w / 2, filter_y + target / 2 + gap + s.mm(15) / 2)

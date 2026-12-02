@@ -15,18 +15,20 @@ import sim
 OUT = sim.out_dir('page-layout')
 
 # Home → Library → book → menu → Text or Layout, per orientation.
+_PW6_PORTRAIT = sim.Screen(*sim.DEVICES['pw6'])
+_PW6_LANDSCAPE = sim.Screen(sim.DEVICES['pw6'][1], sim.DEVICES['pw6'][0], sim.DEVICES['pw6'][2])
 STEPS = {
     'portrait': {
         'open': ['--tap', '636,1560', '--tap', '165,500'],
         'menu': ['--tap', '636,848'],
-        'text': ['--tap', '782,1584'],
-        'layout': ['--tap', '1077,1584'],
+        'text': _PW6_PORTRAIT.menu_button(2),
+        'layout': _PW6_PORTRAIT.menu_button(3),
     },
     'landscape': {
         'open': ['--tap', '848,1135', '--tap', '165,500'],
         'menu': ['--tap', '848,636'],
-        'text': ['--tap', '1047,1169'],
-        'layout': ['--tap', '1448,1169'],
+        'text': _PW6_LANDSCAPE.menu_button(2),
+        'layout': _PW6_LANDSCAPE.menu_button(3),
     },
 }
 

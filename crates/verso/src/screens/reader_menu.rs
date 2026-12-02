@@ -1,14 +1,30 @@
-//! The centre-tap menu. Controls use the shared toolkit.
+//! The centre-tap menu. Controls use the shared toolkit; the bottom action row
+//! groups navigation (`[ Contents | Notes ]`) and appearance (`[ Aa ⌃ | Layout ]`)
+//! into two Outlined (Round) joined pills.
 use crate::geom::Rect;
-use crate::gfx::{HAlign, Icon};
+use crate::gfx::{Family, HAlign, Icon, TextRenderer, TextStyle, Weight};
+use crate::platform::RefreshMode;
 use crate::ui::gesture::{Direction, Gesture};
-use crate::ui::theme::{INK, INK2, LINE, PAPER, Theme};
+use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{Button, ButtonKind, IconButton, Slider, SliderEvent, TopBar};
+use crate::ui::widgets::{IconButton, Slider, SliderEvent, TopBar};
 use std::time::{Duration, Instant};
 
 /// How long after a swipe opens the menu new touches on it don't count.
 const SWIPE_SETTLE: Duration = Duration::from_millis(250);
+/// Inset of the dark `Aa` cap and pressed half-pills inside their rect.
+const PILL_INSET_MM: f32 = 0.7;
+/// Icon size for `Contents`, `Notes` and `Layout`.
+const ACTION_ICON_MM: f32 = 4.0;
+/// Chevron size beside `Aa`.
+const CHEVRON_MM: f32 = 3.1;
+/// Gap between icon and label in `Contents` / `Notes`.
+const NAV_ICON_GAP_MM: f32 = 1.4;
+/// Gap between icon and label in `Aa ⌃` and `Layout`.
+const APP_ICON_GAP_MM: f32 = 1.2;
+/// Width below which the bottom action row drops nav icons, the `Aa` chevron,
+/// and the `Layout` label (6" portrait screens).
+const NARROW_MAX_MM: f32 = 100.0;
 
 pub enum MenuEvent {
     Books,
@@ -55,11 +71,19 @@ pub struct ReaderMenu {
     pub progress: Slider,
     prev: IconButton,
     next: IconButton,
+    kind: BookKind,
+    narrow: bool,
+    nav_pill: Rect,
+    appearance_pill: Rect,
     /// None for a comic.
-    contents: Option<Button>,
-    notes: Button,
-    text: Button,
-    layout: Button,
+    contents_rect: Option<Rect>,
+    notes_rect: Rect,
+    text_rect: Rect,
+    layout_rect: Rect,
+    contents_press: Press,
+    notes_press: Press,
+    text_press: Press,
+    layout_press: Press,
     outside: bool,
     /// Touches that start before this are ignored (see `opened_by_swipe`).
     settled_at: Option<Instant>,
@@ -110,17 +134,21 @@ impl ReaderMenu {
         prev.place(Rect::new(m, chevron_y, t.target, t.target));
         let mut next = IconButton::new(Icon::ChevronRight);
         next.place(Rect::new(screen.right() - m - t.target, chevron_y, t.target, t.target));
-        let gap = t.mm(2.4);
-        let labels = labels(kind);
-        let count = labels.len() as i32;
-        let width = (screen.w - 2 * m - (count - 1) * gap) / count;
-        let mut buttons = labels.into_iter().enumerate().map(|(i, label)| {
-            let mut b = Button::new(label, ButtonKind::Secondary);
-            b.place(Rect::new(m + i as i32 * (width + gap), buttons_y, width, t.button_h), t);
-            b
-        });
-        let contents = (kind != BookKind::Comic).then(|| buttons.next().unwrap());
-        let [notes, text, layout] = std::array::from_fn(|_| buttons.next().unwrap());
+        let narrow = screen.w < t.mm(NARROW_MAX_MM);
+        let group_gap = t.mm(if narrow { 2.0 } else { 2.6 });
+        let aa_w = t.mm(if narrow { 14.0 } else { 17.5 });
+        let layout_w = t.mm(if narrow { 12.0 } else { 21.5 });
+        let right_w = aa_w + layout_w;
+        let left_w = screen.w - 2 * m - group_gap - right_w;
+        let nav_pill = Rect::new(m, buttons_y, left_w, t.button_h);
+        let appearance_pill = Rect::new(nav_pill.right() + group_gap, buttons_y, right_w, t.button_h);
+        let (contents_rect, notes_rect) = if kind == BookKind::Comic {
+            (None, nav_pill)
+        } else {
+            let nav_cols = nav_pill.columns(2, 0);
+            (Some(nav_cols[0]), nav_cols[1])
+        };
+        let (text_rect, layout_rect) = appearance_pill.split_left(aa_w);
         Self {
             top_panel,
             handle,
@@ -135,10 +163,18 @@ impl ReaderMenu {
             progress,
             prev,
             next,
-            contents,
-            notes,
-            text,
-            layout,
+            kind,
+            narrow,
+            nav_pill,
+            appearance_pill,
+            contents_rect,
+            notes_rect,
+            text_rect,
+            layout_rect,
+            contents_press: Press::default(),
+            notes_press: Press::default(),
+            text_press: Press::default(),
+            layout_press: Press::default(),
             outside: false,
             settled_at: None,
             ignoring: false,
@@ -202,8 +238,11 @@ impl ReaderMenu {
     }
     #[cfg(test)]
     pub fn button_rects(&self) -> Vec<Rect> {
-        let contents = self.contents.as_ref().map(Button::rect);
-        contents.into_iter().chain([self.notes.rect(), self.text.rect(), self.layout.rect()]).collect()
+        self.contents_rect.into_iter().chain([self.notes_rect, self.text_rect, self.layout_rect]).collect()
+    }
+    #[cfg(test)]
+    pub fn is_narrow(&self) -> bool {
+        self.narrow
     }
     /// `percent` is the book percentage of the slider's page, once that page
     /// is on screen (while scrubbing elsewhere, only the page number shows).
@@ -243,13 +282,118 @@ impl ReaderMenu {
         }
         self.prev.draw(cx);
         self.next.draw(cx);
-        if let Some(contents) = &mut self.contents {
-            contents.draw(cx);
-        }
-        self.notes.draw(cx);
-        self.text.draw(cx);
-        self.layout.draw(cx);
+        self.draw_nav_pill(cx);
+        self.draw_appearance_pill(cx);
     }
+
+    fn draw_nav_pill(&self, cx: &mut DrawCx) {
+        let t = cx.theme;
+        let r = self.nav_pill;
+        let radius = r.h as f32 / 2.0;
+        let inset = t.mm(PILL_INSET_MM);
+        cx.canvas.fill_rounded_rect(r, radius, PAPER);
+        let icon_sz = t.mm(ACTION_ICON_MM);
+        let gap = t.mm(NAV_ICON_GAP_MM);
+        let items: Vec<_> = self
+            .contents_rect
+            .map(|rect| (rect, &self.contents_press, Icon::List, "Contents"))
+            .into_iter()
+            .chain([(self.notes_rect, &self.notes_press, Icon::Highlighter, "Notes")])
+            .collect();
+        for (rect, press, icon, label) in items {
+            let fg = if press.is_down() {
+                let pill = rect.inset(inset);
+                cx.canvas.fill_rounded_rect(pill, pill.h as f32 / 2.0, INK_FILL);
+                cx.hint(rect, RefreshMode::Fast);
+                PAPER
+            } else {
+                INK
+            };
+            if self.narrow && self.contents_rect.is_some() {
+                let pad = t.mm(1.2) + t.border / 2;
+                let style = nav_label_style(t, cx.text, label, rect.w - 2 * pad).gray(fg);
+                cx.line(label, style, rect.inset_xy(pad, 0), HAlign::Center);
+            } else {
+                draw_icon_label(cx, rect, icon, icon_sz, gap, label, t.button, fg, true);
+            }
+        }
+        if self.contents_rect.is_some() && !self.contents_press.is_down() && !self.notes_press.is_down() {
+            let div_inset = r.h / 4;
+            cx.fill(
+                Rect::new(self.notes_rect.x - t.hairline / 2, r.y + div_inset, t.hairline, r.h - 2 * div_inset),
+                LINE,
+            );
+        }
+        cx.canvas.stroke_rounded_rect(r, radius, t.border as f32, INK);
+    }
+
+    fn draw_appearance_pill(&self, cx: &mut DrawCx) {
+        let t = cx.theme;
+        let r = self.appearance_pill;
+        let radius = r.h as f32 / 2.0;
+        let inset = t.mm(PILL_INSET_MM);
+        cx.canvas.fill_rounded_rect(r, radius, PAPER);
+
+        // Left cap: `Aa` for text books or `View` for PDFs/comics (plus `⌃`
+        // outside narrow portrait), dark-filled by default and inverted on
+        // press so `RefreshMode::Fast` binarization shows feedback.
+        let aa_fg = if self.text_press.is_down() {
+            cx.hint(self.text_rect, RefreshMode::Fast);
+            INK
+        } else {
+            let pill = self.text_rect.inset(inset);
+            cx.canvas.fill_rounded_rect(pill, pill.h as f32 / 2.0, INK_FILL);
+            PAPER
+        };
+        let (cap_label, cap_style) = match self.kind {
+            BookKind::Text => ("Aa", aa_style(t)),
+            BookKind::Pdf | BookKind::Comic => ("View", t.button),
+        };
+        if self.narrow {
+            cx.line(cap_label, cap_style.gray(aa_fg), self.text_rect, HAlign::Center);
+        } else {
+            draw_icon_label(
+                cx,
+                self.text_rect,
+                Icon::ChevronUp,
+                t.mm(CHEVRON_MM),
+                t.mm(APP_ICON_GAP_MM),
+                cap_label,
+                cap_style,
+                aa_fg,
+                false,
+            );
+        }
+
+        // Right half: `Layout` (icon-only on narrow portrait).
+        let lay_fg = if self.layout_press.is_down() {
+            let pill = self.layout_rect.inset(inset);
+            cx.canvas.fill_rounded_rect(pill, pill.h as f32 / 2.0, INK_FILL);
+            cx.hint(self.layout_rect, RefreshMode::Fast);
+            PAPER
+        } else {
+            INK
+        };
+        let icon_sz = t.mm(ACTION_ICON_MM);
+        if self.narrow {
+            cx.icon(Icon::Layout, self.layout_rect, icon_sz, lay_fg);
+        } else {
+            draw_icon_label(
+                cx,
+                self.layout_rect,
+                Icon::Layout,
+                icon_sz,
+                t.mm(APP_ICON_GAP_MM),
+                "Layout",
+                t.button,
+                lay_fg,
+                true,
+            );
+        }
+
+        cx.canvas.stroke_rounded_rect(r, radius, t.border as f32, INK);
+    }
+
     /// Snapshot of visible control state that `on_gesture` can change without
     /// returning an event (pressed buttons or scrubbed slider position).
     pub fn visual_state(&self) -> ([bool; 10], u32) {
@@ -261,10 +405,10 @@ impl ReaderMenu {
                 self.light.is_pressed(),
                 self.prev.is_pressed(),
                 self.next.is_pressed(),
-                self.contents.as_ref().is_some_and(Button::is_pressed),
-                self.notes.is_pressed(),
-                self.text.is_pressed(),
-                self.layout.is_pressed(),
+                self.contents_rect.is_some() && self.contents_press.is_down(),
+                self.notes_press.is_down(),
+                self.text_press.is_down(),
+                self.layout_press.is_down(),
             ],
             self.progress.value.to_bits(),
         )
@@ -299,18 +443,18 @@ impl ReaderMenu {
         if self.bookmark.on_gesture(g) {
             return Some(MenuEvent::Bookmark);
         }
-        if let Some(contents) = &mut self.contents
-            && contents.on_gesture(g)
+        if let Some(contents_rect) = self.contents_rect
+            && pressed_tap(&mut self.contents_press, g, contents_rect)
         {
             return Some(MenuEvent::Contents);
         }
-        if self.notes.on_gesture(g) {
+        if pressed_tap(&mut self.notes_press, g, self.notes_rect) {
             return Some(MenuEvent::Notes);
         }
-        if self.text.on_gesture(g) {
+        if pressed_tap(&mut self.text_press, g, self.text_rect) {
             return Some(MenuEvent::Text);
         }
-        if self.layout.on_gesture(g) {
+        if pressed_tap(&mut self.layout_press, g, self.layout_rect) {
             return Some(MenuEvent::Layout);
         }
         if self.prev.on_gesture(g) {
@@ -326,13 +470,37 @@ impl ReaderMenu {
     }
 }
 
-/// The bottom buttons' labels.
-fn labels(kind: BookKind) -> Vec<&'static str> {
-    match kind {
-        BookKind::Text => vec!["Contents", "Notes", "Text", "Layout"],
-        BookKind::Pdf => vec!["Contents", "Notes", "Page view", "Layout"],
-        BookKind::Comic => vec!["Notes", "Page view", "Layout"],
-    }
+fn pressed_tap(press: &mut Press, g: &Gesture, rect: Rect) -> bool {
+    matches!(press.on_gesture(g, rect), Some(PressEvent::Tap | PressEvent::LongPressEnd))
+}
+
+fn aa_style(t: &Theme) -> TextStyle {
+    TextStyle::new((t.body.size * 1.18).round(), Weight::SemiBold, Family::Serif)
+}
+
+fn nav_label_style(t: &Theme, text: &mut TextRenderer, label: &str, max_w: i32) -> TextStyle {
+    if text.width(label, t.button).ceil() as i32 <= max_w { t.button } else { t.small.weight(Weight::SemiBold) }
+}
+
+/// Draws an icon and one-line label centred together inside `rect`.
+#[allow(clippy::too_many_arguments)]
+fn draw_icon_label(
+    cx: &mut DrawCx,
+    rect: Rect,
+    icon: Icon,
+    icon_sz: i32,
+    gap: i32,
+    label: &str,
+    style: TextStyle,
+    fg: u8,
+    icon_first: bool,
+) {
+    let text_w = cx.text.width(label, style).ceil() as i32;
+    let total = icon_sz + gap + text_w;
+    let x = rect.center().x - total / 2;
+    let (icon_x, text_x) = if icon_first { (x, x + icon_sz + gap) } else { (x + text_w + gap, x) };
+    cx.icon(icon, Rect::new(icon_x, rect.y, icon_sz, rect.h), icon_sz, fg);
+    cx.line_measured(label, style.gray(fg), Rect::new(text_x, rect.y, text_w + 2, rect.h));
 }
 
 /// `"{page} / {pages} · {percent}%"` for the zero-based `page`, or just
@@ -368,25 +536,80 @@ mod tests {
     }
 
     #[test]
-    fn button_labels_fit_whole_on_six_inch_and_large_screens() {
-        let mut text = crate::gfx::TextRenderer::new();
-        for (w, h, dpi) in [(600, 800, 167), (800, 600, 167), (1072, 1448, 300), (1860, 2480, 300)] {
+    fn joined_pills_fit_without_truncation_from_six_inch_to_scribe() {
+        let mut text = TextRenderer::new();
+        let screens = [
+            (600, 800, 167, true),
+            (800, 600, 167, false),
+            (1072, 1448, 300, true),
+            (1448, 1072, 300, false),
+            (1272, 1696, 300, false),
+            (1696, 1272, 300, false),
+            (1860, 2480, 300, false),
+            (2480, 1860, 300, false),
+        ];
+        for (w, h, dpi, expect_narrow) in screens {
             let t = Theme::for_dpi(dpi);
-            let menu = ReaderMenu::new(&t, Rect::new(0, 0, w, h), "Book", 10, 100, BookKind::Text);
-            let rects = menu.button_rects();
-            let pdf = (rects[2], labels(BookKind::Pdf)[2]);
-            for (rect, label) in rects.into_iter().zip(labels(BookKind::Text)).chain([pdf]) {
-                let (style, pad) = crate::ui::widgets::button::fit_label(&mut text, label, t.button, rect.w, &t);
-                let width = text.width(label, style);
-                assert!(width <= (rect.w - 2 * pad) as f32, "{w}x{h}: {label} is {width} px in {rect:?}");
-                assert!(style.size >= (t.button.size * 0.85).floor(), "{w}x{h}: {label}");
-                assert!(rect.h >= t.target.min(t.button_h), "{w}x{h}");
+            let screen = Rect::new(0, 0, w, h);
+            let menu = ReaderMenu::new(&t, screen, "Book", 10, 100, BookKind::Text);
+            assert_eq!(menu.is_narrow(), expect_narrow, "{w}x{h}@{dpi}");
+            let buttons = menu.button_rects();
+            let [contents, notes, text_r, layout] = buttons[..] else { panic!("four buttons") };
+            for &b in &buttons {
+                assert!(b.w >= t.target && b.h >= t.target, "{w}x{h}@{dpi}: {b:?} < target {}", t.target);
+                assert!(menu.panel().contains_rect(&b), "{w}x{h}@{dpi}: {b:?} outside panel");
+                assert!(b.x >= t.margin && b.right() <= w - t.margin, "{w}x{h}@{dpi}: {b:?} outside margins");
+            }
+            // Joined pairs touch; the two groups have a gap between them; none overlap.
+            assert_eq!(contents.right(), notes.x, "{w}x{h}@{dpi}");
+            assert!(notes.right() < text_r.x, "{w}x{h}@{dpi}");
+            assert_eq!(text_r.right(), layout.x, "{w}x{h}@{dpi}");
+            for (i, a) in buttons.iter().enumerate() {
+                for b in &buttons[i + 1..] {
+                    assert!(a.intersect(b).is_none(), "{w}x{h}@{dpi}: {a:?} overlaps {b:?}");
+                }
+            }
+            let inset = t.mm(PILL_INSET_MM);
+            let aa_w = text.width("Aa", aa_style(&t)).ceil() as i32;
+            let view_w = text.width("View", t.button).ceil() as i32;
+            if expect_narrow {
+                // Narrow portrait: text-only nav, chevronless Aa/View, icon-only Layout >= 11.5 mm.
+                assert!(layout.w >= t.mm(11.5), "{w}x{h}@{dpi}: layout width {}", layout.w);
+                assert!(aa_w <= text_r.inset(inset).w - 2 * t.mm(1.0), "{w}x{h}@{dpi}: Aa too wide");
+                assert!(view_w <= text_r.inset(inset).w - 2 * t.mm(1.0), "{w}x{h}@{dpi}: View too wide");
+                let pad = t.mm(1.2) + t.border / 2;
+                for (rect, label) in [(contents, "Contents"), (notes, "Notes")] {
+                    let style = nav_label_style(&t, &mut text, label, rect.w - 2 * pad);
+                    let lw = text.width(label, style).ceil() as i32;
+                    assert!(lw <= rect.w - 2 * pad, "{w}x{h}@{dpi}: {label} ({lw}px) overflows {rect:?}");
+                }
+            } else {
+                let icon_sz = t.mm(ACTION_ICON_MM);
+                let nav_gap = t.mm(NAV_ICON_GAP_MM);
+                let app_gap = t.mm(APP_ICON_GAP_MM);
+                for (rect, label) in [(contents, "Contents"), (notes, "Notes")] {
+                    let needed = icon_sz + nav_gap + text.width(label, t.button).ceil() as i32;
+                    assert!(needed <= rect.w - 2 * t.mm(1.2), "{w}x{h}@{dpi}: {label} ({needed}px) overflows {rect:?}");
+                }
+                for (name, cap_w) in [("Aa", aa_w), ("View", view_w)] {
+                    let cap_needed = cap_w + app_gap + t.mm(CHEVRON_MM);
+                    assert!(
+                        cap_needed <= text_r.inset(inset).w - 2 * t.mm(1.0),
+                        "{w}x{h}@{dpi}: {name}+chevron ({cap_needed}px) overflows {:?}",
+                        text_r.inset(inset)
+                    );
+                }
+                let lay_needed = icon_sz + app_gap + text.width("Layout", t.button).ceil() as i32;
+                assert!(
+                    lay_needed <= layout.w - 2 * t.mm(1.2),
+                    "{w}x{h}@{dpi}: Layout ({lay_needed}px) overflows {layout:?}"
+                );
             }
         }
     }
 
     #[test]
-    fn panel_is_slimmer_and_holds_four_equal_buttons_in_both_orientations() {
+    fn panel_and_top_bar_geometry_hold_in_both_orientations() {
         let t = Theme::for_dpi(300);
         for (screen, mm) in [(Rect::new(0, 0, 1272, 1696), 36.5), (Rect::new(0, 0, 1696, 1272), 35.0)] {
             let menu = ReaderMenu::new(&t, screen, "Book", 10, 100, BookKind::Text);
@@ -396,10 +619,7 @@ mod tests {
             let buttons = menu.button_rects();
             for &b in &buttons {
                 assert!(b.y > panel.y && b.bottom() <= panel.bottom(), "{screen:?}: {b:?}");
-                assert_eq!((b.y, b.w, b.h), (buttons[0].y, buttons[0].w, t.button_h));
-            }
-            for pair in buttons.windows(2) {
-                assert!(pair[0].right() < pair[1].x);
+                assert_eq!((b.y, b.h), (buttons[0].y, t.button_h));
             }
             let slider = menu.progress.rect();
             assert!(slider.y > panel.y + t.mm(9.0) && slider.bottom() < buttons[0].y, "{screen:?}: {slider:?}");
@@ -443,6 +663,13 @@ mod tests {
         // Tapping the handle area doesn't count as outside.
         assert!(tap(&mut menu, handle).is_none());
         let [contents, notes, text, layout] = menu.button_rects()[..] else { panic!("four buttons") };
+        // Press state is tracked in visual_state() for all four joined-pill halves.
+        for (slot, rect) in [(6, contents), (7, notes), (8, text), (9, layout)] {
+            menu.on_gesture(&Gesture::Down(rect.center()), true);
+            assert!(menu.visual_state().0[slot], "slot {slot} should be pressed");
+            menu.on_gesture(&Gesture::Cancel(rect.center()), true);
+            assert!(!menu.visual_state().0[slot], "slot {slot} should clear on cancel");
+        }
         assert!(matches!(tap(&mut menu, contents.center()), Some(MenuEvent::Contents)));
         assert!(matches!(tap(&mut menu, notes.center()), Some(MenuEvent::Notes)));
         assert!(matches!(tap(&mut menu, text.center()), Some(MenuEvent::Text)));

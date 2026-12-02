@@ -72,11 +72,13 @@ pub enum Icon {
     Rotate,
     /// The image viewer's blank-margin trim (Lucide `crop`).
     Crop,
+    /// Page layout: a page with top and bottom bars.
+    Layout,
 }
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 51] = [
+    pub const ALL: [Icon; 52] = [
         Icon::ArrowLeft,
         Icon::ChevronLeft,
         Icon::ChevronRight,
@@ -128,6 +130,7 @@ impl Icon {
         Icon::ZoomIn,
         Icon::Rotate,
         Icon::Crop,
+        Icon::Layout,
     ];
 
     fn svg(self) -> &'static str {
@@ -183,6 +186,7 @@ impl Icon {
             Icon::ZoomIn => include_str!("../../../../assets/icons/plus.svg"),
             Icon::Rotate => include_str!("../../../../assets/icons/rotate-cw-square.svg"),
             Icon::Crop => include_str!("../../../../assets/icons/crop.svg"),
+            Icon::Layout => include_str!("../../../../assets/icons/layout.svg"),
         }
     }
 }

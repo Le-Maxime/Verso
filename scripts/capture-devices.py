@@ -33,9 +33,8 @@ def scenes(s):
     menu = [*page2, *s.tap(cx, cy)]
     # The top-right corner bookmarks the page; the menu's ribbon is then filled.
     bookmark = [*page2, *s.tap(s.w - s.mm(4), s.mm(4))]
-    # The menu's bottom row: Contents, Notes, Text, Layout.
+    # The menu's bottom row: [Contents | Notes] + [Aa | Layout].
     margin = s.mm(5)
-    column = (s.w - 2 * margin) / 4
     hello_x = (max(s.mm(7), (s.w - s.mm(107)) / 2) if s.w > s.h else s.mm(7)) + s.mm(8)
     # The lookup card: a side panel on the right in landscape, else the lower 80%.
     panel = max(s.w * 52 // 100, s.mm(72)) if s.w > s.h else s.w
@@ -65,7 +64,7 @@ def scenes(s):
     long_passage = [*book, *drag(s.mm(45)), *translate_passage(cx, s.mm(45))]
     retry = s.tap(s.w - panel + margin + s.mm(15), card_y + s.mm(47.5))  # below one or two lines
     retype = lambda words: [*translate, *edit, '--text', words, '--edit', 'submit']
-    menu_button = lambda i: s.tap(margin + (i + 0.5) * column, s.h - margin - s.mm(10) / 2)
+    menu_button = s.menu_button
     return {
         'home': ('all', {}, []),
         'library': ('all', {}, library),
