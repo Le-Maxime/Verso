@@ -118,6 +118,9 @@ pub struct Store {
     /// Counts external book-state writes through this store and its clones, so
     /// the position writer knows when to re-read its cached `BookState`.
     book_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// Each removed book record and the `book_saves` count its removal made,
+    /// so a position writer opened before it knows not to bring it back.
+    removed_books: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
     /// Counts bulk state writes (the KOReader import), so the library
     /// reloads every cached state when it comes back from Settings.
     bulk_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -176,6 +179,7 @@ impl Store {
             settings_cache: Default::default(),
             settings_write: Default::default(),
             book_saves: Default::default(),
+            removed_books: Default::default(),
             bulk_saves: Default::default(),
             dictionary_service: Default::default(),
             dictionary_folder_revision: Default::default(),
@@ -542,10 +546,15 @@ impl Store {
         match std::fs::remove_file(self.book_path(id)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => {
-                self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
+                let saves = self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release) + 1;
+                self.removed_books.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_owned(), saves);
                 Ok(())
             }
         }
+    }
+    /// Whether `id`'s record was removed after `book_saves` read `since`.
+    pub(crate) fn book_removed_since(&self, id: &str, since: u64) -> bool {
+        self.removed_books.lock().unwrap_or_else(|e| e.into_inner()).get(id).is_some_and(|&at| at > since)
     }
     /// Whether the book has a reading state; deleting a book in Verso
     /// removes it (`remove_book`).
@@ -754,6 +763,7 @@ impl Store {
             settings_cache: Default::default(),
             settings_write: Default::default(),
             book_saves: Default::default(),
+            removed_books: Default::default(),
             bulk_saves: Default::default(),
             dictionary_service: Default::default(),
             dictionary_folder_revision: Default::default(),

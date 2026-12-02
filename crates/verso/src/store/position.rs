@@ -91,15 +91,19 @@ struct StoreBackend {
     /// `Store::book_saves` generation it came from, so routine page turns
     /// avoid re-reading `books/<id>.json`.
     cached: Option<(BookState, u64)>,
-    /// The record this worker wrote was removed (the book was deleted, from
-    /// the web app say): later writes would bring it back, so they stop.
+    /// `Store::book_saves` when the book opened: a removal after it (the
+    /// book was deleted, from the web app say) is one to respect.
+    opened_at: u64,
+    /// The record was removed while the book was open: later writes would
+    /// bring it back, so they stop.
     removed: bool,
     stats: Recorder,
 }
 impl StoreBackend {
     fn new(store: Store, id: String) -> Self {
         let stats = Recorder::new(store.root(), id.clone());
-        Self { store, id, fresh_open: true, home_dirty: false, cached: None, removed: false, stats }
+        let opened_at = store.book_saves();
+        Self { store, id, fresh_open: true, home_dirty: false, cached: None, opened_at, removed: false, stats }
     }
     /// The book's state to change and write back while the returned lock is
     /// held, so no external write lands in between (`Store::lock_books`).
@@ -114,8 +118,9 @@ impl StoreBackend {
             Some((state, cached_gen)) if cached_gen == generation => state,
             cached => match self.store.book_state_to_edit(&self.id)? {
                 Some(state) => state,
-                // It was there when this worker last wrote it.
-                None if cached.is_some() => {
+                // It was there when this worker last wrote it, or was deleted
+                // before the first save (a book never saved has no record).
+                None if cached.is_some() || self.store.book_removed_since(&self.id, self.opened_at) => {
                     log::info!("not saving the state of {}: it was removed", self.id);
                     self.removed = true;
                     return Ok(None);
@@ -807,6 +812,12 @@ mod tests {
         writer.save_language(DetectedLanguage { code: "fr".into(), reliable: true, version: 1 });
         writer.flush()?;
         assert!(!store.has_book_state(&book.id));
+        // Also when the delete comes before the session's first save.
+        let writer = Writer::new(store.clone(), "other".into(), Waker::new(|| {}));
+        store.remove_book("other")?;
+        writer.save(turn(1, 1000, 103))?;
+        writer.flush()?;
+        assert!(!store.has_book_state("other"));
         Ok(())
     }
 }
