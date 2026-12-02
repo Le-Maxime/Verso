@@ -435,6 +435,78 @@ fn installed_dictionary_lookup() -> Result<()> {
     Ok(())
 }
 
+/// A Wiktionary pack straight from the builder, as the app reads it: its
+/// prebuilt index adopted, definitions in 64-byte dictzip chunks so each
+/// lookup inflates chunks from the middle of the file.
+#[test]
+fn a_built_wiktionary_pack_renders_its_layout_and_finds_lemmas_by_form() -> Result<()> {
+    use verso_dict::build::{catalog::Catalog, kaikki, pack};
+    let dict = env!("CARGO_MANIFEST_DIR");
+    let catalog = Catalog::read(&Path::new(dict).join("../../dist/dictionaries/packs.toml"))?;
+    let f = Fixture::new();
+    let mut entries = Vec::new();
+    for id in ["en-wiktionary", "en-wiktionary-compact"] {
+        let spec = catalog.pack(id)?;
+        let source = fs::File::open(Path::new(dict).join("../verso-dict/testdata/kaikki.jsonl"))?;
+        let filter = kaikki::Filter { lang: spec.lang.clone(), compact: spec.variant == "compact" };
+        let built = kaikki::read(std::io::BufReader::new(source), &[filter])?.pop().unwrap();
+        pack::build(&catalog, spec, built, &f.0, 64)?;
+        let ifo = f.0.join(format!("{id}/{id}.ifo"));
+        let cache = f.0.join("cache");
+        ensure!(verso_dict::adopt(&f.0.join(format!("{id}/{id}.vindex")), &ifo, &cache)?, "prebuilt index refused");
+        let mut backend = Backend::open(&ifo, &cache, &|| true)?;
+        entries.push((
+            backend.lookup("run")?,
+            backend.lookup("ran")?,
+            backend.lookup("Running")?,
+            backend.lookup("set")?,
+        ));
+    }
+    let shape = |e: &Entry| e.blocks.iter().map(|b| (b.depth, b.text.clone())).collect::<Vec<_>>();
+    let lines = |rows: &[(u8, &str)]| rows.iter().map(|(d, t)| (*d, t.to_string())).collect::<Vec<_>>();
+    let style = |e: &Entry, text: &str| {
+        let b = e.blocks.iter().find(|b| b.text.contains(text)).unwrap();
+        let start = b.text.find(text).unwrap() as u32;
+        b.spans.iter().find(|s| s.start <= start && start < s.end).unwrap().style
+    };
+    let (run, ran, running, set) = &entries[0];
+    assert_eq!(run.len(), 1, "both parts of speech share one article");
+    let full = lines(&[
+        (0, "verb /ɹʌn/"),
+        (0, "1. (intransitive) To move swiftly on foot."),
+        (1, "He ran home."),
+        (0, "2. To flow."),
+        (1, "a. Of a liquid: to flow quickly."),
+        (2, "Tears ran down her face."),
+        (1, "b. Of a road: to extend."),
+        (0, "3. To manage <a business> & more."),
+        (0, ""),
+        (0, "noun /ɹʌn/"),
+        (0, "1. An act of running."),
+        (0, ""),
+        (0, "Etymology: From Old English rinnan."),
+    ]);
+    assert_eq!(shape(&run[0]), full);
+    assert_eq!(style(&run[0], "verb"), Style::ITALIC.union(Style::MUTED));
+    assert_eq!(style(&run[0], "/ɹʌn/"), Style::PHONETIC);
+    assert_eq!(style(&run[0], "1."), Style::BOLD);
+    assert_eq!(style(&run[0], "(intransitive)"), Style::MUTED);
+    assert_eq!(style(&run[0], "He ran"), Style::ITALIC.union(Style::MUTED));
+    assert_eq!(style(&run[0], "Etymology"), Style::MUTED);
+    // Forms, in any case, find the lemma's article.
+    for hits in [ran, running] {
+        assert_eq!(hits.iter().map(|e| e.headword.as_str()).collect::<Vec<_>>(), ["run"]);
+    }
+    assert_eq!(
+        shape(&set[0]),
+        lines(&[(0, "noun"), (0, "1. A collection of things."), (0, ""), (0, "Etymology: From Middle English sette.")])
+    );
+    // Compact: the same senses without examples and etymology.
+    let compact: Vec<_> = full.into_iter().filter(|(d, t)| *d == 0 || t.contains(". ")).collect();
+    assert_eq!(shape(&entries[1].0[0]), compact[..compact.len() - 2]);
+    Ok(())
+}
+
 #[test]
 fn reads_beyond_four_gib_without_mapping_definitions() -> Result<()> {
     let f = Fixture::new();

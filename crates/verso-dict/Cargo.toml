@@ -14,5 +14,21 @@ sha2 = "0.10"
 # `fold`, the key shared with word-form packs.
 verso-wordforms = { path = "../verso-wordforms", default-features = false }
 
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+tar = { version = "0.4.46", default-features = false, optional = true }
+toml = { version = "1", optional = true }
+
+[features]
+# The pack builder: source converters, the StarDict writer, packs and
+# `vdict-build`. The app depends on this crate with `default-features = false`
+# and only reads.
+default = ["build"]
+build = ["dep:serde", "dep:serde_json", "dep:tar", "dep:toml"]
+
+[[bin]]
+name = "vdict-build"
+required-features = ["build"]
+
 [dev-dependencies]
 tempfile = "3"

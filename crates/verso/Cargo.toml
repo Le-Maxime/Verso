@@ -19,7 +19,7 @@ fbink-sys = { path = "../fbink-sys", optional = true }
 verso-mdns = { path = "../verso-mdns" }
 verso-wordforms = { path = "../verso-wordforms", default-features = false }
 # The dictionary index, shared with the pack builder.
-verso-dict = { path = "../verso-dict" }
+verso-dict = { path = "../verso-dict", default-features = false }
 libc = "0.2.191"
 log = "0.4.35"
 resvg = { version = "0.49.0", default-features = false }
@@ -57,6 +57,8 @@ kindle = ["dep:fbink-sys"]
 tempfile = "3"
 # Tests write small word-form packs with the builder.
 verso-wordforms = { path = "../verso-wordforms", features = ["build"] }
+# Tests build dictionary packs with the builder.
+verso-dict = { path = "../verso-dict", features = ["build"] }
 # Tests pack releases to download and stage.
 verso-update = { path = "../verso-update", features = ["release"] }
 # Tests compress .tar.bz2 dictionary archives; the app only decodes them.

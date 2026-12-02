@@ -1,0 +1,299 @@
+# The dictionary packs Verso offers: the first catalog. vdict-build reads a
+# pack's metadata from here; scripts/build-dictionaries.sh downloads each
+# source and builds its packs. SOURCES.md says where each source comes from
+# and how to rebuild. Ids are folder names on the Kindle and keep a user's
+# order, enabled state and sets across updates: never rename one.
+#
+# Add a pack with a [[packs]] entry. `lang` keeps the Wiktextract entries
+# with that `lang_code`; `url` overrides the source's download.
+
+# The first app version that installs packs.
+min_app = "0.1.0-beta.21"
+
+[licences.cc-by-sa-4]
+name = "CC BY-SA 4.0"
+url = "https://creativecommons.org/licenses/by-sa/4.0/"
+notice = """
+You may copy, share and adapt this dictionary, also commercially, if you
+credit the authors as above, say what you changed, and share what you make
+from it under the same licence (CC BY-SA 4.0 or a compatible one). Wiktionary
+text is also available under the GNU Free Documentation License. Full terms:
+https://creativecommons.org/licenses/by-sa/4.0/legalcode
+"""
+
+[sources.wiktionary-en]
+format = "kaikki"
+url = "https://kaikki.org/dictionary/raw-wiktextract-data.jsonl.gz"
+licence = "cc-by-sa-4"
+attribution = "From the English Wiktionary, by its contributors, extracted with Wiktextract (kaikki.org)."
+home = "https://en.wiktionary.org/"
+
+[sources.wiktionary-de]
+format = "kaikki"
+url = "https://kaikki.org/dictionary/downloads/de/de-extract.jsonl.gz"
+licence = "cc-by-sa-4"
+attribution = "From the German Wiktionary, by its contributors, extracted with Wiktextract (kaikki.org)."
+home = "https://de.wiktionary.org/"
+
+[sources.wiktionary-fr]
+format = "kaikki"
+url = "https://kaikki.org/dictionary/downloads/fr/fr-extract.jsonl.gz"
+licence = "cc-by-sa-4"
+attribution = "From the French Wiktionary, by its contributors, extracted with Wiktextract (kaikki.org)."
+home = "https://fr.wiktionary.org/"
+
+[sources.wiktionary-es]
+format = "kaikki"
+url = "https://kaikki.org/dictionary/downloads/es/es-extract.jsonl.gz"
+licence = "cc-by-sa-4"
+attribution = "From the Spanish Wiktionary, by its contributors, extracted with Wiktextract (kaikki.org)."
+home = "https://es.wiktionary.org/"
+
+[sources.wiktionary-ru]
+format = "kaikki"
+url = "https://kaikki.org/dictionary/downloads/ru/ru-extract.jsonl.gz"
+licence = "cc-by-sa-4"
+attribution = "From the Russian Wiktionary, by its contributors, extracted with Wiktextract (kaikki.org)."
+home = "https://ru.wiktionary.org/"
+
+[sources.wiktionary-it]
+format = "kaikki"
+url = "https://kaikki.org/dictionary/downloads/it/it-extract.jsonl.gz"
+licence = "cc-by-sa-4"
+attribution = "From the Italian Wiktionary, by its contributors, extracted with Wiktextract (kaikki.org)."
+home = "https://it.wiktionary.org/"
+
+[sources.wiktionary-pt]
+format = "kaikki"
+url = "https://kaikki.org/dictionary/downloads/pt/pt-extract.jsonl.gz"
+licence = "cc-by-sa-4"
+attribution = "From the Portuguese Wiktionary, by its contributors, extracted with Wiktextract (kaikki.org)."
+home = "https://pt.wiktionary.org/"
+
+[sources.wiktionary-pl]
+format = "kaikki"
+url = "https://kaikki.org/dictionary/downloads/pl/pl-extract.jsonl.gz"
+licence = "cc-by-sa-4"
+attribution = "From the Polish Wiktionary, by its contributors, extracted with Wiktextract (kaikki.org)."
+home = "https://pl.wiktionary.org/"
+
+[sources.wiktionary-nl]
+format = "kaikki"
+url = "https://kaikki.org/dictionary/downloads/nl/nl-extract.jsonl.gz"
+licence = "cc-by-sa-4"
+attribution = "From the Dutch Wiktionary, by its contributors, extracted with Wiktextract (kaikki.org)."
+home = "https://nl.wiktionary.org/"
+
+# English
+
+[[packs]]
+id = "en-wiktionary"
+name = "English (Wiktionary)"
+description = "English words with pronunciation, senses, examples and etymology, from the English Wiktionary."
+from = "en"
+to = "en"
+source = "wiktionary-en"
+lang = "en"
+
+[[packs]]
+id = "en-wiktionary-compact"
+name = "English (Wiktionary, compact)"
+description = "English words with pronunciation and senses, from the English Wiktionary. Smaller: no examples or etymology."
+from = "en"
+to = "en"
+variant = "compact"
+source = "wiktionary-en"
+lang = "en"
+
+# Other languages explained in English
+
+[[packs]]
+id = "de-en-wiktionary"
+name = "German–English (Wiktionary)"
+description = "German words explained in English, from the English Wiktionary."
+from = "de"
+to = "en"
+source = "wiktionary-en"
+lang = "de"
+
+[[packs]]
+id = "fr-en-wiktionary"
+name = "French–English (Wiktionary)"
+description = "French words explained in English, from the English Wiktionary."
+from = "fr"
+to = "en"
+source = "wiktionary-en"
+lang = "fr"
+
+[[packs]]
+id = "es-en-wiktionary"
+name = "Spanish–English (Wiktionary)"
+description = "Spanish words explained in English, from the English Wiktionary."
+from = "es"
+to = "en"
+source = "wiktionary-en"
+lang = "es"
+
+[[packs]]
+id = "it-en-wiktionary"
+name = "Italian–English (Wiktionary)"
+description = "Italian words explained in English, from the English Wiktionary."
+from = "it"
+to = "en"
+source = "wiktionary-en"
+lang = "it"
+
+[[packs]]
+id = "pt-en-wiktionary"
+name = "Portuguese–English (Wiktionary)"
+description = "Portuguese words explained in English, from the English Wiktionary."
+from = "pt"
+to = "en"
+source = "wiktionary-en"
+lang = "pt"
+
+[[packs]]
+id = "ru-en-wiktionary"
+name = "Russian–English (Wiktionary)"
+description = "Russian words explained in English, from the English Wiktionary."
+from = "ru"
+to = "en"
+source = "wiktionary-en"
+lang = "ru"
+
+[[packs]]
+id = "pl-en-wiktionary"
+name = "Polish–English (Wiktionary)"
+description = "Polish words explained in English, from the English Wiktionary."
+from = "pl"
+to = "en"
+source = "wiktionary-en"
+lang = "pl"
+
+[[packs]]
+id = "nl-en-wiktionary"
+name = "Dutch–English (Wiktionary)"
+description = "Dutch words explained in English, from the English Wiktionary."
+from = "nl"
+to = "en"
+source = "wiktionary-en"
+lang = "nl"
+
+[[packs]]
+id = "sv-en-wiktionary"
+name = "Swedish–English (Wiktionary)"
+description = "Swedish words explained in English, from the English Wiktionary."
+from = "sv"
+to = "en"
+source = "wiktionary-en"
+lang = "sv"
+
+[[packs]]
+id = "uk-en-wiktionary"
+name = "Ukrainian–English (Wiktionary)"
+description = "Ukrainian words explained in English, from the English Wiktionary."
+from = "uk"
+to = "en"
+source = "wiktionary-en"
+lang = "uk"
+
+[[packs]]
+id = "cs-en-wiktionary"
+name = "Czech–English (Wiktionary)"
+description = "Czech words explained in English, from the English Wiktionary."
+from = "cs"
+to = "en"
+source = "wiktionary-en"
+lang = "cs"
+
+[[packs]]
+id = "el-en-wiktionary"
+name = "Greek–English (Wiktionary)"
+description = "Greek words explained in English, from the English Wiktionary."
+from = "el"
+to = "en"
+source = "wiktionary-en"
+lang = "el"
+
+[[packs]]
+id = "la-en-wiktionary"
+name = "Latin–English (Wiktionary)"
+description = "Latin words explained in English, from the English Wiktionary."
+from = "la"
+to = "en"
+source = "wiktionary-en"
+lang = "la"
+
+# Monolingual, from each language's own Wiktionary
+
+[[packs]]
+id = "de-wiktionary"
+name = "German (German Wiktionary)"
+description = "German words explained in German, from the German Wiktionary."
+from = "de"
+to = "de"
+source = "wiktionary-de"
+lang = "de"
+
+[[packs]]
+id = "fr-wiktionary"
+name = "French (French Wiktionary)"
+description = "French words explained in French, from the French Wiktionary."
+from = "fr"
+to = "fr"
+source = "wiktionary-fr"
+lang = "fr"
+
+[[packs]]
+id = "es-wiktionary"
+name = "Spanish (Spanish Wiktionary)"
+description = "Spanish words explained in Spanish, from the Spanish Wiktionary."
+from = "es"
+to = "es"
+source = "wiktionary-es"
+lang = "es"
+
+[[packs]]
+id = "ru-wiktionary"
+name = "Russian (Russian Wiktionary)"
+description = "Russian words explained in Russian, from the Russian Wiktionary."
+from = "ru"
+to = "ru"
+source = "wiktionary-ru"
+lang = "ru"
+
+[[packs]]
+id = "it-wiktionary"
+name = "Italian (Italian Wiktionary)"
+description = "Italian words explained in Italian, from the Italian Wiktionary."
+from = "it"
+to = "it"
+source = "wiktionary-it"
+lang = "it"
+
+[[packs]]
+id = "pt-wiktionary"
+name = "Portuguese (Portuguese Wiktionary)"
+description = "Portuguese words explained in Portuguese, from the Portuguese Wiktionary."
+from = "pt"
+to = "pt"
+source = "wiktionary-pt"
+lang = "pt"
+
+[[packs]]
+id = "pl-wiktionary"
+name = "Polish (Polish Wiktionary)"
+description = "Polish words explained in Polish, from the Polish Wiktionary."
+from = "pl"
+to = "pl"
+source = "wiktionary-pl"
+lang = "pl"
+
+[[packs]]
+id = "nl-wiktionary"
+name = "Dutch (Dutch Wiktionary)"
+description = "Dutch words explained in Dutch, from the Dutch Wiktionary."
+from = "nl"
+to = "nl"
+source = "wiktionary-nl"
+lang = "nl"
