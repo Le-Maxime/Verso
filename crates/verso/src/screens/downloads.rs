@@ -1,22 +1,25 @@
-//! Settings → Updates & downloads → Downloads: the optional modules of
-//! the newest release, one row each with its name, size and action
-//! (Install, Remove, or "Update Verso first"). The list is the last check's (`state.json`), shown at
-//! once; opening the screen always checks again, since that list may come
-//! from an older build or predate the newest release. Install and Remove
-//! confirm in a sheet, then the update screen stages the change and restarts
-//! Verso for the launcher to switch the files.
+//! Settings → Updates & downloads → Downloads: a link to Get dictionaries,
+//! followed by the optional modules of the newest release, one row each with
+//! its name, size and action (Install, Remove, or "Update Verso first"). The
+//! list is the last check's (`state.json`), shown at once; opening the screen
+//! always checks again, since that list may come from an older build or predate
+//! the newest release. Install and Remove confirm in a sheet, then the update
+//! screen stages the change and restarts Verso for the launcher to switch the
+//! files.
 use std::sync::Arc;
 
 use verso_update::check::{Module, ModuleState};
 
 use crate::geom::Rect;
-use crate::gfx::HAlign;
-use crate::platform::Waker;
+use crate::gfx::{HAlign, Icon};
+use crate::platform::{RefreshMode, Waker};
+use crate::screens::get_dictionaries::GetDictionaries;
 use crate::screens::update::{UpdateScreen, sheet};
 use crate::screens::{Action, EventCx, Screen};
+use crate::store::Store;
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK, INK2, LINE, Theme};
-use crate::ui::widget::DrawCx;
+use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
+use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, Pager, PagerEvent, Sheet, TopBar};
 use crate::update::{self, Job, Status, Updates, file_size};
 
@@ -37,11 +40,15 @@ fn module_name(module: &Module) -> &str {
 
 pub struct DownloadsScreen {
     top: TopBar,
+    store: Store,
     updates: Arc<Updates>,
     waker: Waker,
     screen: Rect,
     content: Rect,
     status: Status,
+    /// Link row at the top that opens Get dictionaries.
+    dict_row: Rect,
+    dict_press: Press,
     rows: Vec<(Module, ModuleState)>,
     /// Install or Remove, one per row (not drawn for "Update Verso first").
     buttons: Vec<Button>,
@@ -55,7 +62,8 @@ pub struct DownloadsScreen {
 }
 
 impl DownloadsScreen {
-    pub fn new(t: &Theme, screen: Rect, updates: Arc<Updates>, waker: Waker) -> Self {
+    pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
+        let updates = store.updates();
         let mut top = TopBar::new("Downloads", true);
         top.place(screen, t);
         let content = screen.split_top(t.top_bar).1.inset(t.margin);
@@ -64,11 +72,14 @@ impl DownloadsScreen {
         updates.check_now(&waker);
         let mut this = Self {
             top,
+            store,
             status: updates.status(),
             updates,
             waker,
             screen,
             content,
+            dict_row: Rect::default(),
+            dict_press: Press::default(),
             rows: Vec::new(),
             buttons: Vec::new(),
             row_h: t.row2,
@@ -99,11 +110,17 @@ impl DownloadsScreen {
 
     fn layout(&mut self, t: &Theme) {
         let c = self.content;
-        self.behind = if self.status.update().is_some() { Rect { h: t.mm(20.0), ..c } } else { Rect { h: 0, ..c } };
+        self.dict_row = Rect { h: self.row_h, ..c };
+        let after_dict = self.dict_row.bottom();
+        self.behind = if self.status.update().is_some() {
+            Rect::new(c.x, after_dict + t.mm(3.0), c.w, t.mm(20.0))
+        } else {
+            Rect::new(c.x, after_dict, c.w, 0)
+        };
         self.note = Rect::new(c.x, c.bottom() - t.mm(14.0), c.w, t.mm(14.0));
         self.pager.place(Rect::new(c.x, self.note.y - t.mm(12.0), c.w, t.mm(11.0)), t);
         let top = self.behind.bottom() + if self.behind.h > 0 { t.mm(2.0) } else { 0 };
-        self.list = Rect::new(c.x, top, c.w, self.pager.rect().y - top);
+        self.list = Rect::new(c.x, top, c.w, (self.pager.rect().y - top).max(0));
         let page = self.pager.page;
         self.pager.set(page, self.rows.len().div_ceil(self.per_page()).max(1));
         self.place_buttons(t);
@@ -143,8 +160,27 @@ impl DownloadsScreen {
         if let Some(error) = &self.status.state.error {
             return error.clone();
         }
-        "Installing or removing a download restarts Verso. Your books, settings and reading positions stay as they are."
+        "Installing or removing fonts or word forms restarts Verso. Your books, settings and reading positions stay as they are."
             .into()
+    }
+
+    fn draw_dict_row(&self, cx: &mut DrawCx) {
+        let t = cx.theme;
+        let r = self.dict_row;
+        let (fg, fg2) = if self.dict_press.is_down() {
+            cx.fill(r, INK_FILL);
+            cx.hint(r, RefreshMode::Fast);
+            (PAPER, PAPER)
+        } else {
+            (INK, INK2)
+        };
+        let icon = Rect::new(r.right() - t.icon_small + t.mm(0.6), r.y, t.icon_small, r.h);
+        cx.icon(Icon::ChevronRight, icon, t.icon_small, fg2);
+        let text = Rect { w: (r.w - t.icon_small - t.mm(2.0)).max(0), ..r };
+        let (top, bottom) = text.split_top(r.h / 2 + t.mm(0.4));
+        cx.line("Get dictionaries", t.body.gray(fg), top.moved(0, t.mm(1.2)), HAlign::Left);
+        cx.line("Free dictionaries to download", t.small.gray(fg2), bottom.moved(0, -t.mm(1.0)), HAlign::Left);
+        cx.hline(r.bottom() - t.hairline / 2 - 1, r.x, r.right(), t.hairline, LINE);
     }
 
     fn draw_rows(&self, cx: &mut DrawCx) {
@@ -178,6 +214,7 @@ impl Screen for DownloadsScreen {
     fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
         self.top.draw(cx);
+        self.draw_dict_row(cx);
         if let Some(offer) = self.status.update() {
             let (title, note) = self.behind.split_top(t.mm(7.0));
             cx.line("Update Verso first", t.button, title, HAlign::Left);
@@ -217,6 +254,14 @@ impl Screen for DownloadsScreen {
         }
         if self.top.on_gesture(&g) {
             return Action::Pop;
+        }
+        if self.dict_press.on_gesture(&g, self.dict_row) == Some(PressEvent::Tap) {
+            return Action::Push(Box::new(GetDictionaries::new(
+                cx.theme,
+                self.screen,
+                self.store.clone(),
+                self.waker.clone(),
+            )));
         }
         if let Gesture::Swipe { dir, from, .. } = g
             && self.list.contains(from)
@@ -384,4 +429,37 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
             parts
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+    use crate::platform::Waker;
+
+    #[test]
+    fn get_dictionaries_row_opens_get_dictionaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let (t, rect) = (Theme::for_dpi(300), Rect::new(0, 0, 1072, 1448));
+        let mut screen = DownloadsScreen::new(&t, rect, store, Waker::new(|| {}));
+        let (mut toast, mut forced, mut needs_redraw) = (None, Vec::new(), false);
+        let mut cx = EventCx {
+            theme: &t,
+            screen: rect,
+            now: Instant::now(),
+            battery: None,
+            dark: false,
+            toast: &mut toast,
+            forced: &mut forced,
+            needs_redraw: &mut needs_redraw,
+        };
+        let p = screen.dict_row.center();
+        assert!(matches!(screen.on_gesture(Gesture::Down(p), &mut cx), Action::None));
+        match screen.on_gesture(Gesture::Tap(p), &mut cx) {
+            Action::Push(next) => assert_eq!(next.name(), "Get dictionaries"),
+            _ => panic!("tapping the Get dictionaries row should push GetDictionaries"),
+        }
+    }
 }

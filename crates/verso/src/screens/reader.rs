@@ -2312,9 +2312,9 @@ impl Reader {
                         self.text(cx.theme);
                     }
                     Some(FontEvent::More) => {
-                        let (updates, waker) = (self.store.updates(), self.worker.waker());
+                        let (store, waker) = (self.store.clone(), self.worker.waker());
                         let downloads =
-                            crate::screens::downloads::DownloadsScreen::new(cx.theme, self.screen, updates, waker);
+                            crate::screens::downloads::DownloadsScreen::new(cx.theme, self.screen, store, waker);
                         return Action::Push(Box::new(downloads));
                     }
                     None => {}

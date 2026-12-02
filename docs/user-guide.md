@@ -479,12 +479,12 @@ below 20% battery, unless charging).
 
 ### Downloads
 
-**Settings → Updates & downloads → Downloads** lists optional extras that
-updates then keep current: Russian word forms, serif fonts (Charis, Source
-Serif 4, EB Garamond), Atkinson Hyperlegible, and **Scripts** fonts (Thai,
-Armenian, Georgian, Khmer, Myanmar, Ethiopic, Sinhala, Gurmukhi, Odia; Arabic,
-Hebrew, Indic and CJK already use the Kindle's own fonts in the interface,
-lookup card and books).
+**Settings → Updates & downloads → Downloads** links to **Get dictionaries**
+and lists optional extras that updates then keep current: Russian word forms,
+serif fonts (Charis, Source Serif 4, EB Garamond), Atkinson Hyperlegible, and
+**Scripts** fonts (Thai, Armenian, Georgian, Khmer, Myanmar, Ethiopic, Sinhala,
+Gurmukhi, Odia; Arabic, Hebrew, Indic and CJK already use the Kindle's own fonts
+in the interface, lookup card and books).
 
 - Where a download helps, Verso offers it while it can be installed: **More
   fonts…** ends Text → Font, **Dictionaries** shows Russian word forms as

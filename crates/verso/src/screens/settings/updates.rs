@@ -238,8 +238,8 @@ impl Page for UpdatesPage {
                 }
             }
             ("downloads", RowEvent::Tap) => {
-                let (updates, waker) = (self.updates.clone(), self.env.waker.clone());
-                return Action::Push(Box::new(DownloadsScreen::new(cx.theme, cx.screen, updates, waker)));
+                let (store, waker) = (self.env.store.clone(), self.env.waker.clone());
+                return Action::Push(Box::new(DownloadsScreen::new(cx.theme, cx.screen, store, waker)));
             }
             _ => {}
         }

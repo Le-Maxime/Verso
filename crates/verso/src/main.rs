@@ -221,7 +221,7 @@ fn start_screens(
             Box::new(screens::books::Books::with_store(theme, rect, worker, store))
         }
         "transfer" => Box::new(screens::transfer::TransferScreen::new(theme, rect, store, worker.waker())),
-        "downloads" => Box::new(screens::downloads::DownloadsScreen::new(theme, rect, store.updates(), worker.waker())),
+        "downloads" => Box::new(screens::downloads::DownloadsScreen::new(theme, rect, store, worker.waker())),
         "get-dictionaries" => {
             Box::new(screens::get_dictionaries::GetDictionaries::new(theme, rect, store, worker.waker()))
         }
