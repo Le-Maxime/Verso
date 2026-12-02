@@ -1232,13 +1232,17 @@ fn missing_or_corrupt_packs_keep_exact_lookup_and_rescan_recovers() {
     install_entries(&f.join("dictionaries/a.ifo"), "A", &[("thunder", "t"), ("кошка", "cat")], &[]);
     let pack = f.store.wordforms_dir().join("ru.vwf");
     let russian_source = |reply: &Reply| reply.word_forms.iter().find(|s| s.language == "ru").unwrap().source.clone();
-    for (broken, error) in [(None, "ru.vwf"), (Some(&b"not a pack"[..]), "Not a word-form pack")] {
+    for (broken, error) in [(None, ""), (Some(&b"not a pack"[..]), "Not a word-form pack")] {
         if let Some(bytes) = broken {
             fs::create_dir_all(pack.parent().unwrap()).unwrap();
             fs::write(&pack, bytes).unwrap();
         }
         let reply = f.reply(f.worker.catalog(true)).0;
-        assert!(matches!(russian_source(&reply), WordFormsSource::Error(e) if e.contains(error)), "{error}");
+        match russian_source(&reply) {
+            WordFormsSource::NotInstalled => assert_eq!(error, "", "missing"),
+            WordFormsSource::Error(e) => assert!(e.contains(error), "{error}"),
+            other => panic!("{other:?}"),
+        }
         assert_eq!(reply.word_forms[0].source, WordFormsSource::BuiltIn);
         assert_eq!(definition(&f.lookup("кошка")), (vec!["кошка"], None));
         assert_eq!(definition(&f.lookup("thunders")), (vec!["thunder"], Some(1)));

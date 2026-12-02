@@ -483,6 +483,19 @@ impl Updates {
         inner.state.module_states(installed, &self.app).into_iter().map(|(m, s)| (m.clone(), s)).collect()
     }
 
+    /// The modules a hint may offer: those Downloads shows as Install, when
+    /// this launcher can install them. Reads the last check, no network.
+    /// Every hint where a download helps (the font list, Dictionaries, a
+    /// lookup) goes through this or [`Updates::offer`].
+    pub fn offers(&self) -> Vec<Module> {
+        offered(self.modules(), can_install())
+    }
+
+    /// The module `id`, when a hint may offer it ([`Updates::offers`]).
+    pub fn offer(&self, id: &str) -> Option<Module> {
+        self.offers().into_iter().find(|m| m.id == id)
+    }
+
     /// Whether a download keeps the Kindle awake now, so it can't be put to
     /// sleep. An atomic read.
     pub fn keeping_awake(&self) -> bool {
@@ -1143,6 +1156,15 @@ impl Updates {
         inner.revision += 1;
         self.save(inner);
     }
+}
+
+/// The modules to offer: Install in Downloads (not Installed or "Update
+/// Verso first"), and none without a launcher that installs them.
+fn offered(modules: Vec<(Module, ModuleState)>, launcher: bool) -> Vec<Module> {
+    if !launcher {
+        return Vec::new();
+    }
+    modules.into_iter().filter(|(_, s)| *s == ModuleState::Available).map(|(m, _)| m).collect()
 }
 
 /// Whether the launcher running Verso installs staged updates and goes

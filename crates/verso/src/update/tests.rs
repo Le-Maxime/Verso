@@ -850,3 +850,25 @@ fn whats_new_shows_once_after_an_update() {
     assert_eq!(shown(&b), None);
     assert_eq!(std::fs::read_to_string(&seen).unwrap(), "0.1.0-beta.10\n");
 }
+
+#[test]
+fn hints_offer_only_modules_downloads_would_install() {
+    let module = |id: &str| Module {
+        id: id.into(),
+        name: String::new(),
+        description: String::new(),
+        download: 1,
+        unpacked: 1,
+        min_app: None,
+        hash: String::new(),
+        install: String::new(),
+    };
+    let modules = vec![
+        (module("fonts-serif"), ModuleState::Available),
+        (module("wordforms-ru"), ModuleState::Installed),
+        (module("fonts-sans"), ModuleState::UpdateFirst),
+    ];
+    let ids = |launcher| offered(modules.clone(), launcher).into_iter().map(|m| m.id).collect::<Vec<_>>();
+    assert_eq!(ids(true), ["fonts-serif"]);
+    assert!(ids(false).is_empty(), "no launcher to install it");
+}

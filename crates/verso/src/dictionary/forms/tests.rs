@@ -97,7 +97,7 @@ fn status_lists_english_bundled_and_found_packs() {
         WordFormsStatus { language: "en".into(), source: WordFormsSource::BuiltIn, files: vec![], unused: vec![] }
     );
     assert_eq!(status[1].language, "ru");
-    assert!(matches!(&status[1].source, WordFormsSource::Error(e) if e.contains("ru.vwf")), "{status:?}");
+    assert_eq!(status[1].source, WordFormsSource::NotInstalled);
     assert_eq!(status.len(), 2);
 
     dir.pack("ru", RUSSIAN);
@@ -243,12 +243,12 @@ fn english_and_packs_beat_hunspell_for_their_languages() {
     assert_eq!(status[1].language, "ru");
     assert_eq!(status[1].unused, ["ru_RU.aff"]);
     assert_eq!(status.len(), 2);
-    // Even with the pack missing: Russian shows the pack's error, and gets
+    // Even with the pack missing: Russian shows it isn't installed, and gets
     // no Hunspell forms.
     fs::remove_file(dir.0.join("ru.vwf")).unwrap();
     forms.reset();
     assert_eq!(lemmas(&mut forms, &["ru"], "кошки"), None);
-    assert!(matches!(source(&mut forms, "ru").source, WordFormsSource::Error(e) if e.contains("ru.vwf")));
+    assert_eq!(source(&mut forms, "ru").source, WordFormsSource::NotInstalled);
     assert_eq!(forms.open_language(), None);
 }
 

@@ -76,6 +76,8 @@ pub enum WordFormsSource {
         name: String,
         encoding: String,
     },
+    /// A bundled pack whose file isn't there: an optional download.
+    NotInstalled,
     /// The pack or Hunspell dictionary couldn't be opened or read.
     Error(String),
 }
@@ -83,7 +85,14 @@ pub enum WordFormsSource {
 enum Slot {
     Unopened,
     Open(Table),
+    /// The pack file doesn't exist.
+    Missing,
     Failed(String),
+}
+
+/// Whether opening failed because the file doesn't exist.
+fn is_not_found(error: &anyhow::Error) -> bool {
+    error.chain().any(|e| e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound))
 }
 
 /// A language with Hunspell dictionaries; the first is the one used.
@@ -233,6 +242,7 @@ impl WordForms {
             self.table(language);
             let source = match self.tables().iter().find(|(l, _)| l == language).map(|(_, slot)| slot) {
                 Some(Slot::Open(table)) => WordFormsSource::Pack(table.source()),
+                Some(Slot::Missing) => WordFormsSource::NotInstalled,
                 Some(Slot::Failed(error)) => WordFormsSource::Error(error.clone()),
                 _ => continue,
             };
@@ -324,6 +334,10 @@ impl WordForms {
                 Ok(table) => {
                     log::debug!("word forms {language}: opened in {:?}", started.elapsed());
                     Slot::Open(table)
+                }
+                Err(error) if is_not_found(&error) => {
+                    log::debug!("word forms {language}: no pack file");
+                    Slot::Missing
                 }
                 Err(error) => {
                     let error = format!("{error:#}");

@@ -5,8 +5,11 @@ use crate::gfx::{Family, HAlign, Weight};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
+use crate::ui::widgets::list::two_lines;
 use crate::ui::widgets::{List, ListEvent, Pager, Row, Segmented, Sheet, SideLabel, Step, Stepper, Toggle};
+use crate::update::file_size;
 use std::time::Instant;
+use verso_update::check::Module;
 
 pub enum TextEvent {
     Close,
@@ -275,19 +278,50 @@ impl TextSheet {
     }
 }
 
+/// The font list's last row while font packs are offered: their faces and
+/// total download.
+pub struct MoreFonts {
+    faces: Vec<String>,
+    download: String,
+}
+impl MoreFonts {
+    /// From the offered modules (`Updates::offers`); None without a font pack.
+    pub fn new(offers: &[Module]) -> Option<Self> {
+        let packs: Vec<_> = offers.iter().filter(|m| m.has_fonts()).collect();
+        if packs.is_empty() {
+            return None;
+        }
+        // "Charis, Source Serif 4 and EB Garamond" lists faces.
+        let faces =
+            packs.iter().flat_map(|m| m.description.split(", ").flat_map(|s| s.split(" and "))).map(String::from);
+        let download = packs.iter().map(|m| m.download).sum();
+        Some(Self { faces: faces.collect(), download: file_size(download) })
+    }
+}
+
 pub struct FontList {
     sheet: Sheet,
     list: List,
     pager: Pager,
     fonts: Vec<FontFace>,
+    more: Option<MoreFonts>,
     area: Rect,
 }
 pub enum FontEvent {
     Close,
     Chosen(String),
+    /// More fonts…: open Downloads.
+    More,
 }
 impl FontList {
-    pub fn new(t: &Theme, screen: Rect, fonts: &[FontFace], publisher: bool, current: &str) -> Self {
+    pub fn new(
+        t: &Theme,
+        screen: Rect,
+        fonts: &[FontFace],
+        publisher: bool,
+        current: &str,
+        more: Option<MoreFonts>,
+    ) -> Self {
         let sheet = Sheet::open("Font", t.mm(96.0), screen, t);
         let mut fonts: Vec<_> = fonts
             .iter()
@@ -323,14 +357,18 @@ impl FontList {
         pager.place(Rect::new(t.margin, screen.bottom() - t.mm(11.0), screen.w - 2 * t.margin, t.mm(11.0)), t);
         let c = sheet.content(t);
         let area = Rect::new(0, c.y, screen.w, pager.rect().y - c.y);
-        let mut list =
-            List::new(fonts.iter().map(|f| Row::new("").value(if f.name == current { "✓" } else { "" })).collect());
+        let mut rows: Vec<_> =
+            fonts.iter().map(|f| Row::new("").value(if f.name == current { "✓" } else { "" })).collect();
+        if more.is_some() {
+            rows.push(Row::new("").chevron());
+        }
+        let mut list = List::new(rows);
         list.place(area, t.row, t.margin);
         let index = fonts.iter().position(|f| f.name == current).unwrap_or(0);
         let per = (area.h / t.row).max(1) as usize;
         pager.set(index / per, list.paging().pages());
         list.page = pager.page;
-        Self { sheet, list, pager, fonts, area }
+        Self { sheet, list, pager, fonts, more, area }
     }
     pub fn draw(&mut self, cx: &mut DrawCx) {
         self.sheet.draw(cx);
@@ -338,18 +376,38 @@ impl FontList {
         let t = cx.theme;
         let per = (self.area.h / t.row).max(1) as usize;
         for (k, i) in self.list.paging().range(self.list.page).enumerate() {
-            let f = &self.fonts[i];
+            let pressed = self.list.is_pressed(i);
+            let Some(f) = self.fonts.get(i) else {
+                if let Some(more) = &self.more {
+                    self.draw_more(cx, more, self.text_rect(t, k % per), if pressed { PAPER } else { INK2 });
+                }
+                continue;
+            };
+            let gray = if pressed { PAPER } else { INK };
             let family = cx.text.book_family(&f.name, f.file.as_deref());
-            let rect = Rect::new(
-                t.margin,
-                self.area.y + (k % per) as i32 * t.row,
-                self.area.w - 2 * t.margin - t.mm(8.0),
-                t.row,
-            );
-            let gray = if self.list.is_pressed(i) { PAPER } else { INK };
-            cx.line(&f.name, t.body.family(family).gray(gray), rect, HAlign::Left);
+            cx.line(&f.name, t.body.family(family).gray(gray), self.text_rect(t, k % per), HAlign::Left);
         }
         self.pager.draw(cx);
+    }
+    /// The text of the `k`th row on a page, clear of the check or chevron.
+    fn text_rect(&self, t: &Theme, k: usize) -> Rect {
+        Rect::new(t.margin, self.area.y + k as i32 * t.row, self.area.w - 2 * t.margin - t.mm(8.0), t.row)
+    }
+    /// "More fonts…" over the faces and download size; faces that don't fit
+    /// give way to "…", whole, so the size stays.
+    fn draw_more(&self, cx: &mut DrawCx, more: &MoreFonts, rect: Rect, gray: u8) {
+        let t = cx.theme;
+        let (label, sub) = two_lines(t, rect);
+        cx.line("More fonts…", t.body.gray(gray), label, HAlign::Left);
+        let n = more.faces.len();
+        let line = (1..=n)
+            .rev()
+            .map(|k| {
+                format!("{}{} · {} download", more.faces[..k].join(", "), if k < n { ", …" } else { "" }, more.download)
+            })
+            .find(|s| cx.text.width(s, t.small).ceil() as i32 <= sub.w)
+            .unwrap_or_else(|| format!("{} download", more.download));
+        cx.line(&line, t.small.gray(gray), sub, HAlign::Left);
     }
     #[allow(clippy::type_complexity)]
     pub fn visual_state(&self) -> (bool, (usize, usize, bool, bool, bool), (usize, Option<usize>, bool)) {
@@ -366,7 +424,7 @@ impl FontList {
         }
         self.list.page = self.pager.page;
         if let Some(ListEvent::Tapped(i)) = self.list.on_gesture(g) {
-            return Some(FontEvent::Chosen(self.fonts[i].name.clone()));
+            return Some(self.fonts.get(i).map_or(FontEvent::More, |f| FontEvent::Chosen(f.name.clone())));
         }
         None
     }
@@ -378,7 +436,15 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
     use crate::ui::fit::Parts;
     let text = TextSheet::new(t, screen, &Typography::default());
     let fonts: Vec<_> = (0..40).map(|i| FontFace { name: format!("Font {i:02}"), file: None }).collect();
-    let list = FontList::new(t, screen, &fonts, true, "Font 20");
+    let more = MoreFonts::new(&[
+        module("fonts-serif", "Charis, Source Serif 4 and EB Garamond"),
+        module("fonts-sans", "Atkinson Hyperlegible"),
+    ]);
+    let list = FontList::new(t, screen, &fonts, true, "Font 20", more);
+    // More fonts… ends the last page, two lines in a row.
+    let per = (list.area.h / t.row).max(1) as usize;
+    let more = list.text_rect(t, (list.list.rows.len() - 1) % per);
+    let two_lines = ((t.body.size * 1.2) as i32) + (t.small.size * 1.2) as i32;
     // One sample per page: the pages share the same rows.
     let mut pages = vec![
         vec![text.font, text.pager.rect()],
@@ -395,8 +461,23 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
         Parts::new("TextSheet", text.sheet.rect(), first),
         Parts::new("TextSheet page 2", text.sheet.rect(), second),
         // The list's rows reach the screen edges by design: only the pager is a button here.
-        Parts::new("FontList", list.sheet.rect(), [list.pager.rect()]),
+        Parts::new("FontList", list.sheet.rect(), [list.pager.rect()]).body(more, two_lines),
     ]
+}
+
+/// A font pack as `state.json` has it.
+#[cfg(test)]
+fn module(id: &str, description: &str) -> Module {
+    Module {
+        id: id.into(),
+        name: String::new(),
+        description: description.into(),
+        download: 2_550_000,
+        unpacked: 0,
+        min_app: None,
+        hash: String::new(),
+        install: format!("verso/fonts/{id}"),
+    }
 }
 
 #[cfg(test)]
@@ -423,6 +504,26 @@ mod tests {
         let t = Theme::for_dpi(167);
         let sheet = TextSheet::new(&t, Rect::new(0, 0, 600, 800), &Typography::default());
         assert_eq!(sheet.numbers[0].1.stepper.rect().x, t.margin + t.mm(32.0));
+    }
+
+    #[test]
+    fn more_fonts_ends_the_last_page() {
+        let t = Theme::for_dpi(300);
+        let fonts: Vec<_> = (0..12).map(|i| FontFace { name: format!("Font {i:02}"), file: None }).collect();
+        let words = Module { install: "verso/wordforms".into(), ..module("wordforms-ru", "Lookup") };
+        assert!(MoreFonts::new(std::slice::from_ref(&words)).is_none());
+        let more =
+            MoreFonts::new(&[module("fonts-serif", "Charis and EB Garamond"), words, module("fonts-sans", "Atkinson")]);
+        let more = more.unwrap();
+        assert_eq!((more.faces.join(", "), more.download.as_str()), ("Charis, EB Garamond, Atkinson".into(), "5.1 MB"));
+        let mut list = FontList::new(&t, Rect::new(0, 0, 1272, 1696), &fonts, false, "Font 00", Some(more));
+        let pages = list.list.paging().pages();
+        list.pager.page = pages - 1;
+        list.list.page = pages - 1;
+        let per = (list.area.h / t.row) as usize;
+        let p = list.list.row_rect(fonts.len() % per).center();
+        list.on_gesture(&Gesture::Down(p));
+        assert!(matches!(list.on_gesture(&Gesture::Tap(p)), Some(FontEvent::More)));
     }
 
     #[test]

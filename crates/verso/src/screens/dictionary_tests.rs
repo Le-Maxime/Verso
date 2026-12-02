@@ -1070,12 +1070,46 @@ fn a_late_first_result_cannot_replace_a_new_picker_choice_or_show_diagnostics_be
     cx(&t, screen, |cx| lookup.receive(cx));
     assert_eq!(lookup.selected.as_deref(), Some("01.ifo"));
     assert!(lookup.pending);
-    let blocks = content(&lookup.state, false, false, &["Broken dictionary".into()], &t);
+    let blocks = content(&lookup.state, false, false, &["Broken dictionary".into()], false, &t);
     assert!(blocks.iter().all(
         |b| !matches!(b, StyledBlock::Paragraph(p) if p.text.contains("Broken") || p.text.contains("incomplete"))
     ));
-    let blocks = content(&State::NoResult, false, false, &["Broken dictionary".into()], &t);
+    let blocks = content(&State::NoResult, false, false, &["Broken dictionary".into()], false, &t);
     assert!(blocks.iter().any(|b| matches!(b, StyledBlock::Paragraph(p) if p.text.contains("Search incomplete"))));
+    worker.flush().unwrap();
+    drop(lookup);
+    drop(worker);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_russian_miss_offers_word_forms_while_the_pack_is_offered() {
+    let (root, store) = fixture();
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let card = |query: &str, offer: Option<Module>| {
+        let tabs = Tabs::offline(Tab::Dictionary);
+        let mut lookup =
+            Lookup::new(query, worker.clone(), &t, screen, None, Default::default(), tabs).with_forms_offer(offer, &t);
+        assert!(!lookup.download_shown(), "{query}: not while pending");
+        wait(&mut lookup, &t, screen);
+        lookup.place(&t);
+        lookup
+    };
+    for (query, offer, hinted) in
+        [("читала", true, true), ("читала", false, false), ("zzz", true, false), ("boxes", true, false)]
+    {
+        let lookup = card(query, offer.then(forms_pack));
+        assert_eq!(lookup.forms_hint() && lookup.download_shown(), hinted, "{query}, offered {offer}");
+    }
+    let mut lookup = card("читала", Some(forms_pack()));
+    assert_eq!(lookup.download.label, "Download (2.8 MB)");
+    let blocks = content(&lookup.state, false, false, &[], lookup.forms_hint(), &t);
+    assert!(blocks.iter().any(|b| matches!(b, StyledBlock::Paragraph(p) if p.text == FORMS_HINT)));
+    let download = lookup.download.rect().center();
+    let event = tap(&mut lookup, download, &t, screen);
+    assert!(matches!(event, Some(LookupEvent::Install(m)) if m.id == "wordforms-ru"));
     worker.flush().unwrap();
     drop(lookup);
     drop(worker);

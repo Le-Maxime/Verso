@@ -205,8 +205,7 @@ impl Screen for DownloadsScreen {
         if let Some(sheet) = &mut self.sheet {
             match sheet.on_gesture(&g) {
                 Some(true) => {
-                    let id = sheet.module.id.clone();
-                    let job = if sheet.remove { Job::RemoveModule(id) } else { Job::InstallModule(id) };
+                    let job = sheet.job();
                     self.sheet = None;
                     let (updates, waker) = (self.updates.clone(), self.waker.clone());
                     return Action::Push(Box::new(UpdateScreen::new(cx.theme, self.screen, updates, waker, job, cx)));
@@ -289,7 +288,7 @@ impl ModuleSheet {
             (
                 format!("Remove {name}?"),
                 format!(
-                    "Verso restarts to remove it. Its {} of files are deleted with the next update or download.",
+                    "Verso restarts to Home to remove it. Its {} of files are deleted with the next update or download.",
                     file_size(module.unpacked)
                 ),
             )
@@ -297,7 +296,7 @@ impl ModuleSheet {
             (
                 name,
                 format!(
-                    "{about}{} download, {} once installed. Verso restarts to install it.",
+                    "{about}{} download, {} once installed. Verso restarts to Home to install it.",
                     file_size(module.download),
                     file_size(module.unpacked)
                 ),
@@ -338,6 +337,12 @@ impl ModuleSheet {
         }
         self.cancel.draw(cx);
         self.confirm.draw(cx);
+    }
+
+    /// What confirming starts.
+    pub fn job(&self) -> Job {
+        let id = self.module.id.clone();
+        if self.remove { Job::RemoveModule(id) } else { Job::InstallModule(id) }
     }
 
     /// Some(true) to go ahead, Some(false) to close.

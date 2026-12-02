@@ -16,7 +16,7 @@ pub use tabs::{Languages, Tab, Tabs};
 use crate::{
     dictionary::{
         Block, BlockKind, Dictionary, Source, Style,
-        languages::language_name,
+        languages::{Script, language_name, word_script},
         sets::Set,
         worker::{Match, State, Worker},
     },
@@ -34,11 +34,13 @@ use crate::{
         widget::{DrawCx, Press, PressEvent},
         widgets::{Button, ButtonKind, IconButton, Keyboard, List, ListEvent, Pager, Row, Sheet, TextField},
     },
+    update::file_size,
 };
 use picker::{DictionaryPicker, PickerEvent};
 use pickers::{Chooser, Chosen, DropDown};
 use std::rc::Rc;
 use tabs::{Replies, too_long};
+use verso_update::check::Module;
 use wikipedia::Wikipedia;
 
 const MISSING: &str = "No dictionaries found. Add a StarDict dictionary to Verso's dictionaries/ folder, \
@@ -47,6 +49,8 @@ const DISABLED: &str = "All dictionaries are disabled. Open Dictionaries to enab
 const NO_RESULT: &str = "No definition found. Edit the word above, or switch dictionary sets.";
 /// Without the field, for text too long to edit.
 const NO_RESULT_LONG: &str = "No definition found. Try another dictionary set.";
+/// Under a Russian miss while the word-forms pack can be downloaded.
+const FORMS_HINT: &str = "Russian word forms find base forms like читать for читала.";
 const FIRST_DRAW_WAIT: std::time::Duration = std::time::Duration::from_millis(12);
 /// Nesting levels that indent; deeper blocks stay at the last level.
 const MAX_DEPTH: u8 = 4;
@@ -116,7 +120,14 @@ pub(crate) fn styled_blocks<'a>(blocks: &'a [Block], t: &'a Theme) -> impl Itera
 }
 
 /// All visible content shares one pagination, including provenance and errors.
-fn content(state: &State, pending: bool, long: bool, warnings: &[String], t: &Theme) -> Vec<StyledBlock> {
+fn content(
+    state: &State,
+    pending: bool,
+    long: bool,
+    warnings: &[String],
+    forms_hint: bool,
+    t: &Theme,
+) -> Vec<StyledBlock> {
     if pending {
         return vec![plain("Looking up…".into(), t.body, true)];
     }
@@ -155,6 +166,9 @@ fn content(state: &State, pending: bool, long: bool, warnings: &[String], t: &Th
             true,
         ));
     }
+    if forms_hint {
+        blocks.push(plain(FORMS_HINT.into(), t.small.gray(INK2), true));
+    }
     blocks
 }
 
@@ -178,6 +192,8 @@ pub enum LookupEvent {
     Provider(Provider),
     /// ⤢ expanded (true) or collapsed the card; the next lookup opens so.
     Resized(bool),
+    /// Download under a Russian miss: install the word-forms pack.
+    Install(Module),
 }
 
 /// A finished reply, kept so Back can show it again without the worker.
@@ -311,6 +327,10 @@ pub struct Lookup {
     retry: Button,
     /// In its place when the text is in the language to translate into.
     another_language: Button,
+    /// The Russian word-forms pack, when a hint may offer it, and its
+    /// Download button beside Manage on a Russian miss.
+    forms_offer: Option<Module>,
+    download: Button,
     /// The divider under the header rows, and the one above the action
     /// strip while it shows.
     divider: i32,
@@ -421,6 +441,8 @@ impl Lookup {
             translate_row: Rect::default(),
             retry: Button::new("Retry", ButtonKind::Primary),
             another_language: Button::new("Choose language", ButtonKind::Primary),
+            forms_offer: None,
+            download: Button::new("Download", ButtonKind::Secondary),
             divider: 0,
             actions_divider: None,
             field,
@@ -453,6 +475,15 @@ impl Lookup {
     /// Opens expanded, as ⤢ last left the card.
     pub fn expanded(mut self, t: &Theme) -> Self {
         self.expanded = true;
+        self.place(t);
+        self
+    }
+    /// Offers `module`, the Russian word-forms pack, under Russian misses.
+    pub fn with_forms_offer(mut self, module: Option<Module>, t: &Theme) -> Self {
+        if let Some(module) = &module {
+            self.download.label = format!("Download ({})", file_size(module.download));
+        }
+        self.forms_offer = module;
         self.place(t);
         self
     }
@@ -576,6 +607,27 @@ impl Lookup {
     /// The way out of translating a text into its own language.
     fn another_language_shown(&self) -> bool {
         !self.keyboard.visible && !self.picking() && self.tabs.needs_another_language()
+    }
+    /// The word-forms hint, under a miss for a Cyrillic word (in a set that
+    /// may use Russian forms) while the pack is offered. Not for long text,
+    /// which forms don't help.
+    fn forms_hint(&self) -> bool {
+        let russian = self
+            .sets
+            .iter()
+            .find(|s| s.id == self.active_set)
+            .is_none_or(|s| s.languages.is_empty() || s.languages.iter().any(|l| l == "ru"));
+        self.forms_offer.is_some()
+            && self.on_dictionary()
+            && !self.pending
+            && self.state == State::NoResult
+            && !too_long(&self.query)
+            && word_script(&self.query) == Some(Script::Cyrillic)
+            && russian
+    }
+    /// Its Download button, beside Manage.
+    fn download_shown(&self) -> bool {
+        !self.keyboard.visible && !self.picking() && self.forms_hint()
     }
     /// Manage dictionaries, below anything but a definition.
     fn manage_shown(&self) -> bool {
@@ -705,7 +757,15 @@ impl Lookup {
             self.actions_divider = Some(line);
             bottom = line - t.mm(1.4);
         }
-        self.manage.place(Rect::new(c.x, bottom - t.target, c.w, t.target), t);
+        let manage = Rect::new(c.x, bottom - t.target, c.w, t.target);
+        if self.download_shown() {
+            // Download shares Manage's row, so the miss keeps its card.
+            let w = (manage.w - gap) / 2;
+            self.download.place(Rect { w, ..manage }, t);
+            self.manage.place(Rect { x: manage.right() - w, w, ..manage }, t);
+        } else {
+            self.manage.place(manage, t);
+        }
         let (lowest, pager_bottom) = if self.manage_shown() {
             (self.manage.rect().y - t.mm(2.0), self.manage.rect().y - t.mm(1.0))
         } else {
@@ -729,6 +789,7 @@ impl Lookup {
         self.search.enabled = self.edit_row();
         self.retry.enabled = self.retry_shown();
         self.another_language.enabled = self.another_language_shown();
+        self.download.enabled = self.download_shown();
         self.manage.enabled = self.manage_shown();
         let actions = self.actions_shown();
         self.actions.iter_mut().for_each(|b| b.enabled = actions);
@@ -1430,6 +1491,11 @@ impl Lookup {
             self.show_new_reply();
             return None;
         }
+        if self.download.on_gesture(g)
+            && let Some(module) = &self.forms_offer
+        {
+            return Some(LookupEvent::Install(module.clone()));
+        }
         if self.manage.on_gesture(g) {
             return Some(self.manage_event());
         }
@@ -1666,7 +1732,7 @@ impl Lookup {
         let (mut result, mut bytes);
         loop {
             let blocks = if self.on_dictionary() {
-                content(&self.state, self.pending, too_long(&self.query), &self.warnings, t)
+                content(&self.state, self.pending, too_long(&self.query), &self.warnings, self.forms_hint(), t)
             } else {
                 self.tabs.content(t)
             };
@@ -1807,6 +1873,9 @@ impl Lookup {
         if self.another_language_shown() {
             self.another_language.draw(cx);
         }
+        if self.download_shown() {
+            self.download.draw(cx);
+        }
         if let Some(error) = &self.layout_error {
             cx.text.draw(cx.canvas, error, t.body, self.body, HAlign::Left);
         }
@@ -1877,6 +1946,27 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
                 parts = parts.keyboard(l.keyboard.rect());
             }
             samples.push(parts);
+            if tab == Tab::Dictionary && !typing {
+                // A Russian miss: the field, and Download beside Manage.
+                let mut l = Lookup::new(
+                    "читала",
+                    worker.clone(),
+                    t,
+                    screen,
+                    Some(word),
+                    Default::default(),
+                    Tabs::offline(tab),
+                )
+                .with_forms_offer(Some(forms_pack()), t);
+                worker.cancel();
+                l.pending = false;
+                l.state = State::NoResult;
+                l.place(t);
+                let rows = [l.search.rect(), l.previous.rect(), l.switcher.rect(), l.next.rect()];
+                let buttons = rows.into_iter().chain([l.download.rect(), l.manage.rect()]);
+                let buttons = buttons.chain(l.actions.iter().map(Button::rect));
+                samples.push(Parts::new("Lookup Russian miss", l.sheet.rect(), buttons).dense(t.mm(7.0)));
+            }
             if tab == Tab::Translate {
                 // First use: at least two languages a page.
                 let list = l.list.as_ref().unwrap();
@@ -1915,6 +2005,21 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
         }
     }
     samples
+}
+
+/// The Russian word-forms pack as `Updates::offer` returns it.
+#[cfg(test)]
+pub(crate) fn forms_pack() -> Module {
+    Module {
+        id: "wordforms-ru".into(),
+        name: "Russian word forms".into(),
+        description: String::new(),
+        download: 2_800_000,
+        unpacked: 9_000_000,
+        min_app: None,
+        hash: String::new(),
+        install: "verso/wordforms".into(),
+    }
 }
 
 #[cfg(test)]
@@ -1979,7 +2084,7 @@ mod tests {
                 base_forms: Some(BaseForms { query: "leaves".into(), count: 2 }),
             };
             lookup.warnings = vec!["/gone is not available.".into()];
-            let input = content(&lookup.state, false, false, &lookup.warnings, &t);
+            let input = content(&lookup.state, false, false, &lookup.warnings, false, &t);
             let StyledBlock::Paragraph(p) = &input[3] else { panic!("definition paragraph") };
             assert_eq!(p.indent, (4 * t.dictionary_indent) as f32);
             assert_eq!(p.muted, INK2);
@@ -2104,7 +2209,7 @@ mod tests {
         assert!(matches!(&lookup.state, State::Definition { entries, .. } if entries[0].blocks[0].text == "meaning"));
         let exact = lookup.state.clone();
         let first_paragraph = |state: &State| {
-            let StyledBlock::Paragraph(p) = content(state, false, false, &[], &t).remove(0) else {
+            let StyledBlock::Paragraph(p) = content(state, false, false, &[], false, &t).remove(0) else {
                 panic!("first paragraph")
             };
             p.text

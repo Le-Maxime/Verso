@@ -13,6 +13,8 @@ use crate::{
         Action, EventCx, Screen,
         books::{ConfirmDelete, Details},
         dictionary_folders::DictionaryFolders,
+        downloads::ModuleSheet,
+        update::UpdateScreen,
     },
     store::Store,
     ui::{
@@ -21,7 +23,12 @@ use crate::{
         widget::DrawCx,
         widgets::{Button, ButtonKind, Keyboard, List, ListEvent, Pager, Row, TextField, TopBar},
     },
+    update::file_size,
 };
+use verso_update::check::Module;
+
+/// The module with Russian word forms.
+const RUSSIAN_FORMS: &str = "wordforms-ru";
 
 #[derive(Clone)]
 enum View {
@@ -123,6 +130,11 @@ pub struct Dictionaries {
     warnings: Vec<String>,
     /// Word-form languages, shown read-only below the sets.
     word_forms: Vec<WordFormsStatus>,
+    /// The Russian word-forms pack, when it isn't installed, a set covers
+    /// Russian and Downloads can install it: its row offers the download.
+    offer: Option<Module>,
+    /// Asks before installing `offer`.
+    install: Option<ModuleSheet>,
     request: u64,
     pending: bool,
     returning: bool,
@@ -156,6 +168,8 @@ impl Dictionaries {
             sources: vec![],
             warnings: vec![],
             word_forms: vec![],
+            offer: None,
+            install: None,
             request,
             pending: true,
             returning: false,
@@ -316,7 +330,13 @@ impl Dictionaries {
                 .iter()
                 .map(|s| Row::new(&s.name).sub(languages(s)).chevron())
                 .chain(self.word_forms.iter().map(|forms| {
-                    Row::new(format!("{} word forms", language_name(&forms.language))).sub(match &forms.source {
+                    let name = format!("{} word forms", language_name(&forms.language));
+                    if let Some(module) = self.offered(forms) {
+                        return Row::new(name)
+                            .sub(format!("Not installed · A {} download", file_size(module.download)));
+                    }
+                    Row::new(name).sub(match &forms.source {
+                        WordFormsSource::NotInstalled => "Not installed".into(),
                         WordFormsSource::BuiltIn => "Built-in".into(),
                         WordFormsSource::Pack(source) => source.clone(),
                         WordFormsSource::Hunspell { name, .. } => format!("Hunspell {name}"),
@@ -411,6 +431,10 @@ impl Dictionaries {
         }
         self.pager.set(self.list.page, self.list.paging().pages());
         self.list.page = self.pager.page;
+    }
+    /// The offered pack, for the word-forms row that is it.
+    fn offered(&self, forms: &WordFormsStatus) -> Option<&Module> {
+        self.offer.as_ref().filter(|_| forms.language == "ru" && forms.source == WordFormsSource::NotInstalled)
     }
     fn open(&mut self, view: View, t: &Theme) {
         self.view = view;
@@ -543,6 +567,10 @@ impl Dictionaries {
             View::Sets if index < self.sets.len() => self.open(View::Set(self.sets[index].id.clone()), cx.theme),
             View::Sets => {
                 let Some(forms) = self.word_forms.get(index - self.sets.len()) else { return };
+                if let Some(module) = self.offered(forms) {
+                    self.install = Some(ModuleSheet::new(cx.theme, self.screen, module.clone(), false));
+                    return;
+                }
                 let text = word_forms_details(forms);
                 let name = language_name(&forms.language);
                 self.details = Some(Details::from_text(cx.theme, self.screen, &format!("{name} word forms"), text));
@@ -619,6 +647,12 @@ impl Dictionaries {
 fn word_forms_details(forms: &WordFormsStatus) -> String {
     let name = language_name(&forms.language);
     let mut text = match &forms.source {
+        WordFormsSource::NotInstalled => {
+            return format!(
+                "Not installed. When a release offers it, {name} word forms are in Settings → Updates & downloads → \
+                 Downloads."
+            );
+        }
         WordFormsSource::BuiltIn => "Built into Verso.".into(),
         WordFormsSource::Pack(source) => format!("Source: {source}"),
         WordFormsSource::Hunspell { name: dictionary, encoding, .. } => {
@@ -646,6 +680,13 @@ fn word_forms_details(forms: &WordFormsStatus) -> String {
         "\n\nWhen a dictionary has no entry for a selected {name} word, Verso looks up its base forms instead."
     ));
     text
+}
+
+/// Whether Russian word forms are worth offering: a set covers Russian and
+/// the pack isn't installed.
+fn wants_russian_forms(sets: &[Set], forms: &[WordFormsStatus]) -> bool {
+    sets.iter().any(|s| s.languages.iter().any(|l| l == "ru"))
+        && forms.iter().any(|f| f.language == "ru" && f.source == WordFormsSource::NotInstalled)
 }
 
 fn languages(set: &Set) -> String {
@@ -707,9 +748,25 @@ impl Screen for Dictionaries {
         if let Some(confirm) = &self.confirm {
             confirm.draw(cx);
         }
+        if let Some(install) = &self.install {
+            install.draw(cx);
+        }
     }
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
+        if let Some(install) = &mut self.install {
+            match install.on_gesture(&g) {
+                Some(true) => {
+                    let job = install.job();
+                    self.install = None;
+                    let (updates, waker) = (self.store.updates(), self.waker.clone());
+                    return Action::Push(Box::new(UpdateScreen::new(cx.theme, self.screen, updates, waker, job, cx)));
+                }
+                Some(false) => self.install = None,
+                None => {}
+            }
+            return Action::None;
+        }
         if let Some(details) = &mut self.details {
             if details.on_gesture(&g, cx) {
                 self.details = None;
@@ -841,6 +898,9 @@ impl Screen for Dictionaries {
             self.warnings = reply.warnings;
             // Only catalog replies list word forms; a lookup reply never reaches here.
             self.word_forms = reply.word_forms;
+            self.offer = wants_russian_forms(&self.sets, &self.word_forms)
+                .then(|| self.store.updates().offer(RUSSIAN_FORMS))
+                .flatten();
             if let Some(error) = reply.change_error {
                 cx.toast(error, None);
             }
@@ -981,7 +1041,7 @@ mod tests {
             [
                 ("Default", Some("Fallback for books without an assigned set")),
                 ("English word forms", Some("Built-in")),
-                ("Russian word forms", Some("Couldn’t be read · Tap for details")),
+                ("Russian word forms", Some("Not installed")),
             ]
         );
         // Lookup card: its switch saves the placement the reader reads.
@@ -993,7 +1053,7 @@ mod tests {
         s.back(&t);
         assert!(matches!(s.view, View::Sets));
         row(&mut s, 2, &t);
-        assert!(s.details.is_some(), "the error opens in details");
+        assert!(s.details.is_some(), "the row opens its details");
         assert!(matches!(s.view, View::Sets));
         s.details = None;
         crate::dictionary::write_pack(&store.wordforms_dir().join("ru.vwf"), "ru", &[("кошки", &["кошка"])]);
@@ -1205,6 +1265,54 @@ mod tests {
     }
 
     #[test]
+    fn offered_russian_forms_replace_the_missing_pack_row_and_open_the_install_sheet() {
+        let (root, store) = temp_store("management-ru-offer");
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1272, 1696);
+        let mut s = Dictionaries::new(&t, screen, store, Waker::new(|| {}), None);
+        wait(&mut s, &t);
+        let russian = |s: &Dictionaries| s.list.rows[2].sub.clone().unwrap();
+        assert_eq!(russian(&s), "Not installed", "not offered here: no launcher");
+        row(&mut s, 2, &t);
+        assert!(s.details.is_some() && s.install.is_none(), "details say where to find it");
+        s.details = None;
+        let set = |languages: &[&str]| Set {
+            id: "x".into(),
+            name: "X".into(),
+            languages: languages.iter().map(|l| l.to_string()).collect(),
+            dictionaries: vec![],
+        };
+        // A set covers Russian, and its pack isn't installed.
+        assert!(wants_russian_forms(&[set(&["en", "ru"])], &s.word_forms));
+        assert!(!wants_russian_forms(&[set(&["en"]), s.sets[0].clone()], &s.word_forms), "no set covers Russian");
+        let pack = |source| [WordFormsStatus { language: "ru".into(), source, files: vec![], unused: vec![] }];
+        let installed = pack(WordFormsSource::Pack(String::new()));
+        assert!(!wants_russian_forms(&[set(&["ru"])], &installed), "the pack is installed");
+        let broken = pack(WordFormsSource::Error(String::new()));
+        assert!(!wants_russian_forms(&[set(&["ru"])], &broken), "a corrupt pack needs no download");
+        let module = Module {
+            id: RUSSIAN_FORMS.into(),
+            name: "Russian word forms".into(),
+            description: String::new(),
+            download: 2_800_000,
+            unpacked: 9_000_000,
+            min_app: None,
+            hash: String::new(),
+            install: "verso/wordforms".into(),
+        };
+        s.offer = Some(module);
+        s.layout(&t);
+        assert_eq!(russian(&s), "Not installed · A 2.8 MB download");
+        assert_eq!(s.list.rows[2].label, "Russian word forms");
+        row(&mut s, 2, &t);
+        assert!(s.install.is_some() && s.details.is_none(), "the row opens the install sheet, not details");
+        assert!(matches!(tap(&mut s, Point::new(2, 2), &t), Action::None));
+        assert!(s.install.is_none(), "a tap outside closes the sheet and stays here");
+        drop(s);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn hunspell_languages_get_rows_with_their_files_and_errors() {
         let (root, store) = temp_store("management-hunspell");
         let dir = store.hunspell_dir();
@@ -1227,7 +1335,7 @@ mod tests {
                 ("French word forms", "Unsupported encoding KOI8-R · use a UTF-8 copy"),
                 ("German word forms", "Hunspell de_DE"),
                 ("Italian word forms", "Couldn’t be read · Tap for details"),
-                ("Russian word forms", "Couldn’t be read · Tap for details"),
+                ("Russian word forms", "Not installed"),
             ]
         );
         let details: Vec<_> = s.word_forms.iter().map(word_forms_details).collect();

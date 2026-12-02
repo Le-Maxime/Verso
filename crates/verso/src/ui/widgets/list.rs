@@ -373,7 +373,7 @@ impl List {
 /// A two-line row's label and sub-label lines in `text`. Rows lower than
 /// `row2` (the Top Drawer editor's) center the pair, which would overlap
 /// otherwise.
-fn two_lines(t: &Theme, text: Rect) -> (Rect, Rect) {
+pub fn two_lines(t: &Theme, text: Rect) -> (Rect, Rect) {
     if text.h >= t.row2 {
         let (top, bottom) = text.split_top(text.h / 2 + t.mm(0.4));
         return (top.moved(0, t.mm(1.2)), bottom.moved(0, -t.mm(1.0)));

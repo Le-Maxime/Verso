@@ -275,6 +275,8 @@ prepared copies, and the last one shown in order, in `cache/sleep/`
 - **Installing a module** needs a device up to date with the newest manifest,
   the only release whose archives exist (`check::installable_module`).
   `state.json` keeps the manifest's module list for the Downloads screen.
+  Hints elsewhere (font list, Dictionaries, lookup) offer only what
+  `Updates::offers` returns: Install in Downloads, under a launcher that installs.
 - **Module changes go through the launcher** like updates (a staged plan, trial
   start, rollback), because fonts register at engine start and word-form packs
   are memory-mapped. The release version stays: a plan whose `from` equals its

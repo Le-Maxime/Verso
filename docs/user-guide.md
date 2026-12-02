@@ -460,9 +460,14 @@ below 20% battery, unless charging).
 updates then keep current: Russian word forms, serif fonts (Charis, Source
 Serif 4, EB Garamond) and Atkinson Hyperlegible.
 
-- **Install** and **Remove** restart Verso, with an update's checks and
-  rollback. Installing needs an up-to-date Verso; removing needs no Wi-Fi, and
-  the files are deleted at the next update or download.
+- Where a download helps, Verso offers it while it can be installed: **More
+  fonts…** ends Text → Font, **Dictionaries** shows Russian word forms as
+  *Not installed* with its size, and a Russian lookup that finds nothing
+  offers **Download**.
+- **Install** and **Remove** restart Verso to Home (the book's page is kept),
+  with an update's checks and rollback. Installing needs an up-to-date Verso;
+  removing needs no Wi-Fi, and the files are deleted at the next update or
+  download.
 - After fonts change, books lay out again: recent ones in the background,
   others the next time you open them.
 

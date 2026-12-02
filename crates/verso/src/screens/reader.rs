@@ -23,9 +23,11 @@ use crate::reader::{self, PageCache, Refresh, TextMap, Zone};
 use crate::screens::books::ConfirmDelete;
 use crate::screens::contents::{Contents, ContentsEvent};
 use crate::screens::dictionary::{Languages, Lookup, LookupEvent, SelectionAction, SelectionActions, Tab, Tabs};
+use crate::screens::downloads::ModuleSheet;
 use crate::screens::footnote::{Footnote, FootnoteEvent};
 use crate::screens::reader_menu::{MenuEvent, ReaderMenu};
-use crate::screens::text_sheet::{FontEvent, FontList, TextEvent, TextSheet};
+use crate::screens::text_sheet::{FontEvent, FontList, MoreFonts, TextEvent, TextSheet};
+use crate::screens::update::UpdateScreen;
 use crate::screens::{Action, EventCx, Screen, TopDrawerBook, TopDrawerBookAction};
 use crate::stats::tracker::{Moment, ReadingTracker};
 use crate::store::{
@@ -217,6 +219,8 @@ enum Overlay {
     End(Box<EndSheet>),
     /// A held picture, full screen.
     ImageViewer(Box<ImageViewer>),
+    /// Installing a module a lookup offered.
+    Install(Box<ModuleSheet>),
 }
 impl Reader {
     pub fn book_id(&self) -> &str {
@@ -682,7 +686,9 @@ impl Reader {
         let selection = self.dictionary_selection(&state);
         let languages = self.online_languages(&state, &settings);
         let tabs = Tabs::new(tab, self.store.online(), self.worker.waker(), languages);
-        let mut lookup = Lookup::new(query, service, cx.theme, self.screen, word, selection, tabs);
+        let offer = self.store.updates().offer("wordforms-ru");
+        let mut lookup =
+            Lookup::new(query, service, cx.theme, self.screen, word, selection, tabs).with_forms_offer(offer, cx.theme);
         if settings.dictionary_expanded {
             lookup = lookup.expanded(cx.theme);
         }
@@ -1921,6 +1927,11 @@ impl Reader {
                             self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen));
                             self.overlay = Overlay::None;
                         }
+                        LookupEvent::Install(module) => {
+                            self.overlay =
+                                Overlay::Install(Box::new(ModuleSheet::new(cx.theme, self.screen, module, false)));
+                            self.selection.clear();
+                        }
                         _ => {
                             self.overlay = Overlay::None;
                             self.selection.clear();
@@ -2067,6 +2078,7 @@ impl Reader {
                             &self.fonts,
                             self.metadata.publisher_fonts,
                             &self.settings.typography.font,
+                            MoreFonts::new(&self.store.updates().offers()),
                         )))
                     }
                     Some(TextEvent::Changed) => self.text_changed(&typography),
@@ -2099,6 +2111,12 @@ impl Reader {
                         self.changed();
                         self.text(cx.theme);
                     }
+                    Some(FontEvent::More) => {
+                        let (updates, waker) = (self.store.updates(), self.worker.waker());
+                        let downloads =
+                            crate::screens::downloads::DownloadsScreen::new(cx.theme, self.screen, updates, waker);
+                        return Action::Push(Box::new(downloads));
+                    }
                     None => {}
                 }
             }
@@ -2114,6 +2132,26 @@ impl Reader {
                         self.overlay = Overlay::None;
                         self.jump_away(None, position, cx);
                     }
+                    None => {}
+                }
+            }
+            Overlay::Install(sheet) => {
+                cx.redraw();
+                match sheet.on_gesture(&g) {
+                    Some(true) => {
+                        let job = sheet.job();
+                        self.overlay = Overlay::None;
+                        let (updates, waker) = (self.store.updates(), self.worker.waker());
+                        return Action::Push(Box::new(UpdateScreen::new(
+                            cx.theme,
+                            self.screen,
+                            updates,
+                            waker,
+                            job,
+                            cx,
+                        )));
+                    }
+                    Some(false) => self.overlay = Overlay::None,
                     None => {}
                 }
             }
@@ -2448,6 +2486,7 @@ impl Screen for Reader {
             Overlay::Highlights(view) => view.draw(cx, &self.annotations),
             Overlay::Footnote(note) => note.draw(cx),
             Overlay::RemoveBookmark(confirm) => confirm.draw(cx),
+            Overlay::Install(sheet) => sheet.draw(cx),
             Overlay::End(sheet) => sheet.draw(cx),
             Overlay::ImageViewer(_) => {}
         }
