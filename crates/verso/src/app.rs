@@ -829,37 +829,35 @@ impl App {
     /// Refuse a normal exit if durable saves failed, so the error remains
     /// visible and the reader can retry rather than silently losing its place.
     pub fn on_quit(&mut self) -> bool {
-        for s in &mut self.stack {
-            if let Err(e) = s.on_quit() {
-                log::error!("exit: {e:#}");
-                self.toast = Some(Toast::new(e.to_string(), None, Instant::now()));
-                self.exit = false;
-                self.exit_code = None;
-                self.stop_ssh_on_exit = false;
-                // Screens that were waiting to exit stop waiting, so input is read again.
-                self.stack.iter_mut().for_each(|s| s.exit_refused());
-                if let Some(prompt) = &mut self.exit_prompt {
-                    prompt.set_stopping(false);
-                }
-                self.needs_redraw = true;
-                return false;
-            }
+        if let Some(e) = self.stack.iter_mut().find_map(|s| s.on_quit().err()) {
+            log::error!("exit: {e:#}");
+            self.refuse_exit(e.to_string());
+            return false;
         }
         // Save first: a failed save must keep both the app and SSH available.
-        if self.stop_ssh_on_exit {
-            self.stop_ssh_on_exit = false;
-            if let Err(e) = crate::platform::ssh::stop() {
-                log::error!("stopping SSH on exit: {e:#}");
-                self.exit = false;
-                if let Some(prompt) = &mut self.exit_prompt {
-                    prompt.set_stopping(false);
-                }
-                self.toast = Some(Toast::new("Couldn't stop SSH. Try again or choose Exit.", None, Instant::now()));
-                self.needs_redraw = true;
-                return false;
-            }
+        if std::mem::take(&mut self.stop_ssh_on_exit)
+            && let Err(e) = crate::platform::ssh::stop()
+        {
+            log::error!("stopping SSH on exit: {e:#}");
+            self.refuse_exit("Couldn't stop SSH. Try again or choose Exit.".into());
+            return false;
         }
         true
+    }
+
+    /// Undoes everything a confirmed exit set, whichever step refused it.
+    fn refuse_exit(&mut self, message: String) {
+        self.toast = Some(Toast::new(message, None, Instant::now()));
+        self.exit = false;
+        // A launcher code left behind would turn a later plain exit into it.
+        self.exit_code = None;
+        self.stop_ssh_on_exit = false;
+        // Screens that were waiting to exit stop waiting, so input is read again.
+        self.stack.iter_mut().for_each(|s| s.exit_refused());
+        if let Some(prompt) = &mut self.exit_prompt {
+            prompt.set_stopping(false);
+        }
+        self.needs_redraw = true;
     }
     pub fn light_request(&mut self) -> Option<Frontlight> {
         self.light_request.take()
