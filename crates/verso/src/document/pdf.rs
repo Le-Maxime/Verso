@@ -1467,6 +1467,10 @@ mod tests {
         let test = search(" test BOOK ");
         assert_eq!((test.len(), test[0].page, test[0].before.as_str()), (1, 0, "A Quiet "));
         assert_eq!(search("7").iter().map(|h| h.page).collect::<Vec<_>>(), [6]);
+        // MuPDF numbers each box with its hit, so a hit broken across lines stays one hit.
+        let wrapped: Vec<_> = search("r w").into_iter().filter(|h| h.page == 1).collect();
+        assert_eq!(wrapped.len(), 6);
+        assert!(wrapped.iter().any(|h| h.boxes.len() > 1));
         for [x0, y0, x1, y1] in verso[0].boxes.iter().copied() {
             assert!(0.0 <= x0 && x0 < x1 && x1 <= 612.0 && 0.0 <= y0 && y0 < y1 && y1 <= 792.0);
         }

@@ -558,7 +558,7 @@ int vm_search(vm_ctx *c, vm_doc *d, int page, const char *needle, float *quads, 
               int *count) {
     fz_context *ctx = c->fz;
     int *starts = marks;
-    int n = 0, hit = -1, i;
+    int n = 0;
 
     *count = 0;
     if (max <= 0)
@@ -575,16 +575,10 @@ int vm_search(vm_ctx *c, vm_doc *d, int page, const char *needle, float *quads, 
             free(starts);
         return fail(c);
     }
-    /* MuPDF marks the first quad of each hit with 1; number the hits. */
-    if (marks) {
-        for (i = 0; i < n; i++) {
-            if (marks[i] || hit < 0)
-                hit++;
-            marks[i] = hit;
-        }
-    } else {
+    /* MuPDF already numbers each quad with its hit (0, 0, 1, …), so a hit
+     * broken across lines keeps one number. */
+    if (!marks)
         free(starts);
-    }
     *count = n;
     return VM_OK;
 }
