@@ -340,7 +340,7 @@ impl List {
                     left = lead_x + self.slot;
                 }
                 Lead::Disclosure(open) => {
-                    let center = Point::new(lead_x + t.mm(1.5), r.center().y);
+                    let center = Point::new(lead_x + t.mm(1.2), r.center().y);
                     draw_disclosure(cx, center, open, fg, pressed == Some(Part::Lead));
                     left = lead_x + self.slot;
                 }

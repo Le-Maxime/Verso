@@ -49,13 +49,15 @@ impl Contents {
         top.place(screen, t);
         let mut pager = Pager::new(1);
         // The position on the left, the pager on the right.
-        let bar = Rect::new(t.margin, screen.bottom() - t.mm(11.0), screen.w - 2 * t.margin, t.mm(11.0));
+        // A little inside the screen margin, to leave the titles room.
+        let pad = t.mm(4.5);
+        let bar = Rect::new(pad, screen.bottom() - t.mm(11.0), screen.w - 2 * pad, t.mm(11.0));
         let pager_w = t.mm(42.0).min(bar.w * 3 / 5);
         pager.place(Rect::new(bar.right() - pager_w, bar.y, pager_w, bar.h), t);
         let mut list = List::new(Vec::new());
-        list.slot = t.mm(5.0);
+        list.slot = t.mm(3.5);
         let area = Rect::new(0, t.top_bar + t.mm(2.0), screen.w, bar.y - t.top_bar - t.mm(2.0));
-        list.place(area, t.row, t.margin);
+        list.place(area, t.row, pad);
         let per = (area.h / t.row).max(1) as usize;
 
         let (parent, has_children) = tree(toc);
@@ -161,7 +163,8 @@ impl Contents {
         self.pager.draw(cx);
         let t = cx.theme;
         let bar = self.pager.rect();
-        cx.line(&self.position, t.small.gray(INK2), Rect::new(t.margin, bar.y, bar.x - t.margin, bar.h), HAlign::Left);
+        let pad = cx.canvas.width() as i32 - bar.right();
+        cx.line(&self.position, t.small.gray(INK2), Rect::new(pad, bar.y, bar.x - pad, bar.h), HAlign::Left);
         if self.entries.is_empty() {
             cx.line(
                 if self.position.is_empty() { "Loading contents…" } else { "This book has no table of contents" },
