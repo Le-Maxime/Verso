@@ -956,6 +956,21 @@ fn listings_remove_parts_left_by_unfinished_uploads() {
 }
 
 #[test]
+fn a_case_only_rename_goes_through_a_temporary_name_where_the_new_one_seems_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("notes.txt"), dir.path().join("Notes.txt"));
+    fs::write(&from, "mine").unwrap();
+    // Stands in for case-insensitive storage, where `to` finds `from` itself.
+    std::os::unix::fs::symlink(&from, &to).unwrap();
+    super::recase(&from, &to).unwrap();
+    assert!(fs::symlink_metadata(&to).unwrap().is_file());
+    assert_eq!(fs::read_to_string(&to).unwrap(), "mine");
+    let mut left = fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>();
+    left.sort();
+    assert_eq!(left, ["Notes.txt"]);
+}
+
+#[test]
 fn upload_part_names_are_refused() {
     let env = Env::new();
     for name in [".verso-upload.part", ".verso-upload.2.part", ".VERSO-UPLOAD.PART"] {

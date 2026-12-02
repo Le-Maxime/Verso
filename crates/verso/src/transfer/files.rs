@@ -859,7 +859,19 @@ impl Files {
         }
         let from = parent.canon.join(source.name());
         let to = parent.canon.join(&name);
-        self.finish_move(&from, &to, &parent.rel, &name, [source.class, class])
+        if name.to_lowercase() != source.name().to_lowercase() {
+            return self.finish_move(&from, &to, &parent.rel, &name, [source.class, class], server::rename_noreplace);
+        }
+        // Only the letter case changes: refused only if storage that tells
+        // case apart has both names.
+        match (self.list)(&parent.canon) {
+            Ok(listed) if listed.contains(&name) => err(409, "That name is already taken there."),
+            Ok(_) => self.finish_move(&from, &to, &parent.rel, &name, [source.class, class], recase),
+            Err(e) => {
+                log::warn!("web app: listing {}: {e}", parent.canon.display());
+                err(500, "Couldn't read that.")
+            }
+        }
     }
 
     /// `POST /api/files/move` with `{"path": …, "to": folder}`
@@ -902,14 +914,22 @@ impl Files {
         }
         let from = parent.canon.join(&name);
         let to = destination.canon.join(&name);
-        self.finish_move(&from, &to, &destination.rel, &name, [source.class, class])
+        self.finish_move(&from, &to, &destination.rel, &name, [source.class, class], server::rename_noreplace)
     }
 
-    /// Renames `from` to `to`; `classes` are the source's and the new
-    /// path's.
-    fn finish_move(&self, from: &Path, to: &Path, folder: &[String], name: &str, classes: [Class; 2]) -> Response {
+    /// Renames `from` to `to` with `rename`; `classes` are the source's
+    /// and the new path's.
+    fn finish_move(
+        &self,
+        from: &Path,
+        to: &Path,
+        folder: &[String],
+        name: &str,
+        classes: [Class; 2],
+        rename: fn(&Path, &Path) -> io::Result<()>,
+    ) -> Response {
         let affects = self.affects(&[from, to]);
-        match server::rename_noreplace(from, to) {
+        match rename(from, to) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return err(409, "That name is already taken there."),
             Err(e) if e.kind() == io::ErrorKind::NotFound => return err(404, "That no longer exists."),
@@ -965,6 +985,21 @@ impl Files {
         self.activity.push(Activity::Deleted { name: target.name().to_owned() });
         Response::json(200, &json!({ "ok": true }))
     }
+}
+
+/// Renames `from` to `to`, a name that differs only in letter case.
+/// Storage that doesn't tell case apart (the Kindle's) finds `to` taken by
+/// `from` itself, so the name changes through a temporary one.
+fn recase(from: &Path, to: &Path) -> io::Result<()> {
+    match server::rename_noreplace(from, to) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        done => return done,
+    }
+    let step = from.with_file_name(".verso-rename");
+    server::rename_noreplace(from, &step)?;
+    fs::rename(&step, to).inspect_err(|_| {
+        let _ = fs::rename(&step, from);
+    })
 }
 
 #[derive(Clone, Copy)]
