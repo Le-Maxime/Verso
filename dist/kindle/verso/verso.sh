@@ -143,15 +143,30 @@ probe_crash_context() {
     fi
 }
 
+# Whether process $1 is a Verso launcher. A killed launcher's PID can be
+# reused by something else; without /proc to tell, any live process counts.
+launcher_alive() {
+    case "$1" in '' | *[!0-9]*) return 1 ;; esac
+    kill -0 "$1" 2>/dev/null || return 1
+    [ -r "/proc/$1/cmdline" ] || return 0
+    tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null | grep -q verso
+}
+
 # Prepare the owner before claiming the lock, so even a kill at the instant of
 # acquisition leaves a recoverable owner. A hard link is atomic on /tmp.
 echo $$ >"${OWNERFILE}"
 if ! ln "${OWNERFILE}" "${LOCKFILE}" 2>/dev/null; then
     # Serialise stale-lock removal: two contenders must not both decide that
-    # an old owner died and remove each other's newly acquired lock.
+    # an old owner died and remove each other's newly acquired lock. A
+    # launcher killed inside this leaves the folder; after a minute it's
+    # stale.
+    recovery_made="$(stat -c %Y "${LOCKFILE}.recovery" 2>/dev/null)"
+    if [ -n "${recovery_made}" ] && [ $(($(date +%s) - recovery_made)) -gt 60 ]; then
+        rmdir "${LOCKFILE}.recovery" 2>/dev/null
+    fi
     if mkdir "${LOCKFILE}.recovery" 2>/dev/null; then
         OWNER="$(cat "${LOCKFILE}" 2>/dev/null)"
-        if [ -n "${OWNER}" ] && ! kill -0 "${OWNER}" 2>/dev/null; then
+        if [ -n "${OWNER}" ] && ! launcher_alive "${OWNER}"; then
             rm -f "${LOCKFILE}"
         fi
         rmdir "${LOCKFILE}.recovery" 2>/dev/null || true
@@ -172,7 +187,7 @@ release_lock() {
 trap release_lock EXIT
 
 # Only one Verso at a time, including a process from an older launcher.
-if pidof verso >/dev/null 2>&1 || { [ -f "${PIDFILE}" ] && kill -0 "$(cat "${PIDFILE}")" 2>/dev/null; }; then
+if pidof verso >/dev/null 2>&1 || launcher_alive "$(cat "${PIDFILE}" 2>/dev/null)"; then
     log "Verso is already running"
     exit 0
 fi
@@ -526,12 +541,24 @@ install_update() {
         rm -rf "${STAGED}"
         return 1
     fi
+    # Every staged file must be there before anything moves: the moves take
+    # a missing one for moved already. A power loss soon after staging can
+    # lose files whose folders weren't written out yet.
+    while IFS="${TAB}" read -r op a b; do
+        case "${op}" in install | replace) ;; *) continue ;; esac
+        if [ ! -f "${ROOT}/${a}" ]; then
+            log "the staged update is missing ${a}; removing it"
+            rm -rf "${STAGED}"
+            return 1
+        fi
+    done <"${STAGED}/plan.txt"
     log "installing Verso $(plan_value version "${STAGED}/plan.txt")"
     mark_log
-    # The files kept from the update before go now. Until the journal
-    # exists nothing has moved, so a power loss here just starts over.
+    # The files kept from the update before go now (left over, they would
+    # pass for this update's old files). Until the journal exists nothing
+    # has moved, so a power loss here just starts over.
     rm -rf "${PREVIOUS}" "${ROLLBACK}" "${ROLLBACK}.new" "${TRIAL}"
-    if ! { mkdir -p "${PREVIOUS}" && cp "${STAGED}/plan.txt" "${PREVIOUS}/plan.txt" && sync &&
+    if ! { [ ! -e "${PREVIOUS}" ] && mkdir -p "${PREVIOUS}" && cp "${STAGED}/plan.txt" "${PREVIOUS}/plan.txt" && sync &&
         set_journal install; }; then
         log "couldn't begin installing the update"
         rm -rf "${PREVIOUS}"
@@ -548,11 +575,19 @@ finish_install() {
         return
     fi
     sync
-    # On trial until it has started (see run_verso).
-    write_file "${TRIAL}" 0 &&
-        rm -rf "${STAGED}" &&
-        end_journal &&
-        log "installed Verso $(plan_value version "${PREVIOUS}/plan.txt")"
+    # On trial until it has started (see run_verso); a version that can't be
+    # on trial isn't run.
+    if ! write_file "${TRIAL}" 0; then
+        log "couldn't put the update on trial; going back"
+        go_back install ""
+        return
+    fi
+    # Past this point the update is in: nothing left may hold the journal
+    # (and every launch with it). A staged folder left behind is refused
+    # by the check above.
+    rm -rf "${STAGED}" 2>>"${LOG}" || log "couldn't remove the staged update's folder"
+    end_journal
+    log "installed Verso $(plan_value version "${PREVIOUS}/plan.txt")"
 }
 
 # go_back REASON STATUS: moves the previous files back, notes why in
@@ -592,7 +627,13 @@ finish_cleanup() {
     if [ -f "${ROLLBACK}.new" ]; then
         mv -f "${ROLLBACK}.new" "${ROLLBACK}"
     fi
-    rm -rf "${PREVIOUS}" "${STAGED}" "${TRIAL}" && end_journal && log "went back"
+    # The old files are back. Only the trial and the plan must go, or a
+    # later launch would go back again; the rest isn't worth holding the
+    # journal (and every launch) for.
+    rm -rf "${TRIAL}" "${TRIAL}.tmp" "${PREVIOUS}/plan.txt" || return 1
+    rm -rf "${PREVIOUS}" "${STAGED}" 2>>"${LOG}" || log "couldn't remove all of the update's files"
+    end_journal
+    log "went back"
 }
 
 # rollback_note REASON STATUS FROM TO: rollback.json, with the end of the
@@ -841,6 +882,19 @@ save_screen() {
     fi
 }
 
+# Shows lines of text on the paused screen with Amazon's eips, for
+# REFUSAL_WAIT seconds, when Verso can't.
+show_message() {
+    command -v eips >/dev/null 2>&1 || return 0
+    eips -c >/dev/null 2>&1
+    row=4
+    for line in "$@"; do
+        eips 3 "${row}" "${line}" >/dev/null 2>&1
+        row=$((row + 2))
+    done
+    sleep "${REFUSAL_WAIT}"
+}
+
 # The app Amazon's UI had in front. Its id only: nothing after it.
 log_active_app() {
     app="$(lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null)"
@@ -909,9 +963,14 @@ killall -STOP JunoStatusBarDriver 2>/dev/null  # the clock has its own process o
 VOLUMD_STOPPED=yes
 killall -STOP volumd 2>/dev/null  # USB: keeps /mnt/us mounted if a cable is plugged in
 
-# Update files move only while USB can't take the storage away.
+# Update files move only while USB can't take the storage away. Each launch
+# tries to finish the job again; until one does, the files may be half one
+# version and half the other, so Verso doesn't start, and the screen says why.
 if ! prepare; then
     log "the files of an update are in an unfinished state; not starting Verso"
+    save_report
+    show_message "Verso couldn't finish switching" "versions, so it can't start." \
+        "Free some space or restart the" "Kindle and try again, or install" "Verso again from its zip or KPM" "package."
     exit 1
 fi
 

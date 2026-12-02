@@ -158,12 +158,16 @@ impl Staged {
 
     /// Writes the new `installed.json`, the plan and last `staged.json`
     /// into `dir`, durably: each a temporary file, synced, then renamed
-    /// into place. Every staged file must be synced first.
+    /// into place, and `dir` synced before `staged.json` and after. Every
+    /// staged file and folder must be synced first (`unpack` does).
     pub fn write(&self, dir: &Path) -> io::Result<()> {
         let mut installed = serde_json::to_vec_pretty(&self.installed).map_err(io::Error::other)?;
         installed.push(b'\n');
         write_synced(dir, STAGED_INSTALLED, &installed)?;
         write_synced(dir, PLAN_FILE, self.plan_text().as_bytes())?;
+        // The component folders and the files above are in before
+        // staged.json says the update is complete.
+        sync_dir(dir)?;
         let mut json = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
         json.push(b'\n');
         write_synced(dir, STAGED_FILE, &json)?;
@@ -254,6 +258,9 @@ pub fn unpack(
     fs::create_dir(dest).map_err(StageError::Io)?;
     let expected: BTreeMap<&str, &crate::FileEntry> = component.files.iter().map(|f| (f.path.as_str(), f)).collect();
     let mut seen = BTreeSet::new();
+    // Every folder made here; each is synced once its files are in, or a
+    // power loss could lose files the launcher would then miss.
+    let mut dirs = BTreeSet::from([dest.to_path_buf()]);
     let mut buf = vec![0; 64 * 1024];
     let mut tar = tar::Archive::new(GzDecoder::new(archive));
     for entry in tar.entries().map_err(corrupt)? {
@@ -284,6 +291,7 @@ pub fn unpack(
         let target = dest.join(&file.path);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(StageError::Io)?;
+            dirs.extend(parent.ancestors().take_while(|d| d.starts_with(dest)).map(Path::to_path_buf));
         }
         let mut out = OpenOptions::new().write(true).create_new(true).open(&target).map_err(StageError::Io)?;
         let mut hasher = Sha256::new();
@@ -312,6 +320,9 @@ pub fn unpack(
     }
     if let Some(missing) = component.files.iter().find(|f| !seen.contains(&f.path)) {
         return Err(damaged(format!("{:?} is missing", missing.path)));
+    }
+    for dir in &dirs {
+        sync_dir(dir).map_err(StageError::Io)?;
     }
     Ok(())
 }

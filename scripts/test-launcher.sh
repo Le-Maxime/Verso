@@ -1024,6 +1024,45 @@ runs_are "0.2.0"
 installed_is 2
 no_update_state
 
+begin "a staged update with a file missing isn't installed"
+# A power loss after staging lost a file whose folder wasn't synced.
+fresh
+stage_v2
+rm "${U}/staged/crengine-data/hyph"
+launch
+runs_are "0.1.0"
+installed_is 1
+no_update_state
+absent "${U}/previous"
+grep -q "the staged update is missing" "${R}/verso/verso.log" || fail "no 'missing' line in the log"
+
+begin "an update that can't go on trial is undone"
+fresh
+echo stage >"${W}/queue-0.1.0"
+mkdir -p "${U}/trial.tmp" # writing the trial fails
+launch
+runs_are "0.1.0 0.1.0"
+installed_is 1
+no_update_state
+absent "${U}/previous" "${U}/trial.tmp"
+rollback_says '"reason":"install"' '"from":"0.2.0"'
+
+begin "stale launcher lock and PID file"
+# A killed launcher's PID, now some other process's, and a recovery folder
+# left by a launcher killed while it cleaned up.
+fresh
+sleep 30 &
+other=$!
+echo "${other}" >"${W}/tmp/verso-launcher.lock"
+echo "${other}" >"${W}/tmp/verso-launcher.pid"
+mkdir "${W}/tmp/verso-launcher.lock.recovery"
+touch -t 202001010000 "${W}/tmp/verso-launcher.lock.recovery"
+launch
+kill "${other}" 2>/dev/null
+wait "${other}" 2>/dev/null
+runs_are "0.1.0"
+absent "${W}/tmp/verso-launcher.lock" "${W}/tmp/verso-launcher.lock.recovery" "${W}/tmp/verso-launcher.pid"
+
 begin "crash before the marker"
 fresh
 echo stage >"${W}/queue-0.1.0"
@@ -1261,6 +1300,30 @@ if [ "$(id -u)" != 0 ]; then
     no_update_state
     absent "${U}/previous"
     rollback_says '"reason":"install"' '"from":"0.2.0"'
+
+    begin "going back fails: Verso doesn't start until it can"
+    fresh
+    echo stage >"${W}/queue-0.1.0"
+    launch
+    installed_is 2
+    : >"${W}/runs"
+    : >"${W}/calls"
+    : >"${U}/journal-rollback" # going back was under way
+    chmod 555 "${R}/extensions/verso"
+    launch
+    runs_are ""
+    present "${U}/journal-rollback"
+    grep -q "^eips 3 4 Verso couldn't finish" "${W}/calls" || fail "the screen didn't say why"
+    ls "${R}/verso/reports/"*report* >/dev/null 2>&1 || fail "no problem report"
+    ui_restored_once
+    chmod 755 "${R}/extensions/verso"
+    : >"${W}/calls"
+    launch
+    runs_are "0.1.0"
+    installed_is 1
+    no_update_state
+    absent "${U}/previous"
+    grep -q "^eips" "${W}/calls" && fail "the message came up again"
 else
     echo "    (skipping permission failure cases: root ignores folder permissions)"
 fi
