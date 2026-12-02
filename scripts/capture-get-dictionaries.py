@@ -63,12 +63,74 @@ def scene(name, steps=(), books=(('de', 2), ('fr', 1)), installed=()):
     sim.run(OUT / f'{name}.png', steps, data, library, device=DEVICE, screen='get-dictionaries', env=env)
 
 
+def lookup_scene(name, language, title, body, dict_name, words, press):
+    """Opens a one-book library, long-presses a word, and captures the lookup card."""
+    folder = OUT / 'state' / name
+    shutil.rmtree(folder, ignore_errors=True)
+    library = folder / 'books'
+    sim.epub(library / f'{name}.epub', title, language=language, body=body)
+    files = {
+        'dictionaries.json': {'sets': [
+            {'id': 'default', 'name': 'Default', 'languages': [],
+             'dictionaries': [{'id': f'{dict_name}/test.ifo', 'disabled': False}]}]},
+        'dictionary-folders.json': {'version': 1, 'folders': []},
+    }
+    data = sim.state(folder / 'data', library, {'footer': False}, files)
+    sim.dictionary(data, dict_name, words)
+    s = sim.Screen(*sim.DEVICES[DEVICE])
+    steps = [*s.open_book(), *s.long_press(*press), '--settle']
+    sim.run(OUT / f'{name}.png', steps, data, library, device=DEVICE, screen='home')
+
+
+def mixed_library_scene():
+    """Library in List view with titles across Latin, Arabic, CJK, Hebrew, Indic and Scripts pack."""
+    folder = OUT / 'state' / 'mixed-library'
+    shutil.rmtree(folder, ignore_errors=True)
+    library = folder / 'books'
+    titles = [
+        ('en', 'A Map of Quiet Rivers', 'Tobias Wren'),
+        ('ar', 'كتاب القراءة واللغة', 'كاتب عربي'),
+        ('ja', '日本語の読書と文学', '夏目漱石'),
+        ('ko', '한국어 문학과 독서', '윤동주'),
+        ('zh', '中文小说与阅读', '鲁迅'),
+        ('he', 'ספר קריאה ושפה', 'סופר עברי'),
+        ('hi', 'हिन्दी साहित्य और भाषा', 'लेखक'),
+        ('th', 'หนังสือภาษาไทย', 'นักเขียน'),
+        ('hy', 'Հայերեն գրականություն', 'Հեղինակ'),
+        ('ka', 'ქართული ლიტერატურა', 'ავტორი'),
+    ]
+    for i, (lang, title, author) in enumerate(titles):
+        sim.epub(library / f'{i:02d}-{lang}.epub', title, author, language=lang)
+    data = sim.state(folder / 'data', library, {'library_view': 'list'})
+    steps = [*sim.tap(sim.library_card_center((W, H), DPI)), '--settle']
+    sim.run(OUT / 'portrait-library-mixed-scripts.png', steps, data, library, device=DEVICE, screen='home')
+
+
 def main():
     mine = [('fr-en-wiktionary', True), ('en-wordnet', False)]
     scene('portrait-page', installed=mine)
     scene('portrait-search', [*FIELD, '--text', 'deutsch', '--edit', 'submit'], installed=mine)
     scene('portrait-large-sheet', row(1), books=(('en', 3),))
     scene('portrait-installing', [*row(2), *SHEET_RIGHT, '--settle', '--settle'], installed=mine)
+    lookup_scene(
+        'portrait-lookup-arabic',
+        'ar',
+        'كتاب القراءة',
+        '<p>كتاب القراءة واللغة العربية في المكتبة.</p>',
+        'Arabic-English',
+        [('كتاب', '<ar><k>كتاب</k><def><i>noun</i> — كِتَاب (kitāb)\n1. book; written work, volume.\n2. letter, document.\n<ex>قرأتُ كتاباً جميلاً في المساء.</ex></def></ar>')],
+        (mm(11), mm(6)),
+    )
+    lookup_scene(
+        'portrait-lookup-japanese',
+        'ja',
+        '日本語の読書',
+        '<p>辞書 読書 日本語 文学</p>',
+        'Japanese-English',
+        [('辞書', '<ar><k>辞書</k><def><i>noun</i> — じしょ (jisho)\n1. dictionary; lexicon.\n2. reference book listing words and their meanings.\n<ex>日本語の辞書で言葉の意味を調べる。</ex></def></ar>')],
+        (mm(11), mm(6)),
+    )
+    mixed_library_scene()
     for extra in OUT.glob('*-library.png'):
         extra.unlink()
     print(OUT)

@@ -1253,6 +1253,22 @@ unsigned int verso_cre_font_list_hash(void) {
     GUARD(0, { return fontMan->GetFontListHash(-1); })
 }
 
+int verso_cre_set_fallback_font_faces(const char *faces) {
+    GUARD(-1, { return fontMan->SetFallbackFontFaces(lString8(faces ? faces : "")) ? 0 : -1; })
+}
+
+int verso_cre_get_fallback_font_faces(char *buf, int len) {
+    GUARD(-1, {
+        lString8 text = fontMan->GetFallbackFontFaces();
+        if (buf && len > 0) {
+            int n = std::min(text.length(), len - 1);
+            memcpy(buf, text.c_str(), n);
+            buf[n] = 0;
+        }
+        return text.length();
+    })
+}
+
 static lString8 first_monospace_face() {
     lString32Collection faces;
     fontMan->getFaceList(faces);

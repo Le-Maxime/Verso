@@ -104,6 +104,8 @@ fn device() -> DevicePaths {
         cache: std::env::temp_dir().join("verso-cache"),
         font_dirs: vec![
             repo.join("assets/fonts"),
+            repo.join("assets/fonts/sim-scripts"),
+            repo.join("assets/font-packs/scripts"),
             "/usr/share/fonts/liberation-serif-fonts".into(),
             "/usr/share/fonts/liberation-mono-fonts".into(),
         ],

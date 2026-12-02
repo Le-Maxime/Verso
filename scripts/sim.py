@@ -206,7 +206,7 @@ def books(folder, *fixtures):
     return folder
 
 
-def epub(path, title, author='Verso', series=None, index=None, subjects=(), chars=0, language='en'):
+def epub(path, title, author='Verso', series=None, index=None, subjects=(), chars=0, language='en', body=None):
     """A small original text-only EPUB with the given metadata (Calibre's
     series fields when `series` is set, a dc:subject for each of `subjects`),
     padded to about `chars` characters of text for its length."""
@@ -220,6 +220,7 @@ def epub(path, title, author='Verso', series=None, index=None, subjects=(), char
         meta += f'<meta name="calibre:series" content="{escape(series)}"/>'
         if index is not None:
             meta += f'<meta name="calibre:series_index" content="{index}"/>'
+    content = body if body is not None else f'<h1>{escape(title)}</h1><p>An original little book for captures.</p>'
     entries = {
         'mimetype': b'application/epub+zip',
         'META-INF/container.xml': b'<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
@@ -231,8 +232,7 @@ def epub(path, title, author='Verso', series=None, index=None, subjects=(), char
                          f'<manifest><item id="text" href="text.xhtml" media-type="application/xhtml+xml"/></manifest>'
                          f'<spine><itemref idref="text"/></spine></package>').encode(),
         'OPS/text.xhtml': (f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>{escape(title)}</title></head>'
-                           f'<body><h1>{escape(title)}</h1><p>An original little book for captures.</p>'
-                           f'{_padding(chars)}</body></html>')
+                           f'<body>{content}{_padding(chars)}</body></html>')
         .encode(),
     }
     with ZipFile(path, 'w') as archive:

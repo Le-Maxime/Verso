@@ -6,8 +6,9 @@
 //! letters and marks both lack. Laid-out text is cached, so redrawing a whole
 //! screen every frame stays cheap.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use cosmic_text::{
@@ -19,6 +20,7 @@ use unicode_script::Script;
 use super::Canvas;
 use crate::geom::Rect;
 
+mod scripts;
 pub mod styled;
 
 const INTER_REGULAR: &[u8] = include_bytes!("../../../../assets/fonts/Inter-Regular.ttf");
@@ -44,8 +46,8 @@ impl Fallback for InterFirst {
         &[]
     }
 
-    fn script_fallback(&self, _: Script, _: &str) -> &[&'static str] {
-        &[]
+    fn script_fallback(&self, script: Script, locale: &str) -> &[&'static str] {
+        scripts::fallback_families(script, locale)
     }
 }
 
@@ -164,6 +166,9 @@ struct Layout {
 pub struct TextRenderer {
     fonts: FontSystem,
     book_families: Vec<String>,
+    script_dirs: Vec<PathBuf>,
+    attempted_scripts: HashSet<Script>,
+    loaded_script_files: HashSet<PathBuf>,
     glyphs: SwashCache,
     layouts: HashMap<u64, Layout>,
     /// The generation before `layouts` (`CACHE_LIMIT`).
@@ -172,6 +177,11 @@ pub struct TextRenderer {
 
 impl TextRenderer {
     pub fn new() -> Self {
+        Self::with_script_dirs(scripts::default_dirs())
+    }
+
+    /// Creates a renderer that loads on-demand script fonts from `script_dirs`.
+    pub fn with_script_dirs(script_dirs: Vec<PathBuf>) -> Self {
         let mut db = fontdb::Database::new();
         for data in [
             INTER_REGULAR,
@@ -189,10 +199,23 @@ impl TextRenderer {
         Self {
             fonts: FontSystem::new_with_locale_and_db_and_fallback("en-US".into(), db, InterFirst),
             book_families: Vec::new(),
+            script_dirs,
+            attempted_scripts: HashSet::new(),
+            loaded_script_files: HashSet::new(),
             glyphs: SwashCache::new(),
             layouts: HashMap::new(),
             older: HashMap::new(),
         }
+    }
+
+    fn ensure_scripts(&mut self, text: &str) {
+        scripts::ensure_for_text(
+            text,
+            &self.script_dirs,
+            &mut self.attempted_scripts,
+            &mut self.loaded_script_files,
+            &mut self.fonts,
+        );
     }
 
     /// Load a selected font locally, without copying any Kindle font off the device.
@@ -420,6 +443,7 @@ impl TextRenderer {
     }
 
     fn shape(&mut self, text: &str, style: TextStyle, width: Option<f32>, max_lines: usize, align: HAlign) -> Buffer {
+        self.ensure_scripts(text);
         let metrics = Metrics::new(style.size, style.line_height());
         let mut buffer = Buffer::new(&mut self.fonts, metrics);
         buffer.set_size(width, None);
@@ -655,5 +679,44 @@ mod tests {
         let (top, bottom) = (rows[0] as i32, *rows.last().unwrap() as i32);
         let centre = (top + bottom) / 2;
         assert!((centre - 60).abs() <= 2, "capitals span {top}..{bottom}");
+    }
+
+    #[test]
+    fn script_fallback_loads_only_when_used_and_picks_each_scripts_face() {
+        let dirs =
+            vec![scripts::repo_path("assets/fonts/sim-scripts"), scripts::repo_path("assets/font-packs/scripts")];
+        // Latin, Cyrillic and Greek load no external script fonts.
+        let mut lazy = TextRenderer::with_script_dirs(dirs.clone());
+        let _ = lazy.measure("Hello, Привет, Ελληνικά!", STYLE, None);
+        assert!(lazy.loaded_script_files.is_empty(), "Latin/Cyrillic/Greek loaded {:?}", lazy.loaded_script_files);
+
+        // Shaping one script loads only that script's file(s).
+        let _ = lazy.measure("العربية", STYLE, None);
+        assert_eq!(lazy.loaded_script_files.len(), 1, "loaded {:?}", lazy.loaded_script_files);
+        assert!(
+            lazy.loaded_script_files.iter().all(|p| p.file_name().unwrap() == "NotoNaskh-Regular.ttf"),
+            "unexpected files {:?}",
+            lazy.loaded_script_files
+        );
+
+        // Every supported script picks one of its configured fallback faces with real glyphs.
+        let mut all = TextRenderer::with_script_dirs(dirs);
+        for &(script, sample) in scripts::supported_scripts() {
+            let buffer = all.shape(sample, STYLE, None, 0, HAlign::Left);
+            let expected = scripts::fallback_families(script, "en-US");
+            let mut families = Vec::new();
+            for run in buffer.layout_runs() {
+                for glyph in run.glyphs {
+                    assert_ne!(glyph.glyph_id, 0, "{script:?} ({sample}) shaped missing glyph");
+                    let face = all.fonts.db().face(glyph.font_id).expect("shaped face in db");
+                    families.push(face.families[0].0.clone());
+                }
+            }
+            assert!(!families.is_empty(), "{script:?} ({sample}) produced no glyphs");
+            assert!(
+                families.iter().all(|f| expected.contains(&f.as_str())),
+                "{script:?} ({sample}) used {families:?}, expected one of {expected:?}"
+            );
+        }
     }
 }

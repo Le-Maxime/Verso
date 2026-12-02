@@ -287,7 +287,7 @@ pub struct MoreFonts {
 impl MoreFonts {
     /// From the offered modules (`Updates::offers`); None without a font pack.
     pub fn new(offers: &[Module]) -> Option<Self> {
-        let packs: Vec<_> = offers.iter().filter(|m| m.has_fonts()).collect();
+        let packs: Vec<_> = offers.iter().filter(|m| m.has_fonts() && m.id != "fonts-scripts").collect();
         if packs.is_empty() {
             return None;
         }

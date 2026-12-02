@@ -119,6 +119,8 @@ unsafe extern "C" {
     pub fn verso_cre_describe_font(path: *const c_char, buf: *mut c_char, len: c_int) -> c_int;
     pub fn verso_cre_register_font_faces(path: *const c_char, description: *const c_char) -> c_int;
     pub fn verso_cre_font_list_hash() -> std::os::raw::c_uint;
+    pub fn verso_cre_set_fallback_font_faces(faces: *const c_char) -> c_int;
+    pub fn verso_cre_get_fallback_font_faces(buf: *mut c_char, len: c_int) -> c_int;
 
     pub fn verso_cre_new(width: c_int, height: c_int, dpi: c_int) -> *mut VersoCreDoc;
     pub fn verso_cre_set_shaping(doc: *mut VersoCreDoc, mode: c_int);
@@ -702,5 +704,46 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_font_in_scripts_pack_registers_and_fallback_updates_font_hash() {
+        let _guard = CRE_LOCK.lock().unwrap();
+        init_cre();
+
+        let pack_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/font-packs/scripts");
+        let mut font_files: Vec<_> = std::fs::read_dir(&pack_dir)
+            .expect("assets/font-packs/scripts exists")
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                matches!(
+                    p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(),
+                    Some("ttf" | "otf")
+                )
+            })
+            .collect();
+        font_files.sort();
+        assert_eq!(font_files.len(), 18, "expected 9 scripts × Regular/Bold in scripts pack");
+
+        for path in &font_files {
+            let c = CString::new(path.to_str().unwrap()).unwrap();
+            assert_eq!(
+                unsafe { verso_cre_register_font(c.as_ptr()) },
+                0,
+                "scripts pack font failed to register: {}",
+                path.display()
+            );
+        }
+
+        // Setting fallback faces updates GetFallbackFontFaces and changes GetFontListHash.
+        let hash_before = unsafe { verso_cre_font_list_hash() };
+        let faces = CString::new("Noto Serif Thai|Padauk").unwrap();
+        assert_eq!(unsafe { verso_cre_set_fallback_font_faces(faces.as_ptr()) }, 0);
+        let mut buf = vec![0u8; 256];
+        let n = unsafe { verso_cre_get_fallback_font_faces(buf.as_mut_ptr().cast(), buf.len() as c_int) };
+        assert!(n > 0);
+        assert_eq!(&buf[..n as usize], b"Noto Serif Thai|Padauk");
+        let hash_after = unsafe { verso_cre_font_list_hash() };
+        assert_ne!(hash_before, hash_after, "fallback list must fold into font list hash");
     }
 }

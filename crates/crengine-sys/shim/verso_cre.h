@@ -130,6 +130,11 @@ int verso_cre_describe_font(const char *path, char *buf, int len);
 int verso_cre_register_font_faces(const char *path, const char *description);
 /* Hash of every registered font; part of each cached layout's key. */
 unsigned int verso_cre_font_list_hash(void);
+/* Pipe-separated fallback face names for missing glyphs. Returns 0 if at
+   least one face was registered and applied, -1 otherwise. */
+int verso_cre_set_fallback_font_faces(const char *faces);
+/* Current pipe-separated fallback face string (copied into buf). */
+int verso_cre_get_fallback_font_faces(char *buf, int len);
 
 /* A document view of `width` x `height` pixels. NULL on failure. */
 VersoCreDoc *verso_cre_new(int width, int height, int dpi);

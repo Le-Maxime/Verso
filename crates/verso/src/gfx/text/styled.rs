@@ -397,6 +397,7 @@ impl TextRenderer {
     }
 
     fn shape_styled(&mut self, paragraph: &StyledParagraph, width: f32) -> ParagraphLayout {
+        self.ensure_scripts(&paragraph.text);
         let base = paragraph.base;
         let family = match base.family {
             Family::Book(i) => self.book_families.get(i as usize).map(String::as_str).unwrap_or("Literata"),

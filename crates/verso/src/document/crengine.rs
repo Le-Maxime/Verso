@@ -1,5 +1,7 @@
 //! `Document` on top of crengine (via crengine-sys).
 
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
 use std::path::Path;
@@ -146,6 +148,69 @@ extern "C" fn log_message(message: *const c_char) {
 pub struct CreEngine {
     paths: Paths,
     dpi: u32,
+    available_faces: HashSet<String>,
+    fallback: RefCell<String>,
+}
+
+/// Pipe-separated fallback faces for `language`, keeping only faces registered
+/// in `available`. Han picks by book language: Japanese → TBMincho, traditional
+/// Chinese → STSongTC, else STBShusong (with simulator Noto CJK fallbacks).
+pub(crate) fn fallback_faces_for(available: &HashSet<String>, language: &str) -> String {
+    let lang = language.trim().to_ascii_lowercase().replace('_', "-");
+    let han: &[&str] = if lang == "ja" || lang.starts_with("ja-") {
+        &["TBMincho", "TBGothic", "Noto Serif CJK JP", "Noto Sans CJK JP"]
+    } else if lang.contains("hant")
+        || lang == "zh-tw"
+        || lang.starts_with("zh-tw-")
+        || lang == "zh-hk"
+        || lang.starts_with("zh-hk-")
+        || lang == "zh-mo"
+        || lang.starts_with("zh-mo-")
+    {
+        &["STSongTC", "STHeitiTC", "Noto Serif CJK TC", "Noto Sans CJK TC"]
+    } else {
+        &["STBShusong", "STHeiti", "Noto Serif CJK SC", "Noto Sans CJK SC"]
+    };
+
+    // Other scripts in preference order (first available face per group).
+    let groups: &[&[&str]] = &[
+        han,
+        // Remaining CJK (e.g. Kana in a non-Japanese book, or other Han if primary absent).
+        &["TBMincho", "TBGothic", "Noto Serif CJK JP", "Noto Sans CJK JP"],
+        &["STBShusong", "STHeiti", "Noto Serif CJK SC", "Noto Sans CJK SC"],
+        &["STSongTC", "STHeitiTC", "Noto Serif CJK TC", "Noto Sans CJK TC"],
+        &["NotoSerifKR", "NotoSansKR", "Noto Sans CJK KR"],
+        // Kindle built-in non-CJK scripts.
+        &["Noto Naskh Arabic", "Noto Naskh Arabic UI"],
+        &["Noto Sans Hebrew", "Noto Sans Hebrew Light", "Noto Serif Hebrew"],
+        &["Noto Sans Devanagari"],
+        &["Noto Sans Bengali"],
+        &["Noto Sans Gujarati"],
+        &["Noto Sans Kannada"],
+        &["Noto Sans Malayalam", "RIT Meera New"],
+        &["Noto Sans Tamil"],
+        &["Noto Sans Telugu"],
+        // Optional `fonts-scripts` pack (`verso/fonts/scripts/`).
+        &["Noto Serif Thai"],
+        &["Noto Serif Armenian"],
+        &["Noto Serif Georgian"],
+        &["Noto Serif Khmer"],
+        &["Padauk"],
+        &["Noto Serif Ethiopic"],
+        &["Noto Serif Sinhala"],
+        &["Noto Serif Gurmukhi"],
+        &["Noto Serif Oriya"],
+    ];
+
+    let mut chosen: Vec<&str> = Vec::new();
+    for group in groups {
+        if let Some(&face) = group.iter().find(|&&f| available.contains(f))
+            && !chosen.contains(&face)
+        {
+            chosen.push(face);
+        }
+    }
+    chosen.join("|")
 }
 
 impl CreEngine {
@@ -170,13 +235,30 @@ impl CreEngine {
         if fonts == 0 {
             bail!("no fonts found in {:?}", paths.font_dirs);
         }
+        let engine = Self { paths, dpi, available_faces: HashSet::new(), fallback: RefCell::new(String::new()) };
+        let available_faces: HashSet<String> = engine.fonts().into_iter().map(|f| f.name).collect();
+        let engine = Self { available_faces, ..engine };
+        engine.apply_fallback("");
         log::info!(
             "crengine ready: {fonts} fonts registered ({listed} from the font list) in {:?}, total {:?}, font hash {:08x}",
             fonts_started.elapsed(),
             started.elapsed(),
             unsafe { sys::verso_cre_font_list_hash() }
         );
-        Ok(Self { paths, dpi })
+        Ok(engine)
+    }
+
+    fn apply_fallback(&self, language: &str) {
+        let next = fallback_faces_for(&self.available_faces, language);
+        if next.is_empty() || *self.fallback.borrow() == next {
+            return;
+        }
+        if let Ok(c) = CString::new(next.as_str()) {
+            let rc = unsafe { sys::verso_cre_set_fallback_font_faces(c.as_ptr()) };
+            if rc == 0 {
+                *self.fallback.borrow_mut() = next;
+            }
+        }
     }
 
     /// The hash of every registered font, part of each cached layout's key.
@@ -282,6 +364,7 @@ impl CreEngine {
         if loaded != 0 {
             bail!("could not open {}", path.display());
         }
+        self.apply_fallback(&doc.metadata().language);
         doc.stats.load_ms = t.elapsed().as_millis() as u32;
         let (t, parsed_cpu) = (Instant::now(), crate::perf::thread_cpu());
         unsafe { sys::verso_cre_render(raw) };
@@ -894,5 +977,47 @@ impl CreDocument {
             sys::verso_cre_annotation_page(self.raw, page as c_int, ids.as_mut_ptr(), n);
         }
         ids.into_iter().map(|i| i as usize).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn han_fallback_follows_book_language() {
+        let kindle: HashSet<String> =
+            ["STBShusong", "STSongTC", "TBMincho", "NotoSerifKR", "Noto Naskh Arabic", "Noto Serif Thai", "Padauk"]
+                .into_iter()
+                .map(String::from)
+                .collect();
+
+        let first = |lang: &str| fallback_faces_for(&kindle, lang).split('|').next().unwrap_or("").to_string();
+        assert_eq!(first("ja"), "TBMincho");
+        assert_eq!(first("ja-JP"), "TBMincho");
+        assert_eq!(first("zh-Hant"), "STSongTC");
+        assert_eq!(first("zh-TW"), "STSongTC");
+        assert_eq!(first("zh-HK"), "STSongTC");
+        assert_eq!(first("zh-Hans"), "STBShusong");
+        assert_eq!(first("zh"), "STBShusong");
+        assert_eq!(first("en"), "STBShusong");
+        assert_eq!(first(""), "STBShusong");
+
+        // Unregistered faces are omitted; registered ones appear once.
+        let joined = fallback_faces_for(&kindle, "ja");
+        let list: Vec<_> = joined.split('|').collect();
+        assert!(list.contains(&"Noto Naskh Arabic"));
+        assert!(list.contains(&"Noto Serif Thai"));
+        assert!(list.contains(&"Padauk"));
+        assert!(!list.contains(&"Noto Sans Hebrew"));
+        let unique: HashSet<_> = list.iter().copied().collect();
+        assert_eq!(unique.len(), list.len());
+
+        // Simulator Noto CJK faces follow the same language rules.
+        let sim: HashSet<String> =
+            ["Noto Sans CJK SC", "Noto Sans CJK TC", "Noto Sans CJK JP"].into_iter().map(String::from).collect();
+        assert_eq!(fallback_faces_for(&sim, "ja").split('|').next(), Some("Noto Sans CJK JP"));
+        assert_eq!(fallback_faces_for(&sim, "zh-Hant").split('|').next(), Some("Noto Sans CJK TC"));
+        assert_eq!(fallback_faces_for(&sim, "en").split('|').next(), Some("Noto Sans CJK SC"));
     }
 }
