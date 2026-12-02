@@ -1,0 +1,53 @@
+Twenty-first closed beta of Verso.
+
+## New
+- Verso now opens PDFs and CBZ/CBT comics. They appear in your library, can be
+  sent over Wi-Fi transfer, and keep their place and KOReader progress. PDFs
+  have Contents, Search and page Bookmarks. Reader Menu → Aa opens Page view
+  for them. There is no text selection or dictionary lookup in PDFs yet.
+- Pictures: hold a diagram, illustration or SVG on a page to open it full
+  screen. Blank margins are trimmed (tap Trim to bring them back), Rotate
+  turns it, − and + zoom up to 4x, and dragging pans.
+- Get dictionaries: Settings → Dictionaries & translation → Get dictionaries
+  downloads free packs (Wiktionary, WordNet, Webster's 1913, Moby Thesaurus)
+  straight to the Kindle. Your books' languages come first and downloads
+  resume if interrupted.
+- Downloads now include Scripts fonts (Thai, Armenian, Georgian, Khmer,
+  Myanmar, Ethiopic, Sinhala, Gurmukhi and Odia) for the interface, lookups
+  and books. Where a download helps, Verso offers it: More fonts... at the end
+  of Text → Font, and Russian word forms in Settings → Dictionaries.
+- The reader's Text sheet, Font list and Page layout have a new look: Text
+  and Format are two tabs, the Font list shows the chosen font with a check,
+  and Page layout puts the bars, progress line and margins on one page. The
+  Reader Menu buttons and the choices and steppers in Settings are now
+  outlined pills.
+- A new Book page status bar item shows the publisher's page numbers when the
+  book has them. Notes and the Markdown export show them too.
+- Mark did not finish (in a book's menu, for books in progress) moves a book
+  to Browse by → Status → Did not finish and off Home. Your place is kept, and
+  a forward page turn resumes it. KOReader's abandoned books import this way.
+- Remove from Home now hides a book from Recent books as well as Continue
+  reading.
+
+## Fixed
+- Fixed pictures that sit alone in a paragraph being pushed right, or cut off
+  at the edge, when paragraphs were indented.
+- Fixed reading speed estimates being skewed by quickly flipping through
+  pages. Earlier skewed estimates are discarded.
+- Fixed Home showing Browse groups instead of Recent books after returning
+  from Browse by.
+- Editing a Markdown, PDF, comic or EPUB file in place over USB no longer
+  loses its position, progress or finished state.
+- Fixed highlights not showing after a relayout, and PDF search hits that
+  wrap onto a second line being counted as two.
+- Case-only renames, such as notes.txt to Notes.txt, now work in the Wi-Fi
+  transfer Files tab and for library folders.
+- Wi-Fi transfer: one device can no longer fill every connection or keep
+  guessing the code, and long uploads and deletes stop promptly when you
+  leave.
+- Updates are safer: an older release served again is refused, staged updates
+  are checked before installing, and a stuck update or stale lock no longer
+  blocks Verso from starting.
+- Many smaller fixes and robustness improvements across the reader, library,
+  dictionaries and reading stats, so fewer things can stall or lose your
+  place.
