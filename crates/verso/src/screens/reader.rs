@@ -504,6 +504,13 @@ impl Reader {
                 if generation == self.cache.generation =>
             {
                 self.metadata = metadata;
+                // Untitled books (common for PDFs) show their file name, as
+                // in the library, rather than the bars' "Book".
+                if self.metadata.title.trim().is_empty()
+                    && let Some(path) = &self.book_path
+                {
+                    self.metadata.title = file_title(path);
+                }
                 self.toc = toc;
                 self.pages = pages.max(1);
                 self.pdf = pdf;

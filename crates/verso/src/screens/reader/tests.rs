@@ -3627,3 +3627,24 @@ fn a_pdf_view_change_is_saved_and_lays_out_again_at_the_same_page_with_full() {
     remove_store("pdf-view-change");
 }
 
+#[test]
+fn an_untitled_book_is_named_by_its_file() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, _) = test_reader("untitled");
+    r.book_path = Some("/books/Field Notes.pdf".into());
+    let opened = |title: &str| Reply::Opened {
+        generation: 1,
+        metadata: Metadata { title: title.into(), ..Metadata::default() },
+        toc: vec![],
+        pages: 3,
+        current: 0,
+        part: 0,
+        lost: false,
+        pdf: None,
+    };
+    test_cx(&theme, |cx| r.receive(opened(""), cx));
+    assert_eq!(r.metadata.title, "Field Notes");
+    test_cx(&theme, |cx| r.receive(opened("A Quiet Test Book"), cx));
+    assert_eq!(r.metadata.title, "A Quiet Test Book");
+}
+
