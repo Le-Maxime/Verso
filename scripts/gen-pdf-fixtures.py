@@ -23,6 +23,8 @@ The text is original, generated from a word list; fonts are the standard 14
   --perf DIR: perf-text.pdf (a dense book page), perf-columns.pdf (a
   10-point two-column paper) and perf-scan.pdf (a 300 dpi bilevel scan), five
   pages each.
+  --perf DIR N: perf-text-N.pdf and perf-scan-N.pdf with N pages (the scan
+  cycles five distinct pages), for first-open and memory measurements.
 """
 import hashlib
 import math
@@ -481,9 +483,28 @@ def perf(out):
     book.finish(f"{out}/perf-scan.pdf")
 
 
+def perf_long(out, pages):
+    rng = random.Random(3)
+    book = Book()
+    for i in range(pages):
+        book.page(body_page(rng, LETTER, 72, 72, 72, 72, 11, number=i + 1))
+    book.finish(f"{out}/perf-text-{pages}.pdf")
+
+    dpi = 300
+    w, h = int(8.5 * dpi), int(11 * dpi)
+    scans = [scan(rng, w, h, dpi) for _ in range(5)]
+    book = Book()
+    for i in range(pages):
+        image_page(book, w, h, 1, scans[i % 5])
+    book.finish(f"{out}/perf-scan-{pages}.pdf")
+
+
 if __name__ == "__main__":
     here = os.path.dirname(os.path.abspath(__file__))
-    if len(sys.argv) == 3 and sys.argv[1] == "--perf":
+    if len(sys.argv) == 4 and sys.argv[1] == "--perf":
+        os.makedirs(sys.argv[2], exist_ok=True)
+        perf_long(sys.argv[2], int(sys.argv[3]))
+    elif len(sys.argv) == 3 and sys.argv[1] == "--perf":
         os.makedirs(sys.argv[2], exist_ok=True)
         perf(sys.argv[2])
     else:

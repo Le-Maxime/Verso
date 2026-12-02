@@ -164,8 +164,12 @@ the reading position and the `.sdr` folder.
 
 ## 3. Reading
 
-Verso reads **EPUB** (`.epub`, 2 and 3) and **Markdown** (`.md`, `.markdown`:
+Verso reads **EPUB** (`.epub`, 2 and 3), **PDF** (`.pdf`), **CBZ/CBT** comics (`.cbz`, `.cbt`) and **Markdown** (`.md`, `.markdown`:
 CommonMark with GFM tables, strikethrough, task lists and footnotes).
+
+- **PDFs and comics:** password-protected or unreadable files show a notice
+  instead of opening. PDFs support **Contents**, **Search** and page
+  **Bookmarks** (no text selection or dictionary lookup yet).
 
 - **Markdown frontmatter:** optional YAML at line 1: `title` (else the first
   `#` heading, then filename), `author`/`authors`, `lang`/`language`,
@@ -238,7 +242,7 @@ when Wi-Fi goes off.
 - **Reader Menu:** a top bar (back, title, **Bookmark ribbon**, **Search**,
   light, battery) and a bottom panel with progress, a jump slider with chapter
   buttons (`‹` / `›`), and **Contents** (paged, opening at the current chapter,
-  `•`), **Notes**, **Text** and **Layout**.
+  `•`), **Notes**, **Text** (or **Page view** for PDFs and comics) and **Layout**.
 - **Search in book:** streams matches with chapter, page and context; tapping
   one shows a bottom bar (Prev / Next / Results / Return / Close).
 - **Footnotes and links:** a footnote marker opens a paged **Note** sheet (with
@@ -273,6 +277,11 @@ Typography and layout are **global**, so books reopen instantly from cache.
     *Indent*, *Spaced*, or *Both*), **Alignment** (the book's, *Left* or
     *Justify*) and **Book styles** (off ignores the book's own CSS). Hold a
     side of a number to repeat.
+- **Page view** (Reader Menu → **Page view** for PDFs and comics, remembered per
+  book): **View** (*Page* fits the page, *Width* steps down in overlapping
+  screen-high parts, *Columns* steps down the left half then the right),
+  **Crop margins** (trims blank margins automatically) and **Contrast** (`-3`
+  to `+5`).
 - **Layout** (Reader Menu → **Layout**, a full-screen editor applied on close):
   - **Top bar** (default Off) and **Bottom bar** (default On: chapter title,
     page / total, percent): three tappable slots each (left, centre, right).

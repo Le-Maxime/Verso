@@ -18,6 +18,7 @@ Kindle hardware and firmware specifics live in [kindle-notes.md](kindle-notes.md
 | `crates/verso-wordforms` | Memory-mapped `.vwf` (`memmap2` + `fst`) form→lemma packs for dictionary base-form lookup, shared Unicode/Cyrillic key folding and the `vwf-build` OpenCorpora builder. |
 | `crates/fbink-sys` | Builds `third_party/FBInk` from source via `cc` with pre-generated ARM bindings (`kindle` feature only). |
 | `crates/crengine-sys` | Builds KOReader's crengine fork, its C/C++ dependencies (`third_party/`: FreeType, HarfBuzz, libunibreak, zlib, libpng, libjpeg-turbo, utf8proc, xxHash) and vendored extended LunaSVG purely via `cc` behind a small C shim (`shim/verso_cre.cpp`). Patches a copy of crengine at build time (`CRENGINE_FIXES` in `build.rs`) so `third_party/` stays unmodified. |
+| `crates/mupdf-sys` | Builds MuPDF (`third_party/mupdf`) with `cc` at `-Os` behind `shim/verso_mupdf.c` for PDFs and CBZ/CBT comics (with `libwebp` for WebP pages). |
 | `crates/hunspell-sys` | Builds `third_party/hunspell` via `cc` behind an exception-catching C++ shim for user-installed `.aff`/`.dic` stemming. |
 
 The release profile optimizes cold dependencies for size (`opt-level = "z"`)
@@ -100,9 +101,9 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 | Worker | Owner | Responsibility |
 | --- | --- | --- |
 | **Main UI thread** | Process | Owns `Platform`, `App`, `Canvas`, `FrameDiff`, `Screen` stack and `GestureDetector`. Never blocks on engine, disk scan or network I/O. |
-| `verso-book` | `document::thread::Worker` (`Rc`) | **Sole owner of `CreEngine` / `CreDocument`.** Registers fonts on `Command::Start`, opens books, lays out typography, renders pages + neighbor prefetch into a bounded `PixelPool` (≤4 buffers / 32 MiB), resolves TOC, links, selection, incremental search (60 ms slices) and annotations (a relayout keeps checked ones painted and only re-locates them), and calls `malloc_trim(0)` on book close. |
+| `verso-book` | `document::thread::Worker` (`Rc`) | **Sole owner of `CreEngine` / `CreDocument` and the open `PdfDocument` (whose MuPDF context and capped resource store live and die with it).** Registers fonts on `Command::Start`, opens books, lays out typography, renders pages + neighbor prefetch into a bounded `PixelPool` (≤4 buffers / 32 MiB), resolves TOC, links, selection, incremental search (60 ms slices) and annotations (a relayout keeps checked ones painted and only re-locates them), and calls `malloc_trim(0)` on book close. |
 | `verso --prelayout` | `document::prelayout::Runner` (child process) | Runs at idle (`nice 19`, `IOPRIO_CLASS_IDLE`, `PR_SET_PDEATHSIG(SIGKILL)`) to pre-populate crengine's `.cr3` cache for up to 8 likely-next books. Killed before any interactive book open, followed by `verso_cre_cache_reload()`. Never writes Verso JSON data. |
-| `verso-library` | Shared via `Weak` in `Store` | Incremental EPUB, PDF, comic and Markdown scanning, metadata/cover extraction, tile thumbnails, `library.json`/`home.json`/`opened.json` rebuilds, folder hierarchy and Browse by’s metadata groups (`library/groups.rs`, in each snapshot; the screen builds only Status, from reading states), sleep pictures (prepared once each, so sleep never decodes a photo) and off-thread Home/Library warm-up. Pauses while reading or during Wi-Fi transfer. |
+| `verso-library` | Shared via `Weak` in `Store` | Incremental EPUB, PDF, comic and Markdown scanning, metadata/cover extraction (short-lived MuPDF contexts for PDFs/comics, dropped before returning; upload checks and language detection do the same), tile thumbnails, `library.json`/`home.json`/`opened.json` rebuilds, folder hierarchy and Browse by’s metadata groups (`library/groups.rs`, in each snapshot; the screen builds only Status, from reading states), sleep pictures (prepared once each, so sleep never decodes a photo) and off-thread Home/Library warm-up. Pauses while reading or during Wi-Fi transfer. |
 | `verso-thumb` | `screens::books::Thumbnails` | Decodes cached cover PNGs (bounded cache: 6 MiB `Gray8`, 18 MiB `Color32`) and prefetches visible/nearby library pages and Home covers. |
 | `verso-dictionary` | `Store::dictionary_service` (`OnceLock`, lazy) | **Sole owner** of StarDict indexes/definitions, `dictionaries.json` writes, `.vwf` mmaps and Hunspell handles (with `malloc_trim(0)` on release). |
 | `verso-annotations` | Per open `Reader` | Checks KOReader `.sdr` mtime before hashing, computes SHA-256 book fingerprint, loads/commits immutable annotation records + manifest, KOReader highlight import and Markdown export. |
@@ -237,9 +238,9 @@ support are checked once per run).
   opened.json                  Derived opened-order ranks for folder previews (≤256 KiB)
   library-navigation.json      Saved Library view (Browse by), folder or group, and pages
   reading-speed.json           Global seed reading speed (chars/sec)
-  books/<id>.json              Authoritative BookState (XPointer, page, progress, finished,
-                               status_at, rereading, language, reading_speed, koreader_seen, wikipedia_language,
-                               stats: this book's cached reading totals)
+  books/<id>.json              Authoritative BookState (XPointer or `pdf:<page>[.<part>]`, page, progress,
+                               finished, status_at, rereading, language, reading_speed, pdf_view,
+                               koreader_seen, wikipedia_language, stats: this book's cached reading totals)
   stats/YYYY.json              Reading sessions of one local year: the source of truth
   stats/books.json             Names and finished dates, kept after a book is deleted
   stats/summary.json           Derived today/week time, so Home never parses a year
