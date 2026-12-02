@@ -50,7 +50,8 @@ asleep.
   setup again** reopens it. Folders holding books are found and ticked for you.
 - **Uninstall:** first copy `/mnt/us/verso/data/` to keep your progress,
   highlights, notes and exports. Then delete `/mnt/us/verso`,
-  `/mnt/us/extensions/verso` and `/mnt/us/documents/Verso.sh` over USB (or run
+  `/mnt/us/extensions/verso`, `/mnt/us/documents/Verso.sh` and
+  `/mnt/us/documents/Verso.sh.sdr` over USB (or run
   `;kpm uninstall verso`, which keeps `/mnt/us/verso/data/`). Verso never
   touches system files or your books.
 
@@ -479,6 +480,10 @@ below 20% battery, unless charging).
   journal, keeps the previous version in `/mnt/us/verso/update/previous/` and
   starts the new build on a 2-minute trial. If it crashes, hangs or fails twice
   across power loss, the launcher **automatically rolls back** and explains why.
+  If it can't finish switching at all (storage full, say), Verso doesn't start:
+  plain text on the screen says *Verso couldn't finish switching versions*
+  for 8 seconds and a problem report is saved. Free some space or restart the
+  Kindle and try again, or install Verso again from its zip or KPM package.
 - The offer shows the release notes, paged when long (swipe or ‹ ›). After an
   update, **What’s new** shows the notes of each version since yours (up to
   five) once; **Settings → Updates & downloads → What’s new** reopens this
@@ -566,7 +571,19 @@ Verso → Create problem report**) writes `report-<date>-<time>.txt` in
 
 Reports include a summary of recent sessions, version, update state,
 non-identifying settings, up to 1,000 log lines and hardware diagnostics. Book
-paths, library folders, API keys, the device's name and network addresses are
-omitted or replaced (`<book N>` / `<redacted>`). Dictionary names, connected
-remote names, and names inside a faulty book (chapter files, fonts) can remain,
-so review the text file before sharing it publicly.
+paths, library folders, API keys and the device's name are omitted or replaced
+(`<book N>` / `<redacted>`); local network (LAN) IP addresses are kept.
+Dictionary names, connected remote names, and names inside a faulty book
+(chapter files, fonts) can remain, so review the text file before sharing it
+publicly.
+
+---
+
+## 11. Known limitations in 0.2
+
+- **PDFs and comics:** no text selection, highlights or dictionary lookup in
+  PDFs; comics and manga read left to right only (no right-to-left mode).
+- **Arabic and Indic scripts** need **Settings → Advanced → Text shaping →
+  Full** to shape correctly; the default *Light* skips complex-script shaping.
+- **Wi-Fi transfer** is plain HTTP on your local network, protected only by the
+  pairing code: use it on networks you trust.

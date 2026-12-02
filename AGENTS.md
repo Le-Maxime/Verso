@@ -2,7 +2,7 @@
 
 Verso is a calm, lightweight e-reader for jailbroken Kindles, written in Rust:
 crengine for books, FBInk for the e-ink screen, and a desktop simulator for
-development. It is in closed beta.
+development. It is in public beta (Verso 0.2.0 Beta).
 
 ## What to read
 
@@ -153,7 +153,7 @@ budgets), and move the plan to `notes/archive/` (listed in its `README.md`).
 - **Ask for help** when you need the user to do something, and say why.
 - **Push back** plainly on features that are very hard, unconventional or likely
   to hurt performance.
-- **Closed beta compatibility:** refactor internal code cleanly without shims,
+- **Beta compatibility:** refactor internal code cleanly without shims,
   but keep existing users' books, settings, reading state and annotations
   working across updates (migrate or fall back cleanly when changing persisted
   formats).
