@@ -332,6 +332,9 @@ impl PathChange {
 
 /// Keep path identity on an edit; reuse a moved identity only with an unambiguous
 /// content match. Legacy state is imported only for a unique filename/size pair.
+/// A file at the same path is the same book unless its EPUB identifier names
+/// another one: Markdown, PDF, comics and identifier-less EPUBs have no other
+/// sign, and an edit changes their content and size.
 fn assign_ids(books: &mut [Book], previous: &[Book]) {
     use std::collections::{HashMap, HashSet};
     let mut legacy_counts = HashMap::new();
@@ -371,7 +374,7 @@ fn assign_ids(books: &mut [Book], previous: &[Book]) {
             && let Some(old) = previous_paths.get(&b.path)
             && ((!b.fingerprint.is_empty() && b.fingerprint == old.fingerprint)
                 || (b.fingerprint.is_empty() && old.fingerprint.is_empty() && b.stamp == old.stamp)
-                || (!b.metadata.identifier.is_empty() && b.metadata.identifier == old.metadata.identifier))
+                || b.metadata.identifier == old.metadata.identifier)
             && claimed.insert(old.id.clone())
         {
             *slot = Some(old.id.clone());
@@ -546,6 +549,16 @@ mod identity_tests {
         let mut edited = vec![book("/a/title.epub", "new edition")];
         assign_ids(&mut edited, &original);
         assert_eq!(edited[0].id, "legacy");
+        // Without identifiers (Markdown, PDF, comics), an edit is told by its path.
+        let without_identifier = |mut b: Book| {
+            b.metadata.identifier.clear();
+            b
+        };
+        let mut notes = vec![without_identifier(book("/a/notes.md", "one"))];
+        assign_ids(&mut notes, &[]);
+        let mut edited_notes = vec![without_identifier(book("/a/notes.md", "edited"))];
+        assign_ids(&mut edited_notes, &notes);
+        assert_eq!(edited_notes[0].id, notes[0].id);
         let mut replacement = vec![book("/a/title.epub", "unrelated bytes")];
         replacement[0].metadata.identifier = "unrelated book".into();
         assign_ids(&mut replacement, &original);
