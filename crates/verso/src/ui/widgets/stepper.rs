@@ -1,4 +1,4 @@
-//! [smaller] value [larger], in one outline. Holding a side repeats.
+//! [smaller] value [larger], in a pill outline. Holding a side repeats.
 
 use std::time::{Duration, Instant};
 
@@ -6,11 +6,13 @@ use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, TextStyle};
 use crate::platform::RefreshMode;
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK, INK_FILL, INK3, PAPER};
+use crate::ui::theme::{INK, INK_FILL, INK3, LINE, PAPER};
 use crate::ui::widget::DrawCx;
 
 /// Time between repeats while a side is held.
 const REPEAT: Duration = Duration::from_millis(350);
+/// Inset of the pressed side pill inside its half.
+const PILL_INSET_MM: f32 = 0.7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -138,18 +140,16 @@ impl Stepper {
 
     pub fn draw(&self, cx: &mut DrawCx) {
         let t = cx.theme;
+        let radius = self.rect.h as f32 / 2.0;
+        cx.canvas.fill_rounded_rect(self.rect, radius, PAPER);
         let (less, middle, more) = self.sides();
+        let inset = t.mm(PILL_INSET_MM);
         for (side, step, label, enabled) in
             [(less, Step::Less, &self.less, self.can_less), (more, Step::More, &self.more, self.can_more)]
         {
             let fg = if self.pressed == Some(step) {
-                // Rounded on the outer side only.
-                cx.canvas.fill_rounded_rect(side, t.radius, INK_FILL);
-                let inner = match step {
-                    Step::Less => side.split_right(side.w / 2).0,
-                    Step::More => side.split_left(side.w / 2).0,
-                };
-                cx.fill(inner, INK_FILL);
+                let pill = side.inset(inset);
+                cx.canvas.fill_rounded_rect(pill, pill.h as f32 / 2.0, INK_FILL);
                 cx.hint(side, RefreshMode::Fast);
                 PAPER
             } else if enabled {
@@ -159,12 +159,13 @@ impl Stepper {
             };
             cx.line(&label.text, label.style.gray(fg), side, HAlign::Center);
         }
+        let div_inset = self.rect.h / 4;
         let divider =
-            |x: i32| Rect::new(x - t.hairline / 2, self.rect.y + t.mm(2.0), t.hairline, self.rect.h - t.mm(4.0));
-        cx.fill(divider(less.right()), INK);
-        cx.fill(divider(more.x), INK);
+            |x: i32| Rect::new(x - t.hairline / 2, self.rect.y + div_inset, t.hairline, self.rect.h - 2 * div_inset);
+        cx.fill(divider(less.right()), LINE);
+        cx.fill(divider(more.x), LINE);
         cx.line(&self.value, t.button, middle, HAlign::Center);
-        cx.canvas.stroke_rounded_rect(self.rect, t.radius, t.border as f32, INK);
+        cx.canvas.stroke_rounded_rect(self.rect, radius, t.border as f32, INK);
     }
 }
 
@@ -219,5 +220,40 @@ mod tests {
         let p = Point::new(20, 50);
         s.on_gesture(&Gesture::Down(p));
         assert_eq!(s.on_gesture(&Gesture::Tap(p)), None);
+    }
+
+    #[test]
+    fn pressed_side_draws_inset_pill_with_fast_hint() {
+        let t = crate::ui::theme::Theme::for_dpi(300);
+        let (mut canvas, mut text, mut icons) =
+            (crate::gfx::Canvas::new(600, 200), crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default());
+        let mut s = Stepper::new(
+            SideLabel { text: "−".into(), style: t.button },
+            SideLabel { text: "+".into(), style: t.button },
+            "10 pt",
+        );
+        let rect = Rect::new(20, 20, 500, t.button_h);
+        s.place(rect, t.mm(12.0));
+        let (less, _, more) = s.parts();
+
+        s.on_gesture(&Gesture::Down(less.center()));
+        assert_eq!(s.pressed(), Some(Step::Less));
+        let mut hints = Vec::new();
+        s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        assert!(hints.iter().any(|u| u.rect == less && u.mode == RefreshMode::Fast));
+
+        let at = |c: &crate::gfx::Canvas, x: i32, y: i32| c.gray_data()[y as usize * 600 + x as usize];
+        let inset = t.mm(PILL_INSET_MM);
+        assert_eq!(at(&canvas, less.center().x, less.y + t.border + 1), PAPER);
+        assert_eq!(at(&canvas, less.center().x, less.y + inset + 4), INK_FILL);
+        assert_eq!(at(&canvas, less.right(), rect.center().y), LINE);
+        assert_eq!(at(&canvas, more.x, rect.center().y), LINE);
+        assert_eq!(at(&canvas, more.x, rect.y + rect.h / 4 - 2), PAPER);
+
+        s.on_gesture(&Gesture::End(less.center()));
+        assert_eq!(s.pressed(), None);
+        hints.clear();
+        s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        assert!(hints.is_empty());
     }
 }

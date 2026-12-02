@@ -1,15 +1,21 @@
-//! A row of choices in one outline; the selected one is filled black.
+//! A row of choices in a pill outline; the selected one is an inset dark pill.
 
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK, INK_FILL, INK3, PAPER};
+use crate::ui::theme::{INK, INK_FILL, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 
 /// Space each side of a segment's label.
 const LABEL_PAD_MM: f32 = 1.0;
+/// Inset of the selected dark pill inside its segment.
+const PILL_INSET_MM: f32 = 0.7;
 /// Labels shrink together down to this much of their size to fit.
 const MIN_SHRINK: f32 = 0.8;
+
+fn label_pad(t: &Theme) -> i32 {
+    t.mm(LABEL_PAD_MM.max(PILL_INSET_MM)) + t.border / 2
+}
 
 pub enum Segment {
     Text(String),
@@ -75,13 +81,8 @@ impl Segmented {
     /// Whether `label` shows whole in a segment of `size`, shrunk and
     /// wrapped as far as `draw` goes. For fit tests.
     #[cfg(test)]
-    pub fn label_fits(
-        t: &crate::ui::theme::Theme,
-        text: &mut crate::gfx::TextRenderer,
-        label: &str,
-        size: Rect,
-    ) -> bool {
-        let w = (size.w - 2 * t.mm(LABEL_PAD_MM)) as f32;
+    pub fn label_fits(t: &Theme, text: &mut crate::gfx::TextRenderer, label: &str, size: Rect) -> bool {
+        let w = (size.w - 2 * label_pad(t)) as f32;
         let style = t.button.size(t.button.size * MIN_SHRINK);
         let (wrapped_w, h) = text.measure(label, style, Some(w));
         wrapped_w <= w && h <= size.h as f32
@@ -89,12 +90,16 @@ impl Segmented {
 
     pub fn draw(&self, cx: &mut DrawCx) {
         let t = cx.theme;
+        let radius = self.rect.h as f32 / 2.0;
+        cx.canvas.fill_rounded_rect(self.rect, radius, PAPER);
         let segs = self.segments();
         let n = segs.len();
         // Labels shrink together, down to 80%, rather than being cut short
         // (five tabs on a 600 px wide screen). Past that they wrap at spaces
         // instead: five choices in a column on a 6" screen held sideways.
-        let pad = t.mm(LABEL_PAD_MM);
+        let pad = label_pad(t);
+        let inset = t.mm(PILL_INSET_MM);
+        let div_inset = self.rect.h / 4;
         let mut style = t.button;
         let fit = segs
             .iter()
@@ -111,19 +116,16 @@ impl Segmented {
         for (i, (seg, item)) in segs.iter().zip(&self.items).enumerate() {
             let selected = i == self.selected;
             let fg = if selected {
-                // Rounded on the outside only: fill rounded, then square off inner sides.
-                cx.canvas.fill_rounded_rect(*seg, t.radius, INK_FILL);
-                if i > 0 {
-                    cx.fill(seg.split_left(seg.w / 2).0, INK_FILL);
-                }
-                if i + 1 < n {
-                    cx.fill(seg.split_right(seg.w / 2).0, INK_FILL);
-                }
+                let pill = seg.inset(inset);
+                cx.canvas.fill_rounded_rect(pill, pill.h as f32 / 2.0, INK_FILL);
                 PAPER
             } else {
                 // A divider, unless the neighbour on the left is selected.
                 if i > 0 && i != self.selected + 1 {
-                    cx.fill(Rect::new(seg.x - t.hairline / 2, seg.y + t.mm(2.0), t.hairline, seg.h - t.mm(4.0)), INK);
+                    cx.fill(
+                        Rect::new(seg.x - t.hairline / 2, seg.y + div_inset, t.hairline, seg.h - 2 * div_inset),
+                        LINE,
+                    );
                 }
                 if self.disabled.contains(&i) { INK3 } else { INK }
             };
@@ -135,11 +137,12 @@ impl Segmented {
             }
             if self.dot == Some(i) && !selected {
                 let r = t.mm(0.8) as f32;
-                let inset = t.mm(2.0) as f32;
-                cx.canvas.fill_circle(seg.right() as f32 - inset, seg.y as f32 + inset, r, INK);
+                let dot_inset = t.mm(2.0) as f32;
+                let x_inset = if i + 1 == n { dot_inset.max(radius * 0.7) } else { dot_inset };
+                cx.canvas.fill_circle(seg.right() as f32 - x_inset, seg.y as f32 + dot_inset, r, INK);
             }
         }
-        cx.canvas.stroke_rounded_rect(self.rect, t.radius, t.border as f32, INK);
+        cx.canvas.stroke_rounded_rect(self.rect, radius, t.border as f32, INK);
     }
 }
 
@@ -177,5 +180,62 @@ mod tests {
         }
         s.on_gesture(&Gesture::Down(Point::new(400, 50)));
         assert_eq!(s.on_gesture(&Gesture::Tap(Point::new(400, 50))), None, "outside");
+    }
+
+    #[test]
+    fn pill_padding_fits_and_hits_across_screens() {
+        let mut text = crate::gfx::TextRenderer::new();
+        for (w, _, dpi) in crate::ui::fit::SCREENS {
+            let t = Theme::for_dpi(dpi);
+            // 5-option full-width row (Settings) plus disabled segment.
+            let labels = ["Every", "6", "12", "24", "Never"];
+            let mut s = Segmented::texts(&labels, 0);
+            s.disabled = vec![3];
+            let rect = Rect::new(t.margin, 0, w - 2 * t.margin, t.button_h);
+            s.place(rect);
+            let segs = s.segments();
+            for (label, seg) in labels.iter().zip(&segs) {
+                assert!(Segmented::label_fits(&t, &mut text, label, *seg), "{label:?} at {w}px/{dpi}dpi");
+            }
+            for (i, seg) in segs.iter().enumerate().skip(1) {
+                let p = seg.center();
+                s.on_gesture(&Gesture::Down(p));
+                let want = if i == 3 { None } else { Some(i) };
+                assert_eq!(s.on_gesture(&Gesture::Tap(p)), want, "seg {i} at {w}px/{dpi}dpi");
+            }
+            // Narrow 2-option choice (PopupMenu).
+            let mut popup = Segmented::texts(&["Tiles", "List"], 0);
+            popup.place(Rect::new(0, 0, t.mm(44.0), t.button_h));
+            for (label, seg) in ["Tiles", "List"].iter().zip(popup.segments()) {
+                assert!(Segmented::label_fits(&t, &mut text, label, seg), "popup {label:?} at {dpi}dpi");
+            }
+            let right = popup.segments()[1].center();
+            popup.on_gesture(&Gesture::Down(right));
+            assert_eq!(popup.on_gesture(&Gesture::Tap(right)), Some(1));
+        }
+    }
+
+    #[test]
+    fn draws_inset_pill_and_line_dividers() {
+        let t = Theme::for_dpi(300);
+        let (mut canvas, mut text, mut icons) =
+            (crate::gfx::Canvas::new(700, 200), crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default());
+        let mut s = Segmented::texts(&["A", "B", "C"], 0);
+        s.dot = Some(2);
+        let rect = Rect::new(20, 20, 600, t.button_h);
+        s.place(rect);
+        s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+
+        let at = |x: i32, y: i32| canvas.gray_data()[y as usize * 700 + x as usize];
+        let segs = s.segments();
+        let inset = t.mm(PILL_INSET_MM);
+        // Outer border is INK, gap between border and selected pill is PAPER, pill body is INK_FILL.
+        assert_eq!(at(rect.center().x, rect.y + 1), INK);
+        assert_eq!(at(segs[0].center().x, segs[0].y + t.border + 1), PAPER);
+        assert_eq!(at(segs[0].center().x, segs[0].y + inset + 4), INK_FILL);
+        // Divider omitted next to selected segment 0, drawn in LINE at 25% inset between 1 and 2.
+        assert_eq!(at(segs[1].x, rect.center().y), PAPER);
+        assert_eq!(at(segs[2].x, rect.center().y), LINE);
+        assert_eq!(at(segs[2].x, rect.y + rect.h / 4 - 2), PAPER);
     }
 }
