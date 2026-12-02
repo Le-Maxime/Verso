@@ -255,6 +255,25 @@ pub fn cancelled_error() -> io::Error {
     io::Error::new(io::ErrorKind::Interrupted, "the server is stopping")
 }
 
+/// The server's stop flag, for a handler's long work away from the socket
+/// (unpacking, copying, deleting): stopping joins the handler threads, so
+/// Done waits for that work unless it gives up.
+#[derive(Clone)]
+pub struct Stop(Arc<AtomicBool>);
+
+impl Stop {
+    /// Fails with `cancelled_error` once the server is stopping.
+    pub fn check(&self) -> io::Result<()> {
+        if self.0.load(Ordering::Relaxed) { Err(cancelled_error()) } else { Ok(()) }
+    }
+
+    /// A flag already set.
+    #[cfg(test)]
+    pub fn stopped() -> Self {
+        Self(Arc::new(AtomicBool::new(true)))
+    }
+}
+
 /// One client connection: the socket, a read buffer and the server's stop flag.
 pub struct Conn {
     stream: TcpStream,
@@ -470,6 +489,11 @@ pub struct Body<'a> {
 }
 
 impl Body<'_> {
+    /// The server's stop flag, for work after the body is read.
+    pub fn stop(&self) -> Stop {
+        Stop(self.conn.cancel.clone())
+    }
+
     pub fn failed(&self) -> bool {
         self.failure.is_some()
     }

@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::Activity;
 use super::device::FreeSpace;
-use super::http::{BUFFER, Body, Request, Response};
+use super::http::{BUFFER, Body, Request, Response, Stop};
 use super::upload::{ActivitySink, UploadGuard, check_free_space, create_part, err, read_error, receive, write_error};
 use crate::dictionary::{self, Info, basename, companion, discover_catalog, is_gzip, sibling};
 use crate::store::Store;
@@ -306,7 +306,7 @@ impl Dictionaries {
             return write_error("Couldn't prepare dictionary staging", e);
         }
 
-        let mut tracker = UnpackTracker::new(self.limits, &self.free_space, staging.path());
+        let mut tracker = UnpackTracker::new(self.limits, &self.free_space, staging.path(), body.stop());
         let unpack_result = match kind {
             ArchiveKind::Zip => self.unpack_zip_upload(staging.path(), &unpacked, body, &mut tracker),
             ArchiveKind::TarGz => unpack_tar(flate2::read::GzDecoder::new(body), &unpacked, &mut tracker),
@@ -356,27 +356,33 @@ impl Dictionaries {
         if let Err(e) = part.sync_and_close() {
             return write_error("Couldn't finish writing dictionary file", e);
         }
+        // The same name in other letter case is one file on the Kindle's
+        // storage, but two elsewhere: the old spelling goes before the new
+        // file is in, or removing it would remove the new one there.
+        let old = {
+            let mut batches = self.batches.lock().unwrap_or_else(|e| e.into_inner());
+            batches.get_mut(batch_id).and_then(|batch| match batch.files.get(&receiving.key) {
+                Some((old, _)) if *old != name => batch.files.remove(&receiving.key).map(|(old, _)| old),
+                _ => None,
+            })
+        };
+        if let Some(old) = old {
+            let _ = fs::remove_file(batch_dir.join(old));
+        }
         let target = batch_dir.join(&name);
         if let Err(e) = part.finish(&target) {
             return write_error("Couldn't save dictionary file", e);
         }
 
-        let replaced = {
+        {
             let mut batches = self.batches.lock().unwrap_or_else(|e| e.into_inner());
             match batches.get_mut(batch_id).filter(|b| !b.cancelled) {
                 Some(batch) => batch.files.insert(receiving.key.clone(), (name.clone(), written)),
                 // Cancelled while uploading: the last upload removes the folder.
                 None => return err(404, "Dictionary upload batch was cancelled."),
-            }
-        };
-        drop(receiving);
-        // The same name in other letter case is one file on the Kindle's
-        // storage, but two elsewhere.
-        if let Some((old, _)) = replaced
-            && old != name
-        {
-            let _ = fs::remove_file(batch_dir.join(old));
+            };
         }
+        drop(receiving);
         // Clear the temporary Receiving row without adding a finished row yet;
         // commit_batch posts the installed Activity::Dictionary row.
         drop(guard);
@@ -403,7 +409,7 @@ impl Dictionaries {
     }
 
     /// `POST /api/dictionaries/batch/<id>/commit`
-    pub fn commit_batch(&self, batch_id: &str) -> Response {
+    pub fn commit_batch(&self, batch_id: &str, stop: &Stop) -> Response {
         let batch = {
             let mut batches = self.batches.lock().unwrap_or_else(|e| e.into_inner());
             match batches.get(batch_id).filter(|b| !b.cancelled) {
@@ -415,7 +421,7 @@ impl Dictionaries {
             }
         };
         let staging = StagingDir { path: batch.dir };
-        let mut tracker = UnpackTracker::new(self.limits, &self.free_space, staging.path());
+        let mut tracker = UnpackTracker::new(self.limits, &self.free_space, staging.path(), stop.clone());
         tracker.bytes = batch.files.values().map(|(_, n)| *n).fold(0, u64::saturating_add);
         tracker.entries = batch.files.len();
         self.install_staged(staging.path(), &mut tracker, None)
@@ -447,12 +453,10 @@ impl Dictionaries {
 
         // Ask the dictionary service to close any open index/definitions handles
         // and wait for confirmation before deleting files (important on FUSE).
-        if let Some(service) = self.store.dictionary_service.get() {
+        let service = self.store.dictionary_service.get();
+        if let Some(service) = service {
             service.close_sync(&dict.id);
         }
-
-        // Remove the dictionary's cached index file.
-        dictionary::remove_cache(&dict.path, &self.store.dictionary_cache());
 
         // Remove the dictionary's companion files.
         let Some(base) = basename(&dict.path) else {
@@ -467,6 +471,13 @@ impl Dictionaries {
                 return err(500, &format!("Couldn't delete dictionary file: {e}"));
             }
         }
+        // A lookup queued before the files went may have opened them again
+        // and built the index: once the service has closed them a second
+        // time (and so will rescan), the cached index goes.
+        if let Some(service) = service {
+            service.close_sync(&dict.id);
+        }
+        dictionary::remove_cache(&dict.path, &self.store.dictionary_cache());
 
         // If the parent directory inside data/dictionaries/ has no other
         // dictionaries, remove its `res/` folder and prune empty folders up to
@@ -615,6 +626,10 @@ impl Dictionaries {
         };
 
         for item in ready {
+            if let Err(e) = tracker.stop.check() {
+                roll_back(&installed_dirs);
+                return read_error(e);
+            }
             let safe_name = safe_folder_name(&item.info.name);
             let (dest_dir, folder_name) = match claim_unique_folder(&dict_root, &safe_name) {
                 Ok(pair) => pair,
@@ -624,8 +639,11 @@ impl Dictionaries {
                 }
             };
             installed_dirs.push(dest_dir.clone());
-            if let Err(e) = move_dictionary_files(&item.base, &dest_dir, &dir_counts) {
+            if let Err(e) = move_dictionary_files(&item.base, &dest_dir, &dir_counts, &tracker.stop) {
                 roll_back(&installed_dirs);
+                if e.kind() == io::ErrorKind::Interrupted {
+                    return read_error(e);
+                }
                 return write_error("Couldn't install dictionary files", e);
             }
             installed_names.push(item.info.name.clone());
@@ -656,6 +674,8 @@ impl Drop for Dictionaries {
 
 struct UnpackTracker<'a> {
     limits: Limits,
+    /// Unpacking gives up when the server stops.
+    stop: Stop,
     free_space: &'a FreeSpace,
     probe_dir: &'a Path,
     entries: usize,
@@ -666,11 +686,12 @@ struct UnpackTracker<'a> {
 }
 
 impl<'a> UnpackTracker<'a> {
-    fn new(limits: Limits, free_space: &'a FreeSpace, probe_dir: &'a Path) -> Self {
-        Self { limits, free_space, probe_dir, entries: 0, bytes: 0, bytes_since_check: 0, buf: Vec::new() }
+    fn new(limits: Limits, free_space: &'a FreeSpace, probe_dir: &'a Path, stop: Stop) -> Self {
+        Self { limits, stop, free_space, probe_dir, entries: 0, bytes: 0, bytes_since_check: 0, buf: Vec::new() }
     }
 
     fn count_entry(&mut self) -> Result<(), Response> {
+        self.stop.check().map_err(read_error)?;
         self.entries += 1;
         if self.entries > self.limits.max_entries {
             return Err(err(413, "Archive has too many entries (limit 10,000)."));
@@ -684,6 +705,7 @@ impl<'a> UnpackTracker<'a> {
     }
 
     fn add_bytes(&mut self, n: u64) -> Result<(), Response> {
+        self.stop.check().map_err(read_error)?;
         self.bytes = self.bytes.saturating_add(n);
         if self.bytes > self.limits.max_bytes {
             return Err(err(413, "Archive exceeds the 2 GB unpacked limit."));
@@ -1041,7 +1063,12 @@ fn claim_unique_folder(dict_root: &Path, base_name: &str) -> io::Result<(PathBuf
     Err(io::Error::new(io::ErrorKind::AlreadyExists, "couldn't pick a free dictionary folder name"))
 }
 
-fn move_dictionary_files(base: &Path, dest_dir: &Path, dir_counts: &HashMap<PathBuf, usize>) -> io::Result<()> {
+fn move_dictionary_files(
+    base: &Path,
+    dest_dir: &Path,
+    dir_counts: &HashMap<PathBuf, usize>,
+    stop: &Stop,
+) -> io::Result<()> {
     let mut moved_any = false;
     for ext in COMPANION_EXTS {
         let src = sibling(base, ext);
@@ -1062,21 +1089,22 @@ fn move_dictionary_files(base: &Path, dest_dir: &Path, dir_counts: &HashMap<Path
             // A folder shared by several dictionaries is copied to each; a
             // folder of its own is moved, or copied if it can't be.
             if shared || fs::rename(&res_src, &res_dst).is_err() {
-                copy_dir_recursive(&res_src, &res_dst)?;
+                copy_dir_recursive(&res_src, &res_dst, stop)?;
             }
         }
     }
     Ok(())
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path) -> io::Result<()> {
+fn copy_dir_recursive(src: &Path, dst: &Path, stop: &Stop) -> io::Result<()> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
+        stop.check()?;
         let entry = entry?;
         let ft = entry.file_type()?;
         let to = dst.join(entry.file_name());
         if ft.is_dir() {
-            copy_dir_recursive(&entry.path(), &to)?;
+            copy_dir_recursive(&entry.path(), &to, stop)?;
         } else if ft.is_file() {
             fs::copy(entry.path(), to)?;
         }

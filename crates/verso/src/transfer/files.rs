@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use super::Activity;
 use super::device::FreeSpace;
-use super::http::{BUFFER, Body, Request, Response, STALL};
+use super::http::{BUFFER, Body, Request, Response, STALL, Stop};
 use super::server;
 use super::upload::{ActivitySink, UploadGuard, check_free_space, create_part, err, read_json, receive, write_error};
 use crate::library::{collections, files as names};
@@ -421,6 +421,36 @@ impl Files {
         Affects { library: related(self.library_roots()), dictionaries: related(self.dictionary_roots()) }
     }
 
+    /// Has the dictionary service close the dictionaries at or under
+    /// `paths` before they're deleted, as the Dictionaries tab does: open
+    /// files are trouble on the Kindle's FUSE storage. Their ids and `.ifo`
+    /// paths, to remove their cached indexes once they're gone.
+    fn close_dictionaries(&self, paths: &[&Path]) -> Vec<(String, PathBuf)> {
+        let service = self.store.dictionary_service.get();
+        let folders = self.store.dictionary_folders();
+        let catalog =
+            match crate::dictionary::discover_catalog(&self.store.dictionary_dir(), &folders.folders, &[], &|| true) {
+                Ok(catalog) => catalog,
+                Err(e) => {
+                    log::warn!("web app: discovering dictionaries before a delete: {e:#}");
+                    return Vec::new();
+                }
+            };
+        let inside =
+            |d: &Path| paths.iter().any(|p| d.starts_with(p) || fs::canonicalize(d).is_ok_and(|d| d.starts_with(p)));
+        catalog
+            .dictionaries
+            .into_iter()
+            .filter(|d| inside(&d.path))
+            .map(|d| {
+                if let Some(service) = service {
+                    service.close_sync(&d.id);
+                }
+                (d.id, d.path)
+            })
+            .collect()
+    }
+
     /// Notes a write into Verso's live data (developer mode): Done offers
     /// Restart to apply, and the Books tab turns read-only.
     fn wrote(&self, classes: &[Class]) {
@@ -637,7 +667,7 @@ impl Files {
 
     /// `GET /api/files/info?path=…`: what a delete would remove, for the
     /// question in the page.
-    pub fn info(&self, request: &Request) -> Response {
+    pub fn info(&self, request: &Request, stop: &Stop) -> Response {
         let target = match self.existing(&request.param("path").unwrap_or_default()) {
             Ok(target) => target,
             Err(response) => return response,
@@ -647,6 +677,9 @@ impl Files {
             let mut stack = vec![target.path.clone()];
             'walk: while let Some(dir) = stack.pop() {
                 let Ok(read) = fs::read_dir(&dir) else { continue };
+                if stop.check().is_err() {
+                    return err(503, "Wi-Fi transfer is stopping.");
+                }
                 for entry in read.flatten() {
                     if files + folders >= COUNT_LIMIT {
                         more = true;
@@ -951,7 +984,7 @@ impl Files {
 
     /// `DELETE /api/files?path=…[&confirm=2]`: KOReader and library folders
     /// need `confirm=2` (asked twice in the page), `428` otherwise.
-    pub fn delete(&self, request: &Request) -> Response {
+    pub fn delete(&self, request: &Request, stop: &Stop) -> Response {
         let target = match self.movable(&request.param("path").unwrap_or_default()) {
             Ok(target) => target,
             Err(response) => return response,
@@ -969,10 +1002,20 @@ impl Files {
         // The entry itself, never what a link points to.
         let path = parent.canon.join(target.name());
         let affects = self.affects(&[&target.canon, &path]);
-        let removed = if target.dir && !target.link { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+        let closed = if affects.dictionaries { self.close_dictionaries(&[&target.canon, &path]) } else { Vec::new() };
+        let removed = if target.dir && !target.link { remove_tree(&path, stop) } else { fs::remove_file(&path) };
         // Even a partial delete changed things.
         self.wrote(&[target.class]);
         self.changed(affects);
+        // As in the Dictionaries tab: closed again once gone, in case a
+        // lookup opened one meanwhile, and then the cached index goes.
+        let cache = self.store.dictionary_cache();
+        for (id, ifo) in closed.iter().filter(|(_, ifo)| !ifo.exists()) {
+            if let Some(service) = self.store.dictionary_service.get() {
+                service.close_sync(id);
+            }
+            crate::dictionary::remove_cache(ifo, &cache);
+        }
         match removed {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => return err(404, "That no longer exists."),
@@ -985,6 +1028,22 @@ impl Files {
         self.activity.push(Activity::Deleted { name: target.name().to_owned() });
         Response::json(200, &json!({ "ok": true }))
     }
+}
+
+/// `fs::remove_dir_all` that gives up when the server stops: a large
+/// folder takes a while on the Kindle's storage, and Done waits for it.
+fn remove_tree(dir: &Path, stop: &Stop) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        stop.check()?;
+        let entry = entry?;
+        // Not followed: a link inside goes, not what it points to.
+        if entry.file_type()?.is_dir() {
+            remove_tree(&entry.path(), stop)?;
+        } else {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    fs::remove_dir(dir)
 }
 
 /// Renames `from` to `to`, a name that differs only in letter case.

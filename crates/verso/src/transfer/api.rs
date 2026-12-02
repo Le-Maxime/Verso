@@ -150,14 +150,14 @@ impl Api {
             }
             (Method::Post, p) if batch_commit_segment(p).is_some() => {
                 let id = batch_commit_segment(p).unwrap();
-                self.dictionaries().map_or_else(not_found, |d| d.commit_batch(id))
+                self.dictionaries().map_or_else(not_found, |d| d.commit_batch(id, &body.stop()))
             }
             (Method::Get, "/api/files") => self.files().map_or_else(not_found, |f| f.list(request)),
             (Method::Get, "/api/files/download") => self.files().map_or_else(not_found, |f| f.download(request)),
-            (Method::Get, "/api/files/info") => self.files().map_or_else(not_found, |f| f.info(request)),
+            (Method::Get, "/api/files/info") => self.files().map_or_else(not_found, |f| f.info(request, &body.stop())),
             (Method::Get, "/api/files/check") => self.files().map_or_else(not_found, |f| f.check_upload(request)),
             (Method::Put, "/api/files") => self.files().map_or_else(not_found, |f| f.upload(request, body)),
-            (Method::Delete, "/api/files") => self.files().map_or_else(not_found, |f| f.delete(request)),
+            (Method::Delete, "/api/files") => self.files().map_or_else(not_found, |f| f.delete(request, &body.stop())),
             (Method::Post, "/api/files/mkdir") => self.files().map_or_else(not_found, |f| f.mkdir(body)),
             (Method::Post, "/api/files/rename") => self.files().map_or_else(not_found, |f| f.rename(body)),
             (Method::Post, "/api/files/move") => self.files().map_or_else(not_found, |f| f.move_to(body)),

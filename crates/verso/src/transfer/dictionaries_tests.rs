@@ -642,6 +642,20 @@ fn a_batch_file_being_received_holds_its_name_and_the_batch() {
 }
 
 #[test]
+fn unpacking_and_copying_give_up_when_the_server_stops() {
+    // Stopping joins handler threads: work after the body must notice it.
+    let dir = tempfile::tempdir().unwrap();
+    let free: FreeSpace = Arc::new(|_| Ok(u64::MAX));
+    let mut tracker = UnpackTracker::new(Limits::default(), &free, dir.path(), Stop::stopped());
+    let response = copy_limited(&mut &[1u8; 100][..], &mut io::sink(), &mut tracker).unwrap_err();
+    assert_eq!(response.status, 503);
+    fs::create_dir_all(dir.path().join("res/img")).unwrap();
+    fs::write(dir.path().join("res/img/a.png"), "x").unwrap();
+    let copied = copy_dir_recursive(&dir.path().join("res"), &dir.path().join("copy"), &Stop::stopped());
+    assert_eq!(copied.unwrap_err().kind(), io::ErrorKind::Interrupted);
+}
+
+#[test]
 fn archive_paths_are_cleaned_or_refused() {
     assert_eq!(validate_archive_path("./a/./b.ifo").ok(), Some(PathBuf::from("a/b.ifo")));
     let long = format!("d/{}.ifo", "x".repeat(252));

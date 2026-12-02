@@ -3,7 +3,9 @@
 //! more wait in the listen backlog. One address beyond MAX_PER_CLIENT is
 //! closed at once. Stopping closes every connection, which
 //! wakes any read or write in progress, and joins every thread before it
-//! returns, so whatever a handler was writing is cleaned up by then.
+//! returns, so whatever a handler was writing is cleaned up by then. Long
+//! work away from the socket (unpacking, copying, deleting folders) checks
+//! the body's `Stop` so it doesn't hold Done up.
 //!
 //! It logs the first connection from each address, how every large upload
 //! or download ended, and on stop how many requests it served: whether a
