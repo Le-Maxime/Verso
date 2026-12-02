@@ -378,37 +378,65 @@ fn opening_words(text: &str, max_chars: usize) -> String {
 }
 
 /// The byte ranges of `needle` in `hay`, ignoring case, without overlaps.
+/// A whitespace run matches any whitespace run, line breaks included, as in
+/// MuPDF's search.
 fn find_caseless(hay: &str, needle: &str) -> Vec<std::ops::Range<usize>> {
-    let needle: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+    // None stands for a whitespace run.
+    let mut want: Vec<Option<char>> = Vec::new();
+    for c in needle.trim().chars() {
+        if !c.is_whitespace() {
+            want.extend(c.to_lowercase().map(Some));
+        } else if want.last() != Some(&None) {
+            want.push(None);
+        }
+    }
     let mut found = Vec::new();
-    if needle.is_empty() {
+    if want.is_empty() {
         return found;
     }
     let mut from = 0;
-    while let Some((start, _)) = hay[from..].char_indices().next().map(|(i, c)| (from + i, c)) {
-        let mut want = needle.iter();
-        let mut end = None;
-        'chars: for (i, c) in hay[start..].char_indices() {
-            for l in c.to_lowercase() {
-                match want.next() {
-                    Some(&n) if n == l => {}
-                    _ => break 'chars,
-                }
-            }
-            if want.len() == 0 {
-                end = Some(start + i + c.len_utf8());
-                break;
-            }
-        }
-        match end {
+    while let Some(first) = hay[from..].chars().next() {
+        match match_caseless(hay, from, &want) {
             Some(end) => {
-                found.push(start..end);
+                found.push(from..end);
                 from = end;
             }
-            None => from = start + hay[start..].chars().next().map_or(1, char::len_utf8),
+            None => from += first.len_utf8(),
         }
     }
     found
+}
+
+/// The end of `want` (from `find_caseless`) matched at `start` in `hay`.
+fn match_caseless(hay: &str, start: usize, want: &[Option<char>]) -> Option<usize> {
+    let mut want = want.iter();
+    let mut chars = hay[start..].char_indices().peekable();
+    let mut end = start;
+    while let Some(w) = want.next() {
+        let (i, c) = chars.next()?;
+        end = start + i + c.len_utf8();
+        match w {
+            None => {
+                if !c.is_whitespace() {
+                    return None;
+                }
+                while chars.next_if(|(_, c)| c.is_whitespace()).is_some() {}
+            }
+            Some(w) => {
+                let mut lower = c.to_lowercase();
+                if lower.next() != Some(*w) {
+                    return None;
+                }
+                // A letter lowercasing to several must match them all.
+                for l in lower {
+                    if want.next() != Some(&Some(l)) {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    Some(end)
 }
 
 /// Up to `max` characters of `text` (one line) next to a hit, cut on a
@@ -939,7 +967,12 @@ impl PdfDocument {
         }
         // Context comes from the page's text: its hits, in the same order.
         let text = self.pdf.page_text(page).unwrap_or_default();
-        let found = find_caseless(&text, query);
+        let mut found = find_caseless(&text, query);
+        // Where the two disagree (a hyphenated line end, say), pairing by
+        // index would give later hits another hit's words: show none.
+        if found.len() != boxes.len() {
+            found.clear();
+        }
         // A hit opens the part that shows it.
         let parts = self.parts(page)?;
         Ok(boxes
@@ -952,7 +985,7 @@ impl PdfDocument {
                         let line_end = text[r.end..].find('\n').map_or(text.len(), |i| r.end + i);
                         (
                             snippet(&text[line_start..r.start], SNIPPET_BEFORE, true),
-                            text[r.clone()].to_string(),
+                            text[r.clone()].split_whitespace().collect::<Vec<_>>().join(" "),
                             snippet(&text[r.end..line_end], SNIPPET_AFTER, false),
                         )
                     }
@@ -1496,6 +1529,8 @@ mod tests {
     #[test]
     fn text_helpers() {
         assert_eq!(find_caseless("Straße, STRASSE, strasse", "strasse"), [9..16, 18..25]);
+        assert_eq!(find_caseless("cold\nharbour  slow, cold harbour", "cold  harbour"), [0..12, 20..32]);
+        assert!(find_caseless("coldharbour", "cold harbour").is_empty());
         let overlapping = find_caseless("aaa", "aa");
         assert_eq!((overlapping.len(), overlapping[0].clone()), (1, 0..2));
         assert_eq!(opening_words("  one\ntwo  three ", 9), "one two");
