@@ -3280,10 +3280,7 @@ fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
     // Held TextSheet stepper repeats and redraws.
     r.text(&theme);
     let Overlay::Text(sheet) = &mut r.overlay else { unreachable!() };
-    let more = crate::geom::Point::new(
-        r.screen.w - theme.margin - 4,
-        r.screen.bottom() - theme.mm(TextSheet::HEIGHT_MM) + theme.mm(13.0) + theme.mm(11.5) + theme.mm(5.5),
-    );
+    let more = sheet.stepper_parts("Size").2.center();
     let _ = sheet.on_gesture(&Gesture::Down(more), &mut r.settings.typography);
     let _ = sheet.on_gesture(&Gesture::LongPress(more), &mut r.settings.typography);
     let repeat_due = r.deadline().expect("stepper repeat deadline");
@@ -3333,14 +3330,11 @@ fn contrast_draws_the_page_again_in_the_same_layout() {
     r.shown = Some(test_page(1, 3));
     r.cache.insert(test_page(1, 4), (3, 0));
     r.text(&theme);
-    // Contrast's + is on the first row of the sheet's second page.
-    let more = crate::geom::Point::new(
-        r.screen.w - theme.margin - 4,
-        r.screen.bottom() - theme.mm(TextSheet::HEIGHT_MM) + theme.mm(13.0) + theme.mm(5.5),
-    );
-    let (from, to) = (more, crate::geom::Point::new(theme.margin, more.y));
+    let more = match &r.overlay {
+        Overlay::Text(sheet) => sheet.stepper_parts("Contrast").2.center(),
+        _ => unreachable!(),
+    };
     test_cx(&theme, |cx| {
-        r.on_gesture(Gesture::Swipe { dir: Direction::Left, from, to }, cx);
         r.on_gesture(Gesture::Down(more), cx);
         r.on_gesture(Gesture::Tap(more), cx);
     });

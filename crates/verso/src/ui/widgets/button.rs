@@ -152,13 +152,23 @@ pub struct IconButton {
     pub dimmed: bool,
     /// Icon size in pixels (defaults to the theme's icon size).
     pub size: Option<i32>,
+    /// Circular press highlight (radius = height / 2) instead of `theme.radius`.
+    pub round: bool,
     rect: Rect,
     press: Press,
 }
 
 impl IconButton {
     pub fn new(icon: Icon) -> Self {
-        Self { icon, enabled: true, dimmed: false, size: None, rect: Rect::default(), press: Press::default() }
+        Self {
+            icon,
+            enabled: true,
+            dimmed: false,
+            size: None,
+            round: false,
+            rect: Rect::default(),
+            press: Press::default(),
+        }
     }
 
     /// `rect` is the touch target; the icon is centred in it.
@@ -192,7 +202,8 @@ impl IconButton {
         let fg = if !self.enabled || self.dimmed && !self.press.is_down() {
             INK3
         } else if self.press.is_down() {
-            cx.canvas.fill_rounded_rect(self.rect, cx.theme.radius, INK_FILL);
+            let radius = if self.round { self.rect.h as f32 / 2.0 } else { cx.theme.radius };
+            cx.canvas.fill_rounded_rect(self.rect, radius, INK_FILL);
             cx.hint(self.rect, RefreshMode::Fast);
             PAPER
         } else {

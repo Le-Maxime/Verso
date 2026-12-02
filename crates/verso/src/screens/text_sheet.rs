@@ -1,12 +1,16 @@
 //! Typography and font picker, with the page left visible above them.
+//!
+//! `TextSheet` is a headerless 2-tab (`Text | Format`) bottom sheet sized to
+//! the active tab and orientation, using Outlined (Round) pills.
 use crate::document::{Alignment, FontFace, Paragraphs, Steps, Typography};
-use crate::geom::Rect;
-use crate::gfx::{Family, HAlign, Weight};
-use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK, INK_FILL, INK2, PAPER, Theme};
+use crate::geom::{Point, Rect};
+use crate::gfx::{HAlign, Icon};
+use crate::platform::RefreshMode;
+use crate::ui::gesture::{Direction, Gesture};
+use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::list::two_lines;
-use crate::ui::widgets::{List, ListEvent, Pager, Row, Segmented, Sheet, SideLabel, Step, Stepper, Toggle};
+use crate::ui::widgets::{IconButton, List, ListEvent, Pager, Row, Segmented, Sheet, SideLabel, Step, Stepper, Toggle};
 use crate::update::file_size;
 use std::time::Instant;
 use verso_update::check::Module;
@@ -17,12 +21,10 @@ pub enum TextEvent {
     Changed,
 }
 
-/// The rows of each page, in order of how often they're changed.
-const PAGES: [[&str; 5]; 2] = [
-    ["Font", "Size", "Weight", "Line spacing", "Hyphenation"],
-    ["Contrast", "Word spacing", "Paragraphs", "Alignment", "Book styles"],
-];
-const ROW_MM: f32 = 11.5;
+const TAB_TEXT: usize = 0;
+const TAB_FORMAT: usize = 1;
+/// Width below which 2-up steppers tighten side caps to 9.2 mm (6" portrait).
+const NARROW_MAX_MM: f32 = 100.0;
 /// The paragraph choices: label, `paragraphs` and `spaced_indent`.
 const PARAGRAPHS: [(&str, Paragraphs, bool); 4] = [
     ("Book", Paragraphs::Book, false),
@@ -33,6 +35,8 @@ const PARAGRAPHS: [(&str, Paragraphs, bool); 4] = [
 
 /// A number stepped through a range: size, weight, contrast and spacing.
 struct Number {
+    #[cfg_attr(not(test), allow(dead_code))]
+    label: &'static str,
     stepper: Stepper,
     steps: Steps,
     get: fn(&Typography) -> i32,
@@ -52,77 +56,254 @@ impl Number {
     }
 }
 
-pub struct TextSheet {
-    sheet: Sheet,
-    /// Page, row and label.
-    rows: Vec<(usize, Rect, &'static str)>,
-    font: Rect,
+/// A 2-up toggle row cell where tapping anywhere in the cell flips the toggle.
+struct ToggleCell {
+    label: &'static str,
+    cell: Rect,
+    toggle: Toggle,
     press: Press,
-    /// Page and stepper.
+}
+impl ToggleCell {
+    fn new(label: &'static str, on: bool, cell: Rect, t: &Theme) -> Self {
+        let mut toggle = Toggle::new(on);
+        toggle.place(cell.right(), cell.center().y, t);
+        Self { label, cell, toggle, press: Press::default() }
+    }
+    fn on_gesture(&mut self, g: &Gesture) -> Option<bool> {
+        if matches!(self.press.on_gesture(g, self.cell), Some(PressEvent::Tap | PressEvent::LongPressEnd)) {
+            self.toggle.on = !self.toggle.on;
+            return Some(self.toggle.on);
+        }
+        None
+    }
+    fn draw(&self, cx: &mut DrawCx) {
+        let t = cx.theme;
+        let label_w = (self.toggle.rect().x - self.cell.x - t.mm(1.2)).max(0);
+        let label_rect = Rect::new(self.cell.x, self.cell.y, label_w, self.cell.h);
+        let style = if cx.text.width(self.label, t.body) <= label_w as f32 { t.body } else { t.small };
+        cx.line(self.label, style, label_rect, HAlign::Left);
+        self.toggle.draw(cx);
+    }
+}
+
+pub struct TextSheet {
+    tab: usize,
+    wide: bool,
+    /// Per-tab headerless bottom panel, sized to that tab's height.
+    sheets: [Sheet; 2],
+    tabs_rects: [Rect; 2],
+    close_rects: [Rect; 2],
+    tabs: Segmented,
+    close: IconButton,
+    /// Uppercase `t.section` captions: `(tab, rect, text)`.
+    captions: Vec<(usize, Rect, &'static str)>,
+    /// Inline row labels: `(tab, rect, text)`.
+    inline_labels: Vec<(usize, Rect, &'static str)>,
+    font_rect: Rect,
+    font_press: Press,
+    /// `(tab, stepper)`.
     numbers: Vec<(usize, Number)>,
-    paragraphs: Segmented,
+    toggle_divider: Rect,
+    hyphenate: ToggleCell,
+    book_styles: ToggleCell,
     alignment: Segmented,
-    hyphenate: Toggle,
-    book_styles: Toggle,
-    pager: Pager,
+    paragraphs: Segmented,
 }
 impl TextSheet {
-    /// The sheet's height, from the bottom of the screen.
-    pub const HEIGHT_MM: f32 = 83.0;
-
     pub fn new(t: &Theme, screen: Rect, typography: &Typography) -> Self {
-        let sheet = Sheet::open("Text", t.mm(Self::HEIGHT_MM), screen, t);
-        let top = sheet.content(t).y;
-        let row_h = t.mm(ROW_MM);
-        let rows: Vec<_> = PAGES
-            .iter()
-            .enumerate()
-            .flat_map(|(page, labels)| {
-                labels.iter().enumerate().map(move |(i, label)| {
-                    (page, Rect::new(t.margin, top + i as i32 * row_h, screen.w - 2 * t.margin, row_h), *label)
-                })
-            })
-            .collect();
-        let row = |label: &str| rows.iter().find(|r| r.2 == label).map(|r| (r.0, r.1)).unwrap();
-        // Controls start after the labels, and stay at most 72 mm wide on
-        // large screens (10.2", landscape) instead of stretching edge to edge.
-        let x = (t.margin + t.mm(32.0)).max(screen.w - t.margin - t.mm(72.0));
-        let control = |label: &str| {
-            let (_, r) = row(label);
-            Rect::new(x, r.y + (r.h - t.button_h) / 2, screen.w - t.margin - x, t.button_h)
+        let wide = screen.w > screen.h;
+        let narrow = screen.w < t.mm(NARROW_MAX_MM);
+        let m = t.margin;
+        let cw = screen.w - 2 * m;
+        let top_pad = t.mm(if wide { 1.5 } else { 2.0 });
+        let bottom_pad = t.mm(if wide { 2.5 } else { 3.0 });
+        let head_h = t.button_h;
+        let head_gap = t.mm(if wide { 1.2 } else { 1.6 });
+        let body_gap = t.mm(if wide { 1.2 } else { 1.6 });
+        let caption_h = (t.section.size * 1.2).ceil() as i32;
+        let caption_gap = t.mm(0.7);
+        let ctl_h = t.button_h;
+        let field_h = caption_h + caption_gap + ctl_h;
+        let toggle_h = t.target.max(t.mm(9.5));
+        let div_gap = t.mm(if wide { 0.6 } else { 0.8 });
+        let col_gap2 = t.mm(3.2);
+        let col_gap3 = t.mm(2.8);
+        let side_w = t.mm(if narrow { 9.2 } else { 9.5 }).max(t.target);
+
+        let text_h = if wide {
+            top_pad
+                + head_h
+                + head_gap
+                + field_h
+                + body_gap
+                + field_h
+                + body_gap
+                + t.hairline
+                + div_gap
+                + toggle_h
+                + bottom_pad
+        } else {
+            top_pad
+                + head_h
+                + head_gap
+                + ctl_h
+                + body_gap
+                + field_h
+                + body_gap
+                + field_h
+                + body_gap
+                + t.hairline
+                + div_gap
+                + toggle_h
+                + bottom_pad
         };
-        let serif = t.body.family(Family::Serif);
+        let format_h = if wide {
+            top_pad + head_h + head_gap + field_h + body_gap + ctl_h + bottom_pad
+        } else {
+            top_pad + head_h + head_gap + ctl_h + body_gap + field_h + body_gap + field_h + bottom_pad
+        };
+
+        let panel_text = screen.split_bottom(text_h).0;
+        let panel_format = screen.split_bottom(format_h).0;
+        let sheets = [Sheet::panel(panel_text, screen), Sheet::panel(panel_format, screen)];
+
+        let header_row = |panel: Rect| {
+            let y = panel.y + top_pad;
+            let close = Rect::new(screen.right() - m - t.target, y + (head_h - t.target) / 2, t.target, t.target);
+            let tabs_w = (close.x - m - t.mm(3.0)).min(t.mm(60.0));
+            let tabs = Rect::new(m, y, tabs_w, head_h);
+            (tabs, close)
+        };
+        let (tabs_text, close_text) = header_row(panel_text);
+        let (tabs_format, close_format) = header_row(panel_format);
+        let tabs_rects = [tabs_text, tabs_format];
+        let close_rects = [close_text, close_format];
+
+        let mut tabs = Segmented::texts(&["Text", "Format"], TAB_TEXT);
+        tabs.place(tabs_rects[TAB_TEXT]);
+        let mut close = IconButton::new(Icon::Close);
+        close.round = true;
+        close.place(close_rects[TAB_TEXT]);
+
+        let mut captions = Vec::new();
+        let mut inline_labels = Vec::new();
+
+        // Tab 1 (Text): Frequency-first layout.
+        let mut y = panel_text.y + top_pad + head_h + head_gap;
+        let (font_rect, size_rect, weight_rect) = if wide {
+            let cols = Rect::new(m, y, cw, field_h).columns(3, col_gap3);
+            let [c0, c1, c2] = [cols[0], cols[1], cols[2]];
+            captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), "FONT"));
+            captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), "SIZE"));
+            captions.push((TAB_TEXT, Rect::new(c2.x, y, c2.w, caption_h), "WEIGHT"));
+            let cy = y + caption_h + caption_gap;
+            y += field_h + body_gap;
+            (Rect::new(c0.x, cy, c0.w, ctl_h), Rect::new(c1.x, cy, c1.w, ctl_h), Rect::new(c2.x, cy, c2.w, ctl_h))
+        } else {
+            let font_rect = Rect::new(m, y, cw, ctl_h);
+            y = font_rect.bottom() + body_gap;
+            let cols = Rect::new(m, y, cw, field_h).columns(2, col_gap2);
+            let [c0, c1] = [cols[0], cols[1]];
+            captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), "SIZE"));
+            captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), "WEIGHT"));
+            let cy = y + caption_h + caption_gap;
+            y += field_h + body_gap;
+            (font_rect, Rect::new(c0.x, cy, c0.w, ctl_h), Rect::new(c1.x, cy, c1.w, ctl_h))
+        };
+
+        let cols = Rect::new(m, y, cw, field_h).columns(2, col_gap2);
+        let [c0, c1] = [cols[0], cols[1]];
+        captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), "LINE SPACING"));
+        captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), "CONTRAST"));
+        let cy = y + caption_h + caption_gap;
+        let line_spacing_rect = Rect::new(c0.x, cy, c0.w, ctl_h);
+        let contrast_rect = Rect::new(c1.x, cy, c1.w, ctl_h);
+        y += field_h + body_gap;
+
+        let toggle_divider = Rect::new(m, y, cw, t.hairline);
+        y = toggle_divider.bottom() + div_gap;
+        let tcols = Rect::new(m, y, cw, toggle_h).columns(2, col_gap2);
+        let hyphenate = ToggleCell::new("Hyphenation", typography.hyphenate, tcols[0], t);
+        let book_styles = ToggleCell::new("Book styles", typography.book_styles, tcols[1], t);
+
+        // Tab 2 (Format).
+        let mut y = panel_format.y + top_pad + head_h + head_gap;
+        let (word_spacing_rect, alignment_rect, paragraphs_rect) = if wide {
+            let gap = t.mm(3.0);
+            let ws_w = ((cw - gap) as f32 / 2.45).round() as i32;
+            let align_w = cw - gap - ws_w;
+            let ax = m + ws_w + gap;
+            captions.push((TAB_FORMAT, Rect::new(m, y, ws_w, caption_h), "WORD SPACING"));
+            captions.push((TAB_FORMAT, Rect::new(ax, y, align_w, caption_h), "ALIGNMENT"));
+            let cy = y + caption_h + caption_gap;
+            let ws_rect = Rect::new(m, cy, ws_w, ctl_h);
+            let align_rect = Rect::new(ax, cy, align_w, ctl_h);
+            y += field_h + body_gap;
+            let label_w = t.mm(23.0);
+            inline_labels.push((TAB_FORMAT, Rect::new(m, y, label_w, ctl_h), "Paragraphs"));
+            let para_x = m + label_w + gap;
+            let para_rect = Rect::new(para_x, y, screen.right() - m - para_x, ctl_h);
+            (ws_rect, align_rect, para_rect)
+        } else {
+            let gap = t.mm(3.0);
+            let ctl_w = (cw - t.mm(26.0)).min(t.mm(62.0));
+            let ws_rect = Rect::new(screen.right() - m - ctl_w, y, ctl_w, ctl_h);
+            inline_labels.push((TAB_FORMAT, Rect::new(m, y, ws_rect.x - m - gap, ctl_h), "Word spacing"));
+            y += ctl_h + body_gap;
+            captions.push((TAB_FORMAT, Rect::new(m, y, cw, caption_h), "ALIGNMENT"));
+            let align_rect = Rect::new(m, y + caption_h + caption_gap, cw, ctl_h);
+            y += field_h + body_gap;
+            captions.push((TAB_FORMAT, Rect::new(m, y, cw, caption_h), "PARAGRAPHS"));
+            let para_rect = Rect::new(m, y + caption_h + caption_gap, cw, ctl_h);
+            (ws_rect, align_rect, para_rect)
+        };
+
         let sign = |text: &str| SideLabel { text: text.into(), style: t.heading };
-        let number = |label: &'static str, less: SideLabel, more: SideLabel, steps, get, set, show| {
-            let mut stepper = Stepper::new(less, more, "");
-            stepper.place(control(label), t.mm(16.0));
-            let mut n = Number { stepper, steps, get, set, show };
+        let number = |tab: usize,
+                      label: &'static str,
+                      rect: Rect,
+                      steps: Steps,
+                      get: fn(&Typography) -> i32,
+                      set: fn(&mut Typography, i32),
+                      show: fn(i32) -> String| {
+            let mut stepper = Stepper::new(sign("−"), sign("+"), "");
+            stepper.place(rect, side_w);
+            let mut n = Number { label, stepper, steps, get, set, show };
             n.sync(typography);
-            (row(label).0, n)
+            (tab, n)
         };
         let numbers = vec![
             number(
+                TAB_TEXT,
                 "Size",
-                SideLabel { text: "A".into(), style: serif },
-                SideLabel { text: "A".into(), style: t.heading.family(Family::Serif) },
+                size_rect,
                 Typography::SIZE,
                 |t| t.size_pt.round() as i32,
                 |t, v| t.size_pt = v as f32,
                 |v| format!("{v} pt"),
             ),
             number(
+                TAB_TEXT,
                 "Weight",
-                SideLabel { text: "A".into(), style: serif },
-                SideLabel { text: "A".into(), style: serif.weight(Weight::SemiBold) },
+                weight_rect,
                 Typography::WEIGHT,
                 |t| t.weight,
                 |t, v| t.weight = v,
                 |v| v.to_string(),
             ),
             number(
+                TAB_TEXT,
+                "Line spacing",
+                line_spacing_rect,
+                Typography::LINE_SPACING,
+                |t| t.line_spacing,
+                |t, v| t.line_spacing = v,
+                |v| format!("{v}%"),
+            ),
+            number(
+                TAB_TEXT,
                 "Contrast",
-                sign("−"),
-                sign("+"),
+                contrast_rect,
                 Typography::CONTRAST,
                 |t| t.contrast,
                 |t, v| t.contrast = v,
@@ -133,148 +314,256 @@ impl TextSheet {
                 },
             ),
             number(
-                "Line spacing",
-                sign("−"),
-                sign("+"),
-                Typography::LINE_SPACING,
-                |t| t.line_spacing,
-                |t, v| t.line_spacing = v,
-                |v| format!("{v}%"),
-            ),
-            number(
+                TAB_FORMAT,
                 "Word spacing",
-                sign("−"),
-                sign("+"),
+                word_spacing_rect,
                 Typography::WORD_SPACING,
                 |t| t.word_spacing,
                 |t, v| t.word_spacing = v,
                 |v| format!("{v}%"),
             ),
         ];
+
+        let selected = Alignment::ALL.iter().position(|&a| a == typography.alignment).unwrap_or(0);
+        let mut alignment = Segmented::texts(&["Book", "Left", "Justify"], selected);
+        alignment.place(alignment_rect);
         let choice = (typography.paragraphs, typography.spaced_indent && typography.paragraphs == Paragraphs::Spaced);
         let selected = PARAGRAPHS.iter().position(|&(_, p, indent)| (p, indent) == choice).unwrap_or(0);
         let mut paragraphs = Segmented::texts(&PARAGRAPHS.map(|(label, ..)| label), selected);
-        paragraphs.place(control("Paragraphs"));
-        let selected = Alignment::ALL.iter().position(|&a| a == typography.alignment).unwrap_or(0);
-        let mut alignment = Segmented::texts(&["Book", "Left", "Justify"], selected);
-        alignment.place(control("Alignment"));
-        let toggle = |on: bool, label: &str| {
-            let mut toggle = Toggle::new(on);
-            toggle.place(screen.w - t.margin, row(label).1.center().y, t);
-            toggle
-        };
-        let mut pager = Pager::new(PAGES.len());
-        pager.place(Rect::new(t.margin, top + 5 * row_h, screen.w - 2 * t.margin, t.mm(11.0)), t);
+        paragraphs.place(paragraphs_rect);
+
         Self {
-            font: control("Font"),
-            alignment,
-            hyphenate: toggle(typography.hyphenate, "Hyphenation"),
-            book_styles: toggle(typography.book_styles, "Book styles"),
-            sheet,
-            rows,
-            press: Press::default(),
+            tab: TAB_TEXT,
+            wide,
+            sheets,
+            tabs_rects,
+            close_rects,
+            tabs,
+            close,
+            captions,
+            inline_labels,
+            font_rect,
+            font_press: Press::default(),
             numbers,
+            toggle_divider,
+            hyphenate,
+            book_styles,
+            alignment,
             paragraphs,
-            pager,
         }
     }
-    fn page(&self, label: &str) -> usize {
-        self.rows.iter().find(|r| r.2 == label).map_or(0, |r| r.0)
+
+    fn set_tab(&mut self, tab: usize) {
+        if self.tab == tab {
+            return;
+        }
+        self.tab = tab;
+        self.tabs.selected = tab;
+        self.tabs.place(self.tabs_rects[tab]);
+        self.close.place(self.close_rects[tab]);
+        self.font_press = Press::default();
+        self.hyphenate.press = Press::default();
+        self.book_styles.press = Press::default();
+        let cancel = Gesture::Cancel(Point::default());
+        for (_, n) in &mut self.numbers {
+            n.stepper.on_gesture(&cancel);
+        }
     }
+
     pub fn deadline(&self) -> Option<Instant> {
-        self.numbers.iter().filter_map(|(_, n)| n.stepper.deadline()).min()
+        self.numbers.iter().filter(|(tab, _)| *tab == self.tab).filter_map(|(_, n)| n.stepper.deadline()).min()
     }
+
     pub fn on_tick(&mut self, now: Instant, t: &mut Typography) -> bool {
         let mut stepped = false;
-        for (_, n) in &mut self.numbers {
-            if let Some(step) = n.stepper.on_tick(now) {
+        for (tab, n) in &mut self.numbers {
+            if *tab == self.tab
+                && let Some(step) = n.stepper.on_tick(now)
+            {
                 n.step(step, t);
                 stepped = true;
             }
         }
         stepped
     }
+
     #[allow(clippy::type_complexity)]
-    pub fn visual_state(&self) -> (bool, bool, Vec<Option<Step>>, (usize, usize, bool, bool, bool)) {
+    pub fn visual_state(&self) -> (usize, bool, bool, Vec<Option<Step>>) {
         (
-            self.sheet.is_pressed(),
-            self.press.is_down(),
+            self.tab,
+            self.close.is_pressed(),
+            self.font_press.is_down(),
             self.numbers.iter().map(|(_, n)| n.stepper.pressed()).collect(),
-            self.pager.visual_state(),
         )
     }
 
     pub fn on_gesture(&mut self, g: &Gesture, t: &mut Typography) -> Option<TextEvent> {
-        if self.sheet.on_gesture(g) {
+        if self.sheets[self.tab].on_gesture(g) || self.close.on_gesture(g) {
             return Some(TextEvent::Close);
         }
-        self.pager.on_gesture(g);
-        if let Gesture::Swipe { dir, .. } = g {
-            self.pager.on_swipe(*dir);
+        if let Gesture::Swipe { dir, from, .. } = *g
+            && self.sheets[self.tab].rect().contains(from)
+        {
+            match dir {
+                Direction::Left if self.tab == TAB_TEXT => {
+                    self.set_tab(TAB_FORMAT);
+                    return None;
+                }
+                Direction::Right if self.tab == TAB_FORMAT => {
+                    self.set_tab(TAB_TEXT);
+                    return None;
+                }
+                _ => {}
+            }
         }
-        let page = self.pager.page;
-        if page == self.page("Font")
-            && let Some(PressEvent::Tap) = self.press.on_gesture(g, self.font)
+        if let Some(tab) = self.tabs.on_gesture(g) {
+            self.set_tab(tab);
+            return None;
+        }
+        let tab = self.tab;
+        if tab == TAB_TEXT
+            && matches!(self.font_press.on_gesture(g, self.font_rect), Some(PressEvent::Tap | PressEvent::LongPressEnd))
         {
             return Some(TextEvent::Fonts);
         }
         let before = t.clone();
         for (p, n) in &mut self.numbers {
-            if *p == page
+            if *p == tab
                 && let Some(step) = n.stepper.on_gesture(g)
             {
                 n.step(step, t);
             }
         }
-        if page == self.page("Paragraphs")
-            && let Some(i) = self.paragraphs.on_gesture(g)
-        {
-            (_, t.paragraphs, t.spaced_indent) = PARAGRAPHS[i];
-        }
-        if page == self.page("Alignment")
-            && let Some(i) = self.alignment.on_gesture(g)
-        {
-            t.alignment = Alignment::ALL[i];
-        }
-        if page == self.page("Hyphenation") && self.hyphenate.on_gesture(g).is_some() {
-            t.hyphenate = self.hyphenate.on;
-        }
-        if page == self.page("Book styles") && self.book_styles.on_gesture(g).is_some() {
-            t.book_styles = self.book_styles.on;
+        if tab == TAB_TEXT {
+            if let Some(on) = self.hyphenate.on_gesture(g) {
+                t.hyphenate = on;
+            }
+            if let Some(on) = self.book_styles.on_gesture(g) {
+                t.book_styles = on;
+            }
+        } else {
+            if let Some(i) = self.alignment.on_gesture(g) {
+                t.alignment = Alignment::ALL[i];
+            }
+            if let Some(i) = self.paragraphs.on_gesture(g) {
+                (_, t.paragraphs, t.spaced_indent) = PARAGRAPHS[i];
+            }
         }
         (before != *t).then_some(TextEvent::Changed)
     }
+
+    fn draw_font(&self, cx: &mut DrawCx, font_name: &str) {
+        let t = cx.theme;
+        let r = self.font_rect;
+        let radius = r.h as f32 / 2.0;
+        let pressed = self.font_press.is_down();
+        let (fg, chev_fg) = if pressed {
+            cx.canvas.fill_rounded_rect(r, radius, INK_FILL);
+            cx.hint(r, RefreshMode::Fast);
+            (PAPER, PAPER)
+        } else {
+            cx.canvas.fill_rounded_rect(r, radius, PAPER);
+            cx.canvas.stroke_rounded_rect(r, radius, t.border as f32, INK);
+            (INK, INK2)
+        };
+        let pad_l = t.mm(if self.wide { 3.0 } else { 3.4 });
+        let pad_r = t.mm(if self.wide { 2.4 } else { 2.8 });
+        let icon_gap = t.mm(1.2);
+        let chev = Rect::new(r.right() - pad_r - t.icon_small, r.y, t.icon_small, r.h);
+        cx.icon(Icon::ChevronRight, chev, t.icon_small, chev_fg);
+        if self.wide {
+            let val_rect = Rect::new(r.x + pad_l, r.y, (chev.x - icon_gap - (r.x + pad_l)).max(0), r.h);
+            cx.line(font_name, t.button.gray(fg), val_rect, HAlign::Left);
+        } else {
+            let label_w = cx.text.width("Font", t.body).ceil() as i32;
+            let label_rect = Rect::new(r.x + pad_l, r.y, label_w + 2, r.h);
+            cx.line("Font", t.body.gray(fg), label_rect, HAlign::Left);
+            let val_x = label_rect.right() + t.mm(2.0);
+            let val_rect = Rect::new(val_x, r.y, (chev.x - icon_gap - val_x).max(0), r.h);
+            cx.line(font_name, t.button.gray(fg), val_rect, HAlign::Right);
+        }
+    }
+
     pub fn draw(&mut self, cx: &mut DrawCx, t: &Typography) {
-        self.sheet.draw(cx);
+        let tab = self.tab;
+        self.sheets[tab].draw(cx);
+        self.tabs.draw(cx);
+        self.close.draw(cx);
         let theme = cx.theme;
-        let page = self.pager.page;
-        for (_, r, label) in self.rows.iter().filter(|r| r.0 == page) {
+        for (_, r, label) in self.captions.iter().filter(|c| c.0 == tab) {
+            cx.line(label, theme.section, *r, HAlign::Left);
+        }
+        for (_, r, label) in self.inline_labels.iter().filter(|l| l.0 == tab) {
             cx.line(label, theme.body, *r, HAlign::Left);
         }
-        if page == self.page("Font") {
-            let color = if self.press.is_down() {
-                cx.fill(self.font, INK_FILL);
-                PAPER
-            } else {
-                INK2
-            };
-            cx.line(&t.font, cx.theme.body.gray(color), self.font, HAlign::Right);
+        if tab == TAB_TEXT {
+            self.draw_font(cx, &t.font);
         }
-        for (_, n) in self.numbers.iter().filter(|(p, _)| *p == page) {
+        for (_, n) in self.numbers.iter().filter(|(p, _)| *p == tab) {
             n.stepper.draw(cx);
         }
-        if page == self.page("Paragraphs") {
+        if tab == TAB_TEXT {
+            cx.fill(self.toggle_divider, LINE);
+            self.hyphenate.draw(cx);
+            self.book_styles.draw(cx);
+        } else {
+            self.alignment.draw(cx);
             self.paragraphs.draw(cx);
         }
-        if page == self.page("Alignment") {
-            self.alignment.draw(cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sheet_rect(&self) -> Rect {
+        self.sheets[self.tab].rect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_tab(&self) -> usize {
+        self.tab
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tab_rect(&self, tab: usize) -> Rect {
+        self.tabs.rect().columns(2, 0)[tab]
+    }
+
+    #[cfg(test)]
+    pub(crate) fn close_rect(&self) -> Rect {
+        self.close.rect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn font_rect(&self) -> Rect {
+        self.font_rect
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stepper_parts(&self, label: &str) -> (Rect, Rect, Rect) {
+        self.numbers
+            .iter()
+            .find(|(_, n)| n.label == label)
+            .unwrap_or_else(|| panic!("unknown stepper {label:?}"))
+            .1
+            .stepper
+            .parts()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn toggle_rect(&self, label: &str) -> Rect {
+        match label {
+            "Hyphenation" => self.hyphenate.cell,
+            "Book styles" => self.book_styles.cell,
+            _ => panic!("unknown toggle {label:?}"),
         }
-        for (label, toggle) in [("Hyphenation", &self.hyphenate), ("Book styles", &self.book_styles)] {
-            if page == self.page(label) {
-                toggle.draw(cx);
-            }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn segmented_rect(&self, label: &str) -> Rect {
+        match label {
+            "Alignment" => self.alignment.rect(),
+            "Paragraphs" => self.paragraphs.rect(),
+            _ => panic!("unknown segmented {label:?}"),
         }
-        self.pager.draw(cx);
     }
 }
 
@@ -430,7 +719,7 @@ impl FontList {
     }
 }
 
-/// The Text sheet and a font list of several pages, for `screens/fit_tests.rs`.
+/// The Text sheet (both tabs) and a font list of several pages, for `screens/fit_tests.rs`.
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::Parts;
@@ -445,21 +734,26 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
     let per = (list.area.h / t.row).max(1) as usize;
     let more = list.text_rect(t, (list.list.rows.len() - 1) % per);
     let two_lines = ((t.body.size * 1.2) as i32) + (t.small.size * 1.2) as i32;
-    // One sample per page: the pages share the same rows.
-    let mut pages = vec![
-        vec![text.font, text.pager.rect()],
-        vec![text.paragraphs.rect(), text.alignment.rect(), text.pager.rect()],
+
+    let mut text_buttons = vec![
+        text.tabs_rects[TAB_TEXT],
+        text.close_rects[TAB_TEXT],
+        text.font_rect,
+        text.hyphenate.cell,
+        text.book_styles.cell,
     ];
-    for (page, n) in &text.numbers {
-        pages[*page].push(n.stepper.rect());
+    let mut format_buttons =
+        vec![text.tabs_rects[TAB_FORMAT], text.close_rects[TAB_FORMAT], text.alignment.rect(), text.paragraphs.rect()];
+    for (tab, n) in &text.numbers {
+        if *tab == TAB_TEXT {
+            text_buttons.push(n.stepper.rect());
+        } else {
+            format_buttons.push(n.stepper.rect());
+        }
     }
-    for r in text.rows.iter().filter(|r| ["Hyphenation", "Book styles"].contains(&r.2)) {
-        pages[r.0].push(r.1);
-    }
-    let [first, second] = <[_; 2]>::try_from(pages).unwrap();
     vec![
-        Parts::new("TextSheet", text.sheet.rect(), first),
-        Parts::new("TextSheet page 2", text.sheet.rect(), second),
+        Parts::new("TextSheet Text", text.sheets[TAB_TEXT].rect(), text_buttons),
+        Parts::new("TextSheet Format", text.sheets[TAB_FORMAT].rect(), format_buttons),
         // The list's rows reach the screen edges by design: only the pager is a button here.
         Parts::new("FontList", list.sheet.rect(), [list.pager.rect()]).body(more, two_lines),
     ]
@@ -483,27 +777,235 @@ fn module(id: &str, description: &str) -> Module {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geom::Point;
+    use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+
+    fn tap(sheet: &mut TextSheet, typography: &mut Typography, p: Point) -> Option<TextEvent> {
+        sheet.on_gesture(&Gesture::Down(p), typography);
+        sheet.on_gesture(&Gesture::Tap(p), typography)
+    }
 
     #[test]
-    fn controls_stay_compact_on_large_screens() {
-        let t = Theme::for_dpi(300);
-        for screen in [Rect::new(0, 0, 1860, 2480), Rect::new(0, 0, 2480, 1860), Rect::new(0, 0, 1696, 1272)] {
-            let sheet = TextSheet::new(&t, screen, &Typography::default());
-            let controls = sheet
-                .numbers
-                .iter()
-                .map(|(_, n)| n.stepper.rect())
-                .chain([sheet.paragraphs.rect(), sheet.alignment.rect()]);
-            for control in controls {
-                assert!(control.w <= t.mm(72.0), "{screen:?}: {control:?}");
-                assert_eq!(control.right(), screen.w - t.margin, "{screen:?}");
+    fn fits_all_device_sizes_portrait_and_landscape() {
+        let mut text = TextRenderer::new();
+        let devices = [
+            (1272, 1696, 300),
+            (1696, 1272, 300),
+            (600, 800, 167),
+            (800, 600, 167),
+            (1860, 2480, 300),
+            (2480, 1860, 300),
+            (1072, 1448, 300),
+            (1448, 1072, 300),
+        ];
+        for (w, h, dpi) in devices {
+            let t = Theme::for_dpi(dpi);
+            let screen = Rect::new(0, 0, w, h);
+            let mut sheet = TextSheet::new(&t, screen, &Typography::default());
+            for parts in fit_samples(&t, screen).into_iter().take(2) {
+                let errs = crate::ui::fit::check(&t, screen, &parts);
+                assert!(errs.is_empty(), "{w}x{h}@{dpi}: {}", errs.join("\n"));
+            }
+            assert!(sheet.tabs_rects[TAB_TEXT].w <= t.mm(60.0), "{w}x{h}: tabs wider than 60 mm");
+            if w <= h {
+                assert!(
+                    sheet.stepper_parts("Word spacing").0.w
+                        + sheet.stepper_parts("Word spacing").1.w
+                        + sheet.stepper_parts("Word spacing").2.w
+                        <= t.mm(62.0),
+                    "{w}x{h}: portrait Word spacing wider than 62 mm"
+                );
+            }
+            for (_, n) in &sheet.numbers {
+                let (less, _, more) = n.stepper.parts();
+                assert!(less.w >= t.target && more.w >= t.target, "{w}x{h} {}: side < target", n.label);
+            }
+            for (labels, rect) in [
+                (&["Text", "Format"][..], sheet.tabs_rects[TAB_TEXT]),
+                (&["Book", "Left", "Justify"][..], sheet.alignment.rect()),
+                (&["Book", "Indent", "Spaced", "Both"][..], sheet.paragraphs.rect()),
+            ] {
+                for (label, seg) in labels.iter().zip(rect.columns(labels.len(), 0)) {
+                    assert!(Segmented::label_fits(&t, &mut text, label, seg), "{w}x{h}@{dpi}: {label:?}");
+                }
+            }
+            // Smoke-draw both tabs.
+            let (mut canvas, mut icons) = (Canvas::new(w as u32, h as u32), IconRenderer::default());
+            for tab in [TAB_TEXT, TAB_FORMAT] {
+                sheet.set_tab(tab);
+                sheet.draw(
+                    &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()),
+                    &Typography::default(),
+                );
             }
         }
-        // 6" screens keep the labels' 32 mm and give the rest to the controls.
-        let t = Theme::for_dpi(167);
-        let sheet = TextSheet::new(&t, Rect::new(0, 0, 600, 800), &Typography::default());
-        assert_eq!(sheet.numbers[0].1.stepper.rect().x, t.margin + t.mm(32.0));
+    }
+
+    #[test]
+    fn tab_switching_by_tap_and_swipe_isolates_touches() {
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1272, 1696);
+        let mut typography = Typography::default();
+        let mut sheet = TextSheet::new(&t, screen, &typography);
+
+        assert_eq!(sheet.active_tab(), TAB_TEXT);
+        assert!(sheet.sheets[TAB_FORMAT].rect().h < sheet.sheets[TAB_TEXT].rect().h);
+
+        // On Text tab, tapping Format's controls never mutates Format settings.
+        let ws_more = sheet.stepper_parts("Word spacing").2.center();
+        let align_left = sheet.segmented_rect("Alignment").columns(3, 0)[1].center();
+        let para_both = sheet.segmented_rect("Paragraphs").columns(4, 0)[3].center();
+        let _ = tap(&mut sheet, &mut typography, ws_more);
+        let _ = tap(&mut sheet, &mut typography, align_left);
+        let _ = tap(&mut sheet, &mut typography, para_both);
+        let defaults = Typography::default();
+        assert_eq!(typography.word_spacing, defaults.word_spacing, "Format Word spacing isolated on Text tab");
+        assert_eq!(typography.alignment, defaults.alignment, "Format Alignment isolated on Text tab");
+        assert_eq!(
+            (typography.paragraphs, typography.spaced_indent),
+            (defaults.paragraphs, defaults.spaced_indent),
+            "Format Paragraphs isolated on Text tab"
+        );
+
+        // Tap the Format tab; visual_state changes and sheet shrinks.
+        let before = sheet.visual_state();
+        let fmt_tab = sheet.tab_rect(TAB_FORMAT).center();
+        assert!(tap(&mut sheet, &mut typography, fmt_tab).is_none());
+        assert_eq!(sheet.active_tab(), TAB_FORMAT);
+        assert_ne!(sheet.visual_state(), before);
+
+        // On Format tab, tapping Text's controls never mutates Text settings,
+        // and tapping the area exposed above the shorter Format sheet closes it.
+        let text_before = (
+            typography.size_pt,
+            typography.weight,
+            typography.line_spacing,
+            typography.contrast,
+            typography.hyphenate,
+            typography.book_styles,
+        );
+        for p in [
+            sheet.stepper_parts("Line spacing").2.center(),
+            sheet.stepper_parts("Contrast").2.center(),
+            sheet.toggle_rect("Hyphenation").center(),
+            sheet.toggle_rect("Book styles").center(),
+        ] {
+            let _ = tap(&mut sheet, &mut typography, p);
+        }
+        assert_eq!(
+            (
+                typography.size_pt,
+                typography.weight,
+                typography.line_spacing,
+                typography.contrast,
+                typography.hyphenate,
+                typography.book_styles
+            ),
+            text_before,
+            "Text tab controls isolated on Format tab"
+        );
+        let font_p = sheet.font_rect().center();
+        assert!(!matches!(tap(&mut sheet, &mut typography, font_p), Some(TextEvent::Fonts)));
+        let exposed = sheet.tabs_rects[TAB_TEXT].center();
+        assert!(exposed.y < sheet.sheet_rect().y, "Text header sits above the shorter Format sheet");
+        assert!(matches!(tap(&mut sheet, &mut typography, exposed), Some(TextEvent::Close)));
+
+        // Swipe right on the sheet switches back to Text; swipe outside does not.
+        let outside = Point::new(screen.w / 2, 100);
+        sheet.on_gesture(
+            &Gesture::Swipe { dir: Direction::Right, from: outside, to: Point::new(outside.x + 200, 100) },
+            &mut typography,
+        );
+        assert_eq!(sheet.active_tab(), TAB_FORMAT, "swipe outside sheet ignored");
+
+        let inside = sheet.sheet_rect().center();
+        sheet.on_gesture(
+            &Gesture::Swipe { dir: Direction::Right, from: inside, to: Point::new(inside.x + 200, inside.y) },
+            &mut typography,
+        );
+        assert_eq!(sheet.active_tab(), TAB_TEXT);
+
+        let inside = sheet.sheet_rect().center();
+        sheet.on_gesture(
+            &Gesture::Swipe { dir: Direction::Left, from: inside, to: Point::new(inside.x - 200, inside.y) },
+            &mut typography,
+        );
+        assert_eq!(sheet.active_tab(), TAB_FORMAT);
+    }
+
+    #[test]
+    fn all_ten_controls_edit_typography_and_hold_repeats() {
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1272, 1696);
+        let mut typography = Typography::default();
+        let mut sheet = TextSheet::new(&t, screen, &typography);
+
+        // 1. Font pill opens font picker.
+        let p = sheet.font_rect().center();
+        assert!(matches!(tap(&mut sheet, &mut typography, p), Some(TextEvent::Fonts)));
+
+        // 2-5. Size, Weight, Line spacing, Contrast steppers.
+        let size_before = typography.size_pt;
+        let size_more = sheet.stepper_parts("Size").2.center();
+        assert!(matches!(tap(&mut sheet, &mut typography, size_more), Some(TextEvent::Changed)));
+        assert!(typography.size_pt > size_before);
+
+        // Hold-to-repeat on Size.
+        sheet.on_gesture(&Gesture::Down(size_more), &mut typography);
+        assert!(matches!(sheet.on_gesture(&Gesture::LongPress(size_more), &mut typography), Some(TextEvent::Changed)));
+        let held_size = typography.size_pt;
+        let due = sheet.deadline().expect("repeat deadline");
+        assert!(sheet.on_tick(due, &mut typography));
+        assert!(typography.size_pt > held_size);
+        sheet.on_gesture(&Gesture::End(size_more), &mut typography);
+        assert!(sheet.deadline().is_none());
+
+        let weight_before = typography.weight;
+        let p = sheet.stepper_parts("Weight").2.center();
+        assert!(matches!(tap(&mut sheet, &mut typography, p), Some(TextEvent::Changed)));
+        assert!(typography.weight > weight_before);
+
+        let ls_before = typography.line_spacing;
+        let p = sheet.stepper_parts("Line spacing").2.center();
+        assert!(matches!(tap(&mut sheet, &mut typography, p), Some(TextEvent::Changed)));
+        assert!(typography.line_spacing > ls_before);
+
+        let contrast_before = typography.contrast;
+        let p = sheet.stepper_parts("Contrast").2.center();
+        assert!(matches!(tap(&mut sheet, &mut typography, p), Some(TextEvent::Changed)));
+        assert!(typography.contrast > contrast_before);
+
+        // 6-7. Full-cell toggles: tapping near the left edge (label) flips them.
+        let hyph_left = Point::new(sheet.toggle_rect("Hyphenation").x + 8, sheet.toggle_rect("Hyphenation").center().y);
+        assert!(matches!(tap(&mut sheet, &mut typography, hyph_left), Some(TextEvent::Changed)));
+        assert!(!typography.hyphenate);
+
+        let bs_left = Point::new(sheet.toggle_rect("Book styles").x + 8, sheet.toggle_rect("Book styles").center().y);
+        assert!(matches!(tap(&mut sheet, &mut typography, bs_left), Some(TextEvent::Changed)));
+        assert!(!typography.book_styles);
+
+        // Switch to Format tab.
+        let fmt = sheet.tab_rect(TAB_FORMAT).center();
+        assert!(tap(&mut sheet, &mut typography, fmt).is_none());
+
+        // 8. Word spacing stepper.
+        let ws_before = typography.word_spacing;
+        let p = sheet.stepper_parts("Word spacing").2.center();
+        assert!(matches!(tap(&mut sheet, &mut typography, p), Some(TextEvent::Changed)));
+        assert!(typography.word_spacing > ws_before);
+
+        // 9. Alignment segmented.
+        let align_left = sheet.segmented_rect("Alignment").columns(3, 0)[1].center();
+        assert!(matches!(tap(&mut sheet, &mut typography, align_left), Some(TextEvent::Changed)));
+        assert_eq!(typography.alignment, Alignment::Left);
+
+        // 10. Paragraphs segmented ("Both" = Spaced + spaced_indent).
+        let para_both = sheet.segmented_rect("Paragraphs").columns(4, 0)[3].center();
+        assert!(matches!(tap(&mut sheet, &mut typography, para_both), Some(TextEvent::Changed)));
+        assert_eq!((typography.paragraphs, typography.spaced_indent), (Paragraphs::Spaced, true));
+
+        // Close button emits Close.
+        let close = sheet.close_rect().center();
+        assert!(matches!(tap(&mut sheet, &mut typography, close), Some(TextEvent::Close)));
     }
 
     #[test]
@@ -524,23 +1026,5 @@ mod tests {
         let p = list.list.row_rect(fonts.len() % per).center();
         list.on_gesture(&Gesture::Down(p));
         assert!(matches!(list.on_gesture(&Gesture::Tap(p)), Some(FontEvent::More)));
-    }
-
-    #[test]
-    fn only_the_shown_page_takes_touches() {
-        let t = Theme::for_dpi(300);
-        let mut sheet = TextSheet::new(&t, Rect::new(0, 0, 1272, 1696), &Typography::default());
-        let mut typography = Typography::default();
-        let tap = |sheet: &mut TextSheet, typography: &mut Typography, p: Point| {
-            sheet.on_gesture(&Gesture::Down(p), typography);
-            sheet.on_gesture(&Gesture::Tap(p), typography)
-        };
-        // Both pages end in a switch: Hyphenation, then Book styles in its place.
-        let last = sheet.hyphenate.rect().center();
-        assert!(matches!(tap(&mut sheet, &mut typography, last), Some(TextEvent::Changed)));
-        assert_eq!((typography.hyphenate, typography.book_styles), (false, true));
-        sheet.pager.page = 1;
-        assert!(matches!(tap(&mut sheet, &mut typography, last), Some(TextEvent::Changed)));
-        assert_eq!((typography.hyphenate, typography.book_styles), (false, false));
     }
 }
