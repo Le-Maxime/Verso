@@ -65,6 +65,9 @@ pub fn run(options: Options) -> i32 {
             return 1;
         }
     };
+    // A responder that was killed outright left its name behind; until we
+    // win one, `won_label` would report it for us.
+    let _ = fs::remove_file(NAME_FILE);
     let watch = match options.watch.map(|pid| watch(pid, options.watch_name.as_deref())).transpose() {
         Ok(watch) => watch,
         Err(e) => {
