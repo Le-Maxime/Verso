@@ -13,12 +13,14 @@ pub const SHELF: usize = 8;
 pub const MAX_BOOKS: usize = if RECENT_CANDIDATES > SHELF { RECENT_CANDIDATES + 1 } else { SHELF + 1 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Status {
     pub has_position: bool,
     pub progress: u32,
     pub last_opened: u64,
     pub finished: bool,
     pub rereading: bool,
+    pub did_not_finish: bool,
     pub hidden_from_continue: bool,
 }
 impl From<&BookState> for Status {
@@ -29,6 +31,7 @@ impl From<&BookState> for Status {
             last_opened: state.last_opened,
             finished: state.finished,
             rereading: state.finished && state.rereading,
+            did_not_finish: state.did_not_finish && !state.finished,
             hidden_from_continue: state.hidden_from_continue,
         }
     }
@@ -62,19 +65,25 @@ impl Entry {
     pub fn can_resume(&self) -> bool {
         self.book.available
             && self.status.has_position
+            && !self.status.did_not_finish
             && (!self.status.finished || self.status.rereading)
             && !self.status.hidden_from_continue
     }
-    /// Opened and still in progress (or being re-read): eligible for Recent books.
+    /// Opened, not hidden or did-not-finish, and still in progress (or being re-read): eligible for Recent books.
     pub fn can_recent(&self) -> bool {
-        self.book.available && self.status.last_opened > 0 && (!self.status.finished || self.status.rereading)
+        self.book.available
+            && self.status.last_opened > 0
+            && !self.status.did_not_finish
+            && !self.status.hidden_from_continue
+            && (!self.status.finished || self.status.rereading)
     }
-    /// Never opened, readable and not finished elsewhere.
+    /// Never opened, readable and not finished or did-not-finish elsewhere.
     fn can_start(&self) -> bool {
         self.book.available
             && self.status.last_opened == 0
             && !self.status.has_position
             && !self.status.finished
+            && !self.status.did_not_finish
             && self.book.error.is_none()
     }
 }
@@ -109,7 +118,7 @@ impl Default for Summary {
     }
 }
 impl Summary {
-    pub const VERSION: u32 = 5;
+    pub const VERSION: u32 = 6;
     pub fn set_library_counts(&mut self, (roots, folders, books): (usize, usize, usize)) {
         self.library_root_count = roots;
         self.library_folders = folders;
@@ -174,16 +183,17 @@ mod tests {
     use crate::{document::Position, library::selection_tests::book};
 
     #[test]
-    fn older_resume_is_retained_with_hidden_recents_and_finished_books_are_excluded() {
+    fn older_resume_is_retained_while_hidden_finished_and_dnf_books_are_excluded() {
         let mut entries: Vec<_> = (0..30)
             .map(|id| {
                 Entry::new(
                     &book(id),
                     &BookState {
-                        position: Position("saved".into()),
+                        position: if id == 0 { Position("saved".into()) } else { Position::default() },
                         last_opened: id as u64 + 1,
                         finished: (20..25).contains(&id),
-                        hidden_from_continue: id != 0,
+                        did_not_finish: id == 18,
+                        hidden_from_continue: id == 19,
                         ..Default::default()
                     },
                 )
@@ -200,6 +210,9 @@ mod tests {
         assert_eq!(summary.recents(4).iter().map(|e| e.book.id.as_str()).collect::<Vec<_>>(), ["29", "27", "26", "25"]);
         assert!(summary.books.iter().any(|e| e.book.id == "24"), "re-reading finished book stays eligible");
         assert!(!summary.books.iter().any(|e| e.book.id == "23"), "finished book is excluded from recents");
+        assert!(!summary.books.iter().any(|e| e.book.id == "19"), "hidden book is excluded from recents");
+        assert!(!summary.books.iter().any(|e| e.book.id == "18"), "did-not-finish book is excluded from recents");
+        assert!(!Entry::new(&book(18), &BookState { did_not_finish: true, ..Default::default() }).can_start());
         assert!(!serde_json::to_string(&summary).unwrap().contains("saved"));
     }
 

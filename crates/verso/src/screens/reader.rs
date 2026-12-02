@@ -144,11 +144,12 @@ pub struct Reader {
     mark_fast: bool,
     /// KOReader's newer position for this book, checked on open.
     koreader: koreader::Check,
-    /// The finished label as this reader loaded or last wrote it.
+    /// The reading status as this reader loaded or last wrote it.
     finished: bool,
     rereading: bool,
+    did_not_finish: bool,
     /// A forward page turn was made this session: only the first one can
-    /// start a re-read.
+    /// start a re-read or resume a did-not-finish book.
     turned_forward: bool,
     /// The next book in the folder, for the end-of-book sheet; looked up
     /// the first time the sheet opens.
@@ -323,6 +324,7 @@ impl Reader {
             koreader: koreader::Check::default(),
             finished: false,
             rereading: false,
+            did_not_finish: false,
             turned_forward: false,
             next_book: None,
             leave: Leave::Back,
@@ -354,6 +356,7 @@ impl Reader {
         self.koreader = koreader::Check::new(saved, check.is_some());
         self.finished = saved.finished;
         self.rereading = saved.finished && saved.rereading;
+        self.did_not_finish = saved.did_not_finish && !saved.finished;
         self.stats_saved = saved.stats.clone().unwrap_or_default();
         self.persistence.stats_title(crate::stats::Title::of(&book));
         self.annotations.service =
@@ -931,7 +934,8 @@ impl Reader {
     }
     /// A forward page turn showed `page`. Onto the last part of the last
     /// page it marks the book finished (like `at_end`); the session's first
-    /// one elsewhere in a finished book starts a re-read. Jumps never come here.
+    /// one elsewhere in a finished book starts a re-read, and in a did-not-finish
+    /// book resumes it. Jumps never come here.
     fn turned_forward_onto(&mut self, page: &Page) {
         let first = !std::mem::replace(&mut self.turned_forward, true);
         if page.number + 1 >= self.pages && page.part + 1 >= page.parts {
@@ -939,6 +943,9 @@ impl Reader {
         } else if first && self.finished && !self.rereading {
             self.rereading = true;
             self.persistence.status(Status::Rereading);
+        } else if first && self.did_not_finish {
+            self.did_not_finish = false;
+            self.persistence.status(Status::Resumed(crate::update::unix_now()));
         }
     }
     /// Marks the book finished through the position writer, unless it
@@ -949,6 +956,7 @@ impl Reader {
         }
         self.finished = true;
         self.rereading = false;
+        self.did_not_finish = false;
         self.persistence.status(Status::Finished(crate::update::unix_now()));
     }
     fn open_end(&mut self, cx: &mut EventCx) {
@@ -2380,6 +2388,7 @@ impl Reader {
                         self.overlay = Overlay::None;
                         self.finished = false;
                         self.rereading = false;
+                        self.did_not_finish = false;
                         self.persistence.status(Status::Unfinished(crate::update::unix_now()));
                     }
                     Some(EndEvent::Home) => return self.leave_book(Leave::Home, cx),

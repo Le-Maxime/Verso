@@ -1865,27 +1865,27 @@ fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::R
     books.navigation.folder = Some("/books/Fiction/Nested".into());
     books.refresh(&t);
     // Browsing in Library never offers the removal.
-    store
-        .save_book(
-            "0",
-            &BookState { position: crate::document::Position("saved-position".into()), ..Default::default() },
-        )
-        .unwrap();
+    let reading = BookState { position: crate::document::Position("saved-position".into()), ..Default::default() };
+    store.save_book("0", &reading).unwrap();
+    books.set_book_state("0".into(), reading);
     books.open_menu("0".into(), Point::new(600, 600), &t);
-    assert!(!books.menu().unwrap().items.iter().any(|(_, l)| l == "Remove from continue reading"));
+    assert!(!books.menu().unwrap().items.iter().any(|(_, l)| l == "Remove from Home"));
+    assert!(books.menu().unwrap().items.iter().any(|(_, l)| l == "Mark did not finish"));
     books.overlay = None;
     books.home_active = true;
     with_cx(&t, screen, |cx| {
-        for (position, hidden, finished, can_remove) in [
-            ("", false, false, false),
-            ("saved-position", false, false, true),
-            ("saved-position", true, false, false),
-            ("saved-position", false, true, false),
+        for (position, hidden, finished, dnf, can_remove, can_dnf, expected_len) in [
+            ("", false, false, false, false, false, 4),
+            ("saved-position", false, false, false, true, true, 6),
+            ("saved-position", true, false, false, false, true, 5),
+            ("saved-position", false, true, false, false, false, 4),
+            ("saved-position", false, false, true, false, false, 5),
         ] {
             let state = BookState {
                 position: crate::document::Position(position.into()),
                 hidden_from_continue: hidden,
                 finished,
+                did_not_finish: dnf,
                 ..Default::default()
             };
             store.save_book("0", &state).unwrap();
@@ -1893,8 +1893,9 @@ fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::R
             books.set_book_state("0".into(), state);
             books.open_menu("0".into(), Point::new(600, 600), &t);
             let menu = &books.menu().unwrap();
-            assert_eq!(menu.items.iter().any(|(_, label)| label == "Remove from continue reading"), can_remove);
-            assert_eq!(menu.items.len(), if can_remove { 5 } else { 4 });
+            assert_eq!(menu.items.iter().any(|(_, label)| label == "Remove from Home"), can_remove);
+            assert_eq!(menu.items.iter().any(|(_, label)| label == "Mark did not finish"), can_dnf);
+            assert_eq!(menu.items.len(), expected_len);
             let rect = menu.rect();
             let delete =
                 Point::new(rect.center().x, rect.y + t.mm(1.0) + (menu.items.len() as i32 - 1) * t.row + t.row / 2);
@@ -1908,10 +1909,25 @@ fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::R
         books.set_book_state("0".into(), state);
         books.open_menu("0".into(), Point::new(600, 600), &t);
         let rect = books.menu().unwrap().rect();
-        let remove = Point::new(rect.center().x, rect.y + t.mm(1.0) + 3 * t.row + t.row / 2);
+        // Row 3: Mark did not finish; Row 4: Remove from Home.
+        let remove = Point::new(rect.center().x, rect.y + t.mm(1.0) + 4 * t.row + t.row / 2);
         tap(&mut books, remove, cx);
         assert!(store.book("0").hidden_from_continue);
         assert!(books.confirm().is_none());
+        // Marking did not finish persists and clears on Mark unfinished.
+        let state = BookState { position: crate::document::Position("saved-position".into()), ..Default::default() };
+        store.save_book("0", &state).unwrap();
+        books.set_book_state("0".into(), state);
+        books.open_menu("0".into(), Point::new(600, 600), &t);
+        let rect = books.menu().unwrap().rect();
+        let dnf = Point::new(rect.center().x, rect.y + t.mm(1.0) + 3 * t.row + t.row / 2);
+        tap(&mut books, dnf, cx);
+        assert!(store.book("0").did_not_finish && !store.book("0").finished);
+        books.open_menu("0".into(), Point::new(600, 600), &t);
+        let rect = books.menu().unwrap().rect();
+        let unmark = Point::new(rect.center().x, rect.y + t.mm(1.0) + 3 * t.row + t.row / 2);
+        tap(&mut books, unmark, cx);
+        assert!(!store.book("0").did_not_finish && !store.book("0").finished);
     });
     drop(books);
     std::fs::remove_dir_all(root)?;
@@ -3524,15 +3540,7 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
 
     // 2. Recents-only (no Continue reading): Recent books starts near the top; card stays at bottom.
     for (i, b) in index.books.iter().take(3).enumerate() {
-        store.save_book(
-            &b.id,
-            &BookState {
-                position: crate::document::Position("paused".into()),
-                hidden_from_continue: true,
-                last_opened: 10 + i as u64,
-                ..Default::default()
-            },
-        )?;
+        store.save_book(&b.id, &BookState { last_opened: 10 + i as u64, ..Default::default() })?;
     }
     store.rebuild_home_summary(&index)?;
     books.home = store.home_summary().unwrap();
@@ -3545,7 +3553,7 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
 
     // 3. Continue-only (no Recent books): Continue reading shown, no orphan divider, card stays at bottom.
     books.home.books.truncate(1);
-    books.home.books[0].status.hidden_from_continue = false;
+    books.home.books[0].status.has_position = true;
     books.refresh(&t);
     assert!(books.home_view.continue_id.is_some() && books.books.is_empty());
     assert!(books.home_view.divider_y.is_none(), "no divider without Recent books below");
@@ -4070,6 +4078,10 @@ fn status_text_names_new_progress_finished_and_rereading() {
         status(&BookState { status_at: 1_795_000_000, ..rereading }),
         format!("Finished · {at} · re-reading 34%")
     );
+    let dnf = BookState { did_not_finish: true, finished: false, rereading: false, ..finished };
+    assert_eq!(status(&dnf), "Did not finish · 34%");
+    assert_eq!(status(&BookState { status_at: 1_795_000_000, ..dnf }), format!("Did not finish · {at} · 34%"));
+    assert_eq!(status(&BookState { did_not_finish: true, ..Default::default() }), "Did not finish");
 }
 
 #[test]

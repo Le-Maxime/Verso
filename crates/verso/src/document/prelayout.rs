@@ -608,6 +608,7 @@ mod tests {
                         last_opened: *opened,
                         finished: *finished,
                         rereading: false,
+                        did_not_finish: false,
                         hidden_from_continue: false,
                     },
                 })

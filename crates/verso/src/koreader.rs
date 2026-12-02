@@ -107,6 +107,12 @@ pub enum Sidecar {
         modified: u64,
         status_day: Option<u64>,
     },
+    /// No position, but `summary.status` is `"abandoned"`: the book was
+    /// marked did not finish in KOReader without a position.
+    Abandoned {
+        modified: u64,
+        status_day: Option<u64>,
+    },
 }
 impl Sidecar {
     /// For a `complete` sidecar: when KOReader last saved it, and the
@@ -115,8 +121,18 @@ impl Sidecar {
     pub fn completed(&self) -> Option<(u64, u64)> {
         let (modified, day) = match self {
             Sidecar::Progress(p) if p.status == Status::Complete => (p.modified, p.status_day),
-            Sidecar::Progress(_) => return None,
+            Sidecar::Progress(_) | Sidecar::Abandoned { .. } => return None,
             Sidecar::Complete { modified, status_day } => (*modified, *status_day),
+        };
+        Some((modified, day.unwrap_or(modified)))
+    }
+    /// For an `abandoned` sidecar: when KOReader last saved it, and the
+    /// date to give the book (`summary.modified`, else the file's time).
+    pub fn abandoned(&self) -> Option<(u64, u64)> {
+        let (modified, day) = match self {
+            Sidecar::Progress(p) if p.status == Status::Abandoned => (p.modified, p.status_day),
+            Sidecar::Progress(_) | Sidecar::Complete { .. } => return None,
+            Sidecar::Abandoned { modified, status_day } => (*modified, *status_day),
         };
         Some((modified, day.unwrap_or(modified)))
     }
@@ -127,7 +143,7 @@ impl Sidecar {
 pub fn read(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Option<Progress>> {
     Ok(match read_sidecar(path, cancelled)? {
         Some(Sidecar::Progress(p)) => Some(p),
-        Some(Sidecar::Complete { .. }) | None => None,
+        Some(Sidecar::Complete { .. } | Sidecar::Abandoned { .. }) | None => None,
     })
 }
 
@@ -209,7 +225,11 @@ fn progress_of(modified: u64, fields: &std::collections::BTreeMap<String, lua::V
             .map(|p| Position(p.to_owned()))
     };
     let Some(position) = position else {
-        return (status == Status::Complete).then_some(Sidecar::Complete { modified, status_day });
+        return match status {
+            Status::Complete => Some(Sidecar::Complete { modified, status_day }),
+            Status::Abandoned => Some(Sidecar::Abandoned { modified, status_day }),
+            _ => None,
+        };
     };
     Some(Sidecar::Progress(Progress { position, percent, status, modified, status_day }))
 }
@@ -302,6 +322,10 @@ pub enum Found {
     /// book finished (see [`marks_finished`]). Otherwise the book is
     /// `UpToDate`.
     CompleteOnly,
+    /// No position in KOReader, only an `abandoned` status, that marks the
+    /// book did not finish (see [`marks_did_not_finish`]). Otherwise the book
+    /// is `UpToDate`.
+    AbandonedOnly,
 }
 
 /// The bulk import's decision for one book.
@@ -326,15 +350,27 @@ pub fn marks_finished(state: &BookState, modified: u64) -> bool {
     modified > state.status_at && (!state.rereading || modified > state.last_opened)
 }
 
+/// Whether an `abandoned` sidecar KOReader saved at `modified` marks the
+/// book did not finish. Nothing is ever unmarked (a finished book stays
+/// finished), and KOReader's must be newer than Verso's last change to the
+/// book's status (`status_at`).
+pub fn marks_did_not_finish(state: &BookState, modified: u64) -> bool {
+    if state.did_not_finish || state.done() {
+        return false;
+    }
+    modified > state.status_at && (!state.rereading || modified > state.last_opened)
+}
+
 /// Decides one book of the bulk import. `opened` is KOReader's time for the
 /// file from `history.lua`. An imported position replaces Verso's, with
 /// `last_opened` in KOReader's order so Continue reading and Recent follow
-/// it. A `complete` status marks the book finished whatever happens to its
-/// position, and for a sidecar with no position at all, when
-/// [`marks_finished`] allows it; the finished date is KOReader's. Nothing is
-/// ever unmarked, and `abandoned` is ignored (Verso has no such state).
+/// it. A `complete` or `abandoned` status marks the book finished or did not
+/// finish whatever happens to its position, and for a sidecar with no position
+/// at all, when [`marks_finished`] or [`marks_did_not_finish`] allows it; the
+/// date is KOReader's. Nothing is ever unmarked.
 pub fn import(state: &BookState, sidecar: &Sidecar, opened: Option<u64>) -> Import {
     let finish = sidecar.completed().filter(|&(modified, _)| marks_finished(state, modified)).map(|(_, at)| at);
+    let abandon = sidecar.abandoned().filter(|&(modified, _)| marks_did_not_finish(state, modified)).map(|(_, at)| at);
     let progress = match sidecar {
         Sidecar::Progress(p) => p,
         Sidecar::Complete { .. } => {
@@ -342,6 +378,12 @@ pub fn import(state: &BookState, sidecar: &Sidecar, opened: Option<u64>) -> Impo
             let mut next = state.clone();
             next.mark_finished(true, at);
             return Import { found: Found::CompleteOnly, state: Some(next) };
+        }
+        Sidecar::Abandoned { .. } => {
+            let Some(at) = abandon else { return Import { found: Found::UpToDate, state: None } };
+            let mut next = state.clone();
+            next.mark_did_not_finish(true, at);
+            return Import { found: Found::AbandonedOnly, state: Some(next) };
         }
     };
     let found = if state.position.0.is_empty() {
@@ -370,6 +412,9 @@ pub fn import(state: &BookState, sidecar: &Sidecar, opened: Option<u64>) -> Impo
     }
     if let Some(at) = finish {
         next.mark_finished(true, at);
+        changed = true;
+    } else if let Some(at) = abandon {
+        next.mark_did_not_finish(true, at);
         changed = true;
     }
     Import { found, state: changed.then_some(next) }
@@ -483,10 +528,14 @@ mod tests {
                 "{text}"
             );
         }
-        for text in ["return { summary = { status = 'abandoned' } }", "return { summary = { status = 'reading' } }"] {
-            std::fs::write(&path, text)?;
-            assert_eq!(read_sidecar(&path, &|| false)?, None, "{text}");
-        }
+        std::fs::write(&path, "return { summary = { status = 'abandoned' } }")?;
+        assert_eq!(read(&path, &|| false)?, None);
+        assert_eq!(
+            read_sidecar(&path, &|| false)?,
+            Some(Sidecar::Abandoned { modified: modified(&path)?.unwrap(), status_day: None }),
+        );
+        std::fs::write(&path, "return { summary = { status = 'reading' } }")?;
+        assert_eq!(read_sidecar(&path, &|| false)?, None);
         std::fs::write(&path, "return { last_xpointer = '/c', summary = { status = 'complete' } }")?;
         assert!(matches!(read_sidecar(&path, &|| false)?, Some(Sidecar::Progress(p)) if p.position.0 == "/c"));
         std::fs::write(&path, "return { last_xpointer = os.getenv('x') }")?;
@@ -615,14 +664,29 @@ mod tests {
         let mut finished = state("/v", 150);
         finished.finished = true;
         assert!(imp(&finished, &done, None).state.is_none(), "already finished: nothing to write");
-        // Never unmarked, and abandoned is ignored.
+        // Never unmarked: a finished book stays finished even if KOReader says reading or abandoned.
         let i = imp(&finished, &progress("/k", 100), None);
         assert!(i.state.is_none());
         let mut abandoned = progress("/k", 100);
         abandoned.status = Status::Abandoned;
-        assert!(imp(&state("/v", 150), &abandoned, None).state.is_none());
+        assert!(imp(&finished, &abandoned, None).state.is_none(), "finished book is never downgraded to DNF");
+        // An abandoned sidecar marks an unfinished book did not finish, keeping a newer Verso position.
+        let s = imp(&state("/v", 150), &abandoned, None).state.expect("marked did not finish");
+        assert!(s.did_not_finish && !s.finished && s.status_at == 100 && s.position.0 == "/v");
+        // Re-running is a no-op; marking unfinished in Verso since leaves it alone.
+        assert!(imp(&s, &abandoned, None).state.is_none());
+        let mut resumed = s.clone();
+        assert!(resumed.mark_finished(false, 200));
+        assert!(imp(&resumed, &abandoned, None).state.is_none());
+        // Abandoned without a position works like CompleteOnly.
+        let abandoned_only = Sidecar::Abandoned { modified: 100, status_day: Some(80) };
+        let i = import(&BookState::default(), &abandoned_only, None);
+        assert_eq!(i.found, Found::AbandonedOnly);
+        let s = i.state.unwrap();
+        assert_eq!((s.did_not_finish, s.finished, s.status_at), (true, false, 80));
+        // Abandoned with position on a never-started book imports both position and DNF.
         let s = imp(&BookState::default(), &abandoned, None).state.unwrap();
-        assert!(!s.finished);
+        assert!(s.did_not_finish && !s.finished && s.position.0 == "/k");
     }
 
     #[test]

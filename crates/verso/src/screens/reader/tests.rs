@@ -2479,6 +2479,7 @@ fn end_reader(name: &str, pages: usize, at: usize, saved: BookState) -> (Reader,
     r.store.save_book("book", &saved).unwrap();
     r.finished = saved.finished;
     r.rereading = saved.finished && saved.rereading;
+    r.did_not_finish = saved.did_not_finish && !saved.finished;
     r.pages = pages;
     r.laying_out = false;
     r.target = at;
@@ -2760,6 +2761,17 @@ fn turning_pages_in_a_finished_book_rereads_it_until_the_end_again() {
     tap_side(&mut r, &theme, true, 3);
     let state = saved_state(&mut r);
     assert!(state.finished && !state.rereading && state.status_at == 100);
+    drop(r);
+    // A did-not-finish book stays DNF when peeking or paging back, and resumes
+    // on the first forward page turn.
+    let dnf = BookState { did_not_finish: true, status_at: 100, ..Default::default() };
+    let (mut r, _commands) = end_reader(name, 5, 1, dnf);
+    tap_side(&mut r, &theme, false, 0);
+    let state = saved_state(&mut r);
+    assert!(state.did_not_finish && state.status_at == 100);
+    tap_side(&mut r, &theme, true, 1);
+    let state = saved_state(&mut r);
+    assert!(!state.did_not_finish && !state.finished && state.status_at > 100 && state.continues());
     drop(r);
     remove_store(name);
 }

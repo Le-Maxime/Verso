@@ -56,6 +56,10 @@ pub struct BookState {
     /// Finished, and being read again: back in Continue reading with its real
     /// progress. Meaningless unless `finished` is set.
     pub rereading: bool,
+    /// Stopped reading without finishing. Sticky on open: only a forward page
+    /// turn or changing the book's status clears it. Mutually exclusive with
+    /// `finished`.
+    pub did_not_finish: bool,
     pub hidden_from_continue: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dictionary_set: Option<String>,
@@ -803,21 +807,39 @@ impl BookState {
             self.hidden_from_continue = false;
         }
     }
-    /// Marks the book finished or unfinished at `now`, ending any re-read.
-    /// False when nothing changed: already in that state and not re-reading.
+    /// Marks the book finished or unfinished at `now`, ending any re-read and
+    /// clearing *did not finish*. False when nothing changed.
     pub fn mark_finished(&mut self, finished: bool, now: u64) -> bool {
-        if self.finished == finished && !self.rereading {
+        if self.finished == finished && !self.rereading && !self.did_not_finish {
             return false;
         }
         self.finished = finished;
+        self.did_not_finish = false;
         self.status_at = now;
         self.rereading = false;
         true
     }
+    /// Marks the book did not finish (or clears it) at `now`. Mutually
+    /// exclusive with `finished`. False when nothing changed.
+    pub fn mark_did_not_finish(&mut self, did_not_finish: bool, now: u64) -> bool {
+        if self.did_not_finish == did_not_finish && (!did_not_finish || !self.finished) {
+            return false;
+        }
+        self.did_not_finish = did_not_finish;
+        if did_not_finish {
+            self.finished = false;
+            self.rereading = false;
+        }
+        self.status_at = now;
+        true
+    }
     /// Whether the book belongs in Continue reading: it has a place, isn't
-    /// hidden, and is unfinished or being re-read.
+    /// hidden or did-not-finish, and is unfinished or being re-read.
     pub fn continues(&self) -> bool {
-        !self.position.0.is_empty() && !self.hidden_from_continue && (!self.finished || self.rereading)
+        !self.position.0.is_empty()
+            && !self.hidden_from_continue
+            && !self.did_not_finish
+            && (!self.finished || self.rereading)
     }
     /// Finished and not being re-read: the solid 100% bar.
     pub fn done(&self) -> bool {

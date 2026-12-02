@@ -60,6 +60,12 @@ pub struct Preview {
     /// Books with no KOReader position, only a `complete` status, that the
     /// import marks finished (also counted in `finished`).
     pub complete_only: usize,
+    /// Books the import marks did not finish: abandoned in KOReader, and
+    /// KOReader's status newer than Verso's (`koreader::marks_did_not_finish`).
+    pub did_not_finish: usize,
+    /// Books with no KOReader position, only an `abandoned` status, that the
+    /// import marks did not finish (also counted in `did_not_finish`).
+    pub abandoned_only: usize,
     /// The book open in the reader under Settings, left out.
     pub open_skipped: usize,
     /// Sidecars that couldn't be read, and the first few of their books.
@@ -80,9 +86,14 @@ impl Preview {
         self.changes > 0 || self.highlight_books > 0
     }
     /// Books with KOReader progress: a position, counted in one of the four
-    /// rows, or only a `complete` status.
+    /// rows, or only a `complete`/`abandoned` status.
     pub fn found(&self) -> usize {
-        self.not_started + self.newer_in_koreader + self.newer_in_verso + self.up_to_date + self.complete_only
+        self.not_started
+            + self.newer_in_koreader
+            + self.newer_in_verso
+            + self.up_to_date
+            + self.complete_only
+            + self.abandoned_only
     }
 }
 
@@ -187,9 +198,13 @@ pub fn scan(
             Found::UpToDate => preview.up_to_date += 1,
             Found::NewerInVerso => preview.newer_in_verso += 1,
             Found::CompleteOnly => preview.complete_only += 1,
+            Found::AbandonedOnly => preview.abandoned_only += 1,
         }
         if decision.state.as_ref().is_some_and(|s| s.done() && !state.done()) {
             preview.finished += 1;
+        }
+        if decision.state.as_ref().is_some_and(|s| s.did_not_finish && !state.did_not_finish) {
+            preview.did_not_finish += 1;
         }
         if decision.state.is_some() {
             preview.changes += 1;

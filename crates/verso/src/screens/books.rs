@@ -1887,13 +1887,25 @@ impl Books {
         if self.book(&id).is_some_and(|b| b.metadata.synopsis == Some(true)) {
             items.push((Some(Icon::List), "Synopsis".into()));
         }
-        items.push(if state.finished {
-            (Some(Icon::Close), "Mark unfinished".into())
+        if state.finished {
+            items.push((Some(Icon::Close), "Mark unfinished".into()));
+        } else if state.did_not_finish {
+            items.push((Some(Icon::Check), "Mark finished".into()));
+            items.push((Some(Icon::Close), "Mark unfinished".into()));
         } else {
-            (Some(Icon::Check), "Mark finished".into())
-        });
-        if self.is_home() && state.continues() {
-            items.push((Some(Icon::Close), "Remove from continue reading".into()));
+            items.push((Some(Icon::Check), "Mark finished".into()));
+            if !state.position.0.is_empty() || state.last_opened > 0 {
+                items.push((Some(Icon::Close), "Mark did not finish".into()));
+            }
+        }
+        if self.is_home()
+            && (state.continues()
+                || (state.last_opened > 0
+                    && !state.hidden_from_continue
+                    && !state.did_not_finish
+                    && (!state.finished || state.rereading)))
+        {
+            items.push((Some(Icon::Close), "Remove from Home".into()));
         }
         if !self.is_home() {
             items.push((Some(Icon::SquareCheck), "Select".into()));
@@ -1965,6 +1977,27 @@ impl Books {
             Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
         }
     }
+    fn mark_did_not_finish(&mut self, id: &str, cx: &mut EventCx) {
+        if let Some(book) = self.book(id) {
+            self.store.select_home_book(book);
+        }
+        let mut state = match self.store.book_to_edit(id) {
+            Ok(state) => state,
+            Err(e) => {
+                cx.toast(format!("Couldn't save book status: {e:#}"), None);
+                return;
+            }
+        };
+        state.mark_did_not_finish(true, crate::update::unix_now());
+        match self.store.save_book(id, &state) {
+            Ok(()) => {
+                self.set_book_state(id.to_owned(), state);
+                self.state_changed(cx);
+                cx.toast("Marked did not finish", None);
+            }
+            Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
+        }
+    }
     fn hide_from_continue(&mut self, id: &str, cx: &mut EventCx) {
         if let Some(book) = self.book(id) {
             self.store.select_home_book(book);
@@ -1981,7 +2014,7 @@ impl Books {
             Ok(()) => {
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
-                cx.toast("Removed from continue reading", None);
+                cx.toast("Removed from Home", None);
             }
             Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
         }
@@ -2525,10 +2558,20 @@ fn load_states(
     (reads, false)
 }
 /// The status text for Details: `New`, `34%`, `Finished · 23 Nov 2026`,
-/// `Finished · 23 Nov 2026 · re-reading 34%` (no date for books marked before
-/// dates were kept).
+/// `Finished · 23 Nov 2026 · re-reading 34%`, `Did not finish · 23 Nov 2026 · 34%`
+/// (no date for books marked before dates were kept).
 fn status(state: &BookState) -> String {
     let percent = state.progress.min(10000) / 100;
+    if state.did_not_finish {
+        let mut text = String::from("Did not finish");
+        if let Some(at) = crate::clock::LocalDateTime::at(state.status_at).filter(|_| state.status_at > 0) {
+            text += &format!(" · {}", at.date());
+        }
+        if !state.position.0.is_empty() {
+            text += &format!(" · {percent}%");
+        }
+        return text;
+    }
     if !state.finished {
         return if state.position.0.is_empty() { "New".into() } else { format!("{percent}%") };
     }
@@ -3184,7 +3227,9 @@ impl Screen for Books {
             }
             // While selecting, the cover takes the default grayscale mode; a
             // Ui hint would override the fast tick box drawn over its corner.
-            let finished = self.states.get(&book.id).is_some_and(|s| s.finished);
+            let state = self.states.get(&book.id);
+            let finished = state.is_some_and(|s| s.finished);
+            let did_not_finish = state.is_some_and(|s| s.did_not_finish);
             if finished {
                 draw_finished_badge(cx, cover);
             }
@@ -3192,7 +3237,7 @@ impl Screen for Books {
             if let Some(number) = library::series_badge(book).filter(|_| badge) {
                 draw_number_badge(cx, cover, &number);
             }
-            let title_style = if finished {
+            let title_style = if finished || did_not_finish {
                 t.small.weight(Weight::SemiBold).gray(FINISHED_TITLE)
             } else {
                 t.small.weight(Weight::SemiBold)
@@ -3471,7 +3516,9 @@ impl Screen for Books {
                             }
                         }
                         "Synopsis" => self.show_synopsis(&id, cx),
-                        "Mark finished" | "Mark unfinished" => self.mark_book(&id, !self.is_finished(&id), cx),
+                        "Mark finished" => self.mark_book(&id, true, cx),
+                        "Mark unfinished" => self.mark_book(&id, false, cx),
+                        "Mark did not finish" => self.mark_did_not_finish(&id, cx),
                         _ if matches!(event, MenuEvent::Chosen(index) if index == delete_index) => {
                             if let Some(book) = self.book(&id) {
                                 let title: String = book.metadata.title.chars().take(160).collect();
@@ -3486,7 +3533,7 @@ impl Screen for Books {
                                 )));
                             }
                         }
-                        "Remove from continue reading" => self.hide_from_continue(&id, cx),
+                        "Remove from Home" => self.hide_from_continue(&id, cx),
                         _ => {}
                     },
                     (Target::Group(group, series), MenuEvent::Chosen(i)) => {
@@ -3956,7 +4003,7 @@ impl Details {
             book.metadata.series_label().map(|s| format!("\n\nSeries: {s}")).unwrap_or_default(),
             library::language::describe(&book.metadata.language, state.language.as_ref()),
             status(state),
-            if state.hidden_from_continue { " (removed from continue reading)" } else { "" },
+            if state.hidden_from_continue { " (removed from Home)" } else { "" },
             book.path.display(),
             book.error.as_ref().map(|e| format!("\n\nMetadata error: {e}")).unwrap_or_default()
         ) + &reading_stats(state).map(|stats| format!("\n\n{stats}")).unwrap_or_default();

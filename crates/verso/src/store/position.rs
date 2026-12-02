@@ -22,7 +22,7 @@ pub struct Presented {
     pub speed: Option<ReadingSpeed>,
     pub at: u64,
 }
-/// A change to the book's finished label made in the reader.
+/// A change to the book's reading status made in the reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     /// Reached the end: finished at this time (Unix seconds), ending a re-read.
@@ -31,6 +31,8 @@ pub enum Status {
     Unfinished(u64),
     /// Reading a finished book again.
     Rereading,
+    /// Resumed reading a "did not finish" book on a forward page turn.
+    Resumed(u64),
 }
 enum Command {
     Save(Presented),
@@ -199,6 +201,7 @@ impl Backend for StoreBackend {
                 state.rereading |= start;
                 start
             }
+            Status::Resumed(at) => state.mark_did_not_finish(false, at),
         };
         if !changed {
             drop(lock);

@@ -113,16 +113,18 @@ files or reading progress.
   characters fills the width) and shows unopened books' empty bars. After
   updating, a book's bar stays full width until the library has re-read it in
   the background.
-- **Finished books:** covers show a dark check badge and a full progress bar.
-  Finishing is sticky: opening the book again keeps the badge and starts
-  **re-reading** until you choose **Mark unfinished**.
+- **Finished & did-not-finish books:** finished covers show a dark check badge
+  and a full progress bar; opening one again starts **re-reading** on the first
+  forward page turn until you choose **Mark unfinished**. **Did not finish**
+  books leave Home and **Reading** while keeping your place; a forward page turn
+  or **Mark unfinished** resumes them.
 
 ### Browse by
 
 **Browse by** (the button beside Sort) shows your **Folders**, or the whole
 library grouped by **Authors**, **Series**, **Genres** or **Status**
-(**Reading**, **Unread**, **Finished**). Groups browse like folders, and Verso
-remembers the view and your place.
+(**Reading**, **Unread**, **Finished**, **Did not finish**). Groups browse
+like folders, and Verso remembers the view and your place.
 
 - Authors go by surname, with shared books under each; series books stay in
   series order. Inside an author or genre, two or more books of a series share a
@@ -148,9 +150,10 @@ key), Shift (double-tap for Caps Lock), `123`/`ABC` symbols, cursor arrows
 Long-press a book or folder for its action menu:
 
 - **Book:** *Open*, *Details* (metadata, series, language, path, status and
-  finished date), *Synopsis* (when present), *Mark finished* / *Mark
-  unfinished*, *Remove from continue reading* (on Home), *Select*, *Move* and
-  *Delete…* (removes the book, reading state, cached cover and KOReader `.sdr`).
+  date), *Synopsis* (when present), *Mark finished* / *Mark unfinished*, *Mark
+  did not finish* (for books in progress), *Remove from Home* (on Home),
+  *Select*, *Move* and *Delete…* (removes the book, reading state, cached cover
+  and KOReader `.sdr`).
 - **Folder:** *Open*, *Details*, *Search in this folder*, *Mark all finished* /
   *unfinished*, *Select*, *Move*, *New folder…*, *Rename…* and *Delete…*
   (confirms recursive counts). Library root folders can't be selected, moved,
@@ -437,7 +440,8 @@ KOReader's files.
   a different page, Verso offers **Go there** or **Stay here**.
 - **Bulk library import** (**Settings → Library → KOReader import**): scans
   every indexed book's `.sdr` sidecar and `/mnt/us/koreader/history.lua`, previews
-  how many books will update or be marked finished and how many new highlights,
+  how many books will update or be marked finished / did not finish and how many
+  new highlights,
   notes and bookmarks it found, and imports them in one pass without
   overwriting newer Verso positions or re-marking books you explicitly
   unmarked. Highlights are placed when each book next opens; a bookmark whose

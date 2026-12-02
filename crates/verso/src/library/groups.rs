@@ -112,14 +112,18 @@ pub enum ReadingStatus {
     Reading,
     Unread,
     Finished,
+    DidNotFinish,
 }
 impl ReadingStatus {
     /// In the view's order.
-    pub const ALL: [ReadingStatus; 3] = [ReadingStatus::Reading, ReadingStatus::Unread, ReadingStatus::Finished];
-    /// Reading: opened and not finished, or re-read; Unread: never opened.
+    pub const ALL: [ReadingStatus; 4] =
+        [ReadingStatus::Reading, ReadingStatus::Unread, ReadingStatus::Finished, ReadingStatus::DidNotFinish];
+    /// Reading: opened and not finished or did-not-finish, or re-read; Unread: never opened.
     pub fn of(state: &crate::store::BookState) -> Self {
         if state.done() {
             ReadingStatus::Finished
+        } else if state.did_not_finish {
+            ReadingStatus::DidNotFinish
         } else if state.finished || !state.position.0.is_empty() || state.last_opened > 0 {
             ReadingStatus::Reading
         } else {
@@ -131,6 +135,7 @@ impl ReadingStatus {
             ReadingStatus::Reading => "reading",
             ReadingStatus::Unread => "unread",
             ReadingStatus::Finished => "finished",
+            ReadingStatus::DidNotFinish => "did-not-finish",
         }
     }
     fn name(self) -> &'static str {
@@ -138,6 +143,7 @@ impl ReadingStatus {
             ReadingStatus::Reading => "Reading",
             ReadingStatus::Unread => "Unread",
             ReadingStatus::Finished => "Finished",
+            ReadingStatus::DidNotFinish => "Did not finish",
         }
     }
 }
@@ -220,7 +226,7 @@ impl Groups {
     /// The Status groups of `members` (see [`members`]), in the view's order,
     /// leaving out empty ones; books in index order.
     pub fn status(members: &[usize], mut status_of: impl FnMut(usize) -> ReadingStatus) -> Vec<Group> {
-        let mut books: [Vec<usize>; 3] = Default::default();
+        let mut books: [Vec<usize>; 4] = Default::default();
         for &i in members {
             books[status_of(i) as usize].push(i);
         }
@@ -664,6 +670,7 @@ mod tests {
         let opened =
             BookState { position: crate::document::Position("p".into()), last_opened: 5, ..Default::default() };
         let finished = BookState { finished: true, ..opened.clone() };
+        let dnf = BookState { did_not_finish: true, ..opened.clone() };
         let states = [
             BookState::default(),
             opened.clone(),
@@ -671,11 +678,16 @@ mod tests {
             BookState { rereading: true, ..finished.clone() },
             BookState { finished: true, ..Default::default() },
             BookState { last_opened: 3, ..Default::default() },
+            dnf,
         ];
-        let groups = Groups::status(&[0, 1, 2, 3, 4, 5], |i| ReadingStatus::of(&states[i]));
+        let groups = Groups::status(&[0, 1, 2, 3, 4, 5, 6], |i| ReadingStatus::of(&states[i]));
         let shown: Vec<(&str, &[usize])> = groups.iter().map(|g| (g.name.as_str(), g.books.as_slice())).collect();
-        let expected: [(&str, &[usize]); 3] = [("Reading", &[1, 3, 5]), ("Unread", &[0]), ("Finished", &[2, 4])];
-        assert_eq!(shown, expected, "re-reading is Reading; marked finished unopened is Finished");
+        let expected: [(&str, &[usize]); 4] =
+            [("Reading", &[1, 3, 5]), ("Unread", &[0]), ("Finished", &[2, 4]), ("Did not finish", &[6])];
+        assert_eq!(
+            shown, expected,
+            "re-reading is Reading; marked finished unopened is Finished; DNF has its own group"
+        );
         assert_eq!(names(&Groups::status(&[0], |_| ReadingStatus::Unread)), ["Unread"], "empty groups left out");
     }
 }

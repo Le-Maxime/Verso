@@ -235,13 +235,13 @@ support are checked once per run).
 <data>/
   settings.json                Global Settings (field-by-field fallback on parse error)
   library.json                 LibraryIndex (v1): book paths, ids, stamps, metadata, covers
-  home.json                    Derived Home summary (v4, ≤64 KiB)
+  home.json                    Derived Home summary (v6, ≤64 KiB)
   opened.json                  Derived opened-order ranks for folder previews (≤256 KiB)
   library-navigation.json      Saved Library view (Browse by), folder or group, and pages
   reading-speed.json           Global seed reading speed (chars/sec)
   books/<id>.json              Authoritative BookState (XPointer or `pdf:<page>[.<part>]`, page, progress,
-                               finished, status_at, rereading, language, reading_speed, pdf_view,
-                               koreader_seen, wikipedia_language, stats: this book's cached reading totals)
+                               finished, status_at, rereading, did_not_finish, language, reading_speed,
+                               pdf_view, koreader_seen, wikipedia_language, stats: cached reading totals)
   stats/YYYY.json              Reading sessions of one local year: the source of truth
   stats/books.json             Names and finished dates, kept after a book is deleted
   stats/summary.json           Derived today/week time, so Home never parses a year
@@ -322,7 +322,7 @@ quietly; a newer one shows up to five versions’ notes until OK.
 1. **Presented-only:** a page enters `verso-position` only from
    `Reader::after_present()` after `platform.present` returns; speculative or
    prefetched pages never enter the FIFO.
-2. **Single FIFO:** `Presented`, `Status` (finished/unfinished/rereading),
+2. **Single FIFO:** `Presented`, `Status` (finished/unfinished/rereading/resumed),
    `Language`, `Seen` (KOReader) and `Seed` all serialize through `verso-position`
    so background metadata never clobbers a newer reading position. `Stats`
    uses the same FIFO but is best effort: sent with `Flush`, or on a turn or

@@ -346,11 +346,16 @@ fn preview_text(p: &Preview) -> (String, &'static str) {
         (p.newer_in_verso, "newer in Verso (kept)"),
         (p.up_to_date, "already up to date"),
         (p.open_skipped, "open in the reader (skipped)"),
-        (p.finished, "marked finished"),
     ] {
         if count > 0 {
             lines.push(format!("    {count} {what}"));
         }
+    }
+    match (p.finished, p.did_not_finish) {
+        (0, 0) => {}
+        (f, 0) => lines.push(format!("    {f} marked finished")),
+        (0, d) => lines.push(format!("    {d} marked did not finish")),
+        (f, d) => lines.push(format!("    {f} marked finished, {d} did not finish")),
     }
     if p.highlight_books > 0 {
         let kinds: Vec<_> = [(p.highlights, "highlight"), (p.notes, "note"), (p.bookmarks, "bookmark")]
@@ -388,6 +393,8 @@ fn fullest_preview() -> Preview {
         up_to_date: 3,
         finished: 23,
         complete_only: 2,
+        did_not_finish: 4,
+        abandoned_only: 1,
         open_skipped: 1,
         unreadable: 5,
         unreadable_books: (0..3).map(|i| format!("/mnt/us/documents/A long book title {i}.epub").into()).collect(),
@@ -433,7 +440,8 @@ mod tests {
     fn preview_text_names_counts_and_unreadable_books() {
         let mut full = fullest_preview();
         let (text, note) = preview_text(&full);
-        assert!(text.starts_with("KOReader progress found for 147 books:\n    118 not started in Verso\n"), "{text}");
+        assert!(text.starts_with("KOReader progress found for 148 books:\n    118 not started in Verso\n"), "{text}");
+        assert!(text.contains("    23 marked finished, 4 did not finish\n"), "{text}");
         assert!(text.contains("A long book title 2.epub and 2 more"), "{text}");
         assert!(text.contains("37 books with new highlights: 412 highlights, 58 notes, 20 bookmarks"), "{text}");
         assert!(note.contains("one way"));
