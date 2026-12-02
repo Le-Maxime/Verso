@@ -1,5 +1,6 @@
 //! Settings → Reading: tap zones with a picture of them, the page buttons
-//! (on Kindles with buttons), the bookmark corner and KOReader's progress.
+//! (on Kindles with buttons), the bookmark corner, KOReader's progress and
+//! confirming exit.
 use crate::geom::Rect;
 use crate::gfx::{HAlign, TextRenderer};
 use crate::screens::{Action, EventCx};
@@ -31,6 +32,7 @@ pub(super) fn summary(s: &Settings) -> String {
         Some(format!("{} tap zones", ZONE_NAMES[zones_index(s.tap_zones)])),
         s.bookmark_corner.then(|| "bookmark corner".into()),
         s.koreader_progress.then(|| "KOReader check".into()),
+        s.confirm_exit.then(|| "exit confirmation".into()),
     ])
 }
 
@@ -101,6 +103,11 @@ impl Page for ReadingPage {
                 .note("When you open a book, offer KOReader’s newer position.")
                 .keywords(&["sync", "position"]),
         );
+        switches.push(
+            Row::switch("confirm_exit", "Confirm before exiting", s.confirm_exit)
+                .note("Ask before closing Verso, and whether to stop SSH if it’s running.")
+                .keywords(&["quit", "close", "ssh"]),
+        );
         vec![
             Section::new(vec![
                 Row::choice("zones", "Tap zones", ZONE_NAMES.to_vec(), Some(zones_index(s.tap_zones))).keywords(&[
@@ -121,6 +128,7 @@ impl Page for ReadingPage {
             ("swap", RowEvent::Switch(on)) => save(store, cx, "the page buttons", |s| s.swap_page_buttons = on),
             ("corner", RowEvent::Switch(on)) => save(store, cx, "the corner tap", |s| s.bookmark_corner = on),
             ("koreader", RowEvent::Switch(on)) => save(store, cx, "KOReader progress", |s| s.koreader_progress = on),
+            ("confirm_exit", RowEvent::Switch(on)) => save(store, cx, "exit confirmation", |s| s.confirm_exit = on),
             _ => false,
         };
         Action::None
@@ -162,6 +170,9 @@ mod tests {
             assert_eq!(store.settings().koreader_progress, on);
             draw(&mut page, &t, screen);
         }
+        let confirm = page.control("confirm_exit");
+        tap(&mut page, &t, screen, confirm);
+        assert!(store.settings().confirm_exit);
         let left_handed = page.control("zones").columns(3, 0)[1];
         tap(&mut page, &t, screen, left_handed);
         assert_eq!(store.settings().tap_zones, TapZones::Mirrored);

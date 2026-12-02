@@ -1,4 +1,5 @@
-//! The small app-wide prompts: SSH still running on exit, and USB connected.
+//! The small app-wide prompts: confirm exit (or SSH still running on exit),
+//! and USB connected.
 use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::screens::{Action, EventCx, Screen};
@@ -10,37 +11,47 @@ use crate::ui::widgets::{Button, ButtonKind, Sheet};
 #[derive(Clone, Copy)]
 pub enum ExitChoice {
     Cancel,
-    KeepSsh,
+    /// Exit, leaving a running SSH server running.
+    Exit,
     StopSsh,
 }
 
-/// App-wide confirmation: no touches reach the screen below it.
+/// App-wide confirmation: no touches reach the screen below it. With SSH
+/// running it offers Stop and exit / Exit, else Exit / Cancel.
 pub struct ExitPrompt {
     sheet: Sheet,
-    stop: Button,
-    exit: Button,
+    first: Button,
+    second: Button,
     text: Rect,
+    pub(crate) ssh: bool,
     stopping: bool,
 }
 impl ExitPrompt {
-    pub fn new(t: &Theme, screen: Rect) -> Self {
-        let sheet = Sheet::open("SSH is still running", t.mm(63.0).min(screen.h), screen, t);
+    pub fn new(t: &Theme, screen: Rect, ssh: bool) -> Self {
+        let (title, h, text_h, first, second) = if ssh {
+            ("SSH is still running", 63.0, 23.0, "Stop and exit", "Exit")
+        } else {
+            ("Exit Verso?", 50.0, 10.0, "Exit", "Cancel")
+        };
+        let sheet = Sheet::open(title, t.mm(h).min(screen.h), screen, t);
         let content = sheet.content(t);
-        let mut stop = Button::new("Stop and exit", ButtonKind::Primary);
-        stop.place(Rect::new(content.x, screen.bottom() - t.mm(24.0), content.w, t.button_h), t);
-        let mut exit = Button::new("Exit", ButtonKind::Secondary);
-        exit.place(Rect::new(content.x, screen.bottom() - t.mm(12.0), content.w, t.button_h), t);
-        Self { text: Rect { h: t.mm(23.0), ..content }, sheet, stop, exit, stopping: false }
+        let mut first = Button::new(first, ButtonKind::Primary);
+        first.place(Rect::new(content.x, screen.bottom() - t.mm(24.0), content.w, t.button_h), t);
+        let mut second = Button::new(second, ButtonKind::Secondary);
+        second.place(Rect::new(content.x, screen.bottom() - t.mm(12.0), content.w, t.button_h), t);
+        Self { text: Rect { h: t.mm(text_h), ..content }, sheet, first, second, ssh, stopping: false }
     }
 
     pub fn set_stopping(&mut self, stopping: bool) {
         self.stopping = stopping;
-        self.stop.enabled = !stopping;
-        self.exit.enabled = !stopping;
+        self.first.enabled = !stopping;
+        self.second.enabled = !stopping;
     }
 
     fn message(&self) -> &'static str {
-        if self.stopping {
+        if !self.ssh {
+            "You’ll return to the Kindle’s home screen."
+        } else if self.stopping {
             "Stopping SSH…"
         } else {
             "SSH will keep running after Verso closes. Stop it to close remote connections, or exit and leave it running."
@@ -50,8 +61,8 @@ impl ExitPrompt {
     pub fn draw(&self, cx: &mut DrawCx) {
         self.sheet.draw(cx);
         cx.paragraph(self.message(), cx.theme.small, self.text, HAlign::Left);
-        self.stop.draw(cx);
-        self.exit.draw(cx);
+        self.first.draw(cx);
+        self.second.draw(cx);
     }
 
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<ExitChoice> {
@@ -60,10 +71,10 @@ impl ExitPrompt {
         }
         if self.sheet.on_gesture(g) {
             Some(ExitChoice::Cancel)
-        } else if self.stop.on_gesture(g) {
-            Some(ExitChoice::StopSsh)
-        } else if self.exit.on_gesture(g) {
-            Some(ExitChoice::KeepSsh)
+        } else if self.first.on_gesture(g) {
+            Some(if self.ssh { ExitChoice::StopSsh } else { ExitChoice::Exit })
+        } else if self.second.on_gesture(g) {
+            Some(if self.ssh { ExitChoice::Exit } else { ExitChoice::Cancel })
         } else {
             None
         }
@@ -112,11 +123,16 @@ impl Screen for UsbPrompt {
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::{Parts, text_h};
-    let exit = ExitPrompt::new(t, screen);
+    let mut exit = |ssh| {
+        let exit = ExitPrompt::new(t, screen, ssh);
+        let name = if ssh { "ExitPrompt SSH" } else { "ExitPrompt" };
+        Parts::new(name, exit.sheet.rect(), [exit.first.rect(), exit.second.rect()])
+            .body(exit.text, text_h(text, exit.message(), t.small, exit.text.w))
+    };
     let usb = UsbPrompt::new(t, screen);
     vec![
-        Parts::new("ExitPrompt", exit.sheet.rect(), [exit.stop.rect(), exit.exit.rect()])
-            .body(exit.text, text_h(text, exit.message(), t.small, exit.text.w)),
+        exit(false),
+        exit(true),
         Parts::new("UsbPrompt", usb.sheet.rect(), [usb.exit.rect(), usb.stay.rect()])
             .body(usb.text, text_h(text, USB_MESSAGE, t.small, usb.text.w)),
     ]

@@ -202,6 +202,8 @@ CommonMark with GFM tables, strikethrough, task lists and footnotes).
   **Kindle** tab's don't reach Verso, or follow your tap zones).
 - **Bookmark corner:** the top-right corner toggles a page bookmark (turn it off
   in **Settings → Reading**).
+- **Confirm before exiting** (**Settings → Reading**, off by default): Exit asks
+  first, and while SSH runs offers to stop it. Off, SSH keeps running after exit.
 - **Back pill:** after a jump (Contents, Notes, arrows, slider or link),
   `← Back to p. N` returns in one tap; it goes once you turn pages again.
 
@@ -219,8 +221,7 @@ or `☀` / battery in the Reader Menu) to open the **Top Drawer**:
   ghosting), **Transfer** and **Settings**; installs from before tiles could be
   chosen keep **SSH** too.
 - More to add: **SSH**, **Sleep** (like the power button; not during an update
-  download or with Keep awake on), **Exit** (to the Kindle's home; asks first if
-  SSH is running) and **Report** (saves a [problem report](#problem-reports)).
+  download or with Keep awake on), **Exit** (to the Kindle's home) and **Report** (saves a [problem report](#problem-reports)).
 
 Choose and order them in **Settings → Display → Top Drawer**: tap a number to
 turn a tile off, ▲/▼ to move it, or a tile under **More tiles** to add it.

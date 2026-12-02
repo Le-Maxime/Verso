@@ -121,6 +121,9 @@ pub struct Settings {
     pub daily_reading_goal_mins: u32,
     /// Group a day's sessions by book in Reading Stats' Calendar tab.
     pub stats_group_by_book: bool,
+    /// Ask before exiting (about a running SSH server when there is one);
+    /// off, exits never ask and SSH keeps running. Settings → Reading.
+    pub confirm_exit: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -168,6 +171,7 @@ impl Default for Settings {
             drawer_tiles: DRAWER_TILES.to_vec(),
             daily_reading_goal_mins: 0,
             stats_group_by_book: false,
+            confirm_exit: false,
         }
     }
 }

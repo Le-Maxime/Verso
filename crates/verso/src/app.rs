@@ -3,7 +3,7 @@
 //!
 //! App-wide overlays draw in fixed z-order over the active screen: `TopDrawer`,
 //! queued startup `Notice`s (rollback, what's new, untested model), `UsbPrompt`,
-//! `ExitPrompt` and `Toast`. `fast_debt` queues areas last refreshed with
+//! `ExitPrompt` (only with Confirm before exiting on) and `Toast`. `fast_debt` queues areas last refreshed with
 //! `RefreshMode::Fast` (1-bit DU) for an automatic `Ui` pass once the finger
 //! lifts. Live orientation changes save screens via `prepare_orientation`, drop
 //! the old stack so workers stop cleanly, and rebuild from `RelayoutState`.
@@ -434,25 +434,34 @@ impl App {
         self.light_range = range;
     }
 
-    /// User-requested exits ask what to do with a running SSH server. System
+    /// User-requested exits ask first only with Confirm before exiting on:
+    /// what to do with a running SSH server, or else just to confirm. System
     /// shutdown/recovery and headless capture completion bypass this prompt.
     pub fn request_exit(&mut self) {
+        self.ask_exit(false);
+    }
+
+    /// `asked`: the reader already chose to exit (the USB prompt), so only a
+    /// running SSH server is asked about.
+    fn ask_exit(&mut self, asked: bool) {
         if self.exit_prompt.is_some() {
             return;
         }
-        let ssh = self.services.as_ref().map_or_else(crate::platform::ssh::status, |s| s.net.ssh_status());
-        if ssh.running {
-            self.show_exit_prompt();
+        let services = self.services.as_ref();
+        let confirm = services.is_some_and(|s| s.store.settings().confirm_exit);
+        let ssh = confirm && services.is_some_and(|s| s.net.ssh_status().running);
+        if confirm && (ssh || !asked) {
+            self.show_exit_prompt(ssh);
         } else {
             self.exit = true;
         }
     }
 
-    fn show_exit_prompt(&mut self) {
+    fn show_exit_prompt(&mut self, ssh: bool) {
         self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
         self.toast = None;
         self.toast_touch = false;
-        self.exit_prompt = Some(ExitPrompt::new(&self.theme, self.canvas.bounds()));
+        self.exit_prompt = Some(ExitPrompt::new(&self.theme, self.canvas.bounds(), ssh));
         self.needs_redraw = true;
     }
 
@@ -618,7 +627,7 @@ impl App {
             self.needs_redraw = true;
             match choice {
                 Some(ExitChoice::Cancel) => {}
-                Some(ExitChoice::KeepSsh) => self.exit = true,
+                Some(ExitChoice::Exit) => self.exit = true,
                 Some(ExitChoice::StopSsh) => {
                     self.exit = true;
                     self.stop_ssh_on_exit = true;
@@ -636,7 +645,7 @@ impl App {
                 Action::None
             });
             match action {
-                Action::Exit => self.request_exit(),
+                Action::Exit => self.ask_exit(true),
                 Action::Pop => self.needs_redraw = true,
                 _ => self.usb_prompt = Some(prompt),
             }
@@ -1239,7 +1248,7 @@ mod tests {
     fn ssh_exit_dialog_captures_input_and_dismissal_cancels_exit() {
         let mut app = book_app(false);
         app.frame();
-        app.show_exit_prompt();
+        app.show_exit_prompt(true);
         assert!(!app.wants_exit());
         assert!(!app.frame().is_empty());
         // Background work and persistence keep running under the modal.
@@ -1256,7 +1265,7 @@ mod tests {
             tap(&mut app, p);
             assert!(app.exit_prompt.is_none());
             assert!(!app.wants_exit());
-            app.show_exit_prompt();
+            app.show_exit_prompt(true);
         }
         app.on_sleep();
         app.on_wake();
@@ -1264,7 +1273,7 @@ mod tests {
         assert!(app.on_text_input(&TextInput::Dismiss));
         assert!(app.exit_prompt.is_none());
         assert!(!app.wants_exit());
-        app.show_exit_prompt();
+        app.show_exit_prompt(true);
         let exit = crate::geom::Point::new(300, 800 - app.theme.mm(12.0) + app.theme.button_h / 2);
         tap(&mut app, exit);
         assert!(app.wants_exit());
@@ -1287,7 +1296,7 @@ mod tests {
         }
         let mut app = book_app(false);
         app.stack = vec![Box::new(SavesOnce(false))];
-        app.show_exit_prompt();
+        app.show_exit_prompt(true);
         let stop = crate::geom::Point::new(300, 800 - app.theme.mm(24.0) + app.theme.button_h / 2);
         tap(&mut app, stop);
         assert!(app.wants_exit() && app.stop_ssh_on_exit);

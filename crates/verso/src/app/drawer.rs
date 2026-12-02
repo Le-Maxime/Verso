@@ -604,14 +604,23 @@ pub(super) mod tests {
         updates.set_keeping_awake(false);
         d.app.on_sleep_refused(SleepRefusal::KeptAwake);
         assert_eq!(d.app.toast.take().unwrap().text, "Can't sleep while Keep awake is on");
-        // Exit asks about a running SSH server first.
+        // Exit asks nothing by default, even with SSH running.
         d.app.services.as_mut().unwrap().net = Arc::new(top_drawer::tests::FakeNet::new(false, true));
         open_and_tap(&mut d, Tile::Exit);
-        assert!(d.app.exit_prompt.is_some() && !d.app.wants_exit());
+        assert!(d.app.exit_prompt.is_none() && d.app.wants_exit());
+        d.app.exit = false;
+        // With Confirm before exiting on it asks about a running SSH server…
+        d.store.save_settings(&crate::store::Settings { confirm_exit: true, ..d.store.settings() }).unwrap();
+        open_and_tap(&mut d, Tile::Exit);
+        assert!(d.app.exit_prompt.as_ref().is_some_and(|p| p.ssh) && !d.app.wants_exit());
         assert!(d.app.on_text_input(&TextInput::Dismiss));
+        // …or else just to confirm, whose first button exits.
         d.app.services.as_mut().unwrap().net = d.ops.clone();
         open_and_tap(&mut d, Tile::Exit);
-        assert!(d.app.wants_exit());
+        assert!(d.app.exit_prompt.as_ref().is_some_and(|p| !p.ssh) && !d.app.wants_exit());
+        let exit = Point::new(300, 800 - d.app.theme.mm(24.0) + d.app.theme.button_h / 2);
+        tap(&mut d.app, exit);
+        assert!(d.app.wants_exit() && !d.app.stop_ssh_on_exit);
         d.app.exit = false;
         // A finished report says where it went.
         d.app.report = Some(crate::report::Building::done(Ok("report-20261201-120000.txt".into())));
