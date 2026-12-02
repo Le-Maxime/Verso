@@ -304,6 +304,9 @@ mod tests {
             // PDF book paths.
             ("opened /mnt/us/documents/Tax Return 2025.PDF: crop", "opened <book 28>: crop"),
             ("writing /mnt/us/documents/Scan.pdf.part: full", "writing <book 29>: full"),
+            // Comics.
+            ("opened /mnt/us/documents/Saga 12.CBZ: crop", "opened <book 30>: crop"),
+            ("writing /mnt/us/documents/Manga.cbt.part: full", "writing <book 31>: full"),
         ];
         let lines: String = redacted.iter().map(|(line, _)| format!("{line}\n")).collect();
         fs::write(app.join("verso.log"), format!("{cur_log}\n{lines}")).unwrap();

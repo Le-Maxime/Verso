@@ -8,6 +8,8 @@ pub enum BookFormat {
     Epub,
     Markdown,
     Pdf,
+    /// A ZIP (`.cbz`) or TAR (`.cbt`) archive of page images, opened by MuPDF.
+    Comic,
 }
 
 impl BookFormat {
@@ -25,6 +27,8 @@ impl BookFormat {
             Some(Self::Markdown)
         } else if ext.eq_ignore_ascii_case("pdf") {
             Some(Self::Pdf)
+        } else if ext.eq_ignore_ascii_case("cbz") || ext.eq_ignore_ascii_case("cbt") {
+            Some(Self::Comic)
         } else {
             None
         }
@@ -41,12 +45,13 @@ impl BookFormat {
             Self::Epub => "epub",
             Self::Markdown => "md",
             Self::Pdf => "pdf",
+            Self::Comic => "cbz",
         }
     }
 
     /// All recognized extensions (lowercase, without leading dot).
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL_EXTENSIONS: [&'static str; 4] = ["epub", "md", "markdown", "pdf"];
+    pub const ALL_EXTENSIONS: [&'static str; 6] = ["epub", "md", "markdown", "pdf", "cbz", "cbt"];
 }
 
 #[cfg(test)]
@@ -64,6 +69,9 @@ mod tests {
             ("Essay.MarkDown", Some(BookFormat::Markdown)),
             ("paper.pdf", Some(BookFormat::Pdf)),
             ("Scan.PDF", Some(BookFormat::Pdf)),
+            ("saga.cbz", Some(BookFormat::Comic)),
+            ("Saga.CBT", Some(BookFormat::Comic)),
+            ("saga.cbr", None),
             ("pdf.epub", Some(BookFormat::Epub)),
             ("notes.txt", None),
             ("no_extension", None),
@@ -76,6 +84,7 @@ mod tests {
         assert_eq!(BookFormat::Epub.extension(), "epub");
         assert_eq!(BookFormat::Markdown.extension(), "md");
         assert_eq!(BookFormat::Pdf.extension(), "pdf");
-        assert_eq!(BookFormat::ALL_EXTENSIONS, ["epub", "md", "markdown", "pdf"]);
+        assert_eq!(BookFormat::Comic.extension(), "cbz");
+        assert_eq!(BookFormat::ALL_EXTENSIONS, ["epub", "md", "markdown", "pdf", "cbz", "cbt"]);
     }
 }

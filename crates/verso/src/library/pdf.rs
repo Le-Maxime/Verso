@@ -15,7 +15,7 @@ pub const COVER: &str = "page 1";
 /// reader says why it doesn't open.
 pub fn read_metadata(path: &Path) -> Result<Metadata> {
     let mut meta = Metadata { synopsis: Some(false), version: Metadata::VERSION, ..Metadata::default() };
-    match pdf::info(path) {
+    match pdf::info(path, "PDF") {
         Ok(info) => {
             (meta.title, meta.authors) = (info.title, info.authors);
             meta.cover = Some(COVER.into());

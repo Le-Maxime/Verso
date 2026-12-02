@@ -435,13 +435,26 @@ struct Pdf {
     doc: *mut sys::VmDoc,
 }
 
+/// What the file is called in messages: a comic, else a PDF.
+fn noun(path: &Path) -> &'static str {
+    match crate::library::format::BookFormat::from_path(path) {
+        Some(crate::library::format::BookFormat::Comic) => "comic",
+        _ => "PDF",
+    }
+}
+
 impl Pdf {
     fn open(path: &Path, max_store: usize) -> Result<Self> {
+        Self::open_as(path, max_store, noun(path))
+    }
+
+    /// [`Self::open`], calling the file `noun` in errors.
+    fn open_as(path: &Path, max_store: usize, noun: &str) -> Result<Self> {
         use std::os::unix::ffi::OsStrExt;
         let c_path = CString::new(path.as_os_str().as_bytes()).context("the file name has a NUL byte")?;
         // SAFETY: a new context, owned by the returned value or dropped here.
         let ctx = unsafe { sys::vm_ctx_new(max_store) };
-        ensure!(!ctx.is_null(), "out of memory opening the PDF");
+        ensure!(!ctx.is_null(), "out of memory opening the {noun}");
         let mut doc = std::ptr::null_mut();
         // SAFETY: ctx is valid; doc is written only on success.
         let code = unsafe { sys::vm_open(ctx, c_path.as_ptr(), &mut doc) };
@@ -452,7 +465,7 @@ impl Pdf {
             if code == sys::VM_PASSWORD {
                 return Err(PasswordProtected.into());
             }
-            bail!("Couldn't open the PDF: {message}");
+            bail!("Couldn't open the {noun}: {message}");
         }
         Ok(Self { ctx, doc })
     }
@@ -621,11 +634,38 @@ pub struct Info {
     pub authors: String,
 }
 
-/// The title and author of the PDF at `path`. Fails for files MuPDF can't
+/// The entry called `name` (any case) in the ZIP or TAR archive at `path`, or
+/// None when there is none or it is larger than `limit` bytes. Opens a
+/// context of its own like [`info`].
+pub fn archive_entry(path: &Path, name: &str, limit: usize) -> Result<Option<Vec<u8>>> {
+    use std::os::unix::ffi::OsStrExt;
+    let c_path = CString::new(path.as_os_str().as_bytes()).context("the file name has a NUL byte")?;
+    let c_name = CString::new(name).context("the entry name has a NUL byte")?;
+    // SAFETY: a new context, dropped before returning.
+    let ctx = unsafe { sys::vm_ctx_new(LIBRARY_STORE_BYTES) };
+    ensure!(!ctx.is_null(), "out of memory opening the archive");
+    let (mut data, mut len) = (std::ptr::null_mut(), 0usize);
+    // SAFETY: ctx is valid; on success data is null or holds len bytes, freed below.
+    let code = unsafe { sys::vm_archive_entry(ctx, c_path.as_ptr(), c_name.as_ptr(), limit, &mut data, &mut len) };
+    let result = if code == sys::VM_OK {
+        // SAFETY: as above; the bytes are copied before they are freed.
+        Ok((!data.is_null()).then(|| unsafe { std::slice::from_raw_parts(data, len) }.to_vec()))
+    } else {
+        Err(anyhow::anyhow!("{}", unsafe { CStr::from_ptr(sys::vm_error(ctx)) }.to_string_lossy()))
+    };
+    unsafe {
+        sys::vm_free(data.cast());
+        sys::vm_ctx_drop(ctx);
+    }
+    result
+}
+
+/// The title and author of the PDF or comic at `path` (`noun` names it in
+/// errors; a comic has neither). Fails for files MuPDF can't
 /// open or repair, with [`PasswordProtected`] for locked ones.
-pub fn info(path: &Path) -> Result<Info> {
-    let pdf = Pdf::open(path, LIBRARY_STORE_BYTES)?;
-    ensure!(pdf.page_count()? > 0, "The PDF has no pages");
+pub fn info(path: &Path, noun: &str) -> Result<Info> {
+    let pdf = Pdf::open_as(path, LIBRARY_STORE_BYTES, noun)?;
+    ensure!(pdf.page_count()? > 0, "The {noun} has no pages");
     Ok(Info {
         title: pdf.metadata(c"info:Title").unwrap_or_default(),
         authors: pdf.metadata(c"info:Author").unwrap_or_default(),

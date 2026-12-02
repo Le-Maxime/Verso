@@ -241,9 +241,9 @@ footer a { color: inherit; }
         <div class="drop-main">
           <span>Drop books here, or</span>
           <button type="button" class="primary" id="book-pick">Choose files</button>
-          <input type="file" id="book-input" accept=".epub,.pdf,.md,.markdown" multiple hidden>
+          <input type="file" id="book-input" accept=".epub,.pdf,.cbz,.cbt,.md,.markdown" multiple hidden>
         </div>
-        <p class="drop-hint">Accepts .epub, .pdf, .md, and .markdown files.</p>
+        <p class="drop-hint">Accepts .epub, .pdf, .cbz, .cbt, .md, and .markdown files.</p>
         <div class="drop-dest">
           <label for="book-folder">Save to:</label>
           <select id="book-folder"></select>
@@ -908,6 +908,8 @@ function bookFormat(name) {
   const lower = name.toLowerCase();
   if (lower.endsWith(".epub")) return "epub";
   if (lower.endsWith(".pdf")) return "pdf";
+  if (lower.endsWith(".cbz")) return "cbz";
+  if (lower.endsWith(".cbt")) return "cbt";
   if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "markdown";
   return null;
 }
@@ -921,7 +923,7 @@ function queueFiles(fileList) {
   }
   for (const file of fileList) {
     if (!bookFormat(file.name)) {
-      addNotice(file.name + ": only EPUB, PDF and Markdown books can be added here. Use the Files tab for other files.", true);
+      addNotice(file.name + ": only EPUB, PDF, comic (CBZ, CBT) and Markdown books can be added here. Use the Files tab for other files.", true);
       continue;
     }
     uploadQueue.push({ file, folder });
@@ -946,14 +948,22 @@ function stopBooksQueue(view) {
   show(view);
 }
 
-// The bytes a book of each format starts with: a zip (EPUB) or "%PDF-".
-const HEADERS = { epub: [0x50, 0x4b, 0x03, 0x04], pdf: [0x25, 0x50, 0x44, 0x46, 0x2d] };
+// The bytes a book of each format has, and where: a zip (EPUB, CBZ), "%PDF-",
+// or "ustar" at offset 257 (CBT, a tar).
+const ZIP = { at: 0, bytes: [0x50, 0x4b, 0x03, 0x04] };
+const HEADERS = {
+  epub: ZIP,
+  cbz: ZIP,
+  pdf: { at: 0, bytes: [0x25, 0x50, 0x44, 0x46, 0x2d] },
+  cbt: { at: 257, bytes: [0x75, 0x73, 0x74, 0x61, 0x72] },
+};
 
 async function hasHeader(file, header) {
-  if (file.size < header.length) return false;
+  const end = header.at + header.bytes.length;
+  if (file.size < end) return false;
   try {
-    const bytes = new Uint8Array(await file.slice(0, header.length).arrayBuffer());
-    return header.every((b, i) => bytes[i] === b);
+    const bytes = new Uint8Array(await file.slice(header.at, end).arrayBuffer());
+    return header.bytes.every((b, i) => bytes[i] === b);
   } catch (_) {
     return true;
   }

@@ -1,8 +1,9 @@
 //! The Books tab API: list, search, upload,
-//! download, delete and New folder. Uploads accept `.epub`, `.pdf`, `.md` and
-//! `.markdown`, check the zip header (EPUB), `%PDF-` (PDF) or NUL/UTF-8/size
-//! (Markdown) early, stream into a `.part` file while hashing SHA-256 in 64 KB
-//! chunks, validate with `library::epub`, `library::pdf` or `markdown`, resolve name clashes as
+//! download, delete and New folder. Uploads accept `.epub`, `.pdf`, `.cbz`, `.cbt`,
+//! `.md` and `.markdown`, check the zip header (EPUB, CBZ), `%PDF-` (PDF), `ustar` at
+//! offset 257 (CBT) or NUL/UTF-8/size (Markdown) early, stream into a `.part`
+//! file while hashing SHA-256 in 64 KB chunks, validate with `library::epub`,
+//! `library::pdf`, `library::comic` or `markdown`, resolve name clashes as
 //! `Name (2).<ext>`, and insert into the library worker via `PathChange::Add`
 //! without a scan pass.
 
@@ -32,6 +33,8 @@ use crate::store::{BookState, Store, book_id};
 
 const ZIP_HEADER: &[u8; 4] = b"PK\x03\x04";
 const PDF_HEADER: &[u8; 5] = b"%PDF-";
+/// A TAR (`.cbt`) has "ustar" at this offset of its first header.
+const TAR_MAGIC: (usize, &[u8; 5]) = (257, b"ustar");
 const WINDOWS_UNSAFE: [char; 7] = [':', '*', '?', '"', '<', '>', '|'];
 const MAX_FILENAME_BYTES: usize = 235;
 
@@ -166,11 +169,11 @@ impl Books {
 
         // Check format-specific headers before touching storage or showing a Receiving row.
         let mut buf = vec![0u8; BUFFER];
-        let first_len = match read_first_chunk(body, &mut buf, format) {
+        let first_len = match read_first_chunk(body, &mut buf, format, &name) {
             Ok(n) => n,
             Err(e) => return read_error(e),
         };
-        if let Err(response) = sniff(format, &buf[..first_len]) {
+        if let Err(response) = sniff(format, &name, &buf[..first_len]) {
             return response;
         }
 
@@ -413,7 +416,7 @@ fn annotation_id_of(book: &Book) -> &str {
 
 /// Refuses a book whose first bytes show it isn't one: an EPUB starts with
 /// a zip header; Markdown is UTF-8 without NUL bytes.
-fn sniff(format: BookFormat, first: &[u8]) -> Result<(), Response> {
+fn sniff(format: BookFormat, name: &str, first: &[u8]) -> Result<(), Response> {
     match format {
         BookFormat::Epub => {
             if first.len() < ZIP_HEADER.len() || &first[..ZIP_HEADER.len()] != ZIP_HEADER {
@@ -423,6 +426,16 @@ fn sniff(format: BookFormat, first: &[u8]) -> Result<(), Response> {
         BookFormat::Pdf => {
             if !first.starts_with(PDF_HEADER) {
                 return Err(err(400, "This file isn't a valid PDF. Use the Files tab for other files."));
+            }
+        }
+        BookFormat::Comic => {
+            let valid = if is_cbt(name) {
+                first.get(TAR_MAGIC.0..TAR_MAGIC.0 + TAR_MAGIC.1.len()) == Some(TAR_MAGIC.1)
+            } else {
+                first.starts_with(ZIP_HEADER)
+            };
+            if !valid {
+                return Err(err(400, "This file isn't a valid comic. Use the Files tab for other files."));
             }
         }
         BookFormat::Markdown => {
@@ -462,6 +475,9 @@ fn receive_book(
         BookFormat::Pdf => {
             library::pdf::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid PDF: {e:#}")))
         }
+        BookFormat::Comic => {
+            library::comic::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid comic: {e:#}")))
+        }
         BookFormat::Markdown => {
             markdown::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid Markdown file: {e:#}")))
         }
@@ -497,12 +513,19 @@ fn library_book(target: &Path, mut metadata: library::Metadata, fingerprint: Str
     })
 }
 
-/// Reads the first chunk from `body`. For EPUBs and PDFs, loops until their
+/// Whether an uploaded comic is a TAR (`.cbt`) rather than a ZIP (`.cbz`).
+fn is_cbt(name: &str) -> bool {
+    Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("cbt"))
+}
+
+/// Reads the first chunk from `body`. For EPUBs, PDFs and comics, loops until their
 /// header's bytes arrive or EOF so a split TCP write can't fail the header check.
-fn read_first_chunk(body: &mut Body<'_>, buf: &mut [u8], format: BookFormat) -> io::Result<usize> {
+fn read_first_chunk(body: &mut Body<'_>, buf: &mut [u8], format: BookFormat, name: &str) -> io::Result<usize> {
     let min_bytes = match format {
         BookFormat::Epub => ZIP_HEADER.len(),
         BookFormat::Pdf => PDF_HEADER.len(),
+        BookFormat::Comic if is_cbt(name) => TAR_MAGIC.0 + TAR_MAGIC.1.len(),
+        BookFormat::Comic => ZIP_HEADER.len(),
         BookFormat::Markdown => 1,
     };
     let mut filled = 0;
@@ -582,7 +605,7 @@ fn has_hidden_or_sidecar(rel: &Path) -> bool {
     })
 }
 
-/// Checks that an uploaded book name is a safe `.epub`, `.pdf`, `.md`, or `.markdown`
+/// Checks that an uploaded book name is a safe `.epub`, `.pdf`, `.cbz`, `.cbt`, `.md`, or `.markdown`
 /// filename (no path separators, dotfiles or control chars; Windows-reserved
 /// punctuation is replaced so the Kindle stays readable over USB).
 pub(crate) fn sanitize_book_name(raw: &str) -> Result<String, &'static str> {
@@ -597,7 +620,9 @@ pub(crate) fn sanitize_book_name(raw: &str) -> Result<String, &'static str> {
         return Err("Invalid file name.");
     }
     if BookFormat::from_path(Path::new(trimmed)).is_none() {
-        return Err("Only EPUB, PDF and Markdown books can be added here. Use the Files tab for other files.");
+        return Err(
+            "Only EPUB, PDF, comic (CBZ, CBT) and Markdown books can be added here. Use the Files tab for other files.",
+        );
     }
     let cleaned: String = trimmed.chars().map(|c| if WINDOWS_UNSAFE.contains(&c) { '_' } else { c }).collect();
     let stem = Path::new(&cleaned).file_stem().and_then(OsStr::to_str).unwrap_or_default().trim();
@@ -1050,6 +1075,42 @@ mod tests {
         let (status, book) = env.upload(&env.library_dir, "Locked.pdf", &fixture_bytes("locked.pdf"));
         assert_eq!(status, 201, "{book}");
         assert_eq!(book["title"], "Locked");
+    }
+
+    #[test]
+    fn comic_uploads_check_the_header_for_their_archive_kind() {
+        let env = Env::new();
+        let (zip, tar) = (fixture_bytes("comic.cbz"), fixture_bytes("comic.cbt"));
+        let refused = |name: &str, body: &[u8], what: &str| {
+            let (status, reply) = env.upload(&env.library_dir, name, body);
+            assert_eq!(status, 400, "{name}: {reply}");
+            assert!(reply["error"].as_str().unwrap().contains(what), "{reply}");
+            assert!(!env.library_dir.join(name).exists() && !env.library_dir.join(".verso-upload.part").exists());
+        };
+        // Each kind has its own header: a TAR isn't a CBZ, a ZIP isn't a CBT.
+        refused("tar.cbz", &tar, "isn't a valid comic");
+        refused("zip.cbt", &zip, "isn't a valid comic");
+        // The header is right but no page opens: refused after saving.
+        refused("empty.cbz", &fixture_bytes("no-images.cbz"), "Not a valid comic");
+        // Real ones, by their ComicInfo.xml.
+        let (status, book) = env.upload(&env.library_dir, "Keeper.CBZ", &zip);
+        assert_eq!(status, 201, "{book}");
+        assert_eq!(
+            (book["title"].as_str(), book["author"].as_str()),
+            (Some("The Lighthouse Keeper"), Some("Ana Writer, Ben Writer"))
+        );
+        let (status, book) = env.upload(&env.library_dir, "Harbour.cbt", &tar);
+        assert_eq!(status, 201, "{book}");
+        assert_eq!(book["title"], "Harbour Lights 3");
+        assert_eq!(
+            env.json(
+                "GET",
+                &format!("/api/books/check?folder={}&name=Saga.cbz&size=512", env.library_dir.display()),
+                b""
+            )
+            .0,
+            200
+        );
     }
 
     #[test]
@@ -1625,6 +1686,8 @@ mod tests {
         assert_eq!(sanitize_book_name("Notes: Draft?.md").unwrap(), "Notes_ Draft_.md");
         assert_eq!(sanitize_book_name("Заметки.MARKDOWN").unwrap(), "Заметки.MARKDOWN");
         assert_eq!(sanitize_book_name("Paper: v2.PDF").unwrap(), "Paper_ v2.PDF");
+        assert_eq!(sanitize_book_name("Saga: 1?.CBZ").unwrap(), "Saga_ 1_.CBZ");
+        assert!(sanitize_book_name("Saga.cbr").is_err(), "RAR comics aren't supported");
         let _ = auth::COOKIE;
     }
 

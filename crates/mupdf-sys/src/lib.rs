@@ -65,6 +65,14 @@ unsafe extern "C" {
         len: *mut usize,
     ) -> c_int;
     pub fn vm_free(p: *mut c_void);
+    pub fn vm_archive_entry(
+        ctx: *mut VmCtx,
+        path: *const c_char,
+        name: *const c_char,
+        limit: usize,
+        data: *mut *mut u8,
+        len: *mut usize,
+    ) -> c_int;
     pub fn vm_last_webp_decode(w: *mut c_int, h: *mut c_int);
     pub fn vm_search(
         ctx: *mut VmCtx,

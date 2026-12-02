@@ -87,6 +87,13 @@ void vm_free(void *p);
 int vm_search(vm_ctx *ctx, vm_doc *doc, int page, const char *needle, float *quads, int *marks, int max,
               int *count);
 
+/* Reads the entry called name from the ZIP or TAR archive at path (UTF-8),
+ * matching its name without regard to case, into a malloc'ed buffer in *data
+ * (free it with vm_free) and its size in *len. *data is NULL when the archive
+ * has no such entry or it is larger than limit bytes. */
+int vm_archive_entry(vm_ctx *ctx, const char *path, const char *name, size_t limit, unsigned char **data,
+                     size_t *len);
+
 /* The pixel size of the last WebP image decoded on this thread (0 x 0 if
  * none), to check that small pages decode scaled down. For tests. */
 void vm_last_webp_decode(int *w, int *h);

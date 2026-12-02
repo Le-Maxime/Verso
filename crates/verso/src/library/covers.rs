@@ -422,14 +422,14 @@ pub fn sleep_cover(book: &Book, width: u32, height: u32, background: u8, color: 
             let cover_path = crate::markdown::resolve_cover_path(&book.path, cover)?;
             Some(read_bounded_image(&cover_path, epub::IMAGE_LIMIT)?)
         }
-        Some(BookFormat::Pdf) => None,
+        Some(BookFormat::Pdf | BookFormat::Comic) => None,
         None => anyhow::bail!("unsupported book format"),
     };
     let image = match bytes {
-        // A PDF's page 1, drawn to fit.
+        // A PDF's or comic's page 1, drawn to fit.
         None => {
             let (w, h, px) = crate::document::pdf::cover(&book.path, width, height)?;
-            RgbaImage::from_raw(w, h, px).context("PDF cover size")?
+            RgbaImage::from_raw(w, h, px).context("page cover size")?
         }
         Some(bytes) if cover.rsplit('.').next().is_some_and(|s| s.eq_ignore_ascii_case("svg")) => {
             svg(&bytes, width, height)?
@@ -1046,12 +1046,12 @@ mod tests {
     }
 
     #[test]
-    fn pdf_covers_are_page_one_cropped_to_its_content() -> Result<()> {
+    fn pdf_and_comic_covers_are_page_one_cropped_to_its_content() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
         let store = Store::at(root.join("state"));
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-        for name in ["text.pdf", "locked.pdf"] {
+        for name in ["text.pdf", "locked.pdf", "comic.cbz"] {
             std::fs::copy(fixtures.join(name), root.join(name))?;
         }
         let scanned = scan(root, &Default::default(), false, &|| false, |_| {}).unwrap().index;
@@ -1068,6 +1068,15 @@ mod tests {
         assert!((0..w / 10).any(ink) && (w - w / 10..w).any(ink), "the title reaches near both sides");
         // Locked: no cover to draw.
         assert!(matches!(generate(&find("locked.pdf"), &store, &[], &Listing::default())?, Cover::Unavailable(_)));
+        // A comic's cover is its first page by name, cropped like a PDF's.
+        let comic = find("comic.cbz");
+        assert_eq!(comic.metadata.title, "The Lighthouse Keeper");
+        let Cover::Ready(k) = generate(&comic, &store, &[], &Listing::default())? else {
+            panic!("comic.cbz cover missing")
+        };
+        assert_eq!(load(&store.cover_path(&k), ColorMode::Gray8)?.dimensions(), (WIDTH, HEIGHT));
+        let (w, h, _) = crate::document::pdf::cover(&comic.path, WIDTH, HEIGHT)?;
+        assert!(w < WIDTH && h == HEIGHT, "a portrait page: {w}x{h}");
         Ok(())
     }
 }

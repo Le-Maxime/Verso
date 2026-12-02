@@ -152,8 +152,8 @@ impl Record {
 /// The books worth laying out now, most likely to be opened first: the book
 /// to resume, the next book in the folder of the book read last (once it is
 /// half read or finished), the other Home books, then the newest unopened
-/// books. Skips books the record has at `key`, books with errors, PDFs
-/// (nothing to lay out) and books too small for crengine to cache.
+/// books. Skips books the record has at `key`, books with errors, PDFs and
+/// comics (nothing to lay out) and books too small for crengine to cache.
 /// `opened` holds the ids with reading state (None: unknown, so no unopened books).
 pub fn candidates(
     home: &Summary,
@@ -162,8 +162,11 @@ pub fn candidates(
     record: &Record,
     key: &str,
 ) -> Vec<(PathBuf, Stamp)> {
-    let usable =
-        |b: &&Book| b.available && b.error.is_none() && BookFormat::from_path(&b.path) != Some(BookFormat::Pdf);
+    let usable = |b: &&Book| {
+        b.available
+            && b.error.is_none()
+            && !matches!(BookFormat::from_path(&b.path), Some(BookFormat::Pdf | BookFormat::Comic))
+    };
     let by_id = |id: &str| index.books.iter().filter(usable).find(|b| b.id == id);
     let mut recent: Vec<_> = home.books.iter().filter(|e| e.status.last_opened > 0).collect();
     recent.sort_by_key(|e| std::cmp::Reverse(e.status.last_opened));

@@ -492,6 +492,64 @@ int vm_page_text(vm_ctx *c, vm_doc *d, int page, char **text, size_t *len) {
     return VM_OK;
 }
 
+int vm_archive_entry(vm_ctx *c, const char *path, const char *name, size_t limit, unsigned char **data,
+                     size_t *len) {
+    fz_context *ctx = c->fz;
+    fz_archive *arch = NULL;
+    fz_stream *stm = NULL;
+    unsigned char *out = NULL;
+    size_t used = 0, n = 0;
+    int i, count;
+
+    *data = NULL;
+    *len = 0;
+    c->error[0] = 0;
+    fz_var(arch);
+    fz_var(stm);
+    fz_var(out);
+    fz_var(used);
+    fz_try(ctx) {
+        arch = fz_open_archive(ctx, path);
+        count = fz_count_archive_entries(ctx, arch);
+        for (i = 0; i < count; i++) {
+            const char *entry = fz_list_archive_entry(ctx, arch, i);
+            if (!entry || fz_strcasecmp(entry, name) != 0)
+                continue;
+            stm = fz_open_archive_entry(ctx, arch, entry);
+            out = fz_malloc(ctx, limit + 1);
+            while (used <= limit && (n = fz_read(ctx, stm, out + used, limit + 1 - used)) > 0)
+                used += n;
+            break;
+        }
+    }
+    fz_always(ctx) {
+        fz_drop_stream(ctx, stm);
+        fz_drop_archive(ctx, arch);
+    }
+    fz_catch(ctx) {
+        fz_free(ctx, out);
+        return fail(c);
+    }
+    if (out && used > limit) {
+        fz_free(ctx, out);
+        out = NULL;
+    }
+    if (out) {
+        /* fz_malloc and malloc share an allocator unless the context sets
+         * one, which vm_ctx_new doesn't; copy anyway so vm_free is right. */
+        unsigned char *copy = malloc(used ? used : 1);
+        if (!copy) {
+            fz_free(ctx, out);
+            return fail_with(c, VM_ERROR, "out of memory");
+        }
+        memcpy(copy, out, used);
+        fz_free(ctx, out);
+        *data = copy;
+        *len = used;
+    }
+    return VM_OK;
+}
+
 void vm_free(void *p) {
     free(p);
 }

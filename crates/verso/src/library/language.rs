@@ -147,12 +147,14 @@ pub fn benchmark(index: &super::LibraryIndex) -> serde_json::Value {
 /// Up to `SAMPLE_LIMIT` bytes of body text for language detection.
 /// For EPUBs, samples from the middle of the linear spine to avoid front/back
 /// matter in another language; for Markdown, strips frontmatter and markup from
-/// the opening prose; for PDFs, reads the first pages' text (none in scans).
+/// the opening prose; for PDFs, reads the first pages' text (none in scans); comics have none.
 pub fn sample(path: &Path) -> Result<String> {
     match BookFormat::from_path(path) {
         Some(BookFormat::Epub) => sample_with(path, LIMITS),
         Some(BookFormat::Markdown) => crate::markdown::sample_text(path, SAMPLE_LIMIT),
         Some(BookFormat::Pdf) => Ok(truncate(crate::document::pdf::sample_text(path, SAMPLE_LIMIT)?)),
+        // Pictures only: the language is the one ComicInfo.xml names, if any.
+        Some(BookFormat::Comic) => Ok(String::new()),
         None => anyhow::bail!("Unsupported book format: {}", path.display()),
     }
 }
@@ -584,6 +586,8 @@ pub(crate) mod tests {
         assert_eq!(detect_book(&fixtures.join("text.pdf")).unwrap().code, "en");
         let scan = detect_book(&fixtures.join("image.pdf")).unwrap();
         assert_eq!((scan.code.as_str(), scan.reliable), ("", false));
+        // A comic has no text to detect from.
+        assert_eq!(detect_book(&fixtures.join("comic.cbz")).unwrap().code, "");
     }
 
     /// Detects every book in `testbooks/` and prints tag against detection:

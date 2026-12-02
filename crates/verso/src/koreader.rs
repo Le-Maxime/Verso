@@ -1,5 +1,6 @@
 //! KOReader's reading progress, read one way: KOReader → Verso. Only
-//! `Book.sdr/metadata.epub.lua` (or `metadata.pdf.lua`) beside the book and
+//! `Book.sdr/metadata.epub.lua` (or `metadata.pdf.lua`, `metadata.cbz.lua`,
+//! `metadata.cbt.lua`) beside the book and
 //! KOReader's `history.lua` are read; Verso never writes either.
 use crate::annotations::lua;
 use crate::document::Position;
@@ -34,7 +35,7 @@ pub enum Status {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Progress {
     /// `last_xpointer`: a crengine XPointer, the format Verso saves too. For
-    /// a PDF, `last_page` (1-based) as Verso's `pdf:<page>`.
+    /// a PDF or comic, `last_page` (1-based) as Verso's `pdf:<page>`.
     pub position: Position,
     /// `percent_finished`, 0–1; 0 when missing.
     pub percent: f64,
@@ -55,18 +56,24 @@ impl Progress {
     }
 }
 
-/// The book's `metadata.epub.lua` or `metadata.pdf.lua` inside its
-/// `Book.sdr` sidecar. Each format keeps its own file there, so a sidecar
-/// shared by `Book.epub` and `Book.pdf` works too. None for other books.
+/// The formats KOReader keeps progress for: books by `last_xpointer`, and
+/// PDFs and comics (paged) by `last_page`.
+const PAGED: [&str; 3] = ["pdf", "cbz", "cbt"];
+
+/// The book's `metadata.epub.lua`, `metadata.pdf.lua`, `metadata.cbz.lua` or
+/// `metadata.cbt.lua` inside its `Book.sdr` sidecar. Each format keeps its own
+/// file there, so a sidecar shared by `Book.epub` and `Book.pdf` works too.
+/// None for other books.
 pub fn metadata_path(book: &Path) -> Option<PathBuf> {
     let ext = book.extension()?.to_str()?;
-    (ext.eq_ignore_ascii_case("epub") || ext.eq_ignore_ascii_case("pdf"))
+    (ext.eq_ignore_ascii_case("epub") || PAGED.iter().any(|p| ext.eq_ignore_ascii_case(p)))
         .then(|| crate::library::files::sidecar(book).join(format!("metadata.{ext}.lua")))
 }
 
-/// A PDF's metadata file, whose position is `last_page`.
-fn is_pdf(path: &Path) -> bool {
-    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("metadata.pdf.lua"))
+/// The metadata file of a PDF or comic, whose position is `last_page`.
+fn is_paged(path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    PAGED.iter().any(|ext| name.eq_ignore_ascii_case(&format!("metadata.{ext}.lua")))
 }
 
 /// No such file: no sidecar folder, or a plain file where it would be.
@@ -125,7 +132,7 @@ pub fn read(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Option<Progress
 }
 
 /// The fields the position is read from: `last_xpointer` in books,
-/// `last_page` in PDFs.
+/// `last_page` in PDFs and comics.
 const PROGRESS: [&str; 4] = ["last_xpointer", "last_page", "percent_finished", "summary"];
 
 /// Reads the position fields of a metadata file, skipping everything else
@@ -133,7 +140,8 @@ const PROGRESS: [&str; 4] = ["last_xpointer", "last_page", "percent_finished", "
 /// position nor a `complete` status. Works for KOReader's legacy format too:
 /// the fields are top-level in both.
 pub fn read_sidecar(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Option<Sidecar>> {
-    Ok(fields(path, &PROGRESS, cancelled)?.and_then(|(modified, fields)| progress_of(modified, &fields, is_pdf(path))))
+    Ok(fields(path, &PROGRESS, cancelled)?
+        .and_then(|(modified, fields)| progress_of(modified, &fields, is_paged(path))))
 }
 
 /// What the bulk import reads from a metadata file in one parse.
@@ -144,13 +152,13 @@ pub struct Metadata {
 }
 
 /// The position fields and the `annotations` table of a metadata file.
-/// None when there is no file. A PDF's annotations are left out: their
-/// positions are page coordinates, which Verso doesn't import.
+/// None when there is no file. A PDF's or comic's annotations are left out:
+/// their positions are page coordinates, which Verso doesn't import.
 pub fn read_all(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Option<Metadata>> {
-    let wanted = if is_pdf(path) { PROGRESS.to_vec() } else { [PROGRESS.as_slice(), &["annotations"]].concat() };
+    let wanted = if is_paged(path) { PROGRESS.to_vec() } else { [PROGRESS.as_slice(), &["annotations"]].concat() };
     let Some((modified, mut fields)) = fields(path, &wanted, cancelled)? else { return Ok(None) };
     let annotations = fields.remove("annotations");
-    Ok(Some(Metadata { sidecar: progress_of(modified, &fields, is_pdf(path)), annotations }))
+    Ok(Some(Metadata { sidecar: progress_of(modified, &fields, is_paged(path)), annotations }))
 }
 
 /// The `wanted` top-level fields of a metadata file and its modified time.
@@ -174,7 +182,7 @@ fn fields(
     Ok(Some((modified, lua::fields_cancellable(&bytes, wanted, cancelled)?)))
 }
 
-fn progress_of(modified: u64, fields: &std::collections::BTreeMap<String, lua::Value>, pdf: bool) -> Option<Sidecar> {
+fn progress_of(modified: u64, fields: &std::collections::BTreeMap<String, lua::Value>, paged: bool) -> Option<Sidecar> {
     let percent = match fields.get("percent_finished") {
         Some(lua::Value::Scalar(s)) => s.parse::<f64>().unwrap_or(0.0).clamp(0.0, 1.0),
         _ => 0.0,
@@ -187,7 +195,7 @@ fn progress_of(modified: u64, fields: &std::collections::BTreeMap<String, lua::V
         Some("abandoned") => Status::Abandoned,
         _ => Status::Other,
     };
-    let position = if pdf {
+    let position = if paged {
         match fields.get("last_page") {
             Some(lua::Value::Scalar(s)) => s.parse::<usize>().ok().and_then(|page| page.checked_sub(1)),
             _ => None,
@@ -402,7 +410,9 @@ mod tests {
         assert_eq!(path, dir.join("Book.sdr/metadata.epub.lua"));
         assert_eq!(metadata_path(&dir.join("Old.EPUB")), Some(dir.join("Old.sdr/metadata.EPUB.lua")));
         assert_eq!(metadata_path(&dir.join("Paper.PDF")), Some(dir.join("Paper.sdr/metadata.PDF.lua")));
-        assert_eq!(metadata_path(&dir.join("Notes.md")), None, "EPUB and PDF only");
+        assert_eq!(metadata_path(&dir.join("Saga.CBZ")), Some(dir.join("Saga.sdr/metadata.CBZ.lua")));
+        assert_eq!(metadata_path(&dir.join("Saga.cbt")), Some(dir.join("Saga.sdr/metadata.cbt.lua")));
+        assert_eq!(metadata_path(&dir.join("Notes.md")), None, "EPUB, PDF and comics only");
         // A book without a sidecar, and a plain file where the folder would be.
         assert_eq!(modified(&path)?, None);
         assert_eq!(read(&path, &|| false)?, None);
@@ -424,6 +434,10 @@ mod tests {
         // A PDF's position is its 1-based `last_page`, as Verso's 0-based page.
         let p = read(&pdf, &|| false)?.unwrap();
         assert_eq!((p.position.0.as_str(), p.progress()), ("pdf:11", 9000));
+        // So is a comic's, in its own file.
+        let comic = metadata_path(&dir.join("Book.cbz")).unwrap();
+        std::fs::write(&comic, "return { last_page = 5, percent_finished = 0.5 }")?;
+        assert_eq!(read(&comic, &|| false)?.map(|p| p.position.0), Some("pdf:4".into()));
         for text in ["return { last_page = 0 }", "return { last_page = 'x' }", "return { last_xpointer = '/x' }"] {
             std::fs::write(&pdf, text)?;
             assert_eq!(read(&pdf, &|| false)?, None, "{text}");

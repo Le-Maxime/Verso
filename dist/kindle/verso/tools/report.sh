@@ -308,10 +308,12 @@ redact_stream() {
             return n
         }
         if (find_path(s, wide)) s = substr(s, 1, at - 1)
-        # The last .epub, .pdf, .markdown or .md, with what extends it (.part) unless it is a folder.
+        # The last .epub, .pdf, .cbz, .cbt, .markdown or .md, with what extends it (.part) unless it is a folder.
         low = tolower(s)
         n = last_ext_end(low, ".epub")
         pos = last_ext_end(low, ".pdf"); if (pos > n) n = pos
+        pos = last_ext_end(low, ".cbz"); if (pos > n) n = pos
+        pos = last_ext_end(low, ".cbt"); if (pos > n) n = pos
         pos = last_ext_end(low, ".markdown"); if (pos > n) n = pos
         pos = last_ext_end(low, ".md"); if (pos > n) n = pos
         if (n > 0) {
