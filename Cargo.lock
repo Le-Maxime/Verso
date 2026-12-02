@@ -1182,7 +1182,7 @@ dependencies = [
 
 [[package]]
 name = "mupdf-sys"
-version = "0.1.0-beta.19"
+version = "0.1.0-beta.20"
 dependencies = [
  "cc",
  "crengine-sys",
@@ -2645,6 +2645,7 @@ dependencies = [
  "image",
  "libc",
  "log",
+ "mupdf-sys",
  "pulldown-cmark",
  "qrcode",
  "quick-xml",

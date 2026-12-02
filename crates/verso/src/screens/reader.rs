@@ -412,6 +412,7 @@ impl Reader {
                                 self.worker.send(Command::Page {
                                     generation: self.cache.generation,
                                     number: self.target,
+                                    part: 0,
                                     dark: self.dark,
                                 });
                             }
@@ -464,6 +465,7 @@ impl Reader {
                         self.worker.send(Command::Page {
                             generation: self.cache.generation,
                             number: self.target,
+                            part: 0,
                             dark: self.dark,
                         });
                     }
@@ -495,7 +497,7 @@ impl Reader {
                     cx.redraw();
                 }
             }
-            Reply::Opened { generation, metadata, toc, pages, current, lost }
+            Reply::Opened { generation, metadata, toc, pages, current, lost, .. }
                 if generation == self.cache.generation =>
             {
                 self.metadata = metadata;
@@ -553,6 +555,7 @@ impl Reader {
                     self.worker.send(Command::Page {
                         generation: page.generation,
                         number: page.number,
+                        part: 0,
                         dark: self.dark,
                     });
                 }
@@ -577,6 +580,7 @@ impl Reader {
                     self.worker.send(Command::Page {
                         generation: page.generation,
                         number: page.number,
+                        part: page.part,
                         dark: self.dark,
                     });
                 }
@@ -814,7 +818,12 @@ impl Reader {
         // Forward first: it is the common direction.
         for n in [self.target.checked_add(1), self.target.checked_sub(1)].into_iter().flatten() {
             if n < self.pages && self.cache.request(n) {
-                self.worker.send(Command::Page { generation: self.cache.generation, number: n, dark: self.dark });
+                self.worker.send(Command::Page {
+                    generation: self.cache.generation,
+                    number: n,
+                    part: 0,
+                    dark: self.dark,
+                });
             }
         }
     }
@@ -939,7 +948,12 @@ impl Reader {
         if let Some(p) = self.cache.get(page) {
             self.display(p, cx);
         } else if self.cache.request(page) {
-            self.worker.send(Command::Page { generation: self.cache.generation, number: page, dark: self.dark });
+            self.worker.send(Command::Page {
+                generation: self.cache.generation,
+                number: page,
+                part: 0,
+                dark: self.dark,
+            });
         }
     }
     /// `page` is the position's page in the current layout, when known.
@@ -1556,7 +1570,12 @@ impl Reader {
         self.cache.reset(self.cache.generation);
         // A layout under way draws its first page again when it arrives.
         if !self.laying_out && self.layout_at.is_none() && self.pages > 0 && self.cache.request(self.target) {
-            self.worker.send(Command::Page { generation: self.cache.generation, number: self.target, dark: self.dark });
+            self.worker.send(Command::Page {
+                generation: self.cache.generation,
+                number: self.target,
+                part: 0,
+                dark: self.dark,
+            });
         }
     }
     fn contrast(&self) -> i32 {
@@ -2292,7 +2311,12 @@ impl Screen for Reader {
             cx.redraw();
         }
         if !self.laying_out && self.layout_at.is_none() && self.pages > 0 && self.cache.request(self.target) {
-            self.worker.send(Command::Page { generation: self.cache.generation, number: self.target, dark: self.dark });
+            self.worker.send(Command::Page {
+                generation: self.cache.generation,
+                number: self.target,
+                part: 0,
+                dark: self.dark,
+            });
         }
     }
 

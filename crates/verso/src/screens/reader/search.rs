@@ -699,6 +699,7 @@ mod tests {
             before: before.into(),
             matched: matched.into(),
             after: after.into(),
+            boxes: Vec::new(),
         }
     }
 

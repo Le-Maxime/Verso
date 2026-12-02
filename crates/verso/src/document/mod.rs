@@ -1,5 +1,5 @@
-//! Books. The rest of the app talks to the `Document` trait and never to the
-//! engine directly, so the engine could be swapped (e.g. for MuPDF) later.
+//! Books. The rest of the app talks to the `Document` trait and never to an
+//! engine directly: crengine lays out books, MuPDF draws PDFs (`pdf`).
 //!
 //! `crengine` owns the C++ wrapper and `fonts.list` registration cache (every
 //! discovered font must register so crengine's `font_list_hash` stays stable
@@ -8,6 +8,7 @@
 //! layouts in crengine's disk cache.
 
 mod crengine;
+pub mod pdf;
 pub mod prelayout;
 pub mod thread;
 
@@ -261,7 +262,7 @@ pub struct Note {
 }
 
 /// One match from book search, with the text around it in the same block.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SearchHit {
     pub range: TextRange,
     /// Valid for the layout that produced it.
@@ -269,6 +270,9 @@ pub struct SearchHit {
     pub before: String,
     pub matched: String,
     pub after: String,
+    /// A PDF hit's rectangles on its page, in points (`[x0, y0, x1, y1]`,
+    /// one per line it spans). Empty for books.
+    pub boxes: Vec<[f32; 4]>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -1618,6 +1618,7 @@ impl Books {
             page,
             position: saved.position,
             progress: saved.progress,
+            pdf: None,
         });
     }
     /// What a book opens with. Background pre-layout uses the same, so the

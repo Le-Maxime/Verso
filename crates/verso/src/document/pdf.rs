@@ -1,0 +1,1153 @@
+//! PDFs through MuPDF (`mupdf-sys`): fixed pages shown cropped and cut into
+//! parts that fit the screen.
+//!
+//! A `PdfDocument` owns its own MuPDF context and lives on `verso-book`; the
+//! context's resource store is capped (`STORE_BYTES`) and freed with it.
+//!
+//! - **Crop:** one box per book for odd pages and one for even pages, as
+//!   fractions of the page, from up to `CROP_SAMPLES` pages drawn small on
+//!   first open (`Crop`, stored with the view). A crop per page would make
+//!   the text size jump between pages.
+//! - **Views and parts:** `Page` fits the cropped page in the viewport;
+//!   `Width` fits its width and slices it into screen-high parts that
+//!   overlap a little, the last one aligned to the bottom; `Columns` does
+//!   that for the left half, then the right. See [`page_parts`].
+//! - **Positions:** `pdf:<page>` or `pdf:<page>.<part>` (0-based), the same
+//!   for any view, crop or screen. A part that no longer exists reads as the
+//!   page's first.
+//! - **Drawing:** the part is rendered straight into the screen buffer, gray
+//!   or RGBA, in light polarity (dark mode flips it like text, so photos
+//!   become negatives), then the contrast is applied as a gamma table.
+
+use std::collections::HashMap;
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail, ensure};
+use mupdf_sys as sys;
+
+use super::{
+    Document, Metadata, Opening, PageInfo, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery,
+    Steps, TextRange, TocEntry, Typography,
+};
+use crate::geom::{Point, Rect};
+use crate::page_layout::PageLayout;
+
+/// The resource store (decoded images, fonts, glyphs) of the open PDF's context.
+const STORE_BYTES: usize = 32 << 20;
+/// Pages drawn to find the book's crop, and how wide.
+const CROP_SAMPLES: usize = 8;
+const CROP_SAMPLE_WIDTH: f32 = 300.0;
+/// Pixels darker than this are content when finding the crop.
+const INK: u8 = 200;
+/// A row or column is content when more than this share of it is ink, so
+/// specks don't stretch the box.
+const SPECK: f32 = 0.005;
+/// White kept around the content, as a share of the page.
+const CROP_PADDING: f32 = 0.015;
+/// Odd and even boxes whose edges all lie closer than this share one box.
+const SAME_BOX: f32 = 0.02;
+/// A box keeping more of the page than this isn't worth cropping.
+const KEEP_WHOLE: f32 = 0.97;
+/// How much consecutive parts of a page overlap, as a share of the viewport
+/// height: about two lines.
+const OVERLAP: f32 = 0.03;
+/// Search stops after this many hits, like crengine's.
+const SEARCH_MAX_HITS: usize = 500;
+/// Quads read per page per search; more hits on one page are dropped.
+const SEARCH_PAGE_QUADS: usize = 512;
+/// Characters of context around a search hit.
+const SNIPPET_BEFORE: usize = 80;
+const SNIPPET_AFTER: usize = 160;
+
+/// How a page is fit to the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum View {
+    /// The whole cropped page, fit inside the viewport.
+    #[default]
+    Page,
+    /// Fit to the width, read in parts from top to bottom.
+    Width,
+    /// Two columns, each fit to the width: the left one, then the right.
+    Columns,
+}
+
+/// A box on a page, as fractions of its width and height.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CropBox {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl CropBox {
+    fn union(self, o: CropBox) -> CropBox {
+        CropBox {
+            left: self.left.min(o.left),
+            top: self.top.min(o.top),
+            right: self.right.max(o.right),
+            bottom: self.bottom.max(o.bottom),
+        }
+    }
+    fn close_to(self, o: CropBox) -> bool {
+        [self.left - o.left, self.top - o.top, self.right - o.right, self.bottom - o.bottom]
+            .iter()
+            .all(|d| d.abs() < SAME_BOX)
+    }
+    fn valid(self) -> bool {
+        (0.0..1.0).contains(&self.left)
+            && (0.0..1.0).contains(&self.top)
+            && self.right <= 1.0
+            && self.bottom <= 1.0
+            && self.right > self.left
+            && self.bottom > self.top
+    }
+}
+
+/// The book's crop: a box for odd pages (1, 3, ...; indexes 0, 2, ...) and
+/// one for even pages, or None where the whole page shows.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Crop {
+    /// The page count it was computed for: another count means another file.
+    pub pages: usize,
+    pub odd: Option<CropBox>,
+    pub even: Option<CropBox>,
+}
+
+impl Crop {
+    /// The box for page `page` (0-based).
+    pub fn for_page(&self, page: usize) -> Option<CropBox> {
+        if page.is_multiple_of(2) { self.odd } else { self.even }
+    }
+}
+
+/// How one PDF is shown, remembered per book.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct PdfView {
+    pub view: View,
+    /// Crop the margins.
+    pub crop: bool,
+    /// Steps darker (positive) or lighter; see [`PdfView::CONTRAST`].
+    pub contrast: i32,
+    /// Computed on first open.
+    pub boxes: Option<Crop>,
+}
+
+impl Default for PdfView {
+    fn default() -> Self {
+        Self { view: View::Page, crop: true, contrast: 0, boxes: None }
+    }
+}
+
+impl PdfView {
+    /// Gamma 1.25^-3 (lighter) to 1.25^5 (darker).
+    pub const CONTRAST: Steps = Steps { min: -3, max: 5, step: 1 };
+}
+
+/// One screenful of a page: the `src` pixels of the page drawn at `scale`
+/// pixels per point, placed at `at` in the viewport.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Part {
+    pub scale: f32,
+    pub src: Rect,
+    pub at: Point,
+}
+
+/// The parts of a `size` (points) page cropped to `crop`, for a viewport
+/// of `(width, height)` pixels.
+pub fn page_parts(size: (f32, f32), crop: Option<CropBox>, view: View, (vw, vh): (i32, i32)) -> Vec<Part> {
+    let (pw, ph) = size;
+    let b = crop.filter(|b| b.valid()).unwrap_or(CropBox { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 });
+    let (x0, y0, bw, bh) = (b.left * pw, b.top * ph, (b.right - b.left) * pw, (b.bottom - b.top) * ph);
+    if !(bw > 0.0 && bh > 0.0) || vw <= 0 || vh <= 0 {
+        return vec![Part { scale: 1.0, src: Rect::new(0, 0, 1, 1), at: Point::default() }];
+    }
+    let round = |v: f32| v.round() as i32;
+    match view {
+        View::Page => {
+            let scale = (vw as f32 / bw).min(vh as f32 / bh);
+            let (w, h) = (round(bw * scale).clamp(1, vw), round(bh * scale).clamp(1, vh));
+            let src = Rect::new(round(x0 * scale), round(y0 * scale), w, h);
+            vec![Part { scale, src, at: Point::new((vw - w) / 2, (vh - h) / 2) }]
+        }
+        View::Width => slices(x0, y0, bw, bh, (vw, vh)),
+        View::Columns => {
+            let mut parts = slices(x0, y0, bw / 2.0, bh, (vw, vh));
+            parts.extend(slices(x0 + bw / 2.0, y0, bw / 2.0, bh, (vw, vh)));
+            parts
+        }
+    }
+}
+
+/// The box (x0, y0, bw, bh points) fit to the viewport's width and cut into
+/// viewport-high slices that overlap by `OVERLAP`, the last one aligned to
+/// the box's bottom. A box shorter than the viewport is one part, centred.
+fn slices(x0: f32, y0: f32, bw: f32, bh: f32, (vw, vh): (i32, i32)) -> Vec<Part> {
+    let scale = vw as f32 / bw;
+    let (x, top, height) = (x0 * scale, y0 * scale, (bh * scale).round() as i32);
+    let src = |y: i32, h: i32| Rect::new(x.round() as i32, top.round() as i32 + y, vw, h);
+    if height <= vh {
+        return vec![Part { scale, src: src(0, height.max(1)), at: Point::new(0, (vh - height) / 2) }];
+    }
+    let step = (vh - (vh as f32 * OVERLAP).round() as i32).max(1);
+    let count = (height - vh + step - 1) / step + 1;
+    (0..count)
+        .map(|i| {
+            let y = if i + 1 == count { height - vh } else { i * step };
+            Part { scale, src: src(y, vh), at: Point::default() }
+        })
+        .collect()
+}
+
+/// `pdf:<page>` for a page's first part, else `pdf:<page>.<part>`.
+pub fn position(page: usize, part: usize) -> Position {
+    Position(if part == 0 { format!("pdf:{page}") } else { format!("pdf:{page}.{part}") })
+}
+
+/// The page and part of a PDF position.
+pub fn parse_position(p: &Position) -> Option<(usize, usize)> {
+    let rest = p.0.strip_prefix("pdf:")?;
+    let (page, part) = rest.split_once('.').unwrap_or((rest, "0"));
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(page) || !digits(part) {
+        return None;
+    }
+    Some((page.parse().ok()?, part.parse().ok()?))
+}
+
+/// The area of a `width` × `height` screen pages are drawn in: all of its
+/// width, and between the reader's top and bottom bars and margins.
+pub fn viewport(width: u32, height: u32, dpi: u32, layout: &PageLayout) -> Rect {
+    let (w, h) = (width as i32, height as i32);
+    let g = layout.geometry(w, h, dpi as f32, 0);
+    let (top, bottom) = (g.top.clamp(0, h / 4), g.bottom.clamp(0, h / 4));
+    Rect::new(0, top, w, h - top - bottom)
+}
+
+/// The ink box of a `w` × `h` gray picture, or None when it has no ink.
+fn content_box(px: &[u8], w: usize, h: usize) -> Option<CropBox> {
+    let mut rows = vec![0u32; h];
+    let mut cols = vec![0u32; w];
+    for (y, row) in px.chunks_exact(w).take(h).enumerate() {
+        for (x, &v) in row.iter().enumerate() {
+            if v < INK {
+                rows[y] += 1;
+                cols[x] += 1;
+            }
+        }
+    }
+    let span = |counts: &[u32], len: usize| {
+        let min = (len as f32 * SPECK).max(1.0);
+        let first = counts.iter().position(|&c| c as f32 > min)?;
+        let last = counts.iter().rposition(|&c| c as f32 > min)?;
+        Some((first as f32 / counts.len() as f32, (last + 1) as f32 / counts.len() as f32))
+    };
+    let (left, right) = span(&cols, h)?;
+    let (top, bottom) = span(&rows, w)?;
+    Some(CropBox { left, top, right, bottom })
+}
+
+/// The book's crop from the content boxes of sample pages, by page index
+/// (None for a blank page).
+fn book_crop(pages: usize, samples: &[(usize, Option<CropBox>)]) -> Crop {
+    let union =
+        |parity: usize| samples.iter().filter(|(p, _)| p % 2 == parity).filter_map(|(_, b)| *b).reduce(CropBox::union);
+    let (mut odd, mut even) = (union(0), union(1));
+    match (odd, even) {
+        (Some(a), Some(b)) if a.close_to(b) => (odd, even) = (Some(a.union(b)), Some(a.union(b))),
+        // A parity without samples crops like the other.
+        (Some(_), None) => even = odd,
+        (None, Some(_)) => odd = even,
+        _ => {}
+    }
+    let finish = |b: Option<CropBox>| {
+        let b = b?;
+        let b = CropBox {
+            left: (b.left - CROP_PADDING).max(0.0),
+            top: (b.top - CROP_PADDING).max(0.0),
+            right: (b.right + CROP_PADDING).min(1.0),
+            bottom: (b.bottom + CROP_PADDING).min(1.0),
+        };
+        ((b.right - b.left) * (b.bottom - b.top) <= KEEP_WHOLE && b.valid()).then_some(b)
+    };
+    Crop { pages, odd: finish(odd), even: finish(even) }
+}
+
+/// The pages sampled for the crop: a few around `near` and the rest spread
+/// over the book, skipping the first page (usually a cover) when there are
+/// others.
+fn crop_samples(pages: usize, near: usize) -> Vec<usize> {
+    if pages <= 1 {
+        return vec![0; pages];
+    }
+    let mut out = Vec::with_capacity(CROP_SAMPLES);
+    let add = |out: &mut Vec<usize>, p: usize| {
+        if (1..pages).contains(&p) && !out.contains(&p) && out.len() < CROP_SAMPLES {
+            out.push(p);
+        }
+    };
+    for p in [Some(near), near.checked_add(1), near.checked_sub(1), near.checked_add(2)].into_iter().flatten() {
+        add(&mut out, p);
+    }
+    // The rest evenly spread; finer steps where they land on taken pages.
+    let spread = CROP_SAMPLES - out.len();
+    for slots in [spread, spread * 2, spread * 4] {
+        for i in 0..slots {
+            add(&mut out, 1 + (2 * i + 1) * (pages - 1) / (2 * slots));
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// `max_chars` or so of `text` from its start, whitespace collapsed,
+/// ending on a word boundary.
+fn opening_words(text: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    for word in text.split_whitespace() {
+        let len = out.chars().count();
+        if len > 0 && len + 1 + word.chars().count() > max_chars {
+            break;
+        }
+        if len > 0 {
+            out.push(' ');
+        }
+        out.extend(word.chars().take(max_chars));
+    }
+    out
+}
+
+/// The byte ranges of `needle` in `hay`, ignoring case, without overlaps.
+fn find_caseless(hay: &str, needle: &str) -> Vec<std::ops::Range<usize>> {
+    let needle: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+    let mut found = Vec::new();
+    if needle.is_empty() {
+        return found;
+    }
+    let mut from = 0;
+    while let Some((start, _)) = hay[from..].char_indices().next().map(|(i, c)| (from + i, c)) {
+        let mut want = needle.iter();
+        let mut end = None;
+        'chars: for (i, c) in hay[start..].char_indices() {
+            for l in c.to_lowercase() {
+                match want.next() {
+                    Some(&n) if n == l => {}
+                    _ => break 'chars,
+                }
+            }
+            if want.len() == 0 {
+                end = Some(start + i + c.len_utf8());
+                break;
+            }
+        }
+        match end {
+            Some(end) => {
+                found.push(start..end);
+                from = end;
+            }
+            None => from = start + hay[start..].chars().next().map_or(1, char::len_utf8),
+        }
+    }
+    found
+}
+
+/// Up to `max` characters of `text` (one line) next to a hit, cut on a
+/// word boundary: the end of it when `before`, else the start.
+fn snippet(text: &str, max: usize, before: bool) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_string();
+    }
+    if before {
+        let cut: String = text.chars().skip(count - max).collect();
+        match cut.find(char::is_whitespace) {
+            Some(i) if i + 1 < cut.len() => cut[i..].trim_start().to_string(),
+            _ => cut,
+        }
+    } else {
+        let cut: String = text.chars().take(max).collect();
+        match cut.rfind(char::is_whitespace) {
+            Some(i) if i > 0 => cut[..i].to_string(),
+            _ => cut,
+        }
+    }
+}
+
+/// An open MuPDF document and its own context. Every call goes through the
+/// shim, which keeps MuPDF's longjmps on the C side.
+struct Pdf {
+    ctx: *mut sys::VmCtx,
+    doc: *mut sys::VmDoc,
+}
+
+impl Pdf {
+    fn open(path: &Path, max_store: usize) -> Result<Self> {
+        use std::os::unix::ffi::OsStrExt;
+        let c_path = CString::new(path.as_os_str().as_bytes()).context("the file name has a NUL byte")?;
+        // SAFETY: a new context, owned by the returned value or dropped here.
+        let ctx = unsafe { sys::vm_ctx_new(max_store) };
+        ensure!(!ctx.is_null(), "out of memory opening the PDF");
+        let mut doc = std::ptr::null_mut();
+        // SAFETY: ctx is valid; doc is written only on success.
+        let code = unsafe { sys::vm_open(ctx, c_path.as_ptr(), &mut doc) };
+        if code != sys::VM_OK {
+            // SAFETY: the message is copied before the context is dropped.
+            let message = unsafe { CStr::from_ptr(sys::vm_error(ctx)) }.to_string_lossy().into_owned();
+            unsafe { sys::vm_ctx_drop(ctx) };
+            if code == sys::VM_PASSWORD {
+                bail!("This PDF is password-protected");
+            }
+            bail!("Couldn't open the PDF: {message}");
+        }
+        Ok(Self { ctx, doc })
+    }
+
+    fn check(&self, code: c_int) -> Result<()> {
+        if code == sys::VM_OK {
+            return Ok(());
+        }
+        // SAFETY: vm_error returns a NUL-terminated string owned by the context.
+        bail!("{}", unsafe { CStr::from_ptr(sys::vm_error(self.ctx)) }.to_string_lossy())
+    }
+
+    fn page_count(&self) -> Result<usize> {
+        let mut n = 0;
+        self.check(unsafe { sys::vm_page_count(self.ctx, self.doc, &mut n) })?;
+        Ok(n.max(0) as usize)
+    }
+
+    fn page_size(&self, page: usize) -> Result<(f32, f32)> {
+        let (mut w, mut h) = (0.0, 0.0);
+        self.check(unsafe { sys::vm_page_size(self.ctx, self.doc, c_int::try_from(page)?, &mut w, &mut h) })?;
+        ensure!(w > 0.0 && h > 0.0, "page {} has no size", page + 1);
+        Ok((w, h))
+    }
+
+    /// Renders `src` of page `page` at `scale` into `out` from byte
+    /// `offset`, `n` bytes per pixel (1 gray, 4 RGBA) and `stride` bytes per
+    /// row. Returns whether the page draws images.
+    #[allow(clippy::too_many_arguments)]
+    fn render(
+        &self,
+        page: usize,
+        scale: f32,
+        src: Rect,
+        n: usize,
+        out: &mut [u8],
+        offset: usize,
+        stride: usize,
+    ) -> Result<bool> {
+        ensure!(src.w > 0 && src.h > 0, "empty part");
+        let end = offset + (src.h as usize - 1) * stride + src.w as usize * n;
+        ensure!(end <= out.len() && stride >= src.w as usize * n, "part outside the page buffer");
+        let mut images = 0;
+        // SAFETY: the rectangle's rows lie inside `out`, checked above.
+        let code = unsafe {
+            sys::vm_render(
+                self.ctx,
+                self.doc,
+                c_int::try_from(page)?,
+                scale,
+                src.x,
+                src.y,
+                src.w,
+                src.h,
+                n as c_int,
+                out.as_mut_ptr().add(offset),
+                c_int::try_from(stride)?,
+                &mut images,
+            )
+        };
+        self.check(code)?;
+        Ok(images != 0)
+    }
+
+    /// (depth, title, page) per outline entry, depth first.
+    fn outline(&self) -> Result<Vec<(usize, String, Option<usize>)>> {
+        extern "C" fn entry(user: *mut c_void, depth: c_int, title: *const c_char, page: c_int) {
+            // SAFETY: `user` is the Vec below; the title is NUL-terminated.
+            let out = unsafe { &mut *(user as *mut Vec<(usize, String, Option<usize>)>) };
+            let title = unsafe { CStr::from_ptr(title) }.to_string_lossy().into_owned();
+            out.push((depth.max(0) as usize, title, usize::try_from(page).ok()));
+        }
+        let mut out: Vec<(usize, String, Option<usize>)> = Vec::new();
+        let user = &mut out as *mut _ as *mut c_void;
+        self.check(unsafe { sys::vm_outline(self.ctx, self.doc, entry, user) })?;
+        Ok(out)
+    }
+
+    fn metadata(&self, key: &CStr) -> Option<String> {
+        let mut buf = vec![0 as c_char; 256];
+        let mut n = unsafe { sys::vm_metadata(self.ctx, self.doc, key.as_ptr(), buf.as_mut_ptr(), buf.len() as c_int) };
+        if n > buf.len() as c_int {
+            buf = vec![0; n as usize];
+            n = unsafe { sys::vm_metadata(self.ctx, self.doc, key.as_ptr(), buf.as_mut_ptr(), n) };
+        }
+        if n < 0 {
+            return None;
+        }
+        let value = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().trim().to_string();
+        (!value.is_empty()).then_some(value)
+    }
+
+    fn page_text(&self, page: usize) -> Result<String> {
+        let (mut text, mut len) = (std::ptr::null_mut(), 0usize);
+        self.check(unsafe { sys::vm_page_text(self.ctx, self.doc, c_int::try_from(page)?, &mut text, &mut len) })?;
+        // SAFETY: on success `text` holds `len` bytes, freed with vm_free.
+        let s = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(text as *const u8, len) }).into_owned();
+        unsafe { sys::vm_free(text.cast()) };
+        Ok(s)
+    }
+
+    /// The hits of `needle` on the page, each as its rectangles in points
+    /// (`[x0, y0, x1, y1]`, one per line it spans).
+    fn search(&self, page: usize, needle: &CStr) -> Result<Vec<Vec<[f32; 4]>>> {
+        let mut quads = vec![0f32; SEARCH_PAGE_QUADS * 8];
+        let mut marks = vec![0 as c_int; SEARCH_PAGE_QUADS];
+        let mut count = 0;
+        let code = unsafe {
+            sys::vm_search(
+                self.ctx,
+                self.doc,
+                c_int::try_from(page)?,
+                needle.as_ptr(),
+                quads.as_mut_ptr(),
+                marks.as_mut_ptr(),
+                SEARCH_PAGE_QUADS as c_int,
+                &mut count,
+            )
+        };
+        self.check(code)?;
+        let mut hits: Vec<Vec<[f32; 4]>> = Vec::new();
+        for (q, &mark) in quads.as_chunks::<8>().0.iter().zip(&marks).take(count.max(0) as usize) {
+            let xs = [q[0], q[2], q[4], q[6]];
+            let ys = [q[1], q[3], q[5], q[7]];
+            let rect = [
+                xs.iter().copied().fold(f32::INFINITY, f32::min),
+                ys.iter().copied().fold(f32::INFINITY, f32::min),
+                xs.iter().copied().fold(f32::NEG_INFINITY, f32::max),
+                ys.iter().copied().fold(f32::NEG_INFINITY, f32::max),
+            ];
+            match hits.get_mut(mark.max(0) as usize) {
+                Some(hit) => hit.push(rect),
+                None => hits.push(vec![rect]),
+            }
+        }
+        Ok(hits)
+    }
+}
+
+impl Drop for Pdf {
+    fn drop(&mut self) {
+        // SAFETY: both were created by `open` and are dropped once, the
+        // document first.
+        unsafe {
+            sys::vm_doc_drop(self.ctx, self.doc);
+            sys::vm_ctx_drop(self.ctx);
+        }
+    }
+}
+
+struct Search {
+    query: String,
+    needle: CString,
+    next: usize,
+    found: usize,
+    status: SearchStatus,
+}
+
+/// An open PDF on `verso-book`: the view it is shown in and the page and
+/// part on screen.
+pub struct PdfDocument {
+    pdf: Pdf,
+    pages: usize,
+    screen: (u32, u32),
+    viewport: Rect,
+    view: PdfView,
+    page: usize,
+    part: usize,
+    sizes: HashMap<usize, (f32, f32)>,
+    /// Whether a page drew images, for the pages drawn so far.
+    images: HashMap<usize, bool>,
+    gamma: Option<[u8; 256]>,
+    search: Option<Search>,
+}
+
+impl PdfDocument {
+    /// Opens the PDF at `path` for a `screen`-sized display with `layout`'s
+    /// bars, in `view` (the defaults when None). Computes the crop when the
+    /// view has none for this file, sampling pages around `near`.
+    pub fn open(
+        path: &Path,
+        screen: (u32, u32),
+        dpi: u32,
+        layout: &PageLayout,
+        view: Option<PdfView>,
+        near: usize,
+    ) -> Result<Self> {
+        let pdf = Pdf::open(path, STORE_BYTES)?;
+        let pages = pdf.page_count()?;
+        ensure!(pages > 0, "The PDF has no pages");
+        let mut view = view.unwrap_or_default();
+        view.contrast = PdfView::CONTRAST.clamp(view.contrast);
+        let mut d = Self {
+            pdf,
+            pages,
+            screen,
+            viewport: viewport(screen.0, screen.1, dpi, layout),
+            view,
+            page: 0,
+            part: 0,
+            sizes: HashMap::new(),
+            images: HashMap::new(),
+            gamma: None,
+            search: None,
+        };
+        d.set_contrast(d.view.contrast);
+        if d.view.boxes.is_none_or(|c| c.pages != pages) {
+            let started = Instant::now();
+            d.view.boxes = Some(d.compute_crop(near.min(pages - 1)));
+            log::info!("pdf crop {:?} in {:?}", d.view.boxes, started.elapsed());
+        }
+        Ok(d)
+    }
+
+    /// The view the PDF is shown in, with its crop.
+    pub fn view(&self) -> &PdfView {
+        &self.view
+    }
+
+    fn compute_crop(&mut self, near: usize) -> Crop {
+        let mut samples = Vec::new();
+        let mut buf = Vec::new();
+        for page in crop_samples(self.pages, near) {
+            let Ok((pw, ph)) = self.size(page) else { continue };
+            let scale = CROP_SAMPLE_WIDTH / pw;
+            let (w, h) = (CROP_SAMPLE_WIDTH as i32, ((ph * scale).round() as i32).clamp(1, 4000));
+            buf.resize(w as usize * h as usize, 255);
+            match self.pdf.render(page, scale, Rect::new(0, 0, w, h), 1, &mut buf, 0, w as usize) {
+                Ok(_) => samples.push((page, content_box(&buf, w as usize, h as usize))),
+                Err(e) => log::warn!("pdf crop: page {}: {e:#}", page + 1),
+            }
+        }
+        book_crop(self.pages, &samples)
+    }
+
+    fn size(&mut self, page: usize) -> Result<(f32, f32)> {
+        if let Some(&size) = self.sizes.get(&page) {
+            return Ok(size);
+        }
+        let size = self.pdf.page_size(page)?;
+        self.sizes.insert(page, size);
+        Ok(size)
+    }
+
+    /// The parts of page `page` in the current view.
+    pub fn parts(&mut self, page: usize) -> Result<Vec<Part>> {
+        let size = self.size(page)?;
+        let crop = if self.view.crop { self.view.boxes.and_then(|c| c.for_page(page)) } else { None };
+        Ok(page_parts(size, crop, self.view.view, (self.viewport.w, self.viewport.h)))
+    }
+
+    /// Moves to part `part` of page `page` (both clamped);
+    /// `thread::LAST_PART` or any part past the end is the last one.
+    pub fn go_to(&mut self, page: usize, part: usize) {
+        self.page = page.min(self.pages - 1);
+        let parts = self.parts(self.page).map_or(1, |p| p.len());
+        self.part = part.min(parts - 1);
+    }
+
+    /// The current part and the current page's part count.
+    pub fn part(&mut self) -> (usize, usize) {
+        let parts = self.parts(self.page).map_or(1, |p| p.len());
+        if self.part >= parts {
+            self.part = 0;
+        }
+        (self.part, parts)
+    }
+
+    /// The current page and part.
+    pub fn here(&mut self) -> (usize, usize) {
+        (self.page, self.part().0)
+    }
+
+    /// The page and progress of `position`, without moving.
+    pub fn locate(&mut self, position: &Position) -> Option<(usize, u32)> {
+        let (page, _) = parse_position(position).filter(|(page, _)| *page < self.pages)?;
+        Some((page, self.progress(page, 0, 1)))
+    }
+
+    fn progress(&self, page: usize, part: usize, parts: usize) -> u32 {
+        let at = page as f64 + part as f64 / parts.max(1) as f64;
+        (at / self.pages as f64 * 10000.0).round().clamp(0.0, 10000.0) as u32
+    }
+
+    /// The opening words of page `page`, for a page bookmark. A page
+    /// without text gives an empty end and text.
+    pub fn page_opening(&mut self, page: usize, max_chars: usize) -> Result<Opening> {
+        ensure!(page < self.pages, "The page is no longer in the book.");
+        let text = opening_words(&self.pdf.page_text(page)?, max_chars);
+        let start = position(page, 0);
+        let end = if text.is_empty() { Position::default() } else { start.clone() };
+        Ok(Opening { range: TextRange { start, end }, text })
+    }
+
+    fn draw_part(&mut self, out: &mut [u8], stride: usize, n: usize) -> Result<()> {
+        let (screen_w, screen_h) = (self.screen.0 as usize, self.screen.1 as usize);
+        ensure!(stride >= screen_w * n && out.len() >= stride * screen_h, "page buffer too small");
+        out.fill(255);
+        let (index, _) = self.part();
+        let part = self.parts(self.page)?[index];
+        let (x, y) = (self.viewport.x + part.at.x, self.viewport.y + part.at.y);
+        ensure!(x >= 0 && y >= 0, "part outside the screen");
+        let offset = y as usize * stride + x as usize * n;
+        let images = self.pdf.render(self.page, part.scale, part.src, n, out, offset, stride)?;
+        self.images.insert(self.page, images);
+        if let Some(gamma) = &self.gamma {
+            for row in 0..part.src.h as usize {
+                let start = offset + row * stride;
+                let line = &mut out[start..start + part.src.w as usize * n];
+                if n == 1 {
+                    line.iter_mut().for_each(|v| *v = gamma[*v as usize]);
+                } else {
+                    for px in line.chunks_exact_mut(n) {
+                        for v in &mut px[..3] {
+                            *v = gamma[*v as usize];
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn search_page(&mut self, page: usize, needle: &CStr, query: &str) -> Result<Vec<SearchHit>> {
+        let boxes = self.pdf.search(page, needle)?;
+        if boxes.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Context comes from the page's text: its hits, in the same order.
+        let text = self.pdf.page_text(page).unwrap_or_default();
+        let found = find_caseless(&text, query);
+        let at = position(page, 0);
+        Ok(boxes
+            .into_iter()
+            .enumerate()
+            .map(|(i, boxes)| {
+                let (before, matched, after) = match found.get(i) {
+                    Some(r) => {
+                        let line_start = text[..r.start].rfind('\n').map_or(0, |i| i + 1);
+                        let line_end = text[r.end..].find('\n').map_or(text.len(), |i| r.end + i);
+                        (
+                            snippet(&text[line_start..r.start], SNIPPET_BEFORE, true),
+                            text[r.clone()].to_string(),
+                            snippet(&text[r.end..line_end], SNIPPET_AFTER, false),
+                        )
+                    }
+                    None => (String::new(), query.to_string(), String::new()),
+                };
+                SearchHit {
+                    range: TextRange { start: at.clone(), end: at.clone() },
+                    page,
+                    before,
+                    matched,
+                    after,
+                    boxes,
+                }
+            })
+            .collect())
+    }
+}
+
+impl Document for PdfDocument {
+    fn select(&mut self, _page: usize, _query: &SelectionQuery) -> Result<Option<Selection>> {
+        Ok(None)
+    }
+
+    fn search_start(&mut self, query: &str) -> Result<()> {
+        let query = query.trim().to_string();
+        let needle = CString::new(query.as_str())?;
+        let status = if query.is_empty() { SearchStatus::Finished } else { SearchStatus::Searching };
+        self.search = Some(Search { query, needle, next: 0, found: 0, status });
+        Ok(())
+    }
+
+    fn search_step(&mut self, budget: Duration) -> Result<SearchBatch> {
+        let Some(mut s) = self.search.take() else { bail!("no search") };
+        let started = Instant::now();
+        let mut hits = Vec::new();
+        while s.status == SearchStatus::Searching && started.elapsed() < budget {
+            if s.next >= self.pages {
+                s.status = SearchStatus::Finished;
+                break;
+            }
+            let page = s.next;
+            s.next += 1;
+            let mut found = match self.search_page(page, &s.needle, &s.query) {
+                Ok(found) => found,
+                Err(e) => {
+                    log::warn!("pdf search: page {}: {e:#}", page + 1);
+                    continue;
+                }
+            };
+            if s.found + found.len() >= SEARCH_MAX_HITS {
+                found.truncate(SEARCH_MAX_HITS - s.found);
+                s.status = SearchStatus::Limited;
+            }
+            s.found += found.len();
+            hits.append(&mut found);
+            if s.next >= self.pages && s.status == SearchStatus::Searching {
+                s.status = SearchStatus::Finished;
+            }
+        }
+        let batch = SearchBatch { hits, searched_pages: s.next, pages: self.pages, status: s.status };
+        self.search = Some(s);
+        Ok(batch)
+    }
+
+    fn page_info(&mut self) -> Result<PageInfo> {
+        let (part, parts) = self.part();
+        Ok(PageInfo {
+            page: self.page,
+            position: position(self.page, part),
+            progress: self.progress(self.page, part, parts),
+            offset: None,
+            has_images: self.images.get(&self.page).copied().unwrap_or(false),
+            links: Vec::new(),
+            images: Vec::new(),
+        })
+    }
+
+    fn go_to_position(&mut self, p: &Position) -> Result<()> {
+        let Some((page, part)) = parse_position(p).filter(|(page, _)| *page < self.pages) else {
+            bail!("saved position isn't in this book");
+        };
+        self.page = page;
+        // A part the view no longer has reads as the page's first.
+        self.part = part;
+        self.part();
+        Ok(())
+    }
+
+    fn text_offsets(&mut self, _positions: &[Position]) -> Option<(Vec<Option<u64>>, u64)> {
+        None
+    }
+
+    fn toc(&mut self) -> Result<Vec<TocEntry>> {
+        let mut entries: Vec<TocEntry> = self
+            .pdf
+            .outline()?
+            .into_iter()
+            .filter_map(|(depth, title, page)| {
+                let page = page?;
+                Some(TocEntry { title, level: depth + 1, page, position: position(page, 0) })
+            })
+            .collect();
+        entries.sort_by_key(|e| e.page);
+        Ok(entries)
+    }
+
+    fn metadata(&mut self) -> Metadata {
+        Metadata {
+            title: self.pdf.metadata(c"info:Title").unwrap_or_default(),
+            authors: self.pdf.metadata(c"info:Author").unwrap_or_default(),
+            language: String::new(),
+            publisher_fonts: false,
+        }
+    }
+
+    /// Only the page layout applies: its bars set the viewport.
+    fn set_typography(&mut self, _t: &Typography, dpi: u32, layout: &PageLayout) -> Result<()> {
+        self.viewport = viewport(self.screen.0, self.screen.1, dpi, layout);
+        self.part();
+        Ok(())
+    }
+
+    fn set_contrast(&mut self, contrast: i32) {
+        self.view.contrast = PdfView::CONTRAST.clamp(contrast);
+        self.gamma = (self.view.contrast != 0).then(|| {
+            let g = 1.25f32.powi(self.view.contrast);
+            std::array::from_fn(|v| (255.0 * (v as f32 / 255.0).powf(g)).round() as u8)
+        });
+    }
+
+    fn contrast(&self) -> i32 {
+        self.view.contrast
+    }
+
+    fn page_count(&mut self) -> usize {
+        self.pages
+    }
+
+    fn current_page(&mut self) -> usize {
+        self.page
+    }
+
+    fn go_to_page(&mut self, page: usize) {
+        self.go_to(page, 0);
+    }
+
+    fn draw(&mut self, out: &mut [u8], stride: usize, _dark: bool) -> Result<()> {
+        self.draw_part(out, stride, 1)
+    }
+
+    fn draw_rgba(&mut self, out: &mut [u8], stride: usize, _dark: bool) -> Result<()> {
+        self.draw_part(out, stride, 4)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+    const LETTER: (f32, f32) = (612.0, 792.0);
+
+    fn open(name: &str, view: View, screen: (u32, u32)) -> PdfDocument {
+        let view = PdfView { view, ..PdfView::default() };
+        PdfDocument::open(&Path::new(FIXTURES).join(name), screen, 150, &PageLayout::default(), Some(view), 0).unwrap()
+    }
+
+    fn crop(name: &str) -> Crop {
+        open(name, View::Page, (600, 800)).view().boxes.unwrap()
+    }
+
+    fn near(a: f32, b: f32, what: &str) {
+        assert!((a - b).abs() < 0.02, "{what}: {a} vs {b}");
+    }
+
+    #[test]
+    fn crop_boxes_trim_margins_and_keep_odd_and_even_apart() {
+        // 108 pt margins on a Letter page, the same on both sides.
+        let text = crop("text.pdf");
+        assert_eq!(text.pages, 8);
+        let b = text.odd.expect("text pages are cropped");
+        assert_eq!(text.even, Some(b), "matching odd and even boxes are shared");
+        near(b.left, 108.0 / 612.0 - CROP_PADDING, "left");
+        near(b.top, 108.0 / 792.0 - CROP_PADDING, "top");
+        assert!(b.right < 1.0 - 108.0 / 612.0 + CROP_PADDING + 0.01, "right {}", b.right);
+        assert!(b.bottom < 1.0 - 90.0 / 792.0, "bottom {}", b.bottom);
+
+        // Inner margin 126 pt, outer 54 pt: odd pages have the wide one on the left.
+        let mirrored = crop("odd-even.pdf");
+        let (odd, even) = (mirrored.odd.unwrap(), mirrored.even.unwrap());
+        near(odd.left, 126.0 / 612.0 - CROP_PADDING, "odd left");
+        near(even.left, 54.0 / 612.0 - CROP_PADDING, "even left");
+        assert!(odd.right > even.right + 0.05, "odd {odd:?} even {even:?}");
+
+        assert!(crop("columns.pdf").odd.is_some());
+        // One full-bleed picture: nothing to trim.
+        assert_eq!(crop("image.pdf"), Crop { pages: 1, odd: None, even: None });
+    }
+
+    #[test]
+    fn content_boxes_skip_specks_and_whole_pages_stay_uncropped() {
+        let (w, h) = (200, 300);
+        let mut px = vec![255u8; w * h];
+        for y in 60..240 {
+            px[y * w + 40..y * w + 160].fill(0);
+        }
+        // A one-pixel speck in the margin.
+        px[10 * w + 5] = 0;
+        let b = content_box(&px, w, h).unwrap();
+        assert_eq!((b.left, b.top, b.right, b.bottom), (0.2, 0.2, 0.8, 0.8));
+        assert_eq!(content_box(&vec![255; w * h], w, h), None);
+
+        let whole = CropBox { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 };
+        let text = CropBox { left: 0.2, top: 0.2, right: 0.8, bottom: 0.8 };
+        // A full-bleed page among text pages uncrops its parity; a blank one counts for nothing.
+        let crop = book_crop(4, &[(1, Some(text)), (2, Some(whole)), (3, None), (4, Some(text))]);
+        assert_eq!((crop.odd, crop.even.is_some()), (None, true));
+        // A parity without samples crops like the other.
+        assert_eq!(book_crop(3, &[(1, Some(text))]).odd, book_crop(3, &[(1, Some(text))]).even);
+        assert_eq!(crop_samples(1, 0), [0]);
+        let samples = crop_samples(300, 150);
+        assert_eq!(samples.len(), CROP_SAMPLES);
+        assert!(!samples.contains(&0) && samples.contains(&150) && samples.contains(&151));
+        assert!(samples[0] < 50 && samples[CROP_SAMPLES - 1] > 250, "spread over the book: {samples:?}");
+        assert_eq!(crop_samples(5, 0), [1, 2, 3, 4]);
+    }
+
+    /// Checks that the parts of one column cover its `height` pixels from
+    /// `top`, in viewport-high slices overlapping by at least `OVERLAP`, the
+    /// last ending at the bottom.
+    fn covers(parts: &[Part], top: i32, height: i32, (vw, vh): (i32, i32)) {
+        assert_eq!(parts[0].src.y, top);
+        assert_eq!(parts.last().unwrap().src.bottom(), top + height, "the last part ends at the bottom");
+        for p in parts {
+            assert_eq!((p.src.w, p.src.h, p.at), (vw, vh, Point::default()));
+        }
+        for pair in parts.windows(2) {
+            let overlap = pair[0].src.bottom() - pair[1].src.y;
+            assert!(overlap >= (vh as f32 * OVERLAP).round() as i32, "overlap {overlap}");
+            assert!(overlap < vh / 2 || pair[1].src.bottom() == top + height, "only the last part overlaps more");
+        }
+    }
+
+    #[test]
+    fn parts_slice_each_view() {
+        let b = CropBox { left: 0.1, top: 0.05, right: 0.9, bottom: 0.95 };
+        let portrait = (1072, 1300);
+        // Page: the cropped page fit inside, centred.
+        let [page] = page_parts(LETTER, Some(b), View::Page, portrait)[..] else { panic!("one part") };
+        assert_eq!(page.src.h, 1300);
+        assert_eq!(page.at, Point::new((1072 - page.src.w) / 2, 0));
+        assert_eq!(page.src.y, (0.05 * 792.0 * page.scale).round() as i32);
+
+        // Width: fit to the width, then sliced.
+        let width = page_parts(LETTER, Some(b), View::Width, portrait);
+        let scale: f32 = 1072.0 / (0.8 * 612.0);
+        assert_eq!(width.len(), 2);
+        assert!(width.iter().all(|p| p.scale == scale && p.src.x == (61.2 * scale).round() as i32));
+        covers(&width, (0.05 * 792.0 * scale).round() as i32, (0.9 * 792.0 * scale).round() as i32, portrait);
+
+        // Columns: the left half top to bottom, then the right half.
+        let columns = page_parts(LETTER, Some(b), View::Columns, portrait);
+        let (left, right) = columns.split_at(columns.len() / 2);
+        let scale: f32 = 1072.0 / (0.4 * 612.0);
+        assert_eq!(left.len(), 3);
+        assert!(left.iter().all(|p| p.src.x == (61.2 * scale).round() as i32));
+        assert!(right.iter().all(|p| p.src.x == (306.0 * scale).round() as i32));
+        for half in [left, right] {
+            covers(half, (0.05 * 792.0 * scale).round() as i32, (0.9 * 792.0 * scale).round() as i32, portrait);
+        }
+
+        // Landscape: the same rules, with wider slices.
+        let landscape = (1300, 1072);
+        let wide = page_parts(LETTER, Some(b), View::Width, landscape);
+        let scale: f32 = 1300.0 / (0.8 * 612.0);
+        assert_eq!(wide.len(), 2);
+        covers(&wide, (0.05 * 792.0 * scale).round() as i32, (0.9 * 792.0 * scale).round() as i32, landscape);
+        let [page] = page_parts(LETTER, Some(b), View::Page, landscape)[..] else { panic!("one part") };
+        assert_eq!((page.src.h, page.at.y), (1072, 0));
+
+        // A page shorter than the screen is one part, centred.
+        let [short] = page_parts((612.0, 300.0), None, View::Width, portrait)[..] else { panic!("one part") };
+        let height = (300.0 * 1072.0 / 612.0f32).round() as i32;
+        assert_eq!((short.src, short.at), (Rect::new(0, 0, 1072, height), Point::new(0, (1300 - height) / 2)));
+    }
+
+    #[test]
+    fn positions_round_trip_and_a_missing_part_reads_as_the_first() {
+        for (page, part, text) in [(0, 0, "pdf:0"), (3, 0, "pdf:3"), (12, 2, "pdf:12.2")] {
+            assert_eq!(position(page, part).0, text);
+            assert_eq!(parse_position(&Position(text.into())), Some((page, part)));
+        }
+        for bad in ["", "pdf:", "pdf:x", "pdf:3.", "pdf:-1", "pdf:1.2.3", "/body/DocFragment[3]"] {
+            assert_eq!(parse_position(&Position(bad.into())), None, "{bad}");
+        }
+
+        let mut d = open("text.pdf", View::Width, (600, 800));
+        d.go_to_position(&Position("pdf:2.1".into())).unwrap();
+        assert_eq!(d.here(), (2, 1));
+        let info = d.page_info().unwrap();
+        assert_eq!(info.position, Position("pdf:2.1".into()));
+        assert!(info.progress > 2 * 10000 / 8 && info.progress < 3 * 10000 / 8);
+        d.go_to_position(&Position("pdf:4.9".into())).unwrap();
+        assert_eq!(d.here(), (4, 0));
+        assert!(d.go_to_position(&Position("pdf:8".into())).is_err());
+        assert!(d.go_to_position(&Position("/body/p[1]".into())).is_err());
+        assert_eq!(d.here(), (4, 0), "a failed jump stays put");
+        // The same position in another view: the page holds, the part may not.
+        let mut page = open("text.pdf", View::Page, (600, 800));
+        page.go_to_position(&Position("pdf:2.1".into())).unwrap();
+        assert_eq!(page.here(), (2, 0));
+    }
+
+    #[test]
+    fn draws_parts_in_the_viewport_with_contrast() {
+        let (w, h) = (600usize, 800usize);
+        let viewport = viewport(w as u32, h as u32, 150, &PageLayout::default());
+        let mut d = open("text.pdf", View::Width, (w as u32, h as u32));
+        d.go_to(1, 0);
+        let mut gray = vec![0u8; w * h];
+        d.draw(&mut gray, w, false).unwrap();
+        let ink = |px: &[u8]| px.iter().map(|&v| 255 - v as u64).sum::<u64>();
+        assert!(ink(&gray) > 0, "the page has text");
+        let rows = |y: Range| gray[y.start * w..y.end * w].iter().all(|&v| v == 255);
+        type Range = std::ops::Range<usize>;
+        assert!(rows(0..viewport.y as usize), "nothing above the viewport");
+        assert!(rows(viewport.bottom() as usize..h), "nothing below it");
+        assert!(!d.page_info().unwrap().has_images);
+
+        let mut rgba = vec![0u8; w * h * 4];
+        d.draw_rgba(&mut rgba, w * 4, false).unwrap();
+        for (g, px) in gray.iter().zip(rgba.as_chunks::<4>().0) {
+            assert!(px[3] == 255 && px[0] == px[1] && px[1] == px[2] && px[0].abs_diff(*g) <= 2);
+        }
+
+        d.set_contrast(3);
+        let mut darker = vec![0u8; w * h];
+        d.draw(&mut darker, w, false).unwrap();
+        assert!(ink(&darker) > ink(&gray) * 11 / 10, "darker");
+        d.set_contrast(99);
+        assert_eq!(d.contrast(), PdfView::CONTRAST.max);
+
+        let mut image = open("image.pdf", View::Page, (w as u32, h as u32));
+        image.draw(&mut gray, w, false).unwrap();
+        assert!(image.page_info().unwrap().has_images);
+    }
+
+    #[test]
+    fn page_openings_and_contents() {
+        let mut d = open("text.pdf", View::Page, (600, 800));
+        let o = d.page_opening(0, 80).unwrap();
+        assert_eq!((o.range.start.0.as_str(), o.text.as_str()), ("pdf:0", "A Quiet Test Book Verso"));
+        let o = d.page_opening(3, 40).unwrap();
+        assert!(o.text.len() <= 40 && o.text.len() > 20 && !o.text.contains("  "), "{:?}", o.text);
+        assert_eq!(o.range.end, o.range.start);
+        assert!(d.page_opening(8, 80).is_err());
+        let blank = open("image.pdf", View::Page, (600, 800)).page_opening(0, 80).unwrap();
+        assert_eq!((blank.text.as_str(), blank.range.end.0.as_str()), ("", ""));
+
+        let toc = d.toc().unwrap();
+        let toc: Vec<_> = toc.iter().map(|e| (e.level, e.title.as_str(), e.page, e.position.0.as_str())).collect();
+        assert_eq!(toc[..2], [(1, "Chapter One", 1, "pdf:1"), (2, "The River", 2, "pdf:2")]);
+        assert_eq!(toc.last(), Some(&(1, "Afterword", 7, "pdf:7")));
+        let m = d.metadata();
+        assert_eq!((m.title.as_str(), m.authors.as_str()), ("A Quiet Test Book", "Verso Fixtures"));
+    }
+
+    #[test]
+    fn search_finds_hits_on_their_pages() {
+        let mut d = open("text.pdf", View::Page, (600, 800));
+        let mut search = |query: &str| {
+            d.search_start(query).unwrap();
+            let mut hits = Vec::new();
+            loop {
+                let batch = d.search_step(Duration::from_millis(5)).unwrap();
+                hits.extend(batch.hits);
+                if batch.status != SearchStatus::Searching {
+                    assert_eq!(batch.status, SearchStatus::Finished);
+                    assert_eq!((batch.searched_pages, batch.pages), (if query.trim().is_empty() { 0 } else { 8 }, 8));
+                    return hits;
+                }
+            }
+        };
+        // Only the title page has these; page numbers are at the foot of pages 2-8.
+        let verso = search("verso");
+        assert_eq!(verso.iter().map(|h| (h.page, h.matched.as_str())).collect::<Vec<_>>(), [(0, "Verso")]);
+        let test = search(" test BOOK ");
+        assert_eq!((test.len(), test[0].page, test[0].before.as_str()), (1, 0, "A Quiet "));
+        assert_eq!(search("7").iter().map(|h| h.page).collect::<Vec<_>>(), [6]);
+        for [x0, y0, x1, y1] in verso[0].boxes.iter().copied() {
+            assert!(0.0 <= x0 && x0 < x1 && x1 <= 612.0 && 0.0 <= y0 && y0 < y1 && y1 <= 792.0);
+        }
+        assert!(search("").is_empty());
+        assert!(search("no such words here").is_empty());
+    }
+
+    #[test]
+    fn text_helpers() {
+        assert_eq!(find_caseless("Straße, STRASSE, strasse", "strasse"), [9..16, 18..25]);
+        let overlapping = find_caseless("aaa", "aa");
+        assert_eq!((overlapping.len(), overlapping[0].clone()), (1, 0..2));
+        assert_eq!(opening_words("  one\ntwo  three ", 9), "one two");
+        assert_eq!(snippet("alpha beta gamma", 10, true), "gamma");
+        assert_eq!(snippet("alpha beta gamma", 12, false), "alpha beta");
+    }
+}

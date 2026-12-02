@@ -412,6 +412,7 @@ impl Document for CreDocument {
                 before: string(2)?,
                 matched: string(3)?,
                 after: string(4)?,
+                boxes: Vec::new(),
             });
         }
         let mut searched: c_int = 0;

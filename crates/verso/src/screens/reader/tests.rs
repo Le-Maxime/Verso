@@ -87,6 +87,8 @@ fn test_page(generation: u64, number: usize) -> Arc<Page> {
     Arc::new(Page {
         generation,
         number,
+        part: 0,
+        parts: 1,
         color: crate::gfx::ColorMode::Gray8,
         pixels: vec![255; 600 * 800].into(),
         position: Position(format!("page-{number}")),
@@ -283,6 +285,7 @@ fn koreader_reader(name: &str, theme: &Theme) -> (Reader, std::sync::mpsc::Recei
                 toc: vec![],
                 pages: 20,
                 current: 0,
+                pdf: None,
                 lost: false,
             },
             cx,
@@ -453,6 +456,7 @@ fn koreader_positions_without_a_card_are_recorded() {
                 toc: vec![],
                 pages: 20,
                 current: 0,
+                pdf: None,
                 lost: false,
             },
             cx,
@@ -466,7 +470,7 @@ fn koreader_positions_without_a_card_are_recorded() {
 fn an_imported_position_not_in_the_book_says_so() {
     let theme = Theme::for_dpi(150);
     let opened =
-        |lost| Reply::Opened { generation: 1, metadata: Metadata::default(), toc: vec![], pages: 20, current: 0, lost };
+        |lost| Reply::Opened { generation: 1, metadata: Metadata::default(), toc: vec![], pages: 20, current: 0, pdf: None, lost };
     let toast_for = |saved: &BookState, lost: bool| {
         let (mut r, _commands) = test_reader("koreader-lost");
         r.koreader = koreader::Check::new(saved, false);
@@ -915,6 +919,7 @@ fn repagination_keeps_the_latest_stable_destination_and_disables_old_page_number
                 toc: vec![],
                 pages: 40,
                 current: 1,
+                pdf: None,
                 lost: false,
             },
             cx,
@@ -988,6 +993,7 @@ fn in_flight_jump_survives_repagination() {
                 toc: vec![],
                 pages: 20,
                 current: 0,
+                pdf: None,
                 lost: false,
             },
             cx,
@@ -1042,6 +1048,7 @@ fn contents_opened_while_book_is_opening_populates_when_opened_arrives() {
                 toc,
                 pages: 10,
                 current: 0,
+                pdf: None,
                 lost: false,
             },
             cx,
@@ -1077,6 +1084,7 @@ fn text_settings_errors_survive_rendering_and_retry_without_overwriting_other_se
                 toc: vec![],
                 pages: 10,
                 current: 0,
+                pdf: None,
                 lost: false,
             },
             cx,
@@ -1807,6 +1815,8 @@ fn selection_composes_on_canvas_and_dismissal_or_sleep_restores_cached_pixels() 
         let page = Arc::new(Page {
             generation: 1,
             number: 0,
+            part: 0,
+            parts: 1,
             color: crate::gfx::ColorMode::Gray8,
             pixels: pixels.clone().into(),
             position: Position("page0".into()),
@@ -1884,6 +1894,8 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
         Arc::new(Page {
             generation: 1,
             number,
+            part: 0,
+            parts: 1,
             color: crate::gfx::ColorMode::Gray8,
             pixels: vec![255; 600 * 800].into(),
             position: Position(format!("page-{number}")),
@@ -1928,6 +1940,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
         before: "Paragraph. ".into(),
         matched: "Ada".into(),
         after: " watched.".into(),
+        boxes: vec![],
     };
     let batch =
         SearchBatch { hits: vec![hit(3), hit(7)], searched_pages: 10, pages: 10, status: SearchStatus::Finished };
@@ -2052,6 +2065,8 @@ fn grayscale_pages_restore_after_menus_usb_and_wake_with_or_without_bars() {
             Arc::new(Page {
                 generation: 1,
                 number,
+                part: 0,
+                parts: 1,
                 color: crate::gfx::ColorMode::Gray8,
                 pixels: (0..600 * 800).map(|i| ((i + number * 31) % 256) as u8).collect::<Vec<_>>().into(),
                 position: Position(format!("page-{number}")),
@@ -2149,6 +2164,8 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
         Reply::Page(Arc::new(Page {
             generation,
             number,
+            part: 0,
+            parts: 1,
             color: crate::gfx::ColorMode::Gray8,
             pixels: Vec::new().into(),
             position: Position(format!("page-{number}")),
@@ -2171,6 +2188,7 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
             toc: Vec::new(),
             pages: 10,
             current: 0,
+            pdf: None,
             lost: false,
         },
         &mut cx,
@@ -2315,6 +2333,8 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
         Arc::new(Page {
             generation: 1,
             number,
+            part: 0,
+            parts: 1,
             color: crate::gfx::ColorMode::Gray8,
             pixels: vec![255; 400].into(),
             position: Position(format!("page-{number}")),
@@ -2337,6 +2357,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
             toc: Vec::new(),
             pages: 10,
             current: 0,
+            pdf: None,
             lost: false,
         },
         &mut cx,
@@ -2503,6 +2524,7 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
                 toc: Vec::new(),
                 pages: 5,
                 current: 4,
+                pdf: None,
                 lost: false,
             },
             cx,
@@ -3357,7 +3379,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     assert!(r.cache.get(4).is_none());
     assert!(!r.save_pending && r.selection.selected.is_some());
     let sent: Vec<_> = commands.try_iter().collect();
-    assert!(matches!(sent.as_slice(), [Command::Page { generation: 1, number: 3, dark: true }]));
+    assert!(matches!(sent.as_slice(), [Command::Page { generation: 1, number: 3, part: 0, dark: true }]));
 
     // Timeout draw keeps dark paper (no "Opening book…", no light pixels, no white invert_rect boxes).
     let mut canvas = crate::gfx::Canvas::new(600, 800);
@@ -3380,7 +3402,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     assert!(!r.shown.as_ref().unwrap().dark);
     assert!(matches!(
         commands.try_iter().collect::<Vec<_>>().as_slice(),
-        [Command::Page { generation: 1, number: 3, dark: true }]
+        [Command::Page { generation: 1, number: 3, part: 0, dark: true }]
     ));
 
     // Stale-polarity Reply::Jumped accepts target without showing wrong-polarity page, and re-requests.
@@ -3392,7 +3414,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     assert_eq!(r.shown.as_ref().unwrap().number, 3, "light jumped page never displays");
     assert!(matches!(
         commands.try_iter().collect::<Vec<_>>().as_slice(),
-        [Command::Page { generation: 1, number: 6, dark: true }]
+        [Command::Page { generation: 1, number: 6, part: 0, dark: true }]
     ));
 
     // Back on target 3: arriving dark page replaces unmarked shown, redraws, prefetches, keeps sampler & selection.

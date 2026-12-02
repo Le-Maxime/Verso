@@ -330,6 +330,8 @@ mod tests {
             Arc::new(Page {
                 generation,
                 number,
+                part: 0,
+                parts: 1,
                 color: crate::gfx::ColorMode::Gray8,
                 pixels: vec![].into(),
                 position: Position::default(),
@@ -363,6 +365,8 @@ mod tests {
             Arc::new(Page {
                 generation: 1,
                 number,
+                part: 0,
+                parts: 1,
                 color: crate::gfx::ColorMode::Color32,
                 pixels: vec![0; len].into(),
                 position: Position::default(),
