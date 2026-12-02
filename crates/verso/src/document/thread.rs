@@ -745,7 +745,13 @@ impl Worker {
                                     let reuse =
                                         !preview && fingerprint == checked_fingerprint && same_checks(&records, &annotations);
                                     if !preview && !reuse {
+                                        // Until it finishes, the engine holds none of the
+                                        // checked records: pages paint none, and a
+                                        // resolution dropped half-way can't be reused.
                                         d.annotation_clear();
+                                        annotations.clear();
+                                        annotation_revision = 0;
+                                        checked_fingerprint.clear();
                                     }
                                     resolution = Some(Resolution {
                                         started: Instant::now(),
