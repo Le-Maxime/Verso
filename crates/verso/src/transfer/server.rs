@@ -1,6 +1,7 @@
 //! The web app's server: one accept
 //! thread and one thread per connection, at most MAX_CONNECTIONS at once;
-//! more wait in the listen backlog. Stopping closes every connection, which
+//! more wait in the listen backlog. One address beyond MAX_PER_CLIENT is
+//! closed at once. Stopping closes every connection, which
 //! wakes any read or write in progress, and joins every thread before it
 //! returns, so whatever a handler was writing is cleaned up by then.
 //!
@@ -23,7 +24,10 @@ use std::time::{Duration, Instant};
 use super::http::{Body, Conn, HeadError, Request, Response, SOCKET_TIMEOUT, STALL};
 
 /// Browsers open up to 6 connections to a host.
-pub const MAX_CONNECTIONS: usize = 8;
+pub const MAX_PER_CLIENT: usize = 6;
+/// Room for two browsers at once, so one address holding all its
+/// connections can't keep another device out.
+pub const MAX_CONNECTIONS: usize = 2 * MAX_PER_CLIENT;
 /// An open connection with no request in progress is closed after this.
 const KEEP_ALIVE: Duration = Duration::from_secs(5);
 /// Connection threads need little stack: bodies go through the
@@ -84,8 +88,9 @@ struct Stats {
 #[derive(Default)]
 struct Conns {
     next: u64,
-    /// A second handle on each open socket, to shut it down on stop.
-    open: HashMap<u64, TcpStream>,
+    /// A second handle on each open socket, to shut it down on stop, and
+    /// its client's address.
+    open: HashMap<u64, (TcpStream, IpAddr)>,
     threads: Vec<JoinHandle<()>>,
 }
 
@@ -188,7 +193,7 @@ impl Server {
             let mut conns = self.shared.conns();
             (std::mem::take(&mut conns.open), std::mem::take(&mut conns.threads))
         };
-        for stream in open.values() {
+        for (stream, _) in open.values() {
             let _ = stream.shutdown(Shutdown::Both);
         }
         let count = threads.len();
@@ -259,10 +264,15 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, handler: &Arc<dyn H
             }
         };
         let mut conns = shared.conns();
+        if conns.open.values().filter(|(_, ip)| *ip == client).count() >= MAX_PER_CLIENT {
+            // Closed unanswered: a browser keeps within the limit.
+            log::debug!("web app: refused a connection beyond {MAX_PER_CLIENT} from {client}");
+            continue;
+        }
         conns.threads.retain(|t| !t.is_finished());
         let id = conns.next;
         conns.next += 1;
-        conns.open.insert(id, handle);
+        conns.open.insert(id, (handle, client));
         let spawned = {
             let (shared, handler) = (shared.clone(), handler.clone());
             std::thread::Builder::new().name("web-conn".into()).stack_size(STACK).spawn(move || {
@@ -651,12 +661,44 @@ mod tests {
         assert!(!handler.dir.join("upload.part").exists());
     }
 
+    /// Connects from `from`, one of the loopback addresses.
+    fn connect_from(server: &Server, from: std::net::Ipv4Addr) -> TcpStream {
+        use std::os::fd::FromRawFd;
+        let SocketAddr::V4(to) = server.addr() else { unreachable!() };
+        let sockaddr = |ip: std::net::Ipv4Addr, port: u16| libc::sockaddr_in {
+            sin_family: libc::AF_INET as libc::sa_family_t,
+            sin_port: port.to_be(),
+            sin_addr: libc::in_addr { s_addr: u32::from(ip).to_be() },
+            sin_zero: [0; 8],
+        };
+        let (local, remote) = (sockaddr(from, 0), sockaddr(*to.ip(), to.port()));
+        let len = size_of::<libc::sockaddr_in>() as libc::socklen_t;
+        // SAFETY: a new socket owned by the stream; both addresses outlive the calls.
+        let stream = unsafe {
+            let fd = libc::socket(libc::AF_INET, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0);
+            assert!(fd >= 0, "socket: {}", io::Error::last_os_error());
+            let stream = TcpStream::from_raw_fd(fd);
+            assert_eq!(libc::bind(fd, (&raw const local).cast(), len), 0, "bind: {}", io::Error::last_os_error());
+            assert_eq!(libc::connect(fd, (&raw const remote).cast(), len), 0, "{}", io::Error::last_os_error());
+            stream
+        };
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        stream
+    }
+
     #[test]
     fn limits_connections_and_tracks_activity() {
         let (server, _handler, _dir) = server(Timeouts::default());
-        let idle = (0..MAX_CONNECTIONS).map(|_| connect(&server)).collect::<Vec<_>>();
+        let [a, b, c] = [1, 2, 3].map(|n| std::net::Ipv4Addr::new(127, 0, 0, n));
+        let mut idle = (0..MAX_PER_CLIENT).map(|_| connect_from(&server, a)).collect::<Vec<_>>();
         std::thread::sleep(Duration::from_millis(100));
-        let mut waiting = connect(&server);
+        // One address beyond its share is closed at once.
+        let mut extra = connect_from(&server, a);
+        let started = Instant::now();
+        assert!(closed(&mut extra) && started.elapsed() < Duration::from_secs(2), "kept beyond the per-address limit");
+        idle.extend((0..MAX_CONNECTIONS - MAX_PER_CLIENT).map(|_| connect_from(&server, b)));
+        std::thread::sleep(Duration::from_millis(100));
+        let mut waiting = connect_from(&server, c);
         waiting.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
         waiting.write_all(b"GET /late HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
         let mut byte = [0];
