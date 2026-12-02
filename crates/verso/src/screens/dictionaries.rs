@@ -7,7 +7,7 @@ use crate::{
         worker::Worker,
     },
     geom::Rect,
-    gfx::HAlign,
+    gfx::{HAlign, Weight},
     platform::{TextInput, Waker},
     screens::{
         Action, EventCx, Screen,
@@ -37,7 +37,17 @@ enum View {
     Set(String),
     Languages(String),
     Dictionary(String, String),
+    /// Word-form languages (built-in, pack, Hunspell).
+    WordForms,
     /// The lookup card's placement.
+    Card,
+}
+/// One row in `View::Sets`.
+#[derive(Clone, Copy)]
+enum SetsRow {
+    Heading(&'static str),
+    Set(usize),
+    WordForms,
     Card,
 }
 enum Field {
@@ -129,7 +139,7 @@ pub struct Dictionaries {
     unprepared: Vec<String>,
     sources: Vec<Source>,
     warnings: Vec<String>,
-    /// Word-form languages, shown read-only below the sets.
+    /// Word-form languages, shown in `View::WordForms`.
     word_forms: Vec<WordFormsStatus>,
     /// The Russian word-forms pack, when it isn't installed, a set covers
     /// Russian and Downloads can install it: its row offers the download.
@@ -190,7 +200,7 @@ impl Dictionaries {
     }
     fn set_id(&self) -> &str {
         match &self.view {
-            View::Sets | View::Card => DEFAULT,
+            View::Sets | View::WordForms | View::Card => DEFAULT,
             View::Set(id) | View::Languages(id) | View::Dictionary(id, _) => id,
         }
     }
@@ -215,7 +225,7 @@ impl Dictionaries {
     /// Leave views whose set or dictionary disappeared, e.g. after a rescan.
     fn settle_view(&mut self, cx: &mut EventCx) {
         let view = match &self.view {
-            View::Sets | View::Card => return,
+            View::Sets | View::WordForms | View::Card => return,
             View::Set(set) | View::Languages(set) | View::Dictionary(set, _)
                 if !self.sets.iter().any(|s| s.id == *set) =>
             {
@@ -278,6 +288,7 @@ impl Dictionaries {
                 View::Set(_) => self.current_set().map_or("Dictionary set", |s| &s.name).into(),
                 View::Languages(_) => "Set languages".into(),
                 View::Dictionary(_, _) => "Dictionary".into(),
+                View::WordForms => "Word forms".into(),
                 View::Card => "Lookup card".into(),
             }
         };
@@ -291,25 +302,30 @@ impl Dictionaries {
         self.folders.place(Rect::new(c.right() - w, y, w, t.button_h), t);
         self.note = Rect::new(c.x, y - t.mm(13.0) - gap, c.w, t.mm(13.0));
         self.pager.place(Rect::new(c.x, self.note.y - t.mm(12.0), c.w, t.mm(11.0)), t);
-        let labels: &[&str] = match &self.view {
-            View::Sets => &["New set", "Lookup card"],
-            View::Set(id) if id != DEFAULT => &["Rename", "Languages", "Delete"],
-            View::Set(_) => &["Rename"],
-            View::Languages(_) => &["Edit language codes"],
-            View::Dictionary(_, _) | View::Card => &[],
+        let buttons: &[(&str, ButtonKind)] = match &self.view {
+            View::Sets => &[("Get dictionaries", ButtonKind::Primary), ("New set", ButtonKind::Secondary)],
+            View::Set(id) if id != DEFAULT => &[
+                ("Rename", ButtonKind::Secondary),
+                ("Languages", ButtonKind::Secondary),
+                ("Delete", ButtonKind::Secondary),
+            ],
+            View::Set(_) => &[("Rename", ButtonKind::Secondary)],
+            View::Languages(_) => &[("Edit language codes", ButtonKind::Secondary)],
+            View::Dictionary(_, _) | View::WordForms | View::Card => &[],
         };
-        self.toolbar = labels
+        self.toolbar = buttons
             .iter()
             .enumerate()
-            .map(|(i, label)| {
-                let mut b = Button::new(*label, ButtonKind::Secondary);
-                let w = (c.w - gap * (labels.len() as i32 - 1)) / labels.len() as i32;
+            .map(|(i, (label, kind))| {
+                let mut b = Button::new(*label, *kind);
+                let w = (c.w - gap * (buttons.len() as i32 - 1)) / buttons.len() as i32;
                 b.place(Rect::new(c.x + i as i32 * (w + gap), c.y, w, t.button_h), t);
-                b.enabled = !self.pending;
+                // Get dictionaries doesn't wait for the local catalog.
+                b.enabled = !self.pending || (matches!(self.view, View::Sets) && i == 0);
                 b
             })
             .collect();
-        let start = if labels.is_empty() { c.y } else { c.y + t.button_h + gap };
+        let start = if buttons.is_empty() { c.y } else { c.y + t.button_h + gap };
         self.list_rect = Rect::new(c.x, start, c.w, self.pager.rect().y - start);
         if self.screen.w > self.screen.h {
             let left_w = c.w * 3 / 5;
@@ -326,9 +342,26 @@ impl Dictionaries {
             self.list_rect = Rect::new(c.x, c.y, left_w, self.pager.rect().y - c.y);
         }
         let rows = match &self.view {
-            View::Sets => std::iter::once(Row::new("Get dictionaries").sub("Free dictionaries to download").chevron())
-                .chain(self.sets.iter().map(|s| Row::new(&s.name).sub(languages(s)).chevron()))
-                .chain(self.word_forms.iter().map(|forms| {
+            View::Sets => {
+                let card_sub = if self.store.settings().dictionary_at_bottom {
+                    "Always at the bottom"
+                } else {
+                    "Opens away from the word"
+                };
+                self.sets_rows()
+                    .into_iter()
+                    .map(|item| match item {
+                        SetsRow::Heading(_) => Row::new("").inert(),
+                        SetsRow::Set(i) => Row::new(&self.sets[i].name).sub(languages(&self.sets[i])).chevron(),
+                        SetsRow::WordForms => Row::new("Word forms").sub(self.word_forms_summary()).chevron(),
+                        SetsRow::Card => Row::new("Lookup card").sub(card_sub).chevron(),
+                    })
+                    .collect()
+            }
+            View::WordForms => self
+                .word_forms
+                .iter()
+                .map(|forms| {
                     let name = format!("{} word forms", language_name(&forms.language));
                     if let Some(module) = self.offered(forms) {
                         return Row::new(name)
@@ -344,7 +377,7 @@ impl Dictionaries {
                         }
                         WordFormsSource::Error(_) => "Couldn’t be read · Tap for details".into(),
                     })
-                }))
+                })
                 .collect(),
             View::Set(_) => {
                 // Enabled dictionaries come first, numbered in lookup order;
@@ -420,10 +453,6 @@ impl Dictionaries {
             for row in &mut self.list.rows {
                 row.enabled = false;
             }
-            // Get dictionaries doesn't wait either.
-            if matches!(self.view, View::Sets) {
-                self.list.rows[0].enabled = true;
-            }
         }
         self.list.slot = t.target;
         self.list.place(self.list_rect, t.row2, 0);
@@ -445,6 +474,43 @@ impl Dictionaries {
         let folder = crate::dictionary::downloads::Folder::new(self.store.dictionary_downloads_dir());
         crate::dictionary::downloads::Installed::read(&folder).pack(id).cloned()
     }
+    /// The rows of `View::Sets`: dictionary sets, then an Options heading,
+    /// Word forms and Lookup card.
+    fn sets_rows(&self) -> Vec<SetsRow> {
+        let mut items = Vec::with_capacity(self.sets.len() + 3);
+        items.extend((0..self.sets.len()).map(SetsRow::Set));
+        items.push(SetsRow::Heading("Options"));
+        items.push(SetsRow::WordForms);
+        items.push(SetsRow::Card);
+        items
+    }
+    /// Short summary for the Word forms row in `View::Sets`.
+    fn word_forms_summary(&self) -> String {
+        let mut active = Vec::new();
+        let mut problems = 0usize;
+        for forms in &self.word_forms {
+            match forms.source {
+                WordFormsSource::BuiltIn | WordFormsSource::Pack(_) | WordFormsSource::Hunspell { .. } => {
+                    active.push(language_name(&forms.language));
+                }
+                WordFormsSource::Unsupported { .. } | WordFormsSource::Error(_) => problems += 1,
+                WordFormsSource::NotInstalled => {}
+            }
+        }
+        let mut parts = Vec::new();
+        if !active.is_empty() {
+            parts.push(active.join(", "));
+        }
+        if self.offer.is_some() {
+            parts.push("Russian available".into());
+        }
+        if problems == 1 {
+            parts.push("1 needs attention".into());
+        } else if problems > 1 {
+            parts.push(format!("{problems} need attention"));
+        }
+        if parts.is_empty() { "None installed".into() } else { parts.join(" · ") }
+    }
     /// The offered pack, for the word-forms row that is it.
     fn offered(&self, forms: &WordFormsStatus) -> Option<&Module> {
         self.offer.as_ref().filter(|_| forms.language == "ru" && forms.source == WordFormsSource::NotInstalled)
@@ -465,7 +531,7 @@ impl Dictionaries {
         }
         match self.view.clone() {
             View::Sets => return Action::Pop,
-            View::Set(_) | View::Card => self.open(View::Sets, t),
+            View::Set(_) | View::WordForms | View::Card => self.open(View::Sets, t),
             View::Dictionary(set, _) | View::Languages(set) => self.open(View::Set(set), t),
         }
         Action::None
@@ -509,14 +575,17 @@ impl Dictionaries {
         self.edit(edit);
         self.layout(cx.theme);
     }
-    fn toolbar(&mut self, index: usize, cx: &mut EventCx) {
+    fn toolbar(&mut self, index: usize, cx: &mut EventCx) -> Action {
         if matches!(self.view, View::Sets) {
-            if index == 1 {
-                return self.open(View::Card, cx.theme);
+            if index == 0 {
+                self.returning = true;
+                let store = self.store.clone();
+                return Action::Push(Box::new(GetDictionaries::new(cx.theme, self.screen, store, self.waker.clone())));
             }
-            return self.start_editor(Field::New, String::new(), cx.theme);
+            self.start_editor(Field::New, String::new(), cx.theme);
+            return Action::None;
         }
-        let Some(current) = self.current_set() else { return };
+        let Some(current) = self.current_set() else { return Action::None };
         let (name, languages) = (current.name.clone(), current.languages.join(", "));
         match self.view.clone() {
             View::Set(set) => match index {
@@ -534,6 +603,7 @@ impl Dictionaries {
             View::Languages(set) => self.start_editor(Field::Languages(set), languages, cx.theme),
             _ => {}
         }
+        Action::None
     }
     /// Turns a set's dictionary on (it becomes the last numbered one) or off.
     fn toggle(&mut self, index: usize, cx: &mut EventCx) {
@@ -577,9 +647,14 @@ impl Dictionaries {
     }
     fn row(&mut self, index: usize, cx: &mut EventCx) {
         match self.view.clone() {
-            View::Sets if index < self.sets.len() => self.open(View::Set(self.sets[index].id.clone()), cx.theme),
-            View::Sets => {
-                let Some(forms) = self.word_forms.get(index - self.sets.len()) else { return };
+            View::Sets => match self.sets_rows().get(index) {
+                Some(SetsRow::Set(i)) => self.open(View::Set(self.sets[*i].id.clone()), cx.theme),
+                Some(SetsRow::WordForms) => self.open(View::WordForms, cx.theme),
+                Some(SetsRow::Card) => self.open(View::Card, cx.theme),
+                Some(SetsRow::Heading(_)) | None => {}
+            },
+            View::WordForms => {
+                let Some(forms) = self.word_forms.get(index) else { return };
                 if let Some(module) = self.offered(forms) {
                     self.install = Some(ModuleSheet::new(cx.theme, self.screen, module.clone(), false));
                     return;
@@ -733,6 +808,23 @@ impl Screen for Dictionaries {
             return;
         }
         self.list.draw(cx);
+        if matches!(self.view, View::Sets) {
+            let items = self.sets_rows();
+            let page = self.list.paging().range(self.list.page);
+            for (k, i) in page.enumerate() {
+                if let Some(SetsRow::Heading(heading)) = items.get(i) {
+                    let r = Rect::new(
+                        self.list_rect.x,
+                        self.list_rect.y + k as i32 * cx.theme.row2,
+                        self.list_rect.w,
+                        cx.theme.row2,
+                    );
+                    // Nearer the line below it, which starts its section.
+                    let line = r.split_top(r.h * 2 / 5).1;
+                    cx.line(heading, cx.theme.small.weight(Weight::SemiBold).gray(INK2), line, HAlign::Left);
+                }
+            }
+        }
         for button in &self.toolbar {
             button.draw(cx);
         }
@@ -745,6 +837,8 @@ impl Screen for Dictionaries {
             "Checking dictionaries…"
         } else if !self.warnings.is_empty() {
             "Some folders or preferences had problems. Tap here for details."
+        } else if matches!(self.view, View::WordForms) {
+            "Used to find base forms when a dictionary has no entry for a word. Tap a row for details."
         } else if matches!(self.view, View::Set(_)) && self.list.rows.is_empty() {
             "No dictionaries found. Add a folder or copy StarDict files into Verso’s dictionaries folder."
         } else if matches!(self.view, View::Set(_)) {
@@ -835,8 +929,7 @@ impl Screen for Dictionaries {
             return self.back(cx.theme);
         }
         if let Some(i) = self.toolbar.iter_mut().position(|b| b.on_gesture(&g)) {
-            self.toolbar(i, cx);
-            return Action::None;
+            return self.toolbar(i, cx);
         }
         if !matches!(self.view, View::Card) && self.folders.on_gesture(&g) {
             self.returning = true;
@@ -862,13 +955,6 @@ impl Screen for Dictionaries {
             self.list.page = self.pager.page;
         }
         match self.list.on_gesture(&g) {
-            Some(ListEvent::Tapped(0)) if matches!(self.view, View::Sets) => {
-                self.returning = true;
-                let store = self.store.clone();
-                return Action::Push(Box::new(GetDictionaries::new(cx.theme, self.screen, store, self.waker.clone())));
-            }
-            // Below Get dictionaries.
-            Some(ListEvent::Tapped(i)) if matches!(self.view, View::Sets) => self.row(i - 1, cx),
             Some(ListEvent::Tapped(i)) => self.row(i, cx),
             Some(ListEvent::Lead(i)) => self.toggle(i, cx),
             Some(ListEvent::Up(i)) => self.shift(i, true, cx),
@@ -977,9 +1063,8 @@ mod tests {
             s.on_gesture(Gesture::Tap(p), cx)
         })
     }
-    /// Taps row `index` of the view's own rows (in Sets, below Get dictionaries).
+    /// Taps row `index` of the current list.
     fn row(s: &mut Dictionaries, index: usize, t: &Theme) {
-        let index = index + usize::from(matches!(s.view, View::Sets));
         let p = Point::new(s.list_rect.center().x, s.list_rect.y + (index as i32 * t.row2) + t.row2 / 2);
         tap(s, p, t);
     }
@@ -1059,36 +1144,50 @@ mod tests {
         let screen = Rect::new(0, 0, 1272, 1696);
         let mut s = Dictionaries::new(&t, screen, store.clone(), Waker::new(|| {}), None);
         wait(&mut s, &t);
-        // Get dictionaries, Default, then the read-only word-form rows; this
-        // store has no packs.
+        // Default, Options heading, Word forms, Lookup card.
         let rows: Vec<_> = s.list.rows.iter().map(|r| (r.label.as_str(), r.sub.as_deref())).collect();
         assert_eq!(
             rows,
             [
-                ("Get dictionaries", Some("Free dictionaries to download")),
                 ("Default", Some("Fallback for books without an assigned set")),
-                ("English word forms", Some("Built-in")),
-                ("Russian word forms", Some("Not installed")),
+                ("", None),
+                ("Word forms", Some("English")),
+                ("Lookup card", Some("Always at the bottom")),
             ]
         );
-        // Lookup card: its switch saves the placement the reader reads.
-        let card = s.toolbar[1].rect().center();
-        tap(&mut s, card, &t);
+        // Get dictionaries is the primary top button.
+        let get = s.toolbar[0].rect().center();
+        assert!(matches!(tap(&mut s, get, &t), Action::Push(_)));
+        s.returning = false;
+        // Lookup card: its switch saves the placement the reader reads and updates the subtitle.
+        row(&mut s, 3, &t);
         assert!(matches!(s.view, View::Card));
         row(&mut s, 0, &t);
         assert!(!store.settings().dictionary_at_bottom);
         s.back(&t);
         assert!(matches!(s.view, View::Sets));
+        assert_eq!(s.list.rows[3].sub.as_deref(), Some("Opens away from the word"));
+        // Word forms opens its sub-view; Rescan updates both the sub-view and the summary.
         row(&mut s, 2, &t);
+        assert!(matches!(s.view, View::WordForms));
+        let forms_rows: Vec<_> = s.list.rows.iter().map(|r| (r.label.as_str(), r.sub.as_deref())).collect();
+        assert_eq!(
+            forms_rows,
+            [("English word forms", Some("Built-in")), ("Russian word forms", Some("Not installed"))]
+        );
+        row(&mut s, 1, &t);
         assert!(s.details.is_some(), "the row opens its details");
-        assert!(matches!(s.view, View::Sets));
+        assert!(matches!(s.view, View::WordForms));
         s.details = None;
         crate::dictionary::write_pack(&store.wordforms_dir().join("ru.vwf"), "ru", &[("кошки", &["кошка"])]);
         let rescan = s.rescan.rect().center();
         tap(&mut s, rescan, &t);
         wait(&mut s, &t);
-        assert_eq!(s.list.rows[3].sub.as_deref(), Some("Test pack, 2026-11-17"), "Rescan reopens the pack");
-        let new = s.toolbar[0].rect().center();
+        assert_eq!(s.list.rows[1].sub.as_deref(), Some("Test pack, 2026-11-17"), "Rescan reopens the pack");
+        s.back(&t);
+        assert!(matches!(s.view, View::Sets));
+        assert_eq!(s.list.rows[2].sub.as_deref(), Some("English, Russian"));
+        let new = s.toolbar[1].rect().center();
         tap(&mut s, new, &t);
         submit(&mut s, "English and Russian", &t);
         assert_eq!(s.sets.len(), 2);
@@ -1298,9 +1397,12 @@ mod tests {
         let screen = Rect::new(0, 0, 1272, 1696);
         let mut s = Dictionaries::new(&t, screen, store, Waker::new(|| {}), None);
         wait(&mut s, &t);
-        let russian = |s: &Dictionaries| s.list.rows[3].sub.clone().unwrap();
-        assert_eq!(russian(&s), "Not installed", "not offered here: no launcher");
+        assert_eq!(s.list.rows[2].sub.as_deref(), Some("English"));
         row(&mut s, 2, &t);
+        assert!(matches!(s.view, View::WordForms));
+        let russian = |s: &Dictionaries| s.list.rows[1].sub.clone().unwrap();
+        assert_eq!(russian(&s), "Not installed", "not offered here: no launcher");
+        row(&mut s, 1, &t);
         assert!(s.details.is_some() && s.install.is_none(), "details say where to find it");
         s.details = None;
         let set = |languages: &[&str]| Set {
@@ -1328,10 +1430,12 @@ mod tests {
             install: "verso/wordforms".into(),
         };
         s.offer = Some(module);
-        s.layout(&t);
-        assert_eq!(russian(&s), "Not installed · A 2.8 MB download");
-        assert_eq!(s.list.rows[3].label, "Russian word forms");
+        s.back(&t);
+        assert_eq!(s.list.rows[2].sub.as_deref(), Some("English · Russian available"));
         row(&mut s, 2, &t);
+        assert_eq!(russian(&s), "Not installed · A 2.8 MB download");
+        assert_eq!(s.list.rows[1].label, "Russian word forms");
+        row(&mut s, 1, &t);
         assert!(s.install.is_some() && s.details.is_none(), "the row opens the install sheet, not details");
         assert!(matches!(tap(&mut s, Point::new(2, 2), &t), Action::None));
         assert!(s.install.is_none(), "a tap outside closes the sheet and stays here");
@@ -1354,9 +1458,12 @@ mod tests {
         let screen = Rect::new(0, 0, 1272, 1696);
         let mut s = Dictionaries::new(&t, screen, store.clone(), Waker::new(|| {}), None);
         wait(&mut s, &t);
+        assert_eq!(s.list.rows[2].sub.as_deref(), Some("English, German · 2 need attention"));
+        row(&mut s, 2, &t);
+        assert!(matches!(s.view, View::WordForms));
         let rows: Vec<_> = s.list.rows.iter().map(|r| (r.label.as_str(), r.sub.as_deref().unwrap_or(""))).collect();
         assert_eq!(
-            rows[2..],
+            rows,
             [
                 ("English word forms", "Built-in"),
                 ("French word forms", "Unsupported encoding KOI8-R · use a UTF-8 copy"),

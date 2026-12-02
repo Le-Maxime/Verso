@@ -487,9 +487,9 @@ Gurmukhi, Odia; Arabic, Hebrew, Indic and CJK already use the Kindle's own fonts
 in the interface, lookup card and books).
 
 - Where a download helps, Verso offers it while it can be installed: **More
-  fonts…** ends Text → Font, **Dictionaries** shows Russian word forms as
-  *Not installed* with its size, and a Russian lookup that finds nothing
-  offers **Download**.
+  fonts…** ends Text → Font, **Dictionaries → Word forms** shows Russian word
+  forms as *Not installed* with its size, and a Russian lookup that finds
+  nothing offers **Download**.
 - **Install** and **Remove** restart Verso to Home (the book's page is kept),
   with an update's checks and rollback. Installing needs an up-to-date Verso;
   removing needs no Wi-Fi, and the files are deleted at the next update or
