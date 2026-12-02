@@ -336,7 +336,8 @@ mod tests {
         std::fs::create_dir_all(store.cover_path("x").parent().unwrap())?;
         let mut b = crate::library::selection_tests::book(0);
         b.cover = Cover::Ready("c0".into());
-        image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([200])).save(store.cover_path("c0"))?;
+        image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([200]))
+            .save(crate::library::covers::in_shard(store.cover_path("c0")))?;
         let (t, r) = tile();
         let l = layout(FolderPreview::Stack, 1, r, &t).unwrap();
         let mut canvas = crate::gfx::Canvas::new(1272, 1696);

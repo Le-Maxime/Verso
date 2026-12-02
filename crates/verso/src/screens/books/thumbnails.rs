@@ -661,7 +661,7 @@ mod tests {
         for i in 0..=fits {
             let id = i.to_string();
             image::GrayImage::from_pixel(w as u32, h as u32, image::Luma([i as u8]))
-                .save(store.tile_cover_path(&id, w as u32, h as u32))
+                .save(crate::library::covers::in_shard(store.tile_cover_path(&id, w as u32, h as u32)))
                 .unwrap();
         }
         let mut cache = Thumbnails::default();
@@ -684,10 +684,10 @@ mod tests {
         let (w, h) = (209, 313);
         for id in ["a", "b"] {
             image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([128]))
-                .save(store.cover_path(id))
+                .save(crate::library::covers::in_shard(store.cover_path(id)))
                 .unwrap();
             image::GrayImage::from_pixel(covers::SMALL_WIDTH, covers::SMALL_HEIGHT, image::Luma([50]))
-                .save(store.small_cover_path(id))
+                .save(crate::library::covers::in_shard(store.small_cover_path(id)))
                 .unwrap();
         }
         let spec = |id: &str, fit| CoverSpec { book_id: id.into(), key: id.into(), w, h, fit };

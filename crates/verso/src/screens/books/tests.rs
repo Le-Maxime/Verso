@@ -1310,7 +1310,7 @@ fn number_badges_follow_the_setting_and_multiselect_and_search_header_expands() 
         b.metadata.series_index = format!("{}", k + 1);
         b.cover = Cover::Ready(b.id.clone());
         image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([200]))
-            .save(store.cover_path(&b.id))?;
+            .save(crate::library::covers::in_shard(store.cover_path(&b.id)))?;
     }
     store.save_library(&index)?;
     let t = Theme::for_dpi(300);
@@ -1955,8 +1955,8 @@ fn delete_asks_first_then_removes_file_state_index_and_cover() -> anyhow::Result
     index.books[0].cover = Cover::Ready(cover.clone());
     store.save_library(&index)?;
     std::fs::create_dir_all(store.cover_path("x").parent().unwrap())?;
-    std::fs::write(store.cover_path(&cover), b"png")?;
-    std::fs::write(store.small_cover_path(&cover), b"png")?;
+    std::fs::write(crate::library::covers::in_shard(store.cover_path(&cover)), b"png")?;
+    std::fs::write(crate::library::covers::in_shard(store.small_cover_path(&cover)), b"png")?;
     store.save_book("0", &BookState { progress: 1234, ..Default::default() })?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
@@ -2257,7 +2257,8 @@ fn covers_use_tile_or_small_thumbnails_and_fall_back_to_the_full_one() -> anyhow
     let mut book = store.library().books[0].clone();
     book.cover = Cover::Ready("k".into());
     std::fs::create_dir_all(store.cover_path("k").parent().unwrap())?;
-    image::GrayImage::from_pixel(288, 432, image::Luma([128])).save(store.cover_path("k"))?;
+    image::GrayImage::from_pixel(288, 432, image::Luma([128]))
+        .save(crate::library::covers::in_shard(store.cover_path("k")))?;
     let t = Theme::for_dpi(300);
     let (mut canvas, mut text, mut icons) = renderers(400, 400);
     let mut cache = Thumbnails::default();
@@ -2275,16 +2276,18 @@ fn covers_use_tile_or_small_thumbnails_and_fall_back_to_the_full_one() -> anyhow
     };
     // Until the worker backfills it, a small slot resizes the full thumbnail.
     assert_eq!(draw(small, &mut cache), Some(128));
-    image::GrayImage::from_pixel(144, 216, image::Luma([40])).save(store.small_cover_path("k"))?;
+    image::GrayImage::from_pixel(144, 216, image::Luma([40]))
+        .save(crate::library::covers::in_shard(store.small_cover_path("k")))?;
     assert_eq!(draw(small, &mut cache), Some(40));
     assert_eq!(draw(large, &mut cache), Some(128), "larger slots keep the full thumbnail");
     // Once the worker has made a thumbnail of the slot's size, it is used as it is.
     assert_eq!(cache.take_new_sizes(), [(200, 300)], "only sizes above the small one get tiles");
-    image::GrayImage::from_pixel(200, 300, image::Luma([90])).save(store.tile_cover_path("k", 200, 300))?;
+    image::GrayImage::from_pixel(200, 300, image::Luma([90]))
+        .save(crate::library::covers::in_shard(store.tile_cover_path("k", 200, 300)))?;
     assert_eq!(draw(large, &mut cache), Some(90));
     assert!(cache.take_new_sizes().is_empty(), "each size is sent to the worker once");
     // A broken small file shows the title cover and asks for one repair.
-    std::fs::write(store.small_cover_path("k"), b"corrupt")?;
+    std::fs::write(crate::library::covers::in_shard(store.small_cover_path("k")), b"corrupt")?;
     assert_eq!(draw(small, &mut cache), None);
     assert_eq!(cache.requests, vec![book.id.clone()]);
     std::fs::remove_dir_all(root)?;
@@ -2341,7 +2344,8 @@ fn decoded_covers_keep_nearby_pages_within_their_budget() -> anyhow::Result<()> 
     let mut index = store.library();
     std::fs::create_dir_all(store.cover_path("0").parent().unwrap())?;
     for b in &mut index.books {
-        image::GrayImage::from_pixel(288, 432, image::Luma([128])).save(store.cover_path(&b.id))?;
+        image::GrayImage::from_pixel(288, 432, image::Luma([128]))
+            .save(crate::library::covers::in_shard(store.cover_path(&b.id)))?;
         b.cover = Cover::Ready(b.id.clone());
     }
     store.save_library(&index)?;
@@ -2363,7 +2367,7 @@ fn decoded_covers_keep_nearby_pages_within_their_budget() -> anyhow::Result<()> 
     let sizes: HashSet<_> = books.thumbnails.images.keys().map(|(_, w, h, _)| (*w, *h)).collect();
     assert_eq!(sizes.len(), 1);
     // Going back a page decodes nothing, even with the files gone.
-    let covers = store.cover_path("0").parent().unwrap().to_owned();
+    let covers = store.covers_dir();
     let moved = root.join("covers-away");
     std::fs::rename(&covers, &moved)?;
     with_cx(&t, screen, |cx| books.go_to_page(0, cx));
@@ -2450,8 +2454,10 @@ fn preview_fixture(label: &str) -> anyhow::Result<(Store, PathBuf)> {
         })
         .collect();
     for b in &mut books[..48] {
-        image::GrayImage::from_pixel(288, 432, image::Luma([128])).save(store.cover_path(&b.id))?;
-        image::GrayImage::from_pixel(144, 216, image::Luma([50])).save(store.small_cover_path(&b.id))?;
+        image::GrayImage::from_pixel(288, 432, image::Luma([128]))
+            .save(crate::library::covers::in_shard(store.cover_path(&b.id)))?;
+        image::GrayImage::from_pixel(144, 216, image::Luma([50]))
+            .save(crate::library::covers::in_shard(store.small_cover_path(&b.id)))?;
         b.cover = Cover::Ready(b.id.clone());
     }
     store.save_library(&LibraryIndex { books, ..Default::default() })?;
@@ -2481,8 +2487,10 @@ fn warm_fixture(label: &str, extra: usize) -> anyhow::Result<(Store, PathBuf)> {
     for (i, b) in books.iter_mut().enumerate() {
         if !(32..36).contains(&i) {
             let key = covers::key(b, crate::gfx::ColorMode::Gray8);
-            image::GrayImage::from_pixel(288, 432, image::Luma([128])).save(store.cover_path(&key))?;
-            image::GrayImage::from_pixel(144, 216, image::Luma([50])).save(store.small_cover_path(&key))?;
+            image::GrayImage::from_pixel(288, 432, image::Luma([128]))
+                .save(crate::library::covers::in_shard(store.cover_path(&key)))?;
+            image::GrayImage::from_pixel(144, 216, image::Luma([50]))
+                .save(crate::library::covers::in_shard(store.small_cover_path(&key)))?;
             b.cover = Cover::Ready(key);
         }
     }
@@ -2529,7 +2537,7 @@ fn home_prepares_the_remembered_library_page_and_stays_as_it_was() -> anyhow::Re
     let shelf = books.home_covers(&t).len();
     assert_eq!(books.thumbnails.images.len(), shelf + covers, "Home and the first page of the remembered folder");
     // The first visit draws from memory: with the files gone, nothing fails.
-    let covers = store.cover_path("0").parent().unwrap().to_owned();
+    let covers = store.covers_dir();
     std::fs::rename(&covers, root.join("covers-away"))?;
     let card = books.home_view.library_card.center();
     with_cx(&t, screen, |cx| tap(&mut books, card, cx));
@@ -2664,7 +2672,7 @@ fn folder_previews_decode_one_page_per_mode_and_icon_decodes_nothing() -> anyhow
     assert!(books.thumbnails.bytes() <= Thumbnails::MAX_BYTES);
     assert!(decoded(&books, false).iter().all(|&v| v == 50), "mosaic slots decode small files");
     // Drawing again decodes nothing new, even with the files gone.
-    let covers = store.cover_path("0").parent().unwrap().to_owned();
+    let covers = store.covers_dir();
     let moved = root.join("covers-away");
     std::fs::rename(&covers, &moved)?;
     draw(&mut books);
@@ -2715,7 +2723,8 @@ fn failed_home_cover_shows_title_requests_one_repair_and_retries_after_reply() -
     let mut index = store.library();
     std::fs::create_dir_all(store.cover_path("0").parent().unwrap())?;
     for (i, b) in index.books.iter_mut().take(3).enumerate() {
-        image::GrayImage::from_pixel(288, 432, image::Luma([128])).save(store.cover_path(&b.id))?;
+        image::GrayImage::from_pixel(288, 432, image::Luma([128]))
+            .save(crate::library::covers::in_shard(store.cover_path(&b.id)))?;
         b.cover = Cover::Ready(b.id.clone());
         store.save_book(
             &b.id,
@@ -2727,10 +2736,13 @@ fn failed_home_cover_shows_title_requests_one_repair_and_retries_after_reply() -
         )?;
     }
     store.rebuild_home_summary(&index)?;
-    std::fs::write(store.cover_path("1"), b"corrupt")?;
+    std::fs::write(crate::library::covers::in_shard(store.cover_path("1")), b"corrupt")?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let mut books = Books::with_store(&t, screen, Rc::new(Worker::stub()), store.clone());
+    // The stub: a real worker would treat these covers, of books not on
+    // disk, as orphans.
+    let mut books =
+        Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
     assert!(books.is_home());
     let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
     let mut draw = |books: &mut Books| {
@@ -2744,7 +2756,8 @@ fn failed_home_cover_shows_title_requests_one_repair_and_retries_after_reply() -
     books.thumbnails.failed.insert(("2".into(), "missing".into()));
     draw(&mut books);
     assert!(books.thumbnails.requests.is_empty() && books.thumbnails.failed.len() == 2, "no reload loop");
-    image::GrayImage::from_pixel(288, 432, image::Luma([128])).save(store.cover_path("1"))?;
+    image::GrayImage::from_pixel(288, 432, image::Luma([128]))
+        .save(crate::library::covers::in_shard(store.cover_path("1")))?;
     books.thumbnails.repaired(&["1".into()]);
     draw(&mut books);
     assert_eq!(books.thumbnails.images.len(), 3);
@@ -3170,7 +3183,7 @@ fn home_startup_prefetches_exact_first_draw_covers_and_draw_keeps_queue() -> any
             b.id = id.clone();
             b.cover = Cover::Ready(id.clone());
             image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([40 + i as u8 * 20]))
-                .save(store.cover_path(&id))?;
+                .save(crate::library::covers::in_shard(store.cover_path(&id)))?;
             store.save_book(
                 &id,
                 &BookState {
@@ -3196,7 +3209,7 @@ fn home_startup_prefetches_exact_first_draw_covers_and_draw_keeps_queue() -> any
         books.thumbnails.wait_prefetch();
         assert_eq!(books.thumbnails.images.len(), specs.len());
         // Hide cover files on disk: any size or fit mismatch in draw() fails.
-        let cover_dir = store.cover_path("x").parent().unwrap().to_owned();
+        let cover_dir = store.covers_dir();
         std::fs::remove_dir_all(&cover_dir)?;
         let (mut canvas, mut text, mut icons) = renderers(w, h);
         let mut hints = Vec::new();
@@ -3926,7 +3939,7 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
     for b in index.books.iter_mut().filter(|b| b.path.starts_with("/books/Fiction/Nested")) {
         b.cover = Cover::Ready(b.id.clone());
         image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([200]))
-            .save(store.cover_path(&b.id))?;
+            .save(crate::library::covers::in_shard(store.cover_path(&b.id)))?;
     }
     store.save_library(&index)?;
     let resumable =

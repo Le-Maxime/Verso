@@ -246,10 +246,9 @@ pub fn read_metadata(path: &Path) -> Result<Metadata> {
         let Ok(mut cover) = resolve(&package_path, href) else { continue };
         if page {
             // Some EPUB 2 guides link directly to the image.
-            let is_image = cover
-                .rsplit('.')
-                .next()
-                .is_some_and(|ext| ["jpg", "jpeg", "png", "svg"].iter().any(|x| ext.eq_ignore_ascii_case(x)));
+            let is_image = cover.rsplit('.').next().is_some_and(|ext| {
+                ["jpg", "jpeg", "png", "webp", "gif", "svg"].iter().any(|x| ext.eq_ignore_ascii_case(x))
+            });
             if !is_image {
                 let Some(image) = cover_page(&mut zip, &cover) else { continue };
                 cover = image;

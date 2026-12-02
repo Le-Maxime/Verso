@@ -362,7 +362,7 @@ impl Background {
         {
             self.rebuild_home();
         }
-        covers::sweep_temps(&self.store);
+        covers::sweep(&self.store);
         self.tile_sizes = covers::tile_sizes(&self.store);
         loop {
             let (retry, rescans, scan, home, run_covers, repairs, run_sleep) = {
@@ -740,6 +740,9 @@ impl Background {
             }
             self.set_status(false, true, errors);
         }
+        let color = self.store.color_mode();
+        let keep = self.index.books.iter().map(|b| cover_key(b, color)).collect();
+        covers::sweep_orphans(&self.store, &listed, &keep);
         let took = working_time(covers_started, self.channel.waited.get() - waited);
         log::info!("library covers: {confirmed} confirmed, {changed} changed in {took}");
         false
@@ -2044,9 +2047,7 @@ mod tests {
             Waker::new(move || {
                 let home = store.home_summary().unwrap_or_default();
                 let ready = home.books.iter().filter(|e| matches!(e.book.cover, Cover::Ready(_))).count();
-                let made = std::fs::read_dir(store.cover_path("x").parent().unwrap()).map_or(0, |dir| {
-                    dir.flatten().filter(|f| store.small_cover_path("x").parent() != Some(&f.path())).count()
-                });
+                let made = covers::Listing::of(&store).count();
                 seen.lock().unwrap().push((ready, made));
             })
         };
@@ -2139,8 +2140,8 @@ mod tests {
         // index only marked unchanged, with its hierarchy, so browsing needn't
         // read it again. It still delivers completion and errors (here an
         // unreadable extra folder).
-        std::fs::write(store.cover_path(&key), b"corrupt")?;
-        std::fs::write(store.small_cover_path(&key), b"corrupt")?;
+        std::fs::write(crate::library::covers::in_shard(store.cover_path(&key)), b"corrupt")?;
+        std::fs::write(crate::library::covers::in_shard(store.small_cover_path(&key)), b"corrupt")?;
         let library_file = root.join("state/library.json");
         let written = std::fs::metadata(&library_file)?.modified()?;
         let home_file = root.join("state/home.json");
@@ -2165,7 +2166,7 @@ mod tests {
         wait(|| !worker.take_repaired().is_empty());
         assert!(covers::load(&store.cover_path(&key), crate::gfx::ColorMode::Gray8).is_ok());
         assert!(covers::load_small(&store, &key).is_ok(), "the same repair redoes the small thumbnail");
-        std::fs::write(store.cover_path(&key), b"corrupt")?;
+        std::fs::write(crate::library::covers::in_shard(store.cover_path(&key)), b"corrupt")?;
         worker.repair([book.id.clone()]);
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(worker.take_repaired().is_empty(), "a key is repaired at most once per session");

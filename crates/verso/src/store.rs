@@ -595,20 +595,30 @@ impl Store {
         );
         result
     }
+    /// `covers/`: `sizes.json` and the shard folders the thumbnails are in.
+    pub fn covers_dir(&self) -> PathBuf {
+        self.root.join("covers")
+    }
+    /// The shard folder of a cover key's thumbnails: `covers/<first two
+    /// hex digits>`. One flat folder of a large library's thumbnails would
+    /// pass FAT32's 65,534 entries a folder (long names take several).
+    pub fn cover_shard(&self, key: &str) -> PathBuf {
+        self.covers_dir().join(key.get(..2).unwrap_or("00"))
+    }
     pub fn cover_path(&self, key: &str) -> PathBuf {
-        self.root.join("covers").join(format!("{key}.png"))
+        self.cover_shard(key).join(format!("{key}.png"))
     }
     /// The quarter-size thumbnail for folder previews; same key as the full one.
     pub fn small_cover_path(&self, key: &str) -> PathBuf {
-        self.root.join("covers").join(format!("{key}-s.png"))
+        self.cover_shard(key).join(format!("{key}-s.png"))
     }
     /// A thumbnail at a tile size the library draws covers at.
     pub fn tile_cover_path(&self, key: &str, width: u32, height: u32) -> PathBuf {
-        self.root.join("covers").join(format!("{key}-{width}x{height}.png"))
+        self.cover_shard(key).join(format!("{key}-{width}x{height}.png"))
     }
     /// The tile sizes `tile_cover_path` files are kept for.
     pub fn tile_sizes_path(&self) -> PathBuf {
-        self.root.join("covers").join("sizes.json")
+        self.covers_dir().join("sizes.json")
     }
     pub fn annotation_dir(&self) -> PathBuf {
         self.root.join("annotations")

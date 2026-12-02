@@ -245,7 +245,7 @@ support are checked once per run).
   stats/YYYY.json              Reading sessions of one local year: the source of truth
   stats/books.json             Names and finished dates, kept after a book is deleted
   stats/summary.json           Derived today/week time, so Home never parses a year
-  covers/<key>[-s|-WxH].png    Cached cover thumbnails (sizes tracked in covers/sizes.json)
+  covers/<k2>/<key>[-s|-WxH].png  Cover thumbnails, sharded by the key's first 2 hex digits (FAT32 folder limit); sizes in covers/sizes.json
   annotations/book-<id>.json   Atomic per-book manifest (v1, record ids + import tombstones)
   annotations/<rec-id>.json    Immutable highlight/bookmark records (never edited in place)
   exports/                     Exported Markdown highlights

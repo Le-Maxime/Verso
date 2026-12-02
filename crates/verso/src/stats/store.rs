@@ -22,7 +22,23 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+/// The schema these files are written in. A file with a higher version is
+/// from a newer Verso (before a rollback): reads ignore it and writers refuse
+/// to replace it, so going back never loses what the newer one recorded.
 pub const VERSION: u32 = 1;
+
+/// The files that carry `VERSION`.
+trait Versioned {
+    fn version(&self) -> u32;
+}
+macro_rules! versioned {
+    ($($t:ty),*) => {$(impl Versioned for $t {
+        fn version(&self) -> u32 {
+            self.version
+        }
+    })*};
+}
+versioned!(Year, Books, StatsSummary);
 
 /// One sitting, or several a few minutes apart, in one book on one local day.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,20 +117,38 @@ pub fn dir(root: &Path) -> PathBuf {
 fn year_path(root: &Path, year: i32) -> PathBuf {
     dir(root).join(format!("{year}.json"))
 }
+/// Reads a file to show: one from a newer Verso reads as missing.
+fn read<T: serde::de::DeserializeOwned + Versioned>(path: &Path) -> Option<T> {
+    let value: T = crate::store::read(path)?;
+    if value.version() > VERSION {
+        log::warn!("ignoring {}: version {} is newer than {VERSION}", path.display(), value.version());
+        return None;
+    }
+    Some(value)
+}
+/// Reads a file about to be rewritten: one from a newer Verso is an error,
+/// so it's left as it is.
+fn read_to_edit<T: serde::de::DeserializeOwned + Versioned>(path: &Path) -> Result<Option<T>> {
+    let value: Option<T> = crate::store::read_to_edit(path)?;
+    if let Some(v) = value.as_ref().filter(|v| v.version() > VERSION) {
+        anyhow::bail!("not changing {}: version {} is newer than {VERSION}", path.display(), v.version());
+    }
+    Ok(value)
+}
 pub fn read_year(root: &Path, year: i32) -> Year {
-    crate::store::read(&year_path(root, year)).unwrap_or_default()
+    read(&year_path(root, year)).unwrap_or_default()
 }
 pub fn read_books(root: &Path) -> Books {
-    crate::store::read(&dir(root).join("books.json")).unwrap_or_default()
+    read(&dir(root).join("books.json")).unwrap_or_default()
 }
 pub fn read_summary(root: &Path) -> Option<StatsSummary> {
-    crate::store::read(&dir(root).join("summary.json"))
+    read(&dir(root).join("summary.json"))
 }
 
 /// Edits `books.json`, writing it only when something changed.
 fn update_books(root: &Path, edit: impl FnOnce(&mut Books)) -> Result<()> {
     let _lock = lock();
-    let before: Books = crate::store::read_to_edit(&dir(root).join("books.json"))?.unwrap_or_default();
+    let before: Books = read_to_edit(&dir(root).join("books.json"))?.unwrap_or_default();
     let mut books = before.clone();
     edit(&mut books);
     books.version = VERSION;
@@ -301,7 +335,7 @@ impl Recorder {
             let file = match years.entry(year) {
                 std::collections::btree_map::Entry::Occupied(file) => file.into_mut(),
                 std::collections::btree_map::Entry::Vacant(slot) => {
-                    slot.insert(crate::store::read_to_edit(&year_path(&self.root, year))?.unwrap_or_default())
+                    slot.insert(read_to_edit(&year_path(&self.root, year))?.unwrap_or_default())
                 }
             };
             let mut applied = self.applied.get(&sitting.key).copied().unwrap_or_default();
@@ -426,8 +460,9 @@ impl Recorder {
                 }
             }
         }
-        if read_summary(&self.root).as_ref() != Some(&summary) {
-            crate::store::atomic(&dir(&self.root).join("summary.json"), &summary)?;
+        let path = dir(&self.root).join("summary.json");
+        if read_to_edit::<StatsSummary>(&path)?.as_ref() != Some(&summary) {
+            crate::store::atomic(&path, &summary)?;
         }
         self.derived_due = false;
         Ok(())
@@ -468,6 +503,36 @@ mod tests {
             .into_iter()
             .map(|s| (s.id, s.date, s.start % 86_400, s.end % 86_400, s.secs))
             .collect()
+    }
+
+    #[test]
+    fn files_from_a_newer_version_are_ignored_and_left_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(super::dir(root)).unwrap();
+        let newer = |name: &str, body: &str| {
+            let path = super::dir(root).join(name);
+            let bytes = format!(r#"{{"version":{},{body}}}"#, VERSION + 1);
+            std::fs::write(&path, &bytes).unwrap();
+            (path, bytes)
+        };
+        let files = [
+            newer("2026.json", r#""sessions":[{"id":1,"book_id":"x","date":"2026-11-25","secs":5}]"#),
+            newer("books.json", r#""books":{"x":{"title":"Newer"}}"#),
+            newer("summary.json", r#""date":"2026-11-25","today_secs":5"#),
+        ];
+        assert!(read_year(root, 2026).sessions.is_empty());
+        assert!(read_books(root).books.is_empty() && read_summary(root).is_none());
+        let mut r = recorder(root);
+        r.set_title(Title { title: "Emma".into(), authors: String::new() });
+        assert!(r.write_sessions(&[sitting(0, "2026-11-25", 100, 160, 60)]).is_err());
+        let finish = Finish { id: "book".into(), finished: true, day: None };
+        assert!(record_finished(root, &[(finish, None)]).is_err());
+        r.derived_due = true;
+        assert!(r.write_derived().is_err());
+        for (path, bytes) in files {
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes, "{}", path.display());
+        }
     }
 
     #[test]

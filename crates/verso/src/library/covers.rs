@@ -319,11 +319,27 @@ pub fn save_tile_sizes(store: &Store, sizes: &[(u32, u32)]) -> Result<()> {
     std::fs::create_dir_all(store.tile_sizes_path().parent().unwrap())?;
     atomic_bytes(&store.tile_sizes_path(), &serde_json::to_vec(sizes)?)
 }
+/// `path`, with its shard folder made, for tests that write thumbnails.
+#[cfg(test)]
+pub fn in_shard(path: std::path::PathBuf) -> std::path::PathBuf {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    path
+}
+/// The entries of every shard folder under `covers/`.
+fn shard_entries(store: &Store) -> impl Iterator<Item = std::fs::DirEntry> {
+    let shards = std::fs::read_dir(store.covers_dir()).into_iter().flatten().flatten();
+    let shards = shards.filter(|e| e.file_type().is_ok_and(|t| t.is_dir()));
+    shards.flat_map(|shard| std::fs::read_dir(shard.path()).into_iter().flatten().flatten())
+}
+/// The cover key a thumbnail is named for: `<key>.png`, `<key>-s.png` or
+/// `<key>-WxH.png`.
+fn thumbnail_key(name: &str) -> Option<&str> {
+    name.strip_suffix(".png").and_then(|stem| stem.split('-').next()).filter(|key| !key.is_empty())
+}
 /// Deletes every book's tile thumbnail of `size`.
 pub fn remove_tile_size(store: &Store, size: (u32, u32)) {
     let suffix = format!("-{}x{}.png", size.0, size.1);
-    let dir = store.tile_sizes_path().parent().unwrap().to_owned();
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+    for entry in shard_entries(store) {
         if entry.file_name().to_str().is_some_and(|name| name.ends_with(&suffix))
             && let Err(e) = std::fs::remove_file(entry.path())
             && e.kind() != std::io::ErrorKind::NotFound
@@ -332,23 +348,79 @@ pub fn remove_tile_size(store: &Store, size: (u32, u32)) {
         }
     }
 }
+/// Writes a thumbnail, making its shard folder the first time.
 pub(super) fn write_png(path: &Path, image: &CoverImage) -> Result<()> {
     let mut bytes = Cursor::new(Vec::new());
     image.write_to_png(&mut bytes)?;
-    atomic_bytes(path, bytes.get_ref())
+    match atomic_bytes(path, bytes.get_ref()) {
+        Err(_) if path.parent().is_some_and(|shard| !shard.is_dir()) => {
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            atomic_bytes(path, bytes.get_ref())
+        }
+        result => result,
+    }
 }
-/// Removes temp files left in `covers/` by interrupted writes (both current
-/// `*.tmp` and legacy `*.json.tmp` names). Called once at worker startup,
-/// before any cover writes begin.
-pub fn sweep_temps(store: &Store) {
-    let dir = store.tile_sizes_path().parent().unwrap().to_owned();
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        if entry.file_name().to_str().is_some_and(|name| name.ends_with(".tmp"))
-            && let Err(e) = std::fs::remove_file(entry.path())
+/// Tidies `covers/` once at worker startup, before any cover writes begin:
+/// removes temp files left by interrupted writes (`*.tmp`, and legacy
+/// `*.json.tmp`) in it and its shards, and moves thumbnails from before
+/// sharding, flat in `covers/`, into their shards. The move is one-off, and
+/// one interrupted finishes on the next start.
+pub fn sweep(store: &Store) {
+    let remove = |path: &Path| {
+        if let Err(e) = std::fs::remove_file(path)
             && e.kind() != std::io::ErrorKind::NotFound
         {
             log::warn!("removing interrupted cover temp file: {e}");
         }
+    };
+    let (mut moved, mut failed) = (0, 0);
+    for entry in std::fs::read_dir(store.covers_dir()).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        if name.ends_with(".tmp") {
+            remove(&entry.path());
+        } else if let Some(key) = thumbnail_key(name) {
+            let shard = store.cover_shard(key);
+            match std::fs::create_dir_all(&shard).and_then(|()| std::fs::rename(entry.path(), shard.join(name))) {
+                Ok(()) => moved += 1,
+                Err(e) => {
+                    failed += 1;
+                    log::warn!("moving {name} into its cover shard: {e}");
+                }
+            }
+        }
+    }
+    if moved + failed > 0 {
+        log::info!("covers: moved {moved} thumbnails into shards, {failed} failed");
+    }
+    for entry in shard_entries(store) {
+        if entry.file_name().to_str().is_some_and(|name| name.ends_with(".tmp")) {
+            remove(&entry.path());
+        }
+    }
+}
+/// Deletes the thumbnails `listed` has of keys not in `keep`: left by a
+/// crash between writing a new cover and forgetting the old one, a color
+/// preset switch, or books removed by another app. Call after a whole
+/// cover pass, when `keep` holds every book's current key.
+pub fn sweep_orphans(store: &Store, listed: &Listing, keep: &std::collections::HashSet<String>) {
+    let mut removed = 0;
+    for name in &listed.0 {
+        let Some(key) = name.to_str().and_then(thumbnail_key) else { continue };
+        if keep.contains(key) {
+            continue;
+        }
+        match std::fs::remove_file(store.cover_shard(key).join(name)) {
+            Ok(()) => removed += 1,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => log::warn!("removing an orphaned cover: {e}"),
+        }
+    }
+    if removed > 0 {
+        log::info!("covers: removed {removed} orphaned thumbnails");
     }
 }
 /// Deletes the cached thumbnails of a cover key: full, small and tiles.
@@ -362,16 +434,21 @@ pub fn remove(store: &Store, key: &str, sizes: &[(u32, u32)]) {
         }
     }
 }
+/// The largest cover side and area decoded: print-resolution covers run to
+/// about 16 MP, decoded whole on the library thread (64 MiB as RGBA).
+const COVER_SIDE: u32 = 6144;
+const COVER_PIXELS: u64 = 16 * 1024 * 1024;
+/// A PNG, JPEG, WebP or GIF (its first frame) cover, scaled to fit.
 fn raster(bytes: &[u8], width: u32, height: u32) -> Result<RgbaImage> {
-    let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
-    ensure!(
-        matches!(reader.format(), Some(image::ImageFormat::Png | image::ImageFormat::Jpeg)),
-        "unsupported cover codec"
-    );
+    use image::ImageFormat::{Gif, Jpeg, Png, WebP};
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    ensure!(matches!(reader.format(), Some(Png | Jpeg | WebP | Gif)), "unsupported cover codec");
     let (w, h) = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.into_dimensions()?;
-    ensure!(w > 0 && h > 0 && w <= 4096 && h <= 4096 && w as u64 * h as u64 <= 6_000_000, "cover dimensions too large");
-    let mut reader = reader;
-    reader.limits(limits(4096, 4096, 24 * 1024 * 1024));
+    ensure!(
+        w > 0 && h > 0 && w <= COVER_SIDE && h <= COVER_SIDE && w as u64 * h as u64 <= COVER_PIXELS,
+        "cover dimensions too large"
+    );
+    reader.limits(limits(COVER_SIDE, COVER_SIDE, 4 * COVER_PIXELS));
     let image = reader.decode()?.thumbnail(width, height);
     Ok(image.to_rgba8())
 }
@@ -463,17 +540,21 @@ pub fn sleep_cover(book: &Book, width: u32, height: u32, background: u8, color: 
     }
 }
 
-/// The names of the files in `covers/`, listed once for a pass of
-/// [`generate`]. FAT has no directory index: a stat per file would scan the
-/// directory each time, several times per book. Files written or removed
-/// since only cost a needless backfill or a visible failure's repair.
+/// The names of the files in the `covers/` shards, listed once for a pass
+/// of [`generate`]. FAT has no directory index: a stat per file would scan
+/// the directory each time, several times per book. A name's key picks its
+/// shard, so names are unique across them. Files written or removed since
+/// only cost a needless backfill or a visible failure's repair.
 #[derive(Default)]
 pub struct Listing(std::collections::HashSet<std::ffi::OsString>);
 impl Listing {
     pub fn of(store: &Store) -> Self {
-        let dir = store.tile_sizes_path().parent().unwrap().to_owned();
-        let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
-        Self(files.filter(|e| e.file_type().is_ok_and(|t| t.is_file())).map(|e| e.file_name()).collect())
+        let files = shard_entries(store).filter(|e| e.file_type().is_ok_and(|t| t.is_file()));
+        Self(files.map(|e| e.file_name()).collect())
+    }
+    #[cfg(test)]
+    pub fn count(&self) -> usize {
+        self.0.len()
     }
     fn has(&self, path: &Path) -> bool {
         path.file_name().is_some_and(|name| self.0.contains(name))
@@ -508,6 +589,12 @@ pub fn generate(book: &Book, store: &Store, sizes: &[(u32, u32)], listed: &Listi
     }
     repair(book, store, sizes)
 }
+/// The key a cover without art is remembered by: `key` and the decoders'
+/// generation, so art an older Verso couldn't decode (WebP, GIF, over 6 MP)
+/// is tried again once.
+fn unavailable(key: &str) -> String {
+    format!("{key}-2")
+}
 fn cached(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0 && m.len() <= CACHE_LIMIT)
 }
@@ -516,7 +603,7 @@ fn cached(path: &Path) -> bool {
 pub fn repair(book: &Book, store: &Store, sizes: &[(u32, u32)]) -> Result<Cover> {
     let color = store.color_mode();
     let key = key(book, color);
-    if matches!(&book.cover, Cover::Unavailable(old) if old == &key) {
+    if matches!(&book.cover, Cover::Unavailable(old) if *old == unavailable(&key)) {
         return Ok(book.cover.clone());
     }
     let (path, small) = (store.cover_path(&key), store.small_cover_path(&key));
@@ -535,7 +622,7 @@ pub fn repair(book: &Book, store: &Store, sizes: &[(u32, u32)]) -> Result<Cover>
         Ok(image) => image,
         Err(e) => {
             log::debug!("title cover for {}: {e:#}", book.path.display());
-            return Ok(Cover::Unavailable(key));
+            return Ok(Cover::Unavailable(unavailable(&key)));
         }
     };
     write_png(&path, &image)?;
@@ -601,9 +688,9 @@ pub fn benchmark(store: &Store, index: &LibraryIndex) -> serde_json::Value {
             "total_mean_ms": total.iter().sum::<f64>() / total.len().max(1) as f64,
         })
     }
-    let cache_dir = store.cover_path("x").parent().unwrap().to_owned();
+    let cache_dir = store.covers_dir();
     let (mut cache_files, mut cache_bytes) = (0u64, 0u64);
-    for entry in std::fs::read_dir(&cache_dir).into_iter().flatten().flatten() {
+    for entry in shard_entries(store) {
         if let Ok(meta) = entry.metadata()
             && meta.is_file()
         {
@@ -731,6 +818,36 @@ mod tests {
         );
         assert!(raster(b"broken", WIDTH, HEIGHT).is_err());
         std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn large_jpeg_and_png_and_webp_and_gif_covers_make_thumbnails() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let store = Store::at(root.join("state"));
+        // Dark art on white: 12 MP, past the old 6 MP limit, and small ones.
+        let art =
+            |w, h| image::RgbImage::from_fn(w, h, |_, y| image::Rgb(if y < h / 2 { [20, 30, 40] } else { [255; 3] }));
+        let covers = [
+            ("big.jpg", art(4000, 3000)),
+            ("big.png", art(3000, 4000)),
+            ("a.webp", art(300, 450)),
+            ("a.gif", art(300, 450)),
+        ];
+        for (name, image) in &covers {
+            image.save(root.join(name))?;
+            std::fs::write(root.join(format!("{name}.md")), format!("---\ntitle: T\ncover: {name}\n---\n\nBody\n"))?;
+        }
+        let scanned = scan(root, &Default::default(), false, &|| false, |_| {}).unwrap().index;
+        assert_eq!(scanned.books.len(), covers.len());
+        for book in &scanned.books {
+            let Cover::Ready(k) = listed_generate(book, &store, &[])? else {
+                panic!("{}: no cover", book.path.display())
+            };
+            let CoverImage::Gray(thumbnail) = load(&store.cover_path(&k), ColorMode::Gray8)? else { unreachable!() };
+            assert!(thumbnail.pixels().any(|p| p[0] < 60), "{}", book.path.display());
+        }
         Ok(())
     }
 
@@ -951,22 +1068,35 @@ mod tests {
     }
 
     #[test]
-    fn sweep_temps_removes_interrupted_cover_temp_files_only() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("verso-cover-sweep-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let store = Store::at(root.clone());
-        let dir = store.tile_sizes_path().parent().unwrap().to_owned();
+    fn sweep_shards_legacy_flat_thumbnails_and_removes_temps_and_orphans() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let store = Store::at(root.path().to_owned());
+        let (kept, orphan) = ("ab12".to_owned(), "cd34".to_owned());
+        assert_eq!(store.cover_path(&kept), store.covers_dir().join("ab/ab12.png"));
+        assert_eq!(store.small_cover_path(&kept), store.covers_dir().join("ab/ab12-s.png"));
+        assert_eq!(store.tile_cover_path(&kept, 200, 300), store.covers_dir().join("ab/ab12-200x300.png"));
+        // Before sharding: thumbnails, a temp and a legacy temp, flat.
+        let dir = store.covers_dir();
         std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join("abc.png"), b"png")?;
-        std::fs::write(dir.join("abc.png.tmp"), b"partial")?;
-        std::fs::write(dir.join("legacy.json.tmp"), b"legacy")?;
-        std::fs::write(dir.join("tile-sizes.json"), b"[]")?;
-        sweep_temps(&store);
-        assert!(dir.join("abc.png").exists());
-        assert!(dir.join("tile-sizes.json").exists());
-        assert!(!dir.join("abc.png.tmp").exists());
-        assert!(!dir.join("legacy.json.tmp").exists());
-        std::fs::remove_dir_all(root)?;
+        for name in ["ab12.png", "ab12-s.png", "ab12-200x300.png", "cd34.png", "x.png.tmp", "legacy.json.tmp"] {
+            std::fs::write(dir.join(name), name)?;
+        }
+        std::fs::write(store.tile_sizes_path(), b"[]")?;
+        std::fs::create_dir_all(store.cover_shard(&orphan))?;
+        std::fs::write(store.cover_shard(&orphan).join("cd34-s.png.tmp"), b"partial")?;
+        sweep(&store);
+        let flat: Vec<_> = std::fs::read_dir(&dir)?.flatten().filter(|e| e.path().is_file()).collect();
+        assert_eq!(flat.iter().map(|e| e.file_name()).collect::<Vec<_>>(), ["sizes.json"]);
+        assert_eq!(std::fs::read(store.tile_cover_path(&kept, 200, 300))?, b"ab12-200x300.png");
+        assert!(store.cover_path(&orphan).exists() && !store.cover_shard(&orphan).join("cd34-s.png.tmp").exists());
+        // After a cover pass, only the keys of the library's books stay.
+        let listed = Listing::of(&store);
+        assert!(listed.has(&store.small_cover_path(&kept)) && listed.has(&store.cover_path(&orphan)));
+        sweep_orphans(&store, &listed, &[kept.clone()].into());
+        assert!(!store.cover_path(&orphan).exists());
+        for path in [store.cover_path(&kept), store.small_cover_path(&kept), store.tile_sizes_path()] {
+            assert!(path.exists(), "{}", path.display());
+        }
         Ok(())
     }
 
