@@ -547,7 +547,7 @@ impl Reader {
                         self.screen,
                         &self.toc,
                         self.target,
-                        false,
+                        self.pages,
                     )));
                     cx.redraw();
                 } else if matches!(self.overlay, Overlay::Menu(_)) {
@@ -2202,7 +2202,7 @@ impl Reader {
                             self.screen,
                             &self.toc,
                             self.target,
-                            self.pages == 0,
+                            self.pages,
                         )))
                     }
                     Some(MenuEvent::Search) => self.open_search(None, cx),

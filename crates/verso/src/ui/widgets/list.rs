@@ -34,6 +34,9 @@ pub enum Lead {
     /// A rank circle with a position that can't change: drawn like
     /// `Rank`, it ignores taps.
     Pinned(usize),
+    /// A small triangle for a row with rows under it: pointing down when
+    /// they are shown (true), right when they are folded away.
+    Disclosure(bool),
 }
 
 #[derive(Clone, Debug)]
@@ -55,6 +58,13 @@ pub struct Row {
     /// The row itself ignores taps (and shows no press); its lead and
     /// reorder buttons still work.
     pub inert: bool,
+    /// Pixels the lead and label start right of the text inset (nesting).
+    pub indent: i32,
+    /// A SemiBold label.
+    pub bold: bool,
+    /// The current item: a bar at the row's left edge and a SemiBold label
+    /// and value.
+    pub mark: bool,
 }
 
 impl Row {
@@ -70,6 +80,9 @@ impl Row {
             enabled: true,
             dot: false,
             inert: false,
+            indent: 0,
+            bold: false,
+            mark: false,
         }
     }
 
@@ -125,6 +138,26 @@ impl Row {
 
     pub fn inert(mut self) -> Self {
         self.inert = true;
+        self
+    }
+
+    pub fn disclosure(mut self, open: bool) -> Self {
+        self.lead = Lead::Disclosure(open);
+        self
+    }
+
+    pub fn indent(mut self, px: i32) -> Self {
+        self.indent = px;
+        self
+    }
+
+    pub fn bold(mut self) -> Self {
+        self.bold = true;
+        self
+    }
+
+    pub fn mark(mut self) -> Self {
+        self.mark = true;
         self
     }
 }
@@ -197,9 +230,10 @@ impl List {
         Rect::new(self.rect.x, self.rect.y + i as i32 * self.row_h, self.rect.w, self.row_h)
     }
 
-    /// The lead's touch area: from the row's left edge to a slot past the text inset.
-    fn lead_rect(&self, r: Rect) -> Rect {
-        Rect::new(r.x, r.y, self.pad + self.slot, r.h)
+    /// Row `i`'s lead touch area: from the row's left edge to a slot past
+    /// the text inset and the row's indent.
+    fn lead_rect(&self, i: usize, r: Rect) -> Rect {
+        Rect::new(r.x, r.y, self.pad + self.rows[i].indent + self.slot, r.h)
     }
 
     /// The up and down buttons' touch areas, at the row's right text edge.
@@ -213,8 +247,8 @@ impl List {
     fn part_at(&self, p: Point) -> Option<(usize, Part, Rect)> {
         let (i, r) = self.visible().find(|(i, r)| r.contains(p) && self.rows[*i].enabled)?;
         let row = &self.rows[i];
-        if matches!(row.lead, Lead::Rank(_)) && self.lead_rect(r).contains(p) {
-            return Some((i, Part::Lead, self.lead_rect(r)));
+        if matches!(row.lead, Lead::Rank(_) | Lead::Disclosure(_)) && self.lead_rect(i, r).contains(p) {
+            return Some((i, Part::Lead, self.lead_rect(i, r)));
         }
         if let Accessory::Reorder { up, down } = row.accessory {
             let (up_rect, down_rect) = self.reorder_rects(r);
@@ -238,7 +272,7 @@ impl List {
             .find(|(j, _)| *j == i)
             .map(|(_, r)| match part {
                 Part::Row => r,
-                Part::Lead => self.lead_rect(r),
+                Part::Lead => self.lead_rect(i, r),
                 Part::Up => self.reorder_rects(r).0,
                 Part::Down => self.reorder_rects(r).1,
             })
@@ -287,17 +321,29 @@ impl List {
                 (INK, INK2)
             };
             let inner = r.inset_xy(self.pad, 0);
-            let mut left = inner.x;
-            let rank = match row.lead {
-                Lead::None => None,
-                Lead::Rank(rank) => Some(rank),
-                Lead::Pinned(rank) => Some(Some(rank)),
-            };
-            if let Some(rank) = rank {
-                let d = t.mm(6.5);
-                let circle = Rect::new(inner.x, r.center().y - d / 2, d, d);
-                draw_rank(cx, circle, rank, row.enabled, pressed == Some(Part::Lead), pressed == Some(Part::Row));
-                left = inner.x + self.slot;
+            let lead_x = inner.x + row.indent;
+            let mut left = lead_x;
+            if row.mark {
+                cx.fill(Rect::new(r.x, r.y, t.mm(1.0), r.h), fg);
+            }
+            match row.lead {
+                Lead::None => {}
+                Lead::Rank(_) | Lead::Pinned(_) => {
+                    let rank = match row.lead {
+                        Lead::Pinned(n) => Some(n),
+                        Lead::Rank(n) => n,
+                        _ => None,
+                    };
+                    let d = t.mm(6.5);
+                    let circle = Rect::new(lead_x, r.center().y - d / 2, d, d);
+                    draw_rank(cx, circle, rank, row.enabled, pressed == Some(Part::Lead), pressed == Some(Part::Row));
+                    left = lead_x + self.slot;
+                }
+                Lead::Disclosure(open) => {
+                    let center = Point::new(lead_x + t.mm(1.5), r.center().y);
+                    draw_disclosure(cx, center, open, fg, pressed == Some(Part::Lead));
+                    left = lead_x + self.slot;
+                }
             }
             let mut right = inner.right();
             match row.accessory {
@@ -332,10 +378,13 @@ impl List {
                     right = up_rect.x - t.mm(1.5);
                 }
             }
+            let strong = t.body.weight(Weight::SemiBold);
+            let body = if row.bold || row.mark { strong } else { t.body };
             let mut label_right = right;
             if let Some(value) = &row.value {
-                let w = (cx.text.width(value, t.body).ceil() as i32).min(inner.w / 2);
-                cx.line(value, t.body.gray(fg2), Rect::new(right - w, r.y, w, r.h), HAlign::Right);
+                let style = if row.mark { strong.gray(fg) } else { t.body.gray(fg2) };
+                let w = (cx.text.width(value, style).ceil() as i32).min(inner.w / 2);
+                cx.line(value, style, Rect::new(right - w, r.y, w, r.h), HAlign::Right);
                 label_right = right - w - t.mm(3.0);
             }
             let mut text = Rect::new(left, r.y, label_right - left, r.h);
@@ -355,13 +404,13 @@ impl List {
             if row.dot {
                 // The dot right after the label, which gives way to it.
                 let room = label.w - t.mm(1.5) - t.mm(1.6);
-                let label_w = (cx.text.width(&row.label, t.body).ceil() as i32).min(room);
-                cx.line(&row.label, t.body.gray(fg), Rect { w: room, ..label }, HAlign::Left);
+                let label_w = (cx.text.width(&row.label, body).ceil() as i32).min(room);
+                cx.line(&row.label, body.gray(fg), Rect { w: room, ..label }, HAlign::Left);
                 let r = t.mm(0.8) as f32;
                 let x = (label.x + label_w + t.mm(1.5)) as f32 + r;
                 cx.canvas.fill_circle(x, label.center().y as f32, r, fg);
             } else {
-                cx.line(&row.label, t.body.gray(fg), label, HAlign::Left);
+                cx.line(&row.label, body.gray(fg), label, HAlign::Left);
             }
             if pressed != Some(Part::Row) {
                 cx.hline(r.bottom() - t.hairline / 2 - 1, inner.x, inner.right(), t.hairline, LINE);
@@ -410,6 +459,29 @@ fn draw_rank(cx: &mut DrawCx, circle: Rect, rank: Option<usize>, enabled: bool, 
             cx.canvas.stroke_circle(cxp, cyp, radius - t.border as f32 / 2.0, t.border as f32, outline);
         }
     }
+}
+
+/// A disclosure triangle centered on `c`: ▾ when open, ▸ when folded.
+/// Pressed, it sits on a black disc.
+fn draw_disclosure(cx: &mut DrawCx, c: Point, open: bool, ink: u8, pressed: bool) {
+    let t = cx.theme;
+    let ink = if pressed {
+        let d = t.mm(6.0);
+        let halo = Rect::new(c.x - d / 2, c.y - d / 2, d, d);
+        cx.canvas.fill_circle(c.x as f32, c.y as f32, d as f32 / 2.0, INK_FILL);
+        cx.hint(halo, RefreshMode::Fast);
+        PAPER
+    } else {
+        ink
+    };
+    // About 2 mm across and 1.7 mm along the point, nudged so it looks centered.
+    let (x, y, long, half) = (c.x as f32, c.y as f32, t.mm(1.7) as f32, t.mm(1.0) as f32);
+    let points = if open {
+        [(x - half, y - long / 3.0), (x + half, y - long / 3.0), (x, y + 2.0 * long / 3.0)]
+    } else {
+        [(x - long / 3.0, y - half), (x + 2.0 * long / 3.0, y), (x - long / 3.0, y + half)]
+    };
+    cx.canvas.fill_polygon(&points, ink);
 }
 
 /// One reorder button: an outlined box with a chevron, faint when inactive
@@ -517,6 +589,10 @@ mod tests {
         l.rows[0] = Row::new("Pinned").pinned(2).inert();
         assert_eq!(tap(&mut l, Point::new(5, 150)), None);
         assert_eq!(tap(&mut l, Point::new(300, 150)), None);
+        // A disclosure's touch area follows the row's indent (50 + 40 + 60).
+        l.rows[0] = Row::new("Part").disclosure(false).indent(40);
+        assert_eq!(tap(&mut l, Point::new(145, 150)), Some(ListEvent::Lead(0)));
+        assert_eq!(tap(&mut l, Point::new(155, 150)), Some(ListEvent::Tapped(0)));
         // A disabled row ignores its parts too.
         l.rows[0] = Row::new("First").rank(Some(1)).reorder(true, true);
         l.rows[0].enabled = false;

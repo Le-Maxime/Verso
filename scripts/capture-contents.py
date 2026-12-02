@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Contents with folding sections: a long three-level table opened inside a
+part (folded to the top level, the current part unfolded and marked), another
+part unfolded with its ▸, and the same on a 6" screen.
+
+Run cargo build first. Outputs go to gitignored screenshots/contents/.
+
+    python3 scripts/capture-contents.py
+"""
+import sim
+
+OUT = sim.out_dir('contents', clean=True)
+
+
+def book():
+    """8 parts of 6 chapters of 3 sections: a 200-entry table and its text."""
+    text = '<p>' + 'The lamps along the quay came on one by one as the tide turned. ' * 6 + '</p>'
+    html, toc = '', []
+    for p in range(1, 9):
+        toc.append((1, f'Part {p} · The Harbour Years', f'p{p}'))
+        html += f'<h1 id="p{p}">Part {p}</h1>{text}'
+        for c in range(1, 7):
+            toc.append((2, f'{p}.{c} Notes on the Crossing', f'p{p}c{c}'))
+            html += f'<h2 id="p{p}c{c}">{p}.{c}</h2>{text}'
+            for s in range(1, 4):
+                toc.append((3, f'{p}.{c}.{s} Morning Watch', f'p{p}c{c}s{s}'))
+                html += f'<h3 id="p{p}c{c}s{s}">{p}.{c}.{s}</h3>{text * 2}'
+    return html, toc
+
+
+def main():
+    library = OUT / 'books'
+    html, toc = book()
+    sim.epub(library / 'harbour.epub', 'The Harbour Years', body=html, toc=toc)
+    for device in ('pw6', 'basic-167'):
+        s = sim.Screen(*sim.DEVICES[device])
+        # Into the book a little, then the menu and Contents.
+        forward = [step for _ in range(40) for step in s.swipe(s.w * 0.8, s.h / 2, s.w * 0.2, s.h / 2)]
+        opened = [*s.open_book(), *forward, *s.tap(s.w / 2, s.h / 2), *s.menu_button(0)]
+        row = lambda k: s.mm(13) + s.mm(2) + k * s.mm(12) + s.mm(12) / 2
+        state = lambda name: sim.state(OUT / 'state' / f'{device}-{name}', library)
+        sim.run(OUT / f'{device}-folded.png', opened, state('folded'), library, device=device)
+        # Part 1's chapters fill the first page: the second page starts with Part 2's.
+        sim.run(OUT / f'{device}-unfold.png', [*opened, *s.tap(s.mm(5), row(1))], state('unfold'), library,
+                device=device)
+
+
+if __name__ == '__main__':
+    main()

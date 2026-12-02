@@ -273,10 +273,12 @@ def books(folder, *fixtures):
     return folder
 
 
-def epub(path, title, author='Verso', series=None, index=None, subjects=(), chars=0, language='en', body=None):
+def epub(path, title, author='Verso', series=None, index=None, subjects=(), chars=0, language='en', body=None,
+         toc=None):
     """A small original text-only EPUB with the given metadata (Calibre's
     series fields when `series` is set, a dc:subject for each of `subjects`),
-    padded to about `chars` characters of text for its length."""
+    padded to about `chars` characters of text for its length. `toc` is a
+    list of (level, title, id) for a nested NCX pointing at ids in `body`."""
     from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
     from xml.sax.saxutils import escape
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -296,12 +298,24 @@ def epub(path, title, author='Verso', series=None, index=None, subjects=(), char
         'OPS/book.opf': (f'<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">'
                          f'<metadata xmlns:dc="http://purl.org/dc/elements/1.1/" '
                          f'xmlns:opf="http://www.idpf.org/2007/opf">{meta}</metadata>'
-                         f'<manifest><item id="text" href="text.xhtml" media-type="application/xhtml+xml"/></manifest>'
-                         f'<spine><itemref idref="text"/></spine></package>').encode(),
+                         f'<manifest><item id="text" href="text.xhtml" media-type="application/xhtml+xml"/>'
+                         + ('<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>' if toc else '')
+                         + f'</manifest><spine{" toc=\"ncx\"" if toc else ""}><itemref idref="text"/></spine></package>')
+        .encode(),
         'OPS/text.xhtml': (f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>{escape(title)}</title></head>'
                            f'<body>{content}{_padding(chars)}</body></html>')
         .encode(),
     }
+    if toc:
+        points, depth = '', 0
+        for n, (level, label, anchor) in enumerate(toc):
+            points += '</navPoint>' * (depth - level + 1)
+            points += (f'<navPoint id="p{n}" playOrder="{n + 1}"><navLabel><text>{escape(label)}</text></navLabel>'
+                       f'<content src="text.xhtml#{anchor}"/>')
+            depth = level
+        points += '</navPoint>' * depth
+        entries['OPS/toc.ncx'] = ('<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head/>'
+                                  f'<docTitle><text>{escape(title)}</text></docTitle><navMap>{points}</navMap></ncx>').encode()
     with ZipFile(path, 'w') as archive:
         for name, data in entries.items():
             info = ZipInfo(name, (2026, 1, 1, 0, 0, 0))

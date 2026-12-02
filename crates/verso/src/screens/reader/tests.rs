@@ -1038,7 +1038,7 @@ fn contents_opened_before_repagination_uses_positions_after_it_finishes() {
     r.shown = Some(test_page(2, 0));
     r.cache.insert(test_page(2, 1), (0, 0));
     let old_toc = vec![TocEntry { title: "Chapter".into(), level: 1, page: 1, position: Position("chapter".into()) }];
-    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &old_toc, 0, false)));
+    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &old_toc, 0, r.pages)));
     r.laying_out = false; // The new layout has finished since opening Contents.
     let p = crate::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
     test_cx(&theme, |cx| {
@@ -1058,7 +1058,7 @@ fn contents_opened_while_book_is_opening_populates_when_opened_arrives() {
     let theme = Theme::for_dpi(150);
     // Initial open hasn't finished yet: pages is 0 and toc is empty.
     assert_eq!(r.pages, 0);
-    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &r.toc, r.target, r.pages == 0)));
+    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &r.toc, r.target, r.pages)));
     let toc = vec![TocEntry { title: "Chapter 1".into(), level: 1, page: 2, position: Position("ch1".into()) }];
     let p = crate::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
     test_cx(&theme, |cx| {

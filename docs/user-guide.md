@@ -245,9 +245,12 @@ when Wi-Fi goes off.
 
 - **Reader Menu:** a top bar (back, title, **Bookmark ribbon**, **Search**,
   light, battery) and a bottom panel with progress, a jump slider with chapter
-  buttons (`‹` / `›`), and two action pills: **Contents** (paged, opening at
-  the current chapter, `•`) | **Notes**, and **Aa** (opens **Text**, or **Page
-  view** for PDFs and comics) | **Layout**.
+  buttons (`‹` / `›`), and two action pills: **Contents** | **Notes**, and
+  **Aa** (opens **Text**, or **Page view** for PDFs and comics) | **Layout**.
+- **Contents:** paged, indented by level, opening at the current entry (marked
+  with a bar) and showing the current page. Tables longer than two pages open
+  folded to the top level except around the current entry: tap `▸` / `▾` to
+  open or fold a section, and a title to go there.
 - **Search in book:** streams matches with chapter, page and context; tapping
   one shows a bottom bar (Prev / Next / Results / Return / Close).
 - **Footnotes and links:** a footnote marker opens a paged **Note** sheet (with

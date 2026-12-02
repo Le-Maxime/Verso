@@ -1,9 +1,22 @@
+//! The table of contents: one row per entry, paged. Entries with entries
+//! under them fold: ▸ / ▾ in front opens or folds a section, and the title
+//! jumps there. A table longer than two pages opens folded to its top level,
+//! except along the path to the current entry (and through a lone root that
+//! wraps the whole book); a shorter one opens unfolded. Folding isn't saved.
+//! Each level indents one disclosure slot; top-level rows of a nested table
+//! are SemiBold, and the current entry (or its folded section) is marked.
+
 use crate::document::{Position, TocEntry};
 use crate::geom::Rect;
+use crate::gfx::HAlign;
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::Theme;
+use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{List, ListEvent, Pager, Row, TopBar};
+
+/// Nesting deeper than this draws at this depth: deep tables would push
+/// titles off the screen.
+const MAX_INDENT_DEPTH: usize = 3;
 
 pub enum ContentsEvent {
     Close,
@@ -14,58 +27,153 @@ pub struct Contents {
     list: List,
     pager: Pager,
     entries: Vec<TocEntry>,
-    loading: bool,
+    /// Per entry: its parent entry, and whether entries sit under it.
+    parent: Vec<Option<usize>>,
+    has_children: Vec<bool>,
+    /// Per entry with children: shown unfolded.
+    open: Vec<bool>,
+    /// The entries shown, in order: one per list row.
+    shown: Vec<usize>,
+    /// The entry holding the current page.
+    current: Option<usize>,
+    /// "p. 12 / 340", or empty while the book is still opening.
+    position: String,
+    /// Bumped by each fold or unfold, so the reader sees a visual change.
+    folds: usize,
 }
 impl Contents {
-    pub fn new(t: &Theme, screen: Rect, toc: &[TocEntry], current: usize, loading: bool) -> Self {
+    /// `current` is the reader's page and `pages` the book's count (0 while
+    /// it is still opening, when an empty table shows "Loading contents…").
+    pub fn new(t: &Theme, screen: Rect, toc: &[TocEntry], current: usize, pages: usize) -> Self {
         let mut top = TopBar::new("Contents", true);
         top.place(screen, t);
         let mut pager = Pager::new(1);
-        pager.place(Rect::new(t.margin, screen.bottom() - t.mm(11.0), screen.w - 2 * t.margin, t.mm(11.0)), t);
-        let current = toc.iter().rposition(|e| e.page <= current);
-        let rows = toc
-            .iter()
-            .enumerate()
-            .map(|(i, e)| {
-                Row::new(format!(
-                    "{}{}{}",
-                    "  ".repeat(e.level.saturating_sub(1).min(4)),
-                    if Some(i) == current { "• " } else { "" },
-                    e.title
-                ))
-                .value((e.page + 1).to_string())
-            })
-            .collect();
-        let mut list = List::new(rows);
-        let area = Rect::new(0, t.top_bar + t.mm(2.0), screen.w, pager.rect().y - t.top_bar - t.mm(2.0));
+        // The position on the left, the pager on the right.
+        let bar = Rect::new(t.margin, screen.bottom() - t.mm(11.0), screen.w - 2 * t.margin, t.mm(11.0));
+        let pager_w = t.mm(42.0).min(bar.w * 3 / 5);
+        pager.place(Rect::new(bar.right() - pager_w, bar.y, pager_w, bar.h), t);
+        let mut list = List::new(Vec::new());
+        list.slot = t.mm(5.0);
+        let area = Rect::new(0, t.top_bar + t.mm(2.0), screen.w, bar.y - t.top_bar - t.mm(2.0));
         list.place(area, t.row, t.margin);
         let per = (area.h / t.row).max(1) as usize;
-        pager.set(current.unwrap_or(0) / per, list.paging().pages());
-        list.page = pager.page;
-        Self { top, list, pager, entries: toc.to_vec(), loading }
+
+        let (parent, has_children) = tree(toc);
+        let mut open = vec![toc.len() <= 2 * per; toc.len()];
+        let current_entry = toc.iter().rposition(|e| e.page <= current);
+        let mut ancestor = current_entry.and_then(|i| parent[i]);
+        while let Some(a) = ancestor {
+            open[a] = true;
+            ancestor = parent[a];
+        }
+        // A lone root (the book's own title, say) would hide everything.
+        let mut level: Vec<usize> = (0..toc.len()).filter(|&i| parent[i].is_none()).collect();
+        while let [only] = level[..]
+            && has_children[only]
+        {
+            open[only] = true;
+            level = (only + 1..toc.len()).filter(|&i| parent[i] == Some(only)).collect();
+        }
+
+        let mut contents = Self {
+            top,
+            list,
+            pager,
+            entries: toc.to_vec(),
+            parent,
+            has_children,
+            open,
+            shown: Vec::new(),
+            current: current_entry,
+            position: if pages > 0 { format!("p. {} / {}", current.min(pages - 1) + 1, pages) } else { String::new() },
+            folds: 0,
+        };
+        contents.rebuild();
+        let marked = contents.marked().and_then(|m| contents.shown.iter().position(|&i| i == m));
+        contents.list.page = contents.list.paging().clamp(marked.unwrap_or(0) / per);
+        contents.pager.set(contents.list.page, contents.list.paging().pages());
+        contents
     }
+
+    /// The entry the mark goes on: the current one, or the folded section
+    /// that hides it.
+    fn marked(&self) -> Option<usize> {
+        let mut m = self.current?;
+        while !self.is_shown(m) {
+            m = self.parent[m]?;
+        }
+        Some(m)
+    }
+
+    fn is_shown(&self, i: usize) -> bool {
+        let mut p = self.parent[i];
+        while let Some(a) = p {
+            if !self.open[a] {
+                return false;
+            }
+            p = self.parent[a];
+        }
+        true
+    }
+
+    fn depth(&self, i: usize) -> usize {
+        std::iter::successors(self.parent[i], |&a| self.parent[a]).count()
+    }
+
+    /// Recomputes the shown entries and their rows, keeping the page.
+    fn rebuild(&mut self) {
+        let step = self.list.slot;
+        self.shown = (0..self.entries.len()).filter(|&i| self.is_shown(i)).collect();
+        let nested = self.has_children.iter().any(|&c| c);
+        let marked = self.marked();
+        let rows = self
+            .shown
+            .iter()
+            .map(|&i| {
+                let e = &self.entries[i];
+                let depth = self.depth(i);
+                let indent = depth.min(MAX_INDENT_DEPTH) as i32 * step;
+                let mut row = Row::new(e.title.clone()).value((e.page + 1).to_string());
+                row = if self.has_children[i] {
+                    row.disclosure(self.open[i]).indent(indent)
+                } else {
+                    // Leaves line up with their siblings' titles, past the triangles.
+                    row.indent(indent + if nested { step } else { 0 })
+                };
+                if nested && depth == 0 {
+                    row = row.bold();
+                }
+                if Some(i) == marked {
+                    row = row.mark();
+                }
+                row
+            })
+            .collect();
+        self.list.rows = rows;
+        self.list.page = self.list.paging().clamp(self.list.page);
+        self.pager.set(self.list.page, self.list.paging().pages());
+    }
+
     pub fn draw(&mut self, cx: &mut DrawCx) {
         cx.canvas.fill(crate::ui::theme::PAPER);
         self.top.draw(cx);
         self.list.draw(cx);
         self.pager.draw(cx);
+        let t = cx.theme;
+        let bar = self.pager.rect();
+        cx.line(&self.position, t.small.gray(INK2), Rect::new(t.margin, bar.y, bar.x - t.margin, bar.h), HAlign::Left);
         if self.entries.is_empty() {
             cx.line(
-                if self.loading { "Loading contents…" } else { "This book has no table of contents" },
-                cx.theme.body,
-                Rect::new(
-                    cx.theme.margin,
-                    cx.theme.top_bar,
-                    cx.canvas.width() as i32 - 2 * cx.theme.margin,
-                    cx.theme.row,
-                ),
-                crate::gfx::HAlign::Left,
+                if self.position.is_empty() { "Loading contents…" } else { "This book has no table of contents" },
+                t.body,
+                Rect::new(t.margin, t.top_bar, cx.canvas.width() as i32 - 2 * t.margin, t.row),
+                HAlign::Left,
             );
         }
     }
     #[allow(clippy::type_complexity)]
-    pub fn visual_state(&self) -> (bool, (usize, usize, bool, bool, bool), (usize, Option<usize>, bool)) {
-        (self.top.is_pressed(), self.pager.visual_state(), self.list.visual_state())
+    pub fn visual_state(&self) -> (bool, (usize, usize, bool, bool, bool), (usize, Option<usize>, bool), usize) {
+        (self.top.is_pressed(), self.pager.visual_state(), self.list.visual_state(), self.folds)
     }
 
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<ContentsEvent> {
@@ -77,9 +185,111 @@ impl Contents {
             self.pager.on_swipe(*dir);
         }
         self.list.page = self.pager.page;
-        if let Some(ListEvent::Tapped(i)) = self.list.on_gesture(g) {
-            return Some(ContentsEvent::Position(self.entries[i].position.clone()));
+        match self.list.on_gesture(g) {
+            Some(ListEvent::Tapped(row)) => {
+                return Some(ContentsEvent::Position(self.entries[self.shown[row]].position.clone()));
+            }
+            Some(ListEvent::Lead(row)) => {
+                // Only rows after the tapped one move, so it stays on this page.
+                let i = self.shown[row];
+                self.open[i] = !self.open[i];
+                self.folds += 1;
+                self.rebuild();
+            }
+            _ => {}
         }
         None
+    }
+}
+
+/// Each entry's parent (the nearest earlier entry with a lower level) and
+/// whether any entry has it as parent. Levels may skip (1 → 3).
+fn tree(toc: &[TocEntry]) -> (Vec<Option<usize>>, Vec<bool>) {
+    let mut parent = vec![None; toc.len()];
+    let mut has_children = vec![false; toc.len()];
+    let mut stack: Vec<usize> = Vec::new();
+    for (i, e) in toc.iter().enumerate() {
+        while stack.last().is_some_and(|&s| toc[s].level >= e.level) {
+            stack.pop();
+        }
+        if let Some(&p) = stack.last() {
+            parent[i] = Some(p);
+            has_children[p] = true;
+        }
+        stack.push(i);
+    }
+    (parent, has_children)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geom::Point;
+
+    fn entry(title: &str, level: usize, page: usize) -> TocEntry {
+        TocEntry { title: title.into(), level, page, position: Position(title.into()) }
+    }
+
+    fn tap(c: &mut Contents, p: Point) -> Option<ContentsEvent> {
+        c.on_gesture(&Gesture::Down(p));
+        c.on_gesture(&Gesture::Tap(p))
+    }
+
+    fn titles(c: &Contents) -> Vec<&str> {
+        c.shown.iter().map(|&i| c.entries[i].title.as_str()).collect()
+    }
+
+    #[test]
+    fn long_tables_fold_to_the_current_entry_and_sections_toggle_in_place() {
+        let theme = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1072, 1448);
+        // A lone root wrapping 20 parts of 3 chapters each; levels skip 2 → 4.
+        let mut toc = vec![entry("Book", 1, 0)];
+        for p in 0..20 {
+            toc.push(entry(&format!("Part {p}"), 2, p * 10));
+            for c in 0..3 {
+                toc.push(entry(&format!("Part {p} ch {c}"), 4, p * 10 + c * 3 + 1));
+            }
+        }
+        let mut c = Contents::new(&theme, screen, &toc, 54, 200);
+        assert_eq!(c.position, "p. 55 / 200");
+        // The root opens by itself, and only the current part shows its chapters.
+        let mut expected = vec!["Book".to_string()];
+        for p in 0..20 {
+            expected.push(format!("Part {p}"));
+            if p == 5 {
+                expected.extend((0..3).map(|ch| format!("Part 5 ch {ch}")));
+            }
+        }
+        assert_eq!(titles(&c), expected);
+        let row = c.shown.iter().position(|&i| c.entries[i].title == "Part 5 ch 1").unwrap();
+        assert!(c.list.rows[row].mark);
+        let per = c.list.paging().range(0).len();
+        assert_eq!(c.list.page, row / per, "opens on the current entry's page");
+        assert!(c.list.rows[0].bold && !c.list.rows[1].bold, "only the top level is bold");
+        let step = c.list.slot;
+        assert_eq!((c.list.rows[1].indent, c.list.rows[row].indent), (step, 3 * step), "one slot per level, past ▸");
+
+        // Folding Part 5 keeps it on this page and moves the mark onto it.
+        let part5 = c.shown.iter().position(|&i| c.entries[i].title == "Part 5").unwrap();
+        let page = part5 / per;
+        let pages = c.list.paging().pages();
+        c.pager.set(page, pages);
+        let y = c.list.row_rect(part5 % per).center().y;
+        assert!(tap(&mut c, Point::new(5, y)).is_none());
+        assert_eq!(c.shown.len(), 21);
+        assert_eq!(c.list.page, page);
+        assert!(c.list.rows[part5].mark);
+        // Unfolding another part; its title still jumps there.
+        let part6 = part5 + 1;
+        let y = c.list.row_rect(part6 % per).center().y;
+        tap(&mut c, Point::new(5, y));
+        assert_eq!(titles(&c)[part6 + 1], "Part 6 ch 0");
+        let jump = tap(&mut c, Point::new(600, y));
+        assert!(matches!(jump, Some(ContentsEvent::Position(Position(p))) if p == "Part 6"));
+
+        // A table that fits on two pages opens unfolded.
+        let c = Contents::new(&theme, screen, &toc[..5], 0, 200);
+        assert_eq!(c.shown.len(), 5);
     }
 }
