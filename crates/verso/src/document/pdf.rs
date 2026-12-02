@@ -18,6 +18,9 @@
 //! - **Drawing:** the part is rendered straight into the screen buffer, gray
 //!   or RGBA, in light polarity (dark mode flips it like text, so photos
 //!   become negatives), then the contrast is applied as a gamma table.
+//! - **Library:** [`info`], [`cover`] and [`sample_text`] open the file
+//!   with a context of their own on the calling thread (the library worker,
+//!   the upload check, language detection), dropped before they return.
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -36,6 +39,10 @@ use crate::page_layout::PageLayout;
 
 /// The resource store (decoded images, fonts, glyphs) of the open PDF's context.
 const STORE_BYTES: usize = 32 << 20;
+/// The store of a context opened for the library, for one file.
+const LIBRARY_STORE_BYTES: usize = 8 << 20;
+/// Pages read for a language sample, at most.
+const SAMPLE_PAGES: usize = 16;
 /// Pages drawn to find the book's crop, and how wide.
 const CROP_SAMPLES: usize = 8;
 const CROP_SAMPLE_WIDTH: f32 = 300.0;
@@ -147,6 +154,18 @@ impl PdfView {
     /// Gamma 1.25^-3 (lighter) to 1.25^5 (darker).
     pub const CONTRAST: Steps = Steps { min: -3, max: 5, step: 1 };
 }
+
+/// The error of a PDF that needs a password, which Verso can't ask for.
+#[derive(Debug)]
+pub struct PasswordProtected;
+
+impl std::fmt::Display for PasswordProtected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("This PDF is password-protected")
+    }
+}
+
+impl std::error::Error for PasswordProtected {}
 
 /// One screenful of a page: the `src` pixels of the page drawn at `scale`
 /// pixels per point, placed at `at` in the viewport.
@@ -399,7 +418,7 @@ impl Pdf {
             let message = unsafe { CStr::from_ptr(sys::vm_error(ctx)) }.to_string_lossy().into_owned();
             unsafe { sys::vm_ctx_drop(ctx) };
             if code == sys::VM_PASSWORD {
-                bail!("This PDF is password-protected");
+                return Err(PasswordProtected.into());
             }
             bail!("Couldn't open the PDF: {message}");
         }
@@ -464,6 +483,16 @@ impl Pdf {
         };
         self.check(code)?;
         Ok(images != 0)
+    }
+
+    /// The ink box of page `page` (of `size` points), drawn small into `buf`.
+    fn content_box(&self, page: usize, (pw, ph): (f32, f32), buf: &mut Vec<u8>) -> Result<Option<CropBox>> {
+        let scale = CROP_SAMPLE_WIDTH / pw;
+        let (w, h) = (CROP_SAMPLE_WIDTH as i32, ((ph * scale).round() as i32).clamp(1, 4000));
+        buf.clear();
+        buf.resize(w as usize * h as usize, 255);
+        self.render(page, scale, Rect::new(0, 0, w, h), 1, buf, 0, w as usize)?;
+        Ok(content_box(buf, w as usize, h as usize))
     }
 
     /// (depth, title, page) per outline entry, depth first.
@@ -552,6 +581,62 @@ impl Drop for Pdf {
     }
 }
 
+/// What the library shows of a PDF: the Info title and author, empty when
+/// missing.
+#[derive(Debug, Default, PartialEq)]
+pub struct Info {
+    pub title: String,
+    pub authors: String,
+}
+
+/// The title and author of the PDF at `path`. Fails for files MuPDF can't
+/// open or repair, with [`PasswordProtected`] for locked ones.
+pub fn info(path: &Path) -> Result<Info> {
+    let pdf = Pdf::open(path, LIBRARY_STORE_BYTES)?;
+    ensure!(pdf.page_count()? > 0, "The PDF has no pages");
+    Ok(Info {
+        title: pdf.metadata(c"info:Title").unwrap_or_default(),
+        authors: pdf.metadata(c"info:Author").unwrap_or_default(),
+    })
+}
+
+/// The PDF's cover: page 1 cropped to its content like a book page, fit
+/// inside `width` × `height`. Returns its size and RGBA pixels.
+pub fn cover(path: &Path, width: u32, height: u32) -> Result<(u32, u32, Vec<u8>)> {
+    let pdf = Pdf::open(path, LIBRARY_STORE_BYTES)?;
+    let (pw, ph) = pdf.page_size(0)?;
+    let found = pdf.content_box(0, (pw, ph), &mut Vec::new())?;
+    let b = book_crop(1, &[(0, found)]).odd.unwrap_or(CropBox { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 });
+    let (bw, bh) = ((b.right - b.left) * pw, (b.bottom - b.top) * ph);
+    let scale = (width as f32 / bw).min(height as f32 / bh);
+    let w = ((bw * scale).round() as u32).clamp(1, width);
+    let h = ((bh * scale).round() as u32).clamp(1, height);
+    let src = Rect::new((b.left * pw * scale).round() as i32, (b.top * ph * scale).round() as i32, w as i32, h as i32);
+    let mut px = vec![255; w as usize * h as usize * 4];
+    pdf.render(0, scale, src, 4, &mut px, 0, w as usize * 4)?;
+    Ok((w, h, px))
+}
+
+/// The text of the first pages, whitespace collapsed, until it holds
+/// `limit` bytes: empty for scans. Pages whose text can't be read are skipped.
+pub fn sample_text(path: &Path, limit: usize) -> Result<String> {
+    let pdf = Pdf::open(path, LIBRARY_STORE_BYTES)?;
+    let mut text = String::new();
+    for page in 0..pdf.page_count()?.min(SAMPLE_PAGES) {
+        let Ok(page_text) = pdf.page_text(page) else { continue };
+        for word in page_text.split_whitespace() {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(word);
+        }
+        if text.len() >= limit {
+            break;
+        }
+    }
+    Ok(text)
+}
+
 struct Search {
     query: String,
     needle: CString,
@@ -625,12 +710,9 @@ impl PdfDocument {
         let mut samples = Vec::new();
         let mut buf = Vec::new();
         for page in crop_samples(self.pages, near) {
-            let Ok((pw, ph)) = self.size(page) else { continue };
-            let scale = CROP_SAMPLE_WIDTH / pw;
-            let (w, h) = (CROP_SAMPLE_WIDTH as i32, ((ph * scale).round() as i32).clamp(1, 4000));
-            buf.resize(w as usize * h as usize, 255);
-            match self.pdf.render(page, scale, Rect::new(0, 0, w, h), 1, &mut buf, 0, w as usize) {
-                Ok(_) => samples.push((page, content_box(&buf, w as usize, h as usize))),
+            let Ok(size) = self.size(page) else { continue };
+            match self.pdf.content_box(page, size, &mut buf) {
+                Ok(found) => samples.push((page, found)),
                 Err(e) => log::warn!("pdf crop: page {}: {e:#}", page + 1),
             }
         }

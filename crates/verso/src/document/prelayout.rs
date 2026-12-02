@@ -15,6 +15,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{CreEngine, Document, Layout, Paths, Typography};
+use crate::library::format::BookFormat;
 use crate::library::home::Summary;
 use crate::library::sort::{self, Ranks, Sort};
 use crate::library::{Book, LibraryIndex, Stamp};
@@ -151,8 +152,8 @@ impl Record {
 /// The books worth laying out now, most likely to be opened first: the book
 /// to resume, the next book in the folder of the book read last (once it is
 /// half read or finished), the other Home books, then the newest unopened
-/// books. Skips books the record has at `key`, books with errors and books
-/// too small for crengine to cache.
+/// books. Skips books the record has at `key`, books with errors, PDFs
+/// (nothing to lay out) and books too small for crengine to cache.
 /// `opened` holds the ids with reading state (None: unknown, so no unopened books).
 pub fn candidates(
     home: &Summary,
@@ -161,7 +162,8 @@ pub fn candidates(
     record: &Record,
     key: &str,
 ) -> Vec<(PathBuf, Stamp)> {
-    let usable = |b: &&Book| b.available && b.error.is_none();
+    let usable =
+        |b: &&Book| b.available && b.error.is_none() && BookFormat::from_path(&b.path) != Some(BookFormat::Pdf);
     let by_id = |id: &str| index.books.iter().filter(usable).find(|b| b.id == id);
     let mut recent: Vec<_> = home.books.iter().filter(|e| e.status.last_opened > 0).collect();
     recent.sort_by_key(|e| std::cmp::Reverse(e.status.last_opened));
@@ -173,7 +175,7 @@ pub fn candidates(
     if let Some(last) = recent.first()
         && (last.status.finished || last.status.progress >= NEXT_AFTER_PROGRESS)
         && let Some(book) = by_id(&last.book.id)
-        && let Some(next) = next_in_folder(index, &book.path)
+        && let Some(next) = next_in_folder(index, &book.path).filter(usable)
     {
         picks.push(next);
     }
@@ -630,12 +632,14 @@ mod tests {
             at(6, "/new/b.epub"),
             at(7, "/new/c.epub"),
             at(8, "/new/d.epub"),
+            at(9, "/new/scan.pdf"),
         ];
         let summary = home(&[(&books[0], 30, 6000, false), (&books[3], 20, 10000, true)]);
         let opened: HashSet<String> = ["1", "4"].map(String::from).into();
         let picks = candidates(&summary, &index(books), Some(&opened), &Record::default(), "k");
         // Book 2 is resumed and over half read, so Book 10 (not Book 1) is
-        // next; then the other Home book and the three newest unopened.
+        // next; then the other Home book and the three newest unopened
+        // books, skipping the PDF.
         assert_eq!(
             paths(&picks),
             ["/s/Book 2.epub", "/s/Book 10.epub", "/other/finished.epub", "/new/d.epub", "/new/c.epub", "/new/b.epub"]

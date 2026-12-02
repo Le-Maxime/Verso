@@ -7,6 +7,7 @@ use std::path::Path;
 pub enum BookFormat {
     Epub,
     Markdown,
+    Pdf,
 }
 
 impl BookFormat {
@@ -22,6 +23,8 @@ impl BookFormat {
             Some(Self::Epub)
         } else if ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown") {
             Some(Self::Markdown)
+        } else if ext.eq_ignore_ascii_case("pdf") {
+            Some(Self::Pdf)
         } else {
             None
         }
@@ -37,12 +40,13 @@ impl BookFormat {
         match self {
             Self::Epub => "epub",
             Self::Markdown => "md",
+            Self::Pdf => "pdf",
         }
     }
 
     /// All recognized extensions (lowercase, without leading dot).
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL_EXTENSIONS: [&'static str; 3] = ["epub", "md", "markdown"];
+    pub const ALL_EXTENSIONS: [&'static str; 4] = ["epub", "md", "markdown", "pdf"];
 }
 
 #[cfg(test)]
@@ -58,6 +62,9 @@ mod tests {
             ("README.MD", Some(BookFormat::Markdown)),
             ("essay.markdown", Some(BookFormat::Markdown)),
             ("Essay.MarkDown", Some(BookFormat::Markdown)),
+            ("paper.pdf", Some(BookFormat::Pdf)),
+            ("Scan.PDF", Some(BookFormat::Pdf)),
+            ("pdf.epub", Some(BookFormat::Epub)),
             ("notes.txt", None),
             ("no_extension", None),
             ("dir.epub/readme.txt", None),
@@ -68,6 +75,7 @@ mod tests {
         }
         assert_eq!(BookFormat::Epub.extension(), "epub");
         assert_eq!(BookFormat::Markdown.extension(), "md");
-        assert_eq!(BookFormat::ALL_EXTENSIONS, ["epub", "md", "markdown"]);
+        assert_eq!(BookFormat::Pdf.extension(), "pdf");
+        assert_eq!(BookFormat::ALL_EXTENSIONS, ["epub", "md", "markdown", "pdf"]);
     }
 }

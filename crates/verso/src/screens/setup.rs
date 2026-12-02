@@ -566,7 +566,8 @@ impl SetupScreen {
 
     fn draw_library(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let intro = "Verso shows EPUB and Markdown books in the folders switched on here, and in their subfolders.";
+        let intro =
+            "Verso shows EPUB, PDF and Markdown books in the folders switched on here, and in their subfolders.";
         cx.paragraph(intro, t.body, self.intro, HAlign::Left);
         self.list.draw(cx);
         if self.pager.pages > 1 {

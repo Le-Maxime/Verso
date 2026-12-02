@@ -539,7 +539,7 @@ mod tests {
     fn every_row_then_import_and_run_again() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
         let (store, mut index) = library(dir.path(), 12);
-        // 8: not an EPUB. 9: not available.
+        // 8: a PDF. 9: not available.
         index.books[8].path = dir.path().join("lib/8.pdf");
         index.books[9].available = false;
         let path = |i: usize| index.books[i].path.clone();
@@ -560,7 +560,13 @@ mod tests {
         sidecar(&path(6), "return { last_xpointer = os.exit() }", 2000);
         sidecar(&path(7), &koreader("/k7", "reading"), 9000);
         store.save_book("7", &verso("/v7", 4000))?;
-        sidecar(&path(8), &koreader("/k8", "reading"), 2000);
+        // A PDF's position is its page; its highlights aren't imported.
+        let highlight = "{ drawer = 'lighten', pos0 = { page = 3, x = 1, y = 2 }, text = 'Quote' }";
+        sidecar(
+            &path(8),
+            &format!("return {{ last_page = 3, percent_finished = 0.25, annotations = {{ {highlight} }} }}"),
+            2000,
+        );
         sidecar(&path(9), &koreader("/k9", "reading"), 2000);
         // 10: marked complete in KOReader without a position. 11: the same,
         // already finished in Verso.
@@ -578,17 +584,17 @@ mod tests {
         let mut reports = Vec::new();
         let found = scan(&store, &index, &history, Some("7"), &|| false, &mut |d, t| reports.push((d, t))).unwrap();
         assert_eq!(snapshot(dir.path()), before, "the scan writes nothing");
-        assert_eq!((reports.first(), reports.last()), (Some(&(0, 10)), Some(&(10, 10))), "EPUBs available");
+        assert_eq!((reports.first(), reports.last()), (Some(&(0, 11)), Some(&(11, 11))), "EPUBs and PDFs available");
         let p = &found.preview;
         assert_eq!(
             (p.not_started, p.newer_in_koreader, p.newer_in_verso, p.up_to_date, p.finished, p.open_skipped),
-            (1, 1, 1, 2, 2, 1)
+            (2, 1, 1, 2, 2, 1)
         );
-        assert_eq!(p.complete_only, 1);
-        assert_eq!((p.unreadable, p.unreadable_books.clone(), p.changes, p.found()), (1, vec![path(6)], 4, 6));
+        assert_eq!((p.complete_only, p.highlight_books), (1, 0));
+        assert_eq!((p.unreadable, p.unreadable_books.clone(), p.changes, p.found()), (1, vec![path(6)], 5, 7));
 
         let imported = run_import(&store, &found, &index);
-        assert_eq!((imported.written, imported.total, imported.error.is_none()), (4, 4, true));
+        assert_eq!((imported.written, imported.total, imported.error.is_none()), (5, 5, true));
         let s = store.book("2");
         assert_eq!((s.position.0.as_str(), s.progress, s.page, s.last_opened), ("/k2", 5000, 0, 5000));
         assert_eq!(s.koreader_seen, Some(crate::koreader::Seen { modified: 6000, position: Position("/k2".into()) }));
@@ -600,7 +606,9 @@ mod tests {
         let s = store.book("10");
         assert_eq!((s.finished, s.position.0.as_str(), s.last_opened, s.koreader_seen), (true, "", 0, None));
         assert_eq!(store.book("7").position.0, "/v7", "the open book is left out");
-        for i in [0, 1, 6, 8, 9] {
+        let s = store.book("8");
+        assert_eq!((s.position.0.as_str(), s.progress, s.last_opened), ("pdf:2", 2500, 1));
+        for i in [0, 1, 6, 9] {
             assert!(store.book(&i.to_string()).position.0.is_empty(), "{i}");
         }
         // Continue reading is KOReader's latest book, and Recent follows (excluding finished book 4).
@@ -608,9 +616,9 @@ mod tests {
         assert!(home.complete);
         assert_eq!(home.resume().unwrap().book.id, "2");
         let recents: Vec<_> = home.recents(4).iter().map(|e| e.book.id.clone()).collect();
-        assert_eq!(recents, ["7", "3", "5"]);
+        assert_eq!(recents, ["7", "3", "5", "8"]);
         let opened: Vec<_> = store.opened().unwrap().books.into_iter().map(|(id, _)| id).collect();
-        assert_eq!(opened, ["2", "7", "4", "3", "5"]);
+        assert_eq!(opened, ["2", "7", "4", "3", "5", "8"]);
         // KOReader's files are never written.
         let after = snapshot(dir.path());
         for (path, file) in before.iter().filter(|(p, _)| !p.starts_with(dir.path().join("data"))) {
@@ -621,12 +629,12 @@ mod tests {
         // was open is closed now, and its newer KOReader position imported.
         let again = run_scan(&store, &index, &history, None);
         let p = &again.preview;
-        assert_eq!((p.not_started, p.newer_in_koreader, p.newer_in_verso, p.up_to_date), (0, 1, 1, 5));
+        assert_eq!((p.not_started, p.newer_in_koreader, p.newer_in_verso, p.up_to_date), (0, 1, 1, 6));
         assert_eq!((p.finished, p.complete_only, p.changes, p.open_skipped), (0, 0, 1, 0));
         assert_eq!(run_import(&store, &again, &index).written, 1);
         assert_eq!(store.book("7").position.0, "/k7");
         let p = run_scan(&store, &index, &history, None).preview;
-        assert_eq!((p.up_to_date, p.changes), (6, 0));
+        assert_eq!((p.up_to_date, p.changes), (7, 0));
         Ok(())
     }
 

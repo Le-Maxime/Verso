@@ -2269,10 +2269,10 @@ mod folder_tests {
     #[test]
     fn empty_rule_nested_hidden_sidecars_and_other_formats() -> Result<()> {
         let root = std::env::temp_dir().join(format!("verso-empty-rule-{}", std::process::id()));
-        for path in ["nested/Empty", ".hidden/empty", "Book.sdr/empty", "PDF", "Dotfiles"] {
+        for path in ["nested/Empty", ".hidden/empty", "Book.sdr/empty", "Text", "Dotfiles"] {
             std::fs::create_dir_all(root.join(path))?;
         }
-        std::fs::write(root.join("PDF/book.pdf"), b"pdf")?;
+        std::fs::write(root.join("Text/notes.txt"), b"text")?;
         std::fs::write(root.join("Dotfiles/.hidden"), b"hidden")?;
         std::fs::write(root.join(".hidden/book.epub"), b"hidden")?;
         std::fs::write(root.join("Book.sdr/book.epub"), b"sidecar")?;
@@ -2281,7 +2281,7 @@ mod folder_tests {
         assert_eq!(scan.index.empty_folders, [root.join("Dotfiles"), root.join("nested/Empty")]);
         let tree = Collections::from_index(&scan.index, std::slice::from_ref(&root));
         assert!(tree.folders.contains_key(&root.join("nested")));
-        assert!(!tree.folders.contains_key(&root.join("PDF")));
+        assert!(!tree.folders.contains_key(&root.join("Text")));
         assert!(files::is_empty(&root.join("Dotfiles")));
         std::fs::remove_dir_all(root)?;
         Ok(())

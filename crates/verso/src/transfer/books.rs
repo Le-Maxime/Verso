@@ -1,8 +1,8 @@
 //! The Books tab API: list, search, upload,
-//! download, delete and New folder. Uploads accept `.epub`, `.md` and
-//! `.markdown`, check the zip header (EPUB) or NUL/UTF-8/size (Markdown) early,
-//! stream into a `.part` file while hashing SHA-256 in 64 KB chunks, validate
-//! with `library::epub` or `markdown`, resolve name clashes as
+//! download, delete and New folder. Uploads accept `.epub`, `.pdf`, `.md` and
+//! `.markdown`, check the zip header (EPUB), `%PDF-` (PDF) or NUL/UTF-8/size
+//! (Markdown) early, stream into a `.part` file while hashing SHA-256 in 64 KB
+//! chunks, validate with `library::epub`, `library::pdf` or `markdown`, resolve name clashes as
 //! `Name (2).<ext>`, and insert into the library worker via `PathChange::Add`
 //! without a scan pass.
 
@@ -31,6 +31,7 @@ use crate::markdown;
 use crate::store::{BookState, Store, book_id};
 
 const ZIP_HEADER: &[u8; 4] = b"PK\x03\x04";
+const PDF_HEADER: &[u8; 5] = b"%PDF-";
 const WINDOWS_UNSAFE: [char; 7] = [':', '*', '?', '"', '<', '>', '|'];
 const MAX_FILENAME_BYTES: usize = 235;
 
@@ -419,6 +420,11 @@ fn sniff(format: BookFormat, first: &[u8]) -> Result<(), Response> {
                 return Err(err(400, "This file isn't a valid EPUB. Use the Files tab for other files."));
             }
         }
+        BookFormat::Pdf => {
+            if !first.starts_with(PDF_HEADER) {
+                return Err(err(400, "This file isn't a valid PDF. Use the Files tab for other files."));
+            }
+        }
         BookFormat::Markdown => {
             let invalid_utf8 = std::str::from_utf8(first).err().is_some_and(|e| e.error_len().is_some());
             if first.contains(&0) || invalid_utf8 {
@@ -453,6 +459,9 @@ fn receive_book(
 
     let metadata = match format {
         BookFormat::Epub => epub::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid EPUB: {e:#}"))),
+        BookFormat::Pdf => {
+            library::pdf::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid PDF: {e:#}")))
+        }
         BookFormat::Markdown => {
             markdown::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid Markdown file: {e:#}")))
         }
@@ -488,11 +497,12 @@ fn library_book(target: &Path, mut metadata: library::Metadata, fingerprint: Str
     })
 }
 
-/// Reads the first chunk from `body`. For EPUBs, loops until at least 4 bytes
-/// arrive or EOF so a split TCP write can't fail the zip header check.
+/// Reads the first chunk from `body`. For EPUBs and PDFs, loops until their
+/// header's bytes arrive or EOF so a split TCP write can't fail the header check.
 fn read_first_chunk(body: &mut Body<'_>, buf: &mut [u8], format: BookFormat) -> io::Result<usize> {
     let min_bytes = match format {
         BookFormat::Epub => ZIP_HEADER.len(),
+        BookFormat::Pdf => PDF_HEADER.len(),
         BookFormat::Markdown => 1,
     };
     let mut filled = 0;
@@ -572,7 +582,7 @@ fn has_hidden_or_sidecar(rel: &Path) -> bool {
     })
 }
 
-/// Checks that an uploaded book name is a safe `.epub`, `.md`, or `.markdown`
+/// Checks that an uploaded book name is a safe `.epub`, `.pdf`, `.md`, or `.markdown`
 /// filename (no path separators, dotfiles or control chars; Windows-reserved
 /// punctuation is replaced so the Kindle stays readable over USB).
 pub(crate) fn sanitize_book_name(raw: &str) -> Result<String, &'static str> {
@@ -587,7 +597,7 @@ pub(crate) fn sanitize_book_name(raw: &str) -> Result<String, &'static str> {
         return Err("Invalid file name.");
     }
     if BookFormat::from_path(Path::new(trimmed)).is_none() {
-        return Err("Only EPUB and Markdown books can be added here. Use the Files tab for other files.");
+        return Err("Only EPUB, PDF and Markdown books can be added here. Use the Files tab for other files.");
     }
     let cleaned: String = trimmed.chars().map(|c| if WINDOWS_UNSAFE.contains(&c) { '_' } else { c }).collect();
     let stem = Path::new(&cleaned).file_stem().and_then(OsStr::to_str).unwrap_or_default().trim();
@@ -952,7 +962,7 @@ mod tests {
         std::fs::read(tmp.path()).unwrap()
     }
 
-    fn fixture_epub(name: &str) -> Vec<u8> {
+    fn fixture_bytes(name: &str) -> Vec<u8> {
         std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)).unwrap()
     }
 
@@ -960,7 +970,7 @@ mod tests {
     fn epub_check_matches_the_library_and_cleans_up_part_files() {
         let env = Env::new();
         // Wrong extension: refused before reading/creating a part file.
-        let (status, body) = env.upload(&env.library_dir, "notes.pdf", b"%PDF-1.4");
+        let (status, body) = env.upload(&env.library_dir, "notes.txt", b"plain text");
         assert_eq!(status, 400);
         assert!(body["error"].as_str().unwrap().contains("Files tab"));
 
@@ -1012,6 +1022,34 @@ mod tests {
         let (status, book) = env.upload(&env.library_dir, "Fallback Title.epub", &untitled);
         assert_eq!(status, 201);
         assert_eq!(book["title"], "Fallback Title");
+    }
+
+    #[test]
+    fn pdf_uploads_check_the_header_and_open_like_the_library() {
+        let env = Env::new();
+        // No %PDF- header: refused early without a part file.
+        let (status, body) = env.upload(&env.library_dir, "fake.pdf", b"PK\x03\x04 a zip, not a PDF");
+        assert_eq!(status, 400);
+        assert!(body["error"].as_str().unwrap().contains("isn't a valid PDF"), "{body}");
+        assert!(!env.library_dir.join(".verso-upload.part").exists());
+        // A header but nothing MuPDF can open: rejected after saving, part file deleted.
+        let (status, body) = env.upload(&env.library_dir, "junk.pdf", b"%PDF-1.7\nnothing else");
+        assert_eq!(status, 400);
+        assert!(body["error"].as_str().unwrap().contains("Not a valid PDF"), "{body}");
+        assert!(!env.library_dir.join("junk.pdf").exists());
+        assert!(!env.library_dir.join(".verso-upload.part").exists());
+        // A real PDF: its Info title and author.
+        let (status, book) = env.upload(&env.library_dir, "Quiet.PDF", &fixture_bytes("text.pdf"));
+        assert_eq!(status, 201, "{book}");
+        assert_eq!(
+            (book["title"].as_str(), book["author"].as_str()),
+            (Some("A Quiet Test Book"), Some("Verso Fixtures"))
+        );
+        assert!(env.library_dir.join("Quiet.PDF").exists());
+        // Password-protected: taken, titled by its name; the reader says why it doesn't open.
+        let (status, book) = env.upload(&env.library_dir, "Locked.pdf", &fixture_bytes("locked.pdf"));
+        assert_eq!(status, 201, "{book}");
+        assert_eq!(book["title"], "Locked");
     }
 
     #[test]
@@ -1162,7 +1200,7 @@ mod tests {
         let mut env = Env::new();
         // Drop an unindexed EPUB directly onto disk; a scan would discover it,
         // while PathChange::Add must not.
-        let bytes = fixture_epub("library3.epub");
+        let bytes = fixture_bytes("library3.epub");
         std::fs::write(env.library_dir.join("unscanned.epub"), &bytes).unwrap();
 
         let (status, uploaded) = env.upload(&env.library_dir, "uploaded.epub", &bytes);
@@ -1255,7 +1293,7 @@ mod tests {
         let mut env = Env::new();
         let sub = env.library_dir.join("Russian");
         std::fs::create_dir(&sub).unwrap();
-        let bytes1 = fixture_epub("library3.epub");
+        let bytes1 = fixture_bytes("library3.epub");
         let bytes2 = epub_bytes("Война и мир", "Лев Толстой", &[]);
 
         let (_, b1) = env.upload(&env.library_dir, "First.epub", &bytes1);
@@ -1459,7 +1497,7 @@ mod tests {
         let dir_menu = env.library_dir.join("Menu");
         std::fs::create_dir(&dir_web).unwrap();
         std::fs::create_dir(&dir_menu).unwrap();
-        let bytes = fixture_epub("library3.epub");
+        let bytes = fixture_bytes("library3.epub");
 
         let (_, web_book) = env.upload(&dir_web, "Shared.epub", &bytes);
         let (_, menu_book) = env.upload(&dir_menu, "Shared.epub", &bytes);
@@ -1571,12 +1609,14 @@ mod tests {
             "a/b.epub",
             "a\\b.md",
             "a\x01b.markdown",
-            "book.pdf",
+            "book.txt",
+            ".hidden.pdf",
             ".epub",
             ".md",
             ".markdown",
             "x.sdr.epub",
             "x.sdr.md",
+            "x.sdr.pdf",
         ] {
             assert!(sanitize_book_name(bad).is_err(), "{bad:?}");
         }
@@ -1584,6 +1624,7 @@ mod tests {
         assert_eq!(sanitize_book_name("Граф Монте-Кристо.EPUB").unwrap(), "Граф Монте-Кристо.EPUB");
         assert_eq!(sanitize_book_name("Notes: Draft?.md").unwrap(), "Notes_ Draft_.md");
         assert_eq!(sanitize_book_name("Заметки.MARKDOWN").unwrap(), "Заметки.MARKDOWN");
+        assert_eq!(sanitize_book_name("Paper: v2.PDF").unwrap(), "Paper_ v2.PDF");
         let _ = auth::COOKIE;
     }
 
@@ -1599,7 +1640,8 @@ mod tests {
         assert_eq!(env.json("GET", &query("Book.epub", 2048), b"").0, 507);
         assert_eq!(env.json("GET", &query("Notes.md", 2048), b"").0, 507);
         assert_eq!(env.json("GET", &query("Huge.md", markdown::MAX_BYTES as u64 + 1), b"").0, 413);
-        assert_eq!(env.json("GET", &query("Book.pdf", 512), b"").0, 400);
+        assert_eq!(env.json("GET", &query("Paper.pdf", 512), b"").0, 200);
+        assert_eq!(env.json("GET", &query("Book.txt", 512), b"").0, 400);
         assert_eq!(env.json("GET", "/api/books/check?name=Book.epub", b"").0, 400);
         env.store.note_live_data_edit();
         let (status, body) = env.json("GET", &query("Book.epub", 512), b"");

@@ -147,11 +147,12 @@ pub fn benchmark(index: &super::LibraryIndex) -> serde_json::Value {
 /// Up to `SAMPLE_LIMIT` bytes of body text for language detection.
 /// For EPUBs, samples from the middle of the linear spine to avoid front/back
 /// matter in another language; for Markdown, strips frontmatter and markup from
-/// the opening prose.
+/// the opening prose; for PDFs, reads the first pages' text (none in scans).
 pub fn sample(path: &Path) -> Result<String> {
     match BookFormat::from_path(path) {
         Some(BookFormat::Epub) => sample_with(path, LIMITS),
         Some(BookFormat::Markdown) => crate::markdown::sample_text(path, SAMPLE_LIMIT),
+        Some(BookFormat::Pdf) => Ok(truncate(crate::document::pdf::sample_text(path, SAMPLE_LIMIT)?)),
         None => anyhow::bail!("Unsupported book format: {}", path.display()),
     }
 }
@@ -575,6 +576,14 @@ pub(crate) mod tests {
         let empty = detect_book(&code_only).unwrap();
         assert_eq!(empty.code, "");
         assert!(!empty.reliable);
+    }
+
+    #[test]
+    fn pdfs_detect_language_from_their_first_pages_and_scans_have_none() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        assert_eq!(detect_book(&fixtures.join("text.pdf")).unwrap().code, "en");
+        let scan = detect_book(&fixtures.join("image.pdf")).unwrap();
+        assert_eq!((scan.code.as_str(), scan.reliable), ("", false));
     }
 
     /// Detects every book in `testbooks/` and prints tag against detection:

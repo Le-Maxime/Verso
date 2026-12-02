@@ -30,7 +30,7 @@ fn preview_note(preview: FolderPreview) -> &'static str {
     }
 }
 
-const FOLDERS_NOTE: &str = "Verso shows EPUB and Markdown books from these folders and their subfolders.";
+const FOLDERS_NOTE: &str = "Verso shows EPUB, PDF and Markdown books from these folders and their subfolders.";
 
 /// The note under the folders: what they do, and what removing one does.
 fn folders_note(count: usize) -> String {

@@ -19,12 +19,13 @@ use super::{
 use crate::annotations::{Annotation, Kind};
 use crate::geom::Rect;
 use crate::gfx::{ColorMode, highlight_gray};
+use crate::library::format::BookFormat;
 use crate::page_layout::PageLayout;
 use crate::platform::Waker;
 use anyhow::Result;
 use std::cell::RefCell;
 use std::ops::Deref;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
@@ -876,7 +877,7 @@ impl Worker {
                                 open_book = None;
                                 prelayout.before_open(&engine);
                                 dimensions = (layout.width, layout.height);
-                                let mut book = if is_pdf(&path) {
+                                let mut book = if BookFormat::from_path(&path) == Some(BookFormat::Pdf) {
                                     let near = pdf::parse_position(&position).map_or(0, |(page, _)| page);
                                     Book::Pdf(Box::new(PdfDocument::open(&path, dimensions, dpi, &page, pdf, near)?))
                                 } else {
@@ -1206,9 +1207,6 @@ impl Book {
         }
     }
 }
-fn is_pdf(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
-}
 #[allow(clippy::too_many_arguments)]
 fn render(
     d: &mut Book,
@@ -1395,7 +1393,6 @@ mod tests {
     #[test]
     fn pdf_pages_render_by_part() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/text.pdf");
-        assert!(is_pdf(&path) && is_pdf(Path::new("A.PDF")) && !is_pdf(Path::new("pdf.epub")));
         let view = PdfView { view: pdf::View::Width, ..PdfView::default() };
         let dims = (600, 800);
         let d = PdfDocument::open(&path, dims, 150, &PageLayout::default(), Some(view), 0).unwrap();

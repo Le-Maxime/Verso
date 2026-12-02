@@ -783,7 +783,7 @@ mod tests {
         std::fs::write(folder.join("nested/Book.EPUB"), b"book")?;
         std::fs::write(folder.join("nested/notes.md"), b"# Notes")?;
         std::fs::write(folder.join("essay.markdown"), b"# Essay")?;
-        std::fs::write(folder.join("paper.pdf"), b"pdf")?;
+        std::fs::write(folder.join("photo.jpg"), b"jpeg")?;
         std::fs::create_dir(folder.join("Book.sdr"))?;
         std::fs::write(folder.join("Book.sdr/metadata.epub.lua"), b"progress")?;
         std::fs::write(folder.join(".DS_Store"), b"hidden")?;

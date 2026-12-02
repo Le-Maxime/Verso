@@ -301,6 +301,9 @@ mod tests {
             ("moved /mnt/us/documents/A.md to /mnt/us/documents/B.markdown", "moved <book 25> to <book 26>"),
             ("deleted /mnt/us/documents/Own.md/note.txt (files)", "deleted <book 27>"),
             ("File Field_Notes.md.571d7876.0.cr3 is not", "File <cache> is not"),
+            // PDF book paths.
+            ("opened /mnt/us/documents/Tax Return 2025.PDF: crop", "opened <book 28>: crop"),
+            ("writing /mnt/us/documents/Scan.pdf.part: full", "writing <book 29>: full"),
         ];
         let lines: String = redacted.iter().map(|(line, _)| format!("{line}\n")).collect();
         fs::write(app.join("verso.log"), format!("{cur_log}\n{lines}")).unwrap();

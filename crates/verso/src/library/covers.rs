@@ -416,18 +416,25 @@ pub fn sleep_cover(book: &Book, width: u32, height: u32, background: u8, color: 
     let bytes = match BookFormat::from_path(&book.path) {
         Some(BookFormat::Epub) => {
             let mut zip = zip::ZipArchive::new(std::fs::File::open(&book.path)?)?;
-            epub::entry(&mut zip, cover, epub::IMAGE_LIMIT)?
+            Some(epub::entry(&mut zip, cover, epub::IMAGE_LIMIT)?)
         }
         Some(BookFormat::Markdown) => {
             let cover_path = crate::markdown::resolve_cover_path(&book.path, cover)?;
-            read_bounded_image(&cover_path, epub::IMAGE_LIMIT)?
+            Some(read_bounded_image(&cover_path, epub::IMAGE_LIMIT)?)
         }
+        Some(BookFormat::Pdf) => None,
         None => anyhow::bail!("unsupported book format"),
     };
-    let image = if cover.rsplit('.').next().is_some_and(|s| s.eq_ignore_ascii_case("svg")) {
-        svg(&bytes, width, height)?
-    } else {
-        raster(&bytes, width, height)?
+    let image = match bytes {
+        // A PDF's page 1, drawn to fit.
+        None => {
+            let (w, h, px) = crate::document::pdf::cover(&book.path, width, height)?;
+            RgbaImage::from_raw(w, h, px).context("PDF cover size")?
+        }
+        Some(bytes) if cover.rsplit('.').next().is_some_and(|s| s.eq_ignore_ascii_case("svg")) => {
+            svg(&bytes, width, height)?
+        }
+        Some(bytes) => raster(&bytes, width, height)?,
     };
     let dx = (width - image.width()) / 2;
     let dy = (height - image.height()) / 2;
@@ -1035,6 +1042,32 @@ mod tests {
             assert!(matches!(listed_generate(&symlink_book, &store, &[])?, Cover::Unavailable(_)));
         }
 
+        Ok(())
+    }
+
+    #[test]
+    fn pdf_covers_are_page_one_cropped_to_its_content() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let store = Store::at(root.join("state"));
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        for name in ["text.pdf", "locked.pdf"] {
+            std::fs::copy(fixtures.join(name), root.join(name))?;
+        }
+        let scanned = scan(root, &Default::default(), false, &|| false, |_| {}).unwrap().index;
+        let find = |name: &str| scanned.books.iter().find(|b| b.path.ends_with(name)).unwrap().clone();
+
+        let text = find("text.pdf");
+        let Cover::Ready(k) = generate(&text, &store, &[], &Listing::default())? else { panic!("text.pdf cover missing") };
+        assert_eq!(load(&store.cover_path(&k), ColorMode::Gray8)?.dimensions(), (WIDTH, HEIGHT));
+        // Page 1 holds a two-line title in wide margins: cropped, it fills the
+        // width and is much shorter than the page.
+        let (w, h, px) = crate::document::pdf::cover(&text.path, WIDTH, HEIGHT)?;
+        assert!(w == WIDTH && h < WIDTH / 2, "{w}x{h}");
+        let ink = |x: u32| (0..h).any(|y| px[((y * w + x) * 4) as usize] < 128);
+        assert!((0..w / 10).any(ink) && (w - w / 10..w).any(ink), "the title reaches near both sides");
+        // Locked: no cover to draw.
+        assert!(matches!(generate(&find("locked.pdf"), &store, &[], &Listing::default())?, Cover::Unavailable(_)));
         Ok(())
     }
 }

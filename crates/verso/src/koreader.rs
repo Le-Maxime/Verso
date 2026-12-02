@@ -1,5 +1,6 @@
 //! KOReader's reading progress, read one way: KOReader → Verso. Only
-//! `Book.sdr/metadata.epub.lua` beside the book and KOReader's `history.lua` are read; Verso never writes either.
+//! `Book.sdr/metadata.epub.lua` (or `metadata.pdf.lua`) beside the book and
+//! KOReader's `history.lua` are read; Verso never writes either.
 use crate::annotations::lua;
 use crate::document::Position;
 use crate::store::BookState;
@@ -32,7 +33,8 @@ pub enum Status {
 /// What Verso reads from a book's KOReader sidecar.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Progress {
-    /// `last_xpointer`: a crengine XPointer, the format Verso saves too.
+    /// `last_xpointer`: a crengine XPointer, the format Verso saves too. For
+    /// a PDF, `last_page` (1-based) as Verso's `pdf:<page>`.
     pub position: Position,
     /// `percent_finished`, 0–1; 0 when missing.
     pub percent: f64,
@@ -53,12 +55,18 @@ impl Progress {
     }
 }
 
-/// The book's `metadata.epub.lua` inside its `Book.sdr` sidecar. Each
-/// format keeps its own file there, so a sidecar shared with `Book.pdf`
-/// works too. None for books that aren't EPUBs.
+/// The book's `metadata.epub.lua` or `metadata.pdf.lua` inside its
+/// `Book.sdr` sidecar. Each format keeps its own file there, so a sidecar
+/// shared by `Book.epub` and `Book.pdf` works too. None for other books.
 pub fn metadata_path(book: &Path) -> Option<PathBuf> {
     let ext = book.extension()?.to_str()?;
-    ext.eq_ignore_ascii_case("epub").then(|| crate::library::files::sidecar(book).join(format!("metadata.{ext}.lua")))
+    (ext.eq_ignore_ascii_case("epub") || ext.eq_ignore_ascii_case("pdf"))
+        .then(|| crate::library::files::sidecar(book).join(format!("metadata.{ext}.lua")))
+}
+
+/// A PDF's metadata file, whose position is `last_page`.
+fn is_pdf(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("metadata.pdf.lua"))
 }
 
 /// No such file: no sidecar folder, or a plain file where it would be.
@@ -116,15 +124,16 @@ pub fn read(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Option<Progress
     })
 }
 
-/// The fields the position is read from.
-const PROGRESS: [&str; 3] = ["last_xpointer", "percent_finished", "summary"];
+/// The fields the position is read from: `last_xpointer` in books,
+/// `last_page` in PDFs.
+const PROGRESS: [&str; 4] = ["last_xpointer", "last_page", "percent_finished", "summary"];
 
 /// Reads the position fields of a metadata file, skipping everything else
 /// without building it. None when there is no file, or it has neither a
 /// position nor a `complete` status. Works for KOReader's legacy format too:
 /// the fields are top-level in both.
 pub fn read_sidecar(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Option<Sidecar>> {
-    Ok(fields(path, &PROGRESS, cancelled)?.and_then(|(modified, fields)| progress_of(modified, &fields)))
+    Ok(fields(path, &PROGRESS, cancelled)?.and_then(|(modified, fields)| progress_of(modified, &fields, is_pdf(path))))
 }
 
 /// What the bulk import reads from a metadata file in one parse.
@@ -135,12 +144,13 @@ pub struct Metadata {
 }
 
 /// The position fields and the `annotations` table of a metadata file.
-/// None when there is no file.
+/// None when there is no file. A PDF's annotations are left out: their
+/// positions are page coordinates, which Verso doesn't import.
 pub fn read_all(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Option<Metadata>> {
-    let wanted = [PROGRESS.as_slice(), &["annotations"]].concat();
+    let wanted = if is_pdf(path) { PROGRESS.to_vec() } else { [PROGRESS.as_slice(), &["annotations"]].concat() };
     let Some((modified, mut fields)) = fields(path, &wanted, cancelled)? else { return Ok(None) };
     let annotations = fields.remove("annotations");
-    Ok(Some(Metadata { sidecar: progress_of(modified, &fields), annotations }))
+    Ok(Some(Metadata { sidecar: progress_of(modified, &fields, is_pdf(path)), annotations }))
 }
 
 /// The `wanted` top-level fields of a metadata file and its modified time.
@@ -164,7 +174,7 @@ fn fields(
     Ok(Some((modified, lua::fields_cancellable(&bytes, wanted, cancelled)?)))
 }
 
-fn progress_of(modified: u64, fields: &std::collections::BTreeMap<String, lua::Value>) -> Option<Sidecar> {
+fn progress_of(modified: u64, fields: &std::collections::BTreeMap<String, lua::Value>, pdf: bool) -> Option<Sidecar> {
     let percent = match fields.get("percent_finished") {
         Some(lua::Value::Scalar(s)) => s.parse::<f64>().unwrap_or(0.0).clamp(0.0, 1.0),
         _ => 0.0,
@@ -177,10 +187,23 @@ fn progress_of(modified: u64, fields: &std::collections::BTreeMap<String, lua::V
         Some("abandoned") => Status::Abandoned,
         _ => Status::Other,
     };
-    let Some(position) = fields.get("last_xpointer").and_then(lua::Value::string).filter(|p| !p.is_empty()) else {
+    let position = if pdf {
+        match fields.get("last_page") {
+            Some(lua::Value::Scalar(s)) => s.parse::<usize>().ok().and_then(|page| page.checked_sub(1)),
+            _ => None,
+        }
+        .map(|page| crate::document::pdf::position(page, 0))
+    } else {
+        fields
+            .get("last_xpointer")
+            .and_then(lua::Value::string)
+            .filter(|p| !p.is_empty())
+            .map(|p| Position(p.to_owned()))
+    };
+    let Some(position) = position else {
         return (status == Status::Complete).then_some(Sidecar::Complete { modified, status_day });
     };
-    Some(Sidecar::Progress(Progress { position: Position(position.to_owned()), percent, status, modified, status_day }))
+    Some(Sidecar::Progress(Progress { position, percent, status, modified, status_day }))
 }
 
 /// When KOReader last opened each file, from its `history.lua` (a list of
@@ -378,7 +401,8 @@ mod tests {
         let path = metadata_path(&book).unwrap();
         assert_eq!(path, dir.join("Book.sdr/metadata.epub.lua"));
         assert_eq!(metadata_path(&dir.join("Old.EPUB")), Some(dir.join("Old.sdr/metadata.EPUB.lua")));
-        assert_eq!(metadata_path(&dir.join("Book.pdf")), None, "EPUB only");
+        assert_eq!(metadata_path(&dir.join("Paper.PDF")), Some(dir.join("Paper.sdr/metadata.PDF.lua")));
+        assert_eq!(metadata_path(&dir.join("Notes.md")), None, "EPUB and PDF only");
         // A book without a sidecar, and a plain file where the folder would be.
         assert_eq!(modified(&path)?, None);
         assert_eq!(read(&path, &|| false)?, None);
@@ -388,16 +412,22 @@ mod tests {
         // Shared with Book.pdf: each format has its own file inside.
         std::fs::create_dir(dir.join("Book.sdr"))?;
         std::fs::write(dir.join("Book.pdf"), b"pdf")?;
-        std::fs::write(
-            dir.join("Book.sdr/metadata.pdf.lua"),
-            "return { last_xpointer = '/pdf', percent_finished = 0.9 }",
-        )?;
+        let pdf = metadata_path(&dir.join("Book.pdf")).unwrap();
+        assert_eq!(pdf, dir.join("Book.sdr/metadata.pdf.lua"));
+        std::fs::write(&pdf, "return { last_page = 12, last_xpointer = '/x', percent_finished = 0.9 }")?;
         std::fs::write(&path, sidecar(20))?;
         let p = read(&path, &|| false)?.unwrap();
         assert_eq!(p.position.0, "/body/DocFragment[12]/body/p[5]/text().17");
         assert_eq!((p.percent, p.progress(), p.status), (0.6215, 6215, Status::Reading));
         assert_eq!(Some(p.modified), modified(&path)?);
         assert!(p.modified > 1_700_000_000, "seconds since the epoch");
+        // A PDF's position is its 1-based `last_page`, as Verso's 0-based page.
+        let p = read(&pdf, &|| false)?.unwrap();
+        assert_eq!((p.position.0.as_str(), p.progress()), ("pdf:11", 9000));
+        for text in ["return { last_page = 0 }", "return { last_page = 'x' }", "return { last_xpointer = '/x' }"] {
+            std::fs::write(&pdf, text)?;
+            assert_eq!(read(&pdf, &|| false)?, None, "{text}");
+        }
         // Legacy, finished and abandoned, odd values.
         std::fs::write(&path, "return { highlight = {}, last_xpointer = '/l', percent_finished = 1.5 }")?;
         assert_eq!(read(&path, &|| false)?.map(|p| (p.percent, p.status)), Some((1.0, Status::Other)));

@@ -1,6 +1,7 @@
 //! The library index is independent of the reading engine.
 //!
-//! `epub` and `markdown` parse metadata/covers without opening crengine;
+//! `epub` and `markdown` parse metadata/covers without opening crengine,
+//! `pdf` reads a PDF's through MuPDF;
 //! `worker` scans configured roots incrementally by `(size, mtime)`, generates
 //! cover and tile thumbnails (`covers`), builds the folder hierarchy
 //! (`collections`) and metadata groups (`groups`, `genres`), prepares sleep pictures (`sleep`) and runs off-thread
@@ -18,6 +19,7 @@ pub mod genres;
 pub mod groups;
 pub mod home;
 pub mod language;
+pub mod pdf;
 pub mod previews;
 pub mod search;
 pub mod sleep;
@@ -116,6 +118,7 @@ pub fn read_metadata(path: &std::path::Path) -> anyhow::Result<Metadata> {
     match format::BookFormat::from_path(path) {
         Some(format::BookFormat::Epub) => epub::read(path),
         Some(format::BookFormat::Markdown) => crate::markdown::read(path),
+        Some(format::BookFormat::Pdf) => pdf::read(path),
         None => anyhow::bail!("Unsupported book format: {}", path.display()),
     }
 }
@@ -125,6 +128,7 @@ pub fn read_synopsis(path: &std::path::Path) -> anyhow::Result<Option<String>> {
     match format::BookFormat::from_path(path) {
         Some(format::BookFormat::Epub) => epub::synopsis(path),
         Some(format::BookFormat::Markdown) => crate::markdown::synopsis(path),
+        Some(format::BookFormat::Pdf) => Ok(None),
         None => anyhow::bail!("Unsupported book format: {}", path.display()),
     }
 }
