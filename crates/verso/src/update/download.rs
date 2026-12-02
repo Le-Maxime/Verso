@@ -299,7 +299,7 @@ fn archive_file(c: &Component) -> String {
 }
 
 /// Removes everything in the download folder except `keep`.
-fn forget_other_downloads(dir: &Path, keep: &[PathBuf]) {
+pub(crate) fn forget_other_downloads(dir: &Path, keep: &[PathBuf]) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();

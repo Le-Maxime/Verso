@@ -200,7 +200,7 @@ fn limits_apply_across_sources_and_are_reported() {
     install(&t.join("one/b.ifo"), "B");
     install(&t.join("two/c.ifo"), "C");
     let roots = [t.join("one"), t.join("two")];
-    let limited = |limits| discover_limited(&native, &roots, &[], &|| true, limits).unwrap();
+    let limited = |limits| discover_limited(&native, None, &roots, &[], &|| true, limits).unwrap();
     // Dictionaries: two in total, so the first external folder stops the scan.
     let catalog = limited(Limits { dictionaries: 2, ..LIMITS });
     assert_eq!(catalog.dictionaries.len(), 2);

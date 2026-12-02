@@ -2,6 +2,7 @@
 //! beside app state. Only the worker opens dictionaries.
 mod dictzip;
 mod discovery;
+pub mod downloads;
 mod entities;
 mod forms;
 pub mod languages;
@@ -14,7 +15,7 @@ pub(crate) use text::entities;
 
 use anyhow::{Context, Result, ensure};
 use dictzip::Definitions;
-pub use discovery::{Catalog, Source, SourceStatus, discover_catalog};
+pub use discovery::{Catalog, Source, SourceStatus, discover_catalog, discover_with_downloads};
 pub use forms::{WordFormsSource, WordFormsStatus};
 #[cfg(test)]
 pub(crate) use forms::{install_hunspell_fixture, write_hunspell, write_pack};

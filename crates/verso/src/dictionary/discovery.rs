@@ -43,6 +43,10 @@ pub struct Source {
     /// Canonical root used to relate aliases and overlapping folders in Settings.
     pub real_root: Option<PathBuf>,
     pub native: bool,
+    /// The folder downloaded packs install into (`dictionary::downloads`):
+    /// always scanned, never configured. Its IDs are absolute like an
+    /// external folder's, and its dot folders (scratch space) are skipped.
+    pub downloads: bool,
     pub status: SourceStatus,
 }
 #[derive(Clone, Debug, Default)]
@@ -57,6 +61,8 @@ impl Source {
     pub fn label(&self) -> String {
         if self.native {
             "Verso".into()
+        } else if self.downloads {
+            "Downloads".into()
         } else if crate::store::koreader_dictionary_folder().is_some_and(|k| k == self.root) {
             "KOReader".into()
         } else {
@@ -88,10 +94,27 @@ pub fn discover_catalog(
     preferences: &[Preference],
     current: &impl Fn() -> bool,
 ) -> Result<Catalog> {
-    discover_limited(native, external, preferences, current, LIMITS)
+    discover_limited(native, None, external, preferences, current, LIMITS)
+}
+/// Like [`discover_catalog`], with the downloads folder as the second source.
+pub fn discover_with_downloads(
+    native: &Path,
+    downloads: &Path,
+    external: &[PathBuf],
+    preferences: &[Preference],
+    current: &impl Fn() -> bool,
+) -> Result<Catalog> {
+    discover_limited(native, Some(downloads), external, preferences, current, LIMITS)
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Native,
+    Downloads,
+    External,
 }
 fn discover_limited(
     native: &Path,
+    downloads: Option<&Path>,
     external: &[PathBuf],
     preferences: &[Preference],
     current: &impl Fn() -> bool,
@@ -102,8 +125,11 @@ fn discover_limited(
     // Real roots scanned completely; a root inside one has nothing new to offer.
     let mut covered: Vec<PathBuf> = Vec::new();
     let mut sources = Vec::new();
-    let roots = std::iter::once((native, true)).chain(external.iter().map(|r| (r.as_path(), false)));
-    for (source, (root, native)) in roots.enumerate() {
+    let roots = std::iter::once((native, Kind::Native))
+        .chain(downloads.map(|d| (d, Kind::Downloads)))
+        .chain(external.iter().map(|r| (r.as_path(), Kind::External)));
+    for (source, (root, kind)) in roots.enumerate() {
+        let native = kind == Kind::Native;
         ensure!(current(), "Dictionary discovery cancelled");
         let mut real_root = None;
         let status = if scan.exhausted {
@@ -120,7 +146,7 @@ fn discover_limited(
                 Ok(real) => {
                     // Native paths keep the configured spelling (stable cache
                     // names); external paths are real so IDs match across aliases.
-                    let status = scan.tree(if native { root } else { &real }, &real, native, source)?;
+                    let status = scan.tree(if native { root } else { &real }, &real, kind, source)?;
                     if status == SourceStatus::Available {
                         covered.push(real.clone());
                     }
@@ -129,7 +155,7 @@ fn discover_limited(
                 }
             }
         };
-        sources.push(Source { root: root.to_owned(), real_root, native, status });
+        sources.push(Source { root: root.to_owned(), real_root, native, downloads: kind == Kind::Downloads, status });
     }
     let mut dictionaries = scan.found;
     dictionaries.sort_by(|a, b| {
@@ -160,7 +186,8 @@ impl<F: Fn() -> bool> Scan<'_, F> {
     /// Directory symlinks below the root are not followed (`file_type` does
     /// not follow links), so the real path of a file is `real` plus its path
     /// relative to `root`.
-    fn tree(&mut self, root: &Path, real: &Path, native: bool, source: usize) -> Result<SourceStatus> {
+    fn tree(&mut self, root: &Path, real: &Path, kind: Kind, source: usize) -> Result<SourceStatus> {
+        let native = kind == Kind::Native;
         let mut status = SourceStatus::Available;
         let mut note = |problem: SourceStatus| {
             if status == SourceStatus::Available || problem == SourceStatus::LimitReached {
@@ -185,16 +212,21 @@ impl<F: Fn() -> bool> Scan<'_, F> {
                     return Ok(SourceStatus::LimitReached);
                 }
                 self.entries += 1;
-                let (entry, kind) = match entry.and_then(|e| Ok((e.file_type()?, e))) {
-                    Ok((kind, entry)) => (entry, kind),
+                let (entry, file_type) = match entry.and_then(|e| Ok((e.file_type()?, e))) {
+                    Ok((file_type, entry)) => (entry, file_type),
                     Err(e) => {
                         note(SourceStatus::Unreadable(format!("Cannot read {}: {e}", folder.display())));
                         continue;
                     }
                 };
                 let path = entry.path();
-                if kind.is_dir() {
+                if file_type.is_dir() {
                     if entry.file_name() == "res" {
+                        continue;
+                    }
+                    // `.download`, `.staging` and `.old` hold unfinished
+                    // or replaced packs.
+                    if kind == Kind::Downloads && entry.file_name().as_encoded_bytes().starts_with(b".") {
                         continue;
                     }
                     if depth >= self.limits.depth {
@@ -202,7 +234,7 @@ impl<F: Fn() -> bool> Scan<'_, F> {
                         continue;
                     }
                     folders.push((path, depth + 1));
-                } else if kind.is_file()
+                } else if file_type.is_file()
                     && let Some(base) = basename(&path)
                 {
                     // One dictionary per basename: plain `.ifo` wins over `.ifo.gz`.

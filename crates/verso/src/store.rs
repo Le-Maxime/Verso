@@ -84,6 +84,11 @@ pub struct Store {
     sleep_cache: PathBuf,
     /// Bundled word-form packs (`<lang>.vwf`), outside the user's data.
     wordforms: PathBuf,
+    /// Downloaded dictionary packs (`/mnt/us/verso/dictionaries`), beside
+    /// `root` when it is overridden.
+    dictionary_downloads_dir: PathBuf,
+    /// Dictionary downloads, made on first use.
+    dictionary_downloads: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::dictionary::downloads::Downloads>>>,
     pub(crate) dictionary_service:
         std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::dictionary::worker::Service>>>,
     pub(crate) dictionary_folder_revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -147,11 +152,17 @@ impl Store {
             None => (paths.sleep.clone(), paths.sleep_cache.clone()),
         };
         let wordforms = std::env::var_os("VERSO_WORDFORMS").map_or_else(|| paths.wordforms.clone(), PathBuf::from);
+        let dictionary_downloads_dir = match std::env::var_os("VERSO_DATA") {
+            Some(_) => root.parent().unwrap_or(&root).join("dictionaries"),
+            None => paths.dictionary_downloads.clone(),
+        };
         Self {
             root,
             sleep_pictures,
             sleep_cache,
             wordforms,
+            dictionary_downloads_dir,
+            dictionary_downloads: Default::default(),
             selected_home: Default::default(),
             opened_leader: Default::default(),
             settings_saves: Default::default(),
@@ -230,7 +241,12 @@ impl Store {
     }
     /// A worker keeps the data paths and counters, without owning its service registry.
     pub(crate) fn dictionary_context(&self) -> Self {
-        Self { dictionary_service: Default::default(), wifi: Default::default(), ..self.clone() }
+        Self {
+            dictionary_service: Default::default(),
+            dictionary_downloads: Default::default(),
+            wifi: Default::default(),
+            ..self.clone()
+        }
     }
     /// Returns the shared library worker, starting one if none is running.
     pub fn library_worker(&self, waker: crate::platform::Waker) -> crate::library::worker::Worker {
@@ -596,6 +612,15 @@ impl Store {
     pub fn dictionary_preferences(&self) -> PathBuf {
         self.root.join("dictionaries.json")
     }
+    /// Where downloaded dictionary packs are installed, one folder each.
+    pub fn dictionary_downloads_dir(&self) -> PathBuf {
+        self.dictionary_downloads_dir.clone()
+    }
+    /// The dictionary catalog and the `verso-dict-download` thread.
+    #[allow(dead_code)] // The Get dictionaries page (next phase) uses it.
+    pub fn dictionary_downloads(&self) -> std::sync::Arc<crate::dictionary::downloads::Downloads> {
+        self.dictionary_downloads.get_or_init(|| crate::dictionary::downloads::Downloads::new(self)).clone()
+    }
     pub fn updates(&self) -> std::sync::Arc<crate::update::Updates> {
         self.updates
             .get_or_init(|| {
@@ -682,6 +707,9 @@ impl Store {
             sleep_pictures,
             sleep_cache,
             wordforms: root.join("wordforms"),
+            // Inside the test's own folder: tests run side by side.
+            dictionary_downloads_dir: root.join("dictionary-downloads"),
+            dictionary_downloads: Default::default(),
             root,
             selected_home: Default::default(),
             opened_leader: Default::default(),

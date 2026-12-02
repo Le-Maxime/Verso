@@ -141,6 +141,27 @@ impl Preferences {
         }
         changed
     }
+    /// Adds a downloaded pack's dictionaries: enabled in the set for its
+    /// `language` if there is one, else in Default, and disabled
+    /// everywhere else. Dictionaries a set already lists (an update) stay
+    /// as they are.
+    pub fn assign(&mut self, ids: &[String], language: &str) -> bool {
+        let language = normalize_language(language);
+        let target =
+            self.sets.iter().find(|s| s.languages.contains(&language)).map_or(DEFAULT, |s| s.id.as_str()).to_owned();
+        let mut changed = false;
+        for set in &mut self.sets {
+            for id in ids {
+                if !set.dictionaries.iter().any(|p| p.id == *id) {
+                    let disabled = set.id != target;
+                    let at = if disabled { set.dictionaries.len() } else { set.boundary() };
+                    set.dictionaries.insert(at, Preference { id: id.clone(), disabled });
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
     pub fn choose(&self, selection: &Selection, query: &str) -> &Set {
         let language = normalize_language(&selection.language);
         let chosen = selection
@@ -429,6 +450,23 @@ mod tests {
         assert_eq!(order(&p, "x"), "acbd");
         assert_eq!(p.set(DEFAULT).boundary(), 3);
         assert_eq!(p.set("x").boundary(), 0);
+    }
+    #[test]
+    fn a_downloaded_pack_joins_its_language_set_else_default() {
+        fn enabled(p: &Preferences, set: &str) -> Vec<String> {
+            p.set(set).dictionaries.iter().filter(|d| !d.disabled).map(|d| d.id.clone()).collect()
+        }
+        let mut p = Preferences::default();
+        language_set(&mut p, "german", &["de"]);
+        assert!(p.assign(&["de.ifo".into()], "de"));
+        assert!(p.assign(&["fr.ifo".into()], "fr"));
+        assert_eq!(enabled(&p, "german"), ["de.ifo"]);
+        assert_eq!(enabled(&p, DEFAULT), ["fr.ifo"]);
+        assert_eq!(p.set(DEFAULT).dictionaries.len(), 2, "listed, disabled, in the other sets");
+        // An update's dictionaries are already listed: the user's choices stay.
+        p.edit(Edit::Disabled { set: "german".into(), dictionary: "de.ifo".into(), disabled: true }).unwrap();
+        assert!(!p.assign(&["de.ifo".into()], "de"));
+        assert!(enabled(&p, "german").is_empty());
     }
     #[test]
     fn migration_preserves_missing_ids_order_and_disabled_flags() {

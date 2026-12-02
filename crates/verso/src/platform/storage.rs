@@ -28,6 +28,9 @@ pub struct DevicePaths {
     pub data: PathBuf,
     /// Word-form packs.
     pub wordforms: PathBuf,
+    /// Downloaded dictionary packs, one folder each, outside `data` so
+    /// backups stay small (they can be downloaded again).
+    pub dictionary_downloads: PathBuf,
     /// crengine's CSS files and `hyph/` patterns.
     pub engine_data: PathBuf,
     /// crengine's document cache.
@@ -67,6 +70,7 @@ fn device() -> DevicePaths {
         browse_start: us.into(),
         data: us.join("verso/data"),
         wordforms: us.join("verso/wordforms"),
+        dictionary_downloads: us.join("verso/dictionaries"),
         engine_data: us.join("verso/data/cre"),
         cache: us.join("verso/cache"),
         font_dirs: vec![us.join("verso/fonts"), "/usr/java/lib/fonts".into(), us.join("fonts")],
@@ -95,6 +99,7 @@ fn device() -> DevicePaths {
         data: data_home.join("verso"),
         // The packs `scripts/build-wordforms.sh` writes.
         wordforms: repo.join("target/wordforms"),
+        dictionary_downloads: data_home.join("verso-dictionaries"),
         engine_data: repo.join("third_party/crengine/cr3gui/data"),
         cache: std::env::temp_dir().join("verso-cache"),
         font_dirs: vec![

@@ -1,6 +1,7 @@
 //! Settings → Dictionary folders: where Verso looks for StarDict
-//! dictionaries. Verso's own folder is always searched; other folders can be
-//! added (through the folder picker) and removed. Saves are immediate, and the
+//! dictionaries. Verso's own folder and Downloads (where Get dictionaries
+//! installs) are always searched; other folders can be added (through the
+//! folder picker) and removed. Saves are immediate, and the
 //! screen always shows what is on disk.
 use std::path::{Path, PathBuf};
 
@@ -21,6 +22,11 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, IconButton, Pager, PagerEvent, TopBar};
+
+/// The rows always shown, before the configured folders.
+const VERSO: usize = 0;
+const DOWNLOADS: usize = 1;
+const FIXED: usize = 2;
 
 /// A short name for a configured folder: **KOReader** for its standard
 /// folder (`preset`), otherwise the folder's own name (rows show the path
@@ -208,7 +214,12 @@ impl DictionaryFolders {
     }
 
     fn rows(&self) -> usize {
-        self.folders.len() + 1
+        self.folders.len() + FIXED
+    }
+
+    /// The configured folder a row shows; None for the fixed rows.
+    fn folder(&self, row: usize) -> Option<usize> {
+        row.checked_sub(FIXED)
     }
 
     fn per_page(&self) -> usize {
@@ -227,28 +238,36 @@ impl DictionaryFolders {
     }
 
     fn place_removes(&mut self, t: &Theme) {
-        for row in self.visible().filter(|&r| r > 0) {
+        for row in self.visible().filter(|&r| r >= FIXED) {
             let r = self.row_rect(row);
-            self.removes[row - 1].place(Rect::new(r.right() - t.target + t.mm(2.0), r.y, t.target, r.h));
+            self.removes[row - FIXED].place(Rect::new(r.right() - t.target + t.mm(2.0), r.y, t.target, r.h));
         }
     }
 
     /// The configured path of a row.
     fn path(&self, row: usize) -> PathBuf {
-        if row == 0 { self.store.dictionary_dir() } else { self.folders[row - 1].clone() }
+        match self.folder(row) {
+            Some(i) => self.folders[i].clone(),
+            None if row == VERSO => self.store.dictionary_dir(),
+            None => self.store.dictionary_downloads_dir(),
+        }
     }
 
     fn label(&self, row: usize) -> String {
-        if row == 0 { "Verso".into() } else { folder_label(&self.folders[row - 1], self.preset.as_deref()) }
+        match self.folder(row) {
+            Some(i) => folder_label(&self.folders[i], self.preset.as_deref()),
+            None if row == VERSO => "Verso".into(),
+            None => "Downloads".into(),
+        }
     }
 
     /// The catalog's source for a row, once a catalog for this list arrived.
     fn source(&self, row: usize) -> Option<(usize, &Source)> {
-        if row == 0 {
-            return self.sources.iter().enumerate().find(|(_, s)| s.native);
-        }
-        let folder = normalize(&self.folders[row - 1]);
-        self.sources.iter().enumerate().find(|(_, s)| !s.native && normalize(&s.root) == folder)
+        let Some(i) = self.folder(row) else {
+            return self.sources.iter().enumerate().find(|(_, s)| if row == VERSO { s.native } else { s.downloads });
+        };
+        let folder = normalize(&self.folders[i]);
+        self.sources.iter().enumerate().find(|(_, s)| !s.native && !s.downloads && normalize(&s.root) == folder)
     }
 
     /// Dictionaries in a row's folder, also those an overlapping folder found.
@@ -279,10 +298,9 @@ impl DictionaryFolders {
 
     /// One line under the label: the state, then the path of added folders.
     fn status(&self, row: usize) -> String {
-        if row == 0 {
-            self.state(row)
-        } else {
-            format!("{} · {}", self.state(row), display_folder(&self.folders[row - 1]))
+        match self.folder(row) {
+            Some(i) => format!("{} · {}", self.state(row), display_folder(&self.folders[i])),
+            None => self.state(row),
         }
     }
 
@@ -298,7 +316,7 @@ impl DictionaryFolders {
                 };
                 match &source.status {
                     SourceStatus::Available => count,
-                    SourceStatus::Absent if source.native => "No dictionaries".into(),
+                    SourceStatus::Absent if source.native || source.downloads => "No dictionaries".into(),
                     SourceStatus::Absent if self.preset.as_deref() == Some(source.root.as_path()) => {
                         "Not installed".into()
                     }
@@ -308,7 +326,7 @@ impl DictionaryFolders {
                 }
             }
         };
-        if row == 0 { format!("Always included · {status}") } else { status }
+        if self.folder(row).is_none() { format!("Always included · {status}") } else { status }
     }
 
     /// The full path, status and dictionaries, for the details sheet.
@@ -321,8 +339,10 @@ impl DictionaryFolders {
             }
             _ => {}
         }
-        if row == 0 {
+        if row == VERSO {
             text += "\n\nVerso always searches its own folder. Copy StarDict dictionaries here, in any subfolder.";
+        } else if row == DOWNLOADS {
+            text += "\n\nDictionaries from Get dictionaries are installed here. Remove them there.";
         }
         let found = self.found(row);
         if !found.is_empty() {
@@ -423,8 +443,10 @@ impl Screen for DictionaryFolders {
             let (top, bottom) = text.split_top(r.h / 2 + t.mm(0.4));
             cx.line(&self.label(row), t.body.gray(fg), top.moved(0, t.mm(1.2)), HAlign::Left);
             cx.line(&self.status(row), t.small.gray(fg2), bottom.moved(0, -t.mm(1.0)), HAlign::Left);
-            if row > 0 && !pressed {
-                self.removes[row - 1].draw(cx);
+            if let Some(i) = self.folder(row)
+                && !pressed
+            {
+                self.removes[i].draw(cx);
             }
             cx.hline(r.bottom() - t.hairline / 2 - 1, r.x, r.right(), t.hairline, LINE);
         }
@@ -463,7 +485,7 @@ impl Screen for DictionaryFolders {
             self.place_removes(cx.theme);
             return Action::None;
         }
-        if let Some(i) = self.visible().filter(|&r| r > 0).map(|r| r - 1).find(|&i| self.removes[i].on_gesture(&g)) {
+        if let Some(i) = self.visible().filter_map(|r| r.checked_sub(FIXED)).find(|&i| self.removes[i].on_gesture(&g)) {
             self.remove(i, cx);
             return Action::None;
         }
@@ -471,7 +493,7 @@ impl Screen for DictionaryFolders {
         if let Gesture::Down(p) = g {
             self.pressed = self.visible().find(|&row| {
                 let r = self.row_rect(row);
-                r.contains(p) && (row == 0 || !self.removes[row - 1].rect().contains(p))
+                r.contains(p) && self.folder(row).is_none_or(|i| !self.removes[i].rect().contains(p))
             });
         }
         if let Some(row) = self.pressed {
@@ -587,11 +609,13 @@ mod tests {
         let child = parent.join("en");
         std::fs::create_dir_all(&child).unwrap();
         let mut s = f.screen();
-        assert_eq!(s.rows(), 1);
-        assert_eq!(s.label(0), "Verso");
-        assert!(s.removes.is_empty(), "no Remove action on Verso's folder");
+        assert_eq!(s.rows(), 2);
+        assert_eq!((s.label(0).as_str(), s.label(1).as_str()), ("Verso", "Downloads"));
+        assert!(s.removes.is_empty(), "no Remove action on Verso's folder or Downloads");
         wait(&mut s);
         assert_eq!(s.status(0), "Always included · No dictionaries");
+        assert_eq!(s.status(1), "Always included · No dictionaries");
+        assert!(s.details_text(1).contains(&f.store.dictionary_downloads_dir().display().to_string()));
         assert!(s.details_text(0).contains(&f.store.dictionary_dir().display().to_string()), "full path");
 
         // Add through the picker's target, then the screen notices on return.
@@ -608,12 +632,12 @@ mod tests {
         // refresh is still running (the new row is unchecked) or its reply
         // has arrived; both prove the change triggered a refresh.
         if s.pending {
-            assert!(s.state(2).starts_with("Checking"), "a refresh in flight leaves the new folder unchecked");
+            assert!(s.state(3).starts_with("Checking"), "a refresh in flight leaves the new folder unchecked");
             wait(&mut s);
         }
-        assert!(s.status(1).starts_with("No dictionaries · "));
-        assert_eq!(s.label(2), "en");
-        assert_eq!(s.details_text(2).lines().next(), Some(child.display().to_string().as_str()), "full path");
+        assert!(s.status(2).starts_with("No dictionaries · "));
+        assert_eq!(s.label(3), "en");
+        assert_eq!(s.details_text(3).lines().next(), Some(child.display().to_string().as_str()), "full path");
 
         // Removing the parent keeps the explicitly added child.
         let (_, toast) = with_cx(&f.theme, |cx| s.remove(0, cx));
@@ -675,11 +699,11 @@ mod tests {
         f.store.save_dictionary_folders(&[real, alias_child]).unwrap();
         let mut s = f.screen();
         wait(&mut s);
-        assert_eq!(s.sources[2].status, SourceStatus::Available);
-        assert_eq!(s.found(1).len(), 2);
-        assert_eq!(s.found(2).len(), 1);
-        assert!(s.state(2).starts_with("1 dictionary"));
-        assert!(s.details_text(2).contains("Words"));
+        assert_eq!(s.sources[3].status, SourceStatus::Available);
+        assert_eq!(s.found(2).len(), 2);
+        assert_eq!(s.found(3).len(), 1);
+        assert!(s.state(3).starts_with("1 dictionary"));
+        assert!(s.details_text(3).contains("Words"));
     }
 
     #[test]
@@ -692,10 +716,10 @@ mod tests {
         assert_eq!(toast.as_deref(), Some("Added KOReader"));
         assert_eq!(f.on_disk(), vec![PathBuf::from(KOREADER)]);
         assert!(!s.preset_offered());
-        assert_eq!(s.label(1), "KOReader");
+        assert_eq!(s.label(2), "KOReader");
         wait(&mut s);
         if !Path::new(KOREADER).exists() {
-            assert!(s.status(1).starts_with("Not installed · "));
+            assert!(s.status(2).starts_with("Not installed · "));
         }
         with_cx(&f.theme, |cx| s.remove(0, cx));
         assert!(f.on_disk().is_empty(), "removed KOReader stays removed");

@@ -1,7 +1,8 @@
 //! One service per Store family, with independent cancellable client mailboxes.
 //! Discovery is lazy; edits and durable writes share the lookup command queue.
 use super::{
-    Catalog, Dictionary, Entry, Hits, Source, SourceStatus, discover_catalog,
+    Catalog, Dictionary, Entry, Hits, Source, SourceStatus,
+    downloads::{self, Folder},
     forms::{self, WordForms, WordFormsStatus},
     sets::{DEFAULT, Edit, Preferences, Selection, Set},
 };
@@ -10,11 +11,13 @@ use crate::{
     platform::Waker,
     store::{Store, atomic_bytes, default_dictionary_folders},
 };
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Condvar, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc,
 };
+use verso_update::Pack;
 
 /// Shown when a matched entry can't be read; details live in management.
 const UNREADABLE: &str = "Couldn’t read this entry. Open Manage dictionaries for details.";
@@ -105,15 +108,50 @@ pub struct Reply {
     pub save_error: Option<String>,
 }
 enum Command {
-    Lookup { request: Request, query: String, selection: Selection, rescan: bool },
-    Catalog { request: Request, set: String, rescan: bool },
-    Edit { request: Request, edit: Edit },
-    Retry { request: Request, set: String, dictionary: String },
-    Open { request: Request, dictionary: String },
-    Prepare { ticket: u64, selection: Selection },
+    Lookup {
+        request: Request,
+        query: String,
+        selection: Selection,
+        rescan: bool,
+    },
+    Catalog {
+        request: Request,
+        set: String,
+        rescan: bool,
+    },
+    Edit {
+        request: Request,
+        edit: Edit,
+    },
+    Retry {
+        request: Request,
+        set: String,
+        dictionary: String,
+    },
+    Open {
+        request: Request,
+        dictionary: String,
+    },
+    Prepare {
+        ticket: u64,
+        selection: Selection,
+    },
     Release,
     Unload,
-    Close { id: String, done: mpsc::Sender<()> },
+    Close {
+        id: String,
+        done: mpsc::Sender<()>,
+    },
+    /// A downloaded pack unpacked in `staged`, to swap in.
+    Install {
+        pack: Box<Pack>,
+        staged: PathBuf,
+        done: mpsc::Sender<Result<(), String>>,
+    },
+    Remove {
+        id: String,
+        done: mpsc::Sender<Result<(), String>>,
+    },
     Rescan,
     Flush(mpsc::Sender<Result<(), String>>),
     Stop,
@@ -162,7 +200,7 @@ pub fn warnings(sources: &[Source], config_error: Option<&str>) -> Vec<String> {
         .map(|e| format!("Dictionary folder settings couldn't be read, so only Verso's folder is searched. {e}"));
     let sources = sources.iter().filter_map(|s| match &s.status {
         SourceStatus::Available => None,
-        SourceStatus::Absent if s.native || defaults.contains(&s.root) => None,
+        SourceStatus::Absent if s.native || s.downloads || defaults.contains(&s.root) => None,
         SourceStatus::Absent => Some(format!("{} is not available.", s.root.display())),
         SourceStatus::Unreadable(e) => Some(e.clone()),
         SourceStatus::LimitReached => {
@@ -264,8 +302,9 @@ impl Inner {
         if self.prefs_error.is_some() && self.save_error.is_none() {
             self.load();
         }
-        match discover_catalog(
+        match super::discover_with_downloads(
             &self.store.dictionary_dir(),
+            &self.store.dictionary_downloads_dir(),
             &folders.folders,
             &self.preferences.set(DEFAULT).dictionaries,
             current,
@@ -332,6 +371,47 @@ impl Inner {
         preference_bytes(&candidate)?;
         self.preferences = candidate;
         self.save();
+        Ok(())
+    }
+    /// Swaps a downloaded pack in, after closing every open file (the old
+    /// version's may be among them), adds a new pack's dictionaries to a
+    /// set, and rescans. An update keeps its IDs, so its place, enabled
+    /// state and sets stay.
+    fn install_pack(&mut self, pack: &Pack, staged: &Path, alive: &impl Fn() -> bool) -> anyhow::Result<()> {
+        self.probes.clear();
+        self.definitions = None;
+        let folder = Folder::new(self.store.dictionary_downloads_dir());
+        let ids = downloads::swap_in(&folder, pack, staged, &self.store.dictionary_cache())?;
+        let mut candidate = self.preferences.clone();
+        if self.prefs_error.is_none() && candidate.assign(&ids, &pack.languages.from) {
+            match preference_bytes(&candidate) {
+                Ok(_) => {
+                    self.preferences = candidate;
+                    self.save();
+                }
+                Err(e) => log::warn!("dictionary {}: not added to a set: {e:#}", pack.id),
+            }
+        }
+        self.fresh = false;
+        self.discover(alive);
+        Ok(())
+    }
+    /// Deletes a downloaded pack and forgets its dictionaries in every set,
+    /// so installing it again starts afresh.
+    fn remove_pack(&mut self, id: &str, alive: &impl Fn() -> bool) -> anyhow::Result<()> {
+        self.probes.clear();
+        self.definitions = None;
+        let folder = Folder::new(self.store.dictionary_downloads_dir());
+        let ids = downloads::remove(&folder, id, &self.store.dictionary_cache())?;
+        if self.prefs_error.is_none() {
+            for dictionary in ids {
+                // Forget only fails for an unknown set, and it names Default.
+                let _ = self.preferences.edit(Edit::Forget { set: DEFAULT.into(), dictionary });
+            }
+            self.save();
+        }
+        self.fresh = false;
+        self.discover(alive);
         Ok(())
     }
     fn apply_set(&mut self, set: &str) {
@@ -775,6 +855,7 @@ impl Service {
                     word_forms,
                     prefs_error: None,
                 };
+                downloads::recover(&Folder::new(inner.store.dictionary_downloads_dir()));
                 inner.load();
                 for command in std::iter::once(first).chain(commands) {
                     // Only the asking client's newer request (or stopping the
@@ -810,6 +891,14 @@ impl Service {
                         }
                         Command::Rescan => {
                             inner.discover(&alive);
+                        }
+                        Command::Install { pack, staged, done } => {
+                            let result = inner.install_pack(&pack, &staged, &alive);
+                            let _ = done.send(result.map_err(|e| format!("{e:#}")));
+                        }
+                        Command::Remove { id, done } => {
+                            let result = inner.remove_pack(&id, &alive);
+                            let _ = done.send(result.map_err(|e| format!("{e:#}")));
                         }
                         Command::Flush(done) => {
                             if inner.save_error.is_some() {
@@ -868,6 +957,25 @@ impl Service {
         self.send(Command::Close { id: id.into(), done: tx });
         let _ = rx.recv();
     }
+    /// The store's service, started on first use.
+    pub(crate) fn shared(store: &Store) -> Arc<Self> {
+        store.dictionary_service.get_or_init(|| Arc::new(Service::new(store.clone()))).clone()
+    }
+    /// Swaps in a pack the download thread unpacked into `staged`, and
+    /// waits until it's in. Searches running now are cancelled.
+    pub(crate) fn install(&self, pack: Pack, staged: PathBuf) -> anyhow::Result<()> {
+        let (tx, rx) = mpsc::channel();
+        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.send(Command::Install { pack: Box::new(pack), staged, done: tx });
+        rx.recv()?.map_err(anyhow::Error::msg)
+    }
+    /// Removes a downloaded pack and waits until it's gone.
+    pub(crate) fn remove(&self, id: &str) -> anyhow::Result<()> {
+        let (tx, rx) = mpsc::channel();
+        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.send(Command::Remove { id: id.into(), done: tx });
+        rx.recv()?.map_err(anyhow::Error::msg)
+    }
     /// Triggers a catalog rescan on the worker thread without tying it to a
     /// short-lived client mailbox.
     pub(crate) fn rescan(&self) {
@@ -891,7 +999,7 @@ impl Drop for Service {
 }
 impl Worker {
     pub fn new(store: Store, waker: Waker) -> Self {
-        let service = store.dictionary_service.get_or_init(|| Arc::new(Service::new(store.clone()))).clone();
+        let service = Service::shared(&store);
         Self {
             service,
             mailbox: Arc::new(Mailbox {

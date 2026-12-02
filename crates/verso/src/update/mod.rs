@@ -420,6 +420,9 @@ pub struct Updates {
     /// A download's `KeepAwake` guard is held: powerd ignores the power
     /// button meanwhile.
     awake: AtomicBool,
+    /// Guards held (an update and dictionary downloads may overlap), and
+    /// whether the last one to go turns keep-awake back off.
+    awake_holders: Mutex<(usize, bool)>,
     inner: Mutex<Inner>,
     /// The last of `Inner::saves` written to `state.json`.
     written: Mutex<u64>,
@@ -446,7 +449,8 @@ impl Updates {
         };
         let (cancel, awake) = (AtomicBool::new(false), AtomicBool::new(false));
         let (inner, written) = (Mutex::new(inner), Mutex::new(0));
-        Self { paths, source, app, timeouts: Timeouts::default(), device, cancel, awake, inner, written }
+        let awake_holders = Mutex::new((0, false));
+        Self { paths, source, app, timeouts: Timeouts::default(), device, cancel, awake, awake_holders, inner, written }
     }
 
     /// Locks the shared state, reading the files on first use.
@@ -1041,8 +1045,36 @@ impl Updates {
     /// was. A marker file says so meanwhile: if Verso dies first, the
     /// launcher (or the next start) turns the setting back off.
     fn keep_awake(&self) -> KeepAwake<'_> {
+        self.acquire_awake();
+        KeepAwake { updates: self }
+    }
+
+    /// [`Self::keep_awake`] for a dictionary download, which holds the
+    /// updater rather than borrowing it.
+    pub(crate) fn hold_awake(self: &Arc<Self>) -> AwakeGuard {
+        self.acquire_awake();
+        AwakeGuard(self.clone())
+    }
+
+    /// Gets on the network for a download other than an update's: in
+    /// Automatic Wi-Fi mode, Wi-Fi stays on until the hold is dropped.
+    pub(crate) fn reach_network(
+        &self,
+        reason: &'static str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Hold>, CheckError> {
+        self.reach(Reach::TurnOn, reason, cancelled)
+    }
+
+    /// The first guard turns keep-awake on (when it was off); see
+    /// [`Self::release_awake`].
+    fn acquire_awake(&self) {
+        let mut holders = self.awake_holders.lock().unwrap_or_else(|e| e.into_inner());
+        holders.0 += 1;
         self.awake.store(true, Ordering::Relaxed);
-        let mut guard = KeepAwake { updates: self, restore: false };
+        if holders.0 > 1 {
+            return;
+        }
         match (self.device.kept_awake)() {
             Ok(true) => {}
             Ok(false) => {
@@ -1053,16 +1085,35 @@ impl Updates {
                     .and_then(|()| std::fs::write(&marker, "0\n"));
                 if let Err(e) = marked {
                     log::warn!("not keeping the device awake: writing {}: {e}", marker.display());
-                    return guard;
+                    return;
                 }
-                guard.restore = true;
+                holders.1 = true;
                 if let Err(e) = (self.device.keep_awake)(true) {
                     log::warn!("keeping the device awake: {e:#}");
                 }
             }
             Err(e) => log::warn!("not keeping the device awake: {e:#}"),
         }
-        guard
+    }
+
+    /// The last guard restores keep-awake.
+    fn release_awake(&self) {
+        let mut holders = self.awake_holders.lock().unwrap_or_else(|e| e.into_inner());
+        holders.0 = holders.0.saturating_sub(1);
+        if holders.0 > 0 {
+            return;
+        }
+        self.awake.store(false, Ordering::Relaxed);
+        if !std::mem::take(&mut holders.1) {
+            return;
+        }
+        match (self.device.keep_awake)(false) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(self.paths.awake_marker());
+            }
+            // The marker stays, so the launcher tries again.
+            Err(e) => log::warn!("restoring keep-awake: {e:#}"),
+        }
     }
 
     /// At startup: a download that didn't finish (Verso was killed or
@@ -1278,22 +1329,20 @@ pub fn mark_started() {
 /// the process dying: see [`Updates::restore_awake_after_crash`]).
 struct KeepAwake<'a> {
     updates: &'a Updates,
-    restore: bool,
 }
 
 impl Drop for KeepAwake<'_> {
     fn drop(&mut self) {
-        self.updates.awake.store(false, Ordering::Relaxed);
-        if !self.restore {
-            return;
-        }
-        match (self.updates.device.keep_awake)(false) {
-            Ok(()) => {
-                let _ = std::fs::remove_file(self.updates.paths.awake_marker());
-            }
-            // The marker stays, so the launcher tries again.
-            Err(e) => log::warn!("restoring keep-awake: {e:#}"),
-        }
+        self.updates.release_awake();
+    }
+}
+
+/// [`KeepAwake`] that owns its updater, for dictionary downloads.
+pub(crate) struct AwakeGuard(Arc<Updates>);
+
+impl Drop for AwakeGuard {
+    fn drop(&mut self) {
+        self.0.release_awake();
     }
 }
 

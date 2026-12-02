@@ -127,13 +127,15 @@ fn catalog_without_a_query_lists_dictionaries_and_sources() {
     assert_eq!(reply.selected, None);
     assert_eq!(names(&reply), ["External", "Native"]);
     assert_eq!(reply.dictionaries[0].id, f.join("koreader/en/e.ifo").to_string_lossy());
-    assert_eq!((reply.dictionaries[0].source, reply.dictionaries[0].relative.as_path()), (1, Path::new("en/e.ifo")));
-    let sources: Vec<_> = reply.sources.iter().map(|s| (s.root.clone(), s.native, s.status.clone())).collect();
+    assert_eq!((reply.dictionaries[0].source, reply.dictionaries[0].relative.as_path()), (2, Path::new("en/e.ifo")));
+    let sources: Vec<_> =
+        reply.sources.iter().map(|s| (s.root.clone(), s.native, s.downloads, s.status.clone())).collect();
     assert_eq!(
         sources,
         [
-            (f.store.dictionary_dir(), true, SourceStatus::Available),
-            (f.join("koreader"), false, SourceStatus::Available)
+            (f.store.dictionary_dir(), true, false, SourceStatus::Available),
+            (f.store.dictionary_downloads_dir(), false, true, SourceStatus::Absent),
+            (f.join("koreader"), false, false, SourceStatus::Available)
         ]
     );
     assert!(reply.warnings.is_empty());
@@ -168,7 +170,7 @@ fn source_problems_are_warnings_next_to_working_lookups() {
     fs::write(f.join("dictionary-folders.json"), b"{broken").unwrap();
     let reply = f.reply(f.worker.lookup("word".into(), true)).0;
     assert!(matches!(reply.state, Some(State::Definition { .. })));
-    assert_eq!(reply.sources.len(), 1);
+    assert_eq!(reply.sources.len(), 2, "Verso's folder and Downloads");
     assert!(reply.warnings[0].contains("only Verso's folder"), "{:?}", reply.warnings);
 
     // Only broken sources: Missing, with the reasons alongside.
@@ -197,7 +199,7 @@ fn invalidation_cancels_in_flight_work_and_drops_removed_sources() {
     assert!(earlier.iter().all(|&e| e == stale));
     assert_eq!(reply.state, Some(State::NoResult), "removed source no longer answers");
     assert_eq!(names(&reply), ["Native"]);
-    assert_eq!(reply.sources.len(), 1);
+    assert_eq!(reply.sources.len(), 2, "Verso's folder and Downloads");
     std::thread::sleep(Duration::from_millis(50));
     assert!(f.worker.receive().is_none(), "nothing published after the latest reply");
 }
