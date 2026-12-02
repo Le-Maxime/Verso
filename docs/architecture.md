@@ -105,7 +105,8 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 | `verso --prelayout` | `document::prelayout::Runner` (child process) | Runs at idle (`nice 19`, `IOPRIO_CLASS_IDLE`, `PR_SET_PDEATHSIG(SIGKILL)`) to pre-populate crengine's `.cr3` cache for up to 8 likely-next books. Killed before any interactive book open, followed by `verso_cre_cache_reload()`. Never writes Verso JSON data. |
 | `verso-library` | Shared via `Weak` in `Store` | Incremental EPUB, PDF, comic and Markdown scanning, metadata/cover extraction (short-lived MuPDF contexts for PDFs/comics, dropped before returning; upload checks and language detection do the same), tile thumbnails, `library.json`/`home.json`/`opened.json` rebuilds, folder hierarchy and Browse by’s metadata groups (`library/groups.rs`, in each snapshot; the screen builds only Status, from reading states), sleep pictures (prepared once each, so sleep never decodes a photo) and off-thread Home/Library warm-up. Pauses while reading or during Wi-Fi transfer. |
 | `verso-thumb` | `screens::books::Thumbnails` | Decodes cached cover PNGs (bounded cache: 6 MiB `Gray8`, 18 MiB `Color32`) and prefetches visible/nearby library pages and Home covers. |
-| `verso-dictionary` | `Store::dictionary_service` (`OnceLock`, lazy) | **Sole owner** of StarDict indexes/definitions, `dictionaries.json` writes, `.vwf` mmaps and Hunspell handles (with `malloc_trim(0)` on release). |
+| `verso-dictionary` | `Store::dictionary_service` (`OnceLock`, lazy) | **Sole owner** of StarDict indexes/definitions, `dictionaries.json` writes, `.vwf` mmaps, Hunspell handles (`malloc_trim(0)` on release), and swapping/removing downloaded packs. |
+| `verso-dict-download` | `dictionary::downloads` (`Store::dictionary_downloads`) | Fetches the signed `dictionaries/catalog.json`, downloads/resumes pack archives, checks SHA-256, unpacks to `.staging/<id>`, and hands off to `verso-dictionary` to swap in. |
 | `verso-annotations` | Per open `Reader` | Checks KOReader `.sdr` mtime before hashing, computes SHA-256 book fingerprint, loads/commits immutable annotation records + manifest, KOReader highlight import and Markdown export. |
 | `verso-position` | Per open `Reader` | Single ordered FIFO writing `books/<id>.json` (`Presented`, `Status`, `Language`, `Seen`), `reading-speed.json`, reading statistics (`stats/`) and syncing `home.json`/`opened.json`. |
 | `verso-navigation` | `Books` | Coalescing async writer for `library-navigation.json` and the library sort choice (`library_sort` in `settings.json`, serialized with other settings writers through `Store::update_settings`), queued after the frame presents, so FUSE fsyncs never stall UI turns. |
@@ -259,7 +260,9 @@ App-level files sit beside `data/` in `/mnt/us/verso/`: `installed.json`,
 `cache/` (crengine `.cr3` cache capped at 64 MiB, `fonts.list`, `prepared.json`),
 `running` (the launcher's session marker), `update/` (`state.json`, `staged/`,
 `previous/`, `trial`, `rollback.json`, `seen-version`, `journal-*`), `reports/`, `ssh/`, `bin/`,
-`tools/`, `fonts/` and `wordforms/`. The user's pictures are in `sleep/`; their
+`tools/`, `fonts/`, `wordforms/` and `dictionaries/` (installed dictionary packs,
+`installed.json`, cached `catalog.json`, `.download/`, `.staging/`). The user's
+pictures are in `sleep/`; their
 prepared copies, and the last one shown in order, in `cache/sleep/`
 (`library/sleep.rs`).
 
@@ -286,6 +289,20 @@ prepared copies, and the last one shown in order, in `cache/sleep/`
 - **Font modules** install to `verso/fonts/<pack>/` (the only font subfolders
   scanned). They change crengine's font hash, so each book lays out again;
   the hash is part of the pre-layout key, so idle pre-layout redoes them.
+
+### Dictionary catalog and installer (`verso-update`, `dictionary/downloads.rs`, `verso-dict`)
+
+- **Catalog & key:** `dictionaries/catalog.json` sits on the same R2 bucket,
+  signed by `keys/catalog.pub` (`CATALOG_KEYS`, trusted comment
+  `verso-dictionaries <date>`). Release keys never verify the catalog and
+  `catalog.pub` never verifies app releases, so a leaked catalog key can't ship
+  code.
+- **Installer:** `verso-dict-download` checks battery (≥20% or charging) and
+  free space, holds keep-awake and Automatic Wi-Fi, resumes partial downloads in
+  `.download/`, verifies SHA-256 and unpacks to `.staging/<id>`. `verso-dictionary`
+  then closes any old version, swaps the folder in, calls `verso_dict::adopt`
+  to stamp the shipped `.vindex` with the local fingerprint and rename it into
+  `dictionary-cache/` (so the first lookup builds no index), and rescans.
 
 ### Release notes (`verso-update`, `update/whats_new.rs`)
 

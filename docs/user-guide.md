@@ -336,12 +336,17 @@ text, HTML, XDXF or Pango formatting.
 
 ### Installing dictionaries
 
-Put unpacked StarDict folders in `/mnt/us/verso/data/dictionaries/`, or upload
-`.zip`, `.tar.gz`, `.tar.bz2` or loose files in the Wi-Fi transfer web app's
-**Dictionaries** tab. On the Kindle, Verso also includes
-`/mnt/us/koreader/data/dict`, so existing KOReader dictionaries work at once.
-Add or remove folders in **Settings → Dictionaries & translation →
-Dictionaries → Folders** and tap **Rescan** after copying files by USB.
+- **Get dictionaries** (**Settings → Dictionaries & translation → Get
+  dictionaries**, or **Manage dictionaries**): free packs (Wiktionary, WordNet,
+  Webster's 1913, Moby Thesaurus) sorted with your books' languages first and
+  searchable by English or native language name. Packs download in the
+  background (resuming if interrupted), unpack into the fixed **Downloads**
+  folder (`/mnt/us/verso/dictionaries/`), and are ready on first lookup.
+- **Your own StarDict files:** put unpacked folders in
+  `/mnt/us/verso/data/dictionaries/`, or upload `.zip`, `.tar.gz`, `.tar.bz2`
+  or loose files in the Wi-Fi transfer web app's **Dictionaries** tab. On the
+  Kindle, Verso also includes `/mnt/us/koreader/data/dict`. Add or remove
+  folders in **Dictionaries → Folders** and tap **Rescan** after copying by USB.
 
 ### Sets, languages and word forms
 
@@ -467,7 +472,10 @@ below 20% battery, unless charging).
 
 **Settings → Updates & downloads → Downloads** lists optional extras that
 updates then keep current: Russian word forms, serif fonts (Charis, Source
-Serif 4, EB Garamond) and Atkinson Hyperlegible.
+Serif 4, EB Garamond), Atkinson Hyperlegible, and **Scripts** fonts (Thai,
+Armenian, Georgian, Khmer, Myanmar, Ethiopic, Sinhala, Gurmukhi, Oriya; Arabic,
+Hebrew, Indic and CJK already use the Kindle's own fonts in the interface,
+lookup card and books).
 
 - Where a download helps, Verso offers it while it can be installed: **More
   fonts…** ends Text → Font, **Dictionaries** shows Russian word forms as
