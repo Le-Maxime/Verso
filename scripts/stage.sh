@@ -8,7 +8,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 STAGE=target/package/stage
-KINDLE=target/armv7-unknown-linux-musleabihf/release
+PROFILE=release
 SSH=target/kindle-ssh/bin
 CRE=third_party/crengine/cr3gui/data
 WF=assets/wordforms/opencorpora
@@ -77,6 +77,16 @@ if [ "${1:-}" = "--check-elf" ]; then
     check_kindle_elf "$@"
     exit 0
 fi
+
+if [ "${1:-}" = "--profile" ]; then
+    [ "$#" -eq 2 ] || { echo "usage: $0 [--profile PROFILE]" >&2; exit 2; }
+    PROFILE="$2"
+    shift 2
+elif [ "$#" -gt 0 ]; then
+    echo "usage: $0 [--profile PROFILE]" >&2
+    exit 2
+fi
+KINDLE="target/armv7-unknown-linux-musleabihf/$PROFILE"
 
 rm -rf "$STAGE"
 copy app "$KINDLE/verso"

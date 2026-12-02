@@ -3,8 +3,9 @@
 # launcher (just like KUAL does), and streams its log. Ctrl-C stops Verso and
 # returns the Kindle to its home screen.
 #
-#   scripts/deploy.sh                  build, copy, run
+#   scripts/deploy.sh                  build, copy, run (fast kindle-dev profile)
 #   scripts/deploy.sh --no-run         build and copy only
+#   scripts/deploy.sh --release        build with the full release profile (LTO)
 #   RUST_LOG=debug scripts/deploy.sh   more detailed log
 #
 # The SSH host defaults to `kindle` (an SSH config alias); override with VERSO_KINDLE_HOST.
@@ -18,25 +19,32 @@ DOCS=/mnt/us/documents
 PIDFILE=/tmp/verso-launcher.pid
 
 RUN=yes
-case "${1:-}" in
-    --no-run) RUN=no ;;
-    "") ;;
-    *) echo "usage: $0 [--no-run]" >&2; exit 2 ;;
-esac
+PROFILE=kindle-dev
+for arg in "$@"; do
+    case "$arg" in
+        --no-run) RUN=no ;;
+        --release) PROFILE=release ;;
+        *) echo "usage: $0 [--no-run] [--release]" >&2; exit 2 ;;
+    esac
+done
 
 cd "$ROOT"
-echo "==> building"
-cargo kindle-build
+echo "==> building ($PROFILE)"
+if [ "$PROFILE" = release ]; then
+    cargo kindle-build
+else
+    cargo kindle-dev
+fi
 scripts/build-ssh.sh
 scripts/build-wordforms.sh
-cargo build --release --quiet -p verso-update --bin verso-release
+cargo build --quiet -p verso-update --bin verso-release
 # The same component folders a release is made from, and
 # the installed.json that describes them, marked as a development install.
-scripts/stage.sh
+scripts/stage.sh --profile "$PROFILE"
 STAGE=target/package/stage
 VERSION="$(cargo pkgid -p verso | sed 's/.*[#@]//')"
 INSTALLED=target/package/installed-dev.json
-HASHES="$(target/release/verso-release installed --components dist/components.json --stage "$STAGE" \
+HASHES="$(target/debug/verso-release installed --components dist/components.json --stage "$STAGE" \
     --version "$VERSION" --dev --out "$INSTALLED")"
 hash_of() { awk -v id="$1" '$1 == id { print $2 }' <<<"$HASHES"; }
 

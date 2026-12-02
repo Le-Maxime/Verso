@@ -8,6 +8,8 @@ rustflags = ["-C", "target-cpu=cortex-a9", "-C", "target-feature=+crt-static"]
 # Shortcuts:
 #   cargo sim           -> run the desktop simulator
 #   cargo kindle-build  -> release build for the Kindle (needs zig + cargo-zigbuild)
+#   cargo kindle-dev    -> fast Kindle build for scripts/deploy.sh (parallel, no LTO)
 [alias]
 sim = "run -p verso"
 kindle-build = "zigbuild -p verso -p verso-mdns -p verso-titlebar --release --no-default-features --features verso/kindle --target armv7-unknown-linux-musleabihf"
+kindle-dev = "zigbuild -p verso -p verso-mdns -p verso-titlebar --profile kindle-dev --no-default-features --features verso/kindle --target armv7-unknown-linux-musleabihf"

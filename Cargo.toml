@@ -56,3 +56,13 @@ opt-level = 3
 # Keep image/text math fast even in debug builds of the simulator.
 [profile.dev.package."*"]
 opt-level = 2
+
+# Fast Kindle builds for scripts/deploy.sh: parallel codegen, incremental
+# compilation, and no LTO, while keeping dependencies optimized and the binary
+# stripped. Releases (scripts/package.sh) still use [profile.release].
+[profile.kindle-dev]
+inherits = "release"
+opt-level = 2
+lto = "off"
+codegen-units = 16
+incremental = true
