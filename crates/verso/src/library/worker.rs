@@ -1154,6 +1154,20 @@ impl Drop for WorkerInner {
     }
 }
 
+/// Marks the worker stopped when its thread ends, even by a panic, so
+/// `current` and `apply_sync` (Wi-Fi transfer's handler threads) stop
+/// waiting for a thread that's gone.
+struct StopOnExit(Arc<SyncState>);
+
+impl Drop for StopOnExit {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.stop = true;
+        self.0.wake.notify_all();
+        self.0.applied.notify_all();
+    }
+}
+
 /// Pauses background cover and fingerprint work while held (for example while
 /// Wi-Fi transfer is open); dropping resumes it and wakes the worker so covers
 /// for newly added books are generated without a scan pass.
@@ -1182,9 +1196,11 @@ impl Worker {
             applied: Condvar::new(),
         });
         let channel = Channel { shared: shared.clone(), waker, waited: Default::default() };
+        let exit = StopOnExit(shared.clone());
         let join = std::thread::Builder::new()
             .name("verso-library".into())
             .spawn(move || {
+                let _exit = exit;
                 let startup = Instant::now();
                 let index = store.library();
                 Background {
@@ -1573,6 +1589,7 @@ fn enumerate(
                 enumerate(&item.path(), cancelled, files, uncertain, empty_folders, errors)
             }
             Ok(kind) if kind.is_file() && super::format::BookFormat::is_book(&item.path()) => files.push(item.path()),
+            // Symlinks too: the library never follows them (see `discovery`).
             Ok(_) => {}
             Err(e) => {
                 uncertain.push(item.path());

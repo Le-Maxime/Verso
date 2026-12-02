@@ -1,4 +1,5 @@
-//! Local folder operations. Symlinks are counted as files and never traversed.
+//! Local folder operations. Symlinks are counted as other files and never
+//! traversed (the library scan skips them, as `discovery` does).
 use super::LibraryIndex;
 use crate::store::Store;
 use anyhow::{Context, Result, bail, ensure};
@@ -22,13 +23,18 @@ pub fn check_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn validate_name(parent: &Path, name: &str) -> Result<PathBuf> {
+/// A folder name the library's folder actions accept, trimmed.
+fn folder_name(name: &str) -> Result<&str> {
     let name = name.trim();
     ensure!(!name.is_empty(), "Enter a folder name");
     ensure!(!name.starts_with('.'), "Names cannot begin with a dot");
     check_name(name)?;
     ensure!(!name.ends_with(".sdr"), "Names ending in .sdr are reserved for reading data");
-    let target = parent.join(name);
+    Ok(name)
+}
+
+pub fn validate_name(parent: &Path, name: &str) -> Result<PathBuf> {
+    let target = parent.join(folder_name(name)?);
     match std::fs::symlink_metadata(&target) {
         Ok(_) => bail!("That name is already taken"),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -55,14 +61,42 @@ pub fn rename_folder(path: &Path, name: &str) -> Result<PathBuf> {
     if path.file_name().is_some_and(|old| old == name.trim()) {
         return Ok(path.to_owned());
     }
-    let target = validate_name(parent, name)?;
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) => ensure!(meta.is_dir(), "This is no longer a folder"),
+    let name = folder_name(name)?;
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => bail!(GONE),
         Err(e) => return Err(e).context("Couldn't rename folder"),
+    };
+    ensure!(meta.is_dir(), "This is no longer a folder");
+    let target = parent.join(name);
+    if same_entry(&meta, &target) {
+        // Only the case changes, on case-insensitive storage (the Kindle's
+        // FAT): the new name finds this folder, and renaming straight to it
+        // leaves the name as it was. Go through a free name in between.
+        let between = parent.join(format!("{name}.renaming"));
+        ensure!(std::fs::symlink_metadata(&between).is_err(), "That name is already taken");
+        std::fs::rename(path, &between).context("Couldn't rename folder")?;
+        if let Err(e) = std::fs::rename(&between, &target) {
+            let _ = std::fs::rename(&between, path);
+            return Err(e).context("Couldn't rename folder");
+        }
+        return Ok(target);
     }
+    let target = validate_name(parent, name)?;
     std::fs::rename(path, &target).context("Couldn't rename folder")?;
     Ok(target)
+}
+
+/// `target` names the entry `meta` describes: a case-only change of its
+/// name on case-insensitive storage.
+#[cfg(unix)]
+fn same_entry(meta: &std::fs::Metadata, target: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(target).is_ok_and(|t| (t.dev(), t.ino()) == (meta.dev(), meta.ino()))
+}
+#[cfg(not(unix))]
+fn same_entry(_meta: &std::fs::Metadata, _target: &Path) -> bool {
+    false
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]

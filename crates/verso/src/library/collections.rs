@@ -48,12 +48,22 @@ impl Navigation {
         }
         self.folder.as_ref().map_or(self.home_page, |p| self.folder_pages.get(p).copied().unwrap_or(0))
     }
+    /// Page 0 is the default and isn't kept, or every place ever opened
+    /// would stay in `library-navigation.json`.
     pub fn set_page(&mut self, page: usize) {
         if self.browse != Browse::Folders {
-            self.group_pages.insert(self.group_place(), page);
+            let place = self.group_place();
+            if page == 0 {
+                self.group_pages.remove(&place);
+            } else {
+                self.group_pages.insert(place, page);
+            }
             return;
         }
         match &self.folder {
+            Some(path) if page == 0 => {
+                self.folder_pages.remove(path);
+            }
             Some(path) => {
                 self.folder_pages.insert(path.clone(), page);
             }
@@ -424,6 +434,9 @@ mod folder_action_tests {
         nav.set_page(3);
         nav.group = Some(String::new()); // Unknown author: not the top.
         assert_eq!(nav.page(), 0);
+        nav.set_page(1);
+        nav.set_page(0);
+        assert!(!nav.group_pages.contains_key(&nav.group_place()), "the default page isn't kept");
         nav.set_page(1);
         nav.group = None;
         assert_eq!(nav.page(), 3);
