@@ -80,7 +80,8 @@ impl Writer {
                             Command::Stop => stop = true,
                         }
                     }
-                    if !flushes.is_empty() {
+                    // Closing retries a failed write like a flush: there's no later one.
+                    if !flushes.is_empty() || stop {
                         if newest_nav.is_none() {
                             newest_nav = failed_nav.take();
                         }
@@ -332,6 +333,28 @@ mod tests {
         assert_eq!(*nav_seen.lock().unwrap(), vec![2], "succeeded navigation is not retried");
         assert_eq!(*sort_seen.lock().unwrap(), vec![Sort::Author, Sort::Author, Sort::Author]);
         assert_eq!(writer.errors().count(), 0);
+        drop(writer);
+
+        // Closing retries a failed snapshot too.
+        let nav_seen = Arc::new(Mutex::new(Vec::new()));
+        let nav_saved = nav_seen.clone();
+        let (wake, wakes) = mpsc::channel();
+        let writer = Writer::start(
+            Waker::new(move || {
+                let _ = wake.send(());
+            }),
+            move |n| {
+                let mut seen = nav_saved.lock().unwrap();
+                seen.push(n.page());
+                anyhow::ensure!(seen.len() > 1, "disk full");
+                Ok(())
+            },
+            |_| Ok((0, 1)),
+        );
+        writer.save(at(4)).unwrap();
+        wakes.recv().unwrap();
+        drop(writer);
+        assert_eq!(*nav_seen.lock().unwrap(), vec![4, 4]);
     }
     #[test]
     fn flush_makes_the_newest_snapshot_durable_on_disk() -> Result<()> {

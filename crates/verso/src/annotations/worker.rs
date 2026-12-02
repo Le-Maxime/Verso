@@ -158,7 +158,10 @@ impl Worker {
 }
 impl Drop for Worker {
     fn drop(&mut self) {
-        let _ = self.flush();
+        // Nothing is left to show it to: the last retry of a failed save.
+        if let Err(e) = self.flush() {
+            log::error!("saving highlights on close: {e:#}");
+        }
         let _ = self.tx.send(Command::Stop);
         if let Some(j) = self.join.take() {
             let _ = j.join();
