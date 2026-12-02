@@ -5,25 +5,27 @@
 //! vdict-build --packs packs.toml --list
 //! ```
 //!
-//! Packs built together share their source and one pass over it. `--input`
-//! reads gzip when the name ends in `.gz`, and `-` (the default) reads
-//! stdin. `--list` prints `id<TAB>format<TAB>source<TAB>url` per pack.
+//! Packs built together share their source and one pass over it (Wiktextract
+//! only; other sources build one pack at a time). `--input` reads gzip when
+//! the name ends in `.gz`, and `-` (the default) reads stdin; for GCIDE it is
+//! the unpacked release folder. `--list` prints `id<TAB>format<TAB>source<TAB>url` per pack.
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     fs::File,
     io::{self, BufRead, BufReader},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Instant,
 };
 use verso_dict::build::{
     catalog::Catalog,
+    gcide,
     kaikki::{self, Filter},
-    pack,
+    moby, pack, wordnet,
     writer::CHUNK,
 };
 
 const USAGE: &str =
-    "usage: vdict-build --packs PACKS.toml --id ID [--id ID…] [--input FILE|-] --out DIR [--chunk BYTES]
+    "usage: vdict-build --packs PACKS.toml --id ID [--id ID…] [--input FILE|DIR|-] --out DIR [--chunk BYTES]
        vdict-build --packs PACKS.toml --list";
 
 fn main() {
@@ -69,23 +71,33 @@ fn run() -> Result<()> {
     let specs = ids.iter().map(|id| catalog.pack(id)).collect::<Result<Vec<_>>>()?;
     let url = catalog.url(specs[0]);
     ensure!(specs.iter().all(|p| catalog.url(p) == url), "packs built together must share one source");
-    let format = &catalog.source(specs[0]).format;
-    ensure!(format == "kaikki", "no converter for {format:?} sources yet");
+    let format = catalog.source(specs[0]).format.as_str();
+    ensure!(format == "kaikki" || specs.len() == 1, "build {format} packs one at a time");
 
     let started = Instant::now();
-    let reader: Box<dyn BufRead> = if input == "-" {
-        Box::new(io::stdin().lock())
-    } else {
-        let file = File::open(&input).with_context(|| format!("opening {input}"))?;
-        if input.ends_with(".gz") {
-            Box::new(BufReader::with_capacity(1 << 20, flate2::read::MultiGzDecoder::new(file)))
+    let open = || -> Result<Box<dyn BufRead>> {
+        Ok(if input == "-" {
+            Box::new(io::stdin().lock())
         } else {
-            Box::new(BufReader::with_capacity(1 << 20, file))
-        }
+            let file = File::open(&input).with_context(|| format!("opening {input}"))?;
+            if input.ends_with(".gz") {
+                Box::new(BufReader::with_capacity(1 << 20, flate2::read::MultiGzDecoder::new(file)))
+            } else {
+                Box::new(BufReader::with_capacity(1 << 20, file))
+            }
+        })
     };
-    let filters: Vec<Filter> =
-        specs.iter().map(|p| Filter { lang: p.lang.clone(), compact: p.variant == "compact" }).collect();
-    let dictionaries = kaikki::read(reader, &filters)?;
+    let dictionaries = match format {
+        "kaikki" => {
+            let filters: Vec<Filter> =
+                specs.iter().map(|p| Filter { lang: p.lang.clone(), compact: p.variant == "compact" }).collect();
+            kaikki::read(open()?, &filters)?
+        }
+        "wordnet" => vec![wordnet::read(open()?)?],
+        "moby" => vec![moby::read(open()?)?],
+        "gcide" => vec![gcide::read(Path::new(&input))?],
+        other => bail!("no converter for {other:?} sources"),
+    };
     println!("Read {input} in {:.1} s", started.elapsed().as_secs_f64());
     std::fs::create_dir_all(&out)?;
     for (spec, dict) in specs.into_iter().zip(dictionaries) {

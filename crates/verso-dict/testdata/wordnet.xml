@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<LexicalResource xmlns:dc="https://globalwordnet.github.io/schemas/dc/">
+  <Lexicon id="test" label="Test" language="en" email="test@example.org" license="https://creativecommons.org/licenses/by/4.0" version="1">
+    <LexicalEntry id="test-run-v">
+      <Lemma writtenForm="run" partOfSpeech="v">
+        <Pronunciation variety="GB">rʌn</Pronunciation>
+        <Pronunciation variety="US">ɹʌn</Pronunciation>
+        <Pronunciation variety="US">ɹʌn</Pronunciation>
+      </Lemma>
+      <Form writtenForm="ran"/>
+      <Form writtenForm="Run"/>
+      <Sense id="test-run-v-1" synset="test-2-v"/>
+    </LexicalEntry>
+    <LexicalEntry id="test-run-n">
+      <Lemma writtenForm="run" partOfSpeech="n"/>
+      <Sense id="test-run-n-1" synset="test-1-n"/>
+      <Sense id="test-run-n-2" synset="test-missing-n"/>
+    </LexicalEntry>
+    <LexicalEntry id="test-scamper-v">
+      <Lemma writtenForm="scamper" partOfSpeech="v"/>
+      <Sense id="test-scamper-v-1" synset="test-2-v"/>
+    </LexicalEntry>
+    <Synset id="test-1-n" members="test-run-n" partOfSpeech="n">
+      <Definition>a point scored in cricket &amp; baseball</Definition>
+      <Example>three runs</Example>
+    </Synset>
+    <Synset id="test-2-v" members="test-run-v test-scamper-v" partOfSpeech="v">
+      <Definition>move fast
+        on one&apos;s feet</Definition>
+      <ILIDefinition>not shown</ILIDefinition>
+      <SynsetRelation relType="hypernym" target="test-1-n"/>
+      <Example dc:source="Someone">don&#39;t run</Example>
+    </Synset>
+  </Lexicon>
+</LexicalResource>

@@ -22,11 +22,19 @@ pub struct Licence {
     pub url: String,
     /// The terms that go into `LICENSE.txt` after the attribution.
     pub notice: String,
+    /// A file, relative to packs.toml, whose text ends `LICENSE.txt`: the
+    /// licence in full, for licences that ask for a copy.
+    pub file: Option<String>,
+    /// The file's text, read with the catalog.
+    #[serde(skip)]
+    pub text: Option<String>,
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Source {
-    /// The converter: `kaikki` (Wiktextract JSONL) for now.
+    /// The converter: `kaikki` (Wiktextract JSONL), `wordnet` (WN-LMF
+    /// XML), `gcide` (the unpacked GCIDE folder) or `moby` (Moby
+    /// Thesaurus text).
     pub format: String,
     /// Where `scripts/build-dictionaries.sh` downloads it.
     pub url: String,
@@ -54,6 +62,9 @@ pub struct Pack {
     /// Keep only entries with this Wiktextract `lang_code`.
     pub lang: Option<String>,
 }
+/// The converters `vdict-build` has.
+pub const FORMATS: [&str; 4] = ["kaikki", "wordnet", "gcide", "moby"];
+
 fn dictionary() -> String {
     "dictionary".into()
 }
@@ -71,20 +82,33 @@ pub fn safe_id(id: &str) -> bool {
 impl Catalog {
     pub fn read(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        let catalog: Self = toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+        let mut catalog: Self = toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+        let dir = path.parent().unwrap_or(Path::new("."));
+        for licence in catalog.licences.values_mut() {
+            if let Some(file) = &licence.file {
+                let path = dir.join(file);
+                licence.text =
+                    Some(std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?);
+            }
+        }
         catalog.check().with_context(|| format!("checking {}", path.display()))?;
         Ok(catalog)
     }
     fn check(&self) -> Result<()> {
         for (id, source) in &self.sources {
             ensure!(self.licences.contains_key(&source.licence), "source {id}: unknown licence {:?}", source.licence);
+            ensure!(FORMATS.contains(&source.format.as_str()), "source {id}: unknown format {:?}", source.format);
         }
         let mut seen = std::collections::BTreeSet::new();
         for pack in &self.packs {
             let id = &pack.id;
             ensure!(safe_id(id), "pack id {id:?} must be lowercase letters, digits and hyphens");
             ensure!(seen.insert(id), "pack {id} is listed twice");
-            ensure!(self.sources.contains_key(&pack.source), "pack {id}: unknown source {:?}", pack.source);
+            let source = self
+                .sources
+                .get(&pack.source)
+                .with_context(|| format!("pack {id}: unknown source {:?}", pack.source))?;
+            ensure!(pack.lang.is_none() || source.format == "kaikki", "pack {id}: only kaikki sources filter by lang");
             ensure!(matches!(pack.kind.as_str(), "dictionary" | "thesaurus"), "pack {id}: unknown kind");
             ensure!(matches!(pack.variant.as_str(), "full" | "compact"), "pack {id}: unknown variant");
             for code in [&pack.from, &pack.to] {

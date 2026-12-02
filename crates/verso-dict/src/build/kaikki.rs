@@ -1,20 +1,13 @@
 //! Wiktextract JSONL (kaikki.org) into articles and `.syn` forms.
 //!
-//! One article per headword, its entries in source order:
-//!
-//! ```text
-//! noun /ɹʌn/                       part of speech muted, IPA
-//! 1. (intransitive) To move fast.  numbered senses, labels muted
-//!     He ran home.                 examples muted and indented (full only)
-//!     a. A subsense.               lettered, indented
-//! Etymology: From Old English …    once per etymology, muted (full only)
-//! ```
-//!
-//! The headword itself isn't repeated: the lookup card shows the index word
-//! above each article. Entries whose senses are all "form of" or
+//! One article per headword, its entries in source order, laid out by
+//! [`article`](super::article). Entries whose senses are all "form of" or
 //! "alternative form of" another headword become `.syn` forms of it rather
 //! than articles, as do the inflected forms a lemma lists.
-use super::Dictionary;
+use super::{
+    Dictionary, MAX_WORD,
+    article::{Gloss, Part, render},
+};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::{
@@ -23,13 +16,8 @@ use std::{
 };
 use verso_wordforms::fold;
 
-/// StarDict's headword limit.
-const MAX_WORD: usize = 255;
 /// Examples shown per sense in a full pack; quotations are left out.
 const MAX_EXAMPLES: usize = 2;
-/// Entries stop being added to an article past this many bytes, well under
-/// the reader's 1 MiB definition limit.
-const MAX_ARTICLE: usize = 256 * 1024;
 
 #[derive(Deserialize)]
 struct Line {
@@ -85,24 +73,6 @@ struct Form {
     form: String,
     #[serde(default)]
     tags: Vec<String>,
-}
-
-/// One entry (a part of speech) as the article needs it.
-struct Part {
-    pos: String,
-    ipa: Option<String>,
-    senses: Vec<Gloss>,
-    etymology: String,
-}
-struct Gloss {
-    /// The glosses of the senses this one is under, outermost first.
-    parents: Vec<String>,
-    /// The gloss with its labels, such as `(intransitive) To move fast.`.
-    text: String,
-    /// The gloss alone, as its subsenses list it among their parents.
-    plain: String,
-    /// Example and its translation.
-    examples: Vec<(String, Option<String>)>,
 }
 
 /// What one pack keeps of the input.
@@ -171,7 +141,7 @@ fn part(entry: &Line, compact: bool) -> Option<Part> {
                     .collect()
             };
             let parents = sense.glosses[..sense.glosses.len() - 1].iter().map(|g| g.trim().to_owned()).collect();
-            Some(Gloss { parents, text, plain: gloss.to_owned(), examples })
+            Some(Gloss { parents, text, plain: gloss.to_owned(), examples, synonyms: Vec::new() })
         })
         .collect();
     if senses.is_empty() {
@@ -244,129 +214,4 @@ impl Collector {
         let articles = self.articles.iter().map(|(word, parts)| (word.clone(), render(parts, compact))).collect();
         Dictionary { articles, synonyms }
     }
-}
-
-fn escape(text: &str, out: &mut String) {
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '\n' | '\r' | '\t' => out.push(' '),
-            c => out.push(c),
-        }
-    }
-}
-/// A gloss with its leading "(label)" muted.
-fn gloss(text: &str, out: &mut String) {
-    if text.starts_with('(') {
-        let mut depth = 0;
-        for (i, c) in text.char_indices() {
-            match c {
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                _ => {}
-            }
-            if depth == 0 {
-                out.push_str("<small>");
-                escape(&text[..=i], out);
-                out.push_str("</small>");
-                escape(&text[i + 1..], out);
-                return;
-            }
-        }
-    }
-    escape(text, out);
-}
-fn pos_name(pos: &str) -> &str {
-    match pos {
-        "adj" => "adjective",
-        "adv" => "adverb",
-        "name" => "proper noun",
-        "prep" => "preposition",
-        "postp" => "postposition",
-        "conj" => "conjunction",
-        "intj" => "interjection",
-        "pron" => "pronoun",
-        "num" => "numeral",
-        "det" => "determiner",
-        "abbrev" => "abbreviation",
-        "art" => "article",
-        "prep_phrase" => "prepositional phrase",
-        other => other,
-    }
-}
-fn letter(n: usize) -> String {
-    if n <= 26 { char::from(b'a' + (n - 1) as u8).to_string() } else { n.to_string() }
-}
-fn examples(examples: &[(String, Option<String>)], out: &mut String) {
-    for (text, translation) in examples {
-        out.push_str("<blockquote><small><i>");
-        escape(text, out);
-        out.push_str("</i>");
-        if let Some(translation) = translation {
-            out.push_str(" — ");
-            escape(translation, out);
-        }
-        out.push_str("</small></blockquote>");
-    }
-}
-fn render(parts: &[Part], compact: bool) -> String {
-    let mut out = String::new();
-    for (i, part) in parts.iter().enumerate() {
-        if out.len() > MAX_ARTICLE {
-            break;
-        }
-        if i > 0 {
-            out.push_str("<br>");
-        }
-        out.push_str("<p><small><i>");
-        escape(pos_name(&part.pos), &mut out);
-        out.push_str("</i></small>");
-        if let Some(ipa) = &part.ipa {
-            out.push(' ');
-            escape(ipa, &mut out);
-        }
-        out.push_str("</p>");
-        let (mut number, mut sub) = (0, 0);
-        let mut parent: Option<&str> = None;
-        for sense in &part.senses {
-            let top = sense.parents.first().map(String::as_str);
-            if let Some(top) = top
-                && parent != Some(top)
-            {
-                // A subsense whose parent has no entry of its own.
-                number += 1;
-                sub = 0;
-                parent = Some(top);
-                out.push_str(&format!("<p><b>{number}.</b> "));
-                gloss(top, &mut out);
-                out.push_str("</p>");
-            }
-            if top.is_none() {
-                number += 1;
-                sub = 0;
-                out.push_str(&format!("<p><b>{number}.</b> "));
-                gloss(&sense.text, &mut out);
-                out.push_str("</p>");
-                examples(&sense.examples, &mut out);
-                // Its subsenses repeat its plain gloss as their first parent.
-                parent = Some(&sense.plain);
-            } else {
-                sub += 1;
-                out.push_str(&format!("<blockquote><p><b>{}.</b> ", letter(sub)));
-                gloss(&sense.text, &mut out);
-                out.push_str("</p>");
-                examples(&sense.examples, &mut out);
-                out.push_str("</blockquote>");
-            }
-        }
-        let last_of_etymology = parts.get(i + 1).is_none_or(|next| next.etymology != part.etymology);
-        if !compact && !part.etymology.is_empty() && last_of_etymology {
-            out.push_str("<br><p><small>Etymology: ");
-            escape(&part.etymology, &mut out);
-            out.push_str("</small></p>");
-        }
-    }
-    out
 }

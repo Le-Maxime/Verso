@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds dictionary packs from dist/dictionaries/packs.toml with the host's
 # vdict-build: downloads each source once (kept under target/), then builds
-# every requested pack of that source in one pass over it.
+# every requested pack of that source (Wiktextract packs in one pass over it).
 #
 # Output: target/dictionaries/<id>-<hash>.tar.gz, <id>.json (its catalog
 # entry) and <id>/ (the unpacked files). Skips a source whose download, the
@@ -57,10 +57,6 @@ for source in $(cut -f3 <<<"$LIST" | sort -u); do
     format="$(head -n1 <<<"$rows" | cut -f2)"
     url="$(head -n1 <<<"$rows" | cut -f4)"
     ids=($(cut -f1 <<<"$rows"))
-    if [ "$format" != kaikki ]; then
-        echo "==> skipping ${ids[*]}: no converter for $format sources yet"
-        continue
-    fi
     file="$SOURCES/$source-$(basename "$url")"
     if [ "$REFRESH" = 1 ] || [ ! -f "$file" ]; then
         echo "==> downloading $url"
@@ -76,8 +72,23 @@ for source in $(cut -f3 <<<"$LIST" | sort -u); do
     fi
     echo "==> building ${ids[*]} from $file"
     rm -f "$stamp_file"
-    args=()
-    for id in "${ids[@]}"; do args+=(--id "$id"); done
-    "$BUILDER" --packs "$PACKS" "${args[@]}" --input "$file" --out "$OUT"
+    input="$file"
+    if [ "$format" = gcide ]; then
+        # A release tarball: the builder reads its unpacked CIDE.* files.
+        input="$SOURCES/$source"
+        rm -rf "$input"
+        mkdir -p "$input"
+        tar -xJf "$file" -C "$input" --strip-components=1
+    fi
+    if [ "$format" = kaikki ]; then
+        args=()
+        for id in "${ids[@]}"; do args+=(--id "$id"); done
+        "$BUILDER" --packs "$PACKS" "${args[@]}" --input "$input" --out "$OUT"
+    else
+        # Other converters build one pack per pass.
+        for id in "${ids[@]}"; do
+            "$BUILDER" --packs "$PACKS" --id "$id" --input "$input" --out "$OUT"
+        done
+    fi
     echo "$stamp" >"$stamp_file"
 done

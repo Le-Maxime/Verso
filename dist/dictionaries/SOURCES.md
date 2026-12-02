@@ -27,6 +27,39 @@ packs also leave out examples and etymology. Inflected forms a lemma lists,
 and entries that are only "form of" another headword, become StarDict
 synonyms, so looking up a form finds its lemma.
 
+## Open English WordNet (CC BY 4.0)
+
+[Open English WordNet](https://en-word.net/) 2025, by John P. McCrae and its
+contributors, based on Princeton WordNet 3.0. Download:
+<https://github.com/globalwordnet/english-wordnet/releases> (`english-wordnet-2025.xml.gz`,
+WN-LMF XML). Pack: English (WordNet).
+
+Each written form becomes one article: its parts of speech (noun, verb,
+adjective, adverb), pronunciations, and its senses with their definitions,
+the synset's other words as synonyms, and up to three examples. The irregular
+forms WordNet lists become StarDict synonyms.
+
+## GCIDE (GPL 3.0 or later)
+
+[GCIDE](https://gcide.gnu.org.ua/) 0.54, the GNU Collaborative International
+Dictionary of English: Webster's Revised Unabridged Dictionary (1913) with
+later additions. Download: <https://ftp.gnu.org/gnu/gcide/> (`gcide-0.54.tar.xz`;
+the builder reads the unpacked `CIDE.A`…`CIDE.Z`). Pack: English (classic,
+Webster's 1913). Its `LICENSE.txt` carries the GPL in full.
+
+Each headword becomes one article, its entries in source order:
+pronunciation in Webster's respelling, part of speech, etymology (Greek
+restored from GCIDE's transliteration), senses, quotations with their
+authors, notes and collocations. Headword lines and source notes such as
+`[1913 Webster]` are left out. Inflections, derived words and other
+spellings become StarDict synonyms.
+
+## Moby Thesaurus (public domain)
+
+Grady Ward's Moby Thesaurus, from [Project Gutenberg](https://www.gutenberg.org/ebooks/3202)
+(`mthesaur.txt`). Pack: English thesaurus (Moby). Each root word becomes
+an article listing its synonyms and related words.
+
 ## Rebuilding
 
 ```sh
@@ -34,7 +67,8 @@ scripts/build-dictionaries.sh                   # every pack
 scripts/build-dictionaries.sh de-en-wiktionary  # some packs
 ```
 
-The script downloads each source into `target/dictionaries/sources/` and
+The script downloads each source into `target/dictionaries/sources/` (and
+unpacks GCIDE there) and
 writes `target/dictionaries/<id>-<hash>.tar.gz`, its catalog entry
 `<id>.json` and the unpacked files in `<id>/`. Or run the builder on a
 source you already have:
@@ -43,6 +77,9 @@ source you already have:
 cargo run --release -p verso-dict --bin vdict-build -- \
     --packs dist/dictionaries/packs.toml --id en-wiktionary --input raw-wiktextract-data.jsonl.gz --out out
 ```
+
+`--input` is the downloaded file, except for GCIDE: its unpacked folder.
+Packs of other sources than Wiktionary build one at a time.
 
 Builds are deterministic: the same source and builder give the same bytes.
 A pack's version is a hash of its content, so a rebuild that changes nothing

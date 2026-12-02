@@ -56,7 +56,7 @@ fn licence_text(catalog: &Catalog, pack: &Pack) -> String {
     let source = catalog.source(pack);
     let licence = catalog.licence(pack);
     let left_out = if pack.variant == "compact" { "examples, etymologies and " } else { "" };
-    format!(
+    let mut text = format!(
         "{name}\n\n{attribution}\nOriginal work: {home}\nData: {url}\nLicence: {licence} <{licence_url}>\n\n{notice}\n\n\
          Changes: converted to StarDict for Verso with vdict-build, entries reformatted, and {left_out}\
          fields Verso doesn't show left out. How to rebuild this pack:\n{repo}/blob/master/dist/dictionaries/SOURCES.md\n",
@@ -68,7 +68,12 @@ fn licence_text(catalog: &Catalog, pack: &Pack) -> String {
         licence_url = licence.url,
         notice = licence.notice.trim(),
         repo = env!("CARGO_PKG_REPOSITORY"),
-    )
+    );
+    if let Some(full) = &licence.text {
+        text.push('\n');
+        text.push_str(full);
+    }
+    text
 }
 
 /// Writes the pack for `pack` from its converted dictionary into `out`.

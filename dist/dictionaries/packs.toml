@@ -5,7 +5,8 @@
 # order, enabled state and sets across updates: never rename one.
 #
 # Add a pack with a [[packs]] entry. `lang` keeps the Wiktextract entries
-# with that `lang_code`; `url` overrides the source's download.
+# with that `lang_code`; `url` overrides the source's download. A source's
+# `format` names its converter: kaikki, wordnet, gcide or moby.
 
 # The first app version that installs packs.
 min_app = "0.1.0-beta.21"
@@ -20,6 +21,57 @@ from it under the same licence (CC BY-SA 4.0 or a compatible one). Wiktionary
 text is also available under the GNU Free Documentation License. Full terms:
 https://creativecommons.org/licenses/by-sa/4.0/legalcode
 """
+
+[licences.cc-by-4]
+name = "CC BY 4.0"
+url = "https://creativecommons.org/licenses/by/4.0/"
+notice = """
+You may copy, share and adapt this dictionary, also commercially, if you
+credit the authors as above and say what you changed. Full terms:
+https://creativecommons.org/licenses/by/4.0/legalcode
+"""
+
+[licences.gpl-3]
+name = "GPL 3.0 or later"
+url = "https://www.gnu.org/licenses/gpl-3.0.html"
+file = "licences/GPL-3.0.txt"
+notice = """
+This dictionary is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option)
+any later version. It is distributed WITHOUT ANY WARRANTY. The source it was
+built from is at the address above, and how to rebuild it is below. The
+licence follows in full.
+"""
+
+[licences.public-domain]
+name = "Public domain"
+url = "https://creativecommons.org/publicdomain/mark/1.0/"
+notice = """
+Grady Ward placed the Moby Thesaurus in the public domain. You may use it
+for any purpose without asking.
+"""
+
+[sources.wordnet]
+format = "wordnet"
+url = "https://github.com/globalwordnet/english-wordnet/releases/download/2025-edition/english-wordnet-2025.xml.gz"
+licence = "cc-by-4"
+attribution = "From Open English WordNet 2025 by John P. McCrae and the Open English WordNet contributors, based on Princeton WordNet 3.0 (© 2006 Princeton University)."
+home = "https://en-word.net/"
+
+[sources.gcide]
+format = "gcide"
+url = "https://ftp.gnu.org/gnu/gcide/gcide-0.54.tar.xz"
+licence = "gpl-3"
+attribution = "From GCIDE 0.54, the GNU Collaborative International Dictionary of English, by Patrick J. Cassidy, Sergey Poznyakoff and its contributors: Webster's Revised Unabridged Dictionary (1913) with additions from WordNet and others."
+home = "https://gcide.gnu.org.ua/"
+
+[sources.moby]
+format = "moby"
+url = "https://gutenberg.pglaf.org/3/2/0/3202/files/mthesaur.txt"
+licence = "public-domain"
+attribution = "The Moby Thesaurus by Grady Ward, from Project Gutenberg."
+home = "https://www.gutenberg.org/ebooks/3202"
 
 [sources.wiktionary-en]
 format = "kaikki"
@@ -104,6 +156,31 @@ to = "en"
 variant = "compact"
 source = "wiktionary-en"
 lang = "en"
+
+[[packs]]
+id = "en-wordnet"
+name = "English (WordNet)"
+description = "English words with pronunciation, short definitions, synonyms and examples, from Open English WordNet."
+from = "en"
+to = "en"
+source = "wordnet"
+
+[[packs]]
+id = "en-gcide"
+name = "English (classic, Webster's 1913)"
+description = "Webster's 1913 dictionary with its quotations and etymologies, revised and extended as GCIDE."
+from = "en"
+to = "en"
+source = "gcide"
+
+[[packs]]
+id = "en-moby-thesaurus"
+name = "English thesaurus (Moby)"
+description = "Synonyms and related words for 30,000 English words, from the Moby Thesaurus."
+kind = "thesaurus"
+from = "en"
+to = "en"
+source = "moby"
 
 # Other languages explained in English
 

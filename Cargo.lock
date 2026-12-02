@@ -2666,12 +2666,14 @@ dependencies = [
  "anyhow",
  "flate2",
  "log",
+ "quick-xml",
  "serde",
  "serde_json",
  "sha2",
  "tar",
  "tempfile",
  "toml",
+ "unicode-normalization",
  "verso-wordforms",
 ]
 
