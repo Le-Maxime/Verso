@@ -1610,6 +1610,7 @@ impl Books {
             let next = crate::document::prelayout::next_in_folder(index, &path).cloned();
             self.reader.as_mut().unwrap().next_book(next);
         }
+        self.reader.as_mut().unwrap().saved_pdf_view(saved.pdf.clone());
         self.worker.send(Command::Open {
             generation: self.generation,
             path,
@@ -1618,7 +1619,7 @@ impl Books {
             page,
             position: saved.position,
             progress: saved.progress,
-            pdf: None,
+            pdf: saved.pdf,
         });
     }
     /// What a book opens with. Background pre-layout uses the same, so the

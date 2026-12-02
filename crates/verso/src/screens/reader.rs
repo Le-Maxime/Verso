@@ -26,6 +26,7 @@ use crate::screens::contents::{Contents, ContentsEvent};
 use crate::screens::dictionary::{Languages, Lookup, LookupEvent, SelectionAction, SelectionActions, Tab, Tabs};
 use crate::screens::downloads::ModuleSheet;
 use crate::screens::footnote::{Footnote, FootnoteEvent};
+use crate::screens::page_view::{PageViewEvent, PageViewSheet};
 use crate::screens::reader_menu::{MenuEvent, ReaderMenu};
 use crate::screens::text_sheet::{FontEvent, FontList, MoreFonts, TextEvent, TextSheet};
 use crate::screens::update::UpdateScreen;
@@ -66,6 +67,8 @@ pub struct Reader {
     target_part: usize,
     /// How the open PDF is shown; None for books.
     pdf: Option<PdfView>,
+    /// The PDF view in `books/<id>.json`, or queued for it.
+    saved_pdf: Option<PdfView>,
     cache: PageCache,
     shown: Option<Arc<Page>>,
     refresh: Refresh,
@@ -210,6 +213,7 @@ enum Overlay {
     None,
     Menu(Box<ReaderMenu>),
     Text(Box<TextSheet>),
+    PageView(Box<PageViewSheet>),
     Layout(Box<LayoutView>),
     Fonts(Box<FontList>),
     Contents(Box<Contents>),
@@ -264,6 +268,7 @@ impl Reader {
             target: 0,
             target_part: 0,
             pdf: None,
+            saved_pdf: None,
             cache,
             shown: None,
             refresh,
@@ -502,6 +507,14 @@ impl Reader {
                 self.toc = toc;
                 self.pages = pages.max(1);
                 self.pdf = pdf;
+                // The crop computed on first open, or a view the book thread
+                // corrected: saved in order with positions.
+                if let Some(view) = &self.pdf
+                    && self.saved_pdf.as_ref() != Some(view)
+                {
+                    self.saved_pdf = Some(view.clone());
+                    self.persistence.save_pdf_view(view.clone());
+                }
                 // Not lost progress: a KOReader position that doesn't fit.
                 if lost && generation == self.bars.opened && self.koreader.saved_from_koreader() {
                     cx.toast(koreader::LOST, None);
@@ -1564,10 +1577,28 @@ impl Reader {
             &self.metadata.title,
             self.target,
             self.pages,
+            self.pdf.is_some(),
         )));
     }
     fn text(&mut self, t: &Theme) {
         self.overlay = Overlay::Text(Box::new(TextSheet::new(t, self.screen, &self.settings.typography)));
+    }
+    /// A PDF's Page view sheet, in place of the text sheet.
+    fn page_view(&mut self, t: &Theme) {
+        let view = self.pdf.clone().unwrap_or_default();
+        self.overlay = Overlay::PageView(Box::new(PageViewSheet::new(t, self.screen, &view)));
+    }
+    /// The view saved for this book, which it opens in.
+    pub fn saved_pdf_view(&mut self, view: Option<PdfView>) {
+        self.saved_pdf = view;
+    }
+    /// The Page view sheet changed the PDF's view, crop or contrast: saved,
+    /// and the PDF laid out again at the same page, redrawn with `Full`.
+    fn pdf_changed(&mut self, view: PdfView) {
+        self.saved_pdf = Some(view.clone());
+        self.persistence.save_pdf_view(view.clone());
+        self.pdf = Some(view);
+        self.relayout();
     }
     /// Closes the Page layout screen, if open, and applies what it changed:
     /// one re-layout when margins or bars moved the text, otherwise only a
@@ -2105,6 +2136,7 @@ impl Reader {
                     Some(MenuEvent::Search) => self.open_search(None, cx),
                     Some(MenuEvent::Bookmark) => self.toggle_bookmark(false, true, cx),
                     Some(MenuEvent::Notes) => self.open_highlights(None, cx),
+                    Some(MenuEvent::Text) if self.pdf.is_some() => self.page_view(cx.theme),
                     Some(MenuEvent::Text) => self.text(cx.theme),
                     Some(MenuEvent::Layout) => {
                         self.overlay = Overlay::Layout(Box::new(LayoutView::new(
@@ -2157,6 +2189,19 @@ impl Reader {
                         )))
                     }
                     Some(TextEvent::Changed) => self.text_changed(&typography),
+                    None => {}
+                }
+            }
+            Overlay::PageView(sheet) => {
+                let before = sheet.visual_state();
+                let mut view = self.pdf.clone().unwrap_or_default();
+                let event = sheet.on_gesture(&g, &mut view);
+                if event.is_some() || sheet.visual_state() != before {
+                    cx.redraw();
+                }
+                match event {
+                    Some(PageViewEvent::Close) => self.overlay = Overlay::None,
+                    Some(PageViewEvent::Changed) => self.pdf_changed(view),
                     None => {}
                 }
             }
@@ -2552,6 +2597,7 @@ impl Screen for Reader {
                 menu.draw(cx, title, self.pages, percent, laid_out);
             }
             Overlay::Text(sheet) => sheet.draw(cx, &self.settings.typography),
+            Overlay::PageView(sheet) => sheet.draw(cx),
             Overlay::Layout(_) => {}
             Overlay::Fonts(fonts) => fonts.draw(cx),
             Overlay::Contents(contents) => contents.draw(cx),
@@ -2650,6 +2696,7 @@ impl Screen for Reader {
     fn deadline(&self) -> Option<Instant> {
         let step = match &self.overlay {
             Overlay::Text(s) => s.deadline(),
+            Overlay::PageView(s) => s.deadline(),
             Overlay::Layout(view) => view.deadline(),
             _ => None,
         };
@@ -2677,6 +2724,13 @@ impl Screen for Reader {
             && s.on_tick(cx.now, &mut self.settings.typography)
         {
             self.text_changed(&typography);
+            cx.redraw();
+        }
+        if let Overlay::PageView(s) = &mut self.overlay
+            && let Some(mut view) = self.pdf.clone()
+            && s.on_tick(cx.now, &mut view)
+        {
+            self.pdf_changed(view);
             cx.redraw();
         }
         if let Overlay::Layout(view) = &mut self.overlay
@@ -2711,6 +2765,7 @@ impl Screen for Reader {
                 typography: self.settings.typography.clone(),
                 page: self.settings.page_layout.clone(),
                 position: self.anchor.clone(),
+                pdf: self.pdf.clone(),
             });
             // Hit pages belong to a layout: re-run the query for the new one.
             self.search.refresh_after_layout(self.cache.generation, &self.worker);

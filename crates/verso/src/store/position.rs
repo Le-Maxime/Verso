@@ -5,7 +5,10 @@
 //! files wait until the queue is idle, after the barrier's acknowledgement.
 use super::{BookState, Store};
 use crate::stats::{Sitting, Title, store::Finish, store::Recorder};
-use crate::{document::Position, library::language::DetectedLanguage, platform::Waker, reader::speed::ReadingSpeed};
+use crate::{
+    document::Position, document::pdf::PdfView, library::language::DetectedLanguage, platform::Waker,
+    reader::speed::ReadingSpeed,
+};
 use anyhow::{Context, Result};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
@@ -47,6 +50,8 @@ enum Command {
     Stats(Vec<Sitting>),
     /// The book's name for the statistics.
     Title(Title),
+    /// A PDF's view, crop and contrast, in order with positions.
+    PdfView(PdfView),
     Flush(mpsc::Sender<Result<()>>),
     Stop,
 }
@@ -71,6 +76,9 @@ trait Backend: Send + 'static {
     fn title(&mut self, _title: Title) {}
     /// Nothing is queued: deferred, derived writes may run.
     fn idle(&mut self) {}
+    fn pdf_view(&mut self, _view: &PdfView) -> Result<()> {
+        Ok(())
+    }
 }
 struct StoreBackend {
     store: Store,
@@ -152,6 +160,13 @@ impl Backend for StoreBackend {
     fn seen(&mut self, seen: &crate::koreader::Seen) -> Result<()> {
         let (mut state, generation) = self.take_state()?;
         state.koreader_seen = Some(seen.clone());
+        self.store.save_book_record(&self.id, &state)?;
+        self.cached = Some((state, generation));
+        Ok(())
+    }
+    fn pdf_view(&mut self, view: &PdfView) -> Result<()> {
+        let (mut state, generation) = self.take_state()?;
+        state.pdf = Some(view.clone());
         self.store.save_book_record(&self.id, &state)?;
         self.cached = Some((state, generation));
         Ok(())
@@ -344,6 +359,12 @@ impl Writer {
                         }
                         Command::Stats(sittings) => write_stats(&mut backend, &mut failed_stats, sittings),
                         Command::Title(title) => backend.title(title),
+                        // Best effort: without it the book opens in its last saved view.
+                        Command::PdfView(view) => {
+                            if let Err(e) = backend.pdf_view(&view) {
+                                log::warn!("saving the PDF view: {e:#}");
+                            }
+                        }
                         Command::Stop => {
                             write_stats(&mut backend, &mut failed_stats, Vec::new());
                             if let Err(e) = retry(&mut backend, &mut failed, &mut failed_status) {
@@ -389,6 +410,10 @@ impl Writer {
     /// Queues the KOReader position dealt with on open; nothing waits for it.
     pub fn save_seen(&self, seen: crate::koreader::Seen) {
         let _ = self.tx.send(Command::Seen(seen));
+    }
+    /// Queues a PDF's view; nothing waits for it.
+    pub fn save_pdf_view(&self, view: PdfView) {
+        let _ = self.tx.send(Command::PdfView(view));
     }
     pub fn drain(&self) -> impl Iterator<Item = Result<()>> + '_ {
         self.results.try_iter()
@@ -614,6 +639,8 @@ mod tests {
         writer.save_language(DetectedLanguage { code: "fr".into(), reliable: true, version: 1 });
         let seen = crate::koreader::Seen { modified: 7, position: Position("/k".into()) };
         writer.save_seen(seen.clone());
+        let view = PdfView { view: crate::document::pdf::View::Columns, crop: false, ..PdfView::default() };
+        writer.save_pdf_view(view.clone());
         writer.save(presented(2))?;
         writer.flush()?;
         let after_lang = store.book("book");
@@ -621,6 +648,7 @@ mod tests {
         assert_eq!(after_lang.dictionary_set.as_deref(), Some("english"));
         assert_eq!(after_lang.language.as_ref().map(|l| l.code.as_str()), Some("fr"));
         assert_eq!(after_lang.koreader_seen, Some(seen.clone()), "kept by the position saved after it");
+        assert_eq!(after_lang.pdf, Some(view.clone()), "the PDF view too");
         // External dictionary_set save (via Store::save_book) invalidates cached BookState.
         let mut updated = after_lang;
         updated.dictionary_set = Some("french".into());
@@ -632,6 +660,7 @@ mod tests {
         assert_eq!(after_ext.dictionary_set.as_deref(), Some("french"));
         assert_eq!(after_ext.language.as_ref().map(|l| l.code.as_str()), Some("fr"));
         assert_eq!(after_ext.koreader_seen, Some(seen));
+        assert_eq!(after_ext.pdf, Some(view));
         Ok(())
     }
     #[test]

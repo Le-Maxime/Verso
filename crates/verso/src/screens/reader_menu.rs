@@ -19,6 +19,7 @@ pub enum MenuEvent {
     Bookmark,
     /// Highlights and bookmarks.
     Notes,
+    /// The text sheet, or a PDF's Page view sheet.
     Text,
     /// Page layout: margins and reader bars.
     Layout,
@@ -52,7 +53,8 @@ pub struct ReaderMenu {
     ignoring: bool,
 }
 impl ReaderMenu {
-    pub fn new(t: &Theme, screen: Rect, title: &str, page: usize, pages: usize) -> Self {
+    /// `pdf`: the third button opens the Page view sheet instead of Text.
+    pub fn new(t: &Theme, screen: Rect, title: &str, page: usize, pages: usize, pdf: bool) -> Self {
         let m = t.margin;
         let wide = screen.w > screen.h;
         let top_panel = screen.split_top(t.mm(14.8)).0;
@@ -95,7 +97,7 @@ impl ReaderMenu {
         next.place(Rect::new(screen.right() - m - t.target, chevron_y, t.target, t.target));
         let gap = t.mm(2.4);
         let width = (screen.w - 2 * m - 3 * gap) / 4;
-        let mut buttons = ["Contents", "Notes", "Text", "Layout"].into_iter().enumerate().map(|(i, label)| {
+        let mut buttons = labels(pdf).into_iter().enumerate().map(|(i, label)| {
             let mut b = Button::new(label, ButtonKind::Secondary);
             b.place(Rect::new(m + i as i32 * (width + gap), buttons_y, width, t.button_h), t);
             b
@@ -297,6 +299,11 @@ impl ReaderMenu {
     }
 }
 
+/// The bottom buttons' labels.
+fn labels(pdf: bool) -> [&'static str; 4] {
+    ["Contents", "Notes", if pdf { "Page view" } else { "Text" }, "Layout"]
+}
+
 /// `"{page} / {pages} · {percent}%"` for the zero-based `page`, or just
 /// `"{page} / {pages}"` while its percentage isn't known.
 fn progress_label(page: usize, pages: usize, percent: Option<u32>) -> String {
@@ -312,7 +319,7 @@ fn progress_label(page: usize, pages: usize, percent: Option<u32>) -> String {
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::Parts;
-    let m = ReaderMenu::new(t, screen, "A long book title that will not fit the top bar", 10, 100);
+    let m = ReaderMenu::new(t, screen, "A long book title that will not fit the top bar", 10, 100, false);
     let mut buttons = vec![m.prev.rect(), m.progress.bounds(), m.next.rect()];
     buttons.extend(m.button_rects());
     let top = [m.bookmark.rect(), m.search.rect(), m.light.rect(), m.battery];
@@ -334,8 +341,10 @@ mod tests {
         let mut text = crate::gfx::TextRenderer::new();
         for (w, h, dpi) in [(600, 800, 167), (800, 600, 167), (1072, 1448, 300), (1860, 2480, 300)] {
             let t = Theme::for_dpi(dpi);
-            let menu = ReaderMenu::new(&t, Rect::new(0, 0, w, h), "Book", 10, 100);
-            for (rect, label) in menu.button_rects().into_iter().zip(["Contents", "Notes", "Text", "Layout"]) {
+            let menu = ReaderMenu::new(&t, Rect::new(0, 0, w, h), "Book", 10, 100, false);
+            let rects = menu.button_rects();
+            let pdf = (rects[2], labels(true)[2]);
+            for (rect, label) in rects.into_iter().zip(labels(false)).chain([pdf]) {
                 let (style, pad) = crate::ui::widgets::button::fit_label(&mut text, label, t.button, rect.w, &t);
                 let width = text.width(label, style);
                 assert!(width <= (rect.w - 2 * pad) as f32, "{w}x{h}: {label} is {width} px in {rect:?}");
@@ -349,7 +358,7 @@ mod tests {
     fn panel_is_slimmer_and_holds_four_equal_buttons_in_both_orientations() {
         let t = Theme::for_dpi(300);
         for (screen, mm) in [(Rect::new(0, 0, 1272, 1696), 36.5), (Rect::new(0, 0, 1696, 1272), 35.0)] {
-            let menu = ReaderMenu::new(&t, screen, "Book", 10, 100);
+            let menu = ReaderMenu::new(&t, screen, "Book", 10, 100, false);
             let panel = menu.panel();
             assert_eq!(panel.h, t.mm(mm), "{screen:?}");
             assert_eq!(panel.bottom(), screen.bottom());
@@ -381,7 +390,7 @@ mod tests {
     fn top_bar_and_buttons_emit_their_events() {
         let t = Theme::for_dpi(300);
         let screen = Rect::new(0, 0, 1272, 1696);
-        let mut menu = ReaderMenu::new(&t, screen, "Book", 10, 100);
+        let mut menu = ReaderMenu::new(&t, screen, "Book", 10, 100, false);
         let (light, battery, search) =
             (menu.light_rect().center(), menu.battery_rect().center(), menu.search_rect().center());
         assert!(matches!(tap(&mut menu, light), Some(MenuEvent::QuickSettings)));

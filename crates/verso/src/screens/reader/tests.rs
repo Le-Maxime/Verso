@@ -3561,3 +3561,69 @@ fn pdf_turns_step_through_parts_then_pages_in_each_view_forward_and_back() {
     }
 }
 
+#[test]
+fn a_pdf_view_change_is_saved_and_lays_out_again_at_the_same_page_with_full() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("pdf-view-change");
+    let width = PdfView { view: pdf::View::Width, ..PdfView::default() };
+    r.saved_pdf_view(Some(width.clone()));
+    let opened = |generation, part, view: &PdfView| Reply::Opened {
+        generation,
+        metadata: Default::default(),
+        toc: vec![],
+        pages: 5,
+        current: 2,
+        part,
+        lost: false,
+        pdf: Some(view.clone()),
+    };
+    let page = |generation, part, parts| {
+        let mut page = (*test_page(generation, 2)).clone();
+        (page.part, page.parts, page.position) = (part, parts, pdf::position(2, part));
+        Arc::new(page)
+    };
+    test_cx(&theme, |cx| {
+        r.receive(opened(1, 1, &width), cx);
+        r.receive(Reply::Page(page(1, 1, 3)), cx);
+    });
+    let _ = commands.try_iter().count();
+    // Page view: View → Page, the first segment.
+    r.page_view(&theme);
+    let Overlay::PageView(_) = &r.overlay else { panic!("the Page view sheet opens") };
+    let segment = crate::geom::Point::new(
+        theme.margin + theme.mm(32.0) + 4,
+        r.screen.bottom() - theme.mm(PageViewSheet::HEIGHT_MM) + theme.mm(13.0) + theme.mm(5.5),
+    );
+    tap_at(&mut r, &theme, segment);
+    let page_view = PdfView { view: pdf::View::Page, ..width };
+    assert_eq!(r.pdf, Some(page_view.clone()));
+    r.layout_at = Some(Instant::now());
+    test_cx(&theme, |cx| {
+        r.on_tick(cx);
+    });
+    let sent: Vec<_> = commands.try_iter().collect();
+    let [Command::Layout { generation: 2, position, pdf: Some(view), .. }, ..] = sent.as_slice() else {
+        panic!("lays out again: {}", sent.len())
+    };
+    assert_eq!((position, view), (&pdf::position(2, 1), &page_view), "at the page shown, in the new view");
+    // The book thread keeps the page; the part the view lacks is its first.
+    let mut forced = vec![];
+    let mut cx = EventCx {
+        theme: &theme,
+        screen: r.screen,
+        now: Instant::now(),
+        toast: &mut None,
+        forced: &mut forced,
+        needs_redraw: &mut false,
+        battery: None,
+        dark: false,
+    };
+    r.receive(opened(2, 0, &page_view), &mut cx);
+    r.receive(Reply::Page(page(2, 0, 1)), &mut cx);
+    assert_eq!(r.shown.as_ref().map(|p| (p.number, p.part)), Some((2, 0)));
+    assert!(forced.iter().any(|u| u.mode == RefreshMode::Full), "{forced:?}");
+    r.persistence.flush().unwrap();
+    assert_eq!(r.store.book("book").pdf, Some(page_view), "saved through the position FIFO");
+    remove_store("pdf-view-change");
+}
+

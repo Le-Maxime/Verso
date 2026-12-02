@@ -706,6 +706,19 @@ impl PdfDocument {
         &self.view
     }
 
+    /// Shows the PDF in `view`, keeping the computed crop when `view` has
+    /// none for this file. The page stays; a part the new view lacks reads
+    /// as the page's first.
+    pub fn set_view(&mut self, mut view: PdfView) {
+        if view.boxes.is_none_or(|c| c.pages != self.pages) {
+            view.boxes = self.view.boxes;
+        }
+        let contrast = view.contrast;
+        self.view = view;
+        self.set_contrast(contrast);
+        self.part();
+    }
+
     fn compute_crop(&mut self, near: usize) -> Crop {
         let mut samples = Vec::new();
         let mut buf = Vec::new();
@@ -1134,10 +1147,13 @@ mod tests {
         assert!(d.go_to_position(&Position("pdf:8".into())).is_err());
         assert!(d.go_to_position(&Position("/body/p[1]".into())).is_err());
         assert_eq!(d.here(), (4, 0), "a failed jump stays put");
-        // The same position in another view: the page holds, the part may not.
-        let mut page = open("text.pdf", View::Page, (600, 800));
-        page.go_to_position(&Position("pdf:2.1".into())).unwrap();
-        assert_eq!(page.here(), (2, 0));
+        // A view change keeps the page and the crop; a part the new view
+        // lacks reads as the page's first.
+        d.go_to_position(&Position("pdf:2.1".into())).unwrap();
+        let boxes = d.view().boxes;
+        d.set_view(PdfView { view: View::Page, boxes: None, ..d.view().clone() });
+        d.go_to_position(&Position("pdf:2.1".into())).unwrap();
+        assert_eq!((d.here(), d.view().boxes), ((2, 0), boxes));
     }
 
     #[test]

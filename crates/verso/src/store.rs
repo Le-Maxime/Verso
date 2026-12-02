@@ -74,6 +74,9 @@ pub struct BookState {
     /// Reading time, pages and pace, kept by `verso-position` (`stats`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stats: Option<crate::stats::BookStats>,
+    /// How a PDF is shown, with its computed crop; None for books.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdf: Option<crate::document::pdf::PdfView>,
 }
 #[derive(Clone)]
 pub struct Store {
@@ -831,9 +834,16 @@ mod tests {
     use super::*;
     use crate::document::Typography;
     #[test]
-    fn koreader_seen_round_trips_and_is_left_out_when_unset() -> Result<()> {
+    fn koreader_seen_and_pdf_view_round_trip_and_are_left_out_when_unset() -> Result<()> {
         let plain = serde_json::to_string(&BookState::default())?;
-        assert!(!plain.contains("koreader"), "{plain}");
+        assert!(!plain.contains("koreader") && !plain.contains("pdf"), "{plain}");
+        // Files written before PDFs load without a view.
+        let old: BookState = serde_json::from_str(r#"{"position":"/body/p[1]","page":3}"#)?;
+        assert_eq!((old.page, old.pdf), (3, None));
+        let view = crate::document::pdf::PdfView { contrast: 2, ..Default::default() };
+        let state = BookState { pdf: Some(view.clone()), ..Default::default() };
+        let restored: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;
+        assert_eq!(restored.pdf, Some(view));
         let seen = crate::koreader::Seen { modified: 1763800000, position: Position("/body/p[3]".into()) };
         let state = BookState { koreader_seen: Some(seen.clone()), ..Default::default() };
         let restored: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;

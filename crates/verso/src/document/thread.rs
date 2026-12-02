@@ -372,6 +372,8 @@ pub enum Command {
         typography: Typography,
         page: PageLayout,
         position: Position,
+        /// A PDF's new view, crop or contrast; ignored for books.
+        pdf: Option<PdfView>,
     },
     Page {
         generation: u64,
@@ -896,9 +898,14 @@ impl Worker {
                                 doc = Some(book);
                                 opened = true;
                             }
-                            Command::Layout { generation: g, typography, page, position } => {
+                            Command::Layout { generation: g, typography, page, position, pdf } => {
                                 generation = g;
                                 if let Some(d) = &mut doc {
+                                    if let Book::Pdf(d) = d
+                                        && let Some(view) = pdf
+                                    {
+                                        d.set_view(view);
+                                    }
                                     // Before the opening page reached the reader, its anchor is
                                     // empty (or a lost saved place): keep the place it opened at.
                                     if !position.0.is_empty()
@@ -1367,6 +1374,7 @@ mod tests {
             typography: Typography::default(),
             page: PageLayout::default(),
             position: Position::default(),
+            pdf: None,
         };
         tx.send(layout(2)).unwrap();
         tx.send(Command::Page { generation: 2, number: 9, part: 0, dark: false }).unwrap();
