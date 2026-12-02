@@ -236,12 +236,14 @@ impl Preferences {
                 }
             }
             Edit::MoveDictionary { set, dictionary, position } => {
-                let dictionaries = &mut self.find_mut(&set)?.dictionaries;
-                let Some(index) = dictionaries.iter().position(|d| d.id == dictionary) else {
+                let set = self.find_mut(&set)?;
+                let Some(index) = set.dictionaries.iter().position(|d| d.id == dictionary) else {
                     anyhow::bail!("Unknown dictionary")
                 };
-                let entry = dictionaries.remove(index);
-                dictionaries.insert(position.min(dictionaries.len()), entry);
+                let entry = set.dictionaries.remove(index);
+                set.dictionaries.insert(position.min(set.dictionaries.len()), entry);
+                // A position from a stale list can cross the boundary.
+                set.group();
             }
         }
         Ok(())
@@ -450,6 +452,9 @@ mod tests {
         assert_eq!(order(&p, "x"), "acbd");
         assert_eq!(p.set(DEFAULT).boundary(), 3);
         assert_eq!(p.set("x").boundary(), 0);
+        // A move past the boundary stays with the enabled ones.
+        p.edit(Edit::MoveDictionary { set: DEFAULT.into(), dictionary: "A".into(), position: 9 }).unwrap();
+        assert_eq!(order(&p, DEFAULT), "CDAb");
     }
     #[test]
     fn a_downloaded_pack_joins_its_language_set_else_default() {
