@@ -18,6 +18,9 @@
 //! - **Drawing:** the part is rendered straight into the screen buffer, gray
 //!   or RGBA, in light polarity (dark mode flips it like text, so photos
 //!   become negatives), then the contrast is applied as a gamma table.
+//! - **Search:** a hit's position names the part that shows it (valid for
+//!   the view it was found in); its rects come back through
+//!   `SelectionQuery::Boxes`, mapped through crop, scale and part.
 //! - **Library:** [`info`], [`cover`] and [`sample_text`] open the file
 //!   with a context of their own on the calling thread (the library worker,
 //!   the upload check, language detection), dropped before they return.
@@ -268,6 +271,35 @@ fn content_box(px: &[u8], w: usize, h: usize) -> Option<CropBox> {
     let (left, right) = span(&cols, h)?;
     let (top, bottom) = span(&rows, w)?;
     Some(CropBox { left, top, right, bottom })
+}
+
+/// A search hit's rectangles (`boxes`, page points) as pixels of `part`, in
+/// the part's own frame and clipped to it.
+fn part_rects(part: &Part, boxes: &[[f32; 4]]) -> Vec<Rect> {
+    let frame = Rect::new(0, 0, part.src.w, part.src.h);
+    boxes
+        .iter()
+        .filter_map(|&[x0, y0, x1, y1]| {
+            let px = |v: f32, round: fn(f32) -> f32| round(v * part.scale) as i32;
+            let (left, top) = (px(x0, f32::floor) - part.src.x, px(y0, f32::floor) - part.src.y);
+            let (right, bottom) = (px(x1, f32::ceil) - part.src.x, px(y1, f32::ceil) - part.src.y);
+            Rect::new(left, top, right - left, bottom - top).intersect(&frame)
+        })
+        .collect()
+}
+
+/// The part that shows most of a search hit's first rectangle; the first of
+/// those when the parts overlap.
+fn hit_part(parts: &[Part], boxes: &[[f32; 4]]) -> usize {
+    let first = &boxes[..boxes.len().min(1)];
+    let mut best = (0, 0);
+    for (i, part) in parts.iter().enumerate() {
+        let area: i64 = part_rects(part, first).iter().map(|r| i64::from(r.w) * i64::from(r.h)).sum();
+        if area > best.1 {
+            best = (i, area);
+        }
+    }
+    best.0
 }
 
 /// The book's crop from the content boxes of sample pages, by page index
@@ -791,6 +823,18 @@ impl PdfDocument {
         Ok(Opening { range: TextRange { start, end }, text })
     }
 
+    /// A search hit's rectangles (`boxes`, page points) on screen, over the
+    /// part `at` names (its page's first when the part no longer exists),
+    /// mapped through the crop, scale and part.
+    pub fn hit_rects(&mut self, at: &Position, boxes: &[[f32; 4]]) -> Result<Vec<Rect>> {
+        let (page, part) =
+            parse_position(at).filter(|(page, _)| *page < self.pages).context("The page is no longer in the book.")?;
+        let parts = self.parts(page)?;
+        let part = parts.get(part).or(parts.first()).context("page without parts")?;
+        let (x, y) = (self.viewport.x + part.at.x, self.viewport.y + part.at.y);
+        Ok(part_rects(part, boxes).into_iter().map(|r| Rect { x: r.x + x, y: r.y + y, ..r }).collect())
+    }
+
     fn draw_part(&mut self, out: &mut [u8], stride: usize, n: usize) -> Result<()> {
         let (screen_w, screen_h) = (self.screen.0 as usize, self.screen.1 as usize);
         ensure!(stride >= screen_w * n && out.len() >= stride * screen_h, "page buffer too small");
@@ -828,7 +872,8 @@ impl PdfDocument {
         // Context comes from the page's text: its hits, in the same order.
         let text = self.pdf.page_text(page).unwrap_or_default();
         let found = find_caseless(&text, query);
-        let at = position(page, 0);
+        // A hit opens the part that shows it.
+        let parts = self.parts(page)?;
         Ok(boxes
             .into_iter()
             .enumerate()
@@ -845,6 +890,7 @@ impl PdfDocument {
                     }
                     None => (String::new(), query.to_string(), String::new()),
                 };
+                let at = position(page, hit_part(&parts, &boxes));
                 SearchHit {
                     range: TextRange { start: at.clone(), end: at.clone() },
                     page,
@@ -859,8 +905,17 @@ impl PdfDocument {
 }
 
 impl Document for PdfDocument {
-    fn select(&mut self, _page: usize, _query: &SelectionQuery) -> Result<Option<Selection>> {
-        Ok(None)
+    /// Only a search hit's rectangles: PDFs have no text selection yet.
+    fn select(&mut self, page: usize, query: &SelectionQuery) -> Result<Option<Selection>> {
+        let SelectionQuery::Boxes { at, boxes } = query else { return Ok(None) };
+        Ok(Some(Selection {
+            range: TextRange { start: at.clone(), end: at.clone() },
+            text: String::new(),
+            rects: self.hit_rects(at, boxes)?,
+            start_page: page,
+            start_visible: true,
+            end_visible: true,
+        }))
     }
 
     fn search_start(&mut self, query: &str) -> Result<()> {
@@ -1237,6 +1292,58 @@ mod tests {
         }
         assert!(search("").is_empty());
         assert!(search("no such words here").is_empty());
+    }
+
+    fn search_all(d: &mut PdfDocument, query: &str) -> Vec<SearchHit> {
+        d.search_start(query).unwrap();
+        let mut hits = Vec::new();
+        loop {
+            let batch = d.search_step(Duration::from_millis(5)).unwrap();
+            hits.extend(batch.hits);
+            if batch.status != SearchStatus::Searching {
+                return hits;
+            }
+        }
+    }
+
+    #[test]
+    fn a_hit_at_the_foot_of_a_page_opens_its_last_part() {
+        // Page 7's number is at its foot.
+        let mut d = open("text.pdf", View::Width, (600, 800));
+        let parts = d.parts(6).unwrap().len();
+        assert!(parts > 1);
+        let hits = search_all(&mut d, "7");
+        assert_eq!((hits[0].page, &hits[0].range.start), (6, &position(6, parts - 1)));
+        // In Page view the page is one part.
+        d.set_view(PdfView { view: View::Page, ..d.view().clone() });
+        assert_eq!(search_all(&mut d, "7")[0].range.start, position(6, 0));
+    }
+
+    #[test]
+    fn hit_rects_line_up_with_the_drawn_text_after_cropping() {
+        let (w, h) = (600, 800);
+        for view in [View::Page, View::Width] {
+            let mut d = open("text.pdf", view, (w as u32, h as u32));
+            assert!(d.view().crop && d.view().boxes.is_some_and(|c| c.odd.is_some() && c.even.is_some()));
+            // A page number alone at the foot of a page.
+            let hit = search_all(&mut d, "7").remove(0);
+            let rects = d.hit_rects(&hit.range.start, &hit.boxes).unwrap();
+            let (page, part) = parse_position(&hit.range.start).unwrap();
+            d.go_to(page, part);
+            let mut out = vec![0u8; w * h];
+            d.draw_part(&mut out, w, 1).unwrap();
+            let ink = |r: Rect| {
+                let r = r.intersect(&Rect::new(0, 0, w as i32, h as i32)).unwrap_or_default();
+                (r.y..r.bottom())
+                    .flat_map(|y| (r.x..r.right()).map(move |x| (x, y)))
+                    .filter(|&(x, y)| out[y as usize * w + x as usize] < 128)
+                    .count()
+            };
+            let [r] = rects[..] else { panic!("{view:?}: {rects:?}") };
+            // All the ink around the number is under its rect.
+            let around = Rect { x: r.x - 40, y: r.y - 40, w: r.w + 80, h: r.h + 80 };
+            assert!(ink(r) > 0 && ink(r) == ink(around), "{view:?}: {r:?} is off the number");
+        }
     }
 
     #[test]

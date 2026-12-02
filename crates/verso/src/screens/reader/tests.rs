@@ -3648,3 +3648,74 @@ fn an_untitled_book_is_named_by_its_file() {
     assert_eq!(r.metadata.title, "A Quiet Test Book");
 }
 
+#[test]
+fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
+    use crate::document::{SearchHit, Selection, TextRange};
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("pdf-hit");
+    let mut cx = EventCx {
+        theme: &theme,
+        screen: Rect::new(0, 0, 600, 800),
+        now: Instant::now(),
+        toast: &mut None,
+        forced: &mut vec![],
+        needs_redraw: &mut false,
+        battery: None,
+        dark: false,
+    };
+    let opened = Reply::Opened {
+        generation: 1,
+        metadata: Default::default(),
+        toc: vec![],
+        pages: 4,
+        current: 0,
+        part: 0,
+        lost: false,
+        pdf: Some(PdfView { view: pdf::View::Width, ..PdfView::default() }),
+    };
+    r.receive(opened, &mut cx);
+    r.receive(Reply::Page(Arc::new(Page { parts: 2, ..(*test_page(1, 0)).clone() })), &mut cx);
+    commands.try_iter().for_each(drop);
+    // A hit at the foot of page 3, in its bottom part.
+    let boxes = vec![[300.0, 740.0, 306.0, 752.0]];
+    let at = pdf::position(2, 1);
+    let hit = SearchHit {
+        range: TextRange { start: at.clone(), end: at.clone() },
+        page: 2,
+        before: String::new(),
+        matched: "3".into(),
+        after: String::new(),
+        boxes: boxes.clone(),
+    };
+    r.search.hits = vec![hit];
+    r.on_search(SearchEvent::Open(0), &mut cx);
+    let sent: Vec<_> = commands.try_iter().filter(|c| !matches!(c, Command::Page { .. })).collect();
+    let (jump, request) = match sent.as_slice() {
+        [
+            Command::Position { position, jump, .. },
+            Command::Select { request, query: SelectionQuery::Boxes { at: a, boxes: b } },
+        ] if *position == at && *a == at && *b == boxes => (*jump, *request),
+        _ => panic!("expected a jump to the bottom part and its hit rects"),
+    };
+    let shown =
+        |part| Arc::new(Page { part, parts: 2, position: pdf::position(2, part), ..(*test_page(1, 2)).clone() });
+    let rects = vec![Rect::new(280, 700, 12, 22)];
+    let found = Selection {
+        range: TextRange { start: at.clone(), end: at.clone() },
+        text: String::new(),
+        rects: rects.clone(),
+        start_page: 2,
+        start_visible: true,
+        end_visible: true,
+    };
+    r.receive(Reply::Jumped { jump, page: shown(1) }, &mut cx);
+    r.receive(Reply::Selection { request, result: Ok(Some(found)) }, &mut cx);
+    assert_eq!(
+        (r.shown.as_ref().map(|p| (p.number, p.part)), r.highlight.clone().map(|(_, r)| r)),
+        (Some((2, 1)), Some(rects))
+    );
+    // Rects for another part of the page aren't drawn over this one.
+    assert!(r.hit_shown(request, &at) && !r.hit_shown(request, &pdf::position(2, 0)));
+    remove_store("pdf-hit");
+}
+

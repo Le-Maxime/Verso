@@ -724,19 +724,8 @@ impl Worker {
                                 if g == generation
                                     && let Some(Book::Pdf(d)) = &mut doc
                                 {
-                                    // A PDF bookmark holds while its page is in the
-                                    // book; PDFs have no highlights yet.
-                                    let mut entries: Vec<_> = records
-                                        .iter()
-                                        .enumerate()
-                                        .map(|(index, a)| {
-                                            let page = (a.kind == Kind::Bookmark)
-                                                .then(|| d.locate(&a.range.start).map(|(page, _)| page))
-                                                .flatten();
-                                            Resolved { index, page, last: page.unwrap_or(0) }
-                                        })
-                                        .collect();
-                                    entries.sort_by_key(|e| e.page.unwrap_or(usize::MAX));
+                                    let mut records = records;
+                                    let (entries, openings) = resolve_pdf(d, &mut records, &fingerprint, preview);
                                     if !preview {
                                         annotation_revision = revision;
                                         annotations = records;
@@ -746,7 +735,7 @@ impl Worker {
                                         generation: g,
                                         revision,
                                         entries,
-                                        openings: vec![],
+                                        openings,
                                         preview,
                                         painted: annotation_revision,
                                     });
@@ -1167,6 +1156,38 @@ pub(super) fn place(d: &mut CreDocument, a: &mut Annotation, fingerprint: &str) 
     a.fingerprint = fingerprint.to_owned();
     Some(o)
 }
+/// Resolves saved annotations in a PDF, all at once. A page bookmark holds
+/// while its page is in the book, in any view or crop (positions name PDF
+/// pages), with or without text; PDFs have no highlights yet. A bulk-imported
+/// bookmark, and every bookmark of an import preview, takes its page's
+/// opening words, as in books.
+fn resolve_pdf(
+    d: &mut PdfDocument,
+    records: &mut [Annotation],
+    fingerprint: &str,
+    preview: bool,
+) -> (Vec<Resolved>, Vec<(usize, Opening)>) {
+    let mut openings = vec![];
+    let mut entries: Vec<_> = records
+        .iter_mut()
+        .enumerate()
+        .map(|(index, a)| {
+            let page = (a.kind == Kind::Bookmark).then(|| d.locate(&a.range.start).map(|(page, _)| page)).flatten();
+            if let Some(page) = page
+                && (preview || a.awaits_opening())
+                && let Ok(o) = d.page_opening(page, OPENING_CHARS)
+            {
+                if !preview {
+                    *a = a.placed(o.clone(), fingerprint);
+                }
+                openings.push((index, o));
+            }
+            Resolved { index, page, last: page.unwrap_or(0) }
+        })
+        .collect();
+    entries.sort_by_key(|e| e.page.unwrap_or(usize::MAX));
+    (entries, openings)
+}
 /// Whether a saved annotation still holds in the open book. A page bookmark
 /// without text has nothing to compare, so it also needs the book's content
 /// `fingerprint` to match the one it was saved with.
@@ -1414,6 +1435,31 @@ mod tests {
         assert_eq!((next.number, next.part, next.position.0.as_str()), (3, 0, "pdf:3"));
         book.doc().go_to_position(&last.position).unwrap();
         assert_eq!(book.here(), (2, last.parts - 1));
+    }
+    #[test]
+    fn a_bookmark_on_a_scanned_page_holds_after_a_view_change() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/image.pdf");
+        let mut d = PdfDocument::open(&path, (600, 800), 150, &PageLayout::default(), None, 0).unwrap();
+        let opening = d.page_opening(0, OPENING_CHARS).unwrap();
+        assert!(opening.text.is_empty(), "a scan has no words");
+        let bookmark = Annotation {
+            version: 1,
+            kind: Kind::Bookmark,
+            id: "b".into(),
+            book: "book".into(),
+            fingerprint: "content".into(),
+            range: opening.range,
+            quotation: opening.text,
+            created: String::new(),
+            chapter: String::new(),
+            note: None,
+            provenance: None,
+        };
+        for view in [pdf::View::Width, pdf::View::Columns] {
+            d.set_view(PdfView { view, crop: false, ..d.view().clone() });
+            let (entries, openings) = resolve_pdf(&mut d, &mut [bookmark.clone()], "content", false);
+            assert_eq!((entries[0].page, openings.len()), (Some(0), 0), "{view:?}");
+        }
     }
     #[test]
     fn pixel_pool_reuses_dropped_buffers_caps_count_and_clears_on_close() {

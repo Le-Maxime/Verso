@@ -243,6 +243,12 @@ pub enum SelectionQuery {
     #[allow(dead_code)] // Public extraction API for subsequent reading tools; exercised by engine tests.
     Range(TextRange),
     Geometry(TextRange),
+    /// A PDF search hit's rectangles (page points) on the part `at` names;
+    /// answered with their screen rects only.
+    Boxes {
+        at: Position,
+        boxes: Vec<[f32; 4]>,
+    },
 }
 
 /// Where a link in the book leads (see `CreDocument::link`).

@@ -38,6 +38,12 @@ def view(segment):
 
 
 NEXT = ['--key', 'next']
+# The menu's Search, a query and its first result (as in capture-top-drawer.py).
+SEARCH = [*S.tap(895, 77), '--text', '7', '--edit', 'submit']
+FIRST_RESULT = S.tap(S.w / 2, 520)
+# The bookmark corner (top right), then the menu's Notes.
+BOOKMARK = S.tap(S.w - S.mm(4.0), S.mm(4.0))
+NOTES = [*MENU, *S.tap(487, 1584)]
 
 SCENES = {
     # name: (fixture, settings, steps)
@@ -57,6 +63,12 @@ SCENES = {
     'dark-text': ('text.pdf', {'dark_mode': True}, [*NEXT, *NEXT]),
     'dark-image': ('image.pdf', {'dark_mode': True}, []),
     'dark-sheet': ('columns.pdf', {'dark_mode': True}, [*MENU, *PAGE_VIEW]),
+    # Search in Width: page 7's number sits in its bottom part.
+    'search-results': ('text.pdf', {}, [*view(1), *MENU, *SEARCH]),
+    'search-hit': ('text.pdf', {}, [*view(1), *MENU, *SEARCH, *FIRST_RESULT]),
+    # Page bookmarks: words on a text page, none on a scan.
+    'bookmarks': ('text.pdf', {}, [*NEXT, *NEXT, *BOOKMARK, *NEXT, *BOOKMARK, *NOTES]),
+    'bookmark-scan': ('image.pdf', {}, [*BOOKMARK, *NOTES]),
 }
 
 

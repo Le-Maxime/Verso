@@ -354,6 +354,7 @@ impl Document for CreDocument {
             SelectionQuery::Extend { anchor, focus } => (1, *focus, Some(anchor)),
             SelectionQuery::Range(range) => (2, Point::default(), Some(range)),
             SelectionQuery::Geometry(range) => (3, Point::default(), Some(range)),
+            SelectionQuery::Boxes { .. } => return Ok(None),
         };
         let start = range.map(|r| CString::new(r.start.0.as_str())).transpose()?;
         let end = range.map(|r| CString::new(r.end.0.as_str())).transpose()?;

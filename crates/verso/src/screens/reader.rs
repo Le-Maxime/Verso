@@ -434,11 +434,8 @@ impl Reader {
             }
             Reply::Selection { request, result } if self.highlight_pending == Some(request) => {
                 self.highlight_pending = None;
-                let context = self.selection_context();
                 match result {
-                    Ok(Some(found))
-                        if context.is_some_and(|c| c.generation == request.generation && c.page == request.page) =>
-                    {
+                    Ok(Some(found)) if self.hit_shown(request, &found.range.start) => {
                         self.highlight = Some((request, found.rects));
                         cx.redraw();
                     }
@@ -1312,9 +1309,26 @@ impl Reader {
                 id: HIGHLIGHT_ID | self.next_highlight,
             };
             self.highlight_pending = Some(request);
-            self.worker.send(Command::Select { request, query: SelectionQuery::Range(hit.range.clone()) });
+            let query = if self.pdf.is_some() {
+                SelectionQuery::Boxes { at: hit.range.start.clone(), boxes: hit.boxes.clone() }
+            } else {
+                SelectionQuery::Range(hit.range.clone())
+            };
+            self.worker.send(Command::Select { request, query });
         }
         cx.redraw();
+    }
+    /// The highlight of a search hit for `request` fits the displayed page
+    /// in the current layout (and, in a PDF, the part `at` names).
+    fn hit_shown(&self, request: SelectionRequest, at: &Position) -> bool {
+        if self.laying_out || self.layout_at.is_some() {
+            return false;
+        }
+        self.shown.as_ref().is_some_and(|p| {
+            (p.generation, p.number) == (self.cache.generation, request.page)
+                && p.generation == request.generation
+                && (self.pdf.is_none() || pdf::parse_position(at).is_some_and(|(_, part)| part == p.part))
+        })
     }
     fn return_to_origin(&mut self, cx: &mut EventCx) {
         let Some(origin) = self.search.origin.clone() else { return };
