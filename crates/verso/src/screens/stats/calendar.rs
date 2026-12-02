@@ -18,7 +18,7 @@ use crate::stats::aggregate::{History, Period, shade};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{IconButton, Pager, PagerEvent, Sheet};
+use crate::ui::widgets::{IconButton, Pager, PagerEvent, Sheet, Toggle};
 
 const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 /// The middle shade, between `FILL` and `INK_FILL`.
@@ -41,10 +41,13 @@ pub struct Calendar {
     pub month: Period,
     /// The day tapped.
     pub selected: Option<Day>,
+    /// Merge sessions of the same book in a day's list.
+    pub group_by_book: bool,
     pub(super) prev: IconButton,
     pub(super) next: IconButton,
     pub(super) sheet: Option<DaySheet>,
-    /// The landscape panel's pages.
+    /// The landscape panel's toggle and pages.
+    pub(super) group_toggle: Toggle,
     pub(super) pager: Pager,
     /// The day a touch started on.
     down: Option<Day>,
@@ -55,21 +58,31 @@ pub struct Calendar {
 }
 
 impl Calendar {
-    pub fn new(month: Period) -> Self {
+    pub fn new(month: Period, group_by_book: bool) -> Self {
         let mut pager = Pager::new(1);
         pager.compact = true;
         Self {
             month,
             selected: None,
+            group_by_book,
             prev: IconButton::new(Icon::ChevronLeft),
             next: IconButton::new(Icon::ChevronRight),
             sheet: None,
+            group_toggle: Toggle::new(group_by_book),
             pager,
             down: None,
             l: Layout::default(),
             screen: Rect::default(),
             compact: false,
             landscape: false,
+        }
+    }
+
+    pub fn sync_group_by_book(&mut self, grouped: bool) {
+        self.group_by_book = grouped;
+        self.group_toggle.on = grouped;
+        if let Some(sheet) = &mut self.sheet {
+            sheet.group_toggle.on = grouped;
         }
     }
 
@@ -117,6 +130,8 @@ impl Calendar {
         };
         if self.landscape {
             let inner = self.panel_inner(t);
+            let (_, _, toggle_row, _) = self.panel_parts(t);
+            self.group_toggle.place(toggle_row.right(), toggle_row.center().y, t);
             self.pager.place(Rect::new(inner.x, inner.bottom() - t.mm(7.5), inner.w, t.mm(7.5)), t);
         }
         self.sheet = None;
@@ -163,7 +178,10 @@ impl Calendar {
     pub fn open_day(&mut self, t: &Theme, day: Day, history: &History) {
         self.selected = Some(day);
         if !self.landscape {
-            self.sheet = Some(DaySheet::new(t, self.screen, day, history.day(day).sessions.len()));
+            let detail = history.day(day);
+            let rows = day_rows(&detail, self.group_by_book);
+            self.sheet =
+                Some(DaySheet::new(t, self.screen, day, rows, !detail.sessions.is_empty(), self.group_by_book));
         }
     }
 
@@ -172,18 +190,19 @@ impl Calendar {
         Rect::new(p.x + t.mm(3.8), p.y, (p.w - t.mm(3.8)).max(0), p.h)
     }
 
-    /// The panel's header (date, then totals) and the room for sessions.
-    fn panel_parts(&self, t: &Theme) -> (Rect, Rect, Rect) {
+    /// The panel's header (date, totals, group toggle) and the room for sessions.
+    fn panel_parts(&self, t: &Theme) -> (Rect, Rect, Rect, Rect) {
         let inner = self.panel_inner(t);
         let title = Rect { h: line_h(t.heading), ..inner };
         let sum = Rect { y: title.bottom() + t.mm(0.5), h: line_h(t.small), ..inner };
-        let list_y = sum.bottom() + t.mm(1.8) + t.hairline;
+        let toggle = Rect { y: sum.bottom() + t.mm(1.0), h: t.mm(7.0), ..inner };
+        let list_y = toggle.bottom() + t.mm(0.8) + t.hairline;
         let list = Rect { y: list_y, h: inner.bottom() - t.mm(7.5) - list_y, ..inner };
-        (title, sum, list)
+        (title, sum, toggle, list)
     }
 
     fn per_page(&self, t: &Theme) -> usize {
-        (self.panel_parts(t).2.h / session_h(t)).max(1) as usize
+        (self.panel_parts(t).3.h / session_h(t)).max(1) as usize
     }
 
     /// Keeps the arrows within the history and the panel's pager within
@@ -192,7 +211,7 @@ impl Calendar {
         self.prev.enabled = history.step(self.month, false).is_some();
         self.next.enabled = history.step(self.month, true).is_some();
         if self.landscape {
-            let n = history.day(self.shown(history)).sessions.len();
+            let n = day_rows(&history.day(self.shown(history)), self.group_by_book);
             self.pager.set(self.pager.page, n.div_ceil(self.per_page(t)));
         }
     }
@@ -203,12 +222,24 @@ impl Calendar {
         }
     }
 
-    pub fn on_gesture(&mut self, g: &Gesture, t: &Theme, history: &History) {
+    /// Returns `Some(grouped)` when the "Group by book" preference changed.
+    pub fn on_gesture(&mut self, g: &Gesture, t: &Theme, history: &History) -> Option<bool> {
         if let Some(sheet) = &mut self.sheet {
-            if sheet.on_gesture(g) {
-                self.sheet = None;
+            let day = sheet.day;
+            let has_sessions = !history.day(day).sessions.is_empty();
+            match sheet.on_gesture(g, has_sessions) {
+                DaySheetEvent::None => return None,
+                DaySheetEvent::Close => {
+                    self.sheet = None;
+                    return None;
+                }
+                DaySheetEvent::Group(grouped) => {
+                    self.group_by_book = grouped;
+                    self.group_toggle.on = grouped;
+                    self.open_day(t, day, history);
+                    return Some(grouped);
+                }
             }
-            return;
         }
         self.sync(t, history);
         if self.prev.on_gesture(g) {
@@ -223,10 +254,19 @@ impl Calendar {
             } else if self.landscape && self.l.panel.contains(from) {
                 self.pager.on_swipe(dir);
             }
-            return;
+            return None;
+        }
+        if self.landscape
+            && !history.day(self.shown(history)).sessions.is_empty()
+            && let Some(grouped) = self.group_toggle.on_gesture(g)
+        {
+            self.group_by_book = grouped;
+            self.pager.set(0, 1);
+            self.sync(t, history);
+            return Some(grouped);
         }
         if self.landscape && matches!(self.pager.on_gesture(g), Some(PagerEvent::Changed(_))) {
-            return;
+            return None;
         }
         match *g {
             Gesture::Down(p) => self.down = self.day_at(t, p, history),
@@ -239,6 +279,7 @@ impl Calendar {
             }
             _ => self.down = None,
         }
+        None
     }
 
     pub fn draw(&mut self, cx: &mut DrawCx, history: &History, goal: u32) {
@@ -287,7 +328,7 @@ impl Calendar {
             self.draw_panel(cx, history);
         }
         if let Some(sheet) = &mut self.sheet {
-            sheet.draw(cx, history);
+            sheet.draw(cx, history, self.group_by_book);
         }
     }
 
@@ -295,18 +336,30 @@ impl Calendar {
         let t = cx.theme;
         cx.fill(Rect { w: t.hairline, ..self.l.panel }, LINE);
         let day = self.shown(history);
-        let (title, sum, list) = self.panel_parts(t);
+        let (title, sum, toggle_row, list) = self.panel_parts(t);
         cx.line(&day_title(day), t.heading, title, HAlign::Left);
         let detail = history.day(day);
         if detail.sessions.is_empty() {
             cx.line("No sessions", t.small.gray(INK2), sum, HAlign::Left);
         } else {
             cx.line(&day_summary(&detail), t.small.gray(INK2), sum, HAlign::Left);
+            draw_group_row(cx, toggle_row, &self.group_toggle);
         }
         cx.fill(Rect { y: list.y - t.hairline, h: t.hairline, ..list }, LINE);
-        draw_day(cx, list, &detail, self.pager.page, self.per_page(t));
+        draw_day(cx, list, &detail, self.group_by_book, self.pager.page, self.per_page(t));
         self.pager.draw(cx);
     }
+}
+
+fn day_rows(detail: &crate::stats::aggregate::DayDetail, group_by_book: bool) -> usize {
+    if group_by_book { detail.by_book().len() } else { detail.sessions.len() }
+}
+
+fn draw_group_row(cx: &mut DrawCx, row: Rect, toggle: &Toggle) {
+    let t = cx.theme;
+    let label_w = (row.w - Toggle::size(t).0 - t.mm(2.0)).max(0);
+    cx.line("Group by book", t.small, Rect { w: label_w, ..row }, HAlign::Left);
+    toggle.draw(cx);
 }
 
 /// `Sun, 29 Nov 2026`.
@@ -322,13 +375,35 @@ fn day_summary(detail: &crate::stats::aggregate::DayDetail) -> String {
     format!("{} · {} · {sessions}", duration(detail.totals.secs), pages(detail.totals.pages))
 }
 
-/// A page of a day's sessions, each named by its book, or that there were
-/// none.
-fn draw_day(cx: &mut DrawCx, list: Rect, detail: &crate::stats::aggregate::DayDetail, page: usize, per_page: usize) {
+/// A page of a day's sessions (or grouped books), or that there were none.
+fn draw_day(
+    cx: &mut DrawCx,
+    list: Rect,
+    detail: &crate::stats::aggregate::DayDetail,
+    group_by_book: bool,
+    page: usize,
+    per_page: usize,
+) {
     let t = cx.theme;
     if detail.sessions.is_empty() {
         let note = "No reading recorded on this day.";
         cx.paragraph(note, t.body.gray(INK2), list.inset_xy(t.mm(2.0), 0), HAlign::Center);
+        return;
+    }
+    if group_by_book {
+        let books = detail.by_book();
+        let first = (page * per_page).min(books.len());
+        let shown = &books[first..(first + per_page).min(books.len())];
+        let row_h = session_h(t);
+        for (i, book) in shown.iter().enumerate() {
+            let row = Rect::new(list.x, list.y + i as i32 * row_h, list.w, row_h);
+            let title = if book.title.is_empty() { "Untitled" } else { book.title };
+            let sub = match book.times {
+                Some((start, end)) => format!("{} – {}", start.h24(), end.h24()),
+                None => format!("{} sessions", book.sessions),
+            };
+            super::draw_session_row(cx, row, i > 0, title, &sub, book.totals.secs, book.totals.pages);
+        }
         return;
     }
     let first = (page * per_page).min(detail.sessions.len());
@@ -437,26 +512,39 @@ fn draw_legend(cx: &mut DrawCx, r: Rect) {
     word(cx, &mut x, "More");
 }
 
+enum DaySheetEvent {
+    None,
+    Close,
+    Group(bool),
+}
+
 /// One day's sessions over the bottom of the screen, as tall as they need
 /// up to 3/5 of it, paged past that.
 pub(super) struct DaySheet {
     pub(super) day: Day,
     pub(super) sheet: Sheet,
+    pub(super) group_toggle: Toggle,
     pub(super) pager: Pager,
     sum: Rect,
+    toggle_row: Rect,
     pub(super) list: Rect,
     per_page: usize,
 }
 
 impl DaySheet {
-    pub(super) fn new(t: &Theme, screen: Rect, day: Day, sessions: usize) -> Self {
+    pub(super) fn new(t: &Theme, screen: Rect, day: Day, rows: usize, has_sessions: bool, group_by_book: bool) -> Self {
         let row = session_h(t);
-        let sum_h = line_h(t.small) + t.mm(1.8) + t.hairline;
+        let toggle_h = t.mm(7.0);
+        let sum_h = if has_sessions {
+            line_h(t.small) + t.mm(1.0) + toggle_h + t.mm(0.8) + t.hairline
+        } else {
+            line_h(t.small) + t.mm(1.8) + t.hairline
+        };
         let (header, pager_h, pad) = (t.mm(13.0), t.mm(7.5), t.mm(3.5));
         let most = screen.h * 3 / 5;
         let fixed = header + sum_h + pad;
         let fits = ((most - fixed) / row).max(1) as usize;
-        let (per_page, list_h, pager) = match sessions {
+        let (per_page, list_h, pager) = match rows {
             0 => (1, t.mm(18.0), 0),
             n if n <= fits => (n, n as i32 * row, 0),
             _ => {
@@ -467,36 +555,42 @@ impl DaySheet {
         let sheet = Sheet::open(day_title(day), fixed + list_h + pager, screen, t);
         let content = sheet.content(t);
         let sum = Rect { h: line_h(t.small), ..content };
+        let toggle_row = Rect { y: sum.bottom() + t.mm(1.0), h: toggle_h, ..content };
+        let mut group_toggle = Toggle::new(group_by_book);
+        group_toggle.place(toggle_row.right(), toggle_row.center().y, t);
         let list = Rect { y: content.y + sum_h, h: list_h, ..content };
-        let mut p = Pager::new(sessions.div_ceil(per_page));
+        let mut p = Pager::new(rows.div_ceil(per_page));
         p.compact = true;
         p.place(Rect { y: list.bottom(), h: pager_h.max(1), ..content }, t);
-        Self { day, sheet, pager: p, sum, list, per_page }
+        Self { day, sheet, group_toggle, pager: p, sum, toggle_row, list, per_page }
     }
 
-    /// True when it should close.
-    fn on_gesture(&mut self, g: &Gesture) -> bool {
+    fn on_gesture(&mut self, g: &Gesture, has_sessions: bool) -> DaySheetEvent {
+        if has_sessions && let Some(grouped) = self.group_toggle.on_gesture(g) {
+            return DaySheetEvent::Group(grouped);
+        }
         if let Gesture::Swipe { dir, from, .. } = *g
             && self.sheet.rect().contains(from)
         {
             self.pager.on_swipe(dir);
-            return false;
+            return DaySheetEvent::None;
         }
         if self.pager.on_gesture(g).is_some() {
-            return false;
+            return DaySheetEvent::None;
         }
-        self.sheet.on_gesture(g)
+        if self.sheet.on_gesture(g) { DaySheetEvent::Close } else { DaySheetEvent::None }
     }
 
-    fn draw(&mut self, cx: &mut DrawCx, history: &History) {
+    fn draw(&mut self, cx: &mut DrawCx, history: &History, group_by_book: bool) {
         let t = cx.theme;
         self.sheet.draw(cx);
         let detail = history.day(self.day);
         if !detail.sessions.is_empty() {
             cx.line(&day_summary(&detail), t.small.gray(INK2), self.sum, HAlign::Left);
+            draw_group_row(cx, self.toggle_row, &self.group_toggle);
             cx.fill(Rect { y: self.list.y - t.hairline, h: t.hairline, ..self.list }, LINE);
         }
-        draw_day(cx, self.list, &detail, self.pager.page, self.per_page);
+        draw_day(cx, self.list, &detail, group_by_book, self.pager.page, self.per_page);
         self.pager.draw(cx);
     }
 }
@@ -537,9 +631,11 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
         Parts::new("Reading stats calendar weekday", panel, []).title(c.l.weekdays.columns(7, c.gap(t))[0], weekday),
     );
     if c.landscape {
-        let (title, sum, list) = c.panel_parts(t);
+        let (title, sum, toggle_row, list) = c.panel_parts(t);
         let summary = text.width("2 h 38 min · 105 pages · 5 sessions", t.small).ceil() as i32;
         let heading = text.width("Wed, 30 Sep 2026", t.heading).ceil() as i32;
+        let group_label = text.width("Group by book", t.small).ceil() as i32;
+        let label_rect = Rect { w: (toggle_row.w - Toggle::size(t).0 - t.mm(2.0)).max(0), ..toggle_row };
         parts.push(
             Parts::new("Reading stats day panel", panel, [c.pager.rect()])
                 .dense(t.mm(7.5))
@@ -547,11 +643,14 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
                 .body(list, session_h(t) * 3),
         );
         parts.push(Parts::new("Reading stats day panel title", panel, []).title(title, heading));
+        parts.push(Parts::new("Reading stats day panel group", panel, []).title(label_rect, group_label));
     } else {
-        let sheet = DaySheet::new(t, screen, Day::parse("2026-11-29").unwrap(), 40);
+        let sheet = DaySheet::new(t, screen, Day::parse("2026-11-29").unwrap(), 40, true, false);
         let heading = text.width("Wed, 30 Sep 2026", t.heading).ceil() as i32;
         let title = sheet.sheet.title_rect(t).unwrap();
         let summary = text.width("2 h 38 min · 105 pages · 5 sessions", t.small).ceil() as i32;
+        let group_label = text.width("Group by book", t.small).ceil() as i32;
+        let label_rect = Rect { w: (sheet.toggle_row.w - Toggle::size(t).0 - t.mm(2.0)).max(0), ..sheet.toggle_row };
         parts.push(
             Parts::new("Reading stats day sheet", sheet.sheet.rect(), [sheet.pager.rect()])
                 .dense(t.mm(7.5))
@@ -559,6 +658,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
                 .body(sheet.list, session_h(t) * 3),
         );
         parts.push(Parts::new("Reading stats day sheet totals", sheet.sheet.rect(), []).title(sheet.sum, summary));
+        parts.push(Parts::new("Reading stats day sheet group", sheet.sheet.rect(), []).title(label_rect, group_label));
     }
     parts
 }

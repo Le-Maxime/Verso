@@ -149,11 +149,46 @@ impl Entry<'_> {
     }
 }
 
+/// One book's reading on a single day, summed across its sessions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DayBook<'a> {
+    pub book_id: &'a str,
+    /// Empty when no record names the book.
+    pub title: &'a str,
+    pub totals: Totals,
+    pub sessions: u32,
+    /// Start and end of the single session when `sessions == 1`.
+    pub times: Option<(LocalTime, LocalTime)>,
+}
+
 /// What one day read, its sessions newest first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DayDetail<'a> {
     pub totals: Totals,
     pub sessions: Vec<Entry<'a>>,
+}
+impl<'a> DayDetail<'a> {
+    /// Sessions summed by book, most time first (then title, then id).
+    pub fn by_book(&self) -> Vec<DayBook<'a>> {
+        let mut by_id: HashMap<&'a str, DayBook<'a>> = HashMap::new();
+        for entry in &self.sessions {
+            let book = by_id.entry(&entry.session.book_id).or_insert_with(|| DayBook {
+                book_id: &entry.session.book_id,
+                title: entry.title,
+                totals: Totals::default(),
+                sessions: 0,
+                times: Some(entry.times()),
+            });
+            book.totals = book.totals.plus(entry.session.totals());
+            book.sessions += 1;
+            if book.sessions > 1 {
+                book.times = None;
+            }
+        }
+        let mut books: Vec<_> = by_id.into_values().collect();
+        books.sort_by(|a, b| b.totals.secs.cmp(&a.totals.secs).then((a.title, a.book_id).cmp(&(b.title, b.book_id))));
+        books
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -736,5 +771,32 @@ mod tests {
         let h = History::load(root, Some(day("2026-12-01")));
         assert_eq!(mins(&h.bars(h.period(Span::AllTime))), [10, 10]);
         assert_eq!(h.books(Filter::Finished)[0].title, "Emma");
+    }
+
+    #[test]
+    fn day_by_book_sums_sessions_and_keeps_single_session_times() {
+        let sessions = vec![
+            session("a", "2026-12-01", 8, 5),
+            session("b", "2026-12-01", 9, 10),
+            session("a", "2026-12-01", 12, 15),
+        ];
+        let h = history(
+            sessions,
+            &[("a", record("Golden Son", false, &[])), ("b", record("The Hobbit", false, &[]))],
+            "2026-12-01",
+        );
+        let books = h.day(day("2026-12-01")).by_book();
+        assert_eq!(books.len(), 2);
+        assert_eq!(
+            (books[0].title, books[0].sessions, books[0].totals.secs, books[0].totals.pages),
+            ("Golden Son", 2, 1200, 20)
+        );
+        assert_eq!(books[0].times, None);
+        assert_eq!(
+            (books[1].title, books[1].sessions, books[1].totals.secs, books[1].totals.pages),
+            ("The Hobbit", 1, 600, 10)
+        );
+        let (start, end) = books[1].times.unwrap();
+        assert_eq!((start.h24(), end.h24()), ("09:00".to_string(), "09:10".to_string()));
     }
 }

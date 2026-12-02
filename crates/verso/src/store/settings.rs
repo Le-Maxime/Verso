@@ -119,6 +119,8 @@ pub struct Settings {
     /// Minutes a day the reader means to read, for Reading Stats' goal bar
     /// and streaks; 0 is off. One of `DAILY_GOALS`, set in Reading Stats.
     pub daily_reading_goal_mins: u32,
+    /// Group a day's sessions by book in Reading Stats' Calendar tab.
+    pub stats_group_by_book: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -165,6 +167,7 @@ impl Default for Settings {
             sleep_background: SleepBackground::default(),
             drawer_tiles: DRAWER_TILES.to_vec(),
             daily_reading_goal_mins: 0,
+            stats_group_by_book: false,
         }
     }
 }

@@ -195,10 +195,12 @@ impl StatsScreen {
     }
 
     fn with_history(t: &Theme, screen: Rect, store: Store, history: History, today: Option<Day>) -> Self {
-        let goal = store.settings().daily_reading_goal_mins;
+        let settings = store.settings();
+        let goal = settings.daily_reading_goal_mins;
+        let group_by_book = settings.stats_group_by_book;
         let mut s = Self {
             overview: Overview::new(history.period(Span::Week), goal),
-            calendar: Calendar::new(history.period(Span::Month)),
+            calendar: Calendar::new(history.period(Span::Month), group_by_book),
             books: BooksTab::new(store.clone()),
             store,
             history,
@@ -255,7 +257,9 @@ impl StatsScreen {
     /// back to the current periods: "today" moved.
     fn reloaded(&mut self, history: History, today: Option<Day>) {
         self.history = history;
-        self.overview.goal = self.store.settings().daily_reading_goal_mins;
+        let settings = self.store.settings();
+        self.overview.goal = settings.daily_reading_goal_mins;
+        self.calendar.sync_group_by_book(settings.stats_group_by_book);
         if today != self.today {
             self.today = today;
             self.overview.show(self.history.period(self.overview.period.span));
@@ -269,6 +273,13 @@ impl StatsScreen {
         if let Err(e) = self.store.update_settings(|s| s.daily_reading_goal_mins = goal) {
             log::error!("saving the daily reading goal: {e:#}");
             cx.toast("Couldn't save the goal", None);
+        }
+    }
+
+    fn save_group_by_book(&mut self, grouped: bool, cx: &mut EventCx) {
+        if let Err(e) = self.store.update_settings(|s| s.stats_group_by_book = grouped) {
+            log::error!("saving stats_group_by_book: {e:#}");
+            cx.toast("Couldn't save the setting", None);
         }
     }
 }
@@ -319,7 +330,9 @@ impl Screen for StatsScreen {
         // An open sheet takes every touch.
         match self.tab {
             Tab::Calendar if self.calendar.sheet.is_some() => {
-                self.calendar.on_gesture(&g, cx.theme, &self.history);
+                if let Some(grouped) = self.calendar.on_gesture(&g, cx.theme, &self.history) {
+                    self.save_group_by_book(grouped, cx);
+                }
                 return Action::None;
             }
             Tab::Books if self.books.sheet.is_some() => {
@@ -343,7 +356,11 @@ impl Screen for StatsScreen {
                     self.save_goal(goal, cx);
                 }
             }
-            Tab::Calendar => self.calendar.on_gesture(&g, cx.theme, &self.history),
+            Tab::Calendar => {
+                if let Some(grouped) = self.calendar.on_gesture(&g, cx.theme, &self.history) {
+                    self.save_group_by_book(grouped, cx);
+                }
+            }
             Tab::Books => self.books.on_gesture(&g, cx.theme, &self.history),
         }
         Action::None
@@ -494,40 +511,42 @@ fn session_h(t: &Theme) -> i32 {
     2 * t.mm(1.45) + line_h(t.body) + t.mm(0.45) + line_h(t.small)
 }
 
+/// One session or grouped-book row: `title` over `sub` on the left, time
+/// over pages on the right, optional hairline divider at the top.
+fn draw_session_row(cx: &mut DrawCx, row: Rect, divider: bool, title: &str, sub: &str, secs: u64, pages_n: u64) {
+    let t = cx.theme;
+    let bold = t.body.weight(Weight::SemiBold);
+    if divider {
+        cx.fill(Rect { h: t.hairline, ..row }, LINE);
+    }
+    let inner = row.inset_xy(0, t.mm(1.45));
+    let (top, rest) = inner.split_top(line_h(t.body));
+    let bottom = Rect { y: rest.y + t.mm(0.45), h: line_h(t.small), ..rest };
+    let time = duration(secs);
+    let read = pages(pages_n);
+    let right_w = (cx.text.width(&time, bold).max(cx.text.width(&read, t.caption)).ceil() as i32).min(row.w / 2);
+    let left_w = row.w - right_w - t.mm(2.2);
+    cx.line(title, bold, Rect { w: left_w, ..top }, HAlign::Left);
+    cx.line(sub, t.small.gray(INK2), Rect { w: left_w, ..bottom }, HAlign::Left);
+    cx.line(&time, bold, top, HAlign::Right);
+    cx.line(
+        &read,
+        t.caption.gray(INK2),
+        Rect { y: top.bottom() + t.mm(0.35), h: line_h(t.caption), ..top },
+        HAlign::Right,
+    );
+}
+
 /// A page of sessions in rows of `session_h`: `title` names each one
 /// (the book, or the day), over its start and end; its time over its
 /// pages on the right. Dividers between rows.
 fn draw_sessions(cx: &mut DrawCx, r: Rect, sessions: &[Entry], title: impl Fn(&Entry) -> String) {
-    let t = cx.theme;
-    let row_h = session_h(t);
-    let bold = t.body.weight(Weight::SemiBold);
+    let row_h = session_h(cx.theme);
     for (i, entry) in sessions.iter().enumerate() {
         let row = Rect::new(r.x, r.y + i as i32 * row_h, r.w, row_h);
-        if i > 0 {
-            cx.fill(Rect { h: t.hairline, ..row }, LINE);
-        }
-        let inner = row.inset_xy(0, t.mm(1.45));
-        let (top, rest) = inner.split_top(line_h(t.body));
-        let bottom = Rect { y: rest.y + t.mm(0.45), h: line_h(t.small), ..rest };
-        let time = duration(entry.session.secs);
-        let read = pages(entry.session.pages);
-        let right_w = (cx.text.width(&time, bold).max(cx.text.width(&read, t.caption)).ceil() as i32).min(r.w / 2);
-        let left_w = r.w - right_w - t.mm(2.2);
         let (start, end) = entry.times();
-        cx.line(&title(entry), bold, Rect { w: left_w, ..top }, HAlign::Left);
-        cx.line(
-            &format!("{} – {}", start.h24(), end.h24()),
-            t.small.gray(INK2),
-            Rect { w: left_w, ..bottom },
-            HAlign::Left,
-        );
-        cx.line(&time, bold, top, HAlign::Right);
-        cx.line(
-            &read,
-            t.caption.gray(INK2),
-            Rect { y: top.bottom() + t.mm(0.35), h: line_h(t.caption), ..top },
-            HAlign::Right,
-        );
+        let sub = format!("{} – {}", start.h24(), end.h24());
+        draw_session_row(cx, row, i > 0, &title(entry), &sub, entry.session.secs, entry.session.pages);
     }
 }
 

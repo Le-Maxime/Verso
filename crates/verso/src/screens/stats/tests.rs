@@ -397,3 +397,34 @@ fn a_books_sessions_page_in_its_sheet() {
     assert!(sheet.sheet.rect().h < PORTRAIT.h / 3 && sheet.pager.pages == 1);
     frame.draw(&mut s, &t);
 }
+
+#[test]
+fn group_by_book_toggle_persists_and_merges_day_rows() {
+    let t = Theme::for_dpi(300);
+    let records: [(&str, &str, &[&str]); 2] = [("a", "Golden Son", &[]), ("b", "The Hobbit", &[])];
+    let sessions = [
+        ("a", "2026-12-01", 4),
+        ("a", "2026-12-01", 1),
+        ("a", "2026-12-01", 1),
+        ("b", "2026-12-01", 1),
+        ("a", "2026-12-01", 1),
+    ];
+    let (_dir, mut s) = screen_of(&sessions, &records, &t, PORTRAIT);
+    tap(&mut s, |s| segment(s.tabs.rect(), 3, 1), &t, PORTRAIT);
+    tap(&mut s, |s| cell(s, "2026-12-01", &t), &t, PORTRAIT);
+    let unmerged_h = s.calendar.sheet.as_ref().unwrap().sheet.rect().h;
+    assert!(!s.calendar.group_by_book);
+    // Tapping the toggle merges 5 sessions into 2 books, shrinks the sheet, and persists.
+    tap(&mut s, |s| s.calendar.sheet.as_ref().unwrap().group_toggle.rect().center(), &t, PORTRAIT);
+    assert!(s.calendar.group_by_book);
+    assert!(s.store.settings().stats_group_by_book);
+    assert!(s.calendar.sheet.as_ref().unwrap().sheet.rect().h < unmerged_h);
+    // Reopening the screen remembers the preference and works in landscape too.
+    let landscape = Rect::new(0, 0, PORTRAIT.h, PORTRAIT.w);
+    let mut s2 = StatsScreen::load(&t, landscape, s.store.clone(), Some(day("2026-12-01")));
+    assert!(s2.calendar.group_by_book);
+    tap(&mut s2, |s| segment(s.tabs.rect(), 3, 1), &t, landscape);
+    tap(&mut s2, |s| s.calendar.group_toggle.rect().center(), &t, landscape);
+    assert!(!s2.calendar.group_by_book);
+    assert!(!s2.store.settings().stats_group_by_book);
+}
