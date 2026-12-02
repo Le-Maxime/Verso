@@ -220,7 +220,9 @@ fn turning_the_display_keeps_what_each_tab_shows() {
     assert_eq!((resume.month, resume.day, resume.book.as_deref()), (june, Some(day("2025-06-15")), Some("a")));
     assert!(s.can_auto_turn());
     let landscape = Rect::new(0, 0, 1696, 1272);
-    let turned = StatsScreen::resume(&t, landscape, Store::at(dir.path().to_path_buf()), &resume);
+    let mut turned = StatsScreen::resume(&t, landscape, Store::at(dir.path().to_path_buf()), &resume);
+    assert!(turned.opening() && turned.busy(), "the tabs show over an empty body until the files are read");
+    assert!(turned.poll(&t, landscape, true));
     let mut again = RelayoutState::default();
     turned.relayout_state(&mut again);
     assert_eq!(again, state);
@@ -360,6 +362,9 @@ fn returning_over_the_screen_reads_the_files_again() {
         dark: false,
     };
     s.on_return(&mut cx);
+    assert!(s.busy(), "read on a thread of its own");
+    assert_eq!(s.history.book("a").unwrap().totals.secs, 1200, "the old figures stay until it arrives");
+    assert!(s.poll(&t, PORTRAIT, true));
     assert_eq!((s.history.book("a").unwrap().totals.secs, s.overview.goal), (3600, 30));
     assert_eq!((s.tab, s.books.sheet.as_ref().map(|b| b.id.as_str())), (Tab::Books, Some("a")), "what it showed stays");
     assert!(!s.books.is_kept("a"), "the book deleted shows as Removed");

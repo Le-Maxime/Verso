@@ -6,9 +6,12 @@
 //!
 //! Everything is read once, when the screen opens, the day changes under
 //! it, or a screen opened over it (Settings, Wi-Fi transfer) closes
-//! (`stats::aggregate::History`): switching tabs, periods, months or
-//! pages, or picking a goal, reads nothing from disk but the existence of the
-//! listed books' reading states (`books::BooksTab`). Each change redraws the
+//! (`stats::aggregate::History`), on a short-lived thread that `on_tick`
+//! polls: opening shows the tabs over an empty body until it arrives, and a
+//! reload keeps showing the old figures until the new ones replace them.
+//! Switching tabs, periods, months or pages, or picking a goal, reads
+//! nothing from disk but the existence of the listed books' reading states
+//! (`books::BooksTab`). Each change redraws the
 //! whole scene and `FrameDiff` refreshes only what changed, with `Ui`;
 //! nothing here forces a refresh. A goal picked is saved to
 //! `Settings::daily_reading_goal_mins` at once. The Day and Book Stats
@@ -23,6 +26,7 @@ use crate::gfx::{HAlign, Icon, TextStyle, Weight};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::stats::Day;
 use crate::stats::aggregate::{Entry, Filter, History, Period, Span, mins};
+use crate::stats::store::Books;
 use crate::store::Store;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, INK3, LINE, Theme};
@@ -31,6 +35,8 @@ use crate::ui::widgets::{Segmented, TopBar};
 use books::BooksTab;
 use calendar::Calendar;
 use overview::Overview;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -63,9 +69,26 @@ pub struct Resume {
     pub book: Option<String>,
 }
 
+/// How often a load in flight is looked at.
+const POLL: Duration = Duration::from_millis(25);
+
+/// The history being read on its own thread.
+struct Loading {
+    rx: Receiver<History>,
+    /// The day it was asked for; None while the clock isn't set.
+    today: Option<Day>,
+    /// The opening read: there is nothing to show before it, and the
+    /// widgets are built from it. Else a reload under the old figures.
+    opening: bool,
+    /// What the opening read puts back, after a turn of the display.
+    restore: Option<Resume>,
+    poll_at: Instant,
+}
+
 pub struct StatsScreen {
     store: Store,
     history: History,
+    loading: Option<Loading>,
     /// The day the history was loaded on; None while the clock isn't set.
     today: Option<Day>,
     top_bar: TopBar,
@@ -80,33 +103,98 @@ pub struct StatsScreen {
 
 impl StatsScreen {
     pub fn new(t: &Theme, screen: Rect, store: Store) -> Self {
-        Self::load(t, screen, store, Day::today())
+        Self::open(t, screen, store, None)
     }
 
     /// As it was before the display turned.
     pub fn resume(t: &Theme, screen: Rect, store: Store, resume: &Resume) -> Self {
-        let mut s = Self::new(t, screen, store);
-        s.set_tab(resume.tab);
-        s.overview.show(resume.period);
-        s.overview.picker = resume.goal_picker;
-        s.calendar.show(resume.month, resume.day);
-        if resume.day_sheet
-            && let Some(day) = resume.day
-        {
-            s.calendar.open_day(t, day, &s.history);
-        }
-        s.books.set_filter(resume.filter, &s.history);
-        s.books.show_first(resume.first_book, &s.history);
-        if let Some(id) = &resume.book {
-            s.books.open_book(t, id, &s.history);
+        Self::open(t, screen, store, Some(resume.clone()))
+    }
+
+    /// Laid out over no history at all, which is being read.
+    fn open(t: &Theme, screen: Rect, store: Store, restore: Option<Resume>) -> Self {
+        let today = Day::today();
+        let mut s = Self::with_history(t, screen, store, History::new(Vec::new(), Books::default(), today), today);
+        s.start_loading(today, true, restore.clone());
+        if s.loading.is_none() {
+            // No thread to read in: read here, once.
+            s = Self::load(t, screen, s.store.clone(), today);
+            if let Some(resume) = &restore {
+                s.restore(t, resume);
+            }
         }
         s
     }
 
-    fn load(t: &Theme, screen: Rect, store: Store, today: Option<Day>) -> Self {
-        let started = std::time::Instant::now();
-        let history = History::load(&store.root(), today);
-        log::debug!("reading stats loaded in {:?}", started.elapsed());
+    /// Puts back what a screen showed once its history is here.
+    fn restore(&mut self, t: &Theme, resume: &Resume) {
+        self.set_tab(resume.tab);
+        self.overview.show(resume.period);
+        self.overview.picker = resume.goal_picker;
+        self.calendar.show(resume.month, resume.day);
+        if resume.day_sheet
+            && let Some(day) = resume.day
+        {
+            self.calendar.open_day(t, day, &self.history);
+        }
+        self.books.set_filter(resume.filter, &self.history);
+        self.books.show_first(resume.first_book, &self.history);
+        if let Some(id) = &resume.book {
+            self.books.open_book(t, id, &self.history);
+        }
+    }
+
+    /// Reads the files in a thread of their own; `loading` stays empty when
+    /// there is none.
+    fn start_loading(&mut self, today: Option<Day>, opening: bool, restore: Option<Resume>) {
+        let (tx, rx) = mpsc::channel();
+        let root = self.store.root();
+        let started = Instant::now();
+        let spawned = std::thread::Builder::new().name("verso-stats".into()).spawn(move || {
+            let history = History::load(&root, today);
+            log::debug!("reading stats loaded in {:?}", started.elapsed());
+            // The screen may be gone, or have asked again.
+            let _ = tx.send(history);
+        });
+        match spawned {
+            Ok(_) => self.loading = Some(Loading { rx, today, opening, restore, poll_at: started + POLL }),
+            Err(e) => log::error!("reading stats: {e}"),
+        }
+    }
+
+    /// Takes the history in from its thread, waiting for it when `block`
+    /// (tests). Whether the screen changed.
+    fn poll(&mut self, t: &Theme, screen: Rect, block: bool) -> bool {
+        let Some(loading) = &self.loading else { return false };
+        let received = match block {
+            true => loading.rx.recv().map_err(|_| TryRecvError::Disconnected),
+            false => loading.rx.try_recv(),
+        };
+        match received {
+            Ok(history) => {
+                let Some(loading) = self.loading.take() else { return false };
+                if loading.opening {
+                    let fresh = Self::with_history(t, screen, self.store.clone(), history, loading.today);
+                    *self = fresh;
+                    if let Some(resume) = &loading.restore {
+                        self.restore(t, resume);
+                    }
+                } else {
+                    self.reloaded(history, loading.today);
+                }
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Disconnected) => {
+                log::error!("reading stats: the thread ended without the history");
+                // Shows what there is: nothing, or the figures from before.
+                self.loading = None;
+                true
+            }
+        }
+    }
+
+    fn with_history(t: &Theme, screen: Rect, store: Store, history: History, today: Option<Day>) -> Self {
         let goal = store.settings().daily_reading_goal_mins;
         let mut s = Self {
             overview: Overview::new(history.period(Span::Week), goal),
@@ -114,6 +202,7 @@ impl StatsScreen {
             books: BooksTab::new(store.clone()),
             store,
             history,
+            loading: None,
             today,
             top_bar: TopBar::new("Reading stats", true),
             tabs: Segmented::texts(&Tab::LABELS, 0),
@@ -123,6 +212,17 @@ impl StatsScreen {
         s.place(t, screen);
         s.books.set_filter(Filter::All, &s.history);
         s
+    }
+
+    /// Read in on the spot: the opening read without a thread, and tests.
+    fn load(t: &Theme, screen: Rect, store: Store, today: Option<Day>) -> Self {
+        let history = History::load(&store.root(), today);
+        Self::with_history(t, screen, store, history, today)
+    }
+
+    /// Still waiting for the first read: nothing to show yet.
+    fn opening(&self) -> bool {
+        self.loading.as_ref().is_some_and(|l| l.opening)
     }
 
     fn place(&mut self, t: &Theme, screen: Rect) {
@@ -143,11 +243,18 @@ impl StatsScreen {
         self.tabs.selected = Tab::ALL.iter().position(|&t| t == tab).unwrap_or(0);
     }
 
-    /// Reads the files again, keeping what each tab shows; after midnight,
-    /// back to the current periods: "today" moved.
+    /// Asks for the files again. Not while the opening read is still out:
+    /// it brings the same.
     fn reload(&mut self) {
-        let today = Day::today();
-        self.history = History::load(&self.store.root(), today);
+        if !self.opening() {
+            self.start_loading(Day::today(), false, None);
+        }
+    }
+
+    /// The files read again, keeping what each tab shows; after midnight,
+    /// back to the current periods: "today" moved.
+    fn reloaded(&mut self, history: History, today: Option<Day>) {
+        self.history = history;
         self.overview.goal = self.store.settings().daily_reading_goal_mins;
         if today != self.today {
             self.today = today;
@@ -192,6 +299,9 @@ impl Screen for StatsScreen {
     fn draw(&mut self, cx: &mut DrawCx) {
         self.top_bar.draw(cx);
         self.tabs.draw(cx);
+        if self.opening() {
+            return;
+        }
         if self.history.is_empty() {
             draw_empty(cx, self.body);
             return;
@@ -205,7 +315,7 @@ impl Screen for StatsScreen {
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
-        let empty = self.history.is_empty();
+        let empty = self.history.is_empty() || self.opening();
         // An open sheet takes every touch.
         match self.tab {
             Tab::Calendar if self.calendar.sheet.is_some() => {
@@ -237,6 +347,23 @@ impl Screen for StatsScreen {
             Tab::Books => self.books.on_gesture(&g, cx.theme, &self.history),
         }
         Action::None
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.loading.as_ref().map(|l| l.poll_at)
+    }
+
+    fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if self.poll(cx.theme, cx.screen, false) {
+            cx.redraw();
+        } else if let Some(loading) = &mut self.loading {
+            loading.poll_at = cx.now + POLL;
+        }
+        Action::None
+    }
+
+    fn busy(&self) -> bool {
+        self.loading.is_some()
     }
 
     fn on_wake(&mut self, _now: std::time::Instant) {
