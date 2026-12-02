@@ -24,9 +24,10 @@ the license files of the parts they include.
 | libjpeg-turbo | `third_party/libjpeg-turbo` | IJG License and BSD-3-Clause |
 | utf8proc | `third_party/utf8proc` | MIT |
 | xxHash | `third_party/xxhash` | BSD-2-Clause |
-| MuPDF, the PDF renderer | `third_party/mupdf` | AGPL-3.0-or-later |
+| MuPDF, the PDF and comic renderer | `third_party/mupdf` | AGPL-3.0-or-later |
 | jbig2dec, JBIG2 images in PDFs | `third_party/mupdf/thirdparty/jbig2dec` | AGPL-3.0-or-later |
 | OpenJPEG, JPEG 2000 images in PDFs | `third_party/mupdf/thirdparty/openjpeg` (`LICENSE`) | BSD-2-Clause |
+| libwebp (the decoder), WebP images in comics | `third_party/libwebp` (`COPYING`, `PATENTS`) | BSD-3-Clause |
 | Hunspell, stemming for installed dictionaries | `third_party/hunspell` | MPL-1.1, GPL-2.0-or-later or LGPL-2.1-or-later |
 | Dropbear, the SSH server of the developer toggle | `third_party/dropbear` | MIT-style (`LICENSE`) |
 | OpenSSH (`sftp-server` only) | `third_party/openssh-portable` | BSD-style (`LICENCE`) |
@@ -36,7 +37,7 @@ The Rust crates Verso depends on come from crates.io under their own licenses
 
 crengine-sys and mupdf-sys build the first group from source; `third_party/` holds
 unmodified git submodules. Fixes to library code are applied to a copy at build
-time (see `crates/crengine-sys/build.rs`).
+time (see `crates/crengine-sys/build.rs` and `crates/mupdf-sys/build.rs`).
 
 ## Fonts
 

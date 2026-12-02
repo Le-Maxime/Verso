@@ -46,3 +46,9 @@ with the user password "verso"; and a file cut off before its catalog. The text
 is generated and the fonts are the standard 14, not embedded. Regenerate with
 `python3 scripts/gen-pdf-fixtures.py` (`--perf DIR` writes larger pages for
 render timings, not kept here). Licensed with Verso.
+
+comic.cbz, comic.cbt, webp.cbz and no-images.cbz are small original comics
+drawn by the same script (with Pillow): JPEG and PNG pages with white margins
+and a two-page spread, stored out of order, with a `ComicInfo.xml` (a title,
+writers and language in the ZIP; a series and number in the TAR); a lossy WebP
+page and a lossless one with transparency; and a ZIP with no images.

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Writes the PDF test fixtures in crates/verso/tests/fixtures/ (or with
---perf DIR, larger pages for render timings), with no PDF library.
+"""Writes the PDF and comic test fixtures in crates/verso/tests/fixtures/ (or
+with --perf DIR, larger pages for render timings). PDFs need no library;
+comics need Pillow (with WebP) for their JPEG and WebP pages.
 
 The text is original, generated from a word list; fonts are the standard 14
 (not embedded), so MuPDF draws them with its built-in copies.
@@ -12,6 +13,12 @@ The text is original, generated from a word list; fonts are the standard 14
   locked.pdf     one page, user password "verso" (RC4, 40 bits)
   truncated.pdf  text.pdf cut off inside its last page, so it has no catalog
                  or cross-reference table
+  comic.cbz      JPEG and PNG pages with white margins and a two-page spread,
+                 stored out of order (page-1, -2, -3 spread, -10), and a
+                 ComicInfo.xml with a title, two writers and a language
+  comic.cbt      the same pages in a TAR, with a series and number but no title
+  webp.cbz       a lossy WebP page and a lossless one with transparency
+  no-images.cbz  a ZIP with only a text file
 
   --perf DIR: perf-text.pdf (a dense book page), perf-columns.pdf (a
   10-point two-column paper) and perf-scan.pdf (a 300 dpi bilevel scan), five
@@ -355,6 +362,105 @@ def fixtures(out):
     book.finish(f"{out}/locked.pdf", encrypt=("verso", "verso-owner"))
 
 
+def comic_page(width, height, panels, seed):
+    """A page with white margins and gray panels with black borders; panels
+    is a list of (x0, y0, x1, y1) fractions of the area inside the margins."""
+    from PIL import Image, ImageDraw
+
+    rng = random.Random(seed)
+    img = Image.new("RGB", (width, height), "white")
+    d = ImageDraw.Draw(img)
+    m = width // 12
+    iw, ih = width - 2 * m, height - 2 * m
+    for x0, y0, x1, y1 in panels:
+        box = (m + x0 * iw, m + y0 * ih, m + x1 * iw - 4, m + y1 * ih - 4)
+        shade = rng.randint(120, 220)
+        d.rectangle(box, fill=(shade, shade, shade), outline="black", width=3)
+        cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        r = min(box[2] - box[0], box[3] - box[1]) / 4
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(40, 40, 40))
+    return img
+
+
+def spread(left, right):
+    """Two pages side by side in one image."""
+    from PIL import Image
+
+    img = Image.new("RGB", (left.width + right.width, left.height), "white")
+    img.paste(left, (0, 0))
+    img.paste(right, (left.width, 0))
+    return img
+
+
+def encode(img, fmt, **opts):
+    import io
+
+    buf = io.BytesIO()
+    img.save(buf, fmt, **opts)
+    return buf.getvalue()
+
+
+def comic_info(**fields):
+    body = "".join(f"  <{k}>{v}</{k}>\n" for k, v in fields.items())
+    return (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<ComicInfo xmlns:xsd="http://www.w3.org/2001/XMLSchema" '
+        'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n' + body + "</ComicInfo>\n"
+    ).encode()
+
+
+def write_zip(path, entries):
+    import zipfile
+
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:
+        for name, data in entries:
+            info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+            z.writestr(info, data)
+
+
+def write_tar(path, entries):
+    import io
+    import tarfile
+
+    with tarfile.open(path, "w", format=tarfile.USTAR_FORMAT) as t:
+        for name, data in entries:
+            info = tarfile.TarInfo(name)
+            info.size, info.mtime, info.mode = len(data), 1767225600, 0o644
+            t.addfile(info, io.BytesIO(data))
+
+
+def comics(out):
+    whole = [(0, 0, 1, 0.45), (0, 0.5, 0.48, 1), (0.52, 0.5, 1, 1)]
+    # Each page a different width, so tests can tell the order apart.
+    pages = {
+        "page-1.jpg": encode(comic_page(300, 450, [(0, 0, 1, 1)], 1), "JPEG", quality=80),
+        "page-2.png": encode(comic_page(320, 450, whole, 2).convert("L"), "PNG", optimize=True),
+        "page-3.jpg": encode(spread(comic_page(300, 450, whole, 3), comic_page(300, 450, whole[::-1], 6)), "JPEG", quality=80),
+        "page-10.png": encode(comic_page(280, 450, whole, 4).convert("L"), "PNG", optimize=True),
+    }
+    # Out of order, and out of plain string order (10 before 2).
+    order = ["page-10.png", "page-3.jpg", "page-1.jpg", "page-2.png"]
+    info = comic_info(Title="The Lighthouse Keeper", Writer="Ana Writer, Ben Writer", LanguageISO="en")
+    write_zip(f"{out}/comic.cbz", [(order[0], pages[order[0]]), ("ComicInfo.xml", info)] + [(n, pages[n]) for n in order[1:]])
+    info = comic_info(Series="Harbour Lights", Number="3", Writer="Ana Writer")
+    write_tar(f"{out}/comic.cbt", [(n, pages[n]) for n in order] + [("ComicInfo.xml", info)])
+
+    from PIL import Image, ImageDraw
+
+    lossy = comic_page(400, 600, whole, 5)
+    # A black disc on a transparent page: white around it once drawn.
+    alpha = Image.new("RGBA", (400, 600), (0, 0, 0, 0))
+    ImageDraw.Draw(alpha).ellipse((100, 200, 300, 400), fill=(0, 0, 0, 255))
+    write_zip(
+        f"{out}/webp.cbz",
+        [
+            ("01.webp", encode(lossy, "WEBP", quality=80)),
+            ("02.webp", encode(alpha, "WEBP", lossless=True)),
+        ],
+    )
+    write_zip(f"{out}/no-images.cbz", [("readme.txt", b"No pages here.\n")])
+
+
 def perf(out):
     rng = random.Random(2)
     book = Book()
@@ -381,4 +487,6 @@ if __name__ == "__main__":
         os.makedirs(sys.argv[2], exist_ok=True)
         perf(sys.argv[2])
     else:
-        fixtures(os.path.join(here, "../crates/verso/tests/fixtures"))
+        out = os.path.join(here, "../crates/verso/tests/fixtures")
+        fixtures(out)
+        comics(out)

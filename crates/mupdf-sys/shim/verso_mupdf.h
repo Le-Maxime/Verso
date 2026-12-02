@@ -37,8 +37,11 @@ const char *vm_error(vm_ctx *ctx);
 /* Frees everything in the resource store that nothing holds. */
 void vm_empty_store(vm_ctx *ctx);
 
-/* Opens the PDF at path (UTF-8). VM_PASSWORD for a password-protected one,
- * which is not opened. */
+/* Opens the PDF or comic (a ZIP or TAR archive of images: CBZ, CBT) at path
+ * (UTF-8); the format is recognized by content, then by extension. Comic
+ * pages are the images in natural name order ("2.jpg" before "10.jpg"), at
+ * 96 dpi when they don't say. VM_PASSWORD for a password-protected PDF, which
+ * is not opened; VM_ERROR for a document with no pages. */
 int vm_open(vm_ctx *ctx, const char *path, vm_doc **out);
 void vm_doc_drop(vm_ctx *ctx, vm_doc *doc);
 
@@ -83,6 +86,10 @@ void vm_free(void *p);
  * quads stored. */
 int vm_search(vm_ctx *ctx, vm_doc *doc, int page, const char *needle, float *quads, int *marks, int max,
               int *count);
+
+/* The pixel size of the last WebP image decoded on this thread (0 x 0 if
+ * none), to check that small pages decode scaled down. For tests. */
+void vm_last_webp_decode(int *w, int *h);
 
 #ifdef __cplusplus
 }

@@ -4,7 +4,7 @@
 #include "verso_mupdf.h"
 
 #include <mupdf/fitz.h>
-#include <mupdf/pdf.h>
+#include <webp/decode.h>
 
 #include <pthread.h>
 #include <stdio.h>
@@ -76,6 +76,13 @@ vm_ctx *vm_ctx_new(size_t max_store) {
     }
     fz_set_warning_callback(c->fz, quiet, NULL);
     fz_set_error_callback(c->fz, quiet, NULL);
+    fz_try(c->fz)
+        fz_register_document_handlers(c->fz);
+    fz_catch(c->fz) {
+        fz_drop_context(c->fz);
+        free(c);
+        return NULL;
+    }
     return c;
 }
 
@@ -99,20 +106,22 @@ void vm_empty_store(vm_ctx *c) {
 int vm_open(vm_ctx *c, const char *path, vm_doc **out) {
     fz_context *ctx = c->fz;
     fz_document *doc = NULL;
-    int locked = 0;
+    int locked = 0, pages = 0;
     vm_doc *d;
 
     *out = NULL;
     c->error[0] = 0;
     fz_var(doc);
     fz_var(locked);
+    fz_var(pages);
     fz_try(ctx) {
-        doc = (fz_document *)pdf_open_document(ctx, path);
+        /* The handler is picked by content, then by extension. */
+        doc = fz_open_document(ctx, path);
         locked = fz_needs_password(ctx, doc);
         /* Loads (or repairs) the page tree, so a broken file fails here
          * rather than on the first page. */
         if (!locked)
-            fz_count_pages(ctx, doc);
+            pages = fz_count_pages(ctx, doc);
     }
     fz_catch(ctx) {
         fz_drop_document(ctx, doc);
@@ -121,6 +130,11 @@ int vm_open(vm_ctx *c, const char *path, vm_doc **out) {
     if (locked) {
         fz_drop_document(ctx, doc);
         return fail_with(c, VM_PASSWORD, "password-protected");
+    }
+    if (pages <= 0) {
+        /* An archive with no images in it, say. */
+        fz_drop_document(ctx, doc);
+        return fail_with(c, VM_ERROR, "no pages");
     }
     d = calloc(1, sizeof *d);
     if (!d) {
@@ -274,6 +288,127 @@ int vm_render(vm_ctx *c, vm_doc *d, int page, float scale, int x, int y, int w, 
     if (has_images)
         *has_images = d->has_images;
     return VM_OK;
+}
+
+/* ---- WebP ---- */
+
+/* A WebP image, for comics: MuPDF has no WebP decoder, so MUPDF_FIXES in
+ * build.rs makes fz_new_image_from_buffer() hand WebP files to
+ * vm_new_webp_image(). Like MuPDF's own compressed images, it keeps the file
+ * and decodes on demand, scaled down by the power of two MuPDF asks for, and
+ * MuPDF keeps the decoded pixmap in its capped store. */
+typedef struct {
+    fz_image super;
+    fz_buffer *buffer;
+} webp_image;
+
+static _Thread_local int last_webp_w, last_webp_h;
+
+void vm_last_webp_decode(int *w, int *h) {
+    *w = last_webp_w;
+    *h = last_webp_h;
+}
+
+static void webp_drop(fz_context *ctx, fz_image *image) {
+    fz_drop_buffer(ctx, ((webp_image *)image)->buffer);
+}
+
+static size_t webp_size(fz_context *ctx, fz_image *image) {
+    webp_image *im = (webp_image *)image;
+    (void)ctx;
+    return sizeof *im + im->buffer->len;
+}
+
+/* RGB, with any alpha flattened onto white. An animated WebP is not decoded:
+ * the error leaves the page blank. */
+static fz_pixmap *webp_get_pixmap(fz_context *ctx, fz_image *image, fz_irect *subarea, int w, int h,
+                                  int *l2factor) {
+    webp_image *im = (webp_image *)image;
+    const uint8_t *data = im->buffer->data;
+    size_t len = im->buffer->len;
+    int f = l2factor ? *l2factor : 0;
+    int dw = (image->w + (1 << f) - 1) >> f, dh = (image->h + (1 << f) - 1) >> f;
+    WebPDecoderConfig config;
+    fz_pixmap *pix = NULL;
+    unsigned char *rgba = NULL;
+
+    (void)w, (void)h;
+    if (!WebPInitDecoderConfig(&config))
+        fz_throw(ctx, FZ_ERROR_LIBRARY, "libwebp version mismatch");
+    if (WebPGetFeatures(data, len, &config.input) != VP8_STATUS_OK)
+        fz_throw(ctx, FZ_ERROR_FORMAT, "cannot read WebP image");
+    if (config.input.has_animation)
+        fz_throw(ctx, FZ_ERROR_UNSUPPORTED, "animated WebP");
+    if (f > 0) {
+        config.options.use_scaling = 1;
+        config.options.scaled_width = dw;
+        config.options.scaled_height = dh;
+    }
+    pix = fz_new_pixmap(ctx, fz_device_rgb(ctx), dw, dh, NULL, 0);
+    fz_var(rgba);
+    fz_try(ctx) {
+        config.output.is_external_memory = 1;
+        if (config.input.has_alpha) {
+            /* Premultiplied, so flattening onto white is c + 255 - a. */
+            size_t stride = (size_t)dw * 4;
+            rgba = fz_malloc(ctx, stride * (size_t)dh);
+            config.output.colorspace = MODE_rgbA;
+            config.output.u.RGBA.rgba = rgba;
+            config.output.u.RGBA.stride = (int)stride;
+            config.output.u.RGBA.size = stride * (size_t)dh;
+        } else {
+            config.output.colorspace = MODE_RGB;
+            config.output.u.RGBA.rgba = pix->samples;
+            config.output.u.RGBA.stride = (int)pix->stride;
+            config.output.u.RGBA.size = (size_t)pix->stride * (size_t)dh;
+        }
+        if (WebPDecode(data, len, &config) != VP8_STATUS_OK)
+            fz_throw(ctx, FZ_ERROR_FORMAT, "cannot decode WebP image");
+        if (rgba) {
+            size_t i, n = (size_t)dw * (size_t)dh;
+            unsigned char *s = rgba, *o = pix->samples;
+            for (i = 0; i < n; i++, s += 4, o += 3) {
+                int white = 255 - s[3];
+                o[0] = (unsigned char)(s[0] + white);
+                o[1] = (unsigned char)(s[1] + white);
+                o[2] = (unsigned char)(s[2] + white);
+            }
+        }
+    }
+    fz_always(ctx) {
+        WebPFreeDecBuffer(&config.output);
+        fz_free(ctx, rgba);
+    }
+    fz_catch(ctx) {
+        fz_drop_pixmap(ctx, pix);
+        fz_rethrow(ctx);
+    }
+    last_webp_w = dw;
+    last_webp_h = dh;
+    /* All of the image, all of the scaling. */
+    if (subarea) {
+        subarea->x0 = subarea->y0 = 0;
+        subarea->x1 = image->w;
+        subarea->y1 = image->h;
+    }
+    if (l2factor)
+        *l2factor = 0;
+    return pix;
+}
+
+/* Called by MuPDF's (fixed) fz_new_image_from_buffer for a RIFF....WEBP file.
+ * Throws. */
+fz_image *vm_new_webp_image(fz_context *ctx, fz_buffer *buffer);
+fz_image *vm_new_webp_image(fz_context *ctx, fz_buffer *buffer) {
+    webp_image *im;
+    int w, h;
+    if (!WebPGetInfo(buffer->data, buffer->len, &w, &h))
+        fz_throw(ctx, FZ_ERROR_FORMAT, "cannot read WebP image");
+    /* 96 dpi, as MuPDF assumes for PNG and JPEG files that don't say. */
+    im = fz_new_derived_image(ctx, w, h, 8, fz_device_rgb(ctx), 96, 96, 0, 0, NULL, NULL, NULL, webp_image,
+                              webp_get_pixmap, webp_size, NULL, webp_drop);
+    im->buffer = fz_keep_buffer(ctx, buffer);
+    return &im->super;
 }
 
 /* ---- Outline, metadata, text ---- */

@@ -53,3 +53,7 @@
 	path = third_party/mupdf
 	url = https://github.com/ArtifexSoftware/mupdf.git
 	shallow = true
+[submodule "third_party/libwebp"]
+	path = third_party/libwebp
+	url = https://chromium.googlesource.com/webm/libwebp
+	shallow = true

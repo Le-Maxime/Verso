@@ -1,7 +1,7 @@
-//! Renders pages of a PDF to PNG with MuPDF and prints how long each took, to
+//! Renders pages of a PDF or comic (CBZ, CBT) to PNG with MuPDF and prints how long each took, to
 //! measure the engine without the app, on the desktop or the Kindle.
 //!
-//!   cargo run --release -p mupdf-sys --example render -- FILE.pdf OUT_DIR [FIRST [LAST]] [--width PX] [--rgb]
+//!   cargo run --release -p mupdf-sys --example render -- FILE OUT_DIR [FIRST [LAST]] [--width PX] [--rgb]
 //!
 //! Pages are 0-based and drawn --width pixels across (default 1236, a
 //! Paperwhite 6 in portrait), in gray unless --rgb. "first" includes loading

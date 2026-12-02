@@ -1,11 +1,13 @@
 //! Builds MuPDF from the third_party/mupdf submodule with the cc crate, PDF
-//! only, plus Verso's C interface over it (shim/).
+//! and CBZ (comics) only, plus Verso's C interface over it (shim/), and
+//! libwebp's decoder from third_party/libwebp for WebP comic pages.
 //!
 //! One copy of each shared library: zlib, FreeType, HarfBuzz and
 //! libjpeg-turbo come from crengine-sys (which exports their include paths as
 //! DEP_CRENGINE_INCLUDE), the way MuPDF's USE_SYSTEM_* builds use a system's.
 //! Only jbig2dec and openjpeg, which crengine lacks, come from MuPDF's own
-//! thirdparty/. Everything else MuPDF can include (lcms2, mujs, gumbo,
+//! thirdparty/. MUPDF_FIXES patches copies of a few MuPDF files in OUT_DIR,
+//! compiled instead of the originals. Everything else MuPDF can include (lcms2, mujs, gumbo,
 //! brotli, OCR, barcodes, the other document formats and writers, CJK and
 //! Noto fonts) is configured out by the defines in config().
 
@@ -14,11 +16,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const LIBS: &[&str] = &["verso_mupdf", "verso_mupdf_jbig2", "verso_mupdf_openjpeg"];
+const LIBS: &[&str] = &["verso_mupdf", "verso_mupdf_jbig2", "verso_mupdf_openjpeg", "verso_mupdf_webp"];
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let mu = manifest.join("../../third_party/mupdf").canonicalize().expect("third_party/mupdf missing");
+    let webp = manifest.join("../../third_party/libwebp").canonicalize().expect("third_party/libwebp missing");
     let arm = env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "arm";
     let shared: Vec<PathBuf> =
         env::split_paths(&env::var_os("DEP_CRENGINE_INCLUDE").expect("crengine-sys exports its include paths"))
@@ -31,6 +34,11 @@ fn main() {
         // Rebuild when a submodule moves to another commit.
         println!("cargo:rerun-if-changed={}", mu.join(dir).join(".git").display());
     }
+    println!("cargo:rerun-if-changed={}", webp.join(".git").display());
+    assert!(
+        webp.join("src/dec/webp_dec.c").is_file(),
+        "third_party/libwebp is missing; run `git submodule update --init --depth 1 third_party/libwebp`"
+    );
     for (what, probe) in [
         ("third_party/mupdf", "source/fitz/context.c"),
         ("MuPDF's thirdparty/jbig2dec", "thirdparty/jbig2dec/jbig2.c"),
@@ -44,7 +52,7 @@ fn main() {
 
     // -Os: on the PW6, pages drew as fast as at -O3 (the hot loops are mostly
     // in crengine-sys's zlib and FreeType) and the binary is 218 KB smaller.
-    let cache_entry = native_cache_entry(&manifest, &mu, &shared, arm);
+    let cache_entry = native_cache_entry(&manifest, &mu, &webp, &shared, arm);
     if let Some(ref entry) = cache_entry
         && restore_cached_libs(entry, &out)
     {
@@ -68,13 +76,24 @@ fn main() {
     c(&mut b);
     config(&mut b);
     b.include(manifest.join("shim")).include(mu.join("include")).include(mu.join("thirdparty/jbig2dec"));
-    b.include(mu.join("thirdparty/openjpeg/src/lib/openjp2"));
+    b.include(mu.join("thirdparty/openjpeg/src/lib/openjp2")).include(webp.join("src"));
     for dir in &shared {
         b.include(dir);
     }
     b.file(manifest.join("shim/verso_mupdf.c"));
-    for dir in ["source/fitz", "source/pdf"] {
-        b.files(sources(&mu.join(dir), "c"));
+    let fixed = apply_fixes(&mu, &out.join("mupdf-fixes"));
+    for (original, _) in &fixed {
+        // The copy's own #include "x-imp.h" still finds the original's neighbours.
+        b.flag(format!("-iquote{}", original.parent().unwrap().display()));
+    }
+    for dir in ["source/fitz", "source/pdf", "source/cbz"] {
+        for file in sources(&mu.join(dir), "c") {
+            // muimg.c is the single-image document handler (FZ_ENABLE_IMG, off).
+            if file.ends_with("muimg.c") {
+                continue;
+            }
+            b.file(fixed.iter().find(|(o, _)| *o == file).map_or(&file, |(_, copy)| copy));
+        }
     }
     // The base 14 fonts, as C arrays checked into MuPDF's repository.
     b.files(sources(&mu.join("generated/resources/fonts/urw"), "c"));
@@ -100,6 +119,15 @@ fn main() {
     o.files(OPENJPEG.iter().map(|f| opj.join(f))).include(&opj).define("MUTEX_pthread", "0");
     o.compile("verso_mupdf_openjpeg");
 
+    // libwebp's decoder, at -O2: unlike MuPDF's own code it is a hot loop.
+    // WEBP_USE_THREAD only makes its one-time DSP setup thread-safe (decoding
+    // stays on the calling thread); NEON comes from -mcpu=cortex-a9.
+    let mut w = cc::Build::new();
+    c(&mut w);
+    w.opt_level(2).include(&webp).define("WEBP_USE_THREAD", None);
+    w.files(WEBP.iter().map(|f| webp.join("src").join(f)));
+    w.compile("verso_mupdf_webp");
+
     if let Some(ref entry) = cache_entry {
         save_cached_libs(entry, &out);
     }
@@ -118,10 +146,10 @@ fn emit_link_directives(out: &Path) {
 /// file that includes its headers: some structs depend on it.
 fn config(b: &mut cc::Build) {
     for d in [
-        // PDF only: no other document formats, no HTML engine.
+        // PDF and CBZ (comics: ZIP and TAR archives of images) only: no other
+        // document formats, no HTML engine.
         "FZ_ENABLE_XPS",
         "FZ_ENABLE_SVG",
-        "FZ_ENABLE_CBZ",
         "FZ_ENABLE_IMG",
         "FZ_ENABLE_HTML",
         "FZ_ENABLE_MD",
@@ -154,6 +182,45 @@ fn config(b: &mut cc::Build) {
     b.define("OPJ_STATIC", None).define("OPJ_HAVE_INTTYPES_H", None).define("OPJ_HAVE_STDINT_H", None);
 }
 
+/// Small fixes to MuPDF: (file, text to find, replacement). Each must match
+/// exactly once.
+const MUPDF_FIXES: &[(&str, &str, &str)] = &[
+    // WebP pages in comics: MuPDF has no WebP decoder; the shim's
+    // vm_new_webp_image() wraps libwebp in a custom fz_image.
+    ("source/cbz/mucbz.c", "\t\".wdp\",\n", "\t\".wdp\",\n\t\".webp\",\n"),
+    (
+        "source/fitz/image.c",
+        "fz_image *\nfz_new_image_from_buffer(fz_context *ctx, fz_buffer *buffer)\n{",
+        "fz_image *vm_new_webp_image(fz_context *ctx, fz_buffer *buffer);\n\nfz_image *\nfz_new_image_from_buffer(fz_context *ctx, fz_buffer *buffer)\n{",
+    ),
+    (
+        "source/fitz/image.c",
+        "\ttype = fz_recognize_image_format(ctx, buf);\n",
+        "\tif (len >= 12 && !memcmp(buf, \"RIFF\", 4) && !memcmp(buf + 8, \"WEBP\", 4))\n\t\treturn vm_new_webp_image(ctx, buffer);\n\ttype = fz_recognize_image_format(ctx, buf);\n",
+    ),
+];
+
+/// Writes the files MUPDF_FIXES changes, fixed, under dir; returns each
+/// (original, fixed copy).
+fn apply_fixes(mu: &Path, dir: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let mut done: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (file, from, to) in MUPDF_FIXES {
+        let original = mu.join(file);
+        let copy = dir.join(file);
+        let text = match done.iter().find(|(o, _)| *o == original) {
+            Some((_, c)) => fs::read_to_string(c).unwrap(),
+            None => {
+                done.push((original.clone(), copy.clone()));
+                fs::read_to_string(&original).unwrap()
+            }
+        };
+        assert_eq!(text.matches(from).count(), 1, "MuPDF fix no longer applies to {file}: {from:?}");
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        fs::write(&copy, text.replace(from, to)).unwrap();
+    }
+    done
+}
+
 /// Every file in dir with extension ext, sorted (how MuPDF's Makefile picks
 /// its sources).
 fn sources(dir: &Path, ext: &str) -> Vec<PathBuf> {
@@ -184,6 +251,59 @@ const JBIG2DEC: &[&str] = &[
     "jbig2_text.c",
 ];
 
+/// libwebp's decoder (makefile.unix's LIBWEBPDECODER_OBJS, without the MIPS
+/// files), under src/.
+const WEBP: &[&str] = &[
+    "dec/alpha_dec.c",
+    "dec/buffer_dec.c",
+    "dec/frame_dec.c",
+    "dec/idec_dec.c",
+    "dec/io_dec.c",
+    "dec/quant_dec.c",
+    "dec/tree_dec.c",
+    "dec/vp8_dec.c",
+    "dec/vp8l_dec.c",
+    "dec/webp_dec.c",
+    "dsp/alpha_processing.c",
+    "dsp/alpha_processing_neon.c",
+    "dsp/alpha_processing_sse2.c",
+    "dsp/alpha_processing_sse41.c",
+    "dsp/cpu.c",
+    "dsp/dec.c",
+    "dsp/dec_clip_tables.c",
+    "dsp/dec_neon.c",
+    "dsp/dec_sse2.c",
+    "dsp/dec_sse41.c",
+    "dsp/filters.c",
+    "dsp/filters_neon.c",
+    "dsp/filters_sse2.c",
+    "dsp/lossless.c",
+    "dsp/lossless_neon.c",
+    "dsp/lossless_sse2.c",
+    "dsp/lossless_sse41.c",
+    "dsp/rescaler.c",
+    "dsp/rescaler_neon.c",
+    "dsp/rescaler_sse2.c",
+    "dsp/upsampling.c",
+    "dsp/upsampling_neon.c",
+    "dsp/upsampling_sse2.c",
+    "dsp/upsampling_sse41.c",
+    "dsp/yuv.c",
+    "dsp/yuv_neon.c",
+    "dsp/yuv_sse2.c",
+    "dsp/yuv_sse41.c",
+    "utils/bit_reader_utils.c",
+    "utils/color_cache_utils.c",
+    "utils/filters_utils.c",
+    "utils/huffman_utils.c",
+    "utils/palette.c",
+    "utils/quant_levels_dec_utils.c",
+    "utils/random_utils.c",
+    "utils/rescaler_utils.c",
+    "utils/thread_utils.c",
+    "utils/utils.c",
+];
+
 const OPENJPEG: &[&str] = &[
     "bio.c",
     "cio.c",
@@ -210,7 +330,7 @@ const OPENJPEG: &[&str] = &[
 /// Content-addressed cache directory under VERSO_NATIVE_CACHE so CI can reuse
 /// the compiled archives when the submodules and build inputs are unchanged
 /// (as in crengine-sys).
-fn native_cache_entry(manifest: &Path, mu: &Path, shared: &[PathBuf], arm: bool) -> Option<PathBuf> {
+fn native_cache_entry(manifest: &Path, mu: &Path, webp: &Path, shared: &[PathBuf], arm: bool) -> Option<PathBuf> {
     let root = env::var_os("VERSO_NATIVE_CACHE").filter(|v| !v.is_empty())?;
     let target = env::var("TARGET").ok()?;
     let opt = env::var("OPT_LEVEL").ok()?;
@@ -239,8 +359,8 @@ fn native_cache_entry(manifest: &Path, mu: &Path, shared: &[PathBuf], arm: bool)
     if arm && let Ok(out) = Command::new("zig").arg("version").output() {
         h.field(&out.stdout);
     }
-    // MuPDF, its two libraries, and the headers of crengine-sys's.
-    let repos = [mu.to_path_buf(), mu.join("thirdparty/jbig2dec"), mu.join("thirdparty/openjpeg")];
+    // MuPDF, its two libraries, libwebp, and the headers of crengine-sys's.
+    let repos = [mu.to_path_buf(), mu.join("thirdparty/jbig2dec"), mu.join("thirdparty/openjpeg"), webp.to_path_buf()];
     let third_party = mu.parent()?;
     for dir in repos.iter().chain(shared) {
         // In a submodule: its commit. Elsewhere (crengine-sys's config): its files.
