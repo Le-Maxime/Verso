@@ -24,6 +24,9 @@ the license files of the parts they include.
 | libjpeg-turbo | `third_party/libjpeg-turbo` | IJG License and BSD-3-Clause |
 | utf8proc | `third_party/utf8proc` | MIT |
 | xxHash | `third_party/xxhash` | BSD-2-Clause |
+| MuPDF, the PDF renderer | `third_party/mupdf` | AGPL-3.0-or-later |
+| jbig2dec, JBIG2 images in PDFs | `third_party/mupdf/thirdparty/jbig2dec` | AGPL-3.0-or-later |
+| OpenJPEG, JPEG 2000 images in PDFs | `third_party/mupdf/thirdparty/openjpeg` (`LICENSE`) | BSD-2-Clause |
 | Hunspell, stemming for installed dictionaries | `third_party/hunspell` | MPL-1.1, GPL-2.0-or-later or LGPL-2.1-or-later |
 | Dropbear, the SSH server of the developer toggle | `third_party/dropbear` | MIT-style (`LICENSE`) |
 | OpenSSH (`sftp-server` only) | `third_party/openssh-portable` | BSD-style (`LICENCE`) |
@@ -31,7 +34,7 @@ the license files of the parts they include.
 The Rust crates Verso depends on come from crates.io under their own licenses
 (mostly MIT and Apache-2.0); `Cargo.lock` lists them.
 
-crengine-sys builds the first group from source; `third_party/` holds
+crengine-sys and mupdf-sys build the first group from source; `third_party/` holds
 unmodified git submodules. Fixes to library code are applied to a copy at build
 time (see `crates/crengine-sys/build.rs`).
 
@@ -41,6 +44,7 @@ time (see `crates/crengine-sys/build.rs`).
 | --- | --- | --- |
 | Inter (the interface) | `assets/fonts/Inter-*`, `Inter-LICENSE.txt` | SIL Open Font License 1.1 |
 | Literata (books) | `assets/fonts/Literata-*`, `Literata-LICENSE.txt` | SIL Open Font License 1.1 |
+| URW base 14 fonts (built into MuPDF for PDFs that don't embed theirs) | `third_party/mupdf/resources/fonts/urw/` (`OFL.txt`) | SIL Open Font License 1.1 |
 | Noto Sans (a subset, for phonetic letters and marks) | `assets/fonts/NotoSans-IPA.ttf`, `NotoSans-LICENSE.txt` | SIL Open Font License 1.1 |
 | Charis (serif font pack, a download) | `assets/font-packs/serif/Charis-*` | SIL Open Font License 1.1 |
 | Source Serif 4 (serif font pack, a download) | `assets/font-packs/serif/SourceSerif4-*` | SIL Open Font License 1.1 |

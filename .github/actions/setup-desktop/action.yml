@@ -39,8 +39,9 @@ runs:
         git submodule update --init --depth=1 --jobs=8 \
           third_party/crengine third_party/freetype third_party/harfbuzz \
           third_party/hunspell third_party/libjpeg-turbo third_party/libpng \
-          third_party/libunibreak third_party/utf8proc third_party/xxhash \
-          third_party/zlib
+          third_party/libunibreak third_party/mupdf third_party/utf8proc \
+          third_party/xxhash third_party/zlib
+        git -C third_party/mupdf submodule update --init --depth=1 thirdparty/jbig2dec thirdparty/openjpeg
 
     - name: Install mold linker
       uses: taiki-e/install-action@v2
@@ -55,8 +56,8 @@ runs:
           git submodule status -- \
             third_party/crengine third_party/freetype third_party/harfbuzz \
             third_party/hunspell third_party/libjpeg-turbo third_party/libpng \
-            third_party/libunibreak third_party/utf8proc third_party/xxhash \
-            third_party/zlib
+            third_party/libunibreak third_party/mupdf third_party/utf8proc \
+            third_party/xxhash third_party/zlib
           cc --version
           c++ --version
         } | sha256sum | cut -d' ' -f1)"
@@ -67,14 +68,14 @@ runs:
       uses: actions/cache@v6
       with:
         path: ${{ env.VERSO_NATIVE_CACHE }}
-        key: native-desktop-${{ runner.os }}-${{ steps.native-key.outputs.key }}-${{ hashFiles('crates/crengine-sys/build.rs', 'crates/crengine-sys/config/**', 'crates/crengine-sys/shim/**', 'crates/crengine-sys/lunasvg/**', 'crates/hunspell-sys/build.rs', 'crates/hunspell-sys/shim/**') }}
+        key: native-desktop-${{ runner.os }}-${{ steps.native-key.outputs.key }}-${{ hashFiles('crates/crengine-sys/build.rs', 'crates/crengine-sys/config/**', 'crates/crengine-sys/shim/**', 'crates/crengine-sys/lunasvg/**', 'crates/hunspell-sys/build.rs', 'crates/hunspell-sys/shim/**', 'crates/mupdf-sys/build.rs', 'crates/mupdf-sys/shim/**') }}
 
     - name: Restore native C/C++ libraries
       if: inputs.save-caches != 'true'
       uses: actions/cache/restore@v6
       with:
         path: ${{ env.VERSO_NATIVE_CACHE }}
-        key: native-desktop-${{ runner.os }}-${{ steps.native-key.outputs.key }}-${{ hashFiles('crates/crengine-sys/build.rs', 'crates/crengine-sys/config/**', 'crates/crengine-sys/shim/**', 'crates/crengine-sys/lunasvg/**', 'crates/hunspell-sys/build.rs', 'crates/hunspell-sys/shim/**') }}
+        key: native-desktop-${{ runner.os }}-${{ steps.native-key.outputs.key }}-${{ hashFiles('crates/crengine-sys/build.rs', 'crates/crengine-sys/config/**', 'crates/crengine-sys/shim/**', 'crates/crengine-sys/lunasvg/**', 'crates/hunspell-sys/build.rs', 'crates/hunspell-sys/shim/**', 'crates/mupdf-sys/build.rs', 'crates/mupdf-sys/shim/**') }}
 
     - name: Cache Cargo
       uses: Swatinem/rust-cache@v2

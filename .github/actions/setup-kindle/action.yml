@@ -26,6 +26,7 @@ runs:
       run: |
         git submodule update --init --depth=1 --jobs=8
         git -C third_party/FBInk submodule update --init --depth=1 font8x8
+        git -C third_party/mupdf submodule update --init --depth=1 thirdparty/jbig2dec thirdparty/openjpeg
 
     - name: Install Rust toolchain
       uses: dtolnay/rust-toolchain@stable
@@ -91,7 +92,7 @@ runs:
           git submodule status -- \
             third_party/FBInk third_party/crengine third_party/freetype \
             third_party/harfbuzz third_party/hunspell third_party/libjpeg-turbo \
-            third_party/libpng third_party/libunibreak third_party/utf8proc \
+            third_party/libpng third_party/libunibreak third_party/mupdf third_party/utf8proc \
             third_party/xxhash third_party/zlib
           cat .cargo/config.toml
           echo "$ZIG_VERSION"
@@ -103,14 +104,14 @@ runs:
       uses: actions/cache@v6
       with:
         path: ${{ env.VERSO_NATIVE_CACHE }}
-        key: native-kindle-${{ runner.os }}-${{ steps.native-key.outputs.key }}-${{ hashFiles('crates/crengine-sys/build.rs', 'crates/crengine-sys/config/**', 'crates/crengine-sys/shim/**', 'crates/crengine-sys/lunasvg/**', 'crates/hunspell-sys/build.rs', 'crates/hunspell-sys/shim/**', 'crates/fbink-sys/build.rs') }}
+        key: native-kindle-${{ runner.os }}-${{ steps.native-key.outputs.key }}-${{ hashFiles('crates/crengine-sys/build.rs', 'crates/crengine-sys/config/**', 'crates/crengine-sys/shim/**', 'crates/crengine-sys/lunasvg/**', 'crates/hunspell-sys/build.rs', 'crates/hunspell-sys/shim/**', 'crates/mupdf-sys/build.rs', 'crates/mupdf-sys/shim/**', 'crates/fbink-sys/build.rs') }}
 
     - name: Restore native C/C++ libraries
       if: inputs.save-caches != 'true'
       uses: actions/cache/restore@v6
       with:
         path: ${{ env.VERSO_NATIVE_CACHE }}
-        key: native-kindle-${{ runner.os }}-${{ steps.native-key.outputs.key }}-${{ hashFiles('crates/crengine-sys/build.rs', 'crates/crengine-sys/config/**', 'crates/crengine-sys/shim/**', 'crates/crengine-sys/lunasvg/**', 'crates/hunspell-sys/build.rs', 'crates/hunspell-sys/shim/**', 'crates/fbink-sys/build.rs') }}
+        key: native-kindle-${{ runner.os }}-${{ steps.native-key.outputs.key }}-${{ hashFiles('crates/crengine-sys/build.rs', 'crates/crengine-sys/config/**', 'crates/crengine-sys/shim/**', 'crates/crengine-sys/lunasvg/**', 'crates/hunspell-sys/build.rs', 'crates/hunspell-sys/shim/**', 'crates/mupdf-sys/build.rs', 'crates/mupdf-sys/shim/**', 'crates/fbink-sys/build.rs') }}
 
     - name: Cache Cargo
       uses: Swatinem/rust-cache@v2

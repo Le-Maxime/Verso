@@ -41,6 +41,12 @@ fn main() {
         println!("cargo:rerun-if-changed={}", tp.join(lib).join(".git").display());
     }
 
+    // Include paths of the libraries others link from here (mupdf-sys), as
+    // DEP_CRENGINE_INCLUDE.
+    let shared = ["freetype/include", "harfbuzz/src", "zlib", "libjpeg-turbo/src"].map(|d| tp.join(d));
+    let shared = env::join_paths(shared.iter().chain([&config.join("jpeg")])).unwrap();
+    println!("cargo:include={}", shared.to_str().unwrap());
+
     let cache_entry = native_cache_entry(&manifest, &tp, arm);
     if let Some(ref entry) = cache_entry
         && restore_cached_libs(entry, &out, LINK_ORDER)

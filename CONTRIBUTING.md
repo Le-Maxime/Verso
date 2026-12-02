@@ -17,8 +17,11 @@ and git submodules. Cross-compiling for the Kindle additionally uses **Zig**
 (as the ARM C/C++ compiler and linker) and `cargo-zigbuild`:
 
 ```sh
-# Fetch submodules (FBInk, crengine + deps, Hunspell, Dropbear, OpenSSH)
-git submodule update --init --recursive --depth 1
+# Fetch submodules (FBInk, crengine + deps, MuPDF, Hunspell, Dropbear,
+# OpenSSH). Not --recursive: of the nested ones, only these three are used.
+git submodule update --init --depth 1
+git -C third_party/FBInk submodule update --init --depth 1 font8x8
+git -C third_party/mupdf submodule update --init --depth 1 thirdparty/jbig2dec thirdparty/openjpeg
 
 # Kindle cross-compile prerequisites (only needed for ARM builds)
 rustup target add armv7-unknown-linux-musleabihf

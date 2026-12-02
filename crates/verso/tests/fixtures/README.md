@@ -38,3 +38,11 @@ rich.md, prose.markdown, and markdown-cover.png are small original Markdown
 fixtures licensed with Verso. rich.md exercises YAML frontmatter, GFM tables,
 strikethrough, task lists, footnotes, code blocks, and a relative image;
 prose.markdown exercises a minimal `.markdown` document without frontmatter.
+
+text.pdf, odd-even.pdf, columns.pdf, image.pdf, locked.pdf and truncated.pdf
+are small original PDFs: a book with wide margins, an outline, title and author;
+mirrored odd and even margins; a two-column paper; one full-bleed image; a page
+with the user password "verso"; and a file cut off before its catalog. The text
+is generated and the fonts are the standard 14, not embedded. Regenerate with
+`python3 scripts/gen-pdf-fixtures.py` (`--perf DIR` writes larger pages for
+render timings, not kept here). Licensed with Verso.

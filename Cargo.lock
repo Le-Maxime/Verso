@@ -1181,6 +1181,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mupdf-sys"
+version = "0.1.0-beta.19"
+dependencies = [
+ "cc",
+ "crengine-sys",
+ "png",
+ "tempfile",
+]
+
+[[package]]
 name = "ndk"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

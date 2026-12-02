@@ -1,0 +1,19 @@
+[package]
+name = "mupdf-sys"
+description = "MuPDF (PDF rendering), built from source against the C libraries crengine-sys links, behind a small C interface."
+version.workspace = true
+edition.workspace = true
+license = "AGPL-3.0-or-later"
+repository.workspace = true
+links = "mupdf"
+build = "build.rs"
+
+[dependencies]
+crengine-sys = { path = "../crengine-sys" }
+
+[dev-dependencies]
+png = "0.18"
+tempfile = "3"
+
+[build-dependencies]
+cc = { version = "1.11.1", features = ["parallel"] }
