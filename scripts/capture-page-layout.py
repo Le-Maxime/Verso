@@ -68,7 +68,7 @@ LAYOUTS = {
 }
 
 # The bottom bar's centre slot in the sketch, for the picker.
-CENTRE_SLOT = {'portrait': '636,649', 'landscape': '848,613'}
+CENTRE_SLOT = {'portrait': '636,956', 'landscape': '848,691'}
 
 
 def main():
@@ -92,14 +92,17 @@ def main():
             if only and not any(o in f'{orientation}-{name}' for o in only):
                 continue
             capture(f'{orientation}-{name}', orientation, page_layout, steps, books)
-    # 6" Basic portrait: Text, Format and Font sheets.
+    # 6" Basic portrait: Text, Format, Font sheets and Page layout.
     basic = _BASIC_PORTRAIT
     basic_opened = [*basic.open_book(), *basic.swipe(basic.w * 0.8, basic.h / 2, basic.w * 0.2, basic.h / 2)]
-    basic_text = [*basic_opened, *basic.tap(basic.w / 2, basic.h / 2), *basic.menu_button(2)]
+    basic_menu = [*basic_opened, *basic.tap(basic.w / 2, basic.h / 2)]
+    basic_text = [*basic_menu, *basic.menu_button(2)]
+    basic_layout = [*basic_menu, *basic.menu_button(3)]
     for name, steps in {
         'basic-portrait-sheet': basic_text,
         'basic-portrait-format': [*basic_text, *basic.text_sheet_tab(1)],
         'basic-portrait-font': [*basic_text, *basic.text_sheet_font()],
+        'basic-portrait-layout-default': basic_layout,
     }.items():
         if only and not any(o in name for o in only):
             continue

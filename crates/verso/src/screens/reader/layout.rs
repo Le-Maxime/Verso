@@ -10,9 +10,9 @@ use super::bars::{self, BarStyle};
 use crate::clock::LocalTime;
 use crate::document::{Alignment, Position, TocEntry, Typography};
 use crate::geom::{Point, Rect};
-use crate::gfx::HAlign;
+use crate::gfx::{HAlign, Weight};
 use crate::page_layout::{
-    BAR_MM, Bar, BarItem, MAX_MARGIN_MM, MIN_MARGIN_MM, PageGeometry, PageLayout, ProgressLine, TICK_MM,
+    BAR_MM, Bar, BarItem, MAX_MARGIN_MM, MIN_MARGIN_MM, Margins, PageGeometry, PageLayout, ProgressLine, TICK_MM,
 };
 use crate::platform::{Battery, RefreshMode};
 use crate::reader::bars::{BarData, ItemText};
@@ -22,20 +22,16 @@ use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{MenuEvent, PopupMenu, Segmented, SideLabel, Step, Stepper, Toggle, TopBar};
 use std::time::Instant;
 
-const LABELS: [&str; 7] =
-    ["Top bar", "Bottom bar", "Progress line", "Chapter marks", "Side margins", "Top margin", "Bottom margin"];
+const BAR_LABELS: [&str; 2] = ["Top bar", "Bottom bar"];
+const MARGIN_LABELS: [&str; 3] = ["Side", "Top", "Bottom"];
 const LINES: [ProgressLine; 3] = [ProgressLine::Off, ProgressLine::Top, ProgressLine::Bottom];
-/// The rows setup shows: the bars, the progress line and chapter marks.
-const SETUP_ROWS: usize = 4;
-/// The control rows, which shrink towards the lower height where the sketch
-/// needs the room. Controls are a 9 mm target tall at either.
-const ROW_MM: f32 = 11.0;
-const SHORT_ROW_MM: f32 = 10.0;
 /// Page left showing past the bar and the progress line in each sketch piece.
 const SKETCH_SPARE_MM: f32 = 2.0;
 /// Space between the sketch's top and bottom pieces, where the caption goes.
 const SKETCH_GAP_MM: f32 = 5.0;
 const CAPTION: &str = "Tap a slot to change what it shows";
+/// Margin cell width from which steppers show `" mm"` instead of `(MM)` in the header.
+const MARGIN_UNIT_MIN_MM: f32 = 35.0;
 
 /// Bar values for the editor when no book is open.
 pub(crate) fn sample_toc() -> Vec<TocEntry> {
@@ -97,12 +93,28 @@ pub(crate) struct LayoutView {
     blank: f32,
     target: i32,
     caption: Rect,
-    /// One per label shown: all seven, or `SETUP_ROWS` embedded.
-    rows: Vec<Rect>,
-    label_w: i32,
+    /// Bounding box of all controls below the sketch.
+    #[cfg_attr(not(test), allow(dead_code))]
+    controls: Rect,
+    /// Optional `BARS` section caption in landscape.
+    bars_hdr: Option<Rect>,
+    bars_row: Rect,
+    bar_cells: [Rect; 2],
+    bar_pad: i32,
+    bar_press: [Press; 2],
     bars: [Toggle; 2],
+    prog_hdr: Rect,
+    marks_hit: Rect,
+    marks_press: Press,
     marks: Toggle,
     progress: Segmented,
+    /// Present only in full-screen mode (omitted when embedded).
+    margins_hdr: Option<Rect>,
+    reset_pill: Rect,
+    reset_hit: Rect,
+    reset_press: Press,
+    margin_labels: Vec<Rect>,
+    show_unit: bool,
     /// Empty when embedded.
     margins: Vec<Stepper>,
     press: Press,
@@ -135,38 +147,46 @@ impl LayoutView {
         typography: &Typography,
     ) -> Self {
         let full = top_bar.is_some();
-        let pad = t.mm(4.0);
+        let wide = screen.w > screen.h;
+        let pad = t.mm(3.5);
         // Embedded, the frame already keeps clear of the margins and edges.
-        let (edge, inset) = if full { (pad, t.margin) } else { (0, 0) };
-        let count = if full { LABELS.len() } else { SETUP_ROWS };
-        // The sketch on top, the controls below: one column in portrait,
-        // two columns in landscape.
-        let columns = if screen.w > screen.h { 2 } else { 1 };
-        let per_column = count.div_ceil(columns);
+        let (edge, inset) = if full { (t.mm(4.0), t.margin) } else { (0, 0) };
         let inner_w = frame.w - 2 * inset;
+
+        let ctl_h = t.button_h;
+        let (_, toggle_h) = Toggle::size(t);
+        let prog_hdr_h = toggle_h;
+        // ~1.5 mm visual breathing room between the Chapter marks pill bottom
+        // and the [ Off | Top | Bottom ] pill border, borrowed from the gap above.
+        let prog_hdr_gap = t.mm(1.5);
+        let prog_block_h = prog_hdr_h + prog_hdr_gap + ctl_h;
+        let bars_h = ctl_h;
+        let gap_above_prog = t.mm(2.5);
+        let gap_above_margins = t.mm(3.5);
+        let row_gap = t.mm(2.5);
+
+        let margins_hdr_h = t.mm(5.5);
+        let margins_hdr_gap = t.mm(1.0);
+        let margin_lbl_h = (t.small.size * 1.2).ceil() as i32;
+        let margin_lbl_gap = t.mm(0.7);
+        let margins_block_h = margins_hdr_h + margins_hdr_gap + margin_lbl_h + margin_lbl_gap + ctl_h;
+
+        let controls_h = if wide {
+            prog_block_h + if full { row_gap + margins_block_h } else { 0 }
+        } else {
+            bars_h + gap_above_prog + prog_block_h + if full { gap_above_margins + margins_block_h } else { 0 }
+        };
+
+        let controls = Rect::new(frame.x + inset, frame.bottom() - edge - controls_h, inner_w, controls_h);
+        let area_y = frame.y + edge;
+        let area = Rect::new(controls.x, area_y, inner_w, controls.y - pad - area_y);
+
         // The sketch takes the full width, so its bar text is as large as the
         // screen allows. Each half would ideally hold the largest top or
         // bottom margin to scale, with its bar.
         let scale = (inner_w as f32 / screen.w as f32).min(1.0);
         let around_bar = t.mm(BAR_MM + TICK_MM + SKETCH_SPARE_MM) as f32;
         let outer_margin = t.mm(MAX_MARGIN_MM as f32 / 2.0) as f32;
-        let wanted = ((around_bar + outer_margin) * scale).ceil() as i32;
-        let rows_room = frame.h - 2 * edge - pad - t.mm(SKETCH_GAP_MM) - 2 * wanted;
-        let row_h = (rows_room / per_column as i32).clamp(t.mm(SHORT_ROW_MM), t.mm(ROW_MM));
-        let controls_h = per_column as i32 * row_h;
-        let controls = Rect::new(frame.x + inset, frame.bottom() - edge - controls_h, inner_w, controls_h);
-        let area_y = frame.y + edge;
-        let area = Rect::new(controls.x, area_y, inner_w, controls.y - pad - area_y);
-        // 6" landscape: a narrower gap, so each column keeps room for its
-        // labels and full-size controls.
-        let narrow = columns == 2 && inner_w < t.mm(125.0);
-        let column_rects = controls.columns(columns, t.mm(if narrow { 4.0 } else { 8.0 }));
-        let rows: Vec<Rect> = (0..count)
-            .map(|i| {
-                let column = column_rects[i / per_column];
-                Rect::new(column.x, column.y + (i % per_column) as i32 * row_h, column.w, row_h)
-            })
-            .collect();
         let half = (area.h - t.mm(SKETCH_GAP_MM)) / 2;
         let caption = Rect::new(area.x, area.y + half, inner_w, area.h - 2 * half);
         // Where a half is too short for that, margins are drawn shorter, all by
@@ -174,30 +194,67 @@ impl LayoutView {
         let blank = ((half as f32 / scale - around_bar) / outer_margin).clamp(0.0, 1.0);
         let sketch_w = (screen.w as f32 * scale) as i32;
         let sketch = Rect::new(area.center().x - sketch_w / 2, area.y, sketch_w, area.h);
-        // Labels are at most about 21.2 mm wide (8.5 pt "Chapter marks").
-        let label_gap = t.mm(if narrow { 1.5 } else { 2.0 });
-        let control_w = t.mm(50.0).min(rows[0].w - t.mm(if narrow { 23.5 } else { 26.0 }));
-        let control = |i: usize, w: i32| {
-            let r = rows[i];
-            Rect::new(r.right() - w, r.y + (r.h - t.target) / 2, w, t.target)
+
+        let narrow_land = wide && inner_w < t.mm(125.0);
+        let (bars_hdr, bars_row, prog_col, next_y) = if wide {
+            let col_gap = t.mm(if narrow_land { 4.5 } else { 7.0 });
+            let cols = Rect::new(controls.x, controls.y, controls.w, prog_block_h).columns(2, col_gap);
+            let bh = Rect::new(cols[0].x, cols[0].y, cols[0].w, prog_hdr_h);
+            let br = Rect::new(cols[0].x, bh.bottom() + prog_hdr_gap, cols[0].w, bars_h);
+            (Some(bh), br, cols[1], cols[0].bottom() + row_gap)
+        } else {
+            let br = Rect::new(controls.x, controls.y, controls.w, bars_h);
+            let pc = Rect::new(controls.x, br.bottom() + gap_above_prog, controls.w, prog_block_h);
+            (None, br, pc, pc.bottom() + gap_above_margins)
         };
-        // "Progress line" is shorter than the longest label, so its three
-        // segments get a little more room when columns are narrow.
-        let progress_w = if narrow { control_w + t.mm(2.5) } else { control_w };
-        // The value ("20 mm") keeps 12 mm; the sides give way down to a
-        // touch target.
-        let side_w = t.mm(12.0).min((control_w - t.mm(12.0)) / 2).max(t.target.min(control_w / 3));
-        let bars = [layout.top.on, layout.bottom.on].map(Toggle::new);
+
+        let bar_cols = bars_row.columns(2, 0);
+        let bar_cells = [bar_cols[0], bar_cols[1]];
+        let bar_pad = t.mm(if narrow_land { 1.5 } else { 3.0 });
+        let mut bars = [layout.top.on, layout.bottom.on].map(Toggle::new);
+        bars[0].place(bar_cells[0].right() - bar_pad, bar_cells[0].center().y, t);
+        bars[1].place(bar_cells[1].right(), bar_cells[1].center().y, t);
+
+        let prog_hdr = Rect::new(prog_col.x, prog_col.y, prog_col.w, prog_hdr_h);
+        let progress_rect = Rect::new(prog_col.x, prog_hdr.bottom() + prog_hdr_gap, prog_col.w, ctl_h);
         let mut progress = Segmented::texts(&["Off", "Top", "Bottom"], line_index(layout.progress));
-        progress.place(control(2, progress_w));
-        let margins = (4..rows.len())
-            .map(|i| {
-                let label = |text: &str| SideLabel { text: text.into(), style: t.heading };
-                let mut stepper = Stepper::new(label("−"), label("+"), "");
-                stepper.place(control(i, control_w), side_w);
-                stepper
-            })
-            .collect();
+        progress.place(progress_rect);
+
+        let mut marks = Toggle::new(layout.chapter_marks);
+        marks.place(prog_hdr.right(), prog_hdr.center().y, t);
+        // Clamp Chapter marks touch rect above the segmented pill while keeping
+        // a full `t.target` height (extending into the gap above the header).
+        let marks_hit_w = t.mm(30.0).min((prog_col.w - t.mm(23.5)).max(t.target));
+        let marks_hit = Rect::new(prog_col.right() - marks_hit_w, progress_rect.y - t.target, marks_hit_w, t.target);
+
+        let (margins_hdr, reset_pill, reset_hit, margin_labels, show_unit, margins) = if full {
+            let mhdr = Rect::new(controls.x, next_y, controls.w, margins_hdr_h);
+            let reset_w = t.mm(14.5);
+            let rpill = Rect::new(mhdr.right() - reset_w, mhdr.y, reset_w, mhdr.h);
+            let rhit = rpill.at_least(t.target, t.target);
+            let gap3 = t.mm(if inner_w < t.mm(85.0) { 2.0 } else { 3.0 });
+            let lbl_y = mhdr.bottom() + margins_hdr_gap;
+            let stp_y = lbl_y + margin_lbl_h + margin_lbl_gap;
+            let mcols = Rect::new(controls.x, stp_y, controls.w, ctl_h).columns(3, gap3);
+            let cell_w = mcols[0].w;
+            let show_unit = cell_w >= t.mm(MARGIN_UNIT_MIN_MM);
+            let min_mid = t.mm(if show_unit { 12.0 } else { 7.0 });
+            let side_w = t.mm(10.0).min((cell_w - min_mid) / 2).max(t.target);
+            let labels = mcols.iter().map(|c| Rect::new(c.x, lbl_y, c.w, margin_lbl_h)).collect();
+            let steppers = mcols
+                .into_iter()
+                .map(|r| {
+                    let label = |text: &str| SideLabel { text: text.into(), style: t.heading };
+                    let mut stepper = Stepper::new(label("−"), label("+"), "");
+                    stepper.place(r, side_w);
+                    stepper
+                })
+                .collect();
+            (Some(mhdr), rpill, rhit, labels, show_unit, steppers)
+        } else {
+            (None, Rect::default(), Rect::default(), Vec::new(), false, Vec::new())
+        };
+
         let spacing = typography.line_spacing as f32 / 100.0;
         let font_px = typography.font_px(t.dpi);
         let mut view = Self {
@@ -214,22 +271,35 @@ impl LayoutView {
             blank,
             target: t.target,
             caption,
-            label_w: rows[0].w - control_w - label_gap,
+            controls,
+            bars_hdr,
+            bars_row,
+            bar_cells,
+            bar_pad,
+            bar_press: [Press::default(), Press::default()],
             bars,
-            marks: Toggle::new(layout.chapter_marks),
+            prog_hdr,
+            marks_hit,
+            marks_press: Press::default(),
+            marks,
             progress,
+            margins_hdr,
+            reset_pill,
+            reset_hit,
+            reset_press: Press::default(),
+            margin_labels,
+            show_unit,
             margins,
-            rows,
             press: Press::default(),
             pressed: None,
             picker: None,
         };
-        for (k, toggle) in view.bars.iter_mut().enumerate() {
-            toggle.place(view.rows[k].right(), view.rows[k].center().y, t);
-        }
-        view.marks.place(view.rows[3].right(), view.rows[3].center().y, t);
         view.sync();
         view
+    }
+
+    fn can_reset(&self) -> bool {
+        !self.margins.is_empty() && self.layout.margins != Margins::default()
     }
 
     fn margin(&mut self, k: usize) -> &mut u32 {
@@ -246,11 +316,13 @@ impl LayoutView {
         self.bars[0].on = self.layout.top.on;
         self.bars[1].on = self.layout.bottom.on;
         self.marks.on = self.layout.chapter_marks;
+        self.marks.enabled = self.layout.progress != ProgressLine::Off;
         self.progress.selected = line_index(self.layout.progress);
+        let show_unit = self.show_unit;
         for k in 0..self.margins.len() {
             let value = *self.margin(k);
             let stepper = &mut self.margins[k];
-            stepper.value = format!("{value} mm");
+            stepper.value = if show_unit { format!("{value} mm") } else { value.to_string() };
             stepper.can_less = value > MIN_MARGIN_MM;
             stepper.can_more = value < MAX_MARGIN_MM;
         }
@@ -361,11 +433,13 @@ impl LayoutView {
     #[allow(clippy::type_complexity)]
     pub fn visual_state(
         &self,
-    ) -> (Option<(usize, usize, Option<usize>)>, bool, Option<(usize, usize)>, PageLayout, Vec<Option<Step>>) {
+    ) -> (Option<(usize, usize, Option<usize>)>, bool, Option<(usize, usize)>, bool, PageLayout, Vec<Option<Step>>)
+    {
         (
             self.picker.as_ref().map(|p| (p.bar, p.slot, p.menu.is_pressed())),
             self.top_bar.as_ref().is_some_and(TopBar::is_pressed),
             self.pressed,
+            self.can_reset() && self.reset_press.is_down(),
             self.layout.clone(),
             self.margins.iter().map(Stepper::pressed).collect(),
         )
@@ -406,16 +480,37 @@ impl LayoutView {
             return None;
         }
         for k in 0..2 {
-            if let Some(on) = self.bars[k].on_gesture(g) {
-                self.set_bar(k, on);
+            if matches!(
+                self.bar_press[k].on_gesture(g, self.bar_cells[k]),
+                Some(PressEvent::Tap | PressEvent::LongPressEnd)
+            ) {
+                self.set_bar(k, !self.bars[k].on);
             }
         }
-        if let Some(on) = self.marks.on_gesture(g) {
-            self.layout.chapter_marks = on;
-            self.sync();
+        if self.marks.enabled {
+            if matches!(
+                self.marks_press.on_gesture(g, self.marks_hit),
+                Some(PressEvent::Tap | PressEvent::LongPressEnd)
+            ) {
+                self.layout.chapter_marks = !self.layout.chapter_marks;
+                self.sync();
+            }
+        } else {
+            self.marks_press = Press::default();
         }
         if let Some(i) = self.progress.on_gesture(g) {
             self.set_line(LINES[i.min(2)]);
+        }
+        if self.can_reset() {
+            if matches!(
+                self.reset_press.on_gesture(g, self.reset_hit),
+                Some(PressEvent::Tap | PressEvent::LongPressEnd)
+            ) {
+                self.layout.margins = Margins::default();
+                self.sync();
+            }
+        } else {
+            self.reset_press = Press::default();
         }
         for k in 0..self.margins.len() {
             if let Some(step) = self.margins[k].on_gesture(g) {
@@ -448,13 +543,75 @@ impl LayoutView {
             top_bar.draw(cx);
         }
         self.draw_sketch(cx, data);
-        for (row, label) in self.rows.iter().zip(LABELS) {
-            cx.line(label, t.body, Rect::new(row.x, row.y, self.label_w, row.h), HAlign::Left);
+
+        // Bars row: optional BARS heading (landscape), 2-up Top bar | Bottom bar.
+        if let Some(hdr) = self.bars_hdr {
+            cx.line("BARS", t.section, hdr, HAlign::Left);
         }
-        self.bars.iter().for_each(|toggle| toggle.draw(cx));
-        self.progress.draw(cx);
+        for (k, label) in BAR_LABELS.iter().enumerate() {
+            let cell = self.bar_cells[k];
+            let left_x = if k == 0 { cell.x } else { cell.x + self.bar_pad };
+            let label_w = (self.bars[k].rect().x - left_x - t.mm(1.2)).max(0);
+            let label_rect = Rect::new(left_x, cell.y, label_w, cell.h);
+            let style = if cx.text.width(label, t.body) <= label_w as f32 { t.body } else { t.small };
+            cx.line(label, style, label_rect, HAlign::Left);
+            self.bars[k].draw(cx);
+        }
+        let div_inset = self.bars_row.h / 4;
+        let div_x = self.bar_cells[0].right() - t.hairline / 2;
+        cx.fill(Rect::new(div_x, self.bars_row.y + div_inset, t.hairline, self.bars_row.h - 2 * div_inset), LINE);
+
+        // Progress line header: PROGRESS LINE left, Chapter marks [toggle] right.
+        let marks_label_right = self.marks.rect().x - t.mm(1.6);
+        let prog_title_w = cx.text.width("PROGRESS LINE", t.section).ceil() as i32;
+        let marks_avail = (marks_label_right - self.prog_hdr.x - prog_title_w - t.mm(1.5)).max(0);
+        let marks_style =
+            if cx.text.width("Chapter marks", t.small) <= marks_avail as f32 { t.small } else { t.caption };
+        let marks_w = cx.text.width("Chapter marks", marks_style).ceil() as i32;
+        let prog_label_w = (marks_label_right - marks_w - t.mm(1.5) - self.prog_hdr.x).max(0);
+        cx.line(
+            "PROGRESS LINE",
+            t.section,
+            Rect::new(self.prog_hdr.x, self.prog_hdr.y, prog_label_w, self.prog_hdr.h),
+            HAlign::Left,
+        );
+        cx.line(
+            "Chapter marks",
+            marks_style.gray(if self.marks.enabled { INK } else { INK3 }),
+            Rect::new(marks_label_right - marks_w, self.prog_hdr.y, marks_w, self.prog_hdr.h),
+            HAlign::Right,
+        );
         self.marks.draw(cx);
-        self.margins.iter().for_each(|stepper| stepper.draw(cx));
+        self.progress.draw(cx);
+
+        // Margins block (full-screen only): MARGINS[(MM)] + Reset pill, 3-col steppers.
+        if let Some(hdr) = self.margins_hdr {
+            let heading = if self.show_unit { "MARGINS" } else { "MARGINS (MM)" };
+            let label_r = Rect::new(hdr.x, hdr.y, (self.reset_pill.x - hdr.x - t.mm(2.0)).max(0), hdr.h);
+            cx.line(heading, t.section, label_r, HAlign::Left);
+            let can_reset = self.can_reset();
+            let radius = self.reset_pill.h as f32 / 2.0;
+            let pressed = can_reset && self.reset_press.is_down();
+            let reset_style = t.caption.weight(Weight::SemiBold);
+            if pressed {
+                cx.canvas.fill_rounded_rect(self.reset_pill, radius, INK_FILL);
+                cx.hint(self.reset_pill, RefreshMode::Fast);
+                cx.line("Reset", reset_style.gray(PAPER), self.reset_pill, HAlign::Center);
+            } else if can_reset {
+                cx.canvas.fill_rounded_rect(self.reset_pill, radius, PAPER);
+                cx.canvas.stroke_rounded_rect(self.reset_pill, radius, t.border as f32, INK);
+                cx.line("Reset", reset_style.gray(INK), self.reset_pill, HAlign::Center);
+            } else {
+                cx.canvas.fill_rounded_rect(self.reset_pill, radius, PAPER);
+                cx.canvas.stroke_rounded_rect(self.reset_pill, radius, t.hairline as f32, LINE);
+                cx.line("Reset", reset_style.gray(INK3), self.reset_pill, HAlign::Center);
+            }
+            for (rect, label) in self.margin_labels.iter().zip(MARGIN_LABELS) {
+                cx.line(label, t.small.gray(INK2), *rect, HAlign::Center);
+            }
+            self.margins.iter().for_each(|stepper| stepper.draw(cx));
+        }
+
         if let Some(picker) = &self.picker {
             if let Some(&(_, _, rect)) = self.slot_rects(t.dpi).iter().find(|s| (s.0, s.1) == (picker.bar, picker.slot))
             {
@@ -647,19 +804,39 @@ mod tests {
         let mut text = crate::gfx::TextRenderer::new();
         for (t, view) in views() {
             let size = (view.screen.w, view.screen.h);
-            for label in LABELS {
-                assert!(text.width(label, t.body) <= view.label_w as f32, "{size:?}: {label} cut short");
+            for (k, label) in BAR_LABELS.iter().enumerate() {
+                let cell = view.bar_cells[k];
+                let left_x = if k == 0 { cell.x } else { cell.x + view.bar_pad };
+                let label_w = view.bars[k].rect().x - left_x - t.mm(1.2);
+                assert!(text.width(label, t.small) <= label_w as f32, "{size:?}: {label} cut short ({label_w})");
             }
-            for stepper in &view.margins {
-                let (less, value, more) = stepper.parts();
-                assert!(less.w >= t.target && more.w >= t.target, "{size:?}: stepper sides {less:?} {more:?}");
-                assert!(text.width("20 mm", t.button) <= value.w as f32, "{size:?}: value {value:?}");
-                assert!(stepper.rect().x > view.rows[4].x + view.label_w, "{size:?}: stepper over its label");
-            }
+            // Progress line header fits both PROGRESS LINE and Chapter marks + toggle.
+            let prog_w = text.width("PROGRESS LINE", t.section);
+            let marks_w = text.width("Chapter marks", t.caption);
+            let toggle_w = Toggle::size(&t).0 as f32;
+            assert!(
+                prog_w + marks_w + toggle_w + t.mm(3.0) as f32 <= view.prog_hdr.w as f32,
+                "{size:?}: progress header too narrow ({})",
+                view.prog_hdr.w
+            );
             // Segment labels may shrink to 80% before they're cut.
             let segment = view.progress.rect().w / 3 - 2 * t.mm(1.0);
             assert!(text.width("Bottom", t.button) * 0.8 <= segment as f32, "{size:?}: progress {segment}");
-            assert!(view.progress.rect().right() <= view.rows[2].right());
+            assert!(view.progress.rect().right() <= view.controls.right());
+            // Margins (full-screen only): 3-col steppers and Reset pill.
+            if let Some(hdr) = view.margins_hdr {
+                let heading = if view.show_unit { "MARGINS" } else { "MARGINS (MM)" };
+                let avail = view.reset_pill.x - hdr.x - t.mm(2.0);
+                assert!(text.width(heading, t.section) <= avail as f32, "{size:?}: {heading} cut short");
+                let reset_w = text.width("Reset", t.caption.weight(Weight::SemiBold));
+                assert!(reset_w + t.mm(3.0) as f32 <= view.reset_pill.w as f32, "{size:?}: Reset pill too narrow");
+                let sample_val = if view.show_unit { "20 mm" } else { "20" };
+                for stepper in &view.margins {
+                    let (less, value, more) = stepper.parts();
+                    assert!(less.w >= t.target && more.w >= t.target, "{size:?}: stepper sides {less:?} {more:?}");
+                    assert!(text.width(sample_val, t.button) <= value.w as f32, "{size:?}: value {value:?}");
+                }
+            }
         }
     }
 
@@ -669,12 +846,27 @@ mod tests {
             let screen = view.screen;
             let size = (screen.w, screen.h);
             let frame = view.frame;
-            let last = *view.rows.last().unwrap();
-            assert!(view.sketch.y >= frame.y && last.bottom() <= frame.bottom() && view.rows[0].y >= frame.y);
+            assert!(
+                view.sketch.y >= frame.y && view.controls.bottom() <= frame.bottom() && view.controls.y >= frame.y,
+                "{size:?}: out of frame"
+            );
             // Its text is only as readable as it is wide, however short the screen.
             assert!(view.sketch.w >= screen.w * 85 / 100, "{size:?}: narrow sketch {:?}", view.sketch);
-            let controls = view.rows[0].union(&last);
-            assert!(view.sketch.intersect(&controls).is_none(), "{size:?}");
+            assert!(view.sketch.intersect(&view.controls).is_none(), "{size:?}");
+            // Chapter marks clearance above Progress line (~1.5 mm) and non-overlapping touch target.
+            let clearance = view.progress.rect().y - view.marks.rect().bottom();
+            assert!(clearance >= t.mm(1.4), "{size:?}: marks clearance {clearance}px < 1.4mm");
+            assert!(view.marks_hit.h >= t.target && view.marks_hit.w >= t.target, "{size:?}: marks hit");
+            assert!(view.marks_hit.intersect(&view.progress.rect()).is_none(), "{size:?}: marks hits progress");
+            assert!(view.marks_hit.intersect(&view.bars_row).is_none(), "{size:?}: marks hits bars");
+            assert!(view.marks_hit.intersect(&view.sketch).is_none(), "{size:?}: marks hits sketch");
+            if view.margins_hdr.is_some() {
+                assert!(view.reset_hit.h >= t.target && view.reset_hit.w >= t.target, "{size:?}: reset hit");
+                assert!(view.reset_hit.intersect(&view.progress.rect()).is_none(), "{size:?}: reset hits progress");
+                for stepper in &view.margins {
+                    assert!(view.reset_hit.intersect(&stepper.rect()).is_none(), "{size:?}: reset hits stepper");
+                }
+            }
             let [top, bottom] = view.pieces();
             assert!(view.caption.y >= top.bottom() && view.caption.bottom() <= bottom.y, "{size:?}");
             // At any margin each half holds its bar and line, and a larger
@@ -716,7 +908,7 @@ mod tests {
             for (_, _, r) in &slots {
                 assert!(r.h >= t.target, "{size:?}");
                 assert!(r.y >= top_limit, "{size:?}: {r:?}");
-                assert!(r.intersect(&controls).is_none(), "{size:?}: {r:?}");
+                assert!(r.intersect(&view.controls).is_none(), "{size:?}: {r:?}");
                 assert!(r.intersect(&view.bars[0].rect()).is_none());
             }
         }
@@ -777,6 +969,7 @@ mod tests {
     fn steppers_toggles_and_the_line_edit_the_copy() {
         let (t, mut view) = views().remove(0);
         let d = data(&[]);
+        assert!(!view.can_reset(), "Reset is disabled at default margins");
         let less = |v: &LayoutView, k: usize| {
             let r = v.margins[k].rect();
             Point::new(r.x + t.mm(3.0), r.center().y)
@@ -792,7 +985,16 @@ mod tests {
         let p = more(&view, 2);
         tap(&mut view, p, &t, &d);
         assert_eq!((view.layout.margins.sides, view.layout.margins.top, view.layout.margins.bottom), (4, 3, 3));
-        assert_eq!(view.margins[0].value, "4 mm");
+        assert_eq!(view.margins[0].value, if view.show_unit { "4 mm" } else { "4" });
+        assert!(view.can_reset());
+        // Pressing Reset updates visual_state and tapping restores default margins.
+        let reset_pt = view.reset_hit.center();
+        let before = view.visual_state();
+        view.on_gesture(&Gesture::Down(reset_pt), &t, &d);
+        assert_ne!(view.visual_state(), before);
+        view.on_gesture(&Gesture::Tap(reset_pt), &t, &d);
+        assert_eq!(view.layout.margins, Margins::default());
+        assert!(!view.can_reset(), "Reset disables once back at defaults");
         // Limits hold, and the stepper side greys out there.
         for _ in 0..30 {
             let p = less(&view, 1);
@@ -807,15 +1009,21 @@ mod tests {
         assert_eq!(view.layout.progress, ProgressLine::Top);
         assert!(!view.layout.top.on && !view.bars[0].on);
         assert!(view.slot_rects(t.dpi).iter().all(|s| s.0 == 1), "no slots on the line's strip");
-        let toggle = view.bars[1].rect().center();
-        tap(&mut view, toggle, &t, &d);
+        // Tapping anywhere in a bar half-row (not just the toggle pill) flips it.
+        let label_side = Point::new(view.bar_cells[1].x + t.mm(2.0), view.bar_cells[1].center().y);
+        tap(&mut view, label_side, &t, &d);
         assert!(!view.layout.bottom.on);
         assert_eq!((view.layout.progress, view.progress.selected), (ProgressLine::Top, 1));
-        // The chapter marks toggle flips the layout.
-        assert!(view.layout.chapter_marks);
-        let marks = view.marks.rect().center();
+        // The chapter marks toggle flips when Progress line is on, and ignores taps when Off.
+        assert!(view.layout.chapter_marks && view.marks.enabled);
+        let marks = view.marks_hit.center();
         tap(&mut view, marks, &t, &d);
         assert!(!view.layout.chapter_marks && !view.marks.on);
+        tap(&mut view, seg[0].center(), &t, &d);
+        assert_eq!(view.layout.progress, ProgressLine::Off);
+        assert!(!view.marks.enabled);
+        tap(&mut view, marks, &t, &d);
+        assert!(!view.layout.chapter_marks, "Chapter marks ignores taps when Progress line is Off");
         // The back arrow closes.
         let back = Point::new(t.margin + t.target / 2 - t.mm(2.0), view.top_bar.as_ref().unwrap().rect().center().y);
         assert!(matches!(tap(&mut view, back, &t, &d), Some(LayoutEvent::Close)));
