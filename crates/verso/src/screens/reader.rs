@@ -110,6 +110,9 @@ pub struct Reader {
     /// The opened search hit on the displayed page, drawn inverted.
     highlight: Option<(SelectionRequest, Vec<Rect>)>,
     highlight_pending: Option<SelectionRequest>,
+    /// A hit's rectangles that arrived before its page was on screen (the
+    /// page is drawn again after a polarity change); `display` applies them.
+    highlight_found: Option<(SelectionRequest, Position, Vec<Rect>)>,
     next_highlight: u64,
     /// A `Command::Position` whose reply decides the target page; 0 = none.
     jump: u64,
@@ -297,6 +300,7 @@ impl Reader {
             search_redraw: None,
             highlight: None,
             highlight_pending: None,
+            highlight_found: None,
             next_highlight: 0,
             jump: 0,
             next_jump: 0,
@@ -438,6 +442,10 @@ impl Reader {
                     Ok(Some(found)) if self.hit_shown(request, &found.range.start) => {
                         self.highlight = Some((request, found.rects));
                         cx.redraw();
+                    }
+                    // Not on screen yet: keep it for when its page arrives.
+                    Ok(Some(found)) if request.generation == self.cache.generation && !self.laying_out => {
+                        self.highlight_found = Some((request, found.range.start, found.rects));
                     }
                     Ok(_) => {}
                     Err(message) => log::warn!("search highlight: {message}"),
@@ -794,7 +802,7 @@ impl Reader {
         };
         self.stats_turn = turn;
         if turn == Turn::Forward {
-            self.turned_forward_onto(page.number);
+            self.turned_forward_onto(&page);
         }
         if let Some(sample) = self.bars.sampler.shown(cx.now, page.offset, turn) {
             self.bars.speed.add(sample);
@@ -808,6 +816,14 @@ impl Reader {
         }
         self.highlight = None;
         self.anchor = page.position.clone();
+        if let Some((request, _, rects)) = self.highlight_found.take_if(|(r, at, _)| {
+            page.generation == r.generation
+                && page.number == r.page
+                && (self.pdf.is_none() || pdf::parse_position(at).is_some_and(|(_, part)| part == page.part))
+        }) && self.layout_at.is_none()
+        {
+            self.highlight = Some((request, rects));
+        }
         self.koreader.shown(page.generation, page.number);
         if page.number == self.target {
             // A last part asked for is now known.
@@ -910,13 +926,12 @@ impl Reader {
                 .as_ref()
                 .is_some_and(|p| p.generation == self.cache.generation && self.is_target(p) && p.part + 1 >= p.parts)
     }
-    /// A forward page turn showed page `number`. Onto the last page it marks
-    /// the book finished; the session's first one elsewhere in a finished
-    /// book starts a re-read. Jumps never
-    /// come here.
-    fn turned_forward_onto(&mut self, number: usize) {
+    /// A forward page turn showed `page`. Onto the last part of the last
+    /// page it marks the book finished (like `at_end`); the session's first
+    /// one elsewhere in a finished book starts a re-read. Jumps never come here.
+    fn turned_forward_onto(&mut self, page: &Page) {
         let first = !std::mem::replace(&mut self.turned_forward, true);
-        if number + 1 >= self.pages {
+        if page.number + 1 >= self.pages && page.part + 1 >= page.parts {
             self.mark_finished();
         } else if first && self.finished && !self.rereading {
             self.rereading = true;
@@ -1302,6 +1317,7 @@ impl Reader {
         self.overlay = Overlay::None;
         self.search_bar.get_or_insert_with(|| SearchBar::new(cx.theme, self.screen));
         self.highlight = None;
+        self.highlight_found = None;
         if self.jump_position(Some(hit.page), hit.range.start.clone(), cx) && !relayout {
             self.next_highlight += 1;
             let request = SelectionRequest {
@@ -1339,6 +1355,7 @@ impl Reader {
             self.search_bar = None;
             self.highlight = None;
             self.highlight_pending = None;
+            self.highlight_found = None;
             self.overlay = Overlay::None;
         }
         cx.redraw();
@@ -1367,6 +1384,7 @@ impl Reader {
                 self.search_bar = None;
                 self.highlight = None;
                 self.highlight_pending = None;
+                self.highlight_found = None;
             }
         }
         if restart && !stale {
@@ -1714,6 +1732,7 @@ impl Reader {
         self.selection.clear();
         self.highlight = None;
         self.highlight_pending = None;
+        self.highlight_found = None;
         // A short debounce makes several quick taps one layout.
         self.annotations.invalidate_import("Text layout changed. Preview the import again.");
         self.cache.reset(self.cache.generation + 1);

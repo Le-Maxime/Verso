@@ -196,7 +196,7 @@ impl Page for WifiPage {
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         match (id, event) {
             ("wifi", RowEvent::Switch(on)) if !self.switching() => self.wifi_pending = Some(on),
-            ("wifi_auto", RowEvent::Switch(on)) if self.wifi_pending.is_none() => {
+            ("wifi_auto", RowEvent::Switch(on)) if !self.switching() => {
                 let store = &self.env.store;
                 if save(store, cx, "Automatic Wi-Fi", |s| s.wifi_auto = on) {
                     let keeper = store.wifi();

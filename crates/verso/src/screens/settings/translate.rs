@@ -123,8 +123,8 @@ impl TranslatePage {
                     s.translate_provider = TranslateProvider::DeepL;
                 }) {
                     cx.toast("DeepL API key saved", None);
+                    self.stop_editing();
                 }
-                self.stop_editing();
             }
             Ok(None) => cx.toast("Enter an API key", None),
             Err(msg) => cx.toast(msg, None),

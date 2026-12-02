@@ -92,7 +92,9 @@ impl Reader {
         self.search.cancel(&self.worker);
         self.highlight = None;
         self.highlight_pending = None;
+        self.highlight_found = None;
         self.link_pending = None;
+        self.image_pending = None;
         if let Some(worker) = &self.dictionary {
             worker.cancel();
         }

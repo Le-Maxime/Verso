@@ -815,6 +815,10 @@ fn holding_a_picture_opens_the_viewer_before_text_selection() {
     assert_eq!(play(&mut r, &[Gesture::Down(close), Gesture::Tap(close)]), clean);
     assert!(matches!(r.overlay, Overlay::None));
     assert_eq!(r.shown.as_ref().unwrap().number, 3);
+    // Sleep, close and quit drop a request still waiting for its picture.
+    r.image_pending = Some(request);
+    r.stop_pending();
+    assert!(r.image_pending.is_none());
     remove_store("image-viewer");
 }
 
@@ -2694,6 +2698,18 @@ fn the_finished_sheet_counts_saved_and_unwritten_reading() {
 }
 
 #[test]
+fn a_pdf_is_finished_only_by_turning_onto_the_last_part_of_the_last_page() {
+    let (mut r, _commands) = end_reader("end-pdf-parts", 5, 3, BookState::default());
+    let part = |part| Page { part, parts: 2, ..(*test_page(1, 4)).clone() };
+    r.turned_forward_onto(&part(0));
+    assert!(!r.finished);
+    r.turned_forward_onto(&part(1));
+    assert!(r.finished);
+    drop(r);
+    remove_store("end-pdf-parts");
+}
+
+#[test]
 fn turning_pages_in_a_finished_book_rereads_it_until_the_end_again() {
     let theme = Theme::for_dpi(150);
     let name = "end-reread";
@@ -3714,10 +3730,27 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
     r.receive(Reply::Selection { request, result: Ok(Some(found)) }, &mut cx);
     assert_eq!(
         (r.shown.as_ref().map(|p| (p.number, p.part)), r.highlight.clone().map(|(_, r)| r)),
-        (Some((2, 1)), Some(rects))
+        (Some((2, 1)), Some(rects.clone()))
     );
     // Rects for another part of the page aren't drawn over this one.
     assert!(r.hit_shown(request, &at) && !r.hit_shown(request, &pdf::position(2, 0)));
+    // Rects that arrive before their page is on screen wait for it.
+    r.highlight = None;
+    r.shown = Some(shown(0));
+    r.highlight_pending = Some(request);
+    let found = Selection {
+        range: TextRange { start: at.clone(), end: at.clone() },
+        text: String::new(),
+        rects: rects.clone(),
+        start_page: 2,
+        start_visible: true,
+        end_visible: true,
+    };
+    r.receive(Reply::Selection { request, result: Ok(Some(found)) }, &mut cx);
+    assert!(r.highlight.is_none() && r.highlight_found.is_some());
+    r.display(shown(1), &mut cx);
+    assert_eq!(r.highlight.clone().map(|(_, r)| r), Some(rects));
+    assert!(r.highlight_found.is_none());
     remove_store("pdf-hit");
 }
 

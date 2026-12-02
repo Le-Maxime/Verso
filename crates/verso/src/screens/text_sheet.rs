@@ -639,24 +639,24 @@ impl FontList {
             .iter()
             .filter(|f| {
                 let lower = f.name.to_ascii_lowercase();
-                ![
-                    "symbol",
-                    "emoji",
-                    "cjk",
-                    "chinese",
-                    "japanese",
-                    "korean",
-                    " ui",
-                    "heisei",
-                    "code2000",
-                    "hans",
-                    "hant",
-                    "droid sans fallback",
-                    "kindle",
-                    "amazon ember",
-                ]
-                .iter()
-                .any(|n| lower.contains(n))
+                // Short tags match whole words ("Chanson" is not "hans").
+                let word = |w: &str| lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|x| x == w);
+                !["ui", "hans", "hant"].iter().any(|w| word(w))
+                    && ![
+                        "symbol",
+                        "emoji",
+                        "cjk",
+                        "chinese",
+                        "japanese",
+                        "korean",
+                        "heisei",
+                        "code2000",
+                        "droid sans fallback",
+                        "kindle",
+                        "amazon ember",
+                    ]
+                    .iter()
+                    .any(|n| lower.contains(n))
             })
             .cloned()
             .collect();

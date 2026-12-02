@@ -166,6 +166,8 @@ struct Layout {
 pub struct TextRenderer {
     fonts: FontSystem,
     book_families: Vec<String>,
+    /// Font names whose file didn't load: not read (or logged) again.
+    failed_book_fonts: HashSet<String>,
     script_dirs: Vec<PathBuf>,
     attempted_scripts: HashSet<Script>,
     loaded_script_files: HashSet<PathBuf>,
@@ -199,6 +201,7 @@ impl TextRenderer {
         Self {
             fonts: FontSystem::new_with_locale_and_db_and_fallback("en-US".into(), db, InterFirst),
             book_families: Vec::new(),
+            failed_book_fonts: HashSet::new(),
             script_dirs,
             attempted_scripts: HashSet::new(),
             loaded_script_files: HashSet::new(),
@@ -223,10 +226,14 @@ impl TextRenderer {
         if let Some(i) = self.book_families.iter().position(|f| f == name) {
             return Family::Book(i as u16);
         }
+        if self.failed_book_fonts.contains(name) {
+            return Family::Serif;
+        }
         if let Some(path) = path
             && let Err(e) = self.fonts.db_mut().load_font_file(path)
         {
             log::warn!("loading font preview {}: {e}", path.display());
+            self.failed_book_fonts.insert(name.into());
             return Family::Serif;
         }
         let id = self.book_families.len();

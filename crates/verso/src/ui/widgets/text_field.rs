@@ -52,13 +52,11 @@ impl TextField {
             return;
         }
         let budget = (inner.w - t.mm(2.0)).max(1) as f32;
-        let mut start = self.cursor;
-        for (i, _) in self.value[..self.cursor].grapheme_indices(true).rev() {
-            if cx.text.width(&self.value[i..self.cursor], t.body) > budget {
-                break;
-            }
-            start = i;
-        }
+        // The earliest grapheme start whose text up to the cursor fits (widths
+        // only grow going back), found by bisection instead of shaping each.
+        let starts: Vec<usize> = self.value[..self.cursor].grapheme_indices(true).map(|(i, _)| i).collect();
+        let first_fit = starts.partition_point(|&i| cx.text.width(&self.value[i..self.cursor], t.body) > budget);
+        let start = starts.get(first_fit).copied().unwrap_or(self.cursor);
         cx.line(&self.value[start..], t.body, inner, HAlign::Left);
         if self.focused {
             let x = inner.x + cx.text.width(&self.value[start..self.cursor], t.body).ceil() as i32;
