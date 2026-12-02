@@ -48,6 +48,7 @@ don't link paths inside it from public files.
 | `scripts/kindle-awake.sh on\|off\|status` | Keep the Kindle from sleeping during device work |
 | `scripts/kindle-screenshot.sh [out]` | PNG of the Kindle's screen (read-only) |
 | `scripts/test-launcher.sh` | Launcher update and rollback tests with fake Kindle commands |
+| `scripts/test-package.sh`, `scripts/test-release.sh` | Package from existing Kindle builds (licenses, ELF guard); `release.sh`'s pre-release guard |
 | `scripts/package.sh` / `scripts/sign-release.sh` | Build a release / sign it (the user signs: the key has a password) |
 
 ## Rules that break things

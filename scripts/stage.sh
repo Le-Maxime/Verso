@@ -117,6 +117,38 @@ for pack in serif sans scripts; do
         copy "fonts-$pack" "$f"
     done
 done
+# License texts of the code, fonts, icons and data built into the app
+# (NOTICE.md); parts in other components ship theirs alongside.
+TP=third_party
+while read -r src name; do
+    copy licenses "$src" "$name"
+done <<EOF
+$TP/FBInk/LICENSE GPL-3.0.txt
+$TP/crengine/cr3gui/COPYING GPL-2.0.txt
+$TP/freetype/LICENSE.TXT FreeType-LICENSE.txt
+$TP/freetype/docs/FTL.TXT FreeType-FTL.txt
+crates/crengine-sys/lunasvg/LICENSE LunaSVG-LICENSE.txt
+crates/crengine-sys/lunasvg/3rdparty/plutovg/FTL.TXT plutovg-FTL.txt
+$TP/harfbuzz/COPYING HarfBuzz-COPYING.txt
+$TP/libunibreak/LICENCE libunibreak-LICENCE.txt
+$TP/zlib/LICENSE zlib-LICENSE.txt
+$TP/libpng/LICENSE libpng-LICENSE.txt
+$TP/libjpeg-turbo/LICENSE.md libjpeg-turbo-LICENSE.md
+$TP/libjpeg-turbo/README.ijg libjpeg-turbo-README.ijg.txt
+$TP/utf8proc/LICENSE.md utf8proc-LICENSE.md
+$TP/xxhash/LICENSE xxHash-LICENSE.txt
+$TP/mupdf/thirdparty/openjpeg/LICENSE OpenJPEG-LICENSE.txt
+$TP/libwebp/COPYING libwebp-COPYING.txt
+$TP/libwebp/PATENTS libwebp-PATENTS.txt
+$TP/hunspell/COPYING.MPL Hunspell-MPL-1.1.txt
+$TP/hunspell/license.hunspell Hunspell-license.txt
+$TP/hunspell/license.myspell MySpell-license.txt
+$TP/mupdf/resources/fonts/urw/OFL.txt MuPDF-URW-OFL.txt
+assets/fonts/Inter-LICENSE.txt Inter-LICENSE.txt
+assets/fonts/NotoSans-LICENSE.txt NotoSans-LICENSE.txt
+assets/icons/LICENSE.txt Lucide-LICENSE.txt
+assets/wordforms/WordNet-LICENSE.txt WordNet-LICENSE.txt
+EOF
 copy wordforms-ru target/wordforms/ru.vwf
 copy wordforms-ru "$WF/ATTRIBUTION.txt" OpenCorpora-ATTRIBUTION.txt
 copy wordforms-ru "$WF/LICENSE-CC-BY-SA-3.0.txt" OpenCorpora-LICENSE.txt

@@ -127,11 +127,13 @@ jobs:
 
       - name: Upload signature, then catalog
         if: steps.catalog.outputs.changed == 'true'
+        # no-cache: the CDN revalidates every request, so a new catalog is
+        # seen as soon as it is uploaded.
         run: |
           aws s3 cp publish/catalog.json.minisig "s3://$BUCKET/$PREFIX/catalog.json.minisig" --no-progress \
-            --content-type "text/plain; charset=utf-8" --cache-control "public, max-age=300"
+            --content-type "text/plain; charset=utf-8" --cache-control "no-cache"
           aws s3 cp publish/catalog.json "s3://$BUCKET/$PREFIX/catalog.json" --no-progress \
-            --content-type "application/json" --cache-control "public, max-age=300"
+            --content-type "application/json" --cache-control "no-cache"
 
       - name: Check the public files
         if: steps.catalog.outputs.changed == 'true'

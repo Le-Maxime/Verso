@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Published release to mirror (must be the latest, e.g. v0.1.0-beta.15)'
+        description: 'Published release to mirror (must be the latest, e.g. v0.2.0)'
         required: true
         type: string
 
@@ -29,6 +29,8 @@ env:
 jobs:
   mirror:
     name: Upload to R2
+    # Pre-releases (scripts/release.sh --prerelease) stay on GitHub only.
+    if: github.event_name != 'release' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     env:
       TAG: ${{ inputs.tag || github.event.release.tag_name }}
@@ -87,11 +89,13 @@ jobs:
           done
 
       - name: Upload signature, then manifest
+        # no-cache: the CDN revalidates every request, so devices see a new
+        # manifest as soon as it is uploaded, never a stale one for minutes.
         run: |
           aws s3 cp assets/latest.json.minisig "s3://$BUCKET/latest.json.minisig" --no-progress \
-            --content-type "text/plain; charset=utf-8" --cache-control "public, max-age=300"
+            --content-type "text/plain; charset=utf-8" --cache-control "no-cache"
           aws s3 cp assets/latest.json "s3://$BUCKET/latest.json" --no-progress \
-            --content-type "application/json" --cache-control "public, max-age=300"
+            --content-type "application/json" --cache-control "no-cache"
 
       - name: Check the public files
         run: |

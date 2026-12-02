@@ -271,7 +271,7 @@ prepared copies, and the last one shown in order, in `cache/sleep/`
 - **Hosting:** `.github/workflows/updates-mirror.yml` copies each published
   GitHub Release to a public R2 bucket, `updates.verso-reader.app`: a flat
   folder, archives first and `latest.json` last, so a manifest never names a
-  missing file. Every build keeps the address it shipped with, so it can't
+  missing file. Manifests and catalogs are `no-cache`, archives immutable. Every build keeps the address it shipped with, so it can't
   move. The host isn't trusted (the manifest is signed), and the app has no
   GitHub fallback.
 - **Components** are listed in `dist/components.json`. A **module** is one with

@@ -8,6 +8,9 @@
 #   scripts/package.sh --allow-dirty     package uncommitted changes, for testing
 #   scripts/package.sh --notes FILE      release notes from FILE instead of
 #                                        dist/release-notes/<version>.txt
+#   scripts/package.sh --no-build        reuse the Kindle builds already in
+#                                        target/ (scripts/test-package.sh)
+#   scripts/package.sh --out DIR         write the release to DIR
 #
 # VERSO_RELEASED=YYYY-MM-DD sets the release date (default: today, UTC), for
 # rebuilding an earlier release byte for byte.
@@ -21,12 +24,16 @@ die() {
 }
 
 ALLOW_DIRTY=0
+BUILD=1
 NOTES=""
+OUT=""
 while [ $# -gt 0 ]; do
     case "$1" in
     --allow-dirty) ALLOW_DIRTY=1; shift ;;
+    --no-build) BUILD=0; shift ;;
     --notes) NOTES="$2"; shift 2 ;;
-    *) echo "usage: $0 [--allow-dirty] [--notes FILE]" >&2; exit 2 ;;
+    --out) OUT="$2"; shift 2 ;;
+    *) echo "usage: $0 [--allow-dirty] [--no-build] [--notes FILE] [--out DIR]" >&2; exit 2 ;;
     esac
 done
 
@@ -38,16 +45,18 @@ if [ "$ALLOW_DIRTY" = 0 ] && [ -n "$(git status --porcelain --ignore-submodules=
 fi
 RELEASED="${VERSO_RELEASED:-$(date -u +%F)}"
 
-echo "==> building"
-cargo kindle-build --locked
-scripts/build-ssh.sh
-scripts/build-wordforms.sh
+if [ "$BUILD" = 1 ]; then
+    echo "==> building"
+    cargo kindle-build --locked
+    scripts/build-ssh.sh
+    scripts/build-wordforms.sh
+fi
 # The packaging tool runs on this computer. Dev profile already compiles its
 # compression/hashing deps at -O2 (Cargo.toml) without paying release LTO.
-cargo build --quiet -p verso-update --bin verso-release
+cargo build --locked --quiet -p verso-update --bin verso-release
 scripts/stage.sh
 
-OUT="target/package/$VERSION"
+OUT="${OUT:-target/package/$VERSION}"
 echo "==> packaging Verso $VERSION ($RELEASED) in $OUT"
 rm -rf "$OUT"
 target/debug/verso-release pack --components dist/components.json --stage target/package/stage \

@@ -51,6 +51,9 @@ jobs:
       - name: Launcher tests
         run: scripts/test-launcher.sh
 
+      - name: Release script guard
+        run: scripts/test-release.sh
+
   kindle:
     name: Kindle build & ELF guard
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -73,5 +76,4 @@ jobs:
           cargo kindle-build --locked --config 'profile.release.package.verso.codegen-units=16'
           scripts/build-ssh.sh
           scripts/build-wordforms.sh
-          cargo build --locked --quiet -p verso-update --bin verso-release
-          scripts/stage.sh
+          scripts/test-package.sh

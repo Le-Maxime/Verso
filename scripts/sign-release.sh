@@ -18,7 +18,7 @@ KEY="${VERSO_SIGNING_KEY:-$HOME/.minisign/verso-main.key}"
 [ -f "$OUT/latest.json" ] || { echo "sign-release.sh: no $OUT/latest.json; run scripts/package.sh first" >&2; exit 1; }
 [ -f "$KEY" ] || { echo "sign-release.sh: no secret key at $KEY" >&2; exit 1; }
 
-cargo build --release --quiet -p verso-update --bin verso-release
+cargo build --release --locked --quiet -p verso-update --bin verso-release
 TOOL=target/release/verso-release
 # The signed comment names the version, so the manifest can't be relabelled.
 COMMENT="$("$TOOL" trusted-comment --manifest "$OUT/latest.json")"
