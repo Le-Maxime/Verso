@@ -147,7 +147,7 @@ if [ -s "${q}" ]; then
 fi
 echo active
 EOF
-    for c in killall lipc-set-prop eips; do
+    for c in killall lipc-set-prop eips eips_v2; do
         printf '#!/bin/sh\necho "%s $*" >>"${VERSO_TEST_DIR}/calls"\n' "${c}" >"${B}/${c}"
     done
     cat >"${B}/dmesg" <<'EOF'
@@ -1326,7 +1326,7 @@ if [ "$(id -u)" != 0 ]; then
     launch
     runs_are ""
     present "${U}/journal-rollback"
-    grep -q "^eips 3 4 Verso couldn't finish" "${W}/calls" || fail "the screen didn't say why"
+    grep -q "^eips_v2 text --scale 5 -x 60 -y 160 Verso could not finish$" "${W}/calls" || fail "the screen didn't say why"
     ls "${R}/verso/reports/"*report* >/dev/null 2>&1 || fail "no problem report"
     ui_restored_once
     chmod 755 "${R}/extensions/verso"

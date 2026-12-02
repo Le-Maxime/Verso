@@ -886,15 +886,29 @@ save_screen() {
 }
 
 # Shows lines of text on the paused screen with Amazon's eips, for
-# REFUSAL_WAIT seconds, when Verso can't.
+# REFUSAL_WAIT seconds, when Verso can't. Lines of at most 28 characters,
+# without apostrophes: eips_v2's font has none (it skips them), and its
+# --wrap breaks words. An empty line leaves a gap.
 show_message() {
-    command -v eips >/dev/null 2>&1 || return 0
-    eips -c >/dev/null 2>&1
-    row=4
-    for line in "$@"; do
-        eips 3 "${row}" "${line}" >/dev/null 2>&1
-        row=$((row + 2))
-    done
+    if command -v eips_v2 >/dev/null 2>&1; then
+        # Firmware with eips_v2 can scale its font: 30 x 40 px at scale 5,
+        # so 28 characters fit the narrowest such screen (1072 px).
+        eips_v2 clear >/dev/null 2>&1
+        y=160
+        for line in "$@"; do
+            [ -z "${line}" ] || eips_v2 text --scale 5 -x 60 -y "${y}" "${line}" >/dev/null 2>&1
+            y=$((y + 64))
+        done
+    elif command -v eips >/dev/null 2>&1; then
+        eips -c >/dev/null 2>&1
+        row=4
+        for line in "$@"; do
+            [ -z "${line}" ] || eips 3 "${row}" "${line}" >/dev/null 2>&1
+            row=$((row + 2))
+        done
+    else
+        return 0
+    fi
     sleep "${REFUSAL_WAIT}"
 }
 
@@ -972,8 +986,8 @@ killall -STOP volumd 2>/dev/null  # USB: keeps /mnt/us mounted if a cable is plu
 if ! prepare; then
     log "the files of an update are in an unfinished state; not starting Verso"
     save_report
-    show_message "Verso couldn't finish switching" "versions, so it can't start." \
-        "Free some space or restart the" "Kindle and try again, or install" "Verso again from its zip or KPM" "package."
+    show_message "Verso could not finish" "switching versions, so it" "cannot start." "" \
+        "Free some space or restart" "the Kindle and try again," "or install Verso again from" "its zip or KPM package."
     exit 1
 fi
 
