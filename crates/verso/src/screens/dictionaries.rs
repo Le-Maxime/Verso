@@ -14,6 +14,7 @@ use crate::{
         books::{ConfirmDelete, Details},
         dictionary_folders::DictionaryFolders,
         downloads::ModuleSheet,
+        get_dictionaries::{GetDictionaries, credits},
         update::UpdateScreen,
     },
     store::Store,
@@ -325,10 +326,8 @@ impl Dictionaries {
             self.list_rect = Rect::new(c.x, c.y, left_w, self.pager.rect().y - c.y);
         }
         let rows = match &self.view {
-            View::Sets => self
-                .sets
-                .iter()
-                .map(|s| Row::new(&s.name).sub(languages(s)).chevron())
+            View::Sets => std::iter::once(Row::new("Get dictionaries").sub("Free dictionaries to download").chevron())
+                .chain(self.sets.iter().map(|s| Row::new(&s.name).sub(languages(s)).chevron()))
                 .chain(self.word_forms.iter().map(|forms| {
                     let name = format!("{} word forms", language_name(&forms.language));
                     if let Some(module) = self.offered(forms) {
@@ -421,6 +420,10 @@ impl Dictionaries {
             for row in &mut self.list.rows {
                 row.enabled = false;
             }
+            // Get dictionaries doesn't wait either.
+            if matches!(self.view, View::Sets) {
+                self.list.rows[0].enabled = true;
+            }
         }
         self.list.slot = t.target;
         self.list.place(self.list_rect, t.row2, 0);
@@ -431,6 +434,16 @@ impl Dictionaries {
         }
         self.pager.set(self.list.page, self.list.paging().pages());
         self.list.page = self.pager.page;
+    }
+    /// The pack a dictionary in the Downloads folder came from, as
+    /// `installed.json` recorded it.
+    fn downloaded_pack(&self, d: &Dictionary) -> Option<verso_update::Pack> {
+        if !self.sources.get(d.source).is_some_and(|s| s.downloads) {
+            return None;
+        }
+        let id = d.path.parent()?.file_name()?.to_str()?;
+        let folder = crate::dictionary::downloads::Folder::new(self.store.dictionary_downloads_dir());
+        crate::dictionary::downloads::Installed::read(&folder).pack(id).cloned()
     }
     /// The offered pack, for the word-forms row that is it.
     fn offered(&self, forms: &WordFormsStatus) -> Option<&Module> {
@@ -617,13 +630,16 @@ impl Dictionaries {
                 };
                 let edit = match index {
                     0 => {
-                        let text = format!(
+                        let mut text = format!(
                             "{}\n\nSource:\n{}\n\nSource path:\n{}\n\n{}",
                             d.name,
                             d.location(&self.sources),
                             d.path.display(),
                             d.error.as_ref().map_or("No read error.".into(), |e| format!("Read error:\n{e}"))
                         );
+                        if let Some(pack) = self.downloaded_pack(d) {
+                            text.push_str(&format!("\n\nFrom Get dictionaries: {}.\n\n{}", pack.name, credits(&pack)));
+                        }
                         self.details = Some(Details::from_text(cx.theme, self.screen, "Dictionary details", text));
                         return;
                     }
@@ -846,6 +862,13 @@ impl Screen for Dictionaries {
             self.list.page = self.pager.page;
         }
         match self.list.on_gesture(&g) {
+            Some(ListEvent::Tapped(0)) if matches!(self.view, View::Sets) => {
+                self.returning = true;
+                let store = self.store.clone();
+                return Action::Push(Box::new(GetDictionaries::new(cx.theme, self.screen, store, self.waker.clone())));
+            }
+            // Below Get dictionaries.
+            Some(ListEvent::Tapped(i)) if matches!(self.view, View::Sets) => self.row(i - 1, cx),
             Some(ListEvent::Tapped(i)) => self.row(i, cx),
             Some(ListEvent::Lead(i)) => self.toggle(i, cx),
             Some(ListEvent::Up(i)) => self.shift(i, true, cx),
@@ -954,7 +977,9 @@ mod tests {
             s.on_gesture(Gesture::Tap(p), cx)
         })
     }
+    /// Taps row `index` of the view's own rows (in Sets, below Get dictionaries).
     fn row(s: &mut Dictionaries, index: usize, t: &Theme) {
+        let index = index + usize::from(matches!(s.view, View::Sets));
         let p = Point::new(s.list_rect.center().x, s.list_rect.y + (index as i32 * t.row2) + t.row2 / 2);
         tap(s, p, t);
     }
@@ -1034,11 +1059,13 @@ mod tests {
         let screen = Rect::new(0, 0, 1272, 1696);
         let mut s = Dictionaries::new(&t, screen, store.clone(), Waker::new(|| {}), None);
         wait(&mut s, &t);
-        // Default, then the read-only word-form rows; this store has no packs.
+        // Get dictionaries, Default, then the read-only word-form rows; this
+        // store has no packs.
         let rows: Vec<_> = s.list.rows.iter().map(|r| (r.label.as_str(), r.sub.as_deref())).collect();
         assert_eq!(
             rows,
             [
+                ("Get dictionaries", Some("Free dictionaries to download")),
                 ("Default", Some("Fallback for books without an assigned set")),
                 ("English word forms", Some("Built-in")),
                 ("Russian word forms", Some("Not installed")),
@@ -1060,7 +1087,7 @@ mod tests {
         let rescan = s.rescan.rect().center();
         tap(&mut s, rescan, &t);
         wait(&mut s, &t);
-        assert_eq!(s.list.rows[2].sub.as_deref(), Some("Test pack, 2026-11-17"), "Rescan reopens the pack");
+        assert_eq!(s.list.rows[3].sub.as_deref(), Some("Test pack, 2026-11-17"), "Rescan reopens the pack");
         let new = s.toolbar[0].rect().center();
         tap(&mut s, new, &t);
         submit(&mut s, "English and Russian", &t);
@@ -1271,7 +1298,7 @@ mod tests {
         let screen = Rect::new(0, 0, 1272, 1696);
         let mut s = Dictionaries::new(&t, screen, store, Waker::new(|| {}), None);
         wait(&mut s, &t);
-        let russian = |s: &Dictionaries| s.list.rows[2].sub.clone().unwrap();
+        let russian = |s: &Dictionaries| s.list.rows[3].sub.clone().unwrap();
         assert_eq!(russian(&s), "Not installed", "not offered here: no launcher");
         row(&mut s, 2, &t);
         assert!(s.details.is_some() && s.install.is_none(), "details say where to find it");
@@ -1303,7 +1330,7 @@ mod tests {
         s.offer = Some(module);
         s.layout(&t);
         assert_eq!(russian(&s), "Not installed · A 2.8 MB download");
-        assert_eq!(s.list.rows[2].label, "Russian word forms");
+        assert_eq!(s.list.rows[3].label, "Russian word forms");
         row(&mut s, 2, &t);
         assert!(s.install.is_some() && s.details.is_none(), "the row opens the install sheet, not details");
         assert!(matches!(tap(&mut s, Point::new(2, 2), &t), Action::None));
@@ -1329,7 +1356,7 @@ mod tests {
         wait(&mut s, &t);
         let rows: Vec<_> = s.list.rows.iter().map(|r| (r.label.as_str(), r.sub.as_deref().unwrap_or(""))).collect();
         assert_eq!(
-            rows[1..],
+            rows[2..],
             [
                 ("English word forms", "Built-in"),
                 ("French word forms", "Unsupported encoding KOI8-R · use a UTF-8 copy"),
@@ -1349,7 +1376,7 @@ mod tests {
         assert!(details[2].contains("Files in the hunspell folder: de/de_DE.aff, de/de_DE.dic"), "{}", details[2]);
         assert!(details[2].contains("only the first by name is used): de_DE_frami.aff"), "{}", details[2]);
         assert!(details[3].contains("doesn't start with a word count"), "{}", details[3]);
-        row(&mut s, 3, &t);
+        row(&mut s, 2, &t);
         assert!(s.details.is_some(), "a Hunspell row opens its details");
         drop(s);
         let _ = fs::remove_dir_all(root);

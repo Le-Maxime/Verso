@@ -206,7 +206,7 @@ def books(folder, *fixtures):
     return folder
 
 
-def epub(path, title, author='Verso', series=None, index=None, subjects=(), chars=0):
+def epub(path, title, author='Verso', series=None, index=None, subjects=(), chars=0, language='en'):
     """A small original text-only EPUB with the given metadata (Calibre's
     series fields when `series` is set, a dc:subject for each of `subjects`),
     padded to about `chars` characters of text for its length."""
@@ -214,7 +214,7 @@ def epub(path, title, author='Verso', series=None, index=None, subjects=(), char
     from xml.sax.saxutils import escape
     path.parent.mkdir(parents=True, exist_ok=True)
     meta = (f'<dc:title>{escape(title)}</dc:title><dc:creator>{escape(author)}</dc:creator>'
-            f'<dc:language>en</dc:language><dc:identifier id="id">verso-{abs(hash((title, author)))}</dc:identifier>')
+            f'<dc:language>{language}</dc:language><dc:identifier id="id">verso-{abs(hash((title, author)))}</dc:identifier>')
     meta += ''.join(f'<dc:subject>{escape(s)}</dc:subject>' for s in subjects)
     if series:
         meta += f'<meta name="calibre:series" content="{escape(series)}"/>'
@@ -378,3 +378,74 @@ def dictionary(root, name, words):
                                      'idxoffsetbits=32\nsametypesequence=x\n')
     (folder / 'test.idx').write_bytes(index)
     (folder / 'test.dict').write_bytes(data)
+
+
+def dictionary_catalog(folder, sizes=None, generated='2026-12-01'):
+    """The packs of dist/dictionaries/packs.toml as a dictionary catalog in
+    `folder`, signed with a throwaway key (needs minisign). `sizes` maps
+    pack ids to download sizes; others get a few MB. Archives are named but
+    not made. Returns the catalog and the key's path, for
+    VERSO_DICTIONARY_KEY; serve it with `serve_dictionaries`."""
+    import hashlib
+    import tomllib
+    spec = tomllib.loads((ROOT / 'dist/dictionaries/packs.toml').read_text())
+    packs = []
+    for p in spec['packs']:
+        source = spec['sources'][p['source']]
+        download = (sizes or {}).get(p['id'], 3_000_000 + len(p['id']) * 611_000)
+        sha = hashlib.sha256(p['id'].encode()).hexdigest()
+        packs.append({'id': p['id'], 'version': sha[:16], 'name': p['name'], 'description': p['description'],
+                      'kind': p.get('kind', 'dictionary'), 'languages': {'from': p['from'], 'to': p['to']},
+                      'variant': p.get('variant', 'full'), 'download': download, 'unpacked': download * 3,
+                      'sha256': sha, 'archive': f"{p['id']}-{sha[:16]}.tar.gz", 'index_format': 2,
+                      'licence': spec['licences'][source['licence']]['name'], 'attribution': source['attribution'],
+                      'source_url': source['home'], 'min_app': '0.0.1'})
+    catalog = {'format': 1, 'generated': generated, 'packs': sorted(packs, key=lambda p: p['id'])}
+    folder.mkdir(parents=True, exist_ok=True)
+    write_json(folder / 'catalog.json', catalog)
+    key, secret = folder / 'catalog.pub', folder / 'catalog.key'
+    subprocess.run(['minisign', '-G', '-W', '-f', '-p', key, '-s', secret], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(['minisign', '-S', '-s', secret, '-m', folder / 'catalog.json', '-t',
+                    f'verso-dictionaries {generated}'], check=True, stdout=subprocess.DEVNULL)
+    return catalog, key
+
+
+def serve_dictionaries(folder, catalog, stall=None, part=0.4):
+    """Serves `folder`'s catalog.json and signature, and archives of
+    `catalog`'s packs (zeros, so they fail the hash check); pack `stall`'s
+    archive stops after `part` of it, so its row stays downloading. Returns
+    the value for VERSO_DICTIONARY_URL."""
+    import time
+    sizes = {p['archive']: (p['id'], p['download']) for p in catalog['packs']}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            name = urlsplit(self.path).path.strip('/')
+            if name in ('catalog.json', 'catalog.json.minisig'):
+                body = (Path(folder) / name).read_bytes()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if name not in sizes:
+                self.send_response(404)
+                self.end_headers()
+                return
+            pack, size = sizes[name]
+            self.send_response(200)
+            self.send_header('Content-Length', str(size))
+            self.end_headers()
+            sent = int(size * part) if pack == stall else size
+            for start in range(0, sent, 1 << 20):
+                self.wfile.write(bytes(min(1 << 20, sent - start)))
+            self.wfile.flush()
+            if sent < size:
+                time.sleep(120)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f'http://127.0.0.1:{server.server_port}/catalog.json'

@@ -617,7 +617,6 @@ impl Store {
         self.dictionary_downloads_dir.clone()
     }
     /// The dictionary catalog and the `verso-dict-download` thread.
-    #[allow(dead_code)] // The Get dictionaries page (next phase) uses it.
     pub fn dictionary_downloads(&self) -> std::sync::Arc<crate::dictionary::downloads::Downloads> {
         self.dictionary_downloads.get_or_init(|| crate::dictionary::downloads::Downloads::new(self)).clone()
     }

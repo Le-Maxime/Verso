@@ -1,6 +1,7 @@
 //! Settings → Dictionaries & translation: links to the Dictionaries screen
-//! (sets, order and folders) and to the Translate page.
+//! (sets, order and folders), Get dictionaries and the Translate page.
 use crate::screens::dictionaries::Dictionaries;
+use crate::screens::get_dictionaries::GetDictionaries;
 use crate::screens::{Action, EventCx};
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
@@ -29,6 +30,12 @@ impl Page for LookupPage {
                 "words",
                 "languages",
             ]),
+            Row::link("get_dictionaries", "Get dictionaries").sub("Free dictionaries to download").keywords(&[
+                "download",
+                "install",
+                "wiktionary",
+                "thesaurus",
+            ]),
             Row::link("translate", PageId::Translate.title())
                 .value(PageId::Translate.summary(&self.env.store))
                 .opens(PageId::Translate),
@@ -45,6 +52,9 @@ impl Page for LookupPage {
                 env.waker.clone(),
                 None,
             ))),
+            ("get_dictionaries", RowEvent::Tap) => {
+                Action::Push(Box::new(GetDictionaries::new(cx.theme, cx.screen, env.store.clone(), env.waker.clone())))
+            }
             ("translate", RowEvent::Tap) => Action::Push(PageId::Translate.open(cx.theme, cx.screen, env)),
             _ => Action::None,
         }

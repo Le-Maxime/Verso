@@ -19,8 +19,6 @@
 //! - `.old/<id>/`: the version an update replaces, until the new one is in;
 //!   after a crash in between, [`recover`] puts it back
 //! - `.removing/<id>/`: a pack being deleted
-// The Get dictionaries page (the next phase of the plan) drives this.
-#![allow(dead_code)]
 use std::fs;
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};

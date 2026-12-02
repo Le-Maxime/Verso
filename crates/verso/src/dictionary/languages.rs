@@ -174,6 +174,63 @@ pub fn all_languages() -> impl Iterator<Item = (&'static str, &'static str)> {
     LANGUAGES.iter().map(|l| (l.code, l.name))
 }
 
+/// What speakers call a normalized language, for search ("Deutsch" finds
+/// German); None where it's the English name or not listed.
+pub fn native_name(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "ar" => "العربية",
+        "be" => "Беларуская",
+        "bg" => "Български",
+        "ca" => "Català",
+        "cs" => "Čeština",
+        "cy" => "Cymraeg",
+        "da" => "Dansk",
+        "de" => "Deutsch",
+        "el" => "Ελληνικά",
+        "es" => "Español",
+        "et" => "Eesti",
+        "eu" => "Euskara",
+        "fa" => "فارسی",
+        "fi" => "Suomi",
+        "fr" => "Français",
+        "ga" => "Gaeilge",
+        "gl" => "Galego",
+        "he" => "עברית",
+        "hi" => "हिन्दी",
+        "hr" => "Hrvatski",
+        "hu" => "Magyar",
+        "hy" => "Հայերեն",
+        "id" => "Bahasa Indonesia",
+        "is" => "Íslenska",
+        "it" => "Italiano",
+        "ja" => "日本語",
+        "ka" => "ქართული",
+        "ko" => "한국어",
+        "la" => "Latina",
+        "lt" => "Lietuvių",
+        "lv" => "Latviešu",
+        "mk" => "Македонски",
+        "nb" => "Norsk bokmål",
+        "nl" => "Nederlands",
+        "nn" => "Norsk nynorsk",
+        "no" => "Norsk",
+        "pl" => "Polski",
+        "pt" => "Português",
+        "ro" => "Română",
+        "ru" => "Русский",
+        "sk" => "Slovenčina",
+        "sl" => "Slovenščina",
+        "sr" => "Српски",
+        "sv" => "Svenska",
+        "th" => "ไทย",
+        "tr" => "Türkçe",
+        "uk" => "Українська",
+        "vi" => "Tiếng Việt",
+        "zh" => "中文",
+        _ => return None,
+    })
+}
+
 /// The English name of a normalized language, or the code itself when unknown.
 pub fn language_name(code: &str) -> &str {
     find(code).map_or(code, |l| l.name)

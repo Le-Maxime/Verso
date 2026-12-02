@@ -1,7 +1,7 @@
 //! Verso — a calm, lightweight e-reader.
 //!
 //! Simulator only: `--screenshot out.png` renders without a window, saves a
-//! grayscale PNG at device size and exits. `--screen books|settings|transfer|downloads|gallery` picks the
+//! grayscale PNG at device size and exits. `--screen books|settings|transfer|downloads|get-dictionaries|gallery` picks the
 //! start screen (`settings/<page>` opens a settings page over the list, as
 //! `settings/dark-mode`); `--tap x,y`, `--press x,y` (finger down, not lifted) and
 //! `--swipe x1,y1,x2,y2`, `--key next|prev` (a page-turn button),
@@ -222,8 +222,11 @@ fn start_screens(
         }
         "transfer" => Box::new(screens::transfer::TransferScreen::new(theme, rect, store, worker.waker())),
         "downloads" => Box::new(screens::downloads::DownloadsScreen::new(theme, rect, store.updates(), worker.waker())),
+        "get-dictionaries" => {
+            Box::new(screens::get_dictionaries::GetDictionaries::new(theme, rect, store, worker.waker()))
+        }
         other => bail!(
-            "unknown screen {other:?}; try home, library, {}, transfer, downloads or gallery",
+            "unknown screen {other:?}; try home, library, {}, transfer, downloads, get-dictionaries or gallery",
             screens::settings::simulator_names()
         ),
     }])
