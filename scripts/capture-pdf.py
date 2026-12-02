@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Simulator screenshots of PDFs in the reader: each view, the Page view
-sheet and dark mode, on the PW6 in portrait.
+"""Simulator screenshots of PDFs and comics in the reader: each view, the
+Page view sheet and dark mode, on the PW6 in portrait.
 
 Run cargo build first. Outputs live in gitignored screenshots/pdf/. The view
 is picked through the Page view sheet, as a reader would.
@@ -69,6 +69,14 @@ SCENES = {
     # Page bookmarks: words on a text page, none on a scan.
     'bookmarks': ('text.pdf', {}, [*NEXT, *NEXT, *BOOKMARK, *NEXT, *BOOKMARK, *NOTES]),
     'bookmark-scan': ('image.pdf', {}, [*BOOKMARK, *NOTES]),
+    # Comics: Page view, the two-page spread (page 3) in Columns, left then
+    # right, dark mode leaving the page as it is, and the menu without
+    # search and Contents.
+    'comic-page': ('comic.cbz', {}, NEXT),
+    'comic-spread-columns': ('comic.cbz', {}, [*NEXT, *NEXT, *view(2)]),
+    'comic-spread-columns-right': ('comic.cbz', {}, [*NEXT, *NEXT, *view(2), *NEXT, *NEXT]),
+    'comic-dark': ('comic.cbz', {'dark_mode': True}, NEXT),
+    'comic-menu': ('comic.cbz', {}, MENU),
 }
 
 

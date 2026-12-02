@@ -28,12 +28,24 @@ pub enum MenuEvent {
     Page(usize),
     Chapter(isize),
 }
+/// What the open book is, for the menu's controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BookKind {
+    /// EPUB and Markdown: the Text sheet.
+    Text,
+    /// The Page view sheet in place of Text.
+    Pdf,
+    /// As a PDF, without search and Contents: comics have no text or outline.
+    Comic,
+}
+
 pub struct ReaderMenu {
     top_panel: Rect,
     handle: Rect,
     top: TopBar,
     bookmark: IconButton,
-    search: IconButton,
+    /// None for a comic.
+    search: Option<IconButton>,
     light: IconButton,
     /// The battery indicator in the top bar (also opens the Top Drawer).
     battery: Rect,
@@ -43,7 +55,8 @@ pub struct ReaderMenu {
     pub progress: Slider,
     prev: IconButton,
     next: IconButton,
-    contents: Button,
+    /// None for a comic.
+    contents: Option<Button>,
     notes: Button,
     text: Button,
     layout: Button,
@@ -53,8 +66,7 @@ pub struct ReaderMenu {
     ignoring: bool,
 }
 impl ReaderMenu {
-    /// `pdf`: the third button opens the Page view sheet instead of Text.
-    pub fn new(t: &Theme, screen: Rect, title: &str, page: usize, pages: usize, pdf: bool) -> Self {
+    pub fn new(t: &Theme, screen: Rect, title: &str, page: usize, pages: usize, kind: BookKind) -> Self {
         let m = t.margin;
         let wide = screen.w > screen.h;
         let top_panel = screen.split_top(t.mm(14.8)).0;
@@ -78,10 +90,13 @@ impl ReaderMenu {
         let ending_at = |right: i32| Rect::new(right - t.target, battery.y, t.target, t.target);
         let mut light = IconButton::new(Icon::Sun);
         light.place(ending_at(battery.x));
-        let mut search = IconButton::new(Icon::Search);
-        search.place(ending_at(light.rect().x));
+        let search = (kind != BookKind::Comic).then(|| {
+            let mut search = IconButton::new(Icon::Search);
+            search.place(ending_at(light.rect().x));
+            search
+        });
         let mut bookmark = IconButton::new(Icon::Bookmark);
-        bookmark.place(ending_at(search.rect().x));
+        bookmark.place(ending_at(search.as_ref().map_or(light.rect().x, |s| s.rect().x)));
         top.trailing = bar.right() - bookmark.rect().x + t.mm(1.0);
         let panel = screen.split_bottom(t.mm(if wide { 35.0 } else { 36.5 })).0;
         let info = Rect::new(m, panel.y + t.mm(if wide { 2.4 } else { 2.7 }), screen.w - 2 * m, t.mm(7.0));
@@ -96,13 +111,16 @@ impl ReaderMenu {
         let mut next = IconButton::new(Icon::ChevronRight);
         next.place(Rect::new(screen.right() - m - t.target, chevron_y, t.target, t.target));
         let gap = t.mm(2.4);
-        let width = (screen.w - 2 * m - 3 * gap) / 4;
-        let mut buttons = labels(pdf).into_iter().enumerate().map(|(i, label)| {
+        let labels = labels(kind);
+        let count = labels.len() as i32;
+        let width = (screen.w - 2 * m - (count - 1) * gap) / count;
+        let mut buttons = labels.into_iter().enumerate().map(|(i, label)| {
             let mut b = Button::new(label, ButtonKind::Secondary);
             b.place(Rect::new(m + i as i32 * (width + gap), buttons_y, width, t.button_h), t);
             b
         });
-        let [contents, notes, text, layout] = std::array::from_fn(|_| buttons.next().unwrap());
+        let contents = (kind != BookKind::Comic).then(|| buttons.next().unwrap());
+        let [notes, text, layout] = std::array::from_fn(|_| buttons.next().unwrap());
         Self {
             top_panel,
             handle,
@@ -175,16 +193,17 @@ impl ReaderMenu {
         self.bookmark.dimmed = !ready;
     }
     #[cfg(test)]
-    pub fn search_rect(&self) -> Rect {
-        self.search.rect()
+    pub fn search_rect(&self) -> Option<Rect> {
+        self.search.as_ref().map(IconButton::rect)
     }
     #[cfg(test)]
     pub fn panel(&self) -> Rect {
         self.panel
     }
     #[cfg(test)]
-    pub fn button_rects(&self) -> [Rect; 4] {
-        [self.contents.rect(), self.notes.rect(), self.text.rect(), self.layout.rect()]
+    pub fn button_rects(&self) -> Vec<Rect> {
+        let contents = self.contents.as_ref().map(Button::rect);
+        contents.into_iter().chain([self.notes.rect(), self.text.rect(), self.layout.rect()]).collect()
     }
     /// `percent` is the book percentage of the slider's page, once that page
     /// is on screen (while scrubbing elsewhere, only the page number shows).
@@ -199,7 +218,9 @@ impl ReaderMenu {
         cx.canvas.stroke_rounded_rect(shape, t.radius_sheet, t.border as f32, INK);
         self.top.draw(cx);
         self.bookmark.draw(cx);
-        self.search.draw(cx);
+        if let Some(search) = &mut self.search {
+            search.draw(cx);
+        }
         self.light.draw(cx);
         if let Some(battery) = cx.battery {
             let label = format!("{}%", battery.percent.min(100));
@@ -222,7 +243,9 @@ impl ReaderMenu {
         }
         self.prev.draw(cx);
         self.next.draw(cx);
-        self.contents.draw(cx);
+        if let Some(contents) = &mut self.contents {
+            contents.draw(cx);
+        }
         self.notes.draw(cx);
         self.text.draw(cx);
         self.layout.draw(cx);
@@ -234,11 +257,11 @@ impl ReaderMenu {
             [
                 self.top.is_pressed(),
                 self.bookmark.is_pressed(),
-                self.search.is_pressed(),
+                self.search.as_ref().is_some_and(IconButton::is_pressed),
                 self.light.is_pressed(),
                 self.prev.is_pressed(),
                 self.next.is_pressed(),
-                self.contents.is_pressed(),
+                self.contents.as_ref().is_some_and(Button::is_pressed),
                 self.notes.is_pressed(),
                 self.text.is_pressed(),
                 self.layout.is_pressed(),
@@ -268,13 +291,17 @@ impl ReaderMenu {
         if self.battery_press.on_gesture(g, self.battery) == Some(PressEvent::Tap) {
             return Some(MenuEvent::QuickSettings);
         }
-        if self.search.on_gesture(g) {
+        if let Some(search) = &mut self.search
+            && search.on_gesture(g)
+        {
             return Some(MenuEvent::Search);
         }
         if self.bookmark.on_gesture(g) {
             return Some(MenuEvent::Bookmark);
         }
-        if self.contents.on_gesture(g) {
+        if let Some(contents) = &mut self.contents
+            && contents.on_gesture(g)
+        {
             return Some(MenuEvent::Contents);
         }
         if self.notes.on_gesture(g) {
@@ -300,8 +327,12 @@ impl ReaderMenu {
 }
 
 /// The bottom buttons' labels.
-fn labels(pdf: bool) -> [&'static str; 4] {
-    ["Contents", "Notes", if pdf { "Page view" } else { "Text" }, "Layout"]
+fn labels(kind: BookKind) -> Vec<&'static str> {
+    match kind {
+        BookKind::Text => vec!["Contents", "Notes", "Text", "Layout"],
+        BookKind::Pdf => vec!["Contents", "Notes", "Page view", "Layout"],
+        BookKind::Comic => vec!["Notes", "Page view", "Layout"],
+    }
 }
 
 /// `"{page} / {pages} · {percent}%"` for the zero-based `page`, or just
@@ -319,10 +350,10 @@ fn progress_label(page: usize, pages: usize, percent: Option<u32>) -> String {
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::Parts;
-    let m = ReaderMenu::new(t, screen, "A long book title that will not fit the top bar", 10, 100, false);
+    let m = ReaderMenu::new(t, screen, "A long book title that will not fit the top bar", 10, 100, BookKind::Text);
     let mut buttons = vec![m.prev.rect(), m.progress.bounds(), m.next.rect()];
     buttons.extend(m.button_rects());
-    let top = [m.bookmark.rect(), m.search.rect(), m.light.rect(), m.battery];
+    let top = [m.bookmark.rect(), m.search.as_ref().unwrap().rect(), m.light.rect(), m.battery];
     vec![Parts::new("ReaderMenu top", m.top_panel, top), Parts::new("ReaderMenu", m.panel, buttons)]
 }
 
@@ -341,10 +372,10 @@ mod tests {
         let mut text = crate::gfx::TextRenderer::new();
         for (w, h, dpi) in [(600, 800, 167), (800, 600, 167), (1072, 1448, 300), (1860, 2480, 300)] {
             let t = Theme::for_dpi(dpi);
-            let menu = ReaderMenu::new(&t, Rect::new(0, 0, w, h), "Book", 10, 100, false);
+            let menu = ReaderMenu::new(&t, Rect::new(0, 0, w, h), "Book", 10, 100, BookKind::Text);
             let rects = menu.button_rects();
-            let pdf = (rects[2], labels(true)[2]);
-            for (rect, label) in rects.into_iter().zip(labels(false)).chain([pdf]) {
+            let pdf = (rects[2], labels(BookKind::Pdf)[2]);
+            for (rect, label) in rects.into_iter().zip(labels(BookKind::Text)).chain([pdf]) {
                 let (style, pad) = crate::ui::widgets::button::fit_label(&mut text, label, t.button, rect.w, &t);
                 let width = text.width(label, style);
                 assert!(width <= (rect.w - 2 * pad) as f32, "{w}x{h}: {label} is {width} px in {rect:?}");
@@ -358,12 +389,12 @@ mod tests {
     fn panel_is_slimmer_and_holds_four_equal_buttons_in_both_orientations() {
         let t = Theme::for_dpi(300);
         for (screen, mm) in [(Rect::new(0, 0, 1272, 1696), 36.5), (Rect::new(0, 0, 1696, 1272), 35.0)] {
-            let menu = ReaderMenu::new(&t, screen, "Book", 10, 100, false);
+            let menu = ReaderMenu::new(&t, screen, "Book", 10, 100, BookKind::Text);
             let panel = menu.panel();
             assert_eq!(panel.h, t.mm(mm), "{screen:?}");
             assert_eq!(panel.bottom(), screen.bottom());
             let buttons = menu.button_rects();
-            for b in buttons {
+            for &b in &buttons {
                 assert!(b.y > panel.y && b.bottom() <= panel.bottom(), "{screen:?}: {b:?}");
                 assert_eq!((b.y, b.w, b.h), (buttons[0].y, buttons[0].w, t.button_h));
             }
@@ -373,7 +404,7 @@ mod tests {
             let slider = menu.progress.rect();
             assert!(slider.y > panel.y + t.mm(9.0) && slider.bottom() < buttons[0].y, "{screen:?}: {slider:?}");
             // The ribbon, Search, Sun, and Battery sit in the top bar, apart, inside the screen.
-            let (search, light, battery) = (menu.search_rect(), menu.light_rect(), menu.battery_rect());
+            let (search, light, battery) = (menu.search_rect().unwrap(), menu.light_rect(), menu.battery_rect());
             let bookmark = menu.bookmark_rect();
             assert!(bookmark.right() <= search.x && bookmark.center().y == search.center().y);
             assert!(search.right() <= light.x && light.right() <= battery.x && battery.right() <= screen.right());
@@ -390,9 +421,9 @@ mod tests {
     fn top_bar_and_buttons_emit_their_events() {
         let t = Theme::for_dpi(300);
         let screen = Rect::new(0, 0, 1272, 1696);
-        let mut menu = ReaderMenu::new(&t, screen, "Book", 10, 100, false);
+        let mut menu = ReaderMenu::new(&t, screen, "Book", 10, 100, BookKind::Text);
         let (light, battery, search) =
-            (menu.light_rect().center(), menu.battery_rect().center(), menu.search_rect().center());
+            (menu.light_rect().center(), menu.battery_rect().center(), menu.search_rect().unwrap().center());
         assert!(matches!(tap(&mut menu, light), Some(MenuEvent::QuickSettings)));
         assert!(matches!(tap(&mut menu, battery), Some(MenuEvent::QuickSettings)));
         assert!(matches!(tap(&mut menu, search), Some(MenuEvent::Search)));
@@ -411,13 +442,23 @@ mod tests {
         assert!(matches!(menu.on_gesture(&swipe, true), Some(MenuEvent::QuickSettings)));
         // Tapping the handle area doesn't count as outside.
         assert!(tap(&mut menu, handle).is_none());
-        let [contents, notes, text, layout] = menu.button_rects();
+        let [contents, notes, text, layout] = menu.button_rects()[..] else { panic!("four buttons") };
         assert!(matches!(tap(&mut menu, contents.center()), Some(MenuEvent::Contents)));
         assert!(matches!(tap(&mut menu, notes.center()), Some(MenuEvent::Notes)));
         assert!(matches!(tap(&mut menu, text.center()), Some(MenuEvent::Text)));
         assert!(matches!(tap(&mut menu, layout.center()), Some(MenuEvent::Layout)));
         // The page between the bars closes the menu.
         assert!(matches!(tap(&mut menu, Point::new(636, 800)), Some(MenuEvent::Close)));
+
+        // A comic has no search and no Contents: Notes takes the first place.
+        let mut comic = ReaderMenu::new(&t, screen, "Comic", 10, 100, BookKind::Comic);
+        assert!(comic.search_rect().is_none());
+        let [notes, page_view, layout] = comic.button_rects()[..] else { panic!("three buttons") };
+        assert_eq!(notes.x, contents.x);
+        assert!(matches!(tap(&mut comic, notes.center()), Some(MenuEvent::Notes)));
+        assert!(matches!(tap(&mut comic, page_view.center()), Some(MenuEvent::Text)));
+        assert!(matches!(tap(&mut comic, layout.center()), Some(MenuEvent::Layout)));
+        assert_eq!(comic.bookmark_rect(), menu.search_rect().unwrap(), "the ribbon takes Search's place");
     }
 
     #[test]

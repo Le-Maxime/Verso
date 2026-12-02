@@ -946,7 +946,7 @@ fn claimed_hostname_is_remembered() -> anyhow::Result<()> {
 
 #[test]
 fn in_book_drawer_header_geometry_and_actions_in_portrait_landscape_and_small() {
-    let book = || Some(TopDrawerBook { title: "Ender's Game".into() });
+    let book = || Some(TopDrawerBook { title: "Ender's Game".into(), searchable: true });
     for (dpi, screen, orientation, head_range) in [
         (300, Rect::new(0, 0, 1272, 1696), Orientation::Portrait, 11.0..=12.0),
         (300, Rect::new(0, 0, 1696, 1272), Orientation::Landscape, 9.3..=10.0),
@@ -993,6 +993,21 @@ fn in_book_drawer_header_geometry_and_actions_in_portrait_landscape_and_small() 
         cx.battery = Some(crate::platform::Battery { percent: 82, charging: false });
         d.draw(&mut cx);
     }
+    // A comic has nothing to search.
+    let t = Theme::for_dpi(300);
+    let comic = TopDrawer::new(
+        &t,
+        Rect::new(0, 0, 1272, 1696),
+        Orientation::Portrait,
+        false,
+        Some(LIGHT),
+        LightRange::default(),
+        net(Some(true), false),
+        LEGACY_DRAWER_TILES.to_vec(),
+        Some(TopDrawerBook { title: "Saga 12".into(), searchable: false }),
+        Instant::now(),
+    );
+    assert!(comic.back_rect().is_some() && comic.search_rect().is_none());
     // Home/Library drawer has no back/search buttons.
     let (_, home) = drawer(net(Some(true), false));
     assert!(home.back_rect().is_none() && home.search_rect().is_none());

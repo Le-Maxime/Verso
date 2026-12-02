@@ -2988,7 +2988,7 @@ fn menu_opens_quick_settings_and_the_drawer_only_in_plain_reading() {
     r.laying_out = false;
     r.metadata.title = "Ender's Game".into();
     assert!(r.allows_top_drawer(), "plain reading");
-    assert_eq!(r.top_drawer_book(), Some(TopDrawerBook { title: "Ender's Game".into() }));
+    assert_eq!(r.top_drawer_book(), Some(TopDrawerBook { title: "Ender's Game".into(), searchable: true }));
     test_cx(&theme, |cx| {
         // Both the Sun button and the Battery indicator close the menu and ask for the drawer.
         for target in [true, false] {

@@ -100,6 +100,8 @@ pub struct RelayoutState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TopDrawerBook {
     pub title: String,
+    /// False for a comic, which has no text to search.
+    pub searchable: bool,
 }
 
 /// Actions triggered from the Top Drawer's in-book header.

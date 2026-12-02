@@ -706,7 +706,7 @@ pub(super) mod tests {
                 true
             }
             fn top_drawer_book(&self) -> Option<TopDrawerBook> {
-                Some(TopDrawerBook { title: "Ender's Game".into() })
+                Some(TopDrawerBook { title: "Ender's Game".into(), searchable: true })
             }
             fn on_top_drawer_book(&mut self, action: TopDrawerBookAction, _: &mut EventCx) -> Action {
                 match action {

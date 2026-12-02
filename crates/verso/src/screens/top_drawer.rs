@@ -719,6 +719,9 @@ pub struct TopDrawer {
     book: Option<TopDrawerBook>,
     back: Option<IconButton>,
     search: Option<IconButton>,
+    /// Where the in-book search button sits, also without one (a comic):
+    /// the clock and title keep their places.
+    search_slot: Rect,
     layout: DrawerLayout,
     light: Option<Slider>,
     warmth: Option<Slider>,
@@ -765,6 +768,7 @@ impl TopDrawer {
             book,
             back: None,
             search: None,
+            search_slot: Rect::default(),
             layout: DrawerLayout::new(t, screen, 0, 7, false, false),
             light: None,
             warmth: None,
@@ -899,7 +903,8 @@ impl TopDrawer {
             let mut search = IconButton::new(Icon::Search);
             search.place_at(Point::new(search_right - t.target / 2, s.center().y), t);
             self.back = Some(back);
-            self.search = Some(search);
+            self.search_slot = search.rect();
+            self.search = self.book.as_ref().is_some_and(|b| b.searchable).then_some(search);
         } else {
             self.back = None;
             self.search = None;
@@ -1195,7 +1200,7 @@ impl TopDrawer {
                 cx.battery_indicator(rect);
                 right = rect.x - t.mm(2.2);
             }
-            let search_right = self.search.as_ref().map_or(s.right(), |b| b.rect().right());
+            let search_right = self.search_slot.right();
             if !self.book_narrow(t)
                 && let Some(clock) = &self.clock
             {
@@ -1205,7 +1210,7 @@ impl TopDrawer {
                 }
             }
             let title_x = self.screen.x + t.margin + t.target - t.mm(1.0);
-            let title_right = self.search.as_ref().map_or(right, |b| b.rect().x - t.mm(1.0));
+            let title_right = self.search_slot.x - t.mm(1.0);
             if title_right > title_x {
                 cx.line(&book.title, t.button, Rect::new(title_x, s.y, title_right - title_x, s.h), HAlign::Left);
             }

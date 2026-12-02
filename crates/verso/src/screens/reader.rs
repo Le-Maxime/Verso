@@ -27,7 +27,7 @@ use crate::screens::dictionary::{Languages, Lookup, LookupEvent, SelectionAction
 use crate::screens::downloads::ModuleSheet;
 use crate::screens::footnote::{Footnote, FootnoteEvent};
 use crate::screens::page_view::{PageViewEvent, PageViewSheet};
-use crate::screens::reader_menu::{MenuEvent, ReaderMenu};
+use crate::screens::reader_menu::{BookKind, MenuEvent, ReaderMenu};
 use crate::screens::text_sheet::{FontEvent, FontList, MoreFonts, TextEvent, TextSheet};
 use crate::screens::update::UpdateScreen;
 use crate::screens::{Action, EventCx, Screen, TopDrawerBook, TopDrawerBookAction};
@@ -1598,8 +1598,20 @@ impl Reader {
             &self.metadata.title,
             self.target,
             self.pages,
-            self.pdf.is_some(),
+            self.kind(),
         )));
+    }
+    /// A book of text, a PDF or a comic (a PDF opened from a comic file).
+    fn kind(&self) -> BookKind {
+        let comic = || {
+            self.book_path.as_deref().and_then(crate::library::format::BookFormat::from_path)
+                == Some(crate::library::format::BookFormat::Comic)
+        };
+        match &self.pdf {
+            None => BookKind::Text,
+            Some(_) if comic() => BookKind::Comic,
+            Some(_) => BookKind::Pdf,
+        }
     }
     fn text(&mut self, t: &Theme) {
         self.overlay = Overlay::Text(Box::new(TextSheet::new(t, self.screen, &self.settings.typography)));
@@ -2478,7 +2490,7 @@ impl Screen for Reader {
     }
 
     fn top_drawer_book(&self) -> Option<TopDrawerBook> {
-        Some(TopDrawerBook { title: self.metadata.title.clone() })
+        Some(TopDrawerBook { title: self.metadata.title.clone(), searchable: self.kind() != BookKind::Comic })
     }
 
     fn on_top_drawer_book(&mut self, action: TopDrawerBookAction, cx: &mut EventCx) -> Action {

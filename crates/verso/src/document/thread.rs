@@ -866,7 +866,7 @@ impl Worker {
                                 open_book = None;
                                 prelayout.before_open(&engine);
                                 dimensions = (layout.width, layout.height);
-                                let mut book = if BookFormat::from_path(&path) == Some(BookFormat::Pdf) {
+                                let mut book = if matches!(BookFormat::from_path(&path), Some(BookFormat::Pdf | BookFormat::Comic)) {
                                     let near = pdf::parse_position(&position).map_or(0, |(page, _)| page);
                                     Book::Pdf(Box::new(PdfDocument::open(&path, dimensions, dpi, &page, pdf, near)?))
                                 } else {

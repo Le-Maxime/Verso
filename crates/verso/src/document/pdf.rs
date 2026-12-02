@@ -17,7 +17,8 @@
 //!   page's first.
 //! - **Drawing:** the part is rendered straight into the screen buffer, gray
 //!   or RGBA, in light polarity (dark mode flips it like text, so photos
-//!   become negatives), then the contrast is applied as a gamma table.
+//!   become negatives; a comic's pages are drawn pre-flipped, so they show
+//!   as they are), then the contrast is applied as a gamma table.
 //! - **Search:** a hit's position names the part that shows it (valid for
 //!   the view it was found in); its rects come back through
 //!   `SelectionQuery::Boxes`, mapped through crop, scale and part.
@@ -484,10 +485,11 @@ impl Pdf {
         Ok(n.max(0) as usize)
     }
 
+    /// The page's size in points; not positive (an empty rectangle) for a
+    /// comic page whose image can't be loaded.
     fn page_size(&self, page: usize) -> Result<(f32, f32)> {
         let (mut w, mut h) = (0.0, 0.0);
         self.check(unsafe { sys::vm_page_size(self.ctx, self.doc, c_int::try_from(page)?, &mut w, &mut h) })?;
-        ensure!(w > 0.0 && h > 0.0, "page {} has no size", page + 1);
         Ok((w, h))
     }
 
@@ -677,6 +679,7 @@ pub fn info(path: &Path, noun: &str) -> Result<Info> {
 pub fn cover(path: &Path, width: u32, height: u32) -> Result<(u32, u32, Vec<u8>)> {
     let pdf = Pdf::open(path, LIBRARY_STORE_BYTES)?;
     let (pw, ph) = pdf.page_size(0)?;
+    ensure!(pw > 0.0 && ph > 0.0, "page 1 has no size");
     let found = pdf.content_box(0, (pw, ph), &mut Vec::new())?;
     let b = book_crop(1, &[(0, found)]).odd.unwrap_or(CropBox { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 });
     let (bw, bh) = ((b.right - b.left) * pw, (b.bottom - b.top) * ph);
@@ -732,6 +735,9 @@ pub struct PdfDocument {
     images: HashMap<usize, bool>,
     gamma: Option<[u8; 256]>,
     search: Option<Search>,
+    /// A comic: its pages are pictures, which dark mode leaves as they are.
+    comic: bool,
+    path: std::path::PathBuf,
 }
 
 impl PdfDocument {
@@ -763,6 +769,9 @@ impl PdfDocument {
             images: HashMap::new(),
             gamma: None,
             search: None,
+            comic: crate::library::format::BookFormat::from_path(path)
+                == Some(crate::library::format::BookFormat::Comic),
+            path: path.to_owned(),
         };
         d.set_contrast(d.view.contrast);
         if d.view.boxes.is_none_or(|c| c.pages != pages) {
@@ -808,7 +817,15 @@ impl PdfDocument {
         if let Some(&size) = self.sizes.get(&page) {
             return Ok(size);
         }
-        let size = self.pdf.page_size(page)?;
+        let size = match self.pdf.page_size(page)? {
+            (w, h) if w > 0.0 && h > 0.0 => (w, h),
+            // A comic page whose image MuPDF can't load has no size: it
+            // shows blank, filling the viewport, rather than failing.
+            _ => {
+                log::warn!("pdf: page {} has no size", page + 1);
+                (self.viewport.w.max(1) as f32, self.viewport.h.max(1) as f32)
+            }
+        };
         self.sizes.insert(page, size);
         Ok(size)
     }
@@ -875,7 +892,9 @@ impl PdfDocument {
         Ok(part_rects(part, boxes).into_iter().map(|r| Rect { x: r.x + x, y: r.y + y, ..r }).collect())
     }
 
-    fn draw_part(&mut self, out: &mut [u8], stride: usize, n: usize) -> Result<()> {
+    /// `dark`: a comic's part is drawn pre-flipped, so the screen shows it
+    /// as it is; a PDF's is flipped with the rest of the screen.
+    fn draw_part(&mut self, out: &mut [u8], stride: usize, n: usize, dark: bool) -> Result<()> {
         let (screen_w, screen_h) = (self.screen.0 as usize, self.screen.1 as usize);
         ensure!(stride >= screen_w * n && out.len() >= stride * screen_h, "page buffer too small");
         out.fill(255);
@@ -886,17 +905,20 @@ impl PdfDocument {
         let offset = y as usize * stride + x as usize * n;
         let images = self.pdf.render(self.page, part.scale, part.src, n, out, offset, stride)?;
         self.images.insert(self.page, images);
-        if let Some(gamma) = &self.gamma {
-            for row in 0..part.src.h as usize {
-                let start = offset + row * stride;
-                let line = &mut out[start..start + part.src.w as usize * n];
-                if n == 1 {
-                    line.iter_mut().for_each(|v| *v = gamma[*v as usize]);
-                } else {
-                    for px in line.chunks_exact_mut(n) {
-                        for v in &mut px[..3] {
-                            *v = gamma[*v as usize];
-                        }
+        let flip = if dark && self.comic { 0xff } else { 0 };
+        if self.gamma.is_none() && flip == 0 {
+            return Ok(());
+        }
+        let table: [u8; 256] = std::array::from_fn(|v| self.gamma.map_or(v as u8, |g| g[v]) ^ flip);
+        for row in 0..part.src.h as usize {
+            let start = offset + row * stride;
+            let line = &mut out[start..start + part.src.w as usize * n];
+            if n == 1 {
+                line.iter_mut().for_each(|v| *v = table[*v as usize]);
+            } else {
+                for px in line.chunks_exact_mut(n) {
+                    for v in &mut px[..3] {
+                        *v = table[*v as usize];
                     }
                 }
             }
@@ -1042,6 +1064,16 @@ impl Document for PdfDocument {
     }
 
     fn metadata(&mut self) -> Metadata {
+        // A comic's title and writers are in its ComicInfo.xml, as in the library.
+        if self.comic {
+            let meta = crate::library::comic::read_metadata(&self.path).unwrap_or_default();
+            return Metadata {
+                title: meta.title,
+                authors: meta.authors,
+                language: meta.language,
+                publisher_fonts: false,
+            };
+        }
         Metadata {
             title: self.pdf.metadata(c"info:Title").unwrap_or_default(),
             authors: self.pdf.metadata(c"info:Author").unwrap_or_default(),
@@ -1081,12 +1113,12 @@ impl Document for PdfDocument {
         self.go_to(page, 0);
     }
 
-    fn draw(&mut self, out: &mut [u8], stride: usize, _dark: bool) -> Result<()> {
-        self.draw_part(out, stride, 1)
+    fn draw(&mut self, out: &mut [u8], stride: usize, dark: bool) -> Result<()> {
+        self.draw_part(out, stride, 1, dark)
     }
 
-    fn draw_rgba(&mut self, out: &mut [u8], stride: usize, _dark: bool) -> Result<()> {
-        self.draw_part(out, stride, 4)
+    fn draw_rgba(&mut self, out: &mut [u8], stride: usize, dark: bool) -> Result<()> {
+        self.draw_part(out, stride, 4, dark)
     }
 }
 
@@ -1286,6 +1318,67 @@ mod tests {
     }
 
     #[test]
+    fn dark_mode_leaves_comic_pages_as_they_are_and_flips_pdf_pages() {
+        let (w, h) = (600, 800);
+        for (name, comic) in [("comic.cbz", true), ("image.pdf", false)] {
+            let mut d = open(name, View::Page, (w as u32, h as u32));
+            let (mut light, mut dark) = (vec![0u8; w * h * 4], vec![0u8; w * h * 4]);
+            d.draw_rgba(&mut light, w * 4, false).unwrap();
+            d.draw_rgba(&mut dark, w * 4, true).unwrap();
+            let part = d.parts(0).unwrap()[0];
+            let page = Rect { x: d.viewport.x + part.at.x, y: d.viewport.y + part.at.y, ..part.src };
+            let inside = |i: usize| page.contains(Point::new((i % w) as i32, (i / w) as i32));
+            for (i, (l, k)) in light.as_chunks::<4>().0.iter().zip(dark.as_chunks::<4>().0).enumerate() {
+                // The writer flips the whole screen in dark mode: a comic
+                // page is drawn pre-flipped, its surroundings are not.
+                let flipped = [255 - k[0], 255 - k[1], 255 - k[2], k[3]];
+                let shown = if comic && inside(i) { flipped } else { *k };
+                assert_eq!(*l, shown, "{name}: pixel {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_comic_page_whose_image_cannot_load_draws_blank() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("broken.cbz");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        let mut good = Vec::new();
+        let mut fixture =
+            zip::ZipArchive::new(std::fs::File::open(Path::new(FIXTURES).join("comic.cbz")).unwrap()).unwrap();
+        std::io::Read::read_to_end(&mut fixture.by_name("page-1.jpg").unwrap(), &mut good).unwrap();
+        zip.start_file("1.jpg", options).unwrap();
+        std::io::Write::write_all(&mut zip, &good).unwrap();
+        zip.start_file("2.jpg", options).unwrap();
+        std::io::Write::write_all(&mut zip, b"\xff\xd8\xff\xe0 not really a JPEG").unwrap();
+        zip.finish().unwrap();
+
+        let (w, h) = (600, 800);
+        for view in [View::Page, View::Width, View::Columns] {
+            let mut d = PdfDocument::open(
+                &path,
+                (w, h),
+                150,
+                &PageLayout::default(),
+                Some(PdfView { view, ..PdfView::default() }),
+                1,
+            )
+            .unwrap();
+            assert_eq!(d.page_count(), 2);
+            let (pw, ph) = d.pdf.page_size(1).unwrap();
+            assert!(!(pw > 0.0 && ph > 0.0), "MuPDF gives the broken page no size: {pw} x {ph}");
+            d.go_to(1, usize::MAX);
+            let mut gray = vec![0u8; (w * h) as usize];
+            d.draw(&mut gray, w as usize, false).unwrap();
+            assert!(gray.iter().all(|&v| v == 255), "{view:?}: blank");
+            d.go_to(0, 0);
+            d.draw(&mut gray, w as usize, false).unwrap();
+            assert!(gray.iter().any(|&v| v < 128), "{view:?}: the good page still draws");
+        }
+    }
+
+    #[test]
     fn page_openings_and_contents() {
         let mut d = open("text.pdf", View::Page, (600, 800));
         let o = d.page_opening(0, 80).unwrap();
@@ -1371,7 +1464,7 @@ mod tests {
             let (page, part) = parse_position(&hit.range.start).unwrap();
             d.go_to(page, part);
             let mut out = vec![0u8; w * h];
-            d.draw_part(&mut out, w, 1).unwrap();
+            d.draw_part(&mut out, w, 1, false).unwrap();
             let ink = |r: Rect| {
                 let r = r.intersect(&Rect::new(0, 0, w as i32, h as i32)).unwrap_or_default();
                 (r.y..r.bottom())
