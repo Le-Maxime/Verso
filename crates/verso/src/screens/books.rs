@@ -3811,6 +3811,8 @@ impl Screen for Books {
         self.reader.as_mut().is_some_and(|r| r.take_page_turn())
     }
     fn on_sleep(&mut self) {
+        // A clash sheet can wait through sleep, and power can fail meanwhile.
+        self.persist_paste();
         self.flush_navigation();
         self.touching = false;
         // Nothing runs while asleep; it starts over after waking.

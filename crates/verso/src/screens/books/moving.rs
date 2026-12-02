@@ -15,6 +15,9 @@ struct Paste {
     skipped: usize,
     choice: Option<ClashChoice>,
     changes: Vec<PathChange>,
+    /// Moves `persist_paste` already handed to the library worker, with their
+    /// revisions: `finish_paste` applies them to this view.
+    sent: Vec<(u64, PathChange)>,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum PasteEnd {
@@ -82,17 +85,16 @@ impl ClashSheet {
     }
 }
 impl Books {
+    /// Saves the moves a paste waiting on a clash has done so far (they're
+    /// renamed on disk already) before sleep, quit or a relayout, which may
+    /// never return to it. The paste goes on; emptied source folders wait for
+    /// `finish_paste` or the next scan.
     pub(super) fn persist_paste(&mut self) {
-        if let Some(carry) = &mut self.carry
-            && let Some(paste) = &mut carry.paste
+        if let Some(paste) = self.carry.as_mut().and_then(|c| c.paste.as_mut())
+            && !paste.changes.is_empty()
         {
-            let parents: std::collections::BTreeSet<_> = carry.items.iter().filter_map(|i| i.path().parent()).collect();
-            paste
-                .changes
-                .extend(parents.into_iter().filter(|p| files::is_empty(p)).map(|p| PathChange::AddEmpty(p.to_owned())));
-            if !paste.changes.is_empty() {
-                self.library.change_paths(std::mem::take(&mut paste.changes));
-            }
+            let sent = self.library.change_paths(std::mem::take(&mut paste.changes));
+            paste.sent.extend(sent);
         }
     }
     pub(super) fn carrying(&self) -> bool {
@@ -161,6 +163,7 @@ impl Books {
             skipped: 0,
             choice: None,
             changes: Vec::new(),
+            sent: Vec::new(),
         });
         self.continue_paste(None, cx);
     }
@@ -209,8 +212,11 @@ impl Books {
         paste
             .changes
             .extend(parents.into_iter().filter(|p| files::is_empty(p)).map(|p| PathChange::AddEmpty(p.to_owned())));
+        let mut changes = std::mem::take(&mut paste.sent);
         if !paste.changes.is_empty() {
-            let changes = self.library.change_paths(paste.changes);
+            changes.extend(self.library.change_paths(std::mem::take(&mut paste.changes)));
+        }
+        if !changes.is_empty() {
             self.apply_changes(changes, cx);
         }
         self.library.pause(false);
@@ -536,23 +542,40 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn completed_moves_are_saved_if_quitting_during_a_later_clash() -> anyhow::Result<()> {
-        let (mut b, store, root, t, screen) = fixture("quit-clash")?;
-        let dest = root.join("Library/Destination");
-        std::fs::write(dest.join("B.epub"), b"existing")?;
-        with_cx(&t, screen, |cx| {
-            b.start_move(vec![Target::Book("0".into()), Target::Book("1".into())], cx);
-            b.navigate(Some(dest.clone()), cx);
-            b.start_paste(cx);
-            assert!(b.clash().is_some() && dest.join("A.epub").exists());
-            b.on_quit().unwrap();
-        });
-        drop(b);
-        assert_eq!(store.library().books.iter().find(|e| e.id == "0").unwrap().path, dest.join("A.epub"));
-        if let Some(summary) = store.home_summary() {
-            assert_eq!(summary.resume().unwrap().book.path, dest.join("A.epub"));
+    fn completed_moves_are_saved_if_quitting_or_sleeping_during_a_later_clash() -> anyhow::Result<()> {
+        for sleep in [false, true] {
+            let (mut b, store, root, t, screen) = fixture(if sleep { "sleep-clash" } else { "quit-clash" })?;
+            let dest = root.join("Library/Destination");
+            std::fs::write(dest.join("B.epub"), b"existing")?;
+            let saved_path = || store.library().books.iter().find(|e| e.id == "0").map(|e| e.path.clone());
+            with_cx(&t, screen, |cx| {
+                b.start_move(vec![Target::Book("0".into()), Target::Book("1".into())], cx);
+                b.navigate(Some(dest.clone()), cx);
+                b.start_paste(cx);
+                assert!(b.clash().is_some() && dest.join("A.epub").exists());
+                if !sleep {
+                    b.on_quit().unwrap();
+                    return;
+                }
+                b.on_sleep();
+                // Saved while the clash sheet still waits.
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                while saved_path() != Some(dest.join("A.epub")) && std::time::Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                assert_eq!(saved_path(), Some(dest.join("A.epub")));
+                // Ending the paste afterwards still shows the earlier move.
+                b.continue_paste(Some((ClashChoice::Skip, false)), cx);
+                assert!(!b.carrying());
+                assert_eq!(b.index.books.iter().find(|e| e.id == "0").unwrap().path, dest.join("A.epub"));
+            });
+            drop(b);
+            assert_eq!(saved_path(), Some(dest.join("A.epub")));
+            if let Some(summary) = store.home_summary() {
+                assert_eq!(summary.resume().unwrap().book.path, dest.join("A.epub"));
+            }
+            std::fs::remove_dir_all(root)?;
         }
-        std::fs::remove_dir_all(root)?;
         Ok(())
     }
 }
