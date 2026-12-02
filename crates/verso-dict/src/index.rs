@@ -7,7 +7,7 @@
 //! modification times), checked on every open. A pack's prebuilt index holds
 //! [`INDEX_FORMAT`] there instead, and [`adopt`] swaps in the fingerprint once
 //! the pack's files are in place.
-use crate::stardict::{Info, basename, companion, sibling};
+use crate::stardict::{Info, basename, companion, sibling, synonyms};
 use anyhow::{Context, Result, ensure};
 use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
@@ -289,7 +289,9 @@ fn cache_location(path: &Path, cache: &Path) -> Result<(PathBuf, String)> {
     let base = basename(path).context("Not a StarDict .ifo or .ifo.gz file")?;
     let (idx, _) = companion(&base, "idx", "idx.gz")?;
     let (dict, _) = companion(&base, "dict", "dict.dz")?;
-    let syn = sibling(&base, "syn");
+    // Without a synonym file this hashes the `.syn` path as it always did, so
+    // older caches stay valid; a `.syn.dz` hashes its own path.
+    let syn = synonyms(&base).map_or_else(|| sibling(&base, "syn"), |(syn, _)| syn);
     let mut signature = Sha256::new();
     // Format 2 hashes as the layout and key versions did before
     // INDEX_FORMAT ("v2", "key-v2"), so those caches stay valid.
@@ -507,14 +509,14 @@ impl Index {
         let header = header_len(buckets);
         let base = basename(path).context("Not a StarDict .ifo or .ifo.gz file")?;
         let (idx, compressed) = companion(&base, "idx", "idx.gz")?;
-        let syn = sibling(&base, "syn");
+        let syn = synonyms(&base);
         let started = std::time::Instant::now();
         log::debug!("dictionary index build started: {}", path.display());
         let build_id = BUILD_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let suffix = format!("{}-{build_id}", std::process::id());
         let temp = dest.with_extension(format!("{suffix}.tmp"));
         let refs_path = dest.with_extension(format!("{suffix}.refs"));
-        let has_syn = syn.exists();
+        let has_syn = syn.is_some();
         let mut created_refs = false;
         let result = (|| {
             let mut out = BufWriter::with_capacity(65536, File::create(&temp)?);
@@ -581,7 +583,12 @@ impl Index {
                 }
             };
             if let Some(mut lookup) = syn_lookup {
-                let mut input = BufReader::with_capacity(65536, File::open(&syn)?);
+                let (syn, compressed) = syn.as_ref().context("Missing synonym file")?;
+                // Read once, in order, so a `.syn.dz` streams through the decoder.
+                let source = File::open(syn)?;
+                let input: Box<dyn Read> =
+                    if *compressed { Box::new(GzDecoder::new(source)) } else { Box::new(source) };
+                let mut input = BufReader::with_capacity(65536, input);
                 let mut count = 0u32;
                 let mut bytes = 0u64;
                 loop {
@@ -803,6 +810,34 @@ mod tests {
         File::options().write(true).open(ifo.with_extension("dict")).unwrap().set_modified(later).unwrap();
         assert!(!Index::prepared(&ifo, &cache));
         assert!(open_counting(&ifo, &cache, &info, data_len).1);
+    }
+
+    #[test]
+    fn a_compressed_syn_file_builds_and_invalidates_like_a_plain_one() {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().unwrap();
+        let words = [("Apple", "A fruit."), ("Ёж", "Hedgehog.")];
+        let (ifo, _, data_len) = write_fixture(dir.path(), &words, &[("fruit", 0), ("ежик", 1)], false);
+        let syn = ifo.with_extension("syn");
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(&fs::read(&syn).unwrap()).unwrap();
+        fs::write(sibling(&ifo.with_extension(""), "syn.dz"), gz.finish().unwrap()).unwrap();
+        fs::remove_file(&syn).unwrap();
+        let info = Info::read(&ifo).unwrap();
+        assert_eq!(info.syn_count, 2);
+        let cache = dir.path().join("cache");
+        let (mut index, built) = open_counting(&ifo, &cache, &info, data_len);
+        assert!(built && Index::prepared(&ifo, &cache));
+        assert_eq!(index.find("fruit", &|| true).unwrap(), [("Apple".into(), 0, 8)]);
+        assert_eq!(index.find("ёжик", &|| true).unwrap(), [("Ёж".into(), 8, 9)]);
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        File::options()
+            .write(true)
+            .open(sibling(&ifo.with_extension(""), "syn.dz"))
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(!Index::prepared(&ifo, &cache), "a changed .syn.dz rebuilds");
     }
 
     #[test]

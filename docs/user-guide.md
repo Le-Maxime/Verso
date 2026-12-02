@@ -169,7 +169,9 @@ the reading position and the `.sdr` folder.
 ## 3. Reading
 
 Verso reads **EPUB** (`.epub`, 2 and 3), **PDF** (`.pdf`), **CBZ/CBT** comics (`.cbz`, `.cbt`) and **Markdown** (`.md`, `.markdown`:
-CommonMark with GFM tables, strikethrough, task lists and footnotes).
+CommonMark with GFM tables, strikethrough, task lists and footnotes). Books
+must be DRM-free: a DRM-protected EPUB shows a notice instead of opening, and
+Amazon's AZW3, KFX and MOBI books aren't supported.
 
 - **PDFs and comics:** password-protected or unreadable files show a notice
   instead of opening. PDFs support **Contents**, **Search** and page

@@ -128,7 +128,9 @@ fn xml(bytes: &[u8]) -> Result<Node> {
 /// Resolve an archive-local URI, including percent-encoded UTF-8 and dot segments.
 pub fn resolve(base: &str, reference: &str) -> Result<String> {
     let reference = reference.split(['#', '?']).next().unwrap_or_default();
-    ensure!(!reference.contains(':') && !reference.starts_with('/'), "external cover resource");
+    ensure!(!reference.contains(':'), "external cover resource");
+    // Some packagers write archive paths from the root ("/OEBPS/content.opf").
+    let (base, reference) = reference.strip_prefix('/').map_or((base, reference), |rooted| ("", rooted));
     let mut decoded = Vec::new();
     let mut chars = reference.as_bytes().iter().copied();
     while let Some(b) = chars.next() {
@@ -176,6 +178,50 @@ fn cover_page<R: Read + Seek>(zip: &mut ZipArchive<R>, path: &str) -> Option<Str
         }
     }
     resolve(path, image(&page)?).ok()
+}
+
+/// Encryption algorithms that only obfuscate embedded fonts, which crengine
+/// reads; any other algorithm in `META-INF/encryption.xml` is DRM.
+const FONT_OBFUSCATION: [&str; 2] = ["http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"];
+
+pub const DRM_MESSAGE: &str = "This book is DRM-protected, so Verso can't open it. Verso opens DRM-free books only.";
+
+/// Whether the book's content is DRM-encrypted: an `EncryptionMethod` in
+/// `META-INF/encryption.xml` other than font obfuscation. Streams the file,
+/// so a book with thousands of encrypted entries isn't "too complex".
+fn encrypted<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<bool> {
+    const NAME: &str = "META-INF/encryption.xml";
+    if zip.index_for_name(NAME).is_none() {
+        return Ok(false);
+    }
+    let bytes = entry(zip, NAME, XML_LIMIT)?;
+    let mut reader = Reader::from_reader(bytes.as_slice());
+    loop {
+        match reader.read_event()? {
+            Event::Start(e) | Event::Empty(e) if local(e.name().as_ref()) == "EncryptionMethod" => {
+                let algorithm = e
+                    .attributes()
+                    .flatten()
+                    .find(|a| local(a.key.as_ref()) == "Algorithm")
+                    .map(|a| String::from_utf8_lossy(&a.value).trim().to_owned())
+                    .unwrap_or_default();
+                if !FONT_OBFUSCATION.contains(&algorithm.as_str()) {
+                    return Ok(true);
+                }
+            }
+            Event::Eof => return Ok(false),
+            _ => {}
+        }
+    }
+}
+
+/// Refuses a DRM-protected EPUB with [`DRM_MESSAGE`], before crengine shows
+/// its encrypted text as garbage. A file this can't read is left for the
+/// engine to judge.
+pub fn refuse_drm(path: &Path) -> Result<()> {
+    let drm = open(path).and_then(|mut zip| encrypted(&mut zip)).unwrap_or(false);
+    ensure!(!drm, DRM_MESSAGE);
+    Ok(())
 }
 
 /// Opens an EPUB archive, refusing ones with an unreasonable number of entries.
@@ -743,10 +789,65 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn drm_epubs_are_refused_but_font_obfuscation_is_not() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("verso-drm-{}.epub", std::process::id()));
+        let encryption = |algorithms: &[&str]| {
+            let data: String = algorithms
+                .iter()
+                .map(|a| format!(r#"<enc:EncryptedData><enc:EncryptionMethod Algorithm="{a}"/><enc:CipherData><enc:CipherReference URI="OPS/x"/></enc:CipherData></enc:EncryptedData>"#))
+                .collect();
+            format!(
+                r#"<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">{data}</encryption>"#
+            )
+        };
+        let fonts = encryption(&FONT_OBFUSCATION);
+        let adept = encryption(&[FONT_OBFUSCATION[0], "http://www.w3.org/2001/04/xmlenc#aes128-cbc"]);
+        for (xml, drm) in [(None, false), (Some(&fonts), false), (Some(&adept), true)] {
+            let extra: Vec<(&str, &[u8])> = xml.iter().map(|x| ("META-INF/encryption.xml", x.as_bytes())).collect();
+            fixture(&path, "<package/>", &extra)?;
+            let result = refuse_drm(&path);
+            assert_eq!(result.is_err(), drm, "{xml:?}");
+            if let Err(e) = result {
+                assert_eq!(format!("{e:#}"), DRM_MESSAGE);
+            }
+        }
+        std::fs::remove_file(path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn rooted_package_and_cover_paths_resolve() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("verso-rooted-{}.epub", std::process::id()));
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path)?);
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, data) in [
+            (
+                "META-INF/container.xml",
+                r#"<container><rootfiles><rootfile full-path="/OEBPS/content.opf"/></rootfiles></container>"#,
+            ),
+            (
+                "OEBPS/content.opf",
+                r#"<package><metadata><meta name="cover" content="c"/></metadata><manifest><item id="c" href="/OEBPS/images/cover.png" media-type="image/png"/></manifest></package>"#,
+            ),
+            ("OEBPS/images/cover.png", "png"),
+        ] {
+            zip.start_file(name, options)?;
+            zip.write_all(data.as_bytes())?;
+        }
+        zip.finish()?;
+        assert_eq!(read(&path)?.cover.as_deref(), Some("OEBPS/images/cover.png"));
+        std::fs::remove_file(path)?;
+        Ok(())
+    }
+
+    #[test]
     fn bounded_xml_and_local_paths() -> Result<()> {
         assert!(resolve("OPS/book.opf", "../../no.png").is_err());
         assert!(resolve("OPS/book.opf", "https://example.com/a.png").is_err());
         assert!(resolve("", "%2fetc/passwd").is_err());
+        assert!(resolve("OPS/book.opf", "//example.com/a.png").is_err());
+        assert_eq!(resolve("OPS/book.opf", "/images/cover.jpg")?, "images/cover.jpg");
+        assert_eq!(resolve("", "/OEBPS/content.opf")?, "OEBPS/content.opf");
         assert_eq!(resolve("OPS/book.opf", "../a%20b.png#fragment")?, "a b.png");
         assert!(xml(b"<!DOCTYPE package [<!ENTITY x 'boom'>]><package/>").is_err());
         assert!(xml(b"<!DOCTYPE html PUBLIC 'example' 'https://example.invalid/test.dtd'><html/>").is_ok());

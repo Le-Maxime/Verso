@@ -67,7 +67,7 @@ impl Info {
         ensure!(!name.is_empty(), "Missing dictionary name");
         let types = fields.get("sametypesequence").copied().unwrap_or("").to_owned();
         ensure!(types.bytes().all(|b| b.is_ascii_alphabetic()), "Invalid field types");
-        let syn_count = if sibling(&base, "syn").exists() {
+        let syn_count = if synonyms(&base).is_some() {
             get("synwordcount")?.parse()?
         } else {
             let count = fields.get("synwordcount").copied().unwrap_or("0").parse()?;
@@ -83,6 +83,12 @@ impl Info {
             types,
         })
     }
+}
+/// The synonym file, `.syn` or else `.syn.dz` (KOReader dictionary folders
+/// copied over USB keep it compressed), and whether it is compressed. It is
+/// optional, so `None` when neither exists.
+pub fn synonyms(base: &Path) -> Option<(PathBuf, bool)> {
+    companion(base, "syn", "syn.dz").ok()
 }
 pub fn companion(base: &Path, plain: &str, compressed: &str) -> Result<(PathBuf, bool)> {
     let file = sibling(base, plain);

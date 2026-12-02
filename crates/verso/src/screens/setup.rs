@@ -113,8 +113,10 @@ const GESTURES: [(Icon, &str); 4] = [
 const KOREADER_INTRO: &str =
     "Bring reading progress, highlights, notes and bookmarks over from KOReader, for every book in your library.";
 
-/// The status line under the Library page's rows: two lines of small text.
+/// The status line under the Library page's rows: up to three lines of
+/// small text ([`NO_BOOKS`], the longest).
 const STATUS_MM: f32 = 12.0;
+const NO_BOOKS: &str = "No books on this Kindle yet. Verso opens EPUB, PDF, CBZ and CBT comics, and Markdown, but not Amazon’s AZW3, KFX or MOBI books. Send some over Wi-Fi from a computer or phone.";
 
 /// A row of the Library page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -526,7 +528,7 @@ impl SetupScreen {
         } else if self.discovery.is_some() {
             Some("Looking for books on this Kindle…")
         } else if self.no_books() {
-            Some("No books on this Kindle yet. Send some from a computer or phone over Wi-Fi.")
+            Some(NO_BOOKS)
         } else {
             None
         }
@@ -940,7 +942,13 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer) -> V
     let (main, note) = koreader_import::fullest_text();
     let needed = text_h(text, &main, t.body, area.w) + t.mm(3.0) + text_h(text, note, t.small, area.w);
     let buttons = [s.import.rect(), s.back.rect(), s.next.rect(), s.skip.rect()];
-    vec![crate::ui::fit::Parts::new("Setup: From KOReader", screen, buttons).body(area, needed)]
+    // The longest status under the Library page's rows.
+    let status = Rect { y: s.list_rect.y, ..s.status };
+    vec![
+        crate::ui::fit::Parts::new("Setup: From KOReader", screen, buttons).body(area, needed),
+        crate::ui::fit::Parts::new("Setup: no books", screen, [])
+            .body(status, text_h(text, NO_BOOKS, t.small, status.w)),
+    ]
 }
 
 #[cfg(test)]

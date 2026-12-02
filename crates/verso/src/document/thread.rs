@@ -877,6 +877,9 @@ impl Worker {
                                     let near = pdf::parse_position(&position).map_or(0, |(page, _)| page);
                                     Book::Pdf(Box::new(PdfDocument::open(&path, dimensions, dpi, &page, pdf, near)?))
                                 } else {
+                                    if BookFormat::from_path(&path) == Some(BookFormat::Epub) {
+                                        crate::library::epub::refuse_drm(&path)?;
+                                    }
                                     let mut d = engine.open(&path, &layout, Some((&typography, &page)))?;
                                     prelayout
                                         .laid_out(&prelayout::key(&layout, &typography, &page, dpi, font_hash), &path);

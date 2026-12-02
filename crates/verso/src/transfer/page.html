@@ -950,22 +950,26 @@ function stopBooksQueue(view) {
   show(view);
 }
 
-// The bytes a book of each format has, and where: a zip (EPUB, CBZ), "%PDF-",
-// or "ustar" at offset 257 (CBT, a tar).
+// The bytes a book of each format has, and where: a zip (EPUB, CBZ), "%PDF-"
+// anywhere in the first 1,024 bytes (after a BOM, say), or "ustar" at offset
+// 257 (CBT, a tar).
 const ZIP = { at: 0, bytes: [0x50, 0x4b, 0x03, 0x04] };
 const HEADERS = {
   epub: ZIP,
   cbz: ZIP,
-  pdf: { at: 0, bytes: [0x25, 0x50, 0x44, 0x46, 0x2d] },
+  pdf: { at: 0, bytes: [0x25, 0x50, 0x44, 0x46, 0x2d], within: 1024 },
   cbt: { at: 257, bytes: [0x75, 0x73, 0x74, 0x61, 0x72] },
 };
 
 async function hasHeader(file, header) {
-  const end = header.at + header.bytes.length;
-  if (file.size < end) return false;
+  const end = header.at + (header.within || header.bytes.length);
+  if (file.size < header.at + header.bytes.length) return false;
   try {
     const bytes = new Uint8Array(await file.slice(header.at, end).arrayBuffer());
-    return header.bytes.every((b, i) => bytes[i] === b);
+    for (let at = 0; at + header.bytes.length <= bytes.length; at++) {
+      if (header.bytes.every((b, i) => bytes[at + i] === b)) return true;
+    }
+    return false;
   } catch (_) {
     return true;
   }

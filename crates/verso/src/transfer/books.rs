@@ -33,6 +33,9 @@ use crate::store::{BookState, Store, book_id};
 
 const ZIP_HEADER: &[u8; 4] = b"PK\x03\x04";
 const PDF_HEADER: &[u8; 5] = b"%PDF-";
+/// PDF readers accept `%PDF-` anywhere in this many leading bytes (after a
+/// BOM or a mail gateway's junk), so the upload check does too.
+const PDF_HEADER_WITHIN: usize = 1024;
 /// A TAR (`.cbt`) has "ustar" at this offset of its first header.
 const TAR_MAGIC: (usize, &[u8; 5]) = (257, b"ustar");
 const WINDOWS_UNSAFE: [char; 7] = [':', '*', '?', '"', '<', '>', '|'];
@@ -426,7 +429,8 @@ fn sniff(format: BookFormat, name: &str, first: &[u8]) -> Result<(), Response> {
             }
         }
         BookFormat::Pdf => {
-            if !first.starts_with(PDF_HEADER) {
+            let window = &first[..first.len().min(PDF_HEADER_WITHIN)];
+            if !window.windows(PDF_HEADER.len()).any(|w| w == PDF_HEADER) {
                 return Err(err(400, "This file isn't a valid PDF. Use the Files tab for other files."));
             }
         }
@@ -525,7 +529,7 @@ fn is_cbt(name: &str) -> bool {
 fn read_first_chunk(body: &mut Body<'_>, buf: &mut [u8], format: BookFormat, name: &str) -> io::Result<usize> {
     let min_bytes = match format {
         BookFormat::Epub => ZIP_HEADER.len(),
-        BookFormat::Pdf => PDF_HEADER.len(),
+        BookFormat::Pdf => PDF_HEADER_WITHIN,
         BookFormat::Comic if is_cbt(name) => TAR_MAGIC.0 + TAR_MAGIC.1.len(),
         BookFormat::Comic => ZIP_HEADER.len(),
         BookFormat::Markdown => 1,
@@ -1061,6 +1065,11 @@ mod tests {
         assert!(body["error"].as_str().unwrap().contains("isn't a valid PDF"), "{body}");
         assert!(!env.library_dir.join(".verso-upload.part").exists());
         // A header but nothing MuPDF can open: rejected after saving, part file deleted.
+        let mut late = vec![b'x'; PDF_HEADER_WITHIN - PDF_HEADER.len() + 1];
+        late.extend_from_slice(b"%PDF-1.7");
+        let (status, body) = env.upload(&env.library_dir, "late.pdf", &late);
+        assert_eq!(status, 400, "a header past the first 1,024 bytes");
+        assert!(body["error"].as_str().unwrap().contains("isn't a valid PDF"), "{body}");
         let (status, body) = env.upload(&env.library_dir, "junk.pdf", b"%PDF-1.7\nnothing else");
         assert_eq!(status, 400);
         assert!(body["error"].as_str().unwrap().contains("Not a valid PDF"), "{body}");
@@ -1074,6 +1083,11 @@ mod tests {
             (Some("A Quiet Test Book"), Some("Verso Fixtures"))
         );
         assert!(env.library_dir.join("Quiet.PDF").exists());
+        // A BOM and junk before the header: taken, and MuPDF still reads it.
+        let mut prefixed = b"\xEF\xBB\xBFjunk\n".to_vec();
+        prefixed.extend(fixture_bytes("text.pdf"));
+        let (status, book) = env.upload(&env.library_dir, "Prefixed.pdf", &prefixed);
+        assert_eq!((status, book["title"].as_str()), (201, Some("A Quiet Test Book")), "{book}");
         // Password-protected: taken, titled by its name; the reader says why it doesn't open.
         let (status, book) = env.upload(&env.library_dir, "Locked.pdf", &fixture_bytes("locked.pdf"));
         assert_eq!(status, 201, "{book}");
