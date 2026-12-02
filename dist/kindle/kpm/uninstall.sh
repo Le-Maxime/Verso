@@ -5,11 +5,24 @@
 #
 # Removes Verso's installed app, launcher, KUAL and scriptlet files while
 # preserving user data under verso/data/ (books state, highlights, settings,
-# dictionaries) and verso/ssh/. Never removes the unpacked KPM package folder
-# itself (./); KPM deletes it after this script returns 0.
+# dictionaries), verso/ssh/, verso/sleep/ and verso/reports/. A full
+# uninstall also clears the folders the app manages, with files that updates
+# and Downloads added since this package. Never removes the unpacked KPM
+# package folder itself (./); KPM deletes it after this script returns 0.
+# Refuses while Verso runs.
 #
-# For tests only: VERSO_STORAGE_ROOT replaces /mnt/us.
+# For tests only: VERSO_STORAGE_ROOT replaces /mnt/us and VERSO_LAUNCHER_BIN
+# holds fake Kindle commands.
 set -eu
+
+if [ -n "${VERSO_LAUNCHER_BIN:-}" ]; then
+    PATH="${VERSO_LAUNCHER_BIN}:${PATH}"
+    pidof() { "${VERSO_LAUNCHER_BIN}/pidof" "$@"; }
+fi
+if pidof verso >/dev/null 2>&1; then
+    echo "verso uninstall: Verso is running; close it and try again" >&2
+    exit 1
+fi
 
 ROOT="${VERSO_STORAGE_ROOT:-/mnt/us}"
 PKG_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -40,7 +53,7 @@ prune_parents() {
 if [ "${MODE}" = "upgrade" ]; then
     echo "Preparing Verso upgrade in ${ROOT}"
 else
-    echo "Uninstalling Verso from ${ROOT} (preserving verso/data/)"
+    echo "Uninstalling Verso from ${ROOT} (preserving verso/data/, ssh/, sleep/ and reports/)"
 fi
 
 if [ -f "${LIST}" ]; then
@@ -69,6 +82,10 @@ if [ "${MODE}" != "upgrade" ]; then
     rm -f "${ROOT}/verso/installed.json" "${ROOT}/verso/verso.log" "${ROOT}/verso/verso.log.old" \
         "${ROOT}/verso/running"
     rm -rf "${ROOT}/verso/update" "${ROOT}/verso/cache"
+    # App-managed folders (dist/components.json, dictionary packs, licenses).
+    for dir in bin tools fonts wordforms data/cre dictionaries licenses; do
+        rm -rf "${ROOT:?}/verso/${dir}"
+    done
     rmdir "${ROOT}/extensions/verso" 2>/dev/null || true
     rmdir "${ROOT}/verso/data" 2>/dev/null || true
     rmdir "${ROOT}/verso" 2>/dev/null || true

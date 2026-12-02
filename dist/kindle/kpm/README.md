@@ -11,14 +11,19 @@ built by `verso-release pack --kpm dist/kindle/kpm` (invoked from
 - `manifest.json` — KPM v2 metadata (`id: "verso"`, `supported_platforms: ["kindlehf"]`,
   `version: [major, minor, patch]`).
 - `files.txt` — sorted list of every relative path installed under `/mnt/us`.
-- `install.sh` — installs `payload/` into `/mnt/us`, writes
-  `verso/update/hand-install` and `verso/installed.json` last, and preserves
-  pre-existing user files under `verso/data/` and `verso/ssh/`.
+- `install.sh` — installs `payload/` into `/mnt/us` (each file staged as a
+  `.<name>.kpm-tmp` dotfile, then renamed), writes `verso/update/hand-install`
+  and, after a `sync`, `verso/installed.json` last, and preserves
+  pre-existing user files under `verso/data/` and `verso/ssh/`. Refuses while
+  `verso` is running.
 - `launch.sh` — invokes `/mnt/us/verso/verso.sh` in a detached session
   (waiting for `SH_Integration` to unload if launched through it).
 - `uninstall.sh` — handles `$1 = "upgrade"` and full uninstall, removing
-  Verso's installed files, KUAL entry and `documents/Verso.sh` while preserving
-  user data under `verso/data/` and `verso/ssh/`.
+  Verso's installed files, KUAL entry and `documents/Verso.sh`. A full
+  uninstall also clears the app-managed folders (`bin/`, `tools/`, `fonts/`,
+  `wordforms/`, `data/cre/`, `dictionaries/`, `licenses/`), so files added by
+  OTA updates or Downloads go too, while `verso/data/`, `verso/ssh/`,
+  `verso/sleep/` and `verso/reports/` stay. Refuses while `verso` is running.
 - `payload/` — the same required components, `verso/installed.json` and
   `verso/update/hand-install` shipped in `verso-<version>.zip`.
 

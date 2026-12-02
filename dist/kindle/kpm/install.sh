@@ -6,10 +6,20 @@
 # storage root, writing verso/installed.json last and ensuring
 # verso/update/hand-install is present so verso.sh clears stale OTA state.
 # Pre-existing user data under verso/data/ and keys under verso/ssh/ are left
-# untouched.
+# untouched. Refuses while Verso runs: it would replace files in use.
 #
-# For tests only: VERSO_STORAGE_ROOT replaces /mnt/us.
+# For tests only: VERSO_STORAGE_ROOT replaces /mnt/us and VERSO_LAUNCHER_BIN
+# holds fake Kindle commands.
 set -eu
+
+if [ -n "${VERSO_LAUNCHER_BIN:-}" ]; then
+    PATH="${VERSO_LAUNCHER_BIN}:${PATH}"
+    pidof() { "${VERSO_LAUNCHER_BIN}/pidof" "$@"; }
+fi
+if pidof verso >/dev/null 2>&1; then
+    echo "verso install: Verso is running; close it and try again" >&2
+    exit 1
+fi
 
 ROOT="${VERSO_STORAGE_ROOT:-/mnt/us}"
 PKG_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -42,13 +52,16 @@ install_one() {
         exit 1
     fi
     mkdir -p "${dst%/*}"
-    cp -f "${src}" "${dst}.kpm-tmp"
+    # A dotfile in the same folder: the library doesn't list it, and the
+    # rename stays inside documents/'s encryption policy (kindle-notes.md).
+    tmp="${dst%/*}/.${dst##*/}.kpm-tmp"
+    cp -f "${src}" "${tmp}"
     if [ -x "${src}" ]; then
-        chmod 755 "${dst}.kpm-tmp" 2>/dev/null || true
+        chmod 755 "${tmp}" 2>/dev/null || true
     else
-        chmod 644 "${dst}.kpm-tmp" 2>/dev/null || true
+        chmod 644 "${tmp}" 2>/dev/null || true
     fi
-    mv -f "${dst}.kpm-tmp" "${dst}"
+    mv -f "${tmp}" "${dst}"
 }
 
 if [ "${MODE}" = "upgrade" ]; then
@@ -73,9 +86,12 @@ if [ ! -f "${ROOT}/verso/update/hand-install" ]; then
     : >"${ROOT}/verso/update/hand-install"
 fi
 
-# Write installed.json last so it never describes a partial install.
+# Write installed.json last, after everything else is on disk, so it never
+# describes a partial install.
+sync
 if [ "${HAS_INSTALLED_JSON}" = 1 ]; then
     install_one "verso/installed.json"
+    sync
 fi
 
 echo "Verso installed."

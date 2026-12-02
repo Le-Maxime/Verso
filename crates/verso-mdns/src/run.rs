@@ -11,7 +11,6 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::net::{SocketAddr, UdpSocket};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
@@ -436,37 +435,23 @@ fn write_name(label: &str) -> io::Result<()> {
     fs::rename(&temp, NAME_FILE)
 }
 
-/// Accepts (or stops accepting) mDNS queries on `interface`. Checks first,
-/// so rules never pile up; removes every copy.
+/// Accepts (or stops accepting) mDNS queries on `interface`.
 fn firewall(interface: &str, open: bool) {
-    let port = PORT.to_string();
-    let rule = ["INPUT", "-i", interface, "-p", "udp", "--dport", &port, "-j", "ACCEPT"];
-    let iptables = |op: &str| {
-        Command::new("iptables")
-            .arg(op)
-            .args(rule)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
-    };
+    let rule = format!("INPUT -i {interface} -p udp --dport {PORT} -j ACCEPT");
+    let rule = [rule.as_str()];
     if open {
-        if !iptables("-C") && !iptables("-A") {
+        if !crate::iptables::ensure(&rule) {
             say!("couldn't open UDP {PORT} in the firewall");
         }
     } else {
-        for _ in 0..4 {
-            if !iptables("-D") {
-                break;
-            }
-        }
+        crate::iptables::remove(&rule);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::{Command, Stdio};
 
     #[test]
     fn parse_proc_stat_handles_spaces_and_parens() {

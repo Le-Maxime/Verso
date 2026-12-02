@@ -286,8 +286,16 @@ impl Display {
             };
             let rendering = DarkRendering::for_panel(caps, st.bpp);
             let vinfo = var_info();
-            let grayscale = (rendering == DarkRendering::DriverNight && vinfo.bits_per_pixel == 8)
-                .then(|| GrayscaleFlag::new(vinfo.grayscale as u8));
+            let grayscale = (rendering == DarkRendering::DriverNight && vinfo.bits_per_pixel == 8).then(|| {
+                // Like the rotation: a marker left by a Verso (and launcher)
+                // that died in dark mode holds Amazon's value, while the
+                // driver may still be in our night mode.
+                let left = std::fs::read_to_string(grayscale_marker_path()).ok().and_then(|s| s.trim().parse().ok());
+                if let Some(left) = left {
+                    log::info!("driver night mode: fb grayscale {} found, {left} left to hand back", vinfo.grayscale);
+                }
+                GrayscaleFlag::at_launch(vinfo.grayscale as u8, left)
+            });
 
             Ok(Self {
                 fd,

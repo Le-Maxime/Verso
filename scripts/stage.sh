@@ -101,6 +101,7 @@ copy scriptlet dist/kindle/documents/Verso.sh
 copy tools "$KINDLE/verso-mdns"
 copy tools "$KINDLE/verso-titlebar"
 check_kindle_elf "$KINDLE/verso" "$KINDLE/verso-mdns" "$KINDLE/verso-titlebar"
+check_kindle_elf "$SSH/dropbear" "$SSH/sftp-server"
 for f in dropbear sftp-server LICENSE-dropbear LICENCE-openssh; do
     copy tools "$SSH/$f"
 done

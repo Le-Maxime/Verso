@@ -119,6 +119,10 @@ if [ "$1" = "dropbear" ] && [ -f "${VERSO_TEST_DIR}/ssh-running" ]; then
     echo 4343
     exit 0
 fi
+if [ "$1" = "verso" ] && [ -f "${VERSO_TEST_DIR}/verso-running" ]; then
+    echo 4444
+    exit 0
+fi
 exit 1
 EOF
     cat >"${B}/lipc-get-prop" <<'EOF'
@@ -346,7 +350,7 @@ snapshot() {
 # A fresh pretend Kindle with version 1 installed; $1 = 2 for version 2
 # installed by an update (previous/ holding version 1's files).
 fresh() {
-    rm -rf "${R}" "${W}/tmp" "${W}/runs" "${W}/calls" "${W}/protocol" "${W}/steps" "${W}/rules" "${W}/rules.new" "${W}/sh-active" "${W}/ssh-running" "${W}/wifi-launch-state" "${W}"/prop-* "${W}/fake-dmesg" "${W}/deny-docs-rename" "${W}"/queue-* \
+    rm -rf "${R}" "${W}/tmp" "${W}/runs" "${W}/calls" "${W}/protocol" "${W}/steps" "${W}/rules" "${W}/rules.new" "${W}/sh-active" "${W}/ssh-running" "${W}/verso-running" "${W}/wifi-launch-state" "${W}"/prop-* "${W}/fake-dmesg" "${W}/deny-docs-rename" "${W}"/queue-* \
         "${W}"/default-* "${W}/tmp-free" "${W}/sysfs" "${W}/prettyversion"
     mkdir -p "${R}" "${W}/tmp" "${W}/sysfs"
     : >"${W}/runs"
@@ -371,19 +375,6 @@ launch() {
             VERSO_LAUNCHER_SHELL="${SH}" VERSO_START_TIMEOUT=2 VERSO_REFUSAL_WAIT=0 \
             VERSO_BOOT_ID="${W}/boot-id" VERSO_PRETTYVERSION="${W}/prettyversion" \
             setsid ${SH} "${R}/verso/verso.sh" </dev/null >/dev/null 2>&1 &
-        wait $!
-    ) 2>/dev/null
-}
-
-# Runs the installed launcher with explicit arguments (e.g. launch source).
-launch_args() {
-    : >"${W}/steps"
-    (
-        VERSO_TEST_DIR="${W}" VERSO_TEST_SCRIPT="${SELF}" VERSO_TEST_SHELL="${SH}" \
-            VERSO_STORAGE_ROOT="${R}" VERSO_TMP="${W}/tmp" VERSO_FB="${W}/fb" VERSO_FB_SYSFS="${W}/sysfs" VERSO_LAUNCHER_BIN="${W}/bin" \
-            VERSO_LAUNCHER_SHELL="${SH}" VERSO_START_TIMEOUT=2 VERSO_REFUSAL_WAIT=0 \
-            VERSO_BOOT_ID="${W}/boot-id" \
-            setsid ${SH} "${R}/verso/verso.sh" "$@" </dev/null >/dev/null 2>&1 &
         wait $!
     ) 2>/dev/null
 }
@@ -642,12 +633,8 @@ if [ -f "${SCRIPTLET}" ]; then
     ui_restored_once
     absent "${W}/tmp/verso-launcher.lock" "${W}/tmp/verso-launcher.pid"
     [ -z "$(ls "${W}/tmp"/verso-launcher* 2>/dev/null)" ] || fail "leftover launcher tmp files: $(ls "${W}/tmp"/verso-launcher*)"
-    # Keep verso.sh's library + wait-count log formatting tested while Verso.sh
-    # temporarily omits those arguments for the Beta 8 bridge release.
-    fresh
-    launch_args library 3
-    runs_are "0.1.0"
-    grep -q "launched from library (waited 3 of 50 times for Home)" "${R}/verso/verso.log" || fail "library launch not logged"
+    grep -q "launched from library (waited [1-9][0-9]* of 50 times for Home)" "${R}/verso/verso.log" ||
+        fail "library launch and its wait not logged: $(grep 'launched from' "${R}/verso/verso.log")"
 
     begin "scriptlet repeated launches leave clean state"
     fresh
@@ -656,6 +643,8 @@ if [ -f "${SCRIPTLET}" ]; then
         wait_scriptlet "${i}" || fail "scriptlet run ${i} did not finish"
     done
     runs_are "0.1.0 0.1.0 0.1.0"
+    [ "$(grep -c "launched from library (waited 0 of 50 times for Home)" "${R}/verso/verso.log")" = 3 ] ||
+        fail "library launches not logged: $(grep 'launched from' "${R}/verso/verso.log")"
     [ "$(grep -c 'killall -STOP awesome' "${W}/calls")" = 3 ] || fail "expected 3 UI pauses"
     [ "$(grep -c 'appmgrd start' "${W}/calls")" = 3 ] || fail "expected 3 UI restores"
     [ "$(grep -c 'killall -CONT volumd' "${W}/calls")" = 3 ] || fail "expected 3 volumd resumes"
@@ -708,6 +697,12 @@ if [ -d "${KPM_DIR}" ]; then
         (cd "${pkg}/payload" && find . -type f | sed 's|^\./||' | sort) >"${pkg}/files.txt"
     }
 
+    # kpm_run PKG SCRIPT [ARG]: runs a package hook like KPM does.
+    kpm_run() {
+        (cd "$1" && VERSO_TEST_DIR="${W}" VERSO_LAUNCHER_BIN="${W}/bin" VERSO_STORAGE_ROOT="${R}" \
+            ${SH} "./$2" ${3:+"$3"} >/dev/null 2>&1)
+    }
+
     make_kpm_pkg "${W}/kpm-v1" 1
     make_kpm_pkg "${W}/kpm-v2" 2
 
@@ -721,7 +716,7 @@ if [ -d "${KPM_DIR}" ]; then
     echo "user font" >"${R}/verso/fonts/User.ttf"
     echo "a book" >"${R}/documents/book.epub"
     echo "other ext" >"${R}/extensions/other/menu.json"
-    (cd "${W}/kpm-v1" && VERSO_STORAGE_ROOT="${R}" ${SH} ./install.sh >/dev/null) || fail "install.sh exited non-zero"
+    kpm_run "${W}/kpm-v1" install.sh || fail "install.sh exited non-zero"
     present "${R}/verso/verso" "${R}/verso/verso.sh" "${R}/verso/installed.json" \
         "${R}/verso/update/hand-install" "${R}/documents/Verso.sh" \
         "${R}/extensions/verso/config.xml" "${R}/extensions/verso/menu.json" \
@@ -735,12 +730,11 @@ if [ -d "${KPM_DIR}" ]; then
     [ "$(cat "${R}/verso/ssh/authorized_keys")" = "ssh-ed25519 AAAA" ] || fail "ssh keys modified"
     [ "$(cat "${R}/verso/fonts/User.ttf")" = "user font" ] || fail "user font modified"
     [ "$(cat "${R}/documents/book.epub")" = "a book" ] || fail "book modified"
+    [ -z "$(find "${R}" -name '*.kpm-tmp')" ] || fail "staging files left: $(find "${R}" -name '*.kpm-tmp')"
 
     begin "kpm upgrade replaces app files without touching verso/data or verso/ssh"
-    (cd "${W}/kpm-v1" && VERSO_STORAGE_ROOT="${R}" ${SH} ./uninstall.sh upgrade >/dev/null) ||
-        fail "uninstall.sh upgrade exited non-zero"
-    (cd "${W}/kpm-v2" && VERSO_STORAGE_ROOT="${R}" ${SH} ./install.sh upgrade >/dev/null) ||
-        fail "install.sh upgrade exited non-zero"
+    kpm_run "${W}/kpm-v1" uninstall.sh upgrade || fail "uninstall.sh upgrade exited non-zero"
+    kpm_run "${W}/kpm-v2" install.sh upgrade || fail "install.sh upgrade exited non-zero"
     present "${R}/verso/verso" "${R}/verso/verso.sh" "${R}/verso/installed.json" \
         "${R}/verso/update/hand-install" "${R}/documents/Verso.sh" \
         "${R}/extensions/verso/menu.json" "${R}/verso/fonts/New.ttf"
@@ -753,21 +747,37 @@ if [ -d "${KPM_DIR}" ]; then
     [ "$(cat "${R}/verso/ssh/authorized_keys")" = "ssh-ed25519 AAAA" ] || fail "ssh keys touched by upgrade"
     [ "$(cat "${R}/verso/fonts/User.ttf")" = "user font" ] || fail "user font touched by upgrade"
 
-    begin "kpm full uninstall removes app, KUAL and scriptlet while preserving verso/data"
+    begin "kpm refuses to install or uninstall while Verso runs"
+    : >"${W}/verso-running"
+    ! kpm_run "${W}/kpm-v1" install.sh upgrade || fail "install.sh ran while Verso runs"
+    ! kpm_run "${W}/kpm-v2" uninstall.sh || fail "uninstall.sh ran while Verso runs"
+    rm -f "${W}/verso-running"
+    grep -q '"0.2.0"' "${R}/verso/installed.json" || fail "installed.json changed while Verso runs"
+    present "${R}/verso/verso" "${R}/documents/Verso.sh" "${R}/extensions/verso/menu.json"
+
+    begin "kpm full uninstall removes app, KUAL, scriptlet and what updates added, keeping user data"
     mkdir -p "${R}/documents/Verso.sh.sdr" "${R}/verso/cache" "${R}/verso/update/staged"
     echo "thumb" >"${R}/documents/Verso.sh.sdr/icon.png"
     echo "cache" >"${R}/verso/cache/book.cr3"
     echo "plan" >"${R}/verso/update/staged/plan.txt"
     echo "log" >"${R}/verso/verso.log"
-    (cd "${W}/kpm-v2" && VERSO_STORAGE_ROOT="${R}" ${SH} ./uninstall.sh >/dev/null) ||
-        fail "uninstall.sh exited non-zero"
+    # Files that updates and Downloads added, which no package lists.
+    for f in bin/sftp-server tools/report.sh fonts/serif/Charis.ttf wordforms/de.vwf data/cre/hyph/de.pat \
+        dictionaries/wordnet/wordnet.ifo licenses/OFL.txt; do
+        mkdir -p "${R}/verso/${f%/*}"
+        echo "added by an update" >"${R}/verso/${f}"
+    done
+    mkdir -p "${R}/verso/sleep" "${R}/verso/reports"
+    echo "picture" >"${R}/verso/sleep/cat.png"
+    echo "report" >"${R}/verso/reports/report-1.txt"
+    kpm_run "${W}/kpm-v2" uninstall.sh || fail "uninstall.sh exited non-zero"
     absent "${R}/verso/verso" "${R}/verso/verso.sh" "${R}/verso/installed.json" \
         "${R}/verso/update" "${R}/verso/cache" "${R}/verso/verso.log" \
-        "${R}/verso/bin" "${R}/verso/data/cre" "${R}/verso/wordforms" \
-        "${R}/verso/fonts/Literata-Regular.ttf" "${R}/verso/fonts/New.ttf" \
+        "${R}/verso/bin" "${R}/verso/tools" "${R}/verso/fonts" "${R}/verso/wordforms" \
+        "${R}/verso/data/cre" "${R}/verso/dictionaries" "${R}/verso/licenses" \
         "${R}/extensions/verso" "${R}/documents/Verso.sh" "${R}/documents/Verso.sh.sdr"
     present "${W}/kpm-v2/uninstall.sh" "${R}/verso/data/settings.json" "${R}/verso/data/books/b1.json" \
-        "${R}/verso/ssh/authorized_keys" "${R}/verso/fonts/User.ttf" \
+        "${R}/verso/ssh/authorized_keys" "${R}/verso/sleep/cat.png" "${R}/verso/reports/report-1.txt" \
         "${R}/documents/book.epub" "${R}/extensions/other/menu.json"
     [ "$(cat "${R}/verso/data/settings.json")" = "user settings" ] || fail "settings.json damaged on uninstall"
     [ "$(cat "${R}/verso/data/books/b1.json")" = "book state" ] || fail "book state damaged on uninstall"
@@ -894,9 +904,12 @@ grep -q "isn't supported yet: 32 bpp" "${report_file}" || fail "report lacks Ver
 
 begin "Wi-Fi transfer left on"
 fresh
-# Port 80 opened twice (a rule piled up), and SSH's port 22, which stays.
+# Port 80 opened twice (a rule piled up), also the way older Kindles take it
+# (-m state), and SSH's port 22, which stays.
 open80="INPUT -p tcp --dport 80 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT"
 printf '%s\n' "${open80}" "OUTPUT -p tcp --sport 80 -m conntrack --ctstate ESTABLISHED -j ACCEPT" "${open80}" \
+    "INPUT -p tcp --dport 80 -m state --state NEW,ESTABLISHED -j ACCEPT" \
+    "OUTPUT -p tcp --sport 80 -m state --state ESTABLISHED -j ACCEPT" \
     "INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" >"${W}/rules"
 : >"${W}/tmp/verso-transfer-firewall"
 echo crash >"${W}/queue-0.1.0"

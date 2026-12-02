@@ -240,11 +240,14 @@ verso_wake() {
     fi
 }
 
-# Removes every copy of the two firewall rules that open port $1
-# (crates/verso/src/platform/firewall.rs adds them).
+# Removes every copy of the two firewall rules that open port $1, in both
+# variants (crates/verso/src/platform/firewall.rs adds them; older Kindles
+# take -m state instead of -m conntrack).
 close_port() {
     for rule in "INPUT -p tcp --dport $1 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" \
-        "OUTPUT -p tcp --sport $1 -m conntrack --ctstate ESTABLISHED -j ACCEPT"; do
+        "OUTPUT -p tcp --sport $1 -m conntrack --ctstate ESTABLISHED -j ACCEPT" \
+        "INPUT -p tcp --dport $1 -m state --state NEW,ESTABLISHED -j ACCEPT" \
+        "OUTPUT -p tcp --sport $1 -m state --state ESTABLISHED -j ACCEPT"; do
         n=0
         # shellcheck disable=SC2086 # the rule is split into words on purpose
         while [ "${n}" -lt 4 ] && iptables -D ${rule} 2>/dev/null; do

@@ -120,6 +120,15 @@ impl GrayscaleFlag {
         Self { found, current: found, refused: None }
     }
 
+    /// The flag at launch: the driver holds `current`, and `left` is the
+    /// marker file a Verso that died in dark mode left. That holds Amazon's
+    /// value, which is what to hand back, not the night mode found now.
+    pub fn at_launch(current: u8, left: Option<u8>) -> Self {
+        let mut flag = Self::new(left.unwrap_or(current));
+        flag.observed(current);
+        flag
+    }
+
     /// The value found at startup, which the flag goes back to.
     pub fn found(&self) -> u8 {
         self.found
@@ -406,6 +415,13 @@ mod tests {
         flag.switched(GRAYSCALE_8BIT_INVERTED);
         flag.observed(GRAYSCALE_8BIT);
         assert_eq!(flag.switch(Some(true)), Some(GRAYSCALE_8BIT_INVERTED));
+
+        // A Verso that died dark left Amazon's day mode in the marker: that is
+        // what goes back, and the marker stays until it does.
+        let mut flag = GrayscaleFlag::at_launch(GRAYSCALE_8BIT_INVERTED, Some(GRAYSCALE_8BIT));
+        assert!(flag.night() && flag.changed());
+        assert_eq!(flag.switch(None), Some(GRAYSCALE_8BIT));
+        assert_eq!(GrayscaleFlag::at_launch(GRAYSCALE_8BIT, None), GrayscaleFlag::new(GRAYSCALE_8BIT));
     }
 
     #[test]

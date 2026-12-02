@@ -1,41 +1,35 @@
 //! Opening a TCP port in the Kindle's firewall, for the SSH server
 //! (platform/ssh.rs) and Wi-Fi transfer (transfer/). KOReader's exact rules:
 //! INPUT for new and established connections to the port, OUTPUT for the
-//! replies. The launcher removes port 80's the same way after a crash.
+//! replies, with `-m state` where older kernels lack `conntrack`
+//! (`verso_mdns::iptables`). The launcher removes port 80's the same way
+//! after a crash.
 
 #[cfg(feature = "kindle")]
 use std::process::{Command, Stdio};
 
-/// Adds both rules (checking first, so they never pile up), or removes
-/// every copy of each.
+/// Adds both rules, one copy each, or removes every copy of each.
 #[cfg(feature = "kindle")]
 pub fn set(port: u16, open: bool) {
+    use verso_mdns::iptables;
     let rules = [
-        format!("INPUT -p tcp --dport {port} -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT"),
-        format!("OUTPUT -p tcp --sport {port} -m conntrack --ctstate ESTABLISHED -j ACCEPT"),
+        [
+            format!("INPUT -p tcp --dport {port} -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT"),
+            format!("INPUT -p tcp --dport {port} -m state --state NEW,ESTABLISHED -j ACCEPT"),
+        ],
+        [
+            format!("OUTPUT -p tcp --sport {port} -m conntrack --ctstate ESTABLISHED -j ACCEPT"),
+            format!("OUTPUT -p tcp --sport {port} -m state --state ESTABLISHED -j ACCEPT"),
+        ],
     ];
-    let iptables = |op: &str, rule: &str| {
-        Command::new("iptables")
-            .arg(op)
-            .args(rule.split_whitespace())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
-    };
-    for rule in &rules {
+    for variants in &rules {
+        let variants = variants.each_ref().map(String::as_str);
         if open {
-            if !iptables("-C", rule) && !iptables("-A", rule) {
+            if !iptables::ensure(&variants) {
                 log::warn!("couldn't open port {port} in the firewall");
             }
         } else {
-            // Remove every copy (another tool may have added one too).
-            for _ in 0..4 {
-                if !iptables("-D", rule) {
-                    break;
-                }
-            }
+            iptables::remove(&variants);
         }
     }
 }

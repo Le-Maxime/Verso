@@ -221,7 +221,9 @@ rather than stopping it:
 - **Firewall:** the Kindle drops inbound TCP/UDP by default. Verso adds/removes
   `iptables` `INPUT`/`OUTPUT` `conntrack` rules for port 2222 (SSH) and port 80
   (Wi-Fi transfer; `verso.sh` cleans up via `/tmp/verso-transfer-firewall` after
-  a crash), and `verso-mdns` manages UDP 5353 on `wlan0`.
+  a crash), and `verso-mdns` manages UDP 5353 on `wlan0`. Older kernels lack
+  `conntrack` (`-m state` instead) and older `iptables` lacks `-C` (exit 2);
+  `verso_mdns::iptables` falls back for both.
 - **Dropbear keys workaround (measured):** `/mnt/us` (FUSE `0777`), `/tmp` and
   `/tmp/root` all fail Dropbear's strict ancestor permission check, so Verso
   copies `verso/ssh/authorized_keys` into a `0700` `/tmp/verso-ssh` and runs
