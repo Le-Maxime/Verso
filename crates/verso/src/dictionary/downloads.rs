@@ -812,7 +812,10 @@ impl Downloads {
         }
 
         // Past this point the install finishes even if cancelled.
-        self.step(id, Step::Installing)?;
+        if let Err(e) = self.step(id, Step::Installing) {
+            remove_all(&staged);
+            return Err(e);
+        }
         let installed = self.service.install(pack, staged.clone());
         remove_all(&staged);
         installed.map_err(storage)?;

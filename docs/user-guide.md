@@ -84,9 +84,10 @@ stats; the **Finished** sheet shows its reading time.
 ### Folder browser
 
 Verso scans `/mnt/us/documents`, plus any folders setup found books in,
-recursively for `.epub`, `.md` and `.markdown` files (ignoring dotfiles, `.sdr`
-folders and symlinks). Manage them in **Settings → Library → Library folders**;
-removing a folder hides its books without deleting files or reading progress.
+recursively for `.epub`, `.pdf`, `.cbz`, `.cbt`, `.md` and `.markdown` files
+(ignoring dotfiles, `.sdr` folders and symlinks). Manage them in **Settings →
+Library → Library folders**; removing a folder hides its books without deleting
+files or reading progress.
 
 - **Ordering:** subfolders first, by name (empty ones shown), then books. The
   **Sort** button here and in Search offers **Title** (default), **Author**,
@@ -409,10 +410,10 @@ code** and **QR code** (scanning it signs in; otherwise enter the code at
 `http://verso.local` or the shown IP address). The server stops on **Done**,
 sleep, USB exit or after 10 minutes idle.
 
-- **Books:** drag and drop EPUB or Markdown files into any folder (**+ New
-  folder**; the library folder with the most books is preselected), search
-  (accents don't matter), download or delete books. **Highlights** downloads
-  per-book Markdown or **Download all (.zip)**.
+- **Books:** drag and drop EPUB, PDF, CBZ, CBT or Markdown files into any folder
+  (**+ New folder**; the library folder with the most books is preselected),
+  search (accents don't matter), download or delete books. **Highlights**
+  downloads per-book Markdown or **Download all (.zip)**.
 - **Dictionaries:** upload StarDict archives or loose files and remove
   installed dictionaries (rescans automatically on **Done**).
 - **Files:** browse `/mnt/us` with shortcuts (*Books*, *Fonts*, *Dictionaries*,
@@ -430,7 +431,7 @@ All KOReader imports are **one-way** (KOReader → Verso); Verso never modifies
 KOReader's files.
 
 - **On book open** (on by default; **Settings → Reading → Check KOReader
-  progress**): if `Book.sdr/metadata.epub.lua` has a newer reading position on
+  progress**): if `Book.sdr/metadata.<ext>.lua` has a newer reading position on
   a different page, Verso offers **Go there** or **Stay here**.
 - **Bulk library import** (**Settings → Library → KOReader import**): scans
   every indexed book's `.sdr` sidecar and `/mnt/us/koreader/history.lua`, previews
@@ -475,7 +476,7 @@ below 20% battery, unless charging).
 **Settings → Updates & downloads → Downloads** lists optional extras that
 updates then keep current: Russian word forms, serif fonts (Charis, Source
 Serif 4, EB Garamond), Atkinson Hyperlegible, and **Scripts** fonts (Thai,
-Armenian, Georgian, Khmer, Myanmar, Ethiopic, Sinhala, Gurmukhi, Oriya; Arabic,
+Armenian, Georgian, Khmer, Myanmar, Ethiopic, Sinhala, Gurmukhi, Odia; Arabic,
 Hebrew, Indic and CJK already use the Kindle's own fonts in the interface,
 lookup card and books).
 

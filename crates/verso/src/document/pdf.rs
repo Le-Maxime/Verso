@@ -206,6 +206,10 @@ pub fn page_parts(size: (f32, f32), crop: Option<CropBox>, view: View, (vw, vh):
     }
 }
 
+/// Upper bound on vertical slices for one page (or column), so a malformed
+/// page box with an extreme aspect ratio can't OOM.
+const MAX_SLICES: i32 = 256;
+
 /// The box (x0, y0, bw, bh points) fit to the viewport's width and cut into
 /// viewport-high slices that overlap by `OVERLAP`, the last one aligned to
 /// the box's bottom. A box shorter than the viewport is one part, centred.
@@ -217,7 +221,7 @@ fn slices(x0: f32, y0: f32, bw: f32, bh: f32, (vw, vh): (i32, i32)) -> Vec<Part>
         return vec![Part { scale, src: src(0, height.max(1)), at: Point::new(0, (vh - height) / 2) }];
     }
     let step = (vh - (vh as f32 * OVERLAP).round() as i32).max(1);
-    let count = (height - vh + step - 1) / step + 1;
+    let count = (((height as i64 - vh as i64 + step as i64 - 1) / step as i64 + 1).min(MAX_SLICES as i64)) as i32;
     (0..count)
         .map(|i| {
             let y = if i + 1 == count { height - vh } else { i * step };
@@ -738,6 +742,7 @@ pub struct PdfDocument {
     /// A comic: its pages are pictures, which dark mode leaves as they are.
     comic: bool,
     path: std::path::PathBuf,
+    metadata: Option<Metadata>,
 }
 
 impl PdfDocument {
@@ -772,6 +777,7 @@ impl PdfDocument {
             comic: crate::library::format::BookFormat::from_path(path)
                 == Some(crate::library::format::BookFormat::Comic),
             path: path.to_owned(),
+            metadata: None,
         };
         d.set_contrast(d.view.contrast);
         if d.view.boxes.is_none_or(|c| c.pages != pages) {
@@ -1064,22 +1070,26 @@ impl Document for PdfDocument {
     }
 
     fn metadata(&mut self) -> Metadata {
-        // A comic's title and writers are in its ComicInfo.xml, as in the library.
-        if self.comic {
-            let meta = crate::library::comic::read_metadata(&self.path).unwrap_or_default();
-            return Metadata {
-                title: meta.title,
-                authors: meta.authors,
-                language: meta.language,
-                publisher_fonts: false,
-            };
-        }
-        Metadata {
-            title: self.pdf.metadata(c"info:Title").unwrap_or_default(),
-            authors: self.pdf.metadata(c"info:Author").unwrap_or_default(),
-            language: String::new(),
-            publisher_fonts: false,
-        }
+        self.metadata
+            .get_or_insert_with(|| {
+                // A comic's title and writers are in its ComicInfo.xml, as in the library.
+                if self.comic {
+                    let meta = crate::library::comic::read_metadata(&self.path).unwrap_or_default();
+                    return Metadata {
+                        title: meta.title,
+                        authors: meta.authors,
+                        language: meta.language,
+                        publisher_fonts: false,
+                    };
+                }
+                Metadata {
+                    title: self.pdf.metadata(c"info:Title").unwrap_or_default(),
+                    authors: self.pdf.metadata(c"info:Author").unwrap_or_default(),
+                    language: String::new(),
+                    publisher_fonts: false,
+                }
+            })
+            .clone()
     }
 
     /// Only the page layout applies: its bars set the viewport.
@@ -1251,6 +1261,10 @@ mod tests {
         let [short] = page_parts((612.0, 300.0), None, View::Width, portrait)[..] else { panic!("one part") };
         let height = (300.0 * 1072.0 / 612.0f32).round() as i32;
         assert_eq!((short.src, short.at), (Rect::new(0, 0, 1072, height), Point::new(0, (1300 - height) / 2)));
+
+        // A malformed extreme aspect ratio is capped instead of OOMing.
+        let extreme = page_parts((0.01, 10_000.0), None, View::Width, portrait);
+        assert_eq!(extreme.len(), MAX_SLICES as usize);
     }
 
     #[test]

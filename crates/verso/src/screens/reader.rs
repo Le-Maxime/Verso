@@ -1152,6 +1152,7 @@ impl Reader {
         }
         match result {
             Ok(image) => {
+                self.bars.sampler.reset();
                 self.overlay = Overlay::ImageViewer(Box::new(ImageViewer::new(image, self.screen, cx.theme)));
                 cx.refresh(self.screen, RefreshMode::Clean);
             }
