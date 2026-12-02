@@ -307,6 +307,7 @@ impl Books {
             records: collection.records,
             // No layout here: entries are listed without a page.
             pages: vec![],
+            book_pages: vec![],
             total: 0,
         };
         let md = export::markdown(&exp, &annotations::exported_now());
@@ -350,6 +351,7 @@ impl Books {
                 records: collection.records,
                 // No layout here: entries are listed without a page.
                 pages: vec![],
+                book_pages: vec![],
                 total: 0,
             };
             let md = export::markdown(&exp, &exported);

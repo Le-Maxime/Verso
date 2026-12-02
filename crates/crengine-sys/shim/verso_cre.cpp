@@ -1760,6 +1760,30 @@ int verso_cre_toc_entry(VersoCreDoc *doc, int index, int field, char *buf, int l
         return item->getLevel();
     })
 }
+int verso_cre_pagemap_count(VersoCreDoc *doc, int synthetic_chars, int *out_is_doc_provided) {
+    GUARD(-1, {
+        ldomDocument *dom = doc->view->getDocument();
+        if (!dom) return 0;
+        LVPageMap *pm = dom->getPageMap();
+        if (!pm->isDocumentProvided() && pm->getChildCount() == 0 && synthetic_chars > 0) {
+            dom->buildSyntheticPageMap(synthetic_chars);
+        }
+        pm = doc->view->getPageMap();
+        if (!pm) return 0;
+        if (out_is_doc_provided) *out_is_doc_provided = pm->isDocumentProvided() ? 1 : 0;
+        return pm->getChildCount();
+    })
+}
+int verso_cre_pagemap_entry(VersoCreDoc *doc, int index, int field, char *buf, int len) {
+    GUARD(-1, {
+        LVPageMap *pm = doc->view->getPageMap();
+        if (!pm || index < 0 || index >= pm->getChildCount()) return -1;
+        LVPageMapItem *item = pm->getChild(index);
+        if (field == 0) return copy_utf8(item->getLabel(), buf, len);
+        if (field == 1) return item->getPage();
+        return -1;
+    })
+}
 int verso_cre_images(VersoCreDoc *doc) {
     GUARD(0, { return doc->view->getCurrentPageImageCount(); })
 }

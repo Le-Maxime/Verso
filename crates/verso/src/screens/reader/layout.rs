@@ -9,7 +9,7 @@
 //! page; Reader Menu → Layout has them), with [sample values](sample_data).
 use super::bars::{self, BarStyle};
 use crate::clock::LocalTime;
-use crate::document::{Alignment, Position, TocEntry, Typography};
+use crate::document::{Alignment, PageMap, PageMapEntry, Position, TocEntry, Typography};
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Weight};
 use crate::page_layout::{
@@ -21,6 +21,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{MenuEvent, PopupMenu, Segmented, SideLabel, Step, Stepper, Toggle, TopBar};
+use std::sync::OnceLock;
 use std::time::Instant;
 
 const BAR_LABELS: [&str; 2] = ["Top bar", "Bottom bar"];
@@ -47,6 +48,17 @@ pub(crate) fn sample_toc() -> Vec<TocEntry> {
     .map(|(title, page)| TocEntry { title: title.into(), level: 1, page, position: Position::default() })
     .collect()
 }
+fn sample_page_map() -> &'static PageMap {
+    static MAP: OnceLock<PageMap> = OnceLock::new();
+    MAP.get_or_init(|| PageMap {
+        publisher: true,
+        entries: vec![
+            PageMapEntry { label: "1".into(), page: 0 },
+            PageMapEntry { label: "10".into(), page: 11 },
+            PageMapEntry { label: "310".into(), page: 339 },
+        ],
+    })
+}
 pub(crate) fn sample_data(toc: &[TocEntry]) -> BarData<'_> {
     BarData {
         toc,
@@ -55,6 +67,7 @@ pub(crate) fn sample_data(toc: &[TocEntry]) -> BarData<'_> {
         page: 11,
         pages: 340,
         progress: 400,
+        page_map: Some(sample_page_map()),
         clock: Some(LocalTime { hour: 9, minute: 41 }),
         battery: Some(Battery { percent: 80, charging: false }),
         ..BarData::default()
@@ -929,7 +942,7 @@ mod tests {
             assert_eq!(picker.menu.items[0].1, "Nothing");
             assert_eq!(picker.menu.items[8].1, "Percent — 25%");
             assert!(picker.menu.items[2].1.ends_with("— The Desert Planet · 15 pages left"));
-            assert_eq!(picker.menu.items[11].1, "Clock (24 h)", "items without a value yet show just the name");
+            assert_eq!(picker.menu.items[12].1, "Clock (24 h)", "items without a value yet show just the name");
             // Choose Page / total (item 9: after "Nothing").
             let item = item_center(&view, &t, 9);
             tap(&mut view, item, &t, &data);

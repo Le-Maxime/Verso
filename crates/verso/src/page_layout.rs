@@ -73,6 +73,7 @@ pub enum BarItem {
     TimeLeftChapter,
     Percent,
     PageTotal,
+    BookPage,
     TimeLeftBook,
     #[serde(rename = "clock_24h")]
     Clock24,
@@ -82,7 +83,7 @@ pub enum BarItem {
 }
 impl BarItem {
     /// Every item, in the order the slot picker lists them.
-    pub const ALL: [BarItem; 13] = [
+    pub const ALL: [BarItem; 14] = [
         BarItem::ChapterTitle,
         BarItem::ChapterPagesLeft,
         BarItem::BookTitle,
@@ -92,6 +93,7 @@ impl BarItem {
         BarItem::TimeLeftChapter,
         BarItem::Percent,
         BarItem::PageTotal,
+        BarItem::BookPage,
         BarItem::TimeLeftBook,
         BarItem::Clock24,
         BarItem::Clock12,
@@ -110,6 +112,7 @@ impl BarItem {
             BarItem::TimeLeftChapter => "Time left in chapter",
             BarItem::Percent => "Percent",
             BarItem::PageTotal => "Page / total",
+            BarItem::BookPage => "Book page",
             BarItem::TimeLeftBook => "Time left in book",
             BarItem::Clock24 => "Clock (24 h)",
             BarItem::Clock12 => "Clock (12 h)",

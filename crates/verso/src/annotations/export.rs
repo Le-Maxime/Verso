@@ -16,6 +16,8 @@ pub struct Export {
     pub author: String,
     pub records: Vec<Annotation>,
     pub pages: Vec<Option<usize>>,
+    /// Publisher book-page label per record (empty or `None` when unavailable).
+    pub book_pages: Vec<Option<String>>,
     pub total: usize,
 }
 
@@ -43,7 +45,13 @@ pub fn markdown(export: &Export, exported: &str) -> String {
             chapter = Some(c);
         }
         out.push('\n');
-        let page = export.pages.get(i).copied().flatten().map(|p| format!("p. {} of {}", p + 1, export.total));
+        let page = export.pages.get(i).copied().flatten().map(|p| {
+            if let Some(label) = export.book_pages.get(i).and_then(Option::as_deref) {
+                format!("p. {} of {} (book p. {})", p + 1, export.total, label)
+            } else {
+                format!("p. {} of {}", p + 1, export.total)
+            }
+        });
         if a.kind == Kind::Bookmark {
             // One line: the page (none when unresolved) and the opening
             // words, or nothing more for a page without text.
@@ -139,6 +147,7 @@ mod tests {
             author: "Лев Толстой".into(),
             records: vec![first, second, third],
             pages: vec![Some(2), Some(4), None],
+            book_pages: vec![],
             total: 412,
         }
     }
@@ -160,6 +169,23 @@ mod tests {
         assert!(!md.contains("23:08:00 UTC"), "UTC timestamps convert to local time");
         assert!(md.contains("\n*p. 5 of 412*\n"), "a page without a date");
         assert!(md.ends_with("\n*2026-11-15*\n"), "an unresolved highlight has no page and keeps zone-less dates");
+    }
+    #[test]
+    fn markdown_includes_publisher_book_pages_when_present() {
+        let mut e = export();
+        e.records[1].kind = Kind::Bookmark;
+        e.records[1].quotation = "Opening words".into();
+        e.book_pages = vec![Some("12–13".into()), Some("14".into()), None];
+        let md = markdown(&e, "2026-11-15 12:00:00");
+        assert!(md.contains("p. 3 of 412 (book p. 12–13)"), "{md}");
+        assert!(md.contains("**Bookmark** · p. 5 of 412 (book p. 14) — \"Opening words…\""), "{md}");
+        // Unresolved entry still has no page.
+        assert!(!md.contains("(book p. )"));
+        // Without book_pages, format stays unchanged.
+        e.book_pages = vec![None, None, None];
+        let plain = markdown(&e, "2026-11-15 12:00:00");
+        assert!(plain.contains("p. 3 of 412 ·"));
+        assert!(!plain.contains("book p."));
     }
     #[test]
     fn bookmarks_are_listed_in_reading_order_with_page_opening_words_and_note() {

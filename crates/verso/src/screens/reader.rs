@@ -10,7 +10,7 @@ mod lifecycle;
 mod search;
 mod selection;
 use crate::document::{
-    FontFace, Link, Metadata, Position, SelectionQuery, TocEntry, Typography,
+    FontFace, Link, Metadata, PageMap, Position, SelectionQuery, TocEntry, Typography,
     pdf::{self, PdfView},
     thread::{Command, ImageRequest, LAST_PART, LinkRequest, LocateRequest, Page, Reply, SelectionRequest, Worker},
 };
@@ -60,6 +60,7 @@ pub struct Reader {
     pub fonts: Vec<FontFace>,
     metadata: Metadata,
     toc: Vec<TocEntry>,
+    page_map: PageMap,
     pages: usize,
     target: usize,
     /// The part of `target` to show: 0 for books; `LAST_PART` for a PDF
@@ -267,6 +268,7 @@ impl Reader {
             fonts,
             metadata: Metadata::default(),
             toc: Vec::new(),
+            page_map: PageMap::default(),
             pages: 0,
             target: 0,
             target_part: 0,
@@ -431,7 +433,7 @@ impl Reader {
                         self.prefetch();
                     }
                     if let Overlay::Highlights(view) = &mut self.overlay {
-                        view.refresh_keep(&self.annotations, cx.theme);
+                        view.refresh_keep(&self.annotations, &self.page_map, cx.theme);
                     }
                     self.redraw_for_annotations(bookmarked, cx);
                 }
@@ -505,7 +507,7 @@ impl Reader {
                     cx.redraw();
                 }
             }
-            Reply::Opened { generation, metadata, toc, pages, current, part, lost, pdf }
+            Reply::Opened { generation, metadata, toc, page_map, pages, current, part, lost, pdf }
                 if generation == self.cache.generation =>
             {
                 self.metadata = metadata;
@@ -517,6 +519,7 @@ impl Reader {
                     self.metadata.title = file_title(path);
                 }
                 self.toc = toc;
+                self.page_map = page_map;
                 self.pages = pages.max(1);
                 self.pdf = pdf;
                 // The crop computed on first open, or a view the book thread
@@ -1407,8 +1410,14 @@ impl Reader {
         self.selection.clear();
         self.extension = None;
         let here = self.shown.as_ref().filter(|p| p.generation == self.cache.generation).map(|p| p.number);
-        self.overlay =
-            Overlay::Highlights(Box::new(annotations::View::new(cx.theme, self.screen, &self.annotations, ids, here)));
+        self.overlay = Overlay::Highlights(Box::new(annotations::View::new(
+            cx.theme,
+            self.screen,
+            &self.annotations,
+            &self.page_map,
+            ids,
+            here,
+        )));
         cx.redraw();
     }
     /// A new record for the current selection (not yet added or saved).
@@ -1492,7 +1501,7 @@ impl Reader {
                     // A removed bookmark's mark goes when the list closes,
                     // which draws the page again.
                     if let Overlay::Highlights(view) = &mut self.overlay {
-                        view.after_remove(&self.annotations, cx.theme);
+                        view.after_remove(&self.annotations, &self.page_map, cx.theme);
                     }
                 }
             }
@@ -1519,7 +1528,7 @@ impl Reader {
                     }
                     annotations::NoteTarget::Existing(i) => self.annotations.set_note(i, note).map(|_| {
                         if let Overlay::Highlights(view) = &mut self.overlay {
-                            view.refresh_keep(&self.annotations, cx.theme);
+                            view.refresh_keep(&self.annotations, &self.page_map, cx.theme);
                             view.close_note(cx.theme);
                         }
                     }),
@@ -1531,7 +1540,7 @@ impl Reader {
             Event::DeleteNote(i) => match self.annotations.set_note(i, None) {
                 Ok(_) => {
                     if let Overlay::Highlights(view) = &mut self.overlay {
-                        view.refresh_keep(&self.annotations, cx.theme);
+                        view.refresh_keep(&self.annotations, &self.page_map, cx.theme);
                         view.detail(i);
                     }
                 }
@@ -1539,7 +1548,7 @@ impl Reader {
             },
             Event::Export => {
                 let (title, author) = self.export_names();
-                self.annotations.export(title, author, self.pages);
+                self.annotations.export(title, author, self.pages, &self.page_map);
             }
         }
         cx.redraw();
@@ -1811,6 +1820,7 @@ fn file_title(path: &std::path::Path) -> String {
 fn bar_data<'a>(
     toc: &'a [TocEntry],
     metadata: &'a Metadata,
+    page_map: &'a PageMap,
     page: Option<&Page>,
     target: usize,
     pages: usize,
@@ -1826,6 +1836,7 @@ fn bar_data<'a>(
         offset: page.and_then(|p| p.offset),
         text: bars.text.as_deref(),
         speed: bars.speed.value(),
+        page_map: Some(page_map),
         clock: bars.clock,
         battery: bars.battery,
     }
@@ -2143,7 +2154,7 @@ impl Reader {
             }
             Overlay::Highlights(view) => {
                 cx.redraw();
-                if let Some(event) = view.gesture(&g, &self.annotations, cx.theme) {
+                if let Some(event) = view.gesture(&g, &self.annotations, &self.page_map, cx.theme) {
                     self.annotation_event(event, cx);
                 }
             }
@@ -2259,8 +2270,15 @@ impl Reader {
                 }
             }
             Overlay::Layout(view) => {
-                let data =
-                    bar_data(&self.toc, &self.metadata, self.shown.as_deref(), self.target, self.pages, &self.bars);
+                let data = bar_data(
+                    &self.toc,
+                    &self.metadata,
+                    &self.page_map,
+                    self.shown.as_deref(),
+                    self.target,
+                    self.pages,
+                    &self.bars,
+                );
                 let before = view.visual_state();
                 let event = view.on_gesture(&g, cx.theme, &data);
                 if event.is_some() || view.visual_state() != before {
@@ -2558,7 +2576,15 @@ impl Screen for Reader {
         }
         if let Overlay::Layout(view) = &self.overlay {
             // Full screen: the page underneath isn't drawn.
-            let data = bar_data(&self.toc, &self.metadata, self.shown.as_deref(), self.target, self.pages, &self.bars);
+            let data = bar_data(
+                &self.toc,
+                &self.metadata,
+                &self.page_map,
+                self.shown.as_deref(),
+                self.target,
+                self.pages,
+                &self.bars,
+            );
             view.draw(cx, &data);
             return;
         }
@@ -2574,7 +2600,15 @@ impl Screen for Reader {
                 let started = Instant::now();
                 let font_px = self.settings.typography.font_px(t.dpi);
                 let geometry = layout.geometry(self.screen.w, self.screen.h, t.dpi, font_px);
-                let data = bar_data(&self.toc, &self.metadata, Some(page), self.target, self.pages, &self.bars);
+                let data = bar_data(
+                    &self.toc,
+                    &self.metadata,
+                    &self.page_map,
+                    Some(page),
+                    self.target,
+                    self.pages,
+                    &self.bars,
+                );
                 bars::draw(cx, layout, &geometry, &data);
                 log::debug!("bars drawn in {} us", started.elapsed().as_micros());
             }
@@ -2658,7 +2692,7 @@ impl Screen for Reader {
             Overlay::Lookup(lookup) => lookup.draw(cx),
             Overlay::SelectionActions(actions) => actions.draw(cx),
             Overlay::Search(view) => view.draw(cx, &self.search, &self.toc, self.cache.generation),
-            Overlay::Highlights(view) => view.draw(cx, &self.annotations),
+            Overlay::Highlights(view) => view.draw(cx, &self.annotations, &self.page_map),
             Overlay::Footnote(note) => note.draw(cx),
             Overlay::RemoveBookmark(confirm) => confirm.draw(cx),
             Overlay::Install(sheet) => sheet.draw(cx),
@@ -2839,7 +2873,7 @@ impl Screen for Reader {
         let bookmarked = self.page_bookmarked();
         if self.annotations.drain(self.cache.generation, &self.worker, cx) {
             if let Overlay::Highlights(view) = &mut self.overlay {
-                view.refresh_keep(&self.annotations, cx.theme);
+                view.refresh_keep(&self.annotations, &self.page_map, cx.theme);
             }
             self.redraw_for_annotations(bookmarked, cx);
         }

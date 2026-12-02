@@ -3,7 +3,7 @@
 use super::TextMap;
 use super::speed::format_duration;
 use crate::clock::LocalTime;
-use crate::document::TocEntry;
+use crate::document::{PageMap, TocEntry};
 use crate::page_layout::BarItem;
 use crate::platform::Battery;
 
@@ -25,6 +25,8 @@ pub struct BarData<'a> {
     pub text: Option<&'a TextMap>,
     /// Reading speed in characters per second, once it is known.
     pub speed: Option<f32>,
+    /// Stable book page map (publisher or synthetic), when available.
+    pub page_map: Option<&'a PageMap>,
     pub clock: Option<LocalTime>,
     pub battery: Option<Battery>,
 }
@@ -96,6 +98,10 @@ impl BarData<'_> {
             }
             BarItem::Percent => ItemText::short(format!("{}%", self.percent())),
             BarItem::PageTotal => ItemText::short(format!("{} / {}", self.page + 1, self.pages.max(1))),
+            BarItem::BookPage => match self.page_map.filter(|m| !m.is_empty()) {
+                Some(map) => ItemText::short(map.format_bar(self.page)?),
+                None => return self.text(BarItem::PageTotal),
+            },
             BarItem::TimeLeftChapter => ItemText::short(format!("{} left in chapter", self.time_left(true)?)),
             BarItem::TimeLeftBook => ItemText::short(format!("{} left in book", self.time_left(false)?)),
             BarItem::Clock24 => ItemText::short(self.clock?.h24()),
@@ -242,6 +248,30 @@ mod tests {
         assert_eq!(text(&d, BarItem::ChapterPagesLeft), "Three · 0 pages left");
         assert_eq!(text(&d, BarItem::Percent), "100%");
         assert_eq!(text(&d, BarItem::PageInChapter), "5 / 5");
+    }
+
+    #[test]
+    fn book_page_formats_page_map_and_falls_back_to_page_total_when_empty() {
+        use crate::document::PageMapEntry;
+        let toc = toc();
+        let map = PageMap {
+            publisher: true,
+            entries: vec![
+                PageMapEntry { label: "iv".into(), page: 2 },
+                PageMapEntry { label: "12".into(), page: 7 },
+                PageMapEntry { label: "13".into(), page: 7 },
+                PageMapEntry { label: "340".into(), page: 19 },
+            ],
+        };
+        let at = |page| BarData { page_map: Some(&map), ..data(&toc, page) };
+        assert_eq!(at(0).text(BarItem::BookPage), None, "clean slot before first marker");
+        assert_eq!(text(&at(2), BarItem::BookPage), "iv");
+        assert_eq!(text(&at(7), BarItem::BookPage), "12–13 / 340");
+        assert_eq!(text(&at(8), BarItem::BookPage), "13 / 340");
+        // Empty or absent page map (e.g. PDFs/comics) falls back to PageTotal.
+        let empty = PageMap::default();
+        assert_eq!(text(&BarData { page_map: Some(&empty), ..data(&toc, 7) }, BarItem::BookPage), "8 / 20");
+        assert_eq!(text(&data(&toc, 7), BarItem::BookPage), "8 / 20");
     }
 
     #[test]

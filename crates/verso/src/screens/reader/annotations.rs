@@ -1,7 +1,7 @@
 use crate::{
     annotations::{Annotation, Collection, Kind, NOTE_LIMIT, export::Export, import::Preview, worker},
     document::{
-        Opening,
+        Opening, PageMap,
         thread::{Command, OpeningRequest, Reply, Resolved, Worker},
     },
     geom::Rect,
@@ -350,20 +350,34 @@ impl State {
     /// Writes the in-memory collection (including a snapshot still waiting
     /// to be saved) as Markdown on the I/O thread. `total` is the page count
     /// of the layout the entries were resolved in.
-    pub fn export(&mut self, title: String, author: String, total: usize) -> bool {
+    pub fn export(&mut self, title: String, author: String, total: usize, page_map: &PageMap) -> bool {
         if !self.can_export() {
             return false;
         }
         let pages = self.pages();
-        let (records, pages) = self
-            .ordered()
-            .into_iter()
-            .filter_map(|i| Some((self.collection.records.get(i)?.clone(), pages.get(i).copied().flatten())))
-            .unzip();
+        let mut records = Vec::new();
+        let mut resolved_pages = Vec::new();
+        let mut book_pages = Vec::new();
+        for i in self.ordered() {
+            if let Some(r) = self.collection.records.get(i) {
+                let p = pages.get(i).copied().flatten();
+                let book_page = p.filter(|_| page_map.publisher).and_then(|p| page_map.format_page(p));
+                records.push(r.clone());
+                resolved_pages.push(p);
+                book_pages.push(book_page);
+            }
+        }
         self.exporting = true;
         self.export_result = None;
         if let Some(w) = &self.service {
-            w.send(worker::Command::Export(Export { title, author, records, pages, total }));
+            w.send(worker::Command::Export(Export {
+                title,
+                author,
+                records,
+                pages: resolved_pages,
+                book_pages,
+                total,
+            }));
         }
         true
     }
@@ -628,6 +642,15 @@ fn bookmark_label(opening: &str) -> String {
     let words = opening.split_whitespace().collect::<Vec<_>>().join(" ");
     if words.is_empty() { "A page without text".into() } else { format!("{words}…") }
 }
+fn format_page_status(screen_page: usize, page_map: &PageMap) -> String {
+    if page_map.publisher
+        && let Some(label) = page_map.format_page(screen_page)
+    {
+        format!("p. {} (book {})", screen_page + 1, label)
+    } else {
+        format!("p. {}", screen_page + 1)
+    }
+}
 /// The import preview's status: what is new by kind, what was found
 /// before, and what won't show on a page or isn't imported.
 fn import_summary(c: &ImportCounts) -> String {
@@ -689,7 +712,14 @@ pub(super) struct View {
 impl View {
     /// The Notes list, or (`ids`) just the highlights under a tap. It opens
     /// on the pager page holding the entry nearest page `here`.
-    pub fn new(t: &Theme, screen: Rect, state: &State, ids: Option<Vec<usize>>, here: Option<usize>) -> Self {
+    pub fn new(
+        t: &Theme,
+        screen: Rect,
+        state: &State,
+        page_map: &PageMap,
+        ids: Option<Vec<usize>>,
+        here: Option<usize>,
+    ) -> Self {
         let mut top = TopBar::new("Notes", true);
         top.place(screen, t);
         let mut pager = Pager::new(1);
@@ -765,7 +795,7 @@ impl View {
             filter,
         };
         v.place_list(t);
-        v.refresh(state, ids, t);
+        v.refresh(state, page_map, ids, t);
         v.show_here(state);
         v
     }
@@ -793,11 +823,11 @@ impl View {
     }
     /// Back to the full list after an entry was removed (indices shifted, so
     /// a tapped overlap subset no longer applies), keeping the filter.
-    pub fn after_remove(&mut self, state: &State, t: &Theme) {
+    pub fn after_remove(&mut self, state: &State, page_map: &PageMap, t: &Theme) {
         self.subset = false;
         self.place_list(t);
         self.mode = Mode::List;
-        self.refresh(state, None, t);
+        self.refresh(state, page_map, None, t);
     }
     pub fn detail(&mut self, index: usize) {
         self.mode = Mode::Detail(index);
@@ -828,12 +858,12 @@ impl View {
     /// Refreshes after a worker reply. A view opened for a tapped overlap
     /// keeps that subset; the full list refreshes from the whole collection so
     /// opening it while highlights are still loading populates once ready.
-    pub fn refresh_keep(&mut self, state: &State, t: &Theme) {
+    pub fn refresh_keep(&mut self, state: &State, page_map: &PageMap, t: &Theme) {
         let ids =
             self.subset.then(|| self.ids.iter().copied().filter(|i| *i < state.collection.records.len()).collect());
-        self.refresh(state, ids, t);
+        self.refresh(state, page_map, ids, t);
     }
-    pub fn refresh(&mut self, state: &State, ids: Option<Vec<usize>>, t: &Theme) {
+    pub fn refresh(&mut self, state: &State, page_map: &PageMap, ids: Option<Vec<usize>>, t: &Theme) {
         let records = &state.collection.records;
         let kind = match self.filter.selected {
             1 => Some(Kind::Highlight),
@@ -858,7 +888,7 @@ impl View {
                     let status = if state.resolving {
                         "Locating…".to_string()
                     } else if let Some(page) = pages.get(*i).copied().flatten() {
-                        format!("p. {}", page + 1)
+                        format_page_status(page, page_map)
                     } else {
                         "Unresolved".to_string()
                     };
@@ -898,7 +928,7 @@ impl View {
             (None, Rect::new(t.margin, top, w, bottom - top))
         }
     }
-    pub fn draw(&mut self, cx: &mut DrawCx, state: &State) {
+    pub fn draw(&mut self, cx: &mut DrawCx, state: &State, page_map: &PageMap) {
         let t = cx.theme;
         cx.canvas.fill(PAPER);
         self.top.title = if self.editing_note() { "Note" } else { "Notes" }.into();
@@ -953,7 +983,7 @@ impl View {
             &Mode::Detail(index) => {
                 if let Some(a) = state.collection.records.get(index) {
                     if self.detail_pages.is_empty() {
-                        let page = state.pages().get(index).copied().flatten().map(|p| format!("p. {}", p + 1));
+                        let page = state.pages().get(index).copied().flatten().map(|p| format_page_status(p, page_map));
                         let place: Vec<&str> = [Some(a.chapter.trim()), page.as_deref()]
                             .into_iter()
                             .flatten()
@@ -1090,7 +1120,7 @@ impl View {
             self.detail(i);
         }
     }
-    pub fn gesture(&mut self, g: &Gesture, state: &State, t: &Theme) -> Option<Event> {
+    pub fn gesture(&mut self, g: &Gesture, state: &State, page_map: &PageMap, t: &Theme) -> Option<Event> {
         if self.keyboard.visible {
             if let Some(i) = self.keyboard.on_gesture(g, t) {
                 return self.input(&i).1;
@@ -1131,7 +1161,7 @@ impl View {
                     return Some(Event::Export);
                 }
                 if !self.subset && self.filter.on_gesture(g).is_some() {
-                    self.refresh(state, None, t);
+                    self.refresh(state, page_map, None, t);
                     self.show_here(state);
                     return None;
                 }
@@ -1630,15 +1660,18 @@ mod tests {
         let message = state.apply(worker::Reply::Saved(Err("disk full".into())), 1, &mut send);
         assert!(message.unwrap().starts_with("Couldn't save"));
         assert_eq!(state.collection.records[0].note.as_deref(), Some("Kept"), "visible until a retry");
-        assert!(state.export("Title".into(), "Author".into(), 412), "the in-memory collection exports");
+        assert!(
+            state.export("Title".into(), "Author".into(), 412, &PageMap::default()),
+            "the in-memory collection exports"
+        );
         assert!(state.exporting && !state.can_export());
-        assert!(!state.export("Title".into(), "Author".into(), 412), "one export at a time");
+        assert!(!state.export("Title".into(), "Author".into(), 412, &PageMap::default()), "one export at a time");
         let message = state.apply(worker::Reply::Exported(Err("read-only".into())), 1, &mut send);
         assert!(message.is_none(), "the status line reports exports");
         assert!(matches!(&state.export_result, Some(Err(e)) if e == "read-only"));
         assert!(!state.exporting);
         assert_eq!(state.save_error.as_deref(), Some("disk full"), "an export never clears a save error");
-        state.export("Title".into(), "Author".into(), 412);
+        state.export("Title".into(), "Author".into(), 412, &PageMap::default());
         let path = PathBuf::from("/mnt/us/verso/data/exports/Title (book).md");
         let message = state.apply(worker::Reply::Exported(Ok(path.clone())), 1, &mut send);
         assert!(message.is_none());
@@ -1655,23 +1688,24 @@ mod tests {
         let mut text = TextRenderer::new();
         let mut icons = IconRenderer::default();
         let t = Theme::for_dpi(300);
+        let empty_map = PageMap::default();
         for (w, h) in [(1072, 1448), (1448, 1072), (1272, 1696), (1696, 1272)] {
             let screen = Rect::new(0, 0, w, h);
-            let mut view = View::new(&t, screen, &state, None, None);
+            let mut view = View::new(&t, screen, &state, &empty_map, None, None);
             view.detail(0);
             view.edit_note(NoteTarget::Existing(0), &state, &t);
             let mut canvas = Canvas::new(w as u32, h as u32);
-            view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state);
+            view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, &empty_map);
             let area = view.note.rect();
             assert!(area.h >= 3 * t.body.line_height() as i32, "{w}x{h}: room to type");
             assert!(area.bottom() <= view.keyboard.rect().y, "{w}x{h}: above the keyboard");
             view.input(&TextInput::Dismiss);
-            view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state);
+            view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, &empty_map);
             assert!(view.note.rect().bottom() <= view.save_note.rect().y, "{w}x{h}");
             assert!(view.save_note.rect().h >= t.target, "{w}x{h}");
         }
         // The flow, once.
-        let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, None, None);
+        let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None);
         view.detail(0);
         view.edit_note(NoteTarget::Existing(0), &state, &t);
         assert!(view.editing_note() && view.keyboard.visible);
@@ -1693,11 +1727,12 @@ mod tests {
         use crate::gfx::{Canvas, IconRenderer, TextRenderer};
         let state = with_bookmarks();
         let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
+        let empty_map = PageMap::default();
         // 6" screens in both orientations, and the 300 dpi presets.
         for (w, h, dpi) in [(600, 800, 167), (800, 600, 167), (1072, 1448, 300), (1696, 1272, 300)] {
             let t = Theme::for_dpi(dpi);
             let screen = Rect::new(0, 0, w, h);
-            let mut view = View::new(&t, screen, &state, None, Some(6));
+            let mut view = View::new(&t, screen, &state, &empty_map, None, Some(6));
             assert_eq!(view.ids, vec![0, 1, 3, 4, 2], "{w}x{h}: reading order, both kinds");
             assert!(view.import.rect().bottom() < view.filter.rect().y, "{w}x{h}");
             assert!(view.filter.rect().bottom() < view.list_rect.y, "{w}x{h}");
@@ -1708,22 +1743,31 @@ mod tests {
             // (page 6), the highlight that follows the page's bookmarks.
             assert_eq!(view.pager.page, view.list.paging().page_of(4), "{w}x{h}");
             let mut canvas = Canvas::new(w as u32, h as u32);
-            view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state);
-            assert_eq!(View::new(&t, screen, &state, None, Some(0)).pager.page, 0, "before every entry");
+            view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, &empty_map);
+            assert_eq!(View::new(&t, screen, &state, &empty_map, None, Some(0)).pager.page, 0, "before every entry");
         }
         let t = Theme::for_dpi(300);
-        let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, None, None);
+        let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None);
         let rows = &view.list.rows;
         assert_eq!((rows[0].icon, rows[1].icon), (Some(Icon::Highlighter), Some(Icon::BookmarkFilled)));
         assert_eq!(rows[0].label, "Quote h0");
         assert_eq!(rows[1].label, "Quote b0…", "a bookmark shows its opening words");
         assert_eq!(rows[1].sub.as_deref(), Some("Chapter · p. 5"));
+        // Publisher page map appends `(book <label>)`; synthetic map does not.
+        let pub_map =
+            PageMap { publisher: true, entries: vec![crate::document::PageMapEntry { label: "12".into(), page: 4 }] };
+        let pub_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &pub_map, None, None);
+        assert_eq!(pub_view.list.rows[0].sub.as_deref(), Some("Chapter · p. 3"), "before first marker");
+        assert_eq!(pub_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 5 (book 12)"));
+        let synth_map = PageMap { publisher: false, ..pub_map };
+        let synth_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &synth_map, None, None);
+        assert_eq!(synth_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 5"));
         // The filter, from its segments' taps.
         let tap = |view: &mut View, segment: usize| {
             let r = view.filter.rect();
             let p = crate::geom::Point::new(r.x + r.w * (2 * segment as i32 + 1) / 6, r.center().y);
-            view.gesture(&Gesture::Down(p), &state, &t);
-            view.gesture(&Gesture::Tap(p), &state, &t)
+            view.gesture(&Gesture::Down(p), &state, &empty_map, &t);
+            view.gesture(&Gesture::Tap(p), &state, &empty_map, &t)
         };
         assert!(tap(&mut view, 2).is_none());
         assert_eq!(view.ids, vec![1, 3, 4]);
@@ -1732,16 +1776,16 @@ mod tests {
         tap(&mut view, 0);
         assert_eq!(view.ids.len(), 5);
         // A tapped overlap subset has no filter; removing returns to the full list.
-        let mut subset = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, Some(vec![2]), None);
+        let mut subset = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, Some(vec![2]), None);
         assert_eq!(subset.list_rect.y, subset.body.y, "no room kept for a filter");
-        subset.after_remove(&state, &t);
+        subset.after_remove(&state, &empty_map, &t);
         assert_eq!((subset.ids.len(), subset.list_rect.y > subset.filter.rect().bottom()), (5, true));
         // Unresolved and textless bookmarks.
         let mut state = with_bookmarks();
         state.collection.records[1].quotation.clear();
         state.resolved.retain(|e| e.index != 3);
         state.resolved.push(Resolved { index: 3, page: None, last: 0 });
-        let view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, None, None);
+        let view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None);
         assert_eq!(view.list.rows[1].label, "A page without text");
         assert_eq!(view.list.rows[4].sub.as_deref(), Some("Chapter · Unresolved"));
     }
@@ -1772,7 +1816,8 @@ mod tests {
         let t = Theme::for_dpi(300);
         let screen = Rect::new(0, 0, 1072, 1448);
         let mut state = State::default();
-        let mut full = View::new(&t, screen, &state, None, None);
+        let empty_map = PageMap::default();
+        let mut full = View::new(&t, screen, &state, &empty_map, None, None);
         assert!(full.ids.is_empty(), "empty while loading");
 
         let mut loaded = Collection::default();
@@ -1780,12 +1825,12 @@ mod tests {
         loaded.add(entry("second", None));
         let mut send = |_: Command| {};
         state.apply(worker::Reply::Loaded(Ok((loaded, "fp".into()))), 1, &mut send);
-        full.refresh_keep(&state, &t);
+        full.refresh_keep(&state, &empty_map, &t);
         assert_eq!(full.ids, vec![0, 1], "full list populates once the collection loads");
         assert_eq!(full.list.rows.len(), 2);
 
-        let mut subset = View::new(&t, screen, &state, Some(vec![1]), None);
-        subset.refresh_keep(&state, &t);
+        let mut subset = View::new(&t, screen, &state, &empty_map, Some(vec![1]), None);
+        subset.refresh_keep(&state, &empty_map, &t);
         assert_eq!(subset.ids, vec![1], "overlap subset stays narrowed across refreshes");
     }
 }

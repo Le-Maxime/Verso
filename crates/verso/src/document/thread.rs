@@ -13,7 +13,7 @@
 use super::pdf::{self, PdfDocument, PdfView};
 use super::prelayout::{self, Job, Runner};
 use super::{
-    CreDocument, CreEngine, Document, FontFace, Layout, Link, Metadata, Opening, Paths, Position, SearchBatch,
+    CreDocument, CreEngine, Document, FontFace, Layout, Link, Metadata, Opening, PageMap, Paths, Position, SearchBatch,
     SearchStatus, Selection, SelectionQuery, TocEntry, Typography, ViewerImage,
 };
 use crate::annotations::{Annotation, Kind};
@@ -452,6 +452,7 @@ pub enum Reply {
         generation: u64,
         metadata: Metadata,
         toc: Vec<TocEntry>,
+        page_map: PageMap,
         pages: usize,
         current: usize,
         /// The part of `current` shown first (0 for books).
@@ -1007,9 +1008,10 @@ impl Worker {
                             let metadata = d.doc().metadata();
                             log::info!("book language {:?}", metadata.language);
                             let toc = d.doc().toc()?;
+                            let page_map = d.doc().page_map();
                             let chapters: Vec<_> =
                                 toc.iter().filter(|e| e.level <= 2).map(|e| e.position.clone()).collect();
-                            send(Reply::Opened { generation, metadata, toc, pages, current, part, lost, pdf });
+                            send(Reply::Opened { generation, metadata, toc, page_map, pages, current, part, lost, pdf });
                             send(Reply::Page(render(
                                 d,
                                 generation,

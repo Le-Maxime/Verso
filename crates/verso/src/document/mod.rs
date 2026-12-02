@@ -307,6 +307,69 @@ pub struct TocEntry {
     pub position: Position,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageMapEntry {
+    pub label: String,
+    pub page: usize,
+}
+
+/// Stable book page numbers: either from the publisher (EPUB page-list /
+/// pageMap / NCX pageList) or synthetic (~1024 chars per page), sorted by
+/// screen page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageMap {
+    pub publisher: bool,
+    pub entries: Vec<PageMapEntry>,
+}
+
+impl PageMap {
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The last entry's label when it is a plain ASCII number (e.g. `"340"`).
+    pub fn total_label(&self) -> Option<&str> {
+        let last = self.entries.last()?.label.as_str();
+        (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit())).then_some(last)
+    }
+
+    /// First and last book-page labels visible on 0-based `screen_page`,
+    /// assuming `entries` is sorted by `page`.
+    pub fn labels_on(&self, screen_page: usize) -> Option<(&str, &str)> {
+        let start = self.entries.partition_point(|e| e.page < screen_page);
+        let end = self.entries.partition_point(|e| e.page <= screen_page);
+        if start < end {
+            Some((self.entries[start].label.as_str(), self.entries[end - 1].label.as_str()))
+        } else if start > 0 {
+            let label = self.entries[start - 1].label.as_str();
+            Some((label, label))
+        } else {
+            None
+        }
+    }
+
+    /// Book page label(s) for `screen_page`: `"12"` or `"12–13"`.
+    pub fn format_page(&self, screen_page: usize) -> Option<String> {
+        let (first, last) = self.labels_on(screen_page)?;
+        Some(if first == last { first.to_string() } else { format!("{first}–{last}") })
+    }
+
+    /// Status-bar form for `screen_page`: `"12 / 340"`, `"12–13 / 340"`, or
+    /// `"iv"` when the active label or total is non-numeric.
+    pub fn format_bar(&self, screen_page: usize) -> Option<String> {
+        let (first, last) = self.labels_on(screen_page)?;
+        let page = if first == last { first.to_string() } else { format!("{first}–{last}") };
+        if let Some(total) = self.total_label()
+            && !last.is_empty()
+            && last.bytes().all(|b| b.is_ascii_digit())
+        {
+            Some(format!("{page} / {total}"))
+        } else {
+            Some(page)
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Metadata {
     pub title: String,
@@ -333,6 +396,9 @@ pub trait Document {
     /// text length. None when the book has no text.
     fn text_offsets(&mut self, positions: &[Position]) -> Option<(Vec<Option<u64>>, u64)>;
     fn toc(&mut self) -> Result<Vec<TocEntry>>;
+    fn page_map(&mut self) -> PageMap {
+        PageMap::default()
+    }
     fn metadata(&mut self) -> Metadata;
     fn set_typography(&mut self, t: &Typography, dpi: u32, layout: &PageLayout) -> Result<()>;
     /// Sets only `Typography::contrast`: pages draw lighter or darker in the
@@ -411,6 +477,50 @@ fn with_font_packs(dirs: &[PathBuf], packs: Option<&std::path::Path>) -> Vec<Pat
 #[cfg(all(test, feature = "desktop"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
+        let map = PageMap {
+            publisher: true,
+            entries: vec![
+                PageMapEntry { label: "iv".into(), page: 2 },
+                PageMapEntry { label: "1".into(), page: 4 },
+                PageMapEntry { label: "12".into(), page: 7 },
+                PageMapEntry { label: "13".into(), page: 7 },
+                PageMapEntry { label: "340".into(), page: 20 },
+            ],
+        };
+        assert!(!map.is_empty());
+        assert_eq!(map.total_label(), Some("340"));
+        // Before first marker.
+        assert_eq!(map.labels_on(0), None);
+        assert_eq!(map.format_page(1), None);
+        assert_eq!(map.format_bar(1), None);
+        // Non-numeric / Roman numeral: no "/ total".
+        assert_eq!(map.format_page(2).as_deref(), Some("iv"));
+        assert_eq!(map.format_bar(2).as_deref(), Some("iv"));
+        // Continuing across screen pages without a new marker.
+        assert_eq!(map.format_page(3).as_deref(), Some("iv"));
+        assert_eq!(map.format_page(5).as_deref(), Some("1"));
+        assert_eq!(map.format_bar(5).as_deref(), Some("1 / 340"));
+        // Single numeric marker on a screen page.
+        assert_eq!(map.format_page(4).as_deref(), Some("1"));
+        assert_eq!(map.format_bar(4).as_deref(), Some("1 / 340"));
+        // Spanning multiple markers on one screen page (en-dash).
+        assert_eq!(map.format_page(7).as_deref(), Some("12–13"));
+        assert_eq!(map.format_bar(7).as_deref(), Some("12–13 / 340"));
+        // Continuing after a spanning screen page uses the last marker on that page.
+        assert_eq!(map.format_page(8).as_deref(), Some("13"));
+        assert_eq!(map.format_bar(8).as_deref(), Some("13 / 340"));
+        // Non-numeric final label omits "/ total".
+        let alpha_end = PageMap {
+            publisher: true,
+            entries: vec![PageMapEntry { label: "1".into(), page: 0 }, PageMapEntry { label: "Index".into(), page: 5 }],
+        };
+        assert_eq!(alpha_end.total_label(), None);
+        assert_eq!(alpha_end.format_bar(0).as_deref(), Some("1"));
+        assert!(PageMap::default().is_empty());
+    }
 
     #[test]
     fn font_packs_are_scanned_only_in_their_folder() {
@@ -597,7 +707,60 @@ mod tests {
         bookmark_checks(&engine, &layout, &book);
         textless_bookmark_checks(&engine, &layout);
         alignment_checks(&engine, &layout);
+        page_map_checks(&engine, &layout, &book);
         markdown_checks(&engine, &layout, &cache_dir).unwrap();
+    }
+
+    /// Synthetic page map fallback for books without a page-list, and EPUB 3
+    /// publisher page-list preserved without being overwritten by synthetic pages.
+    fn page_map_checks(engine: &CreEngine, layout: &Layout, book: &std::path::Path) {
+        let mut doc = engine.open(book, layout, None).unwrap();
+        let synthetic = doc.page_map();
+        assert!(!synthetic.publisher, "fixture EPUB has no publisher page-list");
+        assert!(!synthetic.is_empty(), "synthetic page map is populated");
+        assert!(synthetic.entries.windows(2).all(|w| w[0].page <= w[1].page), "entries are monotonic");
+        assert!(synthetic.entries.iter().all(|e| !e.label.is_empty()));
+        drop(doc);
+
+        use std::io::Write;
+        let path = std::env::temp_dir().join(format!("verso-pagemap-cre-{}.epub", std::process::id()));
+        let mut out = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        out.start_file(
+            "mimetype",
+            zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+        )
+        .unwrap();
+        out.write_all(b"application/epub+zip").unwrap();
+        out.start_file("META-INF/container.xml", opts).unwrap();
+        out.write_all(
+            br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+        )
+        .unwrap();
+        out.start_file("content.opf", opts).unwrap();
+        out.write_all(
+            br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>PageMap Fixture</dc:title></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="ch1"/></spine></package>"#,
+        )
+        .unwrap();
+        out.start_file("nav.xhtml", opts).unwrap();
+        out.write_all(
+            br#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Nav</title></head><body><nav epub:type="toc"><ol><li><a href="ch1.xhtml">Chapter 1</a></li></ol></nav><nav epub:type="page-list"><ol><li><a href="ch1.xhtml#p1">iv</a></li><li><a href="ch1.xhtml#p2">1</a></li><li><a href="ch1.xhtml#p3">2</a></li></ol></nav></body></html>"#,
+        )
+        .unwrap();
+        out.start_file("ch1.xhtml", opts).unwrap();
+        out.write_all(
+            br#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Ch1</title></head><body><p><span id="p1"></span>Preface text here.</p><p><span id="p2"></span>First page text here.</p><p><span id="p3"></span>Second page text here.</p></body></html>"#,
+        )
+        .unwrap();
+        out.finish().unwrap();
+
+        let mut doc = engine.open(&path, layout, None).unwrap();
+        let pub_map = doc.page_map();
+        assert!(pub_map.publisher, "EPUB 3 page-list must be reported as publisher-provided");
+        let labels: Vec<&str> = pub_map.entries.iter().map(|e| e.label.as_str()).collect();
+        assert_eq!(labels, vec!["iv", "1", "2"]);
+        drop(doc);
+        let _ = std::fs::remove_file(&path);
     }
 
     /// Book alignment keeps center/right `<p>` headers; Left and Justify

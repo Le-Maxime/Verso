@@ -217,6 +217,8 @@ int verso_cre_typography(VersoCreDoc *doc, const VersoCreTypography *t);
 int verso_cre_gamma(int gamma_index);
 int verso_cre_toc_count(VersoCreDoc *doc);
 int verso_cre_toc_entry(VersoCreDoc *doc, int index, int field, char *buf, int len);
+int verso_cre_pagemap_count(VersoCreDoc *doc, int synthetic_chars, int *out_is_doc_provided);
+int verso_cre_pagemap_entry(VersoCreDoc *doc, int index, int field, char *buf, int len);
 int verso_cre_images(VersoCreDoc *doc);
 int verso_cre_embedded_fonts(VersoCreDoc *doc);
 int verso_cre_font_count(void);

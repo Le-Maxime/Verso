@@ -194,6 +194,18 @@ unsafe extern "C" {
         buf: *mut c_char,
         len: c_int,
     ) -> c_int;
+    pub fn verso_cre_pagemap_count(
+        doc: *mut VersoCreDoc,
+        synthetic_chars: c_int,
+        out_is_doc_provided: *mut c_int,
+    ) -> c_int;
+    pub fn verso_cre_pagemap_entry(
+        doc: *mut VersoCreDoc,
+        index: c_int,
+        field: c_int,
+        buf: *mut c_char,
+        len: c_int,
+    ) -> c_int;
     pub fn verso_cre_images(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_embedded_fonts(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_font_count() -> c_int;

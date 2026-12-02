@@ -15,9 +15,9 @@ use crengine_sys as sys;
 const MARKDOWN_CSS: &str = include_str!("markdown.css");
 
 use super::{
-    Alignment, Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, Paragraphs, Paths, Position,
-    SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange, TextShaping, TocEntry, Typography,
-    ViewerImage, ViewerPixels,
+    Alignment, Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, PageMap, PageMapEntry, Paragraphs,
+    Paths, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange, TextShaping, TocEntry,
+    Typography, ViewerImage, ViewerPixels,
 };
 use crate::geom::Rect;
 use crate::gfx::ColorMode;
@@ -28,6 +28,8 @@ fn screen_rect(r: &sys::VersoCreRect) -> Rect {
 
 /// crengine's gamma table without correction; `Typography::contrast` steps from it.
 const GAMMA_NONE: c_int = 15;
+/// Characters per synthetic page when a book provides no page map.
+const SYNTHETIC_PAGE_CHARS: c_int = 1024;
 /// Upper limit for crengine's on-disk document cache.
 const CACHE_MAX_BYTES: c_int = 64 << 20;
 /// The font list's file in crengine's cache folder, which crengine leaves
@@ -620,6 +622,30 @@ impl Document for CreDocument {
         }
         entries.sort_by_key(|e| e.page);
         Ok(entries)
+    }
+
+    fn page_map(&mut self) -> PageMap {
+        let mut is_doc_provided: c_int = 0;
+        let n = unsafe { sys::verso_cre_pagemap_count(self.raw, SYNTHETIC_PAGE_CHARS, &mut is_doc_provided) };
+        if n <= 0 {
+            return PageMap::default();
+        }
+        let mut entries = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            let page = unsafe { sys::verso_cre_pagemap_entry(self.raw, i, 1, std::ptr::null_mut(), 0) };
+            if page < 0 {
+                continue;
+            }
+            let Ok(label) = read_string(|buf, len| unsafe { sys::verso_cre_pagemap_entry(self.raw, i, 0, buf, len) })
+            else {
+                continue;
+            };
+            if label.is_empty() {
+                continue;
+            }
+            entries.push(PageMapEntry { label, page: page as usize });
+        }
+        PageMap { publisher: is_doc_provided != 0, entries }
     }
 
     fn metadata(&mut self) -> Metadata {

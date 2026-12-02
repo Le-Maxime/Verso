@@ -287,11 +287,12 @@ Typography and layout are **global**, so books reopen instantly from cache.
 - **Layout** (Reader Menu → **Layout**, a full-screen editor applied on close):
   - **Top bar** (default Off) and **Bottom bar** (default On: chapter title,
     page / total, percent): three tappable slots each (left, centre, right).
-    Pick *Nothing* or any of 13 items: *Chapter title*, *Chapter and pages
+    Pick *Nothing* or any of 14 items: *Chapter title*, *Chapter and pages
     left*, *Book title*, *Author*, *Pages left in chapter*, *Page in chapter*,
-    *Time left in chapter*, *Percent*, *Page / total*, *Time left in book*,
-    *Clock (24 h)*, *Clock (12 h)*, *Battery*. Time-left estimates learn your
-    reading pace.
+    *Time left in chapter*, *Percent*, *Page / total*, *Book page* (publisher
+    page numbers when the EPUB has them, else stable ~1,024-character pages),
+    *Time left in book*, *Clock (24 h)*, *Clock (12 h)*, *Battery*. Time-left
+    estimates learn your reading pace.
   - **Progress line:** Off, Top or Bottom (default), with optional **Chapter
     marks**, in a thin strip between the text and its bar (or alone when the bar
     is off). Bars hug the screen edge, so they take little room from the text.
@@ -325,9 +326,10 @@ Typography and layout are **global**, so books reopen instantly from cache.
   reading order, with an **All · Highlights · Bookmarks** filter, **Import from
   KOReader** and **Export**.
 - **Export:** UTF-8 Markdown in `/mnt/us/verso/data/exports/<Title> (<id>).md`,
-  grouped by chapter, with the page in the current layout (*p. 57 of 412*) for
-  entries found in the text. The Wi-Fi transfer web app also downloads
-  highlights per book or all at once as a zip, without page numbers.
+  grouped by chapter, with the page in the current layout (*p. 57 of 412*, plus
+  the publisher page when the book has one) for entries found in the text. The
+  Wi-Fi transfer web app also downloads highlights per book or all at once as a
+  zip, without page numbers.
 
 ---
 
