@@ -5,7 +5,7 @@ use std::sync::Arc;
 use verso_update::{CATALOG_FORMAT, Catalog, Languages, Pack};
 
 use super::*;
-use crate::dictionary::downloads::{Installed, Status, Step};
+use crate::dictionary::downloads::{Installed, Job, Status, Step};
 
 pub(crate) fn pack(id: &str, from: &str, to: &str, download: u64) -> Pack {
     Pack {
@@ -126,7 +126,7 @@ fn row_state_follows_the_catalog_and_installed_packs() {
         catalog: Some(Arc::new(Catalog { format: CATALOG_FORMAT, generated: "2026-12-02".into(), packs: catalog })),
         installed: Installed { packs: installed, ..Installed::default() },
         working: Some(("ru-en".into(), Step::Downloading { done: 40, total: 100 })),
-        queued: vec!["de".into()],
+        queued: vec![Job::Install("de".into())],
         ..Status::default()
     };
     let packs = packs(&status);

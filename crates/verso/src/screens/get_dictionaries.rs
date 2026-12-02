@@ -62,7 +62,7 @@ pub fn row_state(id: &str, offered: Option<&Pack>, status: &Status) -> RowState 
     {
         return RowState::Working(step.clone());
     }
-    if status.queued.iter().any(|q| q == id) {
+    if status.queued.iter().any(|q| q.pack() == Some(id)) {
         return RowState::Waiting;
     }
     match status.installed.pack(id) {

@@ -417,6 +417,16 @@ pub enum Job {
     Remove(String),
 }
 
+impl Job {
+    /// The pack an install or removal is about.
+    pub fn pack(&self) -> Option<&str> {
+        match self {
+            Job::Catalog => None,
+            Job::Install(id) | Job::Remove(id) => Some(id),
+        }
+    }
+}
+
 /// What the Get dictionaries page shows.
 #[derive(Clone, Debug, Default)]
 pub struct Status {
@@ -431,8 +441,10 @@ pub struct Status {
     pub installed: Installed,
     /// The pack being installed or removed, and how far it got.
     pub working: Option<(String, Step)>,
-    /// Packs waiting their turn, in order.
-    pub queued: Vec<String>,
+    /// Pack jobs waiting their turn, in order. The whole job, not just the
+    /// pack: a stopped job stays in the channel, and must not run in place
+    /// of the other kind asked for the same pack since.
+    pub queued: Vec<Job>,
     /// The last failure of each pack, until it's tried again.
     pub failed: Vec<(String, InstallError)>,
     /// Changes whenever anything above does.
@@ -532,15 +544,17 @@ impl Downloads {
     /// Installs or updates pack `id` in the background. `battery` is the
     /// platform's reading (None: unknown, allowed).
     pub fn install(self: &Arc<Self>, id: &str, battery: Option<Battery>, waker: &Waker) {
-        if self.enqueue(id) {
-            self.queue(Job::Install(id.into()), battery, waker);
+        let job = Job::Install(id.into());
+        if self.enqueue(&job) {
+            self.queue(job, battery, waker);
         }
     }
 
     /// Removes pack `id` in the background.
     pub fn remove(self: &Arc<Self>, id: &str, waker: &Waker) {
-        if self.enqueue(id) {
-            self.queue(Job::Remove(id.into()), None, waker);
+        let job = Job::Remove(id.into());
+        if self.enqueue(&job) {
+            self.queue(job, None, waker);
         }
     }
 
@@ -548,21 +562,23 @@ impl Downloads {
     /// stops at its next step (a download within the idle timeout).
     pub fn cancel(&self, id: &str) {
         let mut state = self.lock();
-        state.status.queued.retain(|q| q != id);
+        state.status.queued.retain(|q| q.pack() != Some(id));
         if state.status.working.as_ref().is_some_and(|(working, _)| working == id) {
             self.cancel.store(true, Ordering::Relaxed);
         }
         state.status.revision += 1;
     }
 
-    /// Adds `id` to the queue unless it's already there or running.
-    fn enqueue(&self, id: &str) -> bool {
+    /// Adds a pack's `job` to the queue unless one for its pack is already
+    /// there or running.
+    fn enqueue(&self, job: &Job) -> bool {
+        let Some(id) = job.pack() else { return false };
         let mut state = self.lock();
         let status = &mut state.status;
-        if status.queued.iter().any(|q| q == id) || status.working.as_ref().is_some_and(|(w, _)| w == id) {
+        if status.queued.iter().any(|q| q.pack() == Some(id)) || status.working.as_ref().is_some_and(|(w, _)| w == id) {
             return false;
         }
-        status.queued.push(id.into());
+        status.queued.push(job.clone());
         status.failed.retain(|(f, _)| f != id);
         status.revision += 1;
         true
@@ -619,11 +635,10 @@ impl Downloads {
         };
         {
             let mut state = self.lock();
-            // Cancelled while queued.
-            if !state.status.queued.contains(id) {
-                return;
-            }
-            state.status.queued.retain(|q| q != id);
+            // Cancelled while queued (perhaps then asked for again as the
+            // other kind of job, which runs from its own place in the channel).
+            let Some(at) = state.status.queued.iter().position(|q| q == job) else { return };
+            state.status.queued.remove(at);
             let step = if matches!(job, Job::Remove(_)) { Step::Removing } else { Step::Preparing };
             state.status.working = Some((id.clone(), step));
             state.status.revision += 1;

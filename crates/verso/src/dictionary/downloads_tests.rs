@@ -128,7 +128,7 @@ impl Bench {
     /// Runs a job on this thread, as the download thread would.
     fn run(&self, job: Job, battery: Option<Battery>) -> Option<InstallError> {
         let (Job::Install(id) | Job::Remove(id)) = &job else { unreachable!() };
-        assert!(self.downloads.enqueue(id));
+        assert!(self.downloads.enqueue(&job));
         self.downloads.run(&job, battery);
         let status = self.downloads.status();
         assert_eq!((status.working, status.queued.len()), (None, 0));
@@ -227,6 +227,36 @@ fn installing_adopts_the_index_joins_a_set_and_an_update_keeps_choices() {
     assert_eq!(define(&worker, "hund").as_deref(), Some("dog, updated"));
     assert_eq!(b.downloads.status().installed.pack("de-test").unwrap().version, "3333333333333333");
     assert!(!b.store.dictionary_downloads_dir().join(".old/de-test").exists());
+}
+
+/// A stopped job stays in the channel: asking for the other job for the same
+/// pack must not make it run in that one's place.
+#[test]
+fn a_stopped_job_never_runs_for_the_job_asked_for_next() {
+    let b = Bench::new();
+    let de = pack("de-test", "de", "1111111111111111", "hund", "dog");
+    b.offer(&[&de]);
+    assert_eq!(b.install("de-test"), None);
+    let (remove, install) = (Job::Remove("de-test".into()), Job::Install("de-test".into()));
+
+    // Remove, Stop, Update: the stopped removal doesn't delete the pack.
+    assert!(b.downloads.enqueue(&remove));
+    b.downloads.cancel("de-test");
+    assert!(b.downloads.enqueue(&install));
+    b.downloads.run(&remove, None);
+    assert!(b.pack_dir("de-test").is_dir(), "the stopped removal didn't run");
+    assert_eq!(b.downloads.status().queued, std::slice::from_ref(&install));
+    b.downloads.run(&install, None);
+    assert!(b.downloads.status().queued.is_empty());
+
+    // Update, Stop, Remove: the stopped update doesn't take the removal's turn.
+    assert!(b.downloads.enqueue(&install));
+    b.downloads.cancel("de-test");
+    assert!(b.downloads.enqueue(&remove));
+    b.downloads.run(&install, None);
+    assert_eq!(b.downloads.status().queued, std::slice::from_ref(&remove), "the stopped update didn't run");
+    b.downloads.run(&remove, None);
+    assert!(!b.pack_dir("de-test").exists(), "the removal asked for last ran");
 }
 
 /// Edits answer with a catalog reply, not a complete lookup.
