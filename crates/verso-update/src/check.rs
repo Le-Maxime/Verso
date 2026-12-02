@@ -187,15 +187,17 @@ pub fn evaluate(
     newest_seen: Option<&Version>,
 ) -> Result<Outcome, Refusal> {
     let current = installed.map_or(app, |i| &i.version);
-    // Never offer the installed release or an older one: going back is only
-    // the launcher's local rollback.
-    if manifest.version <= *current {
-        return Ok(Outcome::UpToDate);
-    }
+    // First: an old manifest served again must not count as a check that
+    // found nothing, which would clear the offer it replays over.
     if let Some(seen) = newest_seen
         && manifest.version < *seen
     {
         return Err(Refusal::Stale { offered: manifest.version.clone(), seen: seen.clone() });
+    }
+    // Never offer the installed release or an older one: going back is only
+    // the launcher's local rollback.
+    if manifest.version <= *current {
+        return Ok(Outcome::UpToDate);
     }
     let changed = changed(manifest, installed);
     // A release that changes only modules this device doesn't have.
@@ -507,6 +509,11 @@ mod tests {
         assert_eq!(
             evaluate(&m("0.3.1"), Some(&installed), &v("0.3.0"), Some(&v("0.3.2"))),
             Err(Refusal::Stale { offered: v("0.3.1"), seen: v("0.3.2") })
+        );
+        // Older than both: refused, so it can't clear an offer of 0.3.2.
+        assert_eq!(
+            evaluate(&m("0.2.9"), Some(&installed), &v("0.3.0"), Some(&v("0.3.2"))),
+            Err(Refusal::Stale { offered: v("0.2.9"), seen: v("0.3.2") })
         );
         // The release seen before, served again, is still offered.
         assert_eq!(offer(evaluate(&m("0.3.2"), Some(&installed), &v("0.3.0"), Some(&v("0.3.2")))).version, v("0.3.2"));
