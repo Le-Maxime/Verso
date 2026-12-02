@@ -3,7 +3,7 @@
 //! Reading statistics ride the same FIFO, best effort: a failed write is
 //! logged and retried at the next barrier, never reported. Their derived
 //! files wait until the queue is idle, after the barrier's acknowledgement.
-use super::{BookState, Store};
+use super::{BookState, BookWrite, Store};
 use crate::stats::{Sitting, Title, store::Finish, store::Recorder};
 use crate::{
     document::Position, document::pdf::PdfView, library::language::DetectedLanguage, platform::Waker,
@@ -89,33 +89,63 @@ struct StoreBackend {
     /// `Store::book_saves` generation it came from, so routine page turns
     /// avoid re-reading `books/<id>.json`.
     cached: Option<(BookState, u64)>,
+    /// The record this worker wrote was removed (the book was deleted, from
+    /// the web app say): later writes would bring it back, so they stop.
+    removed: bool,
     stats: Recorder,
 }
 impl StoreBackend {
     fn new(store: Store, id: String) -> Self {
         let stats = Recorder::new(store.root(), id.clone());
-        Self { store, id, fresh_open: true, home_dirty: false, cached: None, stats }
+        Self { store, id, fresh_open: true, home_dirty: false, cached: None, removed: false, stats }
     }
-    fn take_state(&mut self) -> Result<(BookState, u64)> {
-        let generation = self.store.book_saves();
-        if let Some((state, cached_gen)) = self.cached.take()
-            && cached_gen == generation
-        {
-            return Ok((state, generation));
+    /// The book's state to change and write back while the returned lock is
+    /// held, so no external write lands in between (`Store::lock_books`).
+    /// None once the record was removed under this worker.
+    fn take_state(&mut self) -> Result<Option<(BookState, u64, BookWrite)>> {
+        if self.removed {
+            return Ok(None);
         }
-        Ok((self.store.book_to_edit(&self.id)?, generation))
+        let lock = self.store.lock_books();
+        let generation = self.store.book_saves();
+        let state = match self.cached.take() {
+            Some((state, cached_gen)) if cached_gen == generation => state,
+            cached => match self.store.book_state_to_edit(&self.id)? {
+                Some(state) => state,
+                // It was there when this worker last wrote it.
+                None if cached.is_some() => {
+                    log::info!("not saving the state of {}: it was removed", self.id);
+                    self.removed = true;
+                    return Ok(None);
+                }
+                None => BookState::default(),
+            },
+        };
+        Ok(Some((state, generation, lock)))
+    }
+    /// Writes a state from `take_state` and lets go of the lock.
+    fn write(&mut self, state: BookState, generation: u64, lock: BookWrite) -> Result<()> {
+        self.store.write_book(&lock, &self.id, &state)?;
+        drop(lock);
+        self.cached = Some((state, generation));
+        Ok(())
     }
 }
 impl Backend for StoreBackend {
     fn save(&mut self, p: &Presented) -> Result<()> {
-        let (mut state, generation) = self.take_state()?;
+        let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         state.presented(p, self.fresh_open);
+        // `scripts/perf` reads this line.
+        let started = std::time::Instant::now();
+        let result = self.write(state, generation, lock);
+        log::debug!("position write: {:?}, ok={}", started.elapsed(), result.is_ok());
+        result?;
         // Update Home on the first presented save of an open session so this
         // book becomes the resume book; routine page turns defer Home until Flush.
-        let update_home = self.fresh_open;
-        self.store.save_book_position(&self.id, &state, update_home)?;
-        self.cached = Some((state, generation));
         if self.fresh_open {
+            if let Some((state, _)) = &self.cached {
+                self.store.sync_home(&self.id, state);
+            }
             self.fresh_open = false;
             self.home_dirty = false;
         } else {
@@ -128,51 +158,38 @@ impl Backend for StoreBackend {
             return;
         }
         self.home_dirty = false;
-        let generation = self.store.book_saves();
-        match &self.cached {
-            Some((state, cached_gen)) if *cached_gen == generation => {
-                self.store.sync_home(&self.id, state);
-            }
-            Some(_) => {
-                // An external save_book/set_finished/remove_book superseded
-                // our cached state and already updated Home.
-                self.cached = None;
-            }
-            None => {
-                // Cache was dropped after a best-effort error (e.g. Language);
-                // re-read the durable record so Home catches up.
-                let state = self.store.book(&self.id);
+        // Re-read after any external write (another book's counts too, and
+        // not every external write updates Home: `save_books`).
+        match self.take_state() {
+            Ok(Some((state, generation, lock))) => {
+                drop(lock);
                 self.store.sync_home(&self.id, &state);
                 self.cached = Some((state, generation));
             }
+            Ok(None) => {}
+            Err(e) => log::warn!("updating Home summary: {e:#}"),
         }
     }
     fn seed(&mut self, speed: &ReadingSpeed) -> Result<()> {
         self.store.save_reading_speed(speed)
     }
     fn language(&mut self, detected: &DetectedLanguage) -> Result<()> {
-        let (mut state, generation) = self.take_state()?;
+        let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         state.language = Some(detected.clone());
-        self.store.save_book_record(&self.id, &state)?;
-        self.cached = Some((state, generation));
-        Ok(())
+        self.write(state, generation, lock)
     }
     fn seen(&mut self, seen: &crate::koreader::Seen) -> Result<()> {
-        let (mut state, generation) = self.take_state()?;
+        let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         state.koreader_seen = Some(seen.clone());
-        self.store.save_book_record(&self.id, &state)?;
-        self.cached = Some((state, generation));
-        Ok(())
+        self.write(state, generation, lock)
     }
     fn pdf_view(&mut self, view: &PdfView) -> Result<()> {
-        let (mut state, generation) = self.take_state()?;
+        let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         state.pdf = Some(view.clone());
-        self.store.save_book_record(&self.id, &state)?;
-        self.cached = Some((state, generation));
-        Ok(())
+        self.write(state, generation, lock)
     }
     fn status(&mut self, status: Status) -> Result<()> {
-        let (mut state, generation) = self.take_state()?;
+        let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         let old = state.clone();
         let changed = match status {
             Status::Finished(at) => state.mark_finished(true, at),
@@ -183,25 +200,30 @@ impl Backend for StoreBackend {
                 start
             }
         };
-        if changed {
-            // Home and Library show the new label on return.
-            self.store.save_book_position(&self.id, &state, true)?;
-            if let Some(finish) = Finish::between(&self.id, &old, &state, self.stats.zone()) {
-                self.store.record_finished(&[(finish, self.stats.title().cloned())]);
-            }
+        if !changed {
+            drop(lock);
+            self.cached = Some((state, generation));
+            return Ok(());
         }
-        self.cached = Some((state, generation));
+        let finish = Finish::between(&self.id, &old, &state, self.stats.zone());
+        self.write(state, generation, lock)?;
+        // Home and Library show the new label on return.
+        if let Some((state, _)) = &self.cached {
+            self.store.sync_home(&self.id, state);
+        }
+        if let Some(finish) = finish {
+            self.store.record_finished(&[(finish, self.stats.title().cloned())]);
+        }
         Ok(())
     }
     fn stats(&mut self, sittings: &[Sitting]) -> Result<()> {
         self.stats.write_sessions(sittings)?;
-        let (mut state, generation) = self.take_state()?;
+        let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         let mut stats = state.stats.take().unwrap_or_default();
         self.stats.apply(sittings, &mut stats);
         state.stats = Some(stats);
-        self.store.save_book_record(&self.id, &state)?;
+        self.write(state, generation, lock)?;
         self.stats.state_saved(sittings);
-        self.cached = Some((state, generation));
         Ok(())
     }
     fn title(&mut self, title: Title) {
@@ -770,9 +792,18 @@ mod tests {
             1000,
             "routine page turn must not rewrite home.json"
         );
-        // Flush (close/sleep/exit) brings home.json up to date.
+        // Flush (close/sleep/exit) brings home.json up to date, even after
+        // a write about another book that doesn't update Home (an import).
+        store.save_books(&[("other".into(), BookState::default())], &mut |_, _| {});
         writer.flush()?;
         assert_eq!(store.home_summary().unwrap().resume().unwrap().status.progress, 2000);
+        // A delete (from the web app) under an open book isn't undone by its
+        // later saves.
+        store.remove_book(&book.id)?;
+        writer.save(turn(3, 3000, 102))?;
+        writer.save_language(DetectedLanguage { code: "fr".into(), reliable: true, version: 1 });
+        writer.flush()?;
+        assert!(!store.has_book_state(&book.id));
         Ok(())
     }
 }

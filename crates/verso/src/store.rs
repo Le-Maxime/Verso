@@ -277,14 +277,26 @@ impl Store {
         let inner = self.library_worker.lock().unwrap_or_else(|e| e.into_inner()).upgrade()?;
         Some(crate::library::worker::Worker::from_inner(inner))
     }
+    /// The defaults while `settings.json` can't be read (see `read_settings`);
+    /// they aren't cached, so the next call reads it again.
     pub fn settings(&self) -> Settings {
+        self.settings_to_edit().unwrap_or_else(|e| {
+            static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                log::error!("reading settings, using the defaults: {e:#}");
+            }
+            normalize_settings(Settings::default())
+        })
+    }
+    /// The settings to change and save, or why they can't be read.
+    fn settings_to_edit(&self) -> Result<Settings> {
         let mut slot = self.settings_cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(cached) = slot.as_ref() {
-            return cached.clone();
+            return Ok(cached.clone());
         }
-        let s = normalize_settings(read_settings(&self.root.join("settings.json")));
+        let s = normalize_settings(read_settings(&self.root.join("settings.json"))?);
         *slot = Some(s.clone());
-        s
+        Ok(s)
     }
     /// Overwrites all settings. Tests only: elsewhere `update_settings`
     /// changes them, so concurrent edits of other fields aren't lost.
@@ -308,7 +320,7 @@ impl Store {
     /// `(before, after)` `settings_saves` counters for this write.
     pub fn update_settings(&self, edit: impl FnOnce(&mut Settings)) -> Result<(u64, u64)> {
         let _guard = self.settings_write.lock().unwrap_or_else(|e| e.into_inner());
-        let mut settings = self.settings();
+        let mut settings = self.settings_to_edit()?;
         edit(&mut settings);
         self.write_settings_locked(&settings)
     }
@@ -343,34 +355,38 @@ impl Store {
     }
     /// A book's state to change and save again (see `read_to_edit`).
     pub(crate) fn book_to_edit(&self, id: &str) -> Result<BookState> {
-        Ok(read_to_edit(&self.book_path(id))?.unwrap_or_default())
+        Ok(self.book_state_to_edit(id)?.unwrap_or_default())
+    }
+    /// Like `book_to_edit`, but None when the book has no record.
+    pub(crate) fn book_state_to_edit(&self, id: &str) -> Result<Option<BookState>> {
+        read_to_edit(&self.book_path(id))
     }
     /// Changes whenever an external caller writes or removes a book record.
     pub(crate) fn book_saves(&self) -> u64 {
         self.book_saves.load(std::sync::atomic::Ordering::Acquire)
     }
+    /// Writes `books/<id>.json` and updates Home (an external write: the
+    /// position writer re-reads the record before its next save).
     pub fn save_book(&self, id: &str, s: &BookState) -> Result<()> {
-        let result = self.save_book_position(id, s, true);
-        if result.is_ok() {
-            self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
-        }
-        result
+        let lock = self.lock_books();
+        self.write_book(&lock, id, s)?;
+        self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
+        drop(lock);
+        self.sync_home(id, s);
+        Ok(())
     }
-    /// Writes authoritative `books/<id>.json`, optionally updating derived
-    /// `home.json` and `opened.json`. Routine page turns pass `update_home =
-    /// false` and sync Home on open and flush instead.
-    pub(crate) fn save_book_position(&self, id: &str, s: &BookState, update_home: bool) -> Result<()> {
-        let started = std::time::Instant::now();
-        let result = atomic(&self.book_path(id), s);
-        log::debug!("position write: {:?}, ok={}", started.elapsed(), result.is_ok());
-        if result.is_ok() && update_home {
-            self.sync_home(id, s);
-        }
-        result
+    /// Holds off every other write of a book record. They share `<path>.tmp`,
+    /// and the position writer checks `book_saves` and writes its cached
+    /// state under it, so an external save can't land in between and be lost.
+    /// External writers bump `book_saves` before letting go. A static, like
+    /// Home's lock, so independent `Store` handles are covered too.
+    pub(crate) fn lock_books(&self) -> BookWrite {
+        static BOOK_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        BookWrite { _guard: BOOK_WRITE.lock().unwrap_or_else(|e| e.into_inner()) }
     }
-    /// Writes `books/<id>.json` without updating derived Home caches or
-    /// emitting a position-turn timing log (for metadata like detected language).
-    pub(crate) fn save_book_record(&self, id: &str, s: &BookState) -> Result<()> {
+    /// Writes authoritative `books/<id>.json` under `lock_books`. Derived
+    /// Home caches are the caller's (`sync_home`, after letting go).
+    pub(crate) fn write_book(&self, _lock: &BookWrite, id: &str, s: &BookState) -> Result<()> {
         atomic(&self.book_path(id), s)
     }
     /// Updates derived `home.json` and `opened.json` for a book whose state is
@@ -397,6 +413,7 @@ impl Store {
         let mut finishes = Vec::new();
         let mut error = None;
         let now = crate::update::unix_now();
+        let lock = self.lock_books();
         for id in ids {
             let mut state = match self.book_to_edit(id) {
                 Ok(state) => state,
@@ -429,10 +446,11 @@ impl Store {
         }
         changed.truncate(written);
         finishes.truncate(written);
-        self.record_finished(&finishes.into_iter().flatten().collect::<Vec<_>>());
         if !changed.is_empty() {
             self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         }
+        drop(lock);
+        self.record_finished(&finishes.into_iter().flatten().collect::<Vec<_>>());
         if let Err(e) = self.update_shown_after_saves(&changed) {
             log::warn!("updating Home summary: {e:#}");
         }
@@ -463,6 +481,7 @@ impl Store {
                 }
             }
         }
+        let lock = self.lock_books();
         let (written, error) = atomic_batch_with_progress(&self.root.join("books"), &files, progress);
         let error = error.map(|(index, e)| match index.and_then(|i| states.get(i)) {
             Some((id, _)) => e.context(format!("saving the reading state of {id}")),
@@ -472,6 +491,7 @@ impl Store {
             self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
             self.bulk_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         }
+        drop(lock);
         (written, error)
     }
     /// Records finished changes in the statistics. Best effort: the
@@ -514,6 +534,7 @@ impl Store {
         if frozen(&self.book_path(id)) {
             return Ok(());
         }
+        let _lock = self.lock_books();
         match std::fs::remove_file(self.book_path(id)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => {
@@ -740,6 +761,10 @@ impl Store {
         self.root.join("books").join(format!("{id}.json"))
     }
 }
+/// Proof that `Store::lock_books` is held.
+pub(crate) struct BookWrite {
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
 /// Sleep picture folders beside a data folder, as on the Kindle
 /// (`verso/data` → `verso/sleep`, `verso/cache/sleep`).
 fn beside(root: &Path) -> (PathBuf, PathBuf) {
@@ -900,7 +925,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn edits_set_aside_an_invalid_book_record_and_stop_at_an_unreadable_one() -> Result<()> {
+    fn edits_set_aside_invalid_records_and_stop_at_unreadable_ones() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let store = Store::at(dir.path().to_path_buf());
         std::fs::create_dir_all(dir.path().join("books"))?;
@@ -911,6 +936,17 @@ mod tests {
         // Not a passing failure to read as a new book, and overwrite.
         std::fs::create_dir(dir.path().join("books/locked.json"))?;
         assert!(store.book_to_edit("locked").is_err());
+        // Settings too: an unreadable file shows the defaults and isn't
+        // overwritten by them; an invalid one is set aside.
+        std::fs::create_dir(dir.path().join("settings.json"))?;
+        assert_eq!(store.settings().page_flash, Settings::default().page_flash);
+        assert!(store.update_settings(|s| s.page_flash = 3).is_err());
+        assert!(dir.path().join("settings.json").is_dir());
+        std::fs::remove_dir(dir.path().join("settings.json"))?;
+        std::fs::write(dir.path().join("settings.json"), "[1]")?;
+        store.update_settings(|s| s.page_flash = 3)?;
+        assert_eq!(std::fs::read(dir.path().join("settings.json.bad"))?, b"[1]");
+        assert_eq!(store.settings().page_flash, 3);
         Ok(())
     }
     #[test]

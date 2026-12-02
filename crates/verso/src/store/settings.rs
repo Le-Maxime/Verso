@@ -1,6 +1,6 @@
 //! `settings.json`: the user's settings, their defaults and the fixes
 //! applied when an older or hand-edited file is read.
-use super::{DarkPictures, DarkRefresh, Orientation, TapZones, TranslateProvider, read};
+use super::{DarkPictures, DarkRefresh, Orientation, TapZones, TranslateProvider, read_to_edit};
 use crate::document::{TextShaping, Typography};
 use crate::page_layout::PageLayout;
 use crate::screens::top_drawer::Tile;
@@ -350,9 +350,12 @@ pub(super) fn normalize_settings(mut s: Settings) -> Settings {
 
 /// Reads settings field by field when the whole file doesn't parse, so one
 /// invalid value (a typo in a hand-edited enum) resets only that setting.
-pub(super) fn read_settings(path: &Path) -> Settings {
-    let Some(serde_json::Value::Object(mut fields)) = read::<serde_json::Value>(path) else {
-        return Settings::default();
+/// A missing file is the defaults, and so is one that isn't a JSON object,
+/// set aside as `settings.json.bad`. One that can't be read is an error, so
+/// the next save doesn't write the defaults over it (`read_to_edit`).
+pub(super) fn read_settings(path: &Path) -> anyhow::Result<Settings> {
+    let Some(mut fields) = read_to_edit::<serde_json::Map<String, serde_json::Value>>(path)? else {
+        return Ok(Settings::default());
     };
     let legacy = LegacyDarkVariant::find(&fields);
     let mut settings = match serde_json::from_value::<Settings>(serde_json::Value::Object(fields.clone())) {
@@ -373,7 +376,7 @@ pub(super) fn read_settings(path: &Path) -> Settings {
     if let Some(legacy) = legacy {
         legacy.migrate(&mut settings);
     }
-    settings
+    Ok(settings)
 }
 
 /// The five-way dark refresh picker that the `dark_*` settings replaced,
@@ -495,7 +498,7 @@ mod tests {
             &path,
             r#"{"series_badges":"yes","page_flash":7,"developer":true,"library_view":"shelf","library_progress_style":"wavy"}"#,
         )?;
-        let s = read_settings(&path);
+        let s = read_settings(&path).unwrap();
         assert_eq!(s.series_badges, Settings::default().series_badges);
         assert_eq!(s.library_view, LibraryView::Tiles);
         assert_eq!(s.library_progress_style, ProgressStyle::Solid);
@@ -510,18 +513,18 @@ mod tests {
             ("landscape_flipped", Orientation::LandscapeFlipped),
         ] {
             std::fs::write(&path, format!(r#"{{"orientation":"{name}","page_flash":7}}"#))?;
-            assert_eq!(read_settings(&path).orientation, orientation);
+            assert_eq!(read_settings(&path).unwrap().orientation, orientation);
             assert_eq!(serde_json::to_value(orientation)?, name);
         }
         std::fs::write(&path, r#"{"orientation":"sideways","page_flash":7}"#)?;
-        let s = read_settings(&path);
+        let s = read_settings(&path).unwrap();
         assert_eq!((s.orientation, s.page_flash), (Orientation::Portrait, 7));
         // A removed setting (the motion probe's log_motion) is ignored.
         std::fs::write(&path, r#"{"log_motion":true,"auto_rotate":true,"page_flash":7}"#)?;
-        let s = read_settings(&path);
+        let s = read_settings(&path).unwrap();
         assert_eq!((s.auto_rotate, s.page_flash), (true, 7));
         std::fs::write(&path, "not json")?;
-        assert_eq!(read_settings(&path).page_flash, DEFAULT_PAGE_FLASH);
+        assert_eq!(read_settings(&path).unwrap().page_flash, DEFAULT_PAGE_FLASH);
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
@@ -535,7 +538,7 @@ mod tests {
             // An invalid neighbour takes the field-by-field path, which migrates too.
             for extra in ["", r#","series_badges":"nope""#] {
                 std::fs::write(&path, format!(r#"{{"dark_variant":"{old}","page_flash":6{extra}}}"#))?;
-                let s = read_settings(&path);
+                let s = read_settings(&path).unwrap();
                 assert_eq!((s.dark_full_updates, s.page_flash), (full_updates, 6), "{old}");
                 assert_eq!(
                     (s.dark_pictures, s.dark_page_flash, s.dark_chapter_flash),
@@ -547,16 +550,16 @@ mod tests {
         }
         // Any new field means the old key is stale.
         std::fs::write(&path, r#"{"dark_variant":"c","dark_pictures":"full"}"#)?;
-        let s = read_settings(&path);
+        let s = read_settings(&path).unwrap();
         assert_eq!((s.dark_full_updates, s.dark_pictures), (false, DarkPictures::Full));
         for newer in [r#""dark_page_flash":null"#, r#""dark_rendering":"driver_night""#] {
             std::fs::write(&path, format!(r#"{{"dark_variant":"b",{newer}}}"#))?;
-            assert!(!read_settings(&path).dark_full_updates, "{newer}");
+            assert!(!read_settings(&path).unwrap().dark_full_updates, "{newer}");
         }
         // A file from the builds with a Rendering row loads whole, and the
         // next write drops the row's value.
         std::fs::write(&path, r#"{"dark_rendering":"reagl","dark_full_updates":true,"page_flash":5}"#)?;
-        let s = read_settings(&path);
+        let s = read_settings(&path).unwrap();
         assert_eq!((s.dark_full_updates, s.page_flash), (true, 5));
         assert!(!serde_json::to_string(&s)?.contains("dark_rendering"));
         // The new fields round trip.
@@ -568,8 +571,8 @@ mod tests {
             ..Settings::default()
         };
         std::fs::write(&path, serde_json::to_vec(&s)?)?;
-        assert_eq!(read_settings(&path).dark_refresh(), s.dark_refresh());
-        assert_eq!(read_settings(&path).dark_page_flash, Some(12));
+        assert_eq!(read_settings(&path).unwrap().dark_refresh(), s.dark_refresh());
+        assert_eq!(read_settings(&path).unwrap().dark_page_flash, Some(12));
         Ok(())
     }
     #[test]
