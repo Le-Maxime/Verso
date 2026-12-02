@@ -18,6 +18,8 @@ env_logger = { version = "0.11.11", default-features = false, features = ["auto-
 fbink-sys = { path = "../fbink-sys", optional = true }
 verso-mdns = { path = "../verso-mdns" }
 verso-wordforms = { path = "../verso-wordforms", default-features = false }
+# The dictionary index, shared with the pack builder.
+verso-dict = { path = "../verso-dict" }
 libc = "0.2.191"
 log = "0.4.35"
 resvg = { version = "0.49.0", default-features = false }

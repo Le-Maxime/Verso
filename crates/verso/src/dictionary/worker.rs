@@ -389,7 +389,7 @@ impl Inner {
         // Generated on the first miss, once per query, so a pack opens only
         // when a dictionary lacks the exact word.
         let mut forms: Option<Option<forms::Candidates>> = None;
-        if super::index::query_fits(query) {
+        if verso_dict::query_fits(query) {
             for id in ids {
                 if !progress() {
                     return;
@@ -613,7 +613,7 @@ impl Inner {
             .catalog
             .dictionaries
             .iter()
-            .filter(|d| d.error.is_none() && !super::index::Index::prepared(&d.path, &cache))
+            .filter(|d| d.error.is_none() && !verso_dict::Index::prepared(&d.path, &cache))
             .map(|d| d.id.clone())
             .collect();
         let missing = self

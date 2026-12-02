@@ -2620,12 +2620,25 @@ dependencies = [
  "unicode-script",
  "unicode-segmentation",
  "ureq",
+ "verso-dict",
  "verso-mdns",
  "verso-update",
  "verso-wordforms",
  "whatlang",
  "winit",
  "zip",
+]
+
+[[package]]
+name = "verso-dict"
+version = "0.1.0-beta.20"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "log",
+ "sha2",
+ "tempfile",
+ "verso-wordforms",
 ]
 
 [[package]]

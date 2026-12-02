@@ -1,0 +1,18 @@
+[package]
+name = "verso-dict"
+description = "Verso's StarDict index: the disk index the app reads, .ifo metadata, and adopting prebuilt indexes from dictionary packs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow = "1.0.104"
+flate2 = "1.1"
+log = "0.4.35"
+sha2 = "0.10"
+# `fold`, the key shared with word-form packs.
+verso-wordforms = { path = "../verso-wordforms", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"

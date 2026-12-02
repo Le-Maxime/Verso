@@ -29,6 +29,7 @@ don't link paths inside it from public files.
 | `crates/crengine-sys` | Builds and binds crengine; `CRENGINE_FIXES` in `build.rs` patches a copy |
 | `crates/fbink-sys`, `crates/hunspell-sys` | FBInk bindings; Hunspell with a safe stemming wrapper |
 | `crates/verso-update` | Release manifests, signatures, the `verso-release` packaging tool |
+| `crates/verso-dict` | The dictionary index format and prebuilt index adoption |
 | `crates/verso-wordforms`, `crates/verso-mdns` | Word-form packs (`vwf-build`); the mDNS responder |
 | `third_party/` | Git submodules. Never edit; fix at build time instead |
 | `dist/` | Launcher (`verso.sh`), KUAL entry, release components |

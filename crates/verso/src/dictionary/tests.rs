@@ -273,7 +273,7 @@ fn malformed_records_report_source_record_offset_and_cause_without_a_cache() -> 
 
 #[test]
 fn dictionary_keys_ignore_yo_and_stress_marks_but_keep_other_letters() {
-    use super::index::fold;
+    use verso_dict::fold;
     for (a, b) in [
         ("ещё", "еще"),
         ("Ёж", "еж"),

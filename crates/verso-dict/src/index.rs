@@ -1,7 +1,13 @@
 //! Disk hash index of Unicode-folded keys. Bounded build buffers, no
 //! resident word list, and a single open index. The source ordinal map lets
 //! synonyms point to the original entry even when offsets are 64 bit.
-use super::{Info, basename, companion, sibling};
+//!
+//! The file starts with a 64-byte signature slot. A cache holds the hex
+//! fingerprint of the dictionary files it was built from (paths, sizes and
+//! modification times), checked on every open. A pack's prebuilt index holds
+//! [`INDEX_FORMAT`] there instead, and [`adopt`] swaps in the fingerprint once
+//! the pack's files are in place.
+use crate::stardict::{Info, basename, companion, sibling};
 use anyhow::{Context, Result, ensure};
 use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
@@ -27,9 +33,12 @@ const INLINE_READ: usize = 256;
 /// instead of writing `.refs` and doing random reads on `.tmp`.
 const MAX_SLAB_WORDS: usize = 500_000;
 const MAX_SLAB_WORD_BYTES: usize = 16 * 1024 * 1024;
-/// Part of the cache fingerprint: bump it whenever `fold` (in verso-wordforms)
-/// changes, so every cached index rebuilds once with the new keys.
-const KEY_VERSION: &[u8] = b"key-v2";
+/// The index layout and key folding, as one number: prebuilt indexes carry
+/// it and the dictionary catalog lists it per pack. Bump it whenever the
+/// layout or `fold` (in verso-wordforms) changes: every cached index then
+/// rebuilds once, and packs built for another format install without their
+/// index, which the device builds.
+pub const INDEX_FORMAT: u32 = 2;
 /// A lookup that walks more records than this in one bucket is refused: a
 /// sound index holds a handful, so only crafted collisions get this long.
 const MAX_CHAIN: usize = 20_000;
@@ -282,8 +291,9 @@ fn cache_location(path: &Path, cache: &Path) -> Result<(PathBuf, String)> {
     let (dict, _) = companion(&base, "dict", "dict.dz")?;
     let syn = sibling(&base, "syn");
     let mut signature = Sha256::new();
-    signature.update(b"verso-stardict-index-v2");
-    signature.update(KEY_VERSION);
+    // Format 2 hashes as the layout and key versions did before
+    // INDEX_FORMAT ("v2", "key-v2"), so those caches stay valid.
+    signature.update(format!("verso-stardict-index-v2key-v{INDEX_FORMAT}"));
     // `path` is the metadata actually read (`.ifo` or `.ifo.gz`), so
     // switching or replacing either variant changes the signature.
     for source in [path, &idx, &dict, &syn] {
@@ -309,7 +319,7 @@ fn cache_location(path: &Path, cache: &Path) -> Result<(PathBuf, String)> {
 }
 /// Removes the cached index file for the dictionary whose `.ifo` or `.ifo.gz`
 /// is `path`. A missing cache file is ignored.
-pub(crate) fn remove_cache(path: &Path, cache: &Path) {
+pub fn remove_cache(path: &Path, cache: &Path) {
     let Some(base) = basename(path) else { return };
     let name = format!("{:x}", Sha256::digest(sibling(&base, "ifo").as_os_str().as_encoded_bytes()));
     let dest = cache.join(format!("{name}.index"));
@@ -354,6 +364,75 @@ fn cached(dest: &Path, fingerprint: &str) -> Result<Option<File>> {
     file.read_exact(&mut signature)?;
     Ok((signature == fingerprint.as_bytes()).then_some(file))
 }
+/// The signature slot of a prebuilt index: its format where a cache has its
+/// fingerprint. Not hex, so it never passes for a fingerprint.
+fn prebuilt_tag() -> [u8; SIGNATURE as usize] {
+    let mut tag = [b' '; SIGNATURE as usize];
+    let text = format!("verso-prebuilt-index-format-{INDEX_FORMAT}");
+    tag[..text.len()].copy_from_slice(text.as_bytes());
+    tag
+}
+/// Builds the index a pack ships for the dictionary whose `.ifo` is `path`,
+/// at `out`: the file the device would build, with [`INDEX_FORMAT`] in place
+/// of the fingerprint. `data_len` is the uncompressed definitions length.
+pub fn build_prebuilt(path: &Path, info: &Info, data_len: u64, out: &Path) -> Result<()> {
+    Index::build(path, out, &prebuilt_tag(), info, data_len, &|| true, MAX_SLAB_WORDS, MAX_SLAB_WORD_BYTES)
+}
+/// Adopts `prebuilt`, a pack's index for the dictionary whose `.ifo` or
+/// `.ifo.gz` is `path`: stamps it with the fingerprint this device computes
+/// and moves it into `cache` in one rename, so the first lookup builds
+/// nothing. Call it once the dictionary files are in their final place: the
+/// fingerprint covers their paths, sizes and modification times, all set by
+/// unpacking, so a later change to any of them invalidates the index like any
+/// cache.
+///
+/// `Ok(false)` leaves `prebuilt` where it is when it was built for another
+/// format or doesn't fit the `.ifo`; the device builds the index on first use.
+pub fn adopt(prebuilt: &Path, path: &Path, cache: &Path) -> Result<bool> {
+    let info = Info::read(path)?;
+    let mut file = File::options().read(true).write(true).open(prebuilt)?;
+    let mut tag = [0; SIGNATURE as usize];
+    if file.metadata()?.len() < header_len(bucket_count(&info)) {
+        log::warn!("prebuilt index {} is shorter than its header; building instead", prebuilt.display());
+        return Ok(false);
+    }
+    file.read_exact(&mut tag)?;
+    if tag != prebuilt_tag() {
+        log::info!(
+            "prebuilt index {} is not format {INDEX_FORMAT} ({:?}); building instead",
+            prebuilt.display(),
+            String::from_utf8_lossy(&tag).trim_end()
+        );
+        return Ok(false);
+    }
+    fs::create_dir_all(cache)?;
+    let (dest, fingerprint) = cache_location(path, cache)?;
+    // Stamped before the move, so the cache never holds an unstamped file.
+    file.write_all_at(fingerprint.as_bytes(), 0)?;
+    file.sync_all()?;
+    drop(file);
+    match fs::rename(prebuilt, &dest) {
+        Ok(()) => Ok(true),
+        // The cache on another filesystem: copy under a build name the sweep
+        // knows, then rename.
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            let build_id = BUILD_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let temp = dest.with_extension(format!("{}-{build_id}.tmp", std::process::id()));
+            let result = (|| {
+                fs::copy(prebuilt, &temp)?;
+                File::open(&temp)?.sync_all()?;
+                fs::rename(&temp, &dest)
+            })();
+            if result.is_err() {
+                let _ = fs::remove_file(&temp);
+            }
+            result?;
+            let _ = fs::remove_file(prebuilt);
+            Ok(true)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
 impl Index {
     /// Whether a valid cache exists, without building one.
     pub fn prepared(path: &Path, cache: &Path) -> bool {
@@ -394,23 +473,43 @@ impl Index {
         fs::create_dir_all(cache)?;
         let (dest, fingerprint) = cache_location(path, cache)?;
         let buckets = bucket_count(info);
-        let header = header_len(buckets);
         if let Some(file) = cached(&dest, &fingerprint)? {
             let len = file.metadata()?.len();
             // A cut-off file with the right signature is rebuilt.
-            if len >= header {
+            if len >= header_len(buckets) {
                 return Ok(Self { file, len, buckets });
             }
         }
-        let base = basename(path).context("Not a StarDict .ifo or .ifo.gz file")?;
-        let (idx, compressed) = companion(&base, "idx", "idx.gz")?;
-        let syn = sibling(&base, "syn");
         // Only a build reads the definitions file, to bound each record.
         let data_len = data_len()?;
         preparing();
+        sweep_stale_builds(cache);
+        Self::build(path, &dest, fingerprint.as_bytes(), info, data_len, current, max_slab_words, max_slab_word_bytes)?;
+        let file = File::open(&dest)?;
+        let len = file.metadata()?.len();
+        Ok(Self { file, len, buckets })
+    }
+    /// Builds the index for `path` at `dest` with `signature` in its slot,
+    /// through a temp file beside `dest`.
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        path: &Path,
+        dest: &Path,
+        signature: &[u8],
+        info: &Info,
+        data_len: u64,
+        current: &impl Fn() -> bool,
+        max_slab_words: usize,
+        max_slab_word_bytes: usize,
+    ) -> Result<()> {
+        debug_assert_eq!(signature.len(), SIGNATURE as usize);
+        let buckets = bucket_count(info);
+        let header = header_len(buckets);
+        let base = basename(path).context("Not a StarDict .ifo or .ifo.gz file")?;
+        let (idx, compressed) = companion(&base, "idx", "idx.gz")?;
+        let syn = sibling(&base, "syn");
         let started = std::time::Instant::now();
         log::debug!("dictionary index build started: {}", path.display());
-        sweep_stale_builds(cache);
         let build_id = BUILD_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let suffix = format!("{}-{build_id}", std::process::id());
         let temp = dest.with_extension(format!("{suffix}.tmp"));
@@ -419,7 +518,7 @@ impl Index {
         let mut created_refs = false;
         let result = (|| {
             let mut out = BufWriter::with_capacity(65536, File::create(&temp)?);
-            out.write_all(fingerprint.as_bytes())?;
+            out.write_all(signature)?;
             let zeros = [0u8; 4096];
             let mut remaining = (header - SIGNATURE) as usize;
             while remaining > 0 {
@@ -527,10 +626,8 @@ impl Index {
             }
             out.flush()?;
             out.get_ref().sync_all()?;
-            fs::rename(&temp, &dest)?;
-            let file = File::open(&dest)?;
-            let len = file.metadata()?.len();
-            Ok(Self { file, len, buckets })
+            fs::rename(&temp, dest)?;
+            Ok(())
         })();
         if result.is_err() {
             let _ = fs::remove_file(&temp);
@@ -609,7 +706,14 @@ mod tests {
             idx.extend_from_slice(&(def.len() as u32).to_be_bytes());
             data.extend_from_slice(def.as_bytes());
         }
-        fs::write(&ifo_path, b"StarDict's dict ifo file\nversion=3.0.0\n").unwrap();
+        let ifo = format!(
+            "StarDict's dict ifo file\nversion=3.0.0\nbookname=Test\nwordcount={}\nsynwordcount={}\nidxfilesize={}\nidxoffsetbits={}\nsametypesequence=m\n",
+            words.len(),
+            syns.len(),
+            idx.len(),
+            if wide { 64 } else { 32 }
+        );
+        fs::write(&ifo_path, ifo).unwrap();
         fs::write(base.with_extension("idx"), &idx).unwrap();
         fs::write(base.with_extension("dict"), &data).unwrap();
         if !syns.is_empty() {
@@ -630,6 +734,75 @@ mod tests {
             types: "m".into(),
         };
         (ifo_path, info, data.len() as u64)
+    }
+
+    /// A dictionary with synonyms and its pack's prebuilt index.
+    fn pack(dir: &Path) -> (PathBuf, Info, u64, PathBuf) {
+        let words = [("Apple", "A fruit."), ("Apple", "A tree."), ("café", "Coffee."), ("Ёж", "Hedgehog.")];
+        let (ifo, info, data_len) = write_fixture(dir, &words, &[("fruit", 0), ("ежик", 3)], false);
+        let prebuilt = dir.join("prebuilt.index");
+        build_prebuilt(&ifo, &info, data_len, &prebuilt).unwrap();
+        (ifo, info, data_len, prebuilt)
+    }
+    /// The opened index, and whether it was built rather than found valid.
+    fn open_counting(ifo: &Path, cache: &Path, info: &Info, data_len: u64) -> (Index, bool) {
+        let built = std::cell::Cell::new(false);
+        let index = Index::open(ifo, cache, info, || Ok(data_len), &|| true, &|| built.set(true)).unwrap();
+        (index, built.get())
+    }
+    const QUERIES: [&str; 6] = ["apple", "Apple", "fruit", "cafe\u{301}", "ежик", "missing"];
+
+    #[test]
+    fn an_adopted_index_answers_like_a_device_build_without_building() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ifo, info, data_len, prebuilt) = pack(dir.path());
+        let cache = dir.path().join("cache");
+        assert!(adopt(&prebuilt, &ifo, &cache).unwrap());
+        assert!(!prebuilt.exists() && Index::prepared(&ifo, &cache));
+        let (mut adopted, built) = open_counting(&ifo, &cache, &info, data_len);
+        assert!(!built);
+
+        let device_cache = dir.path().join("device");
+        let (mut device, built) = open_counting(&ifo, &device_cache, &info, data_len);
+        assert!(built);
+        let (adopted_file, _) = cache_location(&ifo, &cache).unwrap();
+        let (device_file, _) = cache_location(&ifo, &device_cache).unwrap();
+        assert_eq!(
+            fs::read(adopted_file).unwrap(),
+            fs::read(device_file).unwrap(),
+            "the same file, fingerprint and all"
+        );
+        for query in QUERIES {
+            assert_eq!(adopted.find(query, &|| true).unwrap(), device.find(query, &|| true).unwrap(), "{query}");
+        }
+    }
+
+    #[test]
+    fn a_prebuilt_index_of_another_format_is_ignored_and_rebuilt() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ifo, info, data_len, prebuilt) = pack(dir.path());
+        let mut bytes = fs::read(&prebuilt).unwrap();
+        let other = format!("verso-prebuilt-index-format-{}", INDEX_FORMAT + 1);
+        bytes[..other.len()].copy_from_slice(other.as_bytes());
+        fs::write(&prebuilt, bytes).unwrap();
+        let cache = dir.path().join("cache");
+        assert!(!adopt(&prebuilt, &ifo, &cache).unwrap());
+        assert!(prebuilt.exists() && !Index::prepared(&ifo, &cache));
+        let (mut index, built) = open_counting(&ifo, &cache, &info, data_len);
+        assert!(built);
+        assert_eq!(index.find("fruit", &|| true).unwrap(), [("Apple".into(), 0, 8)]);
+    }
+
+    #[test]
+    fn a_dictionary_file_changed_after_adoption_invalidates_the_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ifo, info, data_len, prebuilt) = pack(dir.path());
+        let cache = dir.path().join("cache");
+        assert!(adopt(&prebuilt, &ifo, &cache).unwrap());
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        File::options().write(true).open(ifo.with_extension("dict")).unwrap().set_modified(later).unwrap();
+        assert!(!Index::prepared(&ifo, &cache));
+        assert!(open_counting(&ifo, &cache, &info, data_len).1);
     }
 
     #[test]
