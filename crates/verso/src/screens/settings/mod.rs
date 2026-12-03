@@ -255,7 +255,7 @@ impl PageId {
             Self::DarkMode => page!(dark_mode::DarkModePage::new(store)),
             Self::SleepScreen => page!(sleep::SleepPage::new(store)),
             Self::Translate => page!(translate::TranslatePage::new(t, screen, store, env.waker.clone())),
-            Self::LibraryFolders => Box::new(library::FoldersScreen::new(t, screen, store)),
+            Self::LibraryFolders => Box::new(library::FoldersScreen::new(t, screen, store, env.waker.clone())),
             Self::ProgressBars => page!(library::ProgressBarsPage::new(store)),
             Self::TopDrawer => Box::new(drawer::DrawerScreen::new(t, screen, store)),
             Self::KeyboardLayouts => page!(reading::KeyboardLayoutsPage::new(store)),

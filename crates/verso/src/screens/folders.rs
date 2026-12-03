@@ -1,6 +1,6 @@
 //! Choosing a folder: browse subfolders from the user storage root and add
 //! the one on screen. What adding means (library or dictionary folders) is
-//! up to a [`FolderTarget`]; Settings lists and removes folders.
+//! up to a [`FolderTarget`]; Settings switches folders on and off.
 use std::path::{Path, PathBuf};
 
 use crate::geom::Rect;

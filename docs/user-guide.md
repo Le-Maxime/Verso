@@ -86,9 +86,11 @@ stats; the **Finished** sheet shows its reading time.
 
 Verso scans the folders setup found books in (`/mnt/us/documents` until a
 folder list is saved), recursively for `.epub`, `.pdf`, `.cbz`, `.cbt`, `.md`
-and `.markdown` files (ignoring dotfiles, `.sdr` folders and symlinks). Manage
-them in **Settings → Library → Library folders**; removing a folder hides its
-books without deleting files or reading progress.
+and `.markdown` files (ignoring dotfiles, `.sdr` folders and symlinks).
+**Settings → Library → Library folders** lists them and the folders found with
+books, each with its book count and a switch; switching one off hides its books
+without deleting files or reading progress. Books loose at the top of the
+Kindle, outside any folder, aren't shown; setup and Library folders say so.
 
 - **Ordering:** subfolders first, by name (empty ones shown), then books. The
   **Sort** button here and in Search offers **Title** (default), **Author**,

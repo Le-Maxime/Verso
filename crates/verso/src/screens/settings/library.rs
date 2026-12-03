@@ -2,18 +2,18 @@
 //! folder previews, series numbers and the KOReader import; the Progress
 //! bars page; and the Library folders screen, the one settings page that
 //! pages, since it's a list rather than settings.
-use std::path::PathBuf;
-
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
-use crate::screens::folders::{FolderPicker, display_folder};
+use crate::platform::Waker;
+use crate::screens::folder_choice::{FolderChoice, chosen_folders};
+use crate::screens::folders::FolderPicker;
 use crate::screens::koreader_import::{ImportSheet, Outcome};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::{FolderPreview, ProgressStyle, Settings, Store};
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK2, LINE, Theme};
+use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{Button, ButtonKind, IconButton, Pager, PagerEvent, TopBar};
+use crate::ui::widgets::{Button, ButtonKind, TopBar};
 
 use super::layout::CONTROL_MM;
 use super::model::{Page, Row, RowEvent, RowId, Section};
@@ -30,18 +30,7 @@ fn preview_note(preview: FolderPreview) -> &'static str {
     }
 }
 
-const FOLDERS_NOTE: &str = "Verso shows EPUB, PDF, comic and Markdown books from these folders and their subfolders.";
-
-/// The note under the folders: what they do, and what removing one does.
-fn folders_note(count: usize) -> String {
-    if Store::library_folders_overridden() {
-        "Set by VERSO_BOOKS for this session.".into()
-    } else if count == 1 {
-        format!("{FOLDERS_NOTE} Add another folder before removing this one.")
-    } else {
-        format!("{FOLDERS_NOTE} Removing a folder keeps its books and reading progress on the Kindle.")
-    }
-}
+const FOLDERS_NOTE: &str = "Verso shows EPUB, PDF, comic and Markdown books from the folders switched on here, and their subfolders. Switching one off keeps its books and reading progress on the Kindle.";
 
 pub(super) fn folders_summary(count: usize) -> String {
     match count {
@@ -62,44 +51,6 @@ pub(super) fn summary(s: &Settings, store: &Store) -> String {
         Some(previews.into()),
         s.series_badges.then(|| "series numbers".into()),
     ])
-}
-
-/// Removes folder `i` of `folders` and says so.
-fn remove_folder(store: &Store, mut folders: Vec<PathBuf>, i: usize, cx: &mut EventCx) {
-    let removed = folders.remove(i);
-    match store.save_library_folders(folders) {
-        Ok(()) => cx.toast(format!("Removed {}", display_folder(&removed)), None),
-        Err(e) => {
-            log::error!("saving library folders: {e:#}");
-            cx.toast("Couldn't save library folders", None);
-        }
-    }
-}
-
-/// The × beside each folder; a last folder stays.
-fn remove_buttons(t: &Theme, count: usize) -> Vec<IconButton> {
-    let editable = !Store::library_folders_overridden();
-    (0..count)
-        .map(|_| {
-            let mut b = IconButton::new(Icon::Close);
-            b.size = Some(t.icon_small);
-            b.enabled = editable && count > 1;
-            b
-        })
-        .collect()
-}
-
-/// A folder's row: its name, its × at the right (placed), a line below.
-fn draw_folder(cx: &mut DrawCx, row: Rect, folder: &std::path::Path, remove: &mut IconButton) {
-    let t = cx.theme;
-    remove.place(Rect::new(row.right() - t.target + t.mm(2.0), row.y, t.target, row.h));
-    cx.line(&display_folder(folder), t.body, Rect { w: row.w - t.target, ..row }, HAlign::Left);
-    remove.draw(cx);
-    cx.hline(row.bottom() - t.hairline / 2 - 1, row.x, row.right(), t.hairline, LINE);
-}
-
-fn folder_picker(cx: &EventCx, store: &Store) -> Action {
-    Action::Push(Box::new(FolderPicker::new(cx.theme, cx.screen, store.clone(), store.library_folders())))
 }
 
 pub(super) struct LibraryPage {
@@ -269,61 +220,39 @@ impl Page for ProgressBarsPage {
     }
 }
 
-/// Settings → Library → Library folders: every folder with its ×, a page
-/// at a time, then Add folder and the note.
+/// Settings → Library → Library folders: the folders as switches with their
+/// book counts, and the folders found with books to switch on
+/// ([`FolderChoice`]), a page at a time; then Add folder and the note.
 pub(super) struct FoldersScreen {
     top: TopBar,
     store: Store,
     content: Rect,
-    folders: Vec<PathBuf>,
-    removes: Vec<IconButton>,
-    pager: Pager,
+    choice: FolderChoice,
     add: Button,
     /// `Store::settings_saves` when the folders were read.
     settings_seen: u64,
 }
 
 impl FoldersScreen {
-    pub(super) fn new(t: &Theme, screen: Rect, store: Store) -> Self {
+    pub(super) fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
         let mut top = TopBar::new(PageId::LibraryFolders.title(), true);
         top.show_battery = true;
         top.place(screen, t);
         let content = screen.split_top(t.top_bar).1.inset(t.margin);
-        let mut pager = Pager::new(1);
-        pager.place(Rect::new(content.x, content.bottom() - t.mm(11.0), content.w, t.mm(11.0)), t);
-        let mut this = Self {
+        let pager = Rect::new(content.x, content.bottom() - t.mm(11.0), content.w, t.mm(11.0));
+        // Add folder and the note go under the rows.
+        let below = t.mm(3.0) + t.mm(CONTROL_MM) + t.mm(2.0) + t.mm(14.0);
+        let rows = Rect::new(content.x, content.y, content.w, pager.y - below - content.y);
+        let mut choice = FolderChoice::new(t, store.clone(), waker, false);
+        choice.place(rows, pager, 0, t);
+        Self {
             top,
             settings_seen: store.settings_saves(),
             store,
             content,
-            folders: Vec::new(),
-            removes: Vec::new(),
-            pager,
+            choice,
             add: Button::new("Add folder", ButtonKind::Secondary).with_icon(Icon::Folder),
-        };
-        this.load(t);
-        this
-    }
-
-    fn load(&mut self, t: &Theme) {
-        self.settings_seen = self.store.settings_saves();
-        self.folders = self.store.library_folders();
-        self.removes = remove_buttons(t, self.folders.len());
-        self.add.enabled = !Store::library_folders_overridden();
-        let page = self.pager.page;
-        self.pager.set(page, self.folders.len().div_ceil(self.per_page(t)));
-    }
-
-    /// Rows that fit above the add button, the note and the pager.
-    fn per_page(&self, t: &Theme) -> usize {
-        let space = self.pager.rect().y - t.mm(24.0) - self.content.y;
-        (space / t.row).max(1) as usize
-    }
-
-    fn visible(&self, t: &Theme) -> std::ops::Range<usize> {
-        let per = self.per_page(t);
-        let start = (self.pager.page * per).min(self.folders.len());
-        start..(start + per).min(self.folders.len())
+        }
     }
 }
 
@@ -340,28 +269,24 @@ impl Screen for FoldersScreen {
         true
     }
 
-    /// The folder picker added one.
+    /// The folder picker may have added one: count again.
     fn on_return(&mut self, cx: &mut EventCx) {
-        self.load(cx.theme);
+        self.settings_seen = self.store.settings_saves();
+        self.choice.reload(cx.theme);
         cx.redraw();
     }
 
     fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
         self.top.draw(cx);
+        self.choice.draw(cx);
         let c = self.content;
-        let range = self.visible(t);
-        for (k, i) in range.clone().enumerate() {
-            let row = Rect::new(c.x, c.y + k as i32 * t.row, c.w, t.row);
-            draw_folder(cx, row, &self.folders[i], &mut self.removes[i]);
-        }
-        let y = c.y + range.len() as i32 * t.row + t.mm(3.0);
+        let y = self.choice.bottom(t) + t.mm(3.0);
         self.add.place(Rect::new(c.x, y, c.w, t.mm(CONTROL_MM)), t);
+        self.add.enabled = !Store::library_folders_overridden();
         self.add.draw(cx);
-        let note = folders_note(self.folders.len());
         let y = self.add.rect().bottom() + t.mm(2.0);
-        cx.paragraph(&note, t.small.gray(INK2), Rect::new(c.x, y, c.w, t.mm(14.0)), HAlign::Left);
-        self.pager.draw(cx);
+        cx.paragraph(FOLDERS_NOTE, t.small.gray(INK2), Rect::new(c.x, y, c.w, t.mm(14.0)), HAlign::Left);
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
@@ -369,29 +294,33 @@ impl Screen for FoldersScreen {
         if self.top.on_gesture(&g) {
             return Action::Pop;
         }
-        if let Some(PagerEvent::Changed(_)) = self.pager.on_gesture(&g) {
-            return Action::None;
-        }
-        if let Gesture::Swipe { dir, .. } = g
-            && self.pager.on_swipe(dir).is_some()
-        {
+        if self.choice.on_gesture(&g, cx) {
             return Action::None;
         }
         if self.add.on_gesture(&g) {
-            return folder_picker(cx, &self.store);
-        }
-        if let Some(i) = self.visible(cx.theme).find(|&i| self.removes[i].on_gesture(&g)) {
-            remove_folder(&self.store, self.folders.clone(), i, cx);
-            self.load(cx.theme);
+            let folders = self.choice.folders().to_vec();
+            return Action::Push(Box::new(FolderPicker::new(cx.theme, cx.screen, self.store.clone(), folders)));
         }
         Action::None
     }
 
+    /// Follows the walk, and folders changed elsewhere (not the switches'
+    /// own saves).
     fn on_background(&mut self, cx: &mut EventCx) {
-        if self.store.settings_saves() != self.settings_seen {
-            self.load(cx.theme);
+        if self.choice.on_background(cx) {
             cx.redraw();
         }
+        if self.store.settings_saves() != self.settings_seen {
+            self.settings_seen = self.store.settings_saves();
+            if chosen_folders(&self.store) != self.choice.folders() {
+                self.choice.reload(cx.theme);
+                cx.redraw();
+            }
+        }
+    }
+
+    fn busy(&self) -> bool {
+        self.choice.busy()
     }
 }
 
@@ -401,17 +330,17 @@ mod tests {
     use super::super::screen::tests::{draw, env, settle, tap};
     use super::*;
     use crate::ui::theme::PAPER;
+    use std::path::PathBuf;
 
     fn folders(store: &Store, names: &[&str]) {
         store.update_settings(|s| s.library_folders = Some(names.iter().map(PathBuf::from).collect())).unwrap();
     }
 
-    /// Library links to the Library folders screen with their count,
-    /// however many there are. There a folder is removed with its ×, a last
-    /// one stays, Add folder opens the picker, and many folders page above
-    /// the bottom margin.
+    /// Library links to the Library folders screen with their count. There
+    /// each folder is a switch and the last one stays on, Add folder opens
+    /// the picker, and many folders page above the bottom margin.
     #[test]
-    fn folders_are_linked_listed_removed_and_added() {
+    fn folders_are_linked_switched_and_added() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
         folders(&store, &["/a", "/b"]);
@@ -421,14 +350,21 @@ mod tests {
         assert_eq!(PageId::LibraryFolders.summary(&store), "2 folders");
         let link = page.control("folders");
         assert!(matches!(tap(&mut page, &t, screen, link).0, Action::Push(_)));
-        let mut s = FoldersScreen::new(&t, screen, store.clone());
+        let open = |store: &Store, t: &Theme, screen| {
+            let mut s = FoldersScreen::new(t, screen, store.clone(), Waker::new(|| {}));
+            settle(&mut s, t, screen);
+            s
+        };
+        let mut s = open(&store, &t, screen);
         draw(&mut s, &t, screen);
-        let remove = s.removes[0].rect();
-        let (_, toast) = tap(&mut s, &t, screen, remove);
-        assert_eq!(toast.as_deref(), Some("Removed /a"));
+        let first = s.choice.row_rect(0);
+        tap(&mut s, &t, screen, first);
         assert_eq!(store.library_folders(), [PathBuf::from("/b")]);
         draw(&mut s, &t, screen);
-        assert!(!s.removes[0].enabled, "the last folder stays");
+        let second = s.choice.row_rect(1);
+        let (_, toast) = tap(&mut s, &t, screen, second);
+        assert_eq!(toast.as_deref(), Some("Keep at least one folder"));
+        assert_eq!(store.library_folders(), [PathBuf::from("/b")]);
         let add = s.add.rect();
         let (Action::Push(picker), _) = tap(&mut s, &t, screen, add) else { panic!("Add folder opens the picker") };
         assert_eq!(picker.name(), "FolderPicker");
@@ -438,11 +374,12 @@ mod tests {
         assert_eq!(PageId::LibraryFolders.summary(&store), "12 folders");
         for (w, h, dpi) in crate::ui::fit::SCREENS {
             let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
-            let mut s = FoldersScreen::new(&t, screen, store.clone());
+            let mut s = open(&store, &t, screen);
             let canvas = draw(&mut s, &t, screen);
             let margin = &canvas.gray_data()[(s.content.bottom() * w) as usize..];
             assert!(margin.iter().all(|&g| g == PAPER), "{w}x{h}: the folders reach the bottom margin");
-            assert!(s.pager.pages > 1 && s.add.rect().bottom() < s.pager.rect().y, "{w}x{h}");
+            let pager = s.choice.pager();
+            assert!(pager.pages > 1 && s.add.rect().bottom() < pager.rect().y, "{w}x{h}");
         }
     }
 

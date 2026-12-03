@@ -12,6 +12,7 @@ pub mod downloads;
 #[cfg(test)]
 mod fit_tests;
 pub mod folders;
+pub mod folder_choice;
 pub mod footnote;
 pub mod gallery;
 pub mod get_dictionaries;

@@ -5,13 +5,15 @@
 //! it, counting each folder's books up to [`COUNT_CAP`]. It walks like the
 //! library scanner (no dot entries, `.sdr` folders or symlinks) and skips
 //! the Kindle's and the apps' own folders. [`Discovery`] runs it on its own
-//! thread; the page fills in as folders arrive.
+//! thread; the page fills in as folders arrive. Then it counts the books
+//! lying loose in the storage root ([`loose_books`]), which no top-level
+//! folder holds.
 use super::format::BookFormat;
 use crate::annotations::lua;
 use crate::platform::Waker;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 
 /// Counting stops here ("1,000+ books").
@@ -101,6 +103,21 @@ pub fn count_books(dir: &Path, cap: usize, cancelled: &dyn Fn() -> bool) -> usiz
     count
 }
 
+/// Supported books directly in `root`, outside any folder, at most `cap`.
+pub fn loose_books(root: &Path, cap: usize) -> usize {
+    let Ok(entries) = std::fs::read_dir(root) else { return 0 };
+    entries
+        .filter_map(Result::ok)
+        .filter(|e| {
+            let name = e.file_name();
+            !name.to_string_lossy().starts_with('.')
+                && e.file_type().is_ok_and(|t| t.is_file())
+                && BookFormat::is_book(Path::new(&name))
+        })
+        .take(cap)
+        .count()
+}
+
 /// The storage root's top-level folders worth walking, sorted by name.
 fn top_level(root: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
@@ -162,6 +179,7 @@ pub fn discover(sources: &Sources, cancelled: &dyn Fn() -> bool, mut send: impl 
 /// for the thread.
 pub struct Discovery {
     folders: Receiver<Folder>,
+    loose: Arc<AtomicUsize>,
     cancel: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -170,6 +188,8 @@ impl Discovery {
         let (tx, folders) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
+        let loose = Arc::new(AtomicUsize::new(0));
+        let loose_found = loose.clone();
         let thread = std::thread::Builder::new()
             .name("verso-discovery".into())
             .spawn(move || {
@@ -179,13 +199,20 @@ impl Discovery {
                     let _ = tx.send(folder);
                     waker.wake();
                 });
+                if let Some(root) = sources.root.as_deref().filter(|_| !cancelled()) {
+                    loose_found.store(loose_books(root, COUNT_CAP), Ordering::Relaxed);
+                }
                 log::info!("folder discovery took {:?}", started.elapsed());
                 // The end of the thread: the screen notices it finished.
                 waker.wake();
             })
             .map_err(|e| log::error!("starting folder discovery: {e}"))
             .ok();
-        Self { folders, cancel, thread }
+        Self { folders, loose, cancel, thread }
+    }
+    /// Books loose in the storage root, once [`finished`](Self::finished).
+    pub fn loose(&self) -> usize {
+        self.loose.load(Ordering::Relaxed)
     }
     /// Folders found since the last call.
     pub fn take(&self) -> Vec<Folder> {
@@ -247,6 +274,10 @@ mod tests {
             epubs(&root.join(skipped), 1)?;
         }
         std::fs::create_dir_all(root.join("Empty"))?;
+        // Loose in the root: a book, a hidden one, and a file that isn't one.
+        for name in ["Loose.epub", ".Hidden.epub", "notes.txt"] {
+            std::fs::write(root.join(name), b"")?;
+        }
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(root.join("Books"), root.join("Linked"))?;
@@ -265,6 +296,7 @@ mod tests {
                 ("Books".into(), 5, false, true),
             ]
         );
+        assert_eq!(loose_books(root, COUNT_CAP), 1);
         // VERSO_BOOKS: the fixed folders only.
         let sources = Sources { root: None, ..sources };
         assert_eq!(found(&sources).len(), 2);
