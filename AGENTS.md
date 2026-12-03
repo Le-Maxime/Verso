@@ -100,16 +100,26 @@ these safety invariants always hold:
 | How the parts fit: crates, layers, threads, data flow, file formats, cross-module rules | `docs/architecture.md` (about 400 lines) |
 | How one module works inside | Its `//!` doc comment |
 | Why code looks odd and must not be "fixed" | A comment at that code |
-| What the user sees and does | `docs/user-guide.md` (about 400 lines) |
+| What the user sees and does | `docs/user-guide.md` (no line budget; see below) |
 | Device facts | `docs/kindle-notes.md` (about 200 lines) |
 | Measurements, timings, verification results | The commit message; `notes/` if worth keeping |
 | History, rejected options, planning debate | `notes/` only |
 
-Test each line: would an agent make a mistake without it, and can't it find
-this out from the code in a minute? Otherwise leave it out. A change that would
-push a doc past its budget first cuts or merges something. When a plan is done,
-update the public docs for what the feature added or changed (within their
-budgets), and move the plan to `notes/archive/` (listed in its `README.md`).
+For the agent docs (`architecture.md`, `kindle-notes.md`), test each line:
+would an agent make a mistake without it, and can't it find this out from the
+code in a minute? Otherwise leave it out. A change that would push one past its
+budget first cuts or merges something.
+
+The user guide is for readers, not agents, so it has no line budget. It covers
+what users see and do, how to do it, defaults, and the limits they'll run into.
+It leaves out internals, history, notes about one release, and lists the screen
+already shows. Write full, plain sentences, one idea per sentence. To make
+room, cut a whole fact that doesn't earn its place; never shorten a sentence
+until it's hard to read. Test: would someone new to Verso understand it on the
+first read?
+
+When a plan is done, update the public docs for what the feature added or
+changed, and move the plan to `notes/archive/` (listed in its `README.md`).
 
 ## Tests
 
