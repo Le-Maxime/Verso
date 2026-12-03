@@ -1,0 +1,54 @@
+Verso 0.2.0 Beta, the first public release of Verso.
+
+## New
+- Settings → Library → Home can hide Recent books and Reading stats. With
+  Recent books hidden, Continue reading shows a much larger cover.
+- Contents opens folded to the top level for long books, with an arrow beside
+  each section to open it in place. The current entry is marked with a bar,
+  and the bottom bar shows the current page.
+- Book search no longer hides results: a hit under the search bar keeps it
+  clear of the text, and the bar's new fold button (or a swipe down) folds it
+  into the bottom bar, where you can still step through hits.
+- Settings → Reading → Keyboard layouts turns English, Русский and Dansk on or
+  off. English is the only one on by default, and the globe key only appears
+  when more than one is on.
+- Settings → Reading → Confirm before exiting asks before Verso closes. It is
+  off by default, so Exit now closes Verso at once.
+- Reading stats: the Calendar's day view can group sessions by book.
+- Large libraries: covers are kept in subfolders, so libraries of thousands
+  of books no longer run into storage folder limits. Existing covers are moved
+  once on the first start, not made again. WebP, GIF and very large covers
+  now show too.
+- KOReader dictionaries copied over USB with a .syn.dz file now work. EPUBs
+  with DRM are refused with a clear message instead of showing garbled text.
+- Setup and Settings → Library folders list every folder that holds books,
+  with a switch each, and say when books sit loose outside any folder. Setup
+  no longer adds the documents folder unless it holds books.
+- The Dictionaries screen separates sets, Get dictionaries and word forms,
+  and Settings → Updates & downloads → Downloads links to Get dictionaries.
+- Wi-Fi transfer protects the jailbreak's folders from changes in the Files
+  tab, and the page links to Verso's source code.
+- Verso now ships the license texts of the software and fonts it includes.
+
+## Fixed
+- Fixed the Wi-Fi transfer highlights download failing on some Kindles, and
+  several uploads at once being able to fill the Kindle's storage.
+- Wi-Fi transfer and the network name work on older Kindles whose firewall
+  lacks newer features.
+- If Verso is stopped while in dark mode, the Kindle's own screen comes back
+  in day mode.
+- Fixed stopping a dictionary download and then choosing another action for
+  the same pack running the stopped one instead.
+- Fixed a book deleted from Wi-Fi transfer right after opening it coming back.
+- Fixed the network name in Settings sometimes showing an old name after a
+  crash.
+- The message shown when an update can't finish is larger and easier to read.
+- Many smaller fixes to installing, uninstalling and updating Verso.
+
+## Known limitations
+- PDFs have no text selection, highlights or dictionary lookup yet.
+- Comics and manga read left to right only.
+- Arabic and Indic scripts need Settings → Advanced → Text shaping → Full to
+  shape correctly.
+- Wi-Fi transfer is plain HTTP on your local network, protected only by the
+  pairing code, so use it on networks you trust.
