@@ -17,7 +17,7 @@ import sim
 OUT = sim.out_dir('settings-pages', clean=True)
 
 PAGES = ['reading', 'display', 'library', 'dictionaries', 'wifi', 'updates', 'help', 'advanced',
-         'dark-mode', 'sleep-screen', 'translate', 'library-folders', 'top-drawer', 'keyboard-layouts']
+         'dark-mode', 'sleep-screen', 'translate', 'library-folders', 'home', 'top-drawer', 'keyboard-layouts']
 # A new install's tiles; files without the key keep the old eight.
 NEW_DRAWER = {'drawer_tiles': ['wifi', 'bluetooth', 'dark_mode', 'orientation', 'refresh', 'transfer', 'settings']}
 # The Top Drawer editor at the limit: 8 shown with Bluetooth.

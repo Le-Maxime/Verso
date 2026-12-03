@@ -261,6 +261,10 @@ pub struct Books {
     series_badges: bool,
     /// How progress bars look (Settings → Library → Progress bars).
     progress: progress::Look,
+    /// Show Recent books / Start reading on Home (Settings → Library → Home).
+    home_recent_books: bool,
+    /// Show the Reading stats card on Home (Settings → Library → Home).
+    home_reading_stats: bool,
     /// Tiles or rows in Library and Search, chosen in the sort menu.
     view: LibraryView,
     /// Every book's key in `sort`; cleared with preview picks.
@@ -479,6 +483,8 @@ impl Books {
             sort: settings.library_sort,
             series_badges: settings.series_badges,
             progress: progress::Look::of(&settings),
+            home_recent_books: settings.home_recent_books,
+            home_reading_stats: settings.home_reading_stats,
             view: settings.library_view,
             sort_keys: sort::Keys::default(),
             folders: Vec::new(),
@@ -1228,6 +1234,20 @@ impl Books {
         if progress::Look::of(&settings) != self.progress {
             self.progress = progress::Look::of(&settings);
             cx.redraw();
+        }
+        if settings.home_recent_books != self.home_recent_books
+            || settings.home_reading_stats != self.home_reading_stats
+        {
+            let stats_turned_on = settings.home_reading_stats && !self.home_reading_stats;
+            self.home_recent_books = settings.home_recent_books;
+            self.home_reading_stats = settings.home_reading_stats;
+            if stats_turned_on {
+                self.reload_stats_card();
+            }
+            if self.is_home() {
+                self.refresh(cx.theme);
+                cx.refresh(self.screen, RefreshMode::Clean);
+            }
         }
         if settings.library_view != self.view {
             self.choices_unsaved = false;
@@ -2829,6 +2849,7 @@ impl Books {
             return Action::None;
         }
         if self.is_home()
+            && self.home_reading_stats
             && self.selection.is_none()
             && let Some(PressEvent::Tap) = self.home_view.stats_card_press.on_gesture(g, self.home_view.stats_card)
         {

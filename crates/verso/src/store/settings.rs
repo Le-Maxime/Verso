@@ -64,6 +64,10 @@ pub struct Settings {
     pub library_progress_style: ProgressStyle,
     /// Each bar as long as its book (`Metadata::length`), not the full width.
     pub library_progress_by_length: bool,
+    /// Show the Recent books (or Start reading) grid on Home. Settings → Library → Home.
+    pub home_recent_books: bool,
+    /// Show the Reading stats card on Home. Settings → Library → Home.
+    pub home_reading_stats: bool,
     /// Untested Kindle models whose notice was dismissed
     /// (`DeviceModel::key`), so it shows once per model.
     pub untested_seen: Vec<String>,
@@ -156,6 +160,8 @@ impl Default for Settings {
             library_view: LibraryView::default(),
             library_progress_style: ProgressStyle::default(),
             library_progress_by_length: false,
+            home_recent_books: true,
+            home_reading_stats: true,
             untested_seen: Vec::new(),
             koreader_progress: true,
             dictionary_expanded: true,
@@ -665,13 +671,17 @@ mod tests {
     fn reader_settings_default_and_round_trip() -> Result<()> {
         let mut settings: Settings = serde_json::from_str(r#"{"footer":true}"#)?;
         assert_eq!((settings.page_flash, settings.tap_zones, settings.bookmark_corner), (0, TapZones::Standard, true));
+        assert_eq!((settings.home_recent_books, settings.home_reading_stats), (true, true));
         settings.page_flash = 6;
         settings.tap_zones = TapZones::Mirrored;
         settings.bookmark_corner = false;
+        settings.home_recent_books = false;
+        settings.home_reading_stats = false;
         let json = serde_json::to_string(&settings)?;
         assert!(json.contains(r#""tap_zones":"mirrored""#), "{json}");
         let restored: Settings = serde_json::from_str(&json)?;
         assert_eq!((restored.page_flash, restored.tap_zones, restored.bookmark_corner), (6, TapZones::Mirrored, false));
+        assert_eq!((restored.home_recent_books, restored.home_reading_stats), (false, false));
         // The daily goal starts off, round-trips and snaps to an offered one.
         assert_eq!(restored.daily_reading_goal_mins, 0);
         let goal = |mins: u32| -> Result<u32> {

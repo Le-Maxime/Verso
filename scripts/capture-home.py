@@ -26,9 +26,9 @@ def run(state, png, *steps, small=False, landscape=False, books=library):
     sim.run(png, steps, state, books, size=size, quiet=False)
 
 
-def capture(name, history, small=False, landscape=False):
+def capture(name, history, small=False, landscape=False, settings=None):
     """history: list of (file name, last_opened, flags) applied to book records."""
-    state = sim.state(out / "state" / name)
+    state = sim.state(out / "state" / name, settings=settings)
     run(state, out / f"{name}-scan.png", small=small, landscape=landscape)  # Index and covers only.
     index = json.loads((state / "library.json").read_text())
     ids = {Path(b["path"]).stem: b["id"] for b in index["books"]}
@@ -48,6 +48,10 @@ populated = [("Quiet Harbour", 7, ()), ("The Long Way", 6, ("finished",)), ("Not
 capture("populated", populated)
 capture("populated-landscape", populated, landscape=True)
 capture("populated-small", populated, small=True)
+capture("no-stats", populated, settings={"home_reading_stats": False})
+capture("minimal", populated, settings={"home_reading_stats": False, "home_recent_books": False})
+capture("minimal-landscape", populated, landscape=True,
+        settings={"home_reading_stats": False, "home_recent_books": False})
 capture("resume-only", [("Quiet Harbour", 1, ())])
 capture("recents-only", [("Quiet Harbour", 3, ("finished",)), ("The Long Way", 2, ("hidden",))])
 # The shelf of unopened books: alone, and (resume-only) under Continue reading.

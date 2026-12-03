@@ -3578,6 +3578,91 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
 }
 
 #[test]
+fn home_settings_hide_recent_books_and_reading_stats() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("home-settings")?;
+    let mut index = store.library();
+    for (i, b) in index.books.iter_mut().take(5).enumerate() {
+        b.cover = library::Cover::Ready(format!("cover-{i}.png"));
+        store.save_book(
+            &b.id,
+            &BookState {
+                position: if i == 0 { crate::document::Position("p1".into()) } else { Default::default() },
+                progress: 4500,
+                last_opened: 50 - i as u64,
+                ..Default::default()
+            },
+        )?;
+    }
+    store.rebuild_home_summary(&index)?;
+    let (_, mut text, mut icons) = renderers(1, 1);
+
+    // Every screen fits with both hidden: centered Library card (never narrow)
+    // and a centered solo Continue reading card spanning full-width notice.
+    store.update_settings(|s| (s.home_recent_books, s.home_reading_stats) = (false, false))?;
+    for (w, h, dpi) in crate::ui::fit::SCREENS {
+        let t = Theme::for_dpi(dpi);
+        let screen = Rect::new(0, 0, w, h);
+        let mut books =
+            Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+        assert!(books.home_view.continue_id.is_some(), "{w}x{h}");
+        assert!(books.books.is_empty(), "{w}x{h}: Recent books hidden");
+        assert!(books.home_view.divider_y.is_none(), "{w}x{h}");
+        assert_eq!(books.home_covers(&t).len(), 1, "{w}x{h}: only Continue cover prefetched");
+        assert!(books.home_view.stats_card.is_empty(), "{w}x{h}: Reading stats hidden");
+        let lib = books.home_view.library_card;
+        assert!((lib.center().x - w / 2).abs() <= 1, "{w}x{h}: Library card centered");
+        assert!(!HomeCard::at(&t, lib).narrow, "{w}x{h}: centered Library card has room for full subtitle");
+        assert_eq!(books.home_view.notice_rect.x, t.margin, "{w}x{h}: notice full width");
+        assert_eq!(books.home_view.notice_rect.right(), w - t.margin, "{w}x{h}");
+        let cont = books.home_view.continue_rect;
+        assert!(cont.y >= t.top_bar && cont.bottom() < books.home_view.notice_rect.y, "{w}x{h}");
+        assert!((cont.center().x - w / 2).abs() <= 1, "{w}x{h}: solo Continue centered horizontally");
+        // Tapping where the stats card would be does nothing.
+        let old_stats = Point::new(w - t.margin - lib.w / 4, lib.center().y);
+        with_cx(&t, screen, |cx| {
+            books.on_gesture(Gesture::Down(old_stats), cx);
+            assert!(matches!(books.on_gesture(Gesture::Tap(old_stats), cx), Action::None), "{w}x{h}");
+        });
+        let mut canvas = crate::gfx::Canvas::new(w as u32, h as u32);
+        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    }
+
+    // With nothing in progress and Recent books off, Start reading stays hidden
+    // and Home asks to open a book from Library.
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books =
+        Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+    let unopened = index.books.iter().map(|b| library::home::Entry::new(b, &BookState::default()));
+    books.home = Summary::select(unopened);
+    books.refresh(&t);
+    assert!(books.home_view.continue_id.is_none() && books.books.is_empty());
+    assert_eq!(books.home_message(), Some(HomeMessage::OpenLibrary));
+
+    // Turning the switches back on in Settings refreshes Home and reloads stats.
+    let today = crate::stats::Day::today().unwrap();
+    let written = crate::stats::store::StatsSummary {
+        version: 1,
+        date: today.to_string(),
+        today_secs: 15 * 60,
+        week_start: today.monday().to_string(),
+        week_secs: 15 * 60,
+    };
+    std::fs::create_dir_all(crate::stats::store::dir(&root))?;
+    crate::store::atomic(&crate::stats::store::dir(&root).join("summary.json"), &written)?;
+    assert!(books.home_view.stats_subtitle.is_empty(), "stats file not read while hidden");
+    store.update_settings(|s| (s.home_recent_books, s.home_reading_stats) = (true, true))?;
+    with_cx(&t, screen, |cx| books.on_background(cx));
+    assert!(!books.home_view.stats_card.is_empty());
+    assert_eq!(books.home_view.stats_subtitle, "15 min today");
+    assert!(!books.books.is_empty(), "Start reading returns when Recent books is turned back on");
+
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn books_layout_fits_six_screens() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("layout-sweep")?;
     let index = store.library();

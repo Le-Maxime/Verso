@@ -111,7 +111,7 @@ impl Books {
     /// while a book is open: its writer updates the file when it goes idle,
     /// so it is current only once the reader is dropped.
     pub(super) fn reload_stats_card(&mut self) {
-        if self.reader.is_none() {
+        if self.reader.is_none() && self.home_reading_stats {
             let summary = crate::stats::store::read_summary(&self.store.root());
             self.home_view.stats_subtitle = stats_subtitle(summary.as_ref(), crate::stats::Day::today());
         }
@@ -144,9 +144,18 @@ impl Books {
         let short = self.screen.h < t.mm(100.0);
         let card_h = t.mm(13.2).min(self.screen.h / 8).max(t.target);
         let cards = Rect::new(t.margin, self.screen.bottom() - t.margin - card_h, width, card_h);
-        let card_w = (width - t.mm(HOME_CARD_GAP_MM)) / 2;
-        self.home_view.library_card = Rect { w: card_w, ..cards };
-        self.home_view.stats_card = Rect { x: cards.right() - card_w, w: card_w, ..cards };
+        if self.home_reading_stats {
+            let card_w = (width - t.mm(HOME_CARD_GAP_MM)) / 2;
+            self.home_view.library_card = Rect { w: card_w, ..cards };
+            self.home_view.stats_card = Rect { x: cards.right() - card_w, w: card_w, ..cards };
+        } else {
+            // Centered at the empty-state button width so the full subtitle
+            // fits even on a 6" screen without stretching across landscape.
+            let card_w = width.min(t.mm(70.0));
+            self.home_view.library_card = Rect { x: self.screen.w / 2 - card_w / 2, w: card_w, ..cards };
+            self.home_view.stats_card = Rect::default();
+            self.home_view.stats_card_press = Press::default();
+        }
         self.folders.clear();
         self.tiles.clear();
         self.home_view.continue_id = self.home.resume().map(|e| e.book.id.clone());
@@ -172,7 +181,25 @@ impl Books {
         self.home_view.transfer.place(Rect { y: button_y, ..button }, t);
         self.home_view.folders.place(Rect { y: button_y + t.button_h + t.mm(2.0), ..button }, t);
 
-        if landscape && self.home_view.continue_id.is_some() {
+        if !self.home_recent_books {
+            // Continue reading alone: a taller, centered card in both
+            // orientations, with the notice spanning the full width below.
+            self.books.clear();
+            self.grid = Grid::new(0, 1, 1);
+            self.header = Rect::default();
+            self.home_view.notice_rect = Rect::new(t.margin, notice_y, width, notice_h);
+            if self.home_view.continue_id.is_some() {
+                let band_h = (content_bottom - content_top).max(t.target);
+                let card_w = width.min(t.mm(105.0));
+                let card_x = self.screen.w / 2 - card_w / 2;
+                let max_h_from_w = (card_w * 42 / 100) * 3 / 2;
+                let continue_h = t.mm(48.0).min(max_h_from_w).min(band_h).max(t.target.min(band_h));
+                let continue_y = content_top + (band_h - continue_h) / 2;
+                self.home_view.continue_rect = Rect::new(card_x, continue_y, card_w, continue_h);
+            } else {
+                self.home_view.continue_rect = Rect::default();
+            }
+        } else if landscape && self.home_view.continue_id.is_some() {
             // Continue reading on the left, Recent books + reserved notice on
             // the right, the Library and Reading stats cards along the bottom.
             let col_gap = t.mm(if short { 4.5 } else { 5.0 });
@@ -268,9 +295,8 @@ impl Books {
             cx.canvas.stroke_rounded_rect(r, t.radius, t.border as f32, INK);
             cx.hint(r, RefreshMode::Fast);
         }
-        let landscape = self.screen.w > self.screen.h;
-        let narrow = self.screen.w < t.mm(100.0);
-        let text_gap = t.mm(if narrow || landscape { 3.2 } else { 3.7 });
+        let compact = r.w < t.mm(88.0);
+        let text_gap = t.mm(if compact { 3.2 } else { 3.7 });
         let x = cover.right() + text_gap;
         let w = (r.right() - x).max(1);
         let bar_h = t.mm(0.5).max(2);
@@ -290,11 +316,10 @@ impl Books {
         let section_y = r.y + t.mm(0.9);
         let section_h = t.mm(2.8);
         cx.section_label("Continue reading", Rect::new(x, section_y, w, section_h));
-        let title_style =
-            if narrow || landscape { t.title } else { TextStyle::new(t.pt(14.4), Weight::SemiBold, Family::Serif) };
+        let title_style = if compact { t.title } else { TextStyle::new(t.pt(14.4), Weight::SemiBold, Family::Serif) };
         let title_y = section_y + section_h + t.mm(1.0);
         let lh = title_style.line_height().round() as i32;
-        let author_style = if narrow || landscape { t.small.gray(INK2) } else { t.body.gray(INK2) };
+        let author_style = if compact { t.small.gray(INK2) } else { t.body.gray(INK2) };
         let author_gap = t.mm(1.2);
         let author_h = t.mm(3.8);
         let (_, measured_h) = cx.text.measure(&book.metadata.title, title_style, Some(w as f32));
@@ -342,9 +367,11 @@ impl Books {
         let library = (status.1.as_str(), self.library_card_fallback());
         let pressed = self.home_view.library_card_press.is_down();
         draw_home_card(cx, self.home_view.library_card, Icon::Folder, ("Library", "Library"), library, pressed);
-        let stats = (self.home_view.stats_subtitle.as_str(), self.home_view.stats_subtitle.clone());
-        let pressed = self.home_view.stats_card_press.is_down();
-        draw_home_card(cx, self.home_view.stats_card, Icon::BarChart, ("Reading stats", "Stats"), stats, pressed);
+        if self.home_reading_stats {
+            let stats = (self.home_view.stats_subtitle.as_str(), self.home_view.stats_subtitle.clone());
+            let pressed = self.home_view.stats_card_press.is_down();
+            draw_home_card(cx, self.home_view.stats_card, Icon::BarChart, ("Reading stats", "Stats"), stats, pressed);
+        }
         self.home_view.drawn = Some(status);
     }
 }

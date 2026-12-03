@@ -64,6 +64,7 @@ fn every_page_fits_every_screen() {
         errors.extend(fit(&t, screen, &store, reading::KeyboardLayoutsPage::new(store.clone())));
         errors.extend(fit(&t, screen, &store, display::DisplayPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, library::LibraryPage::new(env.clone())));
+        errors.extend(fit(&t, screen, &store, library::HomePage::new(store.clone())));
         errors.extend(fit(&t, screen, &store, library::ProgressBarsPage::new(store.clone())));
         errors.extend(fit(&t, screen, &store, lookup::LookupPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, wifi::WifiPage::new(env.clone()).with_reachable_ssh()));
@@ -157,6 +158,7 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut lookup, "translate", PageId::Translate, &t, screen);
     let mut library = SettingsPage::new(&t, screen, store.clone(), library::LibraryPage::new(env.clone()));
     opens(&mut library, "folders", PageId::LibraryFolders, &t, screen);
+    opens(&mut library, "home", PageId::Home, &t, screen);
     opens(&mut library, "progress_bars", PageId::ProgressBars, &t, screen);
     for id in PageId::ALL {
         assert_eq!(id.parent().is_none(), PageId::CATEGORIES.contains(&id), "{id:?}");
@@ -222,4 +224,11 @@ fn summaries_follow_the_settings() {
         .update_settings(|s| (s.library_progress_style, s.library_progress_by_length) = (ProgressStyle::Dotted, true))
         .unwrap();
     assert_eq!(PageId::ProgressBars.summary(&store), "Dotted · by length");
+    assert_eq!(PageId::Home.summary(&store), "Recent books · reading stats");
+    store.update_settings(|s| s.home_reading_stats = false).unwrap();
+    assert_eq!(PageId::Home.summary(&store), "Recent books");
+    store.update_settings(|s| (s.home_recent_books, s.home_reading_stats) = (false, true)).unwrap();
+    assert_eq!(PageId::Home.summary(&store), "Reading stats");
+    store.update_settings(|s| s.home_reading_stats = false).unwrap();
+    assert_eq!(PageId::Home.summary(&store), "Continue reading only");
 }

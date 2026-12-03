@@ -67,7 +67,8 @@ Verso opens on **Home**:
 - **Continue reading** (the book in progress you opened last, or being
   re-read) and **Recent books** (up to four more; three in landscape). With
   nothing in progress, **Start reading** offers up to eight unopened books,
-  newest first.
+  newest first. Turn **Recent books** or **Reading stats** off in **Settings →
+  Library → Home** (reading time is still recorded).
 - **No books** (after the first scan): **Send books over Wi-Fi** or **Choose
   folders**.
 - **Notice bar:** above the bottom cards, for an available update or an

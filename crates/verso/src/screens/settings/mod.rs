@@ -1,6 +1,6 @@
 //! Settings: a list of eight categories (`list`), each a page of its own,
 //! with deeper pages under some (Keyboard layouts, Dark mode, Sleep screen,
-//! Top Drawer, Translate, Library folders, Progress bars). A page is data (`model`): sections of rows rebuilt from
+//! Top Drawer, Translate, Library folders, Home, Progress bars). A page is data (`model`): sections of rows rebuilt from
 //! the stored settings on every draw, laid out (`layout`) and shown by
 //! `SettingsPage` (`screen`). Every page is an ordinary screen on the app
 //! stack, so Back and links from elsewhere work like the rest of the app,
@@ -57,6 +57,7 @@ pub enum PageId {
     SleepScreen,
     Translate,
     LibraryFolders,
+    Home,
     ProgressBars,
     TopDrawer,
     KeyboardLayouts,
@@ -76,7 +77,7 @@ impl PageId {
     ];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 15] = [
+    pub const ALL: [PageId; 16] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -89,6 +90,7 @@ impl PageId {
         Self::SleepScreen,
         Self::Translate,
         Self::LibraryFolders,
+        Self::Home,
         Self::ProgressBars,
         Self::TopDrawer,
         Self::KeyboardLayouts,
@@ -108,6 +110,7 @@ impl PageId {
             Self::SleepScreen => "Sleep screen",
             Self::Translate => "Translate",
             Self::LibraryFolders => "Library folders",
+            Self::Home => "Home",
             Self::ProgressBars => "Progress bars",
             Self::TopDrawer => "Top Drawer",
             Self::KeyboardLayouts => "Keyboard layouts",
@@ -130,6 +133,7 @@ impl PageId {
             Self::Reading | Self::KeyboardLayouts => Icon::BookOpen,
             Self::Display => Icon::Sun,
             Self::Library | Self::LibraryFolders | Self::ProgressBars => Icon::Folder,
+            Self::Home => Icon::Home,
             Self::Lookup => Icon::TextSize,
             Self::Wifi => Icon::Wifi,
             Self::Updates => Icon::Refresh,
@@ -147,7 +151,7 @@ impl PageId {
         match self {
             Self::DarkMode | Self::SleepScreen | Self::TopDrawer => Some(Self::Display),
             Self::Translate => Some(Self::Lookup),
-            Self::LibraryFolders | Self::ProgressBars => Some(Self::Library),
+            Self::LibraryFolders | Self::Home | Self::ProgressBars => Some(Self::Library),
             Self::KeyboardLayouts => Some(Self::Reading),
             _ => None,
         }
@@ -175,6 +179,7 @@ impl PageId {
             Self::SleepScreen => &["screensaver", "wallpaper"],
             Self::Translate => &["deepl", "google"],
             Self::TopDrawer => &["tiles", "quick settings"],
+            Self::Home => &["recent", "stats", "reading stats", "start reading"],
             Self::ProgressBars => &["reading", "percent", "dots"],
             Self::KeyboardLayouts => &["typing", "language"],
             Self::Reading | Self::Advanced => &[],
@@ -196,6 +201,7 @@ impl PageId {
             Self::SleepScreen => "sleep-screen",
             Self::Translate => "translate",
             Self::LibraryFolders => "library-folders",
+            Self::Home => "home",
             Self::ProgressBars => "progress-bars",
             Self::TopDrawer => "top-drawer",
             Self::KeyboardLayouts => "keyboard-layouts",
@@ -220,6 +226,7 @@ impl PageId {
             Self::SleepScreen => sleep::sleep_summary(&s).into(),
             Self::Translate => translate::translate_summary(&s),
             Self::LibraryFolders => library::folders_summary(store.library_folders().len()),
+            Self::Home => library::home_summary(&s),
             Self::ProgressBars => library::progress_summary(&s),
             Self::TopDrawer => drawer::summary(store),
             Self::KeyboardLayouts => reading::keyboard_summary(&s),
@@ -256,6 +263,7 @@ impl PageId {
             Self::SleepScreen => page!(sleep::SleepPage::new(store)),
             Self::Translate => page!(translate::TranslatePage::new(t, screen, store, env.waker.clone())),
             Self::LibraryFolders => Box::new(library::FoldersScreen::new(t, screen, store, env.waker.clone())),
+            Self::Home => page!(library::HomePage::new(store)),
             Self::ProgressBars => page!(library::ProgressBarsPage::new(store)),
             Self::TopDrawer => Box::new(drawer::DrawerScreen::new(t, screen, store)),
             Self::KeyboardLayouts => page!(reading::KeyboardLayoutsPage::new(store)),
@@ -279,6 +287,7 @@ impl PageId {
             Self::DarkMode => dark_mode::DarkModePage::new(store).sections(),
             Self::SleepScreen => sleep::SleepPage::new(store).sections(),
             Self::Translate => translate::TranslatePage::new(t, screen, store, env.waker.clone()).sections(),
+            Self::Home => library::HomePage::new(store).sections(),
             Self::ProgressBars => library::ProgressBarsPage::new(store).sections(),
             Self::KeyboardLayouts => reading::KeyboardLayoutsPage::new(store).sections(),
             Self::LibraryFolders | Self::TopDrawer => Vec::new(),

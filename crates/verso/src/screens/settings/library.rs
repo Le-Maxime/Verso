@@ -1,7 +1,7 @@
-//! Settings → Library: links to the library folders and the progress bars,
-//! folder previews, series numbers and the KOReader import; the Progress
-//! bars page; and the Library folders screen, the one settings page that
-//! pages, since it's a list rather than settings.
+//! Settings → Library: links to the library folders, Home, and the progress
+//! bars, folder previews, series numbers and the KOReader import; the Home and
+//! Progress bars pages; and the Library folders screen, the one settings page
+//! that pages, since it's a list rather than settings.
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::platform::Waker;
@@ -87,6 +87,10 @@ impl Page for LibraryPage {
                     .value(PageId::LibraryFolders.summary(store))
                     .keywords(&["books", "location", "add folder"])
                     .opens(PageId::LibraryFolders),
+                Row::link("home", PageId::Home.title())
+                    .value(PageId::Home.summary(store))
+                    .keywords(&["recent", "stats", "reading stats"])
+                    .opens(PageId::Home),
             ]),
             Section::new(vec![
                 // Covers is disabled for now; see FolderPreview::OFFERED.
@@ -112,6 +116,9 @@ impl Page for LibraryPage {
         match (id, event) {
             ("folders", RowEvent::Tap) => {
                 return Action::Push(PageId::LibraryFolders.open(cx.theme, cx.screen, &self.env));
+            }
+            ("home", RowEvent::Tap) => {
+                return Action::Push(PageId::Home.open(cx.theme, cx.screen, &self.env));
             }
             ("progress_bars", RowEvent::Tap) => {
                 return Action::Push(PageId::ProgressBars.open(cx.theme, cx.screen, &self.env));
@@ -164,6 +171,57 @@ impl Page for LibraryPage {
 
     fn busy(&self) -> bool {
         self.import.as_ref().is_some_and(ImportSheet::busy)
+    }
+}
+
+/// "Recent books · reading stats", one of them, or "Continue reading only".
+pub(super) fn home_summary(s: &Settings) -> String {
+    let parts =
+        [s.home_recent_books.then(|| "recent books".into()), s.home_reading_stats.then(|| "reading stats".into())];
+    let joined = join(&parts);
+    if joined.is_empty() { "Continue reading only".into() } else { joined }
+}
+
+/// Settings → Library → Home: what Home shows alongside Continue reading and
+/// the Library card. `Books` picks changes up when Settings closes.
+pub(super) struct HomePage {
+    store: Store,
+}
+
+impl HomePage {
+    pub(super) fn new(store: Store) -> Self {
+        Self { store }
+    }
+}
+
+impl Page for HomePage {
+    fn id(&self) -> PageId {
+        PageId::Home
+    }
+
+    fn sections(&self) -> Vec<Section> {
+        let s = self.store.settings();
+        vec![Section::new(vec![
+            Row::switch("home_recent_books", "Recent books", s.home_recent_books)
+                .note("Shows recently opened books, or unopened books when nothing is in progress.")
+                .keywords(&["start reading", "shelf", "covers"]),
+            Row::switch("home_reading_stats", "Reading stats", s.home_reading_stats)
+                .note("Shows the Reading stats card at the bottom of Home. Reading time is still recorded.")
+                .keywords(&["statistics", "time", "streak", "card"]),
+        ])]
+    }
+
+    fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
+        match (id, event) {
+            ("home_recent_books", RowEvent::Switch(on)) => {
+                save(&self.store, cx, "Home", |s| s.home_recent_books = on);
+            }
+            ("home_reading_stats", RowEvent::Switch(on)) => {
+                save(&self.store, cx, "Home", |s| s.home_reading_stats = on);
+            }
+            _ => {}
+        }
+        Action::None
     }
 }
 
