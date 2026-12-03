@@ -1,0 +1,5 @@
+A small update to Verso 0.2.0 Beta.
+
+## Fixed
+- Inside a folder, the Browse by, Sort and New folder buttons now line up with
+  the folder's title and the Back button instead of sitting slightly lower.
