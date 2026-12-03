@@ -1,0 +1,24 @@
+A small update to Verso 0.2.0 Beta.
+
+## New
+- Settings → Reading now has Text and Page layout, so you can change the font,
+  spacing, bars and margins for all books without opening one. A sample page
+  shows each change as you make it. Tap zones moved to their own page under
+  Settings → Reading.
+- Page-turn buttons and remotes now page through the library, Contents, Notes,
+  search results, Settings, dictionaries, Stats and other lists, just like a
+  swipe.
+- Browse by has a new All books view that lists every book in one list,
+  ignoring folders.
+- Library search also finds books by series and genre, in Verso and in Wi-Fi
+  transfer.
+- Search opened inside a folder, author, series or genre now starts there. Tap
+  All books to search the whole library.
+- Title order uses the book's own sort title when it has one, so The Hobbit
+  sorts under H. Verso reads this once in the background after updating.
+
+## Fixed
+- Fixed a font or layout change made just before opening Settings being lost
+  when you returned to the book.
+- Fixed Browse by → Status sometimes showing "Loading reading states…" forever
+  in large libraries.
