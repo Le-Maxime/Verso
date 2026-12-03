@@ -11,61 +11,64 @@ reporting problems. The latest version lives online at
 
 ## 1. Install, launch and uninstall
 
-**Requirements:** a jailbroken Kindle on firmware **5.16.3** or later, with one
-of these ways to start Verso:
+**Requirements:** a jailbroken Kindle on firmware **5.16.3** or later (or the
+final firmware for older supported models, listed below), with one of these
+ways to start Verso:
 
 - the **Universal Hotfix**, which lets you start Verso straight from your
   Kindle library, with no KUAL needed;
 - **KPM**, recommended on 5.19.4 and later, where KUAL is broken;
 - **KUAL**.
 
-Older models stay on their last firmware and start Verso from the Kindle
-library (with the Universal Hotfix) or from KUAL. That firmware is
-**5.16.2.1.1** on the Paperwhite 3, Basic 2, Oasis 1 and Oasis 2, **5.13.6** on
-the Voyage, and **5.12.2.2** on the Paperwhite 2 and Basic (2014). The full list
-of supported devices is at
+Older models whose final update came earlier are supported on that firmware,
+starting Verso from the Kindle library (with the Universal Hotfix) or from
+KUAL: **5.16.2.1.1** on the Paperwhite 3, Basic 2, Oasis 1 and Oasis 2,
+**5.13.6** on the Voyage, and **5.12.2.2** on the Paperwhite 2 and Basic
+(2014). The full list of supported devices is at
 [verso-reader.app/install#devices](https://verso-reader.app/install#devices).
 
-1. Download `verso-<version>.zip` from
-   [verso-reader.app/install](https://verso-reader.app/install) and unpack it
-   into `/mnt/us/` over USB. This adds `verso/`, `extensions/verso/` and
-   `documents/Verso.sh`.
-2. Eject the Kindle and tap **Verso** in your Kindle library.
+1. Plug the Kindle into your computer over USB, download `verso-<version>.zip`
+   from [verso-reader.app/install](https://verso-reader.app/install), and
+   unpack it into the top folder of the Kindle drive (`/mnt/us/` on the
+   Kindle). This adds `verso/`, `extensions/verso/` and `documents/Verso.sh`.
+2. Eject the Kindle and tap **Verso** in your Kindle library (with the
+   Universal Hotfix), or start it with KUAL or KPM below.
 
 **Other ways to install and start Verso:**
 
 - **KPM:** use this on 5.19.4 and later if `.sh` items don't show up in your
   library, or if you prefer a package manager. Copy `verso-<version>.kpkg` to
-  `/mnt/us/` over USB and eject. Then type
+  the top folder of the Kindle drive over USB and eject. Then type
   `;kpm install file:///mnt/us/verso-<version>.kpkg` in the Kindle's search bar
   (over SSH or in kterm, leave out the `;`). Start Verso with
   `;kpm launch verso`.
 - **KUAL:** the same zip adds a KUAL entry. Open **KUAL → Verso → Start Verso**.
 
-While Verso runs, its launcher pauses Amazon's UI and its USB drive daemon, so
-your book storage stays mounted. When you exit Verso, or if it crashes, you
-always return to Amazon's home screen. Verso won't start while KOReader is
-running or while the Kindle is asleep.
+While Verso runs, its launcher pauses Amazon's interface in the background.
+When you exit Verso, or if it crashes, you always return to Amazon's home
+screen. Verso won't start while KOReader is running or while the Kindle is
+asleep.
 
 - **Connecting USB while reading:** when you plug the Kindle into a computer,
   Verso asks what to do. **Exit to connect to computer** goes back to Amazon's
-  UI so you can transfer files over USB. **Keep reading** stays in Verso and
-  charges. A wall charger just charges, without asking.
-- **Where files live:**
+  interface so you can transfer files over USB. **Keep reading** stays in Verso
+  and charges. A wall charger just charges, without asking.
+- **Where files live** (`/mnt/us/` on the Kindle is the top folder of the USB
+  drive):
   - the app and its logs: `/mnt/us/verso/`
   - your data: `/mnt/us/verso/data/`
   - problem reports: `/mnt/us/verso/reports/`
   - the KUAL entry: `/mnt/us/extensions/verso/`
   - the library launcher: `/mnt/us/documents/Verso.sh`
-- **First launch:** a short setup runs over Home. It covers Welcome, Library
-  folders, tap zones, page layout, KOReader import (when KOReader is installed)
-  and gestures. Folders that hold books are found and ticked for you. Every
-  choice is saved at once, and you can skip any step. To go through setup
-  again, use **Settings → Help → Run setup again**.
+- **First launch:** a short setup walks you through Welcome, Library folders,
+  tap zones, page layout, KOReader import (when KOReader is installed) and
+  gestures. Folders that hold books are found and ticked for you. Every choice
+  is saved right away, and you can skip any step. To go through setup again,
+  use **Settings → Help → Run setup again**.
 - **Uninstall:** if you want to keep your progress, highlights, notes and
-  exports, first copy `/mnt/us/verso/data/` somewhere safe. Then, over USB,
-  delete `/mnt/us/verso`, `/mnt/us/extensions/verso`,
-  `/mnt/us/documents/Verso.sh` and `/mnt/us/documents/Verso.sh.sdr`. If you
+  exports, first copy `verso/data/` (`/mnt/us/verso/data/`) somewhere safe.
+  Then, over USB, delete `verso`, `extensions/verso`, `documents/Verso.sh` and
+  `documents/Verso.sh.sdr` from the top folder of the Kindle drive. If you
   installed with KPM, you can run `;kpm uninstall verso` instead; it keeps
   `/mnt/us/verso/data/`. Verso never touches system files or your books.
 
@@ -79,12 +82,12 @@ Verso opens on **Home**:
   **Rescan** (picks up books you've added, moved or changed), **Wi-Fi
   transfer**, **Settings** (a dot on it means an update is available) and
   **Exit**.
-- **Continue reading** shows the book in progress that you opened last, or the
-  one you're re-reading. **Recent books** shows up to four more (three in
-  landscape). When nothing is in progress, **Start reading** offers up to eight
-  books you haven't opened yet, newest first. You can turn **Recent books** or
-  **Reading stats** off in **Settings → Library → Home**; your reading time is
-  still recorded.
+- **Continue reading** shows the book in progress (or being re-read) that you
+  opened last. **Recent books** shows up to four more (three in landscape).
+  When nothing is in progress, **Start reading** offers up to eight books you
+  haven't opened yet, newest first. You can turn **Recent books** or **Reading
+  stats** off in **Settings → Library → Home**; your reading time is still
+  recorded.
 - **No books yet:** when the first scan finds no books, Home offers **Send
   books over Wi-Fi** and **Choose folders**.
 - **Notice bar:** a bar above the bottom cards tells you when an update is
@@ -94,9 +97,9 @@ Verso opens on **Home**:
 ### Reading stats
 
 The **Reading stats** card shows how long you've read today or this week. Time
-counts only while a page is on screen with nothing over it, and only for pages
-you stay on for between 2 seconds and 5 minutes; a page left longer than that
-means you stepped away, so it doesn't count at all.
+counts only while a page is on screen with no menu or card over it, and only
+for pages you stay on for between 2 seconds and 5 minutes; a page left longer
+than that means you stepped away, so it doesn't count at all.
 
 The stats have three tabs:
 
@@ -111,8 +114,8 @@ long you spent reading the book.
 
 ### Folder browser
 
-Verso looks for books in the folders where setup found them; until you save a
-folder list, that's `/mnt/us/documents`. It searches these folders and all
+Verso looks for books in the folders chosen during setup (or
+`/mnt/us/documents` if you skipped it). It searches these folders and all
 their subfolders for `.epub`, `.pdf`, `.cbz`, `.cbt`, `.md` and `.markdown`
 files, skipping hidden files, `.sdr` folders and symlinks.
 
@@ -178,8 +181,7 @@ place in it.
 
 - Authors are sorted by surname, and a book with several authors appears under
   each of them. Books in a series stay in series order. Inside an author or a
-  genre, two or more books from the same series are gathered into a
-  sub-folder.
+  genre, two or more books from the same series are gathered into a subfolder.
 - Genres come from the tags inside the books. Verso merges different spellings
   of the same genre and drops labels such as *Retail*. A genre appears only
   when at least two books have it.
@@ -190,11 +192,11 @@ place in it.
 ### Search and touch keyboard
 
 Tap **Search** (`🔍`) to find books by title, author, series, genre or file
-name. Search looks either through **All books** or through the place you opened
-it from (**This folder**, **This author**, **This series** and so on), including
-everything inside it. It starts on that place; opened from Home, or from the
-top level of a view, it starts on All books. Accents don't matter: `di tim`
-finds *Đi tìm*, and `елка` finds *Ёлка*.
+name. Search looks either through **All books** or through the folder or group
+you opened it from (**This folder**, **This author**, **This series** and so
+on), including everything inside it. It defaults to that folder or group, or to
+**All books** when opened from Home or the top level of a view. Accents don't
+matter: `di tim` finds *Đi tìm*, and `елка` finds *Ёлка*.
 
 The touch keyboard types in **English** by default. To add **Русский** or
 **Dansk**, turn them on in **Settings → Reading → Keyboard layouts**; the globe
@@ -204,23 +206,18 @@ cursor arrows (`←` and `→`) and a submit key.
 
 ### Book actions, multi-select and moving
 
-Long-press a book or folder for its action menu.
+Long-press a book or folder for its action menu:
 
-- **Book:**
-  - *Open*
-  - *Details*: metadata, series, language, file path, status and date
-  - *Synopsis*, when the book has one
-  - *Mark finished* or *Mark unfinished*
-  - *Mark did not finish*, for books in progress
-  - *Remove from Home*, on Home
-  - *Select* and *Move*
-  - *Delete…*, which removes the book along with its reading state, its cached
-    cover and its KOReader `.sdr` folder
-- **Folder:** *Open*, *Details*, *Search in this folder*, *Mark all finished*,
-  *Mark all unfinished*, *Select*, *Move*, *New folder…*, *Rename…* and
-  *Delete…*. Before deleting, Verso tells you how many folders and books are
-  inside. Your library's top-level folders can't be selected, moved, renamed or
-  deleted.
+- **Books:** view *Details* (metadata, series, language, file path, status and
+  date) or the *Synopsis* when the book has one, change its status (*Mark
+  finished*, *Mark unfinished* or *Mark did not finish*), *Remove from Home*,
+  *Select*, *Move* or *Delete…*. Deleting a book removes the file along with
+  its reading state, cached cover and KOReader `.sdr` folder.
+- **Folders:** view *Details*, search inside the folder, mark all its books
+  finished or unfinished, create or rename folders, *Select*, *Move* or
+  *Delete…*. Before deleting a folder, Verso tells you how many folders and
+  books are inside. Your library's top-level folders can't be selected, moved,
+  renamed or deleted.
 
 **Select** lets you tick several items, even on different pages, and then
 **Move** or **Delete…** them. **Select all** ticks everything.
@@ -282,17 +279,19 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   Swipe up from the bottom edge for the **Reader Menu**, and down from the top
   edge for the **Top Drawer**.
 - **Page-turn buttons:** on an Oasis, the top button turns to the next page and
-  the bottom one goes back. In landscape, the right button is next and the left
-  one is back. If you hold the Kindle the other way up, the buttons trade places
-  and jobs with it. To reverse them, turn on **Settings → Reading → Swap page
-  buttons**; this doesn't affect remotes. The buttons also turn pages in the
-  library, and in any list or sheet with pages, such as **Contents**.
+  the bottom one goes back (in landscape, the right button is next and the left
+  one is back). If you turn the screen to hold the Oasis in your other hand,
+  the button that ends up on top or on the right still turns forward. To
+  reverse them, turn on **Settings → Reading → Swap page buttons**; this
+  doesn't affect remotes. The buttons also turn pages in the library, and in
+  any list or sheet with pages, such as **Contents**.
 - **Remotes:** Verso doesn't pair remotes itself, but it reads the ones paired
-  with the Kindle. Amazon's **Kindle Click** works without any setup. With
-  **HID Passthrough**, a paired remote's page, arrow, volume, Enter and Space
-  keys turn pages. To remap buttons, use **Button Mapper** 1.6.0 or later, and
-  map them to *Next page* and *Previous page* on its **Auto** tab. Mappings on
-  its **Kindle** tab either don't reach Verso or follow your tap zones.
+  with the Kindle. Amazon's **Kindle Click** works without any setup. With the
+  **HID Passthrough** Kindle extension, a paired remote's page, arrow, volume,
+  Enter and Space keys turn pages. To remap buttons, use the **Button Mapper**
+  extension (1.6.0 or later), and map them to *Next page* and *Previous page*
+  on its **Auto** tab. Mappings on its **Kindle** tab either don't reach Verso
+  or follow your tap zones.
 - **Bookmark corner:** tapping the top-right corner adds or removes a bookmark
   on the page. You can turn this off in **Settings → Reading → Tap zones**.
 - **Confirm before exiting** (**Settings → Reading**, off by default): when on,
@@ -321,8 +320,6 @@ Reader Menu.
   - **Refresh**, a full-screen flash that clears ghosting
   - **Transfer**
   - **Settings**
-
-  Installs from before you could choose tiles also keep **SSH**.
 - Other tiles you can add:
   - **SSH**
   - **Sleep**, which works like the power button. It doesn't work during an
@@ -338,10 +335,10 @@ a new install has.
 **Orientation** (also in **Settings → Display**) shows four arrows: tap the one
 on the side that should be the top. Oasis Kindles also have **Auto-rotate**
 (off by default), which turns the screen to follow the way you hold the Kindle.
-It waits while the Kindle lies flat, or while a menu, sheet or other screen is
-open. Settings pages do turn, unless you're typing or flipping a switch.
-Tapping an arrow turns Auto-rotate off, and the tile reads **Auto** or
-**Locked** to show which is on.
+It turns while reading and on Home, Library, Stats and Settings, and waits
+while the Kindle lies flat or while a menu, sheet or keyboard is open. Tapping
+an arrow turns Auto-rotate off, and the tile reads **Auto** or **Locked** to
+show which is on.
 
 **Automatic Wi-Fi** (on by default, in **Settings → Wi-Fi & transfer**) keeps
 Wi-Fi off while you read. Wikipedia, Translate, Wi-Fi transfer, updates,
@@ -368,13 +365,13 @@ a remote may disconnect for a moment when Wi-Fi turns off.
   top level, except around the entry you're reading. Tap `▸` or `▾` to open or
   fold a section, and tap a title to go there.
 - **Search in book:** matches appear as they're found, each with its chapter,
-  page and the text around it. Tap one to go there; a bar at the bottom then
-  offers Prev, Next, Results, Return, Fold and Close. Fold (the `⌄` button), or
-  a swipe down, folds the bar away so the whole page shows. The page's bottom
-  bar then shows your search and `‹ 10 of 200 ›`, so you can keep stepping
-  through matches. **Show bar**, or a swipe up from the bottom edge, brings the
-  search bar back. If you've turned the page's bottom bar off, a short line on
-  the bottom edge marks where to tap.
+  page and surrounding text. Tap a match to jump to it and step between results
+  from the bar at the bottom. Tap `⌄` (**Fold**) or swipe down to tuck the bar
+  away so the whole page shows. The page's bottom bar then shows your search
+  and `‹ 10 of 200 ›`, so you can keep stepping through matches. Tap **Show
+  bar** or swipe up from the bottom edge to bring the search bar back (if
+  you've turned the page's bottom bar off, a short line on the bottom edge
+  marks where to tap).
 - **Footnotes and links:** tapping a footnote marker opens the note in a
   **Note** sheet, with pages if it's long. **Go to note** shows the full passage
   in the book. Other links inside the book jump straight to their target, and
@@ -394,8 +391,8 @@ a remote may disconnect for a moment when Wi-Fi turns off.
 
 ## 4. Typography and page layout
 
-Typography and layout settings are **global**: they apply to every book, which
-lets books reopen instantly from their cache.
+Typography and layout settings are **global**: they apply to every book, so
+books reopen instantly.
 
 - **Text:** open it with **Aa** in the Reader Menu, or from **Settings →
   Reading → Text**. A live preview sits above the sheet, which has two tabs,
@@ -404,8 +401,7 @@ lets books reopen instantly from their cache.
     - **Font:** the bundled **Literata** (default), the Kindle's own fonts, font
       packs from [Downloads](#downloads), and `.ttf` or `.otf` files you put in
       `/mnt/us/fonts/`. **Publisher font** appears when the book has its own
-      fonts. In the font list, **← Font** goes back to the sheet, and **×**
-      closes it and returns to the book.
+      fonts.
     - **Size:** 6 to 24 pt.
     - **Weight:** 300 to 700, where 400 is regular. A font that doesn't have
       the chosen weight is drawn thicker or thinner.
@@ -429,14 +425,11 @@ lets books reopen instantly from their cache.
   Reading → Page layout**. It's a full-screen editor.
   - **Top bar** (off by default) and **Bottom bar** (on by default, showing the
     chapter title, page / total and percent) each have three slots: left,
-    centre and right. Tap a slot to pick *Nothing* or one of 14 items:
-    *Chapter title*, *Chapter and pages left*, *Book title*, *Author*, *Pages
-    left in chapter*, *Page in chapter*, *Time left in chapter*, *Percent*,
-    *Page / total*, *Book page*, *Time left in book*, *Clock (24 h)*, *Clock
-    (12 h)* and *Battery*. *Book page* shows the publisher's page numbers when
-    the EPUB has them, and otherwise steady pages of about 1,024 characters
-    that don't change with your font settings. Time-left estimates learn how
-    fast you read.
+    centre and right. Tap any slot to choose what goes there (such as chapter
+    or book title, pages or time left, percent, clock or battery) or *Nothing*.
+    *Book page* shows the publisher's page numbers when the EPUB has them, and
+    otherwise steady pages of about 1,024 characters that don't change with
+    your font settings. Time-left estimates learn how fast you read.
   - **Progress line:** *Off*, *Top* or *Bottom* (default), with optional
     **Chapter marks**. It runs in a thin strip between the text and that edge's
     bar, or on its own when the bar is off. The bars sit close to the screen
@@ -451,9 +444,10 @@ lets books reopen instantly from their cache.
   wait until you stop. Dark mode has its own refresh settings, described under
   **Display** in section 10.
 - **Text shaping** (**Settings → Advanced**):
-  - *Light* (default): HarfBuzz kerning, without ligatures.
-  - *Full*: HarfBuzz with ligatures and complex scripts.
-  - *FreeType*: the fastest layout, with simpler spacing.
+  - *Light* (default): even letter spacing, without ligatures.
+  - *Full*: ligatures (such as “fi”) and scripts such as Arabic and Indic, with
+    slightly slower layout.
+  - *FreeType*: the fastest layout, with simpler spacing and hyphenation.
 
   **Hanging punctuation** (on by default) lets punctuation at the end of a line
   sit in the margin. Both settings take effect the next time you open a book.
@@ -477,21 +471,20 @@ lets books reopen instantly from their cache.
 - **Notes screen** (Reader Menu → **Notes**): your highlights and bookmarks in
   reading order. Filter them with **All**, **Highlights** or **Bookmarks**. The
   screen also has **Import from KOReader** and **Export**.
-- **Export** writes a UTF-8 Markdown file to
+- **Export** writes a Markdown file to
   `/mnt/us/verso/data/exports/<Title> (<id>).md`, grouped by chapter. Each
-  entry that Verso finds in the text gets its page in the current layout (*p. 57
-  of 412*), plus the publisher's page when the book has them. The Wi-Fi
-  transfer web app can also download highlights, for one book or for all books
-  as a zip, without page numbers.
+  entry includes its page number in the current layout (*p. 57 of 412*), plus
+  the publisher's page when the book has them. You can also download highlights
+  from the Wi-Fi transfer web app, for one book or for all books as a zip,
+  without page numbers.
 
 ---
 
 ## 6. Dictionaries, Wikipedia and Translate
 
 The lookup card has three tabs: **Dictionary**, **Wikipedia** and
-**Translate**. The Dictionary tab works offline, with **StarDict**
-dictionaries: `.ifo`, `.idx` and `.dict` files with an optional `.syn`,
-plain or gzipped. Their entries can be plain text, HTML, XDXF or Pango markup.
+**Translate**. The Dictionary tab works offline; you can download free
+dictionaries straight from Verso or add your own **StarDict** files.
 
 ### Installing dictionaries
 
@@ -500,13 +493,14 @@ plain or gzipped. Their entries can be plain text, HTML, XDXF or Pango markup.
   (Wiktionary, WordNet, Webster's 1913 and Moby Thesaurus), with your books'
   languages first. You can search for a language by its English or native name.
   Packs download in the background and pick up where they left off if
-  interrupted. They unpack into the fixed **Downloads** folder
-  (`/mnt/us/verso/dictionaries/`) and are ready the next time you look a word
-  up.
-- **Your own StarDict files:** put unpacked dictionary folders in
-  `/mnt/us/verso/data/dictionaries/`. You can also upload `.zip`, `.tar.gz`
-  or `.tar.bz2` archives, or loose files, in the **Dictionaries** tab of the
-  Wi-Fi transfer web app. Verso also uses KOReader's dictionaries in
+  interrupted. They unpack into `/mnt/us/verso/dictionaries/` and are ready the
+  next time you look a word up.
+- **Your own StarDict files:** Verso reads `.ifo`, `.idx` and `.dict` files
+  (with an optional `.syn`), plain or gzipped, with plain-text, HTML, XDXF or
+  Pango entries. Put unpacked dictionary folders in
+  `/mnt/us/verso/data/dictionaries/`, or upload `.zip`, `.tar.gz` or `.tar.bz2`
+  archives (or loose files) in the **Dictionaries** tab of the Wi-Fi transfer
+  web app. Verso also uses KOReader's dictionaries in
   `/mnt/us/koreader/data/dict`. Add or remove folders in **Dictionaries →
   Folders**, and tap **Rescan** after copying files over USB.
 
@@ -524,8 +518,7 @@ headwords automatically:
 
 - **English:** built-in rules, plus WordNet 3.0's list of irregular forms.
 - **Russian:** the OpenCorpora pack from [Downloads](#downloads), which handles
-  `ё`/`е` and stress marks. Kindles that had it built in from an earlier
-  version keep it.
+  `ё`/`е` and stress marks.
 - **Other languages:** copy **Hunspell** `.aff` and `.dic` files, in UTF-8 or
   ISO-8859-1, into `/mnt/us/verso/data/hunspell/` or one subfolder below it.
   Name them by language, for example `de_DE.aff` and `de_DE.dic`. Each file
@@ -576,14 +569,14 @@ Start it from the **Transfer** (`⇄`) icon on Home or Library, from **Top
 Drawer → Wi-Fi transfer**, or from **Settings → Wi-Fi & transfer → Wi-Fi
 transfer**.
 
-Verso turns Wi-Fi on if needed. If it turned Wi-Fi on, it turns it off again
-afterwards: at once when Automatic Wi-Fi is off, otherwise after the usual
-3 minutes. It opens port 80 while transfer runs, announces itself on your
-network as **`http://verso.local`**, and shows a **4-digit pairing code** and a
-**QR code**. Scanning the QR code signs you in. Otherwise, open
-`http://verso.local` or the IP address shown, and enter the code. The server
-stops when you tap **Done**, when the Kindle sleeps, when you exit to connect
-over USB, or after 10 minutes without activity.
+On a phone or computer on the same Wi-Fi network, scan the **QR code** on the
+Kindle's screen to sign straight in, or open **`http://verso.local`** (or the
+IP address shown) in a browser and enter the **4-digit pairing code**.
+
+Verso turns Wi-Fi on if needed; if it turned Wi-Fi on itself, it turns it off
+again afterwards (right away when Automatic Wi-Fi is off, or after 3 minutes
+when it's on). Transfer stops when you tap **Done**, when the Kindle sleeps,
+when you exit to connect over USB, or after 10 minutes without activity.
 
 - **Books:** drag and drop EPUB, PDF, CBZ, CBT or Markdown files into any
   folder, or make a new one with **+ New folder**. The library folder with the
@@ -610,23 +603,21 @@ KOReader imports only go one way, from KOReader to Verso. Verso never changes
 KOReader's files.
 
 - **When you open a book** (on by default; **Settings → Reading → Check
-  KOReader progress**): if KOReader's `Book.sdr/metadata.<ext>.lua` has a
-  newer reading position on a different page, Verso offers **Go there** or
-  **Stay here**.
-- **Whole library** (**Settings → Library → KOReader import**): Verso reads the
-  `.sdr` folder of every book in your library, and
-  `/mnt/us/koreader/history.lua`. It first shows a preview: how many books
-  will be updated or marked finished or did not finish, and how many new
-  highlights, notes and bookmarks it found. Then it imports everything in one
-  pass. It never overwrites a newer position from Verso, and never marks a
-  book again if you unmarked it yourself. Highlights are placed in each book
-  the next time you open it. A bookmark on a page the book doesn't have is
-  dropped.
+  KOReader progress**): if KOReader has saved a newer reading position on a
+  different page, Verso offers **Go there** or **Stay here**.
+- **Whole library** (**Settings → Library → KOReader import**): Verso reads each
+  book's `.sdr` folder and `/mnt/us/koreader/history.lua`. It first shows a
+  preview: how many books will be updated or marked finished or did not finish,
+  and how many new highlights, notes and bookmarks it found. Then it imports
+  everything in one pass. It never overwrites a newer position in Verso, and
+  never re-marks a book you unmarked yourself. Highlights are placed in each
+  book the next time you open it, and any bookmark past the end of the book is
+  skipped.
 - **One book:** open it and choose **Reader Menu → Notes → Import from
-  KOReader** to preview its highlights and bookmarks against the open book.
+  KOReader** to preview and import its highlights and bookmarks.
 
-Neither import brings in anything the other one already did, or anything you
-removed afterwards.
+Importing is safe to run more than once: it won't duplicate anything already
+imported, or bring back items you removed in Verso.
 
 ---
 
@@ -643,10 +634,11 @@ else. And if a day has passed since the last check when Verso starts or the
 Kindle wakes, Verso turns Wi-Fi on itself to check. It does this at most once a
 day, and not below 20% battery unless the Kindle is charging.
 
-- **Safety checks:** every update manifest is checked against Verso's built-in
-  **minisign** key, and every component against its SHA-256. Downloads need at
-  least 20% battery (or a charger) and enough free space. They keep the Kindle
-  awake while they run, and pick up where they left off if you retry.
+- **Safety checks:** every update is verified against Verso's built-in
+  cryptographic signature (**minisign**) and SHA-256 checksums before anything
+  is installed. Downloads need at least 20% battery (or a charger) and enough
+  free space. They keep the Kindle awake while they run, and pick up where they
+  left off if you retry.
 - **Installing:** when an update is ready, the launcher replaces only the parts
   that changed. It keeps a journal as it goes, so a crash or power loss midway
   is safe. It keeps the previous version in `/mnt/us/verso/update/previous/`
@@ -659,9 +651,10 @@ day, and not below 20% battery unless the Kindle is charging.
   8 seconds, and a problem report is saved. Free some space or restart the
   Kindle and try again, or install Verso again from its zip or KPM package.
 - **Release notes:** an update offer shows the release notes, split into pages
-  when they're long (swipe, or use ‹ and ›). After an update, **What’s new**
-  shows the notes of every version since yours, up to five, once. **Settings →
-  Updates & downloads → What’s new** shows this version's notes again.
+  when they're long (swipe, or use ‹ and ›). The first time Verso opens after
+  an update, **What’s new** shows the notes for up to five versions since the
+  one you had. **Settings → Updates & downloads → What’s new** shows the
+  current version's notes again.
 - **Go back:** **Settings → Updates & downloads → Go back** undoes the last
   update. After you install or remove a download, Go back is hidden until the
   next update.
@@ -678,18 +671,18 @@ and lists optional extras that updates then keep up to date:
   Sinhala, Gurmukhi and Odia. Arabic, Hebrew, Indic and CJK text already uses
   the Kindle's own fonts, in the interface, the lookup card and books.
 
-Verso also offers a download wherever it would help, as long as it can be
-installed:
+When Verso is up to date, it also offers these downloads right where they're
+needed:
 
 - **More fonts…** at the end of the font list in Text;
 - Russian word forms, shown as *Not installed* with their size, in
   **Dictionaries → Word forms**;
 - **Download**, when a Russian lookup finds nothing.
 
-**Install** and **Remove** restart Verso to Home, keeping your page in the book,
-and use the same checks and rollback as an update. Installing needs the latest
-version of Verso. Removing doesn't need Wi-Fi; the files are deleted at the next
-update or download.
+**Install** and **Remove** restart Verso to Home, keeping your place in the
+book, and use the same safety checks and rollback as an update. Installing a
+download requires the latest version of Verso. Removing one doesn't need Wi-Fi;
+its files are cleaned up at the next update or download.
 
 After fonts change, books are laid out again: recent books in the background,
 and others the next time you open them.
@@ -698,12 +691,11 @@ and others the next time you open them.
 
 ## 10. Settings, sleep screen and problem reports
 
-**Settings** (the gear on Home and Library, or in the Top Drawer) lists eight
-categories, each showing its current values: **Reading**, **Display**,
-**Library**, **Dictionaries & translation**, **Wi-Fi & transfer**, **Updates &
-downloads** (with a dot while an update is available), **Help** and
-**Advanced**. Each one opens its own page; this guide names the setting
-wherever it matters.
+**Settings** (the gear on Home and Library, or in the Top Drawer) groups
+everything into eight pages, each showing a summary of its current settings:
+**Reading**, **Display**, **Library**, **Dictionaries & translation**, **Wi-Fi
+& transfer**, **Updates & downloads** (marked with a dot when an update is
+available), **Help** and **Advanced**.
 
 **Search** (`🔍`, top right) finds a setting by its name or by a related word:
 *night* finds Dark mode. Tap a result to open its page with the row marked, and
@@ -743,8 +735,9 @@ mode off.
 
 When the Kindle sleeps, it shows the cover of the book you're reading (or read
 last), or the book's title. To use your own pictures, put PNG or JPEG files in
-`verso/sleep/`, without subfolders, over USB or through Wi-Fi transfer's
-**Files → Sleep pictures**. Then open **Settings → Display → Sleep screen**:
+`/mnt/us/verso/sleep/`, without subfolders, over USB or through Wi-Fi
+transfer's **Files → Sleep pictures**. Then open **Settings → Display → Sleep
+screen**:
 
 - **Show:** *Book cover* (default), *Pictures*, or *Cover while reading*, which
   shows the cover if the Kindle goes to sleep in a book, and a picture
@@ -754,8 +747,8 @@ last), or the book's title. To use your own pictures, put PNG or JPEG files in
 - **Fit:** *Fill* (default), which crops a picture to fill the screen, or
   *Fit*, which shows the whole picture.
 - **Background:** what shows through the transparent parts of a PNG, and in the
-  bars around a fitted picture: *Transparent* (default: the screen you left,
-  also in dark mode), *White* or *Black*.
+  bars around a fitted picture: *Transparent* (default, leaving the screen you
+  were on visible behind it in light or dark mode), *White* or *Black*.
 
 The page shows how many pictures are ready and how many were skipped. A
 picture is skipped when it is damaged, in another format, more than 8,192
