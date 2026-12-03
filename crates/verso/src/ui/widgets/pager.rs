@@ -7,7 +7,7 @@
 
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, TextStyle};
-use crate::platform::RefreshMode;
+use crate::platform::{KeyAction, RefreshMode};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK, INK_FILL, INK2, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
@@ -136,6 +136,11 @@ impl Pager {
             Direction::Right => self.go(-1, false),
             _ => None,
         }
+    }
+
+    /// A page-turn button: like a swipe, it stops at the first and last page.
+    pub fn on_key(&mut self, key: KeyAction) -> Option<usize> {
+        self.go(key.step(), false)
     }
 
     /// Moves one page; `wrap` steps past either end to the other one.

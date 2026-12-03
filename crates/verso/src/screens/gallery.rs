@@ -373,6 +373,13 @@ impl Screen for Gallery {
         }
     }
 
+    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if self.sheet.is_none() && self.popup.is_none() && self.pager.on_key(key).is_some() {
+            cx.redraw();
+        }
+        Action::None
+    }
+
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
         if let Some(sheet) = &mut self.sheet {

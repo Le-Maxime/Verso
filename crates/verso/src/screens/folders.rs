@@ -203,6 +203,14 @@ impl Screen for FolderPicker {
         self.add.draw(cx);
     }
 
+    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if let Some(page) = self.pager.on_key(key) {
+            self.list.page = page;
+            cx.redraw();
+        }
+        Action::None
+    }
+
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
         if self.top.on_gesture(&g) {

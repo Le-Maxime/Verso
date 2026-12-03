@@ -352,6 +352,14 @@ impl Screen for SettingsSearch {
         }
     }
 
+    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if !self.keyboard.visible && self.pager.visible() && self.pager.on_key(key).is_some() {
+            self.place(cx.theme);
+            cx.redraw();
+        }
+        Action::None
+    }
+
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
         let t = cx.theme;

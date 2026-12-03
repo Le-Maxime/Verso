@@ -1124,6 +1124,16 @@ impl View {
             self.detail(i);
         }
     }
+    /// Pages the list as a swipe would. Swipes don't page an entry's
+    /// details, so buttons don't either.
+    pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
+        if self.keyboard.visible || !matches!(self.mode, Mode::List) {
+            return false;
+        }
+        let Some(page) = self.pager.on_key(key) else { return false };
+        self.list.page = page;
+        true
+    }
     pub fn gesture(&mut self, g: &Gesture, state: &State, page_map: &PageMap, t: &Theme) -> Option<Event> {
         if self.keyboard.visible {
             if let Some(i) = self.keyboard.on_gesture(g, t) {

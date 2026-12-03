@@ -90,6 +90,14 @@ fn tap(s: &mut StatsScreen, at: impl FnOnce(&StatsScreen) -> Point, t: &Theme, s
 }
 
 fn gesture(s: &mut StatsScreen, g: Gesture, t: &Theme, screen: Rect) -> Action {
+    with_cx(t, screen, |cx| s.on_gesture(g, cx))
+}
+
+fn key(s: &mut StatsScreen, key: crate::platform::KeyAction, t: &Theme, screen: Rect) {
+    with_cx(t, screen, |cx| s.on_key(key, cx));
+}
+
+fn with_cx(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx) -> Action) -> Action {
     let mut cx = EventCx {
         theme: t,
         screen,
@@ -100,7 +108,7 @@ fn gesture(s: &mut StatsScreen, g: Gesture, t: &Theme, screen: Rect) -> Action {
         battery: None,
         dark: false,
     };
-    s.on_gesture(g, &mut cx)
+    f(&mut cx)
 }
 
 fn swipe_left(s: &mut StatsScreen, from: Point, t: &Theme, screen: Rect) {
@@ -298,6 +306,16 @@ fn calendar_days_open_their_sessions_and_days_to_come_stay_shut() {
     let from = cell(&s, "2026-11-27", &t);
     swipe_left(&mut s, from, &t, PORTRAIT);
     assert_eq!(period_label(s.calendar.month), "December 2026", "a swipe on the grid steps the month");
+    // So do page buttons, but under a day's sheet they only page it.
+    key(&mut s, crate::platform::KeyAction::PagePrev, &t, PORTRAIT);
+    assert_eq!(period_label(s.calendar.month), "November 2026");
+    tap(&mut s, |s| cell(s, "2026-11-27", &t), &t, PORTRAIT);
+    key(&mut s, crate::platform::KeyAction::PageNext, &t, PORTRAIT);
+    assert_eq!(period_label(s.calendar.month), "November 2026");
+    assert!(s.calendar.sheet.is_some());
+    s.calendar.sheet = None;
+    key(&mut s, crate::platform::KeyAction::PageNext, &t, PORTRAIT);
+    assert_eq!(period_label(s.calendar.month), "December 2026");
     tap(&mut s, |s| cell(s, "2026-12-05", &t), &t, PORTRAIT);
     assert!(s.calendar.sheet.is_none() && s.calendar.selected.is_none());
     // Held sideways the day shows beside the grid: today, a month's last

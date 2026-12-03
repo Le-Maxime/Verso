@@ -67,6 +67,10 @@ impl Footnote {
         }
     }
 
+    pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
+        self.view.on_key(key)
+    }
+
     pub fn draw(&mut self, cx: &mut DrawCx) {
         self.view.draw(cx);
     }

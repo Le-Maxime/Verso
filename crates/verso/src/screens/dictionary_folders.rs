@@ -463,6 +463,16 @@ impl Screen for DictionaryFolders {
         }
     }
 
+    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if let Some(details) = &mut self.details {
+            details.on_key(key, cx);
+        } else if self.pager.on_key(key).is_some() {
+            self.place_removes(cx.theme);
+            cx.redraw();
+        }
+        Action::None
+    }
+
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
         if let Some(details) = &mut self.details {

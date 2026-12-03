@@ -282,6 +282,17 @@ impl SearchView {
         )
     }
 
+    /// Pages the hits as a swipe would; not while typing.
+    pub fn on_key(&mut self, key: crate::platform::KeyAction, session: &mut Session) -> bool {
+        if self.keyboard.visible {
+            return false;
+        }
+        self.sync(session);
+        let Some(page) = self.pager.on_key(key) else { return false };
+        session.list_page = page;
+        true
+    }
+
     pub fn on_gesture(&mut self, g: &Gesture, session: &mut Session, t: &Theme) -> Option<SearchEvent> {
         if self.keyboard.visible {
             let input = self.keyboard.on_gesture(g, t)?;

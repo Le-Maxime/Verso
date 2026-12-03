@@ -200,6 +200,14 @@ impl<P: Page> Screen for SettingsPage<P> {
         }
     }
 
+    /// Pages have no pages of their own; an overlay may.
+    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if self.page.has_overlay() {
+            self.page.overlay_key(key, cx);
+        }
+        Action::None
+    }
+
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
         self.mark = None;

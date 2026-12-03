@@ -770,6 +770,12 @@ impl FontList {
         (self.back_press.is_down(), self.close.is_pressed(), self.pager.visual_state(), self.list.visual_state())
     }
 
+    pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
+        let Some(page) = self.pager.on_key(key) else { return false };
+        self.list.page = page;
+        true
+    }
+
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<FontEvent> {
         if self.sheet.on_gesture(g) || self.close.on_gesture(g) {
             return Some(FontEvent::Close);

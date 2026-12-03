@@ -649,6 +649,13 @@ impl Screen for SetupScreen {
         }
     }
 
+    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if self.current() == Page::Library && self.folders.on_key(key) {
+            cx.redraw();
+        }
+        Action::None
+    }
+
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
         let page = self.current();

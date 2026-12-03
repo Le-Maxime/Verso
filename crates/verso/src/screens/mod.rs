@@ -179,7 +179,8 @@ pub trait Screen {
     /// Called after draining a batch of already-queued events, before drawing.
     fn finish_batch(&mut self, _cx: &mut EventCx) {}
 
-    /// A page-turn button was pressed. Only the reader turns pages.
+    /// A page-turn button was pressed: the reader turns a page, and screens
+    /// with a `Pager` move to the next or previous page as a swipe would.
     fn on_key(&mut self, _key: KeyAction, _cx: &mut EventCx) -> Action {
         Action::None
     }

@@ -366,6 +366,21 @@ impl Screen for StatsScreen {
         Action::None
     }
 
+    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if self.history.is_empty() || self.opening() {
+            return Action::None;
+        }
+        let moved = match self.tab {
+            Tab::Overview => false,
+            Tab::Calendar => self.calendar.on_key(key, &self.history),
+            Tab::Books => self.books.on_key(key),
+        };
+        if moved {
+            cx.redraw();
+        }
+        Action::None
+    }
+
     fn deadline(&self) -> Option<Instant> {
         self.loading.as_ref().map(|l| l.poll_at)
     }

@@ -119,6 +119,11 @@ impl PagedText {
         }
     }
 
+    /// A page button turns a page as a swipe would; true when it did.
+    pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
+        self.pager.on_key(key).is_some()
+    }
+
     /// Lays the text out first if it isn't yet.
     pub fn draw(&mut self, cx: &mut DrawCx) {
         self.lay_out(cx.text);

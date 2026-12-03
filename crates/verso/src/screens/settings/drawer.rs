@@ -352,6 +352,14 @@ impl Screen for DrawerScreen {
         self.pager.draw(cx);
     }
 
+    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if self.pager.on_key(key).is_some() {
+            self.place(cx.theme);
+            cx.redraw();
+        }
+        Action::None
+    }
+
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
         if self.top.on_gesture(&g) {

@@ -207,7 +207,8 @@ Amazon's AZW3, KFX and MOBI books aren't supported.
 - **Page-turn buttons:** on an Oasis the top button goes to the next page and
   the bottom one back; in landscape, right is next and left is back. Held the
   other way up, the buttons trade places and jobs. **Settings → Reading → Swap
-  page buttons** turns them round (remotes aren't affected).
+  page buttons** turns them round (remotes aren't affected). They also page
+  through the library and any list or sheet with pages, such as **Contents**.
 - **Remotes:** Verso doesn't pair remotes, but reads the Kindle's. Amazon's
   **Kindle Click** needs no setup; with **HID Passthrough**, a paired remote's
   page, arrow, volume, Enter and Space keys turn pages. To remap buttons, use

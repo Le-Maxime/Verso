@@ -2767,7 +2767,8 @@ impl Screen for Reader {
         }
     }
     /// Page buttons turn pages in plain reading, like a tap on a page-turn
-    /// zone; over a menu, sheet, card or selection they do nothing.
+    /// zone, and page an open list or card as a swipe on it would; over a
+    /// selection or other overlays they do nothing.
     fn on_key(&mut self, key: KeyAction, cx: &mut EventCx) -> Action {
         if self.koreader_card_visible() {
             self.koreader_answer(koreader::Answer::Stay, Some(cx));
@@ -2781,12 +2782,23 @@ impl Screen for Reader {
             }
             return Action::None;
         }
-        if matches!(self.overlay, Overlay::None)
-            && self.selection.selected.is_none()
-            && !self.selection.extending
-            && self.extension.is_none()
-        {
-            self.step(key.step(), cx);
+        let paged = match &mut self.overlay {
+            Overlay::None => {
+                if self.selection.selected.is_none() && !self.selection.extending && self.extension.is_none() {
+                    self.step(key.step(), cx);
+                }
+                false
+            }
+            Overlay::Contents(contents) => contents.on_key(key),
+            Overlay::Fonts(fonts) => fonts.on_key(key),
+            Overlay::Search(view) => view.on_key(key, &mut self.search),
+            Overlay::Highlights(view) => view.on_key(key),
+            Overlay::Lookup(lookup) => lookup.on_key(key, cx.theme),
+            Overlay::Footnote(note) => note.on_key(key),
+            _ => false,
+        };
+        if paged {
+            cx.redraw();
         }
         Action::None
     }

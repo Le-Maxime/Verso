@@ -2918,7 +2918,7 @@ fn queued_turns_in_one_batch_skip_intermediate_pages() {
 }
 
 #[test]
-fn page_buttons_turn_pages_in_plain_reading_only() {
+fn page_buttons_turn_pages_in_plain_reading_and_page_open_lists() {
     let (mut r, commands) = test_reader("page-buttons");
     let theme = Theme::for_dpi(150);
     r.pages = 20;
@@ -2951,6 +2951,22 @@ fn page_buttons_turn_pages_in_plain_reading_only() {
         r.on_key(KeyAction::PageNext, cx);
         assert_eq!(r.target, 0);
         assert!(matches!(r.overlay, Overlay::Menu(_)));
+    });
+    // Over Contents they page its list as a swipe would, not the book.
+    let toc: Vec<_> = (0..100)
+        .map(|i| TocEntry { title: format!("Chapter {i}"), level: 1, page: i / 5, position: Position(format!("{i}")) })
+        .collect();
+    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &toc, 0, r.pages)));
+    let contents_page = |r: &Reader| match &r.overlay {
+        Overlay::Contents(contents) => contents.visual_state().1.0,
+        _ => panic!("Contents closed"),
+    };
+    test_cx(&theme, |cx| {
+        r.on_key(KeyAction::PageNext, cx);
+        assert_eq!((contents_page(&r), r.target), (1, 0));
+        r.on_key(KeyAction::PagePrev, cx);
+        r.on_key(KeyAction::PagePrev, cx);
+        assert_eq!(contents_page(&r), 0);
     });
     let _ = commands.try_iter().count();
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());

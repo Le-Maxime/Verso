@@ -74,6 +74,12 @@ impl DictionaryPicker {
     }
 
     /// Every gesture is the picker's while it shows.
+    pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
+        let Some(page) = self.pager.on_key(key) else { return false };
+        self.list.page = page;
+        true
+    }
+
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<PickerEvent> {
         if self.manage.on_gesture(g) {
             return Some(PickerEvent::Manage);

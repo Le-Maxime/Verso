@@ -188,6 +188,10 @@ impl OfferSheet {
         }
     }
 
+    pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
+        self.notes.on_key(key)
+    }
+
     /// Carries out Later or Skip.
     pub fn apply(&self, event: &OfferEvent, updates: &Updates) {
         match event {
@@ -689,6 +693,10 @@ impl WhatsNewSheet {
         }
         self.notes.draw(cx);
         self.ok.draw(cx);
+    }
+
+    pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
+        self.notes.on_key(key)
     }
 
     /// True when OK was tapped (or the sheet closed). Swipes turn the pages.

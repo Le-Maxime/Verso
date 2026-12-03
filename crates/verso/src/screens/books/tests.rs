@@ -1,6 +1,7 @@
 use super::home::{HOME_CARD_GAP_MM, HomeCard, continue_cover_rect, stats_subtitle};
 use super::*;
 use crate::library::selection_tests::book;
+use crate::platform::KeyAction;
 
 /// The open overlay, when it is the one asked for.
 impl Books {
@@ -912,9 +913,18 @@ fn page_jump_moves_browsing_and_search_pages_and_defers_updates() -> anyhow::Res
         Point::new(r.right() - 1, r.center().y)
     };
     with_cx(&t, screen, |cx| {
+        // Page buttons page like a swipe, stopping at the ends, but not under a sheet.
+        books.on_key(KeyAction::PageNext, cx);
+        assert_eq!((books.pager.page, books.grid.page), (1, 1));
+        books.on_key(KeyAction::PageNext, cx);
+        assert_eq!(books.pager.page, 1);
+        books.on_key(KeyAction::PagePrev, cx);
+        assert_eq!((books.pager.page, books.grid.page), (0, 0));
         // Tapping above the sheet closes it without moving.
         tap(&mut books, counter, cx);
         assert!(books.jump().is_some());
+        books.on_key(KeyAction::PageNext, cx);
+        assert_eq!(books.pager.page, 0);
         assert_eq!(books.page_start(1), books.books[12].metadata.title);
         books.pending = Some(Snapshot { index: books.index.clone(), ..Default::default() });
         books.apply_pending(cx);

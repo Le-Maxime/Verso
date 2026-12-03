@@ -99,6 +99,12 @@ impl Chooser {
         self.pager.set(self.list.page, self.list.paging().pages());
     }
 
+    pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
+        let Some(page) = self.pager.on_key(key) else { return false };
+        self.list.page = page;
+        true
+    }
+
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<Chosen> {
         if self.back.on_gesture(g) {
             return Some(Chosen::Back);

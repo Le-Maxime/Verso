@@ -362,6 +362,13 @@ impl Screen for FoldersScreen {
         Action::None
     }
 
+    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if self.choice.on_key(key) {
+            cx.redraw();
+        }
+        Action::None
+    }
+
     /// Follows the walk, and folders changed elsewhere (not the switches'
     /// own saves).
     fn on_background(&mut self, cx: &mut EventCx) {

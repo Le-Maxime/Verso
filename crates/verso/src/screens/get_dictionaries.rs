@@ -487,6 +487,17 @@ impl Screen for GetDictionaries {
         }
     }
 
+    /// Swipes page under the keyboard too, so the buttons do.
+    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        if self.sheet.is_none()
+            && let Some(page) = self.pager.on_key(key)
+        {
+            self.list.page = page;
+            cx.redraw();
+        }
+        Action::None
+    }
+
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
         let t = cx.theme;

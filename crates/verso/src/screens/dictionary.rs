@@ -1383,6 +1383,28 @@ impl Lookup {
         }
         LookupEvent::Manage(self.set_known.then(|| self.active_set.clone()))
     }
+    /// Pages what a swipe on the card would: a chooser's or the picker's
+    /// list, else the card's pages; not while typing.
+    pub fn on_key(&mut self, key: crate::platform::KeyAction, t: &Theme) -> bool {
+        if self.keyboard.visible {
+            return false;
+        }
+        self.place(t);
+        let moved = if let Some((_, chooser)) = &mut self.chooser {
+            chooser.on_key(key)
+        } else if let Some(picker) = &mut self.picker {
+            picker.on_key(key)
+        } else if let Some(page) = self.pager.on_key(key) {
+            if let Some(list) = &mut self.list {
+                list.page = page;
+            }
+            true
+        } else {
+            false
+        };
+        self.place(t);
+        moved
+    }
     /// All gestures are consumed by the reader while this overlay is open.
     pub fn on_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Option<LookupEvent> {
         let was_outside = !self.keyboard.visible && !self.sheet.rect().contains(g.pos());

@@ -332,6 +332,13 @@ impl FolderChoice {
         false
     }
 
+    /// A page button pages the list as a swipe would; true when it moved.
+    pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
+        let Some(page) = self.pager.on_key(key) else { return false };
+        self.list.page = page;
+        true
+    }
+
     #[cfg(test)]
     pub fn row_rect(&self, i: usize) -> Rect {
         self.list.row_rect(i)

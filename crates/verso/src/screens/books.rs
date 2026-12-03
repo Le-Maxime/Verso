@@ -3650,11 +3650,33 @@ impl Screen for Books {
             reader.finish_batch(cx);
         }
     }
-    /// Page buttons only mean something in an open book.
+    /// Page buttons turn an open book's pages; in the library they page the
+    /// browsing grid or a details sheet as a swipe would.
     fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
-        let Some(reader) = &mut self.reader else { return Action::None };
         self.last_input = cx.now;
-        reader.on_key(key, cx)
+        if let Some(reader) = &mut self.reader {
+            return reader.on_key(key, cx);
+        }
+        match &mut self.overlay {
+            Some(Overlay::Details(details)) => details.on_key(key, cx),
+            Some(Overlay::Synopsis(synopsis)) => {
+                if synopsis.on_key(key) {
+                    refresh_sheet_page(synopsis.sheet.rect(), cx);
+                }
+            }
+            Some(Overlay::Offer(offer)) => {
+                if offer.on_key(key) {
+                    cx.redraw();
+                }
+            }
+            Some(_) => {}
+            None => {
+                if !self.is_home() && self.pager.on_key(key).is_some() {
+                    self.go_to_page(self.pager.page, cx);
+                }
+            }
+        }
+        Action::None
     }
     fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
         if let Some(reader) = &mut self.reader {
@@ -4080,6 +4102,11 @@ impl Details {
             refresh_sheet_page(self.sheet.rect(), cx);
         }
         false
+    }
+    pub(crate) fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) {
+        if self.pager.on_key(key).is_some() {
+            refresh_sheet_page(self.sheet.rect(), cx);
+        }
     }
 }
 

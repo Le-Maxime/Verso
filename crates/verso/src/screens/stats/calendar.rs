@@ -222,7 +222,17 @@ impl Calendar {
         }
     }
 
-    /// Returns `Some(grouped)` when the "Group by book" preference changed.
+    /// A page button pages the open day sheet or, as a swipe on the grid
+    /// does, steps a month; true when something moved.
+    pub fn on_key(&mut self, key: crate::platform::KeyAction, history: &History) -> bool {
+        if let Some(sheet) = &mut self.sheet {
+            return sheet.pager.on_key(key).is_some();
+        }
+        let month = self.month;
+        self.step(history, key.step() > 0);
+        self.month != month
+    }
+
     pub fn on_gesture(&mut self, g: &Gesture, t: &Theme, history: &History) -> Option<bool> {
         if let Some(sheet) = &mut self.sheet {
             let day = sheet.day;

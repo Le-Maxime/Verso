@@ -237,6 +237,9 @@ pub(super) trait Page {
         Action::None
     }
 
+    /// A page button while the overlay is open.
+    fn overlay_key(&mut self, _key: crate::platform::KeyAction, _cx: &mut EventCx) {}
+
     /// Typed text, when the page has a field focused.
     fn on_text_input(&mut self, _input: &TextInput, _cx: &mut EventCx) -> bool {
         false

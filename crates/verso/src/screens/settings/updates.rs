@@ -312,6 +312,19 @@ impl Page for UpdatesPage {
         }
     }
 
+    /// The open sheet's notes turn, as a swipe would turn them.
+    fn overlay_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) {
+        let turned = match (&mut self.whats_new_sheet, &self.go_back_sheet, &mut self.offer) {
+            (Some(sheet), _, _) => sheet.on_key(key),
+            (None, Some(_), _) => false,
+            (None, None, Some(offer)) => offer.on_key(key),
+            (None, None, None) => false,
+        };
+        if turned {
+            cx.redraw();
+        }
+    }
+
     fn overlay_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
         if let Some(sheet) = &mut self.whats_new_sheet {
             if sheet.on_gesture(g) {

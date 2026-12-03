@@ -106,6 +106,11 @@ impl StyledSheet {
         None
     }
 
+    /// A page button turns a page as a swipe would; true when it did.
+    pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
+        self.text.on_key(key)
+    }
+
     pub fn draw(&mut self, cx: &mut DrawCx) {
         self.lay_out(cx.text, cx.theme);
         self.sheet.draw(cx);

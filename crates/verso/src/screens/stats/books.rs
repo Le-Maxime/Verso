@@ -146,6 +146,14 @@ impl BooksTab {
         (first..(first + self.per_page()).min(count)).enumerate().map(|(k, i)| (i, row(k))).collect()
     }
 
+    /// A page button pages the open sheet's sessions, or else the list.
+    pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
+        match &mut self.sheet {
+            Some(sheet) => sheet.pager.on_key(key).is_some(),
+            None => self.pager.on_key(key).is_some(),
+        }
+    }
+
     pub fn on_gesture(&mut self, g: &Gesture, t: &Theme, history: &History) {
         if let Some(sheet) = &mut self.sheet {
             if sheet.on_gesture(g) {
