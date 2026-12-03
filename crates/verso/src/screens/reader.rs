@@ -1315,7 +1315,9 @@ impl Reader {
         self.overlay = Overlay::Search(Box::new(view));
         cx.redraw();
     }
-    fn open_hit(&mut self, index: usize, cx: &mut EventCx) {
+    /// Opens hit `index`; `unfold` shows the bar open (from Results)
+    /// rather than keeping its folded state (stepping from the bar).
+    fn open_hit(&mut self, index: usize, unfold: bool, cx: &mut EventCx) {
         let Some(hit) = self.search.hits.get(index).cloned() else { return };
         let Some(shown) = self.shown.clone() else { return };
         // During a relayout the page numbers are about to change: queue the
@@ -1333,7 +1335,10 @@ impl Reader {
         // The search bar's Return is the way back from hits.
         self.back = None;
         self.overlay = Overlay::None;
-        self.search_bar.get_or_insert_with(|| SearchBar::new(cx.theme, self.screen)).set_folded(false);
+        let bar = self.search_bar.get_or_insert_with(|| SearchBar::new(cx.theme, self.screen));
+        if unfold {
+            bar.set_folded(false);
+        }
         self.highlight = None;
         self.highlight_found = None;
         if self.jump_position(Some(hit.page), hit.range.start.clone(), cx) && !relayout {
@@ -1400,8 +1405,8 @@ impl Reader {
         }
         let current = self.search.current.unwrap_or(0);
         match event {
-            BarEvent::Previous if current > 0 => self.open_hit(current - 1, cx),
-            BarEvent::Next => self.open_hit(current + 1, cx),
+            BarEvent::Previous if current > 0 => self.open_hit(current - 1, false, cx),
+            BarEvent::Next => self.open_hit(current + 1, false, cx),
             BarEvent::Previous => {}
             BarEvent::Results => self.open_search(None, cx),
             BarEvent::Return => self.return_to_origin(cx),
@@ -1429,7 +1434,7 @@ impl Reader {
                 self.search_redraw = None;
                 self.search.start(&query, self.cache.generation, &self.worker);
             }
-            SearchEvent::Open(index) => self.open_hit(index, cx),
+            SearchEvent::Open(index) => self.open_hit(index, true, cx),
             SearchEvent::Return => self.return_to_origin(cx),
         }
         cx.redraw();
@@ -2475,7 +2480,7 @@ impl Reader {
                             self.commit_turn(cx);
                         }
                         // A folded search bar takes the whole edge, so
-                        // missing its small tab doesn't open the menu.
+                        // missing its tap areas doesn't open the menu.
                         if let Some(bar) = &mut self.search_bar
                             && bar.folded()
                         {
@@ -2693,9 +2698,16 @@ impl Screen for Reader {
         if matching_page {
             self.selection.draw(cx, self.handle_cover(t));
         }
+        // Folded, the search bar shows in the bottom bar's band (the page
+        // bars' geometry), or on the bottom edge; with no page there is
+        // nothing to fold onto.
         if !self.selection.extending
             && let Some(bar) = &mut self.search_bar
+            && (!bar.folded() || self.shown.is_some())
         {
+            let font_px = self.settings.typography.font_px(t.dpi);
+            let geometry = self.settings.page_layout.geometry(self.screen.w, self.screen.h, t.dpi, font_px);
+            bar.place_folded(geometry.bottom_bar);
             bar.draw(cx, &self.search);
         }
         self.back_rect = Rect::default();

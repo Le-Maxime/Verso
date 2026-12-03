@@ -6,12 +6,12 @@ use crate::document::{
     Position, SearchBatch, SearchHit, SearchStatus, TocEntry,
     thread::{Command, SearchRequest, Worker},
 };
-use crate::geom::Rect;
+use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::platform::{RefreshMode, TextInput};
 use crate::reader;
 use crate::ui::gesture::{Direction, Gesture};
-use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
+use crate::ui::theme::{INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, Pager, TextField, TopBar};
 use unicode_segmentation::UnicodeSegmentation;
@@ -592,30 +592,57 @@ pub(super) enum BarEvent {
     Results,
     Return,
     Close,
-    /// Swiped down: fold the bar to its tab.
+    /// The fold button, or a swipe down on the bar: fold it.
     Fold,
-    /// The tab was tapped or swiped up: unfold the bar.
+    /// Show bar, or a swipe up on the folded bar: unfold it.
     Unfold,
 }
 
+/// The hit counter, `10 of 200`, with `…` while the search runs.
+fn counter(session: &Session) -> String {
+    let current = session.current.unwrap_or(0);
+    let total = if session.running() { format!("{}…", session.hits.len()) } else { session.hits.len().to_string() };
+    // While a restarted search streams hits again, the opened one may not be back yet.
+    if current < session.hits.len() { format!("{} of {total}", current + 1) } else { total }
+}
+
+/// Which part of the folded bar a touch started on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FoldedPart {
+    Previous,
+    Next,
+    Show,
+}
+
 /// A strip over the bottom margin while visiting results: previous/next hit,
-/// back to the list, return to where the search began, or stay here. A swipe
-/// down on it folds it to a small tab on the bottom edge, so the whole page
-/// shows; a tap on the tab, or a swipe up from the bottom edge, unfolds it.
-/// It folds itself when it would cover the hit (see `uncover`), so its
-/// buttons never move.
+/// back to the list, return to where the search began, fold, or stay here.
+/// The fold button (or a swipe down on the bar) folds it so the whole page
+/// shows. Folded, it never draws over text: with the bottom bar on it takes
+/// that bar's band (query, `‹ 10 of 200 ›`, Show bar), whose tap areas reach
+/// up over the last line; with the bottom bar off it is a short line on the
+/// bottom edge. Show bar, a tap on the line, or a swipe up from the bottom
+/// edge unfolds it. It folds itself when it would cover the hit (see
+/// `uncover`), so its buttons never move.
 pub(super) struct SearchBar {
     rect: Rect,
     folded: bool,
-    /// The folded bar's tab, drawn in the bottom margin.
-    tab: Rect,
-    /// Where a touch reaches the tab: at least a touch target.
-    tab_touch: Rect,
+    /// The bottom bar's band the folded bar shows in, or None for the edge
+    /// line. Set by `place_folded` before each draw.
+    band: Option<Rect>,
+    /// Tap areas of the folded band's ‹, › and Show bar, laid out by `draw`.
+    band_touch: [(FoldedPart, Rect); 3],
+    /// The edge line drawn when the bottom bar is off.
+    edge: Rect,
+    /// Where a touch reaches the edge line: at least a touch target.
+    edge_touch: Rect,
+    /// The folded part the current touch started on.
+    pressed: Option<FoldedPart>,
     previous: IconButton,
     next: IconButton,
     counter: Rect,
     results: Button,
     back: Button,
+    fold: IconButton,
     close: IconButton,
     owns: bool,
 }
@@ -626,7 +653,7 @@ impl SearchBar {
         let rect = screen.split_bottom(t.target + 2 * pad).0;
         let row = rect.inset_xy(t.margin, pad);
         let gap = t.mm(1.5);
-        let flexible = (row.w - 3 * t.target - 5 * gap) / 3;
+        let flexible = (row.w - 4 * t.target - 6 * gap) / 3;
         let mut x = row.x;
         let mut take = |w: i32| {
             let r = Rect::new(x, row.y, w, row.h);
@@ -642,14 +669,32 @@ impl SearchBar {
         results.place(take(flexible), t);
         let mut back = Button::new("Return", ButtonKind::Secondary);
         back.place(take(flexible), t);
+        let mut fold = IconButton::new(Icon::ChevronDown);
+        fold.place(take(t.target));
         let mut close = IconButton::new(Icon::Close);
         close.place(take(t.target));
         let centre = screen.center().x;
-        let (tab_w, tab_h) = (t.mm(14.0), t.mm(3.5));
-        let tab = Rect::new(centre - tab_w / 2, screen.bottom() - tab_h, tab_w, tab_h);
+        let (edge_w, edge_h) = (t.mm(30.0), t.mm(1.0));
+        let edge = Rect::new(centre - edge_w / 2, screen.bottom() - edge_h, edge_w, edge_h);
         let touch_w = 2 * t.target;
-        let tab_touch = Rect::new(centre - touch_w / 2, screen.bottom() - t.target, touch_w, t.target);
-        Self { rect, folded: false, tab, tab_touch, previous, next, counter, results, back, close, owns: false }
+        let edge_touch = Rect::new(centre - touch_w / 2, screen.bottom() - t.target, touch_w, t.target);
+        Self {
+            rect,
+            folded: false,
+            band: None,
+            band_touch: [FoldedPart::Previous, FoldedPart::Next, FoldedPart::Show].map(|p| (p, Rect::default())),
+            edge,
+            edge_touch,
+            pressed: None,
+            previous,
+            next,
+            counter,
+            results,
+            back,
+            fold,
+            close,
+            owns: false,
+        }
     }
 
     pub fn folded(&self) -> bool {
@@ -658,6 +703,12 @@ impl SearchBar {
 
     pub fn set_folded(&mut self, folded: bool) {
         self.folded = folded;
+    }
+
+    /// Where the folded bar shows: the page's bottom bar band, or the edge
+    /// line when that bar is off. Call before each `draw`.
+    pub fn place_folded(&mut self, bottom_bar: Option<Rect>) {
+        self.band = bottom_bar;
     }
 
     /// Folds the bar when it covers the highlighted hit.
@@ -673,15 +724,34 @@ impl SearchBar {
     }
 
     #[cfg(test)]
-    pub fn tab_touch(&self) -> Rect {
-        self.tab_touch
+    pub fn fold_button(&self) -> Rect {
+        self.fold.rect()
+    }
+
+    /// The folded bar's tap areas: ‹, › and Show bar in the band, or just
+    /// the edge line's.
+    #[cfg(test)]
+    pub fn folded_touch(&self) -> Vec<Rect> {
+        match self.band {
+            Some(_) => self.band_touch.iter().map(|(_, r)| *r).collect(),
+            None => vec![self.edge_touch],
+        }
+    }
+
+    /// The folded part at `p`, if any.
+    fn folded_part(&self, p: Point) -> Option<FoldedPart> {
+        match self.band {
+            Some(_) => self.band_touch.iter().find(|(_, r)| r.contains(p)).map(|(part, _)| *part),
+            None => self.edge_touch.contains(p).then_some(FoldedPart::Show),
+        }
     }
 
     /// Returns whether the bar owns this touch (it started on the bar, or on
-    /// the tab while folded).
+    /// a folded bar's tap areas).
     pub fn on_gesture(&mut self, g: &Gesture) -> (bool, Option<BarEvent>) {
         if let Gesture::Down(p) = *g {
-            self.owns = if self.folded { self.tab_touch.contains(p) } else { self.rect.contains(p) };
+            self.pressed = if self.folded { self.folded_part(p) } else { None };
+            self.owns = if self.folded { self.pressed.is_some() } else { self.rect.contains(p) };
         }
         if !self.owns {
             return (false, None);
@@ -690,8 +760,15 @@ impl SearchBar {
             self.owns = false;
         }
         if self.folded {
-            let unfold = matches!(g, Gesture::Tap(_) | Gesture::Swipe { dir: Direction::Up, .. });
-            return (true, unfold.then_some(BarEvent::Unfold));
+            let event = match (g, self.pressed) {
+                (Gesture::Swipe { dir: Direction::Up, .. }, _) | (Gesture::Tap(_), Some(FoldedPart::Show)) => {
+                    Some(BarEvent::Unfold)
+                }
+                (Gesture::Tap(_), Some(FoldedPart::Previous)) if self.previous.enabled => Some(BarEvent::Previous),
+                (Gesture::Tap(_), Some(FoldedPart::Next)) if self.next.enabled => Some(BarEvent::Next),
+                _ => None,
+            };
+            return (true, event);
         }
         let event = if self.previous.on_gesture(g) {
             Some(BarEvent::Previous)
@@ -701,6 +778,8 @@ impl SearchBar {
             Some(BarEvent::Results)
         } else if self.back.on_gesture(g) {
             Some(BarEvent::Return)
+        } else if self.fold.on_gesture(g) {
+            Some(BarEvent::Fold)
         } else if self.close.on_gesture(g) {
             Some(BarEvent::Close)
         } else if matches!(g, Gesture::Swipe { dir: Direction::Down, .. }) {
@@ -713,37 +792,84 @@ impl SearchBar {
 
     pub fn draw(&mut self, cx: &mut DrawCx, session: &Session) {
         let t = cx.theme;
-        let grip = |cx: &mut DrawCx, y: i32| {
-            let w = t.mm(6.0);
-            let r = Rect::new(self.rect.center().x - w / 2, y, w, t.mm(0.6).max(2));
-            cx.canvas.fill_rounded_rect(r, r.h as f32 / 2.0, INK);
-        };
+        let current = session.current.unwrap_or(0);
+        self.previous.enabled = current > 0;
+        self.next.enabled = current + 1 < session.hits.len();
         if self.folded {
-            let r = self.tab;
-            cx.canvas.fill_rounded_rect(r, t.radius, PAPER);
-            cx.canvas.stroke_rounded_rect(r, t.radius, t.border as f32, INK);
-            // Square off the bottom: the tab rises from the screen edge.
-            cx.fill(Rect::new(r.x, r.bottom() - t.border, r.w, t.border), PAPER);
-            grip(cx, r.center().y - t.mm(0.3));
+            match self.band {
+                Some(band) => self.draw_band(cx, session, band),
+                None => {
+                    // Rises from the screen edge: only its top corners are round.
+                    let r = self.edge;
+                    cx.canvas.fill_rounded_rect(r, r.h as f32 / 2.0, INK);
+                    cx.fill(Rect::new(r.x, r.y + r.h / 2, r.w, r.h - r.h / 2), INK);
+                }
+            }
             return;
         }
         cx.fill(self.rect, PAPER);
         cx.hline(self.rect.y, self.rect.x, self.rect.right(), t.border, INK);
-        grip(cx, self.rect.y + t.mm(0.5));
-        let current = session.current.unwrap_or(0);
-        self.previous.enabled = current > 0;
-        self.next.enabled = current + 1 < session.hits.len();
-        let total =
-            if session.running() { format!("{}…", session.hits.len()) } else { session.hits.len().to_string() };
-        // While a restarted search streams hits again, the opened one may not be back yet.
-        let counter = if current < session.hits.len() { format!("{} of {total}", current + 1) } else { total };
-        cx.line(&counter, t.small, self.counter, HAlign::Center);
+        cx.line(&counter(session), t.small, self.counter, HAlign::Center);
         self.previous.draw(cx);
         self.next.draw(cx);
         self.results.draw(cx);
         self.back.enabled = session.origin.is_some();
         self.back.draw(cx);
+        self.fold.draw(cx);
         self.close.draw(cx);
+    }
+
+    /// The folded bar in the bottom bar's band, in place of its slots: the
+    /// query on the left, `‹ 10 of 200 ›` in the centre and Show bar on the
+    /// right, all clipped to the band. Lays out the tap areas too.
+    fn draw_band(&mut self, cx: &mut DrawCx, session: &Session, band: Rect) {
+        let t = cx.theme;
+        let caption = t.caption.gray(INK2);
+        let bold = t.caption.weight(Weight::SemiBold).gray(INK);
+        let (gap, small_gap) = (t.mm(2.0), t.mm(0.5));
+        let chevron = ((t.caption.size * 1.25).round() as i32).min(band.h);
+        let square = |x: i32, size: i32| Rect::new(x, band.y + (band.h - size) / 2, size, size);
+        cx.fill(band, PAPER);
+
+        // Centre: ‹ counter ›.
+        let counter = counter(session);
+        let counter_w = cx.text.width(&counter, bold).ceil() as i32;
+        let previous = square(band.center().x - (counter_w + 2 * gap + 2 * chevron) / 2, chevron);
+        let counter_x = previous.right() + gap;
+        let next = square(counter_x + counter_w + gap, chevron);
+        let gray = |enabled: bool| if enabled { INK } else { INK3 };
+        cx.icon(Icon::ChevronLeft, previous, chevron, gray(self.previous.enabled));
+        cx.line_measured(&counter, bold, Rect::new(counter_x, band.y, band.right() - counter_x, band.h));
+        cx.icon(Icon::ChevronRight, next, chevron, gray(self.next.enabled));
+
+        // Right: Show bar ⌃.
+        let label = "Show bar";
+        let label_w = cx.text.width(label, bold).ceil() as i32;
+        let up = square(band.right() - chevron, chevron);
+        let label_x = up.x - small_gap - label_w;
+        cx.line_measured(label, bold, Rect::new(label_x, band.y, band.right() - label_x, band.h));
+        cx.icon(Icon::ChevronUp, up, chevron, INK);
+
+        // Left: the query, ellipsized to fit before the counter.
+        let search = square(band.x, (t.caption.size.round() as i32).min(band.h));
+        let query_x = search.right() + small_gap;
+        let query_w = previous.x - gap - query_x;
+        if query_w > 0 {
+            cx.icon(Icon::Search, search, search.w, INK2);
+            let query = Rect::new(query_x, band.y, query_w, band.h);
+            cx.line(&format!("“{}”", session.query), caption, query, HAlign::Left);
+        }
+
+        // Tap areas: a target tall from the screen bottom, over the last line.
+        let bottom = self.rect.bottom();
+        let target = |x: i32, w: i32| Rect::new(x, bottom - t.target, w, t.target);
+        let around = |r: Rect| target(r.center().x - t.target / 2, t.target);
+        let show_x = label_x - gap;
+        self.band_touch = [
+            (FoldedPart::Previous, around(previous)),
+            (FoldedPart::Next, around(next)),
+            (FoldedPart::Show, target(show_x, band.right() - show_x)),
+        ];
     }
 }
 
@@ -783,6 +909,42 @@ mod tests {
                 s
             })
             .collect()
+    }
+
+    /// The folded bar never draws over text: only in the bottom bar's band,
+    /// or in the bottom millimetre when that bar is off.
+    #[test]
+    fn a_folded_bar_draws_only_in_the_bottom_bar_or_on_the_edge() {
+        use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+        let t = Theme::for_dpi(150);
+        let screen = Rect::new(0, 0, 600, 800);
+        let session = Session {
+            query: "a long query that cannot fit before the counter".into(),
+            hits: vec![hit("a ", "Ada", " b"); 200],
+            current: Some(9),
+            ..Session::default()
+        };
+        let band = crate::page_layout::PageLayout::default().geometry(600, 800, t.dpi, 21).bottom_bar.unwrap();
+        let edge = Rect::new(0, 800 - t.mm(1.0), 600, t.mm(1.0));
+        for (bottom_bar, inside) in [(Some(band), band), (None, edge)] {
+            let mut canvas = Canvas::new(600, 800);
+            canvas.fill(PAPER);
+            let mut bar = SearchBar::new(&t, screen);
+            bar.set_folded(true);
+            bar.place_folded(bottom_bar);
+            let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
+            bar.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]), &session);
+            let pixels = canvas.gray_data();
+            let ink = |r: Rect| {
+                (r.y..r.bottom())
+                    .flat_map(|y| (r.x..r.right()).map(move |x| pixels[y as usize * 600 + x as usize]))
+                    .filter(|&p| p < PAPER)
+                    .count()
+            };
+            let all = ink(screen);
+            assert!(all > 0);
+            assert_eq!(ink(inside), all, "nothing outside {inside:?}");
+        }
     }
 
     /// One pixel per character; brackets mark the match in `text`.

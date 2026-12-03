@@ -2005,7 +2005,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     assert!(folded(&r));
     // Opening the hit already shown settles at once: no turn stays pending.
     // Opening a hit unfolds the bar.
-    r.open_hit(0, &mut cx);
+    r.open_hit(0, true, &mut cx);
     assert!(!r.turn_pending);
     assert!(!folded(&r));
     drain();
@@ -2022,31 +2022,43 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     assert_eq!(r.shown.as_ref().unwrap().number, 3);
     assert!(r.link_pending.is_none());
 
-    // A swipe down on the bar folds it to its tab; the rest of the strip is
-    // the page's again. A tap on the tab unfolds it, and so does a swipe up
-    // from anywhere on the bottom edge, which opens no menu meanwhile.
+    // The fold button folds the bar; the rest of the strip is the page's
+    // again. With the bottom bar on, the folded bar shows in its band:
+    // Show bar unfolds it, and so does a swipe up from anywhere on the
+    // bottom edge, which opens no menu meanwhile. A swipe down on the bar
+    // folds it too.
+    assert!(r.settings.page_layout.bottom.on);
     let swipe = |r: &mut Reader, cx: &mut EventCx, dir: Direction, from: Point, to_y: i32| {
         r.on_gesture(Gesture::Down(from), cx);
         r.on_gesture(Gesture::Swipe { dir, from, to: Point::new(from.x, to_y) }, cx);
     };
-    swipe(&mut r, &mut cx, Direction::Down, bar.center(), 799);
+    let tap = |r: &mut Reader, cx: &mut EventCx, p: Point| {
+        r.on_gesture(Gesture::Down(p), cx);
+        r.on_gesture(Gesture::Tap(p), cx);
+    };
+    let fold = r.search_bar.as_ref().unwrap().fold_button().center();
+    tap(&mut r, &mut cx, fold);
     assert!(folded(&r));
-    let tab = r.search_bar.as_ref().unwrap().tab_touch();
+    draw_reader(&mut r, &theme);
+    let [_, next, show] = r.search_bar.as_ref().unwrap().folded_touch()[..] else {
+        panic!("expected ‹, › and Show bar")
+    };
     let beside = Point::new(bar.x + 2, bar.bottom() - 2);
-    assert!(!tab.contains(beside));
     assert!(!r.search_bar.as_mut().unwrap().on_gesture(&Gesture::Down(beside)).0);
-    r.on_gesture(Gesture::Down(tab.center()), &mut cx);
-    r.on_gesture(Gesture::Tap(tab.center()), &mut cx);
+    tap(&mut r, &mut cx, show.center());
     assert!(!folded(&r));
     swipe(&mut r, &mut cx, Direction::Down, bar.center(), 799);
+    assert!(folded(&r));
     swipe(&mut r, &mut cx, Direction::Up, beside, 500);
     assert!(!folded(&r));
     assert!(matches!(r.overlay, Overlay::None));
     assert_eq!(r.shown.as_ref().unwrap().number, 3);
 
     // An uncached hit asks the book thread to locate it; only that jump's
-    // reply decides the page, not an earlier prefetch.
-    r.on_bar(BarEvent::Next, &mut cx);
+    // reply decides the page, not an earlier prefetch. Stepping with the
+    // folded › keeps the bar folded.
+    tap(&mut r, &mut cx, fold);
+    tap(&mut r, &mut cx, next.center());
     let (jump, highlight) = match drain().as_slice() {
         [Command::Position { position, jump, .. }, Command::Select { request, .. }] => {
             assert_eq!(*position, Position("hit-7".into()));
@@ -2057,8 +2069,8 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     };
     r.receive(Reply::Page(page(4)), &mut cx);
     assert_eq!(r.shown.as_ref().unwrap().number, 3);
-    // The highlight found before its page arrives waits for it; a hit the
-    // bar doesn't cover leaves it unfolded.
+    // The highlight found before its page arrives waits for it; the bar
+    // stays folded.
     let rects = vec![Rect::new(10, 400, 50, 15)];
     let found = Selection { rects: rects.clone(), ..found };
     r.receive(Reply::Selection { request: highlight, result: Ok(Some(found)) }, &mut cx);
@@ -2066,7 +2078,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     r.receive(Reply::Jumped { jump, page: page(7) }, &mut cx);
     assert_eq!(r.shown.as_ref().unwrap().number, 7);
     assert_eq!(r.highlight.as_ref().map(|(_, r)| r.clone()), Some(rects));
-    assert!(!folded(&r));
+    assert!(folded(&r));
     assert_eq!(r.search.current, Some(1));
 
     r.on_bar(BarEvent::Return, &mut cx);

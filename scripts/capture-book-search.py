@@ -17,6 +17,8 @@ def main():
     results = [*search, '--text', 'ada', '--edit', 'submit']
     opened = [*results, '--swipe', '900,1000,300,1000', '--tap', '600,1000']
     passage = [*opening, '--hold-drag', '190,297,500,297']
+    fold = ['--tap', '1035,1625']
+    bars_off = {'page_layout': {'bottom': {'on': False}, 'progress': 'off'}}
     scenes = {
         'reader': opening,
         'menu': menu,
@@ -31,18 +33,22 @@ def main():
         # edge unfolds it for hit 17, on the next page.
         'uncovered': [*opened, *['--tap', '500,1625'] * 6],
         'uncovered-next': [*opened, *['--tap', '500,1625'] * 6, '--swipe', '300,1690,300,1300', '--tap', '500,1625'],
-        # A swipe down on the bar folds it to its tab; a tap on the tab
-        # unfolds it.
-        'folded': [*opened, '--swipe', '900,1575,900,1690'],
-        'unfolded': [*opened, '--swipe', '900,1575,900,1690', '--tap', '636,1680'],
-        'results-again': [*opened, '--tap', '697,1625'],
-        'returned': [*opened, '--tap', '960,1625'],
+        # The fold button folds the bar into the bottom bar's band; there
+        # Show bar unfolds it and the folded › steps on, staying folded.
+        'folded': [*opened, *fold],
+        'unfolded': [*opened, *fold, '--tap', '1200,1670'],
+        'folded-next': [*opened, *fold, '--tap', '722,1650'],
+        # With the bottom bar and progress line off: a line on the bottom edge.
+        'folded-bar-off': [*opened, *fold],
+        'results-again': [*opened, '--tap', '635,1625'],
+        'returned': [*opened, '--tap', '860,1625'],
         'passage': passage,
         'passage-search': [*passage, '--tap', '469,481'],
         'dictionary-search': [*opening, '--long-press', '190,297', '--tap', '778,1616'],
     }
     for name, steps in scenes.items():
-        state = sim.state(OUT / (name + '-state'), books)
+        settings = bars_off if name == 'folded-bar-off' else None
+        state = sim.state(OUT / (name + '-state'), books, settings=settings)
         sim.run(OUT / (name + '.png'), steps, state, books, quiet=False)
     print(OUT)
 

@@ -260,10 +260,12 @@ when Wi-Fi goes off.
   folded to the top level except around the current entry: tap `▸` / `▾` to
   open or fold a section, and a title to go there.
 - **Search in book:** streams matches with chapter, page and context; tapping
-  one shows a bottom bar (Prev / Next / Results / Return / Close). Swipe it
-  down to fold it to a small tab and read the whole page; tap the tab or
-  swipe up from the bottom edge to bring it back. It folds itself when the
-  match would be under it.
+  one shows a bottom bar (Prev / Next / Results / Return / Fold / Close). The
+  `⌄` button (or a swipe down) folds it so the whole page shows: the bottom
+  bar then shows the query and `‹ 10 of 200 ›` to keep stepping, and
+  **Show bar** or a swipe up from the bottom edge brings it back. With the
+  bottom bar off, a short line on the bottom edge marks where to tap. It
+  folds itself when the match would be under it.
 - **Footnotes and links:** a footnote marker opens a paged **Note** sheet (with
   **Go to note** for the full passage). Other internal links jump, with the back
   pill.
