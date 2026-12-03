@@ -921,8 +921,9 @@ impl Background {
             return;
         }
         let collections = hierarchy(&mut self.collections, &self.index, &self.roots);
-        if request.navigation.browse == Browse::Status {
-            // Status needs every book's reading state, and prepares no page.
+        if request.navigation.browse != Browse::Folders {
+            // Only Folders is warmed; a view of groups asks for the states of
+            // every book (Status groups need them all), and prepares no page.
             let members = groups::members(&collections);
             let Some((loaded, complete, reads, listed)) =
                 load_warm_states(&self.store, &self.index.books, &members, &cancelled)
@@ -2631,7 +2632,7 @@ mod folder_tests {
         // Title + Icon skips opened.json when page 1 is all subfolders.
         worker.warm(WarmRequest {
             seq: 2,
-            navigation: Navigation { folder: Some(library), ..Default::default() },
+            navigation: Navigation { folder: Some(library.clone()), ..Default::default() },
             per_page: 4,
             folder_preview: FolderPreview::Icon,
             need_states: false,
@@ -2640,6 +2641,20 @@ mod folder_tests {
         });
         let warm = wait_warm(&worker);
         assert!(warm.opened_ranks.is_none());
+
+        // A view of groups (All books here) loads every book's state, not the
+        // remembered folder's: Status reuses this request.
+        worker.warm(WarmRequest {
+            seq: 3,
+            navigation: Navigation { folder: Some(library.join("F0")), browse: Browse::Books, ..Default::default() },
+            per_page: 0,
+            folder_preview: FolderPreview::Icon,
+            need_states: true,
+            known_ranks: None,
+            sort: Sort::Title,
+        });
+        let states = wait_warm(&worker).states.expect("states loaded");
+        assert!(states.contains_key(&direct_id), "a book outside the remembered folder");
         Ok(())
     }
 
