@@ -259,6 +259,7 @@ pub fn read_metadata(path: &Path) -> Result<Metadata> {
             result.identifier = text(meta.all("identifier").find(|n| n.attr("id") == identifier));
         }
         result.title = text(meta.find("title"));
+        result.title_sort = title_sort(meta);
         result.authors =
             meta.all("creator").map(|n| text(Some(n))).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
         result.language = text(meta.find("language"));
@@ -529,16 +530,27 @@ fn series(meta: &Node) -> (String, String) {
         .unwrap_or_default()
 }
 
+/// The first title's `file-as` name, else calibre's `calibre:title_sort`.
+fn title_sort(meta: &Node) -> String {
+    let file_as = meta.find("title").map(|title| file_as(meta, title)).unwrap_or_default();
+    if !file_as.is_empty() {
+        return file_as;
+    }
+    meta.all("meta")
+        .find(|n| n.attr("name") == "calibre:title_sort")
+        .map_or_else(String::new, |n| squash(n.attr("content")))
+}
+
 /// The first creator's sort name, whatever its role.
 fn author_sort(meta: &Node) -> String {
     let Some(creator) = meta.all("creator").find(|n| !text(Some(n)).is_empty()) else { return String::new() };
     file_as(meta, creator)
 }
 
-/// A creator's EPUB 2 `opf:file-as` attribute or EPUB 3 `file-as` refinement.
-fn file_as(meta: &Node, creator: &Node) -> String {
-    let attribute = squash(creator.attr("file-as"));
-    if attribute.is_empty() { refinement(meta, creator.attr("id"), "file-as") } else { attribute }
+/// A title's or creator's EPUB 2 `opf:file-as` attribute or EPUB 3 `file-as` refinement.
+fn file_as(meta: &Node, element: &Node) -> String {
+    let attribute = squash(element.attr("file-as"));
+    if attribute.is_empty() { refinement(meta, element.attr("id"), "file-as") } else { attribute }
 }
 
 /// The creators whose role (EPUB 2 `opf:role` or an EPUB 3 `role`
@@ -709,7 +721,8 @@ pub(crate) mod tests {
             fixture(
                 &path,
                 &format!(
-                    r#"<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf"><dc:title>T</dc:title>{metadata}</metadata></package>"#
+                    r#"<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">{title}{metadata}</metadata></package>"#,
+                    title = if metadata.contains("<dc:title") { "" } else { "<dc:title>T</dc:title>" },
                 ),
                 &[],
             )?;
@@ -753,6 +766,25 @@ pub(crate) mod tests {
         assert_eq!(fields(m), ("Earthsea".into(), "1".into(), "Le Guin, Ursula K.".into()));
         let m = read_opf(r#"<meta name="calibre:series" content="Dune"/>"#)?;
         assert_eq!(m.series_label().as_deref(), Some("Dune"));
+        // Title sort names: the EPUB 3 refinement or EPUB 2 attribute on the
+        // first title, before calibre's meta; none leaves it empty.
+        let calibre = r#"<meta name="calibre:title_sort" content=" Hobbit,  The "/>"#;
+        for (metadata, expected) in [
+            (
+                format!(
+                    r##"<dc:title id="t">The Hobbit</dc:title><meta refines="#t" property="file-as">Hobbit, The (refined)</meta>{calibre}"##
+                ),
+                "Hobbit, The (refined)",
+            ),
+            (
+                format!(r#"<dc:title opf:file-as="Hobbit, The (attribute)">The Hobbit</dc:title>{calibre}"#),
+                "Hobbit, The (attribute)",
+            ),
+            (calibre.to_owned(), "Hobbit, The"),
+            (String::new(), ""),
+        ] {
+            assert_eq!(read_opf(&metadata)?.title_sort, expected, "{metadata}");
+        }
         std::fs::remove_file(path)?;
         Ok(())
     }

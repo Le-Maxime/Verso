@@ -6,7 +6,8 @@
 //! and digits, so plain byte order is natural order.
 //!
 //! Every sort ends with the same tie-breakers: title (unless already leading),
-//! file name, then path. `Author` and `Title` group ties by metadata series
+//! file name, then path. A title sorts by its metadata sort name when it has
+//! one (`Hobbit, The`, from `epub.rs`); leading articles are never guessed. `Author` and `Title` group ties by metadata series
 //! (series name and number) without guessing numbers, so standalone books stay
 //! in title order. `Series` puts books with metadata series first, by series
 //! name and number; then ungrouped books, numbered ones by the first number in
@@ -65,10 +66,10 @@ impl Sort {
     pub fn page_label(self, book: &Book) -> String {
         let m = &book.metadata;
         match self {
-            Sort::Title => m.title.clone(),
+            Sort::Title => sort_title(m).to_owned(),
             Sort::Author if m.author_sort.trim().is_empty() => m.authors.clone(),
             Sort::Author => m.author_sort.clone(),
-            Sort::Series if m.series.trim().is_empty() => m.title.clone(),
+            Sort::Series if m.series.trim().is_empty() => sort_title(m).to_owned(),
             Sort::Series => m.series.clone(),
             Sort::RecentlyRead | Sort::RecentlyAdded => String::new(),
         }
@@ -91,7 +92,7 @@ impl Sort {
         } else {
             (None, None)
         };
-        let title = Natural::build(&m.title, scratch);
+        let title = Natural::build(sort_title(m), scratch);
         let (lead, title) = match self {
             // The title leads, so it needn't break ties again.
             Sort::Title => (title, Natural::default()),
@@ -115,6 +116,12 @@ impl Sort {
             name: Natural::build(&name, scratch),
         }
     }
+}
+
+/// The text a book's title sorts by: its metadata sort name (`Hobbit, The`)
+/// when it has one, else the title. Leading articles are never guessed.
+fn sort_title(m: &super::Metadata) -> &str {
+    if m.title_sort.trim().is_empty() { &m.title } else { &m.title_sort }
 }
 
 /// Book id → place in the opened order, most recent first.
@@ -344,12 +351,14 @@ mod tests {
     struct Spec {
         path: &'static str,
         title: &'static str,
+        title_sort: &'static str,
         authors: &'static str,
         author_sort: &'static str,
         series: (&'static str, &'static str),
         modified: u64,
     }
-    const NONE: Spec = Spec { path: "", title: "", authors: "", author_sort: "", series: ("", ""), modified: 0 };
+    const NONE: Spec =
+        Spec { path: "", title: "", title_sort: "", authors: "", author_sort: "", series: ("", ""), modified: 0 };
 
     fn books(specs: &[Spec]) -> Vec<Book> {
         specs
@@ -361,6 +370,7 @@ mod tests {
                 b.stamp.modified_secs = s.modified;
                 let m = &mut b.metadata;
                 (m.title, m.authors, m.author_sort) = (s.title.into(), s.authors.into(), s.author_sort.into());
+                m.title_sort = s.title_sort.into();
                 (m.series, m.series_index) = (s.series.0.into(), s.series.1.into());
                 b
             })
@@ -421,6 +431,20 @@ mod tests {
         ] {
             assert_eq!(ordered(&books, sort, &ranks), expected, "{sort:?}");
         }
+    }
+
+    #[test]
+    fn sort_titles_order_by_title_and_break_author_ties() {
+        // Books without a sort name sort by their title.
+        let books = books(&[
+            Spec { path: "/t/a.epub", title: "The Hobbit", title_sort: "Hobbit, The", author_sort: "Tolkien", ..NONE },
+            Spec { path: "/t/b.epub", title: "Ivanhoe", author_sort: "Tolkien", ..NONE },
+            Spec { path: "/t/c.epub", title: "Gandalf", author_sort: "Tolkien", ..NONE },
+            Spec { path: "/t/d.epub", title: "Smaug", author_sort: "Tolkien", ..NONE },
+        ]);
+        assert_eq!(ordered(&books, Sort::Title, &Ranks::new()), ["2", "0", "1", "3"]);
+        assert_eq!(ordered(&books, Sort::Author, &Ranks::new()), ["2", "0", "1", "3"]);
+        assert_eq!(Sort::Title.page_label(&books[0]), "Hobbit, The");
     }
 
     #[test]

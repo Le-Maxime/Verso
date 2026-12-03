@@ -54,6 +54,7 @@ impl Entry {
         book.metadata.series.clear();
         book.metadata.series_index.clear();
         book.metadata.author_sort.clear();
+        book.metadata.title_sort.clear();
         book.metadata.creators.clear();
         book.metadata.subjects.clear();
         book.metadata.title = book.metadata.title.chars().take(512).collect();

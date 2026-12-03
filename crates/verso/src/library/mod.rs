@@ -42,6 +42,11 @@ pub struct Stamp {
 pub struct Metadata {
     pub identifier: String,
     pub title: String,
+    /// The title's sort name (`Hobbit, The`) from the book's metadata;
+    /// empty when it has none (and in records older than metadata version 5).
+    /// Only sorting reads it: titles are shown and searched as written.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub title_sort: String,
     pub authors: String,
     pub language: String,
     pub cover: Option<String>,
@@ -73,7 +78,7 @@ pub struct Metadata {
 }
 impl Metadata {
     /// Bumped when `read_metadata` learns a field or changes parsing.
-    pub const VERSION: u32 = 4;
+    pub const VERSION: u32 = 5;
 
     /// `Mistborn · Book 3`, `Mistborn` without a number, `None` without a series.
     pub fn series_label(&self) -> Option<String> {
@@ -477,7 +482,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!((m.title.as_str(), m.authors.as_str()), ("T", "Brandon Sanderson"));
-        assert!(m.creators.is_empty() && m.subjects.is_empty());
+        assert!(m.creators.is_empty() && m.subjects.is_empty() && m.title_sort.is_empty());
         assert!(m.version < Metadata::VERSION);
     }
 

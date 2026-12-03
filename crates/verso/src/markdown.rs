@@ -401,6 +401,7 @@ fn extract_metadata(book_path: Option<&Path>, input: &str) -> Metadata {
     Metadata {
         identifier: String::new(),
         title,
+        title_sort: String::new(),
         authors,
         language,
         cover,
