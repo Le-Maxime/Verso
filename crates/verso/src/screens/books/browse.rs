@@ -6,6 +6,10 @@
 //! All books is a view of groups with no groups: its top lists every book of
 //! `groups::members` (available, beneath a library folder) in Sort order.
 //!
+//! Search opened inside a folder or group starts scoped to it, named by the
+//! place (*This folder*, *This author*, *This series*…); at the top of a view
+//! the place is the whole library, so it starts on All books.
+//!
 //! A location is `Navigation::browse` with its `group` and `series`
 //! keys; `group_pages` keep each one's page. Group order is the groups'
 //! own (by name); Sort orders books inside a group, except inside a series,

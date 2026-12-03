@@ -95,7 +95,8 @@ without deleting files or reading progress. Books loose at the top of the
 Kindle, outside any folder, aren't shown; setup and Library folders say so.
 
 - **Ordering:** subfolders first, by name (empty ones shown), then books. The
-  **Sort** button here and in Search offers **Title** (default), **Author**,
+  **Sort** button here and in Search offers **Title** (default; a book's sort
+  title when it has one, so *The Hobbit* files under H), **Author**,
   **Series**, **Recently read** and **Recently added** (newest file).
 - **View** (bottom of the Sort menu): **Tiles** (covers) or **List** (title,
   author, series, progress; no page flash). Sort and View apply to Library and
@@ -115,9 +116,7 @@ Kindle, outside any folder, aren't shown; setup and Library folders say so.
   **Settings → Library → Progress bars**: **Style** *Solid* (default) or
   *Dotted* (small dots, the read ones larger). **Bar length follows book
   length** (default off) gives longer books longer bars (about a million
-  characters fills the width) and shows unopened books' empty bars. After
-  updating, a book's bar stays full width until the library has re-read it in
-  the background.
+  characters fills the width) and shows unopened books' empty bars.
 - **Finished & did-not-finish books:** finished covers show a dark check badge
   and a full progress bar; opening one again starts **re-reading** on the first
   forward page turn until you choose **Mark unfinished**. **Did not finish**
@@ -126,8 +125,9 @@ Kindle, outside any folder, aren't shown; setup and Library folders say so.
 
 ### Browse by
 
-**Browse by** (the button beside Sort) shows your **Folders**, or the whole
-library grouped by **Authors**, **Series**, **Genres** or **Status**
+**Browse by** (the button beside Sort) shows your **Folders**, **All books**
+(one list, no folders), or the whole library grouped by **Authors**,
+**Series**, **Genres** or **Status**
 (**Reading**, **Unread**, **Finished**, **Did not finish**). Groups browse
 like folders, and Verso remembers the view and your place.
 
@@ -135,16 +135,18 @@ like folders, and Verso remembers the view and your place.
   series order. Inside an author or genre, two or more books of a series share a
   sub-folder.
 - Genres come from the books' own tags, with variants merged and labels such as
-  *Retail* dropped. One needs two books; Verso can't rename them.
+  *Retail* dropped. One needs two books.
 - Moving, and making or renaming folders, only work in **Folders**. Long-press a
   group for **Open**, **Mark all finished** / **unfinished** or **Search in this
   group**.
 
 ### Search and touch keyboard
 
-Tap **Search** (`🔍`) on Home or in any folder to filter by title, author or
-filename across **All books** or **This folder** (with subfolders). Accents
-don't matter: `di tim` finds *Đi tìm*, `елка` finds *Ёлка*.
+Tap **Search** (`🔍`) to filter by title, author, series, genre or filename
+across **All books** or where you opened it (**This folder**, **This
+author**, **This series**…, subfolders included). It starts there, or on All
+books from Home and the top of a view. Accents don't matter: `di tim` finds
+*Đi tìm*, `елка` finds *Ёлка*.
 
 The touch keyboard types in **English** by default; turn on **Русский** or
 **Dansk** in **Settings → Reading → Keyboard layouts**, and the globe key

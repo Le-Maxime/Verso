@@ -7,9 +7,10 @@
 //!
 //! Every sort ends with the same tie-breakers: title (unless already leading),
 //! file name, then path. A title sorts by its metadata sort name when it has
-//! one (`Hobbit, The`, from `epub.rs`); leading articles are never guessed. `Author` and `Title` group ties by metadata series
-//! (series name and number) without guessing numbers, so standalone books stay
-//! in title order. `Series` puts books with metadata series first, by series
+//! one (`Hobbit, The`, from `epub.rs`; Title's page labels too); leading
+//! articles are never guessed, since that depends on the language. `Author`
+//! and `Title` group ties by metadata series (series name and number) without
+//! guessing numbers, so standalone books stay in title order. `Series` puts books with metadata series first, by series
 //! name and number; then ungrouped books, numbered ones by the first number in
 //! the file name or failing that in the title ([`guess_number`]); then the rest
 //! by title, file name and path. So in a folder where only some books have
