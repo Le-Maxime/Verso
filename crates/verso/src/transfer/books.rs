@@ -793,7 +793,8 @@ fn highlight_count(store: &Store, annotation_id: &str) -> usize {
 }
 
 fn matches_query(book: &Book, filename: &str, group: &str, folded_query: &str) -> bool {
-    [book.metadata.title.as_str(), book.metadata.authors.as_str(), filename, group]
+    let m = &book.metadata;
+    [m.title.as_str(), m.authors.as_str(), m.series.as_str(), filename, group]
         .iter()
         .any(|field| search::fold(field).contains(folded_query))
 }
@@ -815,6 +816,7 @@ fn book_json(
         "id": book.id,
         "title": book.metadata.title,
         "author": book.metadata.authors,
+        "series": book.metadata.series,
         "filename": filename,
         "folder": folder.to_string_lossy(),
         "group": group,
@@ -1393,7 +1395,14 @@ mod tests {
         let sub = env.library_dir.join("Russian");
         std::fs::create_dir(&sub).unwrap();
         let bytes1 = fixture_bytes("library3.epub");
-        let bytes2 = epub_bytes("Война и мир", "Лев Толстой", &[]);
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        fixture(
+            tmp.path(),
+            r#"<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Война и мир</dc:title><dc:creator>Лев Толстой</dc:creator><meta name="calibre:series" content="Epopee"/></metadata></package>"#,
+            &[],
+        )
+        .unwrap();
+        let bytes2 = std::fs::read(tmp.path()).unwrap();
 
         let (_, b1) = env.upload(&env.library_dir, "First.epub", &bytes1);
         let (_, b2) = env.upload(&sub, "War.epub", &bytes2);
@@ -1458,11 +1467,14 @@ mod tests {
         assert_eq!(second["has_highlights"], false);
         assert_eq!(second["group"], "Russian");
 
-        // Search filters Unicode title/author case-insensitively.
-        let (status, filtered) = env.json("GET", &format!("/api/books?q={}", encode("ТОЛСТОЙ")), b"");
-        assert_eq!(status, 200);
-        assert_eq!(filtered["books"].as_array().unwrap().len(), 1);
-        assert_eq!(filtered["books"][0]["id"], id2);
+        // Search filters Unicode title/author case-insensitively, and by series.
+        for q in ["ТОЛСТОЙ", "epopee"] {
+            let (status, filtered) = env.json("GET", &format!("/api/books?q={}", encode(q)), b"");
+            assert_eq!(status, 200);
+            assert_eq!(filtered["books"].as_array().unwrap().len(), 1, "{q}");
+            assert_eq!(filtered["books"][0]["id"], id2);
+            assert_eq!(filtered["books"][0]["series"], "Epopee");
+        }
 
         // Download streams the exact EPUB bytes with safe download headers.
         let (status, head, downloaded) = env.req("GET", &format!("/api/books/{id1}"), b"");

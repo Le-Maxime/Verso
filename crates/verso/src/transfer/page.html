@@ -669,7 +669,7 @@ function fold(text) {
 }
 
 function matchesQuery(book, foldedQuery) {
-  return [book.title, book.author, book.filename, book.group]
+  return [book.title, book.author, book.series, book.filename, book.group]
     .some((field) => fold(field || "").includes(foldedQuery));
 }
 

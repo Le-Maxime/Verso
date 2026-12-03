@@ -8,7 +8,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::collections::normalize;
 use super::sort::{self, Ranks, Sort};
-use super::{Book, LibraryIndex};
+use super::{Book, LibraryIndex, genres};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Scope {
@@ -22,7 +22,9 @@ pub enum Scope {
 struct Entry {
     signature: u64,
     path: PathBuf,
-    fields: [String; 3],
+    /// Folded title, authors, filename, series and genres. The genres are the
+    /// cleaned names Browse by shows, joined by `\n`, which a query can't hold.
+    fields: [String; 5],
 }
 
 #[derive(Default)]
@@ -65,15 +67,23 @@ impl SearchCache {
     pub fn sync(&mut self, index: &LibraryIndex) {
         let paths: std::collections::HashSet<_> = index.books.iter().filter(|b| b.available).map(|b| &b.path).collect();
         self.entries.retain(|path, _| paths.contains(path));
+        // Subjects repeat across a library: each distinct one is cleaned once.
+        let mut subjects: HashMap<&str, Vec<genres::Genre>> = HashMap::new();
         for book in index.books.iter().filter(|b| b.available) {
+            let m = &book.metadata;
             let filename = book.path.file_name().unwrap_or_default().to_string_lossy();
-            let fields = [book.metadata.title.as_str(), book.metadata.authors.as_str(), filename.as_ref()];
             let mut hash = std::collections::hash_map::DefaultHasher::new();
-            fields.hash(&mut hash);
+            (&m.title, &m.authors, &filename, &m.series, &m.subjects).hash(&mut hash);
             let signature = hash.finish();
             if self.entries.get(&book.path).is_some_and(|e| e.signature == signature) {
                 continue;
             }
+            for subject in &m.subjects {
+                subjects.entry(subject).or_insert_with(|| genres::subject(subject));
+            }
+            let genres = genres::merge(m.subjects.iter().map(|s| subjects[s.as_str()].as_slice()));
+            let genres = genres.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join("\n");
+            let fields = [m.title.as_str(), m.authors.as_str(), filename.as_ref(), m.series.as_str(), genres.as_str()];
             self.entries
                 .insert(book.path.clone(), Entry { signature, path: normalize(&book.path), fields: fields.map(fold) });
         }
@@ -227,6 +237,19 @@ mod tests {
     }
 
     #[test]
+    fn series_and_cleaned_genres_but_not_dropped_tags() {
+        let mut b = book(0);
+        b.metadata.series = "Mistborn".into();
+        b.metadata.subjects = vec!["Fiction / Fantasy / Epic".into(), "Retail".into()];
+        let index = LibraryIndex { books: vec![b.clone()], ..Default::default() };
+        let mut cache = SearchCache::default();
+        cache.sync(&index);
+        for (q, found) in [("mistborn", true), ("FANTASY", true), ("retail", false), ("epic", false)] {
+            assert_eq!(cache.matches(&b, &fold(q), &Scope::All), found, "{q}");
+        }
+    }
+
+    #[test]
     fn recursive_component_scope_and_snapshot_changes() {
         let mut b = book(0);
         b.path = "/books/Fiction/Nested/a.epub".into();
@@ -240,6 +263,9 @@ mod tests {
         cache.sync(&index);
         assert!(cache.matches(&b, "changed", &scope));
         assert!(!cache.matches(&b, "title", &scope));
+        index.books[0].metadata.series = "Dune".into();
+        cache.sync(&index);
+        assert!(cache.matches(&b, "dune", &scope));
         index.books[0].path = "/books/Fiction-other/a.epub".into();
         cache.sync(&index);
         assert!(!cache.matches(&index.books[0], "", &scope));

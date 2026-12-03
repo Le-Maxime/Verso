@@ -1440,7 +1440,7 @@ impl Books {
             let mut keyboard = Keyboard::new(&self.store.settings().keyboard_layouts);
             keyboard.visible = true;
             keyboard.place(self.screen, cx.theme);
-            let mut field = TextField::new("Title, author or filename");
+            let mut field = TextField::new("Title, author, series or genre");
             field.focused = true;
             self.search = Some(SearchSession {
                 field,
