@@ -233,6 +233,7 @@ impl Calendar {
         self.month != month
     }
 
+    /// Returns `Some(grouped)` when the "Group by book" preference changed.
     pub fn on_gesture(&mut self, g: &Gesture, t: &Theme, history: &History) -> Option<bool> {
         if let Some(sheet) = &mut self.sheet {
             let day = sheet.day;

@@ -680,6 +680,12 @@ impl FontList {
         self
     }
 
+    /// Fonts are still registering and nothing past the Publisher row (the
+    /// first entry, with no file) is listed yet.
+    fn waiting(&self) -> bool {
+        self.loading && self.fonts.len() <= usize::from(self.fonts.first().is_some_and(|f| f.file.is_none()))
+    }
+
     fn build(
         t: &Theme,
         screen: Rect,
@@ -785,7 +791,7 @@ impl FontList {
             self.close.draw(cx);
         }
 
-        if self.loading && self.fonts.len() <= usize::from(self.fonts.first().is_some_and(|f| f.file.is_none())) {
+        if self.waiting() {
             let note = Rect::new(t.margin, self.area.y + t.mm(3.0), self.area.w - 2 * t.margin, t.row);
             cx.line("Loading fonts…", t.body.gray(INK2), note, HAlign::Left);
             return;
@@ -875,7 +881,7 @@ impl FontList {
         if matches!(self.back_press.on_gesture(g, self.back_rect), Some(PressEvent::Tap | PressEvent::LongPressEnd)) {
             return Some(FontEvent::Back);
         }
-        if self.loading && self.fonts.len() <= usize::from(self.fonts.first().is_some_and(|f| f.file.is_none())) {
+        if self.waiting() {
             return None;
         }
         self.pager.on_gesture(g);
