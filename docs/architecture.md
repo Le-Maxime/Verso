@@ -245,7 +245,9 @@ support are checked once per run).
   stats/YYYY.json              Reading sessions of one local year: the source of truth
   stats/books.json             Names and finished dates, kept after a book is deleted
   stats/summary.json           Derived today/week time, so Home never parses a year
+                               (stats files newer than the build are ignored and never rewritten)
   covers/<k2>/<key>[-s|-WxH].png  Cover thumbnails, sharded by the key's first 2 hex digits (FAT32 folder limit); sizes in covers/sizes.json
+  home-covers/                 Full-size Continue reading cover of the active book (two sizes at most)
   annotations/book-<id>.json   Atomic per-book manifest (v1, record ids + import tombstones)
   annotations/<rec-id>.json    Immutable highlight/bookmark records (never edited in place)
   exports/                     Exported Markdown highlights
@@ -271,12 +273,15 @@ prepared copies, and the last one shown in order, in `cache/sleep/`
 - **Hosting:** `.github/workflows/updates-mirror.yml` copies each published
   GitHub Release to a public R2 bucket, `updates.verso-reader.app`: a flat
   folder, archives first and `latest.json` last, so a manifest never names a
-  missing file. Manifests and catalogs are `no-cache`, archives immutable. Every build keeps the address it shipped with, so it can't
-  move. The host isn't trusted (the manifest is signed), and the app has no
-  GitHub fallback.
+  missing file. Manifests and catalogs are `no-cache`, archives immutable.
+  Every build keeps the address it shipped with, so it can't move. The host isn't trusted (the manifest is signed), and the app has no
+  GitHub fallback. `release.sh` publishes only plain versions as latest;
+  pre-releases (`--prerelease`) never reach the mirror or devices.
 - **Components** are listed in `dist/components.json`. A **module** is one with
   `required: false` (data or helper files, never app features): updated only
   once installed. A release changing only absent modules is not an update.
+  `licenses` (`verso/licenses/`) is required, so OTA installs carry the
+  third-party texts.
 - **Installing a module** needs a device up to date with the newest manifest,
   the only release whose archives exist (`check::installable_module`).
   `state.json` keeps the manifest's module list for the Downloads screen.

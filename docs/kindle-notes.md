@@ -162,8 +162,10 @@ rather than stopping it:
   `sh_integration_launcher` and `activeApp` clear (details in its comments).
 - **KPM `.kpkg` (5.19.4+):** KUAL is broken there and `.sh` indexing can be
   unreliable, so releases ship `verso-<version>.kpkg` (manifest v2, `kindlehf`;
-  `launch.sh` shares the `SH_Integration` handoff, `uninstall.sh` keeps
-  `verso/data/` and `verso/ssh/`).
+  `launch.sh` shares the `SH_Integration` handoff; the hooks refuse while Verso
+  runs, install stages `.<name>.kpm-tmp` dotfiles so renames stay inside
+  `documents/`'s encryption policy, uninstall keeps `verso/data/`, `ssh/`,
+  `sleep/` and `reports/`).
 
 ---
 
