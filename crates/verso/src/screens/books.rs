@@ -798,7 +798,10 @@ impl Books {
         } else {
             let header_y = t.top_bar + t.mm(LIBRARY_HEADER_TOP_MM);
             let back_cy = header_y + t.mm(3.6);
-            let controls_cy = header_y + t.mm(5.7);
+            // At the top level the controls center on the title and its
+            // subtitle together; inside a folder they share the title line
+            // with Back, where a long title runs up beside them.
+            let controls_cy = if self.is_top_level() { header_y + t.mm(5.7) } else { back_cy };
             self.grid = self.browsing_grid(self.lead() + self.books.len(), self.folders_only(), t);
             self.pager.set(self.pager.page, self.grid.paging().pages());
             self.grid.page = self.pager.page;
