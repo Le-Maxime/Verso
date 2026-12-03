@@ -1,6 +1,12 @@
 /* See verso_mupdf.h. Every function that calls into MuPDF does so inside
  * fz_try and turns a caught exception into VM_ERROR and a message, so no
- * longjmp ever leaves this file. */
+ * longjmp ever leaves this file.
+ *
+ * Comics: CBZ/CBT open through MuPDF's CBZ handler; ComicInfo.xml is read
+ * with vm_archive_entry. WebP pages have no MuPDF decoder: build.rs's
+ * MUPDF_FIXES hand them to vm_new_webp_image, a custom fz_image that keeps
+ * the compressed bytes and decodes with libwebp on demand, scaled by the
+ * l2factor MuPDF asks for (alpha flattened onto white). */
 #include "verso_mupdf.h"
 
 #include <mupdf/fitz.h>

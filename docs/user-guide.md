@@ -181,6 +181,11 @@ Amazon's AZW3, KFX and MOBI books aren't supported.
 - **PDFs and comics:** password-protected or unreadable files show a notice
   instead of opening. PDFs support **Contents**, **Search** and page
   **Bookmarks** (no text selection or dictionary lookup yet).
+- **Comics:** a `.cbz` (ZIP) or `.cbt` (TAR) of page images, read in page order
+  with the PDF **Page view**. Pages may be JPEG, PNG, GIF, TIFF, BMP, JPEG 2000
+  or WebP (animated WebP stays blank). Title and writer come from
+  `ComicInfo.xml`, else the file name. No Search or Contents, and dark mode
+  leaves the pages as drawn; only the bars go dark. CBR and CB7 aren't supported.
 
 - **Markdown frontmatter:** optional YAML at line 1: `title` (else the first
   `#` heading, then filename), `author`/`authors`, `lang`/`language`,
