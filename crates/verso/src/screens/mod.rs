@@ -11,8 +11,8 @@ pub mod dictionary_folders;
 pub mod downloads;
 #[cfg(test)]
 mod fit_tests;
-pub mod folders;
 pub mod folder_choice;
+pub mod folders;
 pub mod footnote;
 pub mod gallery;
 pub mod get_dictionaries;
