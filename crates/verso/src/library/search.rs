@@ -1,4 +1,10 @@
 //! A lazy, disposable search projection of the cached index. Never opens books.
+//!
+//! Each available book gets folded title, authors, filename, series and genres
+//! (the cleaned names Browse by shows, never raw tags or the sort title).
+//! `sync` runs on the UI thread when Search opens, so it only rebuilds entries
+//! whose signature changed and cleans or folds each repeated subject, author,
+//! series or genre list once.
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
@@ -69,6 +75,12 @@ impl SearchCache {
         self.entries.retain(|path, _| paths.contains(path));
         // Subjects repeat across a library: each distinct one is cleaned once.
         let mut subjects: HashMap<&str, Vec<genres::Genre>> = HashMap::new();
+        // Authors, series and genre lists repeat too: each is folded once.
+        let mut folded: HashMap<String, String> = HashMap::new();
+        let mut fold_shared = |text: &str| match folded.get(text) {
+            Some(plain) => plain.clone(),
+            None => folded.entry(text.to_owned()).or_insert_with(|| fold(text)).clone(),
+        };
         for book in index.books.iter().filter(|b| b.available) {
             let m = &book.metadata;
             let filename = book.path.file_name().unwrap_or_default().to_string_lossy();
@@ -83,9 +95,14 @@ impl SearchCache {
             }
             let genres = genres::merge(m.subjects.iter().map(|s| subjects[s.as_str()].as_slice()));
             let genres = genres.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join("\n");
-            let fields = [m.title.as_str(), m.authors.as_str(), filename.as_ref(), m.series.as_str(), genres.as_str()];
-            self.entries
-                .insert(book.path.clone(), Entry { signature, path: normalize(&book.path), fields: fields.map(fold) });
+            let fields = [
+                fold(&m.title),
+                fold_shared(&m.authors),
+                fold(&filename),
+                fold_shared(&m.series),
+                fold_shared(&genres),
+            ];
+            self.entries.insert(book.path.clone(), Entry { signature, path: normalize(&book.path), fields });
         }
     }
 
