@@ -1,5 +1,5 @@
 //! Finding the folders that hold books, for the setup's Library page.
-//! [`discover`] lists the fixed folders (the default and the saved list),
+//! [`discover`] lists the fixed folders (the saved list),
 //! KOReader's home folder (`home_dir` in its `settings.reader.lua`), and
 //! every top-level folder of the storage root with supported books anywhere below
 //! it, counting each folder's books up to [`COUNT_CAP`]. It walks like the
@@ -47,7 +47,7 @@ pub struct Folder {
 
 /// Where to look.
 pub struct Sources {
-    /// Listed even without books: the default folder and the saved list.
+    /// Listed even without books: the saved list.
     pub fixed: Vec<PathBuf>,
     /// The storage root whose top-level folders are walked
     /// (`store::storage_root`); None discovers nothing (`VERSO_BOOKS`).

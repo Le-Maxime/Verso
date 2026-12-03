@@ -807,7 +807,8 @@ pub fn book_id(path: &Path) -> Result<String> {
 pub fn storage_root() -> Option<PathBuf> {
     crate::platform::storage::paths().storage.clone()
 }
-/// Every Kindle has `documents`; setup finds the other folders with books.
+/// The library before a folder list is saved (`documents` on a Kindle).
+/// Setup doesn't offer it as a choice: it finds the folders with books.
 pub fn default_library_folders() -> Vec<PathBuf> {
     crate::platform::storage::paths().library_folders.clone()
 }

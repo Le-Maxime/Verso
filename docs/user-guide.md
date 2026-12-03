@@ -84,11 +84,11 @@ stats; the **Finished** sheet shows its reading time.
 
 ### Folder browser
 
-Verso scans `/mnt/us/documents`, plus any folders setup found books in,
-recursively for `.epub`, `.pdf`, `.cbz`, `.cbt`, `.md` and `.markdown` files
-(ignoring dotfiles, `.sdr` folders and symlinks). Manage them in **Settings →
-Library → Library folders**; removing a folder hides its books without deleting
-files or reading progress.
+Verso scans the folders setup found books in (`/mnt/us/documents` until a
+folder list is saved), recursively for `.epub`, `.pdf`, `.cbz`, `.cbt`, `.md`
+and `.markdown` files (ignoring dotfiles, `.sdr` folders and symlinks). Manage
+them in **Settings → Library → Library folders**; removing a folder hides its
+books without deleting files or reading progress.
 
 - **Ordering:** subfolders first, by name (empty ones shown), then books. The
   **Sort** button here and in Search offers **Title** (default), **Author**,

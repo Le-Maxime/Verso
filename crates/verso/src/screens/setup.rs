@@ -16,6 +16,9 @@
 //! (the walk starts when setup opens). On a first setup, before any folder
 //! list was saved, folders found with books start ticked; the list is
 //! saved when the walk ends or a row is ticked, whichever comes first.
+//! `documents` is a folder like any other: listed only with books or once
+//! chosen. Until a list is saved the library falls back to it, so Wi-Fi
+//! transfer on an empty Kindle has somewhere to put books.
 //!
 //! From KOReader shows only when KOReader is installed (decided when setup
 //! opens, so the page count stays). Leaving the Library page hands the
@@ -45,6 +48,15 @@ use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, List, ListEvent, Pager, PagerEvent, Row, Segmented, Toggle, TopBar};
 use verso_update::check::CHECK_EVERY;
+
+/// The folders the user chose (or `VERSO_BOOKS`'s); none before a list
+/// was saved. The library's fallback then (`documents` on a Kindle) is not
+/// a choice: it is listed and ticked like any folder, only if it has books.
+fn chosen_folders(store: &Store) -> Vec<PathBuf> {
+    let settings = store.settings();
+    let saved = settings.library_folders.is_some() || settings.library_folder.is_some();
+    if saved || Store::library_folders_overridden() { store.library_folders() } else { Vec::new() }
+}
 
 /// True until setup was finished or skipped once.
 pub fn due(settings: &Settings) -> bool {
@@ -296,7 +308,7 @@ impl SetupScreen {
         let import_w = if landscape { (body.w - t.mm(6.0)) / 3 } else { body.w };
         import.place(Rect { w: import_w, ..add_folder.rect() }, t);
         let overridden = Store::library_folders_overridden();
-        let folders = store.library_folders();
+        let folders = chosen_folders(&store);
         let auto_tick = !overridden && settings.library_folders.is_none() && settings.library_folder.is_none();
 
         let mut this = Self {
@@ -421,19 +433,12 @@ impl SetupScreen {
         self.discover_from(sources, t);
     }
 
-    /// The default and saved folders, the storage root and KOReader's
-    /// settings; with `VERSO_BOOKS`, its folders only.
+    /// The chosen folders, the storage root and KOReader's settings; with
+    /// `VERSO_BOOKS`, its folders only.
     fn sources(&self) -> discovery::Sources {
         let overridden = Store::library_folders_overridden();
-        let saved = self.store.library_folders();
-        let mut fixed = if overridden { Vec::new() } else { crate::store::default_library_folders() };
-        for folder in saved {
-            if !fixed.contains(&folder) {
-                fixed.push(folder);
-            }
-        }
         discovery::Sources {
-            fixed,
+            fixed: chosen_folders(&self.store),
             root: if overridden { None } else { crate::store::storage_root() },
             koreader_settings: crate::koreader::bulk::koreader_dir()
                 .filter(|_| !overridden)
@@ -542,7 +547,7 @@ impl SetupScreen {
         if let Err(e) = self.store.save_library_folders(self.folders.clone()) {
             log::error!("saving library folders: {e:#}");
             cx.toast("Couldn't save library folders", None);
-            self.folders = self.store.library_folders();
+            self.folders = chosen_folders(&self.store);
         }
     }
 
@@ -822,7 +827,7 @@ impl Screen for SetupScreen {
 
     /// Back from the folder picker or Wi-Fi transfer: count again.
     fn on_return(&mut self, cx: &mut EventCx) {
-        self.folders = self.store.library_folders();
+        self.folders = chosen_folders(&self.store);
         self.discover(cx.theme);
         cx.redraw();
     }
@@ -996,15 +1001,11 @@ mod tests {
         })
     }
 
-    /// The Library page walking \`fixed\` and \`root\` to the end, with
-    /// \`fixed\` as the folder list (as the defaults are before any save).
-    fn walk(s: &mut SetupScreen, t: &Theme, fixed: Vec<PathBuf>, root: &Path) {
+    /// The Library page walking the chosen folders and `root` to the end.
+    fn walk(s: &mut SetupScreen, t: &Theme, root: &Path) {
         s.discovery = None;
         s.rows.clear();
-        if s.auto_tick {
-            s.folders = fixed.clone();
-        }
-        let sources = discovery::Sources { fixed, root: Some(root.to_path_buf()), koreader_settings: None };
+        let sources = discovery::Sources { root: Some(root.to_path_buf()), koreader_settings: None, ..s.sources() };
         s.discover_from(sources, t);
         s.go(1);
         while s.discovery.is_some() {
@@ -1101,7 +1102,7 @@ mod tests {
     fn library_ticks_found_folders_once_and_saves_each_tick() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path().join("us");
-        for (folder, n) in [("documents", 1), ("Books", 2), ("Books/Nested", 1), ("Empty", 0)] {
+        for (folder, n) in [("documents", 0), ("Books", 2), ("Books/Nested", 1), ("Comics", 1), ("Empty", 0)] {
             std::fs::create_dir_all(root.join(folder))?;
             for i in 0..n {
                 std::fs::write(root.join(folder).join(format!("{i}.epub")), b"")?;
@@ -1109,14 +1110,14 @@ mod tests {
         }
         let store = Store::at(dir.path().join("data"));
         let (mut s, t) = setup(&store);
-        assert!(s.auto_tick, "no folder list saved yet");
-        let documents = root.join("documents");
-        walk(&mut s, &t, vec![documents.clone()], &root);
+        assert!(s.auto_tick && s.folders.is_empty(), "no folder list saved yet");
+        walk(&mut s, &t, &root);
         let rows: Vec<_> = s.rows.iter().map(|r| (r.path.clone(), r.books)).collect();
-        assert_eq!(rows, [(documents.clone(), Some(1)), (root.join("Books"), Some(3))]);
+        let (books, comics) = (root.join("Books"), root.join("Comics"));
+        assert_eq!(rows, [(books.clone(), Some(3)), (comics.clone(), Some(1))], "documents is no default");
         // Found with books: ticked, and saved when the walk ended.
         let saved = || store.settings().library_folders.unwrap_or_default();
-        assert_eq!(saved(), [documents.clone(), root.join("Books")]);
+        assert_eq!(saved(), [books.clone(), comics.clone()]);
         assert!(s.list.rows.iter().all(|r| r.accessory == crate::ui::widgets::list::Accessory::Toggle(true)));
 
         // Each tap saves; the last folder stays.
@@ -1125,21 +1126,21 @@ mod tests {
             let r = s.list_rect;
             Rect::new(r.x, r.y + row_of(s, name) as i32 * row_h, r.w, row_h)
         };
+        tap(&mut s, &t, |s| row(s, "Comics"));
+        assert_eq!(saved(), std::slice::from_ref(&books));
         tap(&mut s, &t, |s| row(s, "Books"));
-        assert_eq!(saved(), std::slice::from_ref(&documents));
-        tap(&mut s, &t, |s| row(s, "documents"));
-        assert_eq!(saved(), std::slice::from_ref(&documents), "keeps at least one folder");
-        tap(&mut s, &t, |s| row(s, "Books"));
-        assert_eq!(saved(), [documents.clone(), root.join("Books")]);
+        assert_eq!(saved(), std::slice::from_ref(&books), "keeps at least one folder");
+        tap(&mut s, &t, |s| row(s, "Comics"));
+        assert_eq!(saved(), [books.clone(), comics.clone()]);
 
         // Once a list was saved, the walk ticks nothing new.
         std::fs::create_dir_all(root.join("More"))?;
         std::fs::write(root.join("More/a.epub"), b"")?;
         let (mut s, t) = setup(&store);
         assert!(!s.auto_tick);
-        walk(&mut s, &t, vec![documents.clone(), root.join("Books")], &root);
+        walk(&mut s, &t, &root);
         assert!(s.rows.iter().any(|r| r.path.ends_with("More")) && !s.ticked(&root.join("More")));
-        assert_eq!(saved(), [documents, root.join("Books")]);
+        assert_eq!(saved(), [books, comics]);
         Ok(())
     }
 
@@ -1151,15 +1152,15 @@ mod tests {
         std::fs::create_dir_all(root.join("Other"))?;
         let store = Store::at(dir.path().join("data"));
         let (mut s, t) = setup(&store);
-        walk(&mut s, &t, vec![root.join("documents")], &root);
+        walk(&mut s, &t, &root);
         assert!(s.no_books());
         std::fs::write(root.join("Other/a.epub"), b"")?;
-        walk(&mut s, &t, vec![root.join("documents")], &root);
+        walk(&mut s, &t, &root);
         assert!(!s.no_books());
         // Markdown files also count as books during folder discovery.
         std::fs::remove_file(root.join("Other/a.epub"))?;
         std::fs::write(root.join("Other/notes.md"), b"# Notes")?;
-        walk(&mut s, &t, vec![root.join("documents")], &root);
+        walk(&mut s, &t, &root);
         assert!(!s.no_books());
         assert_eq!(s.rows.iter().find(|r| r.path == root.join("Other")).and_then(|r| r.books), Some(1));
         Ok(())
