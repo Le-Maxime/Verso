@@ -1,6 +1,6 @@
 # Agent guide for Verso
 
-Verso is a calm, lightweight e-reader for jailbroken Kindles, written in Rust:
+Verso is a fast, modern e-reader for jailbroken Kindles, written in Rust:
 crengine for books, FBInk for the e-ink screen, and a desktop simulator for
 development. It is in public beta (Verso 0.2.0 Beta).
 

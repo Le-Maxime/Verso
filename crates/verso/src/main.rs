@@ -1,4 +1,4 @@
-//! Verso — a calm, lightweight e-reader.
+//! Verso — a fast, modern e-reader.
 //!
 //! Simulator only: `--screenshot out.png` renders without a window, saves a
 //! grayscale PNG at device size and exits. `--screen books|settings|transfer|downloads|get-dictionaries|gallery` picks the

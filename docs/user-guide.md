@@ -1,6 +1,6 @@
 # Verso User Guide
 
-Verso is a calm e-reader for jailbroken Kindles. This guide covers installing
+Verso is a fast, modern e-reader for jailbroken Kindles. This guide covers installing
 it, reading, organising your library, looking words up, transferring
 books over Wi-Fi, importing from KOReader, updating and reporting problems.
 The latest version lives online at [verso-reader.app/guide](https://verso-reader.app/guide),

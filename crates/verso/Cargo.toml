@@ -1,6 +1,6 @@
 [package]
 name = "verso"
-description = "A calm, lightweight e-reader for jailbroken Kindles."
+description = "A fast, modern e-reader for jailbroken Kindles."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

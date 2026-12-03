@@ -1,6 +1,6 @@
 # Verso
 
-A calm, lightweight e-reader for jailbroken Kindles, written in Rust. It reads
+A fast, modern e-reader for jailbroken Kindles, written in Rust. It reads
 EPUB, PDF, CBZ/CBT comics and Markdown.
 
 **Website:** [verso-reader.app](https://verso-reader.app)
@@ -43,7 +43,7 @@ required), pausing Amazon's UI while you read and restoring it cleanly on exit.
   Kindle's built-in fonts and `/mnt/us/fonts`, live typography previews,
   customisable top and bottom bars, footnotes, full-text book search,
   highlights, notes, bookmarks and Markdown export.
-- **Calm library:** Home screen with continue reading and recent books, a
+- **Your library, your way:** Home screen with continue reading and recent books, a
   folder browser that uses your existing directory hierarchy, folder cover
   previews, search with an on-screen keyboard, finished-book tracking and
   one-way KOReader progress and highlight import.

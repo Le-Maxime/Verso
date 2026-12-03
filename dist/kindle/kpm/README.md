@@ -53,7 +53,7 @@ assets:
     "verso": {
       "name": "Verso",
       "author": "Verso",
-      "description": "A calm, lightweight e-reader for jailbroken Kindles",
+      "description": "A fast, modern e-reader for jailbroken Kindles",
       "artifacts": [
         {
           "url": "https://github.com/ShaderCompilation/Verso/releases/download/v0.1.0/verso-0.1.0.kpkg",
@@ -91,7 +91,7 @@ Or add the `verso` entry directly under `"packages"` in `manifest.v2.json`:
 "verso": {
   "name": "Verso",
   "author": "Verso",
-  "description": "A calm, lightweight e-reader for jailbroken Kindles",
+  "description": "A fast, modern e-reader for jailbroken Kindles",
   "artifacts": [
     {
       "url": "packages/verso/artifacts/verso_0.1.0_kindlehf.kpkg",

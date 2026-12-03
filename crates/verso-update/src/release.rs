@@ -355,7 +355,7 @@ fn write_kpkg(kpm_dir: &Path, entries: &BTreeMap<String, (Vec<u8>, u32)>, versio
         id: "verso",
         name: "Verso",
         author: "Verso",
-        description: "A calm, lightweight e-reader for jailbroken Kindles",
+        description: "A fast, modern e-reader for jailbroken Kindles",
         version: [version.major, version.minor, version.patch],
         dependencies: [],
         supported_platforms: ["kindlehf"],
