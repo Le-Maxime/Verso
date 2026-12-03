@@ -27,6 +27,10 @@ def main():
         'no-result': [*search, '--text', 'absent phrase', '--edit', 'submit'],
         'opened': opened,
         'next': [*opened, '--tap', '500,1625'],
+        # Hit 16 is under the bar, which moves to the top; hit 17 opens the
+        # next page under the moved bar, which moves back.
+        'uncovered': [*opened, *['--tap', '500,1625'] * 6],
+        'uncovered-next': [*opened, *['--tap', '500,1625'] * 6, '--tap', '500,68'],
         'results-again': [*opened, '--tap', '697,1625'],
         'returned': [*opened, '--tap', '960,1625'],
         'passage': passage,

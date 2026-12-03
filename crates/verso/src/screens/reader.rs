@@ -445,7 +445,7 @@ impl Reader {
                 self.highlight_pending = None;
                 match result {
                     Ok(Some(found)) if self.hit_shown(request, &found.range.start) => {
-                        self.highlight = Some((request, found.rects));
+                        self.show_hit(request, found.rects, cx.theme);
                         cx.redraw();
                     }
                     // Not on screen yet: keep it for when its page arrives.
@@ -829,7 +829,7 @@ impl Reader {
                 && (self.pdf.is_none() || pdf::parse_position(at).is_some_and(|(_, part)| part == page.part))
         }) && self.layout_at.is_none()
         {
-            self.highlight = Some((request, rects));
+            self.show_hit(request, rects, cx.theme);
         }
         self.koreader.shown(page.generation, page.number);
         if page.number == self.target {
@@ -1352,6 +1352,14 @@ impl Reader {
             self.worker.send(Command::Select { request, query });
         }
         cx.redraw();
+    }
+    /// Highlights a search hit on the displayed page, moving the search bar
+    /// off it.
+    fn show_hit(&mut self, request: SelectionRequest, rects: Vec<Rect>, t: &Theme) {
+        if let Some(bar) = &mut self.search_bar {
+            bar.uncover(t, self.screen, &rects);
+        }
+        self.highlight = Some((request, rects));
     }
     /// The highlight of a search hit for `request` fits the displayed page
     /// in the current layout (and, in a PDF, the part `at` names).

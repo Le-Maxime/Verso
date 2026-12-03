@@ -257,7 +257,8 @@ when Wi-Fi goes off.
   folded to the top level except around the current entry: tap `▸` / `▾` to
   open or fold a section, and a title to go there.
 - **Search in book:** streams matches with chapter, page and context; tapping
-  one shows a bottom bar (Prev / Next / Results / Return / Close).
+  one shows a bar (Prev / Next / Results / Return / Close) at the bottom, or
+  at the top while the match would be under it.
 - **Footnotes and links:** a footnote marker opens a paged **Note** sheet (with
   **Go to note** for the full passage). Other internal links jump, with the back
   pill.

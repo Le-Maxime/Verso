@@ -595,9 +595,11 @@ pub(super) enum BarEvent {
 }
 
 /// A strip over the bottom margin while visiting results: previous/next hit,
-/// back to the list, return to where the search began, or stay here.
+/// back to the list, return to where the search began, or stay here. It moves
+/// to the top edge when it would cover the hit (see `uncover`).
 pub(super) struct SearchBar {
     rect: Rect,
+    top: bool,
     previous: IconButton,
     next: IconButton,
     counter: Rect,
@@ -609,8 +611,13 @@ pub(super) struct SearchBar {
 
 impl SearchBar {
     pub fn new(t: &Theme, screen: Rect) -> Self {
+        Self::at(t, screen, false)
+    }
+
+    fn at(t: &Theme, screen: Rect, top: bool) -> Self {
         let pad = t.mm(1.5);
-        let rect = screen.split_bottom(t.target + 2 * pad).0;
+        let h = t.target + 2 * pad;
+        let rect = if top { screen.split_top(h).0 } else { screen.split_bottom(h).0 };
         let row = rect.inset_xy(t.margin, pad);
         let gap = t.mm(1.5);
         let flexible = (row.w - 3 * t.target - 5 * gap) / 3;
@@ -631,7 +638,20 @@ impl SearchBar {
         back.place(take(flexible), t);
         let mut close = IconButton::new(Icon::Close);
         close.place(take(t.target));
-        Self { rect, previous, next, counter, results, back, close, owns: false }
+        Self { rect, top, previous, next, counter, results, back, close, owns: false }
+    }
+
+    /// Moves the bar to the other edge when it covers the highlighted hit.
+    /// It stays there until a later hit is covered, so stepping through hits
+    /// doesn't move the buttons from under the thumb on every tap.
+    pub fn uncover(&mut self, t: &Theme, screen: Rect, hit: &[Rect]) {
+        let covers = |bar: Rect| hit.iter().any(|r| bar.intersect(r).is_some());
+        if covers(self.rect) {
+            let other = Self::at(t, screen, !self.top);
+            if !covers(other.rect) {
+                *self = other;
+            }
+        }
     }
 
     #[cfg(test)]
@@ -669,7 +689,8 @@ impl SearchBar {
     pub fn draw(&mut self, cx: &mut DrawCx, session: &Session) {
         let t = cx.theme;
         cx.fill(self.rect, PAPER);
-        cx.hline(self.rect.y, self.rect.x, self.rect.right(), t.border, INK);
+        let edge = if self.top { self.rect.bottom() - t.border } else { self.rect.y };
+        cx.hline(edge, self.rect.x, self.rect.right(), t.border, INK);
         let current = session.current.unwrap_or(0);
         self.previous.enabled = current > 0;
         self.next.enabled = current + 1 < session.hits.len();

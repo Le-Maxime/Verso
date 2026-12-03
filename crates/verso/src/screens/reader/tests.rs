@@ -1988,7 +1988,10 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
         _ => panic!("expected a highlight request"),
     };
     assert_eq!((highlight.page, highlight.id & HIGHLIGHT_ID), (3, HIGHLIGHT_ID));
-    let rects = vec![Rect::new(10, 10, 50, 20)];
+    let bar_y = |r: &Reader| r.search_bar.as_ref().unwrap().rect().y;
+    assert!(bar_y(&r) > 700, "the bar starts at the bottom");
+    // A hit under the bar moves the bar to the top.
+    let rects = vec![Rect::new(10, 780, 50, 15)];
     let found = Selection {
         start_page: 0,
         start_visible: true,
@@ -1999,6 +2002,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     };
     r.receive(Reply::Selection { request: highlight, result: Ok(Some(found.clone())) }, &mut cx);
     assert_eq!(r.highlight.as_ref().map(|(_, r)| r.clone()), Some(rects));
+    assert_eq!(bar_y(&r), 0);
     // Opening the hit already shown settles at once: no turn stays pending.
     r.open_hit(0, &mut cx);
     assert!(!r.turn_pending);
@@ -2019,19 +2023,26 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     // An uncached hit asks the book thread to locate it; only that jump's
     // reply decides the page, not an earlier prefetch.
     r.on_bar(BarEvent::Next, &mut cx);
-    let jump = match drain().as_slice() {
+    let (jump, highlight) = match drain().as_slice() {
         [Command::Position { position, jump, .. }, Command::Select { request, .. }] => {
             assert_eq!(*position, Position("hit-7".into()));
             assert_eq!(request.page, 7);
-            *jump
+            (*jump, *request)
         }
         _ => panic!("expected a jump and a highlight"),
     };
     r.receive(Reply::Page(page(4)), &mut cx);
     assert_eq!(r.shown.as_ref().unwrap().number, 3);
+    // The highlight found before its page arrives waits for it; a hit the
+    // moved bar doesn't cover leaves the bar where it is.
+    let rects = vec![Rect::new(10, 400, 50, 15)];
+    let found = Selection { rects: rects.clone(), ..found };
+    r.receive(Reply::Selection { request: highlight, result: Ok(Some(found)) }, &mut cx);
+    assert!(r.highlight.is_none(), "a different page drops the old highlight");
     r.receive(Reply::Jumped { jump, page: page(7) }, &mut cx);
     assert_eq!(r.shown.as_ref().unwrap().number, 7);
-    assert!(r.highlight.is_none(), "a different page drops the old highlight");
+    assert_eq!(r.highlight.as_ref().map(|(_, r)| r.clone()), Some(rects));
+    assert_eq!(bar_y(&r), 0);
     assert_eq!(r.search.current, Some(1));
 
     r.on_bar(BarEvent::Return, &mut cx);
