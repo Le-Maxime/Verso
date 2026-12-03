@@ -498,8 +498,25 @@ mod tests {
         let index = index(&t, SCREEN, &env(&store));
         let names = |query| find(&index, query).into_iter().map(|i| index[i].name.as_str()).collect::<Vec<_>>();
         assert_eq!(names("night"), ["Dark mode", "Use dark mode"]);
-        assert_eq!(names("font")[0], "Font, text and page layout");
-        assert_eq!(names("margins")[0], "Font, text and page layout");
+        for query in [
+            "font",
+            "text",
+            "size",
+            "weight",
+            "line spacing",
+            "word spacing",
+            "contrast",
+            "alignment",
+            "paragraphs",
+            "hyphenation",
+            "book styles",
+        ] {
+            assert_eq!(names(query)[0], "Text", "{query}");
+        }
+        for query in ["margins", "page layout", "header", "footer", "progress line"] {
+            assert_eq!(names(query)[0], "Page layout", "{query}");
+        }
+        assert!(names("bars").contains(&"Page layout"));
         assert_eq!(names("stardict"), ["Dictionaries"]);
         assert_eq!(names("ghosting")[0], "Full page refresh");
         assert_eq!(names("terminal"), ["SSH server"]);
@@ -591,5 +608,14 @@ mod tests {
         let mut state = RelayoutState::default();
         search.relayout_state(&mut state);
         assert_eq!(state.settings, [SettingsScreen::Search("sleep".into())]);
+
+        for (query, expected) in [("font", ["Reading", "Text"]), ("margins", ["Reading", "Page layout"])] {
+            let mut search = SettingsSearch::new(&t, SCREEN, env(&store), query);
+            draw(&mut search, &t, SCREEN);
+            let row = search.result_rect(0);
+            let (Action::PushAll(pages), _) = tap(&mut search, &t, SCREEN, row) else { panic!("{query}") };
+            let names: Vec<_> = pages.iter().map(|p| p.name()).collect();
+            assert_eq!(names, expected, "{query}");
+        }
     }
 }

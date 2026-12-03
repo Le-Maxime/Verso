@@ -91,6 +91,9 @@ impl ToggleCell {
 pub struct TextSheet {
     tab: usize,
     wide: bool,
+    /// Embedded in Settings → Reading → Text: no `×` button and tapping above
+    /// the sheet doesn't dismiss it.
+    embedded: bool,
     /// Per-tab headerless bottom panel, sized to that tab's height.
     sheets: [Sheet; 2],
     tabs_rects: [Rect; 2],
@@ -113,6 +116,16 @@ pub struct TextSheet {
 }
 impl TextSheet {
     pub fn new(t: &Theme, screen: Rect, typography: &Typography) -> Self {
+        Self::build(t, screen, typography, false)
+    }
+
+    /// Embedded in Settings → Reading → Text: no close button, and tapping
+    /// above the controls stays on the screen.
+    pub fn embedded(t: &Theme, screen: Rect, typography: &Typography) -> Self {
+        Self::build(t, screen, typography, true)
+    }
+
+    fn build(t: &Theme, screen: Rect, typography: &Typography, embedded: bool) -> Self {
         let wide = screen.w > screen.h;
         let narrow = screen.w < t.mm(NARROW_MAX_MM);
         let m = t.margin;
@@ -337,6 +350,7 @@ impl TextSheet {
         Self {
             tab: TAB_TEXT,
             wide,
+            embedded,
             sheets,
             tabs_rects,
             close_rects,
@@ -353,6 +367,25 @@ impl TextSheet {
             alignment,
             paragraphs,
         }
+    }
+
+    /// Top edge of the active tab's panel, so an enclosing screen knows the
+    /// space above it.
+    pub fn top(&self) -> i32 {
+        self.sheets[self.tab].rect().y
+    }
+
+    /// Brings the controls in line with `typography` (e.g. after a background
+    /// settings change or failed save).
+    pub fn sync(&mut self, typography: &Typography) {
+        for (_, n) in &mut self.numbers {
+            n.sync(typography);
+        }
+        self.hyphenate.toggle.on = typography.hyphenate;
+        self.book_styles.toggle.on = typography.book_styles;
+        self.alignment.selected = Alignment::ALL.iter().position(|&a| a == typography.alignment).unwrap_or(0);
+        let choice = (typography.paragraphs, typography.spaced_indent && typography.paragraphs == Paragraphs::Spaced);
+        self.paragraphs.selected = PARAGRAPHS.iter().position(|&(_, p, indent)| (p, indent) == choice).unwrap_or(0);
     }
 
     fn set_tab(&mut self, tab: usize) {
@@ -400,7 +433,7 @@ impl TextSheet {
     }
 
     pub fn on_gesture(&mut self, g: &Gesture, t: &mut Typography) -> Option<TextEvent> {
-        if self.sheets[self.tab].on_gesture(g) || self.close.on_gesture(g) {
+        if !self.embedded && (self.sheets[self.tab].on_gesture(g) || self.close.on_gesture(g)) {
             return Some(TextEvent::Close);
         }
         if let Gesture::Swipe { dir, from, .. } = *g
@@ -490,7 +523,9 @@ impl TextSheet {
         let tab = self.tab;
         self.sheets[tab].draw(cx);
         self.tabs.draw(cx);
-        self.close.draw(cx);
+        if !self.embedded {
+            self.close.draw(cx);
+        }
         let theme = cx.theme;
         for (_, r, label) in self.captions.iter().filter(|c| c.0 == tab) {
             cx.line(label, theme.section, *r, HAlign::Left);
@@ -592,6 +627,8 @@ impl MoreFonts {
 
 pub struct FontList {
     sheet: Sheet,
+    embedded: bool,
+    loading: bool,
     back_rect: Rect,
     back_press: Press,
     close: IconButton,
@@ -619,6 +656,38 @@ impl FontList {
         publisher: bool,
         current: &str,
         more: Option<MoreFonts>,
+    ) -> Self {
+        Self::build(t, screen, fonts, publisher, current, more, false)
+    }
+
+    /// Embedded in Settings → Reading → Text: no `×` button, and tapping above
+    /// the sheet returns to the Text controls (`FontEvent::Back`).
+    pub fn embedded(
+        t: &Theme,
+        screen: Rect,
+        fonts: &[FontFace],
+        publisher: bool,
+        current: &str,
+        more: Option<MoreFonts>,
+    ) -> Self {
+        Self::build(t, screen, fonts, publisher, current, more, true)
+    }
+
+    /// Notes that `verso-book` is still registering fonts, so an empty list
+    /// shows "Loading fonts…" instead of looking empty.
+    pub fn with_loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
+        self
+    }
+
+    fn build(
+        t: &Theme,
+        screen: Rect,
+        fonts: &[FontFace],
+        publisher: bool,
+        current: &str,
+        more: Option<MoreFonts>,
+        embedded: bool,
     ) -> Self {
         let wide = screen.w > screen.h;
         let m = t.margin;
@@ -680,7 +749,20 @@ impl FontList {
         let per = (area.h / t.row).max(1) as usize;
         pager.set(index / per, list.paging().pages());
         list.page = pager.page;
-        Self { sheet, back_rect, back_press: Press::default(), close, list, pager, fonts, selected, more, area }
+        Self {
+            sheet,
+            embedded,
+            loading: false,
+            back_rect,
+            back_press: Press::default(),
+            close,
+            list,
+            pager,
+            fonts,
+            selected,
+            more,
+            area,
+        }
     }
     pub fn draw(&mut self, cx: &mut DrawCx) {
         self.sheet.draw(cx);
@@ -699,8 +781,15 @@ impl FontList {
         let title_x = icon_rect.right() + t.mm(2.0);
         let title_rect = Rect::new(title_x, r.y, (r.right() - title_x).max(0), r.h);
         cx.line("Font", t.heading.gray(back_fg), title_rect, HAlign::Left);
-        self.close.draw(cx);
+        if !self.embedded {
+            self.close.draw(cx);
+        }
 
+        if self.loading && self.fonts.len() <= usize::from(self.fonts.first().is_some_and(|f| f.file.is_none())) {
+            let note = Rect::new(t.margin, self.area.y + t.mm(3.0), self.area.w - 2 * t.margin, t.row);
+            cx.line("Loading fonts…", t.body.gray(INK2), note, HAlign::Left);
+            return;
+        }
         self.list.draw(cx);
         let per = (self.area.h / t.row).max(1) as usize;
         for (k, i) in self.list.paging().range(self.list.page).enumerate() {
@@ -777,11 +866,17 @@ impl FontList {
     }
 
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<FontEvent> {
-        if self.sheet.on_gesture(g) || self.close.on_gesture(g) {
+        if self.sheet.on_gesture(g) {
+            return Some(if self.embedded { FontEvent::Back } else { FontEvent::Close });
+        }
+        if !self.embedded && self.close.on_gesture(g) {
             return Some(FontEvent::Close);
         }
         if matches!(self.back_press.on_gesture(g, self.back_rect), Some(PressEvent::Tap | PressEvent::LongPressEnd)) {
             return Some(FontEvent::Back);
+        }
+        if self.loading && self.fonts.len() <= usize::from(self.fonts.first().is_some_and(|f| f.file.is_none())) {
+            return None;
         }
         self.pager.on_gesture(g);
         if let Gesture::Swipe { dir, .. } = g {

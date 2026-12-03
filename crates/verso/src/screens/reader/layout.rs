@@ -146,6 +146,14 @@ impl LayoutView {
         Self::build(t, screen, frame, Some(top_bar), layout, typography)
     }
 
+    /// Shows the battery icon in the top bar (for Settings → Reading → Page layout).
+    pub fn with_battery(mut self) -> Self {
+        if let Some(bar) = &mut self.top_bar {
+            bar.show_battery = true;
+        }
+        self
+    }
+
     /// The editor inside `frame` (already clear of the screen's margins),
     /// with no top bar and only the bar rows: setup's Your page.
     pub fn embedded(t: &Theme, screen: Rect, frame: Rect, layout: &PageLayout, typography: &Typography) -> Self {
@@ -754,6 +762,12 @@ impl LayoutView {
     pub(crate) fn picker_item(&self, t: &Theme, item: BarItem) -> Rect {
         let i = BarItem::ALL.iter().position(|&b| b == item).unwrap() + 1;
         self.picker.as_ref().expect("a picker is open").menu.item_rects(t)[i]
+    }
+    pub(crate) fn margin_more(&self, k: usize) -> Rect {
+        self.margins[k].parts().2
+    }
+    pub(crate) fn reset_rect(&self) -> Rect {
+        self.reset_pill
     }
 }
 

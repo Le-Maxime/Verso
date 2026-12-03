@@ -152,6 +152,10 @@ pub struct Store {
     /// `Orientation::ALL` index of the way the screen is turned now, set by
     /// the main loop; out of range until then.
     shown: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    /// Book fonts registered by `verso-book`, attached by `main` (`with_fonts`).
+    /// `None` outer means no book thread is attached (tests); `None` inner means
+    /// registration is still running.
+    fonts: Option<crate::document::thread::SharedFonts>,
 }
 impl Store {
     pub fn new() -> Self {
@@ -195,7 +199,24 @@ impl Store {
             accelerometer: false,
             bluetooth: Default::default(),
             shown: std::sync::Arc::new(u8::MAX.into()),
+            fonts: None,
         }
+    }
+    pub fn with_fonts(mut self, fonts: crate::document::thread::SharedFonts) -> Self {
+        self.fonts = Some(fonts);
+        self
+    }
+    /// The book fonts `verso-book` registered (empty before it finishes or in
+    /// tests without a book thread).
+    pub fn fonts(&self) -> Vec<crate::document::FontFace> {
+        self.fonts
+            .as_ref()
+            .and_then(|shared| shared.lock().unwrap_or_else(|e| e.into_inner()).clone())
+            .unwrap_or_default()
+    }
+    /// True while a book thread is attached and still registering fonts.
+    pub fn fonts_pending(&self) -> bool {
+        self.fonts.as_ref().is_some_and(|shared| shared.lock().unwrap_or_else(|e| e.into_inner()).is_none())
     }
     pub fn with_color(mut self, color: crate::gfx::ColorMode) -> Self {
         self.color = color;
@@ -788,6 +809,7 @@ impl Store {
             accelerometer: false,
             bluetooth: Default::default(),
             shown: std::sync::Arc::new(u8::MAX.into()),
+            fonts: None,
         }
     }
     fn book_path(&self, id: &str) -> PathBuf {

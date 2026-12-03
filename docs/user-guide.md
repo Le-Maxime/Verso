@@ -215,7 +215,7 @@ Amazon's AZW3, KFX and MOBI books aren't supported.
   **Button Mapper** (1.6.0+), **Auto** tab, *Next page* / *Previous page* (the
   **Kindle** tab's don't reach Verso, or follow your tap zones).
 - **Bookmark corner:** the top-right corner toggles a page bookmark (turn it off
-  in **Settings → Reading**).
+  in **Settings → Reading → Tap zones**).
 - **Confirm before exiting** (**Settings → Reading**, off by default): Exit asks
   first, and while SSH runs offers to stop it. Off, SSH keeps running after exit.
 - **Back pill:** after a jump (Contents, Notes, arrows, slider or link),
@@ -291,8 +291,8 @@ when Wi-Fi goes off.
 
 Typography and layout are **global**, so books reopen instantly from cache.
 
-- **Text** (Reader Menu → **Aa**, two tabs — **Text** and **Format**, tap or
-  swipe between them — with live preview above the sheet):
+- **Text** (Reader Menu → **Aa** or **Settings → Reading → Text**, two tabs —
+  **Text** and **Format**, tap or swipe between them — with live preview above the sheet):
   - **Text tab:** **Font** (bundled **Literata** default, the Kindle's fonts,
     font packs from [Downloads](#downloads), `/mnt/us/fonts/` `.ttf`/`.otf`
     files, plus **Publisher font** when embedded; **← Font** returns to the
@@ -309,7 +309,7 @@ Typography and layout are **global**, so books reopen instantly from cache.
   screen-high parts, *Columns* steps down the left half then the right),
   **Crop margins** (trims blank margins automatically) and **Contrast** (`-3`
   to `+5`).
-- **Layout** (Reader Menu → **Layout**, a full-screen editor applied on close):
+- **Layout** (Reader Menu → **Layout** or **Settings → Reading → Page layout**, a full-screen editor):
   - **Top bar** (default Off) and **Bottom bar** (default On: chapter title,
     page / total, percent): three tappable slots each (left, centre, right).
     Pick *Nothing* or any of 14 items: *Chapter title*, *Chapter and pages

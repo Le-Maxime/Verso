@@ -350,6 +350,83 @@ impl TextRenderer {
         self.paint(canvas, key, style, rect, align);
     }
 
+    /// Draws sample book paragraphs top-aligned inside `rect`, clipped strictly
+    /// to `rect`, with explicit `line_height`, optional first-line `indent`,
+    /// `para_gap` between paragraphs, and `justify` alignment. Lines that would
+    /// be cut across the bottom edge are skipped after the first line.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_sample(
+        &mut self,
+        canvas: &mut Canvas,
+        paragraphs: &[&str],
+        style: TextStyle,
+        line_height: f32,
+        indent: bool,
+        para_gap: f32,
+        justify: bool,
+        rect: Rect,
+    ) {
+        if rect.is_empty() || paragraphs.is_empty() {
+            return;
+        }
+        let line_height = line_height.max(1.0);
+        let weight = match style.weight {
+            Weight::Regular => fontdb::Weight::NORMAL,
+            Weight::SemiBold => fontdb::Weight::SEMIBOLD,
+        };
+        for &para in paragraphs {
+            self.ensure_scripts(para);
+        }
+        let family = match style.family {
+            Family::Book(i) => self.book_families.get(i as usize).map(String::as_str).unwrap_or("Literata"),
+            other => other.name(),
+        };
+        let attrs = Attrs::new().family(CtFamily::Name(family)).weight(weight);
+        let align = if justify { Align::Justified } else { Align::Left };
+        let mut y = rect.y as f32;
+        let mut drew_any = false;
+        for (i, &para) in paragraphs.iter().enumerate() {
+            if i > 0 {
+                y += para_gap;
+            }
+            if y >= rect.bottom() as f32 {
+                break;
+            }
+            let text: std::borrow::Cow<'_, str> = if indent { format!("    {para}").into() } else { para.into() };
+            let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(style.size, line_height));
+            buffer.set_size(Some(rect.w as f32), None);
+            buffer.set_text(&text, &attrs, Shaping::Advanced, Some(align));
+            buffer.shape_until_scroll(&mut self.fonts, false);
+            let Self { fonts, glyphs, .. } = self;
+            let mut para_bottom = 0.0_f32;
+            for run in buffer.layout_runs() {
+                let run_bottom = y + run.line_top + run.line_height;
+                if drew_any && run_bottom > rect.bottom() as f32 + 2.0 {
+                    return;
+                }
+                drew_any = true;
+                para_bottom = para_bottom.max(run.line_top + run.line_height);
+                for glyph in run.glyphs {
+                    let phys = glyph.physical((rect.x as f32, y + run.line_y), 1.0);
+                    let Some(image) = glyphs.get_image(fonts, phys.cache_key) else { continue };
+                    let p = image.placement;
+                    let (gx, gy) = (phys.x + p.left, phys.y - p.top);
+                    match image.content {
+                        SwashContent::Mask => {
+                            canvas.blend_mask(gx, gy, p.width, p.height, &image.data, style.gray, rect);
+                        }
+                        SwashContent::Color => {
+                            let alpha: Vec<u8> = image.data.as_chunks::<4>().0.iter().map(|px| px[3]).collect();
+                            canvas.blend_mask(gx, gy, p.width, p.height, &alpha, style.gray, rect);
+                        }
+                        SwashContent::SubpixelMask => {}
+                    }
+                }
+            }
+            y += para_bottom;
+        }
+    }
+
     /// Draws one line laid out without a width limit, from the left of
     /// `rect` and clipped to it. It shares its layout with `width`, so
     /// measuring a text and then drawing it shapes it only once.

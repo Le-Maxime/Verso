@@ -488,12 +488,18 @@ pub enum Reply {
         message: String,
     },
 }
+/// Book fonts registered by `verso-book`, shared with Settings without
+/// draining replies meant for an open reader. `None` while `verso-book` is
+/// still registering fonts; `Some` once done (even empty on engine error).
+pub type SharedFonts = Arc<Mutex<Option<Vec<FontFace>>>>;
+
 pub struct Worker {
     waker: Waker,
     tx: mpsc::Sender<Command>,
     rx: RefCell<mpsc::Receiver<Reply>>,
     join: Option<JoinHandle<()>>,
     fonts: RefCell<Vec<FontFace>>,
+    shared_fonts: SharedFonts,
     dark: Arc<AtomicBool>,
 }
 impl Worker {
@@ -505,6 +511,8 @@ impl Worker {
         let own = tx.clone();
         let dark = Arc::new(AtomicBool::new(false));
         let worker_dark = dark.clone();
+        let shared_fonts: SharedFonts = Arc::new(Mutex::new(None));
+        let worker_fonts = shared_fonts.clone();
         let join = std::thread::Builder::new()
             .name("verso-book".into())
             .spawn(move || {
@@ -524,11 +532,14 @@ impl Worker {
                 let engine = match engine {
                     Ok(e) => e,
                     Err(e) => {
+                        *worker_fonts.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
                         send(Reply::Error { generation: 0, message: format!("Book engine: {e:#}") });
                         return;
                     }
                 };
-                send(Reply::Fonts(engine.fonts()));
+                let fonts = engine.fonts();
+                *worker_fonts.lock().unwrap_or_else(|e| e.into_inner()) = Some(fonts.clone());
+                send(Reply::Fonts(fonts));
                 let font_hash = engine.font_hash();
                 let mut doc: Option<Book> = None;
                 let mut pool: Option<Arc<PixelPool>> = None;
@@ -1055,7 +1066,7 @@ impl Worker {
                 prelayout.shutdown();
             })
             .expect("start book thread");
-        Self { waker, tx, rx: RefCell::new(rx), join: Some(join), fonts: RefCell::new(Vec::new()), dark }
+        Self { waker, tx, rx: RefCell::new(rx), join: Some(join), fonts: RefCell::new(Vec::new()), shared_fonts, dark }
     }
     #[cfg(test)]
     pub fn stub() -> Self {
@@ -1072,10 +1083,14 @@ impl Worker {
                 rx: RefCell::new(rx),
                 join: None,
                 fonts: RefCell::new(Vec::new()),
+                shared_fonts: Arc::new(Mutex::new(Some(Vec::new()))),
                 dark: Arc::new(AtomicBool::new(false)),
             },
             commands,
         )
+    }
+    pub fn shared_fonts(&self) -> SharedFonts {
+        self.shared_fonts.clone()
     }
     pub fn set_dark(&self, dark: bool) {
         self.dark.store(dark, Ordering::Release);
@@ -1093,7 +1108,11 @@ impl Worker {
         }
     }
     pub fn fonts(&self) -> Vec<FontFace> {
-        self.fonts.borrow().clone()
+        let drained = self.fonts.borrow();
+        if !drained.is_empty() {
+            return drained.clone();
+        }
+        self.shared_fonts.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
     }
     pub fn drain(&self) -> Vec<Reply> {
         let replies: Vec<_> = self.rx.borrow_mut().try_iter().collect();

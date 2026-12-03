@@ -1,6 +1,7 @@
 //! Settings: a list of eight categories (`list`), each a page of its own,
-//! with deeper pages under some (Keyboard layouts, Dark mode, Sleep screen,
-//! Top Drawer, Translate, Library folders, Home, Progress bars). A page is data (`model`): sections of rows rebuilt from
+//! with deeper pages under some (Text, Page layout, Tap zones, Keyboard
+//! layouts, Dark mode, Sleep screen, Top Drawer, Translate, Library folders,
+//! Home, Progress bars). A page is data (`model`): sections of rows rebuilt from
 //! the stored settings on every draw, laid out (`layout`) and shown by
 //! `SettingsPage` (`screen`). Every page is an ordinary screen on the app
 //! stack, so Back and links from elsewhere work like the rest of the app,
@@ -21,11 +22,13 @@ mod library;
 mod list;
 mod lookup;
 mod model;
+mod page_layout;
 mod reading;
 mod report;
 mod screen;
 mod search;
 mod sleep;
+mod text;
 mod translate;
 mod updates;
 mod wifi;
@@ -61,6 +64,9 @@ pub enum PageId {
     ProgressBars,
     TopDrawer,
     KeyboardLayouts,
+    Text,
+    PageLayout,
+    TapZones,
 }
 
 impl PageId {
@@ -77,7 +83,7 @@ impl PageId {
     ];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 16] = [
+    pub const ALL: [PageId; 19] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -94,6 +100,9 @@ impl PageId {
         Self::ProgressBars,
         Self::TopDrawer,
         Self::KeyboardLayouts,
+        Self::Text,
+        Self::PageLayout,
+        Self::TapZones,
     ];
 
     pub fn title(self) -> &'static str {
@@ -114,6 +123,9 @@ impl PageId {
             Self::ProgressBars => "Progress bars",
             Self::TopDrawer => "Top Drawer",
             Self::KeyboardLayouts => "Keyboard layouts",
+            Self::Text => "Text",
+            Self::PageLayout => "Page layout",
+            Self::TapZones => "Tap zones",
         }
     }
 
@@ -130,7 +142,9 @@ impl PageId {
     /// Its picture on the list (and in search results).
     pub fn icon(self) -> Icon {
         match self {
-            Self::Reading | Self::KeyboardLayouts => Icon::BookOpen,
+            Self::Reading | Self::KeyboardLayouts | Self::TapZones => Icon::BookOpen,
+            Self::Text => Icon::TextSize,
+            Self::PageLayout => Icon::Layout,
             Self::Display => Icon::Sun,
             Self::Library | Self::LibraryFolders | Self::ProgressBars => Icon::Folder,
             Self::Home => Icon::Home,
@@ -152,7 +166,7 @@ impl PageId {
             Self::DarkMode | Self::SleepScreen | Self::TopDrawer => Some(Self::Display),
             Self::Translate => Some(Self::Lookup),
             Self::LibraryFolders | Self::Home | Self::ProgressBars => Some(Self::Library),
-            Self::KeyboardLayouts => Some(Self::Reading),
+            Self::KeyboardLayouts | Self::Text | Self::PageLayout | Self::TapZones => Some(Self::Reading),
             _ => None,
         }
     }
@@ -182,6 +196,36 @@ impl PageId {
             Self::Home => &["recent", "stats", "reading stats", "start reading"],
             Self::ProgressBars => &["reading", "percent", "dots"],
             Self::KeyboardLayouts => &["typing", "language"],
+            Self::Text => &[
+                "font",
+                "typeface",
+                "size",
+                "weight",
+                "bold",
+                "line spacing",
+                "word spacing",
+                "contrast",
+                "alignment",
+                "justify",
+                "paragraphs",
+                "indent",
+                "hyphenation",
+                "book styles",
+                "css",
+                "typography",
+            ],
+            Self::PageLayout => &[
+                "margins",
+                "bars",
+                "top bar",
+                "bottom bar",
+                "header",
+                "footer",
+                "progress line",
+                "chapter marks",
+                "status bar",
+            ],
+            Self::TapZones => &["touch", "turn pages", "left-handed", "halves", "bookmark"],
             Self::Reading | Self::Advanced => &[],
         }
     }
@@ -205,6 +249,9 @@ impl PageId {
             Self::ProgressBars => "progress-bars",
             Self::TopDrawer => "top-drawer",
             Self::KeyboardLayouts => "keyboard-layouts",
+            Self::Text => "text",
+            Self::PageLayout => "page-layout",
+            Self::TapZones => "tap-zones",
         }
     }
 
@@ -230,6 +277,9 @@ impl PageId {
             Self::ProgressBars => library::progress_summary(&s),
             Self::TopDrawer => drawer::summary(store),
             Self::KeyboardLayouts => reading::keyboard_summary(&s),
+            Self::Text => text::summary(&s),
+            Self::PageLayout => page_layout::summary(&s),
+            Self::TapZones => reading::tap_zones_summary(&s),
         }
     }
 
@@ -251,7 +301,7 @@ impl PageId {
         }
         let store = env.store.clone();
         match self {
-            Self::Reading => page!(reading::ReadingPage::new(screen, env.clone())),
+            Self::Reading => page!(reading::ReadingPage::new(env.clone())),
             Self::Display => page!(display::DisplayPage::new(env.clone())),
             Self::Library => page!(library::LibraryPage::new(env.clone())),
             Self::Lookup => page!(lookup::LookupPage::new(env.clone())),
@@ -267,6 +317,9 @@ impl PageId {
             Self::ProgressBars => page!(library::ProgressBarsPage::new(store)),
             Self::TopDrawer => Box::new(drawer::DrawerScreen::new(t, screen, store)),
             Self::KeyboardLayouts => page!(reading::KeyboardLayoutsPage::new(store)),
+            Self::Text => Box::new(text::TextScreen::new(t, screen, env.clone())),
+            Self::PageLayout => Box::new(page_layout::PageLayoutScreen::new(t, screen, store)),
+            Self::TapZones => page!(reading::TapZonesPage::new(screen, store)),
         }
     }
 
@@ -276,7 +329,7 @@ impl PageId {
     fn sections(self, t: &Theme, screen: Rect, env: &Env) -> Vec<Section> {
         let store = env.store.clone();
         match self {
-            Self::Reading => reading::ReadingPage::new(screen, env.clone()).sections(),
+            Self::Reading => reading::ReadingPage::new(env.clone()).sections(),
             Self::Display => display::DisplayPage::new(env.clone()).sections(),
             Self::Library => library::LibraryPage::new(env.clone()).sections(),
             Self::Lookup => lookup::LookupPage::new(env.clone()).sections(),
@@ -290,7 +343,8 @@ impl PageId {
             Self::Home => library::HomePage::new(store).sections(),
             Self::ProgressBars => library::ProgressBarsPage::new(store).sections(),
             Self::KeyboardLayouts => reading::KeyboardLayoutsPage::new(store).sections(),
-            Self::LibraryFolders | Self::TopDrawer => Vec::new(),
+            Self::TapZones => reading::TapZonesPage::new(screen, store).sections(),
+            Self::LibraryFolders | Self::TopDrawer | Self::Text | Self::PageLayout => Vec::new(),
         }
     }
 }

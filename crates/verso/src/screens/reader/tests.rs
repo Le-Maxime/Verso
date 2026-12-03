@@ -3138,7 +3138,7 @@ fn menu_opens_quick_settings_and_the_drawer_only_in_plain_reading() {
 #[test]
 fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<()> {
     let theme = Theme::for_dpi(150);
-    let (mut r, _) = test_reader("settings-sync");
+    let (mut r, commands) = test_reader("settings-sync");
     let mut settings = r.store.settings();
     settings.typography.size_pt = 20.0;
     settings.tap_zones = crate::reader::TapZones::Halves;
@@ -3148,15 +3148,88 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     settings.developer = true;
     settings.page_layout.top.on = true;
     r.store.save_settings(&settings)?;
-    let size = r.settings.typography.size_pt;
     r.layout_at = None;
     test_cx(&theme, |cx| r.on_background(cx));
     assert_eq!(r.settings.tap_zones, crate::reader::TapZones::Halves);
     assert_eq!(r.settings.page_flash, 3);
     assert!(r.settings.developer);
-    // Setup turned a bar on: the text moves, so the book is laid out again.
-    assert!(r.settings.page_layout.top.on && r.layout_at.is_some());
-    assert_eq!(r.settings.typography.size_pt, size, "the reader keeps its own typography");
+    // Setup/Settings turned a bar on and changed text size: both apply and trigger a relayout.
+    assert!(r.settings.page_layout.top.on);
+    assert_eq!(r.settings.typography.size_pt, 20.0);
+    assert!(r.layout_at.is_some());
+    // A layout-affecting typography change on its own triggers a relayout.
+    r.layout_at = None;
+    settings.typography.size_pt = 22.0;
+    r.store.save_settings(&settings)?;
+    test_cx(&theme, |cx| r.on_background(cx));
+    assert_eq!(r.settings.typography.size_pt, 22.0);
+    assert!(r.layout_at.is_some());
+    // A contrast-only change updates contrast and requests the current page without relayout.
+    r.pages = 10;
+    r.laying_out = false;
+    r.layout_at = None;
+    while commands.try_recv().is_ok() {}
+    settings.typography.contrast = 4;
+    r.store.save_settings(&settings)?;
+    test_cx(&theme, |cx| r.on_background(cx));
+    assert_eq!(r.settings.typography.contrast, 4);
+    assert!(r.layout_at.is_none());
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(sent.iter().any(|c| matches!(c, Command::Contrast(4))));
+    assert!(sent.iter().any(|c| matches!(c, Command::Page { .. })));
+    // Pending reader-side text/layout saves keep external typography and page_layout edits out.
+    r.settings_save_pending = true;
+    r.layout_at = None;
+    settings.typography.size_pt = 26.0;
+    settings.typography.contrast = 1;
+    settings.page_layout.top.on = false;
+    r.store.save_settings(&settings)?;
+    test_cx(&theme, |cx| r.on_background(cx));
+    assert_eq!(r.settings.typography.size_pt, 22.0);
+    assert_eq!(r.settings.typography.contrast, 4);
+    assert!(r.settings.page_layout.top.on);
+    assert!(r.layout_at.is_none());
+    assert!(commands.try_recv().is_err());
+    r.settings_save_pending = false;
+    // On a PDF, external typography saves update stored typography without relayout or Command::Contrast.
+    r.pdf = Some(PdfView::default());
+    r.layout_at = None;
+    settings.typography.size_pt = 24.0;
+    settings.typography.contrast = 2;
+    settings.page_layout = r.settings.page_layout.clone();
+    r.store.save_settings(&settings)?;
+    test_cx(&theme, |cx| r.on_background(cx));
+    assert_eq!(r.settings.typography.size_pt, 24.0);
+    assert_eq!(r.settings.typography.contrast, 2);
+    assert!(r.layout_at.is_none());
+    assert!(commands.try_recv().is_err());
+    settings.typography.contrast = 3;
+    r.store.save_settings(&settings)?;
+    test_cx(&theme, |cx| r.on_background(cx));
+    assert_eq!(r.settings.typography.contrast, 3);
+    assert!(r.layout_at.is_none());
+    assert!(commands.try_recv().is_err());
+    r.pdf = None;
+    // Returning from Settings syncs newly saved typography and page_layout immediately and redraws.
+    r.layout_at = None;
+    settings.typography.size_pt = 18.0;
+    settings.page_layout.bottom.on = true;
+    r.store.save_settings(&settings)?;
+    let mut needs_redraw = false;
+    r.on_return(&mut EventCx {
+        theme: &theme,
+        screen: r.screen,
+        now: Instant::now(),
+        toast: &mut None,
+        forced: &mut vec![],
+        needs_redraw: &mut needs_redraw,
+        battery: None,
+        dark: false,
+    });
+    assert!(needs_redraw);
+    assert_eq!(r.settings.typography.size_pt, 18.0);
+    assert!(r.settings.page_layout.bottom.on);
+    assert!(r.layout_at.is_some());
     // The new refresh interval applies to the next turns.
     let start = Instant::now();
     let modes: Vec<_> =

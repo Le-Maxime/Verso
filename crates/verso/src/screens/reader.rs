@@ -1739,6 +1739,9 @@ impl Reader {
     /// again in the same layout, and its neighbours once it shows.
     fn contrast_changed(&mut self) {
         self.save_text_settings();
+        self.apply_contrast();
+    }
+    fn apply_contrast(&mut self) {
         // A PDF keeps its own contrast, in its view.
         if self.pdf.is_some() {
             return;
@@ -1798,20 +1801,37 @@ impl Reader {
         self.sync_settings(&saved);
         Ok(())
     }
-    /// Takes the settings the reader doesn't own (Settings may change them
-    /// over an open book); typography and page layout stay this reader's.
+    /// Takes settings saved by another screen over an open book, including
+    /// `page_layout` and `typography` (unless this reader's own text/layout
+    /// edits are still waiting to be saved).
     fn sync_settings(&mut self, saved: &Settings) {
         self.settings_seen = self.store.settings_saves();
         self.settings.tap_zones = saved.tap_zones;
         self.settings.bookmark_corner = saved.bookmark_corner;
         self.settings.developer = saved.developer;
-        // Setup run over this book may change the bars (unless this reader's
-        // own layout is still waiting to be saved).
-        if saved.page_layout != self.settings.page_layout && !self.settings_save_pending {
-            let moves_text = saved.page_layout.moves_text(&self.settings.page_layout);
-            self.settings.page_layout = saved.page_layout.clone();
-            if moves_text {
+        if !self.settings_save_pending {
+            let mut needs_relayout = false;
+            let mut contrast_only = false;
+            if saved.page_layout != self.settings.page_layout {
+                needs_relayout |= saved.page_layout.moves_text(&self.settings.page_layout);
+                self.settings.page_layout = saved.page_layout.clone();
+            }
+            if saved.typography != self.settings.typography {
+                let rest = Typography { contrast: self.settings.typography.contrast, ..saved.typography.clone() };
+                let only_contrast = rest == self.settings.typography;
+                self.settings.typography = saved.typography.clone();
+                if self.pdf.is_none() {
+                    if only_contrast {
+                        contrast_only = true;
+                    } else {
+                        needs_relayout = true;
+                    }
+                }
+            }
+            if needs_relayout {
                 self.relayout();
+            } else if contrast_only {
+                self.apply_contrast();
             }
         }
         if self.settings.page_flash != saved.page_flash {
@@ -2918,6 +2938,13 @@ impl Screen for Reader {
             self.search.refresh_after_layout(self.cache.generation, &self.worker);
         }
         Action::None
+    }
+    fn on_return(&mut self, cx: &mut EventCx) {
+        if self.store.settings_saves() != self.settings_seen {
+            let saved = self.store.settings();
+            self.sync_settings(&saved);
+            cx.redraw();
+        }
     }
     fn on_background(&mut self, cx: &mut EventCx) {
         if self.store.settings_saves() != self.settings_seen {

@@ -1,6 +1,6 @@
-//! Settings → Reading: tap zones with a picture of them, the page buttons
-//! (on Kindles with buttons), the bookmark corner, KOReader's progress,
-//! confirming exit and the link to Keyboard layouts, the page below it.
+//! Settings → Reading: links to Text, Page layout and Tap zones, the page
+//! buttons (on Kindles with buttons), KOReader's progress, confirming exit
+//! and Keyboard layouts; plus the Tap zones and Keyboard layouts pages.
 use crate::geom::Rect;
 use crate::gfx::{HAlign, TextRenderer};
 use crate::screens::{Action, EventCx};
@@ -14,25 +14,27 @@ use super::{Env, PageId, draw_zones, join, save};
 
 const ZONE_NAMES: [&str; 3] = ["Standard", "Left-handed", "Halves"];
 
-/// The note beside the picture.
+/// The note beside the tap-zones picture.
 fn zones_note(zones: TapZones) -> String {
     let note = match zones {
         TapZones::Standard => "Tap the left side to go back and anywhere else to go forward.",
         TapZones::Mirrored => "Tap the right side to go back and anywhere else to go forward.",
         TapZones::Halves => "Tap the left half to go back and the right half to go forward.",
     };
-    format!(
-        "{note} Swiping left or right also turns pages.\n\n\
-         Tap the middle for the Reader Menu. Font, text and page layout (Aa and Layout) are there and apply to all books."
-    )
+    format!("{note} Swiping left or right also turns pages. Tap the middle for the Reader Menu.")
 }
 
 fn zones_index(zones: TapZones) -> usize {
     TapZones::ALL.iter().position(|&z| z == zones).unwrap_or(0)
 }
 
+pub(super) fn tap_zones_summary(s: &Settings) -> String {
+    ZONE_NAMES[zones_index(s.tap_zones)].into()
+}
+
 pub(super) fn summary(s: &Settings) -> String {
     join(&[
+        Some(format!("{} {} pt", s.typography.font, s.typography.size_pt.round() as i32)),
         Some(format!("{} tap zones", ZONE_NAMES[zones_index(s.tap_zones)])),
         s.bookmark_corner.then(|| "bookmark corner".into()),
         s.koreader_progress.then(|| "KOReader check".into()),
@@ -42,13 +44,93 @@ pub(super) fn summary(s: &Settings) -> String {
 
 pub(super) struct ReadingPage {
     env: Env,
+}
+
+impl ReadingPage {
+    pub(super) fn new(env: Env) -> Self {
+        Self { env }
+    }
+}
+
+impl Page for ReadingPage {
+    fn id(&self) -> PageId {
+        PageId::Reading
+    }
+
+    fn sections(&self) -> Vec<Section> {
+        let store = &self.env.store;
+        let s = store.settings();
+        let mut switches = Vec::new();
+        if store.has_page_buttons() {
+            switches.push(
+                Row::switch("swap", "Swap page buttons", s.swap_page_buttons)
+                    .note("Each button turns the other way.")
+                    .keywords(&["reverse", "keys"]),
+            );
+        }
+        switches.push(
+            Row::switch("koreader", "Check KOReader progress", s.koreader_progress)
+                .note("When you open a book, offer KOReader’s newer position.")
+                .keywords(&["sync", "position"]),
+        );
+        switches.push(
+            Row::switch("confirm_exit", "Confirm before exiting", s.confirm_exit)
+                .note("Ask before closing Verso, and whether to stop SSH if it’s running.")
+                .keywords(&["quit", "close", "ssh"]),
+        );
+        switches.push(
+            Row::link("keyboard", PageId::KeyboardLayouts.title())
+                .value(PageId::KeyboardLayouts.summary(store))
+                .keywords(&["language", "typing", "russian", "danish"])
+                .opens(PageId::KeyboardLayouts),
+        );
+        vec![
+            Section::new(vec![
+                Row::link("text", PageId::Text.title()).value(PageId::Text.summary(store)).opens(PageId::Text),
+                Row::link("page_layout", PageId::PageLayout.title())
+                    .value(PageId::PageLayout.summary(store))
+                    .opens(PageId::PageLayout),
+                Row::link("tap_zones", PageId::TapZones.title())
+                    .value(PageId::TapZones.summary(store))
+                    .opens(PageId::TapZones),
+            ]),
+            Section::new(switches),
+        ]
+    }
+
+    fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
+        let store = &self.env.store;
+        match (id, event) {
+            ("text", RowEvent::Tap) => return Action::Push(PageId::Text.open(cx.theme, cx.screen, &self.env)),
+            ("page_layout", RowEvent::Tap) => {
+                return Action::Push(PageId::PageLayout.open(cx.theme, cx.screen, &self.env));
+            }
+            ("tap_zones", RowEvent::Tap) => {
+                return Action::Push(PageId::TapZones.open(cx.theme, cx.screen, &self.env));
+            }
+            ("swap", RowEvent::Switch(on)) => save(store, cx, "the page buttons", |s| s.swap_page_buttons = on),
+            ("koreader", RowEvent::Switch(on)) => save(store, cx, "KOReader progress", |s| s.koreader_progress = on),
+            ("confirm_exit", RowEvent::Switch(on)) => save(store, cx, "exit confirmation", |s| s.confirm_exit = on),
+            ("keyboard", RowEvent::Tap) => {
+                return Action::Push(PageId::KeyboardLayouts.open(cx.theme, cx.screen, &self.env));
+            }
+            _ => false,
+        };
+        Action::None
+    }
+}
+
+/// Settings → Reading → Tap zones: tap zone layout with a live picture of the
+/// page and the top-right bookmark corner switch.
+pub(super) struct TapZonesPage {
+    store: Store,
     /// The whole screen, whose shape the picture takes.
     screen: Rect,
 }
 
-impl ReadingPage {
-    pub(super) fn new(screen: Rect, env: Env) -> Self {
-        Self { env, screen }
+impl TapZonesPage {
+    pub(super) fn new(screen: Rect, store: Store) -> Self {
+        Self { store, screen }
     }
 
     /// The picture's size: a page shaped like the screen, a quarter of the
@@ -76,6 +158,54 @@ impl ReadingPage {
             let y = picture.bottom() + t.mm(3.0);
             (picture, Rect::new(rect.x, y, rect.w, note_h(text, rect.w)))
         }
+    }
+}
+
+impl Page for TapZonesPage {
+    fn id(&self) -> PageId {
+        PageId::TapZones
+    }
+
+    fn sections(&self) -> Vec<Section> {
+        let s = self.store.settings();
+        vec![
+            Section::new(vec![
+                Row::choice("zones", "Tap zones", ZONE_NAMES.to_vec(), Some(zones_index(s.tap_zones))).keywords(&[
+                    "touch",
+                    "turn pages",
+                    "left-handed",
+                ]),
+                Row::custom("zones_picture", ""),
+            ]),
+            Section::new(vec![
+                Row::switch("corner", "Tap the top-right corner to bookmark", s.bookmark_corner)
+                    .keywords(&["remove bookmark"]),
+            ]),
+        ]
+    }
+
+    fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
+        match (id, event) {
+            ("zones", RowEvent::Choose(i)) => save(&self.store, cx, "tap zones", |s| s.tap_zones = TapZones::ALL[i]),
+            ("corner", RowEvent::Switch(on)) => save(&self.store, cx, "the corner tap", |s| s.bookmark_corner = on),
+            _ => false,
+        };
+        Action::None
+    }
+
+    fn custom_height(&self, _id: RowId, w: i32, t: &Theme, text: &mut TextRenderer) -> i32 {
+        let (picture, note) = self.zones_layout(t, text, Rect::new(0, 0, w, 0));
+        picture.bottom().max(note.bottom())
+    }
+
+    fn draw_custom(&mut self, _id: RowId, rect: Rect, cx: &mut DrawCx) {
+        let t = cx.theme;
+        let s = self.store.settings();
+        let (picture, note) = self.zones_layout(t, cx.text, rect);
+        // The corner square at the picture's scale.
+        let corner = s.bookmark_corner.then(|| t.mm(crate::reader::BOOKMARK_CORNER_MM) * picture.w / self.screen.w);
+        draw_zones(cx, picture, s.tap_zones, corner, None);
+        cx.paragraph(&zones_note(s.tap_zones), t.small.gray(INK2), note, HAlign::Left);
     }
 }
 
@@ -147,97 +277,6 @@ fn note_height(t: &Theme, text: &mut TextRenderer, note: &str, w: i32) -> i32 {
     text.measure(note, t.small.gray(INK2), Some(w as f32)).1.ceil() as i32
 }
 
-impl Page for ReadingPage {
-    fn id(&self) -> PageId {
-        PageId::Reading
-    }
-
-    fn sections(&self) -> Vec<Section> {
-        let s = self.env.store.settings();
-        let mut switches = Vec::new();
-        if self.env.store.has_page_buttons() {
-            switches.push(
-                Row::switch("swap", "Swap page buttons", s.swap_page_buttons)
-                    .note("Each button turns the other way.")
-                    .keywords(&["reverse", "keys"]),
-            );
-        }
-        switches.push(
-            Row::switch("corner", "Tap the top-right corner to bookmark", s.bookmark_corner)
-                .keywords(&["remove bookmark"]),
-        );
-        switches.push(
-            Row::switch("koreader", "Check KOReader progress", s.koreader_progress)
-                .note("When you open a book, offer KOReader’s newer position.")
-                .keywords(&["sync", "position"]),
-        );
-        switches.push(
-            Row::switch("confirm_exit", "Confirm before exiting", s.confirm_exit)
-                .note("Ask before closing Verso, and whether to stop SSH if it’s running.")
-                .keywords(&["quit", "close", "ssh"]),
-        );
-        switches.push(
-            Row::link("keyboard", PageId::KeyboardLayouts.title())
-                .value(PageId::KeyboardLayouts.summary(&self.env.store))
-                .keywords(&["language", "typing", "russian", "danish"])
-                .opens(PageId::KeyboardLayouts),
-        );
-        vec![
-            Section::new(vec![
-                Row::choice("zones", "Tap zones", ZONE_NAMES.to_vec(), Some(zones_index(s.tap_zones))).keywords(&[
-                    "touch",
-                    "turn pages",
-                    "left-handed",
-                ]),
-                Row::custom("zones_picture", "").search("Font, text and page layout").keywords(&[
-                    "size",
-                    "weight",
-                    "spacing",
-                    "margins",
-                    "alignment",
-                    "paragraphs",
-                    "hyphenation",
-                    "bars",
-                    "header",
-                    "footer",
-                ]),
-            ]),
-            Section::new(switches),
-        ]
-    }
-
-    fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
-        let store = &self.env.store;
-        match (id, event) {
-            ("zones", RowEvent::Choose(i)) => save(store, cx, "tap zones", |s| s.tap_zones = TapZones::ALL[i]),
-            ("swap", RowEvent::Switch(on)) => save(store, cx, "the page buttons", |s| s.swap_page_buttons = on),
-            ("corner", RowEvent::Switch(on)) => save(store, cx, "the corner tap", |s| s.bookmark_corner = on),
-            ("koreader", RowEvent::Switch(on)) => save(store, cx, "KOReader progress", |s| s.koreader_progress = on),
-            ("confirm_exit", RowEvent::Switch(on)) => save(store, cx, "exit confirmation", |s| s.confirm_exit = on),
-            ("keyboard", RowEvent::Tap) => {
-                return Action::Push(PageId::KeyboardLayouts.open(cx.theme, cx.screen, &self.env));
-            }
-            _ => false,
-        };
-        Action::None
-    }
-
-    fn custom_height(&self, _id: RowId, w: i32, t: &Theme, text: &mut TextRenderer) -> i32 {
-        let (picture, note) = self.zones_layout(t, text, Rect::new(0, 0, w, 0));
-        picture.bottom().max(note.bottom())
-    }
-
-    fn draw_custom(&mut self, _id: RowId, rect: Rect, cx: &mut DrawCx) {
-        let t = cx.theme;
-        let s = self.env.store.settings();
-        let (picture, note) = self.zones_layout(t, cx.text, rect);
-        // The corner square at the picture's scale.
-        let corner = s.bookmark_corner.then(|| t.mm(crate::reader::BOOKMARK_CORNER_MM) * picture.w / self.screen.w);
-        draw_zones(cx, picture, s.tap_zones, corner, None);
-        cx.paragraph(&zones_note(s.tap_zones), t.small.gray(INK2), note, HAlign::Left);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::screen::SettingsPage;
@@ -249,7 +288,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
         let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
-        let mut page = SettingsPage::new(&t, screen, store.clone(), ReadingPage::new(screen, env(&store)));
+        let mut page = SettingsPage::new(&t, screen, store.clone(), ReadingPage::new(env(&store)));
         draw(&mut page, &t, screen);
         assert!(!page.row_ids().contains(&"swap"));
         for on in [false, true] {
@@ -261,15 +300,21 @@ mod tests {
         let confirm = page.control("confirm_exit");
         tap(&mut page, &t, screen, confirm);
         assert!(store.settings().confirm_exit);
-        let left_handed = page.control("zones").columns(3, 0)[1];
-        tap(&mut page, &t, screen, left_handed);
-        assert_eq!(store.settings().tap_zones, TapZones::Mirrored);
         let buttons = store.clone().with_page_buttons(true);
-        let mut page = SettingsPage::new(&t, screen, buttons.clone(), ReadingPage::new(screen, env(&buttons)));
+        let mut page = SettingsPage::new(&t, screen, buttons.clone(), ReadingPage::new(env(&buttons)));
         draw(&mut page, &t, screen);
         let swap = page.control("swap");
         tap(&mut page, &t, screen, swap);
         assert!(store.settings().swap_page_buttons);
+
+        let mut zones = SettingsPage::new(&t, screen, store.clone(), TapZonesPage::new(screen, store.clone()));
+        draw(&mut zones, &t, screen);
+        let left_handed = zones.control("zones").columns(3, 0)[1];
+        tap(&mut zones, &t, screen, left_handed);
+        assert_eq!(store.settings().tap_zones, TapZones::Mirrored);
+        let corner = zones.control("corner");
+        tap(&mut zones, &t, screen, corner);
+        assert!(!store.settings().bookmark_corner);
     }
 
     #[test]

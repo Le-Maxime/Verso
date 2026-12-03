@@ -55,12 +55,8 @@ fn every_page_fits_every_screen() {
         let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
         let env = env(&store);
         let buttons = store.clone().with_page_buttons(dpi >= 300);
-        errors.extend(fit(
-            &t,
-            screen,
-            &buttons,
-            reading::ReadingPage::new(screen, super::screen::tests::env(&buttons)),
-        ));
+        errors.extend(fit(&t, screen, &buttons, reading::ReadingPage::new(super::screen::tests::env(&buttons))));
+        errors.extend(fit(&t, screen, &store, reading::TapZonesPage::new(screen, store.clone())));
         errors.extend(fit(&t, screen, &store, reading::KeyboardLayoutsPage::new(store.clone())));
         errors.extend(fit(&t, screen, &store, display::DisplayPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, library::LibraryPage::new(env.clone())));
@@ -148,7 +144,10 @@ fn every_page_opens_from_its_row_and_back_returns() {
     }
     assert!(matches!(tap(&mut list, &t, screen, back(&t)).0, Action::Pop));
     // The deeper pages, from their parents.
-    let mut reading = SettingsPage::new(&t, screen, store.clone(), reading::ReadingPage::new(screen, env.clone()));
+    let mut reading = SettingsPage::new(&t, screen, store.clone(), reading::ReadingPage::new(env.clone()));
+    opens(&mut reading, "text", PageId::Text, &t, screen);
+    opens(&mut reading, "page_layout", PageId::PageLayout, &t, screen);
+    opens(&mut reading, "tap_zones", PageId::TapZones, &t, screen);
     opens(&mut reading, "keyboard", PageId::KeyboardLayouts, &t, screen);
     let mut display = SettingsPage::new(&t, screen, store.clone(), display::DisplayPage::new(env.clone()));
     opens(&mut display, "dark_mode", PageId::DarkMode, &t, screen);
@@ -185,6 +184,9 @@ fn settings_screens_turn_with_the_screen() {
     }
     assert_eq!(state.settings, stack);
     assert_eq!(simulator_stack("settings/dark-mode"), Some(stack_of(&[PageId::Display, PageId::DarkMode])));
+    assert_eq!(simulator_stack("settings/text"), Some(stack_of(&[PageId::Reading, PageId::Text])));
+    assert_eq!(simulator_stack("settings/page-layout"), Some(stack_of(&[PageId::Reading, PageId::PageLayout])));
+    assert_eq!(simulator_stack("settings/tap-zones"), Some(stack_of(&[PageId::Reading, PageId::TapZones])));
     assert_eq!(simulator_stack("settings"), Some(vec![SettingsScreen::List]));
     assert_eq!(simulator_stack("settings/search"), Some(vec![SettingsScreen::List, SettingsScreen::Search("".into())]));
     assert_eq!(simulator_stack("settings/nowhere"), None);
@@ -201,18 +203,36 @@ fn summaries_follow_the_settings() {
     let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
     let mut list = list::SettingsList::new(&t, screen, env(&store));
     draw(&mut list, &t, screen);
-    assert_eq!(list.summary(0), "Standard tap zones · bookmark corner · KOReader check");
-    let mut reading = SettingsPage::new(&t, screen, store.clone(), reading::ReadingPage::new(screen, env(&store)));
-    draw(&mut reading, &t, screen);
-    let halves = reading.control("zones").columns(3, 0)[2];
-    tap(&mut reading, &t, screen, halves);
-    let corner = reading.control("corner");
-    tap(&mut reading, &t, screen, corner);
+    assert_eq!(list.summary(0), "Literata 10 pt · Standard tap zones · bookmark corner · KOReader check");
+    let mut zones = SettingsPage::new(&t, screen, store.clone(), reading::TapZonesPage::new(screen, store.clone()));
+    draw(&mut zones, &t, screen);
+    let halves = zones.control("zones").columns(3, 0)[2];
+    tap(&mut zones, &t, screen, halves);
+    let corner = zones.control("corner");
+    tap(&mut zones, &t, screen, corner);
     let mut needs_redraw = false;
     super::screen::tests::with_cx(&t, screen, &mut needs_redraw, |cx| list.on_background(cx));
     assert!(needs_redraw, "the list sees the change");
     draw(&mut list, &t, screen);
-    assert_eq!(list.summary(0), "Halves tap zones · KOReader check");
+    assert_eq!(list.summary(0), "Literata 10 pt · Halves tap zones · KOReader check");
+    assert_eq!(PageId::TapZones.summary(&store), "Halves");
+    assert_eq!(PageId::Text.summary(&store), "Literata · 10 pt");
+    store
+        .update_settings(|s| {
+            s.typography.font = "Bookerly".into();
+            s.typography.size_pt = 12.0;
+        })
+        .unwrap();
+    assert_eq!(PageId::Text.summary(&store), "Bookerly · 12 pt");
+    assert_eq!(PageId::PageLayout.summary(&store), "Bottom bar");
+    store.update_settings(|s| s.page_layout.top.on = true).unwrap();
+    assert_eq!(PageId::PageLayout.summary(&store), "Top & bottom bars");
+    store.update_settings(|s| s.page_layout.bottom.on = false).unwrap();
+    assert_eq!(PageId::PageLayout.summary(&store), "Top bar");
+    store.update_settings(|s| s.page_layout.top.on = false).unwrap();
+    assert_eq!(PageId::PageLayout.summary(&store), "Progress line only");
+    store.update_settings(|s| s.page_layout.progress = crate::page_layout::ProgressLine::Off).unwrap();
+    assert_eq!(PageId::PageLayout.summary(&store), "No bars");
     // Each category's summary starts with a capital, and a deeper page's
     // shows on its parent's link.
     store.update_settings(|s| (s.page_flash, s.dark_mode) = (0, true)).unwrap();

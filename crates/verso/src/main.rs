@@ -362,6 +362,7 @@ fn run() -> Result<i32> {
         info.color,
         platform.waker(),
     ));
+    let store = store.with_fonts(worker.shared_fonts());
     worker.set_dark(settings.dark_mode);
     let t_screen = Instant::now();
     #[cfg(feature = "desktop")]
