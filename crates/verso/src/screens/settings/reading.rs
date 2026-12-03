@@ -21,7 +21,10 @@ fn zones_note(zones: TapZones) -> String {
         TapZones::Mirrored => "Tap the right side to go back and anywhere else to go forward.",
         TapZones::Halves => "Tap the left half to go back and the right half to go forward.",
     };
-    format!("{note}\n\nTap the middle for the menu. Swiping left or right also turns pages.")
+    format!(
+        "{note} Swiping left or right also turns pages.\n\n\
+         Tap the middle for the Reader Menu. Font, text and page layout (Aa and Layout) are there and apply to all books."
+    )
 }
 
 fn zones_index(zones: TapZones) -> usize {
@@ -186,7 +189,18 @@ impl Page for ReadingPage {
                     "turn pages",
                     "left-handed",
                 ]),
-                Row::custom("zones_picture", ""),
+                Row::custom("zones_picture", "").search("Font, text and page layout").keywords(&[
+                    "size",
+                    "weight",
+                    "spacing",
+                    "margins",
+                    "alignment",
+                    "paragraphs",
+                    "hyphenation",
+                    "bars",
+                    "header",
+                    "footer",
+                ]),
             ]),
             Section::new(switches),
         ]

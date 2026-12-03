@@ -24,7 +24,8 @@ impl Page for LookupPage {
 
     fn sections(&self) -> Vec<Section> {
         vec![Section::new(vec![
-            Row::link("dictionaries", "Dictionaries").sub("Sets, order and folders").keywords(&[
+            Row::link("dictionaries", "Dictionaries").sub("StarDict sets, order and folders").keywords(&[
+                "stardict",
                 "lookup",
                 "definitions",
                 "words",

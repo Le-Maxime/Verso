@@ -490,6 +490,9 @@ mod tests {
         let index = index(&t, SCREEN, &env(&store));
         let names = |query| find(&index, query).into_iter().map(|i| index[i].name.as_str()).collect::<Vec<_>>();
         assert_eq!(names("night"), ["Dark mode", "Use dark mode"]);
+        assert_eq!(names("font")[0], "Font, text and page layout");
+        assert_eq!(names("margins")[0], "Font, text and page layout");
+        assert_eq!(names("stardict"), ["Dictionaries"]);
         assert_eq!(names("ghosting")[0], "Full page refresh");
         assert_eq!(names("terminal"), ["SSH server"]);
         assert_eq!(names("screensaver")[0], "Sleep screen");
