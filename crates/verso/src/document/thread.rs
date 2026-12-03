@@ -10,6 +10,9 @@
 //! bounded slices so user turns stay responsive. Checked annotations survive a
 //! relayout (crengine keeps them as DOM positions): pages keep painting them,
 //! and resolving the same records again only finds their new pages.
+//! Text previews (`Command::Layout` with `preview`) use crengine's partial
+//! layout where the book allows it; the next full layout ends it, and any other
+//! command for that layout gets that full layout first.
 use super::pdf::{self, PdfDocument, PdfView};
 use super::prelayout::{self, Job, Runner};
 use super::{
@@ -24,6 +27,7 @@ use crate::page_layout::PageLayout;
 use crate::platform::Waker;
 use anyhow::Result;
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -367,6 +371,8 @@ pub enum Command {
         /// How a PDF is shown (the defaults when None); ignored for books.
         pdf: Option<PdfView>,
     },
+    /// Lays the book out again at `position` (its current place when
+    /// empty) and replies with `Reply::Opened` and `Reply::Page`.
     Layout {
         generation: u64,
         typography: Typography,
@@ -374,6 +380,11 @@ pub enum Command {
         position: Position,
         /// A PDF's new view, crop or contrast; ignored for books.
         pdf: Option<PdfView>,
+        /// Trying text settings: where the book allows partial layout, lays
+        /// out only the section shown, anchored at `position`, and replies
+        /// with `Reply::Preview` alone. The next `preview: false` layout (or
+        /// any other command for this layout) ends it with one full layout.
+        preview: bool,
     },
     Page {
         generation: u64,
@@ -470,6 +481,11 @@ pub enum Reply {
         map: Arc<crate::reader::TextMap>,
     },
     Page(Arc<Page>),
+    /// The page at the anchor in a partial layout (`Command::Layout` with
+    /// `preview`): its number, position and progress belong to no full
+    /// layout, so it doesn't move the reader.
+    #[cfg_attr(not(test), allow(dead_code))] // The reader shows previews next.
+    Preview(Arc<Page>),
     PageFailed {
         generation: u64,
         number: usize,
@@ -504,6 +520,14 @@ pub struct Worker {
 }
 impl Worker {
     pub fn new(paths: Paths, dpi: u32, color: ColorMode, waker: Waker) -> Self {
+        Self::spawn(paths, dpi, color, waker, None)
+    }
+    /// A book thread on an engine already started (crengine is one per process).
+    #[cfg(test)]
+    pub fn with_engine(engine: CreEngine, paths: Paths, dpi: u32, color: ColorMode, waker: Waker) -> Self {
+        Self::spawn(paths, dpi, color, waker, Some(engine))
+    }
+    fn spawn(paths: Paths, dpi: u32, color: ColorMode, waker: Waker, engine: Option<CreEngine>) -> Self {
         let (tx, commands) = mpsc::channel();
         let (results, rx) = mpsc::channel();
         let thread_waker = waker.clone();
@@ -528,7 +552,7 @@ impl Worker {
                     Ok(command) => Some(command),
                 };
                 let mut prelayout = Runner::new(paths.cache.as_deref());
-                let engine = CreEngine::new(paths, dpi);
+                let engine = engine.map_or_else(|| CreEngine::new(paths, dpi), Ok);
                 let engine = match engine {
                     Ok(e) => e,
                     Err(e) => {
@@ -547,7 +571,10 @@ impl Worker {
                 let mut open_book: Option<(PathBuf, Layout)> = None;
                 let mut generation = 0;
                 let mut dimensions = (0, 0);
-                let mut pending = first;
+                // Commands taken from the queue ahead of their turn.
+                let mut pending: VecDeque<Command> = first.into_iter().collect();
+                // The text settings of the last preview while partial layout is on.
+                let mut partial: Option<(Typography, PageLayout)> = None;
                 let mut resolution: Option<Resolution> = None;
                 // The records the last full check accepted, painted on pages
                 // as `annotation_revision`. A relayout keeps them: crengine's
@@ -558,7 +585,7 @@ impl Worker {
                 // (request, last reply, started, hits so far)
                 let mut search: Option<(SearchRequest, Instant, Instant, usize)> = None;
                 loop {
-                    let command = match pending.take() {
+                    let command = match pending.pop_front() {
                         Some(command) => command,
                         // A running search steps only while no command waits.
                         None if search.is_some() || resolution.is_some() => match commands.try_recv() {
@@ -716,6 +743,23 @@ impl Worker {
                     if matches!(command, Command::Shutdown) {
                         break;
                     }
+                    // Partial layout serves only previews: any other command
+                    // about this layout first gets the full layout a closing
+                    // preview would.
+                    let command = match &partial {
+                        Some((typography, page)) if needs_full_layout(&command, generation) => {
+                            pending.push_front(command);
+                            Command::Layout {
+                                generation,
+                                typography: typography.clone(),
+                                page: page.clone(),
+                                position: Position::default(),
+                                pdf: None,
+                                preview: false,
+                            }
+                        }
+                        _ => command,
+                    };
                     if matches!(
                         command,
                         Command::Open { .. } | Command::Layout { .. } | Command::Close | Command::Prelayout { .. }
@@ -723,6 +767,8 @@ impl Worker {
                         search = None;
                         resolution = None;
                         if !matches!(command, Command::Layout { .. }) {
+                            // The book closes: its partial layout was never saved.
+                            partial = None;
                             annotations.clear();
                             annotation_revision = 0;
                             checked_fingerprint.clear();
@@ -908,22 +954,68 @@ impl Worker {
                                 doc = Some(book);
                                 opened = true;
                             }
-                            Command::Layout { generation: g, typography, page, position, pdf } => {
+                            Command::Layout { generation: g, typography, page, position, pdf, preview } => {
                                 generation = g;
                                 if let Some(d) = &mut doc {
-                                    if let Book::Pdf(d) = d
-                                        && let Some(view) = pdf
-                                    {
-                                        d.set_view(view);
+                                    // A preview in partial layout: no contents (reading
+                                    // them would save the partial layout in the cache
+                                    // file) and no pre-layout record.
+                                    let previewed = match d.cre().filter(|_| preview) {
+                                        Some(c) => {
+                                            let anchor =
+                                                if position.0.is_empty() { c.position()? } else { position.clone() };
+                                            let partial_on = c.begin_partial(&anchor).unwrap_or_else(|e| {
+                                                log::warn!("full layout for the preview: {e:#}");
+                                                false
+                                            });
+                                            if partial_on {
+                                                c.set_typography_partial(&typography, dpi, &page)?;
+                                            }
+                                            partial_on
+                                        }
+                                        None => false,
+                                    };
+                                    if previewed {
+                                        partial = Some((typography, page));
+                                        if let Some(p) = &pool {
+                                            send(Reply::Preview(render(
+                                                d,
+                                                g,
+                                                None,
+                                                dimensions,
+                                                color,
+                                                p,
+                                                annotation_revision,
+                                                &annotations,
+                                                worker_dark.load(Ordering::Acquire),
+                                            )?));
+                                        }
+                                        return Ok(());
                                     }
-                                    // Before the opening page reached the reader, its anchor is
-                                    // empty (or a lost saved place): keep the place it opened at.
-                                    if !position.0.is_empty()
-                                        && let Err(e) = d.doc().go_to_position(&position)
-                                    {
-                                        log::warn!("relayout keeps the current place: {e}");
+                                    if let Some(c) = d.cre().filter(|c| c.is_partial()) {
+                                        // Moves the anchor; the full layout returns to it.
+                                        if !position.0.is_empty()
+                                            && let Err(e) = c.begin_partial(&position)
+                                        {
+                                            log::warn!("relayout keeps the preview's place: {e:#}");
+                                        }
+                                        partial = None;
+                                        c.finish_partial(&typography, dpi, &page)?;
+                                    } else {
+                                        if let Book::Pdf(d) = d
+                                            && let Some(view) = pdf
+                                        {
+                                            d.set_view(view);
+                                        }
+                                        // Before the opening page reached the reader, its anchor is
+                                        // empty (or a lost saved place): keep the place it opened at.
+                                        if !position.0.is_empty()
+                                            && let Err(e) = d.doc().go_to_position(&position)
+                                        {
+                                            log::warn!("relayout keeps the current place: {e}");
+                                        }
+                                        d.doc().set_typography(&typography, dpi, &page)?;
                                     }
-                                    d.doc().set_typography(&typography, dpi, &page)?;
                                     if let Some((path, layout)) = &open_book {
                                         prelayout.laid_out(&prelayout::key(layout, &typography, &page, dpi, font_hash), path);
                                     }
@@ -937,8 +1029,7 @@ impl Worker {
                                     match render(
                                         d,
                                         g,
-                                        number,
-                                        part,
+                                        Some((number, part)),
                                         dimensions,
                                         color,
                                         p,
@@ -965,8 +1056,7 @@ impl Worker {
                                         page: render(
                                             d,
                                             g,
-                                            number,
-                                            part,
+                                            Some((number, part)),
                                             dimensions,
                                             color,
                                             p,
@@ -1029,8 +1119,7 @@ impl Worker {
                             send(Reply::Page(render(
                                 d,
                                 generation,
-                                current,
-                                part,
+                                Some((current, part)),
                                 dimensions,
                                 color,
                                 p,
@@ -1132,10 +1221,13 @@ impl Drop for Worker {
         }
     }
 }
+/// Skips a page render of the other polarity, and layouts followed by another:
+/// the latest wins, preview or not. The command read past a layout waits in
+/// `pending`.
 fn coalesce(
     mut c: Command,
     rx: &mpsc::Receiver<Command>,
-    pending: &mut Option<Command>,
+    pending: &mut VecDeque<Command>,
     dark: bool,
 ) -> Option<Command> {
     if let Command::Page { dark: req_dark, .. } = &c
@@ -1147,13 +1239,30 @@ fn coalesce(
         match rx.try_recv() {
             Ok(next @ Command::Layout { .. }) => c = next,
             Ok(next) => {
-                *pending = Some(next);
+                pending.push_back(next);
                 break;
             }
             Err(_) => break,
         }
     }
     Some(c)
+}
+/// Whether the command reads or moves through the current layout (`generation`),
+/// which a partial layout can't serve.
+fn needs_full_layout(c: &Command, generation: u64) -> bool {
+    let g = match c {
+        Command::Resolve { generation, .. }
+        | Command::Page { generation, .. }
+        | Command::Position { generation, .. } => *generation,
+        Command::Opening(r) => r.generation,
+        Command::Select { request, .. } => request.generation,
+        Command::Link(r) => r.generation,
+        Command::Image(r) => r.generation,
+        Command::Locate { request, .. } => request.generation,
+        Command::Search { request, .. } => request.generation,
+        _ => return false,
+    };
+    g == generation
 }
 /// Decodes the image `request` asks for; None when it was pressed in
 /// another layout (its page and rectangles are gone).
@@ -1263,12 +1372,13 @@ impl Book {
         }
     }
 }
+/// Draws the page and part `at`, or where the engine is when None (a
+/// preview in partial layout, which must not move the engine's anchor).
 #[allow(clippy::too_many_arguments)]
 fn render(
     d: &mut Book,
     generation: u64,
-    number: usize,
-    part: usize,
+    at: Option<(usize, usize)>,
     (w, h): (u32, u32),
     color: ColorMode,
     pool: &Arc<PixelPool>,
@@ -1277,12 +1387,13 @@ fn render(
     dark: bool,
 ) -> Result<Arc<Page>> {
     let started = std::time::Instant::now();
-    match d {
-        Book::Cre(d) => {
+    match (&mut *d, at) {
+        (Book::Cre(d), Some((number, _))) => {
             let last = d.page_count().saturating_sub(1);
             d.go_to_page(number.min(last));
         }
-        Book::Pdf(d) => d.go_to(number, part),
+        (Book::Pdf(d), Some((number, part))) => d.go_to(number, part),
+        (_, None) => {}
     }
     let mut pixels = pool.take();
     match color {
@@ -1420,18 +1531,29 @@ mod tests {
     #[test]
     fn layouts_coalesce_without_discarding_navigation() {
         let (tx, rx) = mpsc::channel();
-        let layout = |generation| Command::Layout {
+        let layout = |generation, preview| Command::Layout {
             generation,
             typography: Typography::default(),
             page: PageLayout::default(),
             position: Position::default(),
             pdf: None,
+            preview,
         };
-        tx.send(layout(2)).unwrap();
-        tx.send(Command::Page { generation: 2, number: 9, part: 0, dark: false }).unwrap();
-        let mut pending = None;
-        assert!(matches!(coalesce(layout(1), &rx, &mut pending, false), Some(Command::Layout { generation: 2, .. })));
-        assert!(matches!(pending, Some(Command::Page { number: 9, .. })));
+        // The latest layout wins whether it previews or not; the next command waits.
+        let mut pending = VecDeque::new();
+        for (first, last) in [(true, false), (false, true)] {
+            tx.send(layout(2, true)).unwrap();
+            tx.send(layout(3, last)).unwrap();
+            tx.send(Command::Page { generation: 3, number: 9, part: 0, dark: false }).unwrap();
+            tx.send(Command::Close).unwrap();
+            assert!(matches!(
+                coalesce(layout(1, first), &rx, &mut pending, false),
+                Some(Command::Layout { generation: 3, preview, .. }) if preview == last
+            ));
+            assert!(matches!(pending.pop_front(), Some(Command::Page { number: 9, .. })));
+            assert!(pending.is_empty());
+            assert!(matches!(rx.try_recv(), Ok(Command::Close)));
+        }
 
         // Stale-polarity page commands are skipped while matching-polarity ones proceed.
         let stub = Worker::stub();
@@ -1456,7 +1578,7 @@ mod tests {
         let mut book = Book::Pdf(Box::new(d));
         let pool = PixelPool::new(pixel_bytes(dims, ColorMode::Gray8));
         let page = |book: &mut Book, number, part| {
-            render(book, 1, number, part, dims, ColorMode::Gray8, &pool, 0, &[], false).unwrap()
+            render(book, 1, Some((number, part)), dims, ColorMode::Gray8, &pool, 0, &[], false).unwrap()
         };
         let last = page(&mut book, 2, LAST_PART);
         assert!(last.parts > 1);

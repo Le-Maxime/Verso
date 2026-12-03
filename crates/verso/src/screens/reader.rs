@@ -2936,6 +2936,7 @@ impl Screen for Reader {
                 page: self.settings.page_layout.clone(),
                 position: self.anchor.clone(),
                 pdf: self.pdf.clone(),
+                preview: false,
             });
             // Hit pages belong to a layout: re-run the query for the new one.
             self.search.refresh_after_layout(self.cache.generation, &self.worker);

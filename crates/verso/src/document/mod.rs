@@ -543,6 +543,7 @@ mod tests {
             ..Paths::for_device()
         };
         let cache_dir = paths.cache.clone().unwrap();
+        let worker_paths = paths.clone();
         let book = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/reader.epub");
         let engine = CreEngine::new(paths, 300).expect("engine starts");
         let layout = Layout {
@@ -710,6 +711,125 @@ mod tests {
         page_map_checks(&engine, &layout, &book);
         markdown_checks(&engine, &layout, &cache_dir).unwrap();
         partial_layout_checks(&engine, &layout);
+        // crengine is one per process: the book thread takes this one.
+        preview_protocol_checks(engine, worker_paths, &layout);
+    }
+
+    /// The book thread previews text settings in partial layout and ends it
+    /// with one full layout; books that can't lay out in part get full ones.
+    fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &Layout) {
+        use thread::{Command, Reply, Worker};
+        let dir = tempfile::tempdir().unwrap();
+        let book = dir.path().join("sections.epub");
+        write_sections_epub(&book, &(0..6).map(|n| chapter(n, 40)).collect::<Vec<_>>());
+        let single = dir.path().join("single.epub");
+        write_sections_epub(&single, &[chapter(0, 240)]);
+        let worker =
+            Worker::with_engine(engine, paths, 300, crate::gfx::ColorMode::Gray8, crate::platform::Waker::new(|| {}));
+        worker.start();
+        // Replies up to the first that `last` accepts (Fonts left out).
+        let until = |last: &dyn Fn(&Reply) -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            let mut got = Vec::new();
+            loop {
+                for reply in worker.drain() {
+                    match reply {
+                        Reply::Fonts(_) | Reply::TextMap { .. } => {}
+                        Reply::Error { message, .. } => panic!("{message}"),
+                        reply if last(&reply) => {
+                            got.push(reply);
+                            return got;
+                        }
+                        reply => got.push(reply),
+                    }
+                }
+                assert!(std::time::Instant::now() < deadline, "no reply");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let is_page = |r: &Reply| matches!(r, Reply::Page(_));
+        let page = PageLayout::default();
+        let base = Typography { size_pt: 12.0, ..Typography::default() };
+        let bigger = Typography { size_pt: 16.0, ..base.clone() };
+        let open = |generation, path: &std::path::Path, typography: &Typography, position: Position| {
+            worker.send(Command::Open {
+                generation,
+                path: path.to_owned(),
+                layout: layout.clone(),
+                typography: typography.clone(),
+                page: page.clone(),
+                position,
+                progress: 0,
+                pdf: None,
+            });
+        };
+        let relayout = |generation, typography: &Typography, position: &Position, preview| {
+            worker.send(Command::Layout {
+                generation,
+                typography: typography.clone(),
+                page: page.clone(),
+                position: position.clone(),
+                pdf: None,
+                preview,
+            });
+        };
+        // (pages, current page, TOC pages) of an Opened, and its page.
+        let full = |replies: Vec<Reply>| match replies.as_slice() {
+            [Reply::Opened { pages, current, toc, .. }, Reply::Page(p)] => {
+                assert!(!toc.is_empty());
+                ((*pages, *current, toc.iter().map(|e| e.page).collect::<Vec<_>>()), p.clone())
+            }
+            other => panic!("{} replies, not Opened and Page", other.len()),
+        };
+
+        open(1, &book, &base, Position::default());
+        let ((pages, ..), _) = full(until(&is_page));
+        worker.send(Command::Page { generation: 1, number: pages / 2, part: 0, dark: false });
+        let middle = match until(&is_page).as_slice() {
+            [Reply::Page(p)] => p.clone(),
+            other => panic!("{} replies, not one page", other.len()),
+        };
+        let anchor = middle.position.clone();
+
+        // Previews reply with their page alone; the closing layout is full.
+        let mut preview = None;
+        for (generation, size_pt) in [(2, 14.0), (3, 16.0)] {
+            relayout(generation, &Typography { size_pt, ..base.clone() }, &anchor, true);
+            match until(&|r| matches!(r, Reply::Preview(_))).as_slice() {
+                [Reply::Preview(p)] => {
+                    assert_eq!(p.generation, generation);
+                    assert!(p.pixels != middle.pixels, "{size_pt} pt shows");
+                    preview = Some(p.clone());
+                }
+                other => panic!("{} replies, not one preview", other.len()),
+            }
+        }
+        relayout(4, &bigger, &anchor, false);
+        let (finished, final_page) = full(until(&is_page));
+        assert_eq!(final_page.generation, 4);
+        assert!(final_page.pixels == preview.unwrap().pixels, "the last preview was the final page");
+
+        // A command for the previewed layout first gets the full layout.
+        relayout(5, &base, &anchor, true);
+        until(&|r| matches!(r, Reply::Preview(_)));
+        worker.send(Command::Page { generation: 5, number: 3, part: 0, dark: false });
+        let mut replies = until(&|r| matches!(r, Reply::Page(p) if p.number == 3));
+        let turned = replies.pop();
+        assert_eq!(full(replies).0.0, pages, "back at the opening size");
+        assert!(matches!(turned, Some(Reply::Page(p)) if p.generation == 5));
+
+        // A clean full layout at the final size agrees with the finished one.
+        open(6, &book, &bigger, anchor.clone());
+        let (clean, clean_page) = full(until(&is_page));
+        assert_eq!(finished, clean);
+        assert!(final_page.pixels == clean_page.pixels);
+
+        // A single-section book previews with full layouts.
+        open(7, &single, &base, Position::default());
+        until(&is_page);
+        relayout(8, &bigger, &Position::default(), true);
+        let (_, p) = full(until(&is_page));
+        assert_eq!(p.generation, 8);
     }
 
     /// A generated EPUB with one spine section per entry of `sections`.

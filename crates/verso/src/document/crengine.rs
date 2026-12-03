@@ -466,8 +466,7 @@ impl CreDocument {
     }
 }
 
-// Partial re-layout for live text previews; the book thread uses it next.
-#[cfg_attr(not(test), allow(dead_code))]
+// Partial re-layout for live text previews (`Command::Layout` with `preview`).
 impl CreDocument {
     /// Starts partial re-layout for trying text settings, anchored at
     /// `anchor`: each draw then lays out only the sections it shows. False
@@ -481,7 +480,7 @@ impl CreDocument {
         Ok(rc == 1)
     }
 
-    pub fn is_partial(&mut self) -> bool {
+    pub fn is_partial(&self) -> bool {
         (unsafe { sys::verso_cre_partial_active(self.raw) }) == 1
     }
 
@@ -833,7 +832,6 @@ impl CreDocument {
         self.known_progress = (!position.0.is_empty()).then_some((position, progress));
     }
 
-    #[cfg(test)]
     pub fn position(&mut self) -> Result<Position> {
         Ok(Position(read_string(|buf, len| unsafe { sys::verso_cre_position(self.raw, buf, len) })?))
     }
