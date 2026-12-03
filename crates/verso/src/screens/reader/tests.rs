@@ -3481,6 +3481,14 @@ fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
     });
     assert_eq!(r.store.settings().typography, r.settings.typography);
     assert!(r.settings_save_at.is_none() && !r.settings_save_pending);
+    // Opening the top drawer (the way to Settings) saves a waiting step at once.
+    let before = r.settings.typography.clone();
+    r.settings.typography.size_pt += 1.0;
+    r.text_changed(&before);
+    assert!(r.settings_save_at.is_some());
+    r.top_drawer_opened();
+    assert_eq!(r.store.settings().typography, r.settings.typography);
+    assert!(r.settings_save_at.is_none() && !r.settings_save_pending);
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
 }
 

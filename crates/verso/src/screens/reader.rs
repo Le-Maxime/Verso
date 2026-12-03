@@ -2610,6 +2610,9 @@ impl Screen for Reader {
 
     fn top_drawer_opened(&mut self) {
         self.koreader_answer(koreader::Answer::Stay, None);
+        // Settings opens from the drawer: a pending text or layout save would
+        // otherwise be written over what it changes. A failure shows in the pill.
+        let _ = self.flush_text_settings();
         if matches!(self.overlay, Overlay::Menu(_)) {
             self.overlay = Overlay::None;
         }
