@@ -69,16 +69,16 @@ required), pausing Amazon's UI while you read and restoring it cleanly on exit.
 Verso requires a **jailbroken Kindle**. On firmware **5.16.3 and later** launch
 it with the **Universal Hotfix** (directly from the library, no KUAL needed),
 **KPM** (recommended on 5.19.4+) or **KUAL**. Older models need their last
-firmware and **KUAL**: **5.16.2.1.1** on the Paperwhite 3, Basic 2, Oasis 1 and
-Oasis 2, **5.13.6** on the Voyage, and **5.12.2.2** on the Paperwhite 2 and
-Basic (2014). The up-to-date
+firmware with the **Universal Hotfix** or **KUAL**: **5.16.2.1.1** on the
+Paperwhite 3, Basic 2, Oasis 1 and Oasis 2, **5.13.6** on the Voyage, and
+**5.12.2.2** on the Paperwhite 2 and Basic (2014). The up-to-date
 supported-devices list is at [verso-reader.app/install#devices](https://verso-reader.app/install#devices).
 
 | Status | Models |
 | --- | --- |
 | **Tested** | Kindle Paperwhite 6 (12th gen, 2024) |
-| **Reported working (beta)** | Paperwhite 4 (2018), Paperwhite 5 (2021), Basic 5 (2024), Oasis 3 (2019), Colorsoft (2024) |
-| **Untested (device profiles included)** | Basic 3 (2019), Basic 4 (2022), Scribe, Scribe 2, Scribe 3 and Scribe Colorsoft (2022–2025), Paperwhite 3 (2015), Basic 2 (2016), Oasis (2016), Oasis 2 (2017), Voyage (2014), Paperwhite 2 (2013), Basic (2014) |
+| **Reported working (beta)** | Paperwhite 4 (2018), Paperwhite 5 (2021), Basic 5 (2024), Oasis 2 (2017), Oasis 3 (2019), Colorsoft (2024) |
+| **Untested (device profiles included)** | Basic 3 (2019), Basic 4 (2022), Scribe, Scribe 2, Scribe 3 and Scribe Colorsoft (2022–2025), Paperwhite 3 (2015), Basic 2 (2016), Oasis (2016), Voyage (2014), Paperwhite 2 (2013), Basic (2014) |
 | **Not supported** | Kindle Touch (2011), Paperwhite (2012) and older |
 
 **Reported working** models passed beta testers' everyday checks but aren't
