@@ -308,12 +308,7 @@ impl Books {
             }
             2 => {
                 self.open_group(Some(group), series, cx);
-                let scope = self.group_scope();
                 self.toggle_search(cx);
-                if let (Some(search), Some(scope)) = (&mut self.search, scope) {
-                    search.scope = scope;
-                }
-                self.refresh(cx.theme);
             }
             _ => {}
         }

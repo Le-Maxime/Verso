@@ -374,6 +374,8 @@ mod tests {
             b.end_selection(cx);
             b.toggle_search(cx);
             b.on_text_input(&TextInput::Submit, cx);
+            let all = b.search.as_ref().unwrap().all.rect().center();
+            tap(&mut b, all, cx);
             assert_eq!(b.search_action.icon, Icon::Close);
             b.start_move(vec![Target::Book("0".into())], cx);
             assert!(b.search.is_none() && b.carrying());

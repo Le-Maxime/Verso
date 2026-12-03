@@ -78,7 +78,8 @@ struct SearchSession {
     folded: String,
     debounce_at: Option<std::time::Instant>,
     scope: Scope,
-    /// What *This folder* searches: the folder or group Search was opened in.
+    /// What the second button searches, and where Search starts: the folder
+    /// or group Search was opened in; `None` on Home and at a view's top.
     here: Option<Scope>,
     page: usize,
     cache: SearchCache,
@@ -1428,14 +1429,23 @@ impl Books {
             let started = std::time::Instant::now();
             cache.sync(&self.index);
             log::info!("search cache: {} books in {:?}", self.index.books.len(), started.elapsed());
-            let here = if self.home_active {
+            // At the top of a view, "here" is the whole library.
+            let here = if self.home_active || self.is_top_level() {
                 None
             } else if self.in_groups() {
                 self.group_scope()
             } else {
                 self.navigation.folder.clone().map(Scope::Collection)
             };
-            let mut current = Button::new("This folder", ButtonKind::Secondary);
+            let label = match self.navigation.browse {
+                _ if here.is_none() => "This folder",
+                Browse::Folders => "This folder",
+                _ if self.in_series() => "This series",
+                Browse::Authors => "This author",
+                Browse::Genres => "This genre",
+                _ => "This group",
+            };
+            let mut current = Button::new(label, ButtonKind::Secondary);
             current.enabled = here.is_some();
             let mut keyboard = Keyboard::new(&self.store.settings().keyboard_layouts);
             keyboard.visible = true;
@@ -1446,7 +1456,7 @@ impl Books {
                 field,
                 folded: String::new(),
                 debounce_at: None,
-                scope: Scope::All,
+                scope: here.clone().unwrap_or(Scope::All),
                 here,
                 page: 0,
                 cache,
@@ -3576,8 +3586,6 @@ impl Screen for Books {
                         MenuEvent::Chosen(2) => {
                             self.navigate(Some(path.clone()), cx);
                             self.toggle_search(cx);
-                            self.search.as_mut().unwrap().scope = Scope::Collection(path);
-                            self.refresh(cx.theme);
                         }
                         MenuEvent::Chosen(3) => {
                             let ids = self.folder_book_ids(&path);
@@ -3786,6 +3794,7 @@ impl Screen for Books {
         self.reload_stats_card();
         let Some(reader) = &mut self.reader else { return };
         if self.reader_path.as_ref().is_none_or(|path| path.exists()) {
+            reader.on_return(cx);
             return;
         }
         log::info!("open book removed: {:?}", self.reader_path);

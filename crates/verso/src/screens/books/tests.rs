@@ -1661,12 +1661,9 @@ fn search_preserves_scope_query_result_page_and_underlying_navigation() -> anyho
         books.navigate(Some("/books/Fiction".into()), cx);
         let before = books.navigation.clone();
         books.toggle_search(cx);
-        assert_eq!(books.search.as_ref().unwrap().scope, Scope::All);
-        assert_eq!(books.books.len(), 22);
+        assert_eq!(books.search.as_ref().unwrap().scope, Scope::Collection("/books/Fiction".into()));
         assert!(books.on_text_input(&TextInput::Insert("Title".into()), cx));
         assert!(books.on_text_input(&TextInput::Submit, cx));
-        let current = books.search.as_ref().unwrap().current.rect().center();
-        tap(&mut books, current, cx);
         assert_eq!(books.books.len(), 20, "folder search includes nested books");
         assert!(books.folders.is_empty());
         let next = books.pager.rect().split_right(t.target).0.center();
@@ -1736,10 +1733,8 @@ fn search_snapshots_capture_touches_update_matches_and_never_broaden_missing_sco
         books.apply_pending(cx);
         assert_eq!(books.books.len(), 1, "an open keyboard does not block updates");
         books.edit_search(&TextInput::Clear, cx);
-        assert_eq!(books.books.len(), 22);
+        assert_eq!(books.books.len(), 20);
         books.edit_search(&TextInput::Submit, cx);
-        let current = books.search.as_ref().unwrap().current.rect().center();
-        tap(&mut books, current, cx);
         books.pager.page = 2;
         books.save_navigation();
         let p = books.grid.cells()[0].1.center();
@@ -3902,7 +3897,7 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
 }
 
 /// Robin Hobb: 14 loose books and a two-book series (two pages inside
-/// her); Ann Leckie: one book.
+/// her), all Fantasy; Ann Leckie: one book, in the folder `Leckie`.
 fn browse_fixture(label: &str) -> anyhow::Result<(Store, PathBuf)> {
     let root = temp_root(&format!("browse-{label}"));
     let store = Store::at(root.clone());
@@ -3912,8 +3907,11 @@ fn browse_fixture(label: &str) -> anyhow::Result<(Store, PathBuf)> {
     let books = (0..17)
         .map(|i| {
             let mut b = book(i);
-            b.path = format!("/books/{i}.epub").into();
+            b.path = if i == 16 { "/books/Leckie/16.epub".into() } else { format!("/books/{i}.epub").into() };
             let m = &mut b.metadata;
+            if i != 16 {
+                m.subjects = vec!["Fantasy".into()];
+            }
             m.creators = vec![if i == 16 {
                 library::Creator { name: "Ann Leckie".into(), sort: String::new() }
             } else {
@@ -4004,6 +4002,67 @@ fn browse_by_groups_navigate_like_folders_without_folder_actions() -> anyhow::Re
     let books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
     assert_eq!(books.navigation.browse, library::groups::Browse::Authors);
     assert_eq!(names(&books), ["Hobb, Robin", "Ann Leckie"], "the saved index still has her");
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn search_starts_where_it_was_opened_and_names_the_place() -> anyhow::Result<()> {
+    let (store, root) = browse_fixture("search-here")?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
+    // Opens the tile named `name` in the current view of groups.
+    fn open(b: &mut Books, name: &str, cx: &mut EventCx) {
+        let tile = b.tiles.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("no tile {name}"));
+        let (group, series) = (tile.group.clone(), tile.series.clone());
+        b.open_group(Some(group), series, cx);
+    }
+    let everything: Vec<String> = (0..17).map(|i| i.to_string()).collect();
+    type Place = fn(&mut Books, &mut EventCx);
+    let cases: [(&str, Place, &str, bool, Vec<String>); 6] = [
+        ("Home", |b, cx| b.open_home(cx), "This folder", false, everything.clone()),
+        ("a subfolder", |b, cx| b.navigate(Some("/books/Leckie".into()), cx), "This folder", true, vec!["16".into()]),
+        (
+            "an author",
+            |b, cx| {
+                b.set_browse(Browse::Authors, cx);
+                open(b, "Ann Leckie", cx);
+            },
+            "This author",
+            true,
+            vec!["16".into()],
+        ),
+        (
+            "a genre's series",
+            |b, cx| {
+                b.set_browse(Browse::Genres, cx);
+                open(b, "Fantasy", cx);
+                open(b, "Farseer", cx);
+            },
+            "This series",
+            true,
+            vec!["14".into(), "15".into()],
+        ),
+        ("the Authors top", |b, cx| b.set_browse(Browse::Authors, cx), "This folder", false, everything.clone()),
+        ("the single-root Folders top", |b, cx| b.set_browse(Browse::Folders, cx), "This folder", false, everything),
+    ];
+    with_cx(&t, screen, |cx| {
+        for (place, go, label, enabled, ids) in cases {
+            books.set_browse(Browse::Folders, cx);
+            books.navigate(Some("/books".into()), cx);
+            go(&mut books, cx);
+            books.toggle_search(cx);
+            let search = books.search.as_ref().unwrap();
+            assert_eq!((search.current.label.as_str(), search.current.enabled), (label, enabled), "{place}");
+            assert_eq!(search.scope == Scope::All, !enabled, "{place}: starts in here when there is one");
+            let mut shown: Vec<_> = books.books.iter().map(|b| b.id.clone()).collect();
+            shown.sort_by_key(|id| id.parse::<usize>().unwrap());
+            assert_eq!(shown, ids, "{place}");
+            books.toggle_search(cx);
+        }
+    });
     drop(books);
     std::fs::remove_dir_all(root)?;
     Ok(())
