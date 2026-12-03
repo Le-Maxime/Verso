@@ -621,8 +621,8 @@ enum FoldedPart {
 /// that bar's band (query, `‹ 10 of 200 ›`, Show bar), whose tap areas reach
 /// up over the last line; with the bottom bar off it is a short line on the
 /// bottom edge. Show bar, a tap on the line, or a swipe up from the bottom
-/// edge unfolds it. It folds itself when it would cover the hit (see
-/// `uncover`), so its buttons never move.
+/// edge unfolds it. It never folds itself: a hit under it stays under it
+/// until the reader folds the bar.
 pub(super) struct SearchBar {
     rect: Rect,
     folded: bool,
@@ -709,13 +709,6 @@ impl SearchBar {
     /// line when that bar is off. Call before each `draw`.
     pub fn place_folded(&mut self, bottom_bar: Option<Rect>) {
         self.band = bottom_bar;
-    }
-
-    /// Folds the bar when it covers the highlighted hit.
-    pub fn uncover(&mut self, hit: &[Rect]) {
-        if hit.iter().any(|r| self.rect.intersect(r).is_some()) {
-            self.folded = true;
-        }
     }
 
     #[cfg(test)]

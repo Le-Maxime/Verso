@@ -269,8 +269,7 @@ when Wi-Fi goes off.
   `⌄` button (or a swipe down) folds it so the whole page shows: the bottom
   bar then shows the query and `‹ 10 of 200 ›` to keep stepping, and
   **Show bar** or a swipe up from the bottom edge brings it back. With the
-  bottom bar off, a short line on the bottom edge marks where to tap. It
-  folds itself when the match would be under it.
+  bottom bar off, a short line on the bottom edge marks where to tap.
 - **Footnotes and links:** a footnote marker opens a paged **Note** sheet (with
   **Go to note** for the full passage). Other internal links jump, with the back
   pill.

@@ -1358,12 +1358,8 @@ impl Reader {
         }
         cx.redraw();
     }
-    /// Highlights a search hit on the displayed page, folding the search
-    /// bar when it would cover it.
+    /// Highlights a search hit on the displayed page.
     fn show_hit(&mut self, request: SelectionRequest, rects: Vec<Rect>) {
-        if let Some(bar) = &mut self.search_bar {
-            bar.uncover(&rects);
-        }
         self.highlight = Some((request, rects));
     }
     /// The highlight of a search hit for `request` fits the displayed page

@@ -1990,7 +1990,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     assert_eq!((highlight.page, highlight.id & HIGHLIGHT_ID), (3, HIGHLIGHT_ID));
     let folded = |r: &Reader| r.search_bar.as_ref().unwrap().folded();
     assert!(!folded(&r));
-    // A hit under the bar folds the bar.
+    // A hit under the bar leaves the bar open: only the reader folds it.
     let rects = vec![Rect::new(10, 780, 50, 15)];
     let found = Selection {
         start_page: 0,
@@ -2002,9 +2002,10 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     };
     r.receive(Reply::Selection { request: highlight, result: Ok(Some(found.clone())) }, &mut cx);
     assert_eq!(r.highlight.as_ref().map(|(_, r)| r.clone()), Some(rects));
-    assert!(folded(&r));
+    assert!(!folded(&r));
     // Opening the hit already shown settles at once: no turn stays pending.
-    // Opening a hit unfolds the bar.
+    // Opening a hit from Results unfolds the bar.
+    r.search_bar.as_mut().unwrap().set_folded(true);
     r.open_hit(0, true, &mut cx);
     assert!(!r.turn_pending);
     assert!(!folded(&r));
