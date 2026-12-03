@@ -31,6 +31,11 @@ def main():
         # next page under the moved bar, which moves back.
         'uncovered': [*opened, *['--tap', '500,1625'] * 6],
         'uncovered-next': [*opened, *['--tap', '500,1625'] * 6, '--tap', '500,68'],
+        # Tapping the counter folds the bar into a pill; tapping the pill
+        # unfolds it. Swiping the bar up moves it to the top.
+        'hidden': [*opened, '--tap', '330,1625'],
+        'unhidden': [*opened, '--tap', '330,1625', '--tap', '636,1625'],
+        'moved': [*opened, '--swipe', '636,1625,636,1200'],
         'results-again': [*opened, '--tap', '697,1625'],
         'returned': [*opened, '--tap', '960,1625'],
         'passage': passage,

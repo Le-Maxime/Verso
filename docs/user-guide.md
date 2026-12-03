@@ -261,7 +261,9 @@ when Wi-Fi goes off.
   open or fold a section, and a title to go there.
 - **Search in book:** streams matches with chapter, page and context; tapping
   one shows a bar (Prev / Next / Results / Return / Close) at the bottom, or
-  at the top while the match would be under it.
+  at the top while the match would be under it. Swipe the bar toward the
+  other edge to move it; tap its counter to fold it into a small pill and read
+  the whole page, and tap the pill to bring the bar back.
 - **Footnotes and links:** a footnote marker opens a paged **Note** sheet (with
   **Go to note** for the full passage). Other internal links jump, with the back
   pill.

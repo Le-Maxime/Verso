@@ -2020,6 +2020,33 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     assert_eq!(r.shown.as_ref().unwrap().number, 3);
     assert!(r.link_pending.is_none());
 
+    // A tap on the counter folds the bar into a pill: the rest of the strip
+    // is the page's again, and a tap on the pill unfolds the bar.
+    let counter = r.search_bar.as_ref().unwrap().counter().center();
+    r.on_gesture(Gesture::Down(counter), &mut cx);
+    r.on_gesture(Gesture::Tap(counter), &mut cx);
+    draw_reader(&mut r, &theme);
+    let pill = r.search_bar.as_ref().unwrap().pill();
+    assert!(pill.h > 0 && bar.contains(pill.center()), "the pill sits where the bar was");
+    let beside = Point::new(bar.x + 2, bar.center().y);
+    assert!(!pill.contains(beside));
+    assert!(!r.search_bar.as_mut().unwrap().on_gesture(&Gesture::Down(beside)).0);
+    r.on_gesture(Gesture::Down(pill.center()), &mut cx);
+    r.on_gesture(Gesture::Tap(pill.center()), &mut cx);
+    draw_reader(&mut r, &theme);
+    assert_eq!(r.search_bar.as_ref().unwrap().pill(), Rect::default());
+    // A swipe on the bar toward the other edge moves it there, and turns no page.
+    let swipe = |r: &mut Reader, cx: &mut EventCx, dir: Direction, to_y: i32| {
+        let from = Point::new(bar.center().x, bar_y(r) + bar.h / 2);
+        r.on_gesture(Gesture::Down(from), cx);
+        r.on_gesture(Gesture::Swipe { dir, from, to: Point::new(from.x, to_y) }, cx);
+    };
+    swipe(&mut r, &mut cx, Direction::Down, 500);
+    assert!(bar_y(&r) > 700);
+    swipe(&mut r, &mut cx, Direction::Up, 300);
+    assert_eq!(bar_y(&r), 0);
+    assert_eq!(r.shown.as_ref().unwrap().number, 3);
+
     // An uncached hit asks the book thread to locate it; only that jump's
     // reply decides the page, not an earlier prefetch.
     r.on_bar(BarEvent::Next, &mut cx);

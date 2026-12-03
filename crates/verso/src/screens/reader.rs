@@ -1333,7 +1333,7 @@ impl Reader {
         // The search bar's Return is the way back from hits.
         self.back = None;
         self.overlay = Overlay::None;
-        self.search_bar.get_or_insert_with(|| SearchBar::new(cx.theme, self.screen));
+        self.search_bar.get_or_insert_with(|| SearchBar::new(cx.theme, self.screen)).set_hidden(false);
         self.highlight = None;
         self.highlight_found = None;
         if self.jump_position(Some(hit.page), hit.range.start.clone(), cx) && !relayout {
@@ -1411,6 +1411,16 @@ impl Reader {
                 self.highlight = None;
                 self.highlight_pending = None;
                 self.highlight_found = None;
+            }
+            BarEvent::Hide | BarEvent::Show => {
+                if let Some(bar) = &mut self.search_bar {
+                    bar.set_hidden(matches!(event, BarEvent::Hide));
+                }
+            }
+            BarEvent::Move => {
+                if let Some(bar) = &mut self.search_bar {
+                    bar.flip(cx.theme, self.screen);
+                }
             }
         }
         if restart && !stale {
