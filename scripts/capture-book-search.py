@@ -27,15 +27,14 @@ def main():
         'no-result': [*search, '--text', 'absent phrase', '--edit', 'submit'],
         'opened': opened,
         'next': [*opened, '--tap', '500,1625'],
-        # Hit 16 is under the bar, which moves to the top; hit 17 opens the
-        # next page under the moved bar, which moves back.
+        # Hit 16 is under the bar, which folds; a swipe up from the bottom
+        # edge unfolds it for hit 17, on the next page.
         'uncovered': [*opened, *['--tap', '500,1625'] * 6],
-        'uncovered-next': [*opened, *['--tap', '500,1625'] * 6, '--tap', '500,68'],
-        # Tapping the counter folds the bar into a pill; tapping the pill
-        # unfolds it. Swiping the bar up moves it to the top.
-        'hidden': [*opened, '--tap', '330,1625'],
-        'unhidden': [*opened, '--tap', '330,1625', '--tap', '636,1625'],
-        'moved': [*opened, '--swipe', '636,1625,636,1200'],
+        'uncovered-next': [*opened, *['--tap', '500,1625'] * 6, '--swipe', '300,1690,300,1300', '--tap', '500,1625'],
+        # A swipe down on the bar folds it to its tab; a tap on the tab
+        # unfolds it.
+        'folded': [*opened, '--swipe', '900,1575,900,1690'],
+        'unfolded': [*opened, '--swipe', '900,1575,900,1690', '--tap', '636,1680'],
         'results-again': [*opened, '--tap', '697,1625'],
         'returned': [*opened, '--tap', '960,1625'],
         'passage': passage,

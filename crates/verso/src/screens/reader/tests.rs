@@ -1988,9 +1988,9 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
         _ => panic!("expected a highlight request"),
     };
     assert_eq!((highlight.page, highlight.id & HIGHLIGHT_ID), (3, HIGHLIGHT_ID));
-    let bar_y = |r: &Reader| r.search_bar.as_ref().unwrap().rect().y;
-    assert!(bar_y(&r) > 700, "the bar starts at the bottom");
-    // A hit under the bar moves the bar to the top.
+    let folded = |r: &Reader| r.search_bar.as_ref().unwrap().folded();
+    assert!(!folded(&r));
+    // A hit under the bar folds the bar.
     let rects = vec![Rect::new(10, 780, 50, 15)];
     let found = Selection {
         start_page: 0,
@@ -2002,10 +2002,12 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     };
     r.receive(Reply::Selection { request: highlight, result: Ok(Some(found.clone())) }, &mut cx);
     assert_eq!(r.highlight.as_ref().map(|(_, r)| r.clone()), Some(rects));
-    assert_eq!(bar_y(&r), 0);
+    assert!(folded(&r));
     // Opening the hit already shown settles at once: no turn stays pending.
+    // Opening a hit unfolds the bar.
     r.open_hit(0, &mut cx);
     assert!(!r.turn_pending);
+    assert!(!folded(&r));
     drain();
 
     // Touches on the bar never turn pages or follow a link under it;
@@ -2020,31 +2022,26 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     assert_eq!(r.shown.as_ref().unwrap().number, 3);
     assert!(r.link_pending.is_none());
 
-    // A tap on the counter folds the bar into a pill: the rest of the strip
-    // is the page's again, and a tap on the pill unfolds the bar.
-    let counter = r.search_bar.as_ref().unwrap().counter().center();
-    r.on_gesture(Gesture::Down(counter), &mut cx);
-    r.on_gesture(Gesture::Tap(counter), &mut cx);
-    draw_reader(&mut r, &theme);
-    let pill = r.search_bar.as_ref().unwrap().pill();
-    assert!(pill.h > 0 && bar.contains(pill.center()), "the pill sits where the bar was");
-    let beside = Point::new(bar.x + 2, bar.center().y);
-    assert!(!pill.contains(beside));
-    assert!(!r.search_bar.as_mut().unwrap().on_gesture(&Gesture::Down(beside)).0);
-    r.on_gesture(Gesture::Down(pill.center()), &mut cx);
-    r.on_gesture(Gesture::Tap(pill.center()), &mut cx);
-    draw_reader(&mut r, &theme);
-    assert_eq!(r.search_bar.as_ref().unwrap().pill(), Rect::default());
-    // A swipe on the bar toward the other edge moves it there, and turns no page.
-    let swipe = |r: &mut Reader, cx: &mut EventCx, dir: Direction, to_y: i32| {
-        let from = Point::new(bar.center().x, bar_y(r) + bar.h / 2);
+    // A swipe down on the bar folds it to its tab; the rest of the strip is
+    // the page's again. A tap on the tab unfolds it, and so does a swipe up
+    // from anywhere on the bottom edge, which opens no menu meanwhile.
+    let swipe = |r: &mut Reader, cx: &mut EventCx, dir: Direction, from: Point, to_y: i32| {
         r.on_gesture(Gesture::Down(from), cx);
         r.on_gesture(Gesture::Swipe { dir, from, to: Point::new(from.x, to_y) }, cx);
     };
-    swipe(&mut r, &mut cx, Direction::Down, 500);
-    assert!(bar_y(&r) > 700);
-    swipe(&mut r, &mut cx, Direction::Up, 300);
-    assert_eq!(bar_y(&r), 0);
+    swipe(&mut r, &mut cx, Direction::Down, bar.center(), 799);
+    assert!(folded(&r));
+    let tab = r.search_bar.as_ref().unwrap().tab_touch();
+    let beside = Point::new(bar.x + 2, bar.bottom() - 2);
+    assert!(!tab.contains(beside));
+    assert!(!r.search_bar.as_mut().unwrap().on_gesture(&Gesture::Down(beside)).0);
+    r.on_gesture(Gesture::Down(tab.center()), &mut cx);
+    r.on_gesture(Gesture::Tap(tab.center()), &mut cx);
+    assert!(!folded(&r));
+    swipe(&mut r, &mut cx, Direction::Down, bar.center(), 799);
+    swipe(&mut r, &mut cx, Direction::Up, beside, 500);
+    assert!(!folded(&r));
+    assert!(matches!(r.overlay, Overlay::None));
     assert_eq!(r.shown.as_ref().unwrap().number, 3);
 
     // An uncached hit asks the book thread to locate it; only that jump's
@@ -2061,7 +2058,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     r.receive(Reply::Page(page(4)), &mut cx);
     assert_eq!(r.shown.as_ref().unwrap().number, 3);
     // The highlight found before its page arrives waits for it; a hit the
-    // moved bar doesn't cover leaves the bar where it is.
+    // bar doesn't cover leaves it unfolded.
     let rects = vec![Rect::new(10, 400, 50, 15)];
     let found = Selection { rects: rects.clone(), ..found };
     r.receive(Reply::Selection { request: highlight, result: Ok(Some(found)) }, &mut cx);
@@ -2069,7 +2066,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     r.receive(Reply::Jumped { jump, page: page(7) }, &mut cx);
     assert_eq!(r.shown.as_ref().unwrap().number, 7);
     assert_eq!(r.highlight.as_ref().map(|(_, r)| r.clone()), Some(rects));
-    assert_eq!(bar_y(&r), 0);
+    assert!(!folded(&r));
     assert_eq!(r.search.current, Some(1));
 
     r.on_bar(BarEvent::Return, &mut cx);

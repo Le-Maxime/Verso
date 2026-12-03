@@ -445,7 +445,7 @@ impl Reader {
                 self.highlight_pending = None;
                 match result {
                     Ok(Some(found)) if self.hit_shown(request, &found.range.start) => {
-                        self.show_hit(request, found.rects, cx.theme);
+                        self.show_hit(request, found.rects);
                         cx.redraw();
                     }
                     // Not on screen yet: keep it for when its page arrives.
@@ -829,7 +829,7 @@ impl Reader {
                 && (self.pdf.is_none() || pdf::parse_position(at).is_some_and(|(_, part)| part == page.part))
         }) && self.layout_at.is_none()
         {
-            self.show_hit(request, rects, cx.theme);
+            self.show_hit(request, rects);
         }
         self.koreader.shown(page.generation, page.number);
         if page.number == self.target {
@@ -1333,7 +1333,7 @@ impl Reader {
         // The search bar's Return is the way back from hits.
         self.back = None;
         self.overlay = Overlay::None;
-        self.search_bar.get_or_insert_with(|| SearchBar::new(cx.theme, self.screen)).set_hidden(false);
+        self.search_bar.get_or_insert_with(|| SearchBar::new(cx.theme, self.screen)).set_folded(false);
         self.highlight = None;
         self.highlight_found = None;
         if self.jump_position(Some(hit.page), hit.range.start.clone(), cx) && !relayout {
@@ -1353,11 +1353,11 @@ impl Reader {
         }
         cx.redraw();
     }
-    /// Highlights a search hit on the displayed page, moving the search bar
-    /// off it.
-    fn show_hit(&mut self, request: SelectionRequest, rects: Vec<Rect>, t: &Theme) {
+    /// Highlights a search hit on the displayed page, folding the search
+    /// bar when it would cover it.
+    fn show_hit(&mut self, request: SelectionRequest, rects: Vec<Rect>) {
         if let Some(bar) = &mut self.search_bar {
-            bar.uncover(t, self.screen, &rects);
+            bar.uncover(&rects);
         }
         self.highlight = Some((request, rects));
     }
@@ -1412,14 +1412,9 @@ impl Reader {
                 self.highlight_pending = None;
                 self.highlight_found = None;
             }
-            BarEvent::Hide | BarEvent::Show => {
+            BarEvent::Fold | BarEvent::Unfold => {
                 if let Some(bar) = &mut self.search_bar {
-                    bar.set_hidden(matches!(event, BarEvent::Hide));
-                }
-            }
-            BarEvent::Move => {
-                if let Some(bar) = &mut self.search_bar {
-                    bar.flip(cx.theme, self.screen);
+                    bar.set_folded(matches!(event, BarEvent::Fold));
                 }
             }
         }
@@ -2478,6 +2473,15 @@ impl Reader {
                     {
                         if self.pending_turn {
                             self.commit_turn(cx);
+                        }
+                        // A folded search bar takes the whole edge, so
+                        // missing its small tab doesn't open the menu.
+                        if let Some(bar) = &mut self.search_bar
+                            && bar.folded()
+                        {
+                            bar.set_folded(false);
+                            cx.redraw();
+                            return Action::None;
                         }
                         self.menu(cx);
                         if let Overlay::Menu(menu) = &mut self.overlay {

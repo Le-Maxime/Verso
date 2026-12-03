@@ -21,15 +21,11 @@ impl Toast {
         Self { text: text.into(), icon, until: now + TOAST_TIME }
     }
 
-    pub fn height(theme: &Theme) -> i32 {
-        theme.mm(10.0)
-    }
-
     /// Where the pill goes for this text, its bottom edge at `bottom`.
     pub fn rect(&self, text_w: i32, screen: Rect, bottom: i32, theme: &Theme) -> Rect {
         let icon_w = if self.icon.is_some() { theme.icon_small + theme.mm(2.0) } else { 0 };
         let w = (text_w + icon_w + theme.mm(12.0)).min(screen.w - 2 * theme.margin);
-        let h = Self::height(theme);
+        let h = theme.mm(10.0);
         Rect::new(screen.center().x - w / 2, bottom - h, w, h)
     }
 

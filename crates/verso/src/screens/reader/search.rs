@@ -13,7 +13,7 @@ use crate::reader;
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, Pager, TextField, Toast, TopBar};
+use crate::ui::widgets::{Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, Pager, TextField, TopBar};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Must match `SNIPPET_BEFORE` in the crengine shim: a context this long was cut.
@@ -592,25 +592,25 @@ pub(super) enum BarEvent {
     Results,
     Return,
     Close,
-    /// The counter was tapped: fold the bar into a pill.
-    Hide,
-    /// The pill was tapped: unfold the bar.
-    Show,
-    /// The bar was swiped toward the other edge.
-    Move,
+    /// Swiped down: fold the bar to its tab.
+    Fold,
+    /// The tab was tapped or swiped up: unfold the bar.
+    Unfold,
 }
 
 /// A strip over the bottom margin while visiting results: previous/next hit,
-/// back to the list, return to where the search began, or stay here. It moves
-/// to the top edge when it would cover the hit (see `uncover`); a swipe on it
-/// toward the other edge moves it there. Tapping the counter folds it into a
-/// pill so the whole page shows; tapping the pill unfolds it.
+/// back to the list, return to where the search began, or stay here. A swipe
+/// down on it folds it to a small tab on the bottom edge, so the whole page
+/// shows; a tap on the tab, or a swipe up from the bottom edge, unfolds it.
+/// It folds itself when it would cover the hit (see `uncover`), so its
+/// buttons never move.
 pub(super) struct SearchBar {
     rect: Rect,
-    top: bool,
-    hidden: bool,
-    /// Where the pill was drawn last; empty while the bar shows.
-    pill: Rect,
+    folded: bool,
+    /// The folded bar's tab, drawn in the bottom margin.
+    tab: Rect,
+    /// Where a touch reaches the tab: at least a touch target.
+    tab_touch: Rect,
     previous: IconButton,
     next: IconButton,
     counter: Rect,
@@ -622,13 +622,8 @@ pub(super) struct SearchBar {
 
 impl SearchBar {
     pub fn new(t: &Theme, screen: Rect) -> Self {
-        Self::at(t, screen, false)
-    }
-
-    fn at(t: &Theme, screen: Rect, top: bool) -> Self {
         let pad = t.mm(1.5);
-        let h = t.target + 2 * pad;
-        let rect = if top { screen.split_top(h).0 } else { screen.split_bottom(h).0 };
+        let rect = screen.split_bottom(t.target + 2 * pad).0;
         let row = rect.inset_xy(t.margin, pad);
         let gap = t.mm(1.5);
         let flexible = (row.w - 3 * t.target - 5 * gap) / 3;
@@ -649,42 +644,26 @@ impl SearchBar {
         back.place(take(flexible), t);
         let mut close = IconButton::new(Icon::Close);
         close.place(take(t.target));
-        Self {
-            rect,
-            top,
-            hidden: false,
-            pill: Rect::default(),
-            previous,
-            next,
-            counter,
-            results,
-            back,
-            close,
-            owns: false,
-        }
+        let centre = screen.center().x;
+        let (tab_w, tab_h) = (t.mm(14.0), t.mm(3.5));
+        let tab = Rect::new(centre - tab_w / 2, screen.bottom() - tab_h, tab_w, tab_h);
+        let touch_w = 2 * t.target;
+        let tab_touch = Rect::new(centre - touch_w / 2, screen.bottom() - t.target, touch_w, t.target);
+        Self { rect, folded: false, tab, tab_touch, previous, next, counter, results, back, close, owns: false }
     }
 
-    /// Moves the bar to the other edge.
-    pub fn flip(&mut self, t: &Theme, screen: Rect) {
-        let hidden = self.hidden;
-        *self = Self::at(t, screen, !self.top);
-        self.hidden = hidden;
+    pub fn folded(&self) -> bool {
+        self.folded
     }
 
-    pub fn set_hidden(&mut self, hidden: bool) {
-        self.hidden = hidden;
+    pub fn set_folded(&mut self, folded: bool) {
+        self.folded = folded;
     }
 
-    /// Moves the bar to the other edge when it covers the highlighted hit.
-    /// It stays there until a later hit is covered, so stepping through hits
-    /// doesn't move the buttons from under the thumb on every tap.
-    pub fn uncover(&mut self, t: &Theme, screen: Rect, hit: &[Rect]) {
-        let covers = |bar: Rect| hit.iter().any(|r| bar.intersect(r).is_some());
-        if covers(self.rect) {
-            let other = Self::at(t, screen, !self.top);
-            if !covers(other.rect) {
-                self.flip(t, screen);
-            }
+    /// Folds the bar when it covers the highlighted hit.
+    pub fn uncover(&mut self, hit: &[Rect]) {
+        if hit.iter().any(|r| self.rect.intersect(r).is_some()) {
+            self.folded = true;
         }
     }
 
@@ -694,20 +673,15 @@ impl SearchBar {
     }
 
     #[cfg(test)]
-    pub fn counter(&self) -> Rect {
-        self.counter
-    }
-
-    #[cfg(test)]
-    pub fn pill(&self) -> Rect {
-        self.pill
+    pub fn tab_touch(&self) -> Rect {
+        self.tab_touch
     }
 
     /// Returns whether the bar owns this touch (it started on the bar, or on
-    /// the pill while hidden).
+    /// the tab while folded).
     pub fn on_gesture(&mut self, g: &Gesture) -> (bool, Option<BarEvent>) {
         if let Gesture::Down(p) = *g {
-            self.owns = if self.hidden { self.pill.contains(p) } else { self.rect.contains(p) };
+            self.owns = if self.folded { self.tab_touch.contains(p) } else { self.rect.contains(p) };
         }
         if !self.owns {
             return (false, None);
@@ -715,8 +689,9 @@ impl SearchBar {
         if g.ends_touch() {
             self.owns = false;
         }
-        if self.hidden {
-            return (true, matches!(g, Gesture::Tap(_)).then_some(BarEvent::Show));
+        if self.folded {
+            let unfold = matches!(g, Gesture::Tap(_) | Gesture::Swipe { dir: Direction::Up, .. });
+            return (true, unfold.then_some(BarEvent::Unfold));
         }
         let event = if self.previous.on_gesture(g) {
             Some(BarEvent::Previous)
@@ -728,36 +703,40 @@ impl SearchBar {
             Some(BarEvent::Return)
         } else if self.close.on_gesture(g) {
             Some(BarEvent::Close)
+        } else if matches!(g, Gesture::Swipe { dir: Direction::Down, .. }) {
+            Some(BarEvent::Fold)
         } else {
-            match *g {
-                Gesture::Tap(p) if self.counter.contains(p) => Some(BarEvent::Hide),
-                Gesture::Swipe { dir: Direction::Up, .. } if !self.top => Some(BarEvent::Move),
-                Gesture::Swipe { dir: Direction::Down, .. } if self.top => Some(BarEvent::Move),
-                _ => None,
-            }
+            None
         };
         (true, event)
     }
 
     pub fn draw(&mut self, cx: &mut DrawCx, session: &Session) {
         let t = cx.theme;
+        let grip = |cx: &mut DrawCx, y: i32| {
+            let w = t.mm(6.0);
+            let r = Rect::new(self.rect.center().x - w / 2, y, w, t.mm(0.6).max(2));
+            cx.canvas.fill_rounded_rect(r, r.h as f32 / 2.0, INK);
+        };
+        if self.folded {
+            let r = self.tab;
+            cx.canvas.fill_rounded_rect(r, t.radius, PAPER);
+            cx.canvas.stroke_rounded_rect(r, t.radius, t.border as f32, INK);
+            // Square off the bottom: the tab rises from the screen edge.
+            cx.fill(Rect::new(r.x, r.bottom() - t.border, r.w, t.border), PAPER);
+            grip(cx, r.center().y - t.mm(0.3));
+            return;
+        }
+        cx.fill(self.rect, PAPER);
+        cx.hline(self.rect.y, self.rect.x, self.rect.right(), t.border, INK);
+        grip(cx, self.rect.y + t.mm(0.5));
         let current = session.current.unwrap_or(0);
+        self.previous.enabled = current > 0;
+        self.next.enabled = current + 1 < session.hits.len();
         let total =
             if session.running() { format!("{}…", session.hits.len()) } else { session.hits.len().to_string() };
         // While a restarted search streams hits again, the opened one may not be back yet.
         let counter = if current < session.hits.len() { format!("{} of {total}", current + 1) } else { total };
-        if self.hidden {
-            // Centred where the bar was, so it stays off the hit too.
-            let pill = Toast { text: counter, icon: Some(Icon::Search), until: std::time::Instant::now() };
-            self.pill = pill.draw_above(cx, self.rect.bottom() - (self.rect.h - Toast::height(t)) / 2);
-            return;
-        }
-        self.pill = Rect::default();
-        cx.fill(self.rect, PAPER);
-        let edge = if self.top { self.rect.bottom() - t.border } else { self.rect.y };
-        cx.hline(edge, self.rect.x, self.rect.right(), t.border, INK);
-        self.previous.enabled = current > 0;
-        self.next.enabled = current + 1 < session.hits.len();
         cx.line(&counter, t.small, self.counter, HAlign::Center);
         self.previous.draw(cx);
         self.next.draw(cx);
