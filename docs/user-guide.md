@@ -268,13 +268,13 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
 
 ### Turning pages and menus
 
-- **Tap zones** (**Settings → Reading → Tap zones**):
+- **Tap zones** (**Settings → Reading → Tap zones**): in every layout, the box
+  in the centre opens the **Reader Menu**, and the rest of the screen turns
+  pages:
   - **Standard** (default): the left 30% of the screen goes back, and the right,
     top and bottom go forward.
   - **Left-handed**: the right 30% goes back, and the rest goes forward.
   - **Halves**: the left half goes back, and the right half goes forward.
-
-  In every layout, the box in the centre opens the **Reader Menu**.
 - **Swipes:** swipe left for the next page and right for the previous one.
   Swipe up from the bottom edge for the **Reader Menu**, and down from the top
   edge for the **Top Drawer**.
@@ -443,14 +443,15 @@ books reopen instantly.
   images always flash, and when you flip pages quickly, the regular flashes
   wait until you stop. Dark mode has its own refresh settings, described under
   **Display** in section 10.
-- **Text shaping** (**Settings → Advanced**):
+- **Text shaping** (**Settings → Advanced**) takes effect the next time you
+  open a book:
   - *Light* (default): even letter spacing, without ligatures.
   - *Full*: ligatures (such as “fi”) and scripts such as Arabic and Indic, with
     slightly slower layout.
   - *FreeType*: the fastest layout, with simpler spacing and hyphenation.
-
-  **Hanging punctuation** (on by default) lets punctuation at the end of a line
-  sit in the margin. Both settings take effect the next time you open a book.
+- **Hanging punctuation** (**Settings → Advanced**, on by default) lets
+  punctuation at the end of a line sit in the margin. It also takes effect the
+  next time you open a book.
 
 ---
 
@@ -555,11 +556,9 @@ when Wi-Fi is already on.
   doesn't support a language, or the key is empty, Verso uses Google instead,
   and the line under the translation says why. With a key saved, the **Google ▾
   / DeepL ▾** button beside the languages switches the service for every book
-  and translates again.
-
-  The first time, Translate asks which language to translate into; it detects
-  the source language itself. Google may refuse some shared or VPN
-  connections, saying it's busy.
+  and translates again. The first time, Translate asks which language to
+  translate into; it detects the source language itself. Google may refuse some
+  shared or VPN connections, saying it's busy.
 
 ---
 
@@ -704,8 +703,8 @@ tap Back to return to the results.
 Two pages are worth a note:
 
 - **Display** has orientation, full page refresh, [Sleep screen](#sleep-screen),
-  [Top Drawer](#top-drawer) tiles and **Dark mode**. Dark mode has its own page,
-  with an on/off switch and these settings:
+  [Top Drawer](#top-drawer) tiles and **Dark mode**. Text sheets never flash in
+  dark mode, which has its own page, with an on/off switch and these settings:
   - **Preset:** *Fewer flashes*, *Balanced* (default) or *Less ghosting*. *Less
     ghosting* gives cleaner page updates, with more flicker, on screens that
     support it. A preset sets the next three rows; if you change them yourself,
@@ -715,8 +714,6 @@ Two pages are worth a note:
   - **Flash chapter starts** (off by default).
   - **Pictures and covers:** *No flash*, *Changed area* (default) or *Full
     flash*.
-
-  Text sheets never flash in dark mode.
 - **Wi-Fi & transfer** has Wi-Fi, Automatic Wi-Fi, Wi-Fi transfer and the **SSH
   server**. The SSH server is Dropbear with `sftp-server`, on port 2222. It
   accepts only key logins, with the keys in
