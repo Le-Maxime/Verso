@@ -212,6 +212,23 @@ long long verso_cre_text_length(VersoCreDoc *doc);
 /* Applies text settings; after loading, lays the book out again (when they
  * change it) and keeps the reading position. Returns 0 on success. */
 int verso_cre_typography(VersoCreDoc *doc, const VersoCreTypography *t);
+/* Partial re-layout, for trying text settings: each draw lays out only the
+ * sections it shows, and pages keep returning to the anchor `position` (an
+ * XPointer). While it is on, don't call verso_cre_go_to_page before drawing or
+ * verso_cre_toc_count; the page count is approximate. Returns 1 when on (a
+ * second call only moves the anchor), 0 when the book can't (no cache file,
+ * under two sections, or the anchor's section holds over 80% of the book),
+ * -1 on error. */
+int verso_cre_partial_begin(VersoCreDoc *doc, const char *position);
+/* 1 while partial re-layout is on. */
+int verso_cre_partial_active(VersoCreDoc *doc);
+/* Applies text settings in partial mode, laying nothing out until the next
+ * draw, and returns to the anchor. Returns 0 on success, -1 when not on. */
+int verso_cre_typography_partial(VersoCreDoc *doc, const VersoCreTypography *t);
+/* Ends partial mode: applies `t` (NULL keeps the settings) and lays the whole
+ * book out once when anything changed since partial mode began, then returns
+ * to the anchor. Returns 0 on success, -1 when partial mode wasn't on. */
+int verso_cre_partial_finish(VersoCreDoc *doc, const VersoCreTypography *t);
 /* Sets only the glyph gamma (see VersoCreTypography::gamma_index): the next
  * draw shows it, with no new layout. Global, like the gamma in typography. */
 int verso_cre_gamma(int gamma_index);

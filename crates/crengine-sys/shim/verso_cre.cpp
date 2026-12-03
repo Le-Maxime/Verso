@@ -55,6 +55,8 @@ struct VersoCreDoc {
     lString8 page_position;
     // The last verso_cre_page_opening result.
     lString32 opening_start, opening_end, opening_text;
+    // Where reading resumes while partial re-layout is on (verso_cre_partial_begin).
+    ldomXPointer partial_anchor;
 };
 
 // Literal matching that ignores case, Unicode encoding/compatibility forms,
@@ -1677,54 +1679,65 @@ int verso_cre_page_info(VersoCreDoc *doc, const char *skip_pos, char *pos_buf, i
         return 0;
     })
 }
+// Hands text settings to the view; the next render lays out what they change.
+static void apply_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
+    LVDocView *v = doc->view;
+    const char *face = t->face;
+    CRPropRef props = LVCreatePropsContainer();
+    props->setString(PROP_FONT_FACE, face);
+    props->setInt(PROP_EMBEDDED_FONTS, t->publisher);
+    props->setInt(PROP_EMBEDDED_STYLES, t->book_styles);
+    props->setInt(PROP_VERSO_TEXT_ALIGN, t->alignment);
+    props->setInt(PROP_FONT_BASE_WEIGHT, t->weight);
+    props->setInt(PROP_TEXTLANG_HYPHENATION_ENABLED, t->hyphenate);
+    props->setInt(PROP_FORMAT_SPACE_WIDTH_SCALE_PERCENT, t->word_spacing);
+    lString8 mono = first_monospace_face();
+    if (!mono.empty())
+        props->setString(PROP_FONT_FAMILY_FACES, (lString8("|||||") + mono).c_str());
+    v->propsApply(props);
+    // propsApply() keeps the embedded-styles flag for the next document
+    // only; an open one needs the command. Sync alignment flags too in
+    // case m_props already held the same value.
+    if (v->getDocument()) {
+        if (v->getDocument()->getDocFlag(DOC_FLAG_ENABLE_INTERNAL_STYLES) != (t->book_styles != 0))
+            v->doCommand(DCMD_SET_INTERNAL_STYLES, t->book_styles);
+        v->getDocument()->setDocFlag(DOC_FLAG_VERSO_ALIGN_LEFT, t->alignment == 1);
+        v->getDocument()->setDocFlag(DOC_FLAG_VERSO_ALIGN_JUSTIFY, t->alignment == 2);
+    }
+    // Global, like the base weight: glyphs are cached per gamma, layout isn't.
+    fontMan->SetGammaIndex(t->gamma_index);
+    v->setFontSize(t->px);
+    v->setDefaultInterlineSpace(t->line_spacing);
+    v->setPageMargins(lvRect(t->margin, t->top, t->margin, t->bottom));
+    lString8 css = doc->css;
+    if (!t->publisher) {
+        lString8 escaped;
+        for (const char *p = face; *p; ++p) {
+            if (*p == '\'' || *p == '\\') escaped << "\\";
+            escaped << lString8(p, 1);
+        }
+        css << "\n* { font-family: '" << escaped << "' !important; }\n";
+        css << "code, pre, kbd, samp, tt { font-family: monospace !important; }\n";
+    }
+    if (t->paragraphs == 1)
+        css << "\np { text-indent: 1.2em !important; margin-top: 0 !important; margin-bottom: 0 !important; }";
+    else if (t->paragraphs == 2)
+        css << "\np { text-indent: 0 !important; margin-top: 0 !important; margin-bottom: 0.6em !important; }";
+    else if (t->paragraphs == 3)
+        css << "\np { text-indent: 1.2em !important; margin-top: 0 !important; margin-bottom: 0.6em !important; }";
+    v->setStyleSheet(css, false);
+}
+// Drops what lists pages of the old layout. Text offsets stay: they count
+// DOM text, which no layout changes.
+static void forget_layout(VersoCreDoc *doc) {
+    doc->toc.clear();
+    doc->search_hits.clear(); doc->search_status = 1;
+}
 int verso_cre_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
     GUARD(-1, {
         LVDocView *v = doc->view;
-        const char *face = t->face;
         ldomXPointer pos = v->getDocument() ? v->getBookmark() : ldomXPointer();
-        CRPropRef props = LVCreatePropsContainer();
-        props->setString(PROP_FONT_FACE, face);
-        props->setInt(PROP_EMBEDDED_FONTS, t->publisher);
-        props->setInt(PROP_EMBEDDED_STYLES, t->book_styles);
-        props->setInt(PROP_VERSO_TEXT_ALIGN, t->alignment);
-        props->setInt(PROP_FONT_BASE_WEIGHT, t->weight);
-        props->setInt(PROP_TEXTLANG_HYPHENATION_ENABLED, t->hyphenate);
-        props->setInt(PROP_FORMAT_SPACE_WIDTH_SCALE_PERCENT, t->word_spacing);
-        lString8 mono = first_monospace_face();
-        if (!mono.empty())
-            props->setString(PROP_FONT_FAMILY_FACES, (lString8("|||||") + mono).c_str());
-        v->propsApply(props);
-        // propsApply() keeps the embedded-styles flag for the next document
-        // only; an open one needs the command. Sync alignment flags too in
-        // case m_props already held the same value.
-        if (v->getDocument()) {
-            if (v->getDocument()->getDocFlag(DOC_FLAG_ENABLE_INTERNAL_STYLES) != (t->book_styles != 0))
-                v->doCommand(DCMD_SET_INTERNAL_STYLES, t->book_styles);
-            v->getDocument()->setDocFlag(DOC_FLAG_VERSO_ALIGN_LEFT, t->alignment == 1);
-            v->getDocument()->setDocFlag(DOC_FLAG_VERSO_ALIGN_JUSTIFY, t->alignment == 2);
-        }
-        // Global, like the base weight: glyphs are cached per gamma, layout isn't.
-        fontMan->SetGammaIndex(t->gamma_index);
-        v->setFontSize(t->px);
-        v->setDefaultInterlineSpace(t->line_spacing);
-        v->setPageMargins(lvRect(t->margin, t->top, t->margin, t->bottom));
-        lString8 css = doc->css;
-        if (!t->publisher) {
-            lString8 escaped;
-            for (const char *p = face; *p; ++p) {
-                if (*p == '\'' || *p == '\\') escaped << "\\";
-                escaped << lString8(p, 1);
-            }
-            css << "\n* { font-family: '" << escaped << "' !important; }\n";
-            css << "code, pre, kbd, samp, tt { font-family: monospace !important; }\n";
-        }
-        if (t->paragraphs == 1)
-            css << "\np { text-indent: 1.2em !important; margin-top: 0 !important; margin-bottom: 0 !important; }";
-        else if (t->paragraphs == 2)
-            css << "\np { text-indent: 0 !important; margin-top: 0 !important; margin-bottom: 0.6em !important; }";
-        else if (t->paragraphs == 3)
-            css << "\np { text-indent: 1.2em !important; margin-top: 0 !important; margin-bottom: 0.6em !important; }";
-        v->setStyleSheet(css, false);
+        apply_typography(doc, t);
         if (v->getDocument()) {
             v->Render();
             if (!pos.isNull()) {
@@ -1732,9 +1745,88 @@ int verso_cre_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
                 v->SetPos(pos.toPoint().y);
             }
         }
-        doc->offsets.clear(); doc->text_length = 0;
-        doc->toc.clear();
-        doc->search_hits.clear(); doc->search_status = 1;
+        forget_layout(doc);
+        return 0;
+    })
+}
+// Partial re-layout, after KOReader: crengine lays out only the sections it
+// draws. Both a step and the final layout return to the anchor itself, kept as
+// the view's bookmark (SetPos doesn't save the page top over it), so repeated
+// steps don't drift back a page each. In partial mode, goToPage(.., true)
+// would replace that bookmark before Draw() repositions on it, and getToc()
+// marks the cache file stale, which would save the partial layout into it.
+static void go_to_anchor(LVDocView *v, const ldomXPointer &pos) {
+    v->goToBookmark(pos);
+    v->SetPos(pos.toPoint().y, false);
+}
+// The <DocFragment> (EPUB section) holding `pos`, or NULL.
+static ldomNode *fragment_of(ldomDocument *dom, const ldomXPointer &pos) {
+    ldomNode *body = dom->getRootNode()->getChildNode(0);
+    ldomNode *n = pos.getNode();
+    while (n && n->getParentNode() != body) n = n->getParentNode();
+    return n && n->getNodeId() == el_DocFragment ? n : NULL;
+}
+int verso_cre_partial_begin(VersoCreDoc *doc, const char *position) {
+    GUARD(-1, {
+        LVDocView *v = doc->view;
+        ldomDocument *dom = v->getDocument();
+        if (!dom || !position) return -1;
+        ldomXPointer anchor = dom->createXPointer(Utf8ToUnicode(position));
+        if (anchor.isNull()) return -1;
+        if (dom->isPartialRerenderingEnabled()) {
+            doc->partial_anchor = anchor;
+            return 1;
+        }
+        v->checkRender();
+        // Needs a cache file and two or more sections.
+        if (!dom->canBePartiallyRerendered()) return 0;
+        // A section with most of the book (a cover, then one long body) would
+        // pay for a full layout on each step and again at the end.
+        ldomNode *section = fragment_of(dom, anchor);
+        if (!section) return 0;
+        lvRect rc;
+        section->getAbsRect(rc);
+        if ((long long)rc.height() * 5 > (long long)v->GetFullHeight() * 4) return 0;
+        if (!dom->enablePartialRerendering(true)) return 0;
+        doc->partial_anchor = anchor;
+        return 1;
+    })
+}
+int verso_cre_partial_active(VersoCreDoc *doc) {
+    GUARD(0, {
+        ldomDocument *dom = doc->view->getDocument();
+        return dom && dom->isPartialRerenderingEnabled() ? 1 : 0;
+    })
+}
+int verso_cre_typography_partial(VersoCreDoc *doc, const VersoCreTypography *t) {
+    GUARD(-1, {
+        LVDocView *v = doc->view;
+        ldomDocument *dom = v->getDocument();
+        if (!dom || !dom->isPartialRerenderingEnabled()) return -1;
+        apply_typography(doc, t);
+        v->Render(); // only notes the change: drawing lays out the section shown
+        go_to_anchor(v, doc->partial_anchor);
+        forget_layout(doc);
+        return 0;
+    })
+}
+int verso_cre_partial_finish(VersoCreDoc *doc, const VersoCreTypography *t) {
+    GUARD(-1, {
+        LVDocView *v = doc->view;
+        ldomDocument *dom = v->getDocument();
+        if (!dom || !dom->isPartialRerenderingEnabled()) return -1;
+        // Read before disabling clears it: settings applied but never drawn
+        // leave no partial layout, so disabling reports nothing to redo.
+        bool delayed = dom->isRerenderingDelayed(false);
+        bool redo = dom->enablePartialRerendering(false);
+        ldomXPointer anchor = doc->partial_anchor;
+        doc->partial_anchor = ldomXPointer();
+        if (t) apply_typography(doc, t);
+        // Lays out the whole book when anything changed; else a no-op.
+        if (redo || delayed) v->requestRender();
+        v->checkRender();
+        if (!anchor.isNull()) go_to_anchor(v, anchor);
+        forget_layout(doc);
         return 0;
     })
 }

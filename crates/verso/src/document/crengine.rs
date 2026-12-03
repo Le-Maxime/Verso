@@ -406,7 +406,7 @@ pub struct CreDocument {
     /// the whole text before the first page.
     known_progress: Option<(Position, u32)>,
     /// The engine has its table of text offsets (built on first use, about
-    /// 45–70 ms for a 1200-page book, dropped by a re-layout).
+    /// 45–70 ms for a 1200-page book, kept across re-layouts).
     counted: bool,
     /// The `Typography::contrast` pages are drawn with.
     contrast: i32,
@@ -416,6 +416,100 @@ impl CreDocument {
     fn prop(&mut self, key: &CStr) -> String {
         read_string(|buf, len| unsafe { sys::verso_cre_get_prop(self.raw, key.as_ptr(), buf, len) }).unwrap_or_default()
     }
+
+    /// Calls `f` with the engine's form of these text settings, keeping
+    /// their contrast for later draws.
+    fn apply(
+        &mut self,
+        t: &Typography,
+        dpi: u32,
+        layout: &PageLayout,
+        f: impl FnOnce(*mut sys::VersoCreDoc, &sys::VersoCreTypography) -> c_int,
+    ) -> Result<c_int> {
+        let face = CString::new(if t.font == "Publisher font" { "Literata" } else { &t.font })?;
+        let mut t = t.clone();
+        t.normalize();
+        let px = t.font_px(dpi as f32);
+        let mut layout = layout.clone();
+        layout.normalize();
+        let g = layout.geometry(self.width as i32, self.height as i32, dpi as f32, px);
+        let settings = sys::VersoCreTypography {
+            face: face.as_ptr(),
+            px,
+            line_spacing: t.line_spacing,
+            margin: g.side,
+            top: g.top,
+            bottom: g.bottom,
+            alignment: match t.alignment {
+                Alignment::Book => 0,
+                Alignment::Left => 1,
+                Alignment::Justify => 2,
+            },
+            publisher: (t.font == "Publisher font") as c_int,
+            weight: t.weight,
+            gamma_index: GAMMA_NONE + t.contrast,
+            word_spacing: t.word_spacing,
+            paragraphs: match t.paragraphs {
+                Paragraphs::Book => 0,
+                Paragraphs::Indented => 1,
+                Paragraphs::Spaced if t.spaced_indent => 3,
+                Paragraphs::Spaced => 2,
+            },
+            hyphenate: t.hyphenate as c_int,
+            book_styles: t.book_styles as c_int,
+        };
+        let rc = f(self.raw, &settings);
+        if rc == 0 {
+            self.contrast = t.contrast;
+        }
+        Ok(rc)
+    }
+}
+
+// Partial re-layout for live text previews; the book thread uses it next.
+#[cfg_attr(not(test), allow(dead_code))]
+impl CreDocument {
+    /// Starts partial re-layout for trying text settings, anchored at
+    /// `anchor`: each draw then lays out only the sections it shows. False
+    /// when the book can't (no cache file, a single section, or the anchor's
+    /// section holds most of the book): use `set_typography` instead. While
+    /// on, draw without `go_to_page` and don't read the contents.
+    pub fn begin_partial(&mut self, anchor: &Position) -> Result<bool> {
+        let anchor = CString::new(anchor.0.as_str())?;
+        let rc = unsafe { sys::verso_cre_partial_begin(self.raw, anchor.as_ptr()) };
+        anyhow::ensure!(rc >= 0, "couldn't start partial layout");
+        Ok(rc == 1)
+    }
+
+    pub fn is_partial(&mut self) -> bool {
+        (unsafe { sys::verso_cre_partial_active(self.raw) }) == 1
+    }
+
+    /// Applies text settings in partial mode: the next draw lays out the
+    /// section it shows, at the anchor.
+    pub fn set_typography_partial(&mut self, t: &Typography, dpi: u32, layout: &PageLayout) -> Result<()> {
+        let (wall, cpu) = (Instant::now(), crate::perf::thread_cpu());
+        let rc =
+            self.apply(t, dpi, layout, |raw, settings| unsafe { sys::verso_cre_typography_partial(raw, settings) })?;
+        anyhow::ensure!(rc == 0, "partial layout isn't on");
+        log::info!("typography applied for partial layout in {:?}, CPU {} ms", wall.elapsed(), cpu_ms(cpu));
+        Ok(())
+    }
+
+    /// Ends partial mode with the final text settings: one full layout when
+    /// anything changed, back at the anchor.
+    pub fn finish_partial(&mut self, t: &Typography, dpi: u32, layout: &PageLayout) -> Result<()> {
+        let (wall, cpu) = (Instant::now(), crate::perf::thread_cpu());
+        let rc = self.apply(t, dpi, layout, |raw, settings| unsafe { sys::verso_cre_partial_finish(raw, settings) })?;
+        anyhow::ensure!(rc == 0, "partial layout isn't on");
+        log::info!("partial layout finished in {:?}, CPU {} ms", wall.elapsed(), cpu_ms(cpu));
+        Ok(())
+    }
+}
+
+/// This thread's CPU time since `since` (`perf::thread_cpu`), in ms.
+fn cpu_ms(since: std::time::Duration) -> u128 {
+    crate::perf::thread_cpu().saturating_sub(since).as_millis()
 }
 
 fn read_string(f: impl Fn(*mut c_char, c_int) -> c_int) -> Result<String> {
@@ -658,44 +752,10 @@ impl Document for CreDocument {
     }
 
     fn set_typography(&mut self, t: &Typography, dpi: u32, layout: &PageLayout) -> Result<()> {
-        let face = CString::new(if t.font == "Publisher font" { "Literata" } else { &t.font })?;
-        let mut t = t.clone();
-        t.normalize();
-        let px = t.font_px(dpi as f32);
-        let mut layout = layout.clone();
-        layout.normalize();
-        let g = layout.geometry(self.width as i32, self.height as i32, dpi as f32, px);
-        let started = Instant::now();
-        let settings = sys::VersoCreTypography {
-            face: face.as_ptr(),
-            px,
-            line_spacing: t.line_spacing,
-            margin: g.side,
-            top: g.top,
-            bottom: g.bottom,
-            alignment: match t.alignment {
-                Alignment::Book => 0,
-                Alignment::Left => 1,
-                Alignment::Justify => 2,
-            },
-            publisher: (t.font == "Publisher font") as c_int,
-            weight: t.weight,
-            gamma_index: GAMMA_NONE + t.contrast,
-            word_spacing: t.word_spacing,
-            paragraphs: match t.paragraphs {
-                Paragraphs::Book => 0,
-                Paragraphs::Indented => 1,
-                Paragraphs::Spaced if t.spaced_indent => 3,
-                Paragraphs::Spaced => 2,
-            },
-            hyphenate: t.hyphenate as c_int,
-            book_styles: t.book_styles as c_int,
-        };
-        let rc = unsafe { sys::verso_cre_typography(self.raw, &settings) };
+        let (wall, cpu) = (Instant::now(), crate::perf::thread_cpu());
+        let rc = self.apply(t, dpi, layout, |raw, settings| unsafe { sys::verso_cre_typography(raw, settings) })?;
         anyhow::ensure!(rc == 0, "couldn't apply text settings");
-        self.counted = false;
-        self.contrast = t.contrast;
-        log::info!("typography applied in {:?}", started.elapsed());
+        log::info!("typography applied in {:?}, CPU {} ms", wall.elapsed(), cpu_ms(cpu));
         Ok(())
     }
 

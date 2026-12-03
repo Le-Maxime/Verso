@@ -709,6 +709,154 @@ mod tests {
         alignment_checks(&engine, &layout);
         page_map_checks(&engine, &layout, &book);
         markdown_checks(&engine, &layout, &cache_dir).unwrap();
+        partial_layout_checks(&engine, &layout);
+    }
+
+    /// A generated EPUB with one spine section per entry of `sections`.
+    fn write_sections_epub(path: &std::path::Path, sections: &[String]) {
+        use std::io::Write;
+        let mut out = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        // Stored: crengine caches only files of 30 KB or more.
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        out.start_file("mimetype", opts).unwrap();
+        out.write_all(b"application/epub+zip").unwrap();
+        out.start_file("META-INF/container.xml", opts).unwrap();
+        out.write_all(br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#).unwrap();
+        let items: String = (0..sections.len())
+            .map(|i| format!(r#"<item id="s{i}" href="s{i}.xhtml" media-type="application/xhtml+xml"/>"#))
+            .collect();
+        let spine: String = (0..sections.len()).map(|i| format!(r#"<itemref idref="s{i}"/>"#)).collect();
+        out.start_file("content.opf", opts).unwrap();
+        write!(out, r#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Sections</dc:title></metadata><manifest>{items}</manifest><spine>{spine}</spine></package>"#).unwrap();
+        for (i, body) in sections.iter().enumerate() {
+            out.start_file(format!("s{i}.xhtml"), opts).unwrap();
+            write!(out, r#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>S{i}</title></head><body>{body}</body></html>"#).unwrap();
+        }
+        out.finish().unwrap();
+    }
+
+    /// A chapter of `paragraphs` varied paragraphs.
+    fn chapter(n: usize, paragraphs: usize) -> String {
+        let words =
+            ["river", "lantern", "harbour", "quietly", "morning", "stone", "letter", "window", "silver", "orchard"];
+        let mut html = format!("<h1>Chapter {n}</h1>");
+        for p in 0..paragraphs {
+            html.push_str("<p>");
+            for w in 0..30 + (p * 17 + n * 5) % 60 {
+                html.push_str(words[(w * 7 + p + n) % words.len()]);
+                html.push(' ');
+            }
+            html.push_str("</p>");
+        }
+        html
+    }
+
+    /// Trying text settings in partial layout ends where a clean full layout
+    /// would: same page, pixels and highlight. Books it can't help decline.
+    fn partial_layout_checks(engine: &CreEngine, layout: &Layout) {
+        let dir = tempfile::tempdir().unwrap();
+        let book = dir.path().join("sections.epub");
+        write_sections_epub(&book, &(0..6).map(|n| chapter(n, 40)).collect::<Vec<_>>());
+        let page = PageLayout::default();
+        let base = Typography { size_pt: 12.0, ..Typography::default() };
+        let bigger = Typography { size_pt: 16.0, ..base.clone() };
+        let open = |path: &std::path::Path| engine.open(path, layout, Some((&base, &page))).unwrap();
+        let draw = |d: &mut CreDocument| {
+            let mut buf = vec![255u8; 600 * 800];
+            d.draw(&mut buf, 600, false).unwrap();
+            buf
+        };
+        let keep = |d: &mut CreDocument, o: &Opening| {
+            d.annotation_clear();
+            assert!(d.annotation_check(&o.range, &o.text).unwrap());
+            d.annotation_keep(1, true).unwrap();
+            d.annotation_finish(1);
+        };
+        let painted = |d: &mut CreDocument, o: &Opening| {
+            let p = d.current_page();
+            assert_eq!(d.annotation_page(p), vec![1], "the highlight is on the shown page");
+            d.select(p, &SelectionQuery::Geometry(o.range.clone())).unwrap().unwrap().rects
+        };
+
+        // A clean full layout with the final settings, from a page in the middle.
+        let mut clean = open(&book);
+        let middle = clean.page_count() / 2;
+        clean.go_to_page(middle);
+        let anchor = clean.page_info().unwrap().position;
+        let opening = clean.page_opening(40).unwrap();
+        keep(&mut clean, &opening);
+        clean.set_typography(&bigger, 150, &page).unwrap();
+        let want = (clean.page_count(), clean.current_page(), clean.page_info().unwrap().position);
+        let want_pixels = draw(&mut clean);
+        let want_rects = painted(&mut clean, &opening);
+        assert!(!want_rects.is_empty());
+        drop(clean);
+
+        let mut doc = open(&book);
+        doc.go_to_position(&anchor).unwrap();
+        keep(&mut doc, &opening);
+        let before = draw(&mut doc);
+        assert!(doc.begin_partial(&anchor).unwrap(), "a book of several sections lays out in part");
+        assert!(doc.is_partial());
+        for size_pt in [14.0, 16.0] {
+            doc.set_typography_partial(&Typography { size_pt, ..base.clone() }, 150, &page).unwrap();
+            assert_ne!(draw(&mut doc), before, "{size_pt} pt shows");
+        }
+        let preview = draw(&mut doc);
+        let preview_rects = painted(&mut doc, &opening);
+        doc.finish_partial(&bigger, 150, &page).unwrap();
+        assert!(!doc.is_partial());
+        assert_eq!((doc.page_count(), doc.current_page(), doc.page_info().unwrap().position), want);
+        assert!(draw(&mut doc) == want_pixels, "the full layout draws the clean page");
+        assert_eq!(painted(&mut doc, &opening), want_rects);
+        assert!(preview == want_pixels, "the last preview was the final page");
+        assert_eq!(preview_rects, want_rects);
+        drop(doc);
+
+        // Settings never drawn in partial mode (or never applied) still get
+        // their full layout.
+        for staged in [true, false] {
+            let mut doc = open(&book);
+            doc.go_to_position(&anchor).unwrap();
+            assert!(doc.begin_partial(&anchor).unwrap());
+            if staged {
+                doc.set_typography_partial(&bigger, 150, &page).unwrap();
+            }
+            doc.finish_partial(&bigger, 150, &page).unwrap();
+            assert_eq!(
+                (doc.page_count(), doc.current_page(), doc.page_info().unwrap().position),
+                want,
+                "staged: {staged}"
+            );
+            assert!(draw(&mut doc) == want_pixels, "staged: {staged}");
+        }
+
+        // Text offsets count the DOM, so a re-layout keeps them.
+        let mut doc = open(&book);
+        doc.go_to_page(3);
+        doc.page_info().unwrap();
+        doc.set_typography(&bigger, 150, &page).unwrap();
+        doc.go_to_page(5);
+        let here = doc.position().unwrap();
+        doc.remember_progress(here.clone(), 4321);
+        let offset = doc.page_info().unwrap().offset;
+        assert!(offset.is_some(), "a re-layout keeps the counted offsets");
+        assert_eq!(doc.text_offsets(std::slice::from_ref(&here)).unwrap().0, vec![offset]);
+        drop(doc);
+
+        // One section, or one section with most of the book: full layouts.
+        let single = dir.path().join("single.epub");
+        write_sections_epub(&single, &[chapter(0, 240)]);
+        let cover_and_body = dir.path().join("cover-and-body.epub");
+        write_sections_epub(&cover_and_body, &["<p>Cover</p>".to_string(), chapter(1, 240)]);
+        for path in [single, cover_and_body] {
+            let mut doc = open(&path);
+            let middle = doc.page_count() / 2;
+            doc.go_to_page(middle);
+            let anchor = doc.page_info().unwrap().position;
+            assert!(!doc.begin_partial(&anchor).unwrap(), "{}", path.display());
+            assert!(!doc.is_partial());
+        }
     }
 
     /// Synthetic page map fallback for books without a page-list, and EPUB 3
