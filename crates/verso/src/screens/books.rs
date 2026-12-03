@@ -3159,20 +3159,16 @@ impl Screen for Books {
             if !self.is_top_level() {
                 self.back.draw(cx);
             }
+            let title_w = self.path_text_width(cx.text, t);
             let title = if self.in_groups() {
-                browse::fit_breadcrumb(
-                    cx.text,
-                    &self.breadcrumb(),
-                    folder_title_style(t, self.screen),
-                    self.path_rect.w,
-                )
+                browse::fit_breadcrumb(cx.text, &self.breadcrumb(), folder_title_style(t, self.screen), title_w)
             } else {
                 self.navigation.folder.as_deref().map(collections::name).unwrap_or_else(|| "Library".into())
             };
             cx.line(
                 &title,
                 folder_title_style(t, self.screen),
-                Rect::new(self.path_rect.x, self.path_rect.y, self.path_rect.w, t.mm(6.4)),
+                Rect::new(self.path_rect.x, self.path_rect.y, title_w, t.mm(6.4)),
                 HAlign::Left,
             );
             let subtitle = self.library_subtitle();

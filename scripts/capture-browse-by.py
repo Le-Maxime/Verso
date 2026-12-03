@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Browse by captures, portrait: the Authors top level in Tiles and List, one
 author with a series sub-folder, Search opened inside that author, the Genres
-and Status top levels and the Browse by menu.
+and Status top levels and the Browse by menu; on a 6" screen, where the header
+is narrowest, the All books view and the menu opened from it.
 
 Builds original text-only EPUBs with messy genre tags; no third-party
 content. Run `cargo build` first. Output and disposable state stay under
@@ -42,20 +43,21 @@ def library(root):
         sim.epub(root / f'{title}.epub', title, author, series, index, subjects)
 
 
-def capture(name, navigation, steps=(), view='tiles'):
+def capture(name, navigation, steps=(), view='tiles', size=SIZE, dpi=DPI):
     root = OUT / 'Library'
     case = sim.state(OUT / 'state' / name, root, {'library_view': view},
                      {'library-navigation.json': navigation})
-    sim.run(OUT / f'{name}.png', [*sim.tap(library_card_center(SIZE, DPI)), *steps], case, size=(SIZE, DPI),
+    sim.run(OUT / f'{name}.png', [*sim.tap(library_card_center(size, dpi)), *steps], case, size=(size, dpi),
             quiet=False)
 
 
-def browse_center(size, dpi):
-    """Browse by in the header of a one-page view of groups, where Sort
-    takes New folder's place."""
+def browse_center(size, dpi, paged=False):
+    """Browse by in the header of a view of groups, where Sort takes New
+    folder's place: at the right on one page, else left of the pager."""
     w, _ = size
     margin, target, icon = sim.mm(5.0, dpi), sim.mm(9.0, dpi), sim.mm(5.0, dpi)
-    sort_x = w - margin - icon // 2 - target // 2
+    right = w - margin - (sim.mm(25.4, dpi) + sim.mm(6.0, dpi) if paged else 0)
+    sort_x = right - icon // 2 - target // 2
     return sort_x - sim.mm(1.5, dpi) - sim.mm(10.0, dpi), sim.mm(13.0, dpi) + sim.mm(2.2, dpi) + sim.mm(5.7, dpi)
 
 
@@ -71,4 +73,8 @@ if __name__ == '__main__':
     capture('genres', {'browse': 'genres'})
     capture('status', {'browse': 'status'})
     capture('browse-menu', {'browse': 'authors'}, sim.tap(browse_center(SIZE, DPI)))
+    small, small_dpi = sim.DEVICES['basic-167'][:2], sim.DEVICES['basic-167'][2]
+    capture('all-books-6in', {'browse': 'books'}, size=small, dpi=small_dpi)
+    capture('browse-menu-6in', {'browse': 'books'}, sim.tap(browse_center(small, small_dpi, paged=True)),
+            size=small, dpi=small_dpi)
     print('captured', sorted(p.name for p in OUT.glob('*.png')))

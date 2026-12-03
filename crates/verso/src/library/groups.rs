@@ -1,4 +1,6 @@
 //! Virtual folders built from book metadata: Authors, Series and Genres.
+//! (All books, the other view of [`Browse`], has no groups: it lists every
+//! book of [`members`].)
 //! The library worker builds them beside [`Collections`] once per index
 //! revision and ships them in `worker::Snapshot`, so the screen never folds or
 //! parses names while drawing. Status groups need reading states, which live
@@ -45,26 +47,31 @@ pub const UNKNOWN_AUTHOR: &str = "Unknown author";
 pub enum Browse {
     #[default]
     Folders,
+    /// Every library book in one list, without folders or groups.
+    Books,
     Authors,
     Series,
     Genres,
     Status,
 }
 impl Browse {
-    pub const ALL: [Browse; 5] = [Browse::Folders, Browse::Authors, Browse::Series, Browse::Genres, Browse::Status];
+    pub const ALL: [Browse; 6] =
+        [Browse::Folders, Browse::Books, Browse::Authors, Browse::Series, Browse::Genres, Browse::Status];
     pub fn label(self) -> &'static str {
         match self {
             Browse::Folders => "Folders",
+            Browse::Books => "All books",
             Browse::Authors => "Authors",
             Browse::Series => "Series",
             Browse::Genres => "Genres",
             Browse::Status => "Status",
         }
     }
-    /// `count` groups of this view: `3 authors`, `1 series`.
+    /// `count` groups (books in All books) of this view: `3 authors`, `1 series`.
     pub fn counted(self, count: usize) -> String {
         let (one, many) = match self {
             Browse::Folders => ("folder", "folders"),
+            Browse::Books => ("book", "books"),
             Browse::Authors => ("author", "authors"),
             Browse::Series => ("series", "series"),
             Browse::Genres => ("genre", "genres"),
@@ -205,10 +212,10 @@ struct Series {
 }
 
 impl Groups {
-    /// The groups `browse` lists; none for Folders.
+    /// The groups `browse` lists; none for Folders and All books.
     pub fn view(&self, browse: Browse) -> &[Group] {
         match browse {
-            Browse::Folders => &[],
+            Browse::Folders | Browse::Books => &[],
             Browse::Authors => &self.authors,
             Browse::Series => &self.series,
             Browse::Genres => &self.genres,

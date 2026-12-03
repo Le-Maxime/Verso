@@ -1,8 +1,10 @@
-//! Browse by: Library's Folders, Authors, Series, Genres and Status views. A view
-//! other than Folders lists the worker's `Groups` as virtual folders
+//! Browse by: Library's Folders, All books, Authors, Series, Genres and Status
+//! views. Authors, Series, Genres and Status list the worker's `Groups` as virtual folders
 //! (`GroupTile`s, ahead of any books in the grid, where folders go in
 //! Folders) and is browsed like folders: back, path, pages, Sort, Search in
 //! a group. Folder-only actions (Move, Paste, New folder, Rename) are absent.
+//! All books is a view of groups with no groups: its top lists every book of
+//! `groups::members` (available, beneath a library folder) in Sort order.
 //!
 //! A location is `Navigation::browse` with its `group` and `series`
 //! keys; `group_pages` keep each one's page. Group order is the groups'
@@ -119,6 +121,9 @@ impl Books {
     /// Tiles and books of the current location in a view of groups.
     pub(super) fn group_view(&mut self) -> GroupView {
         let empty = GroupView { tiles: Vec::new(), books: Vec::new(), in_series: false };
+        if self.navigation.browse == Browse::Books {
+            return GroupView { books: groups::members(&self.collections), ..empty };
+        }
         let Some(groups) = self.view_groups() else { return empty };
         let nav = &self.navigation;
         let browse = nav.browse;
@@ -180,11 +185,9 @@ impl Books {
             return "Loading reading states…".into();
         }
         if self.navigation.group.is_none() {
-            return if self.tiles.is_empty() && self.scanning {
-                "Scanning…".into()
-            } else {
-                self.navigation.browse.counted(self.tiles.len())
-            };
+            let browse = self.navigation.browse;
+            let count = if browse == Browse::Books { self.books.len() } else { self.tiles.len() };
+            return if count == 0 && self.scanning { "Scanning…".into() } else { browse.counted(count) };
         }
         let books = self.books.len() + self.tiles.iter().map(|t| t.books.len()).sum::<usize>();
         match self.tiles.len() {
@@ -341,11 +344,8 @@ impl Books {
         let style = t.small.weight(Weight::SemiBold);
         let chevron = t.icon_small;
         let pad = t.mm(BROWSE_PAD_MM);
-        let text_w = cx.text.width(label, style).ceil() as i32 + 1;
-        let w = (text_w + t.mm(1.0) + chevron + 2 * pad).min(self.browse_rect.w);
-        let h = t.mm(BROWSE_H_MM);
-        let r = self.browse_rect;
-        let outline = Rect::new(r.right() - w, r.center().y - h / 2, w, h);
+        let (outline, text_w) = self.browse_outline(cx.text, t);
+        let h = outline.h;
         let fg = if self.browse_press.is_down() {
             cx.canvas.fill_rounded_rect(outline, t.radius, INK_FILL);
             cx.hint(outline, RefreshMode::Fast);
@@ -358,6 +358,23 @@ impl Books {
         cx.line(label, style.gray(fg), text, HAlign::Left);
         let icon = Rect::new(outline.right() - pad - chevron, outline.y, chevron, h);
         cx.icon(Icon::ChevronDown, icon, chevron, fg);
+    }
+    /// The button's outline at the right of its slot, and its label's width.
+    fn browse_outline(&self, text: &mut crate::gfx::TextRenderer, t: &Theme) -> (Rect, i32) {
+        let style = t.small.weight(Weight::SemiBold);
+        let text_w = text.width(self.navigation.browse.label(), style).ceil() as i32 + 1;
+        let w = (text_w + t.mm(1.0) + t.icon_small + 2 * t.mm(BROWSE_PAD_MM)).min(self.browse_rect.w);
+        let (r, h) = (self.browse_rect, t.mm(BROWSE_H_MM));
+        (Rect::new(r.right() - w, r.center().y - h / 2, w, h), text_w)
+    }
+    /// The path's drawn width: up to the outline, which is often narrower
+    /// than the slot sized by letter count (`All books` on a 6" screen).
+    pub(super) fn path_text_width(&self, text: &mut crate::gfx::TextRenderer, t: &Theme) -> i32 {
+        if !self.show_browse() || self.browse_rect.w == 0 {
+            return self.path_rect.w;
+        }
+        let outline = self.browse_outline(text, t).0;
+        (outline.x - t.mm(1.0) - self.path_rect.x).max(self.path_rect.w)
     }
     pub(super) fn open_browse_menu(&mut self, t: &Theme) {
         let items = Browse::ALL.iter().map(|b| (None, b.label().to_owned())).collect();

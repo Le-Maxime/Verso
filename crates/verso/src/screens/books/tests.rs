@@ -3939,7 +3939,7 @@ fn browse_by_groups_navigate_like_folders_without_folder_actions() -> anyhow::Re
     with_cx(&t, screen, |cx| {
         let p = books.browse_rect.center();
         tap(&mut books, p, cx);
-        let item = books.browse_menu().unwrap().item_rects(&t)[1].center();
+        let item = books.browse_menu().unwrap().item_rects(&t)[2].center();
         tap(&mut books, item, cx);
         assert_eq!(books.navigation.browse, library::groups::Browse::Authors);
         assert_eq!(names(&books), ["Hobb, Robin", "Ann Leckie"]);
@@ -4002,6 +4002,59 @@ fn browse_by_groups_navigate_like_folders_without_folder_actions() -> anyhow::Re
     let books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
     assert_eq!(books.navigation.browse, library::groups::Browse::Authors);
     assert_eq!(names(&books), ["Hobb, Robin", "Ann Leckie"], "the saved index still has her");
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn all_books_lists_every_library_book_in_sort_order_and_is_remembered() -> anyhow::Result<()> {
+    let root = temp_root("all-books");
+    let store = Store::at(root.clone());
+    store.save_library_folders(vec!["/books".into()])?;
+    // 16 library books, some nested, titled against index order and by
+    // authors in it; then one gone from disk, one in a folder no longer in
+    // the list, and one outside every library folder.
+    let index: Vec<Book> = (0..19)
+        .map(|i| {
+            let mut b = book(i);
+            (b.metadata.title, b.metadata.authors) = (format!("Title {:02}", 18 - i), format!("Author {i:02}"));
+            b.path = match i {
+                16 => "/books/gone.epub".into(),
+                17 => "/off/17.epub".into(),
+                18 => "/elsewhere/18.epub".into(),
+                _ if i % 3 == 0 => format!("/books/Nested/Deeper/{i}.epub").into(),
+                _ => format!("/books/{i}.epub").into(),
+            };
+            b.available = i != 16;
+            b
+        })
+        .collect();
+    store.save_library(&LibraryIndex { books: index, ..Default::default() })?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+    let all: Vec<String> = (0..16).map(|i| i.to_string()).collect();
+    let mut ids: Vec<String> = Vec::new();
+    with_cx(&t, screen, |cx| {
+        books.set_browse(Browse::Books, cx);
+        assert!(books.is_top_level() && books.tiles.is_empty() && books.folders.is_empty());
+        assert_eq!((books.breadcrumb(), books.library_subtitle()), (vec!["All books".into()], "16 books".into()));
+        ids = books.books.iter().map(|b| b.id.clone()).collect();
+        assert_eq!(ids, all.iter().rev().cloned().collect::<Vec<_>>(), "by Title");
+        books.set_sort(Sort::Author, cx);
+        ids = books.books.iter().map(|b| b.id.clone()).collect();
+        assert_eq!(ids, all, "by Author");
+        assert!(books.show_sort() && !books.show_new_folder());
+        assert_eq!(books.pager.pages, 2);
+        let next = books.pager.rect().split_right(t.target).0.center();
+        tap(&mut books, next, cx);
+        books.after_present();
+        books.navigation_writer.flush().unwrap();
+    });
+    drop(books);
+    let books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
+    assert_eq!((books.navigation.browse, books.pager.page), (Browse::Books, 1), "view and page remembered");
     drop(books);
     std::fs::remove_dir_all(root)?;
     Ok(())
