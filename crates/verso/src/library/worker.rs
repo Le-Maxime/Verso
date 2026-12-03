@@ -147,6 +147,10 @@ struct Shared {
     sleep_requested: bool,
     /// The latest sleep pictures pass.
     sleep_pictures: Arc<sleep::Pictures>,
+    /// High-res hero cover requested for Home's Continue reading card: `(book_id, w, h)`.
+    hero_request: Option<(String, u32, u32)>,
+    /// Finished hero covers ready to replace their upscaled thumbnail: `(key, w, h)`.
+    hero_ready: Vec<(String, u32, u32)>,
 }
 
 #[derive(Default)]
@@ -367,7 +371,7 @@ impl Background {
         }
         self.tile_sizes = covers::tile_sizes(&self.store);
         loop {
-            let (retry, rescans, scan, home, run_covers, repairs, run_sleep) = {
+            let (retry, rescans, scan, home, hero, run_covers, repairs, run_sleep) = {
                 let mut state = self.channel.lock();
                 while !state.stop
                     && !state.requested
@@ -378,6 +382,7 @@ impl Background {
                         || (!self.covers_needed
                             && !self.sleep_needed
                             && !state.sleep_requested
+                            && state.hero_request.is_none()
                             && state.repairs.is_empty()))
                     && (state.paused || state.warm_request.is_none())
                 {
@@ -408,14 +413,18 @@ impl Background {
                 self.change_paths(&changes);
                 let mut state = self.channel.lock();
                 let covers_ok = !state.paused && state.covers_paused == 0;
+                let hero = if covers_ok { state.hero_request.take() } else { None };
                 let scan = requested || needs_scan;
                 let run_covers = !scan && covers_ok && std::mem::take(&mut self.covers_needed);
                 let repairs = !scan && !run_covers && covers_ok && !state.repairs.is_empty();
                 let run_sleep = !scan && !run_covers && !repairs && covers_ok && std::mem::take(&mut self.sleep_needed);
-                (retry, rescans, scan, std::mem::take(&mut state.home_requested), run_covers, repairs, run_sleep)
+                (retry, rescans, scan, std::mem::take(&mut state.home_requested), hero, run_covers, repairs, run_sleep)
             };
             if home {
                 self.rebuild_home();
+            }
+            if let Some((id, w, h)) = hero {
+                self.render_hero(&id, w, h);
             }
             if scan {
                 self.status.rescan = rescans;
@@ -1032,6 +1041,25 @@ impl Background {
         });
     }
 
+    /// Renders Home's single high-resolution Continue reading cover off the UI thread.
+    fn render_hero(&self, id: &str, width: u32, height: u32) {
+        let Some(book) = self.index.books.iter().find(|b| b.id == id && b.available) else { return };
+        let key = covers::key(book, self.store.color_mode());
+        match covers::generate_hero(book, &self.store, width, height) {
+            Ok(true) => {
+                let mut state = self.channel.lock();
+                let entry = (key, width, height);
+                if !state.hero_ready.contains(&entry) {
+                    state.hero_ready.push(entry);
+                }
+                drop(state);
+                self.channel.waker.wake();
+            }
+            Ok(false) => {}
+            Err(e) => log::debug!("hero cover for {}: {e:#}", book.path.display()),
+        }
+    }
+
     /// Returns the books processed and whether any cover changed.
     fn repair_requested(&mut self, errors: &mut Vec<String>) -> (Vec<usize>, bool) {
         let ids = std::mem::take(&mut self.channel.lock().repairs);
@@ -1465,6 +1493,20 @@ impl Worker {
     /// Ids of repaired thumbnails; their visible load can be retried once.
     pub fn take_repaired(&self) -> Vec<String> {
         std::mem::take(&mut self.state().repaired)
+    }
+    /// Requests a high-resolution hero cover for Home's Continue reading card.
+    /// Keeps only the latest request (there is only one Continue reading slot).
+    pub fn request_hero(&self, id: String, width: u32, height: u32) {
+        if !covers::needs_hero(width, height) {
+            return;
+        }
+        let mut state = self.state();
+        state.hero_request = Some((id, width, height));
+        self.inner.shared.wake.notify_all();
+    }
+    /// Hero covers finished since the last poll: `(cover_key, width, height)`.
+    pub fn take_hero_ready(&self) -> Vec<(String, u32, u32)> {
+        std::mem::take(&mut self.state().hero_ready)
     }
 }
 

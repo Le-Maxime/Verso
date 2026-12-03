@@ -742,6 +742,8 @@ impl Books {
         // The resume card lives on Home only; Library and Search are plain grids.
         self.home_view.continue_id = None;
         self.home_view.continue_rect = Rect::default();
+        self.home_view.continue_cover = Rect::default();
+        self.home_view.continue_stacked = false;
         self.home_view.divider_y = None;
         self.home_view.library_card = Rect::default();
         self.home_view.stats_card = Rect::default();
@@ -2704,7 +2706,10 @@ fn cover_title_style(text: &mut crate::gfx::TextRenderer, title: &str, width: i3
 }
 
 fn draw_cover(cx: &mut DrawCx, book: &Book, rect: Rect, store: &Store, cache: &mut Thumbnails) {
-    if let Some(cover) = cache.load(store, book, rect.w, rect.h, Fit::Cover) {
+    draw_cover_fit(cx, book, rect, Fit::Cover, store, cache);
+}
+fn draw_cover_fit(cx: &mut DrawCx, book: &Book, rect: Rect, fit: Fit, store: &Store, cache: &mut Thumbnails) {
+    if let Some(cover) = cache.load(store, book, rect.w, rect.h, fit) {
         cover.blit(cx.canvas, rect);
         cx.canvas.stroke_rounded_rect(rect, 0.0, cover_outline(cx.theme) as f32, INK);
         return;
@@ -3337,6 +3342,9 @@ impl Screen for Books {
         if !self.thumbnails.requests.is_empty() {
             self.library.repair(std::mem::take(&mut self.thumbnails.requests));
         }
+        if let Some((id, w, h)) = self.thumbnails.take_hero_request() {
+            self.library.request_hero(id, w, h);
+        }
         let sizes = self.thumbnails.take_new_sizes();
         if !sizes.is_empty() {
             self.library.drew_cover_sizes(sizes);
@@ -3810,6 +3818,13 @@ impl Screen for Books {
             // Pixels change in place; no item moves beneath a touch or overlay.
             self.thumbnails.repaired(&repaired);
             if self.reader.is_none() {
+                cx.redraw();
+            }
+        }
+        let heroes = self.library.take_hero_ready();
+        if !heroes.is_empty() {
+            self.thumbnails.hero_ready(&heroes);
+            if self.reader.is_none() && self.is_home() {
                 cx.redraw();
             }
         }

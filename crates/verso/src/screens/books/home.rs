@@ -12,6 +12,10 @@ pub(super) struct HomeView {
     /// The book Continue reading shows.
     pub continue_id: Option<String>,
     pub continue_rect: Rect,
+    /// Where the Continue reading cover sits inside `continue_rect`.
+    pub continue_cover: Rect,
+    /// Portrait solo mode (Recent books hidden): title above, big cover, progress below.
+    pub continue_stacked: bool,
     pub continue_press: Press,
     /// The line under Continue reading, when Recent books follow.
     pub divider_y: Option<i32>,
@@ -48,6 +52,8 @@ impl HomeView {
         Self {
             continue_id: None,
             continue_rect: Rect::default(),
+            continue_cover: Rect::default(),
+            continue_stacked: false,
             continue_press: Press::default(),
             divider_y: None,
             library_card: Rect::default(),
@@ -159,6 +165,8 @@ impl Books {
         self.folders.clear();
         self.tiles.clear();
         self.home_view.continue_id = self.home.resume().map(|e| e.book.id.clone());
+        self.home_view.continue_cover = Rect::default();
+        self.home_view.continue_stacked = false;
         self.home_view.divider_y = None;
 
         // The update notice's spot stays reserved inside the gap above the
@@ -182,20 +190,39 @@ impl Books {
         self.home_view.folders.place(Rect { y: button_y + t.button_h + t.mm(2.0), ..button }, t);
 
         if !self.home_recent_books {
-            // Continue reading alone: a taller, centered card in both
-            // orientations, with the notice spanning the full width below.
+            // Continue reading alone: vertical showcase in portrait (title
+            // above, large centered cover, progress below) and a taller
+            // side-by-side card in landscape, with the full-width notice below.
             self.books.clear();
             self.grid = Grid::new(0, 1, 1);
             self.header = Rect::default();
             self.home_view.notice_rect = Rect::new(t.margin, notice_y, width, notice_h);
             if self.home_view.continue_id.is_some() {
                 let band_h = (content_bottom - content_top).max(t.target);
-                let card_w = width.min(t.mm(105.0));
-                let card_x = self.screen.w / 2 - card_w / 2;
-                let max_h_from_w = (card_w * 42 / 100) * 3 / 2;
-                let continue_h = t.mm(48.0).min(max_h_from_w).min(band_h).max(t.target.min(band_h));
-                let continue_y = content_top + (band_h - continue_h) / 2;
-                self.home_view.continue_rect = Rect::new(card_x, continue_y, card_w, continue_h);
+                if !landscape {
+                    let m = StackedMetrics::for_theme(t, narrow);
+                    let card_w = width.min(t.mm(90.0));
+                    let card_x = self.screen.w / 2 - card_w / 2;
+                    let inner_w = (card_w - 2 * m.pad_x).max(t.target);
+                    let max_cover_w = (inner_w * 72 / 100).max(t.target).min(inner_w);
+                    let cover_h =
+                        (band_h - m.chrome_h).min(t.mm(88.0)).min(max_cover_w * 3 / 2).max(t.target.min(band_h));
+                    let cover_w = (cover_h * 2 / 3).min(inner_w).max(1);
+                    let continue_h = (cover_h + m.chrome_h).min(band_h);
+                    let continue_y = content_top + (band_h - continue_h) / 2;
+                    self.home_view.continue_rect = Rect::new(card_x, continue_y, card_w, continue_h);
+                    self.home_view.continue_cover =
+                        Rect::new(self.screen.w / 2 - cover_w / 2, continue_y + m.header_reserve, cover_w, cover_h);
+                    self.home_view.continue_stacked = true;
+                } else {
+                    let card_w = width.min(t.mm(105.0));
+                    let card_x = self.screen.w / 2 - card_w / 2;
+                    let max_h_from_w = (card_w * 42 / 100) * 3 / 2;
+                    let continue_h = t.mm(58.0).min(max_h_from_w).min(band_h).max(t.target.min(band_h));
+                    let continue_y = content_top + (band_h - continue_h) / 2;
+                    self.home_view.continue_rect = Rect::new(card_x, continue_y, card_w, continue_h);
+                    self.home_view.continue_cover = continue_cover_rect(self.home_view.continue_rect);
+                }
             } else {
                 self.home_view.continue_rect = Rect::default();
             }
@@ -211,6 +238,7 @@ impl Books {
             let max_h_from_band = (self.home_view.library_card.y - t.mm(3.0) - content_top).max(t.target);
             let continue_h = t.mm(39.6).min(max_h_from_w).min(max_h_from_band);
             self.home_view.continue_rect = Rect::new(t.margin, content_top, left_w, continue_h);
+            self.home_view.continue_cover = continue_cover_rect(self.home_view.continue_rect);
 
             self.header = Rect::new(right_x, content_top, right_w, header_h);
             let cols = (right_w / t.mm(17.0)).clamp(1, 3) as usize;
@@ -249,6 +277,7 @@ impl Books {
                 let continue_h =
                     spare.clamp(t.mm(28.0), max_continue_h).min((content_bottom - content_top).max(t.target));
                 self.home_view.continue_rect = Rect::new(t.margin, content_top, width, continue_h);
+                self.home_view.continue_cover = continue_cover_rect(self.home_view.continue_rect);
                 let div_y = self.home_view.continue_rect.bottom() + div_gap_top;
                 if !self.books.is_empty() {
                     self.home_view.divider_y = Some(div_y);
@@ -272,13 +301,13 @@ impl Books {
             return Vec::new();
         }
         let mut specs = Vec::new();
-        let mut add = |book: &Book, rect: Rect| specs.extend(CoverSpec::of(&book.id, &book.cover, rect, Fit::Cover));
         if let Some(book) = self.home_view.continue_id.as_ref().and_then(|id| self.book(id)) {
-            add(book, continue_cover_rect(self.home_view.continue_rect));
+            let cover = self.home_view.continue_cover;
+            specs.extend(CoverSpec::of(&book.id, &book.cover, cover, continue_cover_fit(cover)));
         }
         for (i, cell) in self.grid.cells() {
             if let Some(book) = self.grid_book(i) {
-                add(book, self.cover_rect(cell, t));
+                specs.extend(CoverSpec::of(&book.id, &book.cover, self.cover_rect(cell, t), Fit::Cover));
             }
         }
         specs
@@ -286,10 +315,14 @@ impl Books {
     /// Home's Continue reading card: the cover, title, author and progress.
     pub(super) fn draw_continue(&mut self, cx: &mut DrawCx) {
         let Some(book) = self.home_view.continue_id.as_ref().and_then(|id| self.book(id)).cloned() else { return };
+        if self.home_view.continue_stacked {
+            self.draw_continue_stacked(cx, &book);
+            return;
+        }
         let t = cx.theme;
         let r = self.home_view.continue_rect;
-        let cover = continue_cover_rect(r);
-        draw_cover(cx, &book, cover, &self.store, &mut self.thumbnails);
+        let cover = self.home_view.continue_cover;
+        draw_cover_fit(cx, &book, cover, continue_cover_fit(cover), &self.store, &mut self.thumbnails);
         cx.hint(cover, RefreshMode::Ui);
         if self.home_view.continue_press.is_down() {
             cx.canvas.stroke_rounded_rect(r, t.radius, t.border as f32, INK);
@@ -333,6 +366,75 @@ impl Books {
         if let Some(div_y) = self.home_view.divider_y {
             cx.hline(div_y, r.x, r.right(), t.hairline, INK);
         }
+    }
+    /// Portrait solo Continue reading showcase: centered title and author above
+    /// a large 2:3 cover, with the progress bar and percentage below.
+    fn draw_continue_stacked(&mut self, cx: &mut DrawCx, book: &Book) {
+        let t = cx.theme;
+        let r = self.home_view.continue_rect;
+        let cover = self.home_view.continue_cover;
+        let narrow = self.screen.w < t.mm(100.0);
+        let m = StackedMetrics::for_theme(t, narrow);
+        draw_cover_fit(cx, book, cover, continue_cover_fit(cover), &self.store, &mut self.thumbnails);
+        cx.hint(cover, RefreshMode::Ui);
+
+        let text_x = r.x + m.pad_x;
+        let text_w = (r.w - 2 * m.pad_x).max(1);
+        let (_, measured_h) = cx.text.measure(&book.metadata.title, m.title_style, Some(text_w as f32));
+        let lines = ((measured_h / m.title_style.line_height()).round() as i32).clamp(1, 2);
+        let title_h = lines * m.lh;
+        let has_author = !book.metadata.authors.trim().is_empty();
+        let header_bottom = cover.y - m.cover_top_gap;
+        let (title_y, author_y) = if has_author {
+            let ay = header_bottom - m.author_h;
+            (ay - m.author_gap - title_h, Some(ay))
+        } else {
+            (header_bottom - title_h, None)
+        };
+        let section_y = (title_y - m.title_gap - m.section_h).max(r.y + m.pad_y);
+        if self.home_view.continue_press.is_down() {
+            let top = (section_y - m.pad_y).max(r.y);
+            let press_rect = Rect::new(r.x, top, r.w, (r.bottom() - top).max(1));
+            cx.canvas.stroke_rounded_rect(press_rect, t.radius, t.border as f32, INK);
+            cx.hint(press_rect, RefreshMode::Fast);
+        }
+        cx.line(
+            &"Continue reading".to_uppercase(),
+            t.section,
+            Rect::new(text_x, section_y, text_w, m.section_h),
+            HAlign::Center,
+        );
+        cx.text.draw_lines(
+            cx.canvas,
+            &book.metadata.title,
+            m.title_style,
+            Rect::new(text_x, title_y, text_w, title_h),
+            HAlign::Center,
+            lines as usize,
+        );
+        if let Some(ay) = author_y {
+            cx.line(&book.metadata.authors, m.author_style, Rect::new(text_x, ay, text_w, m.author_h), HAlign::Center);
+        }
+
+        let prog_w = cover.w.max(t.mm(42.0)).min(text_w);
+        let prog_x = cover.center().x - prog_w / 2;
+        let bar_h = t.mm(0.5).max(2);
+        let pct_style = t.small.gray(INK2);
+        let progress = self.home.resume().map_or(0, |e| e.status.progress).min(10000);
+        let pct_text = format!("{}%", progress / 100);
+        let pct_w = cx.text.width(&pct_text, pct_style).ceil() as i32 + 2;
+        let pct_gap = t.mm(2.0);
+        let progress_top = cover.bottom() + m.cover_bot_gap;
+        let bar_cy = progress_top + m.progress_h / 2;
+        let bar = Rect::new(prog_x, bar_cy - bar_h / 2, (prog_w - pct_w - pct_gap).max(1), bar_h);
+        cx.fill(bar, LINE);
+        cx.fill(Rect { w: (bar.w as i64 * progress as i64 / 10000) as i32, ..bar }, INK);
+        cx.line(
+            &pct_text,
+            pct_style,
+            Rect::new(prog_x + prog_w - pct_w, progress_top, pct_w, m.progress_h),
+            HAlign::Right,
+        );
     }
     /// Home's message, the notice in its spot and the bottom cards.
     pub(super) fn draw_home_footer(&mut self, cx: &mut DrawCx) {
@@ -397,6 +499,63 @@ impl HomeMessage {
 
 pub(super) fn continue_cover_rect(r: Rect) -> Rect {
     Rect::new(r.x, r.y, r.h * 2 / 3, r.h)
+}
+
+pub(super) fn continue_cover_fit(rect: Rect) -> Fit {
+    if crate::library::covers::needs_hero(rect.w.max(1) as u32, rect.h.max(1) as u32) { Fit::Hero } else { Fit::Cover }
+}
+
+/// Shared vertical rhythm for the portrait solo Continue reading showcase,
+/// keeping `refresh_home` and `draw_continue_stacked` in lockstep.
+struct StackedMetrics {
+    pad_x: i32,
+    pad_y: i32,
+    section_h: i32,
+    title_gap: i32,
+    title_style: TextStyle,
+    lh: i32,
+    author_gap: i32,
+    author_h: i32,
+    author_style: TextStyle,
+    cover_top_gap: i32,
+    cover_bot_gap: i32,
+    progress_h: i32,
+    header_reserve: i32,
+    chrome_h: i32,
+}
+impl StackedMetrics {
+    fn for_theme(t: &Theme, narrow: bool) -> Self {
+        let pad_x = t.mm(if narrow { 2.0 } else { 3.0 });
+        let pad_y = t.mm(if narrow { 1.2 } else { 1.5 });
+        let section_h = t.mm(2.6);
+        let title_gap = t.mm(0.8);
+        let title_style = if narrow { t.title } else { TextStyle::new(t.pt(14.4), Weight::SemiBold, Family::Serif) };
+        let lh = title_style.line_height().round() as i32;
+        let author_gap = t.mm(0.6);
+        let author_h = t.mm(3.6);
+        let author_style = if narrow { t.small.gray(INK2) } else { t.body.gray(INK2) };
+        let cover_top_gap = t.mm(if narrow { 2.6 } else { 3.2 });
+        let cover_bot_gap = t.mm(if narrow { 2.6 } else { 3.2 });
+        let progress_h = t.mm(3.6);
+        let header_reserve = pad_y + section_h + title_gap + 2 * lh + author_gap + author_h + cover_top_gap;
+        let chrome_h = header_reserve + cover_bot_gap + progress_h + pad_y;
+        Self {
+            pad_x,
+            pad_y,
+            section_h,
+            title_gap,
+            title_style,
+            lh,
+            author_gap,
+            author_h,
+            author_style,
+            cover_top_gap,
+            cover_bot_gap,
+            progress_h,
+            header_reserve,
+            chrome_h,
+        }
+    }
 }
 
 /// Home's Recent books row and shelf fill each column flush with the margins

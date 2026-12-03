@@ -18,6 +18,11 @@ pub(super) enum Fit {
     /// The whole cover, filling the slot: the tile thumbnail of that size once
     /// the library worker has made it, until then a larger one scaled down.
     Cover,
+    /// Full-resolution cover for Home's Continue reading card when its slot
+    /// exceeds the `288 × 432` library thumbnail: loads the cached hero PNG
+    /// when present, otherwise scales the library thumbnail while the worker
+    /// extracts the hero in the background.
+    Hero,
     /// A Stack's cover behind the one in front, shifted up and right by this
     /// many pixels: only the strips along its top and right show, sampled
     /// from the small thumbnail.
@@ -113,6 +118,9 @@ impl CachedCover {
 pub(super) struct Entry {
     pub cover: CachedCover,
     used: u64,
+    /// False only for a `Fit::Hero` entry still backed by the upscaled library
+    /// thumbnail while the full-resolution hero is rendered.
+    exact: bool,
 }
 
 #[derive(Default)]
@@ -120,7 +128,7 @@ struct PrefetchShared {
     stop: bool,
     generation: u64,
     queue: VecDeque<CoverSpec>,
-    ready: Vec<(ThumbnailKey, CachedCover)>,
+    ready: Vec<(ThumbnailKey, CachedCover, bool)>,
     in_flight: Option<ThumbnailKey>,
 }
 
@@ -165,11 +173,11 @@ impl Prefetcher {
                         let decoded = decode_cover(&store, &spec.key, spec.w, spec.h, spec.fit);
                         let mut s = shared.0.lock().unwrap();
                         s.in_flight = None;
-                        if let Ok(cover) = decoded
+                        if let Ok((cover, exact)) = decoded
                             && !s.stop
                             && s.generation == generation
                         {
-                            s.ready.push((key, cover));
+                            s.ready.push((key, cover, exact));
                         }
                         shared.1.notify_all();
                     }
@@ -192,7 +200,7 @@ impl Prefetcher {
         self.shared.1.notify_all();
     }
 
-    fn drain(&self) -> Vec<(ThumbnailKey, CachedCover)> {
+    fn drain(&self) -> Vec<(ThumbnailKey, CachedCover, bool)> {
         std::mem::take(&mut self.shared.0.lock().unwrap().ready)
     }
 
@@ -262,6 +270,10 @@ pub(super) struct Thumbnails {
     pub(super) failed: HashSet<(String, String)>,
     /// Book ids to send to the library worker after drawing.
     pub(super) requests: Vec<String>,
+    /// Hero covers already requested this session: `(book_id, key, w, h)`.
+    hero_requested: HashSet<(String, String, u32, u32)>,
+    /// Pending hero cover request for the library worker after drawing.
+    hero_request: Option<(String, u32, u32)>,
     /// Cover sizes drawn this session, and those not yet sent to the worker.
     sizes: HashSet<(u32, u32)>,
     /// Home's covers aren't paged through, so their sizes get no tile
@@ -304,7 +316,7 @@ impl Thumbnails {
         if self.max_bytes == 0 { Self::MAX_BYTES } else { self.max_bytes }
     }
 
-    fn insert(&mut self, key: ThumbnailKey, cover: CachedCover) {
+    fn insert(&mut self, key: ThumbnailKey, cover: CachedCover, exact: bool) {
         let added = cover.bytes();
         let limit = self.limit();
         if let Some(old) = self.images.remove(&key) {
@@ -319,15 +331,15 @@ impl Thumbnails {
         }
         self.clock += 1;
         self.bytes += added;
-        self.images.insert(key, Entry { cover, used: self.clock });
+        self.images.insert(key, Entry { cover, used: self.clock, exact });
     }
 
     /// Takes what the prefetcher has decoded since the last call.
     fn absorb_prefetched(&mut self) {
         let ready = self.prefetcher.as_ref().map_or_else(Vec::new, Prefetcher::drain);
-        for (key, cover) in ready {
+        for (key, cover, exact) in ready {
             if !self.images.contains_key(&key) {
-                self.insert(key, cover);
+                self.insert(key, cover, exact);
             }
         }
     }
@@ -343,6 +355,24 @@ impl Thumbnails {
 
     pub(super) fn repaired(&mut self, ids: &[String]) {
         self.failed.retain(|(id, _)| !ids.contains(id));
+    }
+
+    /// Evicts any upscaled fallback entries whose crisp hero PNG has finished
+    /// writing, so the next draw loads the full-resolution image.
+    pub(super) fn hero_ready(&mut self, ready: &[(String, u32, u32)]) {
+        self.absorb_prefetched();
+        for (key, w, h) in ready {
+            let cache_key = (key.clone(), *w as i32, *h as i32, Fit::Hero);
+            if let Some(old) = self.images.remove(&cache_key) {
+                self.bytes -= old.cover.bytes();
+            }
+            self.prefetching.remove(&cache_key);
+        }
+    }
+
+    /// Pending high-resolution hero cover request for the library worker.
+    pub(super) fn take_hero_request(&mut self) -> Option<(String, u32, u32)> {
+        self.hero_request.take()
     }
 
     #[cfg(test)]
@@ -408,7 +438,7 @@ impl Thumbnails {
                 return None;
             }
             match decode_cover(store, key, w, h, fit) {
-                Ok(cover) => self.insert(cache_key.clone(), cover),
+                Ok((cover, exact)) => self.insert(cache_key.clone(), cover, exact),
                 Err(e) => {
                     // Missing is expected while the worker's first sweep after
                     // an update still moves thumbnails into their shards; the
@@ -427,6 +457,12 @@ impl Thumbnails {
         self.clock += 1;
         let entry = self.images.get_mut(&cache_key)?;
         entry.used = self.clock;
+        if fit == Fit::Hero && !entry.exact && covers::needs_hero(size.0, size.1) {
+            let req_key = (book.id.clone(), key.clone(), size.0, size.1);
+            if self.hero_requested.insert(req_key) {
+                self.hero_request = Some((book.id.clone(), size.0, size.1));
+            }
+        }
         Some(&entry.cover)
     }
 
@@ -440,15 +476,26 @@ impl Thumbnails {
 }
 
 /// Decodes one cover from the on-disk cache and fits it to its slot.
-pub(super) fn decode_cover(store: &Store, key: &str, w: i32, h: i32, fit: Fit) -> anyhow::Result<CachedCover> {
+/// Returns `(cover, exact)` where `exact` is false only when a `Fit::Hero`
+/// load fell back to the upscaled library thumbnail.
+pub(super) fn decode_cover(store: &Store, key: &str, w: i32, h: i32, fit: Fit) -> anyhow::Result<(CachedCover, bool)> {
     let (w, h) = (w.max(1) as u32, h.max(1) as u32);
     if let Fit::Behind(d) = fit {
-        return Ok(sample_behind_strip(&covers::load_small(store, key)?, w, h, d.max(1) as u32));
+        return Ok((sample_behind_strip(&covers::load_small(store, key)?, w, h, d.max(1) as u32), true));
+    }
+    if fit == Fit::Hero {
+        match covers::load_hero(store, key, w, h) {
+            Ok(Some(hero)) => return Ok((CachedCover::Full(hero), true)),
+            Ok(None) => {}
+            Err(e) => log::warn!("hero cover cache for {key} failed to load: {e:#}"),
+        }
+        let image = covers::load(&store.cover_path(key), store.color_mode())?;
+        return Ok((CachedCover::Full(fill(&image, w, h)), false));
     }
     if covers::tile_size((w, h))
         && let Some(tile) = covers::load_tile(store, key, w, h)?
     {
-        return Ok(CachedCover::Full(tile));
+        return Ok((CachedCover::Full(tile), true));
     }
     // Slots no larger than the small thumbnail decode it instead; a broken
     // small file is repaired like a full one.
@@ -457,7 +504,7 @@ pub(super) fn decode_cover(store: &Store, key: &str, w: i32, h: i32, fit: Fit) -
     } else {
         covers::load(&store.cover_path(key), store.color_mode())?
     };
-    Ok(CachedCover::Full(fill(&image, w, h)))
+    Ok((CachedCover::Full(fill(&image, w, h)), true))
 }
 
 /// Scales a cover with area averaging until it covers a `w` × `h` slot and

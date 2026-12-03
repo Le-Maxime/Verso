@@ -3615,8 +3615,19 @@ fn home_settings_hide_recent_books_and_reading_stats() -> anyhow::Result<()> {
         assert_eq!(books.home_view.notice_rect.x, t.margin, "{w}x{h}: notice full width");
         assert_eq!(books.home_view.notice_rect.right(), w - t.margin, "{w}x{h}");
         let cont = books.home_view.continue_rect;
+        let cover = books.home_view.continue_cover;
         assert!(cont.y >= t.top_bar && cont.bottom() < books.home_view.notice_rect.y, "{w}x{h}");
         assert!((cont.center().x - w / 2).abs() <= 1, "{w}x{h}: solo Continue centered horizontally");
+        if h > w {
+            assert!(books.home_view.continue_stacked, "{w}x{h}: portrait solo stacks vertically");
+            assert!((cover.center().x - w / 2).abs() <= 1, "{w}x{h}: stacked cover centered");
+            assert!(cover.y > cont.y && cover.bottom() < cont.bottom(), "{w}x{h}: room above and below cover");
+        } else {
+            assert!(!books.home_view.continue_stacked, "{w}x{h}: landscape solo stays side-by-side");
+            assert_eq!(cover, continue_cover_rect(cont), "{w}x{h}");
+        }
+        let expected_fit = if covers::needs_hero(cover.w as u32, cover.h as u32) { Fit::Hero } else { Fit::Cover };
+        assert_eq!(books.home_covers(&t)[0].fit, expected_fit, "{w}x{h}");
         // Tapping where the stats card would be does nothing.
         let old_stats = Point::new(w - t.margin - lib.w / 4, lib.center().y);
         with_cx(&t, screen, |cx| {
@@ -3656,6 +3667,59 @@ fn home_settings_hide_recent_books_and_reading_stats() -> anyhow::Result<()> {
     assert!(!books.home_view.stats_card.is_empty());
     assert_eq!(books.home_view.stats_subtitle, "15 min today");
     assert!(!books.books.is_empty(), "Start reading returns when Recent books is turned back on");
+
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn home_hero_cover_falls_back_then_upgrades_when_ready() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("home-hero-upgrade")?;
+    store.update_settings(|s| (s.home_recent_books, s.home_reading_stats) = (false, false))?;
+    let mut index = store.library();
+    let book = &mut index.books[0];
+    book.cover = Cover::Ready(book.id.clone());
+    let key = book.id.clone();
+    store.save_library(&index)?;
+    store.save_book(
+        &key,
+        &BookState {
+            position: crate::document::Position("p1".into()),
+            progress: 2500,
+            last_opened: 10,
+            ..Default::default()
+        },
+    )?;
+    store.rebuild_home_summary(&index)?;
+    image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([100]))
+        .save(crate::library::covers::in_shard(store.cover_path(&key)))?;
+
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books =
+        Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+    let cover = books.home_view.continue_cover;
+    assert!(covers::needs_hero(cover.w as u32, cover.h as u32));
+
+    // First draw: hero PNG absent -> falls back to the 288x432 thumbnail and requests the hero once.
+    let (_, mut text, mut icons) = renderers(1, 1);
+    let mut canvas = crate::gfx::Canvas::new(screen.w as u32, screen.h as u32);
+    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    let (cw, ch) = (cover.w as u32, cover.h as u32);
+    let cache_key = (key.clone(), cover.w, cover.h, Fit::Hero);
+    assert_eq!(books.thumbnails.images[&cache_key].cover.sample_pixel(cw / 2, ch / 2), 100);
+    // Second draw before hero finishes does not duplicate the request.
+    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    assert!(books.thumbnails.take_hero_request().is_none());
+
+    // Once the worker writes the hero PNG and notifies, the fallback entry is evicted and replaced.
+    std::fs::create_dir_all(store.hero_cover_dir())?;
+    image::GrayImage::from_pixel(cw, ch, image::Luma([220])).save(store.hero_cover_path(&key, cw, ch))?;
+    books.thumbnails.hero_ready(&[(key.clone(), cw, ch)]);
+    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    assert_eq!(books.thumbnails.images[&cache_key].cover.sample_pixel(cw / 2, ch / 2), 220);
+    assert!(books.thumbnails.take_hero_request().is_none());
 
     drop(books);
     std::fs::remove_dir_all(root)?;

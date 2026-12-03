@@ -629,6 +629,15 @@ impl Store {
     pub fn tile_sizes_path(&self) -> PathBuf {
         self.covers_dir().join("sizes.json")
     }
+    /// Full-resolution covers kept for Home's Continue reading card (at most
+    /// one book at a time, separate from `covers/` shards).
+    pub fn hero_cover_dir(&self) -> PathBuf {
+        self.root.join("home-covers")
+    }
+    /// A high-resolution cover for Home's Continue reading slot at `width × height`.
+    pub fn hero_cover_path(&self, key: &str, width: u32, height: u32) -> PathBuf {
+        self.hero_cover_dir().join(format!("{key}-{width}x{height}.png"))
+    }
     pub fn annotation_dir(&self) -> PathBuf {
         self.root.join("annotations")
     }

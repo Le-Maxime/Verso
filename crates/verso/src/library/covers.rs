@@ -18,6 +18,10 @@ pub const SMALL_WIDTH: u32 = WIDTH / 2;
 pub const SMALL_HEIGHT: u32 = HEIGHT / 2;
 const VERSION: u8 = 1;
 const CACHE_LIMIT: u64 = 1024 * 1024;
+const HERO_CACHE_LIMIT: u64 = 4 * 1024 * 1024;
+/// Hero covers kept for the active Continue reading book (e.g. portrait and
+/// landscape). Switching books drops the previous book's files.
+const HERO_KEEP: usize = 2;
 /// Tile thumbnails kept per book: the browsing grid cover sizes the library
 /// drew most recently. Portrait uses three (All books, books in a folder and
 /// the folder preview's front cover), landscape three others; each costs
@@ -120,18 +124,26 @@ fn limits(width: u32, height: u32, alloc: u64) -> image::Limits {
     limits.max_alloc = Some(alloc);
     limits
 }
-fn read_cache(path: &Path) -> Result<Vec<u8>> {
+fn read_cache_limited(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?.take(CACHE_LIMIT + 1).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 <= CACHE_LIMIT, "cover cache too large");
+    std::fs::File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= limit, "cover cache too large");
     Ok(bytes)
+}
+fn read_cache(path: &Path) -> Result<Vec<u8>> {
+    read_cache_limited(path, CACHE_LIMIT)
 }
 fn decode(bytes: Vec<u8>, width: u32, height: u32, color: ColorMode) -> Result<CoverImage> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Png);
-    let alloc = match color {
+    let bpp = match color {
+        ColorMode::Gray8 => 1u64,
+        ColorMode::Color32 => 4u64,
+    };
+    let min_alloc = match color {
         ColorMode::Gray8 => 2 * 1024 * 1024,
         ColorMode::Color32 => 4 * 1024 * 1024,
     };
+    let alloc = (width as u64 * height as u64 * bpp * 2).max(min_alloc);
     reader.limits(limits(width, height, alloc));
     let image = reader.decode()?;
     ensure!(image.width() == width && image.height() == height, "invalid thumbnail size");
@@ -175,6 +187,71 @@ pub fn load_tile(store: &Store, key: &str, width: u32, height: u32) -> Result<Op
 /// which decodes cheaply enough, and not the full size itself.
 pub fn tile_size(size: (u32, u32)) -> bool {
     (size.0 > SMALL_WIDTH || size.1 > SMALL_HEIGHT) && size != (WIDTH, HEIGHT) && size.0 <= 4096 && size.1 <= 4096
+}
+/// Whether a Continue reading slot exceeds the standard `288 × 432` thumbnail
+/// and benefits from a full-resolution hero cover.
+pub fn needs_hero(width: u32, height: u32) -> bool {
+    (width > WIDTH || height > HEIGHT) && width > 0 && height > 0 && width <= 4096 && height <= 4096
+}
+/// Loads Home's cached high-resolution hero cover for `key` at `width × height`.
+/// `Ok(None)` when absent; a corrupt file returns an error so the caller falls
+/// back to the standard thumbnail and asks the worker to regenerate it.
+pub fn load_hero(store: &Store, key: &str, width: u32, height: u32) -> Result<Option<CoverImage>> {
+    if !needs_hero(width, height) {
+        return Ok(None);
+    }
+    let color = store.color_mode();
+    match read_cache_limited(&store.hero_cover_path(key, width, height), HERO_CACHE_LIMIT) {
+        Err(e) if is_not_found(&e) => Ok(None),
+        result => result.and_then(|bytes| decode(bytes, width, height, color)).map(Some),
+    }
+}
+/// Extracts and caches a high-resolution hero cover for `book` at `width × height`,
+/// using the same `sleep_cover` framing as the library thumbnail so upgrading
+/// sharpens in place without shifting. Drops stale hero files from earlier books
+/// and keeps at most [`HERO_KEEP`] sizes for the current key.
+pub fn generate_hero(book: &Book, store: &Store, width: u32, height: u32) -> Result<bool> {
+    if !needs_hero(width, height) {
+        return Ok(false);
+    }
+    let color = store.color_mode();
+    let key = key(book, color);
+    if matches!(load_hero(store, &key, width, height), Ok(Some(_))) {
+        return Ok(true);
+    }
+    let image = sleep_cover(book, width, height, 255, color)?;
+    let path = store.hero_cover_path(&key, width, height);
+    write_png(&path, &image)?;
+    prune_hero_dir(&store.hero_cover_dir(), &key, &path);
+    Ok(true)
+}
+fn prune_hero_dir(dir: &Path, key: &str, kept_path: &Path) {
+    let prefix = format!("{key}-");
+    let mut same_key = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path == kept_path {
+            continue;
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(&prefix) && name.ends_with(".png") {
+            let modified = entry.metadata().and_then(|m| m.modified()).ok();
+            same_key.push((modified, path));
+        } else if let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("removing stale hero cover {}: {e}", path.display());
+        }
+    }
+    same_key.sort_by_key(|a| std::cmp::Reverse(a.0));
+    for (_, path) in same_key.into_iter().skip(HERO_KEEP.saturating_sub(1)) {
+        if let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("removing excess hero cover {}: {e}", path.display());
+        }
+    }
 }
 /// The size an `iw × ih` image scales to so it just covers a `w × h` slot.
 pub fn fill_size(iw: u32, ih: u32, w: u32, h: u32) -> (u32, u32) {
@@ -397,6 +474,11 @@ pub fn sweep(store: &Store) {
         log::info!("covers: moved {moved} thumbnails into shards, {failed} failed");
     }
     for entry in shard_entries(store) {
+        if entry.file_name().to_str().is_some_and(|name| name.ends_with(".tmp")) {
+            remove(&entry.path());
+        }
+    }
+    for entry in std::fs::read_dir(store.hero_cover_dir()).into_iter().flatten().flatten() {
         if entry.file_name().to_str().is_some_and(|name| name.ends_with(".tmp")) {
             remove(&entry.path());
         }
@@ -1209,6 +1291,54 @@ mod tests {
         assert_eq!(load(&store.cover_path(&k), ColorMode::Gray8)?.dimensions(), (WIDTH, HEIGHT));
         let (w, h, _) = crate::document::pdf::cover(&comic.path, WIDTH, HEIGHT)?;
         assert!(w < WIDTH && h == HEIGHT, "a portrait page: {w}x{h}");
+        Ok(())
+    }
+
+    #[test]
+    fn hero_cover_generates_at_slot_size_and_prunes_older_files() -> Result<()> {
+        assert!(!needs_hero(WIDTH, HEIGHT));
+        assert!(!needs_hero(SMALL_WIDTH, SMALL_HEIGHT));
+        assert!(needs_hero(500, 750));
+
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let store = Store::at(root.join("state"));
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        std::fs::copy(fixtures.join("library2.epub"), root.join("a.epub"))?;
+        std::fs::copy(fixtures.join("library3.epub"), root.join("b.epub"))?;
+        let scanned = scan(root, &Default::default(), false, &|| false, |_| {}).unwrap().index;
+        let book_a = scanned.books.iter().find(|b| b.path.ends_with("a.epub")).unwrap().clone();
+        let book_b = scanned.books.iter().find(|b| b.path.ends_with("b.epub")).unwrap().clone();
+        let key_a = key(&book_a, ColorMode::Gray8);
+        let key_b = key(&book_b, ColorMode::Gray8);
+
+        assert!(load_hero(&store, &key_a, 500, 750)?.is_none());
+        assert!(generate_hero(&book_a, &store, 500, 750)?);
+        let hero = load_hero(&store, &key_a, 500, 750)?.expect("hero cached");
+        assert_eq!(hero.dimensions(), (500, 750));
+
+        // Second size for the same book (e.g. landscape) stays alongside the first.
+        assert!(generate_hero(&book_a, &store, 450, 675)?);
+        assert!(load_hero(&store, &key_a, 500, 750)?.is_some());
+        assert!(load_hero(&store, &key_a, 450, 675)?.is_some());
+
+        // A third size for the same book trims the directory back to HERO_KEEP.
+        assert!(generate_hero(&book_a, &store, 600, 900)?);
+        let count_a = std::fs::read_dir(store.hero_cover_dir())?.count();
+        assert_eq!(count_a, HERO_KEEP);
+
+        // Switching to a different Continue reading book drops the previous book's hero files.
+        assert!(generate_hero(&book_b, &store, 500, 750)?);
+        assert!(load_hero(&store, &key_a, 600, 900)?.is_none());
+        assert!(load_hero(&store, &key_b, 500, 750)?.is_some());
+        assert_eq!(std::fs::read_dir(store.hero_cover_dir())?.count(), 1);
+
+        // Startup sweep removes leftover temp files in home-covers/.
+        let tmp = store.hero_cover_dir().join("interrupted.tmp");
+        std::fs::write(&tmp, b"partial")?;
+        sweep(&store);
+        assert!(!tmp.exists());
+        assert!(load_hero(&store, &key_b, 500, 750)?.is_some());
         Ok(())
     }
 }
