@@ -3435,6 +3435,51 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
 }
 
 #[test]
+fn a_style_picked_in_the_details_is_saved_remembered_and_used_by_the_next_highlight() {
+    use crate::annotations::{Color, Style};
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("highlight-style");
+    let book = crate::library::selection_tests::book(1);
+    r.annotations.service =
+        Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
+    r.annotations.ready = true;
+    let range = crate::document::TextRange { start: Position("/a".into()), end: Position("/b".into()) };
+    r.annotations.collection.add(crate::annotations::Annotation {
+        version: 1,
+        kind: crate::annotations::Kind::Highlight,
+        style: Style::Highlight,
+        color: Color::Blue,
+        id: "h".into(),
+        book: "book".into(),
+        fingerprint: String::new(),
+        range: range.clone(),
+        quotation: "words".into(),
+        created: String::new(),
+        chapter: String::new(),
+        note: None,
+        provenance: None,
+    });
+    let _: Vec<_> = commands.try_iter().collect();
+    test_cx(&theme, |cx| r.annotation_event(annotations::Event::Style(0, Style::Underline, Color::Blue), cx));
+    assert_eq!(r.annotations.collection.records[0].style, Style::Underline);
+    assert!(r.annotations.pending && commands.try_iter().any(|c| matches!(c, Command::Resolve { .. })));
+    let mark = r.store.settings().highlight;
+    assert_eq!((mark.style, mark.color), (Style::Underline, Color::Yellow), "only what was picked");
+    r.selection.selected = Some(crate::document::Selection {
+        text: "new".into(),
+        range,
+        rects: vec![],
+        start_page: 0,
+        start_visible: true,
+        end_visible: true,
+    });
+    let next = r.draft().unwrap();
+    assert_eq!((next.style, next.color), (Style::Underline, Color::Yellow));
+    r.annotations.service = None;
+    let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
+}
+
+#[test]
 fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
     let theme = Theme::for_dpi(150);
     let (mut r, _) = test_reader("reader-ticks");

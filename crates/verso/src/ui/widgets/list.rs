@@ -50,6 +50,8 @@ pub struct Row {
     pub lead: Lead,
     /// A small picture before the label (not tappable), on the label's line.
     pub icon: Option<Icon>,
+    /// A highlight colour's sample after the icon.
+    pub swatch: Option<crate::gfx::Tint>,
     /// Grayer text for a row that is still tappable (unlike `enabled`).
     pub dim: bool,
     pub enabled: bool,
@@ -76,6 +78,7 @@ impl Row {
             accessory: Accessory::None,
             lead: Lead::None,
             icon: None,
+            swatch: None,
             dim: false,
             enabled: true,
             dot: false,
@@ -392,6 +395,12 @@ impl List {
             if let Some(icon) = row.icon {
                 cx.icon(icon, Rect::new(left, label_line.y, t.icon_small, label_line.h), t.icon_small, fg);
                 let shift = t.icon_small + t.mm(2.0);
+                text = Rect::new(text.x + shift, text.y, text.w - shift, text.h);
+            }
+            if let Some(tint) = row.swatch {
+                let side = t.icon_small / 2;
+                cx.swatch(Rect::new(text.x, label_line.center().y - side / 2, side, side), tint, fg);
+                let shift = side + t.mm(2.0);
                 text = Rect::new(text.x + shift, text.y, text.w - shift, text.h);
             }
             let label = match &row.sub {

@@ -50,6 +50,13 @@ impl<'a> DrawCx<'a> {
         self.canvas.fill_rect(rect, gray);
     }
 
+    /// A highlight colour's square sample: its fill (as the page shows it,
+    /// light or dark) inside an `outline` that keeps pale fills visible.
+    pub fn swatch(&mut self, rect: Rect, tint: crate::gfx::Tint, outline: u8) {
+        self.canvas.fill_rect_color(rect, tint.shades(self.canvas.is_dark()).0);
+        self.canvas.stroke_rounded_rect(rect, 0.0, self.theme.hairline.max(1) as f32, outline);
+    }
+
     /// Elevation fill for floating cards (`SHADOW` on light paper, muted
     /// charcoal on dark paper so rounded cards don't grow a bright halo).
     pub fn shadow_gray(&self) -> u8 {

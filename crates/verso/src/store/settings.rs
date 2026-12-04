@@ -134,6 +134,9 @@ pub struct Settings {
     /// Read forgivingly (`read_keyboard_layouts`).
     #[serde(deserialize_with = "read_keyboard_layouts")]
     pub keyboard_layouts: Vec<KeyboardLayout>,
+    /// What Highlight saves with. Only picking in a highlight's details
+    /// changes it.
+    pub highlight: crate::annotations::Mark,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -185,6 +188,7 @@ impl Default for Settings {
             stats_group_by_book: false,
             confirm_exit: false,
             keyboard_layouts: vec![KeyboardLayout::En],
+            highlight: Default::default(),
         }
     }
 }

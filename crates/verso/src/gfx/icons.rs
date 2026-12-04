@@ -51,6 +51,10 @@ pub enum Icon {
     Expand,
     Collapse,
     Highlighter,
+    /// The highlight styles (Lucide `underline` and `strikethrough`); a
+    /// fill is `Highlighter`.
+    Underline,
+    Strikethrough,
     Extend,
     Bookmark,
     BookmarkFilled,
@@ -78,7 +82,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 52] = [
+    pub const ALL: [Icon; 54] = [
         Icon::ArrowLeft,
         Icon::ChevronLeft,
         Icon::ChevronRight,
@@ -118,6 +122,8 @@ impl Icon {
         Icon::Expand,
         Icon::Collapse,
         Icon::Highlighter,
+        Icon::Underline,
+        Icon::Strikethrough,
         Icon::Extend,
         Icon::Bookmark,
         Icon::BookmarkFilled,
@@ -174,6 +180,8 @@ impl Icon {
             Icon::Expand => include_str!("../../../../assets/icons/maximize-2.svg"),
             Icon::Collapse => include_str!("../../../../assets/icons/minimize-2.svg"),
             Icon::Highlighter => include_str!("../../../../assets/icons/highlighter.svg"),
+            Icon::Underline => include_str!("../../../../assets/icons/underline.svg"),
+            Icon::Strikethrough => include_str!("../../../../assets/icons/strikethrough.svg"),
             Icon::Extend => include_str!("../../../../assets/icons/move-horizontal.svg"),
             Icon::Bookmark => include_str!("../../../../assets/icons/bookmark.svg"),
             Icon::BookmarkFilled => include_str!("../../../../assets/icons/bookmark-filled.svg"),

@@ -1576,6 +1576,7 @@ impl Reader {
             ids,
             here,
             &self.store.settings().keyboard_layouts,
+            self.store.color_mode() == crate::gfx::ColorMode::Color32,
         )));
         cx.redraw();
     }
@@ -1587,11 +1588,12 @@ impl Reader {
         let id = crate::annotations::digest(
             format!("{}:{}:{}", service.book.annotation_id, created, s.range.start.0).as_bytes(),
         );
+        let mark = self.store.settings().highlight;
         Some(crate::annotations::Annotation {
             version: 1,
             kind: crate::annotations::Kind::Highlight,
-            style: Default::default(),
-            color: Default::default(),
+            style: mark.style,
+            color: mark.color,
             id,
             book: service.book.annotation_id.clone(),
             fingerprint: service.book.fingerprint.clone(),
@@ -1707,6 +1709,33 @@ impl Reader {
                 }
                 Err(message) => cx.toast(message, None),
             },
+            Event::Style(i, style, color) => {
+                let before = self.annotations.collection.records.get(i).map(|a| (a.style, a.color));
+                match self.annotations.set_style(i, style, color, self.cache.generation, &self.worker) {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        // Remembered for the next Highlight: what was picked,
+                        // keeping the other half of the choice.
+                        let (old_style, old_color) = before.unwrap_or_default();
+                        let saved = self.store.update_settings(|s| {
+                            if style != old_style {
+                                s.highlight.style = style;
+                            }
+                            if color != old_color {
+                                s.highlight.color = color;
+                            }
+                        });
+                        if let Err(e) = saved {
+                            log::error!("saving the highlight style: {e:#}");
+                            cx.toast("Couldn’t remember the highlight style", None);
+                        }
+                        if let Overlay::Highlights(view) = &mut self.overlay {
+                            view.refresh_keep(&self.annotations, &self.page_map, cx.theme);
+                        }
+                    }
+                    Err(message) => cx.toast(message, None),
+                }
+            }
             Event::Export => {
                 let (title, author) = self.export_names();
                 self.annotations.export(title, author, self.pages, &self.page_map);

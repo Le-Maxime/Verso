@@ -70,6 +70,7 @@ pub enum Style {
     Strikethrough,
 }
 impl Style {
+    pub const ALL: [Style; 3] = [Self::Highlight, Self::Underline, Self::Strikethrough];
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -105,6 +106,7 @@ pub enum Color {
     Green,
 }
 impl Color {
+    pub const ALL: [Color; 5] = [Self::Yellow, Self::Orange, Self::Blue, Self::Pink, Self::Green];
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -128,6 +130,14 @@ impl Color {
             Self::Green => gfx::GREEN,
         }
     }
+}
+/// The style and colour a new highlight saves with: the last of each picked
+/// in a highlight's details (`Settings::highlight`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mark {
+    pub style: Style,
+    pub color: Color,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Provenance {
@@ -230,6 +240,13 @@ impl Annotation {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
         let id = digest(format!("{}:{nanos}:{note:?}", self.id).as_bytes());
         Self { id, note, ..self.clone() }
+    }
+    /// The same passage in another style and colour: a new record, like
+    /// `with_note`.
+    pub fn with_style(&self, style: Style, color: Color) -> Self {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let id = digest(format!("{}:{nanos}:{style:?}:{color:?}", self.id).as_bytes());
+        Self { id, style, color, ..self.clone() }
     }
 }
 

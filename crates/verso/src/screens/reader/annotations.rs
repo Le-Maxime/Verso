@@ -1,5 +1,5 @@
 use crate::{
-    annotations::{Annotation, Collection, Kind, NOTE_LIMIT, export::Export, import::Preview, worker},
+    annotations::{Annotation, Collection, Color, Kind, NOTE_LIMIT, Style, export::Export, import::Preview, worker},
     document::{
         Opening, PageMap,
         thread::{Command, OpeningRequest, Reply, Resolved, Worker},
@@ -13,8 +13,8 @@ use crate::{
         theme::{INK2, PAPER, Theme},
         widget::DrawCx,
         widgets::{
-            Button, ButtonKind, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, Segmented, TextArea, TextField,
-            TopBar,
+            Button, ButtonKind, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, Segment, Segmented, TextArea,
+            TextField, TopBar,
         },
     },
 };
@@ -302,6 +302,45 @@ impl State {
         let (id, new) = (old.id.clone(), old.with_note(note));
         self.collection.replace(&id, new);
         self.save();
+        Ok(true)
+    }
+    /// Gives highlight `index` a new style and colour and starts saving. The
+    /// edit is a new record in the same place (like `set_note`), but it
+    /// changes what pages paint, so a fresh resolution starts and the book
+    /// thread renders the highlight's pages again. Ok(false): unchanged.
+    pub fn set_style(
+        &mut self,
+        index: usize,
+        style: Style,
+        color: Color,
+        generation: u64,
+        worker: &Worker,
+    ) -> Result<bool, &'static str> {
+        self.set_style_with(index, style, color, generation, &mut |c| worker.send(c))
+    }
+    fn set_style_with(
+        &mut self,
+        index: usize,
+        style: Style,
+        color: Color,
+        generation: u64,
+        send: &mut dyn FnMut(Command),
+    ) -> Result<bool, &'static str> {
+        if !self.can_save() {
+            return Err(NOT_READY);
+        }
+        let Some(old) = self.collection.records.get(index).filter(|a| a.kind == Kind::Highlight) else {
+            return Err("This highlight is no longer here.");
+        };
+        if (old.style, old.color) == (style, color) {
+            return Ok(false);
+        }
+        let (id, new) = (old.id.clone(), old.with_style(style, color));
+        self.collection.replace(&id, new);
+        self.save();
+        // The picked button is the confirmation; failures still show.
+        self.quiet = true;
+        self.resolve_with(generation, send);
         Ok(true)
     }
     /// Removes saved entry `index` and starts saving. A page bookmark leaves
@@ -626,6 +665,8 @@ pub(super) enum Event {
     /// Save the editor's note (raw text; blank means no note).
     SaveNote(NoteTarget, String),
     DeleteNote(usize),
+    /// Restyle highlight `.0`: what the details sheet now shows picked.
+    Style(usize, Style, Color),
     Export,
 }
 /// What the note editor writes to.
@@ -681,6 +722,14 @@ fn import_summary(c: &ImportCounts) -> String {
     text.push_str("One-way import. KOReader files stay untouched.");
     text
 }
+/// A highlight style's icon, in the Notes list and the details' style row.
+fn style_icon(style: Style) -> Icon {
+    match style {
+        Style::Highlight => Icon::Highlighter,
+        Style::Underline => Icon::Underline,
+        Style::Strikethrough => Icon::Strikethrough,
+    }
+}
 /// The Notes list's filter segments, in order.
 const FILTERS: [&str; 3] = ["All", "Highlights", "Bookmarks"];
 pub(super) struct View {
@@ -689,6 +738,13 @@ pub(super) struct View {
     pager: Pager,
     /// All · Highlights · Bookmarks; hidden for a tapped overlap subset.
     filter: Segmented,
+    /// Colour screens: one chip per colour below the filter, hidden with it.
+    chips: Option<Segmented>,
+    /// The picked chip: only highlights of this colour are listed.
+    chip: Option<Color>,
+    /// A highlight's details: its style, and (colour screens) its colour.
+    styles: Segmented,
+    colors: Option<Segmented>,
     ids: Vec<usize>,
     /// True when opened for a tapped overlap subset rather than the full list.
     subset: bool,
@@ -711,13 +767,17 @@ pub(super) struct View {
     list_rect: Rect,
     /// The page shown when the list opened: the list starts near it.
     here: Option<usize>,
+    /// A bookmark's details text; a highlight's ends above its style rows.
     detail_body: Rect,
+    highlight_body: Rect,
     detail_pages: Vec<String>,
     preview_path: Option<PathBuf>,
 }
 impl View {
     /// The Notes list, or (`ids`) just the highlights under a tap. It opens
-    /// on the pager page holding the entry nearest page `here`.
+    /// on the pager page holding the entry nearest page `here`. A `color`
+    /// screen also picks and filters by colour.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         t: &Theme,
         screen: Rect,
@@ -726,6 +786,7 @@ impl View {
         ids: Option<Vec<usize>>,
         here: Option<usize>,
         layouts: &[KeyboardLayout],
+        color: bool,
     ) -> Self {
         let mut top = TopBar::new("Notes", true);
         top.place(screen, t);
@@ -762,8 +823,25 @@ impl View {
             y - import.rect().bottom() - t.mm(5.0),
         );
         let detail_body = Rect { h: note_y - body.y - t.mm(2.0), ..body };
+        let row = |y| Rect::new(t.margin, y, body.w, t.target);
+        let icons = Style::ALL.iter().map(|&s| Segment::Icon(style_icon(s))).collect();
+        let mut styles = Segmented::new(icons, 0);
+        styles.place(row(note_y - t.target - gap));
+        let swatches = || Color::ALL.iter().map(|c| Segment::Swatch(c.tint())).collect();
+        let colors = color.then(|| {
+            let mut colors = Segmented::new(swatches(), 0);
+            colors.place(row(styles.rect().y - t.target - gap));
+            colors
+        });
+        let rows_top = colors.as_ref().unwrap_or(&styles).rect().y;
+        let highlight_body = Rect { h: rows_top - body.y - t.mm(2.0), ..body };
         let mut filter = Segmented::texts(&FILTERS, 0);
-        filter.place(Rect::new(t.margin, body.y, body.w, t.target));
+        filter.place(row(body.y));
+        let chips = color.then(|| {
+            let mut chips = Segmented::new(swatches(), Color::ALL.len());
+            chips.place(row(filter.rect().bottom() + t.mm(2.0)));
+            chips
+        });
         let mut field = TextField::new("KOReader metadata path");
         field.place(Rect::new(t.margin, body.y, body.w, t.target));
         if let Some(w) = &state.service {
@@ -797,9 +875,14 @@ impl View {
             list_rect: Rect::default(),
             here,
             detail_body,
+            highlight_body,
             detail_pages: vec![],
             preview_path: None,
             filter,
+            chips,
+            chip: None,
+            styles,
+            colors,
         };
         v.place_list(t);
         v.refresh(state, page_map, ids, t);
@@ -810,7 +893,8 @@ impl View {
     /// subset, which has none), leaving room for the export status line,
     /// whose path can wrap once.
     fn place_list(&mut self, t: &Theme) {
-        let top = if self.subset { self.body.y } else { self.filter.rect().bottom() + t.mm(3.0) };
+        let above = self.chips.as_ref().unwrap_or(&self.filter).rect();
+        let top = if self.subset { self.body.y } else { above.bottom() + t.mm(3.0) };
         let bottom = self.pager.rect().y - 2 * t.small.line_height() as i32 - t.mm(2.0);
         self.list_rect = Rect::new(self.body.x, top, self.body.w, bottom - top);
     }
@@ -835,6 +919,10 @@ impl View {
         self.place_list(t);
         self.mode = Mode::List;
         self.refresh(state, page_map, None, t);
+    }
+    /// The details text's area: a highlight's ends above its style rows.
+    fn detail_body(&self, kind: Kind) -> Rect {
+        if kind == Kind::Highlight { self.highlight_body } else { self.detail_body }
     }
     pub fn detail(&mut self, index: usize) {
         self.mode = Mode::Detail(index);
@@ -882,6 +970,7 @@ impl View {
                 .ordered()
                 .into_iter()
                 .filter(|&i| kind.is_none_or(|k| records.get(i).is_some_and(|a| a.kind == k)))
+                .filter(|&i| self.chip.is_none_or(|c| records.get(i).is_some_and(|a| a.color == c)))
                 .collect()
         });
         let pages = state.pages();
@@ -910,10 +999,14 @@ impl View {
                         sub.push(format!("Note: {}", one_line(note)));
                     }
                     let (icon, label) = match a.kind {
-                        Kind::Highlight => (Icon::Highlighter, one_line(&a.quotation)),
+                        Kind::Highlight => (style_icon(a.style), one_line(&a.quotation)),
                         Kind::Bookmark => (Icon::BookmarkFilled, bookmark_label(&a.quotation)),
                     };
-                    Row::new(label).sub(sub.join(" · ")).icon(icon)
+                    let mut row = Row::new(label).sub(sub.join(" · ")).icon(icon);
+                    if a.kind == Kind::Highlight && self.colors.is_some() {
+                        row.swatch = Some(a.color.tint());
+                    }
+                    row
                 })
             })
             .collect();
@@ -953,18 +1046,24 @@ impl View {
                 self.export.draw(cx);
                 if !self.subset {
                     self.filter.draw(cx);
+                    if let Some(chips) = &mut self.chips {
+                        chips.selected =
+                            self.chip.and_then(|c| Color::ALL.iter().position(|&x| x == c)).unwrap_or(Color::ALL.len());
+                        chips.draw(cx);
+                    }
                 }
                 self.list.page = self.pager.page;
                 self.list.draw(cx);
                 self.pager.draw(cx);
                 if self.ids.is_empty() {
-                    let empty = match self.filter.selected {
-                        1 => "No highlights yet",
-                        2 => "No bookmarks yet",
-                        _ => "No highlights or bookmarks yet",
+                    let empty = match (self.chip, self.filter.selected) {
+                        (Some(c), _) => format!("No {} highlights", c.name().to_lowercase()),
+                        (None, 1) => "No highlights yet".into(),
+                        (None, 2) => "No bookmarks yet".into(),
+                        _ => "No highlights or bookmarks yet".into(),
                     };
                     cx.paragraph(
-                        state.load_error.as_deref().unwrap_or(if state.ready { empty } else { "Loading notes…" }),
+                        state.load_error.as_deref().unwrap_or(if state.ready { &empty } else { "Loading notes…" }),
                         t.body,
                         self.list_rect,
                         HAlign::Left,
@@ -1007,11 +1106,27 @@ impl View {
                             a.note.as_ref().map(|_| "\n\nNote\n").unwrap_or(""),
                             a.note.as_deref().unwrap_or("")
                         );
-                        self.detail_pages = cx.text.pages(&text, t.body, self.detail_body.w, self.detail_body.h);
+                        let body = self.detail_body(a.kind);
+                        self.detail_pages = cx.text.pages(&text, t.body, body.w, body.h);
                     }
                     self.pager.set(self.pager.page, self.detail_pages.len());
                     if let Some(text) = self.detail_pages.get(self.pager.page) {
-                        cx.paragraph(text, t.body, self.detail_body, HAlign::Left);
+                        cx.paragraph(text, t.body, self.detail_body(a.kind), HAlign::Left);
+                    }
+                    if a.kind == Kind::Highlight {
+                        let style = Style::ALL.iter().position(|&s| s == a.style).unwrap_or(0);
+                        let color = Color::ALL.iter().position(|&c| c == a.color).unwrap_or(0);
+                        for (row, selected) in [(Some(&mut self.styles), style), (self.colors.as_mut(), color)] {
+                            let Some(row) = row else { continue };
+                            row.selected = selected;
+                            // Like notes, nothing saves while loading or saving.
+                            row.disabled = if state.can_save() {
+                                vec![]
+                            } else {
+                                (0..row.items.len()).filter(|&i| i != selected).collect()
+                            };
+                            row.draw(cx);
+                        }
                     }
                     self.primary.label =
                         if a.kind == Kind::Bookmark { "Jump to page" } else { "Jump to passage" }.into();
@@ -1178,6 +1293,22 @@ impl View {
                     return Some(Event::Export);
                 }
                 if !self.subset && self.filter.on_gesture(g).is_some() {
+                    // A colour chip lists highlights: any other kind clears it.
+                    if self.filter.selected != 1 {
+                        self.chip = None;
+                    }
+                    self.refresh(state, page_map, None, t);
+                    self.show_here(state);
+                    return None;
+                }
+                if let Some(chips) = self.chips.as_mut().filter(|_| !self.subset)
+                    && let Some(i) = chips.tapped(g)
+                {
+                    let picked = Color::ALL[i];
+                    self.chip = (self.chip != Some(picked)).then_some(picked);
+                    if self.chip.is_some() {
+                        self.filter.selected = 1;
+                    }
                     self.refresh(state, page_map, None, t);
                     self.show_here(state);
                     return None;
@@ -1205,6 +1336,21 @@ impl View {
                 let noted = state.collection.records.get(i).is_some_and(|a| a.note.is_some());
                 if noted && self.delete_note.on_gesture(g) {
                     return Some(Event::DeleteNote(i));
+                }
+                if let Some(a) =
+                    state.collection.records.get(i).filter(|a| a.kind == Kind::Highlight && state.can_save())
+                {
+                    // As drawn: tapping the current choice changes nothing.
+                    self.styles.selected = Style::ALL.iter().position(|&s| s == a.style).unwrap_or(0);
+                    if let Some(row) = &mut self.colors {
+                        row.selected = Color::ALL.iter().position(|&c| c == a.color).unwrap_or(0);
+                    }
+                    if let Some(s) = self.styles.on_gesture(g) {
+                        return Some(Event::Style(i, Style::ALL[s], a.color));
+                    }
+                    if let Some(c) = self.colors.as_mut().and_then(|row| row.on_gesture(g)) {
+                        return Some(Event::Style(i, a.style, Color::ALL[c]));
+                    }
                 }
             }
             Mode::Import => {
@@ -1710,7 +1856,7 @@ mod tests {
         let empty_map = PageMap::default();
         for (w, h) in [(1072, 1448), (1448, 1072), (1272, 1696), (1696, 1272)] {
             let screen = Rect::new(0, 0, w, h);
-            let mut view = View::new(&t, screen, &state, &empty_map, None, None, &[]);
+            let mut view = View::new(&t, screen, &state, &empty_map, None, None, &[], false);
             view.detail(0);
             view.edit_note(NoteTarget::Existing(0), &state, &t);
             let mut canvas = Canvas::new(w as u32, h as u32);
@@ -1724,7 +1870,7 @@ mod tests {
             assert!(view.save_note.rect().h >= t.target, "{w}x{h}");
         }
         // The flow, once.
-        let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None, &[]);
+        let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None, &[], false);
         view.detail(0);
         view.edit_note(NoteTarget::Existing(0), &state, &t);
         assert!(view.editing_note() && view.keyboard.visible);
@@ -1751,7 +1897,7 @@ mod tests {
         for (w, h, dpi) in [(600, 800, 167), (800, 600, 167), (1072, 1448, 300), (1696, 1272, 300)] {
             let t = Theme::for_dpi(dpi);
             let screen = Rect::new(0, 0, w, h);
-            let mut view = View::new(&t, screen, &state, &empty_map, None, Some(6), &[]);
+            let mut view = View::new(&t, screen, &state, &empty_map, None, Some(6), &[], false);
             assert_eq!(view.ids, vec![0, 1, 3, 4, 2], "{w}x{h}: reading order, both kinds");
             assert!(view.import.rect().bottom() < view.filter.rect().y, "{w}x{h}");
             assert!(view.filter.rect().bottom() < view.list_rect.y, "{w}x{h}");
@@ -1764,13 +1910,13 @@ mod tests {
             let mut canvas = Canvas::new(w as u32, h as u32);
             view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, &empty_map);
             assert_eq!(
-                View::new(&t, screen, &state, &empty_map, None, Some(0), &[]).pager.page,
+                View::new(&t, screen, &state, &empty_map, None, Some(0), &[], false).pager.page,
                 0,
                 "before every entry"
             );
         }
         let t = Theme::for_dpi(300);
-        let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None, &[]);
+        let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None, &[], false);
         let rows = &view.list.rows;
         assert_eq!((rows[0].icon, rows[1].icon), (Some(Icon::Highlighter), Some(Icon::BookmarkFilled)));
         assert_eq!(rows[0].label, "Quote h0");
@@ -1779,11 +1925,11 @@ mod tests {
         // Publisher page map appends `(book <label>)`; synthetic map does not.
         let pub_map =
             PageMap { publisher: true, entries: vec![crate::document::PageMapEntry { label: "12".into(), page: 4 }] };
-        let pub_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &pub_map, None, None, &[]);
+        let pub_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &pub_map, None, None, &[], false);
         assert_eq!(pub_view.list.rows[0].sub.as_deref(), Some("Chapter · p. 3"), "before first marker");
         assert_eq!(pub_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 5 (book 12)"));
         let synth_map = PageMap { publisher: false, ..pub_map };
-        let synth_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &synth_map, None, None, &[]);
+        let synth_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &synth_map, None, None, &[], false);
         assert_eq!(synth_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 5"));
         // The filter, from its segments' taps.
         let tap = |view: &mut View, segment: usize| {
@@ -1799,7 +1945,8 @@ mod tests {
         tap(&mut view, 0);
         assert_eq!(view.ids.len(), 5);
         // A tapped overlap subset has no filter; removing returns to the full list.
-        let mut subset = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, Some(vec![2]), None, &[]);
+        let mut subset =
+            View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, Some(vec![2]), None, &[], false);
         assert_eq!(subset.list_rect.y, subset.body.y, "no room kept for a filter");
         subset.after_remove(&state, &empty_map, &t);
         assert_eq!((subset.ids.len(), subset.list_rect.y > subset.filter.rect().bottom()), (5, true));
@@ -1808,9 +1955,121 @@ mod tests {
         state.collection.records[1].quotation.clear();
         state.resolved.retain(|e| e.index != 3);
         state.resolved.push(Resolved { index: 3, page: None, last: 0 });
-        let view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None, &[]);
+        let view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None, &[], false);
         assert_eq!(view.list.rows[1].label, "A page without text");
         assert_eq!(view.list.rows[4].sub.as_deref(), Some("Chapter · Unresolved"));
+    }
+    /// Taps segment `k` of a row of `n`.
+    fn tap_segment(view: &mut View, row: Rect, k: usize, n: usize, state: &State) -> Option<Event> {
+        let t = Theme::for_dpi(300);
+        let p = crate::geom::Point::new(row.x + row.w * (2 * k as i32 + 1) / (2 * n as i32), row.center().y);
+        view.gesture(&Gesture::Down(p), state, &PageMap::default(), &t);
+        view.gesture(&Gesture::Tap(p), state, &PageMap::default(), &t)
+    }
+    #[test]
+    fn restyling_a_highlight_swaps_its_record_quietly_and_resolves_again() {
+        let mut state = ready(&["first", "second"]);
+        let mut sent = vec![];
+        assert_eq!(state.set_style_with(1, Style::Underline, Color::Blue, 1, &mut |c| sent.push(c)), Ok(true));
+        let restyled = state.collection.records[1].clone();
+        assert_ne!(restyled.id, "second", "record files are immutable");
+        assert_eq!(
+            (restyled.style, restyled.color, restyled.quotation.as_str()),
+            (Style::Underline, Color::Blue, "Quote second")
+        );
+        assert_eq!(state.collection.manifest.records, ["first", restyled.id.as_str()]);
+        assert!(state.pending && state.quiet, "saved without a message");
+        assert!(matches!(sent.pop(), Some(Command::Resolve { preview: false, .. })), "pages paint it again");
+        assert_eq!(
+            state.set_style_with(0, Style::Strikethrough, Color::Yellow, 1, &mut |c| sent.push(c)),
+            Err(NOT_READY)
+        );
+        state.pending = false;
+        assert_eq!(state.set_style_with(1, Style::Underline, Color::Blue, 1, &mut |c| sent.push(c)), Ok(false));
+        state.collection.records[0].kind = Kind::Bookmark;
+        assert!(state.set_style_with(0, Style::Underline, Color::Blue, 1, &mut |c| sent.push(c)).is_err());
+        assert!(sent.is_empty() && !state.pending);
+    }
+    #[test]
+    fn the_details_sheet_picks_a_style_and_on_colour_screens_a_colour_but_not_for_bookmarks() {
+        use crate::gfx::{Canvas, ColorMode, IconRenderer, TextRenderer};
+        let state = with_bookmarks();
+        let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
+        for (w, h, dpi, color) in [
+            (600, 800, 167, false),
+            (800, 600, 167, false),
+            (1072, 1448, 300, false),
+            (1264, 1680, 300, true),
+            (1680, 1264, 300, true),
+        ] {
+            let t = Theme::for_dpi(dpi);
+            let mut view = View::new(&t, Rect::new(0, 0, w, h), &state, &PageMap::default(), None, None, &[], color);
+            assert_eq!(view.colors.is_some(), color, "{w}x{h}: a colour row only on colour screens");
+            let rows_top = view.colors.as_ref().unwrap_or(&view.styles).rect().y;
+            assert!(view.highlight_body.bottom() < rows_top, "{w}x{h}");
+            assert!(view.styles.rect().bottom() < view.edit_note.rect().y, "{w}x{h}");
+            assert!(view.highlight_body.h >= 3 * t.body.line_height() as i32, "{w}x{h}: room for the passage");
+            view.detail(0);
+            let mode = if color { ColorMode::Color32 } else { ColorMode::Gray8 };
+            let mut canvas = Canvas::with_mode(w as u32, h as u32, mode);
+            view.draw(
+                &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()),
+                &state,
+                &PageMap::default(),
+            );
+        }
+        let t = Theme::for_dpi(300);
+        let mut view = View::new(&t, Rect::new(0, 0, 1264, 1680), &state, &PageMap::default(), None, None, &[], true);
+        view.detail(0);
+        let (styles, colors) = (view.styles.rect(), view.colors.as_ref().unwrap().rect());
+        assert!(tap_segment(&mut view, styles, 0, 3, &state).is_none(), "the current style");
+        assert!(matches!(
+            tap_segment(&mut view, styles, 1, 3, &state),
+            Some(Event::Style(0, Style::Underline, Color::Yellow))
+        ));
+        assert!(matches!(
+            tap_segment(&mut view, colors, 2, 5, &state),
+            Some(Event::Style(0, Style::Highlight, Color::Blue))
+        ));
+        let mut saving = with_bookmarks();
+        saving.pending = true;
+        assert!(tap_segment(&mut view, styles, 1, 3, &saving).is_none(), "nothing saves while saving");
+        view.detail(1);
+        assert!(tap_segment(&mut view, styles, 1, 3, &state).is_none(), "a bookmark has no style");
+        assert!(tap_segment(&mut view, colors, 2, 5, &state).is_none());
+        assert!(view.detail_body(Kind::Bookmark).h > view.detail_body(Kind::Highlight).h, "its text uses the room");
+    }
+    #[test]
+    fn colour_chips_list_one_colours_highlights_in_reading_order() {
+        let mut state = with_bookmarks();
+        let mut h2 = entry("h2", None);
+        (h2.style, h2.color) = (Style::Underline, Color::Blue);
+        state.collection.add(h2);
+        state.collection.records[2].color = Color::Blue;
+        state.resolved.insert(0, Resolved { index: 5, page: Some(1), last: 1 });
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1264, 1680);
+        let gray = View::new(&t, screen, &state, &PageMap::default(), None, None, &[], false);
+        assert!(gray.chips.is_none() && gray.colors.is_none(), "gray screens pick and filter no colour");
+        assert!(gray.list.rows.iter().all(|r| r.swatch.is_none()));
+        let mut view = View::new(&t, screen, &state, &PageMap::default(), None, None, &[], true);
+        let chips = view.chips.as_ref().unwrap().rect();
+        assert!(view.filter.rect().bottom() < chips.y && chips.bottom() < view.list_rect.y);
+        assert_eq!(view.list.rows[0].icon, Some(Icon::Underline));
+        assert_eq!(view.list.rows[0].swatch, Some(Color::Blue.tint()));
+        assert_eq!(view.list.rows[2].swatch, None, "bookmarks have no colour");
+        let blue = 2;
+        tap_segment(&mut view, chips, blue, 5, &state);
+        assert_eq!((view.ids.clone(), view.filter.selected), (vec![5, 2], 1), "reading order; Highlights picked");
+        tap_segment(&mut view, chips, blue, 5, &state);
+        assert_eq!((view.ids.clone(), view.chip), (vec![5, 0, 2], None), "a second tap clears it");
+        tap_segment(&mut view, chips, 0, 5, &state);
+        assert_eq!(view.ids, vec![0]);
+        let filter = view.filter.rect();
+        tap_segment(&mut view, filter, 2, 3, &state);
+        assert_eq!((view.ids.clone(), view.chip), (vec![1, 3, 4], None), "Bookmarks clears the chip");
+        let subset = View::new(&t, screen, &state, &PageMap::default(), Some(vec![2]), None, &[], true);
+        assert_eq!(subset.list_rect.y, subset.body.y, "a tapped overlap has no filter or chips");
     }
     #[test]
     fn removing_a_bookmark_from_the_list_keeps_the_resolution_and_a_highlight_starts_one() {
@@ -1840,7 +2099,7 @@ mod tests {
         let screen = Rect::new(0, 0, 1072, 1448);
         let mut state = State::default();
         let empty_map = PageMap::default();
-        let mut full = View::new(&t, screen, &state, &empty_map, None, None, &[]);
+        let mut full = View::new(&t, screen, &state, &empty_map, None, None, &[], false);
         assert!(full.ids.is_empty(), "empty while loading");
 
         let mut loaded = Collection::default();
@@ -1852,7 +2111,7 @@ mod tests {
         assert_eq!(full.ids, vec![0, 1], "full list populates once the collection loads");
         assert_eq!(full.list.rows.len(), 2);
 
-        let mut subset = View::new(&t, screen, &state, &empty_map, Some(vec![1]), None, &[]);
+        let mut subset = View::new(&t, screen, &state, &empty_map, Some(vec![1]), None, &[], false);
         subset.refresh_keep(&state, &empty_map, &t);
         assert_eq!(subset.ids, vec![1], "overlap subset stays narrowed across refreshes");
     }

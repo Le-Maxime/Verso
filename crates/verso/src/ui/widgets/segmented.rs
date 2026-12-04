@@ -22,6 +22,8 @@ pub enum Segment {
     Icon(Icon),
     /// Draws its own picture in the segment, in the given gray.
     Glyph(fn(&mut DrawCx, Rect, u8)),
+    /// A highlight colour's sample (`DrawCx::swatch`).
+    Swatch(crate::gfx::Tint),
 }
 
 pub struct Segmented {
@@ -71,6 +73,22 @@ impl Segmented {
                     self.selected = i;
                     return Some(i);
                 }
+            }
+            Gesture::Move(_) | Gesture::Swipe { .. } | Gesture::Cancel(_) => self.down_on = None,
+            Gesture::LongPress(_) => {}
+        }
+        None
+    }
+
+    /// Returns the segment a tap lands on, the selected one included,
+    /// without selecting it: for choices that a second tap clears (pass
+    /// `items.len()` as `selected` for none).
+    pub fn tapped(&mut self, g: &Gesture) -> Option<usize> {
+        match *g {
+            Gesture::Down(p) => self.down_on = self.segment_at(p),
+            Gesture::Tap(p) | Gesture::End(p) => {
+                let (start, end) = (self.down_on.take(), self.segment_at(p));
+                return start.filter(|&i| Some(i) == end);
             }
             Gesture::Move(_) | Gesture::Swipe { .. } | Gesture::Cancel(_) => self.down_on = None,
             Gesture::LongPress(_) => {}
@@ -134,6 +152,11 @@ impl Segmented {
                 Segment::Text(s) => cx.line(s, style.gray(fg), seg.inset_xy(pad, 0), HAlign::Center),
                 Segment::Icon(icon) => cx.icon(*icon, *seg, t.icon_small, fg),
                 Segment::Glyph(draw) => draw(cx, *seg, fg),
+                Segment::Swatch(tint) => {
+                    let side = t.icon_small * 3 / 4;
+                    let c = seg.center();
+                    cx.swatch(Rect::new(c.x - side / 2, c.y - side / 2, side, side), *tint, fg);
+                }
             }
             if self.dot == Some(i) && !selected {
                 let r = t.mm(0.8) as f32;
