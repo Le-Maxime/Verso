@@ -3,6 +3,11 @@
 //! whether the framebuffer still holds what Verso drew, and then what that
 //! touch refreshed. "Overwritten" means something else drew over Verso;
 //! "intact" while the screen looked wrong points at the refresh or the panel.
+//!
+//! The launch frame is also guarded: Amazon's UI can draw over it in the
+//! moments after the launcher pauses it (a settled library launch on a
+//! Scribe 2, 0.2.3). Nothing tells Verso when, so for a few seconds the
+//! framebuffer is checked often and drawn again if it was overwritten.
 
 use std::time::{Duration, Instant};
 
@@ -11,6 +16,10 @@ use crate::platform::{TouchPhase, Update};
 
 /// After the frame, and past the wake cleanup's repaint.
 const CHECK_AFTER: Duration = Duration::from_secs(2);
+/// How long after the launch frame Amazon's UI may still draw over it, and
+/// how often to look.
+const GUARD_FOR: Duration = Duration::from_secs(5);
+const GUARD_EVERY: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy)]
 enum Touch {
@@ -31,18 +40,29 @@ pub struct FrameWatch {
     /// When the frame was sent; `None` until then.
     shown: Option<Instant>,
     check_due: Option<Instant>,
+    /// Whether to guard the next frame; when the guard looks next.
+    guard: bool,
+    guard_due: Option<Instant>,
     touch: Touch,
 }
 
 impl FrameWatch {
-    /// Watches for the first frame.
+    /// Watches for the first frame, and guards it where others can draw.
     pub fn new(timed: bool) -> Self {
-        Self { timed, after: "launch", shown: None, check_due: None, touch: Touch::Waiting }
+        Self {
+            timed,
+            after: "launch",
+            shown: None,
+            check_due: None,
+            guard: timed,
+            guard_due: None,
+            touch: Touch::Waiting,
+        }
     }
 
     /// Going to sleep: nothing to watch until the next wake.
     pub fn sleep(&mut self) {
-        (self.shown, self.check_due, self.touch) = (None, None, Touch::Done);
+        (self.shown, self.check_due, self.guard_due, self.touch) = (None, None, None, Touch::Done);
     }
 
     /// Watches for the first frame after a wake.
@@ -54,6 +74,7 @@ impl FrameWatch {
         if self.shown.is_none() && matches!(self.touch, Touch::Waiting) {
             self.shown = Some(now);
             self.check_due = self.timed.then(|| now + CHECK_AFTER);
+            self.guard_due = std::mem::take(&mut self.guard).then(|| now + GUARD_EVERY);
         }
         if let Touch::Counting { refreshes, largest, .. } = &mut self.touch {
             *refreshes += updates.len();
@@ -66,7 +87,17 @@ impl FrameWatch {
     }
 
     pub fn deadline(&self) -> Option<Instant> {
-        self.check_due
+        [self.check_due, self.guard_due].into_iter().flatten().min()
+    }
+
+    /// Whether to look now if the guarded frame was overwritten: what to
+    /// call it in the log.
+    pub fn take_guard_due(&mut self, now: Instant) -> Option<String> {
+        let shown = self.shown?;
+        self.guard_due.take_if(|due| now >= *due)?;
+        let next = now + GUARD_EVERY;
+        self.guard_due = (next <= shown + GUARD_FOR).then_some(next);
+        Some(format!("frame check {:.1} s after the {} frame", (now - shown).as_secs_f32(), self.after))
     }
 
     /// When the timed check is due, once: what to call the frame in the log.
@@ -120,10 +151,10 @@ mod tests {
         assert_eq!(watch.deadline(), None);
         watch.presented(&[update(100, 100)], at(100));
         watch.presented(&[update(10, 10)], at(1000));
-        assert_eq!(watch.deadline(), Some(at(2100)));
+        assert_eq!(watch.deadline(), Some(at(200)), "the launch guard looks first");
         assert_eq!(watch.take_due(at(2000)), None);
         assert_eq!(watch.take_due(at(2100)).as_deref(), Some("frame check 2.0 s after the launch frame"));
-        assert_eq!((watch.take_due(at(2200)), watch.deadline()), (None, None));
+        assert_eq!(watch.take_due(at(2200)), None);
 
         let first = watch.touch(TouchPhase::Down, at(3600));
         assert_eq!(first.as_deref(), Some("first touch 3.5 s after the launch frame"));
@@ -149,5 +180,30 @@ mod tests {
         assert!(watch.take_due(at(8100)).is_some());
 
         assert_eq!(FrameWatch::new(false).deadline(), None);
+    }
+
+    #[test]
+    fn guards_only_the_launch_frame() {
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        let update = [Update { rect: Rect::new(0, 0, 100, 100), mode: RefreshMode::Full }];
+        let mut watch = FrameWatch::new(true);
+        assert_eq!(watch.take_guard_due(at(0)), None, "the launch frame isn't out yet");
+        watch.presented(&update, at(0));
+        assert_eq!(watch.deadline(), Some(at(100)));
+        assert_eq!(watch.take_guard_due(at(50)), None);
+        assert!(watch.take_guard_due(at(100)).is_some());
+        // The repaint it asks for doesn't start the window over.
+        watch.presented(&update, at(120));
+        let looks = (101..20_000).filter(|&ms| watch.take_guard_due(at(ms)).is_some()).count();
+        assert_eq!(looks, 49, "every 0.1 s until 5 s after the frame");
+        watch.sleep();
+        watch.wake();
+        watch.presented(&update, at(30_000));
+        assert_eq!(watch.take_guard_due(at(31_000)), None, "wakes aren't guarded");
+
+        let mut unshared = FrameWatch::new(false);
+        unshared.presented(&update, at(0));
+        assert_eq!((unshared.take_guard_due(at(100)), unshared.deadline()), (None, None), "nothing else draws");
     }
 }

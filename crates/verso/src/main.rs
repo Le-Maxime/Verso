@@ -530,6 +530,14 @@ fn run() -> Result<i32> {
             log::info!("{line}");
         }
         // The canvas is as last presented until the next `app.frame()`.
+        if let Some(what) = watch.take_guard_due(Instant::now())
+            && let Some(check) = platform.check_frame(app.canvas())
+            && check.changed > 0
+        {
+            log::info!("{what}: {check}; drawing it again");
+            app.refresh_all(RefreshMode::Ui);
+            continue;
+        }
         if let Some(what) = watch.take_due(Instant::now())
             && let Some(check) = platform.check_frame(app.canvas())
         {

@@ -181,7 +181,9 @@ against the previous frame in **16×16 tiles**:
   non-blocking flashes never stall same-frame chrome updates.
 - **Frame check (`frame_watch.rs`):** after the launch and wake frames the log
   says whether the framebuffer still holds Verso's frame (2 s later on the
-  Kindle, and at the first touch).
+  Kindle, and at the first touch). For 5 s after the launch frame it also
+  looks every 0.1 s and draws the whole screen again (`Ui`) if Amazon's UI
+  drew over it.
 - **Image viewer (`screens/reader/image_viewer.rs`):** `Page.image_rects`
   indexes rendered `<img>`/`<svg>` boxes; long-pressing an eligible image
   (`≥ 8 mm` on either side) requests `Command::Image`, which decodes once onto
