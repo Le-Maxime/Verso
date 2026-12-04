@@ -1,0 +1,20 @@
+A new update to Verso 0.2.0 Beta.
+
+## New
+- Highlights can now be a shaded Highlight, an Underline or a Strikethrough.
+  Tap a highlight and pick a style in its details.
+- On a colour Kindle, such as the Kindle Colorsoft, highlights can also be
+  yellow, orange, blue, pink or green, and the Notes screen can show only the
+  highlights of one colour.
+- Long-press Highlight in the floating bar or on the dictionary card to pick a
+  style and colour as you highlight. Verso remembers your last choice, and
+  Settings → Reading → Highlights sets it too.
+- Highlights imported from KOReader keep their style and colour, and the export
+  names any style other than a yellow shaded highlight. Import again to bring in
+  the styles of highlights you imported before.
+- Changing text settings with Aa now previews them on the book's own page in a
+  fraction of a second. Page numbers in the bars come back once Verso finishes
+  the layout after you close the sheet.
+- If you go back to an older version, its books show underlines,
+  strikethroughs and coloured highlights as plain highlights, and a book with
+  such a highlight can't save new notes until you update again.
