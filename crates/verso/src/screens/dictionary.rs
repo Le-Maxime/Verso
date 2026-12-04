@@ -1,16 +1,19 @@
 //! Lookup is an overlay over the unchanged cached book page: a card with
 //! three tabs. This file holds the card and its Dictionary tab; `tabs.rs`
 //! holds the online ones (`wikipedia.rs` and `translate.rs`), `pickers.rs`
-//! what they choose with, `picker.rs` the dictionary picker and
-//! `passage_bar.rs` the bar beside a passage.
+//! what they choose with, `picker.rs` the dictionary picker,
+//! `passage_bar.rs` the bar beside a passage and `style_picker.rs` the
+//! highlight style picker both open on a long-press on Highlight.
 mod passage_bar;
 mod picker;
 mod pickers;
+mod style_picker;
 mod tabs;
 mod translate;
 mod wikipedia;
 
 pub use passage_bar::{SelectionAction, SelectionActions};
+pub use style_picker::style_icon;
 pub use tabs::{Languages, Tab, Tabs};
 
 use crate::{
@@ -41,6 +44,7 @@ use crate::{
 use picker::{DictionaryPicker, PickerEvent};
 use pickers::{Chooser, Chosen, DropDown};
 use std::rc::Rc;
+use style_picker::{Picked, StylePicker};
 use tabs::{Replies, too_long};
 use verso_update::check::Module;
 use wikipedia::Wikipedia;
@@ -178,6 +182,10 @@ pub enum LookupEvent {
     Close,
     /// The action strip's book-selection actions.
     Highlight,
+    /// Highlight was long-pressed: open the style picker (`pick_style`).
+    PickStyle,
+    /// Save the highlight with what was picked.
+    HighlightAs(crate::annotations::Mark),
     Note,
     /// Search the book for the submitted query.
     Search(String),
@@ -346,6 +354,8 @@ pub struct Lookup {
     manage: Button,
     /// Highlight, Note, Search, Extend.
     actions: [Button; 4],
+    /// In the action strip's place after a long-press on Highlight.
+    style_picker: Option<StylePicker>,
     returning: bool,
     catalog: Vec<Dictionary>,
     sources: Vec<Source>,
@@ -455,6 +465,7 @@ impl Lookup {
             search: Button::new("Look up", ButtonKind::Primary),
             manage: Button::new("Manage dictionaries", ButtonKind::Secondary),
             actions: [action("Highlight"), action("Note"), action("Search"), action("Extend")],
+            style_picker: None,
             returning: false,
             catalog: Vec::new(),
             sources: Vec::new(),
@@ -559,6 +570,16 @@ impl Lookup {
     #[cfg(test)]
     pub(crate) fn action_point(&self, index: usize) -> crate::geom::Point {
         self.actions[index].rect().center()
+    }
+    /// Shows the style picker in the action strip's place, `mark`
+    /// selected; `color` screens also pick a colour.
+    pub fn pick_style(&mut self, t: &Theme, mark: crate::annotations::Mark, color: bool) {
+        self.style_picker = Some(StylePicker::new(mark, color));
+        self.place(t);
+    }
+    #[cfg(test)]
+    pub(crate) fn style_picker(&self) -> Option<&StylePicker> {
+        self.style_picker.as_ref()
     }
     fn landscape(&self) -> bool {
         self.screen.w > self.screen.h
@@ -756,6 +777,9 @@ impl Lookup {
             bottom = bottom.min(self.keyboard.rect().y - t.mm(2.0));
         }
         self.actions_divider = None;
+        if !self.actions_shown() {
+            self.style_picker = None;
+        }
         if self.actions_shown() {
             // One row, or two in a side panel too narrow for "Highlight".
             let gap = t.mm(if landscape { 1.2 } else { 1.7 });
@@ -766,6 +790,9 @@ impl Lookup {
             for (i, b) in self.actions.iter_mut().enumerate() {
                 let (col, row) = (i as i32 % cols, i as i32 / cols);
                 b.place(Rect::new(strip.x + col * (w + gap), strip.y + row * (h + gap), w, h), t);
+            }
+            if let Some(picker) = &mut self.style_picker {
+                picker.place(t, strip);
             }
             let line = strip.y - t.mm(1.4) - t.hairline;
             self.actions_divider = Some(line);
@@ -1441,6 +1468,15 @@ impl Lookup {
             }
             return None;
         }
+        // The style picker keeps every touch until a choice or one outside.
+        if let Some(picker) = &mut self.style_picker {
+            let picked = picker.on_gesture(g)?;
+            self.style_picker = None;
+            return match picked {
+                Picked::Mark(mark) => Some(LookupEvent::HighlightAs(mark)),
+                Picked::Close => None,
+            };
+        }
         if self.sheet.on_gesture(g) || self.close.on_gesture(g) {
             return Some(LookupEvent::Close);
         }
@@ -1552,8 +1588,10 @@ impl Lookup {
             }
         }
         let [highlight, note, search, extend] = &mut self.actions;
-        if highlight.on_gesture(g) {
-            return Some(LookupEvent::Highlight);
+        match highlight.on_gesture_or_hold(g) {
+            Some(PressEvent::LongPress) => return Some(LookupEvent::PickStyle),
+            Some(_) => return Some(LookupEvent::Highlight),
+            None => {}
         }
         if note.on_gesture(g) {
             return Some(LookupEvent::Note);
@@ -1876,8 +1914,12 @@ impl Lookup {
         rule(cx, self.divider, self.body_full);
         if let Some(y) = self.actions_divider {
             rule(cx, y, self.body_full);
-            for b in &self.actions {
-                b.draw(cx);
+            if let Some(picker) = &self.style_picker {
+                picker.draw(cx);
+            } else {
+                for b in &self.actions {
+                    b.draw(cx);
+                }
             }
         }
         if self.manage_shown() {

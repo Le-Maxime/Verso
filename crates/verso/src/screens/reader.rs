@@ -1581,14 +1581,13 @@ impl Reader {
         cx.redraw();
     }
     /// A new record for the current selection (not yet added or saved).
-    fn draft(&self) -> Option<crate::annotations::Annotation> {
+    fn draft(&self, mark: crate::annotations::Mark) -> Option<crate::annotations::Annotation> {
         let s = self.selection.selected.clone()?;
         let service = self.annotations.service.as_ref()?;
         let created = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos().to_string();
         let id = crate::annotations::digest(
             format!("{}:{}:{}", service.book.annotation_id, created, s.range.start.0).as_bytes(),
         );
-        let mark = self.store.settings().highlight;
         Some(crate::annotations::Annotation {
             version: 1,
             kind: crate::annotations::Kind::Highlight,
@@ -1605,15 +1604,23 @@ impl Reader {
             provenance: None,
         })
     }
-    fn save_highlight(&mut self, cx: &mut EventCx) {
+    /// Saves the selection as a highlight with the remembered style and
+    /// colour, or with `picked` in the style picker, which is remembered.
+    fn save_highlight(&mut self, picked: Option<crate::annotations::Mark>, cx: &mut EventCx) {
         if !self.annotations.can_save() || self.selection.busy() {
             cx.toast(annotations::NOT_READY, None);
             return;
         }
-        let Some(a) = self.draft() else { return };
+        let Some(a) = self.draft(picked.unwrap_or(self.store.settings().highlight)) else { return };
         if let Err(message) = self.annotations.add(a) {
             cx.toast(message, None);
             return;
+        }
+        if let Some(mark) = picked
+            && let Err(e) = self.store.update_settings(|s| s.highlight = mark)
+        {
+            log::error!("saving the highlight style: {e:#}");
+            cx.toast("Couldn’t remember the highlight style", None);
         }
         self.annotations.resolve(self.cache.generation, &self.worker);
         self.selection.clear();
@@ -1628,7 +1635,7 @@ impl Reader {
             cx.toast(annotations::NOT_READY, None);
             return;
         }
-        let Some(a) = self.draft() else { return };
+        let Some(a) = self.draft(self.store.settings().highlight) else { return };
         self.open_highlights(None, cx);
         if let Overlay::Highlights(view) = &mut self.overlay {
             view.edit_note(annotations::NoteTarget::New(Box::new(a)), &self.annotations, cx.theme);
@@ -2308,6 +2315,11 @@ impl Reader {
                         }
                         return Action::None;
                     }
+                    if let LookupEvent::PickStyle = event {
+                        let color = self.store.color_mode() == crate::gfx::ColorMode::Color32;
+                        lookup.pick_style(cx.theme, self.store.settings().highlight, color);
+                        return Action::None;
+                    }
                     if let LookupEvent::Manage(set) = &event {
                         return Action::Push(Box::new(crate::screens::dictionaries::Dictionaries::new(
                             cx.theme,
@@ -2319,7 +2331,8 @@ impl Reader {
                     }
                     match event {
                         // Each opens its own screen or closes the card on success.
-                        LookupEvent::Highlight => self.save_highlight(cx),
+                        LookupEvent::Highlight => self.save_highlight(None, cx),
+                        LookupEvent::HighlightAs(mark) => self.save_highlight(Some(mark), cx),
                         LookupEvent::Note => self.note_selection(cx),
                         LookupEvent::Search(query) => self.open_search(Some(&query), cx),
                         LookupEvent::Extend => {
@@ -2351,7 +2364,12 @@ impl Reader {
                     cx.redraw();
                 }
                 match event {
-                    Some(SelectionAction::Highlight) => self.save_highlight(cx),
+                    Some(SelectionAction::Highlight) => self.save_highlight(None, cx),
+                    Some(SelectionAction::PickStyle) => {
+                        let color = self.store.color_mode() == crate::gfx::ColorMode::Color32;
+                        actions.pick_style(cx.theme, self.store.settings().highlight, color);
+                    }
+                    Some(SelectionAction::HighlightAs(mark)) => self.save_highlight(Some(mark), cx),
                     Some(SelectionAction::Note) => self.note_selection(cx),
                     Some(SelectionAction::Extend) => {
                         self.selection.extend();

@@ -1,6 +1,11 @@
-//! The floating bar beside a selected passage.
-use super::tabs::too_long;
+//! The floating bar beside a selected passage. A long-press on Highlight
+//! turns its cells into the style picker until a choice or a touch outside.
+use super::{
+    style_picker::{Picked, StylePicker},
+    tabs::too_long,
+};
 use crate::{
+    annotations::Mark,
     geom::Rect,
     gfx::{HAlign, Icon, Weight},
     platform::RefreshMode,
@@ -19,6 +24,10 @@ pub enum SelectionAction {
     Translate,
     Search,
     Highlight,
+    /// Highlight was long-pressed: open the style picker (`pick_style`).
+    PickStyle,
+    /// Save the highlight with what was picked.
+    HighlightAs(Mark),
     Note,
     Extend,
 }
@@ -47,6 +56,8 @@ pub struct SelectionActions {
     press: Press,
     /// A touch started outside the card.
     outside: bool,
+    /// In place of the cells after a long-press on Highlight.
+    picker: Option<StylePicker>,
 }
 impl SelectionActions {
     /// Below `selection` (the passage's bounding box) if there's room,
@@ -75,11 +86,22 @@ impl SelectionActions {
             let w = if i + 1 == CELLS { inner.right() - x } else { cell_w };
             Rect::new(x, inner.y, w, inner.h)
         });
-        Self { rect, cells, long: too_long(text), pressed: None, press: Press::default(), outside: false }
+        Self { rect, cells, long: too_long(text), pressed: None, press: Press::default(), outside: false, picker: None }
     }
     #[cfg(test)]
     pub(crate) fn rect(&self) -> Rect {
         self.rect
+    }
+    /// Shows the style picker in the cells' place, `mark` selected; `color`
+    /// screens also pick a colour.
+    pub fn pick_style(&mut self, t: &Theme, mark: Mark, color: bool) {
+        let mut picker = StylePicker::new(mark, color);
+        picker.place(t, self.rect.inset_xy(t.border + t.mm(1.2), t.border + t.mm(0.8)));
+        self.picker = Some(picker);
+    }
+    #[cfg(test)]
+    pub(crate) fn picker(&self) -> Option<&StylePicker> {
+        self.picker.as_ref()
     }
     fn enabled(&self, i: usize) -> bool {
         !self.long || SELECTION_ACTIONS[i].2 != SelectionAction::Wikipedia
@@ -97,10 +119,20 @@ impl SelectionActions {
     fn radius(t: &Theme) -> f32 {
         t.mm(2.2) as f32
     }
-    pub fn visual_state(&self) -> Option<usize> {
-        self.pressed.filter(|_| self.press.is_down())
+    /// What shows: the pressed cell, or the style picker.
+    pub fn visual_state(&self) -> (Option<usize>, bool) {
+        (self.pressed.filter(|_| self.press.is_down()), self.picker.is_some())
     }
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<SelectionAction> {
+        if let Some(picker) = &mut self.picker {
+            return match picker.on_gesture(g)? {
+                Picked::Mark(mark) => Some(SelectionAction::HighlightAs(mark)),
+                Picked::Close => {
+                    self.picker = None;
+                    None
+                }
+            };
+        }
         if let Gesture::Down(p) = *g {
             self.outside = !self.rect.contains(p);
             self.pressed = self.cells.iter().position(|r| r.contains(p)).filter(|&i| self.enabled(i));
@@ -110,8 +142,16 @@ impl SelectionActions {
             return g.ends_touch().then_some(SelectionAction::Dismiss);
         }
         let i = self.pressed?;
+        let action = SELECTION_ACTIONS[i].2;
         let event = match self.press.on_gesture(g, self.cells[i]) {
-            Some(PressEvent::Tap | PressEvent::LongPressEnd) => Some(SELECTION_ACTIONS[i].2),
+            // While the finger is still down, like a long-press on a book;
+            // the press ends, so lifting it does nothing more.
+            Some(PressEvent::LongPress) if action == SelectionAction::Highlight => {
+                self.press = Press::default();
+                Some(SelectionAction::PickStyle)
+            }
+            // Elsewhere a long-press is a slow tap.
+            Some(PressEvent::Tap | PressEvent::LongPressEnd) => Some(action),
             _ => None,
         };
         if !self.press.is_down() {
@@ -138,6 +178,11 @@ impl SelectionActions {
         let (r, radius) = (self.rect, Self::radius(t));
         cx.canvas.fill_rounded_rect(r.moved(t.mm(1.0), t.mm(1.0)), radius, cx.shadow_gray());
         cx.canvas.fill_rounded_rect(r, radius, PAPER);
+        if let Some(picker) = &self.picker {
+            picker.draw(cx);
+            cx.canvas.stroke_rounded_rect(r, radius, t.border as f32, INK);
+            return;
+        }
         let label_style = t.caption.weight(Weight::SemiBold);
         let (icon, gap) = (t.icon_small, t.mm(0.9));
         let label_h = label_style.line_height().ceil() as i32;

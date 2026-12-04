@@ -1624,6 +1624,48 @@ fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
     tap(&mut r, Point::new(300, 700));
     assert!(matches!(r.overlay, Overlay::None));
     assert!(r.selection.selected.is_none());
+    // A long-press on Highlight opens the style picker: a tap elsewhere
+    // returns to the bar with the selection kept, and a style saves the
+    // highlight with the remembered colour and is remembered.
+    use crate::annotations::{Color, Style};
+    let book = crate::library::selection_tests::book(1);
+    r.annotations.service =
+        Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
+    r.annotations.ready = true;
+    open(&mut r);
+    let picker = |r: &Reader| match &r.overlay {
+        Overlay::SelectionActions(bar) => bar.picker().map(|p| p.style_rect(Style::Strikethrough).center()),
+        _ => panic!("no passage bar"),
+    };
+    let highlight = match &r.overlay {
+        Overlay::SelectionActions(bar) => bar.cell(SelectionAction::Highlight).center(),
+        _ => unreachable!(),
+    };
+    let hold = |r: &mut Reader| {
+        test_cx(&theme, |cx| {
+            for g in [Gesture::Down(highlight), Gesture::LongPress(highlight), Gesture::End(highlight)] {
+                r.on_gesture(g, cx);
+            }
+        })
+    };
+    hold(&mut r);
+    assert!(picker(&r).is_some());
+    let (away, mut redrawn) = (Point::new(300, 700), false);
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(away), cx);
+        r.on_gesture(Gesture::Tap(away), cx);
+        redrawn = *cx.needs_redraw;
+    });
+    assert!(picker(&r).is_none() && r.selection.selected.is_some() && redrawn, "back to the bar");
+    hold(&mut r);
+    let strikethrough = picker(&r).expect("the style picker");
+    tap(&mut r, strikethrough);
+    assert!(matches!(r.overlay, Overlay::None));
+    let saved = r.annotations.collection.records.last().unwrap();
+    assert_eq!((saved.style, saved.color), (Style::Strikethrough, Color::Yellow));
+    assert_eq!(r.store.settings().highlight.style, Style::Strikethrough);
+    r.annotations.service = None;
+    let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
 }
 
 #[test]
@@ -3475,7 +3517,7 @@ fn a_style_picked_in_the_details_is_saved_remembered_and_used_by_the_next_highli
         start_visible: true,
         end_visible: true,
     });
-    let next = r.draft().unwrap();
+    let next = r.draft(r.store.settings().highlight).unwrap();
     assert_eq!((next.style, next.color), (Style::Underline, Color::Yellow));
     r.annotations.service = None;
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());

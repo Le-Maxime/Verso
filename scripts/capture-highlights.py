@@ -77,6 +77,7 @@ def main():
     sim.run(OUT / 'landscape.png', resume, state, books, quiet=False)
     notes(passage, resume)
     styles()
+    style_picker()
     print(OUT)
 
 
@@ -205,6 +206,30 @@ def styles():
         if color:
             sim.run(OUT / f'styles-{device}-details-dark.png', [*screen.open_book(), *screen.tap(600, 583)], state,
                     books, device=device)
+
+
+def style_picker():
+    """A long-press on the passage bar's Highlight: the style picker in the
+    bar's place, with the colours on colour screens; on the colour screen a
+    tap on Green saves a green highlight in the remembered style."""
+    top, bottom, x1, x2 = 435, 435, 300, 1000
+    for device in ('pw6', 'colorsoft'):
+        screen = sim.Screen(*sim.DEVICES[device])
+        books = sim.books(OUT / 'picker-books', 'selection.epub')
+        state = sim.state(OUT / f'picker-{device}-state', books)
+        steps = [*screen.open_book(), '--hold-drag', f'{x1},{top},{x2},{bottom}',
+                 *screen.passage_highlight(top - 41, bottom + 33, hold=True)]
+        sim.run(OUT / f'picker-{device}.png', steps, state, books, device=device)
+        if device != 'colorsoft':
+            continue
+        # The colours fill the right 5/8 of the bar, inside its 1.2 mm inset.
+        y = bottom + 33 + screen.mm(4.5) + screen.mm(11.5) / 2
+        right = screen.mm(5) + min(screen.w - 2 * screen.mm(5), screen.mm(115)) - screen.mm(1.2)
+        green = right - (right - screen.mm(5)) * 5 / 8 / 5 / 2
+        sim.run(OUT / f'picker-{device}-saved.png', [*steps, *screen.tap(green, y)], state, books, device=device)
+        records = [sim.read_json(p) for p in (state / 'annotations').glob('*.json') if 'records' not in sim.read_json(p)]
+        assert [(r.get('style', 'highlight'), r.get('color')) for r in records] == [('highlight', 'green')], records
+        assert sim.read_json(state / 'settings.json')['highlight'] == {'style': 'highlight', 'color': 'green'}
 
 
 if __name__ == '__main__':

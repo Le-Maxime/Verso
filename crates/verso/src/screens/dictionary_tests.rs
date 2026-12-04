@@ -1284,6 +1284,28 @@ fn picker_and_typing_expand_temporarily_and_actions_are_direct() {
         [Some(LookupEvent::Highlight), Some(LookupEvent::Note), Some(LookupEvent::Search(q)), Some(LookupEvent::Extend)]
             if q == "boxes"
     ));
+    // A long-press on Highlight asks for the style picker, which takes the
+    // strip's place: a tap outside it brings the strip back, one in it saves.
+    let highlight = lookup.actions[0].rect().center();
+    let held = cx(&t, screen, |cx| {
+        [Gesture::Down(highlight), Gesture::LongPress(highlight), Gesture::End(highlight)]
+            .map(|g| lookup.on_gesture(&g, cx))
+    });
+    assert!(matches!(held, [None, Some(LookupEvent::PickStyle), None]));
+    let mark = crate::annotations::Mark::default();
+    lookup.pick_style(&t, mark, true);
+    let strip = lookup.actions[0].rect().union(&lookup.actions[3].rect());
+    // The strip's width; its buttons leave the rounding remainder.
+    let r = lookup.style_picker().unwrap().rect();
+    assert!(r.union(&strip) == r && r.h == strip.h && r.w - strip.w < 4, "{r:?} in place of {strip:?}");
+    let away = lookup.heading.center();
+    assert!(tap(&mut lookup, away, &t, screen).is_none());
+    assert!(lookup.style_picker().is_none());
+    lookup.pick_style(&t, mark, true);
+    let pink = lookup.style_picker().unwrap().color_rect(crate::annotations::Color::Pink).unwrap().center();
+    let saved = tap(&mut lookup, pink, &t, screen);
+    assert!(matches!(saved, Some(LookupEvent::HighlightAs(m)) if m.color == crate::annotations::Color::Pink));
+    assert!(lookup.style_picker().is_none());
     // A miss offers the query field and Manage dictionaries at once.
     {
         let p = lookup.heading.center();
@@ -1720,6 +1742,58 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
             let outside = crate::geom::Point::new(r.x + r.w / 2, if r.y > h / 2 { t.mm(2.0) } else { h - t.mm(2.0) });
             assert_eq!(bar.on_gesture(&Gesture::Down(outside)), None);
             assert_eq!(bar.on_gesture(&Gesture::Tap(outside)), Some(SelectionAction::Dismiss));
+            // A long-press is a slow tap, except on Highlight: there it asks
+            // for the style picker while the finger is still down.
+            let hold = |bar: &mut SelectionActions, p| {
+                [Gesture::Down(p), Gesture::LongPress(p), Gesture::End(p)].map(|g| bar.on_gesture(&g))
+            };
+            let note = bar.cell(SelectionAction::Note).center();
+            assert_eq!(hold(&mut bar, note), [None, None, Some(SelectionAction::Note)]);
+            let highlight = bar.cell(SelectionAction::Highlight).center();
+            assert_eq!(hold(&mut bar, highlight), [None, Some(SelectionAction::PickStyle), None]);
+            // One tap in the picker saves: a style with the remembered
+            // colour, a colour with the remembered style, the selected
+            // ones too. A touch outside brings the bar back.
+            use crate::annotations::{Color, Mark, Style};
+            let mark = Mark { style: Style::Underline, color: Color::Blue };
+            let tap = |bar: &mut SelectionActions, p| {
+                bar.on_gesture(&Gesture::Down(p));
+                bar.on_gesture(&Gesture::Tap(p))
+            };
+            for color in [false, true] {
+                bar.pick_style(&t, mark, color);
+                let picker = bar.picker().unwrap();
+                let rects: Vec<_> = Style::ALL
+                    .iter()
+                    .map(|&s| picker.style_rect(s))
+                    .chain(Color::ALL.iter().filter_map(|&c| picker.color_rect(c)))
+                    .collect();
+                assert_eq!(rects.len(), if color { 8 } else { 3 });
+                for s in &rects {
+                    assert!(s.w >= t.target && s.h >= t.target, "{w}×{h}: touch targets");
+                    assert!(s.intersect(&r) == Some(*s), "{w}×{h}: in the bar's place");
+                }
+                let mut picks = vec![
+                    (picker.style_rect(Style::Strikethrough), Mark { style: Style::Strikethrough, ..mark }),
+                    (picker.style_rect(Style::Underline), mark),
+                ];
+                if color {
+                    picks.push((picker.color_rect(Color::Green).unwrap(), Mark { color: Color::Green, ..mark }));
+                    picks.push((picker.color_rect(Color::Blue).unwrap(), mark));
+                }
+                for (segment, picked) in picks {
+                    bar.pick_style(&t, mark, color);
+                    assert_eq!(tap(&mut bar, segment.center()), Some(SelectionAction::HighlightAs(picked)));
+                }
+                // Coloured swatches never go out as black-and-white Fast.
+                let mut canvas = Canvas::new(w as u32, h as u32);
+                let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), vec![]);
+                bar.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+                assert!(hints.iter().all(|u| u.mode != crate::platform::RefreshMode::Fast));
+                assert_eq!(tap(&mut bar, outside), None);
+                assert!(bar.picker().is_none());
+                assert_eq!(tap(&mut bar, highlight), Some(SelectionAction::Highlight));
+            }
         }
         // One character more: too long for Wikipedia, so Wiki ignores taps.
         let mut bar = SelectionActions::new(&t, screen, upper, &format!("{longest}x"));

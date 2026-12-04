@@ -94,6 +94,23 @@ impl Button {
         matches!(self.press.on_gesture(g, self.hit), Some(PressEvent::Tap | PressEvent::LongPressEnd))
     }
 
+    /// `on_gesture` for a button with a second action on a long-press:
+    /// `LongPress` as soon as the finger has been held still (the press
+    /// ends there, so lifting it does nothing more), `Tap` for a tap.
+    pub fn on_gesture_or_hold(&mut self, g: &Gesture) -> Option<PressEvent> {
+        if !self.enabled {
+            self.press = Press::default();
+            return None;
+        }
+        match self.press.on_gesture(g, self.hit)? {
+            PressEvent::LongPress => {
+                self.press = Press::default();
+                Some(PressEvent::LongPress)
+            }
+            _ => Some(PressEvent::Tap),
+        }
+    }
+
     pub fn draw(&self, cx: &mut DrawCx) {
         let t = cx.theme;
         let (r, radius, border) = (self.rect, t.radius, t.border as f32);

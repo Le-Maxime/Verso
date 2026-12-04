@@ -93,13 +93,14 @@ class Screen:
         ]
         return self.tap(xs[index], y)
 
-    def passage_highlight(self, top, bottom):
+    def passage_highlight(self, top, bottom, hold=False):
         """The passage bar's Highlight cell for a selection spanning `top` to
-        `bottom`: the bar sits below it, or above when it doesn't fit."""
+        `bottom`: the bar sits below it, or above when it doesn't fit.
+        `hold` long-presses it, which opens the style picker."""
         h, clearance = self.mm(11.5), self.mm(4.5)
         y = bottom + clearance if bottom + clearance + h <= self.h - self.mm(5) else top - clearance - h
         width = min(self.w - 2 * self.mm(5), self.mm(115))
-        return self.tap(self.mm(5) + width / 14, y + h / 2)
+        return (self.long_press if hold else self.tap)(self.mm(5) + width / 14, y + h / 2)
 
     def notes_row(self, index, chips=False):
         """Row `index` (15 mm each) of the Notes list, under the filter and,

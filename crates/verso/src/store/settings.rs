@@ -134,8 +134,9 @@ pub struct Settings {
     /// Read forgivingly (`read_keyboard_layouts`).
     #[serde(deserialize_with = "read_keyboard_layouts")]
     pub keyboard_layouts: Vec<KeyboardLayout>,
-    /// What Highlight saves with: picking in a highlight's details changes
-    /// it, and so does Settings → Reading → Highlights.
+    /// What Highlight saves with: picking in a highlight's details or in the
+    /// style picker (a long-press on Highlight) changes it, and so does
+    /// Settings → Reading → Highlights.
     pub highlight: crate::annotations::Mark,
 }
 impl Default for Settings {

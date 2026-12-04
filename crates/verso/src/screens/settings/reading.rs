@@ -263,9 +263,9 @@ impl Page for HighlightsPage {
             );
         }
         let note = if rows.len() > 1 {
-            "Highlight saves new highlights in this style and colour. Picking a style or colour in a highlight’s details also changes them here."
+            "Highlight saves new highlights in this style and colour. Picking a style or colour in a highlight’s details, or by long-pressing Highlight, also changes them here."
         } else {
-            "Highlight saves new highlights in this style. Picking a style in a highlight’s details also changes it here."
+            "Highlight saves new highlights in this style. Picking a style in a highlight’s details, or by long-pressing Highlight, also changes it here."
         };
         rows.push(Row::text("highlights_note", note));
         vec![Section::new(rows)]

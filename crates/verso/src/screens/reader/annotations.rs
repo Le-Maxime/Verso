@@ -7,7 +7,7 @@ use crate::{
     geom::Rect,
     gfx::{HAlign, Icon},
     platform::TextInput,
-    screens::EventCx,
+    screens::{EventCx, dictionary::style_icon},
     ui::{
         gesture::Gesture,
         theme::{INK2, PAPER, Theme},
@@ -721,14 +721,6 @@ fn import_summary(c: &ImportCounts) -> String {
     }
     text.push_str("One-way import. KOReader files stay untouched.");
     text
-}
-/// A highlight style's icon, in the Notes list and the details' style row.
-fn style_icon(style: Style) -> Icon {
-    match style {
-        Style::Highlight => Icon::Highlighter,
-        Style::Underline => Icon::Underline,
-        Style::Strikethrough => Icon::Strikethrough,
-    }
 }
 /// The Notes list's filter segments, in order.
 const FILTERS: [&str; 3] = ["All", "Highlights", "Bookmarks"];

@@ -486,10 +486,17 @@ books reopen instantly.
   the export and on a colour Kindle.
 - **Your last choice is remembered:** **Highlight** in the floating bar and on
   the dictionary card saves with the style and colour you last picked, either
-  in a highlight's details or in **Settings → Reading → Highlights**. On a
-  Kindle without a colour screen, that page has only the style. A new
-  highlight still takes one tap. New highlights start as yellow shaded
-  highlights until you pick something else.
+  in a highlight's details, by long-pressing **Highlight** (see below) or in
+  **Settings → Reading → Highlights**. On a Kindle without a colour screen,
+  that page has only the style. A new highlight still takes one tap. New
+  highlights start as yellow shaded highlights until you pick something else.
+- **Choosing a style as you highlight:** long-press **Highlight** in the
+  floating bar or on the dictionary card to see the three styles in its place.
+  On a colour Kindle, the five colours appear beside them. Your current choice
+  is selected. Tap a style to highlight in that style with your current colour,
+  or tap a colour to highlight in that colour with your current style. Your new
+  choice is remembered for the next **Highlight**. To keep the selection
+  without highlighting, tap anywhere outside the styles.
 - **Bookmarks:** tap the top-right corner of the page, or the ribbon in the
   Reader Menu, to add or remove a bookmark.
 - **Notes screen** (Reader Menu → **Notes**): your highlights and bookmarks in
