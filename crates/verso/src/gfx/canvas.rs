@@ -92,7 +92,7 @@ pub const YELLOW: Tint = Tint {
     line_dark: Color::rgb(240, 200, 40),
 };
 pub const ORANGE: Tint = Tint {
-    fill: Color::rgb(255, 196, 130),
+    fill: Color::rgb(255, 182, 135),
     line: Color::rgb(230, 110, 0),
     fill_dark: Color::rgb(160, 85, 20),
     line_dark: Color::rgb(255, 150, 50),

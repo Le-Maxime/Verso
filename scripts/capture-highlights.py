@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Capture Phases 4 and 5 with original fixtures and isolated state; build the simulator first."""
+"""Capture highlights (saving, extending, import), notes, and highlight styles and colours, with original fixtures
+and isolated state; build the simulator first."""
 from datetime import datetime, timezone
 import json
 import re
@@ -17,7 +18,8 @@ def main():
     passage = [*opening, '--hold-drag', '200,110,500,190']
     extend = [*passage, '--tap', '1125,340']  # the passage bar's Extend
     moved = [*extend, '--tap', '490,1600', '--tap', '500,200']
-    save = [*moved, '--tap', '800,1600']
+    # Done goes back to the passage bar, below the selection; then Highlight.
+    save = [*moved, '--tap', '800,1600', '--tap', '141,367']
     scenes = {'passage': passage, 'extension': extend, 'cross-page': moved,
               'saved': save, 'cancel': [*moved, '--tap', '1100,1600'],
               'backward': [*moved, '--tap', '200,1600', '--tap', '180,110']}
@@ -74,6 +76,7 @@ def main():
     (state / 'settings.json').write_text(json.dumps(settings))
     sim.run(OUT / 'landscape.png', resume, state, books, quiet=False)
     notes(passage, resume)
+    styles()
     print(OUT)
 
 
@@ -139,6 +142,69 @@ def notes(passage, resume):
     (state / 'settings.json').write_text(json.dumps(settings))
     run('landscape-note-editor', [*resume, '--tap', '500,110', '--tap', '445,913', '--text', 'Landscape note'], state)
     run('landscape-selection-bar', [*resume, '--hold-drag', '360,270,700,350'], state)
+
+
+
+# Marks for the styles page: (top line's centre, bottom line's centre, x from,
+# x to, style, colour), on lines 74 px apart from y 65, the same on pw6 and
+# colorsoft though the words break differently. Each spans two words or more (one word opens the lookup
+# card) and starts and ends on whole words (half of a hyphenated word
+# selects the other half too). The line through
+# the centre (y 879) stays unmarked so a centre tap opens the menu.
+MARKS = [(139, 139, 100, 660, 'underline', 'yellow'), (213, 213, 100, 560, 'strikethrough', 'green'),
+         (435, 435, 300, 1000, 'highlight', 'yellow'), (583, 583, 300, 1000, 'underline', 'blue'),
+         (731, 731, 300, 1000, 'strikethrough', 'pink'), (805, 805, 300, 900, 'highlight', 'green'),
+         (1027, 1027, 400, 900, 'highlight', 'orange'), (1101, 1101, 300, 800, 'underline', 'green'),
+         (1175, 1175, 400, 900, 'strikethrough', 'orange'), (1249, 1323, 300, 900, 'highlight', 'blue'),
+         (1471, 1471, 250, 800, 'highlight', 'pink'), (1545, 1545, 300, 1000, 'underline', 'pink')]
+
+
+def styles():
+    """Highlight styles and colours: a page of marks saved with Highlight after
+    setting the remembered style and colour, light and dark, the details
+    sheet and the Notes list filtered by a colour chip."""
+    for device in ('pw6', 'colorsoft'):
+        screen = sim.Screen(*sim.DEVICES[device])
+        books = sim.books(OUT / 'styles-books', 'selection.epub')
+        state = sim.state(OUT / f'styles-{device}-state', books)
+        shot = OUT / f'styles-{device}-step.png'
+        for top, bottom, x1, x2, style, color in MARKS:
+            settings = sim.read_json(state / 'settings.json')
+            settings['highlight'] = {'style': style, 'color': color}
+            sim.write_json(state / 'settings.json', settings)
+            steps = [*screen.open_book(), '--hold-drag', f'{x1},{top},{x2},{bottom}',
+                     *screen.passage_highlight(top - 41, bottom + 33)]
+            sim.run(shot, steps, state, books, device=device)
+        shot.unlink()
+        records = [sim.read_json(p) for p in (state / 'annotations').glob('*.json') if 'records' not in sim.read_json(p)]
+        assert sorted((r.get('style', 'highlight'), r.get('color', 'yellow')) for r in records) == \
+            sorted((style, color) for *_, style, color in MARKS), records
+        sim.run(OUT / f'styles-{device}-page.png', screen.open_book(), state, books, device=device)
+        color = device == 'colorsoft'
+        if color:
+            # Through the Kaleido preview: colour at half resolution.
+            sim.run(OUT / f'styles-{device}-page-kaleido.png', screen.open_book(), state, books, device=device,
+                    env={'VERSO_SIM_KALEIDO': '1'})
+        menu = [*screen.open_book(), *screen.tap(screen.w / 2, screen.h / 2), *screen.menu_button(1)]
+        sim.run(OUT / f'styles-{device}-details.png', [*screen.open_book(), *screen.tap(600, 583)], state, books,
+                device=device)
+        if color:
+            sim.run(OUT / f'styles-{device}-notes-blue.png', [*menu, *screen.notes_chip(2)], state, books,
+                    device=device)
+        settings = sim.read_json(state / 'settings.json')
+        if not color:
+            # The widest line spacing: lines follow the line box, not the text.
+            wide = OUT / f'styles-{device}-wide-state'
+            shutil.rmtree(wide, ignore_errors=True)
+            shutil.copytree(state, wide)
+            sim.write_json(wide / 'settings.json', {**settings, 'typography': {'line_spacing': 200}})
+            sim.run(OUT / f'styles-{device}-page-wide.png', screen.open_book(), wide, books, device=device)
+        settings['dark_mode'] = True
+        sim.write_json(state / 'settings.json', settings)
+        sim.run(OUT / f'styles-{device}-page-dark.png', screen.open_book(), state, books, device=device)
+        if color:
+            sim.run(OUT / f'styles-{device}-details-dark.png', [*screen.open_book(), *screen.tap(600, 583)], state,
+                    books, device=device)
 
 
 if __name__ == '__main__':

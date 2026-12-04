@@ -153,9 +153,12 @@ impl Segmented {
                 Segment::Icon(icon) => cx.icon(*icon, *seg, t.icon_small, fg),
                 Segment::Glyph(draw) => draw(cx, *seg, fg),
                 Segment::Swatch(tint) => {
-                    let side = t.icon_small * 3 / 4;
+                    // A strip of the colour, like a short highlighted word:
+                    // a small square read poorly where the colour is the
+                    // only thing a segment shows.
+                    let (w, h) = (t.mm(9.0).min(seg.w - 2 * pad), t.icon_small);
                     let c = seg.center();
-                    cx.swatch(Rect::new(c.x - side / 2, c.y - side / 2, side, side), *tint, fg);
+                    cx.swatch(Rect::new(c.x - w / 2, c.y - h / 2, w, h), *tint, fg);
                 }
             }
             if self.dot == Some(i) && !selected {

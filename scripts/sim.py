@@ -32,6 +32,7 @@ DEVICES = {
     'basic-167': (600, 800, 167),
     'basic-300': (1072, 1448, 300),
     'pw6': (1272, 1696, 300),
+    'colorsoft': (1264, 1680, 300),
     'scribe': (1860, 2480, 300),
 }
 
@@ -91,6 +92,40 @@ class Screen:
             m + left_w + gap + aa_w + layout_w / 2,
         ]
         return self.tap(xs[index], y)
+
+    def passage_highlight(self, top, bottom):
+        """The passage bar's Highlight cell for a selection spanning `top` to
+        `bottom`: the bar sits below it, or above when it doesn't fit."""
+        h, clearance = self.mm(11.5), self.mm(4.5)
+        y = bottom + clearance if bottom + clearance + h <= self.h - self.mm(5) else top - clearance - h
+        width = min(self.w - 2 * self.mm(5), self.mm(115))
+        return self.tap(self.mm(5) + width / 14, y + h / 2)
+
+    def notes_row(self, index, chips=False):
+        """Row `index` (15 mm each) of the Notes list, under the filter and,
+        on colour screens (`chips`), the colour chips."""
+        top = self.mm(13) + self.mm(2) + self.mm(9) + self.mm(3) + self.mm(9)
+        if chips:
+            top += self.mm(2) + self.mm(9)
+        return self.tap(self.w / 2, top + self.mm(3) + self.mm(15) * index + self.mm(15) / 2)
+
+    def notes_chip(self, index):
+        """Notes' colour chip `index` (yellow, orange, blue, pink, green)."""
+        y = self.mm(13) + self.mm(2) + self.mm(9) + self.mm(3) + self.mm(9) + self.mm(2) + self.mm(9) / 2
+        return self._columns(index, 5, y)
+
+    def detail_row(self, row, index):
+        """A highlight's details: `row` 0 is the style row (fill, underline,
+        strikethrough), 1 the colour row on colour screens."""
+        pager = self.h - self.mm(11)
+        gap, target = self.mm(3), self.mm(9)
+        styles = pager - 3 * (target + gap)
+        y = styles - row * (target + gap) + target / 2
+        return self._columns(index, 5 if row else 3, y)
+
+    def _columns(self, index, count, y):
+        m = self.mm(5)
+        return self.tap(m + (self.w - 2 * m) * (2 * index + 1) / (2 * count), y)
 
     def _text_sheet_top(self):
         wide = self.w > self.h

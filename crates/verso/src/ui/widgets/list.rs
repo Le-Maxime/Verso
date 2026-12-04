@@ -398,7 +398,7 @@ impl List {
                 text = Rect::new(text.x + shift, text.y, text.w - shift, text.h);
             }
             if let Some(tint) = row.swatch {
-                let side = t.icon_small / 2;
+                let side = t.icon_small * 3 / 4;
                 cx.swatch(Rect::new(text.x, label_line.center().y - side / 2, side, side), tint, fg);
                 let shift = side + t.mm(2.0);
                 text = Rect::new(text.x + shift, text.y, text.w - shift, text.h);
