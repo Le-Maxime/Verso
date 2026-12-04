@@ -396,7 +396,11 @@ books reopen instantly.
 
 - **Text:** open it with **Aa** in the Reader Menu, or from **Settings →
   Reading → Text**. A live preview sits above the sheet, which has two tabs,
-  **Text** and **Format**; tap or swipe to switch between them.
+  **Text** and **Format**; tap or swipe to switch between them. On a book with
+  several sections the preview takes a fraction of a second. Page numbers and
+  page counts in the bars are hidden while you try settings. When you close the
+  sheet, Verso finishes laying out the whole book in the background and the
+  numbers come back. Turning a page before it finishes waits for it.
   - **Text tab:**
     - **Font:** the bundled **Literata** (default), the Kindle's own fonts, font
       packs from [Downloads](#downloads), and `.ttf` or `.otf` files you put in

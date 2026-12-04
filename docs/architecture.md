@@ -120,6 +120,13 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 | `verso-motion` | `Kindle::motion_watcher` | Only while auto-rotate is on and the Kindle is awake: reads the orientation interrupt (`bma_interrupt`, never grabbed) and the sensor's sysfs `value`, and sends turns that held for 1 s through a channel and the waker. |
 | One-shot helpers | Various | `verso-input-init` (touch and buttons open during the first frame), `verso-postpone` (idle sleep, while a remote is used), `verso-frontlight` (startup read), `verso-sleep` (the Sleep tile's `lipc`), `verso-language` (`whatlang`), `verso-koreader` (bulk import), `verso-report` (`report.sh`), `verso-stats` (Stats screen history read), `started` (5 s trial marker), `ssh-restart`. |
 
+
+### Live text preview (`screens/reader.rs`, `document/thread.rs`)
+
+- While the Text sheet or Font list is open, each change sends `Command::Layout { preview: true }`. On a multi-section book crengine lays out only the section at the pinned anchor (`verso_cre_partial_*`, about 20 ms of CPU on the PW6) and the reply is `Reply::Preview`. Single-section and small books, or one fragment over 80% of the book, decline and take the normal full layout.
+- A preview never moves `Reader::anchor`, saves a position, prefetches neighbours or updates the page count (the bars hide the pagination items while `pages_stale`). It refreshes with `Ui`, not `Full`.
+- Closing the sheet, or sleeping with it open, sends `preview: false` at once; `verso-book` ends partial mode with one full layout (as slow as before, seconds on a long book), and the reader keeps the preview on screen until it lands. A page turn in that time queues in `pending_step`.
+- crengine never saves a partial layout to `.cr3`, and any other book command first gets the full layout. `getToc()` is off limits in partial mode: it marks the cache stale.
 ---
 
 ## 4. Drawing, damage tracking and e-ink refresh
