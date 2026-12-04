@@ -198,8 +198,8 @@ on), including everything inside it. It defaults to that folder or group, or to
 **All books** when opened from Home or the top level of a view. Accents don't
 matter: `di tim` finds *Đi tìm*, and `елка` finds *Ёлка*.
 
-The touch keyboard types in **English** by default. Verso also has **Dansk**,
-**Norsk**, **Svenska / Suomi** (one layout for Swedish and Finnish),
+The touch keyboard types in **English** by default. Verso also has **Deutsch**,
+**Dansk**, **Norsk**, **Svenska / Suomi** (one layout for Swedish and Finnish),
 **Русский** and **Українська** layouts. Turn the ones you want on in
 **Settings → Reading → Keyboard layouts**. The globe key then switches between
 the layouts you turned on. The keyboard has Shift

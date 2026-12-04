@@ -18,6 +18,7 @@ use crate::ui::widget::{DrawCx, Press, PressEvent};
 #[serde(rename_all = "lowercase")]
 pub enum KeyboardLayout {
     En,
+    De,
     Da,
     No,
     Sv,
@@ -27,12 +28,13 @@ pub enum KeyboardLayout {
 
 impl KeyboardLayout {
     /// Every layout, in the order the Globe key cycles them.
-    pub const ALL: [KeyboardLayout; 6] = [Self::En, Self::Da, Self::No, Self::Sv, Self::Ru, Self::Uk];
+    pub const ALL: [KeyboardLayout; 7] = [Self::En, Self::De, Self::Da, Self::No, Self::Sv, Self::Ru, Self::Uk];
 
     /// Its name on the Space key and in Settings.
     pub fn name(self) -> &'static str {
         match self {
             Self::En => "English",
+            Self::De => "Deutsch",
             Self::Da => "Dansk",
             Self::No => "Norsk",
             Self::Sv => "Svenska / Suomi",
@@ -48,6 +50,7 @@ impl KeyboardLayout {
             Self::Ru => (24, "йцукенгшщзхъ", "фывапролджэё", 0, "ячсмитьбю", 3),
             // Ґ sits right of Є, where ISO keyboards have it.
             Self::Uk => (24, "йцукенгшщзхї", "фівапролджєґ", 0, "ячсмитьбю", 3),
+            Self::De => (22, "qwertzuiopü", "asdfghjklöä", 0, "yxcvbnmß", 3),
             Self::Da => (22, "qwertyuiopå", "asdfghjklæø", 0, "zxcvbnm", 4),
             Self::No => (22, "qwertyuiopå", "asdfghjkløæ", 0, "zxcvbnm", 4),
             Self::Sv => (22, "qwertyuiopå", "asdfghjklöä", 0, "zxcvbnm", 4),
@@ -339,7 +342,10 @@ impl Keyboard {
     ) {
         let upper = is_letter && self.shift != Shift::Off;
         for (i, ch) in chars.chars().enumerate() {
-            let label = if upper { ch.to_uppercase().collect::<String>() } else { ch.to_string() };
+            // A letter without a one-letter capital stays as it is: Shift
+            // would turn ß into "SS".
+            let capital = ch.to_uppercase().collect::<String>();
+            let label = if upper && capital.chars().count() == 1 { capital } else { ch.to_string() };
             let action = if is_letter {
                 KeyAction::Letter(label.clone())
             } else {
@@ -656,6 +662,7 @@ mod tests {
         let latin = || ('a'..='z').collect::<String>();
         let alphabet = |layout| match layout {
             KeyboardLayout::En => latin(),
+            KeyboardLayout::De => latin() + "äöüß",
             KeyboardLayout::Da | KeyboardLayout::No => latin() + "æøå",
             KeyboardLayout::Sv => latin() + "åäö",
             KeyboardLayout::Ru => ('а'..='я').chain(['ё']).collect(),
@@ -701,6 +708,14 @@ mod tests {
                     for ch in alphabet(language).chars() {
                         let has = |key: &Key| matches!(&key.face, KeyFace::Text(s) if *s == ch.to_string());
                         assert!(k.keys.iter().any(has), "{language:?} lacks {ch}");
+                    }
+                    // Shifted, every letter key still types one letter.
+                    k.shift = Shift::Once;
+                    k.place(Rect::new(0, 0, w, h), &t);
+                    for key in &k.keys {
+                        if let KeyAction::Letter(s) = &key.action {
+                            assert_eq!(s.chars().count(), 1, "{language:?}: Shift turns a key into {s:?}");
+                        }
                     }
                 }
             }
