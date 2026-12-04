@@ -58,6 +58,14 @@ int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
 int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len);
 /* Returns total count, copies at most capacity screen rectangles. */
 int verso_cre_selection_rects(VersoCreDoc *doc, VersoCreRect *rects, int capacity);
+/* The text line each selection rectangle covers, for underlines and
+ * strikethroughs: its baseline (window y; -1 when unknown, such as an
+ * initial letter or legacy rendering), and the font's x-height and underline
+ * offset below the baseline, in pixels. Only a geometry select (3) fills
+ * them; otherwise the count is 0. Same order and count as the rectangles;
+ * copies at most capacity. */
+typedef struct VersoCreLine { int baseline, x_height, underline; } VersoCreLine;
+int verso_cre_selection_lines(VersoCreDoc *doc, VersoCreLine *lines, int capacity);
 
 /* Links. List the internal links on page (0-based) for hit-testing taps:
  * the rectangles of each link's text in window coordinates, and each

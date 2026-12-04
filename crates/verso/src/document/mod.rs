@@ -232,6 +232,16 @@ pub struct Selection {
     pub end_visible: bool,
 }
 
+/// The text under a highlight rectangle, for placing underlines and
+/// strikethroughs: its baseline (screen y), and its font's x-height and
+/// underline offset below the baseline, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextLine {
+    pub baseline: i32,
+    pub x_height: i32,
+    pub underline: i32,
+}
+
 #[derive(Clone, Debug)]
 pub enum SelectionQuery {
     Word(crate::geom::Point),
@@ -1849,6 +1859,18 @@ mod tests {
         let geometry = doc.select(last_page, &SelectionQuery::Geometry(all.clone())).unwrap().unwrap();
         assert!(geometry.text.is_empty());
         assert_eq!(geometry.rects, end.rects);
+        // Each rectangle's text line: a baseline in its lower half, a font
+        // underline just below it, and an x-height under half the line box.
+        let lines = doc.selection_lines();
+        assert_eq!(lines.len(), geometry.rects.len());
+        for (rect, line) in geometry.rects.iter().zip(&lines) {
+            let line = line.unwrap_or_else(|| panic!("no text line for {rect:?}"));
+            assert!((rect.y + rect.h / 2..rect.bottom()).contains(&line.baseline), "{rect:?} {line:?}");
+            assert!((1..rect.h / 4).contains(&line.underline), "{rect:?} {line:?}");
+            assert!((1..rect.h / 2).contains(&line.x_height), "{rect:?} {line:?}");
+        }
+        doc.select(0, &SelectionQuery::Range(all.clone())).unwrap();
+        assert!(doc.selection_lines().is_empty(), "only geometry selections measure lines");
         doc.annotation_clear();
         assert!(doc.annotation_check(&all, &clipped.text).unwrap());
         assert_eq!(doc.annotation_keep(9, true).unwrap(), (0, last_page), "a highlight reports its last page");

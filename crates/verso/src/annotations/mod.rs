@@ -82,16 +82,30 @@ impl Style {
         }
     }
     /// The line this style draws for a painted rectangle, `thickness` pixels
-    /// thick: along its bottom for an underline, through its middle for a
-    /// strikethrough. None for a fill.
-    pub fn line(self, rect: crate::geom::Rect, thickness: i32) -> Option<crate::geom::Rect> {
+    /// thick. With the `text` line under it: at the font's underline offset
+    /// below the baseline for an underline, through the middle of the
+    /// x-height for a strikethrough. Without it: along the rectangle's bottom
+    /// or through its middle. None for a fill, and when the line falls
+    /// outside the rectangle (a band cut from a taller one draws the line in
+    /// only the band holding it).
+    pub fn line(
+        self,
+        rect: crate::geom::Rect,
+        thickness: i32,
+        text: Option<crate::document::TextLine>,
+    ) -> Option<crate::geom::Rect> {
         let thickness = thickness.clamp(1, rect.h.max(1));
-        let y = match self {
-            Self::Highlight => return None,
-            Self::Underline => rect.bottom() - thickness,
-            Self::Strikethrough => rect.y + (rect.h - thickness) / 2,
+        let y = match (self, text) {
+            (Self::Highlight, _) => return None,
+            (Self::Underline, Some(t)) => t.baseline + t.underline.max(1),
+            (Self::Strikethrough, Some(t)) if t.x_height > 0 => t.baseline - (t.x_height + thickness) / 2,
+            (Self::Underline, _) => rect.bottom() - thickness,
+            (Self::Strikethrough, _) => rect.y + (rect.h - thickness) / 2,
         };
-        Some(crate::geom::Rect::new(rect.x, y, rect.w, thickness))
+        if !(rect.y..rect.bottom()).contains(&y) {
+            return None;
+        }
+        Some(crate::geom::Rect::new(rect.x, y.min(rect.bottom() - thickness), rect.w, thickness))
     }
 }
 /// A saved highlight's colour, shown on colour screens.

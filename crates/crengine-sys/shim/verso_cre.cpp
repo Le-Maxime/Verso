@@ -29,6 +29,7 @@ struct VersoCreDoc {
     uint64_t text_length = 0;
     lString32 selection_start, selection_end, selection_text;
     std::vector<VersoCreRect> selection_rects;
+    std::vector<VersoCreLine> selection_lines;
     int selection_visible = 0, selection_page = 0;
     // Bookmarks are kept for reading order only: `painted` is false.
     struct Annotation { int id; ldomXPointerEx start, end; bool painted; };
@@ -729,6 +730,51 @@ static void current_links(LVDocView *v, std::vector<ldomNode *> &out) {
     scan_page_range(v->getPageDocumentRange(-1), nullptr, &out);
 }
 
+// The text line under each of range's segment rectangles (document
+// coordinates), from the formatted lines of the final blocks the range
+// crosses: a segment spans its line box, so the line whose box it matches
+// gives the baseline, and the first text word it covers gives the font
+// (preferring one on the baseline over a superscript). Baseline -1 where no
+// line matches (initial letters, legacy rendering).
+static void segment_lines(ldomXRange &range, const LVArray<lvRect> &segs, std::vector<VersoCreLine> &out) {
+    out.assign(segs.length(), VersoCreLine{-1, 0, 0});
+    std::vector<ldomNode *> finals;
+    ldomXPointerEx p(range.getStart());
+    for (bool ok = p.isText() || p.nextText(); ok && p.compare(range.getEnd()) < 0; ok = p.nextText()) {
+        ldomNode *f = p.getFinalNode();
+        if (f && std::find(finals.begin(), finals.end(), f) == finals.end()) finals.push_back(f);
+    }
+    for (ldomNode *f : finals) {
+        RenderRectAccessor fmt(f);
+        if (!RENDER_RECT_HAS_FLAG(fmt, INNER_FIELDS_SET)) continue;
+        lvRect rc;
+        f->getAbsRect(rc, true);
+        LFormattedTextRef txt;
+        f->renderFinalBlock(txt, &fmt, fmt.getInnerWidth());
+        for (int l = 0; !txt.isNull() && l < txt->GetLineCount(); ++l) {
+            const formatted_line_t *line = txt->GetLineInfo(l);
+            int top = rc.top + (int)line->y;
+            for (int s = 0; s < segs.length(); ++s) {
+                const lvRect &seg = segs[s];
+                if (out[s].baseline >= 0 || seg.top != top || seg.bottom != top + line->height) continue;
+                const formatted_word_t *best = NULL;
+                for (int w = 0; w < (int)line->word_count; ++w) {
+                    const formatted_word_t *word = &line->words[w];
+                    if (word->flags & (LTEXT_WORD_IS_IMAGE | LTEXT_WORD_IS_INLINE_BOX | LTEXT_WORD_IS_PAD)) continue;
+                    int left = rc.left + line->x + word->x;
+                    if (left >= seg.right || left + word->width <= seg.left) continue;
+                    if (!best || best->y != 0) best = word;
+                    if (best->y == 0) break;
+                }
+                LVFont *font = best ? (LVFont *)txt->GetSrcInfo(best->src_text_index)->t.font : NULL;
+                if (!font) continue;
+                out[s] = {top + line->baseline + best->y, font->getExtraMetric(font_metric_x_height),
+                          font->getUnderlineOffset()};
+            }
+        }
+    }
+}
+
 extern "C" {
 
 int verso_cre_search_start(VersoCreDoc *doc, const char *query) {
@@ -835,6 +881,7 @@ int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
                      const char *start, const char *end) {
     GUARD(-1, {
         doc->selection_rects.clear();
+        doc->selection_lines.clear();
         doc->selection_start.clear(); doc->selection_end.clear(); doc->selection_text.clear();
         LVDocView *v = doc->view;
         if (page < 0 || page >= v->getPageCount() || mode < 0 || mode > 3) return -1;
@@ -872,11 +919,19 @@ int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
         if (range.getStart().compare(range.getEnd()) >= 0) return 1;
         LVArray<lvRect> rects;
         range.getSegmentRects(rects);
+        std::vector<VersoCreLine> lines;
+        if (mode == 3) segment_lines(range, rects, lines);
         for (int i = 0; i < rects.length(); ++i) {
             lvPoint a = rects[i].topLeft();
             lvPoint b = rects[i].bottomRight();
-            if (v->docToWindowPoint(a) && v->docToWindowPoint(b, true) && b.x > a.x && b.y > a.y)
+            if (v->docToWindowPoint(a) && v->docToWindowPoint(b, true) && b.x > a.x && b.y > a.y) {
                 doc->selection_rects.push_back({a.x, a.y, b.x, b.y});
+                if (mode != 3) continue;
+                VersoCreLine line = lines[i];
+                lvPoint base(rects[i].left, line.baseline);
+                line.baseline = line.baseline >= 0 && v->docToWindowPoint(base) ? base.y : -1;
+                doc->selection_lines.push_back(line);
+            }
         }
 
         return 1;
@@ -890,6 +945,14 @@ int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len) {
         if (field == 3) return doc->selection_visible;
         if (field == 4) return doc->selection_page;
         return -1;
+    })
+}
+int verso_cre_selection_lines(VersoCreDoc *doc, VersoCreLine *lines, int capacity) {
+    GUARD(-1, {
+        int n = (int)doc->selection_lines.size();
+        if (lines && capacity > 0)
+            std::copy_n(doc->selection_lines.begin(), std::min(n, capacity), lines);
+        return n;
     })
 }
 int verso_cre_selection_rects(VersoCreDoc *doc, VersoCreRect *rects, int capacity) {

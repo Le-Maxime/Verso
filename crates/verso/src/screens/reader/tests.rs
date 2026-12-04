@@ -3428,6 +3428,7 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
         pixels: vec![],
         style: Default::default(),
         color: Default::default(),
+        text: None,
     }];
     assert!(redrawn(&mut r, Reply::Page(Arc::new(page))));
     assert!(!r.annotations.paint_pending);

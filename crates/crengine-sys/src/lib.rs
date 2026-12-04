@@ -18,6 +18,15 @@ pub struct VersoCreRect {
     pub bottom: c_int,
 }
 
+/// A selection rectangle's text line (see `verso_cre_selection_lines`).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct VersoCreLine {
+    pub baseline: c_int,
+    pub x_height: c_int,
+    pub underline: c_int,
+}
+
 /// Text settings for `verso_cre_typography` (see `verso_cre.h`).
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -101,6 +110,7 @@ unsafe extern "C" {
     ) -> c_int;
     pub fn verso_cre_link_text(doc: *mut VersoCreDoc, field: c_int, buf: *mut c_char, len: c_int) -> c_int;
     pub fn verso_cre_selection_rects(doc: *mut VersoCreDoc, rects: *mut VersoCreRect, capacity: c_int) -> c_int;
+    pub fn verso_cre_selection_lines(doc: *mut VersoCreDoc, lines: *mut VersoCreLine, capacity: c_int) -> c_int;
     pub fn verso_cre_search_start(doc: *mut VersoCreDoc, query: *const c_char) -> c_int;
     pub fn verso_cre_search_step(doc: *mut VersoCreDoc, max_ms: c_int) -> c_int;
     pub fn verso_cre_search_state(doc: *mut VersoCreDoc, searched_pages: *mut c_int) -> c_int;

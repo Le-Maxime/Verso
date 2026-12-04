@@ -1051,6 +1051,30 @@ impl CreDocument {
         Ok(Some(Link { target, note }))
     }
 
+    /// The text line under each rectangle of the last geometry selection
+    /// (`SelectionQuery::Geometry`), in the same order; None where crengine
+    /// has no line for it. Empty after other selections.
+    pub fn selection_lines(&mut self) -> Vec<Option<super::TextLine>> {
+        let n = unsafe { sys::verso_cre_selection_lines(self.raw, std::ptr::null_mut(), 0) };
+        if !(1..=10000).contains(&n) {
+            return vec![];
+        }
+        let mut lines = vec![sys::VersoCreLine::default(); n as usize];
+        if unsafe { sys::verso_cre_selection_lines(self.raw, lines.as_mut_ptr(), n) } != n {
+            return vec![];
+        }
+        lines
+            .into_iter()
+            .map(|l| {
+                (l.baseline >= 0).then_some(super::TextLine {
+                    baseline: l.baseline,
+                    x_height: l.x_height,
+                    underline: l.underline,
+                })
+            })
+            .collect()
+    }
+
     pub fn annotation_page(&mut self, page: usize) -> Vec<usize> {
         let n = unsafe { sys::verso_cre_annotation_page(self.raw, page as c_int, std::ptr::null_mut(), 0) };
         if n <= 0 {
