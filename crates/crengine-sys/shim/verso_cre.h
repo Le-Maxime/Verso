@@ -61,9 +61,10 @@ int verso_cre_selection_rects(VersoCreDoc *doc, VersoCreRect *rects, int capacit
 /* The text line each selection rectangle covers, for underlines and
  * strikethroughs: its baseline (window y; -1 when unknown, such as an
  * initial letter or legacy rendering), and the font's x-height and underline
- * offset below the baseline, in pixels. Only a geometry select (3) fills
- * them; otherwise the count is 0. Same order and count as the rectangles;
- * copies at most capacity. */
+ * offset below the baseline, in pixels. Only a geometry select (3) has
+ * them; otherwise the count is 0. Worked out on the first call after the
+ * select, which must come before anything else moves the view. Same order
+ * and count as the rectangles; copies at most capacity. */
 typedef struct VersoCreLine { int baseline, x_height, underline; } VersoCreLine;
 int verso_cre_selection_lines(VersoCreDoc *doc, VersoCreLine *lines, int capacity);
 

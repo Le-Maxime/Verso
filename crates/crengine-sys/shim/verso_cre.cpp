@@ -29,7 +29,13 @@ struct VersoCreDoc {
     uint64_t text_length = 0;
     lString32 selection_start, selection_end, selection_text;
     std::vector<VersoCreRect> selection_rects;
+    // A geometry select keeps its clipped range and the document rectangles
+    // it returned, so selection_lines can work out their text lines on
+    // demand: only underlines and strikethroughs pay for it.
+    ldomXRange selection_range;
+    std::vector<lvRect> selection_segments;
     std::vector<VersoCreLine> selection_lines;
+    bool selection_lines_ready = false;
     int selection_visible = 0, selection_page = 0;
     // Bookmarks are kept for reading order only: `painted` is false.
     struct Annotation { int id; ldomXPointerEx start, end; bool painted; };
@@ -736,8 +742,8 @@ static void current_links(LVDocView *v, std::vector<ldomNode *> &out) {
 // gives the baseline, and the first text word it covers gives the font
 // (preferring one on the baseline over a superscript). Baseline -1 where no
 // line matches (initial letters, legacy rendering).
-static void segment_lines(ldomXRange &range, const LVArray<lvRect> &segs, std::vector<VersoCreLine> &out) {
-    out.assign(segs.length(), VersoCreLine{-1, 0, 0});
+static void segment_lines(ldomXRange &range, const std::vector<lvRect> &segs, std::vector<VersoCreLine> &out) {
+    out.assign(segs.size(), VersoCreLine{-1, 0, 0});
     std::vector<ldomNode *> finals;
     ldomXPointerEx p(range.getStart());
     for (bool ok = p.isText() || p.nextText(); ok && p.compare(range.getEnd()) < 0; ok = p.nextText()) {
@@ -754,7 +760,7 @@ static void segment_lines(ldomXRange &range, const LVArray<lvRect> &segs, std::v
         for (int l = 0; !txt.isNull() && l < txt->GetLineCount(); ++l) {
             const formatted_line_t *line = txt->GetLineInfo(l);
             int top = rc.top + (int)line->y;
-            for (int s = 0; s < segs.length(); ++s) {
+            for (int s = 0; s < (int)segs.size(); ++s) {
                 const lvRect &seg = segs[s];
                 if (out[s].baseline >= 0 || seg.top != top || seg.bottom != top + line->height) continue;
                 const formatted_word_t *best = NULL;
@@ -881,7 +887,9 @@ int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
                      const char *start, const char *end) {
     GUARD(-1, {
         doc->selection_rects.clear();
+        doc->selection_segments.clear();
         doc->selection_lines.clear();
+        doc->selection_lines_ready = false;
         doc->selection_start.clear(); doc->selection_end.clear(); doc->selection_text.clear();
         LVDocView *v = doc->view;
         if (page < 0 || page >= v->getPageCount() || mode < 0 || mode > 3) return -1;
@@ -919,20 +927,15 @@ int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
         if (range.getStart().compare(range.getEnd()) >= 0) return 1;
         LVArray<lvRect> rects;
         range.getSegmentRects(rects);
-        std::vector<VersoCreLine> lines;
-        if (mode == 3) segment_lines(range, rects, lines);
         for (int i = 0; i < rects.length(); ++i) {
             lvPoint a = rects[i].topLeft();
             lvPoint b = rects[i].bottomRight();
             if (v->docToWindowPoint(a) && v->docToWindowPoint(b, true) && b.x > a.x && b.y > a.y) {
                 doc->selection_rects.push_back({a.x, a.y, b.x, b.y});
-                if (mode != 3) continue;
-                VersoCreLine line = lines[i];
-                lvPoint base(rects[i].left, line.baseline);
-                line.baseline = line.baseline >= 0 && v->docToWindowPoint(base) ? base.y : -1;
-                doc->selection_lines.push_back(line);
+                if (mode == 3) doc->selection_segments.push_back(rects[i]);
             }
         }
+        if (mode == 3) doc->selection_range = range;
 
         return 1;
     })
@@ -949,6 +952,16 @@ int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len) {
 }
 int verso_cre_selection_lines(VersoCreDoc *doc, VersoCreLine *lines, int capacity) {
     GUARD(-1, {
+        if (!doc->selection_lines_ready && !doc->selection_segments.empty()) {
+            // The select left its page current, so window mapping matches.
+            segment_lines(doc->selection_range, doc->selection_segments, doc->selection_lines);
+            for (size_t i = 0; i < doc->selection_lines.size(); ++i) {
+                VersoCreLine &line = doc->selection_lines[i];
+                lvPoint base(doc->selection_segments[i].left, line.baseline);
+                line.baseline = line.baseline >= 0 && doc->view->docToWindowPoint(base) ? base.y : -1;
+            }
+        }
+        doc->selection_lines_ready = true;
         int n = (int)doc->selection_lines.size();
         if (lines && capacity > 0)
             std::copy_n(doc->selection_lines.begin(), std::min(n, capacity), lines);

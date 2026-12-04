@@ -1489,11 +1489,14 @@ fn render(
             let mut styles = Vec::new();
             let mut lines = Vec::new();
             let mut geometry_cache =
-                std::collections::HashMap::<(&str, &str), (Vec<Rect>, Vec<Option<TextLine>>)>::new();
+                std::collections::HashMap::<(&str, &str, bool), (Vec<Rect>, Vec<Option<TextLine>>)>::new();
             for index in d.annotation_page(info.page) {
                 let Some(a) = annotations.get(index).filter(|a| a.kind == Kind::Highlight) else { continue };
                 let number = annotations[..index].iter().filter(|a| a.kind == Kind::Highlight).count();
-                let key = (a.range.start.0.as_str(), a.range.end.0.as_str());
+                // Only underlines and strikethroughs need text lines; fills skip
+                // that work in crengine.
+                let lined = a.style != Style::Highlight;
+                let key = (a.range.start.0.as_str(), a.range.end.0.as_str(), lined);
                 let (rects, text) = if let Some(cached) = geometry_cache.get(&key) {
                     cached.clone()
                 } else {
@@ -1502,7 +1505,7 @@ fn render(
                     else {
                         continue;
                     };
-                    let resolved = (selection.rects, d.selection_lines());
+                    let resolved = (selection.rects, if lined { d.selection_lines() } else { Vec::new() });
                     geometry_cache.insert(key, resolved.clone());
                     resolved
                 };
