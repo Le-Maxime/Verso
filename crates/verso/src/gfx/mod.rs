@@ -8,7 +8,7 @@ mod text;
 pub use canvas::Color;
 #[cfg(any(feature = "kindle", test))]
 pub use canvas::RotateScratch;
-pub use canvas::{Canvas, ColorMode, highlight_gray, luma};
+pub use canvas::{BLUE, Canvas, ColorMode, GREEN, ORANGE, PINK, Tint, YELLOW, highlight_gray, luma};
 #[cfg(feature = "desktop")]
 pub use canvas::{save_gray_png, save_rgba_png};
 pub use icons::{Icon, IconRenderer};

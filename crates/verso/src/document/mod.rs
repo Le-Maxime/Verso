@@ -1262,6 +1262,8 @@ mod tests {
         let mut saved = crate::annotations::Annotation {
             version: 1,
             kind: crate::annotations::Kind::Bookmark,
+            style: Default::default(),
+            color: Default::default(),
             id: "cover".into(),
             book: "textless".into(),
             fingerprint: "original".into(),
@@ -1867,6 +1869,8 @@ mod tests {
         collection.add(crate::annotations::Annotation {
             version: 1,
             kind: crate::annotations::Kind::Highlight,
+            style: Default::default(),
+            color: Default::default(),
             id: "passage".into(),
             book: "milestone".into(),
             fingerprint: "original".into(),

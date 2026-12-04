@@ -1441,6 +1441,8 @@ mod tests {
         col.add(Annotation {
             version: 1,
             kind: crate::annotations::Kind::Highlight,
+            style: Default::default(),
+            color: Default::default(),
             id: "ann1".into(),
             book: ann_id.clone(),
             fingerprint: "fp".into(),
@@ -1522,6 +1524,8 @@ mod tests {
                 col.add(Annotation {
                     version: 1,
                     kind: crate::annotations::Kind::Highlight,
+                    style: Default::default(),
+                    color: Default::default(),
                     id: (*id).into(),
                     book: ann.into(),
                     fingerprint: "fp".into(),
@@ -1677,6 +1681,8 @@ mod tests {
             col.add(Annotation {
                 version: 1,
                 kind: crate::annotations::Kind::Highlight,
+                style: Default::default(),
+                color: Default::default(),
                 id: format!("note-{id}"),
                 book: book.annotation_id.clone(),
                 fingerprint: "fp".into(),

@@ -49,29 +49,72 @@ impl Color {
     }
 }
 
-/// Saved highlights on a color screen: a soft yellow about as light as the
-/// gray screen's 210, so text under it stays as legible. Applied as
-/// "darken" (the smaller of each channel), like the gray screen's `min`:
-/// dark ink stays dark and drawing a highlight twice changes nothing.
-pub const HIGHLIGHT: Color = Color::rgb(255, 222, 110);
 /// The gray screen's highlight.
 const HIGHLIGHT_GRAY: u8 = 210;
 /// Dark-mode highlight gray on the panel (`0x55`); stored pre-flipped on the
 /// light canvas so the panel flip restores `0x55` under white ink.
 const HIGHLIGHT_GRAY_DARK: u8 = 0x55 ^ 0xff;
-/// Dark-mode amber highlight on the panel `(145, 112, 0)`, stored pre-flipped
-/// on the light canvas.
-const HIGHLIGHT_DARK: Color = Color::rgb(145 ^ 0xff, 112 ^ 0xff, 0xff);
 
 /// Highlight gray stored on the light canvas for `dark` polarity.
 pub const fn highlight_gray(dark: bool) -> u8 {
     if dark { HIGHLIGHT_GRAY_DARK } else { HIGHLIGHT_GRAY }
 }
 
-/// Highlight RGB stored on the light canvas for `dark` polarity.
-pub const fn highlight_color(dark: bool) -> Color {
-    if dark { HIGHLIGHT_DARK } else { HIGHLIGHT }
+/// A saved mark's colour on a colour screen. Fills are about as light as the
+/// gray screen's 210 (dark ones about as dark as its `0x55`), so text under
+/// them stays as legible; lines use a deeper shade of the same hue that reads
+/// at Kaleido's half-resolution colour. Everything is applied as "darken"
+/// (the smaller of each channel), like the gray screen's `min`: dark ink stays
+/// dark, overlapping colours don't depend on drawing order, and drawing a
+/// mark twice changes nothing. Gray screens ignore the tint: fills are the
+/// highlight gray and lines are ink.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tint {
+    fill: Color,
+    line: Color,
+    /// Panel colours in dark mode; `tint` stores them pre-flipped.
+    fill_dark: Color,
+    line_dark: Color,
 }
+impl Tint {
+    /// The fill and line stored on the light canvas for `dark` polarity.
+    pub const fn shades(self, dark: bool) -> (Color, Color) {
+        if dark { (flipped(self.fill_dark), flipped(self.line_dark)) } else { (self.fill, self.line) }
+    }
+}
+const fn flipped(c: Color) -> Color {
+    Color::rgb(c.r ^ 0xff, c.g ^ 0xff, c.b ^ 0xff)
+}
+pub const YELLOW: Tint = Tint {
+    fill: Color::rgb(255, 222, 110),
+    line: Color::rgb(200, 150, 0),
+    fill_dark: Color::rgb(145, 112, 0),
+    line_dark: Color::rgb(240, 200, 40),
+};
+pub const ORANGE: Tint = Tint {
+    fill: Color::rgb(255, 196, 130),
+    line: Color::rgb(230, 110, 0),
+    fill_dark: Color::rgb(160, 85, 20),
+    line_dark: Color::rgb(255, 150, 50),
+};
+pub const BLUE: Tint = Tint {
+    fill: Color::rgb(170, 210, 255),
+    line: Color::rgb(30, 100, 220),
+    fill_dark: Color::rgb(50, 100, 165),
+    line_dark: Color::rgb(110, 170, 255),
+};
+pub const PINK: Tint = Tint {
+    fill: Color::rgb(255, 180, 210),
+    line: Color::rgb(210, 50, 130),
+    fill_dark: Color::rgb(150, 70, 110),
+    line_dark: Color::rgb(255, 120, 190),
+};
+pub const GREEN: Tint = Tint {
+    fill: Color::rgb(175, 225, 150),
+    line: Color::rgb(40, 150, 60),
+    fill_dark: Color::rgb(70, 120, 55),
+    line_dark: Color::rgb(120, 210, 110),
+};
 
 enum Pixels {
     Gray(Vec<u8>),
@@ -276,12 +319,24 @@ impl Canvas {
         );
     }
 
-    /// A saved highlight: light gray (or pre-flipped dark gray) on a gray
-    /// canvas, `HIGHLIGHT` yellow (or pre-flipped amber) on a color one.
-    pub fn highlight_rect(&mut self, rect: Rect) {
-        let Some(r) = rect.intersect(&self.bounds()) else { return };
+    /// A saved highlight's fill: light gray (or pre-flipped dark gray) on a
+    /// gray canvas, the tint's fill on a color one.
+    pub fn highlight_rect(&mut self, rect: Rect, tint: Tint) {
         let gray = highlight_gray(self.dark);
-        let [hr, hg, hb, _] = highlight_color(self.dark).rgba();
+        self.darken(rect, gray, tint.shades(self.dark).0);
+    }
+
+    /// An underline or strikethrough: ink on a gray canvas (white on the
+    /// panel in dark mode), the tint's line shade on a color one.
+    pub fn mark_line(&mut self, rect: Rect, tint: Tint) {
+        self.darken(rect, 0, tint.shades(self.dark).1);
+    }
+
+    /// Each pixel in `rect` becomes the smaller of itself and `gray` (or of
+    /// each channel and `color`).
+    fn darken(&mut self, rect: Rect, gray: u8, color: Color) {
+        let Some(r) = rect.intersect(&self.bounds()) else { return };
+        let [hr, hg, hb, _] = color.rgba();
         self.rows_mut(
             r,
             |_, row| row.iter_mut().for_each(|v| *v = (*v).min(gray)),
@@ -1376,9 +1431,9 @@ mod tests {
     fn saved_highlights_preserve_black_text_and_overlaps_are_idempotent() {
         let mut canvas = Canvas::new(20, 20);
         canvas.fill_rect(Rect::new(4, 4, 5, 5), 0);
-        canvas.highlight_rect(Rect::new(0, 0, 12, 12));
+        canvas.highlight_rect(Rect::new(0, 0, 12, 12), YELLOW);
         let first = canvas.gray_data().to_vec();
-        canvas.highlight_rect(Rect::new(0, 0, 12, 12));
+        canvas.highlight_rect(Rect::new(0, 0, 12, 12), YELLOW);
         assert_eq!(canvas.gray_data(), first);
         assert_eq!(canvas.gray_data()[4 * 20 + 4], 0);
         assert_eq!(canvas.gray_data()[0], 210);
@@ -1390,9 +1445,9 @@ mod tests {
             dark.set_dark(true);
             dark.fill(255); // paper (flips to 0)
             dark.fill_rect(Rect::new(4, 4, 5, 5), 0); // ink (flips to 255)
-            dark.highlight_rect(Rect::new(0, 0, 12, 12));
+            dark.highlight_rect(Rect::new(0, 0, 12, 12), YELLOW);
             let first = dark.raw().to_vec();
-            dark.highlight_rect(Rect::new(0, 0, 12, 12));
+            dark.highlight_rect(Rect::new(0, 0, 12, 12), YELLOW);
             assert_eq!(dark.raw(), first);
             let mut out = vec![0u8; 20 * 20 * dark.bytes_per_pixel()];
             if mode == ColorMode::Gray8 {
@@ -1817,9 +1872,15 @@ mod tests {
         assert_eq!(Color::gray(77), Color::rgb(77, 77, 77));
         assert_eq!(Color::gray(200).to_luma(), 200);
         assert_eq!(Color::rgb(255, 0, 0).to_luma(), 76);
-        // The color highlight is about as light as the gray one, so text
-        // under it reads the same on either screen.
-        assert!((HIGHLIGHT.to_luma() as i32 - HIGHLIGHT_GRAY as i32).abs() <= 12, "{}", HIGHLIGHT.to_luma());
+        // Every colour's fill is about as light as the gray highlight (dark
+        // ones about as dark), so text under it reads the same on either
+        // screen.
+        for tint in [YELLOW, ORANGE, BLUE, PINK, GREEN] {
+            let light = tint.fill.to_luma() as i32;
+            assert!((light - HIGHLIGHT_GRAY as i32).abs() <= 12, "{tint:?}: {light}");
+            let dark = tint.fill_dark.to_luma() as i32;
+            assert!((dark - (HIGHLIGHT_GRAY_DARK ^ 0xff) as i32).abs() <= 24, "{tint:?}: {dark}");
+        }
     }
 
     fn rgba_at(c: &Canvas, x: u32, y: u32) -> [u8; 4] {
@@ -1846,7 +1907,7 @@ mod tests {
             c.fill_rect(Rect::new(-5, 10, 100, 20), 51);
             c.fade_rect(Rect::new(30, 0, 60, 60));
             c.invert_rect(Rect::new(200, 200, 80, 80));
-            c.highlight_rect(Rect::new(0, 100, 371, 10));
+            c.highlight_rect(Rect::new(0, 100, 371, 10), YELLOW);
             c.fill_rounded_rect(Rect::new(5, 3, 360, 280), 17.3, 119);
             c.stroke_rounded_rect(Rect::new(25, 40, 257, 365), 18.0, 4.0, 0);
             c.stroke_rounded_rect(Rect::new(20, 30, 210, 315), 0.0, 3.0, 17);
@@ -1894,13 +1955,13 @@ mod tests {
         let mut c = Canvas::with_mode(20, 20, ColorMode::Color32);
         c.fill_rect(Rect::new(4, 4, 5, 5), 0);
         c.fill_rect_color(Rect::new(10, 0, 2, 2), Color::rgb(40, 90, 230));
-        c.highlight_rect(Rect::new(0, 0, 12, 12));
+        c.highlight_rect(Rect::new(0, 0, 12, 12), YELLOW);
         let first = c.raw().to_vec();
-        c.highlight_rect(Rect::new(0, 0, 12, 12));
+        c.highlight_rect(Rect::new(0, 0, 12, 12), YELLOW);
         assert_eq!(c.raw(), first);
-        assert_eq!(rgba_at(&c, 0, 0), [HIGHLIGHT.r, HIGHLIGHT.g, HIGHLIGHT.b, 255], "paper turns yellow");
+        assert_eq!(rgba_at(&c, 0, 0), [YELLOW.fill.r, YELLOW.fill.g, YELLOW.fill.b, 255], "paper turns yellow");
         assert_eq!(rgba_at(&c, 4, 4), [0, 0, 0, 255], "ink stays black");
-        assert_eq!(rgba_at(&c, 10, 0), [40, 90, HIGHLIGHT.b, 255], "colors darken toward yellow");
+        assert_eq!(rgba_at(&c, 10, 0), [40, 90, YELLOW.fill.b, 255], "colors darken toward yellow");
         assert_eq!(rgba_at(&c, 19, 19), [255, 255, 255, 255], "outside is untouched");
     }
 

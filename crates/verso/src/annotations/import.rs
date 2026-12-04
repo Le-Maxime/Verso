@@ -93,6 +93,8 @@ pub fn records(
         result.records.push(Annotation {
             version: 1,
             kind,
+            style: Default::default(),
+            color: Default::default(),
             id: format!("import-{identity}"),
             book: book.to_owned(),
             fingerprint: fingerprint.to_owned(),

@@ -25,6 +25,13 @@ pub struct Annotation {
     /// record files byte for byte.
     #[serde(default, skip_serializing_if = "Kind::is_highlight")]
     pub kind: Kind,
+    /// How a highlight is drawn; left out at the default for the same
+    /// reason as `kind`. Bookmarks never carry it, nor `color`.
+    #[serde(default, skip_serializing_if = "Style::is_default")]
+    pub style: Style,
+    /// A highlight's colour. Gray screens draw every colour alike.
+    #[serde(default, skip_serializing_if = "Color::is_default")]
+    pub color: Color,
     pub id: String,
     pub book: String,
     /// The book's content fingerprint when the record was checked against
@@ -50,6 +57,60 @@ pub enum Kind {
 impl Kind {
     fn is_highlight(&self) -> bool {
         *self == Kind::Highlight
+    }
+}
+/// How a saved highlight marks its text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Style {
+    /// A fill behind the text.
+    #[default]
+    Highlight,
+    Underline,
+    Strikethrough,
+}
+impl Style {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+    /// The line this style draws for a painted rectangle, `thickness` pixels
+    /// thick: along its bottom for an underline, through its middle for a
+    /// strikethrough. None for a fill.
+    pub fn line(self, rect: crate::geom::Rect, thickness: i32) -> Option<crate::geom::Rect> {
+        let thickness = thickness.clamp(1, rect.h.max(1));
+        let y = match self {
+            Self::Highlight => return None,
+            Self::Underline => rect.bottom() - thickness,
+            Self::Strikethrough => rect.y + (rect.h - thickness) / 2,
+        };
+        Some(crate::geom::Rect::new(rect.x, y, rect.w, thickness))
+    }
+}
+/// A saved highlight's colour, shown on colour screens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Color {
+    #[default]
+    Yellow,
+    Orange,
+    Blue,
+    Pink,
+    Green,
+}
+impl Color {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+    /// How a colour screen draws this colour.
+    pub fn tint(self) -> crate::gfx::Tint {
+        use crate::gfx;
+        match self {
+            Self::Yellow => gfx::YELLOW,
+            Self::Orange => gfx::ORANGE,
+            Self::Blue => gfx::BLUE,
+            Self::Pink => gfx::PINK,
+            Self::Green => gfx::GREEN,
+        }
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -355,6 +416,8 @@ mod tests {
         Annotation {
             version: 1,
             kind: crate::annotations::Kind::Highlight,
+            style: Style::Highlight,
+            color: Color::Yellow,
             id: id.into(),
             book: "book".into(),
             fingerprint: "content".into(),
@@ -367,6 +430,41 @@ mod tests {
         }
     }
 
+    #[test]
+    fn style_and_colour_keep_old_records_byte_for_byte_and_old_builds_reading() -> Result<()> {
+        // A highlight written before styles existed serializes unchanged.
+        let old = r#"{"version":1,"id":"plain","book":"book","fingerprint":"content","range":{"start":"a","end":"b"},"quotation":"a quote","created":"2026-11-15","chapter":"Chapter","note":"note","provenance":{"source":"sample","entry":"plain"}}"#;
+        let plain: Annotation = serde_json::from_str(old)?;
+        assert_eq!((plain.style, plain.color), (Style::Highlight, Color::Yellow));
+        assert_eq!(serde_json::to_string(&plain)?, old);
+        // A styled one round-trips.
+        let styled = Annotation { style: Style::Underline, color: Color::Blue, ..record("styled") };
+        let bytes = serde_json::to_vec(&styled)?;
+        let back: Annotation = serde_json::from_slice(&bytes)?;
+        assert_eq!((back.style, back.color), (Style::Underline, Color::Blue));
+        assert_eq!(serde_json::to_vec(&back)?, bytes);
+        // The record as an older build reads it, without the fields: it loads,
+        // and shows as a plain highlight.
+        #[derive(Deserialize)]
+        #[allow(dead_code)]
+        struct OldAnnotation {
+            version: u32,
+            #[serde(default)]
+            kind: Kind,
+            id: String,
+            book: String,
+            fingerprint: String,
+            range: TextRange,
+            quotation: String,
+            created: String,
+            chapter: String,
+            note: Option<String>,
+            provenance: Option<Provenance>,
+        }
+        let read: OldAnnotation = serde_json::from_slice(&bytes)?;
+        assert_eq!((read.version, read.kind, read.id.as_str()), (1, Kind::Highlight, "styled"));
+        Ok(())
+    }
     #[test]
     fn painted_union_covers_each_pixel_once_even_for_dense_nested_ranges() {
         use crate::geom::Rect;

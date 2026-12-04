@@ -3384,6 +3384,8 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
     r.annotations.collection.records = vec![crate::annotations::Annotation {
         version: 1,
         kind: crate::annotations::Kind::Highlight,
+        style: Default::default(),
+        color: Default::default(),
         id: "h".into(),
         book: "book".into(),
         fingerprint: String::new(),
@@ -3421,7 +3423,12 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
     r.annotations.service = None;
     let mut page = (*test_page(1, 0)).clone();
     page.annotation_revision = 4;
-    page.painted = vec![crate::document::thread::Paint { rect: Rect::new(0, 0, 10, 10), pixels: vec![] }];
+    page.painted = vec![crate::document::thread::Paint {
+        rect: Rect::new(0, 0, 10, 10),
+        pixels: vec![],
+        style: Default::default(),
+        color: Default::default(),
+    }];
     assert!(redrawn(&mut r, Reply::Page(Arc::new(page))));
     assert!(!r.annotations.paint_pending);
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());

@@ -19,7 +19,7 @@ use super::{
     CreDocument, CreEngine, Document, FontFace, Layout, Link, Metadata, Opening, PageMap, Paths, Position, SearchBatch,
     SearchStatus, Selection, SelectionQuery, TocEntry, Typography, ViewerImage,
 };
-use crate::annotations::{Annotation, Kind};
+use crate::annotations::{Annotation, Color as MarkColor, Kind, Style};
 use crate::geom::Rect;
 use crate::gfx::{ColorMode, highlight_gray};
 use crate::library::format::BookFormat;
@@ -233,33 +233,79 @@ pub struct Page {
     pub image_rects: Vec<Rect>,
 }
 
+/// One band of saved highlights of one style and colour, as drawn on a page.
 #[derive(Clone, Debug)]
 pub struct Paint {
     pub rect: Rect,
+    /// A gray page's pixels under a fill, already highlighted; empty for
+    /// lines, on colour pages and past the patch budget, where the canvas
+    /// draws the mark itself.
     pub pixels: Vec<u8>,
+    pub style: Style,
+    pub color: MarkColor,
 }
 impl Paint {
-    /// At most 512 KiB of prepared patches per cached page. Dense full-page
-    /// stress ranges fall back to idempotent composition on the drawing canvas.
-    fn prepare(rects: Vec<Rect>, pixels: &[u8], width: u32, height: u32, dark: bool) -> Vec<Self> {
+    /// The bands to paint for highlights' rectangles, each with its style and
+    /// colour. Each (style, colour) group is merged on its own, so an
+    /// underline next to a fill never joins it into one block. Gray pages get
+    /// prepared patches for fills, at most 512 KiB per cached page: dense
+    /// full-page stress ranges fall back to idempotent composition on the
+    /// drawing canvas.
+    fn prepare(
+        rects: impl Iterator<Item = ((Style, MarkColor), Rect)>,
+        pixels: &[u8],
+        (width, height): (u32, u32),
+        color: ColorMode,
+        dark: bool,
+    ) -> Vec<Self> {
+        let mut groups = std::collections::BTreeMap::<(Style, MarkColor), Vec<Rect>>::new();
+        for (key, rect) in rects {
+            groups.entry(key).or_default().push(rect);
+        }
         let bounds = Rect::new(0, 0, width as i32, height as i32);
-        let rects: Vec<_> = rects.into_iter().filter_map(|r| r.intersect(&bounds)).collect();
-        let cached = rects.iter().map(|r| r.w as usize * r.h as usize).sum::<usize>() <= 512 * 1024;
-        let gray = highlight_gray(dark);
-        rects
+        let mut bands: Vec<Self> = groups
             .into_iter()
-            .map(|rect| {
-                let mut patch = Vec::new();
-                if cached {
-                    patch.reserve(rect.w as usize * rect.h as usize);
-                    for y in rect.y..rect.bottom() {
-                        let row = y as usize * width as usize + rect.x as usize;
-                        patch.extend(pixels[row..row + rect.w as usize].iter().map(|v| (*v).min(gray)));
-                    }
-                }
-                Self { rect, pixels: patch }
+            .flat_map(|((style, color), rects)| {
+                crate::annotations::paint_union(rects.into_iter())
+                    .into_iter()
+                    .filter_map(|r| r.intersect(&bounds))
+                    .map(move |rect| Self { rect, pixels: Vec::new(), style, color })
             })
-            .collect()
+            .collect();
+        let fills = || bands.iter().filter(|b| b.style == Style::Highlight);
+        let cached = color == ColorMode::Gray8
+            && fills().map(|b| b.rect.w as usize * b.rect.h as usize).sum::<usize>() <= 512 * 1024;
+        if cached {
+            let gray = highlight_gray(dark);
+            for band in bands.iter_mut().filter(|b| b.style == Style::Highlight) {
+                let rect = band.rect;
+                band.pixels.reserve(rect.w as usize * rect.h as usize);
+                for y in rect.y..rect.bottom() {
+                    let row = y as usize * width as usize + rect.x as usize;
+                    band.pixels.extend(pixels[row..row + rect.w as usize].iter().map(|v| (*v).min(gray)));
+                }
+            }
+        }
+        bands
+    }
+    /// Draws a page's `marks` on the canvas over the page: fills first, so a
+    /// prepared patch never covers a line, then lines `thickness` pixels thick.
+    pub fn draw(marks: &[Self], canvas: &mut crate::gfx::Canvas, thickness: i32) {
+        // Prepared patches are the gray highlight; a color canvas tints the
+        // page itself.
+        let color = canvas.mode() == ColorMode::Color32;
+        for mark in marks.iter().filter(|m| m.style == Style::Highlight) {
+            if mark.pixels.is_empty() || color {
+                canvas.highlight_rect(mark.rect, mark.color.tint());
+            } else {
+                canvas.blit_gray(mark.rect, &mark.pixels, mark.rect.w as usize);
+            }
+        }
+        for mark in marks {
+            if let Some(line) = mark.style.line(mark.rect, thickness) {
+                canvas.mark_line(line, mark.color.tint());
+            }
+        }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1409,6 +1455,7 @@ fn render(
         None => (Vec::new(), Vec::new()),
         Some(d) => {
             let mut geometry = Vec::new();
+            let mut styles = Vec::new();
             let mut geometry_cache = std::collections::HashMap::<(&str, &str), Vec<Rect>>::new();
             for index in d.annotation_page(info.page) {
                 let Some(a) = annotations.get(index).filter(|a| a.kind == Kind::Highlight) else { continue };
@@ -1426,26 +1473,11 @@ fn render(
                     selection.rects
                 };
                 geometry.push((number, rects));
+                styles.push((a.style, a.color));
             }
-            let painted = if geometry.is_empty() {
-                Vec::new()
-            } else {
-                let union =
-                    crate::annotations::paint_union(geometry.iter().flat_map(|(_, rects)| rects.iter().copied()));
-                match color {
-                    ColorMode::Gray8 => Paint::prepare(union, &pixels, w, h, dark),
-                    // Color canvases tint highlights directly via `Canvas::highlight_rect`,
-                    // so skip preparing gray patches.
-                    ColorMode::Color32 => {
-                        let bounds = Rect::new(0, 0, w as i32, h as i32);
-                        union
-                            .into_iter()
-                            .filter_map(|r| r.intersect(&bounds))
-                            .map(|rect| Paint { rect, pixels: Vec::new() })
-                            .collect()
-                    }
-                }
-            };
+            let marks =
+                geometry.iter().zip(&styles).flat_map(|((_, rects), &key)| rects.iter().map(move |&r| (key, r)));
+            let painted = Paint::prepare(marks, &pixels, (w, h), color, dark);
             log::debug!(
                 "annotation geometry: page={} revision={} ranges={} rects={}",
                 info.page,
@@ -1504,8 +1536,9 @@ mod tests {
         let mut source = vec![255; 400];
         source[6 * 20 + 6] = 0;
         let original = source.clone();
-        let rects = crate::annotations::paint_union([Rect::new(0, 0, 10, 10), Rect::new(5, 5, 10, 10)].into_iter());
-        let patches = Paint::prepare(rects.clone(), &source, 20, 20, false);
+        let fill = (Style::Highlight, MarkColor::Yellow);
+        let rects = [Rect::new(0, 0, 10, 10), Rect::new(5, 5, 10, 10)].map(|r| (fill, r));
+        let patches = Paint::prepare(rects.into_iter(), &source, (20, 20), ColorMode::Gray8, false);
         let mut canvas = crate::gfx::Canvas::new(20, 20);
         canvas.set_gray(&source);
         for p in patches {
@@ -1522,10 +1555,64 @@ mod tests {
                 );
             }
         }
-        let dark_patches = Paint::prepare(rects, &source, 20, 20, true);
+        let dark_patches = Paint::prepare(rects.into_iter(), &source, (20, 20), ColorMode::Gray8, true);
         assert_eq!(dark_patches[0].pixels[0], highlight_gray(true));
-        let dense = Paint::prepare(vec![Rect::new(0, 0, 1000, 1000)], &vec![255; 1_000_000], 1000, 1000, false);
+        let dense = [(fill, Rect::new(0, 0, 1000, 1000))].into_iter();
+        let dense = Paint::prepare(dense, &vec![255; 1_000_000], (1000, 1000), ColorMode::Gray8, false);
         assert!(dense[0].pixels.is_empty(), "dense ranges don't retain a second page buffer");
+    }
+    #[test]
+    fn marks_merge_only_with_their_own_style_and_colour() {
+        let yellow = (Style::Highlight, MarkColor::Yellow);
+        let underline = (Style::Underline, MarkColor::Yellow);
+        let blue = (Style::Highlight, MarkColor::Blue);
+        let rects = [
+            (yellow, Rect::new(0, 0, 10, 10)),
+            (underline, Rect::new(10, 0, 10, 10)),
+            (blue, Rect::new(20, 0, 10, 10)),
+            (yellow, Rect::new(5, 0, 10, 10)),
+        ];
+        for (mode, patched) in [(ColorMode::Gray8, true), (ColorMode::Color32, false)] {
+            let bands = Paint::prepare(rects.into_iter(), &[255; 400], (40, 10), mode, false);
+            let got: Vec<_> = bands.iter().map(|b| ((b.style, b.color), b.rect, !b.pixels.is_empty())).collect();
+            assert_eq!(
+                got,
+                [
+                    (yellow, Rect::new(0, 0, 15, 10), patched),
+                    (blue, Rect::new(20, 0, 10, 10), patched),
+                    (underline, Rect::new(10, 0, 10, 10), false),
+                ],
+                "{mode:?}"
+            );
+        }
+    }
+    #[test]
+    fn lines_run_along_the_bottom_or_through_the_middle_on_every_canvas() {
+        let mark =
+            |style, y| Paint { rect: Rect::new(0, y, 20, 10), pixels: Vec::new(), style, color: MarkColor::Blue };
+        let marks = [mark(Style::Underline, 0), mark(Style::Strikethrough, 10)];
+        for mode in [ColorMode::Gray8, ColorMode::Color32] {
+            for dark in [false, true] {
+                let mut canvas = crate::gfx::Canvas::with_mode(20, 20, mode);
+                canvas.set_dark(dark);
+                canvas.fill(255);
+                Paint::draw(&marks, &mut canvas, 2);
+                let first = canvas.raw().to_vec();
+                Paint::draw(&marks, &mut canvas, 2);
+                assert_eq!(canvas.raw(), first, "{mode:?} dark={dark}: drawing twice changes nothing");
+                let line = MarkColor::Blue.tint().shades(dark).1;
+                let expected: &[u8] = match mode {
+                    ColorMode::Gray8 => &[0],
+                    ColorMode::Color32 => &[line.r, line.g, line.b, 255],
+                };
+                let paper: &[u8] = &[255; 4][..expected.len()];
+                for y in 0..20 {
+                    let lined = matches!(y, 8 | 9 | 14 | 15);
+                    let px = &first[y * 20 * expected.len()..][5 * expected.len()..][..expected.len()];
+                    assert_eq!(px, if lined { expected } else { paper }, "{mode:?} dark={dark} row {y}");
+                }
+            }
+        }
     }
     #[test]
     fn layouts_coalesce_without_discarding_navigation() {
@@ -1596,6 +1683,8 @@ mod tests {
         let bookmark = Annotation {
             version: 1,
             kind: Kind::Bookmark,
+            style: Default::default(),
+            color: Default::default(),
             id: "b".into(),
             book: "book".into(),
             fingerprint: "content".into(),

@@ -250,6 +250,8 @@ impl State {
         let bookmark = Annotation {
             version: 1,
             kind: Kind::Bookmark,
+            style: Default::default(),
+            color: Default::default(),
             id,
             book,
             fingerprint: self.fingerprint(),
@@ -1523,6 +1525,8 @@ mod tests {
         Annotation {
             version: 1,
             kind: crate::annotations::Kind::Highlight,
+            style: Default::default(),
+            color: Default::default(),
             id: id.into(),
             book: "book".into(),
             fingerprint: "content".into(),

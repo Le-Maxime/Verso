@@ -1590,6 +1590,8 @@ impl Reader {
         Some(crate::annotations::Annotation {
             version: 1,
             kind: crate::annotations::Kind::Highlight,
+            style: Default::default(),
+            color: Default::default(),
             id,
             book: service.book.annotation_id.clone(),
             fingerprint: service.book.fingerprint.clone(),
@@ -1997,7 +1999,11 @@ impl Reader {
 /// Whether `next` draws exactly as `shown` does, highlights included.
 fn same_pixels(shown: &Page, next: &Page) -> bool {
     (shown.color, shown.dark, shown.contrast) == (next.color, next.dark, next.contrast)
-        && shown.painted.iter().map(|p| p.rect).eq(next.painted.iter().map(|p| p.rect))
+        && shown
+            .painted
+            .iter()
+            .map(|p| (p.rect, p.style, p.color))
+            .eq(next.painted.iter().map(|p| (p.rect, p.style, p.color)))
         && *shown.pixels == *next.pixels
 }
 /// What the bars show for `page` (or the target page before one is shown).
@@ -2831,16 +2837,11 @@ impl Screen for Reader {
         if let Some(page) = &self.shown
             && page.dark == self.dark
         {
-            // Prepared patches are the gray highlight; a color canvas tints
-            // the page itself.
-            let color = cx.canvas.mode() == crate::gfx::ColorMode::Color32;
-            for patch in &page.painted {
-                if patch.pixels.is_empty() || color {
-                    cx.canvas.highlight_rect(patch.rect);
-                } else {
-                    cx.canvas.blit_gray(patch.rect, &patch.pixels, patch.rect.w as usize);
-                }
-            }
+            // About 0.2 mm on gray screens, half as thick again in colour so
+            // a line reads at Kaleido's half-resolution colour.
+            let line = t.mm(0.2).max(1);
+            let line = if cx.canvas.mode() == crate::gfx::ColorMode::Color32 { line * 3 / 2 } else { line };
+            crate::document::thread::Paint::draw(&page.painted, cx.canvas, line);
         }
         if matching_page && let Some((_, rects)) = &self.highlight {
             for rect in rects {
