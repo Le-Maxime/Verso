@@ -29,6 +29,10 @@ pub struct BarData<'a> {
     pub page_map: Option<&'a PageMap>,
     pub clock: Option<LocalTime>,
     pub battery: Option<Battery>,
+    /// The page is a preview of tried text settings: page numbers and
+    /// counts are the old layout's, so the items built on them are hidden
+    /// until the full layout lands.
+    pub pages_stale: bool,
 }
 
 /// An item's text in two parts. `head` may end in "…" when space is short;
@@ -81,6 +85,13 @@ impl BarData<'_> {
 
     /// The text for `item`, or None for items that show nothing yet.
     pub fn text(&self, item: BarItem) -> Option<ItemText> {
+        if self.pages_stale {
+            match item {
+                BarItem::PageTotal | BarItem::PagesLeft | BarItem::PageInChapter | BarItem::BookPage => return None,
+                BarItem::ChapterPagesLeft => return Some(ItemText::title(self.chapter().0)),
+                _ => {}
+            }
+        }
         Some(match item {
             BarItem::ChapterTitle => ItemText::title(self.chapter().0),
             BarItem::ChapterPagesLeft => {
@@ -248,6 +259,37 @@ mod tests {
         assert_eq!(text(&d, BarItem::ChapterPagesLeft), "Three · 0 pages left");
         assert_eq!(text(&d, BarItem::Percent), "100%");
         assert_eq!(text(&d, BarItem::PageInChapter), "5 / 5");
+    }
+
+    #[test]
+    fn stale_pages_hide_page_numbers_and_counts_only() {
+        use crate::document::PageMapEntry;
+        let (toc, map) =
+            (toc(), PageMap { publisher: true, entries: vec![PageMapEntry { label: "12".into(), page: 7 }] });
+        let d = BarData {
+            page_map: Some(&map),
+            clock: Some(LocalTime { hour: 14, minute: 41 }),
+            battery: Some(Battery { percent: 82, charging: false }),
+            pages_stale: true,
+            ..data(&toc, 7)
+        };
+        for item in [BarItem::PageTotal, BarItem::PagesLeft, BarItem::PageInChapter, BarItem::BookPage] {
+            assert_eq!(d.text(item), None, "{item:?}");
+        }
+        // The chapter keeps its title without the pages left.
+        assert_eq!(d.text(BarItem::ChapterPagesLeft), Some(ItemText::title("One")));
+        let fresh = BarData { pages_stale: false, ..d };
+        for item in [
+            BarItem::ChapterTitle,
+            BarItem::BookTitle,
+            BarItem::Author,
+            BarItem::Percent,
+            BarItem::Clock24,
+            BarItem::Clock12,
+            BarItem::Battery,
+        ] {
+            assert_eq!(BarData { pages_stale: true, ..fresh }.text(item), fresh.text(item), "{item:?}");
+        }
     }
 
     #[test]

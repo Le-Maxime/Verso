@@ -83,10 +83,6 @@ pub struct Reader {
     /// Text settings were tried in the Text sheet or Font list since the
     /// last full layout: closing them lays the book out in full.
     trying: bool,
-    /// The page on screen is a preview in partial layout: the page count,
-    /// page numbers and contents are the layout's before, until the full
-    /// layout lands.
-    pages_stale: bool,
     /// The full layout after closing the Text sheet is under way, without
     /// "Laying out…" unless a page turn waits for it.
     finalizing: bool,
@@ -219,6 +215,10 @@ struct BarState {
     live_due: bool,
     /// The last draw showed the bare page, with no overlay.
     drawn_bare: bool,
+    /// The page on screen is a preview in partial layout: the page count,
+    /// page numbers and contents are the layout's before, until the full
+    /// layout lands, so the bars hide the items built on them.
+    pages_stale: bool,
 }
 /// Highlight requests share the selection reply; this bit keeps their IDs apart.
 const HIGHLIGHT_ID: u64 = 1 << 63;
@@ -306,7 +306,6 @@ impl Reader {
             laying_out: true,
             anchor,
             trying: false,
-            pages_stale: false,
             finalizing: false,
             pending_step: None,
             notice_at: None,
@@ -831,7 +830,7 @@ impl Reader {
         if layout_changed {
             // The latest layout asked for, in full.
             self.trying = false;
-            self.pages_stale = false;
+            self.bars.pages_stale = false;
             self.layout_landed();
         }
         let turn = match self.shown.as_deref() {
@@ -930,7 +929,7 @@ impl Reader {
     fn show_preview(&mut self, page: Arc<Page>, cx: &mut EventCx) {
         self.laying_out = false;
         self.layout_landed();
-        self.pages_stale = true;
+        self.bars.pages_stale = true;
         self.error = None;
         self.shown = Some(page);
         cx.refresh(self.screen, RefreshMode::Ui);
@@ -2031,6 +2030,7 @@ fn bar_data<'a>(
         page_map: Some(page_map),
         clock: bars.clock,
         battery: bars.battery,
+        pages_stale: bars.pages_stale,
     }
 }
 

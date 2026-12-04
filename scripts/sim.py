@@ -124,6 +124,23 @@ class Screen:
         tabs_w = min(close_x - m - self.mm(3.0), self.mm(60.0))
         return self.tap(m + tabs_w * (2 * index + 1) / 4, self._text_sheet_top() + top_pad + head_h / 2)
 
+    def text_sheet_size(self, more=True):
+        """TextSheet Size stepper's + side, or its − side (on the Text tab)."""
+        wide = self.w > self.h
+        m = self.mm(5.0)
+        cw = self.w - 2 * m
+        y = self._text_sheet_top() + self.mm(1.5 if wide else 2.0) + self.mm(10.0) + self.mm(1.2 if wide else 1.6)
+        if wide:
+            col_w = (cw - 2 * self.mm(2.8)) / 3
+            x = m + col_w + self.mm(2.8)
+        else:
+            y += self.mm(10.0) + self.mm(1.6)
+            col_w = (cw - self.mm(3.2)) / 2
+            x = m
+        y += math.ceil((6.5 * self.dpi / 72.0) * 1.2) + self.mm(0.7) + self.mm(10.0) / 2
+        side = self.mm(4.5)  # inside the stepper's ~9.5 mm end buttons
+        return self.tap(x + col_w - side if more else x + side, y)
+
     def text_sheet_font(self):
         """TextSheet Font pill button (on the Text tab)."""
         wide = self.w > self.h
@@ -278,7 +295,11 @@ def epub(path, title, author='Verso', series=None, index=None, subjects=(), char
     """A small original text-only EPUB with the given metadata (Calibre's
     series fields when `series` is set, a dc:subject for each of `subjects`),
     padded to about `chars` characters of text for its length. `toc` is a
-    list of (level, title, id) for a nested NCX pointing at ids in `body`."""
+    list of (level, title, id) for a nested NCX pointing at ids in `body`.
+    A list `body` makes one spine section per entry (text.xhtml, text1.xhtml,
+    …; a toc id may name its file as 'text1.xhtml#id'), each padded to
+    `chars` and stored uncompressed: crengine caches, and so lays out in
+    part, only multi-section files of 30 KB or more."""
     from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
     from xml.sax.saxutils import escape
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -290,6 +311,8 @@ def epub(path, title, author='Verso', series=None, index=None, subjects=(), char
         if index is not None:
             meta += f'<meta name="calibre:series_index" content="{index}"/>'
     content = body if body is not None else f'<h1>{escape(title)}</h1><p>An original little book for captures.</p>'
+    sections = content if isinstance(content, list) else [content]
+    files = ['text.xhtml', *(f'text{i}.xhtml' for i in range(1, len(sections)))]
     entries = {
         'mimetype': b'application/epub+zip',
         'META-INF/container.xml': b'<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
@@ -298,20 +321,24 @@ def epub(path, title, author='Verso', series=None, index=None, subjects=(), char
         'OPS/book.opf': (f'<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">'
                          f'<metadata xmlns:dc="http://purl.org/dc/elements/1.1/" '
                          f'xmlns:opf="http://www.idpf.org/2007/opf">{meta}</metadata>'
-                         f'<manifest><item id="text" href="text.xhtml" media-type="application/xhtml+xml"/>'
+                         f'<manifest>'
+                         + ''.join(f'<item id="s{i}" href="{f}" media-type="application/xhtml+xml"/>'
+                                   for i, f in enumerate(files))
                          + ('<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>' if toc else '')
-                         + f'</manifest><spine{" toc=\"ncx\"" if toc else ""}><itemref idref="text"/></spine></package>')
-        .encode(),
-        'OPS/text.xhtml': (f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>{escape(title)}</title></head>'
-                           f'<body>{content}{_padding(chars)}</body></html>')
+                         + f'</manifest><spine{" toc=\"ncx\"" if toc else ""}>'
+                         + ''.join(f'<itemref idref="s{i}"/>' for i in range(len(files)))
+                         + '</spine></package>')
         .encode(),
     }
+    for f, section in zip(files, sections):
+        entries[f'OPS/{f}'] = (f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>{escape(title)}</title></head>'
+                               f'<body>{section}{_padding(chars)}</body></html>').encode()
     if toc:
         points, depth = '', 0
         for n, (level, label, anchor) in enumerate(toc):
             points += '</navPoint>' * (depth - level + 1)
             points += (f'<navPoint id="p{n}" playOrder="{n + 1}"><navLabel><text>{escape(label)}</text></navLabel>'
-                       f'<content src="text.xhtml#{anchor}"/>')
+                       f'<content src="{anchor if "#" in anchor else "text.xhtml#" + anchor}"/>')
             depth = level
         points += '</navPoint>' * depth
         entries['OPS/toc.ncx'] = ('<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head/>'
@@ -319,7 +346,7 @@ def epub(path, title, author='Verso', series=None, index=None, subjects=(), char
     with ZipFile(path, 'w') as archive:
         for name, data in entries.items():
             info = ZipInfo(name, (2026, 1, 1, 0, 0, 0))
-            info.compress_type = 0 if name == 'mimetype' else ZIP_DEFLATED
+            info.compress_type = 0 if name == 'mimetype' or len(files) > 1 else ZIP_DEFLATED
             archive.writestr(info, data)
     return path
 

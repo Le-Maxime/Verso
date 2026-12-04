@@ -4039,7 +4039,7 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
         assert_eq!(forced, ui(&r));
         assert_eq!(r.shown.as_ref().unwrap().number, 3);
         assert_eq!(r.anchor, Position("page-5".into()));
-        assert!(r.pages_stale && !r.save_pending);
+        assert!(r.bars.pages_stale && !r.save_pending);
         assert_eq!((r.pages, r.target), (20, 5));
         assert!(commands.try_recv().is_err(), "nothing is read ahead from a preview");
     }
@@ -4075,7 +4075,7 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
         r.receive(Reply::Page(test_page(4, 4)), cx);
     });
     assert_eq!(forced, ui(&r));
-    assert!(!r.layout_notice() && !r.pages_stale);
+    assert!(!r.layout_notice() && !r.bars.pages_stale);
     assert_eq!(r.anchor, Position("page-5".into()));
     // That layout is final: closing sends nothing.
     tap_sheet(&mut r, &theme, |s| s.close_rect());
@@ -4137,7 +4137,7 @@ fn closing_the_text_sheet_lays_out_in_full_at_once_and_quietly() {
         });
         let expected: Vec<_> = mode.map(|mode| crate::platform::Update { rect: r.screen, mode }).into_iter().collect();
         assert_eq!(forced, expected, "case {k}");
-        assert!(redraw && !r.finalizing && !r.pages_stale);
+        assert!(redraw && !r.finalizing && !r.bars.pages_stale);
         // The queued turn goes on to the next page of the new layout.
         assert_eq!((r.pages, r.target, r.pending_step), (30, 6, None));
         assert!(commands.try_iter().any(|c| matches!(c, Command::Page { generation: g, number: 6, .. }

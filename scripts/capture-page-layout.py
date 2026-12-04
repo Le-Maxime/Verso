@@ -7,6 +7,9 @@ Between them, the layouts show every bar item somewhere: A and B in the
 sketch and on the page, the rest (and every item's value) in the picker.
 The state seeds a reading speed (20 characters a second) and the simulator
 reports an 82% battery, so time left and the battery show values.
+The stale scenes try a bigger size in the Text sheet of a multi-section
+book, which previews in partial layout: the bars hide page numbers and
+counts until the full layout after closing.
 """
 import sys
 
@@ -107,6 +110,19 @@ def main():
         if only and not any(o in name for o in only):
             continue
         capture(name, 'portrait', None, steps, books, device='basic-167')
+    # Portrait: the Text sheet open over a top bar of stale and kept items,
+    # then after A+ previews.
+    s = STEPS['portrait']
+    stale_layout = {'top': bar(True, 'chapter_pages_left', 'page_total', 'battery'), 'bottom': bar(False)}
+    if not only or any(o in 'portrait-stale-before' for o in only):
+        toc = [(1, f'Chapter {n}', f'text{n - 1}.xhtml#c' if n > 1 else 'text.xhtml#c') for n in range(1, 7)]
+        chapters = [f'<h1 id="c">Chapter {n}</h1>' for n in range(1, 7)]
+        stale_books = OUT / 'stale-books'
+        sim.epub(stale_books / 'harbour.epub', 'The Harbour Lights', 'A. Verso', chars=6000, body=chapters, toc=toc)
+        text = [*s['open'], '--swipe', '1000,700,300,700', *s['menu'], *s['text']]
+        capture('portrait-stale-before', 'portrait', stale_layout, text, stale_books)
+        capture('portrait-stale', 'portrait', stale_layout, [*text, *s['screen'].text_sheet_size(), '--settle'],
+                stale_books)
     print(OUT)
 
 
