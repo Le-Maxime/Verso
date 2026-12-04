@@ -728,22 +728,26 @@ mod tests {
         let (store, index) = library(dir.path(), 1);
         let b = &index.books[0];
         let entry = "{ drawer='strikeout', color='green', pos0='/p/text().0', pos1='/p/text().9', text='Quote' }";
-        let path = sidecar(&b.path, &format!("return {{ annotations = {{ {entry} }} }}"), 2000);
-        // What an import before styles were kept wrote.
+        // Made in KOReader since: new to Verso, in the same book.
+        let new = "{ drawer='underscore', color='blue', pos0='/p/text().10', pos1='/p/text().15', text='Later' }";
+        let path = sidecar(&b.path, &format!("return {{ annotations = {{ {entry}, {new} }} }}"), 2000);
+        // What an import before styles were kept wrote: the first only.
         let mut c = Collection::load(&store, &b.annotation_id)?;
         let known = std::collections::BTreeSet::new();
-        for mut a in annotations::import::read(&b.annotation_id, "content", &path, &known, &|| false)?.records {
+        let earlier = annotations::import::read(&b.annotation_id, "content", &path, &known, &|| false)?.records;
+        for mut a in earlier.into_iter().take(1) {
             (a.style, a.color) = Default::default();
             c.add(a);
         }
         c.commit(&store, &b.annotation_id)?;
         let found = run_scan(&store, &index, Path::new("/nonexistent"), None);
         let p = &found.preview;
-        assert_eq!((p.highlight_books, p.restyle_books, p.importable()), (0, 1, true));
+        assert_eq!((p.highlight_books, p.highlights, p.restyle_books, p.importable()), (1, 1, 0, true));
         assert!(run_import(&store, &found, &index).error.is_none());
         let records = Collection::load(&store, &b.annotation_id)?.records;
-        let styled: Vec<_> = records.iter().map(|a| (a.style, a.color)).collect();
-        assert_eq!(styled, [(annotations::Style::Strikethrough, annotations::Color::Green)]);
+        let styled: Vec<_> = records.iter().map(|a| (a.quotation.as_str(), a.style, a.color)).collect();
+        use annotations::{Color, Style};
+        assert_eq!(styled, [("Quote", Style::Strikethrough, Color::Green), ("Later", Style::Underline, Color::Blue)]);
         let p = run_scan(&store, &index, Path::new("/nonexistent"), None).preview;
         assert_eq!((p.restyle_books, p.importable()), (0, false), "nothing left to restyle");
         Ok(())
