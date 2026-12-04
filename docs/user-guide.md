@@ -471,17 +471,48 @@ books reopen instantly.
   **Done**.
 - **Editing:** tap a highlight to view it, add, edit or delete its note, or
   remove the highlight.
+- **Styles:** a highlight can be a **Highlight** (a shaded background), an
+  **Underline** or a **Strikethrough**. To change a highlight's style, tap it
+  and pick one of the three style buttons in its details. The change is saved
+  at once.
+- **Colours:** on a colour Kindle, such as the Kindle Colorsoft, a highlight can
+  also be yellow, orange, blue, pink or green. The colour applies to every
+  style, so underlines and strikethroughs can be coloured too. Pick a colour in
+  the row of swatches below the style buttons.
+- **Gray screens:** on a Kindle without a colour screen, the colour swatches
+  don't appear. Every highlight is drawn in the same gray, and underlines and
+  strikethroughs are black (white in dark mode). A highlight that has a
+  colour, such as one imported from KOReader, keeps it. The colour shows in
+  the export and on a colour Kindle.
+- **Your last choice is remembered:** **Highlight** in the floating bar and on
+  the dictionary card saves with the style and colour you last picked in a
+  highlight's details. A new highlight still takes one tap. New highlights start
+  as yellow shaded highlights until you pick something else.
 - **Bookmarks:** tap the top-right corner of the page, or the ribbon in the
   Reader Menu, to add or remove a bookmark.
 - **Notes screen** (Reader Menu → **Notes**): your highlights and bookmarks in
   reading order. Filter them with **All**, **Highlights** or **Bookmarks**. The
-  screen also has **Import from KOReader** and **Export**.
+  screen also has **Import from KOReader** and **Export**. Each highlight's icon
+  shows its style.
+- **Filtering by colour:** on a colour Kindle, the Notes screen also shows each
+  highlight's colour, and a row of colour chips below the filter. Tap a chip to
+  list only highlights of that colour, whatever their style. Tap it again, or
+  tap **All** or **Bookmarks**, to see everything again. The chip is cleared
+  when you leave the Notes screen.
 - **Export** writes a Markdown file to
   `/mnt/us/verso/data/exports/<Title> (<id>).md`, grouped by chapter. Each
   entry includes its page number in the current layout (*p. 57 of 412*), plus
-  the publisher's page when the book has them. You can also download highlights
+  the publisher's page when the book has them. When a highlight isn't a yellow
+  shaded highlight, its line starts with its style and colour, for example
+  *Underline · Blue · p. 57 of 412*. You can also download highlights
   from the Wi-Fi transfer web app, for one book or for all books as a zip,
   without page numbers.
+- **Highlights from KOReader** keep their style and colour. KOReader's
+  underlined and struck-out highlights become underlines and strikethroughs,
+  and its other highlights become shaded highlights. Its red and purple become
+  pink, cyan becomes blue, olive becomes green, and gray or any other colour
+  becomes yellow. If you imported highlights before Verso had styles, import
+  again to bring in their styles and colours.
 
 ---
 
@@ -661,6 +692,11 @@ day, and not below 20% battery unless the Kindle is charging.
 - **Go back:** **Settings → Updates & downloads → Go back** undoes the last
   update. After you install or remove a download, Go back is hidden until the
   next update.
+- **Highlight styles after going back:** if you go back to a version from
+  before highlight styles and colours, its books show underlines,
+  strikethroughs and coloured highlights as plain highlights. In a book
+  with such a highlight, that version can't save new highlights, notes or
+  bookmarks until you update again.
 
 ### Downloads
 

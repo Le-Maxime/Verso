@@ -4,6 +4,13 @@
 //! Kindle) or 32-bit RGBA (`ColorMode::Color32`, color panels), chosen once
 //! when it is made. Each call branches on the mode once, never per pixel, so
 //! the gray canvas keeps its 1 byte per pixel and its loops.
+//!
+//! Saved highlights are drawn here when the book thread hasn't prepared a
+//! gray patch for them: `highlight_rect` darkens a fill with the mark's
+//! `Tint` (the one highlight gray on a gray canvas), and `mark_line` draws an
+//! underline or strikethrough in ink, or in the tint's line shade in colour.
+//! Both take the smaller of each channel, so overlaps don't depend on order
+//! and drawing twice changes nothing.
 
 use tiny_skia::{FillRule, Paint, Path, PathBuilder, PixmapMut, Stroke, Transform};
 

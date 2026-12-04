@@ -1,6 +1,13 @@
 //! Versioned annotation records and an atomic per-book manifest. Immutable record
 //! files become visible together when the manifest commits; tombstones retain
 //! import identities after removal. No KOReader files are written.
+//!
+//! A highlight also has a `Style` (fill, underline, strikethrough) and a
+//! `Color`, both left out of the record at their defaults so records written
+//! before them keep their bytes; bookmarks carry neither. Changing a note,
+//! style or colour writes a new record and swaps the manifest (`State`).
+//! `Mark` is the style and colour pair that `Settings::highlight` remembers
+//! for the next Highlight.
 pub mod export;
 pub mod import;
 pub mod lua;

@@ -377,9 +377,12 @@ and Verso exits with `EXIT_RESTART` (87) for the launcher to relaunch cleanly.
 - **Sort keys are built once** per index or sort change (`library::sort::Keys`;
   Recently read also when the opened order changes), so comparisons never fold
   text or parse numbers.
-- **Immutable annotations:** editing a note writes a new `<rec-id>.json` and
-  atomically swaps `book-<id>.json`; never mutate an existing record file in
-  place.
+- **Immutable annotations:** editing a note or a highlight's style writes a
+  new `<rec-id>.json` and atomically swaps `book-<id>.json`; never mutate an
+  existing record file in place. A commit re-serializes every loaded record and
+  compares it with its file byte for byte, so a new record field must be left
+  out at its default (like `kind`, `style`, `color`), and a build that
+  doesn't know a field can't save in a book whose records carry it.
 - **Launcher owns Kindle UI processes:** Rust never signals `awesome`,
   `JunoStatusBarDriver`, `pillow` or `volumd` directly, and Amazon's UI stays
   paused through sleep: Verso always draws its own sleep screen.
