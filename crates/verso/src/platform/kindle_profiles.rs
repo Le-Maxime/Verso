@@ -99,7 +99,10 @@ pub const PROFILES: &[Profile] = &[
     profile(&[0x84D, 0x8BB, 0x86A, 0x958, 0x957, 0x7F1, 0x84C], "Kindle Basic 4 (2022)", White, Mtk),
     profile(&[0xE85, 0xE86, 0xE84, 0xE83, 0x2909, 0xE82, 0xE75], "Kindle Basic 5 (2024)", White, Mtk),
     profile(&[0x8F2, 0x974, 0x8C3, 0x847, 0x975, 0x874, 0x875, 0x8E0], "Kindle Scribe (2022)", WhiteWarm, Mtk),
-    profile(&[0xFA0, 0xFA1, 0xFE5, 0xF9D, 0xFE4, 0xFE3, 0x102E, 0x102D], "Kindle Scribe 2 (2024)", WhiteWarm, Mtk),
+    Profile {
+        tested: true,
+        ..profile(&[0xFA0, 0xFA1, 0xFE5, 0xF9D, 0xFE4, 0xFE3, 0x102E, 0x102D], "Kindle Scribe 2 (2024)", WhiteWarm, Mtk)
+    },
     profile(&[0x12F0, 0x12EE, 0x12F4, 0x11E8, 0x11EA, 0x10A4], "Kindle Scribe 3 (2025)", WhiteWarm, Mtk),
     profile(&[0x13BF, 0x12EF, 0x12F1, 0x11E9, 0x11EB, 0x10D7], "Kindle Scribe Colorsoft (2025)", WhiteWarm, Mtk),
     // i.MX, up to 2019.
@@ -259,9 +262,10 @@ mod tests {
     }
 
     #[test]
-    fn only_the_paperwhite_6_is_tested() {
+    fn only_reported_models_are_tested() {
         let tested: Vec<_> = PROFILES.iter().filter(|p| p.tested).map(|p| p.model).collect();
-        assert_eq!(tested, ["Kindle Paperwhite 6 (2024)"]);
+        assert_eq!(tested, ["Kindle Paperwhite 6 (2024)", "Kindle Scribe 2 (2024)"]);
+        assert!(!model(lookup(0xF9D), 0xF9D, "Scribe 2").untested);
         let pw6 = model(lookup(0xC89), 0xC89, "PaperWhite 6");
         assert!(!pw6.untested);
         assert_eq!(pw6.light_range, LightRange { brightness: 24, warmth: 24 });
