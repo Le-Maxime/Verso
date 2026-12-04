@@ -73,6 +73,13 @@ impl Style {
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Highlight => "Highlight",
+            Self::Underline => "Underline",
+            Self::Strikethrough => "Strikethrough",
+        }
+    }
     /// The line this style draws for a painted rectangle, `thickness` pixels
     /// thick: along its bottom for an underline, through its middle for a
     /// strikethrough. None for a fill.
@@ -100,6 +107,15 @@ pub enum Color {
 impl Color {
     fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Yellow => "Yellow",
+            Self::Orange => "Orange",
+            Self::Blue => "Blue",
+            Self::Pink => "Pink",
+            Self::Green => "Green",
+        }
     }
     /// How a colour screen draws this colour.
     pub fn tint(self) -> crate::gfx::Tint {

@@ -4,8 +4,11 @@
 //! an entry by the same digest of the book's annotation identity and the
 //! entry, so neither imports what the other already did, and a removed import
 //! stays removed (its identity stays in the manifest's `sources`).
-use super::{Annotation, Kind, Provenance, digest, lua};
+//! KOReader's `drawer` and `color` become the style and colour; an entry
+//! imported before Verso kept them gets them on the next import (`restyle`).
+use super::{Annotation, Collection, Color, Kind, Provenance, Style, digest, lua};
 use crate::document::{Position, TextRange};
+use crate::store::Store;
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -18,6 +21,94 @@ pub struct Preview {
     pub duplicates: usize,
     /// PDF entries and entries missing a position or text.
     pub unsupported: usize,
+    /// Duplicates whose KOReader entry has a style or colour, for records
+    /// imported before Verso kept them (`restyle`).
+    pub restyles: Vec<Restyle>,
+}
+
+/// A KOReader entry Verso imported before, with the style and colour
+/// KOReader gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Restyle {
+    pub entry: String,
+    pub style: Style,
+    pub color: Color,
+}
+
+/// KOReader's `drawer`: `lighten` and `invert` (and anything unknown)
+/// fill.
+fn style(drawer: &str) -> Style {
+    match drawer {
+        "underscore" => Style::Underline,
+        "strikeout" => Style::Strikethrough,
+        _ => Style::Highlight,
+    }
+}
+
+/// KOReader's highlight `color`, folded into Verso's five: `gray`,
+/// missing and unknown colours are yellow.
+fn color(name: &str) -> Color {
+    match name.to_ascii_lowercase().as_str() {
+        "orange" => Color::Orange,
+        "red" | "purple" => Color::Pink,
+        "blue" | "cyan" => Color::Blue,
+        "green" | "olive" => Color::Green,
+        _ => Color::Yellow,
+    }
+}
+
+/// Gives each restyled entry's record its KOReader style and colour while it
+/// is still the record the import wrote (`import-<identity>`, at the
+/// defaults); a record changed or removed since is left alone. The new
+/// record takes the old one's place under an ID derived from it, so a later
+/// import doesn't restyle it again. Returns how many records changed.
+pub fn restyle(collection: &mut Collection, restyles: &[Restyle]) -> usize {
+    let mut changed = 0;
+    for r in restyles {
+        let Some(old) = target(&collection.records, r) else { continue };
+        let id = old.id.clone();
+        let new =
+            Annotation { id: digest(format!("{id}:styled").as_bytes()), style: r.style, color: r.color, ..old.clone() };
+        changed += usize::from(collection.replace(&id, new));
+    }
+    changed
+}
+
+/// The record `restyle` changes for `r`, if any.
+fn target<'a>(records: &'a [Annotation], r: &Restyle) -> Option<&'a Annotation> {
+    let id = format!("import-{}", r.entry);
+    records
+        .iter()
+        .find(|a| a.id == id && a.kind == Kind::Highlight && a.style == Style::default() && a.color == Color::default())
+}
+
+/// Keeps the restyles `restyle` would apply to the book's saved records,
+/// reading only their record files: the bulk import's scan, which doesn't
+/// load collections, offers an import only when one would change something.
+pub fn keep_pending(store: &Store, book: &str, restyles: &mut Vec<Restyle>) -> Result<()> {
+    if restyles.is_empty() {
+        return Ok(());
+    }
+    let bytes = match std::fs::read(super::manifest_path(store, book)?) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            restyles.clear();
+            return Ok(());
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let manifest: super::Manifest = serde_json::from_slice(&bytes).context("invalid annotation manifest")?;
+    let saved: BTreeSet<&str> = manifest.records.iter().map(String::as_str).collect();
+    let mut records = Vec::new();
+    for r in restyles.iter() {
+        let id = format!("import-{}", r.entry);
+        if saved.contains(id.as_str()) {
+            let bytes = std::fs::read(store.annotation_dir().join(format!("{id}.json")))?;
+            records.push(serde_json::from_slice::<Annotation>(&bytes).context("invalid annotation record")?);
+        }
+    }
+    restyles.retain(|r| target(&records, r).is_some());
+    Ok(())
 }
 
 /// The per-book import: reads a whole metadata file, which must have
@@ -85,16 +176,23 @@ pub fn records(
         // Stable semantic source identity; formatting, path and row order don't
         // affect it. Changed source entries produce new independent copies.
         let identity = digest(&serde_json::to_vec(&(book, entry))?);
+        let (style, color) = match kind {
+            Kind::Highlight => (style(&string("drawer")), color(&string("color"))),
+            Kind::Bookmark => Default::default(),
+        };
         if !seen.insert(identity.clone()) {
             result.duplicates += 1;
+            if known.contains(&identity) && (style, color) != Default::default() {
+                result.restyles.push(Restyle { entry: identity, style, color });
+            }
             continue;
         }
         let note = string("note");
         result.records.push(Annotation {
             version: 1,
             kind,
-            style: Default::default(),
-            color: Default::default(),
+            style,
+            color,
             id: format!("import-{identity}"),
             book: book.to_owned(),
             fingerprint: fingerprint.to_owned(),
@@ -115,6 +213,64 @@ mod tests {
     use crate::library::Book;
     fn preview(book: &Book, path: &Path, known: &BTreeSet<String>) -> Result<Preview> {
         read(&book.annotation_id, &book.fingerprint, path, known, &|| false)
+    }
+    #[test]
+    fn drawers_and_colours_map_to_styles_and_colours_and_restyle_earlier_imports_once() -> Result<()> {
+        let entry = |drawer: &str, color: &str, text: &str| {
+            let color = if color.is_empty() { String::new() } else { format!(",color='{color}'") };
+            format!("{{ drawer='{drawer}'{color},pos0='/p/text().0',pos1='/p/text().9',text='{text}' }}")
+        };
+        let table = |entries: &[String]| -> Result<BTreeMap<String, lua::Value>> {
+            let data = lua::parse(format!("return {{ annotations = {{ {} }} }}", entries.join(",")).as_bytes())?;
+            Ok(data.table()?.get("annotations").unwrap().table()?.clone())
+        };
+        let import = |entries: &[String], known: &BTreeSet<String>| -> Result<Preview> {
+            records("book", "content", "sample", &table(entries)?, known, &|| false)
+        };
+        use {Color::*, Style::*};
+        let cases = [
+            ("lighten", "", Highlight, Yellow),
+            ("invert", "gray", Highlight, Yellow),
+            ("underscore", "orange", Underline, Orange),
+            ("strikeout", "red", Strikethrough, Pink),
+            ("lighten", "purple", Highlight, Pink),
+            ("lighten", "blue", Highlight, Blue),
+            ("lighten", "cyan", Highlight, Blue),
+            ("lighten", "green", Highlight, Green),
+            ("lighten", "olive", Highlight, Green),
+            ("unknown", "teal", Highlight, Yellow),
+        ];
+        for (i, &(drawer, color, style, want)) in cases.iter().enumerate() {
+            let a = &import(&[entry(drawer, color, &format!("Quote {i}"))], &BTreeSet::new())?.records[0];
+            assert_eq!((a.style, a.color), (style, want), "{drawer} {color}");
+        }
+
+        // Three underlined entries imported before styles were kept: one
+        // still as imported, one the reader restyled, one removed.
+        let entries: Vec<_> = ["Kept", "Mine", "Gone"].map(|t| entry("underscore", "blue", t)).into();
+        let mut c = Collection::default();
+        for mut a in import(&entries, &BTreeSet::new())?.records {
+            (a.style, a.color) = Default::default();
+            c.add(a);
+        }
+        let mine = c.records[1].id.clone();
+        let restyled = Annotation { id: "mine".into(), color: Green, ..c.records[1].clone() };
+        c.replace(&mine, restyled);
+        let gone = c.records[2].id.clone();
+        c.remove(&gone);
+        let again = import(&entries, &c.manifest.sources)?;
+        assert_eq!((again.records.len(), again.duplicates, again.restyles.len()), (0, 3, 3));
+        assert_eq!(restyle(&mut c, &again.restyles), 1);
+        let styled: Vec<_> = c.records.iter().map(|a| (a.quotation.as_str(), a.style, a.color)).collect();
+        assert_eq!(styled, [("Kept", Underline, Blue), ("Mine", Highlight, Green)]);
+        assert!(!c.records[0].id.starts_with("import-"), "a new record");
+        let third = import(&entries, &c.manifest.sources)?;
+        assert_eq!(restyle(&mut c, &third.restyles), 0, "only once");
+        // A plain entry imported before needs nothing.
+        let plain = [entry("lighten", "", "Plain")];
+        let known = BTreeSet::from([import(&plain, &BTreeSet::new())?.records[0].provenance.clone().unwrap().entry]);
+        assert!(import(&plain, &known)?.restyles.is_empty());
+        Ok(())
     }
     #[test]
     fn imports_page_bookmarks_and_reimports_only_them_after_a_highlights_only_import() -> Result<()> {

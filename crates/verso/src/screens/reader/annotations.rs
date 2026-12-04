@@ -609,6 +609,7 @@ impl State {
                 }
                 self.collection.add(a);
             }
+            crate::annotations::import::restyle(&mut self.collection, &p.restyles);
             self.save();
             self.resolve_with(generation, send);
         }
@@ -1560,7 +1561,7 @@ mod tests {
             a.range.end = crate::document::Position(String::new());
             a.quotation.clear();
         }
-        let preview = Preview { records, duplicates: 4, unsupported: 1 };
+        let preview = Preview { records, duplicates: 4, unsupported: 1, ..Default::default() };
         state.apply(worker::Reply::Preview(id, Ok(preview)), 1, &mut |c| sent.push(c));
         assert!(matches!(sent.pop(), Some(Command::Resolve { preview: true, .. })));
         let found = [(0, None), (1, Some(7)), (2, None)];

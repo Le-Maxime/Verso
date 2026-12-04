@@ -79,7 +79,10 @@ pub fn markdown(export: &Export, exported: &str) -> String {
         // A bookmark's page is on its own line above.
         let page = page.filter(|_| a.kind == Kind::Highlight);
         let created = Some(super::created_local(&a.created)).filter(|c| !c.is_empty());
-        let footer: Vec<String> = [page, created].into_iter().flatten().collect();
+        // A yellow fill, the default, goes unnamed.
+        let styled = (a.kind == Kind::Highlight && (a.style, a.color) != Default::default())
+            .then(|| format!("{} · {}", a.style.name(), a.color.name()));
+        let footer: Vec<String> = [styled, page, created].into_iter().flatten().collect();
         if !footer.is_empty() {
             out.push_str(&format!("\n*{}*\n", footer.join(" · ")));
         }
@@ -169,6 +172,12 @@ mod tests {
         assert!(!md.contains("23:08:00 UTC"), "UTC timestamps convert to local time");
         assert!(md.contains("\n*p. 5 of 412*\n"), "a page without a date");
         assert!(md.ends_with("\n*2026-11-15*\n"), "an unresolved highlight has no page and keeps zone-less dates");
+        // Only a highlight that isn't a yellow fill names its style and colour.
+        e.records[1].style = crate::annotations::Style::Underline;
+        e.records[1].color = crate::annotations::Color::Blue;
+        let styled = markdown(&e, "2026-11-15 12:00:00");
+        assert!(styled.contains("\n*Underline · Blue · p. 5 of 412*\n"), "{styled}");
+        assert_eq!(styled.replace("Underline · Blue · ", ""), md);
     }
     #[test]
     fn markdown_includes_publisher_book_pages_when_present() {

@@ -67,7 +67,7 @@ impl Flow {
         self.stage = if scan.preview.changes > 0 {
             Stage::Importing(ImportPhase::Progress, 0, scan.preview.changes)
         } else {
-            Stage::Importing(ImportPhase::Highlights, 0, scan.preview.highlight_books)
+            Stage::Importing(ImportPhase::Highlights, 0, scan.preview.highlight_books + scan.preview.restyle_books)
         };
         self.job = Some(Job::import(self.store.clone(), *scan, self.waker.clone()));
     }
@@ -403,6 +403,7 @@ fn fullest_preview() -> Preview {
         highlights: 412,
         notes: 58,
         bookmarks: 20,
+        restyle_books: 0,
     }
 }
 

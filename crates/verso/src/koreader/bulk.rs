@@ -11,7 +11,7 @@
 //! (`Annotation::awaits_opening`). Nothing else writes a book's annotations
 //! while no reader has it open, and the open book is left out.
 use super::{Found, Sidecar};
-use crate::annotations::{self, Annotation, Collection, Kind};
+use crate::annotations::{self, Collection, Kind};
 use crate::library::LibraryIndex;
 use crate::library::collections::{Collections, normalize};
 use crate::platform::Waker;
@@ -79,11 +79,15 @@ pub struct Preview {
     pub highlights: usize,
     pub notes: usize,
     pub bookmarks: usize,
+    /// Books with nothing new but entries imported before Verso kept their
+    /// style and colour (`import::restyle`). Not shown: they count as
+    /// imported already.
+    pub restyle_books: usize,
 }
 impl Preview {
     /// Whether the import would write anything.
     pub fn importable(&self) -> bool {
-        self.changes > 0 || self.highlight_books > 0
+        self.changes > 0 || self.highlight_books > 0 || self.restyle_books > 0
     }
     /// Books with KOReader progress: a position, counted in one of the four
     /// rows, or only a `complete`/`abandoned` status.
@@ -111,8 +115,8 @@ struct Entry {
 pub struct Scan {
     pub preview: Preview,
     entries: Vec<Entry>,
-    /// New annotation records, by book annotation identity.
-    annotations: Vec<(String, Vec<Annotation>)>,
+    /// New annotation records and restyles, by book annotation identity.
+    annotations: Vec<(String, annotations::import::Preview)>,
 }
 
 /// Reads the KOReader data of every available EPUB in `index`, plus
@@ -177,8 +181,12 @@ pub fn scan(
         }
         if let Some(records) = records {
             let preview = &mut scan.preview;
-            preview.highlight_books += 1;
-            for a in &records {
+            if records.records.is_empty() {
+                preview.restyle_books += 1;
+            } else {
+                preview.highlight_books += 1;
+            }
+            for a in &records.records {
                 match (a.kind, a.note.is_some()) {
                     (Kind::Bookmark, _) => preview.bookmarks += 1,
                     (Kind::Highlight, true) => preview.notes += 1,
@@ -211,7 +219,7 @@ pub fn scan(
             scan.entries.push(Entry { id: book.id.clone(), sidecar: found, opened });
         }
     }
-    let records: usize = scan.annotations.iter().map(|(_, r)| r.len()).sum();
+    let records: usize = scan.annotations.iter().map(|(_, r)| r.records.len()).sum();
     log::info!(
         "KOReader scan: books={total} found={} changes={} highlight_books={} records={records} unreadable={} elapsed_ms={}",
         scan.preview.found(),
@@ -223,24 +231,28 @@ pub fn scan(
     Some(scan)
 }
 
-/// A book's annotation records new to Verso: None when there are none, or
-/// they can't be read (logged; the book's progress still imports).
+/// A book's annotation records new to Verso and restyles of earlier imports:
+/// None when there are neither, or they can't be read (logged; the book's
+/// progress still imports).
 fn new_records(
     store: &Store,
     book: &crate::library::Book,
     path: &Path,
     table: &crate::annotations::lua::Value,
     cancelled: &dyn Fn() -> bool,
-) -> Option<Vec<Annotation>> {
+) -> Option<annotations::import::Preview> {
     if book.annotation_id.is_empty() {
         return None;
     }
     let found = annotations::sources(store, &book.annotation_id).and_then(|known| {
         let source = path.display().to_string();
-        annotations::import::records(&book.annotation_id, "", &source, table.table()?, &known, cancelled)
+        let mut found =
+            annotations::import::records(&book.annotation_id, "", &source, table.table()?, &known, cancelled)?;
+        annotations::import::keep_pending(store, &book.annotation_id, &mut found.restyles)?;
+        Ok(found)
     });
     match found {
-        Ok(found) => (!found.records.is_empty()).then_some(found.records),
+        Ok(found) => (!found.records.is_empty() || !found.restyles.is_empty()).then_some(found),
         Err(_) if cancelled() => None,
         Err(e) => {
             log::warn!("reading KOReader highlights {}: {e:#}", path.display());
@@ -327,12 +339,13 @@ pub fn import(
     Imported { written, total: states.len(), highlights_written, highlights_total: scan.annotations.len(), error }
 }
 
-/// Adds each book's new records to its collection and commits it (one
-/// manifest swap per book), stopping at the first failure. Records imported
-/// since the scan, by either import, are skipped by their identity.
+/// Adds each book's new records to its collection, restyles earlier imports,
+/// and commits it (one manifest swap per book), stopping at the first
+/// failure. Records imported since the scan, by either import, are skipped
+/// by their identity.
 fn save_annotations(
     store: &Store,
-    books: &[(String, Vec<Annotation>)],
+    books: &[(String, annotations::import::Preview)],
     progress: &mut dyn FnMut(usize, usize),
 ) -> (usize, usize, Option<anyhow::Error>) {
     let total = books.len();
@@ -342,19 +355,23 @@ fn save_annotations(
     progress(0, total);
     let mut written = 0;
     let mut records_written = 0;
-    for (book, records) in books {
+    for (book, found) in books {
         let result = Collection::load(store, book).and_then(|mut c| {
             let before = c.records.len();
-            for a in records {
+            for a in &found.records {
                 if !a.provenance.as_ref().is_some_and(|p| c.manifest.sources.contains(&p.entry)) {
                     c.add(a.clone());
                 }
             }
             let added = c.records.len() - before;
-            if added > 0 {
+            let restyled = annotations::import::restyle(&mut c, &found.restyles);
+            if restyled > 0 {
+                // Restyled records sit among the old ones: check them all.
+                c.commit(store, book)?;
+            } else if added > 0 {
                 c.commit_from(store, book, before)?;
             }
-            Ok(added)
+            Ok(added + restyled)
         });
         match result {
             Ok(added) => {
@@ -702,6 +719,33 @@ mod tests {
         let p = run_scan(&store, &index, Path::new("/nonexistent"), Some("2")).preview;
         assert_eq!((p.highlight_books, p.importable()), (0, false));
         assert_eq!(records(1).len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_reimport_restyles_highlights_imported_before_styles_were_kept_once() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (store, index) = library(dir.path(), 1);
+        let b = &index.books[0];
+        let entry = "{ drawer='strikeout', color='green', pos0='/p/text().0', pos1='/p/text().9', text='Quote' }";
+        let path = sidecar(&b.path, &format!("return {{ annotations = {{ {entry} }} }}"), 2000);
+        // What an import before styles were kept wrote.
+        let mut c = Collection::load(&store, &b.annotation_id)?;
+        let known = std::collections::BTreeSet::new();
+        for mut a in annotations::import::read(&b.annotation_id, "content", &path, &known, &|| false)?.records {
+            (a.style, a.color) = Default::default();
+            c.add(a);
+        }
+        c.commit(&store, &b.annotation_id)?;
+        let found = run_scan(&store, &index, Path::new("/nonexistent"), None);
+        let p = &found.preview;
+        assert_eq!((p.highlight_books, p.restyle_books, p.importable()), (0, 1, true));
+        assert!(run_import(&store, &found, &index).error.is_none());
+        let records = Collection::load(&store, &b.annotation_id)?.records;
+        let styled: Vec<_> = records.iter().map(|a| (a.style, a.color)).collect();
+        assert_eq!(styled, [(annotations::Style::Strikethrough, annotations::Color::Green)]);
+        let p = run_scan(&store, &index, Path::new("/nonexistent"), None).preview;
+        assert_eq!((p.restyle_books, p.importable()), (0, false), "nothing left to restyle");
         Ok(())
     }
 
