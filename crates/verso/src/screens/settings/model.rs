@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use crate::geom::Rect;
-use crate::gfx::TextRenderer;
+use crate::gfx::{TextRenderer, Tint};
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx};
 use crate::ui::gesture::Gesture;
@@ -59,10 +59,26 @@ pub(super) struct Row {
     pub(super) opens: Option<PageId>,
 }
 
+/// One of a choice's options: its name, which search results show, and
+/// what its segment shows.
+pub(super) struct Opt {
+    pub(super) name: &'static str,
+    pub(super) face: Face,
+}
+
+/// What a choice's segment shows.
+#[derive(Clone, Copy)]
+pub(super) enum Face {
+    /// The option's name.
+    Text,
+    /// A highlight colour's sample, for options a colour says best.
+    Swatch(Tint),
+}
+
 pub(super) enum Kind {
     /// One of `options` in a row of segments, below its label. None is
     /// selected when the settings match none (a custom mix).
-    Choice { options: Vec<&'static str>, selected: Option<usize> },
+    Choice { options: Vec<Opt>, selected: Option<usize> },
     /// A label beside an on/off switch.
     Switch { on: bool },
     /// A button across the column, or beside its note.
@@ -92,6 +108,7 @@ impl Row {
     }
 
     pub(super) fn choice(id: RowId, label: &str, options: Vec<&'static str>, selected: Option<usize>) -> Self {
+        let options = options.into_iter().map(|name| Opt { name, face: Face::Text }).collect();
         Self::new(id, label, Kind::Choice { options, selected })
     }
 
@@ -166,7 +183,7 @@ impl Row {
             return None;
         }
         match &self.kind {
-            Kind::Choice { options, selected } => selected.map(|i| options[i].to_owned()),
+            Kind::Choice { options, selected } => selected.map(|i| options[i].name.to_owned()),
             Kind::Switch { on } => Some(if *on { "On" } else { "Off" }.to_owned()),
             Kind::Link { value, .. } => value.clone(),
             _ => None,
@@ -177,6 +194,17 @@ impl Row {
     pub(super) fn value(mut self, text: impl Into<String>) -> Self {
         if let Kind::Link { value, .. } = &mut self.kind {
             *value = Some(text.into());
+        }
+        self
+    }
+
+    /// A choice's options shown as colour samples, in order; search still
+    /// knows them by name.
+    pub(super) fn swatches(mut self, tints: impl IntoIterator<Item = Tint>) -> Self {
+        if let Kind::Choice { options, .. } = &mut self.kind {
+            for (option, tint) in options.iter_mut().zip(tints) {
+                option.face = Face::Swatch(tint);
+            }
         }
         self
     }

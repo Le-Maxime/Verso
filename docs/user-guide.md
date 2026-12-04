@@ -485,9 +485,11 @@ books reopen instantly.
   colour, such as one imported from KOReader, keeps it. The colour shows in
   the export and on a colour Kindle.
 - **Your last choice is remembered:** **Highlight** in the floating bar and on
-  the dictionary card saves with the style and colour you last picked in a
-  highlight's details. A new highlight still takes one tap. New highlights start
-  as yellow shaded highlights until you pick something else.
+  the dictionary card saves with the style and colour you last picked, either
+  in a highlight's details or in **Settings → Reading → Highlights**. On a
+  Kindle without a colour screen, that page has only the style. A new
+  highlight still takes one tap. New highlights start as yellow shaded
+  highlights until you pick something else.
 - **Bookmarks:** tap the top-right corner of the page, or the ribbon in the
   Reader Menu, to add or remove a bookmark.
 - **Notes screen** (Reader Menu → **Notes**): your highlights and bookmarks in

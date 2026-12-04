@@ -156,7 +156,7 @@ impl Color {
     }
 }
 /// The style and colour a new highlight saves with: the last of each picked
-/// in a highlight's details (`Settings::highlight`).
+/// in a highlight's details or in Settings (`Settings::highlight`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Mark {

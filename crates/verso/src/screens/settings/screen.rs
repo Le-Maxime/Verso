@@ -21,7 +21,7 @@ use crate::ui::widgets::{Button, List, ListEvent, Segment, Segmented, Toggle, To
 
 use super::SettingsScreen;
 use super::layout::{self, PageLayout, Placed};
-use super::model::{Kind, Page, Row, RowEvent, RowId, Section};
+use super::model::{Face, Kind, Opt, Page, Row, RowEvent, RowId, Section};
 
 pub(super) struct SettingsPage<P: Page> {
     top: TopBar,
@@ -80,18 +80,29 @@ fn mark_bar(t: &Theme, row: Rect) -> Rect {
     Rect::new(row.x - t.mm(3.0), row.y, t.mm(1.0), row.h)
 }
 
+/// What a choice's option shows on its segment.
+fn segment(option: &Opt) -> Segment {
+    match option.face {
+        Face::Text => Segment::Text(option.name.to_owned()),
+        Face::Swatch(tint) => Segment::Swatch(tint),
+    }
+}
+
 /// `widget` (made when missing or of another kind) set to show `row`, and
 /// placed; None for a custom or note row.
 fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme) -> Option<Widget> {
     Some(match (&row.kind, widget) {
         (Kind::Choice { options, selected }, widget) => {
-            let same = |s: &Segmented| {
-                s.items.len() == options.len()
-                    && s.items.iter().zip(options).all(|(item, o)| matches!(item, Segment::Text(text) if text == o))
+            let shows = |item: &Segment, o: &Opt| match (item, o.face) {
+                (Segment::Text(text), Face::Text) => text == o.name,
+                (Segment::Swatch(tint), Face::Swatch(face)) => *tint == face,
+                _ => false,
             };
+            let same =
+                |s: &Segmented| s.items.len() == options.len() && s.items.iter().zip(options).all(|(i, o)| shows(i, o));
             let mut s = match widget {
                 Some(Widget::Choice(s)) if same(&s) => s,
-                _ => Segmented::texts(options, 0),
+                _ => Segmented::new(options.iter().map(segment).collect(), 0),
             };
             s.selected = selected.unwrap_or(options.len());
             s.disabled = if row.enabled { Vec::new() } else { (0..options.len()).collect() };
@@ -428,7 +439,8 @@ pub(super) mod tests {
                 }
                 if let Kind::Choice { options, .. } = &row.kind {
                     let seg = Rect { w: placed.control.w / options.len() as i32, ..placed.control };
-                    for option in options.iter().filter(|o| !Segmented::label_fits(t, &mut text, o, seg)) {
+                    let texts = options.iter().filter(|o| matches!(o.face, Face::Text)).map(|o| o.name);
+                    for option in texts.filter(|o| !Segmented::label_fits(t, &mut text, o, seg)) {
                         fail(format!("{}'s option {option:?} doesn't fit {}x{} px", row.id, seg.w, seg.h));
                     }
                 }

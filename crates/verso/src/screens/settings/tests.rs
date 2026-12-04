@@ -58,6 +58,8 @@ fn every_page_fits_every_screen() {
         errors.extend(fit(&t, screen, &buttons, reading::ReadingPage::new(super::screen::tests::env(&buttons))));
         errors.extend(fit(&t, screen, &store, reading::TapZonesPage::new(screen, store.clone())));
         errors.extend(fit(&t, screen, &store, reading::KeyboardLayoutsPage::new(store.clone())));
+        let colour = store.clone().with_color(crate::gfx::ColorMode::Color32);
+        errors.extend(fit(&t, screen, &colour, reading::HighlightsPage::new(colour.clone())));
         errors.extend(fit(&t, screen, &store, display::DisplayPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, library::LibraryPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, library::HomePage::new(store.clone())));
@@ -148,6 +150,7 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut reading, "text", PageId::Text, &t, screen);
     opens(&mut reading, "page_layout", PageId::PageLayout, &t, screen);
     opens(&mut reading, "tap_zones", PageId::TapZones, &t, screen);
+    opens(&mut reading, "highlights", PageId::Highlights, &t, screen);
     opens(&mut reading, "keyboard", PageId::KeyboardLayouts, &t, screen);
     let mut display = SettingsPage::new(&t, screen, store.clone(), display::DisplayPage::new(env.clone()));
     opens(&mut display, "dark_mode", PageId::DarkMode, &t, screen);
@@ -217,6 +220,11 @@ fn summaries_follow_the_settings() {
     assert_eq!(list.summary(0), "Literata 10 pt · Halves tap zones · KOReader check");
     assert_eq!(PageId::TapZones.summary(&store), "Halves");
     assert_eq!(PageId::Text.summary(&store), "Literata · 10 pt");
+    // The highlight's colour only where colours show.
+    let colour = store.clone().with_color(crate::gfx::ColorMode::Color32);
+    assert_eq!(PageId::Highlights.summary(&colour), "Highlight · Yellow");
+    store.update_settings(|s| s.highlight.style = crate::annotations::Style::Underline).unwrap();
+    assert_eq!(PageId::Highlights.summary(&store), "Underline");
     store
         .update_settings(|s| {
             s.typography.font = "Bookerly".into();

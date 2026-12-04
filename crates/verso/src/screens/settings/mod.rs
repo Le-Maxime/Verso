@@ -1,6 +1,6 @@
 //! Settings: a list of eight categories (`list`), each a page of its own,
-//! with deeper pages under some (Text, Page layout, Tap zones, Keyboard
-//! layouts, Dark mode, Sleep screen, Top Drawer, Translate, Library folders,
+//! with deeper pages under some (Text, Page layout, Tap zones, Highlights,
+//! Keyboard layouts, Dark mode, Sleep screen, Top Drawer, Translate, Library folders,
 //! Home, Progress bars). A page is data (`model`): sections of rows rebuilt from
 //! the stored settings on every draw, laid out (`layout`) and shown by
 //! `SettingsPage` (`screen`). Every page is an ordinary screen on the app
@@ -67,6 +67,7 @@ pub enum PageId {
     Text,
     PageLayout,
     TapZones,
+    Highlights,
 }
 
 impl PageId {
@@ -83,7 +84,7 @@ impl PageId {
     ];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 19] = [
+    pub const ALL: [PageId; 20] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -103,6 +104,7 @@ impl PageId {
         Self::Text,
         Self::PageLayout,
         Self::TapZones,
+        Self::Highlights,
     ];
 
     pub fn title(self) -> &'static str {
@@ -126,6 +128,7 @@ impl PageId {
             Self::Text => "Text",
             Self::PageLayout => "Page layout",
             Self::TapZones => "Tap zones",
+            Self::Highlights => "Highlights",
         }
     }
 
@@ -157,6 +160,7 @@ impl PageId {
             Self::SleepScreen => Icon::Portrait,
             Self::Translate => Icon::Globe,
             Self::TopDrawer => Icon::Menu,
+            Self::Highlights => Icon::Highlighter,
         }
     }
 
@@ -166,7 +170,9 @@ impl PageId {
             Self::DarkMode | Self::SleepScreen | Self::TopDrawer => Some(Self::Display),
             Self::Translate => Some(Self::Lookup),
             Self::LibraryFolders | Self::Home | Self::ProgressBars => Some(Self::Library),
-            Self::KeyboardLayouts | Self::Text | Self::PageLayout | Self::TapZones => Some(Self::Reading),
+            Self::KeyboardLayouts | Self::Text | Self::PageLayout | Self::TapZones | Self::Highlights => {
+                Some(Self::Reading)
+            }
             _ => None,
         }
     }
@@ -226,6 +232,7 @@ impl PageId {
                 "status bar",
             ],
             Self::TapZones => &["touch", "turn pages", "left-handed", "halves", "bookmark"],
+            Self::Highlights => &["underline", "strikethrough"],
             Self::Reading | Self::Advanced => &[],
         }
     }
@@ -252,6 +259,7 @@ impl PageId {
             Self::Text => "text",
             Self::PageLayout => "page-layout",
             Self::TapZones => "tap-zones",
+            Self::Highlights => "highlights",
         }
     }
 
@@ -280,6 +288,7 @@ impl PageId {
             Self::Text => text::summary(&s),
             Self::PageLayout => page_layout::summary(&s),
             Self::TapZones => reading::tap_zones_summary(&s),
+            Self::Highlights => reading::highlights_summary(&s, reading::colour_screen(store)),
         }
     }
 
@@ -320,6 +329,7 @@ impl PageId {
             Self::Text => Box::new(text::TextScreen::new(t, screen, env.clone())),
             Self::PageLayout => Box::new(page_layout::PageLayoutScreen::new(t, screen, store)),
             Self::TapZones => page!(reading::TapZonesPage::new(screen, store)),
+            Self::Highlights => page!(reading::HighlightsPage::new(store)),
         }
     }
 
@@ -344,6 +354,7 @@ impl PageId {
             Self::ProgressBars => library::ProgressBarsPage::new(store).sections(),
             Self::KeyboardLayouts => reading::KeyboardLayoutsPage::new(store).sections(),
             Self::TapZones => reading::TapZonesPage::new(screen, store).sections(),
+            Self::Highlights => reading::HighlightsPage::new(store).sections(),
             Self::LibraryFolders | Self::TopDrawer | Self::Text | Self::PageLayout => Vec::new(),
         }
     }

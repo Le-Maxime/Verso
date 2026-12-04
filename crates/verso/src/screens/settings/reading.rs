@@ -1,6 +1,8 @@
-//! Settings → Reading: links to Text, Page layout and Tap zones, the page
-//! buttons (on Kindles with buttons), KOReader's progress, confirming exit
-//! and Keyboard layouts; plus the Tap zones and Keyboard layouts pages.
+//! Settings → Reading: links to Text, Page layout, Tap zones and Highlights,
+//! the page buttons (on Kindles with buttons), KOReader's progress,
+//! confirming exit and Keyboard layouts; plus the Tap zones, Highlights and
+//! Keyboard layouts pages.
+use crate::annotations::{Color, Style};
 use crate::geom::Rect;
 use crate::gfx::{HAlign, TextRenderer};
 use crate::screens::{Action, EventCx};
@@ -93,6 +95,9 @@ impl Page for ReadingPage {
                 Row::link("tap_zones", PageId::TapZones.title())
                     .value(PageId::TapZones.summary(store))
                     .opens(PageId::TapZones),
+                Row::link("highlights", PageId::Highlights.title())
+                    .value(PageId::Highlights.summary(store))
+                    .opens(PageId::Highlights),
             ]),
             Section::new(switches),
         ]
@@ -107,6 +112,9 @@ impl Page for ReadingPage {
             }
             ("tap_zones", RowEvent::Tap) => {
                 return Action::Push(PageId::TapZones.open(cx.theme, cx.screen, &self.env));
+            }
+            ("highlights", RowEvent::Tap) => {
+                return Action::Push(PageId::Highlights.open(cx.theme, cx.screen, &self.env));
             }
             ("swap", RowEvent::Switch(on)) => save(store, cx, "the page buttons", |s| s.swap_page_buttons = on),
             ("koreader", RowEvent::Switch(on)) => save(store, cx, "KOReader progress", |s| s.koreader_progress = on),
@@ -206,6 +214,74 @@ impl Page for TapZonesPage {
         let corner = s.bookmark_corner.then(|| t.mm(crate::reader::BOOKMARK_CORNER_MM) * picture.w / self.screen.w);
         draw_zones(cx, picture, s.tap_zones, corner, None);
         cx.paragraph(&zones_note(s.tap_zones), t.small.gray(INK2), note, HAlign::Left);
+    }
+}
+
+/// Whether highlights show their colours: only colour screens pick one.
+pub(super) fn colour_screen(store: &Store) -> bool {
+    store.color_mode() == crate::gfx::ColorMode::Color32
+}
+
+/// What Highlight saves with: "Underline · Blue", or the style alone where
+/// colours don't show.
+pub(super) fn highlights_summary(s: &Settings, colour: bool) -> String {
+    let mark = s.highlight;
+    join(&[Some(mark.style.name().into()), colour.then(|| mark.color.name().into())])
+}
+
+/// Settings → Reading → Highlights: the style and, on colour screens, the
+/// colour that Highlight saves with (`Settings::highlight`), which picking
+/// in a highlight's details also changes.
+pub(super) struct HighlightsPage {
+    store: Store,
+}
+
+impl HighlightsPage {
+    pub(super) fn new(store: Store) -> Self {
+        Self { store }
+    }
+}
+
+impl Page for HighlightsPage {
+    fn id(&self) -> PageId {
+        PageId::Highlights
+    }
+
+    fn sections(&self) -> Vec<Section> {
+        let mark = self.store.settings().highlight;
+        let styles = Style::ALL.map(Style::name).to_vec();
+        let mut rows = vec![
+            Row::choice("style", "Style", styles, Style::ALL.iter().position(|&s| s == mark.style))
+                .keywords(&["underline", "strikethrough"]),
+        ];
+        if colour_screen(&self.store) {
+            let colours = Color::ALL.map(Color::name).to_vec();
+            rows.push(
+                Row::choice("color", "Colour", colours, Color::ALL.iter().position(|&c| c == mark.color))
+                    .swatches(Color::ALL.map(Color::tint))
+                    .keywords(&["color"]),
+            );
+        }
+        let note = if rows.len() > 1 {
+            "Highlight saves new highlights in this style and colour. Picking a style or colour in a highlight’s details also changes them here."
+        } else {
+            "Highlight saves new highlights in this style. Picking a style in a highlight’s details also changes it here."
+        };
+        rows.push(Row::text("highlights_note", note));
+        vec![Section::new(rows)]
+    }
+
+    fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
+        match (id, event) {
+            ("style", RowEvent::Choose(i)) => {
+                save(&self.store, cx, "the highlight style", |s| s.highlight.style = Style::ALL[i])
+            }
+            ("color", RowEvent::Choose(i)) => {
+                save(&self.store, cx, "the highlight colour", |s| s.highlight.color = Color::ALL[i])
+            }
+            _ => false,
+        };
+        Action::None
     }
 }
 
@@ -315,6 +391,27 @@ mod tests {
         let corner = zones.control("corner");
         tap(&mut zones, &t, screen, corner);
         assert!(!store.settings().bookmark_corner);
+    }
+
+    /// Choosing saves the default at once; the colour row is there only on
+    /// colour screens.
+    #[test]
+    fn highlights_save_the_default_and_the_colour_row_shows_only_on_colour_screens() {
+        use crate::annotations::Mark;
+        let dir = tempfile::tempdir().unwrap();
+        let gray = Store::at(dir.path().join("data"));
+        let colour = gray.clone().with_color(crate::gfx::ColorMode::Color32);
+        let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+        let mut page = SettingsPage::new(&t, screen, colour.clone(), HighlightsPage::new(colour.clone()));
+        draw(&mut page, &t, screen);
+        let underline = page.control("style").columns(3, 0)[1];
+        tap(&mut page, &t, screen, underline);
+        draw(&mut page, &t, screen);
+        let blue = page.control("color").columns(5, 0)[2];
+        tap(&mut page, &t, screen, blue);
+        assert_eq!(colour.settings().highlight, Mark { style: Style::Underline, color: Color::Blue });
+        let page = SettingsPage::new(&t, screen, gray.clone(), HighlightsPage::new(gray));
+        assert!(!page.row_ids().contains(&"color"));
     }
 
     #[test]
