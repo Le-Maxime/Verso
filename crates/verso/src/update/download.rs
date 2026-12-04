@@ -6,6 +6,7 @@
 use std::fs;
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use verso_update::check::ModuleRefusal;
 use verso_update::stage::{self, DOWNLOAD_DIR, STAGED_DIR, StageError, Staged};
@@ -36,6 +37,39 @@ pub enum Step {
     Unpacking { done: usize, total: usize },
     /// Writing `staged.json`.
     Finishing,
+}
+
+/// Paces download progress for e-ink. A progress line redrawn per percent
+/// changes faster than a partial refresh finishes on a fast connection: the
+/// digits blur, and on i.MX overlapping refreshes leave old digits showing
+/// through. So a download publishes its first and last bytes, and otherwise
+/// at most once per [`Pacer::INTERVAL`].
+#[derive(Debug, Default)]
+pub struct Pacer {
+    last: Option<Instant>,
+}
+
+impl Pacer {
+    pub const INTERVAL: Duration = Duration::from_secs(1);
+
+    /// Whether to publish now: `Some((done, total))` for download progress,
+    /// `None` for any other step (always published; the next download
+    /// starts afresh).
+    pub fn due(&mut self, progress: Option<(u64, u64)>, now: Instant) -> bool {
+        let due = match progress {
+            None => {
+                self.last = None;
+                return true;
+            }
+            Some((done, total)) => {
+                done >= total || self.last.is_none_or(|last| now.duration_since(last) >= Self::INTERVAL)
+            }
+        };
+        if due {
+            self.last = Some(now);
+        }
+        due
+    }
 }
 
 /// Why an update couldn't be downloaded and staged. The installed version

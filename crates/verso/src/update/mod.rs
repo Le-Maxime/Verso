@@ -30,7 +30,7 @@ use verso_update::{INSTALLED_PATH, Installed, MAX_MANIFEST_BYTES, MAX_SIGNATURE_
 use crate::net::{Client, FetchError};
 use crate::platform::wifi::{self, Hold, Keeper, Link};
 use crate::platform::{Battery, Waker, awake};
-use download::{DownloadError, Step};
+use download::{DownloadError, Pacer, Step};
 use whats_new::{Due, WhatsNew};
 
 /// The newest release's manifest, on the R2 bucket that
@@ -862,25 +862,20 @@ impl Updates {
     /// The download worker's job.
     fn run_download(&self, job: &Job, battery: Option<Battery>, waker: &Waker) {
         let started = Instant::now();
-        let mut last_percent = None;
+        let mut pacer = Pacer::default();
         let mut report = |step: Step| {
             if self.cancel.load(Ordering::Relaxed) {
                 return false;
             }
-            // Redraw for a new step or another whole percent, not per chunk.
-            let percent = match step {
-                Step::Downloading { done, total } => Some(done * 100 / total.max(1)),
+            let progress = match step {
+                Step::Downloading { done, total } => Some((done, total)),
                 _ => None,
             };
+            if !pacer.due(progress, Instant::now()) {
+                return true;
+            }
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let same_kind = matches!(
-                (&inner.download, &step),
-                (Some(DownloadState::Working(Step::Downloading { .. })), Step::Downloading { .. })
-            );
-            if inner.download.as_ref() != Some(&DownloadState::Working(step.clone()))
-                && (!same_kind || percent != last_percent)
-            {
-                last_percent = percent;
+            if inner.download.as_ref() != Some(&DownloadState::Working(step.clone())) {
                 inner.download = Some(DownloadState::Working(step));
                 inner.revision += 1;
                 drop(inner);

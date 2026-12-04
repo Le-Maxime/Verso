@@ -34,7 +34,7 @@ use crate::net::{Client, FetchError, SaveError};
 use crate::platform::wifi::Hold;
 use crate::platform::{Battery, Waker};
 use crate::store::{Store, atomic_bytes};
-use crate::update::download::{FreeSpace, MIN_BATTERY, SPACE_MARGIN, archive_url, forget_other_downloads};
+use crate::update::download::{FreeSpace, MIN_BATTERY, Pacer, SPACE_MARGIN, archive_url, forget_other_downloads};
 use crate::update::{AwakeGuard, CheckError, Timeouts};
 
 /// The catalog, on the same bucket as releases. `VERSO_DICTIONARY_URL`
@@ -472,6 +472,8 @@ struct State {
     /// The saved catalog and `installed.json` were read.
     loaded: bool,
     waker: Option<Waker>,
+    /// Paces the running job's progress.
+    pacer: Pacer,
 }
 
 /// The catalog and downloads, shared by the screens that show them. One
@@ -503,7 +505,8 @@ impl Downloads {
     }
 
     pub(crate) fn with(folder: Folder, source: Source, app: Version, device: Device, service: Arc<Service>) -> Self {
-        let state = State { status: Status::default(), fetched: None, loaded: false, waker: None };
+        let state =
+            State { status: Status::default(), fetched: None, loaded: false, waker: None, pacer: Pacer::default() };
         Self {
             folder,
             source,
@@ -728,24 +731,19 @@ impl Downloads {
         self.wake(state);
     }
 
-    /// Reports a step; an error when the job was cancelled. Downloads
-    /// publish whole percents only.
+    /// Reports a step; an error when the job was cancelled. Download
+    /// progress is paced by [`Pacer`].
     fn step(&self, id: &str, step: Step) -> Result<(), InstallError> {
         if self.cancel.load(Ordering::Relaxed) {
             return Err(InstallError::Cancelled);
         }
         let mut state = self.lock();
-        let percent = |s: &Step| match s {
-            Step::Downloading { done, total } => Some(done * 100 / (*total).max(1)),
+        let progress = match step {
+            Step::Downloading { done, total } => Some((done, total)),
             _ => None,
         };
-        let changed = match &state.status.working {
-            Some((_, shown)) => {
-                std::mem::discriminant(shown) != std::mem::discriminant(&step) || percent(shown) != percent(&step)
-            }
-            None => true,
-        };
-        if changed {
+        let shown = matches!(&state.status.working, Some((w, s)) if w == id && *s == step);
+        if state.pacer.due(progress, Instant::now()) && !shown {
             state.status.working = Some((id.into(), step));
             state.status.revision += 1;
             self.wake(state);

@@ -454,3 +454,24 @@ fn messages_are_plain() {
         "Turn on Wi-Fi in Settings → Wi-Fi & transfer, then try again."
     );
 }
+
+/// Progress shows its first and last bytes and at most one step a second
+/// between; another step always shows and starts the pace afresh.
+#[test]
+fn pacer_publishes_once_a_second() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut pacer = Pacer::default();
+    let steps = [
+        (Some((1, 100)), 0, true),
+        (Some((40, 100)), 300, false),
+        (Some((70, 100)), 999, false),
+        (Some((80, 100)), 1000, true),
+        (Some((100, 100)), 1100, true),
+        (None, 1150, true),
+        (Some((1, 50)), 1200, true),
+    ];
+    for (progress, ms, due) in steps {
+        assert_eq!(pacer.due(progress, at(ms)), due, "{progress:?} at {ms} ms");
+    }
+}
