@@ -44,6 +44,12 @@ KUAL: **5.16.2.1.1** on the Paperwhite 3, Basic 2, Oasis 1 and Oasis 2,
   `;kpm launch verso`.
 - **KUAL:** the same zip adds a KUAL entry. Open **KUAL → Verso → Start Verso**.
 
+**Copying from Windows to newer Kindles:** newer Kindles connect to a
+computer over MTP instead of as a USB drive. On these, Windows may copy the
+`verso` folder as a single file named `verso` instead of a folder. It may
+also hang when deleting or replacing files in the `documents` folder. If this
+happens, install with KPM instead: you only copy one file, the `.kpkg`.
+
 While Verso runs, its launcher pauses Amazon's interface in the background.
 When you exit Verso, or if it crashes, you always return to Amazon's home
 screen. Verso won't start while KOReader is running or while the Kindle is
