@@ -331,7 +331,9 @@ fn failed_text(i: &Imported) -> String {
 fn preview_text(p: &Preview) -> (String, &'static str) {
     let mut lines = Vec::new();
     if p.found() == 0 && p.open_skipped == 0 {
-        if p.unreadable == 0 && p.highlight_books == 0 {
+        // Restyles of earlier imports get no line of their own, but they
+        // aren't "nothing found" either: the import is offered.
+        if p.unreadable == 0 && p.highlight_books == 0 && p.restyle_books == 0 {
             return (
                 "No KOReader progress or highlights found.".into(),
                 "KOReader keeps each book's progress and highlights in a .sdr folder beside the book.",
@@ -451,6 +453,8 @@ mod tests {
         full.highlight_books = 0;
         assert!(preview_text(&full).1.starts_with("Nothing to import"));
         assert_eq!(preview_text(&Preview::default()).0, "No KOReader progress or highlights found.");
+        let restyles = Preview { restyle_books: 1, ..Default::default() };
+        assert_eq!(preview_text(&restyles), (String::new(), "Imported one way; KOReader's files aren't changed."));
         let only = Preview { highlight_books: 1, notes: 1, ..Default::default() };
         assert_eq!(preview_text(&only).0, "1 book with new highlights: 1 note");
     }
