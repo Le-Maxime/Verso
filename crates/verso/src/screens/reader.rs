@@ -76,7 +76,27 @@ pub struct Reader {
     overlay: Overlay,
     layout_at: Option<Instant>,
     laying_out: bool,
+    /// Where layouts keep the reader's place: the page shown last, except
+    /// that it stays put while text settings are tried, so steps back and
+    /// forth don't drift.
     anchor: Position,
+    /// Text settings were tried in the Text sheet or Font list since the
+    /// last full layout: closing them lays the book out in full.
+    trying: bool,
+    /// The page on screen is a preview in partial layout: the page count,
+    /// page numbers and contents are the layout's before, until the full
+    /// layout lands.
+    pages_stale: bool,
+    /// The full layout after closing the Text sheet is under way, without
+    /// "Laying out…" unless a page turn waits for it.
+    finalizing: bool,
+    /// A page turn (1 or -1) asked for while `finalizing`, made once the
+    /// layout lands.
+    pending_step: Option<isize>,
+    /// When "Laying out…" may show over the Text sheet, if the layout is
+    /// still under way; quick previews never show it.
+    notice_at: Option<Instant>,
+    notice_shown: bool,
     turn_pending: bool,
     /// True while draining a batch of already-queued input events.
     batching: bool,
@@ -214,6 +234,9 @@ const OPENING_NOTICE_DELAY: std::time::Duration = std::time::Duration::from_mill
 /// How long text sheet changes wait to be saved: each save is a synced
 /// write (up to most of a second on the Kindle), and steppers repeat.
 const TEXT_SAVE_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
+/// How long a layout over the Text sheet runs before "Laying out…" shows:
+/// partial previews (55-145 ms on the Kindle) never show it, full layouts do.
+const LAYOUT_NOTICE_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
 enum Overlay {
     None,
     Menu(Box<ReaderMenu>),
@@ -282,6 +305,12 @@ impl Reader {
             layout_at: None,
             laying_out: true,
             anchor,
+            trying: false,
+            pages_stale: false,
+            finalizing: false,
+            pending_step: None,
+            notice_at: None,
+            notice_shown: false,
             turn_pending: false,
             batching: false,
             pending_turn: false,
@@ -631,6 +660,9 @@ impl Reader {
                     self.report_error(message, cx);
                 }
             }
+            Reply::Preview(page) if page.generation == self.cache.generation && self.trying => {
+                self.show_preview(page, cx);
+            }
             Reply::Error { generation, message } if generation == 0 || generation == self.cache.generation => {
                 log::error!("{message}");
                 self.koreader.abandon();
@@ -640,6 +672,7 @@ impl Reader {
                 self.opening_notice_at = None;
                 self.laying_out = false;
                 self.layout_at = None;
+                self.layout_landed();
                 self.pending_position = None;
                 self.jump = 0;
                 self.jump_destination = None;
@@ -754,6 +787,11 @@ impl Reader {
     }
     fn display(&mut self, page: Arc<Page>, cx: &mut EventCx) {
         let layout_changed = self.laying_out;
+        // The full layout after closing the Text sheet: usually the same
+        // pixels as the preview on screen, which then stays without a flash.
+        let finalized = layout_changed && self.finalizing;
+        let unchanged = finalized && self.shown.as_ref().is_some_and(|shown| same_pixels(shown, &page));
+        let queued = if finalized { self.pending_step.take() } else { None };
         let different = self
             .shown
             .as_ref()
@@ -790,6 +828,12 @@ impl Reader {
         }
         self.laying_out = false;
         self.opening_notice_at = None;
+        if layout_changed {
+            // The latest layout asked for, in full.
+            self.trying = false;
+            self.pages_stale = false;
+            self.layout_landed();
+        }
         let turn = match self.shown.as_deref() {
             Some(p) if std::mem::take(&mut self.bars.stepping) && !layout_changed => {
                 let last = p.part + 1 >= p.parts;
@@ -822,7 +866,9 @@ impl Reader {
             self.selection.clear();
         }
         self.highlight = None;
-        self.anchor = page.position.clone();
+        if !self.trying_text() {
+            self.anchor = page.position.clone();
+        }
         if let Some((request, _, rects)) = self.highlight_found.take_if(|(r, at, _)| {
             page.generation == r.generation
                 && page.number == r.page
@@ -847,16 +893,25 @@ impl Reader {
         // Each part of a PDF page is a turn of its own; its chapter starts
         // on the first part.
         let chapter_start = page.part == 0 && self.toc.iter().any(|c| c.level <= 2 && c.page == page.number);
-        let mode = if layout_changed {
-            RefreshMode::Full
+        let mode = if unchanged {
+            // Only the bars change: `FrameDiff` finds them.
+            None
+        } else if finalized && page.images || layout_changed && !finalized && !self.trying_text() {
+            Some(RefreshMode::Full)
+        } else if layout_changed {
+            // Trying text settings, and the layout after: calm, no flash.
+            Some(RefreshMode::Ui)
         } else if self.turn_pending {
             self.turned = true;
-            self.refresh.turn(page.images, chapter_start, cx.dark, cx.now)
+            Some(self.refresh.turn(page.images, chapter_start, cx.dark, cx.now))
         } else {
-            RefreshMode::Ui
+            Some(RefreshMode::Ui)
         };
         self.turn_pending = false;
-        cx.refresh(self.screen, mode);
+        match mode {
+            Some(mode) => cx.refresh(self.screen, mode),
+            None => cx.redraw(),
+        }
         self.prefetch();
         if let Overlay::Menu(menu) = &mut self.overlay {
             menu.progress.value = page.number as f32;
@@ -865,6 +920,74 @@ impl Reader {
         if layout_changed && let Some(position) = self.pending_position.take() {
             self.jump_position(None, position, cx);
         }
+        if let Some(step) = queued {
+            self.step(step, cx);
+        }
+    }
+    /// A preview of tried text settings, in partial layout at the pinned
+    /// anchor. It is no place to save or read ahead from: the full layout
+    /// that follows closing the sheet is.
+    fn show_preview(&mut self, page: Arc<Page>, cx: &mut EventCx) {
+        self.laying_out = false;
+        self.layout_landed();
+        self.pages_stale = true;
+        self.error = None;
+        self.shown = Some(page);
+        cx.refresh(self.screen, RefreshMode::Ui);
+    }
+    /// The layout under way has replied: no "Laying out…" is due for it.
+    fn layout_landed(&mut self) {
+        self.finalizing = false;
+        self.pending_step = None;
+        self.notice_at = None;
+        self.notice_shown = false;
+    }
+    /// The Text sheet or Font list is open: text settings are being tried.
+    fn trying_text(&self) -> bool {
+        matches!(self.overlay, Overlay::Text(_) | Overlay::Fonts(_))
+    }
+    /// Whether `draw` shows "Laying out…".
+    fn layout_notice(&self) -> bool {
+        if self.finalizing {
+            self.pending_step.is_some()
+        } else if self.trying_text() {
+            self.notice_shown
+        } else {
+            self.laying_out || self.layout_at.is_some()
+        }
+    }
+    /// Sends the layout for the current settings at the anchor.
+    fn send_layout(&mut self, preview: bool) {
+        self.layout_at = None;
+        self.laying_out = true;
+        self.finalizing = false;
+        self.pending_step = None;
+        self.worker.send(Command::Layout {
+            generation: self.cache.generation,
+            typography: self.settings.typography.clone(),
+            page: self.settings.page_layout.clone(),
+            position: self.anchor.clone(),
+            pdf: self.pdf.clone(),
+            preview,
+        });
+        // Hit pages belong to a layout: re-run the query for the new one. A
+        // search would end a preview with a full layout, so it waits for one.
+        if !preview {
+            self.search.refresh_after_layout(self.cache.generation, &self.worker);
+        }
+    }
+    /// Closes the Text sheet or Font list onto the page on screen. After
+    /// settings were tried, the book is laid out in full at once, silently.
+    fn close_text(&mut self) {
+        self.overlay = Overlay::None;
+        if !self.trying && self.layout_at.is_none() {
+            return;
+        }
+        self.trying = false;
+        // Previews of the old generation that land late are dropped.
+        self.cache.reset(self.cache.generation + 1);
+        self.send_layout(false);
+        self.finalizing = true;
     }
     fn prefetch(&mut self) {
         self.cache.retain_neighbours((self.target, self.target_part));
@@ -915,6 +1038,13 @@ impl Reader {
     /// A page turn: one part or page back, or forward, or past the last
     /// page, which opens the end-of-book sheet.
     fn step(&mut self, step: isize, cx: &mut EventCx) {
+        if self.finalizing {
+            // Pages are known once the layout lands; "Laying out…" shows until then.
+            if self.pending_step.replace(step.signum()).is_none() {
+                cx.redraw();
+            }
+            return;
+        }
         if step > 0 && self.at_end() {
             self.open_end(cx);
         } else if let Some((page, part)) = self.neighbour(step > 0) {
@@ -1749,6 +1879,12 @@ impl Reader {
         self.worker.send(Command::Contrast(self.contrast()));
         // Every page cached or on its way has the old contrast.
         self.cache.reset(self.cache.generation);
+        // A page asked for now would end the preview with a full layout: the
+        // page is previewed again instead.
+        if self.trying {
+            self.relayout();
+            return;
+        }
         // A layout under way draws its first page again when it arrives.
         if !self.laying_out && self.layout_at.is_none() && self.pages > 0 {
             self.request_target();
@@ -1858,6 +1994,12 @@ impl Reader {
             id: 0,
         })
     }
+}
+/// Whether `next` draws exactly as `shown` does, highlights included.
+fn same_pixels(shown: &Page, next: &Page) -> bool {
+    (shown.color, shown.dark, shown.contrast) == (next.color, next.dark, next.contrast)
+        && shown.painted.iter().map(|p| p.rect).eq(next.painted.iter().map(|p| p.rect))
+        && *shown.pixels == *next.pixels
 }
 /// What the bars show for `page` (or the target page before one is shown).
 /// A book's title for the end-of-book sheet, or its file name.
@@ -2291,7 +2433,7 @@ impl Reader {
                     cx.redraw();
                 }
                 match event {
-                    Some(TextEvent::Close) => self.overlay = Overlay::None,
+                    Some(TextEvent::Close) => self.close_text(),
                     Some(TextEvent::Fonts) => {
                         self.overlay = Overlay::Fonts(Box::new(FontList::new(
                             cx.theme,
@@ -2347,7 +2489,7 @@ impl Reader {
                 }
                 match event {
                     Some(FontEvent::Back) => self.text(cx.theme),
-                    Some(FontEvent::Close) => self.overlay = Overlay::None,
+                    Some(FontEvent::Close) => self.close_text(),
                     Some(FontEvent::Chosen(name)) => {
                         self.settings.typography.font = name;
                         self.changed();
@@ -2772,11 +2914,7 @@ impl Screen for Reader {
         // Without a page, the centred message above is the only one.
         let settings_failed = self.settings_save_pending && self.settings_save_at.is_none();
         if self.shown.is_some()
-            && (self.laying_out
-                || self.layout_at.is_some()
-                || self.error.is_some()
-                || self.save_error.is_some()
-                || settings_failed)
+            && (self.layout_notice() || self.error.is_some() || self.save_error.is_some() || settings_failed)
         {
             let message = self
                 .error
@@ -2872,6 +3010,7 @@ impl Screen for Reader {
         };
         [
             self.layout_at,
+            self.notice_at,
             step,
             self.opening_notice_at,
             self.dictionary_prepare_at,
@@ -2928,18 +3067,22 @@ impl Screen for Reader {
             self.start_language_detection();
         }
         if self.layout_at.is_some_and(|t| cx.now >= t) {
-            self.layout_at = None;
-            self.laying_out = true;
-            self.worker.send(Command::Layout {
-                generation: self.cache.generation,
-                typography: self.settings.typography.clone(),
-                page: self.settings.page_layout.clone(),
-                position: self.anchor.clone(),
-                pdf: self.pdf.clone(),
-                preview: false,
-            });
-            // Hit pages belong to a layout: re-run the query for the new one.
-            self.search.refresh_after_layout(self.cache.generation, &self.worker);
+            // Over the Text sheet, a preview: partial where the book allows.
+            let preview = self.trying_text();
+            if preview {
+                self.trying = true;
+                if !self.notice_shown {
+                    self.notice_at.get_or_insert(cx.now + LAYOUT_NOTICE_DELAY);
+                }
+            }
+            self.send_layout(preview);
+        }
+        if self.notice_at.is_some_and(|t| cx.now >= t) {
+            self.notice_at = None;
+            if self.laying_out || self.layout_at.is_some() {
+                self.notice_shown = true;
+                cx.redraw();
+            }
         }
         Action::None
     }
@@ -3037,6 +3180,10 @@ impl Screen for Reader {
     }
     fn on_sleep(&mut self) {
         self.stop_pending();
+        // Tried settings are laid out in full, not waited for.
+        if self.trying_text() {
+            self.close_text();
+        }
         // Failures stay pending and show after wake; the log keeps them too.
         if let Err(e) = self.save_all() {
             log::error!("saving before sleep: {e:#}");

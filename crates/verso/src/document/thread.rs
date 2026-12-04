@@ -484,7 +484,6 @@ pub enum Reply {
     /// The page at the anchor in a partial layout (`Command::Layout` with
     /// `preview`): its number, position and progress belong to no full
     /// layout, so it doesn't move the reader.
-    #[cfg_attr(not(test), allow(dead_code))] // The reader shows previews next.
     Preview(Arc<Page>),
     PageFailed {
         generation: u64,

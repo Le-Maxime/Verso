@@ -86,6 +86,7 @@ impl Reader {
     pub(super) fn stop_pending(&mut self) {
         self.batching = false;
         self.pending_turn = false;
+        self.pending_step = None;
         self.extension = None;
         self.annotations.cancel_import();
         self.selection.sleep();

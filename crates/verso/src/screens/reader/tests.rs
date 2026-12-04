@@ -3977,3 +3977,189 @@ fn font_picker_back_returns_to_text_sheet_and_close_returns_to_book() {
 
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
 }
+
+/// A reader on page 5 of 20 with the Text sheet open.
+fn text_sheet_reader(name: &str, theme: &Theme) -> (Reader, std::sync::mpsc::Receiver<Command>) {
+    remove_store(name);
+    let (mut r, commands) = test_reader(name);
+    r.pages = 20;
+    r.laying_out = false;
+    r.opening_notice_at = None;
+    place(&mut r, 5);
+    r.anchor = Position("page-5".into());
+    r.text(theme);
+    (r, commands)
+}
+/// Taps a Text sheet control (or, closed, the page) at `pick`'s point.
+fn tap_sheet(r: &mut Reader, theme: &Theme, pick: impl FnOnce(&TextSheet) -> Rect) {
+    let p = match &r.overlay {
+        Overlay::Text(sheet) => pick(sheet).center(),
+        _ => panic!("expected the Text sheet"),
+    };
+    tap_at(r, theme, p);
+}
+/// Steps the size up and lets the debounce pass: the layout it sent.
+fn step_size(r: &mut Reader, theme: &Theme, commands: &std::sync::mpsc::Receiver<Command>) -> Command {
+    tap_sheet(r, theme, |s| s.stepper_parts("Size").2);
+    at(Instant::now() + Duration::from_secs(1), theme, |cx| {
+        r.on_tick(cx);
+    });
+    commands.try_iter().filter(|c| matches!(c, Command::Layout { .. })).last().expect("a layout")
+}
+/// What an event refreshed and whether it asked for a redraw.
+fn refreshes(theme: &Theme, f: impl FnOnce(&mut EventCx)) -> (Vec<crate::platform::Update>, bool) {
+    let (mut forced, mut redraw) = (Vec::new(), false);
+    f(&mut EventCx {
+        theme,
+        screen: Rect::new(0, 0, 600, 800),
+        now: Instant::now(),
+        toast: &mut None,
+        forced: &mut forced,
+        needs_redraw: &mut redraw,
+        battery: None,
+        dark: false,
+    });
+    (forced, redraw)
+}
+
+#[test]
+fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = text_sheet_reader("text-previews", &theme);
+    let ui = |r: &Reader| vec![crate::platform::Update { rect: r.screen, mode: RefreshMode::Ui }];
+    for generation in [2, 3] {
+        let layout = step_size(&mut r, &theme, &commands);
+        assert!(
+            matches!(&layout, Command::Layout { generation: g, preview: true, position, .. }
+                if *g == generation && position.0 == "page-5"),
+            "each step previews at the pinned anchor"
+        );
+        // The preview lands earlier in the book than the anchor's page.
+        let (forced, _) = refreshes(&theme, |cx| r.receive(Reply::Preview(test_page(generation, 3)), cx));
+        assert_eq!(forced, ui(&r));
+        assert_eq!(r.shown.as_ref().unwrap().number, 3);
+        assert_eq!(r.anchor, Position("page-5".into()));
+        assert!(r.pages_stale && !r.save_pending);
+        assert_eq!((r.pages, r.target), (20, 5));
+        assert!(commands.try_recv().is_err(), "nothing is read ahead from a preview");
+    }
+    // A preview of an older layout is dropped.
+    refreshes(&theme, |cx| r.receive(Reply::Preview(test_page(2, 9)), cx));
+    assert_eq!(r.shown.as_ref().unwrap().number, 3);
+    // "Laying out…" waits 400 ms over the sheet.
+    let sent = Instant::now();
+    step_size(&mut r, &theme, &commands);
+    let at_tick = |r: &mut Reader, ms: u64| {
+        at(sent + Duration::from_millis(1000 + ms), &theme, |cx| {
+            r.on_tick(cx);
+        })
+    };
+    at_tick(&mut r, 300);
+    assert!(!r.layout_notice());
+    at_tick(&mut r, 600);
+    assert!(r.layout_notice());
+    // A book that can't preview lays out in full, still calmly, still anchored.
+    let opened = Reply::Opened {
+        generation: 4,
+        metadata: Metadata::default(),
+        toc: vec![],
+        page_map: Default::default(),
+        pages: 30,
+        current: 4,
+        part: 0,
+        pdf: None,
+        lost: false,
+    };
+    let (forced, _) = refreshes(&theme, |cx| {
+        r.receive(opened, cx);
+        r.receive(Reply::Page(test_page(4, 4)), cx);
+    });
+    assert_eq!(forced, ui(&r));
+    assert!(!r.layout_notice() && !r.pages_stale);
+    assert_eq!(r.anchor, Position("page-5".into()));
+    // That layout is final: closing sends nothing.
+    tap_sheet(&mut r, &theme, |s| s.close_rect());
+    assert!(matches!(r.overlay, Overlay::None));
+    assert!(commands.try_iter().all(|c| !matches!(c, Command::Layout { .. })));
+    remove_store("text-previews");
+}
+
+#[test]
+fn closing_the_text_sheet_lays_out_in_full_at_once_and_quietly() {
+    let theme = Theme::for_dpi(150);
+    // Without changes, closing sends nothing.
+    let (mut r, commands) = text_sheet_reader("text-close", &theme);
+    tap_sheet(&mut r, &theme, |s| s.close_rect());
+    assert!(matches!(r.overlay, Overlay::None) && !r.finalizing);
+    assert!(commands.try_recv().is_err());
+    let images = |mut page: Page| {
+        page.images = true;
+        page.pixels = vec![0; 600 * 800].into();
+        page
+    };
+    let darker = |mut page: Page| {
+        page.pixels = vec![0; 600 * 800].into();
+        page
+    };
+    type Final = fn(Page) -> Page;
+    let cases: [(Final, Option<RefreshMode>); 3] =
+        [(|p| p, None), (darker, Some(RefreshMode::Ui)), (images, Some(RefreshMode::Full))];
+    for (k, (finish, mode)) in cases.into_iter().enumerate() {
+        let generation = 2 * k as u64;
+        r.text(&theme);
+        step_size(&mut r, &theme, &commands);
+        refreshes(&theme, |cx| r.receive(Reply::Preview(test_page(generation + 2, 5)), cx));
+        // Closing dismisses the sheet now and asks for the full layout.
+        tap_sheet(&mut r, &theme, |s| s.close_rect());
+        assert!(matches!(r.overlay, Overlay::None));
+        assert!(matches!(commands.try_recv(), Ok(Command::Layout { generation: g, preview: false, position, .. })
+            if g == generation + 3 && position.0 == "page-5"));
+        assert!(r.finalizing && !r.layout_notice(), "the full layout runs quietly");
+        // A page turn waits for it, with "Laying out…".
+        tap_at(&mut r, &theme, crate::geom::Point::new(550, 400));
+        assert_eq!(r.pending_step, Some(1));
+        assert!(r.layout_notice());
+        assert!(commands.try_recv().is_err());
+        let opened = Reply::Opened {
+            generation: generation + 3,
+            metadata: Metadata::default(),
+            toc: vec![],
+            page_map: Default::default(),
+            pages: 30,
+            current: 5,
+            part: 0,
+            pdf: None,
+            lost: false,
+        };
+        let (forced, redraw) = refreshes(&theme, |cx| {
+            r.receive(opened, cx);
+            r.receive(Reply::Page(Arc::new(finish((*test_page(generation + 3, 5)).clone()))), cx);
+        });
+        let expected: Vec<_> = mode.map(|mode| crate::platform::Update { rect: r.screen, mode }).into_iter().collect();
+        assert_eq!(forced, expected, "case {k}");
+        assert!(redraw && !r.finalizing && !r.pages_stale);
+        // The queued turn goes on to the next page of the new layout.
+        assert_eq!((r.pages, r.target, r.pending_step), (30, 6, None));
+        assert!(commands.try_iter().any(|c| matches!(c, Command::Page { generation: g, number: 6, .. }
+            if g == generation + 3)));
+        refreshes(&theme, |cx| r.receive(Reply::Page(test_page(generation + 3, 6)), cx));
+        assert_eq!(r.shown.as_ref().unwrap().number, 6);
+        place(&mut r, 5);
+        r.anchor = Position("page-5".into());
+    }
+    remove_store("text-close");
+}
+
+#[test]
+fn sleep_over_the_text_sheet_lays_out_tried_settings_without_waiting() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = text_sheet_reader("text-sleep", &theme);
+    // A step still in its debounce.
+    tap_sheet(&mut r, &theme, |s| s.stepper_parts("Size").2);
+    assert!(r.layout_at.is_some());
+    r.on_sleep();
+    assert!(matches!(r.overlay, Overlay::None));
+    assert!(r.layout_at.is_none() && r.finalizing);
+    assert!(commands.try_iter().any(|c| matches!(c, Command::Layout { preview: false, .. })));
+    remove_store("text-sleep");
+}
