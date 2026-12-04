@@ -246,6 +246,9 @@ pub struct Paint {
     /// The text line a line style sits on, from a source rectangle holding
     /// this band; None for fills and where crengine gave none.
     pub text: Option<TextLine>,
+    /// Whether the band spans the whole source rectangle `text` came from,
+    /// so its line stays inside it (`Style::line`).
+    pub whole: bool,
 }
 impl Paint {
     /// The bands to paint for highlights' rectangles, each with its style and
@@ -277,10 +280,15 @@ impl Paint {
                         let holds = |r: &Rect| {
                             r.y <= rect.y && rect.bottom() <= r.bottom() && r.x < rect.right() && rect.x < r.right()
                         };
-                        let text = (style != Style::Highlight)
-                            .then(|| sources.iter().find_map(|(r, t)| t.filter(|_| holds(r))))
-                            .flatten();
-                        Self { rect, pixels: Vec::new(), style, color, text }
+                        let (text, whole) = (style != Style::Highlight)
+                            .then(|| {
+                                sources.iter().find_map(|(r, t)| {
+                                    t.filter(|_| holds(r)).map(|t| (t, r.y == rect.y && r.bottom() == rect.bottom()))
+                                })
+                            })
+                            .flatten()
+                            .unzip();
+                        Self { rect, pixels: Vec::new(), style, color, text, whole: whole.unwrap_or(false) }
                     })
                     .collect::<Vec<_>>()
             })
@@ -315,7 +323,7 @@ impl Paint {
             }
         }
         for mark in marks {
-            if let Some(line) = mark.style.line(mark.rect, thickness, mark.text) {
+            if let Some(line) = mark.style.line(mark.rect, thickness, mark.text, mark.whole) {
                 canvas.mark_line(line, mark.color.tint());
             }
         }
@@ -1618,26 +1626,29 @@ mod tests {
     }
     #[test]
     fn lines_sit_on_the_text_line_or_else_the_rectangle_on_every_canvas() {
-        let mark = |style, y, h, baseline: Option<i32>| Paint {
+        let mark = |style, y, h, baseline: Option<i32>, whole| Paint {
             rect: Rect::new(0, y, 20, h),
             pixels: Vec::new(),
             style,
             color: MarkColor::Blue,
             text: baseline.map(|baseline| TextLine { baseline, x_height: 4, underline: 1 }),
+            whole,
         };
         let marks = [
             // Below the baseline at the font's offset; through the x-height's middle.
-            mark(Style::Underline, 0, 10, Some(6)),
-            mark(Style::Strikethrough, 10, 10, Some(16)),
+            mark(Style::Underline, 0, 10, Some(6), true),
+            mark(Style::Strikethrough, 10, 10, Some(16), true),
             // No text line: the rectangle's bottom and middle.
-            mark(Style::Underline, 20, 10, None),
-            mark(Style::Strikethrough, 30, 10, None),
+            mark(Style::Underline, 20, 10, None, true),
+            mark(Style::Strikethrough, 30, 10, None, true),
             // A band cut from a taller rectangle whose line lies in another band.
-            mark(Style::Underline, 40, 5, Some(47)),
+            mark(Style::Underline, 40, 5, Some(47), false),
+            // A whole rectangle whose line falls below it (a subscript): kept at its bottom.
+            mark(Style::Underline, 45, 10, Some(54), true),
         ];
         for mode in [ColorMode::Gray8, ColorMode::Color32] {
             for dark in [false, true] {
-                let mut canvas = crate::gfx::Canvas::with_mode(20, 45, mode);
+                let mut canvas = crate::gfx::Canvas::with_mode(20, 55, mode);
                 canvas.set_dark(dark);
                 canvas.fill(255);
                 Paint::draw(&marks, &mut canvas, 2);
@@ -1650,8 +1661,8 @@ mod tests {
                     ColorMode::Color32 => &[line.r, line.g, line.b, 255],
                 };
                 let paper: &[u8] = &[255; 4][..expected.len()];
-                for y in 0..45 {
-                    let lined = matches!(y, 7 | 8 | 13 | 14 | 28 | 29 | 34 | 35);
+                for y in 0..55 {
+                    let lined = matches!(y, 7 | 8 | 13 | 14 | 28 | 29 | 34 | 35 | 53 | 54);
                     let px = &first[y * 20 * expected.len()..][5 * expected.len()..][..expected.len()];
                     assert_eq!(px, if lined { expected } else { paper }, "{mode:?} dark={dark} row {y}");
                 }
