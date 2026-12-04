@@ -2009,14 +2009,25 @@ mod tests {
             assert!(view.highlight_body.bottom() < rows_top, "{w}x{h}");
             assert!(view.styles.rect().bottom() < view.edit_note.rect().y, "{w}x{h}");
             assert!(view.highlight_body.h >= 3 * t.body.line_height() as i32, "{w}x{h}: room for the passage");
-            view.detail(0);
             let mode = if color { ColorMode::Color32 } else { ColorMode::Gray8 };
-            let mut canvas = Canvas::with_mode(w as u32, h as u32, mode);
-            view.draw(
-                &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()),
-                &state,
-                &PageMap::default(),
-            );
+            // Highlight 0 draws its rows; bookmark 1 none: the page is the same
+            // with the rows placed nowhere.
+            let mut drawn = |view: &mut View, detail| {
+                view.detail(detail);
+                let mut canvas = Canvas::with_mode(w as u32, h as u32, mode);
+                view.draw(
+                    &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()),
+                    &state,
+                    &PageMap::default(),
+                );
+                canvas.raw().to_vec()
+            };
+            let (highlight, bookmark) = (drawn(&mut view, 0), drawn(&mut view, 1));
+            for row in [Some(&mut view.styles), view.colors.as_mut()].into_iter().flatten() {
+                row.place(Rect::default());
+            }
+            assert_ne!(drawn(&mut view, 0), highlight, "{w}x{h}: a highlight's rows");
+            assert!(drawn(&mut view, 1) == bookmark, "{w}x{h}: a bookmark has no rows");
         }
         let t = Theme::for_dpi(300);
         let mut view = View::new(&t, Rect::new(0, 0, 1264, 1680), &state, &PageMap::default(), None, None, &[], true);
