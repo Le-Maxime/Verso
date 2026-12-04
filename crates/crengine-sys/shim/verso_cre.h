@@ -168,9 +168,9 @@ void verso_cre_set_size(VersoCreDoc *doc, int width, int height);
 /* Punctuation hangs into the margin. Doesn't move page breaks. */
 void verso_cre_set_hanging_punctuation(VersoCreDoc *doc, int on);
 
-/* Opens a book and picks the hyphenation language from its metadata.
- * Returns 0 on success. */
-int verso_cre_load(VersoCreDoc *doc, const char *path);
+/* Opens a book and picks the hyphenation language from its metadata, else
+ * `fallback_lang` (may be NULL or empty), else "en". Returns 0 on success. */
+int verso_cre_load(VersoCreDoc *doc, const char *path, const char *fallback_lang);
 /* Opens an in-memory UTF-8 HTML document (such as converted Markdown),
  * using `base_dir` to resolve relative resources, `file_name` for document
  * cache identity, and `lang` (falling back to "en") for hyphenation.

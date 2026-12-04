@@ -155,13 +155,14 @@ impl Record {
 /// books. Skips books the record has at `key`, books with errors, PDFs and
 /// comics (nothing to lay out) and books too small for crengine to cache.
 /// `opened` holds the ids with reading state (None: unknown, so no unopened books).
+/// Each with its library language, which the reader opens it with too.
 pub fn candidates(
     home: &Summary,
     index: &LibraryIndex,
     opened: Option<&HashSet<String>>,
     record: &Record,
     key: &str,
-) -> Vec<(PathBuf, Stamp)> {
+) -> Vec<(PathBuf, Stamp, String)> {
     let usable = |b: &&Book| {
         b.available
             && b.error.is_none()
@@ -201,7 +202,7 @@ pub fn candidates(
         .filter(|b| seen.insert(&b.path))
         .filter(|b| b.stamp.size >= MIN_CACHED_SIZE && !record.has(key, &b.path, &b.stamp))
         .take(MAX_BOOKS)
-        .map(|b| (b.path.clone(), b.stamp.clone()))
+        .map(|b| (b.path.clone(), b.stamp.clone(), b.metadata.language.clone()))
         .collect()
 }
 
@@ -291,11 +292,11 @@ pub fn run_child() -> Result<()> {
         out.flush()?;
         Ok(())
     };
-    for (path, stamp) in books {
+    for (path, stamp, language) in books {
         // The stamp of the file laid out, in case it changed since the scan.
         let stamp = stamp_of(&path).unwrap_or(stamp);
         send(&Report::Started { path: path.clone() })?;
-        match engine.open(&path, &job.layout, Some((&job.typography, &job.page))) {
+        match engine.open_with_language(&path, &language, &job.layout, Some((&job.typography, &job.page))) {
             Ok(mut doc) => {
                 let (stats, pages) = (doc.stats, doc.page_count());
                 let closing = Instant::now();
@@ -621,8 +622,8 @@ mod tests {
         b.stamp.size = MIN_CACHED_SIZE;
         b
     }
-    fn paths(picks: &[(PathBuf, Stamp)]) -> Vec<&str> {
-        picks.iter().map(|(p, _)| p.to_str().unwrap()).collect()
+    fn paths(picks: &[(PathBuf, Stamp, String)]) -> Vec<&str> {
+        picks.iter().map(|(p, ..)| p.to_str().unwrap()).collect()
     }
 
     #[test]

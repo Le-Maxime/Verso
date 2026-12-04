@@ -261,7 +261,7 @@ mod tests {
         epubs(&root.join("documents"), 1)?;
         std::fs::create_dir_all(root.join("Saved"))?;
         epubs(&root.join("Books/Fiction/Tolkien"), 2)?;
-        std::fs::write(root.join("Books/notes.txt"), b"")?;
+        std::fs::write(root.join("Books/notes.docx"), b"")?;
         std::fs::write(root.join("Books/Upper.EPUB"), b"")?;
         std::fs::write(root.join("Books/Notes.md"), b"")?;
         std::fs::write(root.join("Books/Essay.MarkDown"), b"")?;
@@ -275,7 +275,7 @@ mod tests {
         }
         std::fs::create_dir_all(root.join("Empty"))?;
         // Loose in the root: a book, a hidden one, and a file that isn't one.
-        for name in ["Loose.epub", ".Hidden.epub", "notes.txt"] {
+        for name in ["Loose.epub", ".Hidden.epub", "notes.docx"] {
             std::fs::write(root.join(name), b"")?;
         }
         #[cfg(unix)]

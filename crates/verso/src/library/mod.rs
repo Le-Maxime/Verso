@@ -126,6 +126,11 @@ pub fn read_metadata(path: &std::path::Path) -> anyhow::Result<Metadata> {
         Some(format::BookFormat::Markdown) => crate::markdown::read(path),
         Some(format::BookFormat::Pdf) => pdf::read(path),
         Some(format::BookFormat::Comic) => comic::read(path),
+        // Until their metadata readers land: the file name as the title.
+        Some(format::BookFormat::Fb2 | format::BookFormat::Text) => {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            Ok(Metadata { title: format::split_name(&name).0.to_owned(), ..Metadata::default() })
+        }
         None => anyhow::bail!("Unsupported book format: {}", path.display()),
     }
 }
@@ -135,7 +140,9 @@ pub fn read_synopsis(path: &std::path::Path) -> anyhow::Result<Option<String>> {
     match format::BookFormat::from_path(path) {
         Some(format::BookFormat::Epub) => epub::synopsis(path),
         Some(format::BookFormat::Markdown) => crate::markdown::synopsis(path),
-        Some(format::BookFormat::Pdf | format::BookFormat::Comic) => Ok(None),
+        Some(
+            format::BookFormat::Pdf | format::BookFormat::Comic | format::BookFormat::Fb2 | format::BookFormat::Text,
+        ) => Ok(None),
         None => anyhow::bail!("Unsupported book format: {}", path.display()),
     }
 }

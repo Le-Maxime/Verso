@@ -1510,12 +1510,15 @@ void verso_cre_set_size(VersoCreDoc *doc, int width, int height) {
     }
 }
 
-int verso_cre_load(VersoCreDoc *doc, const char *path) {
+int verso_cre_load(VersoCreDoc *doc, const char *path, const char *fallback_lang) {
     GUARD(-1, {
         if (!doc->view->LoadDocument(path) || !doc->view->getDocument())
             return -1;
-        // Default hyphenation language: the book's own (e.g. "ru", "en-GB").
+        // Default hyphenation language: the book's own (e.g. "ru", "en-GB"),
+        // else the caller's (a TXT declares none), else English.
         lString32 lang = doc->view->getLanguage();
+        if (lang.empty() && fallback_lang && *fallback_lang)
+            lang = Utf8ToUnicode(fallback_lang);
         if (lang.empty())
             lang = U"en";
         TextLangMan::setMainLang(lang);

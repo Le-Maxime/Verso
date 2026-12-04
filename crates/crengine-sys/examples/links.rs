@@ -39,7 +39,7 @@ fn main() {
         verso_cre_set_stylesheet_file(doc, c(&format!("{data}/epub.css")).as_ptr());
         verso_cre_set_font_size(doc, 42);
         verso_cre_set_margins(doc, 90, 90, 90, 90);
-        assert_eq!(verso_cre_load(doc, c(book).as_ptr()), 0, "load failed");
+        assert_eq!(verso_cre_load(doc, c(book).as_ptr(), std::ptr::null()), 0, "load failed");
         verso_cre_render(doc);
         let (mut notes, mut jumps) = (0, 0);
         for page in 0..verso_cre_page_count(doc) {

@@ -33,7 +33,7 @@ fn main() {
         verso_cre_set_font_size(doc, 42);
         verso_cre_set_margins(doc, 90, 90, 90, 90);
         let t = Instant::now();
-        assert_eq!(verso_cre_load(doc, c(book).as_ptr()), 0, "load failed");
+        assert_eq!(verso_cre_load(doc, c(book).as_ptr(), std::ptr::null()), 0, "load failed");
         let t_load = t.elapsed();
         let t = Instant::now();
         verso_cre_render(doc);

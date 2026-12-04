@@ -52,3 +52,10 @@ drawn by the same script (with Pillow): JPEG and PNG pages with white margins
 and a two-page spread, stored out of order, with a `ComicInfo.xml` (a title,
 writers and language in the ZIP; a series and number in the TAR); a lossy WebP
 page and a lossless one with transparency; and a ZIP with no images.
+
+tale.fb2, tale.fbz, prose.txt and russian.txt are original FB2 and TXT books.
+tale.fb2 is windows-1251 Russian with two authors (one a nickname), a sequence,
+nested sections, a notes body and a base64 PNG cover; tale.fbz is the same
+zipped. prose.txt is UTF-8 English and russian.txt is windows-1251 Russian.
+The unzipped files are over 30 KB, the smallest crengine caches. Regenerate with
+`python3 scripts/gen-fb2-txt-fixtures.py`. Licensed with Verso.

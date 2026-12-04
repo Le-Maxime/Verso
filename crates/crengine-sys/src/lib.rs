@@ -146,7 +146,7 @@ unsafe extern "C" {
     pub fn verso_cre_set_size(doc: *mut VersoCreDoc, width: c_int, height: c_int);
     pub fn verso_cre_set_hanging_punctuation(doc: *mut VersoCreDoc, on: c_int);
 
-    pub fn verso_cre_load(doc: *mut VersoCreDoc, path: *const c_char) -> c_int;
+    pub fn verso_cre_load(doc: *mut VersoCreDoc, path: *const c_char, fallback_lang: *const c_char) -> c_int;
     pub fn verso_cre_load_html(
         doc: *mut VersoCreDoc,
         html: *const c_char,
@@ -410,7 +410,7 @@ mod tests {
         unsafe {
             let doc = verso_cre_new(200, 300, 96);
             assert!(!doc.is_null());
-            assert_eq!(verso_cre_load(doc, cpath.as_ptr()), 0);
+            assert_eq!(verso_cre_load(doc, cpath.as_ptr(), std::ptr::null()), 0);
             verso_cre_render(doc);
 
             let pages = verso_cre_page_count(doc);

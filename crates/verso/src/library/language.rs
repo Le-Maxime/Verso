@@ -155,6 +155,8 @@ pub fn sample(path: &Path) -> Result<String> {
         Some(BookFormat::Pdf) => Ok(truncate(crate::document::pdf::sample_text(path, SAMPLE_LIMIT)?)),
         // Pictures only: the language is the one ComicInfo.xml names, if any.
         Some(BookFormat::Comic) => Ok(String::new()),
+        // No sample yet: detection waits for their metadata readers.
+        Some(BookFormat::Fb2 | BookFormat::Text) => Ok(String::new()),
         None => anyhow::bail!("Unsupported book format: {}", path.display()),
     }
 }

@@ -70,7 +70,7 @@ fn main() {
         };
         assert_eq!(verso_cre_typography(doc, &settings), 0);
         let t = Instant::now();
-        assert_eq!(verso_cre_load(doc, c(book).as_ptr()), 0, "load failed");
+        assert_eq!(verso_cre_load(doc, c(book).as_ptr(), std::ptr::null()), 0, "load failed");
         let parse = ms(t);
         let t = Instant::now();
         verso_cre_render(doc);

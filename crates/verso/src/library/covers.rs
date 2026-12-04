@@ -582,7 +582,7 @@ pub fn sleep_cover(book: &Book, width: u32, height: u32, background: u8, color: 
             Some(read_bounded_image(&cover_path, epub::IMAGE_LIMIT)?)
         }
         Some(BookFormat::Pdf | BookFormat::Comic) => None,
-        None => anyhow::bail!("unsupported book format"),
+        Some(BookFormat::Fb2 | BookFormat::Text) | None => anyhow::bail!("unsupported book format"),
     };
     let image = match bytes {
         // A PDF's or comic's page 1, drawn to fit.

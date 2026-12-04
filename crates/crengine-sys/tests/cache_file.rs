@@ -61,7 +61,7 @@ fn relayouts_keep_the_cache_file_valid() {
             let doc = verso_cre_new(600, 800, 300);
             verso_cre_set_font_face(doc, c("Literata").as_ptr());
             verso_cre_set_font_size(doc, [30, 34, 38, 42, 46, 50, 36, 44][round % 8]);
-            assert_eq!(verso_cre_load(doc, c(path.to_str().unwrap()).as_ptr()), 0);
+            assert_eq!(verso_cre_load(doc, c(path.to_str().unwrap()).as_ptr(), std::ptr::null()), 0);
             verso_cre_render(doc);
             verso_cre_free(doc);
         }

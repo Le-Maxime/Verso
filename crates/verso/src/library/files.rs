@@ -364,11 +364,14 @@ fn fit_stem(stem: &std::ffi::OsStr, max: usize) -> std::ffi::OsString {
     text[..end].into()
 }
 pub fn next_free_name(parent: &Path, name: &std::ffi::OsStr, book: bool) -> Result<PathBuf> {
-    let name = Path::new(name);
-    let stem = if book { name.file_stem().unwrap_or(name.as_os_str()) } else { name.as_os_str() };
+    // A book keeps its whole extension: `Book (2).fb2.zip`.
+    let (stem, extension) = match name.to_str().map(super::format::split_name) {
+        _ if !book => (name, None),
+        Some((stem, ext)) => (std::ffi::OsStr::new(stem), ext.map(std::ffi::OsStr::new)),
+        None => (Path::new(name).file_stem().unwrap_or(name), Path::new(name).extension()),
+    };
     for n in 2u64.. {
         let number = format!(" ({n})");
-        let extension = if book { name.extension() } else { None };
         // A book's `.sdr` sidecar name must fit too, even beside a shorter
         // extension (`.md`) or none.
         let suffix = extension.map_or(0, |e| e.len() + 1);
@@ -677,6 +680,9 @@ mod tests {
         let next = next_free_name(&root, std::ffi::OsStr::new(&name), true)?;
         assert!(sidecar(&next).file_name().unwrap().len() <= MAX_NAME_BYTES);
         assert!(next.to_str().unwrap().ends_with(" (2).md"));
+        // A two-part extension stays whole.
+        let next = next_free_name(&root, std::ffi::OsStr::new("Tale.FB2.zip"), true)?;
+        assert_eq!(next.file_name().unwrap(), "Tale (2).FB2.zip");
         Ok(())
     }
     #[test]

@@ -290,9 +290,23 @@ impl CreEngine {
     }
 
     /// Opens and lays out a book. Slow for big books (seconds on the Kindle).
+    #[cfg(test)]
     pub fn open(
         &self,
         path: &Path,
+        layout: &Layout,
+        typography: Option<(&Typography, &PageLayout)>,
+    ) -> Result<CreDocument> {
+        self.open_with_language(path, "", layout, typography)
+    }
+
+    /// [`Self::open`], hyphenating in `language` (the library's language for
+    /// the book) when the book declares none, as a TXT never does. The reader
+    /// and pre-layout pass the same, so they lay out the same pages.
+    pub fn open_with_language(
+        &self,
+        path: &Path,
+        language: &str,
         layout: &Layout,
         typography: Option<(&Typography, &PageLayout)>,
     ) -> Result<CreDocument> {
@@ -361,12 +375,14 @@ impl CreEngine {
                 )
             }
         } else {
-            unsafe { sys::verso_cre_load(raw, cstr(path)?.as_ptr()) }
+            let c_lang = CString::new(language)?;
+            unsafe { sys::verso_cre_load(raw, cstr(path)?.as_ptr(), c_lang.as_ptr()) }
         };
         if loaded != 0 {
             bail!("could not open {}", path.display());
         }
-        self.apply_fallback(&doc.metadata().language);
+        let declared = doc.metadata().language;
+        self.apply_fallback(if declared.is_empty() { language } else { &declared });
         doc.stats.load_ms = t.elapsed().as_millis() as u32;
         let (t, parsed_cpu) = (Instant::now(), crate::perf::thread_cpu());
         unsafe { sys::verso_cre_render(raw) };

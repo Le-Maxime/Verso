@@ -1649,6 +1649,7 @@ impl Books {
         self.worker.send(Command::Open {
             generation: self.generation,
             path,
+            language: book.metadata.language.clone(),
             layout,
             typography,
             page,

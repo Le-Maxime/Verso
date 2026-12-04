@@ -174,7 +174,7 @@ impl Books {
             return response;
         }
 
-        let display_stem = Path::new(&name).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let display_stem = crate::library::format::split_name(&name).0.to_owned();
         let guard = UploadGuard::start(&*self.activity, display_stem);
         let (target, metadata, fingerprint) =
             match receive_book(body, &mut buf, first_len, &mut reserved, &dest_dir, &name, format) {
@@ -463,6 +463,8 @@ fn sniff(format: BookFormat, name: &str, first: &[u8]) -> Result<(), Response> {
                 return Err(err(400, "This file isn't a valid comic. Use the Files tab for other files."));
             }
         }
+        // Refused by `sanitize_book_name`.
+        BookFormat::Fb2 | BookFormat::Text => return Err(err(400, "This book format can't be added here yet.")),
         BookFormat::Markdown => {
             let invalid_utf8 = std::str::from_utf8(first).err().is_some_and(|e| e.error_len().is_some());
             if first.contains(&0) || invalid_utf8 {
@@ -504,6 +506,9 @@ fn receive_book(
         }
         BookFormat::Comic => {
             library::comic::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid comic: {e:#}")))
+        }
+        BookFormat::Fb2 | BookFormat::Text => {
+            library::read_metadata(part.path()).map_err(|e| err(400, &format!("{e:#}")))
         }
         BookFormat::Markdown => {
             markdown::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid Markdown file: {e:#}")))
@@ -553,7 +558,7 @@ fn read_first_chunk(body: &mut Body<'_>, buf: &mut [u8], format: BookFormat, nam
         BookFormat::Pdf => PDF_HEADER_WITHIN,
         BookFormat::Comic if is_cbt(name) => TAR_MAGIC.0 + TAR_MAGIC.1.len(),
         BookFormat::Comic => ZIP_HEADER.len(),
-        BookFormat::Markdown => 1,
+        BookFormat::Markdown | BookFormat::Fb2 | BookFormat::Text => 1,
     };
     let mut filled = 0;
     while filled < min_bytes {
@@ -646,7 +651,7 @@ pub(crate) fn sanitize_book_name(raw: &str) -> Result<String, &'static str> {
     {
         return Err("Invalid file name.");
     }
-    if BookFormat::from_path(Path::new(trimmed)).is_none() {
+    if matches!(BookFormat::from_path(Path::new(trimmed)), None | Some(BookFormat::Fb2 | BookFormat::Text)) {
         return Err(
             "Only EPUB, PDF, comic (CBZ, CBT) and Markdown books can be added here. Use the Files tab for other files.",
         );

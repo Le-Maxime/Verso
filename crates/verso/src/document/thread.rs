@@ -429,6 +429,9 @@ pub enum Command {
     Open {
         generation: u64,
         path: PathBuf,
+        /// The library's language for the book, for hyphenation when the
+        /// book declares none.
+        language: String,
         layout: Layout,
         typography: Typography,
         page: PageLayout,
@@ -986,7 +989,7 @@ impl Worker {
                                 }
                                 return Ok(());
                             }
-                            Command::Open { generation: g, path, layout, typography, page, position, progress, pdf } => {
+                            Command::Open { generation: g, path, language, layout, typography, page, position, progress, pdf } => {
                                 generation = g;
                                 if let Some(old) = pool.take() {
                                     old.close();
@@ -1004,7 +1007,7 @@ impl Worker {
                                     if BookFormat::from_path(&path) == Some(BookFormat::Epub) {
                                         crate::library::epub::refuse_drm(&path)?;
                                     }
-                                    let mut d = engine.open(&path, &layout, Some((&typography, &page)))?;
+                                    let mut d = engine.open_with_language(&path, &language, &layout, Some((&typography, &page)))?;
                                     prelayout
                                         .laid_out(&prelayout::key(&layout, &typography, &page, dpi, font_hash), &path);
                                     open_book = Some((path, layout));

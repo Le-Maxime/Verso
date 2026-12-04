@@ -720,6 +720,7 @@ mod tests {
         alignment_checks(&engine, &layout);
         page_map_checks(&engine, &layout, &book);
         markdown_checks(&engine, &layout, &cache_dir).unwrap();
+        fb2_txt_checks(&engine, &layout, &cache_dir).unwrap();
         partial_layout_checks(&engine, &layout);
         // crengine is one per process: the book thread takes this one.
         preview_protocol_checks(engine, worker_paths, &layout);
@@ -765,6 +766,7 @@ mod tests {
             worker.send(Command::Open {
                 generation,
                 path: path.to_owned(),
+                language: String::new(),
                 layout: layout.clone(),
                 typography: typography.clone(),
                 page: page.clone(),
@@ -1916,6 +1918,94 @@ mod tests {
         let jump = landscape.current_page();
         assert!(landscape.select(jump, &SelectionQuery::Geometry(all)).unwrap().unwrap().start_visible);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// FB2 (plain and zipped) and TXT open through crengine: contents from
+    /// FB2 sections, notes as footnotes, the text's encoding, hyphenation in
+    /// the fallback language, positions and the `.cr3` cache.
+    fn fb2_txt_checks(engine: &CreEngine, layout: &Layout, cache_dir: &std::path::Path) -> Result<()> {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let dir = tempfile::tempdir()?;
+        let zipped = dir.path().join("Tale.FB2.zip");
+        std::fs::copy(fixtures.join("tale.fbz"), &zipped)?;
+        for path in [fixtures.join("tale.fb2"), fixtures.join("tale.fbz"), zipped] {
+            let mut doc = engine.open(&path, layout, None)?;
+            let metadata = doc.metadata();
+            assert_eq!(
+                (metadata.title.as_str(), metadata.language.as_str()),
+                ("Сказка о мостах", "ru"),
+                "windows-1251"
+            );
+            let toc: Vec<_> = doc.toc()?.into_iter().map(|e| (e.level, e.title)).collect();
+            let expected =
+                [(1, "Глава первая"), (1, "Глава вторая"), (2, "Часть первая"), (2, "Часть вторая"), (1, "Примечания")];
+            assert_eq!(toc, expected.map(|(l, t)| (l, t.to_owned())), "{}", path.display());
+            let mut notes = Vec::new();
+            for page in 0..3 {
+                doc.go_to_page(page);
+                for (id, _) in doc.page_links(page) {
+                    notes.extend(doc.link(page, id)?.and_then(|l| l.note).map(|n| (n.label, n.html)));
+                }
+            }
+            assert!(
+                notes.len() == 1 && notes[0].0 == "1" && notes[0].1.contains("Первое примечание"),
+                "the notes body opens the footnote sheet: {notes:?}"
+            );
+        }
+
+        let mut prose = engine.open(&fixtures.join("prose.txt"), layout, None)?;
+        assert!(prose.page_count() > 10);
+        assert_eq!(prose.toc()?[0].title, "A Lighthouse Letter");
+        assert_eq!(search_all(&mut prose, "lighthouse", std::time::Duration::from_secs(1)).0.len(), 240);
+        drop(prose);
+        let mut russian = engine.open(&fixtures.join("russian.txt"), layout, None)?;
+        assert_eq!(russian.toc()?[0].title, "Письмо смотрителя", "read as windows-1251");
+        let hits = search_all(&mut russian, "достопримечательностях", std::time::Duration::from_secs(1)).0;
+        assert_eq!(hits.len(), 240);
+        drop(russian);
+
+        // A position survives reopening, and the reopen reads the `.cr3`
+        // written on close without writing it again.
+        let cache_files = |name: &str| -> Vec<(std::ffi::OsString, std::time::SystemTime)> {
+            let files = std::fs::read_dir(cache_dir).unwrap().map(|e| e.unwrap());
+            let files = files.filter(|e| e.file_name().to_string_lossy().starts_with(&format!("{name}.")));
+            files.map(|e| (e.file_name(), e.metadata().unwrap().modified().unwrap())).collect()
+        };
+        for name in ["tale.fb2", "russian.txt"] {
+            let mut doc = engine.open(&fixtures.join(name), layout, None)?;
+            doc.go_to_page(5);
+            let position = doc.position()?;
+            drop(doc);
+            let cached = cache_files(name);
+            assert_eq!(cached.len(), 1, "{name}: {cached:?}");
+            let mut doc = engine.open(&fixtures.join(name), layout, None)?;
+            doc.go_to_position(&position)?;
+            assert_eq!((doc.current_page(), doc.position()?), (5, position), "{name}");
+            drop(doc);
+            assert_eq!(cache_files(name), cached, "{name}: the cache file is reused");
+        }
+
+        // A TXT declares no language: hyphenation follows the one given,
+        // also when the book was cached with another.
+        let narrow = Layout { width: 240, height: 400, margins: [20; 4], ..layout.clone() };
+        let hyphenate = Typography { hyphenate: true, ..Typography::default() };
+        let page = |path: &std::path::Path, language: &str| -> Result<Vec<u8>> {
+            let mut doc =
+                engine.open_with_language(path, language, &narrow, Some((&hyphenate, &PageLayout::default())))?;
+            assert_eq!(doc.metadata().language, "");
+            doc.go_to_page(2);
+            let mut buf = vec![255u8; 240 * 400];
+            doc.draw(&mut buf, 240, false)?;
+            Ok(buf)
+        };
+        let (first, second) = (dir.path().join("first.txt"), dir.path().join("second.txt"));
+        std::fs::copy(fixtures.join("russian.txt"), &first)?;
+        std::fs::copy(fixtures.join("russian.txt"), &second)?;
+        let english = page(&first, "en")?;
+        let russian = page(&second, "ru")?;
+        assert_ne!(english, russian, "Russian patterns hyphenate the Russian text");
+        assert_eq!(page(&first, "ru")?, russian, "a cached layout follows the new language");
+        Ok(())
     }
 
     fn markdown_checks(engine: &CreEngine, layout: &Layout, cache_dir: &std::path::Path) -> Result<()> {

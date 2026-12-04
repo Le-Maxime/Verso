@@ -2335,7 +2335,7 @@ mod folder_tests {
         for path in ["nested/Empty", ".hidden/empty", "Book.sdr/empty", "Text", "Dotfiles"] {
             std::fs::create_dir_all(root.join(path))?;
         }
-        std::fs::write(root.join("Text/notes.txt"), b"text")?;
+        std::fs::write(root.join("Text/notes.docx"), b"text")?;
         std::fs::write(root.join("Dotfiles/.hidden"), b"hidden")?;
         std::fs::write(root.join(".hidden/book.epub"), b"hidden")?;
         std::fs::write(root.join("Book.sdr/book.epub"), b"sidecar")?;
@@ -2669,7 +2669,7 @@ mod folder_tests {
         std::fs::copy(fixtures.join("markdown-cover.png"), root.join("markdown-cover.png"))?;
         std::fs::copy(fixtures.join("prose.markdown"), root.join("Notes/prose.markdown"))?;
         std::fs::write(root.join("Notes/bare.MD"), "Plain text without heading.\n")?;
-        std::fs::write(root.join("ignore.txt"), "not a book\n")?;
+        std::fs::write(root.join("ignore.docx"), "not a book\n")?;
 
         let scanned = scan(&root, &Default::default(), false, &|| false, |_| {}).unwrap();
         assert_eq!(scanned.metadata_reads, 4);

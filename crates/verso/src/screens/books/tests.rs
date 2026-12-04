@@ -628,7 +628,7 @@ fn mixed_selection_delete_confirms_once_and_batches_updates() -> anyhow::Result<
     let folder = library.join("Folder");
     std::fs::create_dir_all(folder.join("Empty"))?;
     std::fs::write(folder.join("nested.epub"), b"book")?;
-    std::fs::write(folder.join("notes.txt"), b"other")?;
+    std::fs::write(folder.join("notes.docx"), b"other")?;
     std::fs::write(library.join("loose.epub"), b"book")?;
     let mut nested = book(0);
     nested.path = folder.join("nested.epub");
