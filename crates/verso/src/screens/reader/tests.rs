@@ -4035,12 +4035,16 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
             "each step previews at the pinned anchor"
         );
         // The preview lands earlier in the book than the anchor's page.
-        let (forced, _) = refreshes(&theme, |cx| r.receive(Reply::Preview(test_page(generation, 3)), cx));
+        let preview = Page { progress: 1234, ..(*test_page(generation, 3)).clone() };
+        let (forced, _) = refreshes(&theme, |cx| r.receive(Reply::Preview(Arc::new(preview)), cx));
         assert_eq!(forced, ui(&r));
         assert_eq!(r.shown.as_ref().unwrap().number, 3);
         assert_eq!(r.anchor, Position("page-5".into()));
         assert!(r.bars.pages_stale && !r.save_pending);
         assert_eq!((r.pages, r.target), (20, 5));
+        // The bars place the chapter by the anchor's page, not the preview's.
+        let bars = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
+        assert_eq!((bars.page, bars.progress), (5, 1234));
         assert!(commands.try_recv().is_err(), "nothing is read ahead from a preview");
     }
     // A preview of an older layout is dropped.

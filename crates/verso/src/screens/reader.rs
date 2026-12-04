@@ -2021,7 +2021,10 @@ fn bar_data<'a>(
         toc,
         title: &metadata.title,
         author: &metadata.authors,
-        page: page.map_or(target, |p| p.number),
+        // A preview's number belongs to its partial layout, not to these
+        // contents and page count: the anchor's page in them stands in. Its
+        // progress counts text, the same in any layout.
+        page: page.filter(|_| !bars.pages_stale).map_or(target, |p| p.number),
         pages,
         progress: page.map_or(0, |p| p.progress),
         offset: page.and_then(|p| p.offset),
