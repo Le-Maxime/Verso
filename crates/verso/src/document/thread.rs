@@ -705,6 +705,7 @@ impl Worker {
                                     if task.next == task.records.len() {
                                         let mut task = resolution.take().unwrap();
                                         if task.reuse {
+                                            restyle(&task.records, task.revision, &mut annotations, &mut annotation_revision);
                                             // Already in reading order; the records
                                             // the check rejected follow, unresolved.
                                             let mut held = vec![false; task.records.len()];
@@ -1329,6 +1330,15 @@ fn same_checks(a: &[Annotation], b: &[Annotation]) -> bool {
             a.kind == b.kind && a.range == b.range && a.quotation == b.quotation && a.fingerprint == b.fingerprint
         })
 }
+/// A reused check (`same_checks`) keeps the records the engine holds, and
+/// with them the pages painted under `painted`, unless a style or colour
+/// changed: then pages paint the new records under `revision`.
+fn restyle(records: &[Annotation], revision: u64, annotations: &mut Vec<Annotation>, painted: &mut u64) {
+    if records.iter().zip(annotations.iter()).any(|(a, b)| (a.style, a.color) != (b.style, b.color)) {
+        *annotations = records.to_vec();
+        *painted = revision;
+    }
+}
 /// Gives a bookmark awaiting its opening words (`Annotation::awaits_opening`)
 /// the words at its position in the open book, with the book's
 /// `fingerprint`. None, leaving it as it was, when the position isn't in
@@ -1700,6 +1710,32 @@ mod tests {
             let (entries, openings) = resolve_pdf(&mut d, &mut [bookmark.clone()], "content", false);
             assert_eq!((entries[0].page, openings.len()), (Some(0), 0), "{view:?}");
         }
+    }
+    #[test]
+    fn a_reused_check_repaints_only_when_a_style_or_colour_changed() {
+        let highlight = Annotation {
+            version: 1,
+            kind: Kind::Highlight,
+            style: Default::default(),
+            color: Default::default(),
+            id: "h".into(),
+            book: "book".into(),
+            fingerprint: "content".into(),
+            range: crate::document::TextRange { start: Position("/a".into()), end: Position("/b".into()) },
+            quotation: "words".into(),
+            created: String::new(),
+            chapter: String::new(),
+            note: Some("a note isn't painted".into()),
+            provenance: None,
+        };
+        let (mut held, mut painted) = (vec![highlight.clone()], 3);
+        restyle(&[Annotation { note: None, ..highlight.clone() }], 7, &mut held, &mut painted);
+        assert_eq!((painted, held[0].note.is_some()), (3, true), "pages painted before stay");
+        let restyled = Annotation { style: crate::annotations::Style::Underline, ..highlight };
+        let restyled = [restyled];
+        assert!(same_checks(&restyled, &held));
+        restyle(&restyled, 7, &mut held, &mut painted);
+        assert_eq!((painted, held[0].style), (7, crate::annotations::Style::Underline));
     }
     #[test]
     fn pixel_pool_reuses_dropped_buffers_caps_count_and_clears_on_close() {
