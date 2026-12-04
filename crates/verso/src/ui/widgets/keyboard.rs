@@ -18,20 +18,26 @@ use crate::ui::widget::{DrawCx, Press, PressEvent};
 #[serde(rename_all = "lowercase")]
 pub enum KeyboardLayout {
     En,
-    Ru,
     Da,
+    No,
+    Sv,
+    Ru,
+    Uk,
 }
 
 impl KeyboardLayout {
     /// Every layout, in the order the Globe key cycles them.
-    pub const ALL: [KeyboardLayout; 3] = [Self::En, Self::Ru, Self::Da];
+    pub const ALL: [KeyboardLayout; 6] = [Self::En, Self::Da, Self::No, Self::Sv, Self::Ru, Self::Uk];
 
     /// Its name on the Space key and in Settings.
     pub fn name(self) -> &'static str {
         match self {
             Self::En => "English",
-            Self::Ru => "Русский",
             Self::Da => "Dansk",
+            Self::No => "Norsk",
+            Self::Sv => "Svenska / Suomi",
+            Self::Ru => "Русский",
+            Self::Uk => "Українська",
         }
     }
 
@@ -40,7 +46,11 @@ impl KeyboardLayout {
     fn rows(self) -> (i32, &'static str, &'static str, i32, &'static str, i32) {
         match self {
             Self::Ru => (24, "йцукенгшщзхъ", "фывапролджэё", 0, "ячсмитьбю", 3),
+            // Ґ sits right of Є, where ISO keyboards have it.
+            Self::Uk => (24, "йцукенгшщзхї", "фівапролджєґ", 0, "ячсмитьбю", 3),
             Self::Da => (22, "qwertyuiopå", "asdfghjklæø", 0, "zxcvbnm", 4),
+            Self::No => (22, "qwertyuiopå", "asdfghjkløæ", 0, "zxcvbnm", 4),
+            Self::Sv => (22, "qwertyuiopå", "asdfghjklöä", 0, "zxcvbnm", 4),
             Self::En => (20, "qwertyuiop", "asdfghjkl", 1, "zxcvbnm", 3),
         }
     }
@@ -534,11 +544,17 @@ mod tests {
     fn touch_entry_switches_layout_edits_and_submits() {
         let t = Theme::for_dpi(300);
         let t0 = Instant::now();
-        let mut k = Keyboard::new(&KeyboardLayout::ALL);
+        use KeyboardLayout::{Da, En, Ru};
+        let mut k = Keyboard::new(&[Ru, En, Da]);
         k.place(Rect::new(0, 0, 1272, 1696), &t);
 
         assert_eq!(tap_label(&mut k, "q", &t, t0), Some(TextInput::Insert("q".into())));
-        // Switch to Russian via Globe key.
+        // Globe goes in `ALL`'s order, whatever order they were given in: Danish.
+        assert_eq!(tap_globe(&mut k, &t, t0), None);
+        assert_eq!(tap_label(&mut k, "ø", &t, t0), Some(TextInput::Insert("ø".into())));
+        assert_eq!(tap_label(&mut k, "Dansk", &t, t0), Some(TextInput::Insert(" ".into())));
+
+        // Then Russian.
         assert_eq!(tap_globe(&mut k, &t, t0), None);
         assert_eq!(tap_label(&mut k, "ё", &t, t0), Some(TextInput::Insert("ё".into())));
         assert_eq!(tap_label(&mut k, "ъ", &t, t0), Some(TextInput::Insert("ъ".into())));
@@ -551,11 +567,6 @@ mod tests {
         assert_eq!(tap_label(&mut k, "Г", &t, t0), Some(TextInput::Insert("Г".into())));
         assert_eq!(k.shift, Shift::Off);
         assert_eq!(tap_label(&mut k, "г", &t, t0), Some(TextInput::Insert("г".into())));
-
-        // Switch to Danish via Globe key.
-        assert_eq!(tap_globe(&mut k, &t, t0), None);
-        assert_eq!(tap_label(&mut k, "ø", &t, t0), Some(TextInput::Insert("ø".into())));
-        assert_eq!(tap_label(&mut k, "Dansk", &t, t0), Some(TextInput::Insert(" ".into())));
 
         // Backspace tap vs long-press clear.
         assert_eq!(tap_label(&mut k, "⌫", &t, t0), Some(TextInput::Backspace));
@@ -641,9 +652,18 @@ mod tests {
     }
 
     #[test]
-    fn layouts_have_usable_nonoverlapping_keys_and_all_russian_letters() {
-        use KeyboardLayout::{Da, En, Ru};
-        let sets: [&[KeyboardLayout]; 4] = [&KeyboardLayout::ALL, &[En], &[Ru], &[Da]];
+    fn layouts_have_usable_nonoverlapping_keys_and_their_whole_alphabet() {
+        let latin = || ('a'..='z').collect::<String>();
+        let alphabet = |layout| match layout {
+            KeyboardLayout::En => latin(),
+            KeyboardLayout::Da | KeyboardLayout::No => latin() + "æøå",
+            KeyboardLayout::Sv => latin() + "åäö",
+            KeyboardLayout::Ru => ('а'..='я').chain(['ё']).collect(),
+            KeyboardLayout::Uk => "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя".into(),
+        };
+        let alone = KeyboardLayout::ALL.map(|l| [l]);
+        let sets: Vec<&[KeyboardLayout]> =
+            std::iter::once(&KeyboardLayout::ALL[..]).chain(alone.iter().map(|l| &l[..])).collect();
         for (w, h, dpi) in [(1272, 1696, 300), (600, 800, 167), (1696, 1272, 300), (800, 600, 167)] {
             let t = Theme::for_dpi(dpi);
             for (layouts, language, symbols) in
@@ -653,7 +673,7 @@ mod tests {
                 k.language = language;
                 k.symbols = symbols;
                 k.place(Rect::new(0, 0, w, h), &t);
-                let language = k.layout() as usize;
+                let language = k.layout();
                 let globe = k.keys.iter().any(|key| key.action == KeyAction::Language);
                 assert_eq!(globe, layouts.len() > 1, "{layouts:?}");
                 // The bottom row still spans the keyboard, Space filling Globe's slot.
@@ -662,12 +682,12 @@ mod tests {
                 let gaps = t.mm(0.65).max(1) * (bottom.len() as i32 - 1);
                 let widths: i32 = bottom.iter().map(|key| key.rect.w).sum();
                 assert!((span - gaps - widths).abs() <= 1, "{w}x{h} {layouts:?}: bottom row has a hole");
-                assert!(k.rect.y > t.top_bar + 2 * t.target + t.mm(10.0), "{w}x{h} lang={language} sym={symbols}");
+                assert!(k.rect.y > t.top_bar + 2 * t.target + t.mm(10.0), "{w}x{h} {language:?} sym={symbols}");
                 let rows: BTreeSet<i32> = k.keys.iter().map(|key| key.rect.y).collect();
-                assert_eq!(rows.len(), 4, "{w}x{h} lang={language} sym={symbols} should have 4 rows");
+                assert_eq!(rows.len(), 4, "{w}x{h} {language:?} sym={symbols} should have 4 rows");
                 for (i, key) in k.keys.iter().enumerate() {
                     assert_eq!(key.rect.h, t.target, "{w}x{h}: 9 mm key height");
-                    assert!(key.rect.w >= t.mm(6.5), "{w}x{h} lang={language}: width {} < 6.5 mm", key.rect.w);
+                    assert!(key.rect.w >= t.mm(6.5), "{w}x{h} {language:?}: width {} < 6.5 mm", key.rect.w);
                     assert!(
                         !matches!(&key.face, KeyFace::Text(s) if s == "Clear" || s == "Hide"),
                         "Clear and Hide are removed"
@@ -677,22 +697,11 @@ mod tests {
                         assert!(key.hit.intersect(&other.hit).is_none());
                     }
                 }
-                if !symbols && language == 2 {
-                    for ch in ['æ', 'ø', 'å'] {
-                        assert!(
-                            k.keys.iter().any(|key| matches!(&key.face, KeyFace::Text(s) if s == &ch.to_string())),
-                            "{ch}"
-                        );
+                if !symbols {
+                    for ch in alphabet(language).chars() {
+                        let has = |key: &Key| matches!(&key.face, KeyFace::Text(s) if *s == ch.to_string());
+                        assert!(k.keys.iter().any(has), "{language:?} lacks {ch}");
                     }
-                }
-                if !symbols && language == 1 {
-                    for ch in 'а'..='я' {
-                        assert!(
-                            k.keys.iter().any(|key| matches!(&key.face, KeyFace::Text(s) if s == &ch.to_string())),
-                            "{ch}"
-                        );
-                    }
-                    assert!(k.keys.iter().any(|key| matches!(&key.face, KeyFace::Text(s) if s == "ё")));
                 }
             }
         }

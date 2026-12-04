@@ -306,8 +306,11 @@ impl KeyboardLayoutsPage {
 fn layout_row(layout: KeyboardLayout) -> RowId {
     match layout {
         KeyboardLayout::En => "en",
-        KeyboardLayout::Ru => "ru",
         KeyboardLayout::Da => "da",
+        KeyboardLayout::No => "no",
+        KeyboardLayout::Sv => "sv",
+        KeyboardLayout::Ru => "ru",
+        KeyboardLayout::Uk => "uk",
     }
 }
 
