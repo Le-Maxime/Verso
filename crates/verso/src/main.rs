@@ -40,7 +40,7 @@ mod report;
 mod screens;
 mod stats;
 mod store;
-#[allow(dead_code)] // the sync thread and screens that use it are still to come
+#[allow(dead_code)] // the reader wiring and screens that use it are still to come
 mod sync;
 mod transfer;
 mod ui;

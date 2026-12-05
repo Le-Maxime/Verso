@@ -5,14 +5,16 @@
 //! ([`may_push`]). Both compare only server timestamps, so the Kindle's
 //! clock can be wrong. `sync-state.json` (`state`) keeps this device's id,
 //! the cached book keys and what is still to send; the last remote position
-//! offered for a book is `BookState::sync_seen`. `kosync` is the one
-//! adapter: the KOReader sync protocol, which BookOrbit speaks too.
+//! offered for a book is `BookState::sync_seen`. `service` is the
+//! `verso-sync` thread that applies them. `kosync` is the one adapter: the
+//! KOReader sync protocol, which BookOrbit speaks too.
 use crate::document::Position;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::Path;
 
 pub mod kosync;
+pub mod service;
 pub mod state;
 #[cfg(test)]
 mod tests;

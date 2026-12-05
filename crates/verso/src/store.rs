@@ -4,7 +4,7 @@
 //! `home.json`, `opened.json`, `library-navigation.json`, `reading-speed.json`,
 //! `books/<id>.json`, `covers/`, `annotations/`, `dictionaries.json`,
 //! `dictionary-folders.json`), caches normalized `Settings`, and coordinates
-//! shared lazy handles (`dictionary_service`, `library_worker`, `updates`, `wifi`).
+//! shared lazy handles (`dictionary_service`, `library_worker`, `updates`, `sync`, `wifi`).
 //! Atomic counters (`settings_saves`, `book_saves`, `bulk_saves`) keep cached
 //! readers/writers coherent without polling FUSE. Worker clones strip service
 //! handles so threads never hold `Arc` cycles. `Store::freeze` silences all
@@ -138,6 +138,10 @@ pub struct Store {
     updates: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::update::Updates>>>,
     /// Online lookups, made on first use; it holds no `Store`.
     online: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::online::Service>>>,
+    /// Progress sync's `verso-sync` thread, made on first use. It holds a
+    /// clone without the service handles (`dictionary_context`).
+    #[allow(dead_code)] // until the reader sends it jobs
+    sync: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::sync::service::Service>>>,
     /// Every Wi-Fi switch, made on first use; it holds no `Store`.
     wifi: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::platform::wifi::Keeper>>>,
     /// Set when the web app's Files tab wrote into Verso's live data
@@ -206,6 +210,7 @@ impl Store {
             library_worker: Default::default(),
             updates: Default::default(),
             online: Default::default(),
+            sync: Default::default(),
             wifi: Default::default(),
             live_data_edited: Default::default(),
             color: crate::gfx::ColorMode::Gray8,
@@ -308,6 +313,7 @@ impl Store {
         Self {
             dictionary_service: Default::default(),
             dictionary_downloads: Default::default(),
+            sync: Default::default(),
             wifi: Default::default(),
             ..self.clone()
         }
@@ -321,6 +327,7 @@ impl Store {
         let context = Self {
             dictionary_service: Default::default(),
             library_worker: Default::default(),
+            sync: Default::default(),
             wifi: Default::default(),
             ..self.clone()
         };
@@ -741,6 +748,11 @@ impl Store {
     pub fn online(&self) -> &std::sync::Arc<crate::online::Service> {
         self.online.get_or_init(|| crate::online::Service::new(self.wifi()))
     }
+    /// Progress sync. Its thread holds a clone without the service handles.
+    #[allow(dead_code)] // until the reader sends it jobs
+    pub fn sync(&self) -> &std::sync::Arc<crate::sync::service::Service> {
+        self.sync.get_or_init(|| crate::sync::service::Service::new(self.dictionary_context()))
+    }
     /// The Wi-Fi keeper, in the mode the settings ask for.
     pub fn wifi(&self) -> std::sync::Arc<crate::platform::wifi::Keeper> {
         self.wifi
@@ -832,6 +844,7 @@ impl Store {
             library_worker: Default::default(),
             updates: Default::default(),
             online: Default::default(),
+            sync: Default::default(),
             wifi: Default::default(),
             live_data_edited: Default::default(),
             color: crate::gfx::ColorMode::Gray8,

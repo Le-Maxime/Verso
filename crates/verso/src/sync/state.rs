@@ -46,6 +46,11 @@ impl State {
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         crate::store::atomic(path, self)
     }
+    /// The book's cached key, whatever its stamp: a pending position was
+    /// read from the file the key was computed for.
+    pub fn known_key(&self, id: &str) -> Option<Key> {
+        self.keys.get(id).map(|c| c.key.clone())
+    }
     /// The book's key, computed when the file's stamp isn't the cached
     /// one's (a changed file gets a new key). `compute` is
     /// `Server::book_key`.

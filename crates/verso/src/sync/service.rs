@@ -1,0 +1,497 @@
+//! The `verso-sync` thread behind `Store::sync()`: the only owner of
+//! `sync-state.json` and the only place that talks to the server. The UI
+//! only sends [`Job`]s and drains [`Reply`]s; it never waits.
+//!
+//! - A push is queued in `pending` first (the newest position per book), then
+//!   sent when a request may go out. Every send reads the server's record
+//!   first and drops the push when [`may_push`] says another device read
+//!   further since; the next open offers that position instead.
+//! - **Off** does nothing. **Manual** queues pushes but sends only on
+//!   *Sync now*. **Automatic** pulls and sends on its triggers.
+//! - Network errors back off (1, 5, 15 min, or the server's `Retry-After`)
+//!   and keep `pending`; the thread retries a flush when the back-off ends.
+//!   A 401 stops automatic sync until the login changes. *Sync now* tries
+//!   regardless of both.
+//! - Whether a request may go out, and whether to hold Wi-Fi for it, is the
+//!   [`Reach`] hook's call, made from the job's [`Trigger`].
+//! - Replies to a pull carry the reader's open generation, so the reader
+//!   drops answers for a book it has since closed.
+//!
+//! The address, username and key never go into the log.
+use super::state::State;
+use super::{Config, Key, Local, Mode, Remote, Seen, Server, SyncError, may_push};
+use crate::platform::Waker;
+use crate::platform::wifi::{self, Hold, Link};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+use std::time::{Duration, Instant};
+
+/// Network errors wait this long before the next try, step by step.
+const BACKOFF: [Duration; 3] = [Duration::from_secs(60), Duration::from_secs(5 * 60), Duration::from_secs(15 * 60)];
+
+/// Why a job runs. [`Reach`] decides from it whether a request may go out
+/// and whether it may hold Wi-Fi on for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trigger {
+    /// A book opened.
+    Open,
+    /// The Kindle woke with a book open.
+    Wake,
+    /// A book closed.
+    Close,
+    /// The Kindle is going to sleep.
+    Sleep,
+    /// The position changed while reading.
+    Reading,
+    /// Wi-Fi joined a network.
+    Joined,
+    /// The back-off ended with positions still to send.
+    Retry,
+    /// *Sync now*.
+    SyncNow,
+}
+
+/// The book a job is about.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Book {
+    pub id: String,
+    pub path: PathBuf,
+    /// `BookState::sync_seen` as the reader knows it.
+    pub seen: Option<Seen>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Job {
+    /// Asks for the open book's record (Automatic only). `generation`
+    /// comes back with the reply.
+    Pull { book: Book, generation: u64, trigger: Trigger },
+    /// Queues a position read here and, in Automatic mode, sends what is
+    /// pending.
+    Push { book: Book, local: Local, trigger: Trigger },
+    /// Sends what is pending (Automatic only).
+    Flush { trigger: Trigger },
+    /// Sends what is pending, then asks for the open book's record, in
+    /// Manual mode too.
+    SyncNow { open: Option<(Book, u64)> },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reply {
+    /// The server's record of the open book. `pushed` is our last push's
+    /// timestamp, for [`super::offer`].
+    Pulled { generation: u64, id: String, remote: Option<Remote>, pushed: u64 },
+    /// *Sync now* finished.
+    Synced(Result<(), SyncError>),
+}
+
+/// How the last request ended, for Settings.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Status {
+    /// Unix seconds and the outcome.
+    pub last: Option<(u64, Result<(), SyncError>)>,
+    /// A 401 stopped automatic sync until the login changes.
+    pub stopped: bool,
+}
+
+/// No request may go out now: a pull is skipped and a push stays pending.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offline;
+
+/// Whether a request may go out for a job, and the Wi-Fi hold to keep
+/// while it runs (Automatic Wi-Fi). Runs on `verso-sync` and may wait.
+pub type Reach = dyn Fn(Trigger) -> Result<Option<Hold>, Offline> + Send;
+/// Builds the server for a configuration and this device's id.
+pub(crate) type MakeServer = dyn Fn(&Config, &str) -> Box<dyn Server> + Send;
+/// A book's `sync_seen` by id.
+pub(crate) type ReadSeen = dyn Fn(&str) -> Option<Seen> + Send;
+
+/// What the service asks of the rest of Verso; tests replace it.
+pub(crate) struct Hooks {
+    /// `Settings::progress_sync` now.
+    pub config: Box<dyn Fn() -> Config + Send>,
+    /// The server for a configuration and this device's id.
+    pub server: Box<MakeServer>,
+    pub reach: Box<Reach>,
+    /// `BookState::sync_seen` from `books/<id>.json`, for pending pushes
+    /// sent with no reader around.
+    pub seen: Box<ReadSeen>,
+}
+
+enum Message {
+    Job(Job),
+    /// Answers once every job before it has run.
+    #[cfg(test)]
+    Ping(mpsc::Sender<()>),
+}
+
+#[derive(Default)]
+struct Shared {
+    replies: VecDeque<Reply>,
+    waker: Option<Waker>,
+    status: Status,
+}
+
+/// The handle in `Store`. Dropping it ends the thread after its job.
+pub struct Service {
+    jobs: Mutex<Option<mpsc::Sender<Message>>>,
+    shared: Arc<Mutex<Shared>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Service {
+    /// The service for the device. `store` is a clone without the service
+    /// handles, so the thread holds no cycle back to it.
+    pub fn new(store: crate::store::Store) -> Arc<Self> {
+        let path = State::path(&store.root());
+        let books = store.clone();
+        let hooks = Hooks {
+            config: Box::new(move || store.settings().progress_sync),
+            server: Box::new(|config, device_id| Box::new(super::kosync::Kosync::new(config, device_id))),
+            // Only if connected; part of Wi-Fi's rules are still to come.
+            reach: Box::new(|_| match wifi::link() {
+                Ok(Link::Connected) => Ok(None),
+                Ok(_) => Err(Offline),
+                Err(e) => {
+                    log::warn!("sync: reading Wi-Fi state: {e:#}");
+                    Err(Offline)
+                }
+            }),
+            seen: Box::new(move |id| books.book(id).sync_seen),
+        };
+        Arc::new(Self::with(path, hooks))
+    }
+
+    pub(crate) fn with(path: PathBuf, hooks: Hooks) -> Self {
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let (tx, rx) = mpsc::channel();
+        let thread_shared = shared.clone();
+        let spawned = std::thread::Builder::new().name("verso-sync".into()).spawn(move || {
+            let state = State::load(&path);
+            Worker {
+                path,
+                state,
+                hooks,
+                server: None,
+                backoff: Backoff::default(),
+                stopped: None,
+                shared: thread_shared,
+            }
+            .run(rx)
+        });
+        let jobs = match spawned {
+            Ok(_) => Some(tx),
+            Err(e) => {
+                log::error!("starting progress sync: {e}");
+                None
+            }
+        };
+        Self { jobs: Mutex::new(jobs), shared }
+    }
+
+    pub fn send(&self, job: Job) {
+        if let Some(tx) = lock(&self.jobs).as_ref() {
+            let _ = tx.send(Message::Job(job));
+        }
+    }
+
+    /// Called when a reply is ready to [`Self::take_replies`].
+    pub fn set_waker(&self, waker: Waker) {
+        lock(&self.shared).waker = Some(waker);
+    }
+
+    pub fn take_replies(&self) -> Vec<Reply> {
+        lock(&self.shared).replies.drain(..).collect()
+    }
+
+    pub fn status(&self) -> Status {
+        lock(&self.shared).status.clone()
+    }
+
+    /// Waits until every job sent before has run.
+    #[cfg(test)]
+    pub(crate) fn wait_idle(&self) {
+        let (tx, rx) = mpsc::channel();
+        if let Some(jobs) = lock(&self.jobs).as_ref() {
+            let _ = jobs.send(Message::Ping(tx));
+        }
+        let _ = rx.recv_timeout(Duration::from_secs(10));
+    }
+}
+
+/// Network errors in a row and when the next try may go.
+#[derive(Debug, Default)]
+struct Backoff {
+    failures: usize,
+    until: Option<Instant>,
+}
+impl Backoff {
+    fn blocked(&self, now: Instant) -> bool {
+        self.until.is_some_and(|until| now < until)
+    }
+    /// `retry_after`: the server's wish, which wins over the steps.
+    fn fail(&mut self, now: Instant, retry_after: Option<Duration>) {
+        let step = BACKOFF[self.failures.min(BACKOFF.len() - 1)];
+        self.failures += 1;
+        self.until = Some(now + retry_after.unwrap_or(step));
+    }
+    fn succeed(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// The login a 401 answered: the configuration without its mode.
+fn login(config: &Config) -> Config {
+    Config { mode: Mode::Off, ..config.clone() }
+}
+
+/// An error for the log: a network error's text can name the server.
+fn loggable(e: &SyncError) -> String {
+    match e {
+        SyncError::Network(_) => "couldn't reach the server".into(),
+        other => other.to_string(),
+    }
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// The thread's side: everything here lives on `verso-sync`.
+struct Worker {
+    path: PathBuf,
+    state: State,
+    hooks: Hooks,
+    /// Built for this configuration.
+    server: Option<(Config, Box<dyn Server>)>,
+    backoff: Backoff,
+    /// The login a 401 answered.
+    stopped: Option<Config>,
+    shared: Arc<Mutex<Shared>>,
+}
+
+impl Worker {
+    fn run(mut self, rx: mpsc::Receiver<Message>) {
+        loop {
+            // A back-off with positions still to send retries by itself.
+            let retry = self.backoff.until.filter(|_| !self.state.pending.is_empty());
+            let message = match retry {
+                Some(until) => match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                    Ok(message) => message,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        self.backoff.until = None;
+                        Message::Job(Job::Flush { trigger: Trigger::Retry })
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                },
+                None => match rx.recv() {
+                    Ok(message) => message,
+                    Err(_) => break,
+                },
+            };
+            match message {
+                Message::Job(job) => self.job(job),
+                #[cfg(test)]
+                Message::Ping(done) => {
+                    let _ = done.send(());
+                }
+            }
+        }
+    }
+
+    fn job(&mut self, job: Job) {
+        let config = (self.hooks.config)();
+        if config.mode == Mode::Off {
+            return;
+        }
+        match job {
+            Job::Pull { book, generation, trigger } => {
+                if !self.automatic(&config) || self.backoff.blocked(Instant::now()) {
+                    return;
+                }
+                let Ok(_hold) = (self.hooks.reach)(trigger) else { return };
+                let _ = self.pull(&config, &book, generation);
+            }
+            Job::Push { book, local, trigger } => {
+                if !self.queue(&config, &book, local) {
+                    return;
+                }
+                if self.automatic(&config) && !self.backoff.blocked(Instant::now()) {
+                    let Ok(_hold) = (self.hooks.reach)(trigger) else { return };
+                    let _ = self.flush(&config, Some(&book));
+                }
+            }
+            Job::Flush { trigger } => {
+                if self.state.pending.is_empty() || !self.automatic(&config) || self.backoff.blocked(Instant::now()) {
+                    return;
+                }
+                let Ok(_hold) = (self.hooks.reach)(trigger) else { return };
+                let _ = self.flush(&config, None);
+            }
+            Job::SyncNow { open } => {
+                let result = match (self.hooks.reach)(Trigger::SyncNow) {
+                    Err(Offline) => Err(SyncError::Network("no Wi-Fi connection".into())),
+                    Ok(_hold) => self.flush(&config, open.as_ref().map(|(book, _)| book)).and_then(|()| match &open {
+                        Some((book, generation)) => self.pull(&config, book, *generation),
+                        None => Ok(()),
+                    }),
+                };
+                self.reply(Reply::Synced(result));
+            }
+        }
+    }
+
+    /// Automatic mode, and no 401 for this login.
+    fn automatic(&self, config: &Config) -> bool {
+        config.mode == Mode::Automatic && self.stopped.as_ref() != Some(&login(config))
+    }
+
+    fn server(&mut self, config: &Config) -> &dyn Server {
+        let login = login(config);
+        if self.server.as_ref().is_none_or(|(built, _)| *built != login) {
+            let server = (self.hooks.server)(config, &self.state.device_id);
+            self.server = Some((login, server));
+        }
+        self.server.as_ref().map(|(_, server)| server.as_ref()).expect("just built")
+    }
+
+    /// The book's key, computed from the file when its stamp changed.
+    fn key(&mut self, config: &Config, book: &Book) -> Option<Key> {
+        let stamp = std::fs::metadata(&book.path)
+            .and_then(|m| crate::library::worker::stamp(&m).map_err(std::io::Error::other));
+        let stamp = match stamp {
+            Ok(stamp) => stamp,
+            Err(e) => {
+                log::warn!("sync: reading book {}: {e}", book.id);
+                return None;
+            }
+        };
+        self.server(config);
+        let server = &self.server.as_ref().expect("just built").1;
+        let mut computed = false;
+        let key = self.state.key(&book.id, &stamp, || {
+            computed = true;
+            server.book_key(&book.path)
+        });
+        match key {
+            Ok(key) => {
+                if computed {
+                    self.save();
+                }
+                Some(key)
+            }
+            Err(e) => {
+                log::warn!("sync: naming book {}: {e}", book.id);
+                None
+            }
+        }
+    }
+
+    /// Adds a position to `pending`; false when the book can't be named.
+    fn queue(&mut self, config: &Config, book: &Book, local: Local) -> bool {
+        if self.key(config, book).is_none() {
+            return false;
+        }
+        self.state.pending.insert(book.id.clone(), local);
+        self.save();
+        true
+    }
+
+    /// Sends every pending position, each after reading the server's
+    /// record. Stops at the first error, keeping the rest pending.
+    fn flush(&mut self, config: &Config, open: Option<&Book>) -> Result<(), SyncError> {
+        let ids: Vec<String> = self.state.pending.keys().cloned().collect();
+        for id in ids {
+            let Some(key) = self.state.known_key(&id) else {
+                log::warn!("sync: book {id} has no key; dropping its position");
+                self.state.pending.remove(&id);
+                self.save();
+                continue;
+            };
+            let seen = match open.filter(|book| book.id == id) {
+                Some(book) => book.seen.clone(),
+                None => (self.hooks.seen)(&id),
+            };
+            let result = self.send_one(config, &id, &key, seen.as_ref());
+            self.outcome(config, result.clone());
+            result?;
+        }
+        Ok(())
+    }
+
+    fn send_one(&mut self, config: &Config, id: &str, key: &Key, seen: Option<&Seen>) -> Result<(), SyncError> {
+        let Some(local) = self.state.pending.get(id).cloned() else { return Ok(()) };
+        let device_id = self.state.device_id.clone();
+        let pushed = self.state.pushed.get(id).copied().unwrap_or(0);
+        let server = self.server(config);
+        let remote = server.pull(key)?;
+        if may_push(remote.as_ref(), &device_id, seen, pushed) {
+            let timestamp = server.push(key, &local)?;
+            log::info!("sync: sent book {id}");
+            self.state.pushed.insert(id.to_owned(), timestamp);
+        } else {
+            log::info!("sync: book {id} was read further on another device; not sending");
+        }
+        self.state.pending.remove(id);
+        self.save();
+        Ok(())
+    }
+
+    fn pull(&mut self, config: &Config, book: &Book, generation: u64) -> Result<(), SyncError> {
+        let Some(key) = self.key(config, book) else { return Ok(()) };
+        let result = self.server(config).pull(&key);
+        self.outcome(config, result.as_ref().map(|_| ()).map_err(Clone::clone));
+        let remote = result?;
+        let pushed = self.state.pushed.get(&book.id).copied().unwrap_or(0);
+        self.reply(Reply::Pulled { generation, id: book.id.clone(), remote, pushed });
+        Ok(())
+    }
+
+    /// Notes how a request ended: back-off, the 401 stop, and Settings' status.
+    fn outcome(&mut self, config: &Config, result: Result<(), SyncError>) {
+        let now = Instant::now();
+        match &result {
+            Ok(()) => {
+                self.backoff.succeed();
+                self.stopped = None;
+            }
+            Err(SyncError::Unauthorized) => {
+                log::warn!("sync: wrong username or password; automatic sync stops until the login changes");
+                self.stopped = Some(login(config));
+            }
+            Err(SyncError::TooManyRequests { retry_after }) => {
+                log::info!("sync: the server is busy");
+                self.backoff.fail(now, retry_after.map(Duration::from_secs));
+            }
+            Err(e) => {
+                log::info!("sync: {}", loggable(e));
+                self.backoff.fail(now, None);
+            }
+        }
+        let mut shared = lock(&self.shared);
+        shared.status = Status { last: Some((unix_now(), result)), stopped: self.stopped.is_some() };
+    }
+
+    fn reply(&self, reply: Reply) {
+        let waker = {
+            let mut shared = lock(&self.shared);
+            shared.replies.push_back(reply);
+            shared.waker.clone()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+
+    fn save(&self) {
+        if let Err(e) = self.state.save(&self.path) {
+            log::warn!("sync: saving {}: {e:#}", super::state::FILE);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
