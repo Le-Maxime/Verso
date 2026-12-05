@@ -171,6 +171,30 @@ fn a_failed_switch_leaves_the_manual_switch_off_and_retries_an_off_after_a_grace
     assert_eq!(step(&mut c, t + GRACE * 2), Some(false));
 }
 
+#[test]
+fn a_failed_reading_is_retried_and_the_switch_waiting_on_it_still_runs() {
+    let t = Instant::now();
+    let later = t + GRACE;
+    let unread = |c: &mut Core, now: Instant| c.apply((None, None), now);
+    // The off at sleep isn't forgotten.
+    let mut c = core(true, true, t);
+    unread(&mut c, t);
+    c.sleep(t);
+    c.tidy(t);
+    assert_eq!((c.target(t), c.poll_due(t)), (None, false));
+    assert!(c.poll_due(later), "read again");
+    c.apply((Some(true), Some(Link::Connected)), later);
+    c.tidy(later);
+    assert_eq!(step(&mut c, later), Some(false));
+    // A hold still turns Wi-Fi on.
+    unread(&mut c, t);
+    let _hold = c.hold();
+    assert_eq!(c.target(t), None);
+    assert!(c.poll_due(later), "read again");
+    c.apply((Some(false), Some(Link::Off)), later);
+    assert_eq!(step(&mut c, later), Some(true));
+}
+
 /// A radio for keeper tests here and for the features that hold Wi-Fi.
 #[derive(Default)]
 pub(crate) struct FakeRadio {

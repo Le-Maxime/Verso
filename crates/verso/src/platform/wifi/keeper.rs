@@ -44,6 +44,9 @@ use crate::platform::Waker;
 pub const GRACE: Duration = Duration::from_secs(180);
 /// How often the link is read while something waits for a connection.
 const LINK_POLL: Duration = Duration::from_millis(500);
+/// How often Wi-Fi is read again after a reading failed, while a switch
+/// waits on knowing it.
+const READ_RETRY: Duration = Duration::from_secs(5);
 /// How long leaving Verso waits for a Bluetooth restore to ask for Bluetooth,
 /// which waits for it to go down first (about a second after the off). Once
 /// asked, it comes back without Verso.
@@ -245,10 +248,11 @@ impl Core {
         (due && self.wifi == Some(true)).then_some(false)
     }
 
-    /// Forgets an off that's due but has nothing to switch (after the first
-    /// reading: before it, Wi-Fi isn't known yet).
-    fn tidy(&mut self, now: Instant) {
-        if self.off_at.is_some_and(|at| now >= at) && self.read_once && self.wifi != Some(true) {
+    /// Forgets an off that's due but has nothing to switch. Not while Wi-Fi
+    /// isn't known (before the first reading, or after one failed): the off
+    /// waits for a reading.
+    pub(super) fn tidy(&mut self, now: Instant) {
+        if self.off_at.is_some_and(|at| now >= at) && self.wifi == Some(false) {
             self.off_at = None;
         }
     }
@@ -394,14 +398,28 @@ impl Core {
             && (self.wanted() || self.held() || self.waiters > 0)
     }
 
-    fn poll_due(&self, now: Instant) -> bool {
-        self.polling() && self.last_read.is_none_or(|at| now >= at + LINK_POLL)
+    /// A reading failed, and a switch on or off waits on knowing Wi-Fi.
+    fn unknown(&self) -> bool {
+        self.read_once
+            && self.wifi.is_none()
+            && (self.wanted() || self.held() || self.waiters > 0 || self.off_at.is_some())
     }
 
-    /// When the thread has something to do next by itself.
+    /// How often Wi-Fi is read by itself now, if at all.
+    fn read_every(&self) -> Option<Duration> {
+        if self.polling() { Some(LINK_POLL) } else { self.unknown().then_some(READ_RETRY) }
+    }
+
+    pub(super) fn poll_due(&self, now: Instant) -> bool {
+        self.read_every().is_some_and(|every| self.last_read.is_none_or(|at| now >= at + every))
+    }
+
+    /// When the thread has something to do next by itself. An off waits for
+    /// a reading while Wi-Fi isn't known.
     fn deadline(&self) -> Option<Instant> {
-        let poll = self.polling().then(|| self.last_read.map_or(Instant::now(), |at| at + LINK_POLL));
-        [self.off_at, poll].into_iter().flatten().min()
+        let poll = self.read_every().map(|every| self.last_read.map_or(Instant::now(), |at| at + every));
+        let off = self.off_at.filter(|_| self.wifi.is_some());
+        [off, poll].into_iter().flatten().min()
     }
 
     #[cfg(test)]
