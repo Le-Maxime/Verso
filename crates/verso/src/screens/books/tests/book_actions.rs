@@ -24,11 +24,11 @@ fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::R
     books.home_active = true;
     with_cx(&t, screen, |cx| {
         for (position, hidden, finished, dnf, can_remove, can_dnf, expected_len) in [
-            ("", false, false, false, false, false, 4),
-            ("saved-position", false, false, false, true, true, 6),
-            ("saved-position", true, false, false, false, true, 5),
-            ("saved-position", false, true, false, false, false, 4),
-            ("saved-position", false, false, true, false, false, 5),
+            ("", false, false, false, false, false, 5),
+            ("saved-position", false, false, false, true, true, 7),
+            ("saved-position", true, false, false, false, true, 6),
+            ("saved-position", false, true, false, false, false, 5),
+            ("saved-position", false, false, true, false, false, 6),
         ] {
             let state = BookState {
                 position: crate::document::Position(position.into()),
@@ -58,8 +58,8 @@ fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::R
         books.set_book_state("0".into(), state);
         books.open_menu("0".into(), Point::new(600, 600), &t);
         let rect = books.menu().unwrap().rect();
-        // Row 3: Mark did not finish; Row 4: Remove from Home.
-        let remove = Point::new(rect.center().x, rect.y + t.mm(1.0) + 4 * t.row + t.row / 2);
+        // Row 3: Mark did not finish; Row 4: Pin to Home; Row 5: Remove from Home.
+        let remove = Point::new(rect.center().x, rect.y + t.mm(1.0) + 5 * t.row + t.row / 2);
         tap(&mut books, remove, cx);
         assert!(store.book("0").hidden_from_continue);
         assert!(books.confirm().is_none());
@@ -666,6 +666,50 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         books.overlay = None;
         books.mark_books("Nested", &ids, false, cx);
         assert!(ids.iter().all(|id| !store.book(id).finished));
+    });
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn pinning_books_respects_limit_and_status_rules() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("pinning")?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+    books.navigation.folder = Some("/books/Fiction/Nested".into());
+    books.refresh(&t);
+    with_cx(&t, screen, |cx| {
+        // Pin four books from Library (including an unopened one).
+        for id in ["0", "1", "2", "3"] {
+            books.set_pinned(id, true, cx);
+            assert!(store.book(id).pinned(), "book {id} should be pinned");
+        }
+        assert_eq!(books.pinned_count(), 4);
+        // A fifth pin is rejected.
+        books.set_pinned("4", true, cx);
+        assert!(!store.book("4").pinned(), "5th pin must be blocked by the cap");
+        // Marking finished keeps the pin.
+        books.mark_book("1", true, cx);
+        assert!(store.book("1").finished && store.book("1").pinned());
+        // Marking did-not-finish clears the pin and frees a slot.
+        books.mark_did_not_finish("2", cx);
+        assert!(store.book("2").did_not_finish && !store.book("2").pinned());
+        assert_eq!(books.pinned_count(), 3);
+        books.set_pinned("4", true, cx);
+        assert!(store.book("4").pinned());
+        // Remove from Home clears the pin.
+        books.hide_from_continue("3", cx);
+        assert!(store.book("3").hidden_from_continue && !store.book("3").pinned());
+        // Unpinning clears the pin and updates the menu label.
+        books.open_menu("0".into(), Point::new(600, 600), &t);
+        assert!(books.menu().unwrap().items.iter().any(|(_, l)| l == "Unpin from Home"));
+        books.overlay = None;
+        books.set_pinned("0", false, cx);
+        assert!(!store.book("0").pinned());
+        books.open_menu("0".into(), Point::new(600, 600), &t);
+        assert!(books.menu().unwrap().items.iter().any(|(_, l)| l == "Pin to Home"));
     });
     drop(books);
     std::fs::remove_dir_all(root)?;

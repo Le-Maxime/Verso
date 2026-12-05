@@ -72,7 +72,8 @@ mod thumbnails;
 use browse::GroupTile;
 use cover_draw::{
     FINISHED_TITLE, LIBRARY_HEADER_GAP_MM, LIBRARY_HEADER_H_MM, LIBRARY_HEADER_TOP_MM, cover_outline, draw_cover,
-    draw_finished_badge, draw_number_badge, folder_title_style, grid_cover_rect, grid_folder_rect, top_title_style,
+    draw_finished_badge, draw_number_badge, draw_pinned_badge, folder_title_style, grid_cover_rect, grid_folder_rect,
+    top_title_style,
 };
 use home::{CrashSheet, HomeMessage, HomeView, home_recent_cover_rect};
 use moving::{Carry, ClashSheet, PasteEnd};

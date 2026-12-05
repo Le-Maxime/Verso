@@ -1,6 +1,6 @@
 //! Library grid geometry and cover drawing: `library_grid_dims`,
 //! `library_grid_gaps`, `grid_cover_rect`, `grid_folder_rect`, the badges
-//! (`draw_finished_badge`, `draw_number_badge`), `cover_outline`, the title
+//! (`draw_finished_badge`, `draw_pinned_badge`, `draw_number_badge`), `cover_outline`, the title
 //! styles, and `draw_cover`/`draw_cover_fit` (a title card when there is no image).
 use super::*;
 
@@ -56,6 +56,20 @@ pub(super) fn draw_finished_badge(cx: &mut DrawCx, cover: Rect) {
     cx.canvas.fill_circle(x, y, r + (2 * t.border) as f32, PAPER);
     cx.canvas.fill_circle(x, y, r, INK_FILL);
     cx.icon(Icon::Check, badge, t.mm(2.4), PAPER);
+}
+
+/// A solid pin circle in the top-right corner of a pinned book's cover on Home,
+/// with a paper ring so it shows on dark covers.
+pub(super) fn draw_pinned_badge(cx: &mut DrawCx, cover: Rect) {
+    let t = cx.theme;
+    let size = t.mm(4.0);
+    let inset = t.mm(1.0);
+    let badge = Rect::new(cover.right() - inset - size, cover.y + inset, size, size);
+    let r = size as f32 / 2.0;
+    let (x, y) = (badge.x as f32 + r, badge.y as f32 + r);
+    cx.canvas.fill_circle(x, y, r + (2 * t.border) as f32, PAPER);
+    cx.canvas.fill_circle(x, y, r, INK_FILL);
+    cx.icon(Icon::Pin, badge, t.mm(2.4), PAPER);
 }
 
 /// A series number in a rounded ink label at the cover's top-right, clear

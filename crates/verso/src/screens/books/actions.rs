@@ -24,6 +24,11 @@ impl Books {
                 items.push((Some(Icon::Close), "Mark did not finish".into()));
             }
         }
+        if state.pinned() {
+            items.push((Some(Icon::PinOff), "Unpin from Home".into()));
+        } else {
+            items.push((Some(Icon::Pin), "Pin to Home".into()));
+        }
         if self.is_home()
             && (state.continues()
                 || (state.last_opened > 0
@@ -124,6 +129,51 @@ impl Books {
             Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
         }
     }
+    pub(super) fn pinned_count(&self) -> usize {
+        let home_count = self.home.pinned_count();
+        if self.home.complete || !self.states_loaded {
+            home_count
+        } else {
+            self.index
+                .books
+                .iter()
+                .filter(|b| b.available && self.states.get(&b.id).is_some_and(BookState::pinned))
+                .count()
+                .max(home_count)
+        }
+    }
+    pub(super) fn set_pinned(&mut self, id: &str, pinned: bool, cx: &mut EventCx) {
+        if let Some(book) = self.book(id) {
+            self.store.select_home_book(book);
+        }
+        let mut state = match self.store.book_to_edit(id) {
+            Ok(state) => state,
+            Err(e) => {
+                cx.toast(format!("Couldn't save book status: {e:#}"), None);
+                return;
+            }
+        };
+        if pinned && !state.pinned() && self.pinned_count() >= library::home::MAX_PINNED {
+            cx.toast(format!("Up to {} books can be pinned. Unpin one first.", library::home::MAX_PINNED), None);
+            return;
+        }
+        if pinned {
+            let max_pinned = self.home.books.iter().map(|e| e.status.pinned_at).max().unwrap_or(0);
+            state.pinned_at = crate::update::unix_now().max(max_pinned + 1);
+            state.hidden_from_continue = false;
+            state.did_not_finish = false;
+        } else {
+            state.pinned_at = 0;
+        }
+        match self.store.save_book(id, &state) {
+            Ok(()) => {
+                self.set_book_state(id.to_owned(), state);
+                self.state_changed(cx);
+                cx.toast(if pinned { "Pinned to Home" } else { "Unpinned from Home" }, None);
+            }
+            Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
+        }
+    }
     pub(super) fn hide_from_continue(&mut self, id: &str, cx: &mut EventCx) {
         if let Some(book) = self.book(id) {
             self.store.select_home_book(book);
@@ -136,6 +186,7 @@ impl Books {
             }
         };
         state.hidden_from_continue = true;
+        state.pinned_at = 0;
         match self.store.save_book(id, &state) {
             Ok(()) => {
                 self.set_book_state(id.to_owned(), state);

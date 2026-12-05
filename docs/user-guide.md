@@ -89,11 +89,14 @@ Verso opens on **Home**:
   transfer**, **Settings** (a dot on it means an update is available) and
   **Exit**.
 - **Continue reading** shows the book in progress (or being re-read) that you
-  opened last. **Recent books** shows up to four more (three in landscape).
-  When nothing is in progress, **Start reading** offers up to eight books you
-  haven't opened yet, newest first. You can turn **Recent books** or **Reading
-  stats** off in **Settings → Library → Home**; your reading time is still
-  recorded.
+  opened last. **Recent books** shows up to four more (three in landscape). You
+  can pin up to four books from any book's action menu; pinned books come first
+  in **Recent books** (most recently pinned first), and unpinned recent books
+  fill any slots left. While a pinned book is in **Continue reading**, it shows
+  only there. When nothing is in progress and no books are pinned, **Start
+  reading** offers up to eight books you haven't opened yet, newest first. You
+  can turn **Recent books** or **Reading stats** off in **Settings → Library →
+  Home**; your reading time is still recorded.
 - **No books yet:** when the first scan finds no books, Home offers **Send
   books over Wi-Fi** and **Choose folders**.
 - **Notice bar:** a bar above the bottom cards tells you when an update is
@@ -225,7 +228,9 @@ Long-press a book or folder for its action menu:
 
 - **Books:** view *Details* (metadata, series, language, file path, status and
   date) or the *Synopsis* when the book has one, change its status (*Mark
-  finished*, *Mark unfinished* or *Mark did not finish*), *Remove from Home*,
+  finished*, *Mark unfinished* or *Mark did not finish*), *Pin to Home* /
+  *Unpin from Home* (up to four books; *Mark finished* keeps a pin, while *Mark
+  did not finish* and *Remove from Home* clear it), *Remove from Home*,
   *Select*, *Move* or *Delete…*. Deleting a book removes the file along with
   its reading state, cached cover and KOReader `.sdr` folder.
 - **Folders:** view *Details*, search inside the folder, mark all its books

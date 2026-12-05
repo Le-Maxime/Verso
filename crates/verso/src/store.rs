@@ -40,6 +40,10 @@ pub(crate) use settings::{DEFAULT_PAGE_FLASH, LEGACY_DRAWER_TILES};
 use settings::{normalize_settings, read_settings};
 use std::path::{Path, PathBuf};
 
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BookState {
@@ -61,6 +65,9 @@ pub struct BookState {
     /// `finished`.
     pub did_not_finish: bool,
     pub hidden_from_continue: bool,
+    /// Pinned to Home's Recent books row (Unix seconds, 0 = not pinned).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub pinned_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dictionary_set: Option<String>,
     /// The Wikipedia chosen for this book, instead of its language's.
@@ -884,18 +891,23 @@ impl BookState {
         true
     }
     /// Marks the book did not finish (or clears it) at `now`. Mutually
-    /// exclusive with `finished`. False when nothing changed.
+    /// exclusive with `finished`, and clears any Home pin. False when nothing changed.
     pub fn mark_did_not_finish(&mut self, did_not_finish: bool, now: u64) -> bool {
-        if self.did_not_finish == did_not_finish && (!did_not_finish || !self.finished) {
+        if self.did_not_finish == did_not_finish && (!did_not_finish || (!self.finished && self.pinned_at == 0)) {
             return false;
         }
         self.did_not_finish = did_not_finish;
         if did_not_finish {
             self.finished = false;
             self.rereading = false;
+            self.pinned_at = 0;
         }
         self.status_at = now;
         true
+    }
+    /// Whether the book is pinned to Home's Recent books row.
+    pub fn pinned(&self) -> bool {
+        self.pinned_at > 0
     }
     /// Whether the book belongs in Continue reading: it has a place, isn't
     /// hidden or did-not-finish, and is unfinished or being re-read.

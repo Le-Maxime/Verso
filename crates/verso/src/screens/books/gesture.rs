@@ -493,6 +493,8 @@ impl Books {
                                 )));
                             }
                         }
+                        "Pin to Home" => self.set_pinned(&id, true, cx),
+                        "Unpin from Home" => self.set_pinned(&id, false, cx),
                         "Remove from Home" => self.hide_from_continue(&id, cx),
                         _ => {}
                     },

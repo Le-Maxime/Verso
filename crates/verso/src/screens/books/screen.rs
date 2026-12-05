@@ -277,10 +277,14 @@ impl Screen for Books {
             // While selecting, the cover takes the default grayscale mode; a
             // Ui hint would override the fast tick box drawn over its corner.
             let state = self.states.get(&book.id);
-            let finished = state.is_some_and(|s| s.finished);
+            let home_entry = self.is_home().then(|| self.home.books.iter().find(|e| e.book.id == book.id)).flatten();
+            let finished = state.map_or_else(|| home_entry.is_some_and(|e| e.status.finished), |s| s.finished);
             let did_not_finish = state.is_some_and(|s| s.did_not_finish);
             if finished {
                 draw_finished_badge(cx, cover);
+            }
+            if home_entry.is_some_and(|e| e.is_pinned()) {
+                draw_pinned_badge(cx, cover);
             }
             let badge = self.series_badges && !self.is_home() && (self.selection.is_none() || self.carrying());
             if let Some(number) = library::series_badge(book).filter(|_| badge) {

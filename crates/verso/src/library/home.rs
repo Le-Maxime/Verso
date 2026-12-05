@@ -4,6 +4,8 @@ use crate::store::BookState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
+/// Maximum number of books a reader can pin to Home's Recent books row.
+pub const MAX_PINNED: usize = 4;
 /// Five recent candidates allow four recents even when the featured book is one
 /// of them. One additional eligible resume candidate handles older unfinished books.
 pub const RECENT_CANDIDATES: usize = 5;
@@ -22,6 +24,7 @@ pub struct Status {
     pub rereading: bool,
     pub did_not_finish: bool,
     pub hidden_from_continue: bool,
+    pub pinned_at: u64,
 }
 impl From<&BookState> for Status {
     fn from(state: &BookState) -> Self {
@@ -33,6 +36,7 @@ impl From<&BookState> for Status {
             rereading: state.finished && state.rereading,
             did_not_finish: state.did_not_finish && !state.finished,
             hidden_from_continue: state.hidden_from_continue,
+            pinned_at: state.pinned_at,
         }
     }
 }
@@ -70,13 +74,21 @@ impl Entry {
             && (!self.status.finished || self.status.rereading)
             && !self.status.hidden_from_continue
     }
-    /// Opened, not hidden or did-not-finish, and still in progress (or being re-read): eligible for Recent books.
-    pub fn can_recent(&self) -> bool {
+    /// Pinned to Home's Recent books row, available, and not hidden or did-not-finish.
+    pub fn is_pinned(&self) -> bool {
         self.book.available
-            && self.status.last_opened > 0
+            && self.status.pinned_at > 0
             && !self.status.did_not_finish
             && !self.status.hidden_from_continue
-            && (!self.status.finished || self.status.rereading)
+    }
+    /// Pinned, or opened, not hidden or did-not-finish, and still in progress (or being re-read): eligible for Recent books.
+    pub fn can_recent(&self) -> bool {
+        self.is_pinned()
+            || (self.book.available
+                && self.status.last_opened > 0
+                && !self.status.did_not_finish
+                && !self.status.hidden_from_continue
+                && (!self.status.finished || self.status.rereading))
     }
     /// Never opened, readable and not finished or did-not-finish elsewhere.
     fn can_start(&self) -> bool {
@@ -119,7 +131,7 @@ impl Default for Summary {
     }
 }
 impl Summary {
-    pub const VERSION: u32 = 6;
+    pub const VERSION: u32 = 7;
     pub fn set_library_counts(&mut self, (roots, folders, books): (usize, usize, usize)) {
         self.library_root_count = roots;
         self.library_folders = folders;
@@ -132,7 +144,13 @@ impl Summary {
             && self.books.iter().map(|entry| &entry.book.id).collect::<HashSet<_>>().len() == self.books.len()
     }
     pub fn resume(&self) -> Option<&Entry> {
-        self.books.iter().find(|entry| entry.can_resume())
+        self.books
+            .iter()
+            .filter(|entry| entry.can_resume())
+            .max_by(|a, b| (a.status.last_opened, &a.book.id).cmp(&(b.status.last_opened, &b.book.id)))
+    }
+    pub fn pinned_count(&self) -> usize {
+        self.books.iter().filter(|entry| entry.is_pinned()).count()
     }
     pub fn recents(&self, limit: usize) -> Vec<&Entry> {
         let featured = self.resume().map(|entry| &entry.book.id);
@@ -153,10 +171,20 @@ impl Summary {
     /// never-opened books, so an empty selection means an empty library.
     pub fn select(candidates: impl IntoIterator<Item = Entry>) -> Self {
         let mut books: Vec<_> = candidates.into_iter().filter(|entry| entry.book.available).collect();
-        books.sort_by(|a, b| (b.status.last_opened, &b.book.id).cmp(&(a.status.last_opened, &a.book.id)));
+        // Sort by recent-row priority: pinned books first (by pinned_at), then by last_opened.
+        // Deduplicate on the same order so the newest copy wins.
+        books.sort_by(|a, b| {
+            let a_pin = if a.is_pinned() { a.status.pinned_at } else { 0 };
+            let b_pin = if b.is_pinned() { b.status.pinned_at } else { 0 };
+            (b_pin, b.status.last_opened, &b.book.id).cmp(&(a_pin, a.status.last_opened, &a.book.id))
+        });
         let mut seen = HashSet::new();
         books.retain(|entry| seen.insert(entry.book.id.clone()));
-        let resume = books.iter().find(|entry| entry.can_resume()).map(|entry| entry.book.id.clone());
+        let resume = books
+            .iter()
+            .filter(|entry| entry.can_resume())
+            .max_by(|a, b| (a.status.last_opened, &a.book.id).cmp(&(b.status.last_opened, &b.book.id)))
+            .map(|entry| entry.book.id.clone());
         let is_resume = |entry: &Entry| Some(&entry.book.id) == resume.as_ref();
         let (mut books, mut rest): (Vec<_>, Vec<_>) =
             books.into_iter().partition(|entry| entry.can_recent() || is_resume(entry));
@@ -278,6 +306,53 @@ mod tests {
         let summary = Summary::select([Entry::new(&book(1), &state), Entry::new(&book(2), &state)]);
         assert_eq!(summary.resume().unwrap().book.id, "2");
         assert_eq!(summary.recents(4)[0].book.id, "1");
+    }
+
+    #[test]
+    fn pinned_books_lead_recents_by_pin_time_and_skip_when_featured() {
+        let entry = |id, opened, pinned_at, finished, dnf, hidden| {
+            Entry::new(
+                &book(id),
+                &BookState {
+                    position: if opened > 0 { Position("p".into()) } else { Position::default() },
+                    last_opened: opened,
+                    pinned_at,
+                    finished,
+                    did_not_finish: dnf,
+                    hidden_from_continue: hidden,
+                    ..Default::default()
+                },
+            )
+        };
+        fn ids(entries: Vec<&Entry>) -> Vec<&str> {
+            entries.into_iter().map(|e| e.book.id.as_str()).collect()
+        }
+        // Unopened (1) and finished (2) pinned books lead by pinned_at, while
+        // the most recently opened unfinished book (5) stays in Continue reading.
+        let summary = Summary::select([
+            entry(1, 0, 100, false, false, false),
+            entry(2, 10, 200, true, false, false),
+            entry(3, 50, 0, false, false, false),
+            entry(4, 60, 0, false, false, false),
+            entry(5, 90, 0, false, false, false),
+            entry(6, 40, 300, false, true, false),
+            entry(7, 45, 400, false, false, true),
+        ]);
+        assert!(summary.valid());
+        assert_eq!(summary.resume().unwrap().book.id, "5");
+        assert_eq!(summary.pinned_count(), 2);
+        assert_eq!(ids(summary.recents(4)), ["2", "1", "4", "3"]);
+        // When a pinned book is also Continue reading, it shows only there and
+        // its slot in Recent books goes to the next candidate.
+        let featured_pin = Summary::select([
+            entry(1, 500, 100, false, false, false),
+            entry(2, 10, 200, false, false, false),
+            entry(3, 20, 300, false, false, false),
+            entry(4, 30, 400, false, false, false),
+            entry(5, 40, 0, false, false, false),
+        ]);
+        assert_eq!(featured_pin.resume().unwrap().book.id, "1");
+        assert_eq!(ids(featured_pin.recents(4)), ["4", "3", "2", "5"]);
     }
 
     #[test]

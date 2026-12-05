@@ -78,11 +78,14 @@ pub enum Icon {
     Crop,
     /// Page layout: a page with top and bottom bars.
     Layout,
+    /// Pin / unpin a book in Home's Recent books row (Lucide `pin` / `pin-off`).
+    Pin,
+    PinOff,
 }
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 54] = [
+    pub const ALL: [Icon; 56] = [
         Icon::ArrowLeft,
         Icon::ChevronLeft,
         Icon::ChevronRight,
@@ -137,6 +140,8 @@ impl Icon {
         Icon::Rotate,
         Icon::Crop,
         Icon::Layout,
+        Icon::Pin,
+        Icon::PinOff,
     ];
 
     fn svg(self) -> &'static str {
@@ -195,6 +200,8 @@ impl Icon {
             Icon::Rotate => include_str!("../../../../assets/icons/rotate-cw-square.svg"),
             Icon::Crop => include_str!("../../../../assets/icons/crop.svg"),
             Icon::Layout => include_str!("../../../../assets/icons/layout.svg"),
+            Icon::Pin => include_str!("../../../../assets/icons/pin.svg"),
+            Icon::PinOff => include_str!("../../../../assets/icons/pin-off.svg"),
         }
     }
 }

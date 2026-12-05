@@ -142,7 +142,13 @@ impl Details {
             book.metadata.series_label().map(|s| format!("\n\nSeries: {s}")).unwrap_or_default(),
             library::language::describe(&book.metadata.language, state.language.as_ref()),
             status(state),
-            if state.hidden_from_continue { " (removed from Home)" } else { "" },
+            if state.hidden_from_continue {
+                " (removed from Home)"
+            } else if state.pinned() {
+                " (pinned to Home)"
+            } else {
+                ""
+            },
             book.path.display(),
             book.error.as_ref().map(|e| format!("\n\nMetadata error: {e}")).unwrap_or_default()
         ) + &reading_stats(state).map(|stats| format!("\n\n{stats}")).unwrap_or_default();
