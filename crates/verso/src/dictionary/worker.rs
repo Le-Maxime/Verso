@@ -941,10 +941,13 @@ impl Service {
                                     && unchanged(&request)
                                     && folders_revision.load(Ordering::Relaxed) == folders
                             };
+                            // Indexes trim the word, so base forms and the set
+                            // choice must too ("cats " from a selection).
+                            let query = query.trim();
                             if inner.ensure_catalog(rescan, &current) {
-                                let set = inner.preferences.choose(&selection, &query).id.clone();
+                                let set = inner.preferences.choose(&selection, query).id.clone();
                                 inner.apply_set(&set);
-                                inner.lookup_session(&request, &query, &selection.language, &current);
+                                inner.lookup_session(&request, query, &selection.language, &current);
                             }
                         }
                         Command::Lookup { .. } => {}

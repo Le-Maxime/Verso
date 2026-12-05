@@ -343,9 +343,14 @@ fn forms_search_dictionary_order_and_passages_get_no_base_forms() {
     assert!(
         matches!(reply.state, Some(State::Definition { base_forms: Some(ref forms), .. }) if forms.query == "THUNDERS")
     );
-    for query in ["two thunders", "thunders\n", "привет", "café"] {
+    for query in ["two thunders", "привет", "café"] {
         assert_eq!(f.lookup(query).state, Some(State::NoResult), "{query:?}");
     }
+    // Surrounding whitespace is trimmed for base forms as for the index.
+    let reply = f.lookup("thunders\n");
+    assert!(
+        matches!(reply.state, Some(State::Definition { base_forms: Some(ref forms), .. }) if forms.query == "thunders")
+    );
 }
 
 #[test]
