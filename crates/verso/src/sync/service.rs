@@ -104,8 +104,15 @@ pub enum Reply {
 pub struct Status {
     /// Unix seconds and the outcome.
     pub last: Option<(u64, Result<(), SyncError>)>,
-    /// A 401 stopped automatic sync until the login changes.
-    pub stopped: bool,
+    /// The login a 401 answered: automatic sync waits until it changes.
+    pub stopped: Option<Config>,
+}
+impl Status {
+    /// A 401 stopped automatic sync for `config`'s login (a changed login
+    /// lifts it before any request goes out).
+    pub fn stopped_for(&self, config: &Config) -> bool {
+        self.stopped.as_ref() == Some(&login(config))
+    }
 }
 
 /// No request may go out now: a pull is skipped and a push stays pending.
@@ -450,13 +457,17 @@ impl Worker {
                     Ok(_hold) => self.server(&config).check(),
                 };
                 // The answer says whether this login works: a 401 stops
-                // automatic sync as any request's would, and a success lifts it.
+                // automatic sync as any request's would, and a success lifts
+                // the stop and the back-off (the server is reachable again).
                 match &result {
-                    Ok(()) => self.stopped = None,
+                    Ok(()) => {
+                        self.stopped = None;
+                        self.backoff.succeed();
+                    }
                     Err(SyncError::Unauthorized) => self.stopped = Some(login(&config)),
                     Err(_) => {}
                 }
-                lock(&self.shared).status.stopped = self.stopped.is_some();
+                lock(&self.shared).status.stopped = self.stopped.clone();
                 self.reply(Reply::Checked(result));
             }
         }
@@ -606,7 +617,7 @@ impl Worker {
             }
         }
         let mut shared = lock(&self.shared);
-        shared.status = Status { last: Some((unix_now(), result)), stopped: self.stopped.is_some() };
+        shared.status = Status { last: Some((unix_now(), result)), stopped: self.stopped.clone() };
     }
 
     fn reply(&self, reply: Reply) {

@@ -177,7 +177,7 @@ fn a_401_stops_automatic_sync_until_the_login_changes() {
     *lock(&t.fake.error) = Some(SyncError::Unauthorized);
     t.push("/body/p[1]");
     assert_eq!(t.fake.requests().len(), 1);
-    assert!(t.service.status().stopped);
+    assert!(t.service.status().stopped_for(&lock(&t.config)));
     *lock(&t.fake.error) = None;
     t.push("/body/p[2]");
     t.service.send(Job::Flush { trigger: Trigger::Joined });
@@ -186,10 +186,31 @@ fn a_401_stops_automatic_sync_until_the_login_changes() {
     assert_eq!(t.fake.requests().len(), 1, "nothing goes out with the same login");
     assert_eq!(t.state().pending.get("a").map(|l| l.position.0.as_str()), Some("/body/p[2]"), "kept to send");
     lock(&t.config).key = "a1b2".into();
+    assert!(!t.service.status().stopped_for(&lock(&t.config)), "Settings stops saying so at once");
     t.service.send(Job::Flush { trigger: Trigger::Joined });
     t.service.wait_idle();
     assert_eq!(t.fake.requests()[1..], ["GET a.epub", "PUT a.epub /body/p[2]"]);
-    assert!(!t.service.status().stopped);
+    assert_eq!(t.service.status().stopped, None);
+}
+
+/// Test connection answers for the login: a 401 stops automatic sync, and a
+/// success lifts the stop and a back-off, so a fixed address syncs again.
+#[test]
+fn test_connection_sets_and_lifts_the_stop_and_the_back_off() {
+    let t = setup(Mode::Automatic);
+    *lock(&t.fake.error) = Some(SyncError::Network("no route".into()));
+    t.push("/body/p[1]");
+    *lock(&t.fake.error) = Some(SyncError::Unauthorized);
+    t.service.send(Job::Check);
+    t.service.wait_idle();
+    assert!(t.service.status().stopped_for(&lock(&t.config)));
+    *lock(&t.fake.error) = None;
+    t.service.send(Job::Check);
+    t.service.send(Job::Flush { trigger: Trigger::Joined });
+    t.service.wait_idle();
+    assert_eq!(t.fake.requests()[1..], ["check", "check", "GET a.epub", "PUT a.epub /body/p[1]"]);
+    assert_eq!(t.service.status().stopped, None);
+    assert_eq!(t.service.take_replies()[..2], [Reply::Checked(Err(SyncError::Unauthorized)), Reply::Checked(Ok(()))]);
 }
 
 #[test]

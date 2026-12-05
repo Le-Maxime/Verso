@@ -12,7 +12,7 @@ use crate::screens::{Action, EventCx};
 use crate::store::Settings;
 use crate::sync::kosync::is_plain_http;
 use crate::sync::service::{Job, Reply, Status};
-use crate::sync::{Mode, Preset, SyncError, parse_address, password_key};
+use crate::sync::{Config, Mode, Preset, SyncError, parse_address, password_key};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
@@ -82,9 +82,9 @@ fn unix_now() -> u64 {
 }
 
 /// The last request's outcome, under the buttons.
-fn status_note(status: Option<&Status>, mode: Mode, now: u64) -> String {
+fn status_note(status: Option<&Status>, sync: &Config, now: u64) -> String {
     match status {
-        Some(Status { stopped: true, .. }) if mode == Mode::Automatic => {
+        Some(status) if sync.mode == Mode::Automatic && status.stopped_for(sync) => {
             "Wrong username or password. Automatic sync waits until you change the login.".into()
         }
         Some(Status { last: Some((at, Ok(()))), .. }) => format!("Synced {}.", ago(*at, now)),
@@ -298,7 +298,7 @@ impl Page for ProgressSyncPage {
             (None, Some(Err(e))) => format!("{e}."),
             (None, None) => {
                 let status = self.env.store.sync_started().map(|service| service.status());
-                status_note(status.as_ref(), sync.mode, unix_now())
+                status_note(status.as_ref(), sync, unix_now())
             }
         };
         login.push(
