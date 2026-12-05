@@ -96,8 +96,9 @@ fi
 # Book fonts and their licence, separate from crengine data.
 ssh "$HOST" "mkdir -p $APP/fonts"
 tar -C "$STAGE/fonts" --owner=0 --group=0 -cf - . | ssh "$HOST" "tar -xf - -C $APP/fonts"
-# The font packs a release offers in Settings → Updates & downloads → Downloads, only when they changed.
-for pack in serif sans; do
+# The font packs a release offers (Settings → Updates & downloads → Downloads, plus the
+# script fallback fonts), only when they changed. installed.json lists all of them.
+for pack in serif sans scripts; do
     if [ "$(device_hash_of "fonts-$pack")" != "$(hash_of "fonts-$pack")" ]; then
         echo "==> copying the $pack font pack"
         ssh "$HOST" "rm -rf $APP/fonts/$pack && mkdir -p $APP/fonts/$pack"
@@ -145,6 +146,9 @@ ssh "$HOST" sh -s <<EOF || true
 LOG=$APP/verso.log
 N=\$(cat \$LOG 2>/dev/null | wc -l)
 RUST_LOG='${RUST_LOG:-info}' setsid sh $APP/verso.sh deploy </dev/null >/dev/null 2>&1 &
+# The launcher writes its pidfile after its checks, which can take a while.
+i=0
+while [ ! -f $PIDFILE ] && [ \$i -lt 100 ]; do usleep 100000; i=\$((i + 1)); done
 sleep 1
 # The launcher may have started a fresh log.
 [ "\$(cat \$LOG 2>/dev/null | wc -l)" -lt "\$N" ] && N=0

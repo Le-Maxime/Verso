@@ -47,6 +47,7 @@ done
 
 # gh run watch can also stop on a network error, so ask for the result itself.
 echo "==> waiting for build $run"
+unreadable=0 # in a row, so a gh that stays broken ends the wait
 while :; do
     gh run watch "$run" --compact --interval 10 || true
     result="$(gh run view "$run" --json status,conclusion -q '.status + " " + .conclusion' || true)"
@@ -55,6 +56,8 @@ while :; do
     "completed "*)
         gh run view "$run" --log-failed | tail -n 40 || true
         die "build ended with '${result#completed }'; to retry it: gh run rerun $run --failed, then $0" ;;
+    "") [ $((++unreadable)) -lt 30 ] || die "cannot read the state of build $run from gh; once it works again, rerun $0" ;;
+    *) unreadable=0 ;;
     esac
     sleep 10
 done
@@ -63,4 +66,9 @@ printf '\a' # the password prompt is next
 echo "==> build finished; publishing $tag (commit ${commit:0:7})"
 [ "$commit" = "$(git rev-parse HEAD)" ] ||
     echo "    note: HEAD is not the tagged commit; Ctrl-C if you meant to release newer work"
-scripts/release.sh publish "$version"
+# A pre-release version (0.3.0-beta.1) publishes only as one (release.sh's channel guard).
+if [[ "$version" == *-* ]]; then
+    scripts/release.sh publish --prerelease "$version"
+else
+    scripts/release.sh publish "$version"
+fi

@@ -38,6 +38,12 @@ while [ $# -gt 0 ]; do
 done
 
 VERSION="$(cargo pkgid -p verso | sed 's/.*[#@]//')"
+OUT="${OUT:-target/package/$VERSION}"
+# OUT is deleted below: never the checkout, target/, or the staged files.
+out_abs="$(realpath -m "$OUT")"
+case "$ROOT/target/package/stage/" in
+"$out_abs"/*) die "refusing to replace $OUT: it holds the checkout or the staged files" ;;
+esac
 NOTES="${NOTES:-dist/release-notes/$VERSION.txt}"
 [ -f "$NOTES" ] || die "write the release notes for $VERSION in $NOTES first"
 if [ "$ALLOW_DIRTY" = 0 ] && [ -n "$(git status --porcelain --ignore-submodules=none)" ]; then
@@ -56,7 +62,6 @@ fi
 cargo build --locked --quiet -p verso-update --bin verso-release
 scripts/stage.sh
 
-OUT="${OUT:-target/package/$VERSION}"
 echo "==> packaging Verso $VERSION ($RELEASED) in $OUT"
 rm -rf "$OUT"
 target/debug/verso-release pack --components dist/components.json --stage target/package/stage \

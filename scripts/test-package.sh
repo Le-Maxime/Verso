@@ -52,7 +52,9 @@ S=target/package/stage
 scripts/stage.sh --check-elf "$S/app/verso" "$S/tools/verso-mdns" "$S/tools/verso-titlebar" \
     "$S/tools/dropbear" "$S/tools/sftp-server" || fail "a staged Kindle binary fails the ELF guard"
 echo "ok: the five staged Kindle binaries pass the ELF guard"
-if scripts/stage.sh --check-elf target/debug/verso-release 2>/dev/null; then
+if out="$(scripts/stage.sh --check-elf target/debug/verso-release 2>&1)"; then
     fail "the ELF guard accepted a binary built for this computer"
 fi
+# Rejected for being the wrong kind of binary, not for being missing.
+grep -q "expected ELF32 binary" <<<"$out" || fail "the ELF guard failed for another reason: $out"
 echo "ok: the ELF guard refuses a host binary"

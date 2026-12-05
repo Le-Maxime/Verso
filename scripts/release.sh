@@ -65,7 +65,8 @@ cmd_tag() {
 }
 
 cmd_publish() {
-    local pre="$1" version="${2:-$(crate_version)}" tag out draft
+    local pre="$1" version tag out draft
+    version="${2:-$(crate_version)}" # not in the local line: that would hide a cargo failure
     check_channel "$version" "$pre"
     need_gh
     tag="v$version"
@@ -87,7 +88,8 @@ cmd_publish() {
 }
 
 cmd_publish_local() {
-    local pre="$1" version="${2:-$(crate_version)}" tag out notes
+    local pre="$1" version tag out notes
+    version="${2:-$(crate_version)}"
     check_channel "$version" "$pre"
     need_gh
     tag="v$version"

@@ -7,7 +7,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-W="$(mktemp -d "${TMPDIR:-/tmp}/verso-release-test.XXXXXX")"
+W="$(mktemp -d "${TMPDIR:-/tmp}/verso-release-test.XXXXXX")" || exit 1 # an empty $W would put the fake gh in /bin
 trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/bin"
 printf '#!/bin/sh\necho "gh $*" >>"%s/gh.log"\nexit 1\n' "$W" >"$W/bin/gh"
