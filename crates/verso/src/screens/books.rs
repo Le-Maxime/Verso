@@ -1327,9 +1327,10 @@ impl Books {
         if let Some(mut home) = self.pending_home.take()
             && {
                 let mut replayed = false;
+                let text_files = self.store.settings().text_files();
                 for (revision, change) in &self.changes {
                     if *revision > self.pending_home_revision {
-                        change.apply_home(&mut home, &self.roots);
+                        change.apply_home(&mut home, &self.roots, &text_files);
                         replayed = true;
                     }
                 }
@@ -2257,8 +2258,9 @@ impl Books {
     /// the index unloaded; `prepare_browsing` replays the edits when it loads.
     fn apply_changes(&mut self, changes: Vec<(u64, PathChange)>, cx: &mut EventCx) {
         self.warm_seq = self.warm_seq.wrapping_add(1);
+        let text_files = self.store.settings().text_files();
         for (_, change) in &changes {
-            change.apply_home(&mut self.home, &self.roots);
+            change.apply_home(&mut self.home, &self.roots, &text_files);
             if self.browsing_ready {
                 change.apply(&mut self.index);
             }
@@ -2290,7 +2292,7 @@ impl Books {
         if self.folder_protected(&path) {
             return;
         }
-        match files::count_contents(&path) {
+        match files::count_contents(&path, &self.store.settings().text_files()) {
             Ok(contents) => {
                 let message = folder_delete_message(&collections::name(&path), &contents);
                 self.overlay = Some(Overlay::Confirm(ConfirmDelete::new(

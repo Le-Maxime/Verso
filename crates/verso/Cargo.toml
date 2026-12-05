@@ -49,6 +49,10 @@ unicode-normalization = "0.1"
 caseless = "0.2.2"
 ureq = { version = "3.5.2", default-features = false, features = ["rustls", "gzip"] }
 verso-update = { path = "../verso-update", default-features = false }
+# Text files without a BOM or valid UTF-8: Mozilla's detector guesses the
+# legacy encoding (windows-1251, KOI8-R, …) and encoding_rs decodes it.
+chardetng = "1.0.0"
+encoding_rs = "0.8"
 
 [features]
 default = ["desktop"]

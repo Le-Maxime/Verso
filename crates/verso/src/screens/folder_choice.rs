@@ -140,6 +140,7 @@ impl FolderChoice {
             fixed: chosen_folders(&self.store),
             root: self.root.clone(),
             koreader_settings: self.koreader_settings.clone(),
+            text_files: self.store.settings().text_files(),
         };
         // A row holding a chosen folder would hide it: the folder this list
         // was just narrowed from (back from the picker). The walk lists it

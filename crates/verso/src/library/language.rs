@@ -148,7 +148,7 @@ pub fn benchmark(index: &super::LibraryIndex) -> serde_json::Value {
 /// For EPUBs, samples from the middle of the linear spine to avoid front/back
 /// matter in another language; for Markdown, strips frontmatter and markup from
 /// the opening prose; for FB2, the start of the bodies without the notes;
-/// for PDFs, reads the first pages' text (none in scans); comics have none.
+/// for text files, the opening text; for PDFs, reads the first pages' text (none in scans); comics have none.
 pub fn sample(path: &Path) -> Result<String> {
     match BookFormat::from_path(path) {
         Some(BookFormat::Epub) => sample_with(path, LIMITS),
@@ -157,8 +157,7 @@ pub fn sample(path: &Path) -> Result<String> {
         // Pictures only: the language is the one ComicInfo.xml names, if any.
         Some(BookFormat::Comic) => Ok(String::new()),
         Some(BookFormat::Fb2) => Ok(truncate(super::fb2::sample(path, SAMPLE_LIMIT)?)),
-        // No sample yet: detection waits for its metadata reader.
-        Some(BookFormat::Text) => Ok(String::new()),
+        Some(BookFormat::Text) => Ok(truncate(super::text::sample(path, SAMPLE_LIMIT)?)),
         None => anyhow::bail!("Unsupported book format: {}", path.display()),
     }
 }
@@ -361,7 +360,7 @@ fn document_text<R: Read + Seek>(
 }
 
 /// The sample cut to `SAMPLE_LIMIT` bytes, at a word boundary when there is one.
-fn truncate(mut text: String) -> String {
+pub(super) fn truncate(mut text: String) -> String {
     if text.len() > SAMPLE_LIMIT {
         let mut end = SAMPLE_LIMIT;
         while !text.is_char_boundary(end) {

@@ -3,6 +3,9 @@
 //! A zipped FB2 is named `.fb2.zip`, a two-part extension that
 //! `Path::extension` reads as `zip`, so formats match on the lowercased file
 //! name and [`split_name`] keeps the whole extension when a name is split.
+//!
+//! [`TextFiles`] is the rule for which `.txt` files are books, so READMEs,
+//! licences and notes stay out of the library.
 
 use std::path::Path;
 
@@ -85,11 +88,102 @@ impl BookFormat {
     #[cfg_attr(not(test), allow(dead_code))]
     pub const ALL_EXTENSIONS: [&'static str; 10] =
         ["epub", "md", "markdown", "pdf", "cbz", "cbt", "fb2", "fbz", "fb2.zip", "txt"];
+
+    /// Whether the library lists the file at `path`: every book format, a
+    /// text file only when `text` does. `size` is asked for text files only;
+    /// `None` (unknown) leaves the size check to whoever reads it later.
+    pub fn listed(path: &Path, text: &TextFiles, size: impl FnOnce() -> Option<u64>) -> bool {
+        match Self::from_path(path) {
+            Some(Self::Text) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                text.names(&name) && size().is_none_or(|size| text.size(size))
+            }
+            Some(_) => true,
+            None => false,
+        }
+    }
+}
+
+/// Stems of text files that are never books, alone or followed by `-`, `_`,
+/// `.` or a space (`LICENSE-OFL`, `readme_ru`), in any case.
+const IGNORED_STEMS: [&str; 10] =
+    ["readme", "license", "licence", "copying", "changelog", "changes", "notice", "authors", "install", "ofl"];
+
+/// Which `.txt` files are books (Settings → Library → Text files): text
+/// files are on, the file is at least the minimum size, and its stem isn't
+/// an [`IGNORED_STEMS`] name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextFiles {
+    pub show: bool,
+    /// In KB of 1024 bytes; 0 lists every size.
+    pub min_kb: u32,
+}
+impl TextFiles {
+    pub const DEFAULT_MIN_KB: u32 = 50;
+    pub const MAX_MIN_KB: u32 = 100_000;
+
+    /// The switch and the name, for a text file's name (`notes.txt`).
+    pub fn names(&self, name: &str) -> bool {
+        let stem = split_name(name).0;
+        self.show
+            && !IGNORED_STEMS.iter().any(|ignored| {
+                stem.get(..ignored.len()).is_some_and(|start| start.eq_ignore_ascii_case(ignored))
+                    && stem[ignored.len()..].chars().next().is_none_or(|c| matches!(c, '-' | '_' | '.' | ' '))
+            })
+    }
+    /// The size, in bytes.
+    pub fn size(&self, size: u64) -> bool {
+        size >= u64::from(self.min_kb) * 1024
+    }
+}
+impl Default for TextFiles {
+    fn default() -> Self {
+        Self { show: true, min_kb: Self::DEFAULT_MIN_KB }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_files_rule() {
+        let on = TextFiles::default();
+        let any = TextFiles { min_kb: 0, ..on };
+        let off = TextFiles { show: false, ..on };
+        let kb = 1024;
+        for (rule, name, size, listed) in [
+            (on, "novel.txt", 50 * kb, true),
+            (on, "novel.txt", 50 * kb - 1, false),
+            (on, "Novel.TXT", 900 * kb, true),
+            (any, "tiny.txt", 0, true),
+            (off, "novel.txt", 900 * kb, false),
+            (off, "novel.txt", 0, false),
+            // Ignored names, alone or with a suffix, in any case.
+            (any, "README.txt", 900 * kb, false),
+            (any, "readme_ru.txt", 900 * kb, false),
+            (any, "LICENSE-OFL.txt", 900 * kb, false),
+            (any, "Licence.txt", 900 * kb, false),
+            (any, "copying.lib.txt", 900 * kb, false),
+            (any, "ChangeLog 2024.txt", 900 * kb, false),
+            (any, "changes.txt", 900 * kb, false),
+            (any, "NOTICE.txt", 900 * kb, false),
+            (any, "authors.txt", 900 * kb, false),
+            (any, "INSTALL.txt", 900 * kb, false),
+            (any, "OFL.txt", 900 * kb, false),
+            // A name that only starts with one is a book.
+            (any, "Readmes of Old.txt", 900 * kb, true),
+            (any, "Authorship.txt", 900 * kb, true),
+            (any, "The Notice.txt", 900 * kb, true),
+        ] {
+            assert_eq!(BookFormat::listed(Path::new(name), &rule, || Some(size)), listed, "{name} {size} {rule:?}");
+        }
+        // Other formats ignore the rule; an unknown size leaves only the name.
+        assert!(BookFormat::listed(Path::new("README.epub"), &off, || unreachable!()));
+        assert!(!BookFormat::listed(Path::new("notes.docx"), &on, || unreachable!()));
+        assert!(BookFormat::listed(Path::new("novel.txt"), &on, || None));
+        assert!(!BookFormat::listed(Path::new("readme.txt"), &on, || None));
+    }
 
     #[test]
     fn classifies_supported_extensions_case_insensitively() {

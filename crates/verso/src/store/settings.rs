@@ -2,6 +2,7 @@
 //! applied when an older or hand-edited file is read.
 use super::{DarkPictures, DarkRefresh, Orientation, TapZones, TranslateProvider, read_to_edit};
 use crate::document::{TextShaping, Typography};
+use crate::library::format::TextFiles;
 use crate::page_layout::PageLayout;
 use crate::screens::top_drawer::Tile;
 use crate::ui::widgets::{KeyboardLayout, fix_keyboard_layouts};
@@ -66,6 +67,11 @@ pub struct Settings {
     pub library_progress_by_length: bool,
     /// Show the Recent books (or Start reading) grid on Home. Settings → Library → Home.
     pub home_recent_books: bool,
+    /// List `.txt` files as books. Settings → Library → Text files, like the one below.
+    pub text_files: bool,
+    /// The smallest `.txt` listed, in KB; 0 lists every size, at most
+    /// `TextFiles::MAX_MIN_KB`.
+    pub text_files_min_kb: u32,
     /// Show the Reading stats card on Home. Settings → Library → Home.
     pub home_reading_stats: bool,
     /// Untested Kindle models whose notice was dismissed
@@ -165,6 +171,8 @@ impl Default for Settings {
             library_progress_style: ProgressStyle::default(),
             library_progress_by_length: false,
             home_recent_books: true,
+            text_files: true,
+            text_files_min_kb: TextFiles::DEFAULT_MIN_KB,
             home_reading_stats: true,
             untested_seen: Vec::new(),
             koreader_progress: true,
@@ -194,6 +202,10 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    /// Which `.txt` files the library lists.
+    pub fn text_files(&self) -> TextFiles {
+        TextFiles { show: self.text_files, min_kb: self.text_files_min_kb }
+    }
     /// The dark-mode waveform settings the platform needs.
     pub fn dark_refresh(&self) -> DarkRefresh {
         DarkRefresh { full_updates: self.dark_full_updates, pictures: self.dark_pictures }
@@ -208,6 +220,9 @@ impl Settings {
         }
         self.deepl_api_key =
             self.deepl_api_key.as_deref().and_then(|key| crate::online::translate::parse_deepl_key(key).ok().flatten());
+        if self.text_files_min_kb > TextFiles::MAX_MIN_KB {
+            self.text_files_min_kb = TextFiles::DEFAULT_MIN_KB;
+        }
         let goal = self.daily_reading_goal_mins;
         self.daily_reading_goal_mins = DAILY_GOALS.into_iter().min_by_key(|g| g.abs_diff(goal)).unwrap_or(0);
     }
@@ -453,6 +468,13 @@ mod tests {
         settings.normalize();
         assert_eq!(settings.folder_preview, FolderPreview::Stack);
         assert!(settings.koreader_progress, "KOReader progress is on by default, in existing files too");
+        assert_eq!(settings.text_files(), TextFiles { show: true, min_kb: 50 }, "text files too");
+        // A minimum over the limit reads as the default; the limit itself stays.
+        for (saved, read) in [(100_001, 50), (100_000, 100_000), (0, 0)] {
+            let mut s: Settings = serde_json::from_str(&format!(r#"{{"text_files_min_kb":{saved}}}"#))?;
+            s.normalize();
+            assert_eq!(s.text_files_min_kb, read);
+        }
         assert_eq!(
             (settings.sleep_show, settings.sleep_order, settings.sleep_fit, settings.sleep_background),
             (SleepShow::BookCover, SleepOrder::Shuffle, SleepFit::Fill, SleepBackground::Transparent)
@@ -550,9 +572,10 @@ mod tests {
         let path = dir.join("settings.json");
         std::fs::write(
             &path,
-            r#"{"series_badges":"yes","page_flash":7,"developer":true,"library_view":"shelf","library_progress_style":"wavy"}"#,
+            r#"{"series_badges":"yes","page_flash":7,"developer":true,"library_view":"shelf","library_progress_style":"wavy","text_files":"no","text_files_min_kb":-5}"#,
         )?;
         let s = read_settings(&path).unwrap();
+        assert_eq!(s.text_files(), TextFiles::default());
         assert_eq!(s.series_badges, Settings::default().series_badges);
         assert_eq!(s.library_view, LibraryView::Tiles);
         assert_eq!(s.library_progress_style, ProgressStyle::Solid);

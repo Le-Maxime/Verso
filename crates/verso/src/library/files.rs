@@ -1,6 +1,7 @@
 //! Local folder operations. Symlinks are counted as other files and never
 //! traversed (the library scan skips them, as `discovery` does).
 use super::LibraryIndex;
+use super::format::{BookFormat, TextFiles};
 use crate::store::Store;
 use anyhow::{Context, Result, bail, ensure};
 use std::path::{Path, PathBuf};
@@ -107,10 +108,11 @@ pub struct Contents {
 }
 /// What a delete confirmation names. Hidden entries and KOReader sidecars are
 /// deleted with the folder but not counted: sidecars are the books' reading
-/// progress, and "other files" should point at PDFs and Kindle books.
-pub fn count_contents(path: &Path) -> Result<Contents> {
+/// progress, and "other files" should point at PDFs and Kindle books. A text
+/// file the library doesn't list (`text_files`) is an other file.
+pub fn count_contents(path: &Path, text_files: &TextFiles) -> Result<Contents> {
     let mut result = Contents::default();
-    fn walk(path: &Path, result: &mut Contents) -> Result<()> {
+    fn walk(path: &Path, text_files: &TextFiles, result: &mut Contents) -> Result<()> {
         for entry in std::fs::read_dir(path)? {
             let entry = entry?;
             let name = entry.file_name();
@@ -123,8 +125,10 @@ pub fn count_contents(path: &Path) -> Result<Contents> {
                     continue;
                 }
                 result.folders += 1;
-                walk(&entry.path(), result)?;
-            } else if entry.file_type()?.is_file() && super::format::BookFormat::is_book(&entry.path()) {
+                walk(&entry.path(), text_files, result)?;
+            } else if entry.file_type()?.is_file()
+                && BookFormat::listed(&entry.path(), text_files, || entry.metadata().ok().map(|m| m.len()))
+            {
                 result.books += 1;
             } else {
                 result.other_files += 1;
@@ -132,7 +136,7 @@ pub fn count_contents(path: &Path) -> Result<Contents> {
         }
         Ok(())
     }
-    walk(path, &mut result).context("Couldn't count folder contents")?;
+    walk(path, text_files, &mut result).context("Couldn't count folder contents")?;
     Ok(result)
 }
 
@@ -223,13 +227,13 @@ impl DeleteItem {
     }
 }
 
-pub fn selection_contents(items: &[DeleteItem]) -> Result<Contents> {
+pub fn selection_contents(items: &[DeleteItem], text_files: &TextFiles) -> Result<Contents> {
     let mut total = Contents::default();
     for item in items {
         match item {
             DeleteItem::Book { .. } => total.books += 1,
             DeleteItem::Folder(path) => {
-                let contents = count_contents(path)?;
+                let contents = count_contents(path, text_files)?;
                 total.books += contents.books;
                 total.folders += contents.folders + 1;
                 total.other_files += contents.other_files;
@@ -782,7 +786,10 @@ mod tests {
             DeleteItem::book(&books.remove(0)),
             DeleteItem::book(&kept),
         ];
-        assert_eq!(selection_contents(&items)?, Contents { books: 4, folders: 1, other_files: 0 });
+        assert_eq!(
+            selection_contents(&items, &TextFiles::default())?,
+            Contents { books: 4, folders: 1, other_files: 0 }
+        );
         let result = delete_selection(&items, &index, &store);
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))?;
         assert_eq!(result.deleted, 3, "a book whose sidecar stayed behind is still deleted");
@@ -824,14 +831,16 @@ mod tests {
         std::fs::write(folder.join("nested/notes.md"), b"# Notes")?;
         std::fs::write(folder.join("essay.markdown"), b"# Essay")?;
         std::fs::write(folder.join("photo.jpg"), b"jpeg")?;
+        std::fs::write(folder.join("readme.txt"), b"not a book")?;
         std::fs::create_dir(folder.join("Book.sdr"))?;
         std::fs::write(folder.join("Book.sdr/metadata.epub.lua"), b"progress")?;
         std::fs::write(folder.join(".DS_Store"), b"hidden")?;
         std::fs::create_dir(folder.join(".git"))?;
         std::fs::write(folder.join(".git/config"), b"hidden")?;
-        let contents = count_contents(&folder)?;
-        // Sidecars and hidden entries are deleted but not named in the message.
-        assert_eq!(contents, Contents { books: 3, folders: 1, other_files: 1 });
+        let contents = count_contents(&folder, &TextFiles::default())?;
+        // Sidecars and hidden entries are deleted but not named in the message,
+        // and a text file the library doesn't list is an other file.
+        assert_eq!(contents, Contents { books: 3, folders: 1, other_files: 2 });
         let store = Store::at(root.join("state"));
         let state = BookState { position: Position("exact-anchor".into()), progress: 4200, ..Default::default() };
         store.save_book("7", &state)?;

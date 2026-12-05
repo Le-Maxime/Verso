@@ -1,6 +1,6 @@
 //! The library index is independent of the reading engine.
 //!
-//! `epub`, `fb2` and `markdown` parse metadata/covers without opening crengine,
+//! `epub`, `fb2`, `text` and `markdown` parse metadata/covers without opening crengine,
 //! `pdf` reads a PDF's through MuPDF, `comic` a comic's `ComicInfo.xml`;
 //! `worker` scans configured roots incrementally by `(size, mtime)`, generates
 //! cover and tile thumbnails (`covers`), builds the folder hierarchy
@@ -26,6 +26,7 @@ pub mod previews;
 pub mod search;
 pub mod sleep;
 pub mod sort;
+pub mod text;
 pub mod worker;
 
 use serde::{Deserialize, Serialize};
@@ -128,11 +129,7 @@ pub fn read_metadata(path: &std::path::Path) -> anyhow::Result<Metadata> {
         Some(format::BookFormat::Pdf) => pdf::read(path),
         Some(format::BookFormat::Comic) => comic::read(path),
         Some(format::BookFormat::Fb2) => fb2::read(path),
-        // Until its metadata reader lands: the file name as the title.
-        Some(format::BookFormat::Text) => {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            Ok(Metadata { title: format::split_name(&name).0.to_owned(), ..Metadata::default() })
-        }
+        Some(format::BookFormat::Text) => text::read(path),
         None => anyhow::bail!("Unsupported book format: {}", path.display()),
     }
 }
@@ -292,7 +289,10 @@ impl PathChange {
             }
         }
     }
-    pub fn apply_home(&self, home: &mut home::Summary, roots: &[PathBuf]) {
+    /// Updates Home's library counts for this edit. A removed text file's
+    /// size can't be read any more, so only its name decides (`text_files`);
+    /// removed books come from the index, where they were listed.
+    pub fn apply_home(&self, home: &mut home::Summary, roots: &[PathBuf], text_files: &format::TextFiles) {
         let is_top_child = |path: &std::path::Path| {
             let path = collections::normalize_cow(path);
             roots.iter().any(|r| path.parent() == Some(collections::normalize_cow(r).as_ref()))
@@ -322,7 +322,7 @@ impl PathChange {
             Self::Remove(path) => {
                 home.books.retain(|e| !e.book.path.starts_with(path));
                 if is_book(path) {
-                    if in_roots(path) {
+                    if in_roots(path) && format::BookFormat::listed(path, text_files, || None) {
                         home.library_books = home.library_books.saturating_sub(1);
                     }
                 } else if home.library_root_count == 1 && is_top_child(path) {
@@ -662,31 +662,43 @@ mod identity_tests {
     #[test]
     fn path_change_apply_home_updates_recursive_book_counts() {
         let roots = vec![PathBuf::from("/books")];
+        let text = format::TextFiles::default();
         let mut home = home::Summary::default();
         home.set_library_counts((1, 2, 5));
 
         // Moving a book between root and a subfolder leaves the total unchanged.
-        PathChange::Move("/books/loose.epub".into(), "/books/Sub/loose.epub".into()).apply_home(&mut home, &roots);
+        PathChange::Move("/books/loose.epub".into(), "/books/Sub/loose.epub".into())
+            .apply_home(&mut home, &roots, &text);
         assert_eq!((home.library_folders, home.library_books), (2, 5));
 
         // Removing or adding a nested book updates the recursive total.
-        PathChange::Remove("/books/Sub/nested.epub".into()).apply_home(&mut home, &roots);
+        PathChange::Remove("/books/Sub/nested.epub".into()).apply_home(&mut home, &roots, &text);
         assert_eq!((home.library_folders, home.library_books), (2, 4));
-        PathChange::Add(Box::new(book("/books/Sub/Deep/new.epub", "n"))).apply_home(&mut home, &roots);
+        PathChange::Add(Box::new(book("/books/Sub/Deep/new.epub", "n"))).apply_home(&mut home, &roots, &text);
         assert_eq!((home.library_folders, home.library_books), (2, 5));
 
         // Markdown files (.md and .markdown) follow the same count rules.
-        PathChange::Add(Box::new(book("/books/notes.md", "md"))).apply_home(&mut home, &roots);
+        PathChange::Add(Box::new(book("/books/notes.md", "md"))).apply_home(&mut home, &roots, &text);
         assert_eq!((home.library_folders, home.library_books), (2, 6));
-        PathChange::Move("/books/notes.md".into(), "/books/Sub/notes.md".into()).apply_home(&mut home, &roots);
+        PathChange::Move("/books/notes.md".into(), "/books/Sub/notes.md".into()).apply_home(&mut home, &roots, &text);
         assert_eq!((home.library_folders, home.library_books), (2, 6));
-        PathChange::Remove("/books/Sub/notes.md".into()).apply_home(&mut home, &roots);
+        PathChange::Remove("/books/Sub/notes.md".into()).apply_home(&mut home, &roots, &text);
         assert_eq!((home.library_folders, home.library_books), (2, 5));
-        PathChange::Remove("/books/Sub/essay.markdown".into()).apply_home(&mut home, &roots);
+        PathChange::Remove("/books/Sub/essay.markdown".into()).apply_home(&mut home, &roots, &text);
+        assert_eq!((home.library_folders, home.library_books), (2, 4));
+
+        // Text files count by their name: one the library never lists doesn't.
+        PathChange::Remove("/books/Sub/novel.txt".into()).apply_home(&mut home, &roots, &text);
+        assert_eq!((home.library_folders, home.library_books), (2, 3));
+        PathChange::Remove("/books/Sub/README.txt".into()).apply_home(&mut home, &roots, &text);
+        let off = format::TextFiles { show: false, ..text };
+        PathChange::Remove("/books/Sub/other.txt".into()).apply_home(&mut home, &roots, &off);
+        assert_eq!((home.library_folders, home.library_books), (2, 3));
+        PathChange::Add(Box::new(book("/books/novel.txt", "txt"))).apply_home(&mut home, &roots, &text);
         assert_eq!((home.library_folders, home.library_books), (2, 4));
 
         // Moving a top-level folder into a subfolder updates the folder count only.
-        PathChange::Move("/books/Sub".into(), "/books/Archive/Sub".into()).apply_home(&mut home, &roots);
+        PathChange::Move("/books/Sub".into(), "/books/Archive/Sub".into()).apply_home(&mut home, &roots, &text);
         assert_eq!((home.library_folders, home.library_books), (1, 4));
     }
 

@@ -2,6 +2,7 @@
 //! separately: status is small and always delivered, while an index is cloned,
 //! published and saved only after its content actually changed.
 use super::collections::{self, Collections, Navigation};
+use super::format::{BookFormat, TextFiles};
 use super::groups::{self, Browse, Groups};
 use super::home::Summary;
 use super::previews;
@@ -136,6 +137,11 @@ struct Shared {
     roots: Option<Vec<PathBuf>>,
     /// The folder list last asked for (at start or by `set_roots`).
     wanted: Vec<PathBuf>,
+    /// A new text-file rule from Settings, used from the next pass.
+    text_files: Option<TextFiles>,
+    /// The rule last asked for (at start or by `set_text_files`).
+    #[cfg_attr(not(test), allow(dead_code))]
+    wanted_text_files: TextFiles,
     /// The folders of the last scan pass that finished.
     scanned: Option<Vec<PathBuf>>,
     /// Cover sizes the library screen drew since the worker last looked.
@@ -320,6 +326,8 @@ struct Background {
     channel: Channel,
     store: Store,
     roots: Vec<PathBuf>,
+    /// Which `.txt` files are books.
+    text_files: TextFiles,
     /// The sizes tile thumbnails are kept at, most recently drawn first.
     tile_sizes: Vec<(u32, u32)>,
     index: LibraryIndex,
@@ -347,8 +355,8 @@ struct Background {
     /// The last groups built, keyed like `collections` plus the metadata
     /// they read.
     groups: Option<(u64, Arc<Groups>)>,
-    /// Roots changed via Settings: refresh Home's cached library counts even if
-    /// the book index itself is unchanged.
+    /// Roots or the text-file rule changed via Settings: refresh Home's cached
+    /// library counts even if the book index itself is unchanged.
     roots_changed: bool,
     sleep: sleep::Sleep,
     /// A sleep pictures pass is due (asked for, or interrupted), run once
@@ -401,6 +409,12 @@ impl Background {
                     && roots != self.roots
                 {
                     self.roots = roots;
+                    self.roots_changed = true;
+                }
+                if let Some(text_files) = state.text_files.take()
+                    && text_files != self.text_files
+                {
+                    self.text_files = text_files;
                     self.roots_changed = true;
                 }
                 let drawn = std::mem::take(&mut state.drawn_sizes);
@@ -484,10 +498,10 @@ impl Background {
         self.set_status(true, true, &errors);
         let mut checkpoint_index = None;
         let result = {
-            let (channel, store, roots) = (&self.channel, &self.store, &self.roots);
+            let (channel, store, roots, text_files) = (&self.channel, &self.store, &self.roots, &self.text_files);
             let (built, grouped) = (&mut self.collections, &mut self.groups);
             // Checkpoints happen only when the scan found new files to read.
-            scan_roots(roots, &self.index, retry, &|| channel.yield_point(), |checkpoint| {
+            scan_roots(roots, text_files, &self.index, retry, &|| channel.yield_point(), |checkpoint| {
                 if let Err(e) = store.save_library(checkpoint) {
                     push_error(&mut errors, format!("Couldn't save library: {e}"));
                 }
@@ -1224,8 +1238,14 @@ pub struct Worker {
 
 impl Worker {
     pub fn new(store: Store, roots: Vec<PathBuf>, waker: Waker) -> Self {
+        let text_files = store.settings().text_files();
         let shared = Arc::new(SyncState {
-            state: Mutex::new(Shared { requested: true, wanted: roots.clone(), ..Shared::default() }),
+            state: Mutex::new(Shared {
+                requested: true,
+                wanted: roots.clone(),
+                wanted_text_files: text_files,
+                ..Shared::default()
+            }),
             wake: Condvar::new(),
             applied: Condvar::new(),
         });
@@ -1241,6 +1261,7 @@ impl Worker {
                     channel,
                     store,
                     roots,
+                    text_files,
                     tile_sizes: Vec::new(),
                     index,
                     unpublished: false,
@@ -1359,6 +1380,22 @@ impl Worker {
         }
         state.wanted = roots.clone();
         state.roots = Some(roots);
+        state.requested = true;
+        self.inner.shared.wake.notify_all();
+        true
+    }
+    /// Scan with a new text-file rule, like [`Self::set_roots`]: `.txt` books
+    /// it hides become unavailable but keep their entries and reading state,
+    /// so showing them again restores them. Returns whether a pass started.
+    /// Unused until Settings has its Text files page.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn set_text_files(&self, text_files: TextFiles) -> bool {
+        let mut state = self.state();
+        if state.wanted_text_files == text_files {
+            return false;
+        }
+        state.wanted_text_files = text_files;
+        state.text_files = Some(text_files);
         state.requested = true;
         self.inner.shared.wake.notify_all();
         true
@@ -1594,8 +1631,11 @@ fn fingerprint_status(path: &Path, result: Result<String>, errors: &mut Vec<Stri
         }
     }
 }
+/// Book files below `root`. Text files are checked by name here; their size
+/// is checked once `scan_roots` has read it, so listing stats nothing.
 fn enumerate(
     root: &Path,
+    text_files: &TextFiles,
     cancelled: &impl Fn() -> bool,
     files: &mut Vec<PathBuf>,
     uncertain: &mut Vec<PathBuf>,
@@ -1634,9 +1674,11 @@ fn enumerate(
         empty = false;
         match item.file_type() {
             Ok(kind) if kind.is_dir() && !name.to_string_lossy().ends_with(".sdr") => {
-                enumerate(&item.path(), cancelled, files, uncertain, empty_folders, errors)
+                enumerate(&item.path(), text_files, cancelled, files, uncertain, empty_folders, errors)
             }
-            Ok(kind) if kind.is_file() && super::format::BookFormat::is_book(&item.path()) => files.push(item.path()),
+            Ok(kind) if kind.is_file() && BookFormat::listed(&item.path(), text_files, || None) => {
+                files.push(item.path())
+            }
             // Symlinks too: the library never follows them (see `discovery`).
             Ok(_) => {}
             Err(e) => {
@@ -1652,6 +1694,7 @@ fn enumerate(
 
 pub fn scan_roots(
     roots: &[PathBuf],
+    text_files: &TextFiles,
     previous: &LibraryIndex,
     retry: bool,
     cancelled: &impl Fn() -> bool,
@@ -1671,7 +1714,7 @@ pub fn scan_roots(
     let mut empty_folders = Vec::new();
     let mut errors = Vec::new();
     for root in roots {
-        enumerate(root, cancelled, &mut paths, &mut uncertain, &mut empty_folders, &mut errors);
+        enumerate(root, text_files, cancelled, &mut paths, &mut uncertain, &mut empty_folders, &mut errors);
     }
     paths.sort();
     paths.dedup();
@@ -1681,7 +1724,7 @@ pub fn scan_roots(
         started.elapsed().saturating_sub(paused.get()).as_micros()
     );
     let old: HashMap<_, _> = previous.books.iter().map(|b| (&b.path, b)).collect();
-    let found: HashSet<_> = paths.iter().cloned().collect();
+    let mut found: HashSet<_> = paths.iter().cloned().collect();
     let mut books = Vec::new();
     let mut dirty = HashSet::new();
     let mut reads = 0;
@@ -1707,6 +1750,12 @@ pub fn scan_roots(
                 continue;
             }
         };
+        // Too small to be a text book: like a missing file, it keeps its
+        // entry as a tombstone, and its state, for when it shows again.
+        if !BookFormat::listed(&path, text_files, || Some(file_stamp.size)) {
+            found.remove(&path);
+            continue;
+        }
         let cached = old.get(&path);
         let changed = cached.is_none_or(|old| old.stamp != file_stamp);
         if let Some(cached) = cached
@@ -1838,7 +1887,7 @@ pub fn scan(
     cancelled: &impl Fn() -> bool,
     checkpoint: impl FnMut(&LibraryIndex),
 ) -> Option<Scan> {
-    scan_roots(&[root.to_owned()], previous, retry, cancelled, checkpoint)
+    scan_roots(&[root.to_owned()], &TextFiles::default(), previous, retry, cancelled, checkpoint)
 }
 
 #[cfg(test)]
@@ -1867,12 +1916,12 @@ mod tests {
         fixture(&documents.join("same.epub"), "<package/>", &[])?;
         fixture(&library.join("same.epub"), "<package/>", &[])?;
         let roots = vec![root.clone(), documents, library.clone()];
-        let first = scan_roots(&roots, &Default::default(), false, &|| false, |_| {}).unwrap();
+        let first = scan_roots(&roots, &TextFiles::default(), &Default::default(), false, &|| false, |_| {}).unwrap();
         assert_eq!(first.index.books.len(), 2);
         assert_ne!(first.index.books[0].id, first.index.books[1].id);
         std::fs::rename(&library, root.join("offline"))?;
         // Enumerate only the original roots: the inaccessible one retains its entry.
-        let next = scan_roots(&roots[1..], &first.index, false, &|| false, |_| {}).unwrap();
+        let next = scan_roots(&roots[1..], &TextFiles::default(), &first.index, false, &|| false, |_| {}).unwrap();
         assert_eq!(next.index.books.iter().filter(|b| b.available).count(), 2);
         assert!(!next.errors.is_empty());
         std::fs::remove_dir_all(root)?;
@@ -1993,7 +2042,9 @@ mod tests {
                 .collect(),
             ..Default::default()
         };
-        let scanned = scan_roots(std::slice::from_ref(&root), &previous, false, &|| false, |_| {}).unwrap();
+        let scanned =
+            scan_roots(std::slice::from_ref(&root), &TextFiles::default(), &previous, false, &|| false, |_| {})
+                .unwrap();
         assert_eq!(scanned.metadata_reads, 0);
         assert_eq!(scanned.index.books.len(), previous.books.len());
         for (new, old) in scanned.index.books.iter().zip(&previous.books) {
@@ -2006,7 +2057,9 @@ mod tests {
             checks.set(checks.get() + 1);
             checks.get() > 20
         };
-        assert!(scan_roots(&[root], &previous, false, &cancelled, |_| published.set(true)).is_none());
+        assert!(
+            scan_roots(&[root], &TextFiles::default(), &previous, false, &cancelled, |_| published.set(true)).is_none()
+        );
         assert!(!published.get(), "a cancelled retained-index rebuild must not publish a checkpoint");
     }
 
@@ -2655,6 +2708,50 @@ mod folder_tests {
         });
         let states = wait_warm(&worker).states.expect("states loaded");
         assert!(states.contains_key(&direct_id), "a book outside the remembered folder");
+        Ok(())
+    }
+
+    #[test]
+    fn text_file_rule_lists_matching_files_and_hiding_keeps_reading_state() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let library = dir.path().join("library");
+        std::fs::create_dir_all(&library)?;
+        let novel = library.join("novel.txt");
+        std::fs::write(&novel, "Once upon a time there was a bridge. ".repeat(2000))?;
+        std::fs::write(library.join("README.txt"), "Build with cargo. ".repeat(4000))?;
+        let note = library.join("note.txt");
+        std::fs::write(&note, "A short note.")?;
+        let markdown = library.join("rich.md");
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rich.md"), &markdown)?;
+        let store = Store::at(dir.path().join("data"));
+        let worker = Worker::new(store.clone(), vec![library.clone()], Waker::new(|| {}));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        // Waits for the index to list exactly `want`, and returns it.
+        let listing = |want: &[&PathBuf]| loop {
+            let index = worker.current();
+            let mut listed: Vec<_> = index.books.iter().filter(|b| b.available).map(|b| &b.path).collect();
+            listed.sort();
+            if listed == want {
+                return index;
+            }
+            assert!(Instant::now() < deadline, "listed {listed:?}, want {want:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        // The default rule: text files of at least 50 KB, never a README.
+        let index = listing(&[&novel, &markdown]);
+        let id = index.books.iter().find(|b| b.path == novel).unwrap().id.clone();
+        store.save_book(&id, &BookState { progress: 2500, ..Default::default() })?;
+        // Hidden: the entry stays, unavailable, and so does its reading state.
+        let off = TextFiles { show: false, ..TextFiles::default() };
+        assert!(worker.set_text_files(off));
+        assert!(!worker.set_text_files(off), "the rule already asked for starts no pass");
+        let index = listing(&[&markdown]);
+        assert!(index.books.iter().any(|b| b.path == novel && b.id == id && !b.available));
+        // Shown again, with every size: the same book, its state intact.
+        assert!(worker.set_text_files(TextFiles { show: true, min_kb: 0 }));
+        let index = listing(&[&note, &novel, &markdown]);
+        assert_eq!(index.books.iter().find(|b| b.path == novel).unwrap().id, id);
+        assert_eq!(store.book(&id).progress, 2500);
         Ok(())
     }
 

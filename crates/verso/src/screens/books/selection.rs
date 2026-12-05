@@ -265,7 +265,7 @@ impl Books {
             return;
         }
         let has_folders = targets.iter().any(|t| matches!(t, Target::Folder(_)));
-        match files::selection_contents(&self.delete_items(&targets)) {
+        match files::selection_contents(&self.delete_items(&targets), &self.store.settings().text_files()) {
             Ok(contents) => {
                 let message = selection_delete_message(&contents, has_folders);
                 self.overlay = Some(Overlay::Confirm(ConfirmDelete::new(

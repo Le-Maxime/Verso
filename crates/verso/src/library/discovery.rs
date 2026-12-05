@@ -7,8 +7,9 @@
 //! the Kindle's and the apps' own folders. [`Discovery`] runs it on its own
 //! thread; the page fills in as folders arrive. Then it counts the books
 //! lying loose in the storage root ([`loose_books`]), which no top-level
-//! folder holds.
-use super::format::BookFormat;
+//! folder holds. Text files count only when the library would list them
+//! ([`TextFiles`]), which stats them.
+use super::format::{BookFormat, TextFiles};
 use crate::annotations::lua;
 use crate::platform::Waker;
 use std::path::{Path, PathBuf};
@@ -56,6 +57,8 @@ pub struct Sources {
     pub root: Option<PathBuf>,
     /// KOReader's `settings.reader.lua`.
     pub koreader_settings: Option<PathBuf>,
+    /// Which text files count as books.
+    pub text_files: TextFiles,
 }
 
 /// KOReader's home folder, read as data. None when KOReader has no
@@ -76,9 +79,14 @@ fn normalize(path: &Path) -> PathBuf {
     path.components().collect()
 }
 
+/// Whether the library would list this directory entry, a file.
+fn listed(entry: &std::fs::DirEntry, text_files: &TextFiles) -> bool {
+    BookFormat::listed(Path::new(&entry.file_name()), text_files, || entry.metadata().ok().map(|m| m.len()))
+}
+
 /// Supported books in `dir` and below, at most `cap`.
-pub fn count_books(dir: &Path, cap: usize, cancelled: &dyn Fn() -> bool) -> usize {
-    fn walk(dir: &Path, cap: usize, count: &mut usize, cancelled: &dyn Fn() -> bool) {
+pub fn count_books(dir: &Path, cap: usize, text_files: &TextFiles, cancelled: &dyn Fn() -> bool) -> usize {
+    fn walk(dir: &Path, cap: usize, text_files: &TextFiles, count: &mut usize, cancelled: &dyn Fn() -> bool) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         for entry in entries.filter_map(Result::ok) {
             if *count >= cap || cancelled() {
@@ -92,19 +100,19 @@ pub fn count_books(dir: &Path, cap: usize, cancelled: &dyn Fn() -> bool) -> usiz
             // The entry's own type: symlinks are neither.
             let Ok(kind) = entry.file_type() else { continue };
             if kind.is_dir() && !name.ends_with(".sdr") {
-                walk(&entry.path(), cap, count, cancelled);
-            } else if kind.is_file() && BookFormat::is_book(Path::new(&*name)) {
+                walk(&entry.path(), cap, text_files, count, cancelled);
+            } else if kind.is_file() && listed(&entry, text_files) {
                 *count += 1;
             }
         }
     }
     let mut count = 0;
-    walk(dir, cap, &mut count, cancelled);
+    walk(dir, cap, text_files, &mut count, cancelled);
     count
 }
 
 /// Supported books directly in `root`, outside any folder, at most `cap`.
-pub fn loose_books(root: &Path, cap: usize) -> usize {
+pub fn loose_books(root: &Path, cap: usize, text_files: &TextFiles) -> usize {
     let Ok(entries) = std::fs::read_dir(root) else { return 0 };
     entries
         .filter_map(Result::ok)
@@ -112,7 +120,7 @@ pub fn loose_books(root: &Path, cap: usize) -> usize {
             let name = e.file_name();
             !name.to_string_lossy().starts_with('.')
                 && e.file_type().is_ok_and(|t| t.is_file())
-                && BookFormat::is_book(Path::new(&name))
+                && listed(e, text_files)
         })
         .take(cap)
         .count()
@@ -150,7 +158,7 @@ pub fn discover(sources: &Sources, cancelled: &dyn Fn() -> bool, mut send: impl 
     for path in &sources.fixed {
         let path = normalize(path);
         if !inside(&listed, &path) {
-            let books = count_books(&path, COUNT_CAP, cancelled);
+            let books = count_books(&path, COUNT_CAP, &sources.text_files, cancelled);
             list(&mut listed, path, books, false);
         }
     }
@@ -162,7 +170,7 @@ pub fn discover(sources: &Sources, cancelled: &dyn Fn() -> bool, mut send: impl 
             if inside(&listed, &path) {
                 continue;
             }
-            let books = count_books(&path, COUNT_CAP, cancelled);
+            let books = count_books(&path, COUNT_CAP, &sources.text_files, cancelled);
             if books > 0 {
                 list(&mut listed, path, books, true);
             }
@@ -171,7 +179,7 @@ pub fn discover(sources: &Sources, cancelled: &dyn Fn() -> bool, mut send: impl 
     if let Some(home) = &home
         && !inside(&listed, home)
     {
-        list(&mut listed, home.clone(), count_books(home, COUNT_CAP, cancelled), true);
+        list(&mut listed, home.clone(), count_books(home, COUNT_CAP, &sources.text_files, cancelled), true);
     }
 }
 
@@ -200,7 +208,7 @@ impl Discovery {
                     waker.wake();
                 });
                 if let Some(root) = sources.root.as_deref().filter(|_| !cancelled()) {
-                    loose_found.store(loose_books(root, COUNT_CAP), Ordering::Relaxed);
+                    loose_found.store(loose_books(root, COUNT_CAP, &sources.text_files), Ordering::Relaxed);
                 }
                 log::info!("folder discovery took {:?}", started.elapsed());
                 // The end of the thread: the screen notices it finished.
@@ -265,6 +273,11 @@ mod tests {
         std::fs::write(root.join("Books/Upper.EPUB"), b"")?;
         std::fs::write(root.join("Books/Notes.md"), b"")?;
         std::fs::write(root.join("Books/Essay.MarkDown"), b"")?;
+        // Text files count only when the library lists them.
+        let big = vec![b'a'; 50 * 1024];
+        std::fs::write(root.join("Books/Novel.txt"), &big)?;
+        std::fs::write(root.join("Books/README.txt"), &big)?;
+        std::fs::write(root.join("Books/small.txt"), b"a note")?;
         // Not books: hidden, reading data, app folders, a folder without books.
         epubs(&root.join("Books/.hidden"), 3)?;
         epubs(&root.join("Books/Fiction/Tolkien/0.sdr"), 1)?;
@@ -275,9 +288,10 @@ mod tests {
         }
         std::fs::create_dir_all(root.join("Empty"))?;
         // Loose in the root: a book, a hidden one, and a file that isn't one.
-        for name in ["Loose.epub", ".Hidden.epub", "notes.docx"] {
+        for name in ["Loose.epub", ".Hidden.epub", "notes.docx", "todo.txt"] {
             std::fs::write(root.join(name), b"")?;
         }
+        std::fs::write(root.join("Loose novel.txt"), &big)?;
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(root.join("Books"), root.join("Linked"))?;
@@ -287,16 +301,23 @@ mod tests {
             fixed: vec![root.join("documents"), root.join("Saved")],
             root: Some(root.to_path_buf()),
             koreader_settings: None,
+            text_files: TextFiles::default(),
         };
         assert_eq!(
             found(&sources),
             [
                 ("documents".into(), 1, false, false),
                 ("Saved".into(), 0, false, false),
-                ("Books".into(), 5, false, true),
+                ("Books".into(), 6, false, true),
             ]
         );
-        assert_eq!(loose_books(root, COUNT_CAP), 1);
+        assert_eq!(loose_books(root, COUNT_CAP, &TextFiles::default()), 2);
+        let off = TextFiles { show: false, ..TextFiles::default() };
+        let any = TextFiles { min_kb: 0, ..TextFiles::default() };
+        assert_eq!(loose_books(root, COUNT_CAP, &off), 1);
+        assert_eq!(loose_books(root, COUNT_CAP, &any), 3);
+        assert_eq!(count_books(&root.join("Books"), COUNT_CAP, &off, &|| false), 5);
+        assert_eq!(count_books(&root.join("Books"), COUNT_CAP, &any, &|| false), 7);
         // VERSO_BOOKS: the fixed folders only.
         let sources = Sources { root: None, ..sources };
         assert_eq!(found(&sources).len(), 2);
@@ -316,7 +337,12 @@ mod tests {
                 home.display()
             );
             std::fs::write(&lua, text)?;
-            Ok(Sources { fixed, root: Some(root.to_path_buf()), koreader_settings: Some(lua.clone()) })
+            Ok(Sources {
+                fixed,
+                root: Some(root.to_path_buf()),
+                koreader_settings: Some(lua.clone()),
+                text_files: TextFiles::default(),
+            })
         };
         // A saved folder inside another, and a home folder inside a listed
         // folder, are left out; the walk skips listed folders.
@@ -341,8 +367,8 @@ mod tests {
         let dir = tempfile::tempdir()?;
         epubs(&dir.path().join("a"), 4)?;
         epubs(&dir.path().join("b"), 4)?;
-        assert_eq!(count_books(dir.path(), 5, &|| false), 5);
-        assert_eq!(count_books(dir.path(), 100, &|| false), 8);
+        assert_eq!(count_books(dir.path(), 5, &TextFiles::default(), &|| false), 5);
+        assert_eq!(count_books(dir.path(), 100, &TextFiles::default(), &|| false), 8);
         Ok(())
     }
 }
