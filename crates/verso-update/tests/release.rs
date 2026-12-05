@@ -9,7 +9,7 @@ use std::{
 use tempfile::TempDir;
 use verso_update::{
     INSTALLED_PATH, Installed, MODE_EXEC, MODE_FILE, Manifest,
-    release::{self, ComponentSpec, PackOptions},
+    release::{self, ComponentSpec, PackOptions, ZipLayout},
 };
 
 fn specs() -> Vec<ComponentSpec> {
@@ -56,6 +56,7 @@ fn pack(stage: &Path, out: &Path) -> Manifest {
         released: "2026-12-01".into(),
         notes: "  Faster page turns.\n".into(),
         kpm: Some(&kpm),
+        zip: ZipLayout::Kindle,
     })
     .unwrap()
 }
@@ -167,6 +168,40 @@ fn zip_installs_required_components() {
 }
 
 #[test]
+fn kobo_zip_installs_under_adds_with_the_icon_at_the_root() {
+    let tmp = TempDir::new().unwrap();
+    let out = tmp.path().join("out");
+    let icon = tmp.path().join("Verso.png");
+    write(&icon, b"\x89PNG", 0o600);
+    let root_files = [icon];
+    release::pack(&PackOptions {
+        specs: &specs(),
+        stage: &stage(tmp.path()),
+        out: &out,
+        version: "0.3.0".parse().unwrap(),
+        released: "2026-12-01".into(),
+        notes: String::new(),
+        kpm: None,
+        zip: ZipLayout::Kobo { root_files: &root_files },
+    })
+    .unwrap();
+    assert!(!out.join("verso-0.3.0.zip").exists());
+    let mut zip = zip::ZipArchive::new(fs::File::open(out.join("verso-0.3.0-kobo.zip")).unwrap()).unwrap();
+    let names: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
+    assert!(names.iter().all(|n| n == "Verso.png" || n.starts_with(".adds/")), "{names:?}");
+    for name in [
+        ".adds/verso/verso",
+        ".adds/documents/Verso.sh",
+        ".adds/verso/installed.json",
+        ".adds/verso/update/hand-install",
+    ] {
+        assert!(names.iter().any(|n| n == name), "{name} missing from {names:?}");
+    }
+    assert_eq!(zip.by_name("Verso.png").unwrap().unix_mode().unwrap() & 0o777, 0o644);
+    assert_eq!(zip.by_name(".adds/verso/verso").unwrap().unix_mode().unwrap() & 0o777, 0o755);
+}
+
+#[test]
 fn kpkg_matches_kpm_v2_schema_and_pre_release_version() {
     let tmp = TempDir::new().unwrap();
     let stage_dir = stage(tmp.path());
@@ -253,6 +288,7 @@ fn kpkg_matches_kpm_v2_schema_and_pre_release_version() {
         released: "2026-12-01".into(),
         notes: String::new(),
         kpm: Some(&kpm),
+        zip: ZipLayout::Kindle,
     })
     .unwrap();
     let pre_bytes = fs::read(pre_out.join("verso-0.1.0-beta.3.kpkg")).unwrap();
@@ -359,6 +395,7 @@ fn out_folder_must_be_empty() {
             released: "2026-12-01".into(),
             notes: String::new(),
             kpm: None,
+            zip: ZipLayout::Kindle,
         })
         .is_err()
     );

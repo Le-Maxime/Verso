@@ -2,7 +2,7 @@
 //! run it.
 //!
 //! ```text
-//! verso-release pack --components dist/components.json --stage DIR --out DIR --version 0.3.0 --released 2026-12-01 --notes FILE [--kpm DIR]
+//! verso-release pack --components dist/components.json --stage DIR --out DIR --version 0.3.0 --released 2026-12-01 --notes FILE [--kpm DIR | --kobo [--root-file FILE]...]
 //! verso-release installed --components dist/components.json --stage DIR --version 0.3.0 [--dev] --out FILE
 //! verso-release trusted-comment --manifest latest.json
 //! verso-release verify --release DIR [--key FILE]...
@@ -12,7 +12,8 @@
 //! ```
 //!
 //! `pack` writes one archive per component, `latest.json`, the first-install
-//! zip, and (with `--kpm`) `verso-<version>.kpkg`. `installed` writes an
+//! zip, and (with `--kpm`) `verso-<version>.kpkg`. With `--kobo` the zip is the
+//! Kobo's, `verso-<version>-kobo.zip`, with each `--root-file` at its root. `installed` writes an
 //! `installed.json` for the staged files and prints `id hash` lines.
 //! `trusted-comment` prints what the signature must carry. `verify` checks a
 //! signed release folder with the keys built into this binary, or with `--key`
@@ -30,12 +31,12 @@ use std::{
 };
 use verso_update::{
     CATALOG_FORMAT, Catalog, MAX_CATALOG_BYTES, Manifest, Pack, Version, catalog_keys, catalog_trusted_comment,
-    release::{self, PackOptions},
+    release::{self, PackOptions, ZipLayout},
     release_key_names, release_keys, trusted_comment, verify_catalog,
 };
 
 const USAGE: &str =
-    "usage: verso-release pack --components FILE --stage DIR --out DIR --version V --released DATE --notes FILE [--kpm DIR]
+    "usage: verso-release pack --components FILE --stage DIR --out DIR --version V --released DATE --notes FILE [--kpm DIR | --kobo [--root-file FILE]...]
        verso-release installed --components FILE --stage DIR --version V [--dev] --out FILE
        verso-release trusted-comment --manifest FILE
        verso-release verify --release DIR [--key FILE]...
@@ -59,6 +60,8 @@ struct Args {
     released: Option<String>,
     notes: Option<PathBuf>,
     kpm: Option<PathBuf>,
+    kobo: bool,
+    root_files: Vec<PathBuf>,
     manifest: Option<PathBuf>,
     release: Option<PathBuf>,
     keys: Vec<PathBuf>,
@@ -83,6 +86,8 @@ fn run() -> Result<()> {
             "--released" => args.released = Some(value()?),
             "--notes" => args.notes = Some(value()?.into()),
             "--kpm" => args.kpm = Some(value()?.into()),
+            "--kobo" => args.kobo = true,
+            "--root-file" => args.root_files.push(value()?.into()),
             "--manifest" => args.manifest = Some(value()?.into()),
             "--release" => args.release = Some(value()?.into()),
             "--key" => args.keys.push(value()?.into()),
@@ -102,6 +107,8 @@ fn run() -> Result<()> {
             let notes = fs::read_to_string(&notes_path).with_context(|| format!("reading {}", notes_path.display()))?;
             let stage = need(args.stage, "stage")?;
             let out = need(args.out, "out")?;
+            ensure!(args.kobo || args.root_files.is_empty(), "--root-file is for the Kobo's zip (--kobo)");
+            let zip = if args.kobo { ZipLayout::Kobo { root_files: &args.root_files } } else { ZipLayout::Kindle };
             let manifest = release::pack(&PackOptions {
                 specs: &specs,
                 stage: &stage,
@@ -110,6 +117,7 @@ fn run() -> Result<()> {
                 released: args.released.context("pack needs --released")?,
                 notes,
                 kpm: args.kpm.as_deref(),
+                zip,
             })?;
             for c in &manifest.components {
                 println!("{:<14} {:>9} bytes  {}", c.id, c.archive.size, &c.hash[..16]);

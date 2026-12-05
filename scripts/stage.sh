@@ -3,12 +3,20 @@
 # as they are installed under the component's folder (dist/components.json).
 # Builds nothing: run it after the builds in scripts/package.sh or
 # scripts/deploy.sh, which both use it.
+#
+#   scripts/stage.sh [--profile PROFILE]           the Kindle's components
+#   scripts/stage.sh --kobo [--profile PROFILE]    the Kobo's, in
+#                                                  target/package/stage-kobo
+#                                                  (dist/kobo/components.json)
+#   scripts/stage.sh --launcher kindle|kobo        print a device's launcher
+#   scripts/stage.sh --check-elf PATH...           the ELF guard alone
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 STAGE=target/package/stage
-PROFILE=release
+PLATFORM=kindle
+PROFILE=""
 SSH=target/kindle-ssh/bin
 CRE=third_party/crengine/cr3gui/data
 WF=assets/wordforms/opencorpora
@@ -71,6 +79,30 @@ for path in sys.argv[1:]:
 PY
 }
 
+# assemble_launcher PLATFORM: dist/<PLATFORM>/verso/verso.sh with the part
+# every launcher shares (dist/launcher/shared.sh) in place of its
+# "# @include shared.sh" line, so the launcher is one file.
+assemble_launcher() {
+    local src="dist/$1/verso/verso.sh" part=dist/launcher/shared.sh
+    if [ ! -f "$src" ] || [ "$(grep -cx '# @include shared.sh' "$src")" != 1 ]; then
+        echo "stage.sh: $src must exist and have one '# @include shared.sh' line" >&2
+        exit 1
+    fi
+    awk -v part="$part" '
+        $0 == "# @include shared.sh" {
+            while ((getline line < part) > 0) print line
+            next
+        }
+        { print }
+    ' "$src"
+}
+
+if [ "${1:-}" = "--launcher" ]; then
+    [ "$#" -eq 2 ] || { echo "usage: $0 --launcher kindle|kobo" >&2; exit 2; }
+    assemble_launcher "$2"
+    exit 0
+fi
+
 if [ "${1:-}" = "--check-elf" ]; then
     shift
     [ "$#" -gt 0 ] || { echo "usage: $0 --check-elf PATH..." >&2; exit 2; }
@@ -78,29 +110,44 @@ if [ "${1:-}" = "--check-elf" ]; then
     exit 0
 fi
 
-if [ "${1:-}" = "--profile" ]; then
-    [ "$#" -eq 2 ] || { echo "usage: $0 [--profile PROFILE]" >&2; exit 2; }
-    PROFILE="$2"
-    shift 2
-elif [ "$#" -gt 0 ]; then
-    echo "usage: $0 [--profile PROFILE]" >&2
+usage() {
+    echo "usage: $0 [--kobo] [--profile PROFILE]" >&2
     exit 2
-fi
-KINDLE="target/armv7-unknown-linux-musleabihf/$PROFILE"
+}
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+    --kobo) PLATFORM=kobo; STAGE=target/package/stage-kobo; shift ;;
+    --profile) [ "$#" -ge 2 ] || usage; PROFILE="$2"; shift 2 ;;
+    *) usage ;;
+    esac
+done
+# The Kobo build has its own profile (Cargo.toml), so it never overwrites
+# the Kindle's binaries on the same target.
+[ -n "$PROFILE" ] || { [ "$PLATFORM" = kobo ] && PROFILE=kobo || PROFILE=release; }
+BIN="target/armv7-unknown-linux-musleabihf/$PROFILE"
 
 rm -rf "$STAGE"
-copy app "$KINDLE/verso"
+copy app "$BIN/verso"
 copy app LICENSE
 copy app NOTICE.md
-copy launcher dist/kindle/verso/verso.sh
+mkdir -p "$STAGE/launcher"
+assemble_launcher "$PLATFORM" >"$STAGE/launcher/verso.sh"
+chmod 755 "$STAGE/launcher/verso.sh"
 copy launcher dist/kindle/verso/tools/report.sh tools/report.sh
 copy launcher scripts/collect-diagnostics.sh tools/collect-diagnostics.sh
-copy kual dist/kindle/extensions/verso/config.xml
-copy kual dist/kindle/extensions/verso/menu.json
-copy scriptlet dist/kindle/documents/Verso.sh
-copy tools "$KINDLE/verso-mdns"
-copy tools "$KINDLE/verso-titlebar"
-check_kindle_elf "$KINDLE/verso" "$KINDLE/verso-mdns" "$KINDLE/verso-titlebar"
+copy tools "$BIN/verso-mdns"
+if [ "$PLATFORM" = kobo ]; then
+    copy launcher dist/kobo/verso/tools/wifi-off.sh tools/wifi-off.sh
+    copy nickelmenu dist/kobo/nm/verso
+    copy kfmon dist/kobo/kfmon/config/verso.ini
+    check_kindle_elf "$BIN/verso" "$BIN/verso-mdns"
+else
+    copy kual dist/kindle/extensions/verso/config.xml
+    copy kual dist/kindle/extensions/verso/menu.json
+    copy scriptlet dist/kindle/documents/Verso.sh
+    copy tools "$BIN/verso-titlebar"
+    check_kindle_elf "$BIN/verso" "$BIN/verso-mdns" "$BIN/verso-titlebar"
+fi
 check_kindle_elf "$SSH/dropbear" "$SSH/sftp-server"
 for f in dropbear sftp-server LICENSE-dropbear LICENCE-openssh; do
     copy tools "$SSH/$f"

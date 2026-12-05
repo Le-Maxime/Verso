@@ -72,7 +72,9 @@ def app_pid(executable, seconds=30):
 def patch_launcher(app_dir, prefix, repo=None):
     """Build an isolated copy of Verso's launcher, failing loudly if markers move."""
     root = Path(repo) if repo is not None else Path(__file__).resolve().parents[2]
-    text = (root / 'dist/kindle/verso/verso.sh').read_text()
+    # The launcher as installed: the Kindle part with the shared part in.
+    text = subprocess.run(['bash', str(root / 'scripts/stage.sh'), '--launcher', 'kindle'], cwd=root,
+                          stdout=subprocess.PIPE, check=True).stdout.decode()
     app_marker = 'APP_DIR="${ROOT}/verso"'
     tmp_marker = '${TMP}/verso-launcher'
     assert app_marker in text, f'Missing {app_marker} in verso.sh'

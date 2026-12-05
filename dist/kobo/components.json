@@ -1,0 +1,14 @@
+[
+  { "id": "app", "install": "verso", "required": true, "description": "Verso" },
+  { "id": "launcher", "install": "verso", "required": true, "description": "Launcher, Wi-Fi and report scripts" },
+  { "id": "nickelmenu", "install": "nm", "required": true, "description": "NickelMenu entry" },
+  { "id": "kfmon", "install": "kfmon/config", "required": true, "description": "KFMon entry" },
+  { "id": "tools", "install": "verso/bin", "required": true, "description": "mDNS responder and SSH server" },
+  { "id": "crengine-data", "install": "verso/data/cre", "required": true, "description": "Book style sheets and hyphenation patterns" },
+  { "id": "fonts", "install": "verso/fonts", "required": true, "description": "Literata book font" },
+  { "id": "licenses", "install": "verso/licenses", "required": true, "description": "Third-party license texts" },
+  { "id": "wordforms-ru", "install": "verso/wordforms", "required": false, "name": "Russian word forms", "description": "Dictionary lookup of inflected words" },
+  { "id": "fonts-serif", "install": "verso/fonts/serif", "required": false, "name": "Serif fonts", "description": "Charis, Source Serif 4, EB Garamond and Libron" },
+  { "id": "fonts-sans", "install": "verso/fonts/sans", "required": false, "name": "Sans-serif font", "description": "Atkinson Hyperlegible" },
+  { "id": "fonts-scripts", "install": "verso/fonts/scripts", "required": false, "name": "Scripts", "description": "Thai, Armenian, Georgian, Khmer, Myanmar, Ethiopic, Sinhala, Gurmukhi and Odia" }
+]

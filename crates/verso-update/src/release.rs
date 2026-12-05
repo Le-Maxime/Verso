@@ -14,7 +14,7 @@ use std::{
     fs::{self, File},
     io::{self, BufWriter, Read, Write},
     os::unix::fs::PermissionsExt,
-    path::Path,
+    path::{Path, PathBuf},
 };
 use zip::write::SimpleFileOptions;
 
@@ -102,6 +102,11 @@ pub fn zip_name(version: &Version) -> String {
     format!("verso-{version}.zip")
 }
 
+/// The Kobo's first-install zip's name.
+pub fn kobo_zip_name(version: &Version) -> String {
+    format!("verso-{version}-kobo.zip")
+}
+
 /// The KPM package's name.
 pub fn kpkg_name(version: &Version) -> String {
     format!("verso-{version}.kpkg")
@@ -176,14 +181,30 @@ pub struct PackOptions<'a> {
     /// become `details`, and the short `notes` are derived from them.
     pub notes: String,
     /// When set, holds the KPM hooks (`install.sh`, `launch.sh`, `uninstall.sh`)
-    /// and `pack` also emits `verso-<version>.kpkg`.
+    /// and `pack` also emits `verso-<version>.kpkg` (Kindle only).
     pub kpm: Option<&'a Path>,
+    pub zip: ZipLayout<'a>,
 }
+
+/// Where the first-install zip is unpacked, which decides its layout.
+pub enum ZipLayout<'a> {
+    /// At the root of the Kindle's storage (`/mnt/us`): `verso-<version>.zip`.
+    Kindle,
+    /// At the root of the Kobo's storage (`/mnt/onboard`):
+    /// `verso-<version>-kobo.zip`, the components under `.adds/` (the Kobo's
+    /// install root) and `root_files` (KFMon's icon) at the root, outside
+    /// any component, so updates leave them alone.
+    Kobo { root_files: &'a [PathBuf] },
+}
+
+/// The folder of the Kobo's storage that components install into.
+pub const KOBO_INSTALL_DIR: &str = ".adds";
 
 /// Builds a release in `out`: one archive per component, `latest.json`, the
 /// first-install zip (the required components plus `installed.json`), and
 /// optionally `verso-<version>.kpkg`. Signing is a separate step.
 pub fn pack(opts: &PackOptions) -> Result<Manifest> {
+    ensure!(opts.kpm.is_none() || matches!(opts.zip, ZipLayout::Kindle), "KPM packages are for the Kindle");
     check_stage(opts.specs, opts.stage)?;
     fs::create_dir_all(opts.out)?;
     ensure!(fs::read_dir(opts.out)?.next().is_none(), "{} isn't empty", opts.out.display());
@@ -220,7 +241,20 @@ pub fn pack(opts: &PackOptions) -> Result<Manifest> {
     let required: Vec<&str> = manifest.components.iter().filter(|c| c.required).map(|c| c.id.as_str()).collect();
     let installed = Installed::from_manifest(&manifest, &required, false);
     let entries = collect_install_entries(opts.stage, &manifest, &installed)?;
-    write_zip(&entries, &opts.out.join(zip_name(&opts.version)))?;
+    match opts.zip {
+        ZipLayout::Kindle => write_zip(&entries, &opts.out.join(zip_name(&opts.version)))?,
+        ZipLayout::Kobo { root_files } => {
+            let mut onboard: BTreeMap<String, (Vec<u8>, u32)> =
+                entries.iter().map(|(path, file)| (format!("{KOBO_INSTALL_DIR}/{path}"), file.clone())).collect();
+            for path in root_files {
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+                ensure!(is_safe_path(&name), "{} can't go at the root of the zip", path.display());
+                let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+                ensure!(onboard.insert(name, (bytes, MODE_FILE)).is_none(), "{} is in the zip twice", path.display());
+            }
+            write_zip(&onboard, &opts.out.join(kobo_zip_name(&opts.version)))?;
+        }
+    }
     if let Some(kpm_dir) = opts.kpm {
         write_kpkg(kpm_dir, &entries, &opts.version, &opts.out.join(kpkg_name(&opts.version)))?;
     }
@@ -291,7 +325,7 @@ fn collect_install_entries(
     Ok(entries)
 }
 
-/// A zip that mirrors the Kindle's storage: unpacked at its root, it installs
+/// A zip that mirrors the device's storage: unpacked at its root, it installs
 /// Verso. Folders, then files, sorted, with fixed times.
 fn write_zip(entries: &BTreeMap<String, (Vec<u8>, u32)>, out: &Path) -> Result<()> {
     let mut folders = BTreeSet::new();

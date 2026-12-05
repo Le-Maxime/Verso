@@ -18,6 +18,7 @@ app in `verso/licenses/`, and the others next to the files they cover.
 | LunaSVG and plutovg, SVG drawing | `crates/crengine-sys/lunasvg/` (`LICENSE`) | MIT |
 | plutovg's rasterizer and stroker, taken from FreeType | `crates/crengine-sys/lunasvg/3rdparty/plutovg/FTL.TXT` | FreeType License |
 | KOReader's LunaSVG extensions (`xtended/`, `extended.patch`), from koreader-base | `crates/crengine-sys/lunasvg/` | AGPL-3.0 |
+| KOReader's Kobo start and restart scripts (`platform/kobo/koreader.sh`, `nickel.sh`), ported into the Kobo launcher | `dist/kobo/verso/verso.sh`, `dist/kobo/verso/tools/wifi-off.sh` | AGPL-3.0-or-later |
 | FreeType | `third_party/freetype` | FreeType License or GPL-2.0 |
 | HarfBuzz | `third_party/harfbuzz` | "Old MIT" |
 | libunibreak | `third_party/libunibreak` | zlib-style license |

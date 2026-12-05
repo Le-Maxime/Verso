@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tests the launcher's update switch-over, journal and rollback
-# (dist/kindle/verso/verso.sh) on a pretend Kindle: a
+# (dist/kindle/verso/verso.sh with dist/launcher/shared.sh) on a pretend Kindle: a
 # storage root in a work folder, fake Kindle commands (nothing on this
 # machine is paused or restarted) and fake Verso versions that do what each
 # case needs: start, ask for the update, crash, panic, hang, lose power.
@@ -10,7 +10,10 @@
 #   STEP_EVERY=3 scripts/test-launcher.sh    every third power-loss point only
 #   SWEEP=install STEP_FROM=17 STEP_EVERY=1000 KEEP=1 scripts/test-launcher.sh
 #                                            one point of one sweep, files kept
-#   scripts/test-launcher.sh LAUNCHER WORKDIR  (the Kindle run)
+#   scripts/test-launcher.sh LAUNCHER WORKDIR  (the Kindle run; no Kobo cases)
+#
+# The Kobo cases at the end run dist/kobo/verso/verso.sh the same way, with
+# a pretend firmware under a sysroot (VERSO_SYSROOT) for each firmware line.
 #
 # Power loss: the launcher's mv, rm, cp, mkdir and sync go through counting
 # wrappers; with CRASH_AT=N the Nth one kills the launcher's whole process
@@ -25,7 +28,7 @@ if [ -n "${VERSO_TEST_STAGE:-}" ]; then
     # Called by a fake Verso to stage version 2 (see stage_v2).
     W="${VERSO_TEST_DIR}"
 else
-    LAUNCHER="${1:-${HERE}/../dist/kindle/verso/verso.sh}"
+    LAUNCHER="${1:-}"
     W="${2:-$(mktemp -d "${TMPDIR:-/tmp}/verso-launcher-test.XXXXXX")}"
     SCRIPTLET="${VERSO_TEST_SCRIPTLET:-${HERE}/../dist/kindle/documents/Verso.sh}"
     KPM_DIR="${VERSO_TEST_KPM_DIR:-${HERE}/../dist/kindle/kpm}"
@@ -43,7 +46,17 @@ CASES=0
 
 mkdir -p "${W}"
 W="$(cd "${W}" && pwd)"
+if [ -z "${VERSO_TEST_STAGE:-}" ] && [ -z "${LAUNCHER}" ]; then
+    # The launcher as installed: its device part with the shared part in.
+    LAUNCHER="${W}/launcher.sh"
+    bash "${HERE}/stage.sh" --launcher kindle >"${LAUNCHER}" || exit 1
+    KOBO_LAUNCHER="${W}/launcher-kobo.sh"
+    bash "${HERE}/stage.sh" --launcher kobo >"${KOBO_LAUNCHER}" || exit 1
+fi
 R="${W}/root"
+# Kobo cases (and the fake Verso staging an update in one): components
+# install under .adds on the pretend Kobo's storage.
+[ -n "${VERSO_TEST_KOBO:-}" ] && R="${W}/onboard/.adds"
 U="${R}/verso/update"
 TAB="$(printf '\t')"
 
@@ -54,8 +67,8 @@ TAB="$(printf '\t')"
 # stage (stage version 2 and ask for the update, as Verso does), stage-module
 # and stage-removal (stage a module install or removal that keeps the
 # version), update (ask without staging), ok, goback, restart (Restart to apply, noting the
-# protocol the launcher told it), passcode (the Kindle asks for its PIN), fail, unsupported, crash, panic, hang or
-# powerloss.
+# protocol the launcher told it), passcode (the Kindle asks for its PIN), fail,
+# unsupported, crash, panic, hang, powerloss or fbswitch (Kobo).
 make_app() {
     printf '#!/bin/sh\n# Fake Verso %s (scripts/test-launcher.sh)\nV=%s\n' "$1" "$1"
     cat <<'EOF'
@@ -71,8 +84,17 @@ if [ "${1:-}" = "--restore-fb-grayscale" ]; then
 fi
 if [ "${1:-}" = "--restore-fb-rotate" ]; then
     echo "restore-fb-rotate ${2:-}" >>"${T}/calls"
+    [ -n "${VERSO_TEST_KOBO:-}" ] && echo "${2:-}" >"${VERSO_FB_SYSFS}/rotate"
     exit 0
 fi
+if [ "${1:-}" = "--restore-fb-bpp" ]; then
+    echo "restore-fb-bpp ${2:-}" >>"${T}/calls"
+    [ -n "${VERSO_TEST_KOBO:-}" ] && echo "${2:-}" >"${VERSO_FB_SYSFS}/bits_per_pixel"
+    exit 0
+fi
+# On Kobo, what the launcher passed on from Nickel and the firmware.
+[ -n "${VERSO_TEST_KOBO:-}" ] &&
+    env | grep -E '^(PRODUCT|PLATFORM|WIFI_MODULE|INTERFACE|LANG|DBUS_SESSION_BUS_ADDRESS|NICKEL_HOME)=' | sort >"${T}/env"
 echo "${V}" >>"${T}/runs"
 # Automatic Wi-Fi's launch state, as Verso notes it before its first switch.
 [ -f "${T}/wifi-launch-state" ] && cp "${T}/wifi-launch-state" "${VERSO_TMP}/verso-wifi-restore"
@@ -95,6 +117,12 @@ case "${b:-ok}" in
     fail) echo "Error: opening the framebuffer" >&2; exit 3 ;;
     unsupported) echo "this Kindle isn't supported yet: 32 bpp" >&2; exit 88 ;;
     crash | silent_crash) kill -SEGV $$ ;;
+    fbswitch)
+        # Switches the Kobo framebuffer's depth and rotation, then crashes
+        # before writing its markers.
+        echo 8 >"${VERSO_FB_SYSFS}/bits_per_pixel"
+        echo 0 >"${VERSO_FB_SYSFS}/rotate"
+        kill -SEGV $$ ;;
     panic)
         echo "thread 'main' panicked at crates/verso/src/main.rs:12:5:" >&2
         echo 'called `Option::unwrap()` on a "None" value \ here' >&2
@@ -1620,6 +1648,256 @@ verify_go_back() {
     rollback_says '"from":"0.2.0"'
 }
 sweep "go back" setup_go_back verify_go_back
+
+# --- Kobo ----------------------------------------------------------------------
+#
+# The Kobo launcher on a pretend Kobo: storage in onboard/ (components in
+# onboard/.adds), the firmware's files under sys/ (VERSO_SYSROOT), and fake
+# Kobo commands in kbin/. Nickel runs while the nickel-running flag exists;
+# killall clears it. Only when this script assembled the launchers.
+
+# The fake Kobo commands, with make_bin's counting file tools.
+make_kobo_bin() {
+    KB="${W}/kbin"
+    rm -rf "${KB}"
+    mkdir -p "${KB}"
+    for c in mv rm cp mkdir sync; do
+        cp "${W}/bin/${c}" "${KB}/${c}"
+    done
+    cat >"${KB}/pidof" <<'EOF'
+#!/bin/sh
+case "$1" in
+    nickel) [ -f "${VERSO_TEST_DIR}/nickel-running" ] && echo 1234 && exit 0 ;;
+    udevd) echo 1300 && exit 0 ;;
+    verso) [ -f "${VERSO_TEST_DIR}/verso-running" ] && echo 4444 && exit 0 ;;
+esac
+exit 1
+EOF
+    cat >"${KB}/killall" <<'EOF'
+#!/bin/sh
+echo "killall $*" >>"${VERSO_TEST_DIR}/calls"
+for a in "$@"; do
+    [ "${a}" = nickel ] && rm -f "${VERSO_TEST_DIR}/nickel-running"
+done
+exit 0
+EOF
+    for c in rmmod umount udevadm reboot mkfifo animator.sh; do
+        printf '#!/bin/sh\necho "%s $*" >>"${VERSO_TEST_DIR}/calls"\n' "${c}" >"${KB}/${c}"
+    done
+    printf '#!/bin/sh\nexit 0\n' >"${KB}/usleep"
+    printf '#!/bin/sh\nexit 1\n' >"${KB}/ntx_hwconfig"
+    chmod 755 "${KB}"/*
+}
+
+# A fresh pretend Kobo on firmware line $1 (4, 5 or 6) with Nickel running
+# and version 1 installed.
+kobo_fresh() {
+    fresh
+    rm -rf "${W}/sys" "${W}/onboard/.kobo" "${W}/env" "${W}/nickel-running"
+    S="${W}/sys"
+    mkdir -p "${S}/proc/1234" "${S}/proc/1300" "${S}/etc/init.d" "${S}/etc/images" "${S}/usr/local/Kobo" \
+        "${W}/onboard/.kobo/Kobo"
+    printf 'WIFI_MODULE=sdio_wifi_pwr\000LANG=de_DE.UTF-8\000INTERFACE=eth0\000HOME=/\000' >"${S}/proc/1234/environ"
+    printf 'PRODUCT=nova\000PLATFORM=mx6sll-ntx\000' >"${S}/proc/1300/environ"
+    printf 'sdio_wifi_pwr 16384 0 - Live 0x0\nsdio_bt_pwr 16384 0 - Live 0x0\n' >"${S}/proc/modules"
+    # rc.local mentions pulseaudio, as FW 5's does.
+    for f in usr/local/Kobo/hindenburg usr/local/Kobo/nickel etc/init.d/z-nickel-hardware-status etc/rc.local; do
+        printf '#!/bin/sh\n# pulseaudio\necho "%s $*" >>"${VERSO_TEST_DIR}/calls"\n' "${f##*/}" >"${S}/${f}"
+        chmod 755 "${S}/${f}"
+    done
+    [ "$1" -ge 5 ] && : >"${S}/etc/init.d/display-init.sh"
+    [ "$1" = 4 ] && rm -f "${S}/etc/init.d/z-nickel-hardware-status"
+    if [ "$1" = 6 ]; then
+        mkdir -p "${S}/run/kobo/udev"
+        : >"${S}/run/kobo/udev/fifo"
+    fi
+    : >"${S}/etc/images/nova-on-1.raw.gz"
+    printf '[PowerOptions]\nAutoOffMinutes=60\n\n[FeatureSettings]\nFullBookPageRefresh=6\n' >"${W}/onboard/.kobo/Kobo/Kobo eReader.conf"
+    echo 32 >"${W}/sysfs/bits_per_pixel"
+    echo 3 >"${W}/sysfs/rotate"
+    mkdir -p "${R}/verso/tools"
+    printf '#!/bin/sh\necho "wifi-off ${WIFI_MODULE}" >>"${VERSO_TEST_DIR}/calls"\n' >"${R}/verso/tools/wifi-off.sh"
+    : >"${W}/nickel-running"
+}
+
+# Runs the installed Kobo launcher like NickelMenu does.
+kobo_launch() {
+    (
+        VERSO_TEST_KOBO=1 VERSO_TEST_DIR="${W}" VERSO_TEST_SCRIPT="${SELF}" VERSO_TEST_SHELL="${SH}" \
+            VERSO_STORAGE_ROOT="${W}/onboard" VERSO_SYSROOT="${W}/sys" VERSO_TMP="${W}/tmp" \
+            VERSO_FB_SYSFS="${W}/sysfs" VERSO_LAUNCHER_BIN="${W}/kbin" VERSO_LAUNCHER_SHELL="${SH}" \
+            VERSO_START_TIMEOUT=2 VERSO_REFUSAL_WAIT=0 VERSO_BOOT_ID="${W}/boot-id" \
+            setsid ${SH} "${R}/verso/verso.sh" nickelmenu </dev/null >/dev/null 2>&1 &
+        wait $!
+    ) 2>/dev/null
+}
+
+# Waits up to 5 s for a call the launcher started in the background.
+wait_call() {
+    n=0
+    while ! grep -q -- "$1" "${W}/calls"; do
+        [ "${n}" -ge 50 ] && return 1
+        sleep 0.1
+        n=$((n + 1))
+    done
+}
+
+called() {
+    grep -q -- "$1" "${W}/calls" || fail "no call matching '$1' in: $(tr '\n' ';' <"${W}/calls")"
+}
+
+not_called() {
+    ! grep -q -- "$1" "${W}/calls" || fail "unexpected call matching '$1'"
+}
+
+logged() {
+    grep -qF -- "$1" "${R}/verso/verso.log" || fail "the log lacks '$1'"
+}
+
+# Nickel was stopped (Bluetooth first), Verso got Nickel's environment, and
+# Wi-Fi was turned off before Nickel came back.
+nickel_stopped() {
+    called '^rmmod sdio_bt_pwr'
+    called '^killall -q -TERM nickel hindenburg'
+    for v in LANG=de_DE.UTF-8 WIFI_MODULE=sdio_wifi_pwr INTERFACE=eth0 PRODUCT=nova PLATFORM=mx6sll-ntx; do
+        grep -qx "${v}" "${W}/env" 2>/dev/null || fail "Verso didn't get ${v}"
+    done
+    called '^wifi-off sdio_wifi_pwr'
+}
+
+# FW 4: Nickel, hindenburg and udev's replay, with a new hardware FIFO.
+nickel_started_fw4() {
+    wait_call '^nickel -platform kobo -skipFontLoad' || fail "Nickel wasn't started"
+    wait_call '^hindenburg' || fail "hindenburg wasn't started"
+    wait_call '^udevadm trigger' || fail "udev wasn't replayed"
+    called "^mkfifo ${W}/tmp/nickel-hardware-status"
+    n="$(grep -c '^nickel ' "${W}/calls")"
+    [ "${n}" = 1 ] || fail "Nickel started ${n} times"
+}
+
+if [ -n "${KOBO_LAUNCHER:-}" ]; then
+    R="${W}/onboard/.adds"
+    U="${R}/verso/update"
+    conf="${W}/onboard/.kobo/Kobo/Kobo eReader.conf"
+    exclude='ExcludeSyncFolders=(\\.(?!kobo|adobe).+|([^.][^/]*/)+\\..+)'
+    cp "${KOBO_LAUNCHER}" "${W}/launcher-1.sh"
+    sed '/^trap restore EXIT$/a\
+log "launcher version 2"' "${KOBO_LAUNCHER}" >"${W}/launcher-2.sh"
+    grep -q 'launcher version 2' "${W}/launcher-2.sh" || {
+        echo "couldn't make the second Kobo launcher" >&2
+        exit 1
+    }
+    make_kobo_bin
+    kobo_fresh 4
+    snapshot "${R}" >"${W}/expect-1.snap"
+
+    begin "kobo: firmware 4"
+    kobo_fresh 4
+    kobo_launch
+    runs_are "0.1.0"
+    nickel_stopped
+    not_called 'pulseaudio'
+    nickel_started_fw4
+    not_called '^reboot'
+    logged "firmware 4.x, product nova, platform mx6sll-ntx"
+    logged "launched from nickelmenu"
+    installed_is 1
+    no_update_state
+
+    begin "kobo: firmware 5"
+    kobo_fresh 5
+    kobo_launch
+    runs_are "0.1.0"
+    nickel_stopped
+    called '^killall -q -TERM nickel .* pulseaudio speech-dispatcher$'
+    wait_call '^rc.local' || fail "rc.local wasn't run"
+    wait_call "^animator.sh ${W}/sys/etc/images/nova-on-1.raw.gz" || fail "the boot animation wasn't shown"
+    called '^z-nickel-hardware-status'
+    called '^killall -q pulseaudio$'
+    not_called '^nickel '
+    not_called '^mkfifo'
+    not_called '^reboot'
+
+    begin "kobo: firmware 6"
+    kobo_fresh 6
+    kobo_launch
+    runs_are "0.1.0"
+    nickel_stopped
+    called '^reboot'
+    sleep 0.3
+    not_called '^nickel '
+    not_called '^rc.local'
+    logged "firmware 6.x"
+
+    begin "kobo: Nickel not running"
+    kobo_fresh 4
+    rm -f "${W}/nickel-running"
+    kobo_launch
+    runs_are "0.1.0"
+    not_called '^killall -q -TERM nickel'
+    sleep 0.3
+    not_called '^nickel '
+    not_called '^reboot'
+    logged "leaving it stopped"
+
+    begin "kobo: crash"
+    kobo_fresh 4
+    echo crash >"${W}/default-0.1.0"
+    kobo_launch
+    runs_are "0.1.0"
+    nickel_started_fw4
+
+    begin "kobo: update rollback"
+    kobo_fresh 4
+    echo stage >"${W}/queue-0.1.0"
+    echo crash >"${W}/default-0.2.0"
+    kobo_launch
+    installed_is 1
+    no_update_state
+    absent "${U}/previous"
+    rollback_says '"from":"0.2.0"' '"to":"0.1.0"'
+    tail -n 1 "${W}/runs" | grep -qx "0.1.0" || fail "0.1.0 didn't run last: $(tr '\n' ' ' <"${W}/runs")"
+    nickel_started_fw4
+
+    begin "kobo: ExcludeSyncFolders added"
+    kobo_fresh 4
+    kobo_launch
+    printf '[PowerOptions]\nAutoOffMinutes=60\n\n[FeatureSettings]\n%s\nFullBookPageRefresh=6\n' "${exclude}" >"${W}/expect.conf"
+    cmp -s "${conf}" "${W}/expect.conf" || fail "Kobo eReader.conf: $(cat "${conf}")"
+    # Without a [FeatureSettings] section, the launcher adds one.
+    kobo_fresh 4
+    printf '[PowerOptions]\nAutoOffMinutes=60\n' >"${conf}"
+    kobo_launch
+    printf '[PowerOptions]\nAutoOffMinutes=60\n\n[FeatureSettings]\n%s\n' "${exclude}" >"${W}/expect.conf"
+    cmp -s "${conf}" "${W}/expect.conf" || fail "Kobo eReader.conf without the section: $(cat "${conf}")"
+
+    begin "kobo: ExcludeSyncFolders already there"
+    kobo_fresh 4
+    printf '[FeatureSettings]\nExcludeSyncFolders=mine\n' >"${conf}"
+    cp "${conf}" "${W}/expect.conf"
+    kobo_launch
+    cmp -s "${conf}" "${W}/expect.conf" || fail "changed the user's ExcludeSyncFolders: $(cat "${conf}")"
+
+    begin "kobo: framebuffer put back without markers"
+    kobo_fresh 4
+    echo fbswitch >"${W}/default-0.1.0"
+    kobo_launch
+    called '^restore-fb-rotate 3$'
+    called '^restore-fb-bpp 32$'
+    [ "$(cat "${W}/sysfs/bits_per_pixel")" = 32 ] || fail "the framebuffer stayed at $(cat "${W}/sysfs/bits_per_pixel") bpp"
+
+    begin "kobo: a killed session's marker wins"
+    kobo_fresh 4
+    # The last session switched to 8 bpp and was killed before restoring.
+    echo 8 >"${W}/sysfs/bits_per_pixel"
+    echo 16 >"${W}/tmp/verso-fb-bpp"
+    kobo_launch
+    n="$(grep -c '^restore-fb-bpp' "${W}/calls")"
+    [ "${n}" = 1 ] || fail "the depth was restored ${n} times"
+    called '^restore-fb-bpp 16$'
+    absent "${W}/tmp/verso-fb-bpp"
+    nickel_started_fw4
+fi
 
 echo "==> ${CASES} cases, ${FAILED} failures"
 if [ "${FAILED}" = 0 ] && [ -z "${KEEP:-}" ]; then

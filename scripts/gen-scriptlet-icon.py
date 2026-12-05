@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Generate the monochrome Kindle library cover for dist/kindle/documents/Verso.sh.
+"""Generate Verso's monochrome library cover.
 
-Uses the bundled Literata SemiBold font so the cover is reproducible without
-checking in a binary image. Run with --embed to update Verso.sh in place, or
+The Kindle cover is embedded in dist/kindle/documents/Verso.sh; the Kobo one is
+dist/kobo/Verso.png, the picture KFMon watches in the Kobo library. Both use the
+bundled Literata SemiBold font, so the cover is reproducible. Run with --embed
+to update Verso.sh in place, --kobo to rewrite dist/kobo/Verso.png, or
 --png PATH to write a standalone PNG for inspection.
 """
 import argparse
@@ -14,6 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parent.parent
 FONT_PATH = ROOT / "assets" / "fonts" / "Literata-SemiBold.ttf"
 SCRIPTLET = ROOT / "dist" / "kindle" / "documents" / "Verso.sh"
+KOBO_ICON = ROOT / "dist" / "kobo" / "Verso.png"
 WIDTH, HEIGHT = 390, 600
 
 
@@ -41,10 +44,13 @@ def main() -> None:
     ap.add_argument("--png", type=Path, help="Write the rendered PNG to this path.")
     ap.add_argument("--embed", type=Path, nargs="?", const=SCRIPTLET,
                     help=f"Update the '# Icon:' header in a scriptlet (default: {SCRIPTLET}).")
+    ap.add_argument("--kobo", action="store_true", help=f"Write the Kobo library icon ({KOBO_ICON}).")
     args = ap.parse_args()
     png = render_png()
     if args.png:
         args.png.write_bytes(png)
+    if args.kobo:
+        KOBO_ICON.write_bytes(png)
     if args.embed:
         b64 = base64.b64encode(png).decode("ascii")
         icon_line = f"# Icon: data:image/png;base64,{b64}"
@@ -56,7 +62,7 @@ def main() -> None:
         else:
             raise SystemExit(f"No '# Icon: ' header in first 6 lines of {args.embed}")
         args.embed.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    if not args.png and not args.embed:
+    if not args.png and not args.embed and not args.kobo:
         print(f"data:image/png;base64,{base64.b64encode(png).decode('ascii')}")
 
 

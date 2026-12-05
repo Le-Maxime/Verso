@@ -1,0 +1,2 @@
+# Verso's entry in NickelMenu's main menu (https://pgaskin.net/NickelMenu/).
+menu_item:main:Verso:cmd_spawn:quiet:exec /mnt/onboard/.adds/verso/verso.sh nickelmenu

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 use tempfile::TempDir;
-use verso_update::release::{self, ComponentSpec, PackOptions};
+use verso_update::release::{self, ComponentSpec, PackOptions, ZipLayout};
 use verso_update::stage::STAGED_FILE;
 
 /// A packed release in a folder, as the server serves it.
@@ -60,6 +60,7 @@ fn build(version: &str, app_size: usize) -> Release {
         released: "2026-12-01".into(),
         notes: String::new(),
         kpm: None,
+        zip: ZipLayout::Kindle,
     })
     .unwrap();
     Release { dir, manifest }
