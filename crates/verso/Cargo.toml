@@ -40,6 +40,8 @@ base64 = "0.23"
 flate2 = "1.1"
 qrcode = { version = "0.14", default-features = false }
 sha2 = "0.10"
+# KOReader's partial MD5 names a book for progress sync.
+md-5 = "0.10"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 unicode-segmentation = "1.13.3"
 # Book language detection from its text.

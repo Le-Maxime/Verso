@@ -82,6 +82,9 @@ pub struct BookState {
     /// The last KOReader position offered, taken or imported for this book.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub koreader_seen: Option<crate::koreader::Seen>,
+    /// The last sync server position offered or answered for this book.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync_seen: Option<crate::sync::Seen>,
     /// Reading time, pages and pace, kept by `verso-position` (`stats`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stats: Option<crate::stats::BookStats>,

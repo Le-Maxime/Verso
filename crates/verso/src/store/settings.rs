@@ -101,6 +101,9 @@ pub struct Settings {
     /// problem reports (`report.sh`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deepl_api_key: Option<String>,
+    /// Reading-position sync with a server; Off until set up. Settings →
+    /// Reading → Progress sync. Read field by field (`sync::Config`).
+    pub progress_sync: crate::sync::Config,
     /// First-time setup was finished or skipped; until then it shows over
     /// Home on every launch (`screens/setup.rs`).
     pub setup_done: bool,
@@ -202,6 +205,7 @@ impl Default for Settings {
             translate_language: None,
             translate_provider: TranslateProvider::default(),
             deepl_api_key: None,
+            progress_sync: Default::default(),
             setup_done: false,
             dark_mode: false,
             dark_page_flash: None,
@@ -559,6 +563,7 @@ mod tests {
         settings.normalize();
         assert_eq!(settings.folder_preview, FolderPreview::Stack);
         assert!(settings.koreader_progress, "KOReader progress is on by default, in existing files too");
+        assert_eq!(settings.progress_sync.mode, crate::sync::Mode::Off, "progress sync is off");
         assert_eq!(settings.ui_font, None, "the interface font is Inter");
         assert_eq!(settings.text_files(), TextFiles { show: true, min_kb: 50 }, "text files too");
         // A minimum over the limit reads as the default; the limit itself stays.

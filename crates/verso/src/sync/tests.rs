@@ -1,0 +1,138 @@
+use super::state::State;
+use super::*;
+use crate::library::Stamp;
+use md5::{Digest, Md5};
+
+fn remote(timestamp: u64, device_id: &str, position: Option<&str>, percent: Option<f64>) -> Remote {
+    Remote {
+        position: position.map(|p| Position(p.into())),
+        percent,
+        device: "Phone".into(),
+        device_id: device_id.into(),
+        timestamp,
+    }
+}
+fn seen(timestamp: u64, position: Option<&str>) -> Seen {
+    Seen { timestamp, device_id: "PHONE".into(), position: position.map(|p| Position(p.into())) }
+}
+
+#[test]
+fn partial_md5_matches_koreader() -> anyhow::Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // `partial_md5_checksum` from KOReader's sidecar for this book. The
+    // file is in the private testbooks/, so other checkouts skip it.
+    let real = root.join("../../testbooks/kun-myths-ru.epub");
+    if real.is_file() {
+        assert_eq!(kosync::partial_md5(&real)?.0, "4d46c7391048f3488de9d01de1594a8b");
+    } else {
+        eprintln!("skipping {}: not here", real.display());
+    }
+    // Shorter than the later offsets (3565 bytes): samples at 0, 1024 and 4096.
+    assert_eq!(kosync::partial_md5(&root.join("tests/fixtures/reader.epub"))?.0, "df8c1371a02f46fbf877e3027d6dc730");
+    // A sample that would start at the very end stops the hash.
+    let dir = tempfile::tempdir()?;
+    let bytes: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let hex = |d: &[u8]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    for (len, samples) in [(0, vec![]), (1024, vec![(0, 1024)]), (5000, vec![(0, 1024), (1024, 2048), (4096, 5000)])] {
+        let path = dir.path().join(format!("{len}.epub"));
+        std::fs::write(&path, &bytes[..len])?;
+        let mut want = Md5::new();
+        for (start, end) in samples {
+            want.update(&bytes[start..end]);
+        }
+        assert_eq!(kosync::partial_md5(&path)?.0, hex(&want.finalize()), "{len} bytes");
+    }
+    Ok(())
+}
+
+#[test]
+fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = State::path(dir.path());
+    let mut state = State::load(&path);
+    assert_eq!(state.device_id.len(), 32, "a new device id");
+    let stamp = Stamp { size: 10, modified_secs: 1, modified_nanos: 0 };
+    let key = |k: &str| Ok(Key(k.into()));
+    assert_eq!(state.key("b1", &stamp, || key("first"))?.0, "first");
+    assert_eq!(state.key("b1", &stamp, || panic!("cached"))?.0, "first");
+    state.pushed.insert("b1".into(), 77);
+    state.pending.insert("b1".into(), Local { position: Position("/p".into()), progress: 5000, at: 9 });
+    state.save(&path)?;
+
+    let mut loaded = State::load(&path);
+    assert_eq!(loaded, state, "round trip, device id included");
+    // A changed file gets a new key; a failed one leaves the cache alone.
+    let changed = Stamp { modified_secs: 2, ..stamp.clone() };
+    assert!(loaded.key("b1", &changed, || Err(std::io::ErrorKind::NotFound.into())).is_err());
+    assert_eq!(loaded.key("b1", &changed, || key("second"))?.0, "second");
+    assert_eq!(loaded.key("b1", &changed, || panic!("cached"))?.0, "second");
+
+    std::fs::write(&path, r#"{"device_id":"ABC","pending":{"b1":7}}"#)?;
+    let broken = State::load(&path);
+    assert!(broken.pending.is_empty() && broken.pushed.is_empty());
+    assert_eq!(broken.device_id.len(), 32);
+    assert_ne!(broken.device_id, state.device_id);
+    Ok(())
+}
+
+#[test]
+fn offer_follows_koreaders_rules() {
+    use Offer::{Nothing, Record, Show};
+    fn at(p: &str) -> Option<&str> {
+        Some(p)
+    }
+    let cases = [
+        ("new, elsewhere", remote(100, "PHONE", at("/a"), Some(0.5)), None, 0, Some(9), Show),
+        // 1. Somewhere to go, from another device.
+        ("ours", remote(100, "KINDLE", at("/a"), None), None, 0, Some(9), Nothing),
+        ("empty", remote(100, "PHONE", None, None), None, 0, Some(9), Nothing),
+        // 2. Newer than what was offered and what was pushed.
+        ("offered before", remote(100, "PHONE", at("/a"), None), Some(seen(100, at("/z"))), 0, Some(9), Nothing),
+        ("older than our push", remote(100, "PHONE", at("/a"), None), None, 100, Some(9), Nothing),
+        ("newer than both", remote(101, "PHONE", at("/a"), None), Some(seen(100, at("/z"))), 100, Some(9), Show),
+        // 3. Moved since it was offered; a percentage alone can't say.
+        ("same position", remote(200, "PHONE", at("/a"), None), Some(seen(100, at("/a"))), 0, Some(9), Nothing),
+        ("percentage only", remote(200, "PHONE", None, Some(0.6)), Some(seen(100, None)), 0, Some(9), Show),
+        // 4. On another page, else recorded without asking.
+        ("same page", remote(100, "PHONE", at("/a"), None), None, 0, Some(3), Record),
+        ("not in the book", remote(100, "PHONE", at("/a"), None), None, 0, None, Record),
+        ("ours, same page", remote(100, "KINDLE", at("/a"), None), None, 0, Some(3), Nothing),
+    ];
+    for (name, remote, seen, pushed, page, want) in cases {
+        assert_eq!(offer(&remote, "KINDLE", seen.as_ref(), pushed, 3, page), want, "{name}");
+    }
+}
+
+#[test]
+fn push_never_overwrites_a_newer_position_from_another_device() {
+    let at = Some("/a");
+    let cases = [
+        ("nothing there", None, None, 0, true),
+        ("an empty record", Some(remote(500, "PHONE", None, None)), None, 0, true),
+        ("ours, however new", Some(remote(500, "KINDLE", at, None)), None, 0, true),
+        ("newer, from the phone", Some(remote(500, "PHONE", at, None)), Some(seen(400, at)), 450, false),
+        ("as old as our push", Some(remote(450, "PHONE", at, None)), None, 450, true),
+        ("seen (Stay here)", Some(remote(500, "PHONE", at, None)), Some(seen(500, at)), 450, true),
+        ("percentage only, newer", Some(remote(500, "PHONE", None, Some(0.4))), None, 0, false),
+    ];
+    for (name, remote, seen, pushed, want) in cases {
+        assert_eq!(may_push(remote.as_ref(), "KINDLE", seen.as_ref(), pushed), want, "{name}");
+    }
+}
+
+#[test]
+fn config_reads_field_by_field() -> anyhow::Result<()> {
+    let read = |json: &str| serde_json::from_str::<Config>(json);
+    let full = r#"{"mode":"automatic","preset":"other","address":"http://pc:3000","username":"me","key":"k"}"#;
+    let config = read(full)?;
+    assert_eq!((config.mode, config.preset, config.username.as_str()), (Mode::Automatic, Preset::Other, "me"));
+    assert_eq!(serde_json::to_value(&config)?, serde_json::from_str::<serde_json::Value>(full)?);
+    // A newer build's mode resets only itself; anything but an object is the default.
+    let config = read(r#"{"mode":"sometimes","preset":"koreader","username":7,"address":"a"}"#)?;
+    assert_eq!(
+        (config.mode, config.preset, config.username.as_str(), config.address.as_str()),
+        (Mode::Off, Preset::Koreader, "", "a")
+    );
+    assert_eq!(read(r#""on""#)?, Config::default());
+    Ok(())
+}
