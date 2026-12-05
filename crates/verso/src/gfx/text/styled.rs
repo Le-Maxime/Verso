@@ -405,11 +405,8 @@ impl TextRenderer {
             // upright IPA face, including when the surrounding prose is italic.
             let phonetic = style.contains(SpanStyle::PHONETIC);
             let italic = style.contains(SpanStyle::ITALIC) && !phonetic;
-            let weight = if style.contains(SpanStyle::BOLD) || base.weight == Weight::SemiBold {
-                fontdb::Weight::SEMIBOLD
-            } else {
-                fontdb::Weight::NORMAL
-            };
+            let weight =
+                self.families.weight(base.family, style.contains(SpanStyle::BOLD) || base.weight == Weight::SemiBold);
             let gray = if style.contains(SpanStyle::MUTED) { paragraph.muted } else { base.gray };
             Attrs::new()
                 .family(CtFamily::Name(if phonetic { "Inter" } else { family }))

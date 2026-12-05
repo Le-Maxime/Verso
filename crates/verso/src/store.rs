@@ -152,6 +152,9 @@ pub struct Store {
     /// `Orientation::ALL` index of the way the screen is turned now, set by
     /// the main loop; out of range until then.
     shown: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    /// The saved interface font's file couldn't be loaded, so the interface
+    /// is in Inter; set by the app when it applies the setting.
+    ui_font_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Book fonts registered by `verso-book`, attached by `main` (`with_fonts`).
     /// `None` outer means no book thread is attached (tests); `None` inner means
     /// registration is still running.
@@ -199,6 +202,7 @@ impl Store {
             accelerometer: false,
             bluetooth: Default::default(),
             shown: std::sync::Arc::new(u8::MAX.into()),
+            ui_font_failed: Default::default(),
             fonts: None,
         }
     }
@@ -267,6 +271,13 @@ impl Store {
     pub fn set_orientation_shown(&self, orientation: Orientation) {
         let index = Orientation::ALL.iter().position(|&o| o == orientation).unwrap_or(0);
         self.shown.store(index as u8, std::sync::atomic::Ordering::Relaxed);
+    }
+    /// Whether the saved interface font failed to load (`set_ui_font_failed`).
+    pub fn ui_font_failed(&self) -> bool {
+        self.ui_font_failed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    pub fn set_ui_font_failed(&self, failed: bool) {
+        self.ui_font_failed.store(failed, std::sync::atomic::Ordering::Relaxed);
     }
     pub fn color_mode(&self) -> crate::gfx::ColorMode {
         self.color
@@ -809,6 +820,7 @@ impl Store {
             accelerometer: false,
             bluetooth: Default::default(),
             shown: std::sync::Arc::new(u8::MAX.into()),
+            ui_font_failed: Default::default(),
             fonts: None,
         }
     }

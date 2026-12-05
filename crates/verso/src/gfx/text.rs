@@ -163,6 +163,9 @@ struct UiFace {
     /// Sans text is shaped at its size times this, so the font's capitals
     /// are as tall as Inter's.
     scale: f32,
+    /// The weights of its upright faces: cosmic-text takes only a face of
+    /// the exact weight asked for, so Sans asks for the nearest of these.
+    weights: Vec<u16>,
 }
 
 /// The font family names each `Family` shapes with, apart from the font
@@ -179,6 +182,20 @@ impl Families {
             Family::Sans => self.ui.as_ref().map_or("Inter", |ui| ui.family.as_str()),
             Family::Serif => "Literata",
             Family::Book(i) => self.books.get(i as usize).map_or("Literata", String::as_str),
+        }
+    }
+
+    /// The weight `family` is shaped at: Inter's Regular or SemiBold, or
+    /// the interface font's nearest (SemiBold is usually its Bold).
+    fn weight(&self, family: Family, semibold: bool) -> fontdb::Weight {
+        let want = if semibold { fontdb::Weight::SEMIBOLD } else { fontdb::Weight::NORMAL };
+        match (&self.ui, family) {
+            (Some(ui), Family::Sans) => {
+                // A tie goes to the heavier face.
+                let nearest = ui.weights.iter().min_by_key(|&&w| (w.abs_diff(want.0), w < want.0));
+                nearest.map_or(want, |&w| fontdb::Weight(w))
+            }
+            _ => want,
         }
     }
 
@@ -310,14 +327,59 @@ impl TextRenderer {
         };
         let family = face.families.iter().find(|(n, _)| n == name).unwrap_or(&face.families[0]).0.clone();
         let (id, weight) = (face.id, face.weight);
+        self.load_ui_siblings(file, &family);
         let cap = self.fonts.get_font(id, weight).map_or(0.0, |font| {
             let metrics = font.as_swash().metrics(&[]);
             metrics.cap_height / f32::from(metrics.units_per_em.max(1))
         });
         // Broken or extreme metrics: no more than a quarter larger or smaller.
         let scale = if cap > 0.0 { (Family::Sans.cap_height() / cap).clamp(0.8, 1.25) } else { 1.0 };
-        log::info!("interface font {family} from {}, scaled {scale:.3}", file.display());
-        Some(UiFace { family, scale })
+        // A variable font draws any weight itself.
+        let variable = self
+            .fonts
+            .get_font(id, weight)
+            .is_some_and(|font| font.as_swash().variations().any(|v| v.tag() == u32::from_be_bytes(*b"wght")));
+        let weights = (self.fonts.db().faces())
+            .filter(|f| f.style == fontdb::Style::Normal && f.families.iter().any(|(n, _)| *n == family))
+            .map(|f| f.weight.0)
+            .filter(|_| !variable)
+            .collect();
+        log::info!("interface font {family} from {}, scaled {scale:.3}, weights {weights:?}", file.display());
+        Some(UiFace { family, scale, weights })
+    }
+
+    /// The rest of `family` beside `file` (Charis-Bold.ttf beside
+    /// Charis-Regular.ttf), so bold interface text stays in the chosen font
+    /// rather than falling back to Inter. Only files whose names start like
+    /// `file`'s are opened, and faces of another family are dropped again.
+    fn load_ui_siblings(&mut self, file: &Path, family: &str) {
+        let (Some(dir), Some(stem)) = (file.parent(), file.file_stem().and_then(|s| s.to_str())) else { return };
+        let prefix = stem.split(['-', '_']).next().unwrap_or(stem);
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        if prefix.len() < 3 {
+            return;
+        }
+        let loaded: HashSet<PathBuf> = (self.fonts.db().faces())
+            .filter_map(|f| match &f.source {
+                fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => Some(path.clone()),
+                fontdb::Source::Binary(_) => None,
+            })
+            .collect();
+        for path in entries.flatten().map(|e| e.path()) {
+            let is_font = (path.extension().and_then(|e| e.to_str()))
+                .is_some_and(|e| ["ttf", "otf", "ttc"].contains(&e.to_ascii_lowercase().as_str()));
+            let named = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(prefix));
+            if !is_font || !named || loaded.contains(&path) {
+                continue;
+            }
+            let ids = self.fonts.db_mut().load_font_source(fontdb::Source::File(path)).to_vec();
+            for id in ids {
+                let ours = self.fonts.db().face(id).is_some_and(|f| f.families.iter().any(|(n, _)| n == family));
+                if !ours {
+                    self.fonts.db_mut().remove_face(id);
+                }
+            }
+        }
     }
 
     /// Size of the laid-out text: the widest line, and lines × line height.
@@ -449,10 +511,7 @@ impl TextRenderer {
             return;
         }
         let line_height = line_height.max(1.0);
-        let weight = match style.weight {
-            Weight::Regular => fontdb::Weight::NORMAL,
-            Weight::SemiBold => fontdb::Weight::SEMIBOLD,
-        };
+        let weight = self.families.weight(style.family, style.weight == Weight::SemiBold);
         for &para in paragraphs {
             self.ensure_scripts(para);
         }
@@ -614,10 +673,7 @@ impl TextRenderer {
         if max_lines > 0 && width.is_some() {
             buffer.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(max_lines)));
         }
-        let weight = match style.weight {
-            Weight::Regular => fontdb::Weight::NORMAL,
-            Weight::SemiBold => fontdb::Weight::SEMIBOLD,
-        };
+        let weight = self.families.weight(style.family, style.weight == Weight::SemiBold);
         let mut attrs = Attrs::new().family(CtFamily::Name(self.families.name(style.family))).weight(weight);
         if style.tracking != 0.0 {
             attrs = attrs.letter_spacing(style.tracking);
@@ -785,6 +841,19 @@ mod tests {
         }
         assert!(t.set_ui_font(None));
         assert_eq!(t.width("Verso", STYLE), inter_w);
+    }
+
+    #[test]
+    fn bold_interface_text_comes_from_the_fonts_own_bold_file() {
+        let mut t = TextRenderer::new();
+        let charis = scripts::repo_path("assets/font-packs/serif/Charis-Regular.ttf");
+        assert!(t.set_ui_font(Some(("Charis", &charis))));
+        let bold = TextStyle::new(STYLE.size, Weight::SemiBold, Family::Sans);
+        let buffer = t.shape("Verso", bold, None, 0, HAlign::Left);
+        let faces: Vec<_> = (buffer.layout_runs().flat_map(|run| run.glyphs.iter()))
+            .map(|g| t.fonts.db().face(g.font_id).map(|f| (f.families[0].0.clone(), f.weight.0)).unwrap())
+            .collect();
+        assert!(faces.iter().all(|f| *f == ("Charis".to_owned(), 700)), "{faces:?}");
     }
 
     #[test]

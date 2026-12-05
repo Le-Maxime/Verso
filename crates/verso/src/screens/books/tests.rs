@@ -222,7 +222,7 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     };
     let rebuilt = |state: &RelayoutState, worker: Rc<Worker>| {
         let mut books = Books::with_library(&t, landscape, worker, store.clone(), Some(LibraryWorker::stub()));
-        books.reopen_after_relayout(state, &t);
+        books.reopen_after_relayout(state, &t, None);
         books
     };
 
@@ -313,10 +313,32 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     books.on_quit()?;
     drop((books, list, display, dark, setup));
     let books = Books::with_library(&t, landscape, worker.clone(), store.clone(), Some(LibraryWorker::stub()));
-    let stack = relayout_stack_from(books, &state, &t, store.clone(), worker.waker());
+    let stack = relayout_stack_from(books, &state, &t, store.clone(), worker.waker(), None);
     assert_eq!(stack.len(), 5);
     let after = snapshot(&stack.iter().map(|s| s.as_ref()).collect::<Vec<_>>());
     assert_eq!(after, RelayoutState { book_generation: state.book_generation + 1, ..state });
+    drop(stack);
+
+    // An interface font change rebuilds onto the same Settings page and
+    // keeps the open book's reader: nothing is opened or laid out again.
+    let (recording, commands) = Worker::recording_stub();
+    let recording = Rc::new(recording);
+    let mut books = browsing_books(&t, portrait, recording.clone(), store.clone());
+    with_cx(&t, portrait, |cx| books.open(id.clone(), cx));
+    let list = crate::screens::settings::open_list(&t, portrait, &env);
+    let (display, font) = (PageId::Display.open(&t, portrait, &env), PageId::InterfaceFont.open(&t, portrait, &env));
+    let state = snapshot(&[&books, list.as_ref(), display.as_ref(), font.as_ref()]);
+    books.on_quit()?;
+    let kept = books.take_reader();
+    assert!(kept.is_some() && books.reader.is_none());
+    drop((books, list, display, font));
+    let _ = commands.try_iter().count();
+    let books = Books::with_library(&t, portrait, recording.clone(), store.clone(), Some(LibraryWorker::stub()));
+    let stack = relayout_stack_from(books, &state, &t, store.clone(), recording.waker(), kept);
+    let after = snapshot(&stack.iter().map(|s| s.as_ref()).collect::<Vec<_>>());
+    assert_eq!(after, state, "the same pages and book, in the same generation");
+    assert_eq!(after.settings.last(), Some(&SettingsScreen::Page(PageId::InterfaceFont)));
+    assert!(!commands.try_iter().any(|c| matches!(c, Command::Open { .. } | Command::Layout { .. })));
     drop(stack);
     std::fs::remove_dir_all(root)?;
     Ok(())

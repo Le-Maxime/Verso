@@ -74,6 +74,10 @@ pub enum Action {
     AutoRotate(bool),
     /// Open the Top Drawer (quick settings) over this screen.
     OpenTopDrawer,
+    /// The interface font was saved: draw the interface in it (`None`:
+    /// Inter). The app saves like on exit and rebuilds its screens as they
+    /// were, keeping the open book's reader.
+    UiFont(Option<crate::store::UiFont>),
 }
 
 /// What the screens were showing before the display turned, so the screens
@@ -165,6 +169,13 @@ pub trait Screen {
 
     /// Notes what this screen shows, before the display turns.
     fn relayout_state(&self, _state: &mut RelayoutState) {}
+
+    /// Hands over the open book's reader before a rebuild that keeps the
+    /// screen size (an interface font change), so the book isn't opened
+    /// and laid out again.
+    fn take_reader(&mut self) -> Option<books::KeptReader> {
+        None
+    }
 
     /// Draws the whole screen. Called whenever anything may have changed;
     /// only what actually changed reaches the display.

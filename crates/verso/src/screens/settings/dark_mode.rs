@@ -1,4 +1,4 @@
-//! Settings → Display → Dark mode: the switch, the refresh presets and the
+//! Settings → Display → Interface → Dark mode: the switch, the refresh presets and the
 //! rows they set.
 use crate::screens::{Action, EventCx};
 use crate::store::{DarkPictures, Settings, Store};
@@ -106,7 +106,7 @@ const DARK_PRESETS: [DarkPreset; 3] = [
 ];
 const DARK_CUSTOM_NOTE: &str = "Your own mix. Tap a preset to start over from one.";
 
-/// The preset the settings match, or Custom (Display's row says Off while dark mode is off).
+/// The preset the settings match, or Custom (Interface's row says Off while dark mode is off).
 pub(super) fn dark_summary(s: &Settings, eclipse: bool) -> &'static str {
     DarkSettings::of(s).preset(eclipse).map_or("Custom", |i| DARK_PRESETS[i].name)
 }
@@ -190,7 +190,7 @@ impl Page for DarkModePage {
 
 #[cfg(test)]
 mod tests {
-    use super::super::display::DisplayPage;
+    use super::super::interface::InterfacePage;
     use super::super::model::Kind;
     use super::super::screen::SettingsPage;
     use super::super::screen::tests::{draw, tap};
@@ -211,11 +211,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data")).with_eclipse_waveforms(true);
         let (t, screen) = (Theme::for_dpi(167), Rect::new(0, 0, 800, 600));
-        // Every summary fits Display's row in narrow landscape, beside its label.
+        // Every summary fits Interface's row in narrow landscape, beside its label.
         let env = super::super::Env { store: store.clone(), waker: Waker::new(|| {}), open_book: None };
-        let mut display = SettingsPage::new(&t, screen, store.clone(), DisplayPage::new(env));
-        draw(&mut display, &t, screen);
-        let row = display.control("dark_mode");
+        let mut interface = SettingsPage::new(&t, screen, store.clone(), InterfacePage::new(env));
+        draw(&mut interface, &t, screen);
+        let row = interface.control("dark_mode");
         let mut text = crate::gfx::TextRenderer::new();
         for summary in DARK_PRESETS.iter().map(|p| p.name).chain(["Custom", "Off"]) {
             let need = text.width("Dark mode", t.body)
@@ -226,7 +226,7 @@ mod tests {
             assert!(need <= row.w as f32, "{summary} overflows the row: {need} > {}", row.w);
         }
         assert_eq!(PageId::DarkMode.summary(&store), "Off");
-        let (Action::Push(pushed), _) = tap(&mut display, &t, screen, row) else { panic!("the row opens the page") };
+        let (Action::Push(pushed), _) = tap(&mut interface, &t, screen, row) else { panic!("the row opens the page") };
         assert_eq!(pushed.name(), "Dark mode");
 
         let mut page = SettingsPage::new(&t, screen, store.clone(), DarkModePage::new(store.clone()));

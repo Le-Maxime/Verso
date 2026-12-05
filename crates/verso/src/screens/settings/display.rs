@@ -1,6 +1,6 @@
 //! Settings → Display: orientation (the rotation picker, and Auto-rotate on
-//! Kindles with a motion sensor), the full page refresh, and the Dark mode,
-//! Sleep screen and Top Drawer pages.
+//! Kindles with a motion sensor), the full page refresh, and the Interface
+//! (font, Dark mode, Top Drawer) and Sleep screen pages.
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, TextRenderer};
 use crate::platform::Orientation;
@@ -98,15 +98,10 @@ impl Page for DisplayPage {
                 .keywords(&["ghosting", "flash"]),
             ]),
             Section::new(vec![
-                Row::link("dark_mode", PageId::DarkMode.title())
-                    .value(PageId::DarkMode.summary(store))
-                    .opens(PageId::DarkMode),
+                super::interface::link(store, "interface", PageId::Interface),
                 Row::link("sleep", PageId::SleepScreen.title())
                     .value(PageId::SleepScreen.summary(store))
                     .opens(PageId::SleepScreen),
-                Row::link("top_drawer", PageId::TopDrawer.title())
-                    .value(PageId::TopDrawer.summary(store))
-                    .opens(PageId::TopDrawer),
             ]),
         ]
     }
@@ -128,11 +123,10 @@ impl Page for DisplayPage {
                 });
                 return if saved { Action::AutoRotate(on) } else { Action::None };
             }
-            ("dark_mode", RowEvent::Tap) => return Action::Push(PageId::DarkMode.open(cx.theme, cx.screen, &self.env)),
-            ("sleep", RowEvent::Tap) => return Action::Push(PageId::SleepScreen.open(cx.theme, cx.screen, &self.env)),
-            ("top_drawer", RowEvent::Tap) => {
-                return Action::Push(PageId::TopDrawer.open(cx.theme, cx.screen, &self.env));
+            ("interface", RowEvent::Tap) => {
+                return Action::Push(PageId::Interface.open(cx.theme, cx.screen, &self.env));
             }
+            ("sleep", RowEvent::Tap) => return Action::Push(PageId::SleepScreen.open(cx.theme, cx.screen, &self.env)),
             _ => {}
         }
         Action::None

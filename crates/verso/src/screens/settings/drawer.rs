@@ -1,4 +1,4 @@
-//! Settings → Display → Top Drawer: which tiles the drawer shows and in
+//! Settings → Display → Interface → Top Drawer: which tiles the drawer shows and in
 //! what order (`Settings::drawer_tiles`). Shown tiles are numbered in
 //! drawer order with ▲/▼, Settings pinned last; tapping a number turns a
 //! tile off, and tapping a tile under More tiles adds it just before
@@ -158,7 +158,7 @@ fn paginate(lines: &[Line], t: &Theme, room: i32, paged: i32) -> Vec<Range<usize
     pages
 }
 
-/// Settings → Display → Top Drawer.
+/// Settings → Display → Interface → Top Drawer.
 pub(super) struct DrawerScreen {
     top: TopBar,
     store: Store,

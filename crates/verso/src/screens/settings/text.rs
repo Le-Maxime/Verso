@@ -8,7 +8,7 @@ use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, TextRenderer, TextStyle, Weight};
 use crate::platform::KeyAction;
 use crate::screens::downloads::DownloadsScreen;
-use crate::screens::text_sheet::{FontEvent, FontList, MoreFonts, TextEvent, TextSheet};
+use crate::screens::text_sheet::{FirstFont, FontEvent, FontList, MoreFonts, TextEvent, TextSheet};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::Settings;
 use crate::ui::gesture::Gesture;
@@ -70,7 +70,7 @@ impl TextScreen {
         self.fonts_pending = self.env.store.fonts_pending();
         let more = MoreFonts::new(&self.env.store.updates().offers());
         self.font_list = Some(
-            FontList::embedded(t, self.screen, &self.fonts, true, &self.typography.font, more)
+            FontList::embedded(t, self.screen, &self.fonts, FirstFont::Publisher, &self.typography.font, more)
                 .with_loading(self.fonts_pending),
         );
     }

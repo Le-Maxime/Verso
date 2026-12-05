@@ -232,7 +232,8 @@ fn start_screens(
     }])
 }
 
-/// The screens after turning the display, showing what they showed before.
+/// The screens after turning the display or changing the interface font,
+/// showing what they showed before.
 fn relayout_screens(
     name: Option<&str>,
     theme: &ui::theme::Theme,
@@ -240,9 +241,12 @@ fn relayout_screens(
     worker: std::rc::Rc<document::thread::Worker>,
     store: store::Store,
     state: &screens::RelayoutState,
+    kept: Option<screens::books::KeptReader>,
 ) -> Vec<Box<dyn Screen>> {
     match name.unwrap_or("home") {
-        "home" | "library" | "books" | "reader" => screens::books::relayout_stack(state, theme, rect, worker, store),
+        "home" | "library" | "books" | "reader" => {
+            screens::books::relayout_stack(state, theme, rect, worker, store, kept)
+        }
         settings if !state.settings.is_empty() && screens::settings::simulator_stack(settings).is_some() => {
             let env = screens::settings::Env { store, waker: worker.waker(), open_book: None };
             screens::settings::rebuild(&state.settings, theme, rect, &env)
@@ -386,8 +390,8 @@ fn run() -> Result<i32> {
     app.set_orientation(orientation);
     app.set_auto_rotate(auto_rotate);
     app.set_dark(settings.dark_mode);
-    app.set_ui_font(settings.ui_font.as_ref());
     app.set_services(app::Services::device(store.clone(), platform.waker()));
+    app.set_ui_font(settings.ui_font.as_ref());
     // After a rollback, the restored version says why with its first frame.
     if let Some(rollback) = store.updates().rollback() {
         log::info!("showing the rollback note: {:?}", rollback.reason);
@@ -564,7 +568,16 @@ fn run() -> Result<i32> {
             store.set_orientation_shown(orientation);
             let name = opts.screen.as_deref();
             app.relayout(&info, orientation, |theme, rect| {
-                relayout_screens(name, theme, rect, worker.clone(), store.clone(), &state)
+                relayout_screens(name, theme, rect, worker.clone(), store.clone(), &state, None)
+            });
+            continue;
+        }
+        if let Some(state) = app.prepare_rebuild() {
+            log::info!("interface font changed: {state:?}");
+            gestures.reset();
+            let name = opts.screen.as_deref();
+            app.rebuild(|theme, rect, kept| {
+                relayout_screens(name, theme, rect, worker.clone(), store.clone(), &state, kept)
             });
             continue;
         }

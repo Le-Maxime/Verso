@@ -3,8 +3,8 @@
 //!
 //! The app owns the drawer (`App`), drawn above the screen stack and below
 //! its prompts and toasts. It shows the clock, battery, Light and Warmth, and
-//! a grid of up to 8 tiles the reader chooses in Settings → Display → Top
-//! Drawer (`Settings::drawer_tiles`, read each time the drawer opens),
+//! a grid of up to 8 tiles the reader chooses in Settings → Display → Interface →
+//! Top Drawer (`Settings::drawer_tiles`, read each time the drawer opens),
 //! Settings always last. A Bluetooth tile shows
 //! once a reading finds the device has it. The Orientation tile swaps the
 //! grid for the rotation panel (`RotationPicker`) in place, growing the drawer only where the tiles are

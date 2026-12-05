@@ -3,7 +3,8 @@
 //! `TextSheet` is a headerless 2-tab (`Text | Format`) bottom sheet sized to
 //! the active tab and orientation, using Outlined (Round) pills. `FontList`
 //! adds `← Font` (back to `TextSheet`) alongside `×` (close to the book) and
-//! highlights the active font with an outlined pill.
+//! highlights the active font with an outlined pill; as a page (Settings →
+//! Display → Interface → Interface font) it fills the screen under the page's top bar.
 use crate::document::{Alignment, FontFace, Paragraphs, Steps, Typography};
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon};
@@ -625,9 +626,34 @@ impl MoreFonts {
     }
 }
 
+/// The row before the installed fonts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstFont {
+    None,
+    /// "Publisher font": the book's own fonts.
+    Publisher,
+    /// "Inter (default)", for the interface font; chosen as [`INTER`].
+    Inter,
+}
+
+/// The name `FontEvent::Chosen` gives `FirstFont::Inter`'s row.
+pub const INTER: &str = "Inter";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Over the book: `×` and a tap above the sheet close it.
+    Sheet,
+    /// In Settings → Text: no `×`, and a tap above the sheet goes back.
+    Embedded,
+    /// The screen below `top`, under the page's own top bar: no sheet and
+    /// no header.
+    Page { top: i32 },
+}
+
 pub struct FontList {
     sheet: Sheet,
-    embedded: bool,
+    mode: Mode,
+    first: FirstFont,
     loading: bool,
     back_rect: Rect,
     back_press: Press,
@@ -653,11 +679,11 @@ impl FontList {
         t: &Theme,
         screen: Rect,
         fonts: &[FontFace],
-        publisher: bool,
+        first: FirstFont,
         current: &str,
         more: Option<MoreFonts>,
     ) -> Self {
-        Self::build(t, screen, fonts, publisher, current, more, false)
+        Self::build(t, screen, fonts, first, current, more, Mode::Sheet)
     }
 
     /// Embedded in Settings → Reading → Text: no `×` button, and tapping above
@@ -666,11 +692,25 @@ impl FontList {
         t: &Theme,
         screen: Rect,
         fonts: &[FontFace],
-        publisher: bool,
+        first: FirstFont,
         current: &str,
         more: Option<MoreFonts>,
     ) -> Self {
-        Self::build(t, screen, fonts, publisher, current, more, true)
+        Self::build(t, screen, fonts, first, current, more, Mode::Embedded)
+    }
+
+    /// The list alone, from `top` to the bottom of the screen, for a page
+    /// with its own top bar: it never asks to go back or close.
+    pub fn page(
+        t: &Theme,
+        screen: Rect,
+        top: i32,
+        fonts: &[FontFace],
+        first: FirstFont,
+        current: &str,
+        more: Option<MoreFonts>,
+    ) -> Self {
+        Self::build(t, screen, fonts, first, current, more, Mode::Page { top })
     }
 
     /// Notes that `verso-book` is still registering fonts, so an empty list
@@ -680,8 +720,8 @@ impl FontList {
         self
     }
 
-    /// Fonts are still registering and nothing past the Publisher row (the
-    /// first entry, with no file) is listed yet.
+    /// Fonts are still registering and nothing past the first row (the
+    /// Publisher or Inter row, with no file) is listed yet.
     fn waiting(&self) -> bool {
         self.loading && self.fonts.len() <= usize::from(self.fonts.first().is_some_and(|f| f.file.is_none()))
     }
@@ -690,10 +730,10 @@ impl FontList {
         t: &Theme,
         screen: Rect,
         fonts: &[FontFace],
-        publisher: bool,
+        first: FirstFont,
         current: &str,
         more: Option<MoreFonts>,
-        embedded: bool,
+        mode: Mode,
     ) -> Self {
         let wide = screen.w > screen.h;
         let m = t.margin;
@@ -732,17 +772,24 @@ impl FontList {
                     ]
                     .iter()
                     .any(|n| lower.contains(n))
+                    // An installed Inter is the default row already.
+                    && !(first == FirstFont::Inter && f.name.eq_ignore_ascii_case(INTER))
             })
             .cloned()
             .collect();
         fonts.sort_by(|a, b| a.name.cmp(&b.name));
         fonts.dedup_by(|a, b| a.name == b.name);
-        if publisher {
-            fonts.insert(0, FontFace { name: "Publisher font".into(), file: None });
+        match first {
+            FirstFont::None => {}
+            FirstFont::Publisher => fonts.insert(0, FontFace { name: "Publisher font".into(), file: None }),
+            FirstFont::Inter => fonts.insert(0, FontFace { name: INTER.into(), file: None }),
         }
         let mut pager = Pager::new(1);
         pager.place(Rect::new(m, screen.bottom() - t.mm(11.0), screen.w - 2 * m, t.mm(11.0)), t);
-        let area_y = head_y + head_h + head_gap;
+        let area_y = match mode {
+            Mode::Page { top } => top,
+            Mode::Sheet | Mode::Embedded => head_y + head_h + head_gap,
+        };
         let area = Rect::new(0, area_y, screen.w, pager.rect().y - area_y);
         let mut rows: Vec<_> = fonts.iter().map(|_| Row::new("")).collect();
         if more.is_some() {
@@ -757,7 +804,8 @@ impl FontList {
         list.page = pager.page;
         Self {
             sheet,
-            embedded,
+            mode,
+            first,
             loading: false,
             back_rect,
             back_press: Press::default(),
@@ -771,24 +819,9 @@ impl FontList {
         }
     }
     pub fn draw(&mut self, cx: &mut DrawCx) {
-        self.sheet.draw(cx);
         let t = cx.theme;
-        // Header: `← Font` on the left, circular-press `×` on the right.
-        let r = self.back_rect;
-        let back_fg = if self.back_press.is_down() {
-            cx.canvas.fill_rounded_rect(r, t.radius, INK_FILL);
-            cx.hint(r, RefreshMode::Fast);
-            PAPER
-        } else {
-            INK
-        };
-        let icon_rect = Rect::new(r.x, r.y, t.icon, r.h);
-        cx.icon(Icon::ArrowLeft, icon_rect, t.icon, back_fg);
-        let title_x = icon_rect.right() + t.mm(2.0);
-        let title_rect = Rect::new(title_x, r.y, (r.right() - title_x).max(0), r.h);
-        cx.line("Font", t.heading.gray(back_fg), title_rect, HAlign::Left);
-        if !self.embedded {
-            self.close.draw(cx);
+        if !matches!(self.mode, Mode::Page { .. }) {
+            self.draw_header(cx);
         }
 
         if self.waiting() {
@@ -807,7 +840,10 @@ impl FontList {
                 }
                 continue;
             };
+            // Each row in its own font: the Inter row in Inter itself, not
+            // in the interface font that replaces it.
             let family = cx.text.book_family(&f.name, f.file.as_deref());
+            let label = if i == 0 && self.first == FirstFont::Inter { "Inter (default)" } else { f.name.as_str() };
             if self.selected == Some(i) {
                 let row_rect = Rect::new(self.area.x, self.area.y + slot as i32 * t.row, self.area.w, t.row);
                 // Clear the previous row's bottom hairline and this row's hairline so the pill floats cleanly.
@@ -832,13 +868,35 @@ impl FontList {
                 cx.icon(Icon::Check, check_rect, t.icon_small, fg);
                 let text_x = pill.x + pad;
                 let text_rect = Rect::new(text_x, pill.y, (check_rect.x - t.mm(1.5) - text_x).max(0), pill.h);
-                cx.line(&f.name, t.body.family(family).gray(fg), text_rect, HAlign::Left);
+                cx.line(label, t.body.family(family).gray(fg), text_rect, HAlign::Left);
             } else {
                 let gray = if pressed { PAPER } else { INK };
-                cx.line(&f.name, t.body.family(family).gray(gray), self.text_rect(t, slot), HAlign::Left);
+                cx.line(label, t.body.family(family).gray(gray), self.text_rect(t, slot), HAlign::Left);
             }
         }
         self.pager.draw(cx);
+    }
+    /// The sheet with `← Font` on the left and a circular-press `×` on the
+    /// right.
+    fn draw_header(&self, cx: &mut DrawCx) {
+        self.sheet.draw(cx);
+        let t = cx.theme;
+        let r = self.back_rect;
+        let back_fg = if self.back_press.is_down() {
+            cx.canvas.fill_rounded_rect(r, t.radius, INK_FILL);
+            cx.hint(r, RefreshMode::Fast);
+            PAPER
+        } else {
+            INK
+        };
+        let icon_rect = Rect::new(r.x, r.y, t.icon, r.h);
+        cx.icon(Icon::ArrowLeft, icon_rect, t.icon, back_fg);
+        let title_x = icon_rect.right() + t.mm(2.0);
+        let title_rect = Rect::new(title_x, r.y, (r.right() - title_x).max(0), r.h);
+        cx.line("Font", t.heading.gray(back_fg), title_rect, HAlign::Left);
+        if self.mode == Mode::Sheet {
+            self.close.draw(cx);
+        }
     }
     /// The text of the `k`th row on a page, clear of the check or chevron.
     fn text_rect(&self, t: &Theme, k: usize) -> Rect {
@@ -872,14 +930,22 @@ impl FontList {
     }
 
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<FontEvent> {
-        if self.sheet.on_gesture(g) {
-            return Some(if self.embedded { FontEvent::Back } else { FontEvent::Close });
-        }
-        if !self.embedded && self.close.on_gesture(g) {
-            return Some(FontEvent::Close);
-        }
-        if matches!(self.back_press.on_gesture(g, self.back_rect), Some(PressEvent::Tap | PressEvent::LongPressEnd)) {
-            return Some(FontEvent::Back);
+        match self.mode {
+            Mode::Page { .. } => {}
+            Mode::Sheet | Mode::Embedded => {
+                if self.sheet.on_gesture(g) {
+                    return Some(if self.mode == Mode::Embedded { FontEvent::Back } else { FontEvent::Close });
+                }
+                if self.mode == Mode::Sheet && self.close.on_gesture(g) {
+                    return Some(FontEvent::Close);
+                }
+                if matches!(
+                    self.back_press.on_gesture(g, self.back_rect),
+                    Some(PressEvent::Tap | PressEvent::LongPressEnd)
+                ) {
+                    return Some(FontEvent::Back);
+                }
+            }
         }
         if self.waiting() {
             return None;
@@ -910,6 +976,11 @@ impl FontList {
         self.sheet.rect()
     }
 
+    /// The fonts listed, the first row's included.
+    #[cfg(test)]
+    pub(crate) fn names(&self) -> Vec<&str> {
+        self.fonts.iter().map(|f| f.name.as_str()).collect()
+    }
     #[cfg(test)]
     pub(crate) fn row_rect(&self, visible_row: usize) -> Rect {
         self.list.row_rect(visible_row)
@@ -926,7 +997,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
         module("fonts-serif", "Charis, Source Serif 4 and EB Garamond"),
         module("fonts-sans", "Atkinson Hyperlegible"),
     ]);
-    let list = FontList::new(t, screen, &fonts, true, "Font 20", more);
+    let list = FontList::new(t, screen, &fonts, FirstFont::Publisher, "Font 20", more);
     // More fonts… ends the last page, two lines in a row.
     let per = (list.area.h / t.row).max(1) as usize;
     let more = list.text_rect(t, (list.list.rows.len() - 1) % per);
@@ -1036,7 +1107,7 @@ mod tests {
                 );
             }
             let fonts: Vec<_> = (0..12).map(|i| FontFace { name: format!("Font {i:02}"), file: None }).collect();
-            let mut list = FontList::new(&t, screen, &fonts, true, "Font 01", None);
+            let mut list = FontList::new(&t, screen, &fonts, FirstFont::Publisher, "Font 01", None);
             list.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         }
     }
@@ -1219,7 +1290,7 @@ mod tests {
             MoreFonts::new(&[module("fonts-serif", "Charis and EB Garamond"), words, module("fonts-sans", "Atkinson")]);
         let more = more.unwrap();
         assert_eq!((more.faces.join(", "), more.download.as_str()), ("Charis, EB Garamond, Atkinson".into(), "5.1 MB"));
-        let mut list = FontList::new(&t, Rect::new(0, 0, 1272, 1696), &fonts, false, "Font 00", Some(more));
+        let mut list = FontList::new(&t, Rect::new(0, 0, 1272, 1696), &fonts, FirstFont::None, "Font 00", Some(more));
         let pages = list.list.paging().pages();
         list.pager.page = pages - 1;
         list.list.page = pages - 1;
@@ -1238,7 +1309,7 @@ mod tests {
             FontFace { name: "Literata".into(), file: None },
             FontFace { name: "Source Serif 4".into(), file: None },
         ];
-        let mut list = FontList::new(&t, screen, &fonts, false, "Literata", None);
+        let mut list = FontList::new(&t, screen, &fonts, FirstFont::None, "Literata", None);
         let tap_list = |list: &mut FontList, p: Point| {
             list.on_gesture(&Gesture::Down(p));
             list.on_gesture(&Gesture::Tap(p))

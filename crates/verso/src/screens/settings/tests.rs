@@ -61,6 +61,7 @@ fn every_page_fits_every_screen() {
         let colour = store.clone().with_color(crate::gfx::ColorMode::Color32);
         errors.extend(fit(&t, screen, &colour, reading::HighlightsPage::new(colour.clone())));
         errors.extend(fit(&t, screen, &store, display::DisplayPage::new(env.clone())));
+        errors.extend(fit(&t, screen, &store, interface::InterfacePage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, library::LibraryPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, library::HomePage::new(store.clone())));
         errors.extend(fit(&t, screen, &store, library::ProgressBarsPage::new(store.clone())));
@@ -154,9 +155,12 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut reading, "highlights", PageId::Highlights, &t, screen);
     opens(&mut reading, "keyboard", PageId::KeyboardLayouts, &t, screen);
     let mut display = SettingsPage::new(&t, screen, store.clone(), display::DisplayPage::new(env.clone()));
-    opens(&mut display, "dark_mode", PageId::DarkMode, &t, screen);
+    opens(&mut display, "interface", PageId::Interface, &t, screen);
     opens(&mut display, "sleep", PageId::SleepScreen, &t, screen);
-    opens(&mut display, "top_drawer", PageId::TopDrawer, &t, screen);
+    let mut interface = SettingsPage::new(&t, screen, store.clone(), interface::InterfacePage::new(env.clone()));
+    opens(&mut interface, "ui_font", PageId::InterfaceFont, &t, screen);
+    opens(&mut interface, "dark_mode", PageId::DarkMode, &t, screen);
+    opens(&mut interface, "top_drawer", PageId::TopDrawer, &t, screen);
     let mut lookup = SettingsPage::new(&t, screen, store.clone(), lookup::LookupPage::new(env.clone()));
     opens(&mut lookup, "translate", PageId::Translate, &t, screen);
     let mut library = SettingsPage::new(&t, screen, store.clone(), library::LibraryPage::new(env.clone()));
@@ -188,7 +192,10 @@ fn settings_screens_turn_with_the_screen() {
         s.relayout_state(&mut state);
     }
     assert_eq!(state.settings, stack);
-    assert_eq!(simulator_stack("settings/dark-mode"), Some(stack_of(&[PageId::Display, PageId::DarkMode])));
+    assert_eq!(
+        simulator_stack("settings/dark-mode"),
+        Some(stack_of(&[PageId::Display, PageId::Interface, PageId::DarkMode]))
+    );
     assert_eq!(simulator_stack("settings/text"), Some(stack_of(&[PageId::Reading, PageId::Text])));
     assert_eq!(simulator_stack("settings/page-layout"), Some(stack_of(&[PageId::Reading, PageId::PageLayout])));
     assert_eq!(simulator_stack("settings/tap-zones"), Some(stack_of(&[PageId::Reading, PageId::TapZones])));

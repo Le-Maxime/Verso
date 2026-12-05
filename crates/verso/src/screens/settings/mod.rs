@@ -1,6 +1,6 @@
 //! Settings: a list of eight categories (`list`), each a page of its own,
 //! with deeper pages under some (Text, Page layout, Tap zones, Highlights,
-//! Keyboard layouts, Dark mode, Sleep screen, Top Drawer, Translate, Library folders,
+//! Keyboard layouts, Interface, Dark mode, Sleep screen, Top Drawer, Interface font, Translate, Library folders,
 //! Home, Progress bars, Text files). A page is data (`model`): sections of rows rebuilt from
 //! the stored settings on every draw, laid out (`layout`) and shown by
 //! `SettingsPage` (`screen`). Every page is an ordinary screen on the app
@@ -18,6 +18,7 @@ mod display;
 mod drawer;
 mod help;
 mod input_panel;
+mod interface;
 mod layout;
 mod library;
 mod list;
@@ -71,6 +72,8 @@ pub enum PageId {
     TapZones,
     Highlights,
     TextFiles,
+    Interface,
+    InterfaceFont,
 }
 
 impl PageId {
@@ -87,7 +90,7 @@ impl PageId {
     ];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 21] = [
+    pub const ALL: [PageId; 23] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -109,6 +112,8 @@ impl PageId {
         Self::TapZones,
         Self::Highlights,
         Self::TextFiles,
+        Self::Interface,
+        Self::InterfaceFont,
     ];
 
     pub fn title(self) -> &'static str {
@@ -134,6 +139,8 @@ impl PageId {
             Self::TapZones => "Tap zones",
             Self::Highlights => "Highlights",
             Self::TextFiles => "Text files",
+            Self::Interface => "Interface",
+            Self::InterfaceFont => "Interface font",
         }
     }
 
@@ -151,7 +158,7 @@ impl PageId {
     pub fn icon(self) -> Icon {
         match self {
             Self::Reading | Self::KeyboardLayouts | Self::TapZones => Icon::BookOpen,
-            Self::Text => Icon::TextSize,
+            Self::Text | Self::InterfaceFont => Icon::TextSize,
             Self::PageLayout => Icon::Layout,
             Self::Display => Icon::Sun,
             Self::Library | Self::LibraryFolders | Self::ProgressBars | Self::TextFiles => Icon::Folder,
@@ -164,7 +171,7 @@ impl PageId {
             Self::DarkMode => Icon::Moon,
             Self::SleepScreen => Icon::Portrait,
             Self::Translate => Icon::Globe,
-            Self::TopDrawer => Icon::Menu,
+            Self::TopDrawer | Self::Interface => Icon::Menu,
             Self::Highlights => Icon::Highlighter,
         }
     }
@@ -172,7 +179,8 @@ impl PageId {
     /// The page with the link to this one; None for the list's categories.
     pub fn parent(self) -> Option<PageId> {
         match self {
-            Self::DarkMode | Self::SleepScreen | Self::TopDrawer => Some(Self::Display),
+            Self::SleepScreen | Self::Interface => Some(Self::Display),
+            Self::DarkMode | Self::TopDrawer | Self::InterfaceFont => Some(Self::Interface),
             Self::Translate => Some(Self::Lookup),
             Self::LibraryFolders | Self::Home | Self::ProgressBars | Self::TextFiles => Some(Self::Library),
             Self::KeyboardLayouts | Self::Text | Self::PageLayout | Self::TapZones | Self::Highlights => {
@@ -239,6 +247,8 @@ impl PageId {
             Self::TapZones => &["touch", "turn pages", "left-handed", "halves", "bookmark"],
             Self::Highlights => &["underline", "strikethrough"],
             Self::TextFiles => &["txt", "plain text", "readme"],
+            Self::Interface => &["appearance"],
+            Self::InterfaceFont => &["typeface", "ui", "menus", "inter"],
             Self::Reading | Self::Advanced => &[],
         }
     }
@@ -267,6 +277,8 @@ impl PageId {
             Self::TapZones => "tap-zones",
             Self::Highlights => "highlights",
             Self::TextFiles => "text-files",
+            Self::Interface => "interface",
+            Self::InterfaceFont => "interface-font",
         }
     }
 
@@ -297,6 +309,8 @@ impl PageId {
             Self::TapZones => reading::tap_zones_summary(&s),
             Self::Highlights => reading::highlights_summary(&s, reading::colour_screen(store)),
             Self::TextFiles => text_files::summary(&s),
+            Self::Interface => interface::summary(&s),
+            Self::InterfaceFont => interface::font_summary(&s),
         }
     }
 
@@ -339,6 +353,8 @@ impl PageId {
             Self::TapZones => page!(reading::TapZonesPage::new(screen, store)),
             Self::Highlights => page!(reading::HighlightsPage::new(store)),
             Self::TextFiles => page!(text_files::TextFilesPage::new(t, screen, store)),
+            Self::Interface => page!(interface::InterfacePage::new(env.clone())),
+            Self::InterfaceFont => Box::new(interface::InterfaceFontScreen::new(t, screen, env.clone())),
         }
     }
 
@@ -365,7 +381,8 @@ impl PageId {
             Self::TapZones => reading::TapZonesPage::new(screen, store).sections(),
             Self::Highlights => reading::HighlightsPage::new(store).sections(),
             Self::TextFiles => text_files::TextFilesPage::new(t, screen, store).sections(),
-            Self::LibraryFolders | Self::TopDrawer | Self::Text | Self::PageLayout => Vec::new(),
+            Self::Interface => interface::InterfacePage::new(env.clone()).sections(),
+            Self::LibraryFolders | Self::TopDrawer | Self::Text | Self::PageLayout | Self::InterfaceFont => Vec::new(),
         }
     }
 }

@@ -1567,7 +1567,9 @@ impl Books {
     /// A fresh `Books` after the display turned: back to the Library folder
     /// and page `Navigation` saved, or Home, and the open book reopened at
     /// the position its reader saved on the way out.
-    pub fn reopen_after_relayout(&mut self, state: &RelayoutState, t: &Theme) {
+    /// A reader `kept` from before (`Screen::take_reader`, same screen
+    /// size) is adopted as it is when it shows that book: no reopen.
+    pub fn reopen_after_relayout(&mut self, state: &RelayoutState, t: &Theme, kept: Option<KeptReader>) {
         self.generation = self.generation.max(state.book_generation);
         if state.library_open {
             self.home_active = false;
@@ -1576,6 +1578,15 @@ impl Books {
             self.refresh(t);
         }
         let Some(id) = &state.open_book else { return };
+        if let Some(KeptReader { mut reader, path }) = kept.filter(|k| k.reader.book_id() == id) {
+            self.library.pause(true);
+            self.thumbnails.clear();
+            self.generation = self.generation.max(reader.generation());
+            reader.interface_changed();
+            self.reader = Some(reader);
+            self.reader_path = Some(path);
+            return;
+        }
         // A book opened from search or another page isn't displayed now.
         let find = |index: &LibraryIndex| index.books.iter().find(|b| &b.id == id).cloned();
         let book = self
@@ -3111,6 +3122,10 @@ impl Screen for Books {
     fn keeps_canvas(&self) -> bool {
         self.reader.as_ref().is_some_and(Screen::keeps_canvas)
     }
+    fn take_reader(&mut self) -> Option<KeptReader> {
+        let (reader, path) = (self.reader.take()?, self.reader_path.take()?);
+        Some(KeptReader { reader, path })
+    }
     fn relayout_state(&self, state: &mut RelayoutState) {
         state.open_book = self.open_book_id().map(str::to_owned);
         state.library_open = self.is_in_library();
@@ -4001,7 +4016,15 @@ impl Screen for Books {
     }
 }
 
-/// Home or Library and any open book after the display turned, with the
+/// The open book's reader and file, carried through a rebuild at the same
+/// screen size (`Screen::take_reader`).
+pub struct KeptReader {
+    reader: Reader,
+    path: PathBuf,
+}
+
+/// Home or Library and any open book after the display turned (or the
+/// interface font changed, `kept` holding the open book's reader), with the
 /// settings screens (and setup) on top as they were.
 pub fn relayout_stack(
     state: &RelayoutState,
@@ -4009,10 +4032,11 @@ pub fn relayout_stack(
     screen: Rect,
     worker: Rc<Worker>,
     store: Store,
+    kept: Option<KeptReader>,
 ) -> Vec<Box<dyn Screen>> {
     let waker = worker.waker();
     let books = Books::with_store(t, screen, worker, store.clone());
-    relayout_stack_from(books, state, t, store, waker)
+    relayout_stack_from(books, state, t, store, waker, kept)
 }
 /// [`relayout_stack`] with `Books` made by the caller (tests stub its library worker).
 fn relayout_stack_from(
@@ -4021,9 +4045,10 @@ fn relayout_stack_from(
     t: &Theme,
     store: Store,
     waker: crate::platform::Waker,
+    kept: Option<KeptReader>,
 ) -> Vec<Box<dyn Screen>> {
     let screen = books.screen;
-    books.reopen_after_relayout(state, t);
+    books.reopen_after_relayout(state, t, kept);
     // The KOReader import leaves out the book open under Settings.
     let open = books.open_book_id().map(str::to_owned);
     let mut screens: Vec<Box<dyn Screen>> = vec![Box::new(books)];

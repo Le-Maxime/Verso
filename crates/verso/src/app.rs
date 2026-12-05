@@ -109,6 +109,8 @@ pub struct App {
     orientation: Orientation,
     /// A screen asked to turn the display; see `prepare_orientation`.
     orientation_request: Option<Orientation>,
+    /// A saved interface font to apply; see `prepare_rebuild`.
+    ui_font_request: Option<Option<crate::store::UiFont>>,
     /// Auto-rotate's latest turn, waiting while a finger is down or a book
     /// is being laid out.
     turn: Option<Orientation>,
@@ -167,6 +169,7 @@ impl App {
             auto_rotate_request: None,
             orientation: Orientation::Portrait,
             orientation_request: None,
+            ui_font_request: None,
             turn: None,
             relayout_blocked: false,
             services: None,
@@ -189,10 +192,15 @@ impl App {
     }
 
     /// Draws the interface in `font` instead of Inter (`None`); false when
-    /// its file can't be read and Inter stays. Call before screens measure
-    /// text: at startup, before the first frame.
+    /// its file can't be read and Inter stays, which the store notes for
+    /// Settings → Display. Call before screens measure text: at startup
+    /// (after `set_services`), before the first frame, or in `prepare_rebuild`.
     pub fn set_ui_font(&mut self, font: Option<&crate::store::UiFont>) -> bool {
-        self.text.set_ui_font(font.map(|f| (f.name.as_str(), f.file.as_path())))
+        let loaded = self.text.set_ui_font(font.map(|f| (f.name.as_str(), f.file.as_path())));
+        if let Some(services) = &self.services {
+            services.store.set_ui_font_failed(!loaded);
+        }
+        loaded
     }
 
     /// Sets whether the canvas copies out inverted for dark mode.
@@ -278,6 +286,24 @@ impl App {
         }
         (self.orientation_request, self.turn) = (None, None);
         Some((orientation, state))
+    }
+
+    /// Saves the screens and applies a saved interface font (a screen
+    /// returned `Action::UiFont`), with what they showed so `rebuild` can
+    /// build the same in the new font. A failed save leaves it pending like
+    /// `prepare_orientation`.
+    pub fn prepare_rebuild(&mut self) -> Option<RelayoutState> {
+        if self.relayout_blocked || self.ui_font_request.is_none() {
+            return None;
+        }
+        let state = self.relayout_state();
+        if !self.prepare_relayout() {
+            self.relayout_blocked = true;
+            return None;
+        }
+        let font = self.ui_font_request.take()?;
+        self.set_ui_font(font.as_ref());
+        Some(state)
     }
 
     /// A held auto-rotate turn may happen now. The exit prompt and notices
@@ -375,7 +401,29 @@ impl App {
         self.canvas = Canvas::with_mode(info.width, info.height, info.color);
         self.canvas.set_dark(dark);
         self.diff = FrameDiff::new(&self.canvas);
-        self.stack = build(&self.theme, self.canvas.bounds());
+        let stack = build(&self.theme, self.canvas.bounds());
+        self.replace_stack(stack);
+    }
+
+    /// Replaces the screens with ones built at the same size in the new
+    /// interface font (after `prepare_rebuild`). The open book's reader is
+    /// taken from the old screens and handed to `build`, so the book isn't
+    /// laid out again; the rest are dropped first, as in `relayout`.
+    pub fn rebuild(
+        &mut self,
+        build: impl FnOnce(&Theme, Rect, Option<crate::screens::books::KeptReader>) -> Vec<Box<dyn Screen>>,
+    ) {
+        let kept = self.stack.iter_mut().find_map(|s| s.take_reader());
+        self.stack.clear();
+        self.drawer = None;
+        let stack = build(&self.theme, self.canvas.bounds(), kept);
+        self.replace_stack(stack);
+    }
+
+    /// The tail of `relayout` and `rebuild`: the new screens, a fresh USB
+    /// prompt and a full refresh.
+    fn replace_stack(&mut self, stack: Vec<Box<dyn Screen>>) {
+        self.stack = stack;
         assert!(!self.stack.is_empty(), "relayout needs at least one screen");
         if self.usb_prompt.is_some() {
             self.usb_prompt =
@@ -1130,6 +1178,10 @@ impl App {
                 }
             }
             Action::AutoRotate(on) => self.auto_rotate_changed(on),
+            Action::UiFont(font) => {
+                self.relayout_blocked = false;
+                self.ui_font_request = Some(font);
+            }
             Action::OpenTopDrawer => self.open_drawer(),
         }
         self.finish_dark_wait_if_ready();
@@ -1722,6 +1774,37 @@ mod tests {
         assert_eq!(app.stack.len(), 2);
         assert_eq!(app.canvas.bounds(), Rect::new(0, 0, 800, 600));
         assert_eq!(app.frame(), vec![Update { rect: Rect::new(0, 0, 800, 600), mode: RefreshMode::Full }]);
+    }
+
+    #[test]
+    fn an_interface_font_change_saves_and_rebuilds_the_screens_at_the_same_size() {
+        struct Picks(Rc<Cell<usize>>);
+        impl Screen for Picks {
+            fn draw(&mut self, _: &mut DrawCx) {}
+            fn on_gesture(&mut self, g: Gesture, _: &mut EventCx) -> Action {
+                if matches!(g, Gesture::Tap(_)) { Action::UiFont(None) } else { Action::None }
+            }
+            fn on_quit(&mut self) -> anyhow::Result<()> {
+                self.0.set(self.0.get() + 1);
+                Ok(())
+            }
+        }
+        let saves = Rc::new(Cell::new(0));
+        let info =
+            DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        let mut app = App::new(&info, Theme::for_dpi(150), Box::new(Picks(saves.clone())));
+        app.frame();
+        tap(&mut app, crate::geom::Point::new(300, 400));
+        assert_eq!(app.prepare_orientation(), None, "the screen doesn't turn");
+        assert_eq!(app.prepare_rebuild(), Some(RelayoutState::default()));
+        assert!(app.prepare_rebuild().is_none());
+        assert_eq!(saves.get(), 1, "positions are saved before the screens are rebuilt");
+        app.rebuild(|_, rect, kept| {
+            assert_eq!(rect, Rect::new(0, 0, 600, 800));
+            assert!(kept.is_none(), "no book open");
+            vec![Box::new(Picks(saves.clone()))]
+        });
+        assert_eq!(app.frame(), vec![Update { rect: Rect::new(0, 0, 600, 800), mode: RefreshMode::Full }]);
     }
 
     #[test]

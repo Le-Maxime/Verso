@@ -28,7 +28,7 @@ use crate::screens::downloads::ModuleSheet;
 use crate::screens::footnote::{Footnote, FootnoteEvent};
 use crate::screens::page_view::{PageViewEvent, PageViewSheet};
 use crate::screens::reader_menu::{BookKind, MenuEvent, ReaderMenu};
-use crate::screens::text_sheet::{FontEvent, FontList, MoreFonts, TextEvent, TextSheet};
+use crate::screens::text_sheet::{FirstFont, FontEvent, FontList, MoreFonts, TextEvent, TextSheet};
 use crate::screens::update::UpdateScreen;
 use crate::screens::{Action, EventCx, Screen, TopDrawerBook, TopDrawerBookAction};
 use crate::stats::tracker::{Moment, ReadingTracker};
@@ -428,6 +428,15 @@ impl Reader {
     }
     pub fn generation(&self) -> u64 {
         self.cache.generation
+    }
+    /// The interface font changed and this reader was kept through the
+    /// rebuild: its sheets and menus were placed in the old font, so they
+    /// close. The page and its layout stay.
+    pub fn interface_changed(&mut self) {
+        if self.trying_text() {
+            self.close_text();
+        }
+        self.overlay = Overlay::None;
     }
     pub fn receive(&mut self, reply: Reply, cx: &mut EventCx) {
         match reply {
@@ -2495,7 +2504,7 @@ impl Reader {
                             cx.theme,
                             self.screen,
                             &self.fonts,
-                            self.metadata.publisher_fonts,
+                            if self.metadata.publisher_fonts { FirstFont::Publisher } else { FirstFont::None },
                             &self.settings.typography.font,
                             MoreFonts::new(&self.store.updates().offers()),
                         )))

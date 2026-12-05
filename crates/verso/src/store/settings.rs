@@ -100,7 +100,7 @@ pub struct Settings {
     /// Light text on black across the whole app. Toggled from the Top Drawer.
     pub dark_mode: bool,
     /// Page turns between full flashes in dark mode; `None` uses
-    /// `page_flash`. Settings → Display → Dark mode, like the rest below.
+    /// `page_flash`. Settings → Display → Interface → Dark mode, like the rest below.
     pub dark_page_flash: Option<u32>,
     /// Chapter starts flash in dark mode too.
     pub dark_chapter_flash: bool,
@@ -145,7 +145,7 @@ pub struct Settings {
     /// Settings → Reading → Highlights.
     pub highlight: crate::annotations::Mark,
     /// The font that replaces Inter in the interface; `None` is Inter.
-    /// Settings → Display → Interface font.
+    /// Settings → Display → Interface → Interface font.
     pub ui_font: Option<UiFont>,
 }
 

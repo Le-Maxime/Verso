@@ -361,7 +361,7 @@ Reader Menu.
   - **Exit**, back to the Kindle's home screen
   - **Report**, which saves a [problem report](#problem-reports)
 
-Choose and order the tiles in **Settings → Display → Top Drawer**. Tap a tile's
+Choose and order the tiles in **Settings → Display → Interface → Top Drawer**. Tap a tile's
 number to turn it off, ▲ or ▼ to move it, or a tile under **More tiles** to add
 it. **Settings** always stays last. **Reset to default** brings back the tiles
 a new install has.
@@ -788,7 +788,8 @@ tap Back to return to the results.
 
 Two pages are worth a note:
 
-- **Display** has orientation, full page refresh, [Sleep screen](#sleep-screen),
+- **Display** has orientation, full page refresh, [Sleep screen](#sleep-screen)
+  and **Interface**. Interface has the interface font, the
   [Top Drawer](#top-drawer) tiles and **Dark mode**. Text sheets never flash in
   dark mode, which has its own page, with an on/off switch and these settings:
   - **Preset:** *Fewer flashes*, *Balanced* (default) or *Less ghosting*. *Less

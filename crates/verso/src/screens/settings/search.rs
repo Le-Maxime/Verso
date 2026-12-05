@@ -513,8 +513,12 @@ mod tests {
         let index = index(&t, SCREEN, &env(&store));
         let names = |query| find(&index, query).into_iter().map(|i| index[i].name.as_str()).collect::<Vec<_>>();
         assert_eq!(names("night"), ["Dark mode", "Use dark mode"]);
+        // "font" is in Interface font's title, a keyword of Text.
+        assert_eq!(names("font")[..2], ["Interface font", "Text"]);
+        assert_eq!(names("ui")[0], "Interface font");
+        assert_eq!(names("interface")[..2], ["Interface", "Interface font"]);
+        assert!(names("typeface").contains(&"Interface font"));
         for query in [
-            "font",
             "text",
             "weight",
             "line spacing",
@@ -629,7 +633,7 @@ mod tests {
         search.relayout_state(&mut state);
         assert_eq!(state.settings, [SettingsScreen::Search("sleep".into())]);
 
-        for (query, expected) in [("font", ["Reading", "Text"]), ("margins", ["Reading", "Page layout"])] {
+        for (query, expected) in [("hyphenation", ["Reading", "Text"]), ("margins", ["Reading", "Page layout"])] {
             let mut search = SettingsSearch::new(&t, SCREEN, env(&store), query);
             draw(&mut search, &t, SCREEN);
             let row = search.result_rect(0);
