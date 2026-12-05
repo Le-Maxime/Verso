@@ -120,6 +120,7 @@ impl Reader {
     }
     pub fn close(&mut self) -> anyhow::Result<()> {
         self.stop_pending();
+        self.queue_sync(crate::sync::service::Trigger::Close);
         self.save_all_and_dictionary()?;
         // The page buffers go before the book thread trims the heap on Close.
         self.shown = None;

@@ -140,7 +140,6 @@ pub struct Store {
     online: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::online::Service>>>,
     /// Progress sync's `verso-sync` thread, made on first use. It holds a
     /// clone without the service handles (`dictionary_context`).
-    #[allow(dead_code)] // until the reader sends it jobs
     sync: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::sync::service::Service>>>,
     /// Every Wi-Fi switch, made on first use; it holds no `Store`.
     wifi: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::platform::wifi::Keeper>>>,
@@ -749,9 +748,8 @@ impl Store {
         self.online.get_or_init(|| crate::online::Service::new(self.wifi()))
     }
     /// Progress sync. Its thread holds a clone without the service handles.
-    #[allow(dead_code)] // until the reader sends it jobs
     pub fn sync(&self) -> &std::sync::Arc<crate::sync::service::Service> {
-        self.sync.get_or_init(|| crate::sync::service::Service::new(self.dictionary_context()))
+        self.sync.get_or_init(|| crate::sync::service::Service::new(self.dictionary_context(), self.wifi()))
     }
     /// The Wi-Fi keeper, in the mode the settings ask for.
     pub fn wifi(&self) -> std::sync::Arc<crate::platform::wifi::Keeper> {
@@ -769,6 +767,11 @@ impl Store {
                 std::sync::Arc::new(keeper)
             })
             .clone()
+    }
+    /// Syncs through `service` instead of the configured server.
+    #[cfg(test)]
+    pub fn with_sync(self, service: std::sync::Arc<crate::sync::service::Service>) -> Self {
+        Self { sync: std::sync::Arc::new(std::sync::OnceLock::from(service)), ..self }
     }
     /// Looks things up through `service` instead of the internet.
     #[cfg(test)]

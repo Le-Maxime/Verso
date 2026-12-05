@@ -5,15 +5,17 @@ use std::path::Path;
 
 /// A server in memory: one record per key, and every request it saw.
 #[derive(Default)]
-struct Fake {
+pub(crate) struct Fake {
     records: Mutex<std::collections::HashMap<String, Remote>>,
     requests: Mutex<Vec<String>>,
     /// Answers every request while set.
     error: Mutex<Option<SyncError>>,
     clock: Mutex<u64>,
+    /// The request timeout each server was built with.
+    bounds: Mutex<Vec<Option<Duration>>>,
 }
 impl Fake {
-    fn requests(&self) -> Vec<String> {
+    pub(crate) fn requests(&self) -> Vec<String> {
         lock(&self.requests).clone()
     }
     fn answer(&self, what: String) -> Result<(), SyncError> {
@@ -52,17 +54,23 @@ impl Server for Handle {
     }
 }
 
-struct Setup {
+pub(crate) struct Setup {
     _dir: tempfile::TempDir,
-    data: PathBuf,
-    book: Book,
-    fake: Arc<Fake>,
+    pub data: PathBuf,
+    pub book: Book,
+    pub fake: Arc<Fake>,
     config: Arc<Mutex<Config>>,
-    service: Service,
+    pub service: Arc<Service>,
 }
 
-/// A service in `mode` with the device id KINDLE and one book, a.epub.
+/// A service in `mode` with the device id KINDLE and one book, a.epub,
+/// whose requests may always go out.
 fn setup(mode: Mode) -> Setup {
+    setup_with(mode, Box::new(|_, _| Ok(None)))
+}
+
+/// The same, with Wi-Fi's rules in `reach`.
+pub(crate) fn setup_with(mode: Mode, reach: Box<Reach>) -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().to_path_buf();
     let mut state = State::load(&State::path(&data));
@@ -82,23 +90,33 @@ fn setup(mode: Mode) -> Setup {
     let (server, settings) = (fake.clone(), config.clone());
     let hooks = Hooks {
         config: Box::new(move || lock(&settings).clone()),
-        server: Box::new(move |_, device_id| Box::new(Handle(server.clone(), device_id.into()))),
-        reach: Box::new(|_| Ok(None)),
+        server: Box::new(move |_, device_id, bound| {
+            lock(&server.bounds).push(bound);
+            Box::new(Handle(server.clone(), device_id.into()))
+        }),
+        reach,
         seen: Box::new(|_| None),
     };
-    let service = Service::with(State::path(&data), hooks);
+    let service = Arc::new(Service::with(State::path(&data), hooks));
     Setup { _dir: dir, data, book, fake, config, service }
 }
 impl Setup {
     fn push(&self, position: &str) {
+        self.push_for(position, Trigger::Close);
+    }
+    fn push_for(&self, position: &str, trigger: Trigger) {
         let local = Local { position: Position(position.into()), progress: 5000, at: 1 };
-        self.service.send(Job::Push { book: self.book.clone(), local, trigger: Trigger::Close });
+        self.service.send(Job::Push { book: self.book.clone(), local, trigger, battery: None });
         self.service.wait_idle();
     }
-    fn state(&self) -> State {
+    fn pull(&self, trigger: Trigger) {
+        self.service.send(Job::Pull { book: self.book.clone(), generation: 1, trigger, battery: None });
+        self.service.wait_idle();
+    }
+    pub(crate) fn state(&self) -> State {
         State::load(&State::path(&self.data))
     }
-    fn record(&self, device_id: &str, timestamp: u64) {
+    pub(crate) fn record(&self, device_id: &str, timestamp: u64) {
         let remote = Remote {
             position: Some(Position("/body/p[9]".into())),
             percent: Some(0.9),
@@ -128,9 +146,9 @@ fn our_own_record_is_overwritten_and_a_pull_carries_the_generation() {
     let state = t.state();
     assert!(state.pending.is_empty());
     assert_eq!(state.pushed.get("a"), Some(&1000), "the server's timestamp is kept");
-    t.service.send(Job::Pull { book: t.book.clone(), generation: 7, trigger: Trigger::Open });
+    t.service.send(Job::Pull { book: t.book.clone(), generation: 7, trigger: Trigger::Open, battery: None });
     t.service.wait_idle();
-    let [Reply::Pulled { generation: 7, id, remote: Some(remote), pushed: 1000 }] = &t.service.take_replies()[..]
+    let [Reply::Pulled { generation: 7, id, remote: Some(remote), pushed: 1000, .. }] = &t.service.take_replies()[..]
     else {
         panic!("one pull reply for generation 7");
     };
@@ -141,7 +159,7 @@ fn our_own_record_is_overwritten_and_a_pull_carries_the_generation() {
 fn manual_never_sends_by_itself() {
     let t = setup(Mode::Manual);
     t.push("/body/p[1]");
-    t.service.send(Job::Pull { book: t.book.clone(), generation: 1, trigger: Trigger::Open });
+    t.service.send(Job::Pull { book: t.book.clone(), generation: 1, trigger: Trigger::Open, battery: None });
     t.service.send(Job::Flush { trigger: Trigger::Joined });
     t.service.wait_idle();
     assert!(t.fake.requests().is_empty());
@@ -163,7 +181,7 @@ fn a_401_stops_automatic_sync_until_the_login_changes() {
     *lock(&t.fake.error) = None;
     t.push("/body/p[2]");
     t.service.send(Job::Flush { trigger: Trigger::Joined });
-    t.service.send(Job::Pull { book: t.book.clone(), generation: 1, trigger: Trigger::Open });
+    t.service.send(Job::Pull { book: t.book.clone(), generation: 1, trigger: Trigger::Open, battery: None });
     t.service.wait_idle();
     assert_eq!(t.fake.requests().len(), 1, "nothing goes out with the same login");
     assert_eq!(t.state().pending.get("a").map(|l| l.position.0.as_str()), Some("/body/p[2]"), "kept to send");
@@ -191,4 +209,66 @@ fn network_errors_back_off_in_steps_and_retry_after_wins() {
     assert!(!backoff.blocked(now));
     backoff.fail(now, None);
     assert_eq!(backoff.until, Some(now + mins(1)), "a success starts the steps again");
+}
+
+#[test]
+fn an_offline_read_is_pushed_on_the_next_join() {
+    use crate::platform::wifi::{Radio, tests::FakeRadio};
+    let (radio, keeper) = FakeRadio::auto_keeper();
+    let (wifi, link) = (keeper.clone(), radio.clone());
+    let reach =
+        Box::new(move |trigger, battery| reach(&wifi, &|| link.link(), Duration::from_secs(5), trigger, battery));
+    let t = setup_with(Mode::Automatic, reach);
+    t.push_for("/body/p[1]", Trigger::Reading);
+    assert!(t.fake.requests().is_empty() && radio.calls().is_empty(), "reading never turns Wi-Fi on");
+    assert!(t.state().pending.contains_key("a"));
+    // Something else holds Wi-Fi; main.rs sends the flush once it joined.
+    let hold = keeper.hold("a lookup");
+    hold.wait_connected(Duration::from_secs(5)).unwrap();
+    assert!(keeper.take_joined());
+    t.service.send(Job::Flush { trigger: Trigger::Joined });
+    t.service.wait_idle();
+    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]"]);
+    assert!(t.state().pending.is_empty());
+}
+
+#[test]
+fn the_battery_rule_stops_a_hold() {
+    use crate::platform::wifi::{Keeper, Radio, tests::FakeRadio};
+    let at = |percent, charging| Some(Battery { percent, charging });
+    let low = download::MIN_BATTERY - 1;
+    let wait = Duration::from_secs(5);
+    let (radio, keeper) = FakeRadio::auto_keeper();
+    let try_reach = |trigger, battery| reach(&keeper, &|| radio.link(), wait, trigger, battery).map(|h| h.is_some());
+    // Wi-Fi stays off: each of these goes out only over a connection.
+    for (trigger, battery) in
+        [(Trigger::Open, at(low, false)), (Trigger::Reading, at(90, false)), (Trigger::Sleep, None)]
+    {
+        assert_eq!(try_reach(trigger, battery), Err(Offline), "{trigger:?}");
+    }
+    assert!(radio.calls().is_empty() && !keeper.held());
+    assert_eq!(try_reach(Trigger::Open, at(low, true)), Ok(true), "charging, it holds Wi-Fi and waits");
+    assert_eq!(radio.calls(), ["wifi true"]);
+    // With Automatic Wi-Fi off, Wi-Fi is the reader's.
+    let radio = FakeRadio::new(true);
+    let manual = Keeper::new(radio.clone(), false);
+    assert_eq!(reach(&manual, &|| radio.link(), wait, Trigger::Close, None).map(|h| h.is_some()), Err(Offline));
+    assert!(radio.calls().is_empty());
+}
+
+#[test]
+fn sleep_sends_within_its_bound_and_doesnt_back_off() {
+    let t = setup(Mode::Automatic);
+    *lock(&t.fake.error) = Some(SyncError::Network("Wi-Fi went off".into()));
+    t.push_for("/body/p[1]", Trigger::Sleep);
+    let bound = *lock(&t.fake.bounds).last().unwrap();
+    assert!(bound.is_some_and(|b| b <= SLEEP_SEND), "the request gives up in time: {bound:?}");
+    *lock(&t.fake.error) = None;
+    t.pull(Trigger::Wake);
+    assert_eq!(
+        t.fake.requests()[1..],
+        ["GET a.epub", "GET a.epub", "PUT a.epub /body/p[1]"],
+        "the wake pulls, then sends"
+    );
+    assert_eq!(lock(&t.fake.bounds).last(), Some(&None), "and its requests have the usual timeout");
 }

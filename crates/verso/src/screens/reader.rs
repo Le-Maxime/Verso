@@ -3,7 +3,8 @@
 //! Children: `replies` (engine replies and requests), `paging` (turns, jumps,
 //! links), `gesture` (touches), `screen` (`impl Screen`, `draw`), `marks`
 //! (highlights, notes, bookmarks), `menu_sync` (menu and text sheets), `lookup`,
-//! `search`, `koreader` and `lifecycle`; `rg -n '^//!'` lists the rest.
+//! `search`, `koreader`, `server_sync` (progress sync's triggers) and
+//! `lifecycle`; `rg -n '^//!'` lists the rest.
 mod annotations;
 mod bars;
 mod book_language;
@@ -22,6 +23,7 @@ mod replies;
 mod screen;
 mod search;
 mod selection;
+mod server_sync;
 use crate::document::{
     FontFace, Link, Metadata, PageMap, Position, SelectionQuery, TocEntry, Typography,
     pdf::{self, PdfView},
@@ -176,6 +178,8 @@ pub struct Reader {
     mark_fast: bool,
     /// KOReader's newer position for this book, checked on open.
     koreader: koreader::Check,
+    /// Progress sync with a server: what to pull and push for this open.
+    sync: server_sync::State,
     /// The reading status as this reader loaded or last wrote it.
     finished: bool,
     rereading: bool,
@@ -369,6 +373,7 @@ impl Reader {
             image_touch: false,
             mark_fast: false,
             koreader: koreader::Check::default(),
+            sync: server_sync::State::default(),
             finished: false,
             rereading: false,
             did_not_finish: false,
@@ -401,6 +406,7 @@ impl Reader {
             .flatten()
             .map(|path| crate::annotations::worker::KoreaderCheck { path, state: saved.clone() });
         self.koreader = koreader::Check::new(saved, check.is_some());
+        self.start_sync(&book.path, saved);
         self.finished = saved.finished;
         self.rereading = saved.finished && saved.rereading;
         self.did_not_finish = saved.did_not_finish && !saved.finished;

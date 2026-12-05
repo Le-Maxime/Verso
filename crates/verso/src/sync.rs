@@ -128,17 +128,7 @@ pub enum Offer {
 /// the page shown and `page` the remote's page: by its position, else by
 /// its percentage, None with neither.
 pub fn offer(remote: &Remote, ours: &str, seen: Option<&Seen>, pushed: u64, here: usize, page: Option<usize>) -> Offer {
-    // 1. Somewhere to go, from another device.
-    if remote.is_empty() || remote.device_id == ours {
-        return Offer::Nothing;
-    }
-    // 2. Newer than what was offered and what we sent.
-    let seen_at = seen.map_or(0, |s| s.timestamp);
-    if remote.timestamp <= seen_at.max(pushed) {
-        return Offer::Nothing;
-    }
-    // 3. Moved since it was offered. A percentage alone can't say.
-    if remote.position.is_some() && seen.and_then(|s| s.position.as_ref()) == remote.position.as_ref() {
+    if !fresh(remote, ours, seen, pushed) {
         return Offer::Nothing;
     }
     // 4. On another page.
@@ -146,6 +136,28 @@ pub fn offer(remote: &Remote, ours: &str, seen: Option<&Seen>, pushed: u64, here
         Some(page) if page != here => Offer::Show,
         _ => Offer::Record,
     }
+}
+
+/// Rules 1–3 of [`offer`], which need no page: a remote worth locating.
+pub fn fresh(remote: &Remote, ours: &str, seen: Option<&Seen>, pushed: u64) -> bool {
+    // 1. Somewhere to go, from another device.
+    if remote.is_empty() || remote.device_id == ours {
+        return false;
+    }
+    // 2. Newer than what was offered and what we sent.
+    let seen_at = seen.map_or(0, |s| s.timestamp);
+    if remote.timestamp <= seen_at.max(pushed) {
+        return false;
+    }
+    // 3. Moved since it was offered. A percentage alone can't say.
+    !(remote.position.is_some() && seen.and_then(|s| s.position.as_ref()) == remote.position.as_ref())
+}
+
+/// Formats a position syncs for: EPUB's XPointers, and the page of a PDF
+/// or comic (CBZ, CBT).
+pub fn syncable(path: &Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    ["epub", "pdf", "cbz", "cbt"].iter().any(|known| ext.eq_ignore_ascii_case(known))
 }
 
 /// Whether our position may overwrite the server's record: it is empty,

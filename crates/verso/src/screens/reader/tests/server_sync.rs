@@ -1,0 +1,78 @@
+//! Progress sync's triggers: pulls carry the open's generation, and close
+//! and sleep never wait on the network.
+use super::*;
+use crate::sync::Mode;
+use crate::sync::service::tests::{Setup, setup_with};
+use crate::sync::service::{Offline, Reach};
+
+/// A reader for the setup's book, opened with `generation`, in Automatic sync.
+fn sync_reader(t: &Setup, generation: u64) -> Reader {
+    let (worker, _commands) = Worker::recording_stub();
+    let store = Store::at(t.data.clone()).with_sync(t.service.clone());
+    let mut settings = with_bars(false, false);
+    settings.progress_sync.mode = Mode::Automatic;
+    let id = t.book.id.clone();
+    let mut reader = Reader::new(
+        Rect::new(0, 0, 600, 800),
+        Rc::new(worker),
+        store,
+        id,
+        generation,
+        settings,
+        vec![],
+        Position::default(),
+    );
+    reader.start_sync(&t.book.path, &BookState::default());
+    reader
+}
+
+/// Shows page `number` and lets the frame reach the screen.
+fn present(reader: &mut Reader, number: usize) {
+    reader.shown = Some(test_page(reader.bars.opened, number));
+    reader.after_present();
+}
+
+#[test]
+fn a_stale_reply_after_closing_is_dropped() {
+    let t = setup_with(Mode::Automatic, Box::new(|_, _| Ok(None)));
+    t.record("PHONE", 500);
+    let mut first = sync_reader(&t, 1);
+    present(&mut first, 0);
+    t.service.wait_idle();
+    first.close().unwrap();
+    // The book opens again before the first open took its reply.
+    let mut again = sync_reader(&t, 2);
+    again.receive_sync();
+    assert!(again.sync.pulled.is_none(), "the first open's reply is dropped");
+    present(&mut again, 0);
+    t.service.wait_idle();
+    again.receive_sync();
+    assert_eq!(again.sync.pulled.as_ref().map(|(r, _)| r.device_id.as_str()), Some("PHONE"));
+}
+
+#[test]
+fn sleep_and_close_return_without_waiting_on_the_network() {
+    // Wi-Fi never comes: each request waits until the test lets it go.
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    let reach: Box<Reach> = Box::new(move |_, _| {
+        let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(10));
+        Err(Offline)
+    });
+    let t = setup_with(Mode::Automatic, reach);
+    let mut reader = sync_reader(&t, 1);
+    present(&mut reader, 0);
+    let started = Instant::now();
+    present(&mut reader, 1);
+    reader.on_sleep();
+    present(&mut reader, 2);
+    reader.close().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    for _ in 0..3 {
+        release.send(()).unwrap();
+    }
+    t.service.wait_idle();
+    assert!(t.fake.requests().is_empty());
+    let pending = t.state().pending;
+    assert_eq!(pending.get("a").map(|l| l.position.0.as_str()), Some("page-2"), "both queued; the newest kept");
+}

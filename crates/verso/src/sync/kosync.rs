@@ -56,8 +56,13 @@ pub struct Kosync {
 
 impl Kosync {
     pub fn new(config: &Config, device_id: &str) -> Self {
+        Self::bounded(config, device_id, TOTAL)
+    }
+
+    /// Each request gives up after `total` (sleep's short send).
+    pub fn bounded(config: &Config, device_id: &str, total: Duration) -> Self {
         let base = base(config);
-        let client = Client::new(CONNECT, TOTAL, !is_plain_http(&base));
+        let client = Client::new(CONNECT.min(total), total, !is_plain_http(&base));
         Self {
             base,
             client,

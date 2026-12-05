@@ -13,15 +13,22 @@
 //!   A 401 stops automatic sync until the login changes. *Sync now* tries
 //!   regardless of both.
 //! - Whether a request may go out, and whether to hold Wi-Fi for it, is the
-//!   [`Reach`] hook's call, made from the job's [`Trigger`].
+//!   [`Reach`] hook's call, made from the job's [`Trigger`] ([`reach`] on
+//!   the device): in Automatic Wi-Fi mode, opening, waking and closing hold
+//!   Wi-Fi and wait for a network, with the battery charging or at
+//!   [`download::MIN_BATTERY`]; everything else goes out only over Wi-Fi
+//!   that's already connected. A wake's pull also sends what is pending.
+//! - Sleep's send gets [`SLEEP_SEND`] in all, and its network errors don't
+//!   back off: sleep is turning Wi-Fi off, and the wake's pull should go.
 //! - Replies to a pull carry the reader's open generation, so the reader
 //!   drops answers for a book it has since closed.
 //!
 //! The address, username and key never go into the log.
 use super::state::State;
 use super::{Config, Key, Local, Mode, Remote, Seen, Server, SyncError, may_push};
-use crate::platform::Waker;
-use crate::platform::wifi::{self, Hold, Link};
+use crate::platform::wifi::{self, Hold, Keeper, Link};
+use crate::platform::{Battery, Waker};
+use crate::update::download;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
@@ -29,6 +36,8 @@ use std::time::{Duration, Instant};
 
 /// Network errors wait this long before the next try, step by step.
 const BACKOFF: [Duration; 3] = [Duration::from_secs(60), Duration::from_secs(5 * 60), Duration::from_secs(15 * 60)];
+/// How long sleep's send may take, all requests together.
+pub const SLEEP_SEND: Duration = Duration::from_secs(3);
 
 /// Why a job runs. [`Reach`] decides from it whether a request may go out
 /// and whether it may hold Wi-Fi on for it.
@@ -64,11 +73,12 @@ pub struct Book {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Job {
     /// Asks for the open book's record (Automatic only). `generation`
-    /// comes back with the reply.
-    Pull { book: Book, generation: u64, trigger: Trigger },
+    /// comes back with the reply. `battery`: the last reading, for
+    /// whether Wi-Fi may be turned on.
+    Pull { book: Book, generation: u64, trigger: Trigger, battery: Option<Battery> },
     /// Queues a position read here and, in Automatic mode, sends what is
     /// pending.
-    Push { book: Book, local: Local, trigger: Trigger },
+    Push { book: Book, local: Local, trigger: Trigger, battery: Option<Battery> },
     /// Sends what is pending (Automatic only).
     Flush { trigger: Trigger },
     /// Sends what is pending, then asks for the open book's record, in
@@ -79,8 +89,8 @@ pub enum Job {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reply {
     /// The server's record of the open book. `pushed` is our last push's
-    /// timestamp, for [`super::offer`].
-    Pulled { generation: u64, id: String, remote: Option<Remote>, pushed: u64 },
+    /// timestamp and `ours` this device's id, for [`super::offer`].
+    Pulled { generation: u64, id: String, remote: Option<Remote>, pushed: u64, ours: String },
     /// *Sync now* finished.
     Synced(Result<(), SyncError>),
 }
@@ -100,9 +110,10 @@ pub struct Offline;
 
 /// Whether a request may go out for a job, and the Wi-Fi hold to keep
 /// while it runs (Automatic Wi-Fi). Runs on `verso-sync` and may wait.
-pub type Reach = dyn Fn(Trigger) -> Result<Option<Hold>, Offline> + Send;
-/// Builds the server for a configuration and this device's id.
-pub(crate) type MakeServer = dyn Fn(&Config, &str) -> Box<dyn Server> + Send;
+pub type Reach = dyn Fn(Trigger, Option<Battery>) -> Result<Option<Hold>, Offline> + Send;
+/// Builds the server for a configuration and this device's id; each
+/// request gives up after the duration (None: the adapter's own).
+pub(crate) type MakeServer = dyn Fn(&Config, &str, Option<Duration>) -> Box<dyn Server> + Send;
 /// A book's `sync_seen` by id.
 pub(crate) type ReadSeen = dyn Fn(&str) -> Option<Seen> + Send;
 
@@ -145,21 +156,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Service {
     /// The service for the device. `store` is a clone without the service
     /// handles, so the thread holds no cycle back to it.
-    pub fn new(store: crate::store::Store) -> Arc<Self> {
+    pub fn new(store: crate::store::Store, wifi: Arc<Keeper>) -> Arc<Self> {
         let path = State::path(&store.root());
         let books = store.clone();
         let hooks = Hooks {
             config: Box::new(move || store.settings().progress_sync),
-            server: Box::new(|config, device_id| Box::new(super::kosync::Kosync::new(config, device_id))),
-            // Only if connected; part of Wi-Fi's rules are still to come.
-            reach: Box::new(|_| match wifi::link() {
-                Ok(Link::Connected) => Ok(None),
-                Ok(_) => Err(Offline),
-                Err(e) => {
-                    log::warn!("sync: reading Wi-Fi state: {e:#}");
-                    Err(Offline)
-                }
+            server: Box::new(|config, device_id, total| {
+                Box::new(match total {
+                    Some(total) => super::kosync::Kosync::bounded(config, device_id, total),
+                    None => super::kosync::Kosync::new(config, device_id),
+                })
             }),
+            reach: Box::new(move |trigger, battery| reach(&wifi, &wifi::link, wifi::CONNECT_WAIT, trigger, battery)),
             seen: Box::new(move |id| books.book(id).sync_seen),
         };
         Arc::new(Self::with(path, hooks))
@@ -176,6 +184,7 @@ impl Service {
                 state,
                 hooks,
                 server: None,
+                deadline: None,
                 backoff: Backoff::default(),
                 stopped: None,
                 shared: thread_shared,
@@ -203,6 +212,16 @@ impl Service {
         lock(&self.shared).waker = Some(waker);
     }
 
+    /// The pull replies, oldest first; *Sync now*'s stay for Settings.
+    pub fn take_pulls(&self) -> Vec<Reply> {
+        let mut shared = lock(&self.shared);
+        let (pulls, rest) =
+            std::mem::take(&mut shared.replies).into_iter().partition(|r| matches!(r, Reply::Pulled { .. }));
+        shared.replies = rest;
+        pulls.into()
+    }
+
+    #[cfg(test)]
     pub fn take_replies(&self) -> Vec<Reply> {
         lock(&self.shared).replies.drain(..).collect()
     }
@@ -219,6 +238,45 @@ impl Service {
             let _ = jobs.send(Message::Ping(tx));
         }
         let _ = rx.recv_timeout(Duration::from_secs(10));
+    }
+}
+
+/// Whether a job may reach the server now, and the Wi-Fi hold to keep while
+/// it runs. In Automatic Wi-Fi mode, opening, waking and closing hold Wi-Fi
+/// and wait up to `wait` for a network, with the battery charging or at
+/// [`download::MIN_BATTERY`] (unknown counts as enough), as the update
+/// check does; *Sync now* holds it whatever the battery, as a lookup does.
+/// Otherwise Wi-Fi must be connected already. Waits, so `verso-sync` only.
+pub(crate) fn reach(
+    keeper: &Keeper,
+    link: &dyn Fn() -> anyhow::Result<Link>,
+    wait: Duration,
+    trigger: Trigger,
+    battery: Option<Battery>,
+) -> Result<Option<Hold>, Offline> {
+    let charged = battery.is_none_or(|b| b.charging || b.percent >= download::MIN_BATTERY);
+    let holds = match trigger {
+        Trigger::Open | Trigger::Wake | Trigger::Close => charged,
+        Trigger::SyncNow => true,
+        Trigger::Sleep | Trigger::Reading | Trigger::Joined | Trigger::Retry => false,
+    };
+    if holds && keeper.auto() {
+        let hold = keeper.hold("progress sync");
+        return match hold.wait_connected(wait) {
+            Ok(()) => Ok(Some(hold)),
+            Err(e) => {
+                log::info!("sync: no Wi-Fi ({e:?})");
+                Err(Offline)
+            }
+        };
+    }
+    match link() {
+        Ok(Link::Connected) => Ok(None),
+        Ok(_) => Err(Offline),
+        Err(e) => {
+            log::warn!("sync: reading Wi-Fi state: {e:#}");
+            Err(Offline)
+        }
     }
 }
 
@@ -265,8 +323,10 @@ struct Worker {
     path: PathBuf,
     state: State,
     hooks: Hooks,
-    /// Built for this configuration.
-    server: Option<(Config, Box<dyn Server>)>,
+    /// Built for this login and request timeout.
+    server: Option<(Config, Option<Duration>, Box<dyn Server>)>,
+    /// Sleep's send: requests stop at this moment.
+    deadline: Option<Instant>,
     backoff: Backoff,
     /// The login a 401 answered.
     stopped: Option<Config>,
@@ -308,31 +368,36 @@ impl Worker {
             return;
         }
         match job {
-            Job::Pull { book, generation, trigger } => {
+            Job::Pull { book, generation, trigger, battery } => {
                 if !self.automatic(&config) || self.backoff.blocked(Instant::now()) {
                     return;
                 }
-                let Ok(_hold) = (self.hooks.reach)(trigger) else { return };
-                let _ = self.pull(&config, &book, generation);
+                let Ok(_hold) = (self.hooks.reach)(trigger, battery) else { return };
+                // A wake sends what was read since, under the same hold.
+                if self.pull(&config, &book, generation).is_ok() && trigger == Trigger::Wake {
+                    let _ = self.flush(&config, Some(&book));
+                }
             }
-            Job::Push { book, local, trigger } => {
+            Job::Push { book, local, trigger, battery } => {
                 if !self.queue(&config, &book, local) {
                     return;
                 }
                 if self.automatic(&config) && !self.backoff.blocked(Instant::now()) {
-                    let Ok(_hold) = (self.hooks.reach)(trigger) else { return };
+                    let Ok(_hold) = (self.hooks.reach)(trigger, battery) else { return };
+                    self.deadline = (trigger == Trigger::Sleep).then(|| Instant::now() + SLEEP_SEND);
                     let _ = self.flush(&config, Some(&book));
+                    self.deadline = None;
                 }
             }
             Job::Flush { trigger } => {
                 if self.state.pending.is_empty() || !self.automatic(&config) || self.backoff.blocked(Instant::now()) {
                     return;
                 }
-                let Ok(_hold) = (self.hooks.reach)(trigger) else { return };
+                let Ok(_hold) = (self.hooks.reach)(trigger, None) else { return };
                 let _ = self.flush(&config, None);
             }
             Job::SyncNow { open } => {
-                let result = match (self.hooks.reach)(Trigger::SyncNow) {
+                let result = match (self.hooks.reach)(Trigger::SyncNow, None) {
                     Err(Offline) => Err(SyncError::Network("no Wi-Fi connection".into())),
                     Ok(_hold) => self.flush(&config, open.as_ref().map(|(book, _)| book)).and_then(|()| match &open {
                         Some((book, generation)) => self.pull(&config, book, *generation),
@@ -349,13 +414,24 @@ impl Worker {
         config.mode == Mode::Automatic && self.stopped.as_ref() != Some(&login(config))
     }
 
+    /// The server for this login. During sleep's send, its requests give up
+    /// at the deadline, so it's built again for each one.
     fn server(&mut self, config: &Config) -> &dyn Server {
         let login = login(config);
-        if self.server.as_ref().is_none_or(|(built, _)| *built != login) {
-            let server = (self.hooks.server)(config, &self.state.device_id);
-            self.server = Some((login, server));
+        let total = self.deadline.map(|d| d.saturating_duration_since(Instant::now()));
+        if self.server.as_ref().is_none_or(|(built, bound, _)| *built != login || *bound != total) {
+            let server = (self.hooks.server)(config, &self.state.device_id, total);
+            self.server = Some((login, total, server));
         }
-        self.server.as_ref().map(|(_, server)| server.as_ref()).expect("just built")
+        self.server.as_ref().map(|(_, _, server)| server.as_ref()).expect("just built")
+    }
+
+    /// Whether a request may start: always, except past sleep's deadline.
+    fn in_time(&self) -> Result<(), SyncError> {
+        match self.deadline {
+            Some(deadline) if Instant::now() >= deadline => Err(SyncError::Network("out of time before sleep".into())),
+            _ => Ok(()),
+        }
     }
 
     /// The book's key, computed from the file when its stamp changed.
@@ -370,7 +446,7 @@ impl Worker {
             }
         };
         self.server(config);
-        let server = &self.server.as_ref().expect("just built").1;
+        let server = &self.server.as_ref().expect("just built").2;
         let mut computed = false;
         let key = self.state.key(&book.id, &stamp, || {
             computed = true;
@@ -426,10 +502,11 @@ impl Worker {
         let Some(local) = self.state.pending.get(id).cloned() else { return Ok(()) };
         let device_id = self.state.device_id.clone();
         let pushed = self.state.pushed.get(id).copied().unwrap_or(0);
-        let server = self.server(config);
-        let remote = server.pull(key)?;
+        self.in_time()?;
+        let remote = self.server(config).pull(key)?;
         if may_push(remote.as_ref(), &device_id, seen, pushed) {
-            let timestamp = server.push(key, &local)?;
+            self.in_time()?;
+            let timestamp = self.server(config).push(key, &local)?;
             log::info!("sync: sent book {id}");
             self.state.pushed.insert(id.to_owned(), timestamp);
         } else {
@@ -442,11 +519,12 @@ impl Worker {
 
     fn pull(&mut self, config: &Config, book: &Book, generation: u64) -> Result<(), SyncError> {
         let Some(key) = self.key(config, book) else { return Ok(()) };
-        let result = self.server(config).pull(&key);
+        let result = self.in_time().and_then(|()| self.server(config).pull(&key));
         self.outcome(config, result.as_ref().map(|_| ()).map_err(Clone::clone));
         let remote = result?;
         let pushed = self.state.pushed.get(&book.id).copied().unwrap_or(0);
-        self.reply(Reply::Pulled { generation, id: book.id.clone(), remote, pushed });
+        let ours = self.state.device_id.clone();
+        self.reply(Reply::Pulled { generation, id: book.id.clone(), remote, pushed, ours });
         Ok(())
     }
 
@@ -461,6 +539,9 @@ impl Worker {
             Err(SyncError::Unauthorized) => {
                 log::warn!("sync: wrong username or password; automatic sync stops until the login changes");
                 self.stopped = Some(login(config));
+            }
+            Err(e @ SyncError::Network(_)) if self.deadline.is_some() => {
+                log::info!("sync: before sleep: {}", loggable(e));
             }
             Err(SyncError::TooManyRequests { retry_after }) => {
                 log::info!("sync: the server is busy");
@@ -494,4 +575,4 @@ impl Worker {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

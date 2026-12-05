@@ -40,7 +40,7 @@ mod report;
 mod screens;
 mod stats;
 mod store;
-#[allow(dead_code)] // the reader wiring and screens that use it are still to come
+#[allow(dead_code)] // the offer card and the Settings page (Sync now, Test connection) are still to come
 mod sync;
 mod transfer;
 mod ui;
@@ -739,9 +739,15 @@ fn run() -> Result<i32> {
         app.finish_batch();
         app.on_tick(now);
         // Wi-Fi joined a network for something else (Automatic mode): a due
-        // update check runs over it.
-        if store.wifi().take_joined() && store.settings().check_updates {
-            store.updates().check_on_connect(&platform.waker());
+        // update check runs over it, and progress sync sends what is pending.
+        if store.wifi().take_joined() {
+            let settings = store.settings();
+            if settings.check_updates {
+                store.updates().check_on_connect(&platform.waker());
+            }
+            if settings.progress_sync.mode != sync::Mode::Off {
+                store.sync().send(sync::service::Job::Flush { trigger: sync::service::Trigger::Joined });
+            }
         }
     }
 

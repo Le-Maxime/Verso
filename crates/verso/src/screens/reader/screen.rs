@@ -450,6 +450,7 @@ impl Screen for Reader {
             self.koreader_checked(result);
         }
         self.receive_language();
+        self.receive_sync();
         let had_error = self.save_error.is_some();
         for result in self.persistence.drain() {
             self.save_error = result.err().map(|e| format!("{e:#}"));
@@ -507,6 +508,7 @@ impl Screen for Reader {
         }
         self.save();
         self.track_reading(Moment::now());
+        self.sync_presented(Instant::now());
     }
     fn set_covered(&mut self, covered: bool) {
         self.covered = covered;
@@ -524,6 +526,7 @@ impl Screen for Reader {
         if let Err(e) = self.save_all() {
             log::error!("saving before sleep: {e:#}");
         }
+        self.queue_sync(crate::sync::service::Trigger::Sleep);
         // Sleep interrupts reading; after wake the bars show the new time.
         self.bars.sampler.reset();
         self.bars.live_due = true;
@@ -532,6 +535,9 @@ impl Screen for Reader {
         if !matches!(&self.overlay, Overlay::Highlights(view) if view.editing_note()) {
             self.overlay = Overlay::None;
         }
+    }
+    fn on_wake(&mut self, _now: Instant) {
+        self.sync_on_wake();
     }
     fn on_quit(&mut self) -> anyhow::Result<()> {
         self.stop_pending();
