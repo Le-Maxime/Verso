@@ -134,6 +134,11 @@ impl Reader {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn woke_for_sync(&self) -> bool {
+        self.sync.woke
+    }
+
     /// Takes the pull replies: a new position for this open is offered,
     /// the rest (an earlier open's, one already dealt with) dropped.
     pub(super) fn receive_sync(&mut self, cx: &mut EventCx) {

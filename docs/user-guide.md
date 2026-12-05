@@ -771,8 +771,8 @@ Settings or as a Top Drawer tile, does both a send and a check.
 
 When another device read further, Verso shows the same card KOReader's own
 progress check uses: *"Phone: p. 214 · 62% · 2 hours ago"*, with **Stay here**
-and **Go there**. An answer that arrives after you've turned the page shows as
-a small pill over the page instead, which goes away on the next turn. Verso
+and **Go there**. An answer that arrives after you've turned the page, or after
+the Kindle wakes, shows as a small pill over the page instead, which goes away on the next turn. Verso
 never jumps on its own: **Go there** is the only thing that moves you, and it
 leaves a way back.
 

@@ -739,6 +739,10 @@ impl Screen for Books {
         }
         // A new day or week since the card was drawn.
         self.reload_stats_card();
+        // The open book asks the server for its position after a wake.
+        if let Some(r) = &mut self.reader {
+            r.on_wake(now);
+        }
     }
     fn set_dark(&mut self, dark: bool, cx: &mut EventCx) {
         self.worker.set_dark(dark);
