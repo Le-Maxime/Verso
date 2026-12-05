@@ -6,7 +6,8 @@
 //! `FlashFence` trigger and grayscale flag decision without needing ARM
 //! hardware or FBInk bindings.
 
-use crate::platform::RefreshMode;
+use crate::geom::Rect;
+use crate::platform::{Orientation, RefreshMode, Update};
 
 /// Panel capabilities reported by FBInk at startup.
 #[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]
@@ -312,10 +313,155 @@ pub fn plan_refresh(
     RefreshPlan { waveform, is_flashing, mark_flash_fence }
 }
 
+/// Which way a page turn goes, for its animation (`EventCx::swipe`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnDirection {
+    Forward,
+    Back,
+}
+
+/// The way a swipe sweeps across the panel (`MTK_SWIPE_DIR_*`), in panel
+/// coordinates.
+#[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwipeDir {
+    Down,
+    Up,
+    Left,
+    Right,
+}
+
+/// The panel swipe for a turn shown in `orientation`: a forward turn's new
+/// page enters from the reader's right and sweeps to their left, a back
+/// turn's the other way. Verso turns frames in software, so the panel's
+/// directions turn with the orientation (see `Orientation`'s pixel maps).
+#[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]
+pub fn panel_swipe(dir: TurnDirection, orientation: Orientation) -> SwipeDir {
+    let (forward, back) = match orientation {
+        Orientation::Portrait => (SwipeDir::Left, SwipeDir::Right),
+        // Canvas x runs up the panel.
+        Orientation::Landscape => (SwipeDir::Down, SwipeDir::Up),
+        Orientation::PortraitFlipped => (SwipeDir::Right, SwipeDir::Left),
+        // Canvas x runs down the panel.
+        Orientation::LandscapeFlipped => (SwipeDir::Up, SwipeDir::Down),
+    };
+    match dir {
+        TurnDirection::Forward => forward,
+        TurnDirection::Back => back,
+    }
+}
+
+/// The page turn animation's state in `Display`: the swipe the next
+/// `present` plays, and the direction last given to the panel, which is
+/// global state set only when it changes.
+#[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]
+#[derive(Debug, Default)]
+pub struct Swipe {
+    next: Option<TurnDirection>,
+    set: Option<SwipeDir>,
+    /// Setting the direction failed: no animation for the session.
+    off: bool,
+}
+
+/// What one `present` animates.
+#[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SwipePlan {
+    /// The index of the update that swipes.
+    pub update: usize,
+    pub dir: SwipeDir,
+    /// The panel has another direction set: set this one first.
+    pub set_first: bool,
+}
+
+#[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]
+impl Swipe {
+    /// The swipe for the next `present` (`Platform::set_next_swipe`).
+    pub fn request(&mut self, swipe: Option<TurnDirection>) {
+        self.next = swipe;
+    }
+    /// Plans one `present` of `updates`, spending the request. Only the
+    /// full-screen `Page` update of a light frame swipes: an animated
+    /// refresh drops the eclipse waveforms dark frames need.
+    pub fn plan(
+        &mut self,
+        updates: &[Update],
+        bounds: Rect,
+        dark: bool,
+        orientation: Orientation,
+    ) -> Option<SwipePlan> {
+        let turn = self.next.take()?;
+        if self.off || dark {
+            return None;
+        }
+        let update =
+            updates.iter().position(|u| u.mode == RefreshMode::Page && u.rect.intersect(&bounds) == Some(bounds))?;
+        let dir = panel_swipe(turn, orientation);
+        Some(SwipePlan { update, dir, set_first: self.set != Some(dir) })
+    }
+    /// The panel took `dir`.
+    pub fn set(&mut self, dir: SwipeDir) {
+        self.set = Some(dir);
+    }
+    /// The panel refused a direction: the animation is off for the session.
+    pub fn failed(&mut self) {
+        self.off = true;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use DarkRendering::{DriverNight, Eclipse, Light};
+
+    #[test]
+    fn panel_swipe_turns_with_the_orientation() {
+        use Orientation::*;
+        use SwipeDir::{Down, Left, Right, Up};
+        for (orientation, forward, back) in [
+            (Portrait, Left, Right),
+            (Landscape, Down, Up),
+            (PortraitFlipped, Right, Left),
+            (LandscapeFlipped, Up, Down),
+        ] {
+            assert_eq!(panel_swipe(TurnDirection::Forward, orientation), forward, "{orientation:?}");
+            assert_eq!(panel_swipe(TurnDirection::Back, orientation), back, "{orientation:?}");
+        }
+    }
+
+    /// One `present` only, only its full-screen `Page` update of a light
+    /// frame, the direction set only when it changes, and never again after
+    /// the panel refused one.
+    #[test]
+    fn a_swipe_plays_once_on_the_full_screen_page_update_of_a_light_frame() {
+        let screen = Rect::new(0, 0, 600, 800);
+        let page = Update { rect: screen, mode: RefreshMode::Page };
+        let bar = Update { rect: Rect::new(0, 760, 600, 40), mode: RefreshMode::Ui };
+        let (portrait, forward) = (Orientation::Portrait, Some(TurnDirection::Forward));
+        let mut swipe = Swipe::default();
+        assert_eq!(swipe.plan(&[page], screen, false, portrait), None, "not asked");
+        swipe.request(forward);
+        let plan = swipe.plan(&[bar, page], screen, false, portrait);
+        assert_eq!(plan, Some(SwipePlan { update: 1, dir: SwipeDir::Left, set_first: true }));
+        swipe.set(SwipeDir::Left);
+        assert_eq!(swipe.plan(&[page], screen, false, portrait), None, "spent by the present that asked");
+        swipe.request(forward);
+        assert_eq!(swipe.plan(&[page], screen, false, portrait).map(|p| p.set_first), Some(false), "already set");
+        let half = Update { rect: Rect::new(0, 0, 600, 400), ..page };
+        for (updates, dark) in [
+            (vec![Update { mode: RefreshMode::Full, ..page }], false),
+            (vec![Update { mode: RefreshMode::Clean, ..page }], false),
+            (vec![half, bar], false),
+            (vec![page], true),
+        ] {
+            swipe.request(forward);
+            assert_eq!(swipe.plan(&updates, screen, dark, portrait), None, "{updates:?} dark={dark}");
+            assert_eq!(swipe.plan(&[page], screen, false, portrait), None, "not carried to the next present");
+        }
+        swipe.failed();
+        swipe.request(forward);
+        assert_eq!(swipe.plan(&[page], screen, false, portrait), None, "off for the session");
+    }
 
     const ALL_MODES: [RefreshMode; 5] =
         [RefreshMode::Fast, RefreshMode::Ui, RefreshMode::Page, RefreshMode::Clean, RefreshMode::Full];

@@ -172,6 +172,7 @@ impl Reader {
         self.settings.tap_zones = saved.tap_zones;
         self.settings.bookmark_corner = saved.bookmark_corner;
         self.settings.developer = saved.developer;
+        self.settings.page_animation = saved.page_animation;
         if !self.settings_save_pending {
             let mut needs_relayout = false;
             let mut contrast_only = false;

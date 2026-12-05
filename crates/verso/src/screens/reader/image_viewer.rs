@@ -229,6 +229,7 @@ mod tests {
             toast: &mut None,
             forced: &mut forced,
             needs_redraw: &mut redraw,
+            swipe: &mut None,
         };
         for g in gestures {
             closed |= v.on_gesture(g, &mut cx);

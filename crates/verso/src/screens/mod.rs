@@ -37,7 +37,7 @@ use std::time::Instant;
 
 use crate::geom::Rect;
 use crate::gfx::Icon;
-use crate::platform::{Battery, DarkRefresh, KeyAction, Orientation, RefreshMode, TextInput, Update};
+use crate::platform::{Battery, DarkRefresh, KeyAction, Orientation, RefreshMode, TextInput, TurnDirection, Update};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
@@ -303,6 +303,8 @@ pub struct EventCx<'a> {
     pub(crate) toast: &'a mut Option<Toast>,
     pub(crate) forced: &'a mut Vec<Update>,
     pub(crate) needs_redraw: &'a mut bool,
+    /// The page turn animation the next frame asks for (`EventCx::swipe`).
+    pub(crate) swipe: &'a mut Option<TurnDirection>,
 }
 
 impl EventCx<'_> {
@@ -322,5 +324,12 @@ impl EventCx<'_> {
     pub fn refresh(&mut self, rect: Rect, mode: RefreshMode) {
         self.forced.push(Update { rect, mode });
         self.redraw();
+    }
+
+    /// Asks the display to swipe the next frame's full-screen `Page`
+    /// refresh in as a page turn going `dir` (`Platform::set_next_swipe`).
+    /// The display decides whether it can.
+    pub fn swipe(&mut self, dir: TurnDirection) {
+        *self.swipe = Some(dir);
     }
 }

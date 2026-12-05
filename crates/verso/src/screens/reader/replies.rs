@@ -390,7 +390,16 @@ impl Reader {
             Some(RefreshMode::Ui)
         } else if self.turn_pending {
             self.turned = true;
-            Some(self.refresh.turn(page.images, chapter_start, cx.dark, cx.now))
+            let mode = self.refresh.turn(page.images, chapter_start, cx.dark, cx.now);
+            // Only a plain turn: flashes stay as they are.
+            if mode == RefreshMode::Page
+                && self.settings.page_animation
+                && self.store.has_page_animation()
+                && let Some(dir) = self.turn_direction
+            {
+                cx.swipe(dir);
+            }
+            Some(mode)
         } else {
             Some(RefreshMode::Ui)
         };

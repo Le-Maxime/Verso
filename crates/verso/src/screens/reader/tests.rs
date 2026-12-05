@@ -73,6 +73,7 @@ fn test_cx(theme: &Theme, f: impl FnOnce(&mut EventCx)) {
         toast: &mut None,
         forced: &mut vec![],
         needs_redraw: &mut false,
+        swipe: &mut None,
         battery: None,
         dark: false,
     });
@@ -93,6 +94,7 @@ fn at(now: Instant, theme: &Theme, f: impl FnOnce(&mut EventCx)) {
         toast: &mut None,
         forced: &mut vec![],
         needs_redraw: &mut false,
+        swipe: &mut None,
         battery: None,
         dark: false,
     });
@@ -136,6 +138,7 @@ fn refreshes(theme: &Theme, f: impl FnOnce(&mut EventCx)) -> (Vec<crate::platfor
         toast: &mut None,
         forced: &mut forced,
         needs_redraw: &mut redraw,
+        swipe: &mut None,
         battery: None,
         dark: false,
     });

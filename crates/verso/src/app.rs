@@ -14,7 +14,7 @@ use crate::geom::Rect;
 use crate::gfx::{Canvas, HAlign, IconRenderer, TextRenderer};
 use crate::platform::{
     Battery, DarkRefresh, DeviceInfo, Frontlight, KeyAction, LightRange, Orientation, RefreshMode, SleepRefusal,
-    TextInput, Update,
+    TextInput, TurnDirection, Update,
 };
 use crate::screens::prompts::{ExitChoice, ExitPrompt};
 use crate::screens::top_drawer::{DrawerWorker, TopDrawer};
@@ -102,6 +102,9 @@ pub struct App {
     wake_cleanup: Option<Instant>,
     dark_pending: Option<(bool, Instant)>,
     dark_refresh_request: Option<DarkRefresh>,
+    /// The page turn animation a screen asked for (`EventCx::swipe`), for
+    /// the platform before the next `present`.
+    swipe: Option<TurnDirection>,
     /// Auto-rotate is on (and the device has the sensor).
     auto_rotate: bool,
     /// Auto-rotate switched, for the platform.
@@ -165,6 +168,7 @@ impl App {
             wake_cleanup: None,
             dark_pending: None,
             dark_refresh_request: None,
+            swipe: None,
             auto_rotate: false,
             auto_rotate_request: None,
             orientation: Orientation::Portrait,
@@ -230,6 +234,7 @@ impl App {
             toast: &mut self.toast,
             forced: &mut self.forced,
             needs_redraw: &mut self.needs_redraw,
+            swipe: &mut self.swipe,
             dark,
         };
         for screen in &mut self.stack {
@@ -922,6 +927,12 @@ impl App {
         self.dark_refresh_request.take()
     }
 
+    /// The page turn animation for the frame just made; taken every frame,
+    /// so it never outlives it.
+    pub fn take_swipe(&mut self) -> Option<TurnDirection> {
+        self.swipe.take()
+    }
+
     pub fn auto_rotate_request(&mut self) -> Option<bool> {
         self.auto_rotate_request.take()
     }
@@ -1132,6 +1143,7 @@ impl App {
             toast: &mut self.toast,
             forced: &mut self.forced,
             needs_redraw: &mut self.needs_redraw,
+            swipe: &mut self.swipe,
             dark,
         };
         let action = f(screen.as_mut(), &mut cx);

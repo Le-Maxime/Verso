@@ -173,6 +173,7 @@ pub fn model(profile: Option<&Profile>, id: u16, fbink_name: &str) -> DeviceMode
             key: p.model.to_owned(),
             light_range: p.range,
             page_buttons: p.page_buttons.is_some(),
+            page_animation: p.epdc == Epdc::Mtk,
             ..DeviceModel::default()
         },
         None => {
@@ -268,6 +269,7 @@ mod tests {
         assert!(!model(lookup(0xF9D), 0xF9D, "Scribe 2").untested);
         let pw6 = model(lookup(0xC89), 0xC89, "PaperWhite 6");
         assert!(!pw6.untested);
+        assert!(pw6.page_animation && !model(lookup(0x434), 0x434, "Oasis 3").page_animation, "MediaTek only");
         assert_eq!(pw6.light_range, LightRange { brightness: 24, warmth: 24 });
         let basic = model(lookup(0x84D), 0x84D, "Basic 4");
         assert!(basic.untested);

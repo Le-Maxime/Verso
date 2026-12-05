@@ -34,6 +34,8 @@ pub struct Preset {
     pub eclipse: bool,
     /// A motion sensor, as on the Oasis line and the Scribe 2.
     pub accelerometer: bool,
+    /// Animated page turns, as on MediaTek Kindles.
+    pub page_animation: bool,
     /// The window's starting size relative to the screen.
     pub scale: f64,
 }
@@ -49,6 +51,7 @@ const fn preset(name: &'static str, width: u32, height: u32, dpi: u32, light: Li
         color: false,
         eclipse: false,
         accelerometer: false,
+        page_animation: false,
         scale: 0.5,
     }
 }
@@ -59,12 +62,23 @@ pub const PRESETS: &[Preset] = &[
     // 6" Basic (10th and earlier): small enough to show at full size.
     Preset { scale: 1.0, ..preset("basic-167", 600, 800, 167, Light::White) },
     preset("basic-300", 1072, 1448, 300, Light::White),
-    Preset { eclipse: true, ..preset("pw5", 1236, 1648, 300, Light::WhiteWarm) },
-    Preset { eclipse: true, ..preset("pw6", 1272, 1696, 300, Light::WhiteWarm) },
+    Preset { eclipse: true, page_animation: true, ..preset("pw5", 1236, 1648, 300, Light::WhiteWarm) },
+    Preset { eclipse: true, page_animation: true, ..preset("pw6", 1272, 1696, 300, Light::WhiteWarm) },
     Preset { page_buttons: true, accelerometer: true, ..preset("oasis3", 1264, 1680, 300, Light::WhiteWarm) },
-    Preset { color: true, eclipse: true, ..preset("colorsoft", 1264, 1680, 300, Light::WhiteWarm) },
+    Preset {
+        color: true,
+        eclipse: true,
+        page_animation: true,
+        ..preset("colorsoft", 1264, 1680, 300, Light::WhiteWarm)
+    },
     // 10.2": a third of the panel still fits a laptop display.
-    Preset { scale: 0.33, eclipse: true, accelerometer: true, ..preset("scribe", 1860, 2480, 300, Light::WhiteWarm) },
+    Preset {
+        scale: 0.33,
+        eclipse: true,
+        accelerometer: true,
+        page_animation: true,
+        ..preset("scribe", 1860, 2480, 300, Light::WhiteWarm)
+    },
 ];
 
 /// The simulated device after the environment's overrides.
@@ -79,6 +93,7 @@ pub struct SimDevice {
     pub color: bool,
     pub eclipse: bool,
     pub accelerometer: bool,
+    pub page_animation: bool,
     pub scale: f64,
     /// `VERSO_SIM_SIZE` or `VERSO_SIM_DPI` changed the preset's screen.
     pub custom_screen: bool,
@@ -128,6 +143,7 @@ impl SimDevice {
             page_buttons: self.page_buttons,
             eclipse_waveforms: self.eclipse,
             accelerometer: self.accelerometer,
+            page_animation: self.page_animation,
             ..DeviceModel::default()
         }
     }
@@ -189,6 +205,7 @@ pub fn resolve(flag: Option<&str>, env: impl Fn(&str) -> Option<String>) -> Resu
         color: p.color,
         eclipse: p.eclipse,
         accelerometer: p.accelerometer,
+        page_animation: p.page_animation,
         scale: p.scale,
         custom_screen: false,
         untested: env("VERSO_SIM_UNTESTED").is_some_and(|v| v.trim() == "1"),
@@ -275,6 +292,7 @@ mod tests {
         assert_eq!(get("pw5").initial_light(), Some(Frontlight { brightness: 12, warmth: Some(0) }));
         assert!(get("oasis3").page_buttons && !get("pw6").page_buttons);
         assert!(get("oasis3").model().accelerometer && !get("pw6").model().accelerometer);
+        assert!(get("pw6").model().page_animation && !get("oasis3").model().page_animation);
         assert!(get("colorsoft").color && !get("oasis3").color);
         assert!(get("pw5").eclipse && get("colorsoft").eclipse && !get("basic-167").eclipse && !get("oasis3").eclipse);
         assert_eq!(get("colorsoft").color_mode(), ColorMode::Color32);

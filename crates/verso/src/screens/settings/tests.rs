@@ -40,7 +40,7 @@ pub(super) fn offer() -> verso_update::check::Offer {
 fn every_page_fits_every_screen() {
     use crate::library::sleep::{Pictures, Ready};
     let dir = tempfile::tempdir().unwrap();
-    let store = store(&dir).with_page_buttons(true).with_accelerometer(true);
+    let store = store(&dir).with_page_buttons(true).with_accelerometer(true).with_page_animation(true);
     let folders = ["/mnt/us/documents/Books from the library sale", "/mnt/us/documents/Calibre exports/Fiction"];
     store
         .update_settings(|s| {

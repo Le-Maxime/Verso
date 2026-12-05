@@ -224,6 +224,7 @@ fn an_imported_position_not_in_the_book_says_so() {
                 toast: &mut toast,
                 forced: &mut vec![],
                 needs_redraw: &mut false,
+                swipe: &mut None,
                 battery: None,
                 dark: false,
             },

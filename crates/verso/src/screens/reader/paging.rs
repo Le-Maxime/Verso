@@ -114,6 +114,8 @@ impl Reader {
         self.back = None;
         self.jump = 0;
         self.jump_destination = None;
+        let forward = (page, part) > (self.target, self.target_part);
+        self.turn_direction = stepping.then_some(if forward { TurnDirection::Forward } else { TurnDirection::Back });
         self.target = page;
         self.target_part = part;
         self.turn_pending = true;
@@ -157,6 +159,7 @@ impl Reader {
         }
         self.pending_position = None;
         self.turn_pending = true;
+        self.turn_direction = None;
         self.bars.stepping = false;
         // A PDF position names its part too.
         let part = pdf::parse_position(&position).filter(|_| self.pdf.is_some()).map_or(0, |(_, part)| part);

@@ -732,6 +732,7 @@ mod tests {
             toast: &mut toast,
             forced: &mut forced,
             needs_redraw: &mut needs_redraw,
+            swipe: &mut None,
             dark: false,
         };
 
@@ -821,6 +822,7 @@ mod tests {
             toast: &mut toast,
             forced: &mut forced,
             needs_redraw: &mut needs_redraw,
+            swipe: &mut None,
             dark: false,
         };
 
@@ -940,6 +942,7 @@ mod tests {
             toast: &mut toast,
             forced: &mut forced,
             needs_redraw: &mut needs_redraw,
+            swipe: &mut None,
             dark: false,
         };
         assert!(matches!(screen.run_pending_work(&mut cx), Action::Pop));

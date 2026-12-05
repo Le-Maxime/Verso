@@ -766,6 +766,10 @@ impl Platform for Kindle {
         }
     }
 
+    fn set_next_swipe(&mut self, swipe: Option<super::TurnDirection>) {
+        self.display.set_next_swipe(swipe);
+    }
+
     fn present(&mut self, canvas: &Canvas, updates: &[Update]) -> Result<()> {
         self.display.present(canvas, updates)
     }

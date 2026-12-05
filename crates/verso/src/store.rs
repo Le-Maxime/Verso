@@ -153,6 +153,9 @@ pub struct Store {
     /// The device has a motion sensor, so Settings and the drawer offer
     /// Auto-rotate.
     accelerometer: bool,
+    /// The display can animate page turns, so Settings offers Page turn
+    /// animation and the reader asks for it.
+    page_animation: bool,
     /// A Bluetooth reading found the radio (`App::sync_drawer`), so the
     /// Top Drawer editor lists its tile. Shared by every clone.
     bluetooth: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -207,6 +210,7 @@ impl Store {
             page_buttons: false,
             eclipse_waveforms: false,
             accelerometer: false,
+            page_animation: false,
             bluetooth: Default::default(),
             shown: std::sync::Arc::new(u8::MAX.into()),
             ui_font_failed: Default::default(),
@@ -261,6 +265,13 @@ impl Store {
     }
     pub fn has_accelerometer(&self) -> bool {
         self.accelerometer
+    }
+    pub fn with_page_animation(mut self, page_animation: bool) -> Self {
+        self.page_animation = page_animation;
+        self
+    }
+    pub fn has_page_animation(&self) -> bool {
+        self.page_animation
     }
     pub fn set_has_bluetooth(&self) {
         self.bluetooth.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -825,6 +836,7 @@ impl Store {
             page_buttons: false,
             eclipse_waveforms: false,
             accelerometer: false,
+            page_animation: false,
             bluetooth: Default::default(),
             shown: std::sync::Arc::new(u8::MAX.into()),
             ui_font_failed: Default::default(),

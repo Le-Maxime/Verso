@@ -383,6 +383,7 @@ mod tests {
             toast: &mut None,
             forced: &mut vec![],
             needs_redraw: &mut false,
+            swipe: &mut None,
             dark: false,
         };
         f(&mut cx)
@@ -428,6 +429,7 @@ mod tests {
             toast: &mut toast,
             forced: &mut vec![],
             needs_redraw: &mut false,
+            swipe: &mut None,
             dark: false,
         };
         c.toggle(i, &mut cx);

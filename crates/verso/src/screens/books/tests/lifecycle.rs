@@ -304,6 +304,7 @@ fn opened_changed_reorders_recently_read_with_grid_flash_and_defers_for_touch_an
             toast: &mut toast,
             forced: &mut forced,
             needs_redraw: &mut needs_redraw,
+            swipe: &mut None,
             battery: None,
             dark: false,
         };

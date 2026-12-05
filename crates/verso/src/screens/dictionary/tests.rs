@@ -83,6 +83,7 @@ fn cx<R>(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx) -> R) -> R {
         toast: &mut None,
         forced: &mut vec![],
         needs_redraw: &mut false,
+        swipe: &mut None,
         battery: None,
         dark: false,
     })

@@ -200,6 +200,7 @@ fn holding_a_picture_opens_the_viewer_before_text_selection() {
             toast: &mut None,
             forced: &mut forced,
             needs_redraw: &mut false,
+            swipe: &mut None,
             battery: None,
             dark: false,
         };
@@ -255,6 +256,7 @@ fn holding_a_picture_opens_the_viewer_before_text_selection() {
         toast: &mut None,
         forced: &mut cx_forced,
         needs_redraw: &mut false,
+        swipe: &mut None,
         battery: None,
         dark: false,
     };

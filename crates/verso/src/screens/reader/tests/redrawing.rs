@@ -1,5 +1,5 @@
-//! Redrawing: grayscale, the page cache, highlight renders, dark mode and
-//! contrast.
+//! Redrawing: grayscale, the page cache, highlight renders, dark mode,
+//! contrast and the page turn animation.
 
 use super::*;
 
@@ -148,6 +148,7 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
         toast: &mut None,
         forced: &mut Vec::new(),
         needs_redraw: &mut false,
+        swipe: &mut None,
         battery: None,
         dark: false,
     };
@@ -296,6 +297,7 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
             toast: &mut None,
             forced: &mut vec![],
             needs_redraw: &mut needs_redraw,
+            swipe: &mut None,
             battery: None,
             dark: false,
         };
@@ -395,6 +397,7 @@ fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
         toast: &mut toast,
         forced: &mut forced,
         needs_redraw: &mut needs_redraw,
+        swipe: &mut None,
         dark: false,
     };
     r.on_tick(&mut cx);
@@ -416,6 +419,7 @@ fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
         toast: &mut toast,
         forced: &mut forced,
         needs_redraw: &mut needs_redraw,
+        swipe: &mut None,
         dark: false,
     };
     r.on_tick(&mut cx);
@@ -564,6 +568,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
             toast: &mut None,
             forced: &mut vec![],
             needs_redraw: &mut redraw,
+            swipe: &mut None,
             battery: None,
             dark: false,
         },
@@ -596,6 +601,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
             toast: &mut None,
             forced: &mut vec![],
             needs_redraw: &mut redraw2,
+            swipe: &mut None,
             battery: None,
             dark: false,
         },
@@ -603,4 +609,56 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     assert!(redraw2 && !opening.waiting_for_open() && !opening.keeps_canvas());
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
     let _ = std::fs::remove_dir_all(settings_path(&opening).parent().unwrap());
+}
+
+/// A plain page turn asks for a swipe in its direction, with the setting
+/// on a Kindle that can; turns that flash, jumps, the setting off and a
+/// Kindle without the capability don't.
+#[test]
+fn plain_page_turns_ask_for_a_swipe_in_their_direction() {
+    use TurnDirection::{Back, Forward};
+    let theme = Theme::for_dpi(150);
+    let (mut r, _commands) = test_reader("swipe");
+    r.pages = 20;
+    r.laying_out = false;
+    r.refresh.set_every(4);
+    place(&mut r, 5);
+    let start = Instant::now();
+    let mut seconds = 0;
+    // A second apart, so the periodic flash isn't deferred.
+    let mut turn = |r: &mut Reader, page: usize, stepping: bool| {
+        seconds += 1;
+        let cached = Page { images: page == 4, ..(*test_page(1, page)).clone() };
+        r.cache.insert(Arc::new(cached), (page, 0));
+        let (screen, mut forced, mut swipe) = (r.screen, vec![], None);
+        r.go_to(
+            page,
+            stepping,
+            &mut EventCx {
+                theme: &theme,
+                screen,
+                now: start + Duration::from_secs(seconds),
+                toast: &mut None,
+                forced: &mut forced,
+                needs_redraw: &mut false,
+                swipe: &mut swipe,
+                battery: None,
+                dark: false,
+            },
+        );
+        (forced.last().map(|u| u.mode), swipe)
+    };
+    let page = Some(RefreshMode::Page);
+    r.settings.page_animation = true;
+    assert_eq!(turn(&mut r, 6, true), (page, None), "no capability");
+    r.store = r.store.clone().with_page_animation(true);
+    r.settings.page_animation = false;
+    assert_eq!(turn(&mut r, 5, true), (page, None), "setting off");
+    r.settings.page_animation = true;
+    assert_eq!(turn(&mut r, 6, true), (page, Some(Forward)));
+    assert_eq!(turn(&mut r, 7, true), (Some(RefreshMode::Full), None), "the periodic flash");
+    assert_eq!(turn(&mut r, 6, true), (page, Some(Back)));
+    assert_eq!(turn(&mut r, 4, true), (Some(RefreshMode::Clean), None), "a page with pictures");
+    assert_eq!(turn(&mut r, 12, false), (page, None), "a jump");
+    remove_store("swipe");
 }

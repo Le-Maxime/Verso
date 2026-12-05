@@ -8,6 +8,10 @@
 //! flag for the session (`GrayscaleFlag`) and draws dark frames with light
 //! waveforms while night mode isn't engaged.
 //!
+//! A page turn can swipe across the panel on MediaTek Kindles
+//! (`waveform::Swipe`): FBInk's `is_animated` on one refresh, in the
+//! direction last set with `fbink_mtk_set_swipe_data`.
+//!
 //! Verso turns its frames in software on top of one framebuffer rotation,
 //! the session's upright one: the model's `Profile::upright` where it has
 //! one, else the value found at open (0 on some Kindles, 3 on others). A wake
@@ -23,9 +27,22 @@ use crate::gfx::Canvas;
 use crate::platform::flash::FlashFence;
 use crate::platform::framebuffer::{Format, Layout, Writer};
 use crate::platform::waveform::{
-    DarkRefresh, DarkRendering, GRAYSCALE_8BIT_INVERTED, GrayscaleFlag, PanelCaps, plan_refresh,
+    DarkRefresh, DarkRendering, GRAYSCALE_8BIT_INVERTED, GrayscaleFlag, PanelCaps, Swipe, SwipeDir, plan_refresh,
 };
-use crate::platform::{FrameCheck, Orientation, RefreshMode, Unsupported, Update, kindle_profiles};
+use crate::platform::{FrameCheck, Orientation, RefreshMode, TurnDirection, Unsupported, Update, kindle_profiles};
+
+/// Strips a page turn's swipe takes, as in Amazon's reader (FBInk's note on
+/// `fbink_mtk_set_swipe_data`).
+const SWIPE_STEPS: u8 = 12;
+
+fn swipe_index(dir: SwipeDir) -> fb::MTK_SWIPE_DIRECTION_INDEX_T {
+    match dir {
+        SwipeDir::Down => fb::MTK_SWIPE_DIRECTION_INDEX_E_MTK_SWIPE_DIR_DOWN,
+        SwipeDir::Up => fb::MTK_SWIPE_DIRECTION_INDEX_E_MTK_SWIPE_DIR_UP,
+        SwipeDir::Left => fb::MTK_SWIPE_DIRECTION_INDEX_E_MTK_SWIPE_DIR_LEFT,
+        SwipeDir::Right => fb::MTK_SWIPE_DIRECTION_INDEX_E_MTK_SWIPE_DIR_RIGHT,
+    }
+}
 
 /// Static display & FBInk facts logged in the startup session header.
 pub struct DisplaySession {
@@ -100,6 +117,8 @@ pub struct Display {
     rotate: u32,
     /// The native rotation found at open, handed back at exit.
     launch_rotate: u32,
+    /// The page turn animation (`Platform::set_next_swipe`).
+    swipe: Swipe,
     /// Whether the last presented canvas was dark, for the log line when
     /// dark mode goes on or off.
     last_dark: Option<bool>,
@@ -318,6 +337,7 @@ impl Display {
                 grayscale,
                 rotate,
                 launch_rotate,
+                swipe: Swipe::default(),
                 last_dark: None,
                 failed_refreshes: 0,
             })
@@ -495,6 +515,11 @@ impl Display {
         print_refusal(self.fd, reason);
     }
 
+    /// Swipes the next `present`'s page turn in (`waveform::Swipe`).
+    pub fn set_next_swipe(&mut self, swipe: Option<TurnDirection>) {
+        self.swipe.request(swipe);
+    }
+
     pub fn present(&mut self, canvas: &Canvas, updates: &[Update]) -> Result<()> {
         let (cw, ch) = self.orientation.screen_size(self.width, self.height);
         if (canvas.width(), canvas.height()) != (cw, ch) {
@@ -514,7 +539,19 @@ impl Display {
         let rendering = self.rendering.for_frame(self.grayscale.is_some_and(|g| g.night()));
         let full_screen = [Update { rect: canvas_bounds, mode: RefreshMode::Full }];
         let updates = if polarity_changed { &full_screen[..] } else { updates };
-        for u in updates {
+        let mut swipe = self.swipe.plan(updates, canvas_bounds, dark, self.orientation);
+        if let Some(plan) = swipe.filter(|p| p.set_first) {
+            // SAFETY: plain FFI call; FBInk checks the platform.
+            let rc = unsafe { fb::fbink_mtk_set_swipe_data(swipe_index(plan.dir), SWIPE_STEPS) };
+            if rc < 0 {
+                log::warn!("page turn animation off for this session: fbink_mtk_set_swipe_data failed: {rc}");
+                self.swipe.failed();
+                swipe = None;
+            } else {
+                self.swipe.set(plan.dir);
+            }
+        }
+        for (i, u) in updates.iter().enumerate() {
             if u.rect.intersect(&canvas_bounds).is_none() {
                 continue;
             }
@@ -534,12 +571,16 @@ impl Display {
             let plan = plan_refresh(u.mode, dark, self.caps(), rendering, self.dark_refresh);
             self.cfg.wfm_mode = plan.waveform.to_fbink();
             self.cfg.is_flashing = plan.is_flashing;
+            // FBInk then picks the waveform and update mode itself.
+            let animated = swipe.is_some_and(|s| s.update == i);
+            self.cfg.is_animated = animated;
             // SAFETY: FFI call with a valid fd and config.
             let rc = unsafe { fb::fbink_refresh(self.fd, r.y as u32, r.x as u32, r.w as u32, r.h as u32, &self.cfg) };
+            self.cfg.is_animated = false;
             if rc < 0 {
                 self.failed_refreshes += 1;
                 log::warn!("refresh of {r:?} ({:?}) failed: {rc}", u.mode);
-            } else if plan.mark_flash_fence {
+            } else if plan.mark_flash_fence && !animated {
                 // SAFETY: reads FBInk's marker for the refresh just sent.
                 let marker = unsafe { fb::fbink_get_last_marker() };
                 self.flash_fence.mark_flash(marker);

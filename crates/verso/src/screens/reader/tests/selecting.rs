@@ -467,6 +467,7 @@ fn a_retained_reader_rediscovers_after_dictionary_folders_change() -> anyhow::Re
         toast: &mut toast,
         forced: &mut forced,
         needs_redraw: &mut redraw,
+        swipe: &mut None,
         battery: None,
         dark: false,
     };

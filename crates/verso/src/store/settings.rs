@@ -39,6 +39,10 @@ pub struct Settings {
     /// Display and the drawer's rotation panel, on devices with the sensor;
     /// ignored elsewhere. Switching it off saves the current orientation.
     pub auto_rotate: bool,
+    /// Page turns swipe across the screen (`EventCx::swipe`). Settings →
+    /// Display, on Kindles whose display can (`Store::has_page_animation`);
+    /// ignored elsewhere.
+    pub page_animation: bool,
     /// Developer options in Settings (tap the version five times).
     pub developer: bool,
     /// The name the device is found by on Wi-Fi while SSH runs, without
@@ -171,6 +175,7 @@ impl Default for Settings {
             swap_page_buttons: false,
             orientation: Orientation::Portrait,
             auto_rotate: false,
+            page_animation: false,
             developer: false,
             hostname: verso_mdns::DEFAULT_LABEL.to_owned(),
             text_shaping: TextShaping::default(),

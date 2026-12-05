@@ -224,6 +224,7 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
             toast: &mut toast,
             forced: &mut vec![],
             needs_redraw: &mut false,
+            swipe: &mut None,
             battery: None,
             dark: false,
         },
@@ -237,6 +238,7 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
             toast: &mut toast,
             forced: &mut vec![],
             needs_redraw: &mut false,
+            swipe: &mut None,
             battery: None,
             dark: false,
         },
@@ -401,6 +403,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
         toast: &mut None,
         forced: &mut vec![],
         needs_redraw: &mut needs_redraw,
+        swipe: &mut None,
         battery: None,
         dark: false,
     });
@@ -442,6 +445,7 @@ fn menu_ignores_noop_outside_down_but_redraws_on_press_drag_and_close() {
             toast: &mut toast,
             forced: &mut forced,
             needs_redraw: &mut needs_redraw,
+            swipe: &mut None,
             dark: false,
         };
         r.on_gesture(g, &mut cx);

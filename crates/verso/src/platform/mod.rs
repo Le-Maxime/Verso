@@ -49,7 +49,7 @@ pub mod storage;
 #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
 mod touch;
 pub mod waveform;
-pub use waveform::{DarkPictures, DarkRefresh};
+pub use waveform::{DarkPictures, DarkRefresh, TurnDirection};
 pub mod wifi;
 
 /// How an area of the e-ink screen should be refreshed. The app states its
@@ -229,6 +229,9 @@ pub struct DeviceModel {
     /// It has a motion sensor with an orientation interrupt
     /// (`platform/motion.rs`): the drawer and Settings offer Auto-rotate.
     pub accelerometer: bool,
+    /// The display controller can swipe a page turn across the panel
+    /// (MediaTek): Settings offers Page turn animation.
+    pub page_animation: bool,
 }
 
 /// The device has a screen or input Verso can't drive yet. The Kindle
@@ -489,6 +492,11 @@ pub trait Platform {
     /// Waits for the next event. Returns `None` if `timeout` passes first;
     /// `None` as the timeout waits forever.
     fn next_event(&mut self, timeout: Option<Duration>) -> Result<Option<Event>>;
+
+    /// Swipes the next `present`'s full-screen `Page` refresh in as a page
+    /// turn going `swipe`, where `DeviceModel::page_animation`. It applies
+    /// to that one `present` only.
+    fn set_next_swipe(&mut self, _swipe: Option<TurnDirection>) {}
 
     /// Copies the given areas of `canvas` to the screen and refreshes them.
     fn present(&mut self, canvas: &Canvas, updates: &[Update]) -> Result<()>;

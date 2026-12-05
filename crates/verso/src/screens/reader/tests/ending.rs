@@ -166,6 +166,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
         toast: &mut toast,
         forced: &mut forced,
         needs_redraw: &mut false,
+        swipe: &mut None,
         battery: None,
         dark: false,
     };
@@ -619,6 +620,7 @@ fn opening_notice_is_deferred_and_uses_one_full_ui_refresh_when_slow() {
         toast: &mut toast,
         forced: &mut forced,
         needs_redraw: &mut needs_redraw,
+        swipe: &mut None,
         dark: false,
     };
     r.on_tick(&mut cx);

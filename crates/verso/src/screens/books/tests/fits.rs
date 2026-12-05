@@ -102,6 +102,7 @@ fn number_badges_follow_the_setting_and_multiselect_and_search_header_expands() 
         toast: &mut None,
         forced: &mut forced,
         needs_redraw: &mut false,
+        swipe: &mut None,
         battery: None,
         dark: false,
     });

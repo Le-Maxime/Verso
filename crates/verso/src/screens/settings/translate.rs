@@ -255,6 +255,7 @@ mod tests {
             toast: &mut toast,
             forced: &mut vec![],
             needs_redraw: &mut false,
+            swipe: &mut None,
             battery: None,
             dark: false,
         };

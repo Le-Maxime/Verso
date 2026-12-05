@@ -470,7 +470,7 @@ mod tests {
     #[test]
     fn every_page_and_row_is_found_by_its_name() {
         let dir = tempfile::tempdir().unwrap();
-        let store = store(&dir).with_page_buttons(true).with_accelerometer(true);
+        let store = store(&dir).with_page_buttons(true).with_accelerometer(true).with_page_animation(true);
         store
             .update_settings(|s| {
                 s.library_folders = Some(["/a", "/b", "/c"].map(PathBuf::from).to_vec());

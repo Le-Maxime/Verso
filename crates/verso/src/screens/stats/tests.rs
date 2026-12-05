@@ -105,6 +105,7 @@ fn with_cx(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx) -> Action) -> A
         toast: &mut None,
         forced: &mut Vec::new(),
         needs_redraw: &mut false,
+        swipe: &mut None,
         battery: None,
         dark: false,
     };
@@ -376,6 +377,7 @@ fn returning_over_the_screen_reads_the_files_again() {
         toast: &mut None,
         forced: &mut Vec::new(),
         needs_redraw: &mut cx_needs,
+        swipe: &mut None,
         battery: None,
         dark: false,
     };

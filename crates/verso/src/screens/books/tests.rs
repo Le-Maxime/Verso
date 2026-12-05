@@ -99,6 +99,7 @@ pub(super) fn with_cx(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx)) {
         toast: &mut None,
         forced: &mut Vec::new(),
         needs_redraw: &mut false,
+        swipe: &mut None,
         battery: None,
         dark: false,
     });

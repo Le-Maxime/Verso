@@ -1,5 +1,6 @@
 //! Settings → Display: orientation (the rotation picker, and Auto-rotate on
-//! Kindles with a motion sensor), the full page refresh, and the Interface
+//! Kindles with a motion sensor), the full page refresh, Page turn animation
+//! (on Kindles whose display can), and the Interface
 //! (font, Dark mode, Top Drawer) and Sleep screen pages.
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, TextRenderer};
@@ -85,18 +86,26 @@ impl Page for DisplayPage {
                 Row::switch("auto_rotate", rotation_picker::AUTO, s.auto_rotate).keywords(&["sensor", "orientation"]),
             );
         }
+        let mut refresh = vec![
+            Row::choice(
+                "flash",
+                "Full page refresh",
+                vec!["Every page", "Every 6", "Every 12", "Never"],
+                Some(flash_choice(s.page_flash)),
+            )
+            .note("Clears ghosting. Chapters and pictures always flash.")
+            .keywords(&["ghosting", "flash"]),
+        ];
+        if store.has_page_animation() {
+            refresh.push(
+                Row::switch("page_animation", "Page turn animation", s.page_animation)
+                    .note("A swipe across the page as it turns.")
+                    .keywords(&["animation", "swipe", "page turn"]),
+            );
+        }
         vec![
             Section::new(orientation),
-            Section::new(vec![
-                Row::choice(
-                    "flash",
-                    "Full page refresh",
-                    vec!["Every page", "Every 6", "Every 12", "Never"],
-                    Some(flash_choice(s.page_flash)),
-                )
-                .note("Clears ghosting. Chapters and pictures always flash.")
-                .keywords(&["ghosting", "flash"]),
-            ]),
+            Section::new(refresh),
             Section::new(vec![
                 super::interface::link(store, "interface", PageId::Interface),
                 Row::link("sleep", PageId::SleepScreen.title())
@@ -111,6 +120,9 @@ impl Page for DisplayPage {
         match (id, event) {
             ("flash", RowEvent::Choose(i)) => {
                 save(store, cx, "page refresh", |s| s.page_flash = FLASH_CHOICES[i]);
+            }
+            ("page_animation", RowEvent::Switch(on)) => {
+                save(store, cx, "page turn animation", |s| s.page_animation = on);
             }
             ("auto_rotate", RowEvent::Switch(on)) => {
                 // Off locks the screen where it is now.
@@ -191,9 +203,10 @@ mod tests {
         assert_eq!(turned(&mut page, Edge::Left), Some(Landscape));
         assert_eq!(store.settings().orientation, Landscape);
         assert!(!page.row_ids().contains(&"auto_rotate"), "no sensor, no switch");
+        assert!(!page.row_ids().contains(&"page_animation"), "no animating display, no switch");
         // With the sensor: auto-rotate turned the screen without saving, and
         // switching it off saves where it is.
-        let store = store.with_accelerometer(true);
+        let store = store.with_accelerometer(true).with_page_animation(true);
         store.update_settings(|s| (s.orientation, s.auto_rotate) = (Portrait, true)).unwrap();
         store.set_orientation_shown(PortraitFlipped);
         assert!(summary(&store.settings(), &store).starts_with("Auto-rotate · "));
@@ -204,5 +217,8 @@ mod tests {
         assert!(matches!(tap(&mut page, &t, screen, switch).0, Action::AutoRotate(false)));
         let settings = store.settings();
         assert_eq!((settings.auto_rotate, settings.orientation), (false, PortraitFlipped));
+        let switch = page.control("page_animation");
+        tap(&mut page, &t, screen, switch);
+        assert!(store.settings().page_animation);
     }
 }

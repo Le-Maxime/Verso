@@ -110,6 +110,7 @@ fn styled_lookup_orders_content_and_pages_identically_in_both_orientations() -> 
             toast: &mut None,
             forced: &mut Vec::new(),
             needs_redraw: &mut false,
+            swipe: &mut None,
             battery: None,
             dark: false,
         };
@@ -163,6 +164,7 @@ fn query_editing_switching_preferences_and_stale_replies() -> anyhow::Result<()>
         toast: &mut None,
         forced: &mut Vec::new(),
         needs_redraw: &mut false,
+        swipe: &mut None,
         battery: None,
         dark: false,
     };

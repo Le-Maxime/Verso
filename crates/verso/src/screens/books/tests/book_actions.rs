@@ -418,6 +418,7 @@ fn details_paginate_long_unicode_paths_and_flash_page_changes_only_in_light() {
                 toast: &mut None,
                 forced: &mut forced,
                 needs_redraw: &mut false,
+                swipe: &mut None,
             },
         );
         assert!(!closed);

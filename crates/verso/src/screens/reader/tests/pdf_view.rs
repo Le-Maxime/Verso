@@ -43,6 +43,7 @@ fn pdf_turns_step_through_parts_then_pages_in_each_view_forward_and_back() {
                 toast: &mut None,
                 forced: &mut forced,
                 needs_redraw: &mut false,
+                swipe: &mut None,
                 battery: None,
                 dark: false,
             };
@@ -136,6 +137,7 @@ fn a_pdf_view_change_is_saved_and_lays_out_again_at_the_same_page_with_full() {
         toast: &mut None,
         forced: &mut forced,
         needs_redraw: &mut false,
+        swipe: &mut None,
         battery: None,
         dark: false,
     };

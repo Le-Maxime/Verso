@@ -30,7 +30,7 @@ use crate::document::{
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::page_layout::PageLayout;
-use crate::platform::{KeyAction, RefreshMode};
+use crate::platform::{KeyAction, RefreshMode, TurnDirection};
 use crate::reader::speed::{ReadingSpeed, Sampler, Turn};
 use crate::reader::{self, PageCache, Refresh, TextMap, Zone};
 use crate::screens::books::ConfirmDelete;
@@ -106,6 +106,8 @@ pub struct Reader {
     notice_at: Option<Instant>,
     notice_shown: bool,
     turn_pending: bool,
+    /// The way the pending turn goes, for its animation; `None` for a jump.
+    turn_direction: Option<TurnDirection>,
     /// True while draining a batch of already-queued input events.
     batching: bool,
     /// A page turn queued during the current event batch, committed on `finish_batch`.
@@ -323,6 +325,7 @@ impl Reader {
             notice_at: None,
             notice_shown: false,
             turn_pending: false,
+            turn_direction: None,
             batching: false,
             pending_turn: false,
             turned: false,

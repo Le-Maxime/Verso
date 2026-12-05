@@ -54,6 +54,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
         toast: &mut None,
         forced: &mut Vec::new(),
         needs_redraw: &mut false,
+        swipe: &mut None,
         battery: None,
         dark: false,
     };
@@ -239,6 +240,7 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
         toast: &mut None,
         forced: &mut vec![],
         needs_redraw: &mut false,
+        swipe: &mut None,
         battery: None,
         dark: false,
     };

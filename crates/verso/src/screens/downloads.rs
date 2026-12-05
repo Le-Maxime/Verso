@@ -462,6 +462,7 @@ mod tests {
             toast: &mut toast,
             forced: &mut forced,
             needs_redraw: &mut needs_redraw,
+            swipe: &mut None,
         };
         let p = screen.dict_row.center();
         assert!(matches!(screen.on_gesture(Gesture::Down(p), &mut cx), Action::None));

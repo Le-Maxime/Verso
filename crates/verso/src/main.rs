@@ -333,7 +333,8 @@ fn run() -> Result<i32> {
         .with_panel(orientation.screen_size(info.width, info.height))
         .with_page_buttons(model.page_buttons)
         .with_eclipse_waveforms(model.eclipse_waveforms)
-        .with_accelerometer(model.accelerometer);
+        .with_accelerometer(model.accelerometer)
+        .with_page_animation(model.page_animation);
     store.set_orientation_shown(orientation);
     // Where people put sleep pictures, over USB or the Files tab.
     if let Err(e) = std::fs::create_dir_all(store.sleep_dir()) {
@@ -472,7 +473,10 @@ fn run() -> Result<i32> {
         let frame_started = Instant::now();
         let updates = app.frame();
         let frame_us = frame_started.elapsed().as_micros();
+        // Taken every frame, so a swipe never outlives the frame that asked.
+        let swipe = app.take_swipe();
         if !updates.is_empty() {
+            platform.set_next_swipe(swipe);
             let t = Instant::now();
             platform.present(app.canvas(), &updates)?;
             let present_us = t.elapsed().as_micros();
