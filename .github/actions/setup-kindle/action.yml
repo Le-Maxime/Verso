@@ -25,7 +25,7 @@ runs:
       shell: bash
       run: |
         git submodule update --init --depth=1 --jobs=8
-        git -C third_party/FBInk submodule update --init --depth=1 font8x8
+        git -C third_party/FBInk submodule update --init --depth=1 font8x8 i2c-tools
         git -C third_party/mupdf submodule update --init --depth=1 thirdparty/jbig2dec thirdparty/openjpeg
 
     - name: Install Rust toolchain

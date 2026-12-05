@@ -837,8 +837,9 @@ impl ArchivePaths {
             err(
                 400,
                 &format!(
-                    "Archive has more than one entry named {:?} (the Kindle doesn't tell capital letters apart).",
-                    clean.to_string_lossy()
+                    "Archive has more than one entry named {:?} (the {} doesn't tell capital letters apart).",
+                    clean.to_string_lossy(),
+                    crate::platform::device_name()
                 ),
             )
         };
@@ -995,7 +996,10 @@ pub(crate) fn validate_archive_path(raw: &str) -> Result<PathBuf, Response> {
                 if text.ends_with(['.', ' ']) {
                     return Err(err(
                         400,
-                        &format!("Archive file name {text:?} ends with a dot or space, which the Kindle can't keep."),
+                        &format!(
+                            "Archive file name {text:?} ends with a dot or space, which the {} can't keep.",
+                            crate::platform::device_name()
+                        ),
                     ));
                 }
                 if part.len() > 255 {

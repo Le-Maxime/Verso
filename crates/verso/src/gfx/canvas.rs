@@ -913,7 +913,7 @@ impl Canvas {
     /// Copies `rect` into a screen-layout RGBA buffer (`stride` pixels per
     /// row), preserving padding. Gray pixels become `[g, g, g, 255]`. When
     /// `invert` is true, flips RGB (`v ^ 0xff`) and keeps alpha at `0xff`.
-    #[cfg_attr(feature = "kindle", allow(dead_code))] // the simulator's panels
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))] // the simulator's panels
     pub fn copy_rgba(&self, rect: Rect, dst: &mut [u8], stride: usize, invert: bool) {
         self.copy_panel_rgba(rect, dst, stride, invert, false);
     }

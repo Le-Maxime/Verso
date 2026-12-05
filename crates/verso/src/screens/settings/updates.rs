@@ -148,13 +148,17 @@ impl UpdatesPage {
         if !save(store, cx, "settings", |s| s.developer = developer) {
             return;
         }
-        let mut text = if developer { "Developer mode on" } else { "Developer mode off" };
+        let text = if developer { "Developer mode on" } else { "Developer mode off" };
         if !developer
             && awake::kept_awake().unwrap_or(false)
             && let Err(e) = awake::keep_awake(false)
         {
             log::error!("turning off keep-awake: {e:#}");
-            text = "Developer mode off. Restart the Kindle to let it sleep.";
+            cx.toast(
+                format!("Developer mode off. Restart the {} to let it sleep.", crate::platform::device_name()),
+                None,
+            );
+            return;
         }
         cx.toast(text, None);
     }

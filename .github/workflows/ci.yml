@@ -55,7 +55,7 @@ jobs:
         run: scripts/test-release.sh
 
   kindle:
-    name: Kindle build & ELF guard
+    name: Kindle and Kobo builds & ELF guard
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     steps:
@@ -77,3 +77,6 @@ jobs:
           scripts/build-ssh.sh
           scripts/build-wordforms.sh
           scripts/test-package.sh
+
+      - name: Kobo build
+        run: cargo kobo-build --locked --config 'profile.kobo.package.verso.codegen-units=16'

@@ -30,9 +30,15 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{List, ListEvent, Pager, PagerEvent, Row};
 
 /// The status line under the rows: up to three lines of small text
-/// ([`NO_BOOKS`] and [`loose_text`] are the longest).
+/// ([`no_books_text`] and [`loose_text`] are the longest).
 pub const STATUS_MM: f32 = 12.0;
-pub const NO_BOOKS: &str = "No books on this Kindle yet. Verso opens EPUB, PDF, FB2, TXT, comics and Markdown, but not Amazon’s AZW3, KFX or MOBI books. Send some over Wi-Fi from a computer or phone.";
+
+pub fn no_books_text() -> String {
+    format!(
+        "No books on this {} yet. Verso opens EPUB, PDF, FB2, TXT, comics and Markdown, but not Amazon’s AZW3, KFX or MOBI books. Send some over Wi-Fi from a computer or phone.",
+        crate::platform::device_name()
+    )
+}
 
 /// A folder list was saved (or `VERSO_BOOKS` sets one).
 fn saved(settings: &Settings) -> bool {
@@ -53,7 +59,8 @@ pub fn loose_text(books: usize) -> String {
         n => format!("{n} books are"),
     };
     format!(
-        "{books} loose at the top of the Kindle, outside any folder, where Verso doesn’t look. Move them into a folder over USB, or with Files in Wi-Fi transfer."
+        "{books} loose at the top of the {}, outside any folder, where Verso doesn’t look. Move them into a folder over USB, or with Files in Wi-Fi transfer.",
+        crate::platform::device_name()
     )
 }
 
@@ -252,11 +259,11 @@ impl FolderChoice {
         if Store::library_folders_overridden() {
             Some("Library folders are set by VERSO_BOOKS.".into())
         } else if self.discovery.is_some() {
-            Some("Looking for books on this Kindle…".into())
+            Some(format!("Looking for books on this {}…", crate::platform::device_name()))
         } else if self.loose > 0 && !root_chosen {
             Some(loose_text(self.loose))
         } else if self.no_books() {
-            Some(NO_BOOKS.into())
+            Some(no_books_text())
         } else {
             None
         }
@@ -617,7 +624,7 @@ mod tests {
         let store = Store::at(dir.path().join("data"));
         let status = |c: &FolderChoice| c.status_text().unwrap_or_default();
         let c = choice(&store, &t, &root, true);
-        assert!(c.no_books() && status(&c) == NO_BOOKS);
+        assert!(c.no_books() && status(&c) == no_books_text());
         // Markdown files count as books too.
         std::fs::write(root.join("Other/notes.md"), b"# Notes")?;
         let c = choice(&store, &t, &root, true);

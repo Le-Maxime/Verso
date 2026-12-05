@@ -7,14 +7,23 @@
 //! `--swipe x1,y1,x2,y2`, `--key next|prev` (a page-turn button),
 //! `--settle` (a second for background work) and `--sleep` (the power
 //! button; all repeatable, played in order) run first.
-//! `--device basic-167|basic-300|pw5|pw6|oasis3|colorsoft|scribe` picks the
-//! simulated Kindle, with or without a window (platform/sim_device.rs).
+//! `--device pw6` (or another preset: `basic-167`, `oasis3`, `colorsoft`,
+//! `clara-bw`, `libra-colour`, …) picks the simulated Kindle or Kobo, with
+//! or without a window (platform/sim_device.rs).
 //! `VERSO_WHATS_NEW_FROM=<version>` shows "What's new" since that version.
 
-#[cfg(all(feature = "desktop", feature = "kindle"))]
-compile_error!("Enable exactly one backend: `desktop` (default) or `kindle`.");
-#[cfg(not(any(feature = "desktop", feature = "kindle")))]
-compile_error!("Enable a backend: `desktop` (default) or `kindle`.");
+// The Kobo backend is a stub that refuses to run until the Kobo display
+// and input exist (the kobo-support plan, Phases 3 and 4); drop this then.
+#![cfg_attr(feature = "kobo", allow(dead_code))]
+
+#[cfg(any(
+    all(feature = "desktop", feature = "kindle"),
+    all(feature = "desktop", feature = "kobo"),
+    all(feature = "kindle", feature = "kobo")
+))]
+compile_error!("Enable exactly one backend: `desktop` (default), `kindle` or `kobo`.");
+#[cfg(not(any(feature = "desktop", feature = "kindle", feature = "kobo")))]
+compile_error!("Enable a backend: `desktop` (default), `kindle` or `kobo`.");
 
 mod annotations;
 mod app;

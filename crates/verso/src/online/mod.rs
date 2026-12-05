@@ -90,10 +90,10 @@ impl Error {
     pub fn plain(&self) -> String {
         use FetchError as F;
         match self {
-            Error::WifiOff => "Turn it on from the top drawer or Kindle settings, then retry.".into(),
+            Error::WifiOff => format!("Turn it on from the top drawer or {} settings, then retry.", crate::platform::device_name()),
             Error::Connecting => "Try again in a moment.".into(),
             Error::NoConnection => "Check that a saved network is in range, then retry.".into(),
-            Error::Fetch(F::Tls(_)) => "Check that the Kindle’s date and time are right, then retry.".into(),
+            Error::Fetch(F::Tls(_)) => format!("Check that the {}’s date and time are right, then retry.", crate::platform::device_name()),
             Error::Fetch(F::Timeout) => "The connection may be slow.".into(),
             Error::Fetch(F::Unreachable(_)) => "This network may have no internet access.".into(),
             Error::Fetch(F::Status(429)) => "Too many requests from this network. Wait a minute, then retry.".into(),

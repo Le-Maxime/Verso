@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the desktop simulator for any Kindle model, with the refresh
+# Runs the desktop simulator for any Kindle or Kobo model, with the refresh
 # visualisation (the coloured flash over what each refresh touched) on or off.
 #
 #   scripts/sim.sh                         the default model (pw6)
@@ -20,7 +20,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-DEVICES="basic-167 basic-300 pw5 pw6 oasis3 colorsoft scribe"
+DEVICES="basic-167 basic-300 pw5 pw6 oasis3 colorsoft scribe clara-bw clara-colour libra-colour forma libra-2 elipsa-2e"
 
 usage() {
     sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'

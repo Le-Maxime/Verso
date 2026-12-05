@@ -341,7 +341,7 @@ fn serve(stream: TcpStream, client: IpAddr, shared: &Shared, handler: &dyn Handl
                 progress(received, request.content_length, started.elapsed()),
                 // Stopping shuts the socket down, which reads as the client closing.
                 failure.map_or_else(String::new, |why| if shared.cancelled() {
-                    " (Wi-Fi transfer stopped on the Kindle)".to_owned()
+                    format!(" (Wi-Fi transfer stopped on the {})", crate::platform::device_name())
                 } else {
                     format!(" ({why})")
                 }),

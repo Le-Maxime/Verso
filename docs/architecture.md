@@ -10,13 +10,13 @@ Kindle hardware and firmware specifics live in [kindle-notes.md](kindle-notes.md
 
 | Crate | Role |
 | --- | --- |
-| `crates/verso` | Main e-reader binary (`desktop` or `kindle` feature; compile error unless exactly one is enabled). |
+| `crates/verso` | Main e-reader binary (`desktop`, `kindle` or `kobo` feature; compile error unless exactly one is enabled). The Kobo backend is a stub that refuses to run for now. |
 | `crates/verso-mdns` | Minimal RFC 6762 IPv4 mDNS responder (`verso-mdns` binary + helper lib, `libc`-only). Separate binary because BusyBox `pidof`/`killall` match by executable name and would confuse a second `verso` process with the main app. Keeps its own crate version so app releases don't churn `tools`. |
 | `crates/verso-titlebar` | `std`-only X11 client the launcher runs below firmware 5.12.4 to shrink the framework's title bar to 1 px and back (kindle-notes.md §4). Own binary and crate version like `verso-mdns`. |
 | `crates/verso-update` | Release manifests (`latest.json`), Ed25519 minisign verification (`keys/main.pub`, `keys/backup.pub`), component SHA-256 hashing, `installed.json`, staging plans, launcher exit codes/rollback types and the `verso-release` packaging CLI. |
 | `crates/verso-dict` | The StarDict disk index (hashed `fold` keys), `.ifo` metadata, and prebuilt indexes from dictionary packs: `build_prebuilt` writes one with `INDEX_FORMAT` in the signature slot, `adopt` stamps the device's fingerprint and renames it into the cache. Bump `INDEX_FORMAT` when the layout or `fold` changes. |
 | `crates/verso-wordforms` | Memory-mapped `.vwf` (`memmap2` + `fst`) form→lemma packs for dictionary base-form lookup, shared Unicode/Cyrillic key folding and the `vwf-build` OpenCorpora builder. |
-| `crates/fbink-sys` | Builds `third_party/FBInk` from source via `cc` with pre-generated ARM bindings (`kindle` feature only). |
+| `crates/fbink-sys` | Builds `third_party/FBInk` from source via `cc` for the platform its `kindle` or `kobo` feature names (Kobo adds i2c-tools' `smbus.c`), with one pre-generated ARM bindings file for both. |
 | `crates/crengine-sys` | Builds KOReader's crengine fork, its C/C++ dependencies (`third_party/`: FreeType, HarfBuzz, libunibreak, zlib, libpng, libjpeg-turbo, utf8proc, xxHash) and vendored extended LunaSVG purely via `cc` behind a small C shim (`shim/verso_cre.cpp`). Patches a copy of crengine at build time (`CRENGINE_FIXES` in `build.rs`) so `third_party/` stays unmodified. |
 | `crates/mupdf-sys` | Builds MuPDF (`third_party/mupdf`) with `cc` at `-Os` behind `shim/verso_mupdf.c` for PDFs and CBZ/CBT comics (with `libwebp`'s decoder for WebP pages, a custom `fz_image` in the shim). `MUPDF_FIXES` in `build.rs` patches copies of a few MuPDF files in `OUT_DIR` (like `CRENGINE_FIXES`), each asserting it still applies; never edit `third_party/`. |
 | `crates/hunspell-sys` | Builds `third_party/hunspell` via `cc` behind an exception-catching C++ shim for user-installed `.aff`/`.dic` stemming. |
@@ -52,8 +52,9 @@ while keeping `verso`, `crengine-sys`, `tiny-skia`, `image`, codec crates and
 Only `platform/` knows which device it runs on. Everything above uses physical
 units (`mm`/`pt` converted via `Theme::for_dpi`) and `Platform`. Device folders
 come from `platform::storage::paths()` and the device's name in text from
-`platform::DEVICE_NAME` (the Wi-Fi page writes `{{DEVICE}}`); don't hardcode
-`/mnt/us` or add `cfg(feature = "kindle")` above `platform/`.
+`platform::device_name()` ("Kindle", "Kobo" or "Tolino", set when the platform
+opens; the Wi-Fi page writes `{{DEVICE}}`); don't hardcode `/mnt/us`, "Kindle"
+or add `cfg(feature = "kindle")` above `platform/`.
 
 Settings pages are data (`screens/settings/`): sections of rows built from the
 stored settings and the page's state, which search also indexes, so a new

@@ -1013,9 +1013,9 @@ impl App {
     pub fn on_sleep_refused(&mut self, why: SleepRefusal) {
         let downloading = self.services.as_ref().is_some_and(|s| s.store.updates().keeping_awake());
         let message = match why {
-            SleepRefusal::KeptAwake if downloading => "Can't sleep while an update downloads",
-            SleepRefusal::KeptAwake => "Can't sleep while Keep awake is on",
-            SleepRefusal::Failed => "Couldn't put the Kindle to sleep",
+            SleepRefusal::KeptAwake if downloading => "Can't sleep while an update downloads".into(),
+            SleepRefusal::KeptAwake => "Can't sleep while Keep awake is on".into(),
+            SleepRefusal::Failed => format!("Couldn't put the {} to sleep", crate::platform::device_name()),
         };
         self.toast = Some(Toast::new(message, None, Instant::now()));
         self.needs_redraw = true;

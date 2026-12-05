@@ -30,7 +30,12 @@ fn preview_note(preview: FolderPreview) -> &'static str {
     }
 }
 
-const FOLDERS_NOTE: &str = "Verso shows EPUB, PDF, FB2, comic, Markdown and text books from the folders switched on here, and their subfolders. Switching one off keeps its books and reading progress on the Kindle.";
+fn folders_note() -> String {
+    format!(
+        "Verso shows EPUB, PDF, FB2, comic, Markdown and text books from the folders switched on here, and their subfolders. Switching one off keeps its books and reading progress on the {}.",
+        crate::platform::device_name()
+    )
+}
 
 pub(super) fn folders_summary(count: usize) -> String {
     match count {
@@ -408,7 +413,7 @@ impl Screen for FoldersScreen {
         self.add.enabled = !Store::library_folders_overridden();
         self.add.draw(cx);
         let y = self.add.rect().bottom() + t.mm(2.0);
-        cx.paragraph(FOLDERS_NOTE, t.small.gray(INK2), Rect::new(c.x, y, c.w, t.mm(14.0)), HAlign::Left);
+        cx.paragraph(&folders_note(), t.small.gray(INK2), Rect::new(c.x, y, c.w, t.mm(14.0)), HAlign::Left);
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {

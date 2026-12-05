@@ -47,7 +47,8 @@ pub struct UntestedSheet {
 
 impl UntestedSheet {
     pub fn new(t: &Theme, screen: Rect, store: Store, model: &DeviceModel) -> Self {
-        let sheet = super::update::sheet("Not tested on this Kindle yet", t.mm(52.0), screen, t);
+        let title = format!("Not tested on this {} yet", crate::platform::device_name());
+        let sheet = super::update::sheet(&title, t.mm(52.0), screen, t);
         let c = sheet.content(t);
         let mut ok = Button::new("OK", ButtonKind::Primary);
         ok.place(Rect::new(c.x, c.bottom() - t.margin - t.button_h, c.w, t.button_h), t);

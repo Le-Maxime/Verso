@@ -82,3 +82,11 @@ opt-level = 2
 lto = "off"
 codegen-units = 16
 incremental = true
+
+# Kobo builds (cargo kobo-build, kobo-dev): release's and kindle-dev's
+# settings in their own output folders, so a Kobo binary never lands where
+# Kindle packaging and deploys look.
+[profile.kobo]
+inherits = "release"
+[profile.kobo-dev]
+inherits = "kindle-dev"

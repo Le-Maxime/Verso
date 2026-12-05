@@ -157,11 +157,15 @@ impl DownloadError {
                 format!("The battery is at {percent}%. Charge it to {MIN_BATTERY}% or plug in a charger to update.")
             }
             DownloadError::NotEnoughSpace { needed, free } => format!(
-                "The update needs {} more space on the Kindle. Remove some books and try again.",
-                super::file_size(needed.saturating_sub(*free))
+                "The update needs {} more space on the {}. Remove some books and try again.",
+                super::file_size(needed.saturating_sub(*free)),
+                crate::platform::device_name()
             ),
             DownloadError::DiskFull => {
-                "The Kindle’s storage filled up during the download. Remove some books and try again.".into()
+                format!(
+                    "The {}’s storage filled up during the download. Remove some books and try again.",
+                    crate::platform::device_name()
+                )
             }
             DownloadError::UpToDate => "Verso is already up to date.".into(),
             DownloadError::ReleaseChanged(v) => format!("Verso {v} came out in the meantime. Update again to get it."),
@@ -175,7 +179,9 @@ impl DownloadError {
             DownloadError::Damaged(_) => {
                 "The downloaded update was damaged, so nothing was changed. Try again later.".into()
             }
-            DownloadError::Storage(_) => "Couldn’t save the update on the Kindle’s storage.".into(),
+            DownloadError::Storage(_) => {
+                format!("Couldn’t save the update on the {}’s storage.", crate::platform::device_name())
+            }
             DownloadError::Cancelled => "Update cancelled.".into(),
         }
     }

@@ -198,7 +198,12 @@ impl CheckError {
             CheckError::NoConnection => "Couldn’t connect to Wi-Fi. Check that a saved network is in range.",
             CheckError::Fetch(FetchError::Timeout) => "The update server took too long to answer.",
             CheckError::Fetch(FetchError::Unreachable(_)) => "Couldn’t reach the update server. Is the network online?",
-            CheckError::Fetch(FetchError::Tls(_)) => "Couldn’t connect securely. Check the Kindle’s date and time.",
+            CheckError::Fetch(FetchError::Tls(_)) => {
+                return format!(
+                    "Couldn’t connect securely. Check the {}’s date and time.",
+                    crate::platform::device_name()
+                );
+            }
             CheckError::Fetch(FetchError::Status(404)) => "No release was found on the update server.",
             CheckError::Fetch(FetchError::Status(code)) => {
                 return format!("The update server had a problem (error {code}).");

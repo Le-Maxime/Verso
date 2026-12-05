@@ -100,19 +100,23 @@ impl WifiPage {
         self.net.wifi_pending.is_some() || self.net.ssh_pending.is_some()
     }
 
-    fn wifi_note(&self) -> &'static str {
-        match (self.net.wifi_pending, self.net.wifi) {
+    fn wifi_note(&self) -> String {
+        let device = crate::platform::device_name();
+        let note = match (self.net.wifi_pending, self.net.wifi) {
             (Some(true), _) => "Turning on…",
             (Some(false), _) => "Turning off…",
             (None, None) if self.net.probing => "Checking Wi-Fi…",
-            (None, Some(true)) if self.net.wifi_manual => "On until the Kindle sleeps, then Auto.",
+            (None, Some(true)) if self.net.wifi_manual => {
+                return format!("On until the {device} sleeps, then Auto.");
+            }
             (None, Some(true)) if self.net.wifi_auto => "Auto. On while something needs it.",
             (None, Some(false)) if self.net.wifi_auto => "Auto. Off until something needs it.",
             (None, Some(true)) if self.net.ssh.running => "On. Turning Wi-Fi off also stops SSH.",
-            (None, Some(true)) => "On. Uses networks saved in Kindle settings.",
+            (None, Some(true)) => return format!("On. Uses networks saved in {device} settings."),
             (None, Some(false)) => "Off. Turn on to use a saved Wi-Fi network.",
             (None, None) => "Couldn't read Wi-Fi state. Reopen Settings to retry.",
-        }
+        };
+        note.into()
     }
 }
 
@@ -264,7 +268,7 @@ fn ssh_note(pending: Option<bool>, s: &ssh::Status, wifi: Option<bool>, rechecki
         }
         (_, None) if wifi == Some(true) && rechecking => "On. Waiting for Wi-Fi to connect…".into(),
         (_, None) if wifi == Some(true) => {
-            "On, but Wi-Fi hasn’t connected. Check the network in Kindle settings.".into()
+            format!("On, but Wi-Fi hasn’t connected. Check the network in {} settings.", crate::platform::device_name())
         }
         (_, None) => "On, but there’s no network. Turn on Wi-Fi to connect.".into(),
     }

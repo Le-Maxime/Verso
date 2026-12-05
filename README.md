@@ -127,7 +127,7 @@ changes without a Kindle, and cross-compiles for ARM Kindles via Zig:
 
 ```sh
 git submodule update --init --depth 1
-git -C third_party/FBInk submodule update --init --depth 1 font8x8
+git -C third_party/FBInk submodule update --init --depth 1 font8x8 i2c-tools
 git -C third_party/mupdf submodule update --init --depth 1 thirdparty/jbig2dec thirdparty/openjpeg
 
 cargo sim           # build and run the desktop simulator

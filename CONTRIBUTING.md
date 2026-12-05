@@ -18,9 +18,9 @@ and git submodules. Cross-compiling for the Kindle additionally uses **Zig**
 
 ```sh
 # Fetch submodules (FBInk, crengine + deps, MuPDF, libwebp, Hunspell, Dropbear,
-# OpenSSH). Not --recursive: of the nested ones, only these three are used.
+# OpenSSH). Not --recursive: of the nested ones, only these four are used.
 git submodule update --init --depth 1
-git -C third_party/FBInk submodule update --init --depth 1 font8x8
+git -C third_party/FBInk submodule update --init --depth 1 font8x8 i2c-tools
 git -C third_party/mupdf submodule update --init --depth 1 thirdparty/jbig2dec thirdparty/openjpeg
 
 # Kindle cross-compile prerequisites (only needed for ARM builds)

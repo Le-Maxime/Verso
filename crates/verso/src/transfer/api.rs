@@ -21,13 +21,13 @@ use super::server::Handler;
 use super::translate::Translate;
 use super::upload::{err, read_json};
 
-/// The page as written: `{{DEVICE}}` stands for `platform::DEVICE_NAME`.
+/// The page as written: `{{DEVICE}}` stands for `platform::device_name()`.
 const PAGE_SOURCE: &str = include_str!("page.html");
 
 /// The page as served.
 fn page_html() -> &'static str {
     static PAGE: OnceLock<String> = OnceLock::new();
-    PAGE.get_or_init(|| PAGE_SOURCE.replace("{{DEVICE}}", crate::platform::DEVICE_NAME))
+    PAGE.get_or_init(|| PAGE_SOURCE.replace("{{DEVICE}}", crate::platform::device_name()))
 }
 
 /// What the API needs from the rest of Verso; set up by the session.
@@ -96,8 +96,8 @@ impl Api {
         let method = request.method;
         let path = request.path.as_str();
         if !self.host_ok(request) {
-            const WHY: &str = "This address doesn't name this Kindle.";
-            return if path.starts_with("/api/") { err(403, WHY) } else { Response::text(403, WHY) };
+            let why = format!("This address doesn't name this {}.", crate::platform::device_name());
+            return if path.starts_with("/api/") { err(403, &why) } else { Response::text(403, &why) };
         }
         if !path.starts_with("/api/") {
             return match (method, path) {

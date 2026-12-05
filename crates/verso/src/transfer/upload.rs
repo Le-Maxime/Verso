@@ -74,7 +74,7 @@ pub(super) fn read_error(e: io::Error) -> Response {
 /// Storage refused a write: full (`507`) or another error (`500`).
 pub(super) fn write_error(context: &str, e: io::Error) -> Response {
     if e.raw_os_error() == Some(libc::ENOSPC) {
-        return err(507, "Not enough free space on the Kindle.");
+        return err(507, &format!("Not enough free space on the {}.", crate::platform::device_name()));
     }
     log::warn!("web app: {context}: {e}");
     err(500, &format!("{context}: {e}"))
@@ -113,13 +113,14 @@ impl Space {
 
     fn fits(&self, dir: &Path, size: u64, pending: u64) -> Result<(), Response> {
         match (self.free)(dir) {
-            Ok(free) if free.saturating_sub(pending) < size.saturating_add(FREE_SPACE_RESERVE) => {
-                Err(err(507, "Not enough free space on the Kindle (50 MB is kept in reserve)."))
-            }
+            Ok(free) if free.saturating_sub(pending) < size.saturating_add(FREE_SPACE_RESERVE) => Err(err(
+                507,
+                &format!("Not enough free space on the {} (50 MB is kept in reserve).", crate::platform::device_name()),
+            )),
             Ok(_) => Ok(()),
             Err(e) => {
                 log::warn!("web app: reading free space for {}: {e}", dir.display());
-                Err(err(500, "Couldn't check free space on the Kindle."))
+                Err(err(500, &format!("Couldn't check free space on the {}.", crate::platform::device_name())))
             }
         }
     }

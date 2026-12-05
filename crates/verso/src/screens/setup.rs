@@ -728,7 +728,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer) -> V
     vec![
         crate::ui::fit::Parts::new("Setup: From KOReader", screen, buttons).body(area, needed),
         crate::ui::fit::Parts::new("Setup: no books", screen, [])
-            .body(status, text_h(text, folder_choice::NO_BOOKS, t.small, status.w)),
+            .body(status, text_h(text, &folder_choice::no_books_text(), t.small, status.w)),
         crate::ui::fit::Parts::new("Setup: loose books", screen, [])
             .body(status, text_h(text, &loose, t.small, status.w)),
     ]

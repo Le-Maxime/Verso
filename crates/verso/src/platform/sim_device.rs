@@ -1,5 +1,5 @@
 //! The simulator's device presets: screen size, density and capabilities of
-//! the Kindle models Verso targets, picked with `--device <name>` or
+//! the Kindle and Kobo models Verso targets, picked with `--device <name>` or
 //! `VERSO_SIM_DEVICE=<name>` (the flag wins). `VERSO_SIM_SIZE`,
 //! `VERSO_SIM_DPI`, `VERSO_SIM_SCALE` and `VERSO_SIM_LIGHT` still override
 //! single fields. `VERSO_SIM_UNTESTED=1` makes the model untested, to see
@@ -36,6 +36,8 @@ pub struct Preset {
     pub accelerometer: bool,
     /// Animated page turns, as on MediaTek Kindles.
     pub page_animation: bool,
+    /// A Kobo: Verso's text calls the device "Kobo".
+    pub kobo: bool,
     /// The window's starting size relative to the screen.
     pub scale: f64,
 }
@@ -52,8 +54,15 @@ const fn preset(name: &'static str, width: u32, height: u32, dpi: u32, light: Li
         eclipse: false,
         accelerometer: false,
         page_animation: false,
+        kobo: false,
         scale: 0.5,
     }
+}
+
+/// A Kobo: warm light on every model in scope, eclipse waveforms from the
+/// Libra 2 on.
+const fn kobo(name: &'static str, width: u32, height: u32, dpi: u32) -> Preset {
+    Preset { kobo: true, eclipse: true, ..preset(name, width, height, dpi, Light::WhiteWarm) }
 }
 
 pub const DEFAULT: &str = "pw6";
@@ -79,6 +88,12 @@ pub const PRESETS: &[Preset] = &[
         page_animation: true,
         ..preset("scribe", 1860, 2480, 300, Light::WhiteWarm)
     },
+    kobo("clara-bw", 1072, 1448, 300),
+    Preset { color: true, ..kobo("clara-colour", 1072, 1448, 300) },
+    Preset { color: true, page_buttons: true, accelerometer: true, ..kobo("libra-colour", 1264, 1680, 300) },
+    Preset { scale: 0.4, eclipse: false, page_buttons: true, accelerometer: true, ..kobo("forma", 1440, 1920, 300) },
+    Preset { page_buttons: true, accelerometer: true, ..kobo("libra-2", 1264, 1680, 300) },
+    Preset { scale: 0.4, accelerometer: true, ..kobo("elipsa-2e", 1404, 1872, 227) },
 ];
 
 /// The simulated device after the environment's overrides.
@@ -94,6 +109,7 @@ pub struct SimDevice {
     pub eclipse: bool,
     pub accelerometer: bool,
     pub page_animation: bool,
+    pub kobo: bool,
     pub scale: f64,
     /// `VERSO_SIM_SIZE` or `VERSO_SIM_DPI` changed the preset's screen.
     pub custom_screen: bool,
@@ -108,6 +124,11 @@ impl SimDevice {
     /// From the `--device` flag (if given) and the process environment.
     pub fn from_env(flag: Option<&str>) -> Result<Self> {
         resolve(flag, |name| std::env::var(name).ok())
+    }
+
+    /// What Verso's text calls the device.
+    pub fn device_name(&self) -> &'static str {
+        if self.kobo { "Kobo" } else { "Kindle" }
     }
 
     /// How the app's canvas stores pixels on this device.
@@ -206,6 +227,7 @@ pub fn resolve(flag: Option<&str>, env: impl Fn(&str) -> Option<String>) -> Resu
         eclipse: p.eclipse,
         accelerometer: p.accelerometer,
         page_animation: p.page_animation,
+        kobo: p.kobo,
         scale: p.scale,
         custom_screen: false,
         untested: env("VERSO_SIM_UNTESTED").is_some_and(|v| v.trim() == "1"),
@@ -281,7 +303,24 @@ mod tests {
             assert!(d.width < d.height && d.dpi >= 160, "{}", p.name);
         }
         let names: Vec<_> = PRESETS.iter().map(|p| p.name).collect();
-        assert_eq!(names, ["basic-167", "basic-300", "pw5", "pw6", "oasis3", "colorsoft", "scribe"]);
+        assert_eq!(
+            names,
+            [
+                "basic-167",
+                "basic-300",
+                "pw5",
+                "pw6",
+                "oasis3",
+                "colorsoft",
+                "scribe",
+                "clara-bw",
+                "clara-colour",
+                "libra-colour",
+                "forma",
+                "libra-2",
+                "elipsa-2e"
+            ]
+        );
     }
 
     #[test]
@@ -302,6 +341,8 @@ mod tests {
         assert!(resolve(Some("colorsoft"), env(&kaleido)).unwrap().kaleido);
         assert!(!resolve(Some("pw6"), env(&kaleido)).unwrap().kaleido, "only color panels have one");
         assert!(get("scribe").scale < 0.5);
+        assert_eq!((get("clara-bw").device_name(), get("pw6").device_name()), ("Kobo", "Kindle"));
+        assert!(get("libra-colour").color && get("libra-colour").page_buttons && !get("clara-bw").color);
         let warm = resolve(Some("basic-300"), env(&[("VERSO_SIM_LIGHT", "warm")])).unwrap();
         assert_eq!(warm.light, Light::WhiteWarm);
     }

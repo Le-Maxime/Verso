@@ -40,11 +40,11 @@ impl Screen for DeveloperScreen {
     fn draw(&mut self, cx: &mut DrawCx) {
         self.top.draw(cx);
         let c = self.content;
-        let keep = (
-            "Keep awake",
-            "No idle sleep until the Kindle restarts. The power button and a sleep cover don’t work meanwhile.",
+        let note = format!(
+            "No idle sleep until the {} restarts. The power button and a sleep cover don’t work meanwhile.",
+            crate::platform::device_name()
         );
-        switch_row(cx, &mut self.keep_awake, keep, c.x, c.y, c.w);
+        switch_row(cx, &mut self.keep_awake, ("Keep awake", &note), c.x, c.y, c.w);
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {

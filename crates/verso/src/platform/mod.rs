@@ -1,6 +1,7 @@
 //! The boundary between Verso and the device. Everything above this module is
-//! the same on the Kindle and in the desktop simulator.
+//! the same on the Kindle, the Kobo and in the desktop simulator.
 
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -29,6 +30,10 @@ mod kindle;
 #[cfg(any(feature = "kindle", test))]
 #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
 mod kindle_profiles;
+#[cfg(feature = "kobo")]
+mod kobo;
+#[cfg(any(feature = "kobo", test))]
+mod kobo_profiles;
 #[cfg(feature = "kindle")]
 pub mod mdns;
 #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
@@ -204,8 +209,22 @@ impl Default for LightRange {
     }
 }
 
-/// What people call the device in Verso's text ("on the Kindle").
-pub const DEVICE_NAME: &str = "Kindle";
+/// What people call the device in Verso's text ("on the Kindle"): "Kindle",
+/// "Kobo" or "Tolino". The platform sets it when it opens (the simulator
+/// from its preset); until then, and in unit tests, it is the build's.
+pub fn device_name() -> &'static str {
+    DEVICE_NAME.get().copied().unwrap_or(if cfg!(feature = "kobo") { "Kobo" } else { "Kindle" })
+}
+
+static DEVICE_NAME: OnceLock<&'static str> = OnceLock::new();
+
+/// Called once, before anything shows text; a later call is ignored.
+#[cfg_attr(feature = "kindle", allow(dead_code))] // the build's default is right
+fn set_device_name(name: &'static str) {
+    if DEVICE_NAME.set(name).is_err() {
+        log::warn!("device name already set; ignoring {name:?}");
+    }
+}
 
 /// Another program (Amazon's UI) can draw over Verso's frame, so
 /// `frame_watch` checks that it stayed on screen.
@@ -242,7 +261,7 @@ pub struct Unsupported(pub String);
 
 impl std::fmt::Display for Unsupported {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "this {DEVICE_NAME} isn't supported yet: {}", self.0)
+        write!(f, "this {} isn't supported yet: {}", device_name(), self.0)
     }
 }
 
@@ -561,7 +580,7 @@ impl std::fmt::Display for FrameCheck {
 
 /// A scripted touch, for screenshots without a window.
 #[derive(Clone, Debug)]
-#[cfg_attr(feature = "kindle", allow(dead_code))] // screenshots are simulator-only
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))] // screenshots are simulator-only
 pub enum ScriptStep {
     Text(TextInput),
     /// A page-turn button press.
@@ -587,8 +606,8 @@ pub fn open_headless(
     device: Option<&str>,
 ) -> Result<Box<dyn Platform>> {
     #[cfg(feature = "desktop")]
-    return Ok(Box::new(headless::Headless::new(path, script, sim_device::SimDevice::from_env(device)?)?));
-    #[cfg(feature = "kindle")]
+    return Ok(Box::new(headless::Headless::new(path, script, sim_device(device)?)?));
+    #[cfg(not(feature = "desktop"))]
     {
         let _ = (path, script, device);
         anyhow::bail!("screenshots only work in the simulator")
@@ -596,22 +615,35 @@ pub fn open_headless(
 }
 
 /// Opens the platform this binary was built for. `device`: the simulator
-/// preset from `--device` (the Kindle ignores it).
+/// preset from `--device` (devices ignore it).
 pub fn open(device: Option<&str>) -> Result<Box<dyn Platform>> {
     #[cfg(feature = "desktop")]
-    return Ok(Box::new(desktop::Desktop::open(sim_device::SimDevice::from_env(device)?)?));
+    return Ok(Box::new(desktop::Desktop::open(sim_device(device)?)?));
     #[cfg(feature = "kindle")]
     {
         let _ = device;
         Ok(Box::new(kindle::Kindle::open()?))
     }
+    #[cfg(feature = "kobo")]
+    {
+        let _ = device;
+        kobo::open()
+    }
+}
+
+/// The simulator's preset, which also names the device.
+#[cfg(feature = "desktop")]
+fn sim_device(flag: Option<&str>) -> Result<sim_device::SimDevice> {
+    let device = sim_device::SimDevice::from_env(flag)?;
+    set_device_name(device.device_name());
+    Ok(device)
 }
 
 /// Restores the framebuffer's 8-bit grayscale mode (called by the launcher on crash cleanup).
 pub fn restore_fb_grayscale(value: u8) {
     #[cfg(feature = "kindle")]
     kindle::restore_fb_grayscale(value);
-    #[cfg(feature = "desktop")]
+    #[cfg(not(feature = "kindle"))]
     let _ = value;
 }
 
@@ -619,7 +651,7 @@ pub fn restore_fb_grayscale(value: u8) {
 pub fn restore_fb_rotate(value: u32) {
     #[cfg(feature = "kindle")]
     kindle::restore_fb_rotate(value);
-    #[cfg(feature = "desktop")]
+    #[cfg(not(feature = "kindle"))]
     let _ = value;
 }
 

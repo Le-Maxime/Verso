@@ -345,7 +345,7 @@ impl Files {
     fn canon_root(&self) -> Result<PathBuf, Response> {
         fs::canonicalize(&self.root).map_err(|e| {
             log::warn!("web app: opening {}: {e}", self.root.display());
-            err(500, "Couldn't open the Kindle's storage.")
+            err(500, &format!("Couldn't open the {}'s storage.", crate::platform::device_name()))
         })
     }
 
@@ -371,7 +371,7 @@ impl Files {
         // A broken link has nowhere to go: treated as missing.
         let canon = fs::canonicalize(&path).map_err(|_| err(404, "That no longer exists."))?;
         let Ok(inside) = canon.strip_prefix(canon_root) else {
-            return Err(err(403, "That is outside the Kindle's storage."));
+            return Err(err(403, &format!("That is outside the {}'s storage.", crate::platform::device_name())));
         };
         let canon_rel: Vec<String> =
             inside.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
@@ -587,7 +587,7 @@ impl Files {
             entries.push((child.dir, child.name().to_lowercase(), value));
         }
         entries.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        let mut crumbs = vec![json!({ "name": crate::platform::DEVICE_NAME, "path": "" })];
+        let mut crumbs = vec![json!({ "name": crate::platform::device_name(), "path": "" })];
         for i in 0..folder.rel.len() {
             crumbs.push(json!({ "name": folder.rel[i], "path": join(&folder.rel[..=i]) }));
         }
@@ -802,7 +802,7 @@ impl Files {
         }
         self.wrote(&[Self::child_class(&folder, &name)]);
         self.changed(self.affects(&[&target]));
-        let folder_name = folder.rel.last().cloned().unwrap_or_else(|| crate::platform::DEVICE_NAME.into());
+        let folder_name = folder.rel.last().cloned().unwrap_or_else(|| crate::platform::device_name().into());
         guard.finish(Activity::Received { name: name.clone(), folder: folder_name });
         log::info!("web app: received {} (files)", target.display());
         let mut rel = folder.rel.clone();
@@ -856,15 +856,21 @@ impl Files {
     fn movable(&self, raw: &str) -> Result<Target, Response> {
         let target = self.existing(raw)?;
         if target.rel.is_empty() {
-            return Err(err(403, "The Kindle's storage itself can't be changed."));
+            return Err(err(
+                403,
+                &format!("The {}'s storage itself can't be changed.", crate::platform::device_name()),
+            ));
         }
         if !target.movable(self.developer) {
             return Err(err(
                 403,
-                if target.class.writable(self.developer) {
-                    "Verso and the Kindle need this folder; it can't be renamed, moved or deleted."
+                &if target.class.writable(self.developer) {
+                    format!(
+                        "Verso and the {} need this folder; it can't be renamed, moved or deleted.",
+                        crate::platform::device_name()
+                    )
                 } else {
-                    "This is read-only."
+                    "This is read-only.".to_owned()
                 },
             ));
         }
@@ -900,7 +906,7 @@ impl Files {
         }
         let class = Self::child_class(&parent, &name);
         if !class.writable(self.developer) {
-            return err(403, "That name belongs to Verso or the Kindle.");
+            return err(403, &format!("That name belongs to Verso or the {}.", crate::platform::device_name()));
         }
         if let Err(response) = self.check_new_name(&parent, &name) {
             return response;

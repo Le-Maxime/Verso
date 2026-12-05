@@ -64,7 +64,7 @@ impl TopDrawer {
             Tile::Transfer => (TileState::Off, tile.icon(), "Wi-Fi transfer", "Books & files".into()),
             Tile::Settings => (TileState::Off, tile.icon(), "Settings", "All options".into()),
             Tile::Sleep => (TileState::Off, tile.icon(), "Sleep", "Now".into()),
-            Tile::Exit => (TileState::Off, tile.icon(), "Exit", "To Kindle".into()),
+            Tile::Exit => (TileState::Off, tile.icon(), "Exit", format!("To {}", crate::platform::device_name())),
             Tile::Report => (TileState::Off, tile.icon(), "Report", "Problem report".into()),
             Tile::PageAnimation => {
                 let (state, sub) =

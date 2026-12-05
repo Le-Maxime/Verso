@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use crate::geom::Rect;
 use crate::gfx::HAlign;
-use crate::platform::DEVICE_NAME;
 use crate::screens::{Action, EventCx, Screen};
 use crate::store::{Store, narrowed_to, with_folder};
 use crate::ui::gesture::Gesture;
@@ -18,7 +17,7 @@ use crate::ui::widgets::{Button, ButtonKind, List, ListEvent, Pager, PagerEvent,
 /// ("documents/Tolkien"), or with `~` for the desktop home folder.
 pub fn display_folder(path: &Path) -> String {
     // On the desktop, `VERSO_STORAGE` plays the device's storage.
-    let storage = format!("{DEVICE_NAME} storage");
+    let storage = format!("{} storage", crate::platform::device_name());
     let base: Option<(PathBuf, &str)> = crate::store::storage_root().map(|root| (root, storage.as_str()));
     #[cfg(feature = "desktop")]
     let base = base.or_else(|| std::env::var_os("HOME").map(|home| (PathBuf::from(home), "~")));

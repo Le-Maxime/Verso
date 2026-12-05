@@ -110,7 +110,10 @@ impl Books {
         self.store.live_data_edited().then(|| {
             Response::json(
                 409,
-                &json!({ "error": "Restart Verso to apply your edits first: tap Done on the Kindle.", "restart": true }),
+                &json!({
+                    "error": format!("Restart Verso to apply your edits first: tap Done on the {}.", crate::platform::device_name()),
+                    "restart": true,
+                }),
             )
         })
     }

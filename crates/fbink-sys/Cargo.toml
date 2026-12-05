@@ -8,5 +8,10 @@ repository.workspace = true
 links = "fbink"
 build = "build.rs"
 
+# FBInk picks its platform at compile time: enable exactly one.
+[features]
+kindle = []
+kobo = []
+
 [build-dependencies]
 cc = { workspace = true }

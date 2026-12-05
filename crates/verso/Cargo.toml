@@ -61,7 +61,9 @@ default = ["desktop"]
 # Desktop simulator: runs natively in a window.
 desktop = ["dep:winit", "dep:softbuffer", "env_logger/auto-color"]
 # Kindle backend: FBInk display + raw evdev input.
-kindle = ["dep:fbink-sys"]
+kindle = ["dep:fbink-sys", "fbink-sys/kindle"]
+# Kobo backend (in progress): FBInk built for Kobo.
+kobo = ["dep:fbink-sys", "fbink-sys/kobo"]
 
 [dev-dependencies]
 tempfile = { workspace = true }

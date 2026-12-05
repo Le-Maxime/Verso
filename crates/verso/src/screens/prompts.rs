@@ -48,19 +48,20 @@ impl ExitPrompt {
         self.second.enabled = !stopping;
     }
 
-    fn message(&self) -> &'static str {
+    fn message(&self) -> String {
         if !self.ssh {
-            "You’ll return to the Kindle’s home screen."
+            format!("You’ll return to the {}’s home screen.", crate::platform::device_name())
         } else if self.stopping {
-            "Stopping SSH…"
+            "Stopping SSH…".into()
         } else {
             "SSH will keep running after Verso closes. Stop it to close remote connections, or exit and leave it running."
+                .into()
         }
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
         self.sheet.draw(cx);
-        cx.paragraph(self.message(), cx.theme.small, self.text, HAlign::Left);
+        cx.paragraph(&self.message(), cx.theme.small, self.text, HAlign::Left);
         self.first.draw(cx);
         self.second.draw(cx);
     }
@@ -127,7 +128,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
         let exit = ExitPrompt::new(t, screen, ssh);
         let name = if ssh { "ExitPrompt SSH" } else { "ExitPrompt" };
         Parts::new(name, exit.sheet.rect(), [exit.first.rect(), exit.second.rect()])
-            .body(exit.text, text_h(text, exit.message(), t.small, exit.text.w))
+            .body(exit.text, text_h(text, &exit.message(), t.small, exit.text.w))
     };
     let usb = UsbPrompt::new(t, screen);
     vec![

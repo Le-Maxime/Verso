@@ -66,6 +66,39 @@ pub fn paths() -> &'static DevicePaths {
     &PATHS
 }
 
+#[cfg(feature = "kobo")]
+fn device() -> DevicePaths {
+    kobo(Path::new("/mnt/onboard"))
+}
+
+/// The Kobo's folders on its storage at `onboard`. Verso keeps everything in
+/// `.adds/verso`, the usual place for apps (KOReader is in `.adds/koreader`);
+/// the library is the whole storage, whose dot folders the scan skips.
+#[cfg(any(feature = "kobo", test))]
+fn kobo(onboard: &Path) -> DevicePaths {
+    let adds = onboard.join(".adds");
+    let verso = adds.join("verso");
+    DevicePaths {
+        storage: Some(onboard.into()),
+        install_root: (!cfg!(test)).then(|| adds.clone()),
+        library_folders: vec![onboard.into()],
+        browse_root: onboard.into(),
+        browse_start: onboard.into(),
+        data: verso.join("data"),
+        wordforms: verso.join("wordforms"),
+        dictionary_downloads: verso.join("dictionaries"),
+        engine_data: verso.join("data/cre"),
+        cache: verso.join("cache"),
+        // Kobo's own folder for sideloaded fonts.
+        font_dirs: vec![verso.join("fonts"), onboard.join("fonts")],
+        font_packs: Some(verso.join("fonts")),
+        koreader: Some(adds.join("koreader")),
+        temp: "/tmp".into(),
+        sleep: verso.join("sleep"),
+        sleep_cache: verso.join("cache/sleep"),
+    }
+}
+
 #[cfg(feature = "kindle")]
 fn device() -> DevicePaths {
     let us = Path::new("/mnt/us");
@@ -156,5 +189,27 @@ pub fn sync_storage(dir: &Path) -> Result<()> {
         // SAFETY: sync(2) takes no arguments and cannot fail.
         unsafe { libc::sync() };
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kobo_keeps_verso_in_its_app_folder_and_reads_books_from_all_storage() {
+        let onboard = Path::new("/mnt/onboard");
+        let p = kobo(onboard);
+        assert_eq!(p.storage.as_deref(), Some(onboard));
+        assert_eq!(p.library_folders, [onboard]);
+        assert_eq!((p.browse_root.as_path(), p.browse_start.as_path()), (onboard, onboard));
+        let verso = Path::new("/mnt/onboard/.adds/verso");
+        for dir in [&p.data, &p.wordforms, &p.dictionary_downloads, &p.engine_data, &p.cache, &p.sleep, &p.sleep_cache]
+        {
+            assert!(dir.starts_with(verso), "{}", dir.display());
+        }
+        assert_eq!(p.font_packs.as_deref(), Some(verso.join("fonts").as_path()));
+        assert_eq!(p.koreader.as_deref(), Some(Path::new("/mnt/onboard/.adds/koreader")));
+        assert_eq!(p.install_root, None, "unit tests never install");
     }
 }

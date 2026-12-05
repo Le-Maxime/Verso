@@ -32,8 +32,8 @@ const GAP_MM: f32 = 3.0;
 pub(super) const FULL: &str = "Up to 8 tiles. Turn one off first.";
 
 /// The line under a tile in More tiles.
-fn note(tile: Tile) -> &'static str {
-    match tile {
+fn note(tile: Tile) -> String {
+    let note = match tile {
         Tile::Wifi => "Switch Wi-Fi on or off",
         Tile::Bluetooth => "Switch Bluetooth on or off",
         Tile::Ssh => "Developer access over Wi-Fi",
@@ -43,12 +43,13 @@ fn note(tile: Tile) -> &'static str {
         Tile::Transfer => "Books and files from a browser",
         Tile::Settings => "All options",
         Tile::Sleep => "Like the power button",
-        Tile::Exit => "Back to the Kindle home",
+        Tile::Exit => return format!("Back to the {} home", crate::platform::device_name()),
         Tile::Report => "Save a problem report",
         Tile::PageAnimation => "Switch the animation on or off",
         Tile::SwapPageButtons => "Each button turns the other way",
         Tile::Sync => "Sync your reading position now",
-    }
+    };
+    note.into()
 }
 
 /// The tiles this device can show.

@@ -329,22 +329,28 @@ impl TransferScreen {
     }
 
     /// The heading and note shown instead of the address, if not ready.
-    fn message(&self) -> Option<(&'static str, &'static str)> {
+    fn message(&self) -> Option<(&'static str, String)> {
+        let device = crate::platform::device_name();
+        let saved = || format!("Verso uses the networks saved in {device} settings.");
         Some(match self.snapshot.phase {
             Phase::Ready => return None,
-            Phase::Starting => ("Turning on Wi-Fi…", "Verso uses the networks saved in Kindle settings."),
-            Phase::Waiting => ("Waiting for Wi-Fi to connect…", "Verso uses the networks saved in Kindle settings."),
-            Phase::NoNetwork => ("Wi-Fi hasn’t connected", "Check the network in Kindle settings, then try again."),
+            Phase::Starting => ("Turning on Wi-Fi…", saved()),
+            Phase::Waiting => ("Waiting for Wi-Fi to connect…", saved()),
+            Phase::NoNetwork => {
+                ("Wi-Fi hasn’t connected", format!("Check the network in {device} settings, then try again."))
+            }
             Phase::Stopped(Stop::Idle) => {
-                ("Wi-Fi transfer stopped", "It stops after 10 minutes without activity, to save battery.")
+                ("Wi-Fi transfer stopped", "It stops after 10 minutes without activity, to save battery.".into())
             }
-            Phase::Stopped(Stop::Slept) => ("Wi-Fi transfer stopped", "It stops while the Kindle sleeps."),
+            Phase::Stopped(Stop::Slept) => ("Wi-Fi transfer stopped", format!("It stops while the {device} sleeps.")),
             Phase::Failed(Failure::Wifi) => {
-                ("Couldn’t turn on Wi-Fi", "Try again, or turn Wi-Fi on in Kindle settings.")
+                ("Couldn’t turn on Wi-Fi", format!("Try again, or turn Wi-Fi on in {device} settings."))
             }
-            Phase::Failed(Failure::PortInUse) => ("Port 80 is in use", "Another program on the Kindle is using it."),
+            Phase::Failed(Failure::PortInUse) => {
+                ("Port 80 is in use", format!("Another program on the {device} is using it."))
+            }
             Phase::Failed(Failure::Server) => {
-                ("Couldn’t start Wi-Fi transfer", "Try again. verso.log has the details.")
+                ("Couldn’t start Wi-Fi transfer", "Try again. verso.log has the details.".into())
             }
         })
     }
@@ -486,7 +492,7 @@ impl Screen for TransferScreen {
         self.top.draw(cx);
         match self.message() {
             None => self.draw_ready(cx),
-            Some((heading, note)) => self.draw_message(cx, heading, note),
+            Some((heading, note)) => self.draw_message(cx, heading, &note),
         }
         self.draw_activity(cx);
         self.done.draw(cx);

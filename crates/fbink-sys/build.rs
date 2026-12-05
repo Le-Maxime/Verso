@@ -1,6 +1,8 @@
 //! Compiles a minimal FBInk (with draw and built-in bitmap font support for
-//! the refusal screen on unsupported Kindles; we draw everything else
-//! ourselves) straight from the submodule. Only meaningful for e-reader (ARM)
+//! the refusal screen on unsupported devices; we draw everything else
+//! ourselves) straight from the submodule, for the platform the `kindle` or
+//! `kobo` feature names. The Kobo build also compiles i2c-tools' `smbus.c`,
+//! which FBInk's accelerometer code calls. Only meaningful for e-reader (ARM)
 //! targets.
 
 use std::env;
@@ -20,14 +22,26 @@ fn main() {
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let root = manifest.join("../../third_party/FBInk");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let kobo = env::var_os("CARGO_FEATURE_KOBO").is_some();
+    match (env::var_os("CARGO_FEATURE_KINDLE").is_some(), kobo) {
+        (true, false) | (false, true) => {}
+        _ => panic!("fbink-sys: enable exactly one of the `kindle` and `kobo` features"),
+    }
+    let platform = if kobo { "FBINK_FOR_KOBO" } else { "FBINK_FOR_KINDLE" };
     println!("cargo:rerun-if-env-changed=VERSO_NATIVE_CACHE");
-    for f in ["fbink.c", "fbink.h", "cutef8/utf8.c", "cutef8/dfa.c", "font8x8/font8x8_basic.h"] {
+    for f in ["fbink.c", "fbink.h", "cutef8/utf8.c", "cutef8/dfa.c", "font8x8/font8x8_basic.h", I2C_SMBUS] {
         println!("cargo:rerun-if-changed={}", root.join(f).display());
     }
     if !root.join("font8x8/font8x8_basic.h").is_file() {
         panic!(
             "third_party/FBInk/font8x8 is missing (required by FBINK_WITH_BITMAP for the refusal screen); \
              run `git -C third_party/FBInk submodule update --init --depth=1 font8x8`"
+        );
+    }
+    if kobo && !root.join(I2C_SMBUS).is_file() {
+        panic!(
+            "third_party/FBInk/i2c-tools is missing (FBInk's Kobo build calls i2c_smbus_read_byte_data); \
+             run `git -C third_party/FBInk submodule update --init --depth=1 i2c-tools`"
         );
     }
 
@@ -39,7 +53,7 @@ fn main() {
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|| "unknown".into());
 
-    let cache_entry = native_cache_entry(&manifest, &root, &version);
+    let cache_entry = native_cache_entry(&manifest, &root, &version, platform);
     if let Some(ref entry) = cache_entry
         && restore_cached_lib(entry, &out, "fbink")
     {
@@ -48,13 +62,16 @@ fn main() {
         return;
     }
 
-    cc::Build::new()
-        .files([root.join("fbink.c"), root.join("cutef8/utf8.c"), root.join("cutef8/dfa.c")])
-        .include(&root)
+    let mut build = cc::Build::new();
+    build.files([root.join("fbink.c"), root.join("cutef8/utf8.c"), root.join("cutef8/dfa.c")]).include(&root);
+    if kobo {
+        build.file(root.join(I2C_SMBUS)).include(root.join("i2c-tools/include"));
+    }
+    build
         .define("NDEBUG", None)
         .define("_REENTRANT", "1")
         .define("_GNU_SOURCE", None)
-        .define("FBINK_FOR_KINDLE", None)
+        .define(platform, None)
         .define("FBINK_MINIMAL", None)
         .define("FBINK_WITH_DRAW", None)
         .define("FBINK_WITH_BITMAP", None)
@@ -69,7 +86,7 @@ fn main() {
     }
 }
 
-fn native_cache_entry(manifest: &Path, fbink: &Path, version: &str) -> Option<PathBuf> {
+fn native_cache_entry(manifest: &Path, fbink: &Path, version: &str, platform: &str) -> Option<PathBuf> {
     let root = env::var_os("VERSO_NATIVE_CACHE").filter(|v| !v.is_empty())?;
     let target = env::var("TARGET").ok()?;
     let opt = env::var("OPT_LEVEL").ok()?;
@@ -82,6 +99,7 @@ fn native_cache_entry(manifest: &Path, fbink: &Path, version: &str) -> Option<Pa
     h.field(debug.as_bytes());
     h.field(env::var("PROFILE").unwrap_or_default().as_bytes());
     h.field(version.as_bytes());
+    h.field(platform.as_bytes());
     for var in ["CFLAGS", "TARGET_CFLAGS", "ZIG_VERSION"] {
         h.field(var.as_bytes());
         h.field(env::var(var).unwrap_or_default().as_bytes());
@@ -107,6 +125,9 @@ fn native_cache_entry(manifest: &Path, fbink: &Path, version: &str) -> Option<Pa
     h.field(&fs::read(manifest.join("build.rs")).ok()?);
     Some(PathBuf::from(root).join("fbink-sys").join(format!("{target}-O{opt}-d{debug}-{}", h.finish_hex())))
 }
+
+/// i2c-tools' SMBus helpers, in the nested submodule.
+const I2C_SMBUS: &str = "i2c-tools/lib/smbus.c";
 
 fn restore_cached_lib(entry: &Path, out: &Path, lib: &str) -> bool {
     let name = format!("lib{lib}.a");
