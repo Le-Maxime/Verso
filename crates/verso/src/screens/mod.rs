@@ -69,9 +69,9 @@ pub enum Action {
     DarkMode(bool),
     /// Apply new dark-mode waveform settings (and flash if dark mode is on).
     DarkRefresh(DarkRefresh),
-    /// Auto-rotate was switched (and saved): start or stop following the
-    /// sensor.
-    AutoRotate(bool),
+    /// Auto-rotate's mode changed (and was saved): start or stop following
+    /// the sensor, or keep another side.
+    AutoRotate(crate::store::AutoRotate),
     /// Open the Top Drawer (quick settings) over this screen.
     OpenTopDrawer,
     /// The interface font was saved: draw the interface in it (`None`:

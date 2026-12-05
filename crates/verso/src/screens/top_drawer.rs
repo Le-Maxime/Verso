@@ -10,8 +10,9 @@
 //! where the display can animate, and a Swap page buttons tile on Kindles
 //! with page buttons (`TileSupport`). The Orientation tile swaps the
 //! grid for the rotation panel (`RotationPicker`) in place, growing the drawer only where the tiles are
-//! shorter than the picker; on devices with a motion sensor its title row
-//! also has the Auto-rotate switch, and the tile reads Auto or Locked. Wi-Fi and SSH switch on [`DrawerWorker`]'s thread, so
+//! shorter than the picker; on devices with a motion sensor a row below
+//! the picker chooses Auto-rotate's mode, and the tile reads Locked, Auto,
+//! Portrait or Landscape. Wi-Fi and SSH switch on [`DrawerWorker`]'s thread, so
 //! opening the drawer or tapping a tile never waits on `lipc` or the mDNS
 //! responder. Bluetooth switches on a thread of its own: it can take tens of
 //! seconds, and mustn't hold up the others.
@@ -25,11 +26,11 @@ use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::platform::{Edge, Frontlight, LightRange, Orientation, RefreshMode, Waker, bluetooth, ssh, wifi};
 use crate::screens::TopDrawerBook;
-use crate::store::MAX_DRAWER_TILES;
+use crate::store::{AutoRotate, MAX_DRAWER_TILES};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{IconButton, RotationPicker, Slider, Toggle, rotation_picker};
+use crate::ui::widgets::{IconButton, RotationPicker, Segmented, Slider, rotation_picker};
 
 /// While the server runs and Wi-Fi is on but the SSH address or name isn't
 /// there yet (Wi-Fi still connecting), the status is read again this often,
@@ -189,8 +190,8 @@ pub enum DrawerEvent {
     SwapPageButtons(bool),
     /// Turn the screen.
     Orientation(Orientation),
-    /// The rotation panel's Auto-rotate switch.
-    AutoRotate(bool),
+    /// The rotation panel's Auto-rotate choice.
+    AutoRotate(AutoRotate),
     /// Flash the whole screen to clear ghosting.
     Refresh,
     /// Open Wi-Fi transfer.
@@ -330,34 +331,44 @@ impl DrawerLayout {
 }
 
 /// The rotation panel, in place of the tiles while open: a back arrow and
-/// title, the hint below them, and the picker. With a motion sensor, the
-/// Auto-rotate switch is on the title's row, right of the picker.
+/// title, the hint below them, and the picker. With a motion sensor, a row
+/// across the bottom has the Auto-rotate label and its four modes.
 struct RotationPanel {
     back: IconButton,
     title: Rect,
     hint: Rect,
     picker: RotationPicker,
-    /// The switch and its label, on devices with the sensor.
-    auto: Option<(Toggle, Rect)>,
+    /// The modes and their label, on devices with the sensor.
+    auto: Option<(Segmented, Rect)>,
 }
 
 impl RotationPanel {
-    fn new(t: &Theme, area: Rect, orientation: Orientation, auto_rotate: Option<bool>) -> Self {
+    /// The height it needs: the picker, and the Auto-rotate row below it.
+    fn height(t: &Theme, auto: bool) -> i32 {
+        let picker = RotationPicker::size(t).1;
+        if auto { picker + t.mm(2.0) + t.target } else { picker }
+    }
+
+    fn new(t: &Theme, area: Rect, orientation: Orientation, auto_rotate: Option<AutoRotate>) -> Self {
         let (w, h) = RotationPicker::size(t);
+        let row_h = if auto_rotate.is_some() { t.mm(2.0) + t.target } else { 0 };
         let mut picker = RotationPicker::new(orientation);
-        picker.place(Point::new(area.x + (area.w - w) / 2, area.y + (area.h - h) / 2), t);
+        picker.place(Point::new(area.x + (area.w - w) / 2, area.y + (area.h - row_h - h) / 2), t);
         let mut back = IconButton::new(Icon::ArrowLeft);
         back.place_at(Point::new(area.x + t.target / 2 - t.mm(2.0), area.y + t.target / 2), t);
         let text_right = picker.rect().x - t.mm(2.0);
         let title_x = area.x + t.target - t.mm(1.0);
         let title = Rect::new(title_x, area.y, text_right - title_x, t.target);
         let hint = Rect::new(area.x, title.bottom() + t.mm(1.0), text_right - area.x, 0);
-        let auto = auto_rotate.map(|on| {
-            let mut toggle = Toggle::new(on);
-            toggle.place(area.right(), area.y + t.target / 2, t);
-            let label_x = picker.rect().right() + t.mm(2.0);
-            let label = Rect::new(label_x, area.y, toggle.rect().x - t.mm(2.0) - label_x, t.target);
-            (toggle, label)
+        let auto = auto_rotate.map(|mode| {
+            let y = area.bottom() - t.target;
+            let label = Rect::new(area.x, y, t.mm(24.0).min(area.w / 3), t.target);
+            let x = label.right() + t.mm(2.0);
+            let selected = AutoRotate::ALL.iter().position(|&m| m == mode).unwrap_or(0);
+            let labels = AutoRotate::ALL.map(AutoRotate::label);
+            let mut modes = Segmented::texts(&labels, selected);
+            modes.place(Rect::new(x, y, area.right() - x, t.target));
+            (modes, label)
         });
         Self { back, title, hint, picker, auto }
     }
@@ -771,8 +782,8 @@ pub struct TopDrawer {
     /// tiles while `rotation_open`. The drawer always opens on the tiles.
     rotation: RotationPanel,
     rotation_open: bool,
-    /// Auto-rotate on or off; `None` without a motion sensor.
-    auto_rotate: Option<bool>,
+    /// Auto-rotate's mode; `None` without a motion sensor.
+    auto_rotate: Option<AutoRotate>,
     /// Page turn animation on or off; `None` where the display can't.
     page_animation: Option<bool>,
     /// Swap page buttons on or off; `None` without page buttons.
@@ -834,8 +845,8 @@ impl TopDrawer {
         drawer
     }
 
-    /// On devices with a motion sensor: whether auto-rotate is on.
-    pub fn with_auto_rotate(mut self, t: &Theme, auto_rotate: Option<bool>) -> Self {
+    /// On devices with a motion sensor: auto-rotate's mode.
+    pub fn with_auto_rotate(mut self, t: &Theme, auto_rotate: Option<AutoRotate>) -> Self {
         self.auto_rotate = auto_rotate;
         self.place(t);
         self
@@ -869,19 +880,22 @@ impl TopDrawer {
         }
     }
 
-    /// Puts the switch back after a failed save.
-    pub fn set_auto_rotate(&mut self, on: bool) {
+    /// Puts the choice back after a failed save.
+    pub fn set_auto_rotate(&mut self, mode: AutoRotate) {
         if self.auto_rotate.is_some() {
-            self.auto_rotate = Some(on);
-            if let Some((toggle, _)) = &mut self.rotation.auto {
-                toggle.on = on;
+            self.auto_rotate = Some(mode);
+            if let Some((modes, _)) = &mut self.rotation.auto {
+                modes.selected = AutoRotate::ALL.iter().position(|&m| m == mode).unwrap_or(0);
             }
         }
     }
 
+    /// The Auto-rotate mode's segment, while the panel is open.
     #[cfg(test)]
-    pub fn auto_rotate_switch(&self) -> Option<Rect> {
-        self.rotation.auto.as_ref().filter(|_| self.rotation_open).map(|(toggle, _)| toggle.rect())
+    pub fn auto_rotate_choice(&self, mode: AutoRotate) -> Option<Rect> {
+        let i = AutoRotate::ALL.iter().position(|&m| m == mode)?;
+        let (modes, _) = self.rotation.auto.as_ref().filter(|_| self.rotation_open)?;
+        modes.rect().columns(AutoRotate::ALL.len(), 0).get(i).copied()
     }
 
     /// The visible panel.
@@ -984,6 +998,8 @@ impl TopDrawer {
             self.search = None;
         }
         self.tiles = kinds.into_iter().map(|k| (k, Press::default())).collect();
+        let need = RotationPanel::height(t, self.auto_rotate.is_some());
+        self.layout.rotation.h = self.layout.rotation.h.max(need);
         self.layout.show_rotation(self.rotation_open, self.screen);
         self.rotation = RotationPanel::new(t, self.layout.rotation, self.orientation, self.auto_rotate);
         let wide = self.screen.w > self.screen.h;
@@ -1113,8 +1129,9 @@ impl TopDrawer {
             Tile::Orientation => {
                 let icon = if self.orientation.is_landscape() { Icon::Landscape } else { Icon::Portrait };
                 let (state, sub) = match self.auto_rotate {
-                    Some(true) => (TileState::On, "Auto"),
-                    Some(false) => (TileState::Off, "Locked"),
+                    Some(AutoRotate::Off) => (TileState::Off, "Locked"),
+                    Some(AutoRotate::All) => (TileState::On, "Auto"),
+                    Some(mode) => (TileState::On, mode.label()),
                     None => (TileState::Off, orientation_name(self.orientation, false)),
                 };
                 (state, icon, "Orientation", sub.to_owned())
@@ -1188,11 +1205,12 @@ impl TopDrawer {
                 self.layout.show_rotation(false, self.screen);
                 return None;
             }
-            if let Some((toggle, _)) = &mut self.rotation.auto
-                && let Some(on) = toggle.on_gesture(g)
+            if let Some((modes, _)) = &mut self.rotation.auto
+                && let Some(i) = modes.on_gesture(g)
             {
-                self.auto_rotate = Some(on);
-                return Some(DrawerEvent::AutoRotate(on));
+                let mode = AutoRotate::ALL[i];
+                self.auto_rotate = Some(mode);
+                return Some(DrawerEvent::AutoRotate(mode));
             }
             return self.rotation.picker.on_gesture(g).map(DrawerEvent::Orientation);
         }
@@ -1372,9 +1390,9 @@ impl TopDrawer {
         let h = cx.text.measure(rotation_picker::HINT, style, Some(r.hint.w as f32)).1.ceil() as i32;
         cx.paragraph(rotation_picker::HINT, style, Rect { h, ..r.hint }, HAlign::Left);
         r.picker.draw(cx);
-        if let Some((toggle, label)) = &r.auto {
-            cx.line(rotation_picker::AUTO, t.body, *label, HAlign::Right);
-            toggle.draw(cx);
+        if let Some((modes, label)) = &r.auto {
+            cx.line(rotation_picker::AUTO, t.body, *label, HAlign::Left);
+            modes.draw(cx);
         }
     }
 

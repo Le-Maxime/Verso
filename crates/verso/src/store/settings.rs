@@ -35,10 +35,13 @@ pub struct Settings {
     /// The way the screen is turned when auto-rotate is off; auto turns
     /// don't change it.
     pub orientation: Orientation,
-    /// Follow the motion sensor (`Platform::set_auto_rotate`). Settings →
-    /// Display and the drawer's rotation panel, on devices with the sensor;
-    /// ignored elsewhere. Switching it off saves the current orientation.
-    pub auto_rotate: bool,
+    /// Follow the motion sensor (`Platform::set_auto_rotate`), on all four
+    /// sides or keeping portrait or landscape. Settings → Display and the
+    /// drawer's rotation panel, on devices with the sensor; ignored
+    /// elsewhere. Switching it off saves the current orientation. Older
+    /// files hold `true` or `false`.
+    #[serde(deserialize_with = "read_auto_rotate")]
+    pub auto_rotate: AutoRotate,
     /// Page turns swipe across the screen (`EventCx::swipe`). Settings →
     /// Display, on Kindles whose display can (`Store::has_page_animation`);
     /// ignored elsewhere.
@@ -174,7 +177,7 @@ impl Default for Settings {
             bookmark_corner: true,
             swap_page_buttons: false,
             orientation: Orientation::Portrait,
-            auto_rotate: false,
+            auto_rotate: AutoRotate::Off,
             page_animation: false,
             developer: false,
             hostname: verso_mdns::DEFAULT_LABEL.to_owned(),
@@ -306,6 +309,75 @@ fn read_keyboard_layouts<'de, D: serde::Deserializer<'de>>(d: D) -> std::result:
     let codes = value.as_array().map(Vec::as_slice).unwrap_or_default();
     Ok(fix_keyboard_layouts(codes.iter().filter_map(|code| KeyboardLayout::deserialize(code).ok())))
 }
+/// Which turns auto-rotate follows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoRotate {
+    #[default]
+    Off,
+    /// Only the 180° turns that keep the screen portrait, so lying on your
+    /// side doesn't turn it to landscape.
+    Portrait,
+    /// Only the 180° turns that keep it landscape.
+    Landscape,
+    /// All four sides.
+    All,
+}
+
+impl AutoRotate {
+    /// In the order Settings and the drawer offer them.
+    pub const ALL: [AutoRotate; 4] = [AutoRotate::Off, AutoRotate::Portrait, AutoRotate::Landscape, AutoRotate::All];
+
+    pub fn is_on(self) -> bool {
+        self != AutoRotate::Off
+    }
+
+    /// Its name in Settings and the drawer.
+    pub fn label(self) -> &'static str {
+        match self {
+            AutoRotate::Off => "Off",
+            AutoRotate::Portrait => "Portrait",
+            AutoRotate::Landscape => "Landscape",
+            AutoRotate::All => "All",
+        }
+    }
+
+    /// Whether it follows a turn to `o`.
+    pub fn allows(self, o: Orientation) -> bool {
+        match self {
+            AutoRotate::Off => false,
+            AutoRotate::Portrait => !o.is_landscape(),
+            AutoRotate::Landscape => o.is_landscape(),
+            AutoRotate::All => true,
+        }
+    }
+
+    /// Where the screen goes when it's on: the way the device is held when
+    /// that is allowed, else `current` when that is, else upright on the
+    /// kept axis. Off keeps `current`.
+    pub fn pick(self, held: Option<Orientation>, current: Orientation) -> Orientation {
+        match self {
+            AutoRotate::Off => current,
+            _ => match held.filter(|&o| self.allows(o)) {
+                Some(o) => o,
+                None if self.allows(current) => current,
+                None if self == AutoRotate::Landscape => Orientation::Landscape,
+                None => Orientation::Portrait,
+            },
+        }
+    }
+}
+
+/// Older files' `true` is All and `false` Off; an unknown value (a newer
+/// build's, after a rollback) is Off.
+fn read_auto_rotate<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<AutoRotate, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(match value {
+        serde_json::Value::Bool(true) => AutoRotate::All,
+        v => AutoRotate::deserialize(v).unwrap_or_default(),
+    })
+}
+
 /// What the sleep screen shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -620,9 +692,17 @@ mod tests {
         let s = read_settings(&path).unwrap();
         assert_eq!((s.orientation, s.page_flash), (Orientation::Portrait, 7));
         // A removed setting (the motion probe's log_motion) is ignored.
+        // An older on/off auto-rotate reads as All or Off.
         std::fs::write(&path, r#"{"log_motion":true,"auto_rotate":true,"page_flash":7}"#)?;
         let s = read_settings(&path).unwrap();
-        assert_eq!((s.auto_rotate, s.page_flash), (true, 7));
+        assert_eq!((s.auto_rotate, s.page_flash), (AutoRotate::All, 7));
+        for (json, mode) in
+            [("false", AutoRotate::Off), (r#""portrait""#, AutoRotate::Portrait), (r#""sideways""#, AutoRotate::Off)]
+        {
+            std::fs::write(&path, format!(r#"{{"auto_rotate":{json},"page_flash":7}}"#))?;
+            assert_eq!(read_settings(&path).unwrap().auto_rotate, mode, "{json}");
+        }
+        assert_eq!(serde_json::to_value(AutoRotate::Landscape)?, "landscape");
         std::fs::write(&path, "not json")?;
         assert_eq!(read_settings(&path).unwrap().page_flash, DEFAULT_PAGE_FLASH);
         let _ = std::fs::remove_dir_all(&dir);

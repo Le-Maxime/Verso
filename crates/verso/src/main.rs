@@ -320,13 +320,15 @@ fn run() -> Result<i32> {
     let settings = store.settings();
     platform.set_dark_refresh(settings.dark_refresh());
     let model = platform.model();
-    // Auto-rotate starts the way the device is held, else as saved.
-    let auto_rotate = settings.auto_rotate && model.accelerometer;
-    let orientation = if auto_rotate { platform.held_orientation() } else { None }.unwrap_or(settings.orientation);
+    // Auto-rotate starts the way the device is held, else as saved, on the
+    // side its mode keeps (`AutoRotate::pick`).
+    let auto_rotate = if model.accelerometer { settings.auto_rotate } else { store::AutoRotate::Off };
+    let held = if auto_rotate.is_on() { platform.held_orientation() } else { None };
+    let orientation = auto_rotate.pick(held, settings.orientation);
     if orientation != platform::Orientation::Portrait {
         platform.set_orientation(orientation)?;
     }
-    platform.set_auto_rotate(auto_rotate);
+    platform.set_auto_rotate(auto_rotate.is_on());
     let info = platform.info().clone();
     let store = store
         .with_color(info.color)
@@ -346,7 +348,7 @@ fn run() -> Result<i32> {
         env!("VERSO_GIT_COMMIT"),
         build_abi(),
         orientation,
-        if auto_rotate { ", auto-rotate" } else { "" },
+        if auto_rotate.is_on() { format!(", auto-rotate {auto_rotate:?}") } else { String::new() },
         info.name,
         info.width,
         info.height,

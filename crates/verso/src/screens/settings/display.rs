@@ -1,12 +1,12 @@
-//! Settings → Display: orientation (the rotation picker, and Auto-rotate on
-//! Kindles with a motion sensor), the full page refresh, Page turn animation
+//! Settings → Display: orientation (the rotation picker, and Auto-rotate's
+//! four modes on Kindles with a motion sensor), the full page refresh, Page turn animation
 //! (on Kindles whose display can), and the Interface
 //! (font, Dark mode, Top Drawer) and Sleep screen pages.
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, TextRenderer};
 use crate::platform::Orientation;
 use crate::screens::{Action, EventCx};
-use crate::store::{Settings, Store};
+use crate::store::{AutoRotate, Settings, Store};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
@@ -28,8 +28,12 @@ fn flash_choice(every: u32) -> usize {
 }
 
 pub(super) fn summary(s: &Settings, store: &Store) -> String {
-    let orientation = if s.auto_rotate && store.has_accelerometer() {
-        "Auto-rotate"
+    let orientation = if s.auto_rotate.is_on() && store.has_accelerometer() {
+        match s.auto_rotate {
+            AutoRotate::Portrait => "Auto-rotate in portrait",
+            AutoRotate::Landscape => "Auto-rotate in landscape",
+            _ => "Auto-rotate",
+        }
     } else {
         match store.orientation() {
             Orientation::Portrait => "Portrait",
@@ -82,8 +86,16 @@ impl Page for DisplayPage {
         let mut orientation =
             vec![Row::custom("orientation", "Orientation").keywords(&["rotate", "landscape", "portrait"])];
         if store.has_accelerometer() {
+            let selected = AutoRotate::ALL.iter().position(|&m| m == s.auto_rotate);
             orientation.push(
-                Row::switch("auto_rotate", rotation_picker::AUTO, s.auto_rotate).keywords(&["sensor", "orientation"]),
+                Row::choice(
+                    "auto_rotate",
+                    rotation_picker::AUTO,
+                    AutoRotate::ALL.map(AutoRotate::label).to_vec(),
+                    selected,
+                )
+                .note("Portrait and Landscape keep that shape and only turn upside down.")
+                .keywords(&["sensor", "orientation", "portrait", "landscape", "lock"]),
             );
         }
         let mut refresh = vec![
@@ -124,16 +136,16 @@ impl Page for DisplayPage {
             ("page_animation", RowEvent::Switch(on)) => {
                 save(store, cx, "page turn animation", |s| s.page_animation = on);
             }
-            ("auto_rotate", RowEvent::Switch(on)) => {
+            ("auto_rotate", RowEvent::Choose(i)) => {
                 // Off locks the screen where it is now.
-                let shown = store.orientation();
+                let (mode, shown) = (AutoRotate::ALL[i], store.orientation());
                 let saved = save(store, cx, "auto-rotate", |s| {
-                    s.auto_rotate = on;
-                    if !on {
+                    s.auto_rotate = mode;
+                    if !mode.is_on() {
                         s.orientation = shown;
                     }
                 });
-                return if saved { Action::AutoRotate(on) } else { Action::None };
+                return if saved { Action::AutoRotate(mode) } else { Action::None };
             }
             ("interface", RowEvent::Tap) => {
                 return Action::Push(PageId::Interface.open(cx.theme, cx.screen, &self.env));
@@ -162,12 +174,12 @@ impl Page for DisplayPage {
     /// An arrow locks the screen that way, ▲ too while auto-rotate is on.
     fn custom_gesture(&mut self, _id: RowId, _rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
         let store = &self.env.store;
-        let auto = store.has_accelerometer() && store.settings().auto_rotate;
+        let auto = store.has_accelerometer() && store.settings().auto_rotate.is_on();
         if let Some(orientation) = self.rotation.on_gesture(g)
             && (orientation != self.rotation.orientation || auto)
             && save(store, cx, "orientation", |s| {
                 s.orientation = orientation;
-                s.auto_rotate = false;
+                s.auto_rotate = AutoRotate::Off;
             })
         {
             return Action::Orientation(orientation);
@@ -207,16 +219,16 @@ mod tests {
         // With the sensor: auto-rotate turned the screen without saving, and
         // switching it off saves where it is.
         let store = store.with_accelerometer(true).with_page_animation(true);
-        store.update_settings(|s| (s.orientation, s.auto_rotate) = (Portrait, true)).unwrap();
+        store.update_settings(|s| (s.orientation, s.auto_rotate) = (Portrait, AutoRotate::All)).unwrap();
         store.set_orientation_shown(PortraitFlipped);
         assert!(summary(&store.settings(), &store).starts_with("Auto-rotate · "));
         let mut page = SettingsPage::new(&t, screen, store.clone(), DisplayPage::new(env(&store)));
         draw(&mut page, &t, screen);
         assert_eq!(page.page.rotation.orientation, PortraitFlipped, "▲ is the way it's shown");
-        let switch = page.control("auto_rotate");
-        assert!(matches!(tap(&mut page, &t, screen, switch).0, Action::AutoRotate(false)));
+        let off = page.control("auto_rotate").columns(AutoRotate::ALL.len(), 0)[0];
+        assert!(matches!(tap(&mut page, &t, screen, off).0, Action::AutoRotate(AutoRotate::Off)));
         let settings = store.settings();
-        assert_eq!((settings.auto_rotate, settings.orientation), (false, PortraitFlipped));
+        assert_eq!((settings.auto_rotate, settings.orientation), (AutoRotate::Off, PortraitFlipped));
         let switch = page.control("page_animation");
         tap(&mut page, &t, screen, switch);
         assert!(store.settings().page_animation);

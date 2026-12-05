@@ -143,6 +143,8 @@ fn every_tile_count_fits_and_makes_room_for_the_rotation_panel() {
         for (book, n) in [false, true].into_iter().flat_map(|b| (1..=MAX_DRAWER_TILES).map(move |n| (b, n))) {
             let at = format!("{screen:?} book {book}, {n} tiles");
             let mut l = DrawerLayout::new(&t, screen, 2, n, book, false);
+            // With the sensor's Auto-rotate row, as `TopDrawer::place` grows it.
+            l.rotation.h = l.rotation.h.max(RotationPanel::height(&t, true));
             check_layout(&t, &l, screen);
             let sizes: Vec<usize> = rows(&l).iter().map(Vec::len).collect();
             assert_eq!(sizes.iter().sum::<usize>(), n, "{at}");
@@ -155,11 +157,15 @@ fn every_tile_count_fits_and_makes_room_for_the_rotation_panel() {
             if sizes.len() == 1 && closed.tiles[0].h < picker.1 {
                 assert!(l.panel.h > closed.panel.h, "{at}: one row grows the drawer");
             }
-            let panel = RotationPanel::new(&t, l.rotation, Orientation::Portrait, Some(true));
-            let (p, (toggle, label)) = (panel.picker.rect(), panel.auto.unwrap());
-            assert!(l.rotation.contains(p.center()) && p.x >= l.rotation.x && p.right() <= l.rotation.right(), "{at}");
+            let panel = RotationPanel::new(&t, l.rotation, Orientation::Portrait, Some(AutoRotate::All));
+            let (p, (modes, label)) = (panel.picker.rect(), panel.auto.unwrap());
+            assert!(l.rotation.contains_rect(&p), "{at}");
             assert!(panel.title.w > 0 && panel.hint.w > 0 && label.w > 0, "{at}");
-            assert!(toggle.rect().right() <= l.rotation.right(), "{at}");
+            let m = modes.rect();
+            assert!(
+                l.rotation.contains_rect(&m) && m.y >= p.bottom() && m.h >= t.target,
+                "{at}: modes below the picker"
+            );
             l.show_rotation(false, screen);
             assert_eq!(l, closed, "{at}");
         }

@@ -21,7 +21,7 @@ use crate::screens::top_drawer::{DrawerWorker, TopDrawer};
 use crate::screens::untested::UntestedSheet;
 use crate::screens::update::{RollbackSheet, WhatsNewSheet};
 use crate::screens::{Action, EventCx, RelayoutState, Screen, SleepArt};
-use crate::store::SleepBackground;
+use crate::store::{AutoRotate, SleepBackground};
 use crate::ui::damage::{self, FrameDiff};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, PAPER, Theme};
@@ -105,10 +105,13 @@ pub struct App {
     /// The page turn animation a screen asked for (`EventCx::swipe`), for
     /// the platform before the next `present`.
     swipe: Option<TurnDirection>,
-    /// Auto-rotate is on (and the device has the sensor).
-    auto_rotate: bool,
-    /// Auto-rotate switched, for the platform.
+    /// Which turns auto-rotate follows (Off without the sensor).
+    auto_rotate: AutoRotate,
+    /// Auto-rotate switched on or off, for the platform.
     auto_rotate_request: Option<bool>,
+    /// The way the sensor last said the device is held, a turn auto-rotate
+    /// doesn't follow included; `None` while auto-rotate is off.
+    held: Option<Orientation>,
     orientation: Orientation,
     /// A screen asked to turn the display; see `prepare_orientation`.
     orientation_request: Option<Orientation>,
@@ -169,8 +172,9 @@ impl App {
             dark_pending: None,
             dark_refresh_request: None,
             swipe: None,
-            auto_rotate: false,
+            auto_rotate: AutoRotate::Off,
             auto_rotate_request: None,
+            held: None,
             orientation: Orientation::Portrait,
             orientation_request: None,
             ui_font_request: None,
@@ -255,20 +259,28 @@ impl App {
         }
     }
 
-    /// Auto-rotate is on at startup (the platform was told already).
-    pub fn set_auto_rotate(&mut self, on: bool) {
-        self.auto_rotate = on;
+    /// Auto-rotate at startup (the platform was told already).
+    pub fn set_auto_rotate(&mut self, mode: AutoRotate) {
+        self.auto_rotate = mode;
     }
 
-    /// Auto-rotate says the device is held another way. The turn waits
-    /// while a finger is down, while a screen says no (see
+    /// The sensor says the device is held another way. Auto-rotate follows
+    /// the turns its mode allows (portrait only keeps 180° turns). The turn
+    /// waits while a finger is down, while a screen says no (see
     /// [`Screen::can_auto_turn`]) and while the exit prompt or a notice is
     /// up; the latest one wins, and turning back cancels it.
     pub fn on_turned(&mut self, orientation: Orientation) {
-        if self.auto_rotate {
-            self.relayout_blocked = false;
-            self.turn = (orientation != self.orientation).then_some(orientation);
+        if self.auto_rotate.is_on() {
+            self.held = Some(orientation);
+            self.follow_held();
         }
+    }
+
+    /// Turns where auto-rotate's mode puts the screen (`AutoRotate::pick`).
+    fn follow_held(&mut self) {
+        let to = self.auto_rotate.pick(self.held, self.orientation);
+        self.relayout_blocked = false;
+        self.turn = (to != self.orientation).then_some(to);
     }
 
     /// Saves the screens before handing the pending orientation to the
@@ -320,14 +332,14 @@ impl App {
             && self.stack.iter().all(|s| s.can_auto_turn())
     }
 
-    /// Saves auto-rotate's switch. Off saves the current orientation as the
+    /// Saves auto-rotate's mode. Off saves the current orientation as the
     /// manual one, so the screen stays where it is.
-    fn switch_auto_rotate(&mut self, on: bool) -> bool {
+    fn switch_auto_rotate(&mut self, mode: AutoRotate) -> bool {
         let Some(services) = &self.services else { return false };
         let orientation = self.orientation;
         let saved = services.store.update_settings(|s| {
-            s.auto_rotate = on;
-            if !on {
+            s.auto_rotate = mode;
+            if !mode.is_on() {
                 s.orientation = orientation;
             }
         });
@@ -337,23 +349,30 @@ impl App {
             self.needs_redraw = true;
             return false;
         }
-        self.auto_rotate_changed(on);
+        self.auto_rotate_changed(mode);
         true
     }
 
-    /// Auto-rotate went on or off (saved already).
-    fn auto_rotate_changed(&mut self, on: bool) {
-        if self.auto_rotate != on {
-            self.auto_rotate = on;
-            self.auto_rotate_request = Some(on);
+    /// Auto-rotate's mode changed (saved already). Switching on starts the
+    /// sensor, which reports the way the device is held; a change between
+    /// modes turns the screen onto the newly kept side at once.
+    fn auto_rotate_changed(&mut self, mode: AutoRotate) {
+        let was = self.auto_rotate;
+        self.auto_rotate = mode;
+        if was.is_on() != mode.is_on() {
+            self.auto_rotate_request = Some(mode.is_on());
         }
-        self.turn = None;
+        if mode.is_on() {
+            self.follow_held();
+        } else {
+            (self.held, self.turn) = (None, None);
+        }
     }
 
     /// An arrow chose this orientation (saved already, with auto-rotate
     /// off): auto-rotate stops, and the screen turns unless it's there.
     fn lock_orientation(&mut self, orientation: Orientation) {
-        self.auto_rotate_changed(false);
+        self.auto_rotate_changed(AutoRotate::Off);
         if orientation != self.orientation {
             self.relayout_blocked = false;
             self.orientation_request = Some(orientation);
@@ -1189,7 +1208,7 @@ impl App {
                     self.refresh_all(RefreshMode::Full);
                 }
             }
-            Action::AutoRotate(on) => self.auto_rotate_changed(on),
+            Action::AutoRotate(mode) => self.auto_rotate_changed(mode),
             Action::UiFont(font) => {
                 self.relayout_blocked = false;
                 self.ui_font_request = Some(font);

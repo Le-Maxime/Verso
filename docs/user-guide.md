@@ -387,12 +387,22 @@ a new install has.
 
 **Orientation** (also in **Settings → Display**) shows four arrows: tap the one
 on the side that should be the top. Oasis Kindles and the Kindle Scribe 2
-also have **Auto-rotate** (off by default), which turns the screen to follow
-the way you hold the Kindle.
-It turns while reading and on Home, Library, Stats and Settings, and waits
-while the Kindle lies flat or while a menu, sheet or keyboard is open. Tapping
-an arrow turns Auto-rotate off, and the tile reads **Auto** or **Locked** to
-show which is on.
+also have **Auto-rotate**, which turns the screen to follow the way you hold
+the Kindle. It has four choices:
+
+  - **Off** (the default) keeps the screen the way the arrows set it.
+  - **Portrait** keeps the screen tall and only turns it upside down. Use it
+    to read lying on your side without the screen turning sideways.
+  - **Landscape** keeps the screen wide and only turns it upside down.
+  - **All** turns the screen to whichever side is up.
+
+Choosing Portrait while the screen is wide, or Landscape while it is tall,
+turns it at once.
+Auto-rotate turns the screen while reading and on Home, Library, Stats and
+Settings. It waits while the Kindle lies flat or while a menu, sheet or
+keyboard is open. Tapping an arrow turns Auto-rotate off. The tile reads
+**Locked** when Auto-rotate is off, and **Auto**, **Portrait** or
+**Landscape** when it is on.
 
 **Automatic Wi-Fi** (on by default, in **Settings → Wi-Fi & transfer**) keeps
 Wi-Fi off while you read. Wikipedia, Translate, Wi-Fi transfer, updates,

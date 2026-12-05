@@ -9,7 +9,7 @@ use super::App;
 use crate::platform::{RefreshMode, SleepRefusal, Waker, wifi};
 use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
 use crate::screens::{Screen, TopDrawerBookAction};
-use crate::store::Store;
+use crate::store::{AutoRotate, Store};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::widgets::Toast;
 
@@ -204,13 +204,13 @@ impl App {
                 self.close_drawer();
                 // ▲ in the rotation panel: the way it already is, which
                 // only locks it when auto-rotate is on.
-                if orientation == self.orientation && !self.auto_rotate {
+                if orientation == self.orientation && !self.auto_rotate.is_on() {
                     return;
                 }
                 let Some(services) = &self.services else { return };
                 let saved = services.store.update_settings(|s| {
                     s.orientation = orientation;
-                    s.auto_rotate = false;
+                    s.auto_rotate = AutoRotate::Off;
                 });
                 match saved {
                     Ok(_) => self.lock_orientation(orientation),
@@ -220,11 +220,12 @@ impl App {
                     }
                 }
             }
-            DrawerEvent::AutoRotate(on) => {
-                if !self.switch_auto_rotate(on)
+            DrawerEvent::AutoRotate(mode) => {
+                let was = self.auto_rotate;
+                if !self.switch_auto_rotate(mode)
                     && let Some(drawer) = &mut self.drawer
                 {
-                    drawer.set_auto_rotate(!on);
+                    drawer.set_auto_rotate(was);
                 }
             }
             DrawerEvent::Refresh => {
@@ -478,14 +479,14 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn auto_rotate_waits_for_lift_off_and_locks_from_the_drawer() {
+    fn auto_rotate_waits_for_lift_off_keeps_its_side_and_locks_from_the_drawer() {
         use crate::platform::Edge;
         use top_drawer::{Tile, TileState};
         let mut d = drawer_app(true, true);
         let store = d.store.clone().with_accelerometer(true);
         d.app.services.as_mut().unwrap().store = store.clone();
-        store.update_settings(|s| s.auto_rotate = true).unwrap();
-        d.app.set_auto_rotate(true);
+        store.update_settings(|s| s.auto_rotate = AutoRotate::All).unwrap();
+        d.app.set_auto_rotate(AutoRotate::All);
         // A turn during a touch is applied after lift-off, and isn't saved.
         let p = Point::new(10, 10);
         d.app.on_gesture(Gesture::Down(p));
@@ -495,8 +496,8 @@ pub(super) mod tests {
         assert_eq!(d.app.prepare_orientation().map(|(o, _)| o), Some(Orientation::Landscape));
         d.app.set_orientation(Orientation::Landscape);
         assert_eq!(store.settings().orientation, Orientation::Portrait);
-        // The tile reads Auto and is on; switching off in the panel saves
-        // where the screen is.
+        // The tile reads Auto and is on; Off in the panel saves where the
+        // screen is.
         tap(&mut d.app, Point::new(300, 600));
         let view = |d: &DrawerApp| {
             let (state, _, _, sub) = d.app.drawer.as_ref().unwrap().tile_view(Tile::Orientation);
@@ -505,21 +506,48 @@ pub(super) mod tests {
         assert_eq!(view(&d), (TileState::On, "Auto".to_owned()));
         let p = tile(&d.app, Tile::Orientation);
         tap(&mut d.app, p);
-        let switch = d.app.drawer.as_ref().unwrap().auto_rotate_switch().unwrap();
-        tap(&mut d.app, switch.center());
+        let open_panel = |d: &mut DrawerApp| {
+            tap(&mut d.app, Point::new(300, 600));
+            let p = tile(&d.app, Tile::Orientation);
+            tap(&mut d.app, p);
+        };
+        let pick = |d: &mut DrawerApp, mode| {
+            let at = d.app.drawer.as_ref().unwrap().auto_rotate_choice(mode).unwrap().center();
+            tap(&mut d.app, at);
+        };
+        pick(&mut d, AutoRotate::Off);
         let settings = store.settings();
-        assert_eq!((settings.auto_rotate, settings.orientation), (false, Orientation::Landscape));
+        assert_eq!((settings.auto_rotate, settings.orientation), (AutoRotate::Off, Orientation::Landscape));
         assert_eq!(d.app.auto_rotate_request(), Some(false));
         assert_eq!(view(&d), (TileState::Off, "Locked".to_owned()));
         d.app.on_turned(Orientation::Portrait);
         assert!(d.app.prepare_orientation().is_none(), "off: turns are ignored");
-        // On again, an arrow turns it off and saves that orientation.
-        tap(&mut d.app, switch.center());
-        assert_eq!((store.settings().auto_rotate, d.app.auto_rotate_request()), (true, Some(true)));
+        // Portrait turns a landscape screen upright at once, then follows
+        // only the turns that keep it portrait.
+        pick(&mut d, AutoRotate::Portrait);
+        assert_eq!((store.settings().auto_rotate, d.app.auto_rotate_request()), (AutoRotate::Portrait, Some(true)));
+        assert_eq!(view(&d), (TileState::On, "Portrait".to_owned()));
+        assert_eq!(d.app.prepare_orientation().map(|(o, _)| o), Some(Orientation::Portrait));
+        d.app.set_orientation(Orientation::Portrait);
+        d.app.on_turned(Orientation::Landscape);
+        assert!(d.app.prepare_orientation().is_none(), "lying on one side stays portrait");
+        d.app.on_turned(Orientation::PortraitFlipped);
+        assert_eq!(d.app.prepare_orientation().map(|(o, _)| o), Some(Orientation::PortraitFlipped));
+        d.app.set_orientation(Orientation::PortraitFlipped);
+        // All follows the way it's held now, without restarting the sensor
+        // (the turn closed the drawer).
+        d.app.on_turned(Orientation::Landscape);
+        open_panel(&mut d);
+        pick(&mut d, AutoRotate::All);
+        assert_eq!(d.app.auto_rotate_request(), None);
+        assert_eq!(d.app.prepare_orientation().map(|(o, _)| o), Some(Orientation::Landscape));
+        d.app.set_orientation(Orientation::Landscape);
+        // An arrow turns it off and saves that orientation.
+        open_panel(&mut d);
         let left = d.app.drawer.as_ref().unwrap().rotation_arrow(Edge::Left).unwrap();
         tap(&mut d.app, left.center());
         let settings = store.settings();
-        assert_eq!((settings.auto_rotate, settings.orientation), (false, Orientation::PortraitFlipped));
+        assert_eq!((settings.auto_rotate, settings.orientation), (AutoRotate::Off, Orientation::PortraitFlipped));
         assert_eq!(d.app.auto_rotate_request(), Some(false));
         assert_eq!(d.app.orientation_request, Some(Orientation::PortraitFlipped));
     }
@@ -555,7 +583,7 @@ pub(super) mod tests {
         let p = tile(&d.app, Tile::Orientation);
         tap(&mut d.app, p);
         assert!(d.app.drawer.is_some());
-        assert!(d.app.drawer.as_ref().unwrap().auto_rotate_switch().is_none(), "no sensor, no switch");
+        assert!(d.app.drawer.as_ref().unwrap().auto_rotate_choice(AutoRotate::Off).is_none(), "no sensor, no choice");
         let up = d.app.drawer.as_ref().unwrap().rotation_arrow(crate::platform::Edge::Top).unwrap();
         tap(&mut d.app, up.center());
         assert!(d.app.drawer.is_none());

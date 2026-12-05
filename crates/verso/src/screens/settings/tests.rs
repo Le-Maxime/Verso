@@ -32,7 +32,8 @@ pub(super) fn offer() -> verso_update::check::Offer {
 }
 
 /// Every page in its fullest state: page buttons (on the 300 dpi screens,
-/// as only the Voyage and Oasis have them), a motion sensor, two
+/// as only the Voyage and Oasis have them), a motion sensor (there too, as
+/// only the Oasis and Scribe 2 have one), two
 /// folders with long names, SSH running and reachable, an update and a
 /// version to go back to (and Go back without the update), developer
 /// mode, many sleep pictures, Translate with DeepL with and without a key.
@@ -60,7 +61,8 @@ fn every_page_fits_every_screen() {
         errors.extend(fit(&t, screen, &store, reading::KeyboardLayoutsPage::new(store.clone())));
         let colour = store.clone().with_color(crate::gfx::ColorMode::Color32);
         errors.extend(fit(&t, screen, &colour, reading::HighlightsPage::new(colour.clone())));
-        errors.extend(fit(&t, screen, &store, display::DisplayPage::new(env.clone())));
+        let sensor = store.clone().with_accelerometer(dpi >= 300);
+        errors.extend(fit(&t, screen, &sensor, display::DisplayPage::new(super::screen::tests::env(&sensor))));
         errors.extend(fit(&t, screen, &store, interface::InterfacePage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, library::LibraryPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, library::HomePage::new(store.clone())));
