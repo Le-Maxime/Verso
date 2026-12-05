@@ -141,6 +141,10 @@ impl FolderChoice {
             root: self.root.clone(),
             koreader_settings: self.koreader_settings.clone(),
         };
+        // A row holding a chosen folder would hide it: the folder this list
+        // was just narrowed from (back from the picker). The walk lists it
+        // again if it is found.
+        self.rows.retain(|r| !sources.fixed.iter().any(|f| f != &r.path && f.starts_with(&r.path)));
         for path in &sources.fixed {
             self.merge(Folder { path: path.clone(), books: 0, koreader_home: false, discovered: false }, false);
         }
@@ -503,8 +507,14 @@ mod tests {
         assert_eq!(status(&c), loose_text(2));
         assert!(loose_text(2).starts_with("2 books are loose"));
         store.save_library_folders(vec![root.clone()])?;
-        let c = choice(&store, &t, &root, false);
+        let mut c = choice(&store, &t, &root, false);
         assert!(c.status_text().is_none());
+        assert_eq!(rows(&c), [(root.clone(), Some(3), true)], "the root holds every folder");
+        // Narrowed in the picker: back here, the root's row makes way.
+        store.save_library_folders(vec![root.join("Other")])?;
+        c.reload(&t);
+        walk(&mut c, &t);
+        assert_eq!(rows(&c), [(root.join("Other"), Some(1), true)]);
         Ok(())
     }
 }

@@ -1,5 +1,6 @@
 //! Choosing a folder: browse subfolders from the user storage root and add
-//! the one on screen. What adding means (library or dictionary folders) is
+//! the one on screen (for the library, a folder inside a listed one
+//! replaces it instead). What adding means (library or dictionary folders) is
 //! up to a [`FolderTarget`]; Settings switches folders on and off.
 use std::path::{Path, PathBuf};
 
@@ -7,7 +8,7 @@ use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::platform::DEVICE_NAME;
 use crate::screens::{Action, EventCx, Screen};
-use crate::store::{Store, with_folder};
+use crate::store::{Store, narrowed_to, with_folder};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
@@ -54,6 +55,10 @@ pub trait FolderTarget {
     /// Saves `folder`. `Ok` carries the toast and closes the picker; `Err`
     /// carries the toast and keeps it open.
     fn add(&mut self, folder: &Path) -> Result<String, String>;
+    /// The button's label for `folder`.
+    fn action(&self, _folder: &Path) -> &'static str {
+        "Add this folder"
+    }
 }
 
 /// Library folders, saved in `settings.json`.
@@ -61,29 +66,56 @@ pub struct LibraryFolders {
     pub store: Store,
     pub folders: Vec<PathBuf>,
 }
+/// What choosing a folder does to the library folders.
+enum Change {
+    /// A new folder (absorbing any listed inside it).
+    Add(Vec<PathBuf>),
+    /// A folder inside a listed one takes its place: the only way out of a
+    /// library set to the whole storage, since every folder is inside it.
+    Narrow { outer: PathBuf, folders: Vec<PathBuf> },
+}
 impl LibraryFolders {
-    /// The folder list with `folder` added, if it isn't covered yet.
-    fn addition(&self, folder: &Path) -> Option<Vec<PathBuf>> {
+    /// None when `folder` is listed already (or `VERSO_BOOKS` sets them).
+    fn change(&self, folder: &Path) -> Option<Change> {
         if Store::library_folders_overridden() {
             return None;
         }
-        with_folder(&self.folders, folder)
+        if let Some(folders) = with_folder(&self.folders, folder) {
+            return Some(Change::Add(folders));
+        }
+        let folders = narrowed_to(&self.folders, folder)?;
+        let outer = self.folders.iter().find(|f| !folders.contains(f))?.clone();
+        Some(Change::Narrow { outer, folders })
     }
 }
 impl FolderTarget for LibraryFolders {
     fn check(&self, folder: &Path) -> (bool, String) {
-        if Store::library_folders_overridden() {
-            (false, "Library folders are set by VERSO_BOOKS.".into())
-        } else if self.addition(folder).is_some() {
-            (true, "Books in this folder and its subfolders will appear in your library.".into())
-        } else {
-            (false, "This folder is already in your library.".into())
+        match self.change(folder) {
+            _ if Store::library_folders_overridden() => (false, "Library folders are set by VERSO_BOOKS.".into()),
+            Some(Change::Add(_)) => {
+                (true, "Books in this folder and its subfolders will appear in your library.".into())
+            }
+            Some(Change::Narrow { outer, .. }) => {
+                let outer = display_folder(&outer);
+                (true, format!("Your library will show only this folder instead of {outer}."))
+            }
+            None => (false, "This folder is already in your library.".into()),
+        }
+    }
+    fn action(&self, folder: &Path) -> &'static str {
+        match self.change(folder) {
+            Some(Change::Narrow { .. }) => "Use this folder instead",
+            _ => "Add this folder",
         }
     }
     fn add(&mut self, folder: &Path) -> Result<String, String> {
-        let Some(folders) = self.addition(folder) else { return Err("This folder is already in your library.".into()) };
+        let (folders, toast) = match self.change(folder) {
+            Some(Change::Add(folders)) => (folders, format!("Added {}", display_folder(folder))),
+            Some(Change::Narrow { folders, .. }) => (folders, format!("Library now uses {}", display_folder(folder))),
+            None => return Err("This folder is already in your library.".into()),
+        };
         match self.store.save_library_folders(folders) {
-            Ok(()) => Ok(format!("Added {}", display_folder(folder))),
+            Ok(()) => Ok(toast),
             Err(e) => {
                 log::error!("saving library folders: {e:#}");
                 Err("Couldn’t save library folders".into())
@@ -181,7 +213,15 @@ impl FolderPicker {
         self.list.place(self.list_rect, t.row, t.margin);
         let pages = self.list.paging().pages();
         self.pager.set(0, pages);
+        self.recheck();
+    }
+}
+
+impl FolderPicker {
+    /// The button and note for the folder on screen.
+    fn recheck(&mut self) {
         (self.add.enabled, self.note_text) = self.target.check(&self.current);
+        self.add.label = self.target.action(&self.current).to_owned();
     }
 }
 
@@ -244,7 +284,7 @@ impl Screen for FolderPicker {
                 Err(toast) => {
                     cx.toast(toast, None);
                     // Show why, e.g. the folder was added meanwhile.
-                    (self.add.enabled, self.note_text) = self.target.check(&self.current);
+                    self.recheck();
                     Action::None
                 }
             };
@@ -269,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    fn browsing_stays_inside_the_root_and_adds_new_folders_only() -> anyhow::Result<()> {
+    fn browsing_stays_inside_the_root_and_adds_or_narrows_folders() -> anyhow::Result<()> {
         let root = std::env::temp_dir().join(format!("verso-folders-{}", std::process::id()));
         for dir in ["documents/Tolkien", "books/b", "books/A", ".hidden"] {
             std::fs::create_dir_all(root.join(dir))?;
@@ -293,13 +333,20 @@ mod tests {
         let doc_names: Vec<_> = picker.list.rows.iter().map(|r| r.label.clone()).collect();
         assert_eq!(doc_names.len(), 2, "up row and Tolkien only, no symlinked folder: {doc_names:?}");
         assert_eq!(doc_names[1], "Tolkien");
+        picker.open(root.join("documents"), &t);
+        assert!(!picker.add.enabled, "a library folder");
         picker.open(root.join("documents/Tolkien"), &t);
-        assert!(picker.up && !picker.add.enabled, "inside a library folder");
+        assert!(picker.add.enabled && picker.add.label == "Use this folder instead", "inside a library folder");
+        assert!(
+            matches!(library.change(&picker.current), Some(Change::Narrow { folders, .. }) if folders == [root.join("documents/Tolkien")])
+        );
         picker.open(root.join("books"), &t);
         let names: Vec<_> = picker.list.rows.iter().map(|r| r.label.clone()).collect();
         assert_eq!(names.len(), 3, "up row, then A and b: {names:?}");
         assert!(names[0].starts_with("Up to ") && names[1] == "A" && names[2] == "b");
-        assert_eq!(library.addition(&picker.current), Some(vec![root.join("documents"), root.join("books")]));
+        assert!(
+            matches!(library.change(&picker.current), Some(Change::Add(f)) if f == [root.join("documents"), root.join("books")])
+        );
         picker.open(root.join("missing"), &t);
         assert!(picker.error.is_some() && picker.entries.is_empty());
         std::fs::remove_dir_all(root)?;

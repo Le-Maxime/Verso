@@ -911,6 +911,20 @@ pub fn with_folder(folders: &[PathBuf], folder: &Path) -> Option<Vec<PathBuf>> {
     Some(result)
 }
 
+/// Swaps the listed folder holding `folder` for `folder` itself, so a
+/// library set to a wide folder (even the whole storage) can be narrowed.
+/// None unless `folder` is strictly inside a listed folder.
+pub fn narrowed_to(folders: &[PathBuf], folder: &Path) -> Option<Vec<PathBuf>> {
+    let folder = normalize(folder);
+    let outer = folders.iter().position(|f| {
+        let f = normalize(f);
+        folder != f && folder.starts_with(f)
+    })?;
+    let mut result = folders.to_vec();
+    result[outer] = folder;
+    Some(result)
+}
+
 fn folder_paths(settings: Settings, override_folders: Option<std::ffi::OsString>) -> Vec<PathBuf> {
     let folders = override_folders
         .map(|value| std::env::split_paths(&value).collect())
@@ -960,6 +974,13 @@ mod tests {
         );
         // A shared prefix that isn't a parent folder is a different folder.
         assert_eq!(with_folder(&folders, Path::new("/mnt/us/doc")).map(|f| f.len()), Some(3));
+        // Narrowing swaps the folder holding it, and only a strict parent.
+        assert_eq!(
+            narrowed_to(&folders, Path::new("/mnt/us/documents/Fiction")),
+            Some(vec![PathBuf::from("/mnt/us/documents/Fiction"), PathBuf::from("/mnt/us/books/Tolkien")])
+        );
+        assert_eq!(narrowed_to(&folders, Path::new("/mnt/us/documents")), None);
+        assert_eq!(narrowed_to(&folders, Path::new("/mnt/us/books")), None);
     }
     #[test]
     fn freezing_stops_every_save_in_that_data_folder_only() -> Result<()> {

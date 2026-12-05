@@ -128,9 +128,12 @@ files, skipping hidden files, `.sdr` folders and symlinks.
 **Settings → Library → Library folders** lists these folders, along with any
 other folders where books were found. Each shows its number of books and a
 switch. Switching a folder off hides its books without deleting any files or
-reading progress. Books sitting loose at the top of the Kindle's storage,
-outside any folder, aren't shown; setup and Library folders tell you when
-there are some.
+reading progress. To add another folder, tap **Add folder** and open the folder
+you want. You can also open a folder inside one of your library folders and tap
+**Use this folder instead**. The library then shows only that folder's books.
+This is how you narrow a library that was set to the whole Kindle storage.
+Books sitting loose at the top of the Kindle's storage, outside any folder,
+aren't shown; setup and Library folders tell you when there are some.
 
 - **Ordering:** subfolders come first, by name, including empty ones. Books
   follow. The **Sort** button, here and in Search, offers:
