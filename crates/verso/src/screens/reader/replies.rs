@@ -92,7 +92,7 @@ impl Reader {
             }
             Reply::Link { request, result } => self.link_arrived(request, result, cx),
             Reply::Image { request, result } => self.image_arrived(request, result, cx),
-            Reply::Located { request, found } => self.koreader_located(request, found, cx),
+            Reply::Located { request, found } => self.offer_located(request, found, cx),
             Reply::Opening { request, result } => {
                 let chapter =
                     reader::chapter(&self.toc, request.page).map(|i| self.toc[i].title.clone()).unwrap_or_default();
@@ -140,10 +140,10 @@ impl Reader {
                     self.persistence.save_pdf_view(view.clone());
                 }
                 // Not lost progress: a KOReader position that doesn't fit.
-                if lost && generation == self.bars.opened && self.koreader.saved_from_koreader() {
-                    cx.toast(koreader::LOST, None);
+                if lost && generation == self.bars.opened && self.offer.saved_from_koreader() {
+                    cx.toast(offer::LOST, None);
                 }
-                self.koreader_locate();
+                self.offer_locate(cx);
                 self.annotations.resolve(generation, &self.worker);
                 self.target = current.min(self.pages - 1);
                 self.target_part = part;
@@ -243,7 +243,8 @@ impl Reader {
             }
             Reply::Error { generation, message } if generation == 0 || generation == self.cache.generation => {
                 log::error!("{message}");
-                self.koreader.abandon();
+                let dropped = self.offer.abandon();
+                self.offer_dropped(dropped);
                 self.error = Some(message.clone());
                 // A failed layout drops the resolution it would have started.
                 self.annotations.resolving = false;
@@ -367,7 +368,7 @@ impl Reader {
         {
             self.show_hit(request, rects);
         }
-        self.koreader.shown(page.generation, page.number);
+        self.offer.shown(page.generation, page.number);
         if page.number == self.target {
             // A last part asked for is now known.
             self.target_part = page.part;

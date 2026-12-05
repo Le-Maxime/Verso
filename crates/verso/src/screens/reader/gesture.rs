@@ -49,19 +49,19 @@ impl Reader {
         }
         // The KOReader card's buttons answer it. A touch elsewhere counts as
         // Stay here, and does what it would have done anyway.
-        if self.koreader_card_visible()
-            && let Some(card) = self.koreader.card_mut()
+        if self.card_visible()
+            && let Some(card) = self.offer.card_mut()
         {
             match card.on_gesture(&g) {
                 (true, answer) => {
                     cx.redraw(); // pressed feedback
                     if let Some(answer) = answer {
-                        self.koreader_answer(answer, Some(cx));
+                        self.offer_answer(answer, Some(cx));
                     }
                     return Action::None;
                 }
                 (false, _) if !matches!(g, Gesture::Down(_) | Gesture::Move(_)) => {
-                    self.koreader_answer(koreader::Answer::Stay, Some(cx));
+                    self.offer_answer(offer::Answer::Stay, Some(cx));
                 }
                 (false, _) => {}
             }

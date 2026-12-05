@@ -130,8 +130,9 @@ impl Reader {
     }
     /// Lays the book out again (debounced) for new text settings.
     fn relayout(&mut self) {
-        self.koreader_answer(koreader::Answer::Stay, None);
-        self.koreader.abandon();
+        self.offer_answer(offer::Answer::Stay, None);
+        let dropped = self.offer.abandon();
+        self.offer_dropped(dropped);
         self.pending_turn = false;
         if self.jump != 0 {
             self.pending_position = self.jump_destination.take();

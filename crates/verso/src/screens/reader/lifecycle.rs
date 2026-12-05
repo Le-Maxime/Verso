@@ -48,7 +48,7 @@ impl Reader {
             && !self.selection.extending
             && self.extension.is_none()
             && self.search_bar.is_none()
-            && !self.koreader_card_visible();
+            && !self.card_visible();
         match &self.shown {
             Some(page) if bare => {
                 let mark = PageMark { generation: page.generation, number: page.number, offset: page.offset };

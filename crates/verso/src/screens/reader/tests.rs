@@ -8,9 +8,9 @@ use crate::store::BookState;
 
 mod ending;
 mod jumping;
-mod koreader_sync;
 mod languages;
 mod menus;
+mod offers;
 mod pdf_view;
 mod redrawing;
 mod searching;

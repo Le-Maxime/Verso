@@ -4,15 +4,18 @@
 //! when it moved since the open or the last send, and while reading one is
 //! sent at most every [`PUSH_EVERY`]. Nothing here waits: `verso-sync` does
 //! the work, and its pull replies come back through the waker, dropped
-//! unless they carry this open's generation and book. The newest new one
-//! waits in `State::pulled` for the card or the pill. The reader's side:
-//! `start_sync`, `sync_presented`, `queue_sync`, `sync_on_wake`,
-//! `receive_sync`.
-use super::Reader;
+//! unless they carry this open's generation and book. A new one goes to the
+//! card (`offer`) while the reader is still on the page it opened at;
+//! otherwise, and always after a wake, the newest waits in `State::pulled`
+//! for the pill. An offer dealt with is recorded as `sync_seen` through the
+//! position writer. The reader's side: `start_sync`, `sync_presented`,
+//! `queue_sync`, `sync_on_wake`, `receive_sync`, `sync_later`,
+//! `record_sync_seen`.
+use super::{EventCx, Reader};
 use crate::document::Position;
 use crate::store::BookState;
 use crate::sync::service::{Book, Job, Reply, Trigger};
-use crate::sync::{Local, Mode, Remote};
+use crate::sync::{Local, Mode, Remote, Seen};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// While reading, positions go out at most this often.
@@ -30,9 +33,10 @@ pub(super) struct State {
     /// When the next push while reading may go.
     next_push: Option<Instant>,
     /// The server's newer position from another device, with our last
-    /// push's timestamp, for the card or the pill.
-    #[cfg_attr(not(test), allow(dead_code))] // until the card and pill offer it
+    /// push's timestamp, waiting for the pill.
     pub pulled: Option<(Remote, u64)>,
+    /// The Kindle woke since the open: no more cards, only the pill.
+    pub woke: bool,
 }
 
 impl Reader {
@@ -85,16 +89,20 @@ impl Reader {
     /// The Kindle woke: a pull goes with the next page shown, which sends
     /// what is pending too.
     pub(super) fn sync_on_wake(&mut self) {
+        self.sync.woke = true;
         if self.sync.book.is_some() && self.settings.progress_sync.mode == Mode::Automatic {
             self.sync.pull_due = Some(Trigger::Wake);
         }
     }
 
-    /// Takes the pull replies: a new position for this open is kept, the
-    /// rest (an earlier open's, one already dealt with) dropped.
-    pub(super) fn receive_sync(&mut self) {
-        let Some(book) = &self.sync.book else { return };
+    /// Takes the pull replies: a new position for this open is offered,
+    /// the rest (an earlier open's, one already dealt with) dropped.
+    pub(super) fn receive_sync(&mut self, cx: &mut EventCx) {
+        if self.sync.book.is_none() {
+            return;
+        }
         for reply in self.store.sync().take_pulls() {
+            let Some(book) = &self.sync.book else { return };
             let Reply::Pulled { generation, id, remote, pushed, ours } = reply else { continue };
             if generation != self.bars.opened || id != book.id {
                 log::debug!("sync: dropping a reply for an earlier open");
@@ -103,10 +111,30 @@ impl Reader {
             match remote {
                 Some(remote) if crate::sync::fresh(&remote, &ours, book.seen.as_ref(), pushed) => {
                     log::info!("sync: the server has a newer position from another device");
-                    self.sync.pulled = Some((remote, pushed));
+                    self.offer_server(remote, pushed, cx);
                 }
                 _ => {}
             }
         }
+    }
+
+    /// A new position the card can't offer waits for the pill, unless a
+    /// newer one already does.
+    pub(super) fn sync_later(&mut self, remote: Remote, pushed: u64) {
+        if self.sync.pulled.as_ref().is_none_or(|(r, _)| r.timestamp < remote.timestamp) {
+            self.sync.pulled = Some((remote, pushed));
+        }
+    }
+
+    /// The server's position was offered and dealt with: later pulls and
+    /// pushes for this open see it, and the next open reads it from
+    /// `books/<id>.json`.
+    pub(super) fn record_sync_seen(&mut self, remote: &Remote) {
+        let seen = Seen::of(remote);
+        if let Some(book) = &mut self.sync.book {
+            book.seen = Some(seen.clone());
+        }
+        self.sync.pulled.take_if(|(r, _)| r.timestamp <= seen.timestamp);
+        self.persistence.save_sync_seen(seen);
     }
 }

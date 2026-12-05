@@ -3,7 +3,8 @@
 //! Children: `replies` (engine replies and requests), `paging` (turns, jumps,
 //! links), `gesture` (touches), `screen` (`impl Screen`, `draw`), `marks`
 //! (highlights, notes, bookmarks), `menu_sync` (menu and text sheets), `lookup`,
-//! `search`, `koreader`, `server_sync` (progress sync's triggers) and
+//! `search`, `offer` (the card offering KOReader's or the server's newer
+//! position), `server_sync` (progress sync's triggers) and
 //! `lifecycle`; `rg -n '^//!'` lists the rest.
 mod annotations;
 mod bars;
@@ -12,12 +13,12 @@ mod draw;
 mod end;
 mod gesture;
 mod image_viewer;
-mod koreader;
 pub(crate) mod layout;
 mod lifecycle;
 mod lookup;
 mod marks;
 mod menu_sync;
+mod offer;
 mod paging;
 mod replies;
 mod screen;
@@ -176,8 +177,9 @@ pub struct Reader {
     /// The bookmark mark changed over the bare page: the next draw updates
     /// just its corner, with the fast black-and-white waveform.
     mark_fast: bool,
-    /// KOReader's newer position for this book, checked on open.
-    koreader: koreader::Check,
+    /// A newer position for this book from KOReader or the server, offered
+    /// on open.
+    offer: offer::Check,
     /// Progress sync with a server: what to pull and push for this open.
     sync: server_sync::State,
     /// The reading status as this reader loaded or last wrote it.
@@ -372,7 +374,7 @@ impl Reader {
             next_image: 0,
             image_touch: false,
             mark_fast: false,
-            koreader: koreader::Check::default(),
+            offer: offer::Check::default(),
             sync: server_sync::State::default(),
             finished: false,
             rereading: false,
@@ -405,7 +407,7 @@ impl Reader {
             .then(|| crate::koreader::metadata_path(&book.path))
             .flatten()
             .map(|path| crate::annotations::worker::KoreaderCheck { path, state: saved.clone() });
-        self.koreader = koreader::Check::new(saved, check.is_some());
+        self.offer = offer::Check::new(saved, check.is_some());
         self.start_sync(&book.path, saved);
         self.finished = saved.finished;
         self.rereading = saved.finished && saved.rereading;
@@ -454,7 +456,7 @@ fn file_title(path: &std::path::Path) -> String {
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
     let mut samples = end::fit_samples(t, screen);
-    samples.extend(koreader::fit_samples(t, screen));
+    samples.extend(offer::fit_samples(t, screen));
     samples
 }
 

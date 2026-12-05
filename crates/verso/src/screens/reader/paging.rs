@@ -191,6 +191,12 @@ impl Reader {
         self.jump_position(page, position, cx);
         self.back = origin;
     }
+    /// `jump_away` to a page known only by its number.
+    pub(super) fn jump_away_to_page(&mut self, page: usize, cx: &mut EventCx) {
+        let origin = self.back.take().or_else(|| self.here());
+        self.go_to(page, false, cx);
+        self.back = origin;
+    }
     /// Asks the book thread where the link under `p` leads: the nearest link
     /// text within `slop` pixels on the displayed page. False when there is
     /// none, so the tap turns the page as usual.

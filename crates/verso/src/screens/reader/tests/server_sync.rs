@@ -42,12 +42,16 @@ fn a_stale_reply_after_closing_is_dropped() {
     first.close().unwrap();
     // The book opens again before the first open took its reply.
     let mut again = sync_reader(&t, 2);
-    again.receive_sync();
+    test_cx(&Theme::for_dpi(150), |cx| again.receive_sync(cx));
     assert!(again.sync.pulled.is_none(), "the first open's reply is dropped");
     present(&mut again, 0);
     t.service.wait_idle();
-    again.receive_sync();
-    assert_eq!(again.sync.pulled.as_ref().map(|(r, _)| r.device_id.as_str()), Some("PHONE"));
+    test_cx(&Theme::for_dpi(150), |cx| again.receive_sync(cx));
+    let waiting = match again.offer.waiting() {
+        Some(super::offer::Source::Server(remote, _)) => Some(remote.device_id.as_str()),
+        _ => None,
+    };
+    assert_eq!(waiting, Some("PHONE"), "offered on the page it opened at");
 }
 
 #[test]

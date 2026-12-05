@@ -83,7 +83,7 @@ impl Screen for Reader {
     }
 
     fn top_drawer_opened(&mut self) {
-        self.koreader_answer(koreader::Answer::Stay, None);
+        self.offer_answer(offer::Answer::Stay, None);
         // Settings opens from the drawer: a pending text or layout save would
         // otherwise be written over what it changes. A failure shows in the pill.
         let _ = self.flush_text_settings();
@@ -203,8 +203,8 @@ impl Screen for Reader {
             let pill = Toast { text: self.back_label(), icon: Some(Icon::ArrowLeft), until: Instant::now() };
             self.back_rect = pill.draw_above(cx, self.screen.bottom() - t.mm(1.5));
         }
-        if self.koreader_card_visible()
-            && let Some(card) = self.koreader.card()
+        if self.card_visible()
+            && let Some(card) = self.offer.card()
         {
             card.draw(cx);
         }
@@ -257,8 +257,8 @@ impl Screen for Reader {
     /// zone, and page an open list or card as a swipe on it would; over a
     /// selection or other overlays they do nothing.
     fn on_key(&mut self, key: KeyAction, cx: &mut EventCx) -> Action {
-        if self.koreader_card_visible() {
-            self.koreader_answer(koreader::Answer::Stay, Some(cx));
+        if self.card_visible() {
+            self.offer_answer(offer::Answer::Stay, Some(cx));
         }
         // Over the end-of-book sheet, back closes it and turns back.
         if matches!(self.overlay, Overlay::End(_)) {
@@ -309,7 +309,7 @@ impl Screen for Reader {
     }
     fn busy(&self) -> bool {
         self.annotations.resolving
-            || self.koreader.busy()
+            || self.offer.busy()
             || self.language.busy()
             || self.annotations.paint_pending
             || self.annotations.importing
@@ -447,10 +447,10 @@ impl Screen for Reader {
             self.redraw_for_annotations(bookmarked, cx);
         }
         if let Some(result) = self.annotations.koreader.take() {
-            self.koreader_checked(result);
+            self.koreader_checked(result, cx);
         }
         self.receive_language();
-        self.receive_sync();
+        self.receive_sync(cx);
         let had_error = self.save_error.is_some();
         for result in self.persistence.drain() {
             self.save_error = result.err().map(|e| format!("{e:#}"));
