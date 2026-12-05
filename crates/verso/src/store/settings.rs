@@ -287,7 +287,7 @@ pub fn fix_drawer_tiles(tiles: impl IntoIterator<Item = Tile>) -> Vec<Tile> {
         if tile == Tile::Settings || fixed.contains(&tile) {
             continue;
         }
-        if !matches!(tile, Tile::Bluetooth | Tile::PageAnimation) {
+        if !matches!(tile, Tile::Bluetooth | Tile::PageAnimation | Tile::SwapPageButtons) {
             if counted == MAX_DRAWER_TILES {
                 continue;
             }
@@ -547,8 +547,8 @@ mod tests {
                 Tile::Settings
             ]
         );
-        // Bluetooth and Page turn animation don't count toward the eight.
-        let device_tiles = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","bluetooth","orientation","page_animation","refresh","transfer","sleep"]}"#;
+        // The tiles only some Kindles show don't count toward the eight.
+        let device_tiles = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","bluetooth","orientation","page_animation","swap_page_buttons","refresh","transfer","sleep"]}"#;
         assert_eq!(
             read(device_tiles)?,
             [
@@ -559,6 +559,7 @@ mod tests {
                 Tile::Bluetooth,
                 Tile::Orientation,
                 Tile::PageAnimation,
+                Tile::SwapPageButtons,
                 Tile::Refresh,
                 Tile::Transfer,
                 Tile::Settings

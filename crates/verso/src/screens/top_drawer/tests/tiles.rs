@@ -55,7 +55,7 @@ fn ssh_tile_is_always_shown_and_stays_when_the_server_stops() {
 }
 
 #[test]
-fn bluetooth_and_page_animation_tiles_appear_only_on_devices_with_them() {
+fn device_only_tiles_appear_only_on_devices_with_them() {
     let (t, mut d) = drawer(net(Some(true), false));
     assert!(!d.tile_kinds().contains(&Tile::Bluetooth));
     d.set_net(&t, NetState { bluetooth: Some(false), ..net(Some(true), false) }, Instant::now());
@@ -82,6 +82,14 @@ fn bluetooth_and_page_animation_tiles_appear_only_on_devices_with_them() {
     assert_eq!(d.tile_view(Tile::PageAnimation).0, TileState::On, "switches at once");
     d.set_page_animation(false);
     assert_eq!(d.tile_view(Tile::PageAnimation).0, TileState::Off, "back after a failed save");
+    // Swap page buttons: only with page buttons.
+    d.chosen = vec![Tile::SwapPageButtons, Tile::Settings];
+    d.place(&t);
+    assert_eq!(d.tile_kinds(), [Tile::Settings]);
+    let mut d = d.with_swap_page_buttons(&t, Some(false));
+    assert_eq!(d.tile_view(Tile::SwapPageButtons), (TileState::Off, Icon::Sort, "Swap keys", "Off".into()));
+    assert_eq!(tap_tile(&mut d, Tile::SwapPageButtons), Some(DrawerEvent::SwapPageButtons(true)));
+    assert_eq!(d.tile_view(Tile::SwapPageButtons).0, TileState::On);
 }
 
 #[test]

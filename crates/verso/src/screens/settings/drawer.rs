@@ -3,8 +3,9 @@
 //! drawer order with ▲/▼, Settings pinned last; tapping a number turns a
 //! tile off, and tapping a tile under More tiles adds it just before
 //! Settings, up to `MAX_DRAWER_TILES`. Bluetooth is listed only once a
-//! reading found it (`Store::has_bluetooth`), and Page turn animation only
-//! where the display can; unlisted, a tile stays where it was saved. Every change saves at once. Like Library folders it's a list,
+//! reading found it (`Store::has_bluetooth`), Page turn animation only
+//! where the display can, and Swap page buttons only where there are page
+//! buttons; unlisted, a tile stays where it was saved. Every change saves at once. Like Library folders it's a list,
 //! not settings, so it is a screen of its own and pages where the rows
 //! don't fit.
 use std::ops::Range;
@@ -45,12 +46,17 @@ fn note(tile: Tile) -> &'static str {
         Tile::Exit => "Back to the Kindle home",
         Tile::Report => "Save a problem report",
         Tile::PageAnimation => "Switch the animation on or off",
+        Tile::SwapPageButtons => "Each button turns the other way",
     }
 }
 
 /// The tiles this device can show.
 fn support(store: &Store) -> TileSupport {
-    TileSupport { bluetooth: store.has_bluetooth(), page_animation: store.has_page_animation() }
+    TileSupport {
+        bluetooth: store.has_bluetooth(),
+        page_animation: store.has_page_animation(),
+        page_buttons: store.has_page_buttons(),
+    }
 }
 
 /// The tiles shown on this device: the count on Display's row.
@@ -512,8 +518,8 @@ mod tests {
     }
 
     /// Until a reading finds Bluetooth it isn't listed or counted, and it
-    /// stays saved where it was through an edit. Page turn animation is
-    /// listed only where the display can.
+    /// stays saved where it was through an edit. Page turn animation and Swap
+    /// page buttons are listed only where the device has them.
     #[test]
     fn bluetooth_unfound_is_left_out_and_kept() {
         let dir = tempfile::tempdir().unwrap();
@@ -524,8 +530,9 @@ mod tests {
         assert_eq!(summary(&store), "6 tiles");
         assert!(!s.shown_names().contains(&"Bluetooth") && !s.tiles.more().contains(&Tile::Bluetooth));
         assert!(!s.tiles.more().contains(&Tile::PageAnimation), "no animating display, no tile");
-        let s2 = DrawerScreen::new(&t, PW, store.clone().with_page_animation(true));
-        assert!(s2.tiles.more().contains(&Tile::PageAnimation));
+        assert!(!s.tiles.more().contains(&Tile::SwapPageButtons), "no page buttons, no tile");
+        let s2 = DrawerScreen::new(&t, PW, store.clone().with_page_animation(true).with_page_buttons(true));
+        assert!(s2.tiles.more().contains(&Tile::PageAnimation) && s2.tiles.more().contains(&Tile::SwapPageButtons));
         let wifi = lead(&s.shown, 0, &t);
         tap(&mut s, &t, PW, wifi);
         assert_eq!(store.settings().drawer_tiles[0], Tile::Bluetooth, "Wi-Fi off, Bluetooth kept");

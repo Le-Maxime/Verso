@@ -370,6 +370,8 @@ Reader Menu.
   - **Report**, which saves a [problem report](#problem-reports)
   - **Animation**, on Kindles that offer **Page turn animation** in
     **Settings → Display**. It switches that setting on or off.
+  - **Swap keys**, on Kindles with page buttons. It switches **Settings →
+    Reading → Swap page buttons** on or off.
 
 Choose and order the tiles in **Settings → Display → Interface → Top Drawer**. Tap a tile's
 number to turn it off, ▲ or ▼ to move it, or a tile under **More tiles** to add

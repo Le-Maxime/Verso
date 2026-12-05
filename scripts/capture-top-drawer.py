@@ -22,6 +22,8 @@ OLD_TILES = ['wifi', 'bluetooth', 'ssh', 'dark_mode', 'orientation', 'refresh', 
 OLD = {'drawer_tiles': OLD_TILES}
 # With the Page turn animation tile, on a Kindle whose display can (4 + 4).
 ANIMATION = {'drawer_tiles': [*TILES[:5], 'page_animation', *TILES[5:]]}
+# With the Swap page buttons tile, on a Kindle with page buttons (4 + 4).
+SWAP = {'drawer_tiles': [*TILES[:5], 'swap_page_buttons', *TILES[5:]]}
 # A trimmed set: 3 + 2 in portrait, a shorter drawer.
 FIVE = {'drawer_tiles': ['wifi', 'dark_mode', 'ssh', 'exit', 'settings']}
 
@@ -134,6 +136,9 @@ def main():
     # Page turn animation: off, then switched on from its tile (6th: second row, second column).
     for name, steps in [('pw6-animation', P['swipe']), ('pw6-animation-on', [*P['swipe'], '--tap', '489,613'])]:
         states[name] = capture(name, ANIMATION, steps, books, {}, device='pw6')
+    # Swap page buttons, the same place on the Oasis 3.
+    for name, steps in [('oasis3-swap', P['swipe']), ('oasis3-swap-on', [*P['swipe'], '--tap', '489,613'])]:
+        states[name] = capture(name, SWAP, steps, books, {}, device='oasis3')
     check(states)
     print(OUT)
 
@@ -152,6 +157,7 @@ def check(states):
     assert settings('portrait-library-turned')['orientation'] == 'landscape'
     assert settings('dark-portrait-switched-reader')['dark_mode'] is True
     assert settings('pw6-animation-on')['page_animation'] is True
+    assert settings('oasis3-swap-on')['swap_page_buttons'] is True
 
 
 if __name__ == '__main__':

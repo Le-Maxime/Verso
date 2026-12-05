@@ -104,7 +104,11 @@ impl App {
                 now,
             )
             .with_auto_rotate(&self.theme, services.store.has_accelerometer().then_some(self.auto_rotate))
-            .with_page_animation(&self.theme, services.store.has_page_animation().then_some(settings.page_animation)),
+            .with_page_animation(&self.theme, services.store.has_page_animation().then_some(settings.page_animation))
+            .with_swap_page_buttons(
+                &self.theme,
+                services.store.has_page_buttons().then_some(settings.swap_page_buttons),
+            ),
         );
         self.needs_redraw = true;
     }
@@ -182,6 +186,17 @@ impl App {
                     self.toast = Some(Toast::new("Couldn't save page turn animation", None, Instant::now()));
                     if let Some(drawer) = &mut self.drawer {
                         drawer.set_page_animation(!on);
+                    }
+                }
+            }
+            DrawerEvent::SwapPageButtons(on) => {
+                // The drawer stays open; the next press reads the setting.
+                let Some(services) = &self.services else { return };
+                if let Err(e) = services.store.update_settings(|s| s.swap_page_buttons = on) {
+                    log::error!("saving swap page buttons: {e:#}");
+                    self.toast = Some(Toast::new("Couldn't save the page buttons", None, Instant::now()));
+                    if let Some(drawer) = &mut self.drawer {
+                        drawer.set_swap_page_buttons(!on);
                     }
                 }
             }
@@ -807,11 +822,13 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn page_animation_tile_saves_and_keeps_the_drawer_open() {
+    fn setting_tiles_save_and_keep_the_drawer_open() {
         use top_drawer::Tile;
         let mut d = drawer_app(true, true);
-        let store = d.store.clone().with_page_animation(true);
-        store.update_settings(|s| s.drawer_tiles = vec![Tile::PageAnimation, Tile::Settings]).unwrap();
+        let store = d.store.clone().with_page_animation(true).with_page_buttons(true);
+        store
+            .update_settings(|s| s.drawer_tiles = vec![Tile::PageAnimation, Tile::SwapPageButtons, Tile::Settings])
+            .unwrap();
         d.app.set_services(Services {
             store: store.clone(),
             waker: Waker::new(|| {}),
@@ -824,6 +841,9 @@ pub(super) mod tests {
         assert!(d.app.drawer.is_some() && store.settings().page_animation);
         tap(&mut d.app, p);
         assert!(!store.settings().page_animation);
+        let p = tile(&d.app, Tile::SwapPageButtons);
+        tap(&mut d.app, p);
+        assert!(d.app.drawer.is_some() && store.settings().swap_page_buttons);
     }
 
     #[test]

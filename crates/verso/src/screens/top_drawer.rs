@@ -6,8 +6,9 @@
 //! a grid of up to 8 tiles the reader chooses in Settings → Display → Interface →
 //! Top Drawer (`Settings::drawer_tiles`, read each time the drawer opens),
 //! Settings always last. A Bluetooth tile shows
-//! once a reading finds the device has it, and a Page turn animation tile
-//! where the display can animate (`TileSupport`). The Orientation tile swaps the
+//! once a reading finds the device has it, a Page turn animation tile
+//! where the display can animate, and a Swap page buttons tile on Kindles
+//! with page buttons (`TileSupport`). The Orientation tile swaps the
 //! grid for the rotation panel (`RotationPicker`) in place, growing the drawer only where the tiles are
 //! shorter than the picker; on devices with a motion sensor its title row
 //! also has the Auto-rotate switch, and the tile reads Auto or Locked. Wi-Fi and SSH switch on [`DrawerWorker`]'s thread, so
@@ -56,14 +57,17 @@ pub enum Tile {
     Exit,
     Report,
     PageAnimation,
+    SwapPageButtons,
 }
 
 /// The tiles only some Kindles can show: Bluetooth once a reading finds
-/// it, Page turn animation where the display can (`Store::has_page_animation`).
+/// it, Page turn animation where the display can (`Store::has_page_animation`),
+/// Swap page buttons where there are some (`Store::has_page_buttons`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TileSupport {
     pub bluetooth: bool,
     pub page_animation: bool,
+    pub page_buttons: bool,
 }
 
 impl TileSupport {
@@ -72,6 +76,7 @@ impl TileSupport {
         match tile {
             Tile::Bluetooth => self.bluetooth,
             Tile::PageAnimation => self.page_animation,
+            Tile::SwapPageButtons => self.page_buttons,
             _ => true,
         }
     }
@@ -91,7 +96,7 @@ pub fn shown_tiles(saved: &[Tile], support: TileSupport) -> Vec<Tile> {
 
 impl Tile {
     /// Every tile, in the order the Top Drawer editor lists those not shown.
-    pub const ALL: [Tile; 12] = [
+    pub const ALL: [Tile; 13] = [
         Tile::Wifi,
         Tile::Bluetooth,
         Tile::Ssh,
@@ -99,6 +104,7 @@ impl Tile {
         Tile::Orientation,
         Tile::Refresh,
         Tile::PageAnimation,
+        Tile::SwapPageButtons,
         Tile::Transfer,
         Tile::Sleep,
         Tile::Exit,
@@ -121,6 +127,7 @@ impl Tile {
             Tile::Exit => "Exit",
             Tile::Report => "Report",
             Tile::PageAnimation => "Page turn animation",
+            Tile::SwapPageButtons => "Swap page buttons",
         }
     }
 
@@ -139,6 +146,7 @@ impl Tile {
             Tile::Exit => Icon::Exit,
             Tile::Report => Icon::Report,
             Tile::PageAnimation => Icon::BookOpen,
+            Tile::SwapPageButtons => Icon::Sort,
         }
     }
 }
@@ -148,8 +156,8 @@ impl Tile {
 pub enum TileState {
     /// White, black outline: off, or an action.
     Off,
-    /// Solid black: Wi-Fi or Bluetooth on, SSH running, Dark mode or Page
-    /// turn animation on.
+    /// Solid black: Wi-Fi or Bluetooth on, SSH running, Dark mode, Page
+    /// turn animation or Swap page buttons on.
     On,
     /// Light gray with a dashed outline: switching; taps are ignored.
     Pending,
@@ -177,6 +185,8 @@ pub enum DrawerEvent {
     DarkMode(bool),
     /// Switch the page turn animation on or off.
     PageAnimation(bool),
+    /// Swap the page buttons or put them back.
+    SwapPageButtons(bool),
     /// Turn the screen.
     Orientation(Orientation),
     /// The rotation panel's Auto-rotate switch.
@@ -765,6 +775,8 @@ pub struct TopDrawer {
     auto_rotate: Option<bool>,
     /// Page turn animation on or off; `None` where the display can't.
     page_animation: Option<bool>,
+    /// Swap page buttons on or off; `None` without page buttons.
+    swap_page_buttons: Option<bool>,
     net: NetState,
     clock: Option<String>,
     clock_due: Instant,
@@ -806,6 +818,7 @@ impl TopDrawer {
             rotation_open: false,
             auto_rotate: None,
             page_animation: None,
+            swap_page_buttons: None,
             net,
             clock: None,
             clock_due: now,
@@ -839,6 +852,20 @@ impl TopDrawer {
     pub fn set_page_animation(&mut self, on: bool) {
         if self.page_animation.is_some() {
             self.page_animation = Some(on);
+        }
+    }
+
+    /// With page buttons: whether they are swapped.
+    pub fn with_swap_page_buttons(mut self, t: &Theme, swapped: Option<bool>) -> Self {
+        self.swap_page_buttons = swapped;
+        self.place(t);
+        self
+    }
+
+    /// Puts the tile back after a failed save.
+    pub fn set_swap_page_buttons(&mut self, on: bool) {
+        if self.swap_page_buttons.is_some() {
+            self.swap_page_buttons = Some(on);
         }
     }
 
@@ -912,8 +939,11 @@ impl TopDrawer {
     /// The saved tiles in their order, without those the device can't use
     /// (Bluetooth until a reading finds it), as `shown_tiles`.
     pub fn tile_kinds(&self) -> Vec<Tile> {
-        let support =
-            TileSupport { bluetooth: self.net.bluetooth.is_some(), page_animation: self.page_animation.is_some() };
+        let support = TileSupport {
+            bluetooth: self.net.bluetooth.is_some(),
+            page_animation: self.page_animation.is_some(),
+            page_buttons: self.swap_page_buttons.is_some(),
+        };
         shown_tiles(&self.chosen, support)
     }
 
@@ -1101,6 +1131,11 @@ impl TopDrawer {
                     if self.page_animation == Some(true) { (TileState::On, "On") } else { (TileState::Off, "Off") };
                 (state, tile.icon(), "Animation", sub.to_owned())
             }
+            Tile::SwapPageButtons => {
+                let (state, sub) =
+                    if self.swap_page_buttons == Some(true) { (TileState::On, "On") } else { (TileState::Off, "Off") };
+                (state, tile.icon(), "Swap keys", sub.to_owned())
+            }
         }
     }
 
@@ -1206,6 +1241,11 @@ impl TopDrawer {
                 let on = !self.page_animation?;
                 self.page_animation = Some(on);
                 Some(DrawerEvent::PageAnimation(on))
+            }
+            Tile::SwapPageButtons => {
+                let on = !self.swap_page_buttons?;
+                self.swap_page_buttons = Some(on);
+                Some(DrawerEvent::SwapPageButtons(on))
             }
         }
     }
