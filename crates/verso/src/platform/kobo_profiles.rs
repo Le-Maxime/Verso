@@ -16,6 +16,7 @@
 //!
 //! Nobody has reported on a model yet, so none is `tested`.
 
+use super::waveform::Column;
 use super::{DeviceModel, LightRange, Orientation};
 
 /// FBInk's `TOLINO_DEVICE_ID_OFFSET`.
@@ -224,6 +225,23 @@ const SUNXI: &[u16] = &[383, 387];
 /// Edition 2 (375, 379). 16 bpp, IR touch panels and older protocols.
 const PRE_2018: &[u16] = &[300, 310, 320, 330, 340, 350, 360, 370, 371, 372, 373, 374, 375, 378, 379, 381];
 
+/// The Elipsa 2E, the first MediaTek Kobo, which drives its panel like the
+/// i.MX ones in two ways (`column`, `eclipse_needs_32bpp`).
+const ELIPSA_2E: u16 = 389;
+
+/// The waveform rules for this id. `is_mtk` is FBInk's, which also knows
+/// MediaTek models missing from the table. `Family` has no Elipsa 2E
+/// exception, so it is made here by id.
+pub fn column(id: u16, is_mtk: bool) -> Column {
+    Column::Kobo { full_reagl: is_mtk && board(id) != ELIPSA_2E }
+}
+
+/// The Elipsa 2E's eclipse waveforms break below 32 bpp (FBInk's
+/// `refresh_kobo_mtk`, KOReader's `framebuffer_mxcfb.lua`).
+pub fn eclipse_needs_32bpp(id: u16) -> bool {
+    board(id) == ELIPSA_2E
+}
+
 pub fn lookup(id: u16) -> Option<&'static Profile> {
     let board = board(id);
     PROFILES.iter().find(|p| p.ids.contains(&board))
@@ -355,6 +373,10 @@ mod tests {
             ["Kobo Clara HD (2018)", "Kobo Forma (2018)", "Kobo Libra H2O (2019)", "Kobo Nia (2020)"]
         );
         assert_eq!(models(|p| p.touch == Phoenix), ["Kobo Nia (2020)"]);
+        // REAGL and its kin go FULL on MediaTek, except on the Elipsa 2E.
+        let full = |id| column(id, lookup(id).is_some_and(|p| p.family == Mtk)) == Column::Kobo { full_reagl: true };
+        assert_eq!([390, 690, 391, 393, 389, 388, 377].map(full), [true, true, true, true, false, false, false]);
+        assert!(eclipse_needs_32bpp(389) && !eclipse_needs_32bpp(390));
         assert_eq!(models(|p| p.light.warmth.is_none()), ["Kobo Nia (2020)"]);
     }
 }

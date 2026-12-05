@@ -642,11 +642,14 @@ fn sim_device(flag: Option<&str>) -> Result<sim_device::SimDevice> {
     Ok(device)
 }
 
-/// Restores the framebuffer's 8-bit grayscale mode (called by the launcher on crash cleanup).
+/// Restores the framebuffer's 8-bit grayscale mode, or on a Kobo the
+/// driver's night mode (called by the launcher on crash cleanup).
 pub fn restore_fb_grayscale(value: u8) {
     #[cfg(feature = "kindle")]
     kindle::restore_fb_grayscale(value);
-    #[cfg(not(feature = "kindle"))]
+    #[cfg(feature = "kobo")]
+    kobo::restore_fb_grayscale(value);
+    #[cfg(feature = "desktop")]
     let _ = value;
 }
 
@@ -654,7 +657,18 @@ pub fn restore_fb_grayscale(value: u8) {
 pub fn restore_fb_rotate(value: u32) {
     #[cfg(feature = "kindle")]
     kindle::restore_fb_rotate(value);
-    #[cfg(not(feature = "kindle"))]
+    #[cfg(feature = "kobo")]
+    kobo::restore_fb_rotate(value);
+    #[cfg(feature = "desktop")]
+    let _ = value;
+}
+
+/// Restores the framebuffer's bit depth (called by the Kobo launcher on
+/// crash cleanup; Verso doesn't change it on a Kindle).
+pub fn restore_fb_bpp(value: u32) {
+    #[cfg(feature = "kobo")]
+    kobo::restore_fb_bpp(value);
+    #[cfg(not(feature = "kobo"))]
     let _ = value;
 }
 

@@ -104,6 +104,12 @@ fn main() {
         }
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("--restore-fb-bpp") {
+        if let Some(val) = std::env::args().nth(2).and_then(|s| s.parse::<u32>().ok()) {
+            platform::restore_fb_bpp(val);
+        }
+        return;
+    }
     logging::init();
     log::info!(
         "Verso {} ({}, {}) starting (pid={})",

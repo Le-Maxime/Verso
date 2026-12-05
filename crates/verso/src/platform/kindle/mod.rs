@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 
-use super::eink::display::Display;
+use super::eink::display::{Display, Setup};
 pub use super::eink::display::{restore_fb_grayscale, restore_fb_rotate};
 use super::eink::event_loop::{
     drain_wake, fd_waker, install_signal_handlers, new_wake_fd, poll_fds, take_quit, wait_ms,
@@ -200,7 +200,8 @@ impl Kindle {
         install_signal_handlers();
         let t0 = Instant::now();
         log::info!("startup: opening display (FBInk)");
-        let display = Display::open(|id| kindle_profiles::lookup(id).and_then(|p| p.upright))?;
+        let display =
+            Display::open(|st| Ok(Setup::kindle(kindle_profiles::lookup(st.device_id).and_then(|p| p.upright))))?;
         let display_us = t0.elapsed().as_micros();
         let id = display.session.device_id;
         log::info!(

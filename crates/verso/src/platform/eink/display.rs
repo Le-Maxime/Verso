@@ -15,10 +15,18 @@
 //! (`send_night_swipe`), since FBInk forces AUTO + partial on animated refreshes.
 //!
 //! Verso turns its frames in software on top of one framebuffer rotation,
-//! the session's upright one: the model's `Profile::upright` where it has
-//! one, else the value found at open (0 on some Kindles, 3 on others). A wake
-//! puts it back if someone else turned it meanwhile, and exit hands back the
-//! value found.
+//! the session's upright one: what the backend's `Setup` asks for (the
+//! Kindle model's `Profile::upright`, a Kobo's canonical upright), else the
+//! value found at open (0 on some Kindles, 3 on others). A Kobo also gets the
+//! bit depth it asks for (8 bpp, 32 on color panels). A wake puts the
+//! rotation back if someone else turned it meanwhile, and exit hands back the
+//! rotation and depth found. Until it has, marker files in `/tmp` hold them
+//! for the launcher (`--restore-fb-rotate`, `--restore-fb-bpp`).
+//!
+//! Kobo's rules: the waveform column (`waveform::Column::Kobo`), regions
+//! aligned to 16 px on MediaTek, a short sleep instead of the wait-for ioctl
+//! on models where it times out for no reason, and driver night mode through
+//! the global `/proc/hwtcon/cmd` switch.
 
 use std::ffi::{CStr, CString};
 
@@ -29,7 +37,8 @@ use crate::gfx::Canvas;
 use crate::platform::flash::FlashFence;
 use crate::platform::framebuffer::{Format, Layout, Writer};
 use crate::platform::waveform::{
-    DarkRefresh, DarkRendering, GRAYSCALE_8BIT_INVERTED, GrayscaleFlag, PanelCaps, Swipe, SwipeDir, plan_refresh,
+    Column, DarkRefresh, DarkRendering, GRAYSCALE_8BIT, GRAYSCALE_8BIT_INVERTED, GrayscaleFlag, KOBO_MTK_ALIGN,
+    PanelCaps, Swipe, SwipeDir, align_region, plan_refresh,
 };
 use crate::platform::{FrameCheck, Orientation, RefreshMode, TurnDirection, Unsupported, Update};
 
@@ -72,6 +81,47 @@ fn swipe_index(dir: SwipeDir) -> fb::MTK_SWIPE_DIRECTION_INDEX_T {
         SwipeDir::Right => fb::MTK_SWIPE_DIRECTION_INDEX_E_MTK_SWIPE_DIR_RIGHT,
     }
 }
+
+/// What the backend wants of the framebuffer, decided from FBInk's state
+/// before anything is drawn.
+pub struct Setup {
+    /// The native rotation to draw at, if not the one found.
+    pub rotate: Option<u32>,
+    /// The bit depth to draw at, if not the one found.
+    pub bpp: Option<u32>,
+    pub column: Column,
+    /// `MXCFB_WAIT_FOR_UPDATE_COMPLETE` can time out for no reason: sleep
+    /// instead of waiting.
+    pub unreliable_wait_for: bool,
+    /// The eclipse waveforms break below 32 bpp (the Elipsa 2E).
+    pub eclipse_needs_32bpp: bool,
+}
+
+impl Setup {
+    /// A Kindle: its rotation, if the model has one, and nothing else.
+    pub fn kindle(upright: Option<u32>) -> Self {
+        Self {
+            rotate: upright,
+            bpp: None,
+            column: Column::Kindle,
+            unreliable_wait_for: false,
+            eclipse_needs_32bpp: false,
+        }
+    }
+}
+
+/// What `fbink_set_fb_info` takes for "leave it as it is".
+fn or_keep_rotate(rotate: Option<u32>) -> u32 {
+    rotate.unwrap_or(KEEP_CURRENT_ROTATE)
+}
+
+fn or_keep_bpp(bpp: Option<u32>) -> u8 {
+    bpp.map_or(KEEP_CURRENT_BITDEPTH, |b| b as u8)
+}
+
+/// How long a wait for a refresh is replaced by on models whose wait-for
+/// ioctl is unreliable: KOReader's `stub_mxc_wait_for_update_complete`.
+const UNRELIABLE_WAIT: std::time::Duration = std::time::Duration::from_micros(2500);
 
 /// Static display & FBInk facts logged in the startup session header.
 pub struct DisplaySession {
@@ -146,6 +196,15 @@ pub struct Display {
     rotate: u32,
     /// The native rotation found at open, handed back at exit.
     launch_rotate: u32,
+    /// The session's bit depth, and the one found at open, handed back at exit.
+    bpp: u32,
+    launch_bpp: u32,
+    /// The panel's capabilities and waveform column.
+    caps: PanelCaps,
+    /// Refresh regions are grown to multiples of this many pixels.
+    align: Option<i32>,
+    /// Sleep briefly instead of waiting for a refresh (`Setup`).
+    unreliable_wait_for: bool,
     /// The page turn animation (`Platform::set_next_swipe`).
     swipe: Swipe,
     /// Whether the last presented canvas was dark, for the log line when
@@ -162,6 +221,11 @@ const FB_GRAYSCALE_MARKER: &str = "verso-fb-grayscale";
 /// Holds the native rotation found at launch while Verso has it turned, for
 /// the launcher to put back (`--restore-fb-rotate`) if Verso dies first.
 const FB_ROTATE_MARKER: &str = "verso-fb-rotate";
+/// Holds the bit depth found at launch while Verso has changed it
+/// (`--restore-fb-bpp`).
+const FB_BPP_MARKER: &str = "verso-fb-bpp";
+/// The MediaTek Kobo driver's global night mode switch.
+const HWTCON_CMD: &str = "/proc/hwtcon/cmd";
 
 fn marker_path(name: &str) -> std::path::PathBuf {
     let tmp = std::env::var_os("VERSO_TMP").map(std::path::PathBuf::from).unwrap_or_else(|| "/tmp".into());
@@ -176,9 +240,56 @@ fn rotate_marker_path() -> std::path::PathBuf {
     marker_path(FB_ROTATE_MARKER)
 }
 
+fn bpp_marker_path() -> std::path::PathBuf {
+    marker_path(FB_BPP_MARKER)
+}
+
+fn read_marker(path: &std::path::Path) -> Option<u32> {
+    std::fs::read_to_string(path).ok().and_then(|s| s.trim().parse().ok())
+}
+
+/// Turns the MediaTek Kobo driver's night mode on or off, as FBInk's
+/// `kobo_mtk_invert_fb` does (the NUL included). The driver has no getter.
+pub fn hwtcon_night(on: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let cmd: &[u8] = if on { b"night_mode 4\0" } else { b"night_mode 0\0" };
+    std::fs::OpenOptions::new().write(true).open(HWTCON_CMD)?.write_all(cmd)
+}
+
+/// Sets the rotation and bit depth asked for (`None` keeps one) on an open
+/// FBInk session.
+///
+/// # Safety
+/// `fd` and `cfg` must belong to an initialised FBInk session.
+unsafe fn set_mode(fd: i32, cfg: &fb::FBInkConfig, rotate: Option<u32>, bpp: Option<u32>) -> i32 {
+    // SAFETY: the caller's.
+    unsafe { fb::fbink_set_fb_info(fd, or_keep_rotate(rotate), or_keep_bpp(bpp), KEEP_CURRENT_GRAYSCALE, cfg) }
+}
+
+/// Hands back the rotation and depth found at launch that differ, and drops
+/// the markers once they're back (or were never changed). The markers stay
+/// when it fails, so the launcher tries too.
+///
+/// # Safety
+/// As `set_mode`.
+unsafe fn hand_back_mode(fd: i32, cfg: &fb::FBInkConfig, rotate: Option<u32>, bpp: Option<u32>) {
+    if rotate.is_some() || bpp.is_some() {
+        // SAFETY: the caller's.
+        let rc = unsafe { set_mode(fd, cfg, rotate, bpp) };
+        if rc < 0 {
+            log::warn!("couldn't hand back framebuffer rotation {rotate:?}, depth {bpp:?}: {rc}");
+            return;
+        }
+    }
+    let _ = std::fs::remove_file(rotate_marker_path());
+    let _ = std::fs::remove_file(bpp_marker_path());
+}
+
 impl Display {
-    /// `upright` maps FBInk's device id to the model's upright framebuffer rotation, where it has one.
-    pub fn open(upright: impl Fn(u16) -> Option<u32>) -> Result<Self> {
+    /// `setup` says what the backend wants of this device's framebuffer,
+    /// or why Verso refuses to run on it (shown on screen, then
+    /// `Unsupported`).
+    pub fn open(setup: impl FnOnce(&fb::FBInkState) -> std::result::Result<Setup, String>) -> Result<Self> {
         // SAFETY: plain FFI calls. FBInkConfig and FBInkState are C structs for
         // which all-zero is a valid (default) value, as FBInk documents.
         unsafe {
@@ -190,9 +301,6 @@ impl Display {
             cfg.is_quiet = true;
             // Don't let FBInk shift view_vert_origin to centre its bitmap text rows.
             cfg.no_viewport = true;
-            // A color panel's refreshes use the default CFA post-process; set
-            // once, since nothing changes it.
-            cfg.cfa_mode = fb::CFA_MODE_INDEX_E_CFA_DEFAULT;
             if fb::fbink_init(fd, &cfg) < 0 {
                 fb::fbink_close(fd);
                 bail!("FBInk failed to initialise");
@@ -200,35 +308,65 @@ impl Display {
 
             let mut st: fb::FBInkState = std::mem::zeroed();
             fb::fbink_get_state(&cfg, &mut st);
+            let setup = match setup(&st) {
+                Ok(setup) => setup,
+                Err(reason) => {
+                    print_refusal(fd, &reason);
+                    fb::fbink_close(fd);
+                    return Err(Unsupported(reason).into());
+                }
+            };
+            // A color panel's refreshes use one CFA post-process; set once,
+            // since nothing changes it. FBInk applies it to GCC16 and GLRC16
+            // only. G2 is KOReader's default on Kobo.
+            cfg.cfa_mode = match setup.column {
+                Column::Kindle => fb::CFA_MODE_INDEX_E_CFA_DEFAULT,
+                Column::Kobo { .. } => fb::CFA_MODE_INDEX_E_CFA_G2,
+            };
 
             // Before anything reads the geometry: an Oasis launched while held
             // upside down is found turned, and would draw upside down all
             // session.
-            let found = var_info().rotate;
-            // A marker left by a Verso that died turned: its value is what
-            // Amazon's UI had, and the framebuffer may be at ours now.
-            let left_turned = std::fs::read_to_string(rotate_marker_path()).ok().and_then(|s| s.trim().parse().ok());
+            let vinfo = var_info();
+            let (found, found_bpp) = (vinfo.rotate, vinfo.bits_per_pixel);
+            // Markers left by a Verso that died with the framebuffer changed:
+            // their values are what the device's UI had, and the framebuffer
+            // may be at ours now.
+            let left_turned = read_marker(&rotate_marker_path());
+            let left_bpp = read_marker(&bpp_marker_path());
             let launch_rotate = left_turned.unwrap_or(found);
-            let mut rotate = found;
-            if let Some(upright) = upright(st.device_id)
-                && upright != found
-            {
-                // Noted first: if Verso dies before handing it back, the launcher does.
-                if left_turned.is_none()
-                    && let Err(e) = std::fs::write(rotate_marker_path(), launch_rotate.to_string())
-                {
-                    log::warn!("couldn't note the framebuffer rotation for the launcher: {e}");
+            let launch_bpp = left_bpp.unwrap_or(found_bpp);
+            let (mut rotate, mut bpp) = (found, found_bpp);
+            let turn = setup.rotate.filter(|&r| r != found);
+            let depth = setup.bpp.filter(|&b| b != found_bpp);
+            if turn.is_some() || depth.is_some() {
+                // Noted first: if Verso dies before handing them back, the launcher does.
+                let notes = [
+                    (turn.is_some() && left_turned.is_none(), rotate_marker_path(), launch_rotate),
+                    (depth.is_some() && left_bpp.is_none(), bpp_marker_path(), launch_bpp),
+                ];
+                for (note, path, value) in &notes {
+                    if *note && let Err(e) = std::fs::write(path, value.to_string()) {
+                        log::warn!("couldn't note the framebuffer's {} for the launcher: {e}", path.display());
+                    }
                 }
-                let rc = fb::fbink_set_fb_info(fd, upright, KEEP_CURRENT_BITDEPTH, KEEP_CURRENT_GRAYSCALE, &cfg);
+                let rc = set_mode(fd, &cfg, turn, depth);
                 if rc < 0 {
-                    log::warn!("framebuffer found at rotation {found}; turning it to {upright} failed: {rc}");
-                    if left_turned.is_none() {
-                        let _ = std::fs::remove_file(rotate_marker_path());
+                    log::warn!(
+                        "framebuffer found at rotation {found}, {found_bpp} bpp; switching to {turn:?}, {depth:?} failed: {rc}"
+                    );
+                    for (note, path, _) in &notes {
+                        if *note {
+                            let _ = std::fs::remove_file(path);
+                        }
                     }
                 } else {
-                    log::info!("framebuffer found at rotation {found}; turned it to {upright}");
-                    rotate = upright;
+                    rotate = turn.unwrap_or(found);
                     fb::fbink_get_state(&cfg, &mut st);
+                    if depth.is_some() {
+                        bpp = st.bpp;
+                    }
+                    log::info!("framebuffer found at rotation {found}, {found_bpp} bpp; now {rotate}, {bpp} bpp");
                 }
             }
 
@@ -283,17 +421,15 @@ impl Display {
                     session.inverted,
                 );
                 print_refusal(fd, &msg);
-                if rotate != launch_rotate {
-                    // Nothing else hands the rotation back when Verso never starts.
+                if rotate != launch_rotate || bpp != launch_bpp {
+                    // Nothing else hands them back when Verso never starts.
                     fb::fbink_wait_for_complete(fd, 0);
-                    let rc =
-                        fb::fbink_set_fb_info(fd, launch_rotate, KEEP_CURRENT_BITDEPTH, KEEP_CURRENT_GRAYSCALE, &cfg);
-                    if rc < 0 {
-                        // The marker stays, so the launcher tries too.
-                        log::warn!("couldn't hand back framebuffer rotation {launch_rotate}: {rc}");
-                    } else {
-                        let _ = std::fs::remove_file(rotate_marker_path());
-                    }
+                    hand_back_mode(
+                        fd,
+                        &cfg,
+                        (rotate != launch_rotate).then_some(launch_rotate),
+                        (bpp != launch_bpp).then_some(launch_bpp),
+                    );
                 }
                 fb::fbink_close(fd);
                 Err(Unsupported(msg).into())
@@ -333,21 +469,41 @@ impl Display {
 
             let caps = PanelCaps {
                 has_color_panel: st.has_color_panel,
-                has_eclipse_wfm: st.has_eclipse_wfm,
+                has_eclipse_wfm: st.has_eclipse_wfm && (!setup.eclipse_needs_32bpp || st.bpp == 32),
                 is_mtk: st.is_mtk,
+                column: setup.column,
             };
             let rendering = DarkRendering::for_panel(caps, st.bpp);
             let vinfo = var_info();
-            let grayscale = (rendering == DarkRendering::DriverNight && vinfo.bits_per_pixel == 8).then(|| {
-                // Like the rotation: a marker left by a Verso (and launcher)
-                // that died in dark mode holds Amazon's value, while the
-                // driver may still be in our night mode.
-                let left = std::fs::read_to_string(grayscale_marker_path()).ok().and_then(|s| s.trim().parse().ok());
-                if let Some(left) = left {
-                    log::info!("driver night mode: fb grayscale {} found, {left} left to hand back", vinfo.grayscale);
-                }
-                GrayscaleFlag::at_launch(vinfo.grayscale as u8, left)
-            });
+            let left = || -> Option<u8> { std::fs::read_to_string(grayscale_marker_path()).ok()?.trim().parse().ok() };
+            let grayscale = match setup.column {
+                Column::Kindle => (rendering == DarkRendering::DriverNight && vinfo.bits_per_pixel == 8).then(|| {
+                    // Like the rotation: a marker left by a Verso (and launcher)
+                    // that died in dark mode holds Amazon's value, while the
+                    // driver may still be in our night mode.
+                    let left = left();
+                    if let Some(left) = left {
+                        log::info!(
+                            "driver night mode: fb grayscale {} found, {left} left to hand back",
+                            vinfo.grayscale
+                        );
+                    }
+                    GrayscaleFlag::at_launch(vinfo.grayscale as u8, left)
+                }),
+                // The switch has no getter, and Kobo's UI is handed back
+                // with night mode off: start from off, whatever a Verso that
+                // died dark left.
+                Column::Kobo { .. } => (rendering == DarkRendering::DriverNight).then(|| {
+                    if let Err(e) = hwtcon_night(false) {
+                        log::warn!("driver night mode: couldn't switch it off at start: {e}");
+                    }
+                    if left().is_some() {
+                        let _ = std::fs::remove_file(grayscale_marker_path());
+                    }
+                    GrayscaleFlag::new(GRAYSCALE_8BIT)
+                }),
+            };
+            let align = (setup.column != Column::Kindle && st.is_mtk).then_some(KOBO_MTK_ALIGN);
 
             Ok(Self {
                 fd,
@@ -370,6 +526,11 @@ impl Display {
                 grayscale,
                 rotate,
                 launch_rotate,
+                bpp,
+                launch_bpp,
+                caps,
+                align,
+                unreliable_wait_for: setup.unreliable_wait_for,
                 swipe: Swipe::default(),
                 last_dark: None,
                 failed_refreshes: 0,
@@ -397,12 +558,9 @@ impl Display {
         self.grayscale.map(|g| g.found())
     }
 
-    fn caps(&self) -> PanelCaps {
-        PanelCaps {
-            has_color_panel: self.session.has_color_panel,
-            has_eclipse_wfm: self.session.has_eclipse_wfm,
-            is_mtk: self.session.is_mtk,
-        }
+    /// The panel's capabilities as the waveform rules see them.
+    pub fn caps(&self) -> PanelCaps {
+        self.caps
     }
 
     /// The framebuffer's native rotation found at open.
@@ -410,24 +568,22 @@ impl Display {
         self.launch_rotate
     }
 
-    /// Puts back the rotation found at open when handing the display back at
-    /// exit, if Verso turned it.
-    fn hand_back_rotation(&mut self) {
-        if self.launch_rotate == self.rotate {
-            let _ = std::fs::remove_file(rotate_marker_path());
-            return;
+    /// The framebuffer's bit depth found at open.
+    #[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+    pub fn bpp_found(&self) -> u32 {
+        self.launch_bpp
+    }
+
+    /// Puts back the rotation and bit depth found at open when handing the
+    /// display back at exit, if Verso changed them.
+    fn hand_back_mode(&mut self) {
+        let rotate = (self.launch_rotate != self.rotate).then_some(self.launch_rotate);
+        let bpp = (self.launch_bpp != self.bpp).then_some(self.launch_bpp);
+        if rotate.is_some() || bpp.is_some() {
+            self.wait_for_complete();
         }
-        self.wait_for_complete();
         // SAFETY: valid fd and config; nothing draws after this.
-        let rc = unsafe {
-            fb::fbink_set_fb_info(self.fd, self.launch_rotate, KEEP_CURRENT_BITDEPTH, KEEP_CURRENT_GRAYSCALE, &self.cfg)
-        };
-        if rc < 0 {
-            // The marker stays, so the launcher tries too.
-            log::warn!("couldn't hand back framebuffer rotation {}: {rc}", self.launch_rotate);
-        } else {
-            let _ = std::fs::remove_file(rotate_marker_path());
-        }
+        unsafe { hand_back_mode(self.fd, &self.cfg, rotate, bpp) };
     }
 
     /// Puts back the session's upright rotation if the framebuffer was turned
@@ -444,7 +600,9 @@ impl Display {
             return;
         }
         let vinfo = var_info();
-        if let Some(flag) = &mut self.grayscale
+        // A Kobo's night mode isn't in the grayscale flag.
+        if self.caps.column == Column::Kindle
+            && let Some(flag) = &mut self.grayscale
             && vinfo.grayscale as u8 != flag.current()
         {
             log::info!("driver night mode: fb grayscale {} -> {} while asleep", flag.current(), vinfo.grayscale);
@@ -508,11 +666,13 @@ impl Display {
             && let Err(e) = std::fs::write(&marker, flag.found().to_string())
         {
             Err(format!("couldn't write {}: {e}", marker.display()))
-        } else {
+        } else if self.caps.column == Column::Kindle {
             // SAFETY: valid fd and config.
             let rc =
                 unsafe { fb::fbink_set_fb_info(self.fd, KEEP_CURRENT_ROTATE, KEEP_CURRENT_BITDEPTH, to, &self.cfg) };
             if rc < 0 { Err(format!("fbink_set_fb_info({to}) failed: {rc}")) } else { Ok(()) }
+        } else {
+            hwtcon_night(to == GRAYSCALE_8BIT_INVERTED).map_err(|e| format!("couldn't write {HWTCON_CMD}: {e}"))
         };
         match result {
             Ok(()) => flag.switched(to),
@@ -532,7 +692,16 @@ impl Display {
         if flag.current() == from {
             return false;
         }
-        let changed = self.refresh_fbink_mapping();
+        let changed = if self.caps.column == Column::Kindle {
+            self.refresh_fbink_mapping()
+        } else {
+            // FBInk doesn't know about the switch: the writer inverts to match.
+            let night = flag.night();
+            self.session.inverted = night;
+            let changed = self.writer.inverted() != night;
+            self.writer.set_inverted(night);
+            changed
+        };
         log::info!("driver night mode: fb grayscale {from} -> {to} (inverted={})", self.writer.inverted());
         changed
     }
@@ -610,6 +779,10 @@ impl Display {
             let copying = std::time::Instant::now();
             let Some(r) = self.writer.write(canvas, u.rect, self.orientation, pixels) else { continue };
             log::debug!("copied {}x{} ({:?}) in {:?}", r.w, r.h, self.orientation, copying.elapsed());
+            let r = match self.align {
+                Some(to) => align_region(r, to, self.session.screen_width, self.session.screen_height),
+                None => r,
+            };
             let plan = plan_refresh(u.mode, dark, self.caps(), rendering, self.dark_refresh);
             self.cfg.wfm_mode = plan.waveform.to_fbink();
             self.cfg.is_flashing = plan.is_flashing;
@@ -648,6 +821,10 @@ impl Display {
     }
 
     fn wait_for_marker(&self, marker: u32) {
+        if self.unreliable_wait_for {
+            std::thread::sleep(UNRELIABLE_WAIT);
+            return;
+        }
         // SAFETY: FFI call with a valid fd; marker 0 means "the last refresh we sent".
         let rc = unsafe { fb::fbink_wait_for_complete(self.fd, marker) };
         if rc < 0 {
@@ -738,7 +915,7 @@ impl Drop for Display {
         // Don't hand the display back to the launcher mid-flash on an error exit.
         self.wait_for_pending_flash();
         self.hand_back_grayscale();
-        self.hand_back_rotation();
+        self.hand_back_mode();
         // SAFETY: closes the session opened in `open`; the mapping isn't used after this.
         unsafe { fb::fbink_close(self.fd) };
     }
@@ -759,16 +936,27 @@ fn var_info() -> fb::fb_var_screeninfo {
 /// Restores the framebuffer's 8-bit grayscale flag outside a live `Display`
 /// session (called by the launcher after a crash).
 pub fn restore_fb_grayscale(orig: u8) {
-    set_fb_info_outside_session("restore-fb-grayscale", KEEP_CURRENT_ROTATE, orig);
+    set_fb_info_outside_session("restore-fb-grayscale", KEEP_CURRENT_ROTATE, KEEP_CURRENT_BITDEPTH, orig);
 }
 
 /// Restores the framebuffer's native rotation outside a live `Display`
 /// session (called by the launcher after a crash).
 pub fn restore_fb_rotate(orig: u32) {
-    set_fb_info_outside_session("restore-fb-rotate", orig, KEEP_CURRENT_GRAYSCALE);
+    set_fb_info_outside_session("restore-fb-rotate", orig, KEEP_CURRENT_BITDEPTH, KEEP_CURRENT_GRAYSCALE);
 }
 
-fn set_fb_info_outside_session(what: &str, rotate: u32, grayscale: u8) {
+/// Restores the framebuffer's bit depth outside a live `Display` session
+/// (called by the launcher after a crash).
+#[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+pub fn restore_fb_bpp(orig: u32) {
+    let Ok(bpp) = u8::try_from(orig) else {
+        eprintln!("restore-fb-bpp: no such depth: {orig}");
+        return;
+    };
+    set_fb_info_outside_session("restore-fb-bpp", KEEP_CURRENT_ROTATE, bpp, KEEP_CURRENT_GRAYSCALE);
+}
+
+fn set_fb_info_outside_session(what: &str, rotate: u32, bpp: u8, grayscale: u8) {
     // SAFETY: plain FFI calls; FBInkConfig is valid when zeroed.
     unsafe {
         let fd = fb::fbink_open();
@@ -784,9 +972,9 @@ fn set_fb_info_outside_session(what: &str, rotate: u32, grayscale: u8) {
             fb::fbink_close(fd);
             return;
         }
-        let rc = fb::fbink_set_fb_info(fd, rotate, KEEP_CURRENT_BITDEPTH, grayscale, &cfg);
+        let rc = fb::fbink_set_fb_info(fd, rotate, bpp, grayscale, &cfg);
         if rc < 0 {
-            eprintln!("{what}: fbink_set_fb_info(rotate {rotate}, grayscale {grayscale}) failed: {rc}");
+            eprintln!("{what}: fbink_set_fb_info(rotate {rotate}, bpp {bpp}, grayscale {grayscale}) failed: {rc}");
         }
         fb::fbink_close(fd);
     }
