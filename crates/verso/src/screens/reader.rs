@@ -717,7 +717,7 @@ impl Reader {
     /// Saves something chosen in the lookup card with the book.
     fn save_choice(&mut self, choose: impl FnOnce(&mut crate::store::BookState)) -> anyhow::Result<()> {
         self.flush_position()?;
-        let mut state = self.store.book(&self.id);
+        let mut state = self.store.book_to_edit(&self.id)?;
         choose(&mut state);
         self.store.save_book(&self.id, &state)
     }

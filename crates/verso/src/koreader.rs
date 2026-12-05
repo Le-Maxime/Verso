@@ -358,13 +358,10 @@ pub fn marks_finished(state: &BookState, modified: u64) -> bool {
 
 /// Whether an `abandoned` sidecar KOReader saved at `modified` marks the
 /// book did not finish. Nothing is ever unmarked (a finished book stays
-/// finished), and KOReader's must be newer than Verso's last change to the
-/// book's status (`status_at`).
+/// finished, re-read or not), and KOReader's must be newer than Verso's last
+/// change to the book's status (`status_at`).
 pub fn marks_did_not_finish(state: &BookState, modified: u64) -> bool {
-    if state.did_not_finish || state.done() {
-        return false;
-    }
-    modified > state.status_at && (!state.rereading || modified > state.last_opened)
+    !state.did_not_finish && !state.finished && modified > state.status_at
 }
 
 /// Decides one book of the bulk import. `opened` is KOReader's time for the
@@ -681,6 +678,9 @@ mod tests {
         let mut abandoned = progress("/k", 100);
         abandoned.status = Status::Abandoned;
         assert!(imp(&finished, &abandoned, None).state.is_none(), "finished book is never downgraded to DNF");
+        let reread = BookState { rereading: true, last_opened: 50, ..finished.clone() };
+        let s = imp(&reread, &abandoned, None).state;
+        assert!(s.is_none_or(|s| s.finished && !s.did_not_finish), "nor is one being re-read");
         // An abandoned sidecar marks an unfinished book did not finish, keeping a newer Verso position.
         let s = imp(&state("/v", 150), &abandoned, None).state.expect("marked did not finish");
         assert!(s.did_not_finish && !s.finished && s.status_at == 100 && s.position.0 == "/v");
