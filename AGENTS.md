@@ -12,9 +12,6 @@ development. It is in public beta (Verso 0.2.0 Beta).
   [docs/user-guide.md](docs/user-guide.md).
 - **The plan the task names**, if any. Read other plans, `notes/archive/` or
   `notes/research/` only when asked.
-- **Searches across many files** (where is X used, how do the screens do Y) go to
-  the read-only `Explore` subagent on Sonnet (`model: "sonnet"`), not a
-  `general-purpose` one, so its file dumps stay out of your context.
 - **Big docs by section.** `docs/architecture.md` and `docs/user-guide.md` are
   long: list their headings with `rg -n '^#' <file>` and read only the section
   you need.
@@ -154,6 +151,22 @@ changed, and move the plan to `notes/archive/` (listed in its `README.md`).
 - Never push, force-push, rewrite history or change a `third_party/` submodule
   pointer without asking.
 
+## Worktrees
+
+- Run a plan's phases, and anything on the Kindle or in the emulator, one after
+  another in this checkout: each phase builds on the commit before it, and
+  there is one device.
+- Use a worktree only for independent work that ends in its own commit and
+  doesn't edit the files that work running beside it edits. Its first build
+  takes about a minute and 3 GB.
+- Create one with `echo '{"name":"<name>"}' | scripts/worktree-create.sh`
+  (it prints the path) and remove it with
+  `echo '{"worktree_path":"<path>"}' | scripts/worktree-remove.sh`, not with
+  `git worktree` directly. The script links `notes/`, `testbooks/` and the
+  skills to the main checkout's and fills `third_party/` from it without the
+  network. `notes/` there is the shared one; commit to it with `git -C notes`
+  as usual. Removal refuses a worktree with uncommitted changes.
+
 ## Working with the user
 
 - **Questions get answers; instructions get action.** "How would we…", "what do
@@ -166,7 +179,7 @@ changed, and move the plan to `notes/archive/` (listed in its `README.md`).
 - **Ask for help** when you need the user to do something, and say why.
 - **Write-ups go to `notes/`.** When asked for a document, write-up or
   findings, write markdown in `notes/` (e.g. `notes/research/<topic>.md`), not
-  a Claude Docs or other hosted doc.
+  a hosted document.
 - **Push back** plainly on features that are very hard, unconventional or likely
   to hurt performance.
 - **Check outside facts that carry an answer.** When an answer or pushback rests

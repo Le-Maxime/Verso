@@ -6,7 +6,7 @@
 /screenshots
 /notes
 .claude/
-.agents/
+.agents
 /.ignore
 /.zed/
 __pycache__/
