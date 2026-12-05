@@ -151,8 +151,8 @@ impl Record {
 
 /// The books worth laying out now, most likely to be opened first: the book
 /// to resume, the next book in the folder of the book read last (once it is
-/// half read or finished), the other Home books, then the newest unopened
-/// books. Skips books the record has at `key`, books with errors, PDFs and
+/// half read or finished), the other Home books, pinned ones never opened,
+/// then the newest unopened books. Skips books the record has at `key`, books with errors, PDFs and
 /// comics (nothing to lay out) and books too small for crengine to cache.
 /// `opened` holds the ids with reading state (None: unknown, so no unopened books).
 /// Each with its library language, which the reader opens it with too.
@@ -184,6 +184,8 @@ pub fn candidates(
         picks.push(next);
     }
     picks.extend(recent.iter().filter_map(|e| by_id(&e.book.id)));
+    // Pinning a book writes its state, so it isn't unopened any more.
+    picks.extend(home.books.iter().filter(|e| e.is_pinned()).filter_map(|e| by_id(&e.book.id)));
     if let Some(opened) = opened {
         let mut unopened: Vec<&Book> = index.books.iter().filter(usable).filter(|b| !opened.contains(&b.id)).collect();
         unopened.sort_by(|a, b| {
@@ -639,16 +641,27 @@ mod tests {
             at(7, "/new/c.epub"),
             at(8, "/new/d.epub"),
             at(9, "/new/scan.pdf"),
+            at(10, "/new/pinned.epub"),
         ];
-        let summary = home(&[(&books[0], 30, 6000, false), (&books[3], 20, 10000, true)]);
-        let opened: HashSet<String> = ["1", "4"].map(String::from).into();
+        let mut summary = home(&[(&books[0], 30, 6000, false), (&books[3], 20, 10000, true), (&books[9], 0, 0, false)]);
+        summary.books[2].status.pinned_at = 1;
+        // Pinning wrote its state, so the pinned book counts as opened.
+        let opened: HashSet<String> = ["1", "4", "10"].map(String::from).into();
         let picks = candidates(&summary, &index(books), Some(&opened), &Record::default(), "k");
         // Book 2 is resumed and over half read, so Book 10 (not Book 1) is
-        // next; then the other Home book and the three newest unopened
-        // books, skipping the PDF.
+        // next; then the other Home book, the pinned one never opened and
+        // the three newest unopened books, skipping the PDF.
         assert_eq!(
             paths(&picks),
-            ["/s/Book 2.epub", "/s/Book 10.epub", "/other/finished.epub", "/new/d.epub", "/new/c.epub", "/new/b.epub"]
+            [
+                "/s/Book 2.epub",
+                "/s/Book 10.epub",
+                "/other/finished.epub",
+                "/new/pinned.epub",
+                "/new/d.epub",
+                "/new/c.epub",
+                "/new/b.epub"
+            ]
         );
     }
 
