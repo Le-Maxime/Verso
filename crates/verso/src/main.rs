@@ -357,6 +357,7 @@ fn run() -> Result<i32> {
         .with_page_buttons(model.page_buttons)
         .with_eclipse_waveforms(model.eclipse_waveforms)
         .with_accelerometer(model.accelerometer)
+        .with_keeps_light(model.keeps_light)
         .with_page_animation(model.page_animation);
     store.set_orientation_shown(orientation);
     // Where people put sleep pictures, over USB or the Files tab.
@@ -476,6 +477,17 @@ fn run() -> Result<i32> {
     }
     if let Some(light) = platform.initial_frontlight() {
         app.frontlight = light;
+    }
+    // The light can't be read back: set the level Verso kept, else keep the
+    // platform's starting one (Nickel's on a Kobo).
+    if model.keeps_light {
+        let kept = settings.light.map(|k| platform::Frontlight { brightness: k.brightness, warmth: k.warmth });
+        if let Some(light) = kept.or(app.frontlight) {
+            if let Err(e) = platform.set_frontlight(light) {
+                log::error!("{e:#}");
+            }
+            app.frontlight = platform.frontlight();
+        }
     }
     app.set_battery(platform.battery());
     if let Some(connected) = platform.usb_connected() {

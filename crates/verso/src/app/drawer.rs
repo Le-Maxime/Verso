@@ -144,6 +144,23 @@ impl App {
         if self.drawer.take().is_some() {
             self.needs_redraw = true;
         }
+        self.keep_light();
+    }
+
+    /// Saves a light the drawer changed, once it closes (not on every
+    /// slider step), where the hardware can't report it.
+    fn keep_light(&mut self) {
+        if !std::mem::take(&mut self.light_changed) {
+            return;
+        }
+        let (Some(services), Some(light)) = (&self.services, self.frontlight) else { return };
+        if !services.store.keeps_light() {
+            return;
+        }
+        let kept = crate::store::KeptLight { brightness: light.brightness, warmth: light.warmth };
+        if let Err(e) = services.store.update_settings(|s| s.light = Some(kept)) {
+            log::error!("saving the light: {e:#}");
+        }
     }
 
     fn drawer_gesture(&mut self, g: Gesture) {
@@ -170,6 +187,7 @@ impl App {
             DrawerEvent::Light(light) if self.frontlight != Some(light) => {
                 self.frontlight = Some(light);
                 self.light_request = Some(light);
+                self.light_changed = true;
             }
             DrawerEvent::Light(_) => {}
             DrawerEvent::Wifi(on) => {
@@ -542,6 +560,30 @@ pub(super) mod tests {
         assert!(d.app.drawer.is_none());
         d.app.on_wake();
         assert!(d.app.drawer.is_none());
+        assert_eq!(d.store.settings().light, None, "a light the hardware reports isn't kept");
+    }
+
+    #[test]
+    fn closing_the_drawer_keeps_the_light_where_the_hardware_cant_report_it() {
+        let mut d = drawer_app(true, true);
+        let store = d.store.clone().with_keeps_light(true);
+        d.app.set_services(Services {
+            store: store.clone(),
+            waker: Waker::new(|| {}),
+            net: d.ops.clone(),
+            wifi: d.ops.keeper(),
+        });
+        d.app.set_initial_frontlight(Some(Frontlight { brightness: 9, warmth: Some(4) }));
+        tap(&mut d.app, Point::new(300, 600));
+        let row = d.app.drawer.as_ref().unwrap().layout().sliders[0];
+        let p = Point::new(row.right() - d.app.theme.mm(8.0), row.center().y);
+        d.app.on_gesture(Gesture::Down(p));
+        d.app.on_gesture(Gesture::Tap(p));
+        assert_eq!(store.settings().light, None, "not saved while the drawer is open");
+        let light = d.app.frontlight.unwrap();
+        d.app.on_sleep();
+        let kept = crate::store::KeptLight { brightness: light.brightness, warmth: Some(4) };
+        assert_eq!(store.settings().light, Some(kept));
     }
 
     #[test]

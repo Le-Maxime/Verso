@@ -103,6 +103,11 @@ pub struct Settings {
     /// The language Translate translates into, in every book; unset until
     /// the reader chooses one, and nothing is translated before.
     pub translate_language: Option<String>,
+    /// The light's levels where the hardware can't report them (Kobo,
+    /// `Store::keeps_light`), saved when the Top Drawer closes; unset until
+    /// the light is first changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub light: Option<KeptLight>,
     /// Translation service: Google Translate (default) or DeepL.
     pub translate_provider: TranslateProvider,
     /// Optional DeepL API key (Free keys end with `:fx`). Omitted/redacted from
@@ -171,6 +176,15 @@ pub struct Settings {
     pub ui_font: Option<UiFont>,
 }
 
+/// [`Settings::light`]: the platform's `Frontlight`, in its own scale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptLight {
+    pub brightness: u8,
+    /// `None` without warm LEDs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warmth: Option<u8>,
+}
+
 /// An interface font: its family name and file, from `FontFace`. The file
 /// is kept because the first frame is drawn before the book worker has
 /// listed the fonts.
@@ -216,6 +230,7 @@ impl Default for Settings {
             dictionary_expanded: true,
             dictionary_at_bottom: true,
             translate_language: None,
+            light: None,
             translate_provider: TranslateProvider::default(),
             deepl_api_key: None,
             progress_sync: Default::default(),

@@ -94,6 +94,9 @@ pub struct App {
     stop_ssh_on_exit: bool,
     pub frontlight: Option<Frontlight>,
     light_request: Option<Frontlight>,
+    /// The drawer changed the light since it opened: closing it saves the
+    /// level where the store keeps it (`Store::keeps_light`).
+    light_changed: bool,
     /// The light sliders' top step on this model.
     light_range: LightRange,
     pub battery: Option<Battery>,
@@ -168,6 +171,7 @@ impl App {
             stop_ssh_on_exit: false,
             frontlight: None,
             light_request: None,
+            light_changed: false,
             light_range: LightRange::default(),
             battery: None,
             usb_prompt: None,

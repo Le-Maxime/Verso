@@ -33,8 +33,8 @@ pub use dictionary_folders::{
 };
 use serde::{Deserialize, Serialize};
 pub use settings::{
-    AutoRotate, DRAWER_TILES, FolderPreview, LibraryView, MAX_DAILY_GOAL_MINS, MAX_DRAWER_TILES, ProgressStyle,
-    Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, UiFont, fix_drawer_tiles,
+    AutoRotate, DRAWER_TILES, FolderPreview, KeptLight, LibraryView, MAX_DAILY_GOAL_MINS, MAX_DRAWER_TILES,
+    ProgressStyle, Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, UiFont, fix_drawer_tiles,
 };
 #[cfg(test)]
 pub(crate) use settings::{DEFAULT_PAGE_FLASH, LEGACY_DRAWER_TILES};
@@ -190,6 +190,8 @@ pub struct Store {
     /// The display can animate page turns, so Settings offers Page turn
     /// animation and the reader asks for it.
     page_animation: bool,
+    /// The light's levels are kept in `Settings::light` (`DeviceModel::keeps_light`).
+    keeps_light: bool,
     /// A Bluetooth reading found the radio (`App::sync_drawer`), so the
     /// Top Drawer editor lists its tile. Shared by every clone.
     bluetooth: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -246,6 +248,7 @@ impl Store {
             eclipse_waveforms: false,
             accelerometer: false,
             page_animation: false,
+            keeps_light: false,
             bluetooth: Default::default(),
             shown: std::sync::Arc::new(u8::MAX.into()),
             ui_font_failed: Default::default(),
@@ -290,6 +293,13 @@ impl Store {
     }
     pub fn has_eclipse_waveforms(&self) -> bool {
         self.eclipse_waveforms
+    }
+    pub fn with_keeps_light(mut self, keeps_light: bool) -> Self {
+        self.keeps_light = keeps_light;
+        self
+    }
+    pub fn keeps_light(&self) -> bool {
+        self.keeps_light
     }
     pub fn with_accelerometer(mut self, accelerometer: bool) -> Self {
         self.accelerometer = accelerometer;
@@ -892,6 +902,7 @@ impl Store {
             eclipse_waveforms: false,
             accelerometer: false,
             page_animation: false,
+            keeps_light: false,
             bluetooth: Default::default(),
             shown: std::sync::Arc::new(u8::MAX.into()),
             ui_font_failed: Default::default(),

@@ -25,9 +25,14 @@
 //! uevents for the cable on a netlink socket in the same poll. A computer
 //! gives `Event::Usb`, power alone `Event::PowerChanged`, and the battery
 //! is read again 2 s after either (its status lags, unchecked how much). A
-//! cable event while asleep also goes to the MediaTek rule. Light and Wi-Fi
-//! come in later parts of the plan.
+//! cable event while asleep also goes to the MediaTek rule.
+//!
+//! The light (`kobo_light.rs`, `light.rs`) starts at Nickel's level until
+//! main sets the one Verso kept in its settings. It ramps off when a sleep
+//! starts, back on in `resume`, and goes off at power-off. Wi-Fi comes in a
+//! later part of the plan.
 
+mod light;
 mod suspend;
 mod uevent;
 
@@ -44,12 +49,16 @@ use super::eink::event_loop::{
     drain_wake, fd_waker, install_signal_handlers, new_wake_fd, poll_fds, take_quit, wait_ms,
 };
 use super::eink::input::{self, KeySource, SystemKey, TouchInput};
+use super::kobo_light;
 use super::kobo_power::{self, BatteryFiles};
 use super::kobo_sleep::{Action, Sleeper, Timeouts};
 use super::remote::Gate;
 use super::touch::Mapping;
 use super::waveform::{Column, GRAYSCALE_8BIT_INVERTED};
-use super::{Battery, DeviceInfo, DeviceModel, Event, FrameCheck, Orientation, Platform, Update, Waker, kobo_profiles};
+use super::{
+    Battery, DeviceInfo, DeviceModel, Event, FrameCheck, Frontlight, Orientation, Platform, Update, Waker,
+    kobo_profiles,
+};
 use crate::gfx::Canvas;
 
 /// FBInk's canonical upright rotation (`FB_ROTATE_UR`), which keeps the
@@ -95,6 +104,8 @@ pub struct Kobo {
     uevents: Option<uevent::Uevents>,
     /// The next battery read while awake.
     battery_due: Instant,
+    /// `None` when nothing could set the brightness.
+    light: Option<light::FrontLight>,
 }
 
 pub fn open() -> Result<Box<dyn Platform>> {
@@ -186,7 +197,10 @@ impl Kobo {
         let (touch, keys) = input::open_kobo(mapping, profile.map(|p| p.touch), profile.and_then(|p| p.gyro))?;
         log::debug!("startup stage: kobo open input_us={}", t0.elapsed().as_micros());
         let mtk = display.session.is_mtk;
-        let timeouts = nickel_timeouts();
+        let conf = nickel_conf();
+        let timeouts = conf.as_deref().map_or_else(Timeouts::default, Timeouts::from_conf);
+        let light = open_light(profile.map_or(UNKNOWN_LIGHT, |p| p.light), mtk, conf.as_deref());
+        let model = DeviceModel { keeps_light: light.is_some(), ..model };
         let battery = BatteryFiles::find(std::path::Path::new(POWER_SUPPLY));
         match &battery {
             Some(files) => log::info!("power: {}", files.describe()),
@@ -215,6 +229,7 @@ impl Kobo {
             cable: kobo_power::Cable::default(),
             uevents,
             battery_due: Instant::now() + BATTERY_POLL,
+            light,
         })
     }
 
@@ -261,10 +276,12 @@ impl Kobo {
         }
     }
 
-    /// The first suspend of a sleep: the power-off alarm, and no key repeat
-    /// from a closed cover.
+    /// The first suspend of a sleep: the light off, the power-off alarm, and
+    /// no key repeat from a closed cover.
     fn start_sleep(&mut self) {
-        // TODO(kobo-support Phase 6, part 3): ramp the light down here.
+        if let Some(light) = &mut self.light {
+            light.ramp_off();
+        }
         if let Some(after) = self.sleeper.timeouts().power_off {
             self.alarm = suspend::set_alarm(after).inspect_err(|e| log::warn!("setting the power-off alarm: {e}")).ok();
         }
@@ -319,7 +336,9 @@ impl Kobo {
     fn power_off(&mut self) {
         log::info!("powering off");
         self.cancel_alarm();
-        // TODO(kobo-support Phase 6, part 3): the light off.
+        if let Some(light) = &mut self.light {
+            light.off();
+        }
         if let Err(e) = suspend::power_off(self.mtk) {
             log::error!("powering off: {e}");
             self.sleeper.power_off_failed();
@@ -403,17 +422,26 @@ impl Kobo {
     }
 }
 
-/// Nickel's sleep and power-off times; the defaults without its settings.
-fn nickel_timeouts() -> Timeouts {
+/// Nickel's settings (`Kobo eReader.conf`), for its sleep and power-off
+/// times and the light it left; `None` when they can't be read.
+fn nickel_conf() -> Option<String> {
     let storage = super::storage::paths().storage.as_deref().unwrap_or(std::path::Path::new("/mnt/onboard"));
     let conf = storage.join(".kobo/Kobo/Kobo eReader.conf");
-    match std::fs::read_to_string(&conf) {
-        Ok(text) => Timeouts::from_conf(&text),
-        Err(e) => {
-            log::info!("{}: {e}; sleep and power-off times are the defaults", conf.display());
-            Timeouts::default()
-        }
-    }
+    std::fs::read_to_string(&conf)
+        .inspect_err(|e| log::info!("{}: {e}; sleep, power-off and light use the defaults", conf.display()))
+        .ok()
+}
+
+/// A model missing from the table: brightness through ntx_io, no warmth.
+const UNKNOWN_LIGHT: kobo_profiles::Light =
+    kobo_profiles::Light { brightness: kobo_profiles::Brightness::NtxIo, warmth: None };
+
+/// The light at Nickel's level (main then sets the one Verso kept).
+fn open_light(profile: kobo_profiles::Light, mtk: bool, conf: Option<&str>) -> Option<light::FrontLight> {
+    let nickel = conf.and_then(|c| kobo_light::from_nickel(c, profile.warmth.is_some()));
+    let light = light::FrontLight::open(&profile, mtk, nickel.unwrap_or(kobo_light::DEFAULT))?;
+    log::info!("{}, Nickel's level {nickel:?}", light.describe());
+    Some(light)
 }
 
 impl Drop for Kobo {
@@ -444,6 +472,17 @@ impl Platform for Kobo {
         self.battery.as_ref()?.battery()
     }
 
+    fn frontlight(&mut self) -> Option<Frontlight> {
+        Some(self.light.as_ref()?.level())
+    }
+
+    fn set_frontlight(&mut self, value: Frontlight) -> Result<()> {
+        if let Some(light) = &mut self.light {
+            light.set(value);
+        }
+        Ok(())
+    }
+
     /// Only uevents tell: `None` until the first one about a computer.
     fn usb_connected(&mut self) -> Option<bool> {
         self.cable.computer()
@@ -456,6 +495,7 @@ impl Platform for Kobo {
             format!("fbink: {}", s.fbink_version),
             format!("device: {} ({}, {}, id={})", s.device_name, s.codename, s.platform, s.device_id),
             self.profile_line.clone(),
+            self.light.as_ref().map_or_else(|| "light: none".into(), light::FrontLight::describe),
             format!(
                 "display: view {}x{}+{}+{}, screen {}x{}, stride {}, {} bpp (found {}), pxfmt={}, color={}, eclipse={}, {} dpi, mtk={}, inverted={}, rotate found={}, dark rendering={:?}, dark={:?}",
                 s.view_width,
@@ -521,6 +561,9 @@ impl Platform for Kobo {
 
     fn resume(&mut self) -> Result<()> {
         self.cancel_alarm();
+        if let Some(light) = &mut self.light {
+            light.ramp_on();
+        }
         for source in &mut self.keys {
             source.set_repeat(true);
         }
@@ -546,6 +589,10 @@ impl Platform for Kobo {
             if take_quit() {
                 return Ok(Some(Event::Quit));
             }
+            let light_due = self.light.as_mut().and_then(|l| {
+                l.run(Instant::now());
+                l.due()
+            });
             if std::mem::take(&mut self.sleep_screen) && self.sleeper.drawing() {
                 let action = self.sleeper.screen_shown(Instant::now());
                 self.act(action);
@@ -576,7 +623,7 @@ impl Platform for Kobo {
                 .chain(self.uevents.as_ref().map(uevent::Uevents::fd))
                 .collect();
             let battery_due = awake.then_some(self.battery_due);
-            let wait = [deadline, sleep_due, battery_due].into_iter().flatten().min();
+            let wait = [deadline, sleep_due, battery_due, light_due].into_iter().flatten().min();
             let Some((rc, pfds)) = poll_fds(&mut fds, wait_ms(wait))? else {
                 continue; // a signal; QUIT is checked at the top
             };

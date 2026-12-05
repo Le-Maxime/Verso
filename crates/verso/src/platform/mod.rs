@@ -39,6 +39,9 @@ mod kindle_profiles;
 mod kobo;
 #[cfg(any(feature = "kobo", test))]
 #[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+mod kobo_light;
+#[cfg(any(feature = "kobo", test))]
+#[cfg_attr(not(feature = "kobo"), allow(dead_code))]
 mod kobo_power;
 #[cfg(any(feature = "kobo", test))]
 #[cfg_attr(not(feature = "kobo"), allow(dead_code))]
@@ -207,8 +210,9 @@ pub struct DeviceInfo {
     pub color: ColorMode,
 }
 
-/// The top step of the light controls, in powerd's own scale (`flIntensity`
-/// and `currentAmberLevel`). Every Kindle so far uses 0..=24.
+/// The top step of the light controls, in the platform's own scale: on a
+/// Kindle powerd's (`flIntensity` and `currentAmberLevel`), 0..=24 on every
+/// model so far; on a Kobo `kobo_profiles::RANGE`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LightRange {
     pub brightness: u8,
@@ -263,6 +267,9 @@ pub struct DeviceModel {
     /// The display controller can swipe a page turn across the panel
     /// (MediaTek): Settings offers Page turn animation.
     pub page_animation: bool,
+    /// The light can't be read back (Kobo): Verso keeps its levels in
+    /// `Settings::light` and sets them at start.
+    pub keeps_light: bool,
 }
 
 /// The device has a screen or input Verso can't drive yet. The backend has
