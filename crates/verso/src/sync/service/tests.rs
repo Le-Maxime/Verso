@@ -165,10 +165,10 @@ fn manual_never_sends_by_itself() {
     assert!(t.fake.requests().is_empty());
     assert!(t.service.take_replies().is_empty());
     assert!(t.state().pending.contains_key("a"), "queued for Sync now");
-    t.service.send(Job::SyncNow { open: None });
+    let id = t.service.ask(Asker::Drawer, Ask::SyncNow);
     t.service.wait_idle();
     assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]"]);
-    assert_eq!(t.service.take_replies(), [Reply::Synced(Ok(()))]);
+    assert_eq!(t.service.answer(id), Some(Ok(())));
 }
 
 #[test]
@@ -201,16 +201,52 @@ fn test_connection_sets_and_lifts_the_stop_and_the_back_off() {
     *lock(&t.fake.error) = Some(SyncError::Network("no route".into()));
     t.push("/body/p[1]");
     *lock(&t.fake.error) = Some(SyncError::Unauthorized);
-    t.service.send(Job::Check);
+    let refused = t.service.ask(Asker::Settings, Ask::Check);
     t.service.wait_idle();
     assert!(t.service.status().stopped_for(&lock(&t.config)));
     *lock(&t.fake.error) = None;
-    t.service.send(Job::Check);
+    let accepted = t.service.ask(Asker::Settings, Ask::Check);
     t.service.send(Job::Flush { trigger: Trigger::Joined });
     t.service.wait_idle();
     assert_eq!(t.fake.requests()[1..], ["check", "check", "GET a.epub", "PUT a.epub /body/p[1]"]);
     assert_eq!(t.service.status().stopped, None);
-    assert_eq!(t.service.take_replies()[..2], [Reply::Checked(Err(SyncError::Unauthorized)), Reply::Checked(Ok(()))]);
+    assert_eq!(
+        [t.service.answer(refused), t.service.answer(accepted)],
+        [Some(Err(SyncError::Unauthorized)), Some(Ok(()))]
+    );
+}
+
+/// Each asker takes only its own answer, a rebuilt page finds its question
+/// again, Off answers too, and answers nobody takes don't pile up.
+#[test]
+fn answers_go_to_their_asker_and_never_pile_up() {
+    // The thread waits for the test, so questions stay on their way.
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let t = setup_with(
+        Mode::Manual,
+        Box::new(move |_, _| {
+            let _ = lock(&gate).recv_timeout(Duration::from_secs(10));
+            Ok(None)
+        }),
+    );
+    let check = t.service.ask(Asker::Settings, Ask::Check);
+    let sync = t.service.ask(Asker::Drawer, Ask::SyncNow);
+    assert_eq!(t.service.waiting(Asker::Settings), Some((check, Ask::Check)));
+    assert_eq!(t.service.answer(check), None, "on its way");
+    release.send(()).unwrap();
+    release.send(()).unwrap();
+    t.service.wait_idle();
+    assert_eq!(t.service.waiting(Asker::Settings), None);
+    assert_eq!(t.service.answer(sync), Some(Ok(())), "the drawer's, not Settings'");
+    assert_eq!(t.service.answer(check), Some(Ok(())));
+
+    lock(&t.config).mode = Mode::Off;
+    let ids: Vec<u64> = (0..=MAX_REPLIES).map(|_| t.service.ask(Asker::Settings, Ask::Check)).collect();
+    t.service.wait_idle();
+    assert_eq!(t.service.answer(ids[MAX_REPLIES]), Some(Err(SyncError::Off)));
+    assert!(matches!(t.service.answer(ids[0]), Some(Err(SyncError::Network(_)))), "dropped, not waited for");
+    assert!(t.service.take_replies().len() < MAX_REPLIES);
 }
 
 #[test]

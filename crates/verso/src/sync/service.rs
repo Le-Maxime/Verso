@@ -21,7 +21,11 @@
 //! - Sleep's send gets [`SLEEP_SEND`] in all, and its network errors don't
 //!   back off: sleep is turning Wi-Fi off, and the wake's pull should go.
 //! - Replies to a pull carry the reader's open generation, so the reader
-//!   drops answers for a book it has since closed.
+//!   drops answers for a book it has since closed. *Sync now* and *Test
+//!   connection* are asked through [`Service::ask`] and answered by id, so
+//!   Settings and the Top Drawer each take only their own answer; they are
+//!   answered in every mode (Off answers an error). At most [`MAX_REPLIES`]
+//!   wait to be taken: older ones nobody took are dropped.
 //!
 //! The address, username and key never go into the log.
 use super::state::State;
@@ -38,6 +42,9 @@ use std::time::{Duration, Instant};
 const BACKOFF: [Duration; 3] = [Duration::from_secs(60), Duration::from_secs(5 * 60), Duration::from_secs(15 * 60)];
 /// How long sleep's send may take, all requests together.
 pub const SLEEP_SEND: Duration = Duration::from_secs(3);
+/// Replies waiting to be taken; older ones are dropped (a pull for a book
+/// since closed, an answer whose page was left).
+const MAX_REPLIES: usize = 8;
 
 /// Why a job runs. [`Reach`] decides from it whether a request may go out
 /// and whether it may hold Wi-Fi on for it.
@@ -82,10 +89,25 @@ pub enum Job {
     /// Sends what is pending (Automatic only).
     Flush { trigger: Trigger },
     /// Sends what is pending, then asks for the open book's record, in
-    /// Manual mode too.
-    SyncNow { open: Option<(Book, u64)> },
+    /// Manual mode too. `id` comes back with the answer.
+    SyncNow { id: u64, open: Option<(Book, u64)> },
     /// *Test connection*: checks the address and login (Manual too).
+    Check { id: u64 },
+}
+
+/// What Settings or the Top Drawer asks for; [`Service::ask`] sends it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    SyncNow,
     Check,
+}
+
+/// Who asked, so a rebuilt Settings page finds its own question again
+/// ([`Service::waiting`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asker {
+    Settings,
+    Drawer,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -93,10 +115,8 @@ pub enum Reply {
     /// The server's record of the open book. `pushed` is our last push's
     /// timestamp and `ours` this device's id, for [`super::offer`].
     Pulled { generation: u64, id: String, remote: Option<Remote>, pushed: u64, ours: String },
-    /// *Sync now* finished.
-    Synced(Result<(), SyncError>),
-    /// *Test connection* finished.
-    Checked(Result<(), SyncError>),
+    /// *Sync now* or *Test connection* `id` finished.
+    Answered { id: u64, result: Result<(), SyncError> },
 }
 
 /// How the last request ended, for Settings.
@@ -104,6 +124,8 @@ pub enum Reply {
 pub struct Status {
     /// Unix seconds and the outcome.
     pub last: Option<(u64, Result<(), SyncError>)>,
+    /// The login and server `last` was for: another's result isn't shown.
+    pub last_login: Option<Config>,
     /// The login a 401 answered: automatic sync waits until it changes.
     pub stopped: Option<Config>,
 }
@@ -112,6 +134,11 @@ impl Status {
     /// lifts it before any request goes out).
     pub fn stopped_for(&self, config: &Config) -> bool {
         self.stopped.as_ref() == Some(&login(config))
+    }
+
+    /// How the last request with `config`'s login and server ended.
+    pub fn last_for(&self, config: &Config) -> Option<&(u64, Result<(), SyncError>)> {
+        self.last.as_ref().filter(|_| self.last_login.as_ref() == Some(&login(config)))
     }
 }
 
@@ -150,6 +177,9 @@ enum Message {
 #[derive(Default)]
 struct Shared {
     replies: VecDeque<Reply>,
+    /// Questions sent and not answered yet.
+    asked: Vec<(u64, Asker, Ask)>,
+    next_id: u64,
     waker: Option<Waker>,
     status: Status,
     /// The book the reader has open, and its open generation, for *Sync
@@ -215,40 +245,64 @@ impl Service {
         Self { jobs: Mutex::new(jobs), shared }
     }
 
-    pub fn send(&self, job: Job) {
-        if let Some(tx) = lock(&self.jobs).as_ref() {
-            let _ = tx.send(Message::Job(job));
-        }
+    /// Sends `job`; false when the thread isn't running.
+    pub fn send(&self, job: Job) -> bool {
+        lock(&self.jobs).as_ref().is_some_and(|tx| tx.send(Message::Job(job)).is_ok())
     }
 
-    /// Called when a reply is ready to [`Self::take_replies`].
+    /// Called when a reply is ready to take.
     pub fn set_waker(&self, waker: Waker) {
         lock(&self.shared).waker = Some(waker);
     }
 
-    /// The pull replies, oldest first; *Sync now*'s and *Test
-    /// connection*'s stay for [`Self::take_answers`].
+    /// The pull replies, oldest first; answers stay for [`Self::answer`].
     pub fn take_pulls(&self) -> Vec<Reply> {
-        self.take(|r| matches!(r, Reply::Pulled { .. }))
-    }
-
-    /// *Sync now*'s and *Test connection*'s replies, oldest first.
-    pub fn take_answers(&self) -> Vec<Reply> {
-        self.take(|r| !matches!(r, Reply::Pulled { .. }))
-    }
-
-    /// *Sync now*'s results alone, for the Top Drawer's tile; *Test
-    /// connection*'s stay for Settings.
-    pub fn take_synced(&self) -> Vec<Result<(), SyncError>> {
-        let synced = self.take(|r| matches!(r, Reply::Synced(_)));
-        synced.into_iter().filter_map(|r| if let Reply::Synced(result) = r { Some(result) } else { None }).collect()
-    }
-
-    fn take(&self, wanted: impl Fn(&Reply) -> bool) -> Vec<Reply> {
         let mut shared = lock(&self.shared);
-        let (taken, rest) = std::mem::take(&mut shared.replies).into_iter().partition(|r| wanted(r));
+        let (taken, rest) =
+            std::mem::take(&mut shared.replies).into_iter().partition(|r| matches!(r, Reply::Pulled { .. }));
         shared.replies = rest;
         taken.into()
+    }
+
+    /// Sends *Sync now* (with the reader's open book) or *Test connection*
+    /// for `asker`; returns the id its answer comes back with.
+    pub fn ask(&self, asker: Asker, ask: Ask) -> u64 {
+        let (id, open) = {
+            let mut shared = lock(&self.shared);
+            shared.next_id += 1;
+            let id = shared.next_id;
+            shared.asked.push((id, asker, ask));
+            (id, shared.open.clone())
+        };
+        let sent = match ask {
+            Ask::SyncNow => self.send(Job::SyncNow { id, open }),
+            Ask::Check => self.send(Job::Check { id }),
+        };
+        if !sent {
+            let error = SyncError::Network("progress sync didn't start".into());
+            answer(&self.shared, Reply::Answered { id, result: Err(error) });
+        }
+        id
+    }
+
+    /// `asker`'s newest question still waiting for its answer, so a page
+    /// rebuilt for a turn or a new font keeps waiting for it.
+    pub fn waiting(&self, asker: Asker) -> Option<(u64, Ask)> {
+        let shared = lock(&self.shared);
+        shared.asked.iter().rev().find(|(_, from, _)| *from == asker).map(|&(id, _, ask)| (id, ask))
+    }
+
+    /// Takes question `id`'s answer: None while it is on its way. One
+    /// dropped unanswered (too many waiting) answers that it was lost.
+    pub fn answer(&self, id: u64) -> Option<Result<(), SyncError>> {
+        let mut shared = lock(&self.shared);
+        let found =
+            shared.replies.iter().position(|r| matches!(r, Reply::Answered { id: answered, .. } if *answered == id));
+        match found.and_then(|i| shared.replies.remove(i)) {
+            Some(Reply::Answered { result, .. }) => Some(result),
+            _ if shared.asked.iter().any(|(asked, ..)| *asked == id) => None,
+            _ => Some(Err(SyncError::Network("the answer was lost".into()))),
+        }
     }
 
     /// The reader opened a book that syncs, or learned its `sync_seen`.
@@ -363,6 +417,24 @@ fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// Queues `reply` (dropping the oldest past [`MAX_REPLIES`]) and wakes the UI.
+fn answer(shared: &Mutex<Shared>, reply: Reply) {
+    let waker = {
+        let mut shared = lock(shared);
+        if let Reply::Answered { id, .. } = &reply {
+            shared.asked.retain(|(asked, ..)| asked != id);
+        }
+        shared.replies.push_back(reply);
+        if shared.replies.len() > MAX_REPLIES {
+            shared.replies.pop_front();
+        }
+        shared.waker.clone()
+    };
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+}
+
 /// The thread's side: everything here lives on `verso-sync`.
 struct Worker {
     path: PathBuf,
@@ -410,6 +482,10 @@ impl Worker {
     fn job(&mut self, job: Job) {
         let config = (self.hooks.config)();
         if config.mode == Mode::Off {
+            // Settings and the Top Drawer wait for these.
+            if let Job::SyncNow { id, .. } | Job::Check { id } = job {
+                self.reply(Reply::Answered { id, result: Err(SyncError::Off) });
+            }
             return;
         }
         match job {
@@ -441,7 +517,7 @@ impl Worker {
                 let Ok(_hold) = (self.hooks.reach)(trigger, None) else { return };
                 let _ = self.flush(&config, None);
             }
-            Job::SyncNow { open } => {
+            Job::SyncNow { id, open } => {
                 let result = match (self.hooks.reach)(Trigger::SyncNow, None) {
                     Err(Offline) => Err(SyncError::Network("no Wi-Fi connection".into())),
                     Ok(_hold) => self.flush(&config, open.as_ref().map(|(book, _)| book)).and_then(|()| match &open {
@@ -449,9 +525,9 @@ impl Worker {
                         None => Ok(()),
                     }),
                 };
-                self.reply(Reply::Synced(result));
+                self.reply(Reply::Answered { id, result });
             }
-            Job::Check => {
+            Job::Check { id } => {
                 let result = match (self.hooks.reach)(Trigger::SyncNow, None) {
                     Err(Offline) => Err(SyncError::Network("no Wi-Fi connection".into())),
                     Ok(_hold) => self.server(&config).check(),
@@ -468,7 +544,7 @@ impl Worker {
                     Err(_) => {}
                 }
                 lock(&self.shared).status.stopped = self.stopped.clone();
-                self.reply(Reply::Checked(result));
+                self.reply(Reply::Answered { id, result });
             }
         }
     }
@@ -617,18 +693,12 @@ impl Worker {
             }
         }
         let mut shared = lock(&self.shared);
-        shared.status = Status { last: Some((unix_now(), result)), stopped: self.stopped.clone() };
+        shared.status =
+            Status { last: Some((unix_now(), result)), last_login: Some(login(config)), stopped: self.stopped.clone() };
     }
 
     fn reply(&self, reply: Reply) {
-        let waker = {
-            let mut shared = lock(&self.shared);
-            shared.replies.push_back(reply);
-            shared.waker.clone()
-        };
-        if let Some(waker) = waker {
-            waker.wake();
-        }
+        answer(&self.shared, reply);
     }
 
     fn save(&self) {

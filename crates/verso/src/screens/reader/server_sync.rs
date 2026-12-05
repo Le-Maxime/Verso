@@ -9,14 +9,16 @@
 //! otherwise, and always after a wake, the newest waits in `State::pulled`
 //! for the pill (`sync_pill`). An offer dealt with is recorded as `sync_seen` through the
 //! position writer. The service also knows the open book, so *Sync now*
-//! from Settings checks it too. The reader's side: `start_sync`, `sync_presented`,
+//! from Settings checks it too. Turning sync on or off in Settings starts
+//! or forgets it for the open book. The reader's side: `start_sync`,
+//! `sync_config_changed`, `sync_presented`,
 //! `queue_sync`, `sync_closed`, `sync_on_wake`, `receive_sync`, `sync_later`,
 //! `record_sync_seen`.
 use super::{EventCx, Reader};
 use crate::document::Position;
 use crate::store::BookState;
 use crate::sync::service::{Book, Job, Reply, Trigger};
-use crate::sync::{Local, Mode, Remote, Seen};
+use crate::sync::{Config, Local, Mode, Remote, Seen};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// While reading, positions go out at most this often.
@@ -62,6 +64,24 @@ impl Reader {
         self.sync = State { book: Some(book), ..State::default() };
         self.sync.pull_due = (mode == Mode::Automatic).then_some(Trigger::Open);
         sync.set_waker(self.worker.waker());
+    }
+
+    /// Settings saved a new progress sync setup over the open book. Leaving
+    /// Off starts sync for it as opening it would; going Off forgets it, so
+    /// *Sync now* no longer checks it.
+    pub(super) fn sync_config_changed(&mut self, config: &Config) {
+        let was = std::mem::replace(&mut self.settings.progress_sync, config.clone()).mode;
+        if was == Mode::Off && config.mode != Mode::Off {
+            // Not open yet: `annotations` starts sync with these settings.
+            let Some(path) = self.book_path.clone() else { return };
+            let saved = self.store.book(&self.id);
+            self.start_sync(&path, &saved);
+        } else if was != Mode::Off && config.mode == Mode::Off {
+            if self.sync.book.is_some() {
+                self.store.sync().closed(self.bars.opened);
+            }
+            self.sync = State::default();
+        }
     }
 
     /// A frame reached the screen: the due pull, and a push while reading.

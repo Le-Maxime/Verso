@@ -178,6 +178,9 @@ impl Reader {
         self.settings.bookmark_corner = saved.bookmark_corner;
         self.settings.developer = saved.developer;
         self.settings.page_animation = saved.page_animation;
+        if saved.progress_sync != self.settings.progress_sync {
+            self.sync_config_changed(&saved.progress_sync);
+        }
         if !self.settings_save_pending {
             let mut needs_relayout = false;
             let mut contrast_only = false;

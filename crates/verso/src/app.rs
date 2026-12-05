@@ -136,8 +136,9 @@ pub struct App {
     sleep_request: bool,
     /// A problem report the drawer's Report tile is building.
     report: Option<crate::report::Building>,
-    /// The drawer's Sync tile sent *Sync now* and waits for its result.
-    syncing: bool,
+    /// The drawer's Sync tile sent *Sync now* and waits for the answer
+    /// with this id.
+    syncing: Option<u64>,
 }
 
 impl App {
@@ -188,7 +189,7 @@ impl App {
             net_seen: 0,
             sleep_request: false,
             report: None,
-            syncing: false,
+            syncing: None,
         }
     }
 

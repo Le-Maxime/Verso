@@ -1,5 +1,6 @@
-//! Progress sync's triggers: pulls carry the open's generation, and close
-//! and sleep never wait on the network.
+//! Progress sync's triggers: pulls carry the open's generation, close and
+//! sleep never wait on the network, and turning sync on or off in Settings
+//! reaches the open book.
 use super::*;
 use crate::sync::Mode;
 use crate::sync::service::tests::{Setup, setup_with};
@@ -52,6 +53,20 @@ fn a_stale_reply_after_closing_is_dropped() {
         _ => None,
     };
     assert_eq!(waiting, Some("PHONE"), "offered on the page it opened at");
+}
+
+#[test]
+fn turning_sync_on_or_off_in_settings_reaches_the_open_book() {
+    let t = setup_with(Mode::Manual, Box::new(|_, _| Ok(None)));
+    let mut reader = sync_reader(&t, 4);
+    reader.book_path = Some(t.book.path.clone());
+    let mut saved = reader.settings.clone();
+    saved.progress_sync.mode = Mode::Off;
+    reader.sync_settings(&saved);
+    assert_eq!(t.service.open(), None, "Sync now no longer checks it");
+    saved.progress_sync.mode = Mode::Manual;
+    reader.sync_settings(&saved);
+    assert_eq!(t.service.open().map(|(book, generation)| (book.id, generation)), Some((t.book.id.clone(), 4)));
 }
 
 #[test]

@@ -161,7 +161,7 @@ impl PageId {
     /// Its picture on the list (and in search results).
     pub fn icon(self) -> Icon {
         match self {
-            Self::Reading | Self::KeyboardLayouts | Self::TapZones => Icon::BookOpen,
+            Self::Reading | Self::TapZones => Icon::BookOpen,
             Self::Text | Self::InterfaceFont => Icon::TextSize,
             Self::PageLayout => Icon::Layout,
             Self::Display => Icon::Sun,
@@ -169,13 +169,14 @@ impl PageId {
             Self::Home => Icon::Home,
             Self::Lookup => Icon::TextSize,
             Self::Wifi => Icon::Wifi,
-            Self::Updates | Self::ProgressSync => Icon::Refresh,
+            Self::Updates => Icon::Refresh,
+            Self::ProgressSync => Icon::Sync,
             Self::Help => Icon::Info,
             Self::Advanced => Icon::Settings,
             Self::DarkMode => Icon::Moon,
             Self::SleepScreen => Icon::Portrait,
             Self::Translate => Icon::Globe,
-            Self::TopDrawer | Self::Interface => Icon::Menu,
+            Self::TopDrawer | Self::Interface | Self::KeyboardLayouts => Icon::Menu,
             Self::Highlights => Icon::Highlighter,
         }
     }
@@ -362,7 +363,7 @@ impl PageId {
             Self::TextFiles => page!(text_files::TextFilesPage::new(t, screen, store)),
             Self::Interface => page!(interface::InterfacePage::new(env.clone())),
             Self::InterfaceFont => Box::new(interface::InterfaceFontScreen::new(t, screen, env.clone())),
-            Self::ProgressSync => page!(progress_sync::ProgressSyncPage::new(t, screen, env.clone())),
+            Self::ProgressSync => page!(progress_sync::ProgressSyncPage::new(screen, env.clone())),
         }
     }
 
@@ -390,7 +391,7 @@ impl PageId {
             Self::Highlights => reading::HighlightsPage::new(store).sections(),
             Self::TextFiles => text_files::TextFilesPage::new(t, screen, store).sections(),
             Self::Interface => interface::InterfacePage::new(env.clone()).sections(),
-            Self::ProgressSync => progress_sync::ProgressSyncPage::new(t, screen, env.clone()).sections(),
+            Self::ProgressSync => progress_sync::ProgressSyncPage::new(screen, env.clone()).sections(),
             Self::LibraryFolders | Self::TopDrawer | Self::Text | Self::PageLayout | Self::InterfaceFont => Vec::new(),
         }
     }

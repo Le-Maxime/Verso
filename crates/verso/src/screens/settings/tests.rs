@@ -92,7 +92,7 @@ fn every_page_fits_every_screen() {
             }
         })
         .unwrap();
-        errors.extend(fit(&t, screen, &sync, progress_sync::ProgressSyncPage::new(&t, screen, env.clone())));
+        errors.extend(fit(&t, screen, &sync, progress_sync::ProgressSyncPage::new(screen, env.clone())));
         sync.update_settings(|s| s.progress_sync = Default::default()).unwrap();
         errors.extend(fit(&t, screen, &store, dark_mode::DarkModePage::new(store.clone())));
         let mut sleep = sleep::SleepPage::new(store.clone());

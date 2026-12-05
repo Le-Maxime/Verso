@@ -11,7 +11,7 @@ use crate::platform::TextInput;
 use crate::screens::{Action, EventCx};
 use crate::store::Settings;
 use crate::sync::kosync::is_plain_http;
-use crate::sync::service::{Job, Reply, Status};
+use crate::sync::service::{Ask, Asker, Status};
 use crate::sync::{Config, Mode, Preset, SyncError, parse_address, password_key};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
@@ -82,14 +82,15 @@ fn unix_now() -> u64 {
 }
 
 /// The last request's outcome, under the buttons.
+/// Another login's or server's result isn't shown: it says nothing about this one.
 fn status_note(status: Option<&Status>, sync: &Config, now: u64) -> String {
-    match status {
-        Some(status) if sync.mode == Mode::Automatic && status.stopped_for(sync) => {
-            "Wrong username or password. Automatic sync waits until you change the login.".into()
-        }
-        Some(Status { last: Some((at, Ok(()))), .. }) => format!("Synced {}.", ago(*at, now)),
-        Some(Status { last: Some((at, Err(e))), .. }) => format!("{e}. Tried {}.", ago(*at, now)),
-        _ => "Sends positions not sent yet and checks the open book.".into(),
+    if sync.mode == Mode::Automatic && status.is_some_and(|s| s.stopped_for(sync)) {
+        return "Wrong username or password. Automatic sync waits until you change the login.".into();
+    }
+    match status.and_then(|s| s.last_for(sync)) {
+        Some((at, Ok(()))) => format!("Synced {}.", ago(*at, now)),
+        Some((at, Err(e))) => format!("{e}. Tried {}.", ago(*at, now)),
+        None => "Sends positions not sent yet and checks the open book.".into(),
     }
 }
 
@@ -101,21 +102,13 @@ enum Field {
     Password,
 }
 
-/// A request the page waits for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Asked {
-    Test,
-    Sync,
-}
-
 pub(super) struct ProgressSyncPage {
     env: Env,
-    /// The field being typed, with its panel open.
-    editing: Option<Field>,
-    address: InputPanel,
-    username: InputPanel,
-    password: InputPanel,
-    asked: Option<Asked>,
+    screen: Rect,
+    /// The field being typed, with its panel open (built only then).
+    editing: Option<(Field, InputPanel)>,
+    /// The test or sync sent and its id, waiting for the answer.
+    asked: Option<(u64, Ask)>,
     /// *Test connection*'s answer, while the page is open.
     tested: Option<Result<(), SyncError>>,
     /// The login row: each field opens its panel.
@@ -127,16 +120,14 @@ pub(super) struct ProgressSyncPage {
 }
 
 impl ProgressSyncPage {
-    pub(super) fn new(t: &Theme, screen: Rect, env: Env) -> Self {
-        let layouts = env.store.settings().keyboard_layouts;
-        let panel = |heading, placeholder| InputPanel::new(t, screen, &layouts, heading, placeholder);
+    pub(super) fn new(screen: Rect, env: Env) -> Self {
+        // A page rebuilt for a turn or a new font waits on for its question.
+        let asked = env.store.sync_started().and_then(|sync| sync.waiting(Asker::Settings));
         Self {
-            address: panel("Server address", "https://…"),
-            username: panel("Username", "Username"),
-            password: panel("Password", "Password"),
             env,
+            screen,
             editing: None,
-            asked: None,
+            asked,
             tested: None,
             username_field: TextField::new("Username"),
             password_field: TextField::new("Password"),
@@ -166,37 +157,29 @@ impl ProgressSyncPage {
         self.password_field.place(right);
     }
 
-    fn panel(&mut self, field: Field) -> &mut InputPanel {
-        match field {
-            Field::Address => &mut self.address,
-            Field::Username => &mut self.username,
-            Field::Password => &mut self.password,
-        }
-    }
-
     /// Opens `field`'s panel with its saved value; the password's starts empty.
     fn edit(&mut self, field: Field, t: &Theme) {
-        let sync = self.env.store.settings().progress_sync;
-        let (value, limit) = match field {
-            Field::Address => (sync.address, 512),
-            Field::Username => (sync.username, 256),
-            Field::Password => (String::new(), 256),
+        let s = self.env.store.settings();
+        let sync = &s.progress_sync;
+        let (heading, placeholder, value, limit) = match field {
+            Field::Address => ("Server address", "https://…", sync.address.clone(), 512),
+            Field::Username => ("Username", "Username", sync.username.clone(), 256),
+            Field::Password => ("Password", "Password", String::new(), 256),
         };
-        self.editing = Some(field);
-        self.panel(field).open(t, &value, limit);
+        let mut panel = InputPanel::new(t, self.screen, &s.keyboard_layouts, heading, placeholder);
+        panel.open(t, &value, limit);
+        self.editing = Some((field, panel));
     }
 
     fn close(&mut self) {
-        if let Some(field) = self.editing.take() {
-            self.panel(field).close();
-        }
+        self.editing = None;
     }
 
     /// Saves what was typed; a value that can't be one stays with a toast
     /// saying why.
     fn save_field(&mut self, cx: &mut EventCx) {
-        let Some(field) = self.editing else { return };
-        let typed = self.panel(field).field.value().to_owned();
+        let Some((field, panel)) = &self.editing else { return };
+        let (field, typed) = (*field, panel.field.value().to_owned());
         let store = &self.env.store;
         let saved = match field {
             Field::Address => match parse_address(&typed) {
@@ -222,21 +205,17 @@ impl ProgressSyncPage {
     fn apply_input(&mut self, input: &TextInput, cx: &mut EventCx) {
         if matches!(input, TextInput::Submit) {
             self.save_field(cx);
-        } else if let Some(field) = self.editing {
-            self.panel(field).field.edit(input);
+        } else if let Some((_, panel)) = &mut self.editing {
+            panel.field.edit(input);
         }
     }
 
     /// Sends a test or a sync to `verso-sync`; the answer comes back
     /// through the waker.
-    fn ask(&mut self, asked: Asked, cx: &mut EventCx) {
+    fn ask(&mut self, ask: Ask, cx: &mut EventCx) {
         let sync = self.env.store.sync();
         sync.set_waker(self.env.waker.clone());
-        sync.send(match asked {
-            Asked::Test => Job::Check,
-            Asked::Sync => Job::SyncNow { open: sync.open() },
-        });
-        self.asked = Some(asked);
+        self.asked = Some((sync.ask(Asker::Settings, ask), ask));
         self.tested = None;
         cx.redraw();
     }
@@ -292,8 +271,8 @@ impl Page for ProgressSyncPage {
         login.push(Row::custom("login", "Username and password").keywords(&["login", "account", "user name"]));
 
         let note = match (self.asked, &self.tested) {
-            (Some(Asked::Test), _) => "Testing the connection…".to_owned(),
-            (Some(Asked::Sync), _) => "Syncing…".to_owned(),
+            (Some((_, Ask::Check)), _) => "Testing the connection…".to_owned(),
+            (Some((_, Ask::SyncNow)), _) => "Syncing…".to_owned(),
             (None, Some(Ok(()))) => "Connected: the address and login work.".to_owned(),
             (None, Some(Err(e))) => format!("{e}."),
             (None, None) => {
@@ -343,9 +322,9 @@ impl Page for ProgressSyncPage {
         let enabled = self.ready(&self.env.store.settings()) && self.asked.is_none();
         (self.test.enabled, self.sync_now.enabled) = (enabled, enabled);
         if self.test.on_gesture(g) {
-            self.ask(Asked::Test, cx);
+            self.ask(Ask::Check, cx);
         } else if self.sync_now.on_gesture(g) {
-            self.ask(Asked::Sync, cx);
+            self.ask(Ask::SyncNow, cx);
         }
         Action::None
     }
@@ -363,8 +342,6 @@ impl Page for ProgressSyncPage {
                 }
             }
             ("address", RowEvent::Tap) => self.edit(Field::Address, cx.theme),
-            ("username", RowEvent::Tap) => self.edit(Field::Username, cx.theme),
-            ("password", RowEvent::Tap) => self.edit(Field::Password, cx.theme),
             _ => {}
         }
         Action::None
@@ -375,14 +352,14 @@ impl Page for ProgressSyncPage {
     }
 
     fn draw_overlay(&mut self, cx: &mut DrawCx) {
-        if let Some(field) = self.editing {
-            self.panel(field).draw(cx);
+        if let Some((_, panel)) = &mut self.editing {
+            panel.draw(cx);
         }
     }
 
     fn overlay_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
-        let Some(field) = self.editing else { return Action::None };
-        match self.panel(field).on_gesture(g, cx.theme) {
+        let Some((_, panel)) = &mut self.editing else { return Action::None };
+        match panel.on_gesture(g, cx.theme) {
             Some(PanelEvent::Input(input)) => self.apply_input(&input, cx),
             Some(PanelEvent::Cancel) => self.close(),
             Some(PanelEvent::Save) => self.save_field(cx),
@@ -400,35 +377,28 @@ impl Page for ProgressSyncPage {
         true
     }
 
-    /// Takes the answer to the test or sync sent.
+    /// Takes the answer to the test or sync sent, and no one else's.
     fn on_background(&mut self, cx: &mut EventCx) {
-        if self.asked.is_none() {
-            return;
+        let Some((id, ask)) = self.asked else { return };
+        let Some(result) = self.env.store.sync().answer(id) else { return };
+        match &result {
+            Ok(()) if ask == Ask::Check => cx.toast("Connected", None),
+            Ok(()) => cx.toast("Synced", None),
+            Err(e) => cx.toast(e.to_string(), None),
         }
-        for answer in self.env.store.sync().take_answers() {
-            let (asked, result) = match answer {
-                Reply::Checked(result) => (Asked::Test, result),
-                Reply::Synced(result) => (Asked::Sync, result),
-                Reply::Pulled { .. } => continue,
-            };
-            match &result {
-                Ok(()) if asked == Asked::Test => cx.toast("Connected", None),
-                Ok(()) => cx.toast("Synced", None),
-                Err(e) => cx.toast(e.to_string(), None),
-            }
-            if asked == Asked::Test {
-                self.tested = Some(result);
-            }
-            self.asked = self.asked.filter(|&waiting| waiting != asked);
-            cx.redraw();
+        if ask == Ask::Check {
+            self.tested = Some(result);
         }
+        self.asked = None;
+        cx.redraw();
     }
 
     fn busy(&self) -> bool {
         self.asked.is_some()
     }
 
-    /// A rebuilt page wouldn't pick up the answer.
+    /// A rebuilt page waits on for the question (`Service::waiting`), but
+    /// an answer arriving in between would go unshown.
     fn can_auto_turn(&self) -> bool {
         self.asked.is_none()
     }

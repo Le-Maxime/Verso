@@ -7,11 +7,12 @@ use crate::screens::settings::screen::SettingsPage;
 use crate::screens::settings::screen::tests::{draw, env, settle, tap, with_cx};
 use crate::store::Store;
 use crate::sync::Config;
+use crate::sync::service::Reply;
 use crate::sync::service::tests::setup_with;
 
 fn page(store: &Store) -> (Theme, Rect, SettingsPage<ProgressSyncPage>) {
     let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
-    let mut page = SettingsPage::new(&t, screen, store.clone(), ProgressSyncPage::new(&t, screen, env(store)));
+    let mut page = SettingsPage::new(&t, screen, store.clone(), ProgressSyncPage::new(screen, env(store)));
     draw(&mut page, &t, screen);
     (t, screen, page)
 }
@@ -46,7 +47,8 @@ fn saving_a_password_stores_only_its_md5() {
     let password = halves(page.control("login"), &t).1;
     tap(&mut page, &t, screen, password);
     assert!(page.page.has_overlay() && !page.can_auto_turn(), "typed text would be lost");
-    assert_eq!(page.page.password.field.value(), "", "the password is never shown again");
+    let typing = page.page.editing.as_ref().map(|(field, panel)| (*field, panel.field.value()));
+    assert_eq!(typing, Some((Field::Password, "")), "the password is never shown again");
     type_and_save(&mut page, &t, screen, "hunter2");
     assert!(!page.page.has_overlay());
     assert_eq!(store.settings().progress_sync.key, "2ab96390c7dbe3439de74d0c9b0b1767");
@@ -98,7 +100,14 @@ fn test_connection_and_sync_now_answer_on_the_page() {
     store
         .update_settings(|s| {
             s.progress_sync =
-                Config { mode: Mode::Manual, username: "reader".into(), key: "5f4d".into(), ..Config::default() }
+                // The service's login, so its result shows as this login's.
+                Config {
+                    mode: Mode::Manual,
+                    preset: Preset::Other,
+                    username: "reader".into(),
+                    key: "5f4d".into(),
+                    ..Config::default()
+                }
         })
         .unwrap();
     let (t, screen, mut page) = page(&store);
@@ -120,4 +129,7 @@ fn test_connection_and_sync_now_answer_on_the_page() {
     assert_eq!(sync.fake.requests(), ["check", "GET a.epub"]);
     assert!(matches!(&sync.service.take_pulls()[..], [Reply::Pulled { generation: 3, .. }]));
     assert_eq!(note(&page).as_deref(), Some("Synced just now."));
+    store.update_settings(|s| s.progress_sync.username = "other".into()).unwrap();
+    let idle = "Sends positions not sent yet and checks the open book.";
+    assert_eq!(note(&page).as_deref(), Some(idle), "another login's result isn't shown");
 }

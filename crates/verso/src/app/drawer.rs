@@ -10,7 +10,7 @@ use crate::platform::{RefreshMode, SleepRefusal, Waker, wifi};
 use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
 use crate::screens::{Screen, TopDrawerBookAction};
 use crate::store::{AutoRotate, Store};
-use crate::sync::service::Job;
+use crate::sync::service::{Ask, Asker};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::widgets::Toast;
 
@@ -285,11 +285,10 @@ impl App {
         let message = if !services.store.settings().progress_sync.has_login() {
             "Set up progress sync in Settings first"
         } else {
-            if !self.syncing {
+            if self.syncing.is_none() {
                 let sync = services.store.sync();
                 sync.set_waker(services.waker.clone());
-                sync.send(Job::SyncNow { open: sync.open() });
-                self.syncing = true;
+                self.syncing = Some(sync.ask(Asker::Drawer, Ask::SyncNow));
             }
             "Syncing…"
         };
@@ -297,15 +296,12 @@ impl App {
         self.needs_redraw = true;
     }
 
-    /// The Sync tile's result, as a toast. A pull for the open book goes to
-    /// the reader (`take_pulls`).
+    /// The Sync tile's result, as a toast; Settings' answers stay for it. A
+    /// pull for the open book goes to the reader (`take_pulls`).
     pub(super) fn finish_sync(&mut self) {
-        if !self.syncing {
-            return;
-        }
-        let Some(services) = &self.services else { return };
-        let Some(result) = services.store.sync().take_synced().pop() else { return };
-        self.syncing = false;
+        let (Some(id), Some(services)) = (self.syncing, &self.services) else { return };
+        let Some(result) = services.store.sync().answer(id) else { return };
+        self.syncing = None;
         let message = match result {
             Ok(()) => "Synced".to_owned(),
             Err(e) => e.to_string(),
