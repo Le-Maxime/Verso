@@ -31,7 +31,7 @@ use crate::platform::framebuffer::{Format, Layout, Writer};
 use crate::platform::waveform::{
     DarkRefresh, DarkRendering, GRAYSCALE_8BIT_INVERTED, GrayscaleFlag, PanelCaps, Swipe, SwipeDir, plan_refresh,
 };
-use crate::platform::{FrameCheck, Orientation, RefreshMode, TurnDirection, Unsupported, Update, kindle_profiles};
+use crate::platform::{FrameCheck, Orientation, RefreshMode, TurnDirection, Unsupported, Update};
 
 /// Strips a page turn's swipe takes, as in Amazon's reader (FBInk's note on
 /// `fbink_mtk_set_swipe_data`).
@@ -177,7 +177,8 @@ fn rotate_marker_path() -> std::path::PathBuf {
 }
 
 impl Display {
-    pub fn open() -> Result<Self> {
+    /// `upright` maps FBInk's device id to the model's upright framebuffer rotation, where it has one.
+    pub fn open(upright: impl Fn(u16) -> Option<u32>) -> Result<Self> {
         // SAFETY: plain FFI calls. FBInkConfig and FBInkState are C structs for
         // which all-zero is a valid (default) value, as FBInk documents.
         unsafe {
@@ -209,7 +210,7 @@ impl Display {
             let left_turned = std::fs::read_to_string(rotate_marker_path()).ok().and_then(|s| s.trim().parse().ok());
             let launch_rotate = left_turned.unwrap_or(found);
             let mut rotate = found;
-            if let Some(upright) = kindle_profiles::lookup(st.device_id).and_then(|p| p.upright)
+            if let Some(upright) = upright(st.device_id)
                 && upright != found
             {
                 // Noted first: if Verso dies before handing it back, the launcher does.

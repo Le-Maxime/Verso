@@ -36,7 +36,7 @@ pub enum Waveform {
     Gcck16,
 }
 
-#[cfg(feature = "kindle")]
+#[cfg(any(feature = "kindle", feature = "kobo"))]
 impl Waveform {
     pub fn to_fbink(self) -> fbink_sys::WFM_MODE_INDEX_T {
         use fbink_sys as fb;

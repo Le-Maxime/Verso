@@ -13,13 +13,15 @@ pub mod awake;
 pub mod bluetooth;
 #[cfg(feature = "desktop")]
 mod desktop;
+#[cfg(any(feature = "kindle", feature = "kobo"))]
+mod eink;
 #[cfg(any(feature = "kindle", test))]
 pub mod firewall;
-#[cfg(any(feature = "kindle", test))]
-#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
 mod flash;
-#[cfg(any(feature = "kindle", test))]
-#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
 mod framebuffer;
 #[cfg(feature = "desktop")]
 mod headless;
@@ -43,15 +45,15 @@ mod power;
 #[cfg(any(feature = "kindle", test))]
 #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
 mod process;
-#[cfg(any(feature = "kindle", test))]
-#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
 mod remote;
 #[cfg(feature = "desktop")]
 mod sim_device;
 pub mod ssh;
 pub mod storage;
-#[cfg(any(feature = "kindle", test))]
-#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
 mod touch;
 pub mod waveform;
 pub use waveform::{DarkPictures, DarkRefresh, TurnDirection};
@@ -355,8 +357,8 @@ pub enum KeyAction {
 }
 
 /// How a model's page-turn buttons use the Kindle's page keys.
-#[cfg(any(feature = "kindle", test))]
-#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageButtons {
     /// As FBInk's input scan names them: `KEY_PAGEUP` and `KEY_F23` go back,
@@ -374,8 +376,8 @@ impl KeyAction {
     /// The page-turn meaning of a Kindle button's evdev key code, held in
     /// `orientation` (remotes: `remote::page_key`). The flipped orientations
     /// swap what their unflipped counterparts do.
-    #[cfg(any(feature = "kindle", test))]
-    #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+    #[cfg(any(feature = "kindle", feature = "kobo", test))]
+    #[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
     pub fn from_evdev(code: u16, buttons: PageButtons, orientation: Orientation) -> Option<Self> {
         const KEY_PAGEUP: u16 = 104;
         const KEY_PAGEDOWN: u16 = 109;

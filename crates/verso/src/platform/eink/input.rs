@@ -33,7 +33,7 @@ const KEY_POWER: u16 = 116;
 /// `struct input_event` on 32-bit ARM: the timestamp is two `long`s.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-pub(super) struct InputEvent {
+pub(in crate::platform) struct InputEvent {
     sec: libc::c_long,
     usec: libc::c_long,
     pub kind: u16,
@@ -44,7 +44,7 @@ pub(super) struct InputEvent {
 /// `struct input_absinfo`.
 #[repr(C)]
 #[derive(Default, Debug)]
-pub(super) struct AbsInfo {
+pub(in crate::platform) struct AbsInfo {
     pub value: i32,
     pub minimum: i32,
     pub maximum: i32,
@@ -241,7 +241,7 @@ fn event_paths() -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-pub(super) fn open_device(path: &Path) -> std::io::Result<File> {
+pub(in crate::platform) fn open_device(path: &Path) -> std::io::Result<File> {
     OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC).open(path)
 }
 
@@ -643,7 +643,7 @@ fn bus(fd: RawFd) -> u16 {
     if rc < 0 { 0 } else { id[0] }
 }
 
-pub(super) fn abs_info(fd: RawFd, axis: u16) -> Result<AbsInfo> {
+pub(in crate::platform) fn abs_info(fd: RawFd, axis: u16) -> Result<AbsInfo> {
     let mut info = AbsInfo::default();
     // SAFETY: AbsInfo matches struct input_absinfo, whose size is in the request.
     if unsafe { libc::ioctl(fd, eviocgabs(axis) as _, &mut info as *mut AbsInfo) } < 0 {

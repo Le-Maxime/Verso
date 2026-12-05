@@ -15,8 +15,6 @@
 //! directly (<1 ms) with a cached `battStateInfo` `lipc` fallback. Verso
 //! sleeps on its own sleep screen and keeps the display and touchscreen.
 
-mod display;
-mod input;
 mod motion;
 
 use std::collections::VecDeque;
@@ -26,6 +24,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 
+use super::eink::display::Display;
+pub use super::eink::display::{restore_fb_grayscale, restore_fb_rotate};
+use super::eink::event_loop::{
+    drain_wake, fd_waker, install_signal_handlers, new_wake_fd, poll_fds, take_quit, wait_ms,
+};
+use super::eink::input::{self, KeySource, Remote, TouchInput};
 use super::kindle_profiles::{self, Lights};
 use super::power::{Hal, Link};
 use super::remote::{self, Gate};
@@ -35,34 +39,6 @@ use super::{
     Update, Waker,
 };
 use crate::gfx::Canvas;
-use display::Display;
-pub use display::{restore_fb_grayscale, restore_fb_rotate};
-use input::{KeySource, Remote, TouchInput};
-
-/// Set by SIGINT/SIGTERM/SIGHUP, so we can shut down cleanly.
-static QUIT: AtomicBool = AtomicBool::new(false);
-
-/// A copy of the wake eventfd that the signal handler writes to, so a signal
-/// landing between the `QUIT` check and `poll` still ends the wait. -1 until
-/// the eventfd exists; the copy is never closed, so a late signal can't write
-/// into a reused descriptor.
-static SIGNAL_WAKE_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-
-extern "C" fn on_signal(_: libc::c_int) {
-    QUIT.store(true, Ordering::Relaxed);
-    let fd = SIGNAL_WAKE_FD.load(Ordering::Relaxed);
-    if fd >= 0 {
-        // SAFETY: write(2) is async-signal-safe; errno is put back for the
-        // interrupted code.
-        unsafe {
-            let errno = libc::__errno_location();
-            let saved = *errno;
-            let one = 1u64;
-            libc::write(fd, (&one as *const u64).cast(), 8);
-            *errno = saved;
-        }
-    }
-}
 
 pub struct Kindle {
     info: DeviceInfo,
@@ -224,7 +200,7 @@ impl Kindle {
         install_signal_handlers();
         let t0 = Instant::now();
         log::info!("startup: opening display (FBInk)");
-        let display = Display::open()?;
+        let display = Display::open(|id| kindle_profiles::lookup(id).and_then(|p| p.upright))?;
         let display_us = t0.elapsed().as_micros();
         let id = display.session.device_id;
         log::info!(
@@ -247,17 +223,7 @@ impl Kindle {
             orientation: Orientation::Portrait,
             cold_spots: profile.map_or(&[], |p| p.cold_spots),
         };
-        use std::os::fd::FromRawFd;
-        let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
-        if fd < 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-        let wake_fd = std::sync::Arc::new(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) });
-        // SAFETY: duplicates a live descriptor; the copy is kept on purpose (see `SIGNAL_WAKE_FD`).
-        let signal_fd = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
-        if signal_fd >= 0 {
-            SIGNAL_WAKE_FD.store(signal_fd, Ordering::Relaxed);
-        }
+        let wake_fd = new_wake_fd()?;
         let waker = fd_waker(wake_fd.clone());
         let motion = motion::Found::scan();
         let motion_probe = motion.clone();
@@ -706,7 +672,7 @@ impl Platform for Kindle {
         loop {
             // A failed persistence barrier can refuse this exit. Consume the
             // request once so input remains usable and the user can retry.
-            if QUIT.swap(false, Ordering::Relaxed) {
+            if take_quit() {
                 return Ok(Some(Event::Quit));
             }
             match self.take_sent() {
@@ -735,38 +701,18 @@ impl Platform for Kindle {
             } else {
                 [deadline, Some(self.battery_poll.due()), self.cable.next_due()].into_iter().flatten().min()
             };
-            let wait_ms = match poll_deadline {
-                None => -1,
-                // Round up so we don't spin just short of the deadline.
-                Some(d) => {
-                    d.saturating_duration_since(Instant::now()).as_micros().div_ceil(1000).min(i32::MAX as u128) as i32
-                }
-            };
+            let wait = wait_ms(poll_deadline);
             use std::os::fd::AsRawFd;
             let inputs = self.inputs.as_mut().expect("finish_startup opened the inputs");
-            let pfds = &mut self.pfds;
-            pfds.clear();
-            pfds.extend(
-                [inputs.touch.fd(), self.wake_fd.as_raw_fd()]
-                    .into_iter()
-                    .chain(inputs.keys.iter().map(KeySource::fd))
-                    .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }),
-            );
-            // SAFETY: initialized pollfds backed by live file descriptors.
-            let rc = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, wait_ms) };
-            if rc < 0 {
-                let err = io::Error::last_os_error();
-                if err.kind() == io::ErrorKind::Interrupted {
-                    continue; // a signal; QUIT is checked at the top
-                }
-                return Err(err.into());
-            }
+            let fds = [inputs.touch.fd(), self.wake_fd.as_raw_fd()]
+                .into_iter()
+                .chain(inputs.keys.iter().map(KeySource::fd));
+            let Some(rc) = poll_fds(&mut self.pfds, fds, wait)? else {
+                continue; // a signal; QUIT is checked at the top
+            };
             if rc > 0 {
-                if pfds[1].revents & libc::POLLIN != 0 {
-                    let mut value = 0u64;
-                    unsafe {
-                        libc::read(self.wake_fd.as_raw_fd(), (&mut value as *mut u64).cast(), 8);
-                    }
+                if self.pfds[1].revents & libc::POLLIN != 0 {
+                    let value = drain_wake(self.wake_fd.as_raw_fd());
                     // What the waking thread sent, so a hal, motion or
                     // remote wakeup is one event, not `Background` first.
                     let sent = self.take_sent();
@@ -822,29 +768,6 @@ impl Platform for Kindle {
     }
 }
 
-fn install_signal_handlers() {
-    // SAFETY: the handler only stores to an atomic and writes the wake eventfd,
-    // both async-signal-safe. No SA_RESTART, so a blocking poll() returns EINTR
-    // and we notice the flag; the eventfd covers a signal just before poll.
-    unsafe {
-        let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_sigaction = on_signal as *const () as usize;
-        libc::sigemptyset(&mut sa.sa_mask);
-        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-            libc::sigaction(sig, &sa, std::ptr::null_mut());
-        }
-    }
-}
-
-fn fd_waker(fd: std::sync::Arc<std::os::fd::OwnedFd>) -> Waker {
-    use std::os::fd::AsRawFd;
-    Waker::new(move || {
-        let one = 1u64;
-        unsafe {
-            libc::write(fd.as_raw_fd(), (&one as *const u64).cast(), 8);
-        }
-    })
-}
 /// Reads the light off the UI thread (two lipc calls). For a model missing
 /// from the profile table this is also the probe: no `flIntensity` hides
 /// the light controls, no `currentAmberLevel` the warmth slider.

@@ -18,7 +18,7 @@ use std::time::Instant;
 
 use anyhow::Result;
 
-use super::input::{InputEvent, abs_info, open_device};
+use crate::platform::eink::input::{InputEvent, abs_info, open_device};
 use crate::platform::motion::{self, ABS_PRESSURE, EV_ABS, Follower};
 use crate::platform::{Orientation, Waker};
 

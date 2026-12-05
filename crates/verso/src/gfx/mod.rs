@@ -7,7 +7,7 @@ mod text;
 
 #[cfg(test)]
 pub use canvas::Color;
-#[cfg(any(feature = "kindle", test))]
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
 pub use canvas::RotateScratch;
 pub use canvas::{BLUE, Canvas, ColorMode, GREEN, ORANGE, PINK, Tint, YELLOW, highlight_gray, luma};
 #[cfg(feature = "desktop")]
