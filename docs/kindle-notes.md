@@ -103,7 +103,9 @@ behaviour on other models is **(to verify)**.
   `bma_interrupt` sends `ABS_PRESSURE` 15–22 (15 + orientation, bit 2 face down),
   one event per turn, while Amazon's UI is paused. 15 Portrait, 17 Landscape,
   16 upside down, 18 counter-clockwise is inferred, as are the x/y signs, the
-  code after a wake, and the Oasis 1 and 2 **(to verify)**.
+  code after a wake, and the Oasis 1 and 2 **(to verify)**. Scribe 2: `bma4xy_acc`
+  (`acc_value`) and `bma4xy_feature`, same codes per KOReader **(to verify)**; its
+  pens report `ABS_PRESSURE` too, so match by name.
 - **Remotes** (rules in `platform/remote.rs`): the Kindle Click's virtual
   `kindle-input-pt` is absent on PW6 fw 5.18.5.0.1 **(measured)**, present on
   Basic 5 fw 5.20.1. Remotes are never grabbed; on PW6 Xorg doesn't open them

@@ -1,5 +1,5 @@
-//! The motion sensor (Oasis line): finding it, and turning its orientation
-//! interrupts into screen turns for auto-rotate.
+//! The motion sensor (Oasis line, Scribe 2): finding it, and turning its
+//! orientation interrupts into screen turns for auto-rotate.
 //!
 //! Detection reads sysfs only (`/sys/class/input/event*/device/`), so the
 //! startup path opens nothing: the sensor's name must be on a short known
@@ -10,7 +10,9 @@
 //!
 //! The Bosch driver's interrupt device (`bma_interrupt`) sends the chip's
 //! own orientation as `ABS_PRESSURE`: 15 plus a 3-bit status (bits 0–1 the
-//! direction, bit 2 face down), one event per turn. The chip blocks turns near
+//! direction, bit 2 face down), one event per turn. The Scribe 2's
+//! `bma4xy_feature` is taken to send the same codes: KOReader reads every
+//! Scribe and the Oasis 2 and 3 with one table. The chip blocks turns near
 //! flat and on jolts and adds hysteresis, so Verso only maps the code
 //! ([`orientation_for`]) and waits for it to hold ([`Follower`]). The
 //! sensor's x/y/z stream stays off (Verso never writes `enable`); its sysfs
@@ -23,10 +25,12 @@ use std::time::{Duration, Instant};
 
 use super::Orientation;
 
-/// Accelerometers by input device name, as reports find them.
-pub const ACCELEROMETERS: &[&str] = &["bma2x2"];
+/// Accelerometers by input device name, as reports find them (Oasis 3,
+/// Scribe 2).
+pub const ACCELEROMETERS: &[&str] = &["bma2x2", "bma4xy_acc"];
 /// Their interrupt devices (Bosch's orientation, flat and tap interrupts).
-pub const INTERRUPTS: &[&str] = &["bma_interrupt"];
+/// By name: the Scribe's pens report `ABS_PRESSURE` too.
+pub const INTERRUPTS: &[&str] = &["bma_interrupt", "bma4xy_feature"];
 
 pub const EV_KEY: u16 = 0x01;
 pub const EV_REL: u16 = 0x02;
@@ -94,6 +98,7 @@ pub fn event_name(kind: u16, code: u16) -> String {
 /// The chip's orientation codes, 15 up. Inferred from the Oasis 3 probe
 /// (upright, turned right, upside down, turned left) and Bosch's encoding;
 /// 17 and 18 could still be swapped. 19–22 are the same four face down.
+/// The Scribe 2's are KOReader's table, unchecked on the device.
 const CODES: [(i32, Orientation); 4] = [
     (15, Orientation::Portrait),
     (16, Orientation::PortraitFlipped),
@@ -221,6 +226,10 @@ mod tests {
         assert!(!can_auto_rotate(sensor, None), "a bma2x2 without its interrupt device");
         assert!(!can_auto_rotate(sensor, Some(("bma_interrupt", capability_bits("2000000", 32)))), "no ABS_PRESSURE");
         assert!(!can_auto_rotate(None, interrupt));
+        // The Scribe 2's pair; its pens report ABS_PRESSURE but aren't an interrupt device.
+        let scribe = Some(("bma4xy_acc", capability_bits("100 7", 32)));
+        assert!(can_auto_rotate(scribe, Some(("bma4xy_feature", capability_bits("1000000", 32)))));
+        assert!(!can_auto_rotate(scribe, Some(("WacomDigitizer", capability_bits("f000003", 32)))));
     }
 
     #[test]

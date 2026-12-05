@@ -344,8 +344,9 @@ it. **Settings** always stays last. **Reset to default** brings back the tiles
 a new install has.
 
 **Orientation** (also in **Settings → Display**) shows four arrows: tap the one
-on the side that should be the top. Oasis Kindles also have **Auto-rotate**
-(off by default), which turns the screen to follow the way you hold the Kindle.
+on the side that should be the top. Oasis Kindles and the Kindle Scribe 2
+also have **Auto-rotate** (off by default), which turns the screen to follow
+the way you hold the Kindle.
 It turns while reading and on Home, Library, Stats and Settings, and waits
 while the Kindle lies flat or while a menu, sheet or keyboard is open. Tapping
 an arrow turns Auto-rotate off, and the tile reads **Auto** or **Locked** to

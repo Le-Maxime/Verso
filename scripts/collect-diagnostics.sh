@@ -309,7 +309,8 @@ report() {
         printf '%s\n' '[input inventory unavailable or not readable]'
     fi
 
-    # The motion sensor's driver settings (Oasis: bma2x2, bma_interrupt):
+    # The motion sensor's driver settings (Oasis: bma2x2, bma_interrupt;
+    # Scribe 2: bma4xy_acc, bma4xy_feature):
     # every attribute's name, and the values of those that only read state.
     section 'Motion sensor attributes (bma* input devices, read only)'
     found=no
@@ -333,7 +334,7 @@ report() {
                 attribute=${path##*/}
                 case $attribute in
                     enable | delay | range | bandwidth | op_mode | mode | value | place | position | chip_id | \
-                        orient* | flat* | int_mode | en_* | *_en)
+                        acc_value | acc_op_mode | acc_range | orient* | flat* | int_mode | en_* | *_en)
                         field "  ${label:+$label/}$attribute" "$path"
                         ;;
                 esac

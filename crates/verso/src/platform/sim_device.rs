@@ -32,7 +32,7 @@ pub struct Preset {
     pub color: bool,
     /// Eclipse waveforms, as on the Paperwhite 5 and later.
     pub eclipse: bool,
-    /// A motion sensor, as on the Oasis line.
+    /// A motion sensor, as on the Oasis line and the Scribe 2.
     pub accelerometer: bool,
     /// The window's starting size relative to the screen.
     pub scale: f64,
@@ -64,7 +64,7 @@ pub const PRESETS: &[Preset] = &[
     Preset { page_buttons: true, accelerometer: true, ..preset("oasis3", 1264, 1680, 300, Light::WhiteWarm) },
     Preset { color: true, eclipse: true, ..preset("colorsoft", 1264, 1680, 300, Light::WhiteWarm) },
     // 10.2": a third of the panel still fits a laptop display.
-    Preset { scale: 0.33, eclipse: true, ..preset("scribe", 1860, 2480, 300, Light::WhiteWarm) },
+    Preset { scale: 0.33, eclipse: true, accelerometer: true, ..preset("scribe", 1860, 2480, 300, Light::WhiteWarm) },
 ];
 
 /// The simulated device after the environment's overrides.

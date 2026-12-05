@@ -1,8 +1,8 @@
 //! The motion sensor on the Kindle: finding it in sysfs at startup, its
 //! axes for the session log, and the `verso-motion` thread that follows the
 //! orientation interrupt while auto-rotate is on (what the codes mean:
-//! `platform/motion.rs`). The thread reads `bma_interrupt` (never grabbed)
-//! and the sensor's sysfs `value`, and sends turns to the UI thread through
+//! `platform/motion.rs`). The thread reads the interrupt device (never
+//! grabbed) and the sensor's sysfs x y z (`value`, `acc_value` on the Scribe), and sends turns to the UI thread through
 //! a channel and the `Waker`, like the remote threads. The UI thread starts
 //! it when auto-rotate goes on or the Kindle wakes, and stops it when it goes
 //! off or to sleep: stopping wakes it through an eventfd and joins it, which
@@ -191,7 +191,7 @@ impl Watcher {
         let (Some(interrupt), Some(sensor)) = (found.interrupt.clone(), found.sensor.as_ref()) else {
             anyhow::bail!("no motion sensor");
         };
-        let value = sensor.sysfs.join("value");
+        let value = xyz_file(&sensor.sysfs);
         // SAFETY: a plain syscall; the descriptor is owned at once.
         let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
         if fd < 0 {
@@ -231,6 +231,14 @@ impl Turns {
             self.waker.wake();
         }
     }
+}
+
+/// The sysfs file with the sensor's x y z: `value` (Oasis), else
+/// `acc_value` (Scribe 2).
+fn xyz_file(sysfs: &Path) -> PathBuf {
+    let value = sysfs.join("value");
+    let acc = sysfs.join("acc_value");
+    if !value.exists() && acc.exists() { acc } else { value }
 }
 
 /// The sensor's x y z: an I²C read that changes nothing, even with its
