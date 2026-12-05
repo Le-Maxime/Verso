@@ -18,10 +18,18 @@
 //! start. The machine runs inside `next_event`: `Event::Sleep` goes out,
 //! the next call after `prepare_sleep` finds the sleep screen on the panel,
 //! and the suspend itself blocks in `next_event` until the device wakes.
-//! Touches and page buttons are dropped while asleep. Battery, light and
-//! Wi-Fi come in later parts of the plan.
+//! Touches and page buttons are dropped while asleep.
+//!
+//! Battery and cable (`kobo_power.rs`): the battery's sysfs files, read
+//! when the app asks and polled every minute while awake, and the kernel's
+//! uevents for the cable on a netlink socket in the same poll. A computer
+//! gives `Event::Usb`, power alone `Event::PowerChanged`, and the battery
+//! is read again 2 s after either (its status lags, unchecked how much). A
+//! cable event while asleep also goes to the MediaTek rule. Light and Wi-Fi
+//! come in later parts of the plan.
 
 mod suspend;
+mod uevent;
 
 use std::collections::VecDeque;
 use std::os::fd::AsRawFd;
@@ -36,16 +44,23 @@ use super::eink::event_loop::{
     drain_wake, fd_waker, install_signal_handlers, new_wake_fd, poll_fds, take_quit, wait_ms,
 };
 use super::eink::input::{self, KeySource, SystemKey, TouchInput};
+use super::kobo_power::{self, BatteryFiles};
 use super::kobo_sleep::{Action, Sleeper, Timeouts};
 use super::remote::Gate;
 use super::touch::Mapping;
 use super::waveform::{Column, GRAYSCALE_8BIT_INVERTED};
-use super::{DeviceInfo, DeviceModel, Event, FrameCheck, Orientation, Platform, Update, Waker, kobo_profiles};
+use super::{Battery, DeviceInfo, DeviceModel, Event, FrameCheck, Orientation, Platform, Update, Waker, kobo_profiles};
 use crate::gfx::Canvas;
 
 /// FBInk's canonical upright rotation (`FB_ROTATE_UR`), which keeps the
 /// touch transform the same on every model.
 const CANONICAL_UPRIGHT: u8 = 0;
+
+const POWER_SUPPLY: &str = "/sys/class/power_supply";
+/// The battery poll while awake.
+const BATTERY_POLL: Duration = Duration::from_secs(60);
+/// After a cable event, when to read the battery again.
+const BATTERY_AFTER_CABLE: Duration = Duration::from_secs(2);
 
 pub struct Kobo {
     info: DeviceInfo,
@@ -74,6 +89,12 @@ pub struct Kobo {
     alarm: Option<i64>,
     /// `awake::postponed` when last seen.
     postponed: u32,
+    battery: Option<BatteryFiles>,
+    cable: kobo_power::Cable,
+    /// `None` when the socket couldn't be opened or failed: no cable events.
+    uevents: Option<uevent::Uevents>,
+    /// The next battery read while awake.
+    battery_due: Instant,
 }
 
 pub fn open() -> Result<Box<dyn Platform>> {
@@ -166,6 +187,12 @@ impl Kobo {
         log::debug!("startup stage: kobo open input_us={}", t0.elapsed().as_micros());
         let mtk = display.session.is_mtk;
         let timeouts = nickel_timeouts();
+        let battery = BatteryFiles::find(std::path::Path::new(POWER_SUPPLY));
+        match &battery {
+            Some(files) => log::info!("power: {}", files.describe()),
+            None => log::warn!("power: no battery folder in {POWER_SUPPLY}"),
+        }
+        let uevents = uevent::Uevents::open().inspect_err(|e| log::warn!("uevent socket: {e}; no cable events")).ok();
         Ok(Self {
             info,
             model,
@@ -184,6 +211,10 @@ impl Kobo {
             extended: false,
             alarm: None,
             postponed: super::awake::postponed(),
+            battery,
+            cable: kobo_power::Cable::default(),
+            uevents,
+            battery_due: Instant::now() + BATTERY_POLL,
         })
     }
 
@@ -216,7 +247,7 @@ impl Kobo {
                     self.sleeper.suspended(result, Instant::now())
                 }
                 Action::ReadPlugged => {
-                    let plugged = suspend::plugged();
+                    let plugged = self.plugged();
                     if plugged {
                         log::info!("plugged in: not suspending on MediaTek");
                     }
@@ -332,6 +363,44 @@ impl Kobo {
         }
         Ok(())
     }
+
+    fn plugged(&self) -> bool {
+        kobo_power::plugged(self.battery.as_ref(), &self.cable)
+    }
+
+    /// Reads the cable events waiting on the socket.
+    fn read_uevents(&mut self) {
+        let Some(socket) = &self.uevents else { return };
+        let mut events = Vec::new();
+        let lost = match socket.read(&mut events) {
+            Ok(lost) => lost,
+            Err(e) => {
+                log::warn!("uevent socket: {e}; no more cable events");
+                self.uevents = None;
+                false
+            }
+        };
+        let now = Instant::now();
+        if lost {
+            log::warn!("uevents lost; the cable is read from the battery");
+            self.cable.forget();
+            self.queue.push_back(Event::PowerChanged);
+        }
+        for event in &events {
+            let battery = self.battery.as_ref().map_or_else(|| "no battery".to_owned(), BatteryFiles::describe);
+            log::info!("power: {event:?}, {battery}");
+            let event = match self.cable.note(*event) {
+                Some(connected) => Event::Usb(connected),
+                None => Event::PowerChanged,
+            };
+            self.queue.push_back(event);
+        }
+        if lost || !events.is_empty() {
+            self.battery_due = now + BATTERY_AFTER_CABLE;
+            let action = self.sleeper.plugged(self.plugged(), now);
+            self.act(action);
+        }
+    }
 }
 
 /// Nickel's sleep and power-off times; the defaults without its settings.
@@ -371,6 +440,15 @@ impl Platform for Kobo {
         self.model.clone()
     }
 
+    fn battery(&mut self) -> Option<Battery> {
+        self.battery.as_ref()?.battery()
+    }
+
+    /// Only uevents tell: `None` until the first one about a computer.
+    fn usb_connected(&mut self) -> Option<bool> {
+        self.cable.computer()
+    }
+
     fn session_details(&self) -> Vec<String> {
         let s = &self.display.session;
         let keys = self.keys.iter().map(KeySource::summary).collect::<Vec<_>>();
@@ -402,6 +480,11 @@ impl Platform for Kobo {
             format!("touch: {}", self.touch.summary()),
             format!("keys, gyro, power and cover: {}", if keys.is_empty() { "none".into() } else { keys.join("; ") }),
             format!("sleep: {:?}", self.sleeper.timeouts()),
+            format!(
+                "power: {}, cable events: {}",
+                self.battery.as_ref().map_or_else(|| "no battery folder".to_owned(), BatteryFiles::describe),
+                if self.uevents.is_some() { "uevent socket" } else { "none" },
+            ),
         ]
     }
 
@@ -481,10 +564,19 @@ impl Platform for Kobo {
                 self.act(action);
                 continue;
             }
+            let awake = self.sleeper.awake();
+            if awake && Instant::now() >= self.battery_due {
+                self.battery_due = Instant::now() + BATTERY_POLL;
+                return Ok(Some(Event::PowerChanged));
+            }
             let wake = self.wake_fd.as_raw_fd();
-            let mut fds: Vec<_> =
-                [self.touch.fd(), wake].into_iter().chain(self.keys.iter().map(KeySource::fd)).collect();
-            let wait = [deadline, sleep_due].into_iter().flatten().min();
+            let mut fds: Vec<_> = [self.touch.fd(), wake]
+                .into_iter()
+                .chain(self.keys.iter().map(KeySource::fd))
+                .chain(self.uevents.as_ref().map(uevent::Uevents::fd))
+                .collect();
+            let battery_due = awake.then_some(self.battery_due);
+            let wait = [deadline, sleep_due, battery_due].into_iter().flatten().min();
             let Some((rc, pfds)) = poll_fds(&mut fds, wait_ms(wait))? else {
                 continue; // a signal; QUIT is checked at the top
             };
@@ -495,6 +587,9 @@ impl Platform for Kobo {
                 }
                 if pfds[0].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
                     bail!("the touchscreen stopped working (poll flags {:#x})", pfds[0].revents);
+                }
+                if self.uevents.is_some() && pfds.last().is_some_and(|p| p.revents != 0) {
+                    self.read_uevents();
                 }
                 self.read_input(&pfds)?;
             }

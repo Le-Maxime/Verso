@@ -82,29 +82,50 @@ impl ExitPrompt {
     }
 }
 
-const USB_MESSAGE: &str = "Verso keeps your books available while charging. Exit to transfer books from your computer.";
+/// The message and the exit button. On a Kobo, exiting brings up Nickel's
+/// Connect screen, so the button names the device.
+fn usb_texts(device: &str) -> (String, String) {
+    if device == "Kindle" {
+        (
+            "Verso keeps your books available while charging. Exit to transfer books from your computer.".into(),
+            "Exit to connect to computer".into(),
+        )
+    } else {
+        (
+            format!(
+                "Verso keeps your books available while charging. Exit to {device} to connect to your computer and transfer books."
+            ),
+            format!("Exit to {device}"),
+        )
+    }
+}
 
 pub struct UsbPrompt {
     sheet: Sheet,
+    message: String,
     exit: Button,
     stay: Button,
     text: Rect,
 }
 impl UsbPrompt {
     pub fn new(t: &Theme, screen: Rect) -> Self {
+        Self::on(crate::platform::device_name(), t, screen)
+    }
+    fn on(device: &str, t: &Theme, screen: Rect) -> Self {
         let sheet = Sheet::open("USB connected", t.mm(57.0).min(screen.h), screen, t);
         let content = sheet.content(t);
-        let mut exit = Button::new("Exit to connect to computer", ButtonKind::Primary);
+        let (message, exit) = usb_texts(device);
+        let mut exit = Button::new(exit, ButtonKind::Primary);
         exit.place(Rect::new(content.x, screen.bottom() - t.mm(24.0), content.w, t.button_h), t);
         let mut stay = Button::new("Keep reading", ButtonKind::Secondary);
         stay.place(Rect::new(content.x, screen.bottom() - t.mm(12.0), content.w, t.button_h), t);
-        Self { text: Rect { h: t.mm(15.0), ..content }, sheet, exit, stay }
+        Self { text: Rect { h: t.mm(15.0), ..content }, sheet, message, exit, stay }
     }
 }
 impl Screen for UsbPrompt {
     fn draw(&mut self, cx: &mut DrawCx) {
         self.sheet.draw(cx);
-        cx.paragraph(USB_MESSAGE, cx.theme.small, self.text, HAlign::Left);
+        cx.paragraph(&self.message, cx.theme.small, self.text, HAlign::Left);
         self.exit.draw(cx);
         self.stay.draw(cx);
     }
@@ -130,11 +151,12 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
         Parts::new(name, exit.sheet.rect(), [exit.first.rect(), exit.second.rect()])
             .body(exit.text, text_h(text, &exit.message(), t.small, exit.text.w))
     };
-    let usb = UsbPrompt::new(t, screen);
-    vec![
-        exit(false),
-        exit(true),
-        Parts::new("UsbPrompt", usb.sheet.rect(), [usb.exit.rect(), usb.stay.rect()])
-            .body(usb.text, text_h(text, USB_MESSAGE, t.small, usb.text.w)),
-    ]
+    let mut parts = vec![exit(false), exit(true)];
+    let mut usb = |device, name| {
+        let usb = UsbPrompt::on(device, t, screen);
+        Parts::new(name, usb.sheet.rect(), [usb.exit.rect(), usb.stay.rect()])
+            .body(usb.text, text_h(text, &usb.message, t.small, usb.text.w))
+    };
+    parts.extend([usb("Kindle", "UsbPrompt"), usb("Tolino", "UsbPrompt Tolino")]);
+    parts
 }

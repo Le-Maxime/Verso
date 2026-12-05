@@ -1,8 +1,8 @@
 //! What the Kobo's sleep machine (`kobo_sleep.rs`) asks of the device: the
 //! kernel's suspend files, the RTC's power-off alarm, the clock after a
-//! resume, the cable for the MediaTek rule, and powering off. The steps are
-//! KOReader's (`Kobo:suspend` and `Kobo:resume` in
-//! `frontend/device/kobo/device.lua`, `ffi/rtc.lua` for the alarm).
+//! resume, and powering off. The steps are KOReader's (`Kobo:suspend` and
+//! `Kobo:resume` in `frontend/device/kobo/device.lua`, `ffi/rtc.lua` for
+//! the alarm).
 
 use std::fs::File;
 use std::io;
@@ -152,19 +152,6 @@ fn set_clock_from_rtc() -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
-}
-
-/// Whether a cable is plugged in, for the MediaTek rule, from the
-/// battery's `status` (`Charging` or `Full`). A missing file reads as
-/// unplugged: never as charging, which kept KOReader from suspending after
-/// firmware 6.0 renamed the folder.
-// TODO(kobo-support Phase 6, part 2): read through the battery files found
-// there, with the cable's uevents.
-pub fn plugged() -> bool {
-    ["battery", "bd71827_bat", "mc13892_bat"]
-        .iter()
-        .find_map(|dir| std::fs::read_to_string(format!("/sys/class/power_supply/{dir}/status")).ok())
-        .is_some_and(|status| matches!(status.trim(), "Charging" | "Full"))
 }
 
 /// Starts the power-off: `poweroff` on MediaTek, `poweroff -f` on i.MX, as

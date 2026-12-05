@@ -39,6 +39,9 @@ mod kindle_profiles;
 mod kobo;
 #[cfg(any(feature = "kobo", test))]
 #[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+mod kobo_power;
+#[cfg(any(feature = "kobo", test))]
+#[cfg_attr(not(feature = "kobo"), allow(dead_code))]
 mod kobo_profiles;
 #[cfg(any(feature = "kobo", test))]
 #[cfg_attr(not(feature = "kobo"), allow(dead_code))]
