@@ -801,6 +801,15 @@ Two pages are worth a note:
   - **Flash chapter starts** (off by default).
   - **Pictures and covers:** *No flash*, *Changed area* (default) or *Full
     flash*.
+- **Interface font** (in Display → Interface) replaces Inter, the font of
+  buttons, labels, rows and the keyboard, with any font you can pick for
+  reading, including the Kindle's own. Titles and the dictionary stay in
+  Literata. The whole interface redraws at once, with one full refresh, and
+  an open book keeps its page. Verso scales the font so its capitals are as
+  tall as Inter's, so nothing moves. Letters the font lacks still draw, from
+  Inter. If the font's file is gone, for example after you remove a font
+  pack, Verso uses Inter and the row says so. It uses your font again when the
+  file comes back. Thin fonts can be hard to read at small sizes on e-ink.
 - **Wi-Fi & transfer** has Wi-Fi, Automatic Wi-Fi, Wi-Fi transfer and the **SSH
   server**. The SSH server is Dropbear with `sftp-server`, on port 2222. It
   accepts only key logins, with the keys in

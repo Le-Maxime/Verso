@@ -76,7 +76,9 @@ one row rather than drawing and touch code.
      transfer firewall), rollback recording and the update check if one is due.
    - Handle quit (`app.on_quit()`, which may refuse exit if a durable save fails),
      live orientation changes (`prepare_orientation` → drop old stack → rebuild
-     via `RelayoutState`), and two-step pending work (runs after a "please wait"
+     via `RelayoutState`; a changed `ui_font` takes the same path with `Full`, and
+     `Screen::take_reader` carries the open book through without laying it out
+     again), and two-step pending work (runs after a "please wait"
      frame reaches the screen).
    - Drain up to `MAX_BATCH = 64` ready events (`begin_batch` → `next_event` →
      `finish_batch`) so drags and burst touches coalesce into one redraw, then

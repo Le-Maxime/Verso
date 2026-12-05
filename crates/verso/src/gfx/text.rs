@@ -5,6 +5,13 @@
 //! labels, Literata for titles, and a subset of Noto Sans for the phonetic
 //! letters and marks both lack. Laid-out text is cached, so redrawing a whole
 //! screen every frame stays cheap.
+//!
+//! `Family::Sans` is configurable: `set_ui_font` points it at a font file the
+//! reader chose (loaded memory-mapped, with its sibling weights), with Inter
+//! kept as the fallback for missing glyphs. Sans text is shaped at the nominal
+//! size times 0.727 over the font's cap height (clamped to 0.8-1.25), so
+//! capitals match Inter's and widgets keep their geometry. Changing the font
+//! clears the layout caches.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
