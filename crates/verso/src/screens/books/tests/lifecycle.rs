@@ -778,6 +778,25 @@ fn a_missing_library_folder_offers_choose_folders_until_it_returns() -> anyhow::
         };
         assert_eq!(pushed.name(), "Library");
     });
+    // A wake's pass, posted here so the UI sees both ends: its start clears
+    // the errors and its end reports the folder again, which isn't news.
+    books.wake_rescan = Some((1, books.errors.clone()));
+    for errors in [Vec::new(), books.errors.clone()] {
+        let scanning = errors.is_empty();
+        let missing = books.missing_roots.clone();
+        books.library.post_status(crate::library::worker::Status {
+            scanning,
+            working: scanning,
+            errors,
+            missing,
+            rescan: 1,
+        });
+        with_cx(&t, screen, |cx| {
+            books.on_background(cx);
+            assert!(cx.toast.is_none(), "a wake doesn't toast the missing folder again");
+        });
+    }
+    assert!(books.wake_rescan.is_none(), "the wake's pass ended");
     std::fs::create_dir_all(&library)?;
     books.on_wake(std::time::Instant::now());
     wait_while(&mut books, &t, screen, |b| !b.missing_roots.is_empty());

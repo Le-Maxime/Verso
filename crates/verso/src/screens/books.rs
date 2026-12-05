@@ -277,6 +277,9 @@ pub struct Books {
     scanned: Option<Vec<PathBuf>>,
     /// The manual rescan whose finished pass toasts, by [`library::worker::Status::rescan`].
     manual_rescan: Option<u64>,
+    /// The rescan a wake asked for, by [`library::worker::Status::rescan`],
+    /// with the errors already shown then: its pass doesn't toast them again.
+    wake_rescan: Option<(u64, Vec<String>)>,
     /// Search's folded fields, kept between searches and updated per book.
     search_cache: SearchCache,
     errors: Vec<String>,
@@ -472,6 +475,7 @@ impl Books {
             working: true,
             scanned: None,
             manual_rescan: None,
+            wake_rescan: None,
             search_cache: SearchCache::default(),
             errors: Vec::new(),
             missing_roots: Vec::new(),

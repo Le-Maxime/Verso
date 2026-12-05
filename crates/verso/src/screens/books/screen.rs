@@ -615,11 +615,16 @@ impl Screen for Books {
             if self.reader.is_none() && was_scanning != self.scanning && !self.is_home() && self.search.is_none() {
                 cx.redraw();
             }
+            // A wake's rescan repeats what is already known; Refresh announces it all.
+            let shown = self.wake_rescan.as_ref().filter(|_| self.manual_rescan.is_none()).map(|(_, e)| e);
             for error in &status.errors {
-                if !self.errors.contains(error) {
+                if !self.errors.contains(error) && !shown.is_some_and(|shown| shown.contains(error)) {
                     log::warn!("{error}");
                     cx.toast(error.clone(), None);
                 }
+            }
+            if !status.scanning && self.wake_rescan.as_ref().is_some_and(|&(asked, _)| status.rescan >= asked) {
+                self.wake_rescan = None;
             }
             if was_scanning && !self.scanning && self.manual_rescan.is_some() {
                 self.manual_rescan = None;
@@ -692,7 +697,7 @@ impl Screen for Books {
         // A library folder that went missing may be back (a computer
         // restored it, or the storage is ready now).
         if !self.missing_roots.is_empty() {
-            self.library.rescan();
+            self.wake_rescan = Some((self.library.rescan(), self.errors.clone()));
         }
         // A new day or week since the card was drawn.
         self.reload_stats_card();
