@@ -697,7 +697,15 @@ impl Screen for Books {
         // A library folder that went missing may be back (a computer
         // restored it, or the storage is ready now).
         if !self.missing_roots.is_empty() {
-            self.wake_rescan = Some((self.library.rescan(), self.errors.clone()));
+            // A wake during an earlier wake's pass finds the errors cleared
+            // by its start, so it keeps what that wake had shown.
+            let mut shown = self.wake_rescan.take().map(|(_, shown)| shown).unwrap_or_default();
+            for error in &self.errors {
+                if !shown.contains(error) {
+                    shown.push(error.clone());
+                }
+            }
+            self.wake_rescan = Some((self.library.rescan_without_retry(), shown));
         }
         // A new day or week since the card was drawn.
         self.reload_stats_card();

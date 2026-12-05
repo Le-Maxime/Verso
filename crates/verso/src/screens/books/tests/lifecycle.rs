@@ -797,6 +797,15 @@ fn a_missing_library_folder_offers_choose_folders_until_it_returns() -> anyhow::
         });
     }
     assert!(books.wake_rescan.is_none(), "the wake's pass ended");
+    // Waking again during that pass, whose start cleared the errors, keeps
+    // what was shown, so the real pass this wake starts doesn't toast either.
+    let shown = books.errors.clone();
+    books.wake_rescan = Some((1, shown.clone()));
+    books.errors.clear();
+    books.on_wake(std::time::Instant::now());
+    assert_eq!(books.wake_rescan.as_ref().map(|(_, shown)| shown), Some(&shown));
+    let toasts = wait_while(&mut books, &t, screen, |b| b.wake_rescan.is_some());
+    assert!(toasts.is_empty(), "a second wake doesn't toast the missing folder again: {toasts:?}");
     std::fs::create_dir_all(&library)?;
     books.on_wake(std::time::Instant::now());
     wait_while(&mut books, &t, screen, |b| !b.missing_roots.is_empty());

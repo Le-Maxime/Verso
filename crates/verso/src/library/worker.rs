@@ -268,9 +268,17 @@ impl Worker {
     }
     /// Returns the number its pass's [`Status::rescan`] reaches.
     pub fn rescan(&self) -> u64 {
+        self.request_rescan(true)
+    }
+    /// A rescan that doesn't read books that failed before again, which a
+    /// wake looking for a missing folder doesn't need.
+    pub fn rescan_without_retry(&self) -> u64 {
+        self.request_rescan(false)
+    }
+    fn request_rescan(&self, retry: bool) -> u64 {
         let mut state = self.state();
         state.requested = true;
-        state.retry = true;
+        state.retry |= retry;
         state.rescans += 1;
         self.inner.shared.wake.notify_all();
         state.rescans
