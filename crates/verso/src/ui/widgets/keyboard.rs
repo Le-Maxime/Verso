@@ -222,6 +222,14 @@ impl Keyboard {
         self.layouts.len() > 1
     }
 
+    /// Starts on the symbols layer, whose first row is the digits, or on
+    /// letters; call before `place`.
+    pub fn set_symbols(&mut self, on: bool) {
+        self.symbols = on;
+        self.shift = Shift::Off;
+        self.shift_at = None;
+    }
+
     /// Names the submit key (for example "Save"); call before `place`.
     pub fn set_submit(&mut self, label: &'static str) {
         self.submit = label;

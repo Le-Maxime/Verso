@@ -4463,3 +4463,26 @@ fn noop_gestures_and_settled_home_status_do_not_redraw_but_presses_do() -> anyho
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+/// Saving the text-file rule in Settings rescans: the pass drops the
+/// `.txt` book it hides.
+#[test]
+fn a_text_files_change_rescans() -> anyhow::Result<()> {
+    let root = temp_root("text-files-change");
+    let library = root.join("books");
+    std::fs::create_dir_all(&library)?;
+    std::fs::write(library.join("novel.txt"), "Once upon a time there was a bridge. ".repeat(2000))?;
+    let store = Store::at(root.join("data"));
+    store.save_library_folders(vec![library])?;
+    let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+    let mut books = Books::with_store(&t, screen, Rc::new(Worker::stub()), store.clone());
+    let listed = |books: &Books| books.library.current().books.iter().filter(|b| b.available).count();
+    wait_while(&mut books, &t, screen, |b| b.scanning || b.working || listed(b) == 0);
+    store.update_settings(|s| s.text_files = false)?;
+    with_cx(&t, screen, |cx| books.apply_folder_changes(cx));
+    assert!(books.scanning, "the new rule starts a pass");
+    wait_while(&mut books, &t, screen, |b| b.scanning || b.working || listed(b) == 1);
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

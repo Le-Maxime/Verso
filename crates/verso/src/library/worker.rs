@@ -1387,8 +1387,6 @@ impl Worker {
     /// Scan with a new text-file rule, like [`Self::set_roots`]: `.txt` books
     /// it hides become unavailable but keep their entries and reading state,
     /// so showing them again restores them. Returns whether a pass started.
-    /// Unused until Settings has its Text files page.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn set_text_files(&self, text_files: TextFiles) -> bool {
         let mut state = self.state();
         if state.wanted_text_files == text_files {

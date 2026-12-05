@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Simulator screenshots for FB2 and TXT books; build the simulator first."""
+"""Simulator screenshots for FB2 and TXT books, and Settings → Library →
+Text files with its panel for typing the minimum size; build the simulator
+first."""
 import shutil
 
 import sim
@@ -20,6 +22,8 @@ WINTER = """<?xml version="1.0" encoding="utf-8"?>
 <body><section><p>The road began where the last village ended.</p></section></body>
 </FictionBook>
 """
+# Text files' Minimum size row, on pw6 in portrait.
+MIN_SIZE_ROW = (636, 390)
 
 
 def main():
@@ -40,6 +44,12 @@ def main():
     sim.run(OUT / 'library.png', open_library, state, books, device='pw6', quiet=False)
     sim.run(OUT / 'details.png', [*open_library, *sim.hold(cell0), *sim.tap(details)], state, books, device='pw6', quiet=False)
     sim.run(OUT / 'synopsis.png', [*open_library, *sim.hold(cell0), *sim.tap(synopsis)], state, books, device='pw6', quiet=False)
+
+    settings = sim.state(OUT / 'state-settings', books)
+    sim.run(OUT / 'settings-library.png', (), settings, books, device='pw6', screen='settings/library', quiet=False)
+    sim.run(OUT / 'text-files.png', (), settings, books, device='pw6', screen='settings/text-files', quiet=False)
+    sim.run(OUT / 'text-files-typing.png', [*sim.tap(MIN_SIZE_ROW), '--text', '1a0'], settings, books,
+            device='pw6', screen='settings/text-files', quiet=False)
     print(OUT)
 
 

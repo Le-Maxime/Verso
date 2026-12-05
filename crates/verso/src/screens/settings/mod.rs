@@ -1,7 +1,7 @@
 //! Settings: a list of eight categories (`list`), each a page of its own,
 //! with deeper pages under some (Text, Page layout, Tap zones, Highlights,
 //! Keyboard layouts, Dark mode, Sleep screen, Top Drawer, Translate, Library folders,
-//! Home, Progress bars). A page is data (`model`): sections of rows rebuilt from
+//! Home, Progress bars, Text files). A page is data (`model`): sections of rows rebuilt from
 //! the stored settings on every draw, laid out (`layout`) and shown by
 //! `SettingsPage` (`screen`). Every page is an ordinary screen on the app
 //! stack, so Back and links from elsewhere work like the rest of the app,
@@ -17,6 +17,7 @@ mod dark_mode;
 mod display;
 mod drawer;
 mod help;
+mod input_panel;
 mod layout;
 mod library;
 mod list;
@@ -29,6 +30,7 @@ mod screen;
 mod search;
 mod sleep;
 mod text;
+mod text_files;
 mod translate;
 mod updates;
 mod wifi;
@@ -68,6 +70,7 @@ pub enum PageId {
     PageLayout,
     TapZones,
     Highlights,
+    TextFiles,
 }
 
 impl PageId {
@@ -84,7 +87,7 @@ impl PageId {
     ];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 20] = [
+    pub const ALL: [PageId; 21] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -105,6 +108,7 @@ impl PageId {
         Self::PageLayout,
         Self::TapZones,
         Self::Highlights,
+        Self::TextFiles,
     ];
 
     pub fn title(self) -> &'static str {
@@ -129,6 +133,7 @@ impl PageId {
             Self::PageLayout => "Page layout",
             Self::TapZones => "Tap zones",
             Self::Highlights => "Highlights",
+            Self::TextFiles => "Text files",
         }
     }
 
@@ -149,7 +154,7 @@ impl PageId {
             Self::Text => Icon::TextSize,
             Self::PageLayout => Icon::Layout,
             Self::Display => Icon::Sun,
-            Self::Library | Self::LibraryFolders | Self::ProgressBars => Icon::Folder,
+            Self::Library | Self::LibraryFolders | Self::ProgressBars | Self::TextFiles => Icon::Folder,
             Self::Home => Icon::Home,
             Self::Lookup => Icon::TextSize,
             Self::Wifi => Icon::Wifi,
@@ -169,7 +174,7 @@ impl PageId {
         match self {
             Self::DarkMode | Self::SleepScreen | Self::TopDrawer => Some(Self::Display),
             Self::Translate => Some(Self::Lookup),
-            Self::LibraryFolders | Self::Home | Self::ProgressBars => Some(Self::Library),
+            Self::LibraryFolders | Self::Home | Self::ProgressBars | Self::TextFiles => Some(Self::Library),
             Self::KeyboardLayouts | Self::Text | Self::PageLayout | Self::TapZones | Self::Highlights => {
                 Some(Self::Reading)
             }
@@ -233,6 +238,7 @@ impl PageId {
             ],
             Self::TapZones => &["touch", "turn pages", "left-handed", "halves", "bookmark"],
             Self::Highlights => &["underline", "strikethrough"],
+            Self::TextFiles => &["txt", "plain text", "readme"],
             Self::Reading | Self::Advanced => &[],
         }
     }
@@ -260,6 +266,7 @@ impl PageId {
             Self::PageLayout => "page-layout",
             Self::TapZones => "tap-zones",
             Self::Highlights => "highlights",
+            Self::TextFiles => "text-files",
         }
     }
 
@@ -289,6 +296,7 @@ impl PageId {
             Self::PageLayout => page_layout::summary(&s),
             Self::TapZones => reading::tap_zones_summary(&s),
             Self::Highlights => reading::highlights_summary(&s, reading::colour_screen(store)),
+            Self::TextFiles => text_files::summary(&s),
         }
     }
 
@@ -330,6 +338,7 @@ impl PageId {
             Self::PageLayout => Box::new(page_layout::PageLayoutScreen::new(t, screen, store)),
             Self::TapZones => page!(reading::TapZonesPage::new(screen, store)),
             Self::Highlights => page!(reading::HighlightsPage::new(store)),
+            Self::TextFiles => page!(text_files::TextFilesPage::new(t, screen, store)),
         }
     }
 
@@ -355,6 +364,7 @@ impl PageId {
             Self::KeyboardLayouts => reading::KeyboardLayoutsPage::new(store).sections(),
             Self::TapZones => reading::TapZonesPage::new(screen, store).sections(),
             Self::Highlights => reading::HighlightsPage::new(store).sections(),
+            Self::TextFiles => text_files::TextFilesPage::new(t, screen, store).sections(),
             Self::LibraryFolders | Self::TopDrawer | Self::Text | Self::PageLayout => Vec::new(),
         }
     }
@@ -443,13 +453,15 @@ fn join(parts: &[Option<String>]) -> String {
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
-/// The problem report sheet and the panel for typing a DeepL key, for
+/// The problem report sheet and the panels for typing a DeepL key and the
+/// text files' minimum size, for
 /// `screens/fit_tests.rs`. Pages have their own sweep
 /// (`every_page_fits_every_screen`).
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
     let mut samples = report::fit_samples(t, screen, text);
     samples.extend(translate::fit_samples(t, screen));
+    samples.extend(text_files::fit_samples(t, screen));
     samples
 }
 

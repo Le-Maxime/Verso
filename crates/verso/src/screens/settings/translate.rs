@@ -2,18 +2,19 @@
 //! API key, typed on the device (in a panel above the keyboard), pasted in
 //! Wi-Fi transfer, or removed.
 use crate::geom::Rect;
-use crate::gfx::{HAlign, TextRenderer};
+use crate::gfx::TextRenderer;
 use crate::online::translate::{DeepLTier, deepl_tier, parse_deepl_key};
 use crate::platform::{TextInput, Waker};
 use crate::screens::transfer::TransferScreen;
 use crate::screens::{Action, EventCx};
 use crate::store::{Settings, Store, TranslateProvider};
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK, PAPER, Theme};
+use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{Button, ButtonKind, Keyboard, TextField};
+use crate::ui::widgets::{ButtonKind, TextField};
 
 use super::PageId;
+use super::input_panel::{InputPanel, PanelEvent};
 use super::model::{Page, Row, RowEvent, RowId, Section};
 
 /// The Translate row's value: the provider, and the key's tier.
@@ -51,79 +52,29 @@ fn message(deepl: bool, key: Option<DeepLTier>) -> String {
 pub(super) struct TranslatePage {
     store: Store,
     waker: Waker,
-    screen: Rect,
     /// The key row: a field that opens the typing panel.
     key_row: TextField,
-    // Typing the key: a panel with the field above the keyboard.
-    editing: bool,
-    field: TextField,
-    field_rect: Rect,
-    keyboard: Keyboard,
-    cancel: Button,
-    save: Button,
+    panel: InputPanel,
 }
 
 impl TranslatePage {
     pub(super) fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
-        let mut keyboard = Keyboard::new(&store.settings().keyboard_layouts);
-        keyboard.set_submit("Save");
-        keyboard.place(screen, t);
-        let mut this = Self {
-            store,
-            waker,
-            screen,
-            key_row: TextField::new("Type key"),
-            editing: false,
-            field: TextField::new("DeepL API key"),
-            field_rect: Rect::default(),
-            keyboard,
-            cancel: Button::new("Cancel", ButtonKind::Secondary),
-            save: Button::new("Save", ButtonKind::Primary),
-        };
-        this.place_panel(t);
-        this
-    }
-
-    /// The panel's field and buttons, above the keyboard.
-    fn place_panel(&mut self, t: &Theme) {
-        let kb = self.keyboard.rect();
-        let edit_h = (t.mm(14.0) + t.target + t.mm(3.0) + t.button_h + t.margin).min(kb.y);
-        let edit_y = (kb.y - edit_h).max(0);
-        let inner = Rect::new(self.screen.x + t.margin, edit_y + t.mm(14.0), self.screen.w - 2 * t.margin, edit_h);
-        self.field_rect = Rect::new(inner.x, inner.y, inner.w, t.target);
-        let gap = t.mm(3.0);
-        let w = (inner.w - gap) / 2;
-        let row_y = inner.y + t.target + t.mm(3.0);
-        self.cancel.place(Rect::new(inner.x, row_y, w, t.button_h), t);
-        self.save.place(Rect::new(inner.right() - w, row_y, w, t.button_h), t);
-    }
-
-    fn start_editing(&mut self) {
-        self.editing = true;
-        self.field = TextField::new("DeepL API key");
-        self.field.limit = Some(256);
-        self.field.focused = true;
-        self.keyboard.visible = true;
-        self.field.place(self.field_rect);
-    }
-
-    fn stop_editing(&mut self) {
-        self.editing = false;
-        self.field.focused = false;
-        self.keyboard.visible = false;
+        let panel =
+            InputPanel::new(t, screen, &store.settings().keyboard_layouts, "Enter DeepL API key", "DeepL API key");
+        Self { store, waker, key_row: TextField::new("Type key"), panel }
     }
 
     /// Saves a typed key and switches to DeepL; a key that isn't one stays
     /// in the field with a toast saying why.
     fn save_key(&mut self, cx: &mut EventCx) {
-        match parse_deepl_key(self.field.value()) {
+        match parse_deepl_key(self.panel.field.value()) {
             Ok(Some(key)) => {
                 if super::save(&self.store, cx, "DeepL API key", |s| {
                     s.deepl_api_key = Some(key);
                     s.translate_provider = TranslateProvider::DeepL;
                 }) {
                     cx.toast("DeepL API key saved", None);
-                    self.stop_editing();
+                    self.panel.close();
                 }
             }
             Ok(None) => cx.toast("Enter an API key", None),
@@ -135,7 +86,7 @@ impl TranslatePage {
         if matches!(input, TextInput::Submit) {
             self.save_key(cx);
         } else {
-            self.field.edit(input);
+            self.panel.field.edit(input);
         }
     }
 }
@@ -205,58 +156,34 @@ impl Page for TranslatePage {
         self.key_row.draw(cx);
     }
 
-    fn custom_gesture(&mut self, _id: RowId, rect: Rect, g: &Gesture, _cx: &mut EventCx) -> Action {
+    fn custom_gesture(&mut self, _id: RowId, rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
         self.key_row.place(rect);
         if self.key_row.on_gesture(g) {
-            self.start_editing();
+            self.panel.open(cx.theme, "", 256);
         }
         Action::None
     }
 
     fn has_overlay(&self) -> bool {
-        self.editing
+        self.panel.open
     }
 
     fn draw_overlay(&mut self, cx: &mut DrawCx) {
-        let t = cx.theme;
-        let kb = self.keyboard.rect();
-        let top = (self.field_rect.y - t.mm(14.0)).max(0);
-        let panel = Rect::new(self.screen.x, top, self.screen.w, kb.y - top);
-        cx.fill(panel, PAPER);
-        cx.hline(panel.y, panel.x, panel.right(), t.border, INK);
-        cx.line(
-            "Enter DeepL API key",
-            t.heading,
-            Rect::new(panel.x + t.margin, panel.y + t.mm(3.0), panel.w - 2 * t.margin, t.mm(9.0)),
-            HAlign::Left,
-        );
-        self.field.draw(cx);
-        self.cancel.draw(cx);
-        self.save.draw(cx);
-        self.keyboard.draw(cx);
+        self.panel.draw(cx);
     }
 
     fn overlay_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
-        // Only touches on the keys: Cancel and Save are outside it.
-        if let Some(input) = self.keyboard.on_gesture_inside(g, cx.theme) {
-            if let Some(input) = input {
-                self.apply_input(&input, cx);
-            }
-            return Action::None;
-        }
-        if self.field.on_gesture(g) {
-            return Action::None;
-        }
-        if self.cancel.on_gesture(g) {
-            self.stop_editing();
-        } else if self.save.on_gesture(g) {
-            self.save_key(cx);
+        match self.panel.on_gesture(g, cx.theme) {
+            Some(PanelEvent::Input(input)) => self.apply_input(&input, cx),
+            Some(PanelEvent::Cancel) => self.panel.close(),
+            Some(PanelEvent::Save) => self.save_key(cx),
+            None => {}
         }
         Action::None
     }
 
     fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
-        if !self.editing {
+        if !self.panel.open {
             return false;
         }
         cx.redraw();
@@ -270,8 +197,7 @@ impl Page for TranslatePage {
 pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
     let dir = tempfile::tempdir().unwrap();
     let page = TranslatePage::new(t, screen, Store::at(dir.path().join("data")), Waker::new(|| {}));
-    let targets = [page.field_rect, page.cancel.rect(), page.save.rect()];
-    vec![crate::ui::fit::Parts::new("Translate key panel", screen, targets).keyboard(page.keyboard.rect())]
+    vec![page.panel.fit_parts("Translate key panel")]
 }
 
 #[cfg(test)]
@@ -314,10 +240,10 @@ mod tests {
         draw(&mut page, &t, screen);
         let key_row = page.control("deepl_key");
         tap(&mut page, &t, screen, key_row);
-        assert!(page.page.editing && !page.can_auto_turn(), "typed text would be lost");
-        let cancel = page.page.cancel.rect();
+        assert!(page.page.panel.open && !page.can_auto_turn(), "typed text would be lost");
+        let cancel = page.page.panel.cancel.rect();
         tap(&mut page, &t, screen, cancel);
-        assert!(!page.page.editing);
+        assert!(!page.page.panel.open);
 
         // Type and save a Free API key on the device.
         tap(&mut page, &t, screen, key_row);
@@ -333,12 +259,12 @@ mod tests {
             dark: false,
         };
         assert!(page.on_text_input(&TextInput::Insert("abc-123:fx".into()), &mut cx));
-        let save = page.page.save.rect();
+        let save = page.page.panel.save.rect();
         let (_, toast) = tap(&mut page, &t, screen, save);
         assert_eq!(toast.as_deref(), Some("DeepL API key saved"));
         assert_eq!(store.settings().deepl_api_key.as_deref(), Some("abc-123:fx"));
         assert_eq!(PageId::Translate.summary(&store), "DeepL (Free)");
-        assert!(!page.page.editing);
+        assert!(!page.page.panel.open);
 
         // Remove key clears it.
         draw(&mut page, &t, screen);

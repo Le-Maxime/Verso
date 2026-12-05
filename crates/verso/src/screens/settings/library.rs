@@ -1,5 +1,5 @@
 //! Settings → Library: links to the library folders, Home, and the progress
-//! bars, folder previews, series numbers and the KOReader import; the Home and
+//! bars, text files, folder previews, series numbers and the KOReader import; the Home and
 //! Progress bars pages; and the Library folders screen, the one settings page
 //! that pages, since it's a list rather than settings.
 use crate::geom::Rect;
@@ -87,6 +87,10 @@ impl Page for LibraryPage {
                     .value(PageId::LibraryFolders.summary(store))
                     .keywords(&["books", "location", "add folder"])
                     .opens(PageId::LibraryFolders),
+                Row::link("text_files", PageId::TextFiles.title())
+                    .value(PageId::TextFiles.summary(store))
+                    .keywords(&["txt", "plain text"])
+                    .opens(PageId::TextFiles),
                 Row::link("home", PageId::Home.title())
                     .value(PageId::Home.summary(store))
                     .keywords(&["recent", "stats", "reading stats"])
@@ -98,8 +102,6 @@ impl Page for LibraryPage {
                     .note(preview_note(s.folder_preview))
                     .variants(FolderPreview::OFFERED.map(preview_note))
                     .keywords(&["thumbnails"]),
-            ]),
-            Section::new(vec![
                 Row::switch("series", "Series numbers on covers", s.series_badges)
                     .note("From each book’s series metadata.")
                     .keywords(&["badges"]),
@@ -122,6 +124,9 @@ impl Page for LibraryPage {
             }
             ("progress_bars", RowEvent::Tap) => {
                 return Action::Push(PageId::ProgressBars.open(cx.theme, cx.screen, &self.env));
+            }
+            ("text_files", RowEvent::Tap) => {
+                return Action::Push(PageId::TextFiles.open(cx.theme, cx.screen, &self.env));
             }
             // Collections shows the new previews when Settings closes.
             ("previews", RowEvent::Choose(i)) => {

@@ -64,6 +64,7 @@ fn every_page_fits_every_screen() {
         errors.extend(fit(&t, screen, &store, library::LibraryPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, library::HomePage::new(store.clone())));
         errors.extend(fit(&t, screen, &store, library::ProgressBarsPage::new(store.clone())));
+        errors.extend(fit(&t, screen, &store, text_files::TextFilesPage::new(&t, screen, store.clone())));
         errors.extend(fit(&t, screen, &store, lookup::LookupPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, wifi::WifiPage::new(env.clone()).with_reachable_ssh()));
         let mut status = store.updates().status();
@@ -162,6 +163,7 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut library, "folders", PageId::LibraryFolders, &t, screen);
     opens(&mut library, "home", PageId::Home, &t, screen);
     opens(&mut library, "progress_bars", PageId::ProgressBars, &t, screen);
+    opens(&mut library, "text_files", PageId::TextFiles, &t, screen);
     for id in PageId::ALL {
         assert_eq!(id.parent().is_none(), PageId::CATEGORIES.contains(&id), "{id:?}");
     }

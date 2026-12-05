@@ -501,7 +501,6 @@ mod tests {
         for query in [
             "font",
             "text",
-            "size",
             "weight",
             "line spacing",
             "word spacing",
@@ -513,6 +512,10 @@ mod tests {
         ] {
             assert_eq!(names(query)[0], "Text", "{query}");
         }
+        // Text files' Minimum size has the word in its name.
+        assert!(names("size").contains(&"Text"));
+        assert_eq!(names("text files")[0], "Text files");
+        assert!(names("txt").contains(&"Text files"));
         for query in ["margins", "page layout", "header", "footer", "progress line"] {
             assert_eq!(names(query)[0], "Page layout", "{query}");
         }

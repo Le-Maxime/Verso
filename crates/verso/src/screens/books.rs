@@ -1205,8 +1205,9 @@ impl Books {
         self.refresh_grid(cx, old_grid);
         log::info!("collection switch {:?}: prepared in {:?}", self.navigation.folder, started.elapsed());
     }
-    /// Library folders edited in Settings: scan the new list. The index that
-    /// scan publishes rebuilds collections and restores navigation as usual.
+    /// Library folders or the text-file rule edited in Settings: scan again.
+    /// The index that scan publishes rebuilds collections and restores
+    /// navigation as usual.
     fn apply_folder_changes(&mut self, cx: &mut EventCx) {
         self.drain_sort_saves();
         let saves = self.store.settings_saves();
@@ -1303,6 +1304,14 @@ impl Books {
             }
             self.refresh(cx.theme);
             cx.redraw();
+        }
+        // The text-file rule changed: the pass's index adds or drops the
+        // `.txt` books like any other.
+        let text_files = settings.text_files();
+        if self.library.set_text_files(text_files) {
+            log::info!("text files changed: {text_files:?}");
+            self.scanning = true;
+            self.working = true;
         }
     }
     /// A published index waits for touches and overlays in `pending`. The
