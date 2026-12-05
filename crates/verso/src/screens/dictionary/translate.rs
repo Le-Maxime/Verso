@@ -1,7 +1,7 @@
 //! The Translate tab for one word or passage: its translation, and what keeps
 //! it from being asked for.
 use super::{
-    plain,
+    content::plain,
     tabs::{Languages, Slot, message},
 };
 use crate::{

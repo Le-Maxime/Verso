@@ -2,7 +2,7 @@
 //! A tab asks when it's first shown, never before, and keeps its reply until
 //! the word changes; everything goes when the card does. While an online tab
 //! shows, it holds Wi-Fi (Automatic mode).
-use super::{plain, translate::Translate, wikipedia::Wikipedia};
+use super::{content::plain, translate::Translate, wikipedia::Wikipedia};
 use crate::{
     geom::Rect,
     gfx::StyledBlock,

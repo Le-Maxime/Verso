@@ -1,7 +1,7 @@
 //! The Wikipedia tab for one word: what the search found, and the article
 //! open. A clear best match opens at once; otherwise the matches are a list.
 use super::{
-    plain,
+    content::plain,
     tabs::{Slot, message},
 };
 use crate::{

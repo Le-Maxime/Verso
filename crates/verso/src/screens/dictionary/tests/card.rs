@@ -2,6 +2,7 @@
 //! it expands, and when the pager shows.
 
 use super::*;
+use crate::screens::dictionary::content::{FORMS_HINT, content};
 
 #[test]
 fn a_russian_miss_offers_word_forms_while_the_pack_is_offered() {

@@ -2,6 +2,7 @@
 //! results.
 
 use super::*;
+use crate::screens::dictionary::content::content;
 
 /// The middle of the picker's visible row `i`.
 fn picker_row(lookup: &Lookup, i: i32, t: &Theme) -> crate::geom::Point {

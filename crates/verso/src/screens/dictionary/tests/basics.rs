@@ -2,6 +2,7 @@
 //! editing, switching preferences and stale replies.
 
 use super::*;
+use crate::screens::dictionary::content::content;
 use crate::{
     dictionary::sets::{DEFAULT, Edit},
     platform::{TextInput, Waker},
