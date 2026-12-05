@@ -358,6 +358,57 @@ impl Books {
             }
         }
     }
+    /// Reload status changes from Store without accepting older cached paths.
+    /// A check finished, or Later or Skip was chosen: the notice and the
+    /// dot follow, in their reserved places, once no finger or overlay is
+    /// on Home (see `apply_pending`). Nothing else moves.
+    fn apply_update_status(&mut self, cx: &mut EventCx) {
+        if self.updates.revision() == self.update_revision {
+            return;
+        }
+        let status = self.updates.status();
+        self.update_revision = status.revision;
+        let notice = status.notice().cloned();
+        let dot = status.update().is_some();
+        if notice != self.notice || dot != self.update_dot {
+            self.notice = notice;
+            self.update_dot = dot;
+            cx.redraw();
+        }
+    }
+    pub(super) fn reload_home(&mut self) {
+        // A summary the worker left (while another screen was on top, or
+        // before a book opened) is in `home.json` already and may predate
+        // writes since: it would replace what's read here. Keep its revision.
+        if let Some((_, revision)) = self.library.take_home() {
+            self.worker_home_revision = revision;
+            self.prune_changes();
+        }
+        self.pending_home = self.store.home_summary().map(|mut summary| {
+            if self.browsing_ready {
+                summary.books.retain_mut(|e| {
+                    if let Some(book) = self.index.books.iter().find(|b| b.id == e.book.id && b.available) {
+                        e.book.path = book.path.clone();
+                        true
+                    } else {
+                        false
+                    }
+                });
+                summary.set_library_counts(self.collections.top_level_counts(&self.roots));
+            }
+            summary
+        });
+        // Browsing patched paths from the index, which has every edit. Before
+        // browsing, the saved summary may predate a Home deletion: replay the
+        // ones the worker's summaries don't have. A removal's count isn't
+        // idempotent, so one the worker saved must not be replayed again.
+        self.pending_home_revision =
+            if self.browsing_ready { self.changes.last().map_or(0, |(r, _)| *r) } else { self.worker_home_revision };
+    }
+    pub(super) fn prune_changes(&mut self) {
+        let acknowledged = self.index_revision.min(self.worker_home_revision);
+        self.changes.retain(|(r, _)| *r > acknowledged);
+    }
 }
 
 /// Home or Library and any open book after the display turned (or the

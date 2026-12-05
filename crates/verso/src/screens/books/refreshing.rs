@@ -523,4 +523,40 @@ impl Books {
         self.save_navigation();
         self.prioritize();
     }
+    /// Updates the Library or Search header bounds when controls
+    /// (Back, Sort and `New folder`, compact pager) appear or hide.
+    pub(super) fn update_header_rect(&mut self, t: &Theme) {
+        if self.is_home() {
+            return;
+        }
+        if self.search.is_some() {
+            let right = if self.show_sort() {
+                self.sort_button.rect().x - t.mm(1.5)
+            } else if self.pager.visible() {
+                self.pager.rect().x - t.mm(3.0)
+            } else {
+                self.screen.right() - t.margin
+            };
+            self.header = Rect::new(t.margin, self.header.y, (right - t.margin).max(0), self.header.h);
+            return;
+        }
+        let header_y = t.top_bar + t.mm(LIBRARY_HEADER_TOP_MM);
+        let header_h = t.mm(LIBRARY_HEADER_H_MM);
+        let left = if self.is_top_level() {
+            t.margin
+        } else {
+            (t.margin + t.icon + t.mm(2.0)).max(self.back.rect().right() + t.mm(0.5))
+        };
+        let right = if self.show_sort() {
+            self.sort_button.rect().x - t.mm(1.5)
+        } else if self.show_new_folder() {
+            self.new_folder.rect().x - t.mm(1.5)
+        } else if self.pager.visible() {
+            self.pager.rect().x - t.mm(3.0)
+        } else {
+            self.screen.right() - t.margin
+        };
+        let right = self.place_browse(right, t);
+        self.path_rect = Rect::new(left, header_y, (right - left).max(0), header_h);
+    }
 }

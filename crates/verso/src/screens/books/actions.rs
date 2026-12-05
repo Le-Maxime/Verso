@@ -1,0 +1,475 @@
+//! Book, folder and group menus, marking finished, naming folders, and
+//! deleting books and folders.
+use super::*;
+
+impl Books {
+    pub(super) fn open_menu(&mut self, id: String, anchor: Point, t: &Theme) {
+        let state = match self.states.get(&id) {
+            Some(state) => state.clone(),
+            None if self.states_loaded => BookState::default(),
+            None => self.store.book(&id),
+        };
+        let mut items = vec![(Some(Icon::BookOpen), "Open".into()), (Some(Icon::Info), "Details".into())];
+        if self.book(&id).is_some_and(|b| b.metadata.synopsis == Some(true)) {
+            items.push((Some(Icon::List), "Synopsis".into()));
+        }
+        if state.finished {
+            items.push((Some(Icon::Close), "Mark unfinished".into()));
+        } else if state.did_not_finish {
+            items.push((Some(Icon::Check), "Mark finished".into()));
+            items.push((Some(Icon::Close), "Mark unfinished".into()));
+        } else {
+            items.push((Some(Icon::Check), "Mark finished".into()));
+            if !state.position.0.is_empty() || state.last_opened > 0 {
+                items.push((Some(Icon::Close), "Mark did not finish".into()));
+            }
+        }
+        if self.is_home()
+            && (state.continues()
+                || (state.last_opened > 0
+                    && !state.hidden_from_continue
+                    && !state.did_not_finish
+                    && (!state.finished || state.rereading)))
+        {
+            items.push((Some(Icon::Close), "Remove from Home".into()));
+        }
+        if !self.is_home() {
+            items.push((Some(Icon::SquareCheck), "Select".into()));
+        }
+        // Moving is about folders: not in Search's or Browse by's groups.
+        if !self.is_home() && !(self.search.is_none() && self.in_groups()) {
+            items.push((Some(Icon::FolderInput), "Move".into()));
+        }
+        items.push((Some(Icon::Trash), "Delete…".into()));
+        // Keep the top bar readable; on a short screen the menu opens beside the book.
+        let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
+        let menu = PopupMenu::open(items, anchor, area, t);
+        self.overlay = Some(Overlay::Menu(Target::Book(id), menu));
+        self.home_view.continue_press = Press::default();
+        self.grid.on_gesture(&Gesture::Cancel(anchor));
+    }
+    /// Reads the book's synopsis from its file and shows it.
+    pub(super) fn show_synopsis(&mut self, id: &str, cx: &mut EventCx) {
+        let Some(book) = self.book(id) else { return };
+        let started = std::time::Instant::now();
+        match library::read_synopsis(&book.path) {
+            Ok(Some(text)) => {
+                let sheet = Sheet::open("Synopsis", self.screen.h * 3 / 4, self.screen, cx.theme);
+                let html = synopsis_html(&text);
+                self.overlay = Some(Overlay::Synopsis(StyledSheet::new(
+                    sheet,
+                    self.screen,
+                    &html,
+                    "This book has no synopsis.",
+                    "synopsis",
+                    cx.theme,
+                )));
+                log::debug!("synopsis read in {:?}", started.elapsed());
+            }
+            Ok(None) => cx.toast("This book has no synopsis", None),
+            Err(e) => cx.toast(format!("Couldn't read the synopsis: {e:#}"), None),
+        }
+    }
+    /// Whether a book is finished, from the loaded states, or the saved one
+    /// before they are all loaded.
+    pub(super) fn is_finished(&self, id: &str) -> bool {
+        match self.states.get(id) {
+            Some(state) => state.finished,
+            None => !self.states_loaded && self.store.book(id).finished,
+        }
+    }
+    pub(super) fn mark_book(&mut self, id: &str, finished: bool, cx: &mut EventCx) {
+        if let Some(book) = self.book(id) {
+            self.store.select_home_book(book);
+        }
+        let old = match self.store.book_to_edit(id) {
+            Ok(old) => old,
+            Err(e) => {
+                cx.toast(format!("Couldn't save book status: {e:#}"), None);
+                return;
+            }
+        };
+        let mut state = old.clone();
+        state.mark_finished(finished, crate::update::unix_now());
+        match self.store.save_book(id, &state) {
+            Ok(()) => {
+                if let Some(finish) = crate::stats::store::Finish::between(id, &old, &state, crate::clock::utc_offset) {
+                    self.store.record_finished(&[(finish, self.book(id).map(crate::stats::Title::of))]);
+                }
+                self.set_book_state(id.to_owned(), state);
+                self.state_changed(cx);
+                cx.toast(if finished { "Marked finished" } else { "Marked unfinished" }, None);
+            }
+            Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
+        }
+    }
+    pub(super) fn mark_did_not_finish(&mut self, id: &str, cx: &mut EventCx) {
+        if let Some(book) = self.book(id) {
+            self.store.select_home_book(book);
+        }
+        let mut state = match self.store.book_to_edit(id) {
+            Ok(state) => state,
+            Err(e) => {
+                cx.toast(format!("Couldn't save book status: {e:#}"), None);
+                return;
+            }
+        };
+        state.mark_did_not_finish(true, crate::update::unix_now());
+        match self.store.save_book(id, &state) {
+            Ok(()) => {
+                self.set_book_state(id.to_owned(), state);
+                self.state_changed(cx);
+                cx.toast("Marked did not finish", None);
+            }
+            Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
+        }
+    }
+    pub(super) fn hide_from_continue(&mut self, id: &str, cx: &mut EventCx) {
+        if let Some(book) = self.book(id) {
+            self.store.select_home_book(book);
+        }
+        let mut state = match self.store.book_to_edit(id) {
+            Ok(state) => state,
+            Err(e) => {
+                cx.toast(format!("Couldn't save book status: {e:#}"), None);
+                return;
+            }
+        };
+        state.hidden_from_continue = true;
+        match self.store.save_book(id, &state) {
+            Ok(()) => {
+                self.set_book_state(id.to_owned(), state);
+                self.state_changed(cx);
+                cx.toast("Removed from Home", None);
+            }
+            Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
+        }
+    }
+    /// After the KOReader import wrote many states (and rebuilt Home and the
+    /// opened order): forget every cached state and reload what's shown. A
+    /// warm-up still under way would bring old states back, so it's dropped.
+    pub(super) fn reload_bulk_states(&mut self, cx: &mut EventCx) {
+        let saves = self.store.bulk_saves();
+        if saves == self.bulk_saves_seen {
+            return;
+        }
+        self.bulk_saves_seen = saves;
+        self.states.clear();
+        self.states_loaded = false;
+        self.index_states_changed();
+        self.warm_seq = self.warm_seq.wrapping_add(1);
+        self.warm_due = true;
+        self.previews.forget_order();
+        self.opened_touched = true;
+        // A summary the worker is about to leave predates the import: the
+        // fresh one asked for follows it.
+        self.reload_home();
+        self.library.refresh_home();
+        // An open book's return to the library reloads the rest then.
+        if self.reader.is_none() {
+            self.apply_pending(cx);
+            self.refresh(cx.theme);
+        }
+    }
+    /// Home and the open list follow a finished or hidden flag.
+    fn state_changed(&mut self, cx: &mut EventCx) {
+        self.reload_home();
+        self.library.refresh_home();
+        self.apply_pending(cx);
+        self.refresh(cx.theme);
+    }
+    /// Ids of the available books in `folder` and its subfolders.
+    pub(super) fn folder_book_ids(&self, folder: &std::path::Path) -> Vec<String> {
+        self.index.books.iter().filter(|b| b.available && b.path.starts_with(folder)).map(|b| b.id.clone()).collect()
+    }
+    pub(super) fn ask_mark_folder(&mut self, path: PathBuf, finished: bool, cx: &mut EventCx) {
+        let ids = self.folder_book_ids(&path);
+        self.ask_mark_books(collections::name(&path), ids, finished, true, cx);
+    }
+    /// Asks before marking `ids`, the books of the folder or group `name`
+    /// (a folder's include its subfolders').
+    pub(super) fn ask_mark_books(
+        &mut self,
+        name: String,
+        ids: Vec<String>,
+        finished: bool,
+        folder: bool,
+        cx: &mut EventCx,
+    ) {
+        let count = counted(ids.iter().filter(|id| self.is_finished(id) != finished).count(), "book");
+        let place = if folder { format!("“{name}” and its subfolders") } else { format!("“{name}”") };
+        let (title, message, action, icon) = if finished {
+            (
+                if folder { "Mark folder finished?" } else { "Mark all finished?" },
+                format!("Mark {count} in {place} as finished? Reading positions are kept."),
+                "Mark finished",
+                Icon::Check,
+            )
+        } else {
+            (
+                if folder { "Mark folder unfinished?" } else { "Mark all unfinished?" },
+                format!("Mark {count} in {place} as unfinished? They return to where you stopped reading."),
+                "Mark unfinished",
+                Icon::Close,
+            )
+        };
+        self.overlay = Some(Overlay::Confirm(ConfirmDelete::with_action(
+            cx.theme,
+            self.screen,
+            ConfirmRequest::Mark(name, ids, finished),
+            title,
+            message,
+            action,
+            icon,
+        )));
+    }
+    pub(super) fn mark_books(&mut self, name: &str, ids: &[String], finished: bool, cx: &mut EventCx) {
+        // A folder's subfolders and a group's books aren't all shown: name
+        // them from the index for the reading statistics.
+        let indexed: HashMap<&str, &Book> = self.index.books.iter().map(|b| (b.id.as_str(), b)).collect();
+        let title = |id: &str| self.book(id).or_else(|| indexed.get(id).copied()).map(crate::stats::Title::of);
+        let (changed, error) = self.store.set_finished(ids, finished, &title);
+        let count = changed.len();
+        for (id, state) in changed {
+            self.set_book_state(id, state);
+        }
+        if count > 0 {
+            self.state_changed(cx);
+        }
+        let word = if finished { "finished" } else { "unfinished" };
+        cx.toast(
+            match error {
+                None => format!("Marked {} in “{name}” {word}", counted(count, "book")),
+                Some(e) => format!("Couldn't save book status: {e:#}. {} marked.", counted(count, "book")),
+            },
+            None,
+        );
+    }
+    pub(super) fn folder_protected(&self, path: &std::path::Path) -> bool {
+        self.roots.iter().any(|r| r.starts_with(path))
+    }
+    /// A new folder must land inside a library folder, or no scan would ever
+    /// show it. A folder that only contains a root lies outside every one.
+    pub(super) fn folder_creatable(&self, path: &std::path::Path) -> bool {
+        self.roots.iter().any(|r| path.starts_with(r))
+    }
+    pub(super) fn open_folder_menu(&mut self, path: PathBuf, anchor: Point, t: &Theme) {
+        let ids = self.folder_book_ids(&path);
+        let all_finished = !ids.is_empty() && ids.iter().all(|id| self.is_finished(id));
+        let items = vec![
+            (Some(Icon::Folder), "Open".into()),
+            (Some(Icon::Info), "Details".into()),
+            (Some(Icon::Search), "Search in this folder".into()),
+            if all_finished {
+                (Some(Icon::Close), "Mark all unfinished".into())
+            } else {
+                (Some(Icon::Check), "Mark all finished".into())
+            },
+            (Some(Icon::SquareCheck), "Select".into()),
+            (Some(Icon::FolderInput), "Move".into()),
+            (Some(Icon::FolderPlus), "New folder…".into()),
+            (Some(Icon::Pencil), "Rename…".into()),
+            (Some(Icon::Trash), "Delete…".into()),
+        ];
+        let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
+        let mut menu = PopupMenu::open(items, anchor, area, t);
+        let protected = self.folder_protected(&path);
+        menu.set_enabled(3, !ids.is_empty());
+        menu.set_enabled(4, !protected);
+        menu.set_enabled(5, !protected);
+        menu.set_enabled(6, self.folder_creatable(&path));
+        menu.set_enabled(7, !protected);
+        menu.set_enabled(8, !protected);
+        self.overlay = Some(Overlay::Menu(Target::Folder(path), menu));
+        self.grid.on_gesture(&Gesture::Cancel(anchor));
+    }
+    pub(super) fn folder_details(&mut self, path: &std::path::Path, t: &Theme) {
+        let count = self.collections.folders.get(path).map_or(0, |f| f.count);
+        self.overlay = Some(Overlay::Details(Details::from_text(
+            t,
+            self.screen,
+            "Folder details",
+            format!(
+                "{}\n\n{}, including subfolders\n\n{}",
+                collections::name(path),
+                counted(count, "book"),
+                path.display()
+            ),
+        )));
+    }
+    pub(super) fn start_name(&mut self, operation: NameOperation, t: &Theme) {
+        self.overlay =
+            Some(Overlay::Name(NameSheet::new(t, self.screen, operation, &self.store.settings().keyboard_layouts)));
+    }
+    pub(super) fn submit_name(&mut self, cx: &mut EventCx) {
+        let Some(Overlay::Name(sheet)) = &self.overlay else { return };
+        let operation = sheet.operation.clone();
+        let name = sheet.field.value().to_owned();
+        let result = match &operation {
+            NameOperation::Create(parent) => {
+                if !self.folder_creatable(parent) {
+                    return;
+                }
+                files::create_folder(parent, &name)
+            }
+            NameOperation::Rename(path) => {
+                if self.folder_protected(path) {
+                    return;
+                }
+                files::rename_folder(path, &name)
+            }
+        };
+        match result {
+            // An unchanged name: nothing moved, so there is nothing to rescan.
+            Ok(path) if matches!(&operation, NameOperation::Rename(from) if *from == path) => {
+                self.overlay = None;
+                cx.redraw();
+            }
+            Ok(path) => {
+                let (changes, message) = match operation {
+                    NameOperation::Create(_) => (self.library.add_empty_folder(path), "Folder created"),
+                    NameOperation::Rename(from) => (self.library.move_paths(vec![(from, path)]), "Folder renamed"),
+                };
+                self.overlay = None;
+                self.apply_changes(changes, cx);
+                cx.toast(message, None);
+            }
+            Err(e) => {
+                let Some(Overlay::Name(sheet)) = &mut self.overlay else { unreachable!() };
+                sheet.error = format!("{e:#}");
+                sheet.field.focused = true;
+                sheet.keyboard.visible = true;
+                cx.redraw();
+            }
+        }
+    }
+    /// Applies queued edits to this view. A Home delete before browsing leaves
+    /// the index unloaded; `prepare_browsing` replays the edits when it loads.
+    pub(super) fn apply_changes(&mut self, changes: Vec<(u64, PathChange)>, cx: &mut EventCx) {
+        self.warm_seq = self.warm_seq.wrapping_add(1);
+        let text_files = self.store.settings().text_files();
+        for (_, change) in &changes {
+            change.apply_home(&mut self.home, &self.roots, &text_files);
+            if self.browsing_ready {
+                change.apply(&mut self.index);
+            }
+            if let PathChange::Move(from, to) = change {
+                self.navigation.move_path(from, to);
+            }
+        }
+        self.changes.extend(changes);
+        if self.browsing_ready {
+            self.rebuild_collections();
+            self.navigation.folder = self.collections.restore_for(self.navigation.folder.as_deref(), &self.roots);
+            self.navigation.folder_pages.retain(|p, _| self.collections.folders.contains_key(p));
+            self.restore_group();
+            self.home.set_library_counts(self.collections.top_level_counts(&self.roots));
+            if let Some(search) = &mut self.search {
+                search.cache.sync(&self.index);
+            }
+        }
+        let old_grid = self.grid.rect();
+        self.refresh(cx.theme);
+        self.save_navigation();
+        if self.is_home() {
+            cx.refresh(self.screen, RefreshMode::Clean);
+        } else {
+            self.refresh_grid(cx, old_grid);
+        }
+    }
+    pub(super) fn ask_delete_folder(&mut self, path: PathBuf, cx: &mut EventCx) {
+        if self.folder_protected(&path) {
+            return;
+        }
+        match files::count_contents(&path, &self.store.settings().text_files()) {
+            Ok(contents) => {
+                let message = folder_delete_message(&collections::name(&path), &contents);
+                self.overlay = Some(Overlay::Confirm(ConfirmDelete::new(
+                    cx.theme,
+                    self.screen,
+                    ConfirmRequest::Item(Target::Folder(path)),
+                    "Delete folder?",
+                    message,
+                )));
+            }
+            Err(e) => cx.toast(format!("{e:#}"), None),
+        }
+    }
+    pub(super) fn delete_target(&mut self, request: ConfirmRequest, cx: &mut EventCx) {
+        let target = match request {
+            ConfirmRequest::Item(target) => target,
+            ConfirmRequest::Selection(targets) => {
+                self.delete_selection(targets, cx);
+                return;
+            }
+            ConfirmRequest::Mark(name, ids, finished) => {
+                self.mark_books(&name, &ids, finished, cx);
+                return;
+            }
+        };
+        match target {
+            Target::Book(id) => self.delete(&id, cx),
+            Target::Group(..) => {}
+            Target::Folder(path) => {
+                if self.folder_protected(&path) {
+                    return;
+                }
+                let deletion = files::delete_folder(&path, &self.index, &self.store);
+                for (id, _) in &deletion.books {
+                    self.forget_deleted(id);
+                }
+                match deletion.error {
+                    None => {
+                        let mut changes = self.library.remove_paths(vec![path.clone()]);
+                        if let Some(parent) = path.parent().filter(|p| files::is_empty(p)) {
+                            changes.extend(self.library.add_empty_folder(parent.to_owned()));
+                        }
+                        self.apply_changes(changes, cx);
+                        cx.toast(format!("Deleted “{}”", collections::name(&path)), None);
+                    }
+                    Some(e) => {
+                        // remove_dir_all can stop partway. Drop the books already
+                        // gone now; the rescan settles subfolders and the rest.
+                        let removed = deletion.books.len();
+                        if removed > 0 {
+                            let changes =
+                                self.library.remove_paths(deletion.books.into_iter().map(|(_, p)| p).collect());
+                            self.apply_changes(changes, cx);
+                        }
+                        self.library.rescan();
+                        cx.toast(
+                            match removed {
+                                0 => format!("{e:#}"),
+                                n => format!("{e:#}. {} removed before it stopped.", counted(n, "book")),
+                            },
+                            None,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    /// Deletes the book file and its reading state. The library worker drops it
+    /// from the index and removes its cached cover; this view updates at once.
+    pub(super) fn delete(&mut self, id: &str, cx: &mut EventCx) {
+        let Some(book) = self.book(id).cloned() else { return };
+        let deletion = match files::delete_book(&book.id, &book.path, &self.store) {
+            Ok(deletion) => deletion,
+            Err(e) => {
+                log::warn!("deleting {}: {e:#}", book.path.display());
+                cx.toast(format!("Couldn't delete the book: {e:#}"), None);
+                return;
+            }
+        };
+        let changes = self.library.change_paths(deletion.changes);
+        self.forget_deleted(&book.id);
+        self.apply_changes(changes, cx);
+        cx.toast(
+            match deletion.sidecar_error {
+                None => format!("Deleted “{}”", book.metadata.title),
+                Some(_) => format!("Deleted “{}”, but couldn't remove its KOReader data", book.metadata.title),
+            },
+            None,
+        );
+    }
+}

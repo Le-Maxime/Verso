@@ -1,0 +1,723 @@
+//! `impl Screen` for `Books`: drawing, keys, ticks, background work,
+//! sleep and wake, and the sleep picture or cover.
+use super::*;
+
+impl Books {
+    /// Library folder header subtitle: `paste_reason()` whenever Paste is
+    /// disabled, otherwise `"Scanning…"` or the smart folder/book count
+    /// (counting all books in this folder and its subfolders).
+    pub(super) fn library_subtitle(&self) -> String {
+        if let Some(reason) = self.paste_reason() {
+            reason.to_owned()
+        } else if self.in_groups() {
+            self.group_subtitle()
+        } else if self.scanning {
+            "Scanning…".into()
+        } else {
+            smart_counts(self.folders.len(), self.collections.book_count(self.navigation.folder.as_deref()))
+        }
+    }
+    /// The next sleep picture, or none (no ready pictures, or the one chosen
+    /// doesn't load). In order, its name is saved once it's on the panel,
+    /// also when it doesn't load, so the next sleep moves past it.
+    fn sleep_picture(&mut self, width: u32, height: u32, settings: &crate::store::Settings) -> Option<SleepArt> {
+        let order = settings.sleep_order;
+        let pictures = self.library.sleep_pictures();
+        let last = match order {
+            SleepOrder::InOrder => std::fs::read_to_string(self.store.sleep_cache_dir().join(sleep::LAST)).ok(),
+            SleepOrder::Shuffle => None,
+        };
+        let ready = self.sleep_chooser.next(&pictures.ready, order, last.as_deref().map(str::trim))?;
+        if order == SleepOrder::InOrder {
+            self.sleep_shown = Some(ready.name.clone());
+        }
+        match sleep::load(&ready.path, width, height, self.store.color_mode()) {
+            Ok(picture) => Some(SleepArt::Picture(picture, settings.sleep_background)),
+            Err(e) => {
+                log::warn!("sleep picture unavailable: {e:#}");
+                None
+            }
+        }
+    }
+    /// The open book's cover, or the last-read one, or its title.
+    fn sleep_cover(&self, width: u32, height: u32) -> Option<SleepArt> {
+        let book = if let Some(reader) = &self.reader {
+            if self.browsing_ready {
+                self.index.books.iter().find(|b| b.id == reader.book_id() && b.available)?
+            } else {
+                self.book(reader.book_id())?
+            }
+        } else if self.is_home() {
+            &self
+                .home
+                .books
+                .iter()
+                .filter(|e| e.book.available && e.status.last_opened > 0)
+                .max_by_key(|e| e.status.last_opened)?
+                .book
+        } else {
+            // Only shown books have cached states. The Home summary holds the
+            // most recently opened books, so together they find the newest.
+            let summary: HashMap<_, _> =
+                self.home.books.iter().map(|e| (e.book.id.as_str(), e.status.last_opened)).collect();
+            let opened = |b: &Book| {
+                let cached = self.states.get(&b.id).map_or(0, |s| s.last_opened);
+                cached.max(summary.get(b.id.as_str()).copied().unwrap_or(0))
+            };
+            self.index.books.iter().filter(|b| b.available && opened(b) > 0).max_by_key(|b| opened(b))?
+        };
+        let mut book = book.clone();
+        if book.metadata.cover.is_none()
+            && let Ok(metadata) = library::read_metadata(&book.path)
+        {
+            book.metadata = metadata;
+        }
+        match covers::sleep_cover(&book, width, height, 0, self.store.color_mode()) {
+            Ok(image) => Some(SleepArt::Cover(image)),
+            Err(e) => {
+                log::debug!("sleep cover unavailable: {e:#}");
+                let title = crate::screens::reader::book_title(&book);
+                Some(SleepArt::Title { title, authors: book.metadata.authors })
+            }
+        }
+    }
+}
+
+/// The dot on the Settings icon while an update is available.
+fn draw_dot(cx: &mut DrawCx, icon: Rect) {
+    let t = cx.theme;
+    let r = t.mm(0.9) as f32;
+    let c = icon.center();
+    let (x, y) = ((c.x + t.icon / 2) as f32 - r * 0.4, (c.y - t.icon / 2) as f32 + r * 0.4);
+    // A paper ring keeps it apart from the gear's outline.
+    cx.canvas.fill_circle(x, y, r + t.hairline as f32 * 2.0, crate::ui::theme::PAPER);
+    cx.canvas.fill_circle(x, y, r, INK);
+}
+impl Screen for Books {
+    fn name(&self) -> &'static str {
+        match &self.reader {
+            Some(reader) => reader.name(),
+            None if self.search.is_some() => "Search",
+            None if self.is_home() => "Home",
+            None => "Library",
+        }
+    }
+    fn fills_canvas(&self) -> bool {
+        self.reader.as_ref().is_some_and(Screen::fills_canvas)
+    }
+    fn keeps_canvas(&self) -> bool {
+        self.reader.as_ref().is_some_and(Screen::keeps_canvas)
+    }
+    fn take_reader(&mut self) -> Option<KeptReader> {
+        let (reader, path) = (self.reader.take()?, self.reader_path.take()?);
+        Some(KeptReader { reader, path })
+    }
+    fn relayout_state(&self, state: &mut RelayoutState) {
+        state.open_book = self.open_book_id().map(str::to_owned);
+        state.library_open = self.is_in_library();
+        state.book_generation = self.reader.as_ref().map_or(self.generation, Reader::generation);
+    }
+    /// Home and Library in their normal states: no book, sheet, menu,
+    /// search, multi-select or Cut-and-paste.
+    fn allows_top_drawer(&self) -> bool {
+        if let Some(reader) = &self.reader {
+            return reader.allows_top_drawer();
+        }
+        !self.overlay_open() && self.search.is_none() && self.selection.is_none() && self.carry.is_none()
+    }
+    fn draw(&mut self, cx: &mut DrawCx) {
+        if let Some(reader) = &mut self.reader {
+            reader.draw(cx);
+            return;
+        }
+        let t = cx.theme;
+        self.thumbnails.home = self.is_home();
+        let paste_enabled = self.paste_reason().is_none();
+        if let Some(selection) = &mut self.selection {
+            selection.paste.enabled = paste_enabled;
+            selection.draw(cx);
+        } else {
+            if self.is_home() {
+                cx.line("Home", top_title_style(t, self.screen), self.title_rect, HAlign::Left);
+            } else if self.search.is_some() {
+                cx.line("Search", top_title_style(t, self.screen), self.title_rect, HAlign::Left);
+            } else {
+                self.home_action.draw(cx);
+            }
+            cx.battery_indicator(self.battery_rect);
+            self.search_action.draw(cx);
+            self.rescan_action.draw(cx);
+            self.transfer_action.draw(cx);
+            self.settings_action.draw(cx);
+            if self.update_dot {
+                draw_dot(cx, self.settings_action.rect());
+            }
+            self.exit.draw(cx);
+        }
+        if let Some(search) = &mut self.search {
+            search.field.draw(cx);
+            search.all.draw(cx);
+            search.current.draw(cx);
+            let label = match &search.scope {
+                Scope::All => counted(self.books.len(), "result"),
+                Scope::Collection(folder) => {
+                    format!("{} · {}", counted(self.books.len(), "result"), collections::name(folder))
+                }
+                Scope::Group(name, _) => format!("{} · {name}", counted(self.books.len(), "result")),
+            };
+            cx.line(&label, t.heading, self.header, HAlign::Left);
+            if self.show_sort() {
+                self.sort_button.draw(cx);
+            }
+            self.pager.draw(cx);
+        }
+        if !self.is_home() && self.search.is_none() {
+            if !self.is_top_level() {
+                self.back.draw(cx);
+            }
+            let title_w = self.path_text_width(cx.text, t);
+            let title = if self.in_groups() {
+                browse::fit_breadcrumb(cx.text, &self.breadcrumb(), folder_title_style(t, self.screen), title_w)
+            } else {
+                self.navigation.folder.as_deref().map(collections::name).unwrap_or_else(|| "Library".into())
+            };
+            cx.line(
+                &title,
+                folder_title_style(t, self.screen),
+                Rect::new(self.path_rect.x, self.path_rect.y, title_w, t.mm(6.4)),
+                HAlign::Left,
+            );
+            let subtitle = self.library_subtitle();
+            let sub_style =
+                if self.paste_reason().is_some() && cx.text.width(&subtitle, t.small) > self.path_rect.w as f32 {
+                    t.caption.gray(INK2)
+                } else {
+                    t.small.gray(INK2)
+                };
+            cx.line(
+                &subtitle,
+                sub_style,
+                Rect::new(self.path_rect.x, self.path_rect.y + t.mm(7.1), self.path_rect.w, t.mm(3.8)),
+                HAlign::Left,
+            );
+            if self.show_new_folder() {
+                self.new_folder.draw(cx);
+            }
+            if self.show_sort() {
+                self.sort_button.draw(cx);
+            }
+            self.draw_browse(cx);
+            self.pager.draw(cx);
+        }
+        if self.is_home() {
+            self.draw_continue(cx);
+        }
+        if self.is_home() && !self.books.is_empty() {
+            let heading = if self.home.recents(1).is_empty() { "Start reading" } else { "Recent books" };
+            cx.line(heading, t.heading, self.header, HAlign::Left);
+        }
+        let shared_names = self.shared_names();
+        for (i, cell) in self.grid.cells() {
+            if self.list() {
+                self.draw_row(cx, i, cell, &shared_names);
+                continue;
+            }
+            if let Some(path) = self.folders.get(i) {
+                let folder = &self.collections.folders[path];
+                let name = collections::name(path);
+                let parent_line = shared_names.contains(&name);
+                let r = self.folder_rect(cell, parent_line, t);
+                // Fields, not preview_books, so the cache can be borrowed too.
+                let picks: Vec<&Book> = self
+                    .previews
+                    .get(path)
+                    .unwrap_or_default()
+                    .iter()
+                    .take(self.folder_preview.slots())
+                    .filter_map(|&i| self.index.books.get(i))
+                    .collect();
+                let pressed = self.grid.pressed() == Some(i);
+                let tile = folder_tile::Tile {
+                    mode: self.folder_preview,
+                    books: &picks,
+                    count: folder.count,
+                    r,
+                    cell,
+                    name: &name,
+                    subtitle: folder_subtitle(folder),
+                    pressed,
+                    // Like book covers: no Ui hint while selecting, so the
+                    // fast circular badge keeps its own mode.
+                    ui_hint: !pressed && self.selection.is_none(),
+                };
+                let front = folder_tile::draw_tile(cx, tile, &self.store, &mut self.thumbnails);
+                if parent_line {
+                    let context = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+                    let context = path_tail(cx.text, &context, t.caption, cell.w);
+                    // Under the name.
+                    let y = r.bottom() + t.mm(1.1) + t.mm(3.5);
+                    cx.line(&context, t.caption.gray(INK2), Rect::new(cell.x, y, cell.w, t.mm(3.2)), HAlign::Left);
+                }
+                self.draw_tick(cx, Target::Folder(path.clone()), cell, front);
+                continue;
+            }
+            if self.tile(i).is_some() {
+                self.draw_group_tile(cx, i, cell);
+                continue;
+            }
+            let book = &self.books[i - self.lead()];
+            let cover = self.cover_rect(cell, t);
+            draw_cover(cx, book, cover, &self.store, &mut self.thumbnails);
+            if self.grid.pressed() == Some(i) {
+                cx.canvas.stroke_rounded_rect(cover, 0.0, (2 * t.border) as f32, INK);
+                cx.hint(cover, RefreshMode::Fast);
+            } else if self.selection.is_none() {
+                cx.hint(cover, RefreshMode::Ui);
+            }
+            // While selecting, the cover takes the default grayscale mode; a
+            // Ui hint would override the fast tick box drawn over its corner.
+            let state = self.states.get(&book.id);
+            let finished = state.is_some_and(|s| s.finished);
+            let did_not_finish = state.is_some_and(|s| s.did_not_finish);
+            if finished {
+                draw_finished_badge(cx, cover);
+            }
+            let badge = self.series_badges && !self.is_home() && (self.selection.is_none() || self.carrying());
+            if let Some(number) = library::series_badge(book).filter(|_| badge) {
+                draw_number_badge(cx, cover, &number);
+            }
+            let title_style = if finished || did_not_finish {
+                t.small.weight(Weight::SemiBold).gray(FINISHED_TITLE)
+            } else {
+                t.small.weight(Weight::SemiBold)
+            };
+            // Home shows no progress bars or ticks.
+            let fill = progress::Fill::of(self.states.get(&book.id), self.progress).filter(|_| !self.is_home());
+            if let Some(fill) = fill {
+                // A solid bar being read sits flush under the cover; a
+                // finished one, and dots always, leave a paper gap the
+                // outline's width so they stay apart from dark covers.
+                let flush = self.progress.style == ProgressStyle::Solid && fill != progress::Fill::Done;
+                let y = cover.bottom() + if flush { 0 } else { cover_outline(t) };
+                let bar = Rect::new(cover.x, y, cover.w, progress::height(t));
+                progress::draw(cx, bar, book.metadata.length, fill, self.progress, false);
+            }
+            let y = cover.bottom() + t.mm(1.4);
+            let title_h = t.mm(3.4);
+            cx.line(&book.metadata.title, title_style, Rect::new(cell.x, y, cell.w, title_h), HAlign::Left);
+            let authors = Rect::new(cell.x, y + title_h, cell.w, t.mm(3.2));
+            cx.line(&book.metadata.authors, t.caption.gray(INK2), authors, HAlign::Left);
+            if !self.is_home() {
+                self.draw_tick(cx, Target::Book(book.id.clone()), cell, cover);
+            }
+        }
+        if !self.is_home() && self.books.is_empty() && self.folders.is_empty() && self.tiles.is_empty() {
+            let message = if let Some(search) = &self.search {
+                if search.folded.is_empty() {
+                    "No books in this scope.".into()
+                } else {
+                    "No matching books. Try another title, author or filename.".into()
+                }
+            } else if self.in_groups() {
+                self.groups_empty_message()
+            } else if !self.is_top_level() {
+                "This folder is empty".into()
+            } else if self.scanning {
+                format!(
+                    "Finding books in {}…",
+                    self.roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" • ")
+                )
+            } else {
+                format!(
+                    "No books found in {}.\nAdd books, then tap Refresh.",
+                    self.roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" • ")
+                )
+            };
+            cx.paragraph(
+                &message,
+                t.body.gray(INK2),
+                Rect::new(t.margin, self.grid.rect().y + t.mm(4.0), self.screen.w - 2 * t.margin, t.mm(24.0)),
+                HAlign::Left,
+            );
+        }
+        if self.is_home() {
+            self.draw_home_footer(cx);
+        }
+        if let Some(search) = &self.search {
+            search.keyboard.draw(cx);
+        }
+        if let Some(Overlay::Jump(jump)) = &self.overlay {
+            let start = self.page_start(jump.page());
+            jump.draw(cx, self.pager.pages, &start);
+        }
+        match &mut self.overlay {
+            Some(Overlay::Menu(_, menu) | Overlay::Sort(menu) | Overlay::Browse(menu)) => menu.draw(cx),
+            Some(Overlay::Details(details)) => details.draw(cx),
+            Some(Overlay::Synopsis(synopsis)) => synopsis.draw(cx),
+            Some(Overlay::Confirm(confirm)) => confirm.draw(cx),
+            Some(Overlay::Clash(clash)) => clash.draw(cx),
+            Some(Overlay::Name(sheet)) => sheet.draw(cx),
+            Some(Overlay::Offer(offer)) => offer.draw(cx),
+            Some(Overlay::Crash(sheet)) => sheet.draw(cx),
+            Some(Overlay::Jump(_)) | None => {}
+        }
+        if !self.thumbnails.requests.is_empty() {
+            self.library.repair(std::mem::take(&mut self.thumbnails.requests));
+        }
+        if let Some((id, w, h)) = self.thumbnails.take_hero_request() {
+            self.library.request_hero(id, w, h);
+        }
+        let sizes = self.thumbnails.take_new_sizes();
+        if !sizes.is_empty() {
+            self.library.drew_cover_sizes(sizes);
+        }
+        // Home's own covers and the warm-up's own the prefetcher there.
+        if !self.is_home() {
+            let neighbours = self.neighbour_covers(t);
+            self.thumbnails.prefetch(neighbours);
+        }
+    }
+    fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+        self.handle_gesture(g, cx)
+    }
+    fn begin_batch(&mut self) {
+        if let Some(reader) = &mut self.reader {
+            reader.begin_batch();
+        }
+    }
+    fn finish_batch(&mut self, cx: &mut EventCx) {
+        if let Some(reader) = &mut self.reader {
+            reader.finish_batch(cx);
+        }
+    }
+    /// Page buttons turn an open book's pages; in the library they page the
+    /// browsing grid or a details sheet as a swipe would.
+    fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
+        self.last_input = cx.now;
+        if let Some(reader) = &mut self.reader {
+            return reader.on_key(key, cx);
+        }
+        match &mut self.overlay {
+            Some(Overlay::Details(details)) => details.on_key(key, cx),
+            Some(Overlay::Synopsis(synopsis)) => {
+                if synopsis.on_key(key) {
+                    refresh_sheet_page(synopsis.sheet.rect(), cx);
+                }
+            }
+            Some(Overlay::Offer(offer)) => {
+                if offer.on_key(key) {
+                    cx.redraw();
+                }
+            }
+            Some(_) => {}
+            None => {
+                if !self.is_home() && self.pager.on_key(key).is_some() {
+                    self.go_to_page(self.pager.page, cx);
+                }
+            }
+        }
+        Action::None
+    }
+    fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
+        if let Some(reader) = &mut self.reader {
+            return reader.on_text_input(input, cx);
+        }
+        if let Some(Overlay::Name(sheet)) = &mut self.overlay {
+            let event = sheet.edit(input);
+            if matches!(event, Some(NameEvent::Submit)) {
+                self.submit_name(cx);
+            }
+            cx.redraw();
+            return true;
+        }
+        if matches!(self.overlay, Some(Overlay::Confirm(_))) || self.carrying() {
+            return true;
+        }
+        if self.search.is_none() {
+            return false;
+        }
+        // Entry overlays retain ownership until their touch is released.
+        if self.overlay.is_some() || self.touching {
+            return true;
+        }
+        if !self.search.as_ref().is_some_and(|s| s.field.focused) {
+            return false;
+        }
+        self.edit_search(input, cx);
+        self.apply_pending(cx);
+        true
+    }
+    /// Scripted screenshots also wait for a running update check or search debounce.
+    fn busy(&self) -> bool {
+        self.reader.as_ref().map_or(
+            self.working || self.updates.checking() || self.search.as_ref().is_some_and(|s| s.debounce_at.is_some()),
+            Screen::busy,
+        )
+    }
+    fn has_pending_work(&self) -> bool {
+        self.reader.is_none() && matches!(&self.overlay, Some(Overlay::Confirm(c)) if c.working)
+    }
+    fn run_pending_work(&mut self, cx: &mut EventCx) -> Action {
+        if let Some(Overlay::Confirm(confirm)) = self.overlay.take_if(|o| matches!(o, Overlay::Confirm(c) if c.working))
+        {
+            self.delete_target(confirm.target, cx);
+        }
+        Action::None
+    }
+    fn deadline(&self) -> Option<std::time::Instant> {
+        // A failed navigation write is reported at the next tick.
+        if self.navigation_error.is_some() {
+            return Some(std::time::Instant::now());
+        }
+        if let Some(reader) = &self.reader {
+            return reader.deadline();
+        }
+        [self.search.as_ref().and_then(|s| s.debounce_at), self.prelayout_at(), self.warm_at()]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+    fn has_idle_work(&self) -> bool {
+        self.reader.as_ref().is_some_and(Screen::has_idle_work)
+    }
+    fn on_idle(&mut self, text: &mut crate::gfx::TextRenderer) -> bool {
+        self.reader.as_mut().is_some_and(|r| r.on_idle(text))
+    }
+    fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if let Some(error) = self.navigation_error.take() {
+            cx.toast(error, None);
+        }
+        if let Some(reader) = &mut self.reader {
+            return reader.on_tick(cx);
+        }
+        if self.search.as_ref().and_then(|s| s.debounce_at).is_some_and(|at| cx.now >= at) {
+            self.apply_search(cx);
+        }
+        if self.warm_at().is_some_and(|at| cx.now >= at) {
+            self.warm_library(cx.theme);
+        }
+        if self.prelayout_at().is_some_and(|at| cx.now >= at) {
+            self.start_prelayout(cx);
+        }
+        Action::None
+    }
+    fn top_drawer_book(&self) -> Option<TopDrawerBook> {
+        self.reader.as_ref().and_then(Screen::top_drawer_book)
+    }
+    fn on_top_drawer_book(&mut self, action: TopDrawerBookAction, cx: &mut EventCx) -> Action {
+        if let Some(reader) = &mut self.reader {
+            match reader.on_top_drawer_book(action, cx) {
+                Action::Pop => self.returned(cx),
+                action => return action,
+            }
+        }
+        Action::None
+    }
+    fn top_drawer_opened(&mut self) {
+        self.flush_navigation();
+        if let Some(reader) = &mut self.reader {
+            reader.top_drawer_opened();
+        }
+    }
+    /// Back from Settings or Wi-Fi transfer: take in the KOReader import's
+    /// states, and leave a book whose file the transfer deleted.
+    fn on_return(&mut self, cx: &mut EventCx) {
+        self.reload_bulk_states(cx);
+        self.reload_stats_card();
+        let Some(reader) = &mut self.reader else { return };
+        if self.reader_path.as_ref().is_none_or(|path| path.exists()) {
+            reader.on_return(cx);
+            return;
+        }
+        log::info!("open book removed: {:?}", self.reader_path);
+        if let Err(e) = reader.close() {
+            log::warn!("closing a removed book: {e:#}");
+        }
+        self.returned(cx);
+        cx.toast("Book was removed", None);
+    }
+    fn on_background(&mut self, cx: &mut EventCx) {
+        if let Some(e) = self.navigation_writer.errors().last() {
+            self.navigation_failed(e);
+        }
+        // Before the Home the same pass left first: a status taken here never
+        // announces a finished scan whose Home isn't in hand.
+        let status = self.library.take_status();
+        self.scanned = self.library.scanned();
+        self.apply_folder_changes(cx);
+        if let Some((mut home, revision)) = self.library.take_home() {
+            // Reading records can change after the worker assembled this summary.
+            for entry in &mut home.books {
+                entry.status = (&self.store.book(&entry.book.id)).into();
+            }
+            self.pending_home = Some(home);
+            self.pending_home_revision = revision;
+            self.worker_home_revision = revision;
+            self.prune_changes();
+        }
+        if self.library.take_opened_changed() {
+            self.previews.forget_order();
+            self.opened_touched = true;
+            if self.is_home() {
+                if self.sort == Sort::RecentlyRead || self.folder_preview != FolderPreview::Icon {
+                    self.warm_seq = self.warm_seq.wrapping_add(1);
+                    self.warm_due = true;
+                }
+            } else {
+                self.pending_opened = true;
+            }
+        }
+        if let Some(warm) = self.library.take_warm() {
+            let waiting = self.status_waiting();
+            self.apply_warm(warm, cx.theme);
+            if waiting && self.reader.is_none() && !self.is_home() {
+                let old_grid = self.grid.rect();
+                self.refresh(cx.theme);
+                self.refresh_grid(cx, old_grid);
+            }
+        }
+        let repaired = self.library.take_repaired();
+        if !repaired.is_empty() {
+            // Pixels change in place; no item moves beneath a touch or overlay.
+            self.thumbnails.repaired(&repaired);
+            if self.reader.is_none() {
+                cx.redraw();
+            }
+        }
+        let heroes = self.library.take_hero_ready();
+        if !heroes.is_empty() {
+            self.thumbnails.hero_ready(&heroes);
+            if self.reader.is_none() && self.is_home() {
+                cx.redraw();
+            }
+        }
+        self.apply_pending(cx);
+        if let Some(r) = &mut self.reader {
+            r.on_background(cx);
+        }
+        // Status only redraws when the displayed scanning label actually changes.
+        if let Some(status) = status {
+            let was_scanning = self.scanning;
+            // An earlier pass ending doesn't end the asked rescan.
+            let asked = self.manual_rescan.filter(|&asked| status.rescan < asked);
+            self.scanning = status.scanning || asked.is_some();
+            self.working = status.working || asked.is_some();
+            if self.reader.is_none() && was_scanning != self.scanning && !self.is_home() && self.search.is_none() {
+                cx.redraw();
+            }
+            for error in &status.errors {
+                if !self.errors.contains(error) {
+                    log::warn!("{error}");
+                    cx.toast(error.clone(), None);
+                }
+            }
+            if was_scanning && !self.scanning && self.manual_rescan.is_some() {
+                self.manual_rescan = None;
+                if status.errors.is_empty() {
+                    cx.toast("Library updated", None);
+                }
+            }
+            self.errors = status.errors;
+        }
+        self.redraw_home_status(cx);
+        if let Some(snapshot) = self.library.take() {
+            self.receive(snapshot, cx);
+        }
+        for reply in self.worker.drain() {
+            match reply {
+                Reply::Fonts(fonts) => {
+                    self.fonts = fonts.clone();
+                    if let Some(r) = &mut self.reader {
+                        r.fonts = fonts;
+                    }
+                }
+                Reply::Error { generation: 0, message } => {
+                    self.engine_error = Some(message.clone());
+                    cx.toast(message, None);
+                    if self.reader.is_some() {
+                        self.worker.send(Command::Close);
+                        self.returned(cx);
+                    }
+                }
+                reply => self.reader_reply(reply, cx),
+            }
+        }
+    }
+    fn after_present(&mut self) {
+        self.persist_navigation();
+        if let Some(r) = &mut self.reader {
+            r.after_present();
+        }
+    }
+    fn set_covered(&mut self, covered: bool) {
+        if let Some(r) = &mut self.reader {
+            r.set_covered(covered);
+        }
+    }
+    fn take_page_turn(&mut self) -> bool {
+        self.reader.as_mut().is_some_and(|r| r.take_page_turn())
+    }
+    fn on_sleep(&mut self) {
+        // A clash sheet can wait through sleep, and power can fail meanwhile.
+        self.persist_paste();
+        self.flush_navigation();
+        self.touching = false;
+        // Nothing runs while asleep; it starts over after waking.
+        self.worker.send(Command::StopPrelayout);
+        self.prelayout_due = true;
+        if let Some(r) = &mut self.reader {
+            r.on_sleep();
+        }
+    }
+    fn on_wake(&mut self, now: std::time::Instant) {
+        // Waking is usually for reading: wait for the idle delay again.
+        self.last_input = now;
+        // A new day or week since the card was drawn.
+        self.reload_stats_card();
+    }
+    fn set_dark(&mut self, dark: bool, cx: &mut EventCx) {
+        self.worker.set_dark(dark);
+        if let Some(reader) = &mut self.reader {
+            reader.set_dark(dark, cx);
+        }
+    }
+    fn waiting_for_dark(&self) -> bool {
+        self.reader.as_ref().is_some_and(Screen::waiting_for_dark)
+    }
+    /// Plain reading, or Home or Library with nothing open over them.
+    fn can_auto_turn(&self) -> bool {
+        match &self.reader {
+            Some(reader) => reader.can_auto_turn(),
+            None => self.allows_top_drawer(),
+        }
+    }
+    fn sleep_art(&mut self, width: u32, height: u32) -> Option<SleepArt> {
+        let settings = self.store.settings();
+        let picture = match settings.sleep_show {
+            SleepShow::BookCover => false,
+            SleepShow::Pictures => true,
+            SleepShow::CoverWhileReading => self.reader.is_none(),
+        };
+        if picture && let Some(art) = self.sleep_picture(width, height, &settings) {
+            return Some(art);
+        }
+        self.sleep_cover(width, height)
+    }
+    fn after_sleep_present(&mut self) {
+        if let Some(name) = self.sleep_shown.take() {
+            let path = self.store.sleep_cache_dir().join(sleep::LAST);
+            if let Err(e) = crate::store::atomic_bytes(&path, name.as_bytes()) {
+                log::warn!("saving the last sleep picture: {e:#}");
+            }
+        }
+    }
+    fn on_quit(&mut self) -> anyhow::Result<()> {
+        self.persist_paste();
+        // A failed navigation save is shown but doesn't keep the app open.
+        self.flush_navigation();
+        if let Some(r) = &mut self.reader {
+            r.on_quit()?;
+        }
+        Ok(())
+    }
+}
