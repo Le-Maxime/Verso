@@ -485,6 +485,11 @@ impl App {
         self.exit
     }
 
+    /// Leaves without asking, with `code` for the launcher.
+    pub fn exit_with(&mut self, code: i32) {
+        self.apply(Action::ExitWith(code));
+    }
+
     /// The process exit code: 0, or what a screen asked the launcher for.
     pub fn exit_code(&self) -> i32 {
         self.exit_code.unwrap_or(0)

@@ -63,6 +63,7 @@ mod navigation;
 mod opening;
 mod progress;
 mod refreshing;
+pub mod resume;
 mod rows;
 mod screen;
 mod selection;

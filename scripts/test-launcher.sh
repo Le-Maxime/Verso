@@ -54,7 +54,7 @@ TAB="$(printf '\t')"
 # stage (stage version 2 and ask for the update, as Verso does), stage-module
 # and stage-removal (stage a module install or removal that keeps the
 # version), update (ask without staging), ok, goback, restart (Restart to apply, noting the
-# protocol the launcher told it), fail, unsupported, crash, panic, hang or
+# protocol the launcher told it), passcode (the Kindle asks for its PIN), fail, unsupported, crash, panic, hang or
 # powerloss.
 make_app() {
     printf '#!/bin/sh\n# Fake Verso %s (scripts/test-launcher.sh)\nV=%s\n' "$1" "$1"
@@ -91,6 +91,7 @@ case "${b:-ok}" in
     update) : >"${VERSO_STARTED_MARKER}"; exit 85 ;;
     goback) : >"${VERSO_STARTED_MARKER}"; exit 86 ;;
     restart) echo "${VERSO_LAUNCHER_PROTOCOL:-}" >>"${T}/protocol"; : >"${VERSO_STARTED_MARKER}"; exit 87 ;;
+    passcode) : >"${VERSO_TMP}/verso-reopen"; : >"${VERSO_STARTED_MARKER}"; exit 89 ;;
     fail) echo "Error: opening the framebuffer" >&2; exit 3 ;;
     unsupported) echo "this Kindle isn't supported yet: 32 bpp" >&2; exit 88 ;;
     crash | silent_crash) kill -SEGV $$ ;;
@@ -150,6 +151,14 @@ EOF
     for c in killall lipc-set-prop eips eips_v2; do
         printf '#!/bin/sh\necho "%s $*" >>"${VERSO_TEST_DIR}/calls"\n' "${c}" >"${B}/${c}"
     done
+    # powerd's unlock after the PIN dialog, unless no-unlock says it never came
+# (as the real one, only the event's arguments, and 0 when it came).
+    cat >"${B}/lipc-wait-event" <<'EOF'
+#!/bin/sh
+echo "lipc-wait-event $*" >>"${VERSO_TEST_DIR}/calls"
+[ -f "${VERSO_TEST_DIR}/no-unlock" ] && exit 255
+echo 1
+EOF
     cat >"${B}/dmesg" <<'EOF'
 #!/bin/sh
 [ -f "${VERSO_TEST_DIR}/fake-dmesg" ] && cat "${VERSO_TEST_DIR}/fake-dmesg"
@@ -1186,8 +1195,38 @@ runs_are "0.1.0 0.1.0 0.1.0"
 installed_is 1
 no_update_state
 ui_restored_once
-[ "$(tr '\n' ' ' <"${W}/protocol")" = "3 3 " ] || fail "protocol told: $(cat "${W}/protocol")"
+[ "$(tr '\n' ' ' <"${W}/protocol")" = "4 4 " ] || fail "protocol told: $(cat "${W}/protocol")"
 grep -q "restarting Verso" "${R}/verso/verso.log" || fail "no 'restarting' line in the log"
+
+begin "passcode: the Kindle's PIN dialog, then Verso again"
+fresh
+for _ in 1 2 3 4 5 6 7 8; do echo passcode; done >"${W}/queue-0.1.0"
+echo 1 >"${W}/tmp/verso-fb-rotate"
+launch
+# Not counted as restarts: an unlock each.
+runs_are "0.1.0 0.1.0 0.1.0 0.1.0 0.1.0 0.1.0 0.1.0 0.1.0 0.1.0"
+[ "$(grep -c 'appmgrd start' "${W}/calls")" = 1 ] || fail "Home started on a passcode handover"
+[ "$(grep -c 'killall -STOP awesome' "${W}/calls")" = 9 ] || fail "the Kindle UI wasn't paused again after each unlock"
+[ "$(grep -c 'killall -CONT awesome' "${W}/calls")" = 9 ] || fail "the Kindle UI didn't draw for each PIN dialog"
+[ "$(grep -c 'disableEnablePillow enable' "${W}/calls")" = 9 ] || fail "pillow wasn't enabled for each PIN dialog"
+grep -q '^restore-fb-rotate 1$' "${W}/calls" || fail "the PIN dialog came up on a turned framebuffer"
+wait_line="$(grep -n '^lipc-wait-event' "${W}/calls" | head -n 1 | cut -d: -f1)"
+cont_line="$(grep -n '^killall -CONT awesome$' "${W}/calls" | head -n 1 | cut -d: -f1)"
+[ "${wait_line}" -lt "${cont_line}" ] || fail "listened for the unlock only after the PIN dialog could show"
+grep -q "passcode: unlocked; starting Verso again" "${R}/verso/verso.log" || fail "no unlock line in the log"
+grep -q "Verso ended: bye (code 89)" "${R}/verso/verso.log" || fail "a passcode exit not logged as bye"
+[ "$(cat "${W}/fb")" = abcdefghijkl ] || fail "screen not restored as saved: $(cat "${W}/fb")"
+absent "${W}/tmp/verso-reopen"
+
+begin "passcode: no unlock, the Kindle UI stays"
+fresh
+echo passcode >"${W}/queue-0.1.0"
+: >"${W}/no-unlock"
+launch
+runs_are "0.1.0"
+ui_restored_once
+grep -q "lost track of the unlock (code 255)" "${R}/verso/verso.log" || fail "no line about the missing unlock"
+absent "${W}/tmp/verso-reopen"
 
 begin "restart doesn't loop"
 fresh

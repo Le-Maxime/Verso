@@ -261,8 +261,8 @@ impl Hal {
 /// The powerd events the listener subscribes to. The suspend stages
 /// (`readyToSuspend` … `resuming`) are only logged: they show when the
 /// Kindle hibernated and in what order it woke.
-pub const EVENTS: &str = "goingToScreenSaver,outOfScreenSaver,exitingScreenSaver,wakeupFromSuspend,charging,\
-    notCharging,battLevelChanged,readyToSuspend,suspending,suspended,suspendGrace,resuming";
+pub const EVENTS: &str = "goingToScreenSaver,goingToPasswdDlg,outOfScreenSaver,exitingScreenSaver,\
+    wakeupFromSuspend,charging,notCharging,battLevelChanged,readyToSuspend,suspending,suspended,suspendGrace,resuming";
 
 /// How long after `outOfScreenSaver` powerd events still go in the log.
 const TRACE_AFTER_WAKE: Duration = Duration::from_secs(30);
@@ -289,6 +289,7 @@ impl Trace {
 pub fn parse(line: &str) -> Option<Event> {
     match line.split_whitespace().next()? {
         "goingToScreenSaver" => Some(Event::Sleep),
+        "goingToPasswdDlg" => Some(Event::Passcode),
         "outOfScreenSaver" => Some(Event::Wake),
         "exitingScreenSaver" | "wakeupFromSuspend" => Some(Event::WakeRepaint),
         "charging" => Some(Event::Usb(true)),
@@ -470,6 +471,7 @@ mod tests {
     #[test]
     fn power_events_match_exact_names_and_ignore_arguments() {
         assert_eq!(parse("goingToScreenSaver 4"), Some(Event::Sleep));
+        assert_eq!(parse("goingToPasswdDlg"), Some(Event::Passcode));
         assert_eq!(parse("outOfScreenSaver 6"), Some(Event::Wake));
         assert_eq!(parse("exitingScreenSaver"), Some(Event::WakeRepaint));
         assert_eq!(parse("wakeupFromSuspend 1234"), Some(Event::WakeRepaint));
@@ -480,7 +482,8 @@ mod tests {
             assert_eq!(parse(unknown), None);
         }
         // The listener subscribes to every event it parses.
-        let names = ["goingToScreenSaver", "outOfScreenSaver", "exitingScreenSaver", "wakeupFromSuspend"];
+        let names =
+            ["goingToScreenSaver", "goingToPasswdDlg", "outOfScreenSaver", "exitingScreenSaver", "wakeupFromSuspend"];
         for name in names.into_iter().chain(["charging", "notCharging", "battLevelChanged"]) {
             assert!(parse(name).is_some() && EVENTS.split(',').any(|e| e == name), "{name}");
         }

@@ -372,16 +372,27 @@ fn run() -> Result<i32> {
     let store = store.with_fonts(worker.shared_fonts());
     worker.set_dark(settings.dark_mode);
     let t_screen = Instant::now();
+    // Started again after a passcode unlock: what was open before.
+    let reopen =
+        opts.screen.is_none().then(|| screens::books::resume::take(&platform::storage::paths().temp)).flatten();
+    if let Some(state) = &reopen {
+        log::info!("reopening after the passcode: book {:?}, library {}", state.open_book, state.library_open);
+    }
     #[cfg(feature = "desktop")]
     let mut screens: Vec<Box<dyn Screen>> = if let Some(path) = opts.book.clone() {
         let mut books = screens::books::Books::with_store(&theme, bounds, worker.clone(), store.clone());
         books.open_path(path, &theme)?;
         vec![Box::new(books)]
+    } else if let Some(state) = &reopen {
+        screens::books::relayout_stack(state, &theme, bounds, worker.clone(), store.clone(), None)
     } else {
         start_screens(opts.screen.as_deref(), &theme, bounds, worker.clone(), store.clone())?
     };
     #[cfg(not(feature = "desktop"))]
-    let mut screens = start_screens(opts.screen.as_deref(), &theme, bounds, worker.clone(), store.clone())?;
+    let mut screens = match &reopen {
+        Some(state) => screens::books::relayout_stack(state, &theme, bounds, worker.clone(), store.clone(), None),
+        None => start_screens(opts.screen.as_deref(), &theme, bounds, worker.clone(), store.clone())?,
+    };
     let screen_us = t_screen.elapsed().as_micros();
     let t_app = Instant::now();
     let mut app = App::new(&info, theme.clone(), screens.remove(0));
@@ -669,6 +680,23 @@ fn run() -> Result<i32> {
                 }
                 Some(Event::WakeRepaint) => {
                     app.schedule_wake_cleanup();
+                }
+                Some(Event::Passcode) => {
+                    // A launcher of protocol 4 shows the PIN dialog and
+                    // starts Verso again in the open book; an older one
+                    // brings back the Kindle UI, which shows it too.
+                    let code = if verso_update::launcher::protocol() >= 4 {
+                        let dir = &platform::storage::paths().temp;
+                        if let Err(e) = screens::books::resume::save(dir, &app.relayout_state()) {
+                            log::warn!("passcode: couldn't note the open book: {e}");
+                        }
+                        verso_update::launcher::EXIT_PASSCODE
+                    } else {
+                        0
+                    };
+                    log::info!("passcode: the Kindle asks for its PIN; leaving for its dialog (exit code {code})");
+                    app.exit_with(code);
+                    break;
                 }
                 Some(Event::PowerChanged) => {
                     app.set_battery(platform.battery());

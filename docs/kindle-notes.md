@@ -150,9 +150,18 @@ rather than stopping it:
   for Amazon's screensaver (until 0.1.0-beta.16) flashed Amazon's UI, and Home
   (`KPPMainApp`, never paused) redrew over Verso 0.3–0.5 s after the wake frame
   **(measured)**.
+- **Passcode (measured, PW6 5.18.5):** with a device passcode, a wake sends
+  `goingToPasswdDlg` and `outOfScreenSaver` only after the PIN is entered in
+  Amazon's dialog, which can't show while `awesome` is paused, `pillow` is
+  off and touch is grabbed (a wake looked frozen). Verso notes the open book in
+  `/tmp/verso-reopen` and exits `89`; the launcher undoes the framebuffer
+  changes, resumes `awesome`/status bar, enables `pillow` (no Home, no screen
+  dump), waits for `outOfScreenSaver`, pauses again and restarts Verso.
+  `lipc-wait-event <source> <name>` prints only the event's arguments and
+  exits `0` on the event, `255` on a `-s` timeout.
 - **Exit codes:** `0` normal, `85` install staged update, `86` go back to
   `update/previous/`, `87` restart without saving (protocol 2, after developer
-  live-data edits), `88` unsupported hardware. Updates journal with empty renamed
+  live-data edits), `88` unsupported hardware, `89` passcode (protocol 4). Updates journal with empty renamed
   files plus `sync` and a 120 s trial waiting for `/tmp/verso-started`; a crash,
   hang or two interrupted starts roll back. Non-zero/signal/panic exits write a
   crash report via `tools/report.sh`.

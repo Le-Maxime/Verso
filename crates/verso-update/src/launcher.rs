@@ -18,7 +18,8 @@ use std::path::Path;
 /// 1: [`EXIT_INSTALL`], [`EXIT_GO_BACK`], [`STARTED_ENV`], trial and rollback.
 /// 2: [`EXIT_RESTART`].
 /// 3: puts Wi-Fi back from the restore marker on exit.
-pub const PROTOCOL: u32 = 3;
+/// 4: [`EXIT_PASSCODE`].
+pub const PROTOCOL: u32 = 4;
 pub const PROTOCOL_ENV: &str = "VERSO_LAUNCHER_PROTOCOL";
 /// The file to create once this version has shown that it works; set only
 /// by a launcher that checks it.
@@ -38,6 +39,10 @@ pub const EXIT_RESTART: i32 = 87;
 /// the message up a few seconds and brings back the Kindle UI. An older
 /// launcher counts it as a crash, which also saves a report.
 pub const EXIT_UNSUPPORTED: i32 = 88;
+/// Exit code: the Kindle asks for its passcode on wake, which only the
+/// Kindle UI can show. The launcher lets it draw until the Kindle is
+/// unlocked, then starts Verso again without bringing back Home. Protocol 4.
+pub const EXIT_PASSCODE: i32 = 89;
 
 /// One of these empty files is present while the launcher moves files,
 /// naming the job; the next launch finishes it. The launcher renames one

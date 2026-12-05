@@ -280,6 +280,9 @@ pub enum Event {
     Wake,
     /// Late firmware drawing after suspend or screensaver exit.
     WakeRepaint,
+    /// Waking, the Kindle asks for its passcode, and sends `Wake` only once
+    /// it's entered in its own PIN dialog, which can't show over Verso.
+    Passcode,
     PowerChanged,
     Usb(bool),
     /// Asynchronous startup frontlight reading from hardware.

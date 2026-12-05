@@ -77,6 +77,9 @@ EXIT_INSTALL=85
 EXIT_GO_BACK=86
 EXIT_RESTART=87
 EXIT_UNSUPPORTED=88
+EXIT_PASSCODE=89
+# The screens to reopen after a passcode unlock (crates/verso/src/screens/books/resume.rs).
+REOPEN="${TMP}/verso-reopen"
 REFUSAL_WAIT="${VERSO_REFUSAL_WAIT:-8}"
 TAB="$(printf '\t')"
 
@@ -220,7 +223,7 @@ WATCHER=""
 export VERSO_LAUNCHER_PID=$$
 export VERSO_SYSTEM_ACK="${TMP}/verso-system-$$"
 # What this launcher understands (crates/verso-update/src/launcher.rs).
-export VERSO_LAUNCHER_PROTOCOL=3
+export VERSO_LAUNCHER_PROTOCOL=4
 export VERSO_STARTED_MARKER="${STARTED}"
 
 # Only the launcher changes the UI's running state. Versions up to
@@ -313,6 +316,62 @@ restore() {
     trap - EXIT
     [ -n "${WATCHER}" ] && kill "${WATCHER}" 2>/dev/null
     log "restoring the Kindle UI"
+    resume_drawing
+    # Put back what was on screen before, so there's no flash of our UI
+    # while the home screen loads.
+    if [ -f "${FB_DUMP}" ]; then
+        cat "${FB_DUMP}" >"${FB}" 2>/dev/null
+        rm -f "${FB_DUMP}"
+    fi
+    [ "${PILLOW_DISABLED}" = yes ] && lipc-set-prop com.lab126.pillow disableEnablePillow enable
+    lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home
+    # After awesome is back: it applies the change.
+    if [ -n "${TITLE_BAR_HEIGHT}" ]; then
+        if "${TITLE_BAR_TOOL}" restore "${TITLE_BAR_HEIGHT}" >>"${LOG}" 2>&1; then
+            rm -f "${TITLE_BAR_MARKER}"
+            log "restored the title bar"
+        else
+            log "couldn't restore the title bar to ${TITLE_BAR_HEIGHT} px; the next launch will try again"
+        fi
+    fi
+    rm -f "${TITLE_BAR_TOOL}"
+    if [ "$(cat "${PIDFILE}" 2>/dev/null)" = "$$" ]; then
+        rm -f "${PIDFILE}"
+    fi
+    rm -f "${VERSO_SYSTEM_ACK}" "${HUNG}" "${RUNNING}" "${REOPEN}"
+    # An update download keeps the Kindle awake and leaves this marker until
+    # it turns that off again. If Verso died first, turn it off here.
+    if [ -f "${AWAKE_MARKER}" ]; then
+        lipc-set-prop com.lab126.powerd preventScreenSaver 0 && rm -f "${AWAKE_MARKER}"
+        log "turned off keep-awake left by an update download"
+    fi
+    # Wi-Fi transfer opens port 80 while its screen is open, with a marker.
+    # If Verso died first, close it. (It keeps the Kindle awake by restarting
+    # the idle countdown, which needs no undoing.)
+    if [ -f "${TRANSFER_FIREWALL}" ]; then
+        close_port "${TRANSFER_PORT}"
+        rm -f "${TRANSFER_FIREWALL}"
+        log "closed port ${TRANSFER_PORT}, left open by Wi-Fi transfer"
+    fi
+    restore_wifi
+    log "done"
+    # Last: a pending USB insertion may unmount /mnt/us immediately. Finish
+    # all app storage access before handing it back to volumd.
+    [ "${VOLUMD_STOPPED}" = yes ] && killall -CONT volumd 2>/dev/null
+    release_lock
+}
+
+# Stops the Kindle UI drawing over Verso (pillow is disabled separately).
+# Each flag is set *before* acting, so an interruption can't skip its undo.
+stop_drawing() {
+    AWESOME_STOPPED=yes
+    killall -STOP awesome 2>/dev/null  # window manager: stops the UI drawing over us
+    STATUS_STOPPED=yes
+    killall -STOP JunoStatusBarDriver 2>/dev/null  # the clock has its own process on PW6
+}
+
+# Undoes Verso's framebuffer changes and lets the Kindle UI draw again.
+resume_drawing() {
     if [ -f "${FB_GRAYSCALE_MARKER}" ]; then
         orig_gs="$(cat "${FB_GRAYSCALE_MARKER}" 2>/dev/null)"
         rm -f "${FB_GRAYSCALE_MARKER}"
@@ -336,49 +395,9 @@ restore() {
         esac
     fi
     [ "${STATUS_STOPPED}" = yes ] && killall -CONT JunoStatusBarDriver 2>/dev/null
+    STATUS_STOPPED=no
     [ "${AWESOME_STOPPED}" = yes ] && killall -CONT awesome 2>/dev/null
-    # Put back what was on screen before, so there's no flash of our UI
-    # while the home screen loads.
-    if [ -f "${FB_DUMP}" ]; then
-        cat "${FB_DUMP}" >"${FB}" 2>/dev/null
-        rm -f "${FB_DUMP}"
-    fi
-    [ "${PILLOW_DISABLED}" = yes ] && lipc-set-prop com.lab126.pillow disableEnablePillow enable
-    lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home
-    # After awesome is back: it applies the change.
-    if [ -n "${TITLE_BAR_HEIGHT}" ]; then
-        if "${TITLE_BAR_TOOL}" restore "${TITLE_BAR_HEIGHT}" >>"${LOG}" 2>&1; then
-            rm -f "${TITLE_BAR_MARKER}"
-            log "restored the title bar"
-        else
-            log "couldn't restore the title bar to ${TITLE_BAR_HEIGHT} px; the next launch will try again"
-        fi
-    fi
-    rm -f "${TITLE_BAR_TOOL}"
-    if [ "$(cat "${PIDFILE}" 2>/dev/null)" = "$$" ]; then
-        rm -f "${PIDFILE}"
-    fi
-    rm -f "${VERSO_SYSTEM_ACK}" "${HUNG}" "${RUNNING}"
-    # An update download keeps the Kindle awake and leaves this marker until
-    # it turns that off again. If Verso died first, turn it off here.
-    if [ -f "${AWAKE_MARKER}" ]; then
-        lipc-set-prop com.lab126.powerd preventScreenSaver 0 && rm -f "${AWAKE_MARKER}"
-        log "turned off keep-awake left by an update download"
-    fi
-    # Wi-Fi transfer opens port 80 while its screen is open, with a marker.
-    # If Verso died first, close it. (It keeps the Kindle awake by restarting
-    # the idle countdown, which needs no undoing.)
-    if [ -f "${TRANSFER_FIREWALL}" ]; then
-        close_port "${TRANSFER_PORT}"
-        rm -f "${TRANSFER_FIREWALL}"
-        log "closed port ${TRANSFER_PORT}, left open by Wi-Fi transfer"
-    fi
-    restore_wifi
-    log "done"
-    # Last: a pending USB insertion may unmount /mnt/us immediately. Finish
-    # all app storage access before handing it back to volumd.
-    [ "${VOLUMD_STOPPED}" = yes ] && killall -CONT volumd 2>/dev/null
-    release_lock
+    AWESOME_STOPPED=no
 }
 trap restore EXIT
 trap 'exit 1' INT TERM HUP
@@ -792,7 +811,7 @@ run_verso() {
         EXIT_SIG="$(signal_name $((RC - 128)))"
     fi
     case "${RC}" in
-        0 | "${EXIT_INSTALL}" | "${EXIT_GO_BACK}" | "${EXIT_RESTART}")
+        0 | "${EXIT_INSTALL}" | "${EXIT_GO_BACK}" | "${EXIT_RESTART}" | "${EXIT_PASSCODE}")
             EXIT_KIND=bye
             ;;
         "${EXIT_UNSUPPORTED}")
@@ -823,6 +842,35 @@ run_verso() {
         save_report
         sleep "${REFUSAL_WAIT}"
     fi
+}
+
+# The Kindle asked for its passcode on wake (powerd's goingToPasswdDlg).
+# Only the Kindle UI can show the PIN dialog, and powerd sends
+# outOfScreenSaver only once it's entered, so Verso left (EXIT_PASSCODE).
+# Lets the Kindle UI draw until the Kindle is unlocked, however long that
+# takes (it sleeps and asks again as it does without Verso), then pauses it
+# again. Not the whole restore: the screen keeps Verso's sleep picture under
+# the dialog, and Home isn't started.
+unlock_with_kindle_ui() {
+    log "passcode: showing the Kindle's PIN dialog"
+    # Listening before the dialog can show, so the unlock can't be missed.
+    # It prints only the event's arguments; 0 says the event came.
+    lipc-wait-event com.lab126.powerd outOfScreenSaver >/dev/null 2>>"${LOG}" &
+    WATCHER=$!
+    resume_drawing
+    [ "${PILLOW_DISABLED}" = yes ] && lipc-set-prop com.lab126.pillow disableEnablePillow enable
+    PILLOW_DISABLED=no
+    wait "${WATCHER}"
+    unlocked=$?
+    WATCHER=""
+    if [ "${unlocked}" != 0 ]; then
+        log "passcode: lost track of the unlock (code ${unlocked}); leaving the Kindle UI on"
+        return 1
+    fi
+    log "passcode: unlocked; starting Verso again"
+    PILLOW_DISABLED=yes
+    lipc-set-prop com.lab126.pillow disableEnablePillow disable
+    stop_drawing
 }
 
 # Says if the session before this one had no end, and whether the Kindle has
@@ -931,6 +979,8 @@ case "${1:-}" in
     *) log "launched from an unknown source" ;;
 esac
 note_last_session
+# Left by a passcode exit of a launch that was killed.
+rm -f "${REOPEN}"
 # A launcher that was killed left Wi-Fi as Automatic mode had it.
 restore_wifi
 # In the background: asking takes a moment, and the pause must not wait for it.
@@ -973,10 +1023,7 @@ if [ -n "${FIRMWARE}" ] && [ "${FIRMWARE}" -lt 5012004 ] && [ -x "${APP_DIR}/bin
         echo "${TITLE_BAR_HEIGHT}" >"${TITLE_BAR_MARKER}" 2>/dev/null
     fi
 fi
-AWESOME_STOPPED=yes
-killall -STOP awesome 2>/dev/null  # window manager: stops the UI drawing over us
-STATUS_STOPPED=yes
-killall -STOP JunoStatusBarDriver 2>/dev/null  # the clock has its own process on PW6
+stop_drawing
 VOLUMD_STOPPED=yes
 killall -STOP volumd 2>/dev/null  # USB: keeps /mnt/us mounted if a cable is plugged in
 
@@ -1007,6 +1054,12 @@ while :; do
             go_back "${REASON}" "${RC}" || break
             continue
         fi
+    fi
+    # Each one waited for the reader to unlock the Kindle, so not a loop.
+    if [ "${RC}" = "${EXIT_PASSCODE}" ]; then
+        RUNS=$((RUNS - 1))
+        unlock_with_kindle_ui && continue
+        break
     fi
     # Restarts are for updates, going back and Restart to apply; never loop
     # on their own.
