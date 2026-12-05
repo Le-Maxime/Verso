@@ -336,11 +336,14 @@ impl Core {
         std::mem::take(&mut self.joined)
     }
 
-    pub(super) fn release(&mut self, id: u64, now: Instant) {
+    /// Whether the hold still counted (`current`) when it was released.
+    pub(super) fn release(&mut self, id: u64, now: Instant) -> bool {
+        let current = self.current(id);
         self.holds.remove(&id);
         if self.auto && !self.held() && !self.manual {
             self.off_at = Some(now + GRACE);
         }
+        current
     }
 
     pub(super) fn set_manual(&mut self, on: bool, now: Instant) {
@@ -700,8 +703,14 @@ impl Hold {
 
 impl Drop for Hold {
     fn drop(&mut self) {
-        log::info!("Wi-Fi: {} let go", self.reason);
-        self.shared.lock().release(self.id, Instant::now());
+        let current = self.shared.lock().release(self.id, Instant::now());
+        // A hold from before a sleep no longer kept Wi-Fi on; `keep` drops
+        // one right after taking its replacement, which isn't a release.
+        if current {
+            log::info!("Wi-Fi: {} let go", self.reason);
+        } else {
+            log::info!("Wi-Fi: dropped the hold for {} from before the sleep", self.reason);
+        }
         self.shared.wake();
     }
 }
