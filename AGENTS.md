@@ -164,6 +164,9 @@ changed, and move the plan to `notes/archive/` (listed in its `README.md`).
   an engine, an approach) explain the tradeoffs with a recommendation first, and
   record a short "Decision / Why" note in the plan.
 - **Ask for help** when you need the user to do something, and say why.
+- **Write-ups go to `notes/`.** When asked for a document, write-up or
+  findings, write markdown in `notes/` (e.g. `notes/research/<topic>.md`), not
+  a Claude Docs or other hosted doc.
 - **Push back** plainly on features that are very hard, unconventional or likely
   to hurt performance.
 - **Check outside facts that carry an answer.** When an answer or pushback rests
