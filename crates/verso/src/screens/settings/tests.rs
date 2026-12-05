@@ -58,7 +58,7 @@ fn every_page_fits_every_screen() {
         let buttons = store.clone().with_page_buttons(dpi >= 300);
         errors.extend(fit(&t, screen, &buttons, reading::ReadingPage::new(super::screen::tests::env(&buttons))));
         errors.extend(fit(&t, screen, &store, reading::TapZonesPage::new(screen, store.clone())));
-        errors.extend(fit(&t, screen, &store, reading::KeyboardLayoutsPage::new(store.clone())));
+        errors.extend(fit(&t, screen, &store, interface::KeyboardLayoutsPage::new(store.clone())));
         let colour = store.clone().with_color(crate::gfx::ColorMode::Color32);
         errors.extend(fit(&t, screen, &colour, reading::HighlightsPage::new(colour.clone())));
         let sensor = store.clone().with_accelerometer(dpi >= 300);
@@ -80,6 +80,20 @@ fn every_page_fits_every_screen() {
         }
         errors.extend(fit(&t, screen, &store, help::HelpPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, advanced::AdvancedPage::new(store.clone())));
+        // Progress sync with every row: an http address shows its warning.
+        let sync = store.clone();
+        sync.update_settings(|s| {
+            s.progress_sync = crate::sync::Config {
+                mode: crate::sync::Mode::Automatic,
+                preset: crate::sync::Preset::BookOrbit,
+                address: "http://192.168.100.200:3000".into(),
+                username: "a-long-user-name@example.com".into(),
+                key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
+            }
+        })
+        .unwrap();
+        errors.extend(fit(&t, screen, &sync, progress_sync::ProgressSyncPage::new(&t, screen, env.clone())));
+        sync.update_settings(|s| s.progress_sync = Default::default()).unwrap();
         errors.extend(fit(&t, screen, &store, dark_mode::DarkModePage::new(store.clone())));
         let mut sleep = sleep::SleepPage::new(store.clone());
         let ready = Ready { name: "a.png".into(), path: PathBuf::new() };
@@ -167,7 +181,6 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut reading, "page_layout", PageId::PageLayout, &t, screen);
     opens(&mut reading, "tap_zones", PageId::TapZones, &t, screen);
     opens(&mut reading, "highlights", PageId::Highlights, &t, screen);
-    opens(&mut reading, "keyboard", PageId::KeyboardLayouts, &t, screen);
     let mut display = SettingsPage::new(&t, screen, store.clone(), display::DisplayPage::new(env.clone()));
     opens(&mut display, "interface", PageId::Interface, &t, screen);
     opens(&mut display, "sleep", PageId::SleepScreen, &t, screen);
@@ -175,6 +188,7 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut interface, "ui_font", PageId::InterfaceFont, &t, screen);
     opens(&mut interface, "dark_mode", PageId::DarkMode, &t, screen);
     opens(&mut interface, "top_drawer", PageId::TopDrawer, &t, screen);
+    opens(&mut interface, "keyboard", PageId::KeyboardLayouts, &t, screen);
     let mut lookup = SettingsPage::new(&t, screen, store.clone(), lookup::LookupPage::new(env.clone()));
     opens(&mut lookup, "translate", PageId::Translate, &t, screen);
     let mut library = SettingsPage::new(&t, screen, store.clone(), library::LibraryPage::new(env.clone()));

@@ -432,6 +432,8 @@ impl Screen for Reader {
             self.sync_settings(&saved);
             cx.redraw();
         }
+        // A pull *Sync now* asked for while Settings was on top.
+        self.receive_sync(cx);
     }
     fn on_background(&mut self, cx: &mut EventCx) {
         if self.store.settings_saves() != self.settings_seen {

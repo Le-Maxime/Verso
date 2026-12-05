@@ -751,6 +751,11 @@ impl Store {
     pub fn sync(&self) -> &std::sync::Arc<crate::sync::service::Service> {
         self.sync.get_or_init(|| crate::sync::service::Service::new(self.dictionary_context(), self.wifi()))
     }
+    /// Progress sync if it has started: Settings reads its status without
+    /// starting it.
+    pub fn sync_started(&self) -> Option<&std::sync::Arc<crate::sync::service::Service>> {
+        self.sync.get()
+    }
     /// The Wi-Fi keeper, in the mode the settings ask for.
     pub fn wifi(&self) -> std::sync::Arc<crate::platform::wifi::Keeper> {
         self.wifi

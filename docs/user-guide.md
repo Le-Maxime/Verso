@@ -230,8 +230,8 @@ matter: `di tim` finds *Đi tìm*, and `елка` finds *Ёлка*.
 The touch keyboard types in **English** by default. Verso also has **Deutsch**,
 **Dansk**, **Norsk**, **Svenska / Suomi** (one layout for Swedish and Finnish),
 **Русский** and **Українська** layouts. Turn the ones you want on in
-**Settings → Reading → Keyboard layouts**. The globe key then switches between
-the layouts you turned on. The keyboard has Shift
+**Settings → Display → Interface → Keyboard layouts**. The globe key then
+switches between the layouts you turned on. The keyboard has Shift
 (double-tap it for Caps Lock), `123` and `ABC` to switch to symbols and back,
 cursor arrows (`←` and `→`) and a submit key.
 
@@ -346,8 +346,8 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   or follow your tap zones.
 - **Bookmark corner:** tapping the top-right corner adds or removes a bookmark
   on the page. You can turn this off in **Settings → Reading → Tap zones**.
-- **Confirm before exiting** (**Settings → Reading**, off by default): when on,
-  Exit asks before leaving, and offers to stop the SSH server if it is running.
+- **Confirm before exiting** (**Settings → Display → Interface**, off by
+  default): when on, Exit asks before leaving, and offers to stop the SSH server if it is running.
   When off, SSH keeps running after you exit.
 - **Back pill:** after you jump somewhere (from Contents, Notes, the chapter
   arrows, the slider or a link), a `← Back to p. N` pill takes you back in one
@@ -822,8 +822,9 @@ tap Back to return to the results.
 Two pages are worth a note:
 
 - **Display** has orientation, full page refresh, [Sleep screen](#sleep-screen)
-  and **Interface**. Interface has the interface font, the
-  [Top Drawer](#top-drawer) tiles and **Dark mode**. Text sheets never flash in
+  and **Interface**. Interface has the interface font, **Dark mode**, the
+  [Top Drawer](#top-drawer) tiles, the keyboard layouts and **Confirm before
+  exiting**. Text sheets never flash in
   dark mode, which has its own page, with an on/off switch and these settings:
   - **Preset:** *Fewer flashes*, *Balanced* (default) or *Less ghosting*. *Less
     ghosting* gives cleaner page updates, with more flicker, on screens that

@@ -8,8 +8,9 @@
 //! card (`offer`) while the reader is still on the page it opened at;
 //! otherwise, and always after a wake, the newest waits in `State::pulled`
 //! for the pill (`sync_pill`). An offer dealt with is recorded as `sync_seen` through the
-//! position writer. The reader's side: `start_sync`, `sync_presented`,
-//! `queue_sync`, `sync_on_wake`, `receive_sync`, `sync_later`,
+//! position writer. The service also knows the open book, so *Sync now*
+//! from Settings checks it too. The reader's side: `start_sync`, `sync_presented`,
+//! `queue_sync`, `sync_closed`, `sync_on_wake`, `receive_sync`, `sync_later`,
 //! `record_sync_seen`.
 use super::{EventCx, Reader};
 use crate::document::Position;
@@ -56,9 +57,11 @@ impl Reader {
             return;
         }
         let book = Book { id: self.id.clone(), path: path.to_path_buf(), seen: saved.sync_seen.clone() };
+        let sync = self.store.sync();
+        sync.set_open(book.clone(), self.bars.opened);
         self.sync = State { book: Some(book), ..State::default() };
         self.sync.pull_due = (mode == Mode::Automatic).then_some(Trigger::Open);
-        self.store.sync().set_waker(self.worker.waker());
+        sync.set_waker(self.worker.waker());
     }
 
     /// A frame reached the screen: the due pull, and a push while reading.
@@ -78,6 +81,14 @@ impl Reader {
         {
             self.sync.next_push = Some(now + PUSH_EVERY);
             self.queue_sync(Trigger::Reading);
+        }
+    }
+
+    /// The book closes: *Sync now* no longer checks it.
+    pub(super) fn sync_closed(&mut self) {
+        self.queue_sync(Trigger::Close);
+        if self.sync.book.is_some() {
+            self.store.sync().closed(self.bars.opened);
         }
     }
 
@@ -141,6 +152,7 @@ impl Reader {
         let seen = Seen::of(remote);
         if let Some(book) = &mut self.sync.book {
             book.seen = Some(seen.clone());
+            self.store.sync().set_open(book.clone(), self.bars.opened);
         }
         self.sync.pulled.take_if(|(r, _)| r.timestamp <= seen.timestamp);
         self.persistence.save_sync_seen(seen);

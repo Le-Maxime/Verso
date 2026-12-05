@@ -84,6 +84,8 @@ pub enum Job {
     /// Sends what is pending, then asks for the open book's record, in
     /// Manual mode too.
     SyncNow { open: Option<(Book, u64)> },
+    /// *Test connection*: checks the address and login (Manual too).
+    Check,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -93,6 +95,8 @@ pub enum Reply {
     Pulled { generation: u64, id: String, remote: Option<Remote>, pushed: u64, ours: String },
     /// *Sync now* finished.
     Synced(Result<(), SyncError>),
+    /// *Test connection* finished.
+    Checked(Result<(), SyncError>),
 }
 
 /// How the last request ended, for Settings.
@@ -141,6 +145,9 @@ struct Shared {
     replies: VecDeque<Reply>,
     waker: Option<Waker>,
     status: Status,
+    /// The book the reader has open, and its open generation, for *Sync
+    /// now* from Settings or the Top Drawer.
+    open: Option<(Book, u64)>,
 }
 
 /// The handle in `Store`. Dropping it ends the thread after its job.
@@ -212,13 +219,37 @@ impl Service {
         lock(&self.shared).waker = Some(waker);
     }
 
-    /// The pull replies, oldest first; *Sync now*'s stay for Settings.
+    /// The pull replies, oldest first; *Sync now*'s and *Test
+    /// connection*'s stay for [`Self::take_answers`].
     pub fn take_pulls(&self) -> Vec<Reply> {
+        self.take(|r| matches!(r, Reply::Pulled { .. }))
+    }
+
+    /// *Sync now*'s and *Test connection*'s replies, oldest first.
+    pub fn take_answers(&self) -> Vec<Reply> {
+        self.take(|r| !matches!(r, Reply::Pulled { .. }))
+    }
+
+    fn take(&self, wanted: impl Fn(&Reply) -> bool) -> Vec<Reply> {
         let mut shared = lock(&self.shared);
-        let (pulls, rest) =
-            std::mem::take(&mut shared.replies).into_iter().partition(|r| matches!(r, Reply::Pulled { .. }));
+        let (taken, rest) = std::mem::take(&mut shared.replies).into_iter().partition(|r| wanted(r));
         shared.replies = rest;
-        pulls.into()
+        taken.into()
+    }
+
+    /// The reader opened a book that syncs, or learned its `sync_seen`.
+    pub fn set_open(&self, book: Book, generation: u64) {
+        lock(&self.shared).open = Some((book, generation));
+    }
+
+    /// The reader closed the open with `generation`.
+    pub fn closed(&self, generation: u64) {
+        lock(&self.shared).open.take_if(|(_, open)| *open == generation);
+    }
+
+    /// The book the reader has open, for [`Job::SyncNow`].
+    pub fn open(&self) -> Option<(Book, u64)> {
+        lock(&self.shared).open.clone()
     }
 
     #[cfg(test)]
@@ -405,6 +436,21 @@ impl Worker {
                     }),
                 };
                 self.reply(Reply::Synced(result));
+            }
+            Job::Check => {
+                let result = match (self.hooks.reach)(Trigger::SyncNow, None) {
+                    Err(Offline) => Err(SyncError::Network("no Wi-Fi connection".into())),
+                    Ok(_hold) => self.server(&config).check(),
+                };
+                // The answer says whether this login works: a 401 stops
+                // automatic sync as any request's would, and a success lifts it.
+                match &result {
+                    Ok(()) => self.stopped = None,
+                    Err(SyncError::Unauthorized) => self.stopped = Some(login(&config)),
+                    Err(_) => {}
+                }
+                lock(&self.shared).status.stopped = self.stopped.is_some();
+                self.reply(Reply::Checked(result));
             }
         }
     }

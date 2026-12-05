@@ -147,7 +147,7 @@ pub struct Settings {
     /// off, exits never ask and SSH keeps running. Settings → Reading.
     pub confirm_exit: bool,
     /// The on-screen keyboard's layouts, which Globe cycles; English alone
-    /// for everyone until chosen. Settings → Reading → Keyboard layouts.
+    /// for everyone until chosen. Settings → Display → Interface → Keyboard layouts.
     /// Read forgivingly (`read_keyboard_layouts`).
     #[serde(deserialize_with = "read_keyboard_layouts")]
     pub keyboard_layouts: Vec<KeyboardLayout>,
