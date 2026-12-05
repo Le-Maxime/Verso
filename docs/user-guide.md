@@ -382,6 +382,8 @@ Reader Menu.
     **Settings → Display**. It switches that setting on or off.
   - **Swap keys**, on Kindles with page buttons. It switches **Settings →
     Reading → Swap page buttons** on or off.
+  - **Sync**, while progress sync isn't Off. It works like **Sync now** in
+    **Settings → Reading → Progress sync**, and a message shows the result.
 
 Choose and order the tiles in **Settings → Display → Interface → Top Drawer**. Tap a tile's
 number to turn it off, ▲ or ▼ to move it, or a tile under **More tiles** to add

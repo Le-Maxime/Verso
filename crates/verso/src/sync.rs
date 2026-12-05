@@ -233,6 +233,15 @@ pub struct Config {
     /// The MD5 of the password, in hex.
     pub key: String,
 }
+impl Config {
+    /// The address (KOReader's server has its own), username and password
+    /// are all set, so a request can be tried.
+    pub fn has_login(&self) -> bool {
+        (self.preset == Preset::Koreader || !self.address.is_empty())
+            && !self.username.is_empty()
+            && !self.key.is_empty()
+    }
+}
 /// Field by field: one invalid value (a newer build's mode, after a
 /// rollback) resets only itself, and anything but an object is the default.
 impl<'de> Deserialize<'de> for Config {

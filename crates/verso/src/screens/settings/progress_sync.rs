@@ -243,10 +243,7 @@ impl ProgressSyncPage {
 
     /// The login is complete enough to try.
     fn ready(&self, s: &Settings) -> bool {
-        let sync = &s.progress_sync;
-        (sync.preset == Preset::Koreader || !sync.address.is_empty())
-            && !sync.username.is_empty()
-            && !sync.key.is_empty()
+        s.progress_sync.has_login()
     }
 }
 

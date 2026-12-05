@@ -136,6 +136,8 @@ pub struct App {
     sleep_request: bool,
     /// A problem report the drawer's Report tile is building.
     report: Option<crate::report::Building>,
+    /// The drawer's Sync tile sent *Sync now* and waits for its result.
+    syncing: bool,
 }
 
 impl App {
@@ -186,6 +188,7 @@ impl App {
             net_seen: 0,
             sleep_request: false,
             report: None,
+            syncing: false,
         }
     }
 
@@ -916,6 +919,7 @@ impl App {
         }
         self.sync_drawer();
         self.finish_report();
+        self.finish_sync();
         self.with_screen(|screen, cx| {
             screen.on_background(cx);
             Action::None

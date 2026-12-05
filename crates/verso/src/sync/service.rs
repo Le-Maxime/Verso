@@ -230,6 +230,13 @@ impl Service {
         self.take(|r| !matches!(r, Reply::Pulled { .. }))
     }
 
+    /// *Sync now*'s results alone, for the Top Drawer's tile; *Test
+    /// connection*'s stay for Settings.
+    pub fn take_synced(&self) -> Vec<Result<(), SyncError>> {
+        let synced = self.take(|r| matches!(r, Reply::Synced(_)));
+        synced.into_iter().filter_map(|r| if let Reply::Synced(result) = r { Some(result) } else { None }).collect()
+    }
+
     fn take(&self, wanted: impl Fn(&Reply) -> bool) -> Vec<Reply> {
         let mut shared = lock(&self.shared);
         let (taken, rest) = std::mem::take(&mut shared.replies).into_iter().partition(|r| wanted(r));

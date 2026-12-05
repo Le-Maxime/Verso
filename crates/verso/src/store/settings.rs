@@ -285,8 +285,8 @@ fn read_drawer_tiles<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Res
     Ok(fix_drawer_tiles(names.iter().filter_map(|name| Tile::deserialize(name).ok())))
 }
 /// Drops repeats, puts Settings last (adding it when missing) and keeps at
-/// most `MAX_DRAWER_TILES`, Settings included and the tiles only some
-/// Kindles show (`TileSupport`) not counted.
+/// most `MAX_DRAWER_TILES`, Settings included and the tiles not always
+/// shown (`TileSupport`) not counted.
 pub fn fix_drawer_tiles(tiles: impl IntoIterator<Item = Tile>) -> Vec<Tile> {
     let mut fixed = Vec::new();
     let mut counted = 1;
@@ -294,7 +294,7 @@ pub fn fix_drawer_tiles(tiles: impl IntoIterator<Item = Tile>) -> Vec<Tile> {
         if tile == Tile::Settings || fixed.contains(&tile) {
             continue;
         }
-        if !matches!(tile, Tile::Bluetooth | Tile::PageAnimation | Tile::SwapPageButtons) {
+        if !matches!(tile, Tile::Bluetooth | Tile::PageAnimation | Tile::SwapPageButtons | Tile::Sync) {
             if counted == MAX_DRAWER_TILES {
                 continue;
             }
@@ -624,8 +624,8 @@ mod tests {
                 Tile::Settings
             ]
         );
-        // The tiles only some Kindles show don't count toward the eight.
-        let device_tiles = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","bluetooth","orientation","page_animation","swap_page_buttons","refresh","transfer","sleep"]}"#;
+        // The tiles not always shown don't count toward the eight.
+        let device_tiles = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","bluetooth","orientation","page_animation","swap_page_buttons","sync","refresh","transfer","sleep"]}"#;
         assert_eq!(
             read(device_tiles)?,
             [
@@ -637,6 +637,7 @@ mod tests {
                 Tile::Orientation,
                 Tile::PageAnimation,
                 Tile::SwapPageButtons,
+                Tile::Sync,
                 Tile::Refresh,
                 Tile::Transfer,
                 Tile::Settings

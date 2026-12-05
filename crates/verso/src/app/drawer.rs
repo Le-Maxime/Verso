@@ -10,6 +10,7 @@ use crate::platform::{RefreshMode, SleepRefusal, Waker, wifi};
 use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
 use crate::screens::{Screen, TopDrawerBookAction};
 use crate::store::{AutoRotate, Store};
+use crate::sync::service::Job;
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::widgets::Toast;
 
@@ -108,7 +109,8 @@ impl App {
             .with_swap_page_buttons(
                 &self.theme,
                 services.store.has_page_buttons().then_some(settings.swap_page_buttons),
-            ),
+            )
+            .with_sync(&self.theme, settings.progress_sync.mode != crate::sync::Mode::Off),
         );
         self.needs_redraw = true;
     }
@@ -254,6 +256,10 @@ impl App {
                 }
                 self.toast = Some(Toast::new("Creating problem report…", None, Instant::now()));
             }
+            DrawerEvent::Sync => {
+                self.close_drawer();
+                self.sync_now();
+            }
             DrawerEvent::Transfer | DrawerEvent::Settings => {
                 self.close_drawer();
                 let Some(services) = &self.services else { return };
@@ -269,6 +275,43 @@ impl App {
                 self.stack.push(screen);
             }
         }
+    }
+
+    /// The Sync tile: sends *Sync now* (pushing what is pending and
+    /// checking the open book, as in Settings) unless one is on its way;
+    /// `finish_sync` shows the result.
+    fn sync_now(&mut self) {
+        let Some(services) = &self.services else { return };
+        let message = if !services.store.settings().progress_sync.has_login() {
+            "Set up progress sync in Settings first"
+        } else {
+            if !self.syncing {
+                let sync = services.store.sync();
+                sync.set_waker(services.waker.clone());
+                sync.send(Job::SyncNow { open: sync.open() });
+                self.syncing = true;
+            }
+            "Syncing…"
+        };
+        self.toast = Some(Toast::new(message, None, Instant::now()));
+        self.needs_redraw = true;
+    }
+
+    /// The Sync tile's result, as a toast. A pull for the open book goes to
+    /// the reader (`take_pulls`).
+    pub(super) fn finish_sync(&mut self) {
+        if !self.syncing {
+            return;
+        }
+        let Some(services) = &self.services else { return };
+        let Some(result) = services.store.sync().take_synced().pop() else { return };
+        self.syncing = false;
+        let message = match result {
+            Ok(()) => "Synced".to_owned(),
+            Err(e) => e.to_string(),
+        };
+        self.toast = Some(Toast::new(message, None, Instant::now()));
+        self.needs_redraw = true;
     }
 
     /// Takes the worker's latest Wi-Fi/SSH state: into the open drawer,
@@ -891,6 +934,39 @@ pub(super) mod tests {
         let p = tile(&d.app, Tile::SwapPageButtons);
         tap(&mut d.app, p);
         assert!(d.app.drawer.is_some() && store.settings().swap_page_buttons);
+    }
+
+    /// The Sync tile shows only while progress sync isn't Off; it closes the
+    /// drawer and toasts *Sync now*'s result.
+    #[test]
+    fn sync_tile_shows_unless_off_and_toasts_the_result() {
+        use crate::sync::{Config, Mode, service::tests::setup_with};
+        use top_drawer::Tile;
+        let mut d = drawer_app(true, true);
+        let sync = setup_with(Mode::Manual, Box::new(|_, _| Ok(None)));
+        let store = d.store.clone().with_sync(sync.service.clone());
+        store.update_settings(|s| s.drawer_tiles = vec![Tile::Sync, Tile::Settings]).unwrap();
+        d.app.set_services(Services {
+            store: store.clone(),
+            waker: Waker::new(|| {}),
+            net: d.ops.clone(),
+            wifi: d.ops.keeper(),
+        });
+        tap(&mut d.app, Point::new(300, 600));
+        assert_eq!(d.app.drawer.as_ref().unwrap().tile_kinds(), [Tile::Settings], "Off: no tile");
+        d.app.close_drawer();
+        let login = Config { mode: Mode::Manual, address: "https://sync.example".into(), ..Config::default() };
+        store
+            .update_settings(|s| s.progress_sync = Config { username: "reader".into(), key: "5f4d".into(), ..login })
+            .unwrap();
+        tap(&mut d.app, Point::new(300, 600));
+        let p = tile(&d.app, Tile::Sync);
+        tap(&mut d.app, p);
+        assert!(d.app.drawer.is_none());
+        assert_eq!(d.app.toast.as_ref().map(|t| t.text.as_str()), Some("Syncing…"));
+        sync.service.wait_idle();
+        d.app.on_background();
+        assert_eq!(d.app.toast.as_ref().map(|t| t.text.as_str()), Some("Synced"));
     }
 
     #[test]
