@@ -516,7 +516,7 @@ books reopen instantly.
   *Every page*, *Every 6*, *Every 12* or *Never* (default). Chapter starts and
   images always flash, and when you flip pages quickly, the regular flashes
   wait until you stop. Dark mode has its own refresh settings, described under
-  **Display** in section 10.
+  **Display** in section 11.
 - **Text shaping** (**Settings → Advanced**) takes effect the next time you
   open a book:
   - *Light* (default): even letter spacing, without ligatures.
@@ -740,7 +740,62 @@ imported, or bring back items you removed in Verso.
 
 ---
 
-## 9. Updates, downloads and rollback
+## 9. Syncing your reading position
+
+Progress sync keeps your place in a book the same on every device that reads
+against the same server: Verso on this Kindle, KOReader on another reader, and
+BookOrbit's web reader in a browser. Only reading positions are synced. Books,
+highlights, bookmarks and reading statistics never leave the Kindle.
+
+Turn it on in **Settings → Reading → Progress sync**:
+
+- **Mode:** **Off** (the default), **Manual** or **Automatic**.
+- **Server:** *BookOrbit* (add `/api/v1/koreader` to its address for you),
+  *KOReader sync server* (the public server KOReader's own plugin uses), or
+  *Other* for any server that speaks the same protocol.
+- **Address, username and password:** create the account on the server itself
+  (in BookOrbit's settings, or in KOReader for the public server); Verso never
+  creates one. The password is saved only as a hash, never itself. **Test
+  connection** checks the login; **Sync now** sends what hasn't been sent and
+  checks the open book, and the line under them shows the last result.
+
+You can also paste the address, username and password from a phone or computer
+in the Wi-Fi transfer web app's **Sync** tab, which never shows them again.
+
+**Automatic** checks the server when you open a book and when the Kindle wakes
+with a book open, and sends your position when you close the book, when the
+Kindle sleeps, and while you read (at most every 5 minutes, and only over Wi-Fi
+that's already connected). Positions you read without a network are sent the
+next time Wi-Fi connects. **Manual** does nothing by itself: **Sync now**, in
+Settings or as a Top Drawer tile, does both a send and a check.
+
+When another device read further, Verso shows the same card KOReader's own
+progress check uses: *"Phone: p. 214 · 62% · 2 hours ago"*, with **Stay here**
+and **Go there**. An answer that arrives after you've turned the page shows as
+a small pill over the page instead, which goes away on the next turn. Verso
+never jumps on its own: **Go there** is the only thing that moves you, and it
+leaves a way back.
+
+A book is matched by its content, not its name: the server compares the first
+few kilobytes of the file, so only byte-identical copies of the same book sync
+with each other. On a plain kosync server that's all it takes. BookOrbit syncs
+only books uploaded to its own library, so upload the book there too; a book it
+doesn't know is never pushed, and those failed sends pause automatic sync for
+a few minutes at a time. Only EPUB, PDF, CBZ and CBT books sync.
+
+**Wi-Fi and battery:** with Automatic Wi-Fi on, opening, waking and closing
+turn Wi-Fi on for the sync, but only with the battery charging or at 20% or
+more; it goes off again about 3 minutes later. While you read, sends only use
+Wi-Fi that's already connected. Sleep never waits for the network.
+
+An `http://` address (one without encryption) works, with a warning under the
+field: your login and reading positions can be read on the network. Only
+progress sync accepts such an address; everything else in Verso that talks to
+a server stays encrypted.
+
+---
+
+## 10. Updates, downloads and rollback
 
 Verso checks for updates at `updates.verso-reader.app`, a mirror of the
 GitHub Releases, over HTTPS. It checks when it starts and when the Kindle
@@ -813,7 +868,7 @@ and others the next time you open them.
 
 ---
 
-## 10. Settings, sleep screen and problem reports
+## 11. Settings, sleep screen and problem reports
 
 **Settings** (the gear on Home and Library, or in the Top Drawer) groups
 everything into eight pages, each showing a summary of its current settings:
@@ -910,7 +965,7 @@ read through the text file before sharing it publicly.
 
 ---
 
-## 11. Known limitations in 0.2
+## 12. Known limitations in 0.2
 
 - **Text files and KOReader:** KOReader lays a `.txt` out as preformatted text, so
   its reading position can't be matched in Verso. Verso doesn't offer or import
