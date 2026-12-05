@@ -6,7 +6,8 @@ use crate::geom::Rect;
 use crate::gfx::{Canvas, ColorMode, luma};
 use crate::store::{Store, atomic_bytes};
 use anyhow::{Context, Result, ensure};
-use image::{GrayImage, ImageReader, RgbImage, RgbaImage};
+use image::metadata::Orientation;
+use image::{DynamicImage, GrayImage, ImageDecoder, ImageReader, RgbImage, RgbaImage};
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Read};
 use std::path::Path;
@@ -520,7 +521,8 @@ pub fn remove(store: &Store, key: &str, sizes: &[(u32, u32)]) {
 /// about 16 MP, decoded whole on the library thread (64 MiB as RGBA).
 const COVER_SIDE: u32 = 6144;
 const COVER_PIXELS: u64 = 16 * 1024 * 1024;
-/// A PNG, JPEG, WebP or GIF (its first frame) cover, scaled to fit.
+/// A PNG, JPEG, WebP or GIF (its first frame) cover, scaled to fit and turned
+/// upright by its EXIF orientation (phone photos are stored sideways).
 fn raster(bytes: &[u8], width: u32, height: u32) -> Result<RgbaImage> {
     use image::ImageFormat::{Gif, Jpeg, Png, WebP};
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
@@ -531,7 +533,16 @@ fn raster(bytes: &[u8], width: u32, height: u32) -> Result<RgbaImage> {
         "cover dimensions too large"
     );
     reader.limits(limits(COVER_SIDE, COVER_SIDE, 4 * COVER_PIXELS));
-    let image = reader.decode()?.thumbnail(width, height);
+    let mut decoder = reader.into_decoder()?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let image = DynamicImage::from_decoder(decoder)?;
+    let turned = matches!(
+        orientation,
+        Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH
+    );
+    // Scale first, in the box as stored, then turn the small image.
+    let mut image = if turned { image.thumbnail(height, width) } else { image.thumbnail(width, height) };
+    image.apply_orientation(orientation);
     Ok(image.to_rgba8())
 }
 fn svg(bytes: &[u8], width: u32, height: u32) -> Result<RgbaImage> {
@@ -931,6 +942,22 @@ mod tests {
             let CoverImage::Gray(thumbnail) = load(&store.cover_path(&k), ColorMode::Gray8)? else { unreachable!() };
             assert!(thumbnail.pixels().any(|p| p[0] < 60), "{}", book.path.display());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn exif_turned_cover_is_upright() -> Result<()> {
+        // A wide JPEG whose EXIF orientation (6: rotate 90) makes it a tall cover.
+        let mut jpeg = Vec::new();
+        image::RgbImage::from_pixel(400, 200, image::Rgb([20, 30, 40]))
+            .write_to(&mut Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)?;
+        let exif = b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        let mut segment = vec![0xff, 0xe1];
+        segment.extend((exif.len() as u16 + 2).to_be_bytes());
+        segment.extend(exif);
+        jpeg.splice(2..2, segment);
+        let (w, h) = raster(&jpeg, 100, 150)?.dimensions();
+        assert!(h > w, "turned upright, not {w}x{h}");
         Ok(())
     }
 
