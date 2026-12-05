@@ -359,13 +359,40 @@ impl App {
     fn auto_rotate_changed(&mut self, mode: AutoRotate) {
         let was = self.auto_rotate;
         self.auto_rotate = mode;
+        if was != mode {
+            log::info!("auto-rotate: {mode:?}");
+        }
         if was.is_on() != mode.is_on() {
             self.auto_rotate_request = Some(mode.is_on());
         }
         if mode.is_on() {
-            self.follow_held();
+            if !mode.allows(self.orientation) {
+                // Explicit axis switch (e.g. Portrait <-> Landscape): turn
+                // like a manual arrow rather than waiting on `can_auto_turn`.
+                self.relayout_blocked = false;
+                self.orientation_request = Some(mode.pick(self.held, self.orientation));
+                self.turn = None;
+            } else {
+                self.follow_held();
+            }
         } else {
             (self.held, self.turn) = (None, None);
+        }
+    }
+
+    /// Seeds `held` from a synchronous sensor read when turning auto-rotate
+    /// on, so an axis switch goes straight to the flipped side in one relayout.
+    pub fn seed_held(&mut self, held: Option<Orientation>) {
+        let Some(o) = held else { return };
+        if !self.auto_rotate.is_on() || self.held.is_some() {
+            return;
+        }
+        self.held = Some(o);
+        if self.orientation_request.is_some() {
+            let want = self.auto_rotate.pick(self.held, self.orientation);
+            self.orientation_request = (want != self.orientation).then_some(want);
+        } else {
+            self.follow_held();
         }
     }
 
@@ -929,6 +956,18 @@ impl App {
         true
     }
 
+    /// Best-effort flush before handing the screen to the Kindle's PIN dialog.
+    /// Never refuses exit: the device is asleep (`app.asleep == true`), so a
+    /// refused exit cannot draw a toast or accept input and would freeze wake.
+    pub fn on_passcode_exit(&mut self, code: i32) {
+        self.exit_with(code);
+        for s in &mut self.stack {
+            if let Err(e) = s.on_quit() {
+                log::error!("passcode exit: {e:#}");
+            }
+        }
+    }
+
     /// Undoes everything a confirmed exit set, whichever step refused it.
     fn refuse_exit(&mut self, message: String) {
         self.toast = Some(Toast::new(message, None, Instant::now()));
@@ -1011,7 +1050,7 @@ impl App {
         self.asleep = true;
         self.touch_down = false;
         // Waking reads the sensor again.
-        self.turn = None;
+        (self.held, self.turn) = (None, None);
         self.wake_cleanup = None;
     }
 

@@ -875,15 +875,15 @@ screen**:
   bars around a fitted picture: *Transparent* (default, leaving the screen you
   were on visible behind it in light or dark mode), *White* or *Black*.
 
-If your Kindle has a passcode, waking it shows the Kindle's own passcode
-screen over its own lock screen, the same as without Verso. After you enter
-the passcode, Verso comes back to the book or page you were on, usually within
-a second.
-
 The page shows how many pictures are ready and how many were skipped. A
 picture is skipped when it is damaged, in another format, more than 8,192
 pixels on a side, or larger than 25 megapixels (16 megapixels on Kindles with
 512 MB of memory).
+
+If your Kindle has a passcode, waking it shows the Kindle's own passcode
+screen over its own lock screen, the same as without Verso. After you enter
+the passcode, Verso comes back to the book or page you were on, usually within
+a second.
 
 ### Problem reports
 

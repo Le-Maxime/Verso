@@ -522,34 +522,53 @@ pub(super) mod tests {
         assert_eq!(view(&d), (TileState::Off, "Locked".to_owned()));
         d.app.on_turned(Orientation::Portrait);
         assert!(d.app.prepare_orientation().is_none(), "off: turns are ignored");
-        // Portrait turns a landscape screen upright at once, then follows
-        // only the turns that keep it portrait.
+        // Portrait turns a landscape screen upright at once, and seeding a
+        // flipped held orientation goes straight there in a single relayout.
         pick(&mut d, AutoRotate::Portrait);
         assert_eq!((store.settings().auto_rotate, d.app.auto_rotate_request()), (AutoRotate::Portrait, Some(true)));
         assert_eq!(view(&d), (TileState::On, "Portrait".to_owned()));
-        assert_eq!(d.app.prepare_orientation().map(|(o, _)| o), Some(Orientation::Portrait));
-        d.app.set_orientation(Orientation::Portrait);
-        d.app.on_turned(Orientation::Landscape);
-        assert!(d.app.prepare_orientation().is_none(), "lying on one side stays portrait");
-        d.app.on_turned(Orientation::PortraitFlipped);
+        assert_eq!(d.app.orientation_request, Some(Orientation::Portrait));
+        d.app.seed_held(Some(Orientation::PortraitFlipped));
         assert_eq!(d.app.prepare_orientation().map(|(o, _)| o), Some(Orientation::PortraitFlipped));
         d.app.set_orientation(Orientation::PortraitFlipped);
+        d.app.on_turned(Orientation::Landscape);
+        assert!(d.app.prepare_orientation().is_none(), "lying on one side stays portrait");
+        // Sleep drops `held`, so switching Portrait -> All after waking
+        // doesn't rotate from a stale pre-sleep reading.
+        d.app.on_sleep();
+        d.app.on_wake();
+        open_panel(&mut d);
+        pick(&mut d, AutoRotate::All);
+        assert!(d.app.prepare_orientation().is_none(), "sleep cleared held");
+        // Switching back to Portrait, then Landscape turns sideways at once
+        // and ignores portrait sensor turns.
+        pick(&mut d, AutoRotate::Portrait);
+        d.app.on_turned(Orientation::Portrait);
+        assert_eq!(d.app.prepare_orientation().map(|(o, _)| o), Some(Orientation::Portrait));
+        d.app.set_orientation(Orientation::Portrait);
+        open_panel(&mut d);
+        pick(&mut d, AutoRotate::Landscape);
+        assert_eq!(view(&d), (TileState::On, "Landscape".to_owned()));
+        assert_eq!(d.app.prepare_orientation().map(|(o, _)| o), Some(Orientation::Landscape));
+        d.app.set_orientation(Orientation::Landscape);
+        d.app.on_turned(Orientation::PortraitFlipped);
+        assert!(d.app.prepare_orientation().is_none(), "landscape ignores portrait turns");
         // All follows the way it's held now, without restarting the sensor
         // (the turn closed the drawer).
-        d.app.on_turned(Orientation::Landscape);
+        d.app.on_turned(Orientation::Portrait);
         open_panel(&mut d);
         pick(&mut d, AutoRotate::All);
         assert_eq!(d.app.auto_rotate_request(), None);
-        assert_eq!(d.app.prepare_orientation().map(|(o, _)| o), Some(Orientation::Landscape));
-        d.app.set_orientation(Orientation::Landscape);
+        assert_eq!(d.app.prepare_orientation().map(|(o, _)| o), Some(Orientation::Portrait));
+        d.app.set_orientation(Orientation::Portrait);
         // An arrow turns it off and saves that orientation.
         open_panel(&mut d);
         let left = d.app.drawer.as_ref().unwrap().rotation_arrow(Edge::Left).unwrap();
         tap(&mut d.app, left.center());
         let settings = store.settings();
-        assert_eq!((settings.auto_rotate, settings.orientation), (AutoRotate::Off, Orientation::PortraitFlipped));
+        assert_eq!((settings.auto_rotate, settings.orientation), (AutoRotate::Off, Orientation::Landscape));
         assert_eq!(d.app.auto_rotate_request(), Some(false));
-        assert_eq!(d.app.orientation_request, Some(Orientation::PortraitFlipped));
+        assert_eq!(d.app.orientation_request, Some(Orientation::Landscape));
     }
 
     #[test]

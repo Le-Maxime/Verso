@@ -12,7 +12,7 @@ use crate::ui::widget::{DrawCx, Press, PressEvent};
 
 /// The note beside the picker.
 pub const HINT: &str = "Tap the side that should be the top.";
-/// The switch beside it on devices with a motion sensor; an arrow tapped
+/// The auto-rotate choice on devices with a motion sensor; an arrow tapped
 /// while it's on turns it off.
 pub const AUTO: &str = "Auto-rotate";
 

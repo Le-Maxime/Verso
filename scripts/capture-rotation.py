@@ -8,8 +8,8 @@ import sim
 OUT = sim.out_dir('rotation', clean=True)
 SMALL = {'VERSO_SIM_SIZE': '600x800', 'VERSO_SIM_DPI': '167'}
 LAND = {'orientation': 'landscape'}
-# The Oasis 3 has the motion sensor, so the Auto-rotate switch shows.
-AUTO = {'auto_rotate': True}
+# The Oasis 3 has the motion sensor, so the Auto-rotate modes show.
+AUTO = {'auto_rotate': 'all'}
 
 
 def main():

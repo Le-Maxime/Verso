@@ -76,7 +76,7 @@ impl Books {
             .or_else(|| find(&self.store.library()));
         match book {
             Some(book) => self.open_book(book, t),
-            None => log::warn!("book {id} to reopen after turning the screen is gone"),
+            None => log::warn!("book {id} to reopen is gone"),
         }
     }
     #[cfg(feature = "desktop")]

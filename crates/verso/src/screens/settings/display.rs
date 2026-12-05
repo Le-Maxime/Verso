@@ -94,6 +94,7 @@ impl Page for DisplayPage {
                     AutoRotate::ALL.map(AutoRotate::label).to_vec(),
                     selected,
                 )
+                .proportional()
                 .note("Portrait and Landscape keep that shape and only turn upside down.")
                 .keywords(&["sensor", "orientation", "portrait", "landscape", "lock"]),
             );
@@ -214,7 +215,7 @@ mod tests {
         assert_eq!(turned(&mut page, Edge::Top), None);
         assert_eq!(turned(&mut page, Edge::Left), Some(Landscape));
         assert_eq!(store.settings().orientation, Landscape);
-        assert!(!page.row_ids().contains(&"auto_rotate"), "no sensor, no switch");
+        assert!(!page.row_ids().contains(&"auto_rotate"), "no sensor, no auto-rotate");
         assert!(!page.row_ids().contains(&"page_animation"), "no animating display, no switch");
         // With the sensor: auto-rotate turned the screen without saving, and
         // switching it off saves where it is.
@@ -229,6 +230,15 @@ mod tests {
         assert!(matches!(tap(&mut page, &t, screen, off).0, Action::AutoRotate(AutoRotate::Off)));
         let settings = store.settings();
         assert_eq!((settings.auto_rotate, settings.orientation), (AutoRotate::Off, PortraitFlipped));
+        for (mode, want) in
+            [(AutoRotate::Portrait, "Auto-rotate in portrait"), (AutoRotate::Landscape, "Auto-rotate in landscape")]
+        {
+            store.update_settings(|s| s.auto_rotate = mode).unwrap();
+            assert!(summary(&store.settings(), &store).starts_with(&format!("{want} · ")));
+        }
+        store.update_settings(|s| s.auto_rotate = AutoRotate::Portrait).unwrap();
+        assert_eq!(turned(&mut page, Edge::Top), Some(PortraitFlipped));
+        assert_eq!(store.settings().auto_rotate, AutoRotate::Off);
         let switch = page.control("page_animation");
         tap(&mut page, &t, screen, switch);
         assert!(store.settings().page_animation);

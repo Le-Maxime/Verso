@@ -214,3 +214,33 @@ fn swapping_turns_the_devices_own_buttons_but_not_remotes() -> anyhow::Result<()
     assert_eq!(*keys.borrow(), [PageNext, PageNext, PagePrev, PageNext]);
     Ok(())
 }
+
+#[test]
+fn passcode_exit_flushes_every_screen_and_keeps_exit_code_on_save_error() {
+    use std::cell::Cell;
+    struct ScreenStub {
+        fail: bool,
+        quit_calls: Rc<Cell<usize>>,
+    }
+    impl Screen for ScreenStub {
+        fn draw(&mut self, _: &mut DrawCx) {}
+        fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
+            Action::None
+        }
+        fn on_quit(&mut self) -> anyhow::Result<()> {
+            self.quit_calls.set(self.quit_calls.get() + 1);
+            anyhow::ensure!(!self.fail, "disk full");
+            Ok(())
+        }
+    }
+    let info =
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+    let calls = Rc::new(Cell::new(0));
+    let mut app = App::new(&info, Theme::for_dpi(150), Box::new(ScreenStub { fail: true, quit_calls: calls.clone() }));
+    app.push_screen(Box::new(ScreenStub { fail: false, quit_calls: calls.clone() }));
+    app.on_sleep();
+    app.on_passcode_exit(verso_update::launcher::EXIT_PASSCODE);
+    assert_eq!(calls.get(), 2);
+    assert!(app.wants_exit());
+    assert_eq!(app.exit_code(), verso_update::launcher::EXIT_PASSCODE);
+}

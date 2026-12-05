@@ -78,7 +78,7 @@ pub(super) enum Face {
 pub(super) enum Kind {
     /// One of `options` in a row of segments, below its label. None is
     /// selected when the settings match none (a custom mix).
-    Choice { options: Vec<Opt>, selected: Option<usize> },
+    Choice { options: Vec<Opt>, selected: Option<usize>, proportional: bool },
     /// A label beside an on/off switch.
     Switch { on: bool },
     /// A button across the column, or beside its note.
@@ -109,7 +109,7 @@ impl Row {
 
     pub(super) fn choice(id: RowId, label: &str, options: Vec<&'static str>, selected: Option<usize>) -> Self {
         let options = options.into_iter().map(|name| Opt { name, face: Face::Text }).collect();
-        Self::new(id, label, Kind::Choice { options, selected })
+        Self::new(id, label, Kind::Choice { options, selected, proportional: false })
     }
 
     pub(super) fn switch(id: RowId, label: &str, on: bool) -> Self {
@@ -183,7 +183,7 @@ impl Row {
             return None;
         }
         match &self.kind {
-            Kind::Choice { options, selected } => selected.map(|i| options[i].name.to_owned()),
+            Kind::Choice { options, selected, .. } => selected.map(|i| options[i].name.to_owned()),
             Kind::Switch { on } => Some(if *on { "On" } else { "Off" }.to_owned()),
             Kind::Link { value, .. } => value.clone(),
             _ => None,
@@ -205,6 +205,14 @@ impl Row {
             for (option, tint) in options.iter_mut().zip(tints) {
                 option.face = Face::Swatch(tint);
             }
+        }
+        self
+    }
+
+    /// Gives longer labels wider segments instead of equal columns.
+    pub(super) fn proportional(mut self) -> Self {
+        if let Kind::Choice { proportional, .. } = &mut self.kind {
+            *proportional = true;
         }
         self
     }

@@ -155,9 +155,11 @@ impl FolderChoice {
         self.refresh(t);
     }
 
-    /// Adds or updates a row. A folder inside a row is left out; rows
-    /// inside a new one go, unless chosen. `counted` is false for a chosen
-    /// folder shown before the walk reached it.
+    /// Adds or updates a row. A folder inside a row is left out; when a
+    /// chosen folder holds existing rows, unchosen ones inside it go so the
+    /// wider choice stands alone (a discovered wider folder keeps them so each
+    /// subfolder can still be switched on or off). `counted` is false for a
+    /// chosen folder shown before the walk reached it.
     fn merge(&mut self, folder: Folder, counted: bool) {
         let path = folder.path.clone();
         if let Some(row) = self.rows.iter_mut().find(|r| r.path == path) {
@@ -166,8 +168,10 @@ impl FolderChoice {
                 row.koreader_home |= folder.koreader_home;
             }
         } else if !self.rows.iter().any(|r| path.starts_with(&r.path)) {
-            let chosen = &self.folders;
-            self.rows.retain(|r| !r.path.starts_with(&path) || chosen.contains(&r.path));
+            if !folder.discovered {
+                let chosen = &self.folders;
+                self.rows.retain(|r| !r.path.starts_with(&path) || chosen.contains(&r.path));
+            }
             let books = counted.then_some(folder.books);
             self.rows.push(Listed { path: path.clone(), books, koreader_home: folder.koreader_home });
         } else {
@@ -288,7 +292,11 @@ impl FolderChoice {
             // the other rows inside it, as the picker narrows.
             let mut left: Vec<PathBuf> = self.folders.iter().filter(|f| **f != outer).cloned().collect();
             for r in &self.rows {
-                if r.path != outer && r.path.starts_with(&outer) && !r.path.starts_with(&path) {
+                if r.path != outer
+                    && r.path.starts_with(&outer)
+                    && !r.path.starts_with(&path)
+                    && !path.starts_with(&r.path)
+                {
                     left = with_folder(&left, &r.path).unwrap_or(left);
                 }
             }
@@ -525,7 +533,7 @@ mod tests {
         let saved = || store.settings().library_folders.unwrap_or_default();
         let (docs, books) = (root.join("documents"), root.join("Books"));
         let mut c = FolderChoice::new(&t, store.clone(), Waker::new(|| {}), true);
-        (c.root, c.koreader_settings) = (Some(root.clone()), Some(lua));
+        (c.root, c.koreader_settings) = (Some(root.clone()), Some(lua.clone()));
         c.reload(&t);
         c.place(SCREEN, Rect::new(0, SCREEN.h, SCREEN.w, 100), 0, &t);
         walk(&mut c, &t);
@@ -543,6 +551,59 @@ mod tests {
         assert_eq!(toggle(&mut c, &t, "documents"), None);
         assert_eq!(saved(), std::slice::from_ref(&books));
         assert!(!c.ticked(&root) && !c.ticked(&docs));
+
+        // Settings (tick_found = false): unchosen folders stay listed after
+        // KOReader's home (/mnt/us) arrives, and widening + narrowing works.
+        store.save_library_folders(vec![docs.clone()])?;
+        let mut c = FolderChoice::new(&t, store.clone(), Waker::new(|| {}), false);
+        (c.root, c.koreader_settings) = (Some(root.clone()), Some(lua.clone()));
+        c.reload(&t);
+        c.place(SCREEN, Rect::new(0, SCREEN.h, SCREEN.w, 100), 0, &t);
+        walk(&mut c, &t);
+        assert!(c.rows.iter().any(|r| r.path == books), "unchosen Books stays listed");
+        toggle(&mut c, &t, "us");
+        assert_eq!(toggle(&mut c, &t, "documents"), None);
+        assert_eq!(saved(), std::slice::from_ref(&books));
+
+        // Skipped setup (no saved folders, tick_found = false) also keeps all rows.
+        let fresh_store = Store::at(dir.path().join("data-skipped"));
+        let mut c = FolderChoice::new(&t, fresh_store.clone(), Waker::new(|| {}), false);
+        (c.root, c.koreader_settings) = (Some(root.clone()), Some(lua.clone()));
+        c.reload(&t);
+        c.place(SCREEN, Rect::new(0, SCREEN.h, SCREEN.w, 100), 0, &t);
+        walk(&mut c, &t);
+        assert!(c.rows.iter().any(|r| r.path == docs) && c.rows.iter().any(|r| r.path == books));
+
+        // 3 nested levels: root > More > More/Inner. Narrowing root by
+        // switching More/Inner off must not re-add More (which would keep
+        // More/Inner ticked).
+        epubs(&root.join("More/Inner"), 1)?;
+        store.save_library_folders(vec![books.clone(), root.join("More/Inner")])?;
+        let mut c = FolderChoice::new(&t, store.clone(), Waker::new(|| {}), false);
+        (c.root, c.koreader_settings) = (Some(root.clone()), Some(lua));
+        c.reload(&t);
+        c.place(SCREEN, Rect::new(0, SCREEN.h, SCREEN.w, 100), 0, &t);
+        walk(&mut c, &t);
+        toggle(&mut c, &t, "us");
+        assert_eq!(toggle(&mut c, &t, "More/Inner"), None);
+        assert!(!c.ticked(&root.join("More/Inner")));
+        assert!(c.ticked(&books) && !c.ticked(&root.join("More")));
+
+        // First setup with 0 user books and KOReader quickstart under koreader/:
+        // storage root counts 0 books, isn't auto-ticked, and shows NO_BOOKS.
+        let empty_dir = tempfile::tempdir()?;
+        let empty_root = empty_dir.path().join("us");
+        epubs(&empty_root.join("koreader/help"), 1)?;
+        let empty_lua = empty_dir.path().join("settings.reader.lua");
+        std::fs::write(&empty_lua, format!("return {{\n    [\"home_dir\"] = \"{}\",\n}}\n", empty_root.display()))?;
+        let empty_store = Store::at(empty_dir.path().join("data"));
+        let mut c = FolderChoice::new(&t, empty_store.clone(), Waker::new(|| {}), true);
+        (c.root, c.koreader_settings) = (Some(empty_root.clone()), Some(empty_lua));
+        c.reload(&t);
+        c.place(SCREEN, Rect::new(0, SCREEN.h, SCREEN.w, 100), 0, &t);
+        walk(&mut c, &t);
+        assert!(empty_store.settings().library_folders.is_none());
+        assert!(!c.ticked(&empty_root) && c.no_books());
         Ok(())
     }
 

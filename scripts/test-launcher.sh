@@ -148,14 +148,28 @@ if [ -s "${q}" ]; then
 fi
 echo active
 EOF
-    for c in killall lipc-set-prop eips eips_v2; do
+    cat >"${B}/killall" <<'EOF'
+#!/bin/sh
+echo "killall $*" >>"${VERSO_TEST_DIR}/calls"
+if [ -f "${VERSO_TEST_DIR}/no-status-bar" ]; then
+    case " $* " in
+        *" JunoStatusBarDriver "*) exit 1 ;;
+    esac
+fi
+EOF
+    chmod +x "${B}/killall"
+    for c in lipc-set-prop eips eips_v2; do
         printf '#!/bin/sh\necho "%s $*" >>"${VERSO_TEST_DIR}/calls"\n' "${c}" >"${B}/${c}"
     done
     # powerd's unlock after the PIN dialog, unless no-unlock says it never came
-# (as the real one, only the event's arguments, and 0 when it came).
+    # (as the real one, only the event's arguments, and 0 when it came).
     cat >"${B}/lipc-wait-event" <<'EOF'
 #!/bin/sh
 echo "lipc-wait-event $*" >>"${VERSO_TEST_DIR}/calls"
+if [ -f "${VERSO_TEST_DIR}/block-unlock" ]; then
+    : >"${VERSO_TEST_DIR}/waiting"
+    exec sleep 30
+fi
 [ -f "${VERSO_TEST_DIR}/no-unlock" ] && exit 255
 echo 1
 EOF
@@ -360,7 +374,7 @@ snapshot() {
 # installed by an update (previous/ holding version 1's files).
 fresh() {
     rm -rf "${R}" "${W}/tmp" "${W}/runs" "${W}/calls" "${W}/protocol" "${W}/steps" "${W}/rules" "${W}/rules.new" "${W}/sh-active" "${W}/ssh-running" "${W}/verso-running" "${W}/wifi-launch-state" "${W}"/prop-* "${W}/fake-dmesg" "${W}/deny-docs-rename" "${W}"/queue-* \
-        "${W}"/default-* "${W}/tmp-free" "${W}/sysfs" "${W}/prettyversion"
+        "${W}"/default-* "${W}/tmp-free" "${W}/sysfs" "${W}/prettyversion" "${W}/no-unlock" "${W}/no-status-bar" "${W}/block-unlock" "${W}/waiting"
     mkdir -p "${R}" "${W}/tmp" "${W}/sysfs"
     : >"${W}/runs"
     : >"${W}/calls"
@@ -1227,6 +1241,38 @@ runs_are "0.1.0"
 ui_restored_once
 grep -q "lost track of the unlock (code 255)" "${R}/verso/verso.log" || fail "no line about the missing unlock"
 absent "${W}/tmp/verso-reopen"
+
+begin "passcode: unlock on a Kindle without JunoStatusBarDriver"
+fresh
+echo passcode >"${W}/queue-0.1.0"
+: >"${W}/no-status-bar"
+launch
+runs_are "0.1.0 0.1.0"
+[ "$(grep -c 'appmgrd start' "${W}/calls")" = 1 ] || fail "Home started on a passcode handover"
+[ "$(grep -c 'killall -STOP awesome' "${W}/calls")" = 2 ] || fail "the Kindle UI wasn't paused again after unlock"
+[ "$(grep -c 'killall -CONT awesome' "${W}/calls")" = 2 ] || fail "the Kindle UI didn't draw for the PIN dialog"
+grep -q 'killall -CONT volumd' "${W}/calls" || fail "volumd wasn't resumed"
+grep -q "passcode: unlocked; starting Verso again" "${R}/verso/verso.log" || fail "no unlock line without status bar"
+
+begin "passcode: SIGTERM while waiting for unlock cleans up"
+fresh
+echo passcode >"${W}/queue-0.1.0"
+: >"${W}/block-unlock"
+: >"${W}/tmp/verso-reopen"
+launch &
+launch_pid=$!
+i=0
+while [ ! -f "${W}/waiting" ] && [ "${i}" -lt 50 ]; do
+    usleep 100000 2>/dev/null || sleep 0.1 2>/dev/null || sleep 1
+    i=$((i + 1))
+done
+[ -f "${W}/waiting" ] || fail "never reached lipc-wait-event"
+term_pid="$(cat "${W}/tmp/verso-launcher.pid" 2>/dev/null)"
+[ -n "${term_pid}" ] || fail "no launcher pid while waiting"
+kill -TERM "${term_pid}"
+wait "${launch_pid}" 2>/dev/null || true
+absent "${W}/tmp/verso-reopen" "${W}/tmp/verso-launcher.pid" "${W}/tmp/verso-launcher.lock"
+ui_restored_once
 
 begin "restart doesn't loop"
 fresh

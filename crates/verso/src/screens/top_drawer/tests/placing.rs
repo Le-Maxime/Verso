@@ -161,6 +161,17 @@ fn every_tile_count_fits_and_makes_room_for_the_rotation_panel() {
             let (p, (modes, label)) = (panel.picker.rect(), panel.auto.unwrap());
             assert!(l.rotation.contains_rect(&p), "{at}");
             assert!(panel.title.w > 0 && panel.hint.w > 0 && label.w > 0, "{at}");
+            let mut text = TextRenderer::new();
+            assert!(text.width(rotation_picker::AUTO, t.body) <= label.w as f32, "{at}: label overflows");
+            for (mode, seg) in AutoRotate::ALL.iter().zip(modes.segments()) {
+                assert!(
+                    Segmented::label_fits(&t, &mut text, mode.label(), seg),
+                    "{at}: {:?} doesn't fit {}x{}",
+                    mode.label(),
+                    seg.w,
+                    seg.h
+                );
+            }
             let m = modes.rect();
             assert!(
                 l.rotation.contains_rect(&m) && m.y >= p.bottom() && m.h >= t.target,

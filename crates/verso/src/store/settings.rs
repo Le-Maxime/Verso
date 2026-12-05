@@ -696,13 +696,42 @@ mod tests {
         std::fs::write(&path, r#"{"log_motion":true,"auto_rotate":true,"page_flash":7}"#)?;
         let s = read_settings(&path).unwrap();
         assert_eq!((s.auto_rotate, s.page_flash), (AutoRotate::All, 7));
-        for (json, mode) in
-            [("false", AutoRotate::Off), (r#""portrait""#, AutoRotate::Portrait), (r#""sideways""#, AutoRotate::Off)]
-        {
+        for (json, mode) in [
+            ("false", AutoRotate::Off),
+            (r#""portrait""#, AutoRotate::Portrait),
+            (r#""landscape""#, AutoRotate::Landscape),
+            (r#""all""#, AutoRotate::All),
+            (r#""sideways""#, AutoRotate::Off),
+            ("null", AutoRotate::Off),
+            ("7", AutoRotate::Off),
+            ("{}", AutoRotate::Off),
+        ] {
             std::fs::write(&path, format!(r#"{{"auto_rotate":{json},"page_flash":7}}"#))?;
             assert_eq!(read_settings(&path).unwrap().auto_rotate, mode, "{json}");
         }
-        assert_eq!(serde_json::to_value(AutoRotate::Landscape)?, "landscape");
+        std::fs::write(&path, "{}")?;
+        assert_eq!(read_settings(&path).unwrap().auto_rotate, AutoRotate::Off);
+        for mode in AutoRotate::ALL {
+            let encoded = serde_json::to_string(&mode)?;
+            assert_eq!(serde_json::from_str::<AutoRotate>(&encoded)?, mode);
+        }
+        {
+            use Orientation::{Landscape, LandscapeFlipped, Portrait, PortraitFlipped};
+            for current in [Portrait, Landscape, PortraitFlipped, LandscapeFlipped] {
+                assert_eq!(AutoRotate::Off.pick(Some(Landscape), current), current);
+                assert_eq!(AutoRotate::All.pick(None, current), current);
+                for held in [Portrait, Landscape, PortraitFlipped, LandscapeFlipped] {
+                    assert_eq!(AutoRotate::All.pick(Some(held), current), held);
+                    assert!(!AutoRotate::Off.allows(held));
+                }
+            }
+            assert_eq!(AutoRotate::Portrait.pick(Some(Landscape), Landscape), Portrait);
+            assert_eq!(AutoRotate::Portrait.pick(Some(Landscape), PortraitFlipped), PortraitFlipped);
+            assert_eq!(AutoRotate::Portrait.pick(Some(PortraitFlipped), Landscape), PortraitFlipped);
+            assert_eq!(AutoRotate::Landscape.pick(Some(Portrait), Portrait), Landscape);
+            assert_eq!(AutoRotate::Landscape.pick(Some(Portrait), LandscapeFlipped), LandscapeFlipped);
+            assert_eq!(AutoRotate::Landscape.pick(Some(LandscapeFlipped), Portrait), LandscapeFlipped);
+        }
         std::fs::write(&path, "not json")?;
         assert_eq!(read_settings(&path).unwrap().page_flash, DEFAULT_PAGE_FLASH);
         let _ = std::fs::remove_dir_all(&dir);

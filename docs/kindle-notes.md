@@ -161,10 +161,11 @@ rather than stopping it:
   exits `0` on the event, `255` on a `-s` timeout.
 - **Exit codes:** `0` normal, `85` install staged update, `86` go back to
   `update/previous/`, `87` restart without saving (protocol 2, after developer
-  live-data edits), `88` unsupported hardware, `89` passcode (protocol 4). Updates journal with empty renamed
-  files plus `sync` and a 120 s trial waiting for `/tmp/verso-started`; a crash,
-  hang or two interrupted starts roll back. Non-zero/signal/panic exits write a
-  crash report via `tools/report.sh`.
+  live-data edits), `88` unsupported hardware, `89` passcode (protocol 4).
+  Updates journal with empty renamed files plus `sync` and a 120 s trial
+  waiting for `/tmp/verso-started`; a crash, hang or two interrupted starts
+  roll back. Non-zero/signal/panic exits write a crash report via
+  `tools/report.sh`.
 - **`documents/` `fscrypt` boundary (measured):** on MTP Kindles
   `/mnt/us/documents` is `fscrypt`-encrypted and `/mnt/us/verso` is not, so a
   cross-directory `rename(2)` fails with `EPERM` (kernel 4.9) or falls back

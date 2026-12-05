@@ -95,6 +95,18 @@ fn every_page_fits_every_screen() {
             errors.extend(translate.fit_errors(&t, screen));
         }
     }
+    // DisplayPage with auto-rotate also fits 6" and 7" Oasis screens (300 dpi;
+    // Oasis models have no MediaTek page turn animation).
+    let oasis_sensor = store.clone().with_accelerometer(true).with_page_animation(false);
+    for (w, h, dpi) in [(1072, 1448, 300), (1448, 1072, 300), (1264, 1680, 300), (1680, 1264, 300)] {
+        let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
+        errors.extend(fit(
+            &t,
+            screen,
+            &oasis_sensor,
+            display::DisplayPage::new(super::screen::tests::env(&oasis_sensor)),
+        ));
+    }
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 

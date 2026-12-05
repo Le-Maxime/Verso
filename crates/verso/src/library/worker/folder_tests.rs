@@ -37,6 +37,15 @@ fn empty_rule_nested_hidden_sidecars_and_other_formats() -> Result<()> {
     assert!(tree.folders.contains_key(&root.join("nested")));
     assert!(!tree.folders.contains_key(&root.join("Text")));
     assert!(files::is_empty(&root.join("Dotfiles")));
+    // An app-named folder inside a child library folder is still scanned even
+    // when the library root is the storage root itself.
+    std::fs::create_dir_all(root.join("documents/koreader"))?;
+    std::fs::write(root.join("documents/koreader/book.epub"), b"app")?;
+    let nested_scan = library(&root);
+    assert_eq!(
+        nested_scan.index.books.iter().map(|b| b.path.as_path()).collect::<Vec<_>>(),
+        [root.join("documents/koreader/book.epub").as_path()]
+    );
     std::fs::remove_dir_all(root)?;
     Ok(())
 }

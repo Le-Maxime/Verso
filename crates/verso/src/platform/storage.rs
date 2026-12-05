@@ -86,7 +86,11 @@ fn device() -> DevicePaths {
 fn device() -> DevicePaths {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let storage = std::env::var_os("VERSO_STORAGE").map(PathBuf::from);
+    let storage = std::env::var_os("VERSO_STORAGE").map(|s| {
+        let p = PathBuf::from(s);
+        let abs = if p.is_relative() { std::env::current_dir().map_or(p.clone(), |cwd| cwd.join(&p)) } else { p };
+        crate::library::collections::normalize(&abs)
+    });
     let data_home = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.clone().unwrap_or_default().join(".local/share"));

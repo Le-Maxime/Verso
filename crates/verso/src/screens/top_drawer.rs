@@ -366,7 +366,7 @@ impl RotationPanel {
             let x = label.right() + t.mm(2.0);
             let selected = AutoRotate::ALL.iter().position(|&m| m == mode).unwrap_or(0);
             let labels = AutoRotate::ALL.map(AutoRotate::label);
-            let mut modes = Segmented::texts(&labels, selected);
+            let mut modes = Segmented::texts(&labels, selected).proportional();
             modes.place(Rect::new(x, y, area.right() - x, t.target));
             (modes, label)
         });
@@ -895,7 +895,7 @@ impl TopDrawer {
     pub fn auto_rotate_choice(&self, mode: AutoRotate) -> Option<Rect> {
         let i = AutoRotate::ALL.iter().position(|&m| m == mode)?;
         let (modes, _) = self.rotation.auto.as_ref().filter(|_| self.rotation_open)?;
-        modes.rect().columns(AutoRotate::ALL.len(), 0).get(i).copied()
+        modes.segments().get(i).copied()
     }
 
     /// The visible panel.

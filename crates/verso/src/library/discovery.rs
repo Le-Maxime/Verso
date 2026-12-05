@@ -9,6 +9,7 @@
 //! lying loose in the storage root ([`loose_books`]), which no top-level
 //! folder holds. Text files count only when the library would list them
 //! ([`TextFiles`]), which stats them.
+use super::collections::normalize;
 use super::format::{BookFormat, TextFiles};
 use crate::annotations::lua;
 use crate::platform::Waker;
@@ -82,19 +83,24 @@ pub fn koreader_home(settings: &Path, cancelled: &dyn Fn() -> bool) -> Option<Pa
     }
 }
 
-/// Without a trailing slash or `.` parts, so `/mnt/us/books/` matches.
-fn normalize(path: &Path) -> PathBuf {
-    path.components().collect()
-}
-
-/// Whether the library would list this directory entry, a file.
-fn listed(entry: &std::fs::DirEntry, text_files: &TextFiles) -> bool {
-    BookFormat::listed(Path::new(&entry.file_name()), text_files, || entry.metadata().ok().map(|m| m.len()))
-}
-
-/// Supported books in `dir` and below, at most `cap`.
-pub fn count_books(dir: &Path, cap: usize, text_files: &TextFiles, cancelled: &dyn Fn() -> bool) -> usize {
-    fn walk(dir: &Path, cap: usize, text_files: &TextFiles, count: &mut usize, cancelled: &dyn Fn() -> bool) {
+/// Supported books in `dir` and below, at most `cap`. When `storage_root`
+/// is true, skips the storage root's own app folders at depth 0, matching
+/// the library scanner.
+pub fn count_books(
+    dir: &Path,
+    storage_root: bool,
+    cap: usize,
+    text_files: &TextFiles,
+    cancelled: &dyn Fn() -> bool,
+) -> usize {
+    fn walk(
+        dir: &Path,
+        storage_root: bool,
+        cap: usize,
+        text_files: &TextFiles,
+        count: &mut usize,
+        cancelled: &dyn Fn() -> bool,
+    ) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         for entry in entries.filter_map(Result::ok) {
             if *count >= cap || cancelled() {
@@ -108,14 +114,16 @@ pub fn count_books(dir: &Path, cap: usize, text_files: &TextFiles, cancelled: &d
             // The entry's own type: symlinks are neither.
             let Ok(kind) = entry.file_type() else { continue };
             if kind.is_dir() && !name.ends_with(".sdr") {
-                walk(&entry.path(), cap, text_files, count, cancelled);
+                if !(storage_root && is_app_folder(&name)) {
+                    walk(&entry.path(), false, cap, text_files, count, cancelled);
+                }
             } else if kind.is_file() && listed(&entry, text_files) {
                 *count += 1;
             }
         }
     }
     let mut count = 0;
-    walk(dir, cap, text_files, &mut count, cancelled);
+    walk(dir, storage_root, cap, text_files, &mut count, cancelled);
     count
 }
 
@@ -132,6 +140,11 @@ pub fn loose_books(root: &Path, cap: usize, text_files: &TextFiles) -> usize {
         })
         .take(cap)
         .count()
+}
+
+/// Whether the library would list this directory entry, a file.
+fn listed(entry: &std::fs::DirEntry, text_files: &TextFiles) -> bool {
+    BookFormat::listed(Path::new(&entry.file_name()), text_files, || entry.metadata().ok().map(|m| m.len()))
 }
 
 /// The storage root's top-level folders worth walking, sorted by name.
@@ -155,6 +168,8 @@ fn top_level(root: &Path) -> Vec<PathBuf> {
 /// inside one already sent is left out; KOReader's home folder labels a
 /// listed folder it equals.
 pub fn discover(sources: &Sources, cancelled: &dyn Fn() -> bool, mut send: impl FnMut(Folder)) {
+    let storage_root = sources.root.as_deref().map(normalize);
+    let at_root = |path: &Path| storage_root.as_deref() == Some(path);
     let home = sources.koreader_settings.as_deref().and_then(|s| koreader_home(s, cancelled));
     let mut listed: Vec<PathBuf> = Vec::new();
     let mut list = |listed: &mut Vec<PathBuf>, path: PathBuf, books: usize, discovered: bool| {
@@ -166,7 +181,7 @@ pub fn discover(sources: &Sources, cancelled: &dyn Fn() -> bool, mut send: impl 
     for path in &sources.fixed {
         let path = normalize(path);
         if !inside(&listed, &path) {
-            let books = count_books(&path, COUNT_CAP, &sources.text_files, cancelled);
+            let books = count_books(&path, at_root(&path), COUNT_CAP, &sources.text_files, cancelled);
             list(&mut listed, path, books, false);
         }
     }
@@ -178,7 +193,7 @@ pub fn discover(sources: &Sources, cancelled: &dyn Fn() -> bool, mut send: impl 
             if inside(&listed, &path) {
                 continue;
             }
-            let books = count_books(&path, COUNT_CAP, &sources.text_files, cancelled);
+            let books = count_books(&path, false, COUNT_CAP, &sources.text_files, cancelled);
             if books > 0 {
                 list(&mut listed, path, books, true);
             }
@@ -187,7 +202,8 @@ pub fn discover(sources: &Sources, cancelled: &dyn Fn() -> bool, mut send: impl 
     if let Some(home) = &home
         && !inside(&listed, home)
     {
-        list(&mut listed, home.clone(), count_books(home, COUNT_CAP, &sources.text_files, cancelled), true);
+        let books = count_books(home, at_root(home), COUNT_CAP, &sources.text_files, cancelled);
+        list(&mut listed, home.clone(), books, true);
     }
 }
 
@@ -324,8 +340,13 @@ mod tests {
         let any = TextFiles { min_kb: 0, ..TextFiles::default() };
         assert_eq!(loose_books(root, COUNT_CAP, &off), 1);
         assert_eq!(loose_books(root, COUNT_CAP, &any), 3);
-        assert_eq!(count_books(&root.join("Books"), COUNT_CAP, &off, &|| false), 5);
-        assert_eq!(count_books(&root.join("Books"), COUNT_CAP, &any, &|| false), 7);
+        assert_eq!(count_books(&root.join("Books"), false, COUNT_CAP, &off, &|| false), 5);
+        assert_eq!(count_books(&root.join("Books"), false, COUNT_CAP, &any, &|| false), 7);
+        // Counting the storage root skips app folders at depth 0, not inside
+        // library folders (`documents/KOReader`).
+        epubs(&root.join("documents/KOReader"), 1)?;
+        epubs(&root.join("verso"), 2)?;
+        assert_eq!(count_books(root, true, COUNT_CAP, &off, &|| false), 8);
         // VERSO_BOOKS: the fixed folders only.
         let sources = Sources { root: None, ..sources };
         assert_eq!(found(&sources).len(), 2);
@@ -367,6 +388,13 @@ mod tests {
         let all = found(&sources(vec![root.join("Books")], outside.path())?);
         assert_eq!(all.len(), 3);
         assert_eq!((all[2].1, all[2].2, all[2].3), (1, true, true));
+        // KOReader's home set to the storage root skips app folders at root
+        // (such as koreader/help) while counting nested ones (documents/KOReader).
+        epubs(&root.join("koreader/help"), 2)?;
+        epubs(&root.join("Other/KOReader"), 1)?;
+        let root_home = found(&sources(vec![], root)?);
+        let root_entry = root_home.iter().find(|f| f.0.is_empty()).expect("storage root listed");
+        assert_eq!(*root_entry, (String::new(), 4, true, true));
         Ok(())
     }
 
@@ -375,8 +403,8 @@ mod tests {
         let dir = tempfile::tempdir()?;
         epubs(&dir.path().join("a"), 4)?;
         epubs(&dir.path().join("b"), 4)?;
-        assert_eq!(count_books(dir.path(), 5, &TextFiles::default(), &|| false), 5);
-        assert_eq!(count_books(dir.path(), 100, &TextFiles::default(), &|| false), 8);
+        assert_eq!(count_books(dir.path(), false, 5, &TextFiles::default(), &|| false), 5);
+        assert_eq!(count_books(dir.path(), false, 100, &TextFiles::default(), &|| false), 8);
         Ok(())
     }
 }

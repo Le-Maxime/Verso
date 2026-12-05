@@ -92,17 +92,23 @@ fn segment(option: &Opt) -> Segment {
 /// placed; None for a custom or note row.
 fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme) -> Option<Widget> {
     Some(match (&row.kind, widget) {
-        (Kind::Choice { options, selected }, widget) => {
+        (Kind::Choice { options, selected, proportional }, widget) => {
             let shows = |item: &Segment, o: &Opt| match (item, o.face) {
                 (Segment::Text(text), Face::Text) => text == o.name,
                 (Segment::Swatch(tint), Face::Swatch(face)) => *tint == face,
                 _ => false,
             };
-            let same =
-                |s: &Segmented| s.items.len() == options.len() && s.items.iter().zip(options).all(|(i, o)| shows(i, o));
+            let same = |s: &Segmented| {
+                s.is_proportional() == *proportional
+                    && s.items.len() == options.len()
+                    && s.items.iter().zip(options).all(|(i, o)| shows(i, o))
+            };
             let mut s = match widget {
                 Some(Widget::Choice(s)) if same(&s) => s,
-                _ => Segmented::new(options.iter().map(segment).collect(), 0),
+                _ => {
+                    let s = Segmented::new(options.iter().map(segment).collect(), 0);
+                    if *proportional { s.proportional() } else { s }
+                }
             };
             s.selected = selected.unwrap_or(options.len());
             s.disabled = if row.enabled { Vec::new() } else { (0..options.len()).collect() };
@@ -440,11 +446,16 @@ pub(super) mod tests {
                     }
                     targets.push(target);
                 }
-                if let Kind::Choice { options, .. } = &row.kind {
-                    let seg = Rect { w: placed.control.w / options.len() as i32, ..placed.control };
-                    let texts = options.iter().filter(|o| matches!(o.face, Face::Text)).map(|o| o.name);
-                    for option in texts.filter(|o| !Segmented::label_fits(t, &mut text, o, seg)) {
-                        fail(format!("{}'s option {option:?} doesn't fit {}x{} px", row.id, seg.w, seg.h));
+                if let Kind::Choice { options, proportional, .. } = &row.kind {
+                    let mut s = Segmented::new(options.iter().map(segment).collect(), 0);
+                    if *proportional {
+                        s = s.proportional();
+                    }
+                    s.place(placed.control);
+                    for (option, seg) in options.iter().zip(s.segments()) {
+                        if matches!(option.face, Face::Text) && !Segmented::label_fits(t, &mut text, option.name, seg) {
+                            fail(format!("{}'s option {:?} doesn't fit {}x{} px", row.id, option.name, seg.w, seg.h));
+                        }
                     }
                 }
                 if let Some(note) = &row.note {

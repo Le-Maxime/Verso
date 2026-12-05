@@ -469,7 +469,7 @@ fn run() -> Result<i32> {
     let mut watch = frame_watch::FrameWatch::new(platform::SHARED_SCREEN);
     let mut shown_screen = "";
 
-    loop {
+    'main: loop {
         if let Some(light) = app.light_request()
             && let Err(e) = platform.set_frontlight(light)
         {
@@ -480,8 +480,10 @@ fn run() -> Result<i32> {
             platform.set_dark_refresh(dark);
         }
         if let Some(on) = app.auto_rotate_request() {
-            log::info!("auto-rotate {}", if on { "on" } else { "off" });
             platform.set_auto_rotate(on);
+            if on {
+                app.seed_held(platform.held_orientation());
+            }
         }
         let frame_started = Instant::now();
         let updates = app.frame();
@@ -695,8 +697,8 @@ fn run() -> Result<i32> {
                         0
                     };
                     log::info!("passcode: the Kindle asks for its PIN; leaving for its dialog (exit code {code})");
-                    app.exit_with(code);
-                    break;
+                    app.on_passcode_exit(code);
+                    break 'main;
                 }
                 Some(Event::PowerChanged) => {
                     app.set_battery(platform.battery());

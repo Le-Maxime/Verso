@@ -491,7 +491,7 @@ mod tests {
             }
         }
         let rows = [
-            Kind::Choice { options: vec![], selected: None },
+            Kind::Choice { options: vec![], selected: None, proportional: false },
             Kind::Switch { on: false },
             Kind::Button { kind: crate::ui::widgets::ButtonKind::Primary },
             Kind::Link { value: None, sub: None },

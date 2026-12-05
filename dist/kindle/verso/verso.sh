@@ -365,9 +365,9 @@ restore() {
 # Each flag is set *before* acting, so an interruption can't skip its undo.
 stop_drawing() {
     AWESOME_STOPPED=yes
-    killall -STOP awesome 2>/dev/null  # window manager: stops the UI drawing over us
+    killall -STOP awesome 2>/dev/null || true  # window manager: stops the UI drawing over us
     STATUS_STOPPED=yes
-    killall -STOP JunoStatusBarDriver 2>/dev/null  # the clock has its own process on PW6
+    killall -STOP JunoStatusBarDriver 2>/dev/null || true  # the clock has its own process on PW6
 }
 
 # Undoes Verso's framebuffer changes and lets the Kindle UI draw again.
@@ -849,8 +849,8 @@ run_verso() {
 # outOfScreenSaver only once it's entered, so Verso left (EXIT_PASSCODE).
 # Lets the Kindle UI draw until the Kindle is unlocked, however long that
 # takes (it sleeps and asks again as it does without Verso), then pauses it
-# again. Not the whole restore: the screen keeps Verso's sleep picture under
-# the dialog, and Home isn't started.
+# again. Not the whole restore: Home isn't started and the saved screen isn't
+# put back.
 unlock_with_kindle_ui() {
     log "passcode: showing the Kindle's PIN dialog"
     # Listening before the dialog can show, so the unlock can't be missed.
@@ -862,8 +862,10 @@ unlock_with_kindle_ui() {
     PILLOW_DISABLED=no
     wait "${WATCHER}"
     unlocked=$?
+    w="${WATCHER}"
     WATCHER=""
     if [ "${unlocked}" != 0 ]; then
+        kill "${w}" 2>/dev/null || true
         log "passcode: lost track of the unlock (code ${unlocked}); leaving the Kindle UI on"
         return 1
     fi
@@ -871,6 +873,7 @@ unlock_with_kindle_ui() {
     PILLOW_DISABLED=yes
     lipc-set-prop com.lab126.pillow disableEnablePillow disable
     stop_drawing
+    return 0
 }
 
 # Says if the session before this one had no end, and whether the Kindle has
