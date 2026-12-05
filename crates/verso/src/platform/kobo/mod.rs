@@ -10,8 +10,18 @@
 //! the NTX device's page buttons and gyro. `poll` waits on those and the
 //! wake `eventfd`. The gyro's turns go out as `Event::Turned` only while
 //! auto-rotate is on; the last one read is kept for `held_orientation` and
-//! for switching auto-rotate on. Sleep, the power button, battery, light and
-//! Wi-Fi come in later phases.
+//! for switching auto-rotate on.
+//!
+//! Sleep is Verso's own (`kobo_sleep.rs` for the rules, `suspend.rs` for
+//! the device): the power button and the cover from the same scan, and the
+//! idle timer with Nickel's timeouts from `Kobo eReader.conf`, read once at
+//! start. The machine runs inside `next_event`: `Event::Sleep` goes out,
+//! the next call after `prepare_sleep` finds the sleep screen on the panel,
+//! and the suspend itself blocks in `next_event` until the device wakes.
+//! Touches and page buttons are dropped while asleep. Battery, light and
+//! Wi-Fi come in later parts of the plan.
+
+mod suspend;
 
 use std::collections::VecDeque;
 use std::os::fd::AsRawFd;
@@ -25,7 +35,8 @@ pub use super::eink::display::{restore_fb_bpp, restore_fb_rotate};
 use super::eink::event_loop::{
     drain_wake, fd_waker, install_signal_handlers, new_wake_fd, poll_fds, take_quit, wait_ms,
 };
-use super::eink::input::{self, KeySource, TouchInput};
+use super::eink::input::{self, KeySource, SystemKey, TouchInput};
+use super::kobo_sleep::{Action, Sleeper, Timeouts};
 use super::remote::Gate;
 use super::touch::Mapping;
 use super::waveform::{Column, GRAYSCALE_8BIT_INVERTED};
@@ -50,6 +61,19 @@ pub struct Kobo {
     gate: Gate,
     auto_rotate: bool,
     queue: VecDeque<Event>,
+    /// Input read while asleep, dropped.
+    asleep_input: VecDeque<Event>,
+    sleeper: Sleeper,
+    mtk: bool,
+    /// `prepare_sleep` was called: the sleep screen is on the panel by the
+    /// next `next_event`.
+    sleep_screen: bool,
+    /// `state-extended` is 1.
+    extended: bool,
+    /// When the power-off alarm rings (RTC seconds), while it is set.
+    alarm: Option<i64>,
+    /// `awake::postponed` when last seen.
+    postponed: u32,
 }
 
 pub fn open() -> Result<Box<dyn Platform>> {
@@ -140,6 +164,8 @@ impl Kobo {
         };
         let (touch, keys) = input::open_kobo(mapping, profile.map(|p| p.touch), profile.and_then(|p| p.gyro))?;
         log::debug!("startup stage: kobo open input_us={}", t0.elapsed().as_micros());
+        let mtk = display.session.is_mtk;
+        let timeouts = nickel_timeouts();
         Ok(Self {
             info,
             model,
@@ -151,7 +177,184 @@ impl Kobo {
             gate: Gate::default(),
             auto_rotate: false,
             queue: VecDeque::new(),
+            asleep_input: VecDeque::new(),
+            sleeper: Sleeper::new(timeouts, mtk, Instant::now()),
+            mtk,
+            sleep_screen: false,
+            extended: false,
+            alarm: None,
+            postponed: super::awake::postponed(),
         })
+    }
+
+    /// Does what the sleep machine asks, and what that leads to.
+    fn act(&mut self, mut action: Option<Action>) {
+        while let Some(a) = action.take() {
+            log::debug!("sleep: {a:?} in {:?}", self.sleeper.state());
+            let now = Instant::now();
+            action = match a {
+                Action::Sleep => {
+                    log::info!("going to sleep");
+                    self.queue.push_back(Event::Sleep);
+                    None
+                }
+                Action::Wake => {
+                    self.set_extended(false);
+                    self.queue.push_back(Event::Wake);
+                    None
+                }
+                Action::Prepare { first } => {
+                    if first {
+                        self.start_sleep();
+                    }
+                    self.set_extended(true);
+                    self.sleeper.prepared(self.extended, now);
+                    None
+                }
+                Action::Suspend => {
+                    let result = self.suspend();
+                    self.sleeper.suspended(result, Instant::now())
+                }
+                Action::ReadPlugged => {
+                    let plugged = suspend::plugged();
+                    if plugged {
+                        log::info!("plugged in: not suspending on MediaTek");
+                    }
+                    self.sleeper.plugged(plugged, now)
+                }
+                Action::PowerOff => {
+                    self.power_off();
+                    None
+                }
+            };
+        }
+    }
+
+    /// The first suspend of a sleep: the power-off alarm, and no key repeat
+    /// from a closed cover.
+    fn start_sleep(&mut self) {
+        // TODO(kobo-support Phase 6, part 3): ramp the light down here.
+        if let Some(after) = self.sleeper.timeouts().power_off {
+            self.alarm = suspend::set_alarm(after).inspect_err(|e| log::warn!("setting the power-off alarm: {e}")).ok();
+        }
+        for source in self.keys.iter_mut().filter(|s| s.has_cover()) {
+            source.set_repeat(false);
+        }
+    }
+
+    fn set_extended(&mut self, on: bool) {
+        if self.extended == on {
+            return;
+        }
+        match suspend::state_extended(on) {
+            Ok(()) => self.extended = on,
+            Err(e) => log::warn!("writing {} to state-extended: {e}", u8::from(on)),
+        }
+    }
+
+    /// Suspends until the device wakes: `Ok` with whether the power-off
+    /// alarm woke it, `Err` when the kernel refused.
+    fn suspend(&mut self) -> Result<bool, ()> {
+        log::info!("suspending");
+        let result = suspend::suspend();
+        self.extended = false;
+        match result {
+            Ok(()) => {
+                suspend::after_resume();
+                let alarm = self.alarm.is_some_and(suspend::alarm_due);
+                log::info!("resumed{}", if alarm { " by the power-off alarm" } else { "" });
+                Ok(alarm)
+            }
+            Err(e) => {
+                log::info!("suspend refused: {e}");
+                if let Err(e) = suspend::state_extended(false) {
+                    log::warn!("writing 0 to state-extended: {e}");
+                }
+                Err(())
+            }
+        }
+    }
+
+    fn cancel_alarm(&mut self) {
+        if self.alarm.take().is_some()
+            && let Err(e) = suspend::cancel_alarm()
+        {
+            log::warn!("cancelling the power-off alarm: {e}");
+        }
+    }
+
+    /// The sleep screen is the off screen, and the position writer was
+    /// flushed when it went up (`App::on_sleep`); Wi-Fi went off then too.
+    fn power_off(&mut self) {
+        log::info!("powering off");
+        self.cancel_alarm();
+        // TODO(kobo-support Phase 6, part 3): the light off.
+        if let Err(e) = suspend::power_off(self.mtk) {
+            log::error!("powering off: {e}");
+            self.sleeper.power_off_failed();
+        }
+    }
+
+    /// Reads what the touchscreen and the key devices have. Touches and
+    /// page buttons reach the app only while awake; the power button and
+    /// the cover go to the sleep machine.
+    fn read_input(&mut self, pfds: &[libc::pollfd]) -> Result<()> {
+        let awake = self.sleeper.awake();
+        let before = self.queue.len();
+        let out = if awake { &mut self.queue } else { &mut self.asleep_input };
+        self.touch.read(out)?;
+        // Backwards, so dropping a device doesn't shift the ones left.
+        for i in (0..self.keys.len()).rev() {
+            if pfds[2 + i].revents == 0 {
+                continue;
+            }
+            let source = &mut self.keys[i];
+            if let Err(e) = source.read(self.display.orientation, &mut self.gate, out) {
+                log::warn!("{}: {e:#}; no longer read", source.label());
+                self.keys.remove(i);
+            }
+        }
+        self.asleep_input.clear();
+        let now = Instant::now();
+        if self.queue.len() > before {
+            self.sleeper.activity(now);
+        }
+        let system: Vec<_> = self.keys.iter_mut().flat_map(|s| s.system.drain(..)).collect();
+        for key in system {
+            let action = match key {
+                SystemKey::Power(down) => self.sleeper.power(down, now),
+                SystemKey::Cover(closed) => {
+                    log::info!("cover {}", if closed { "closed" } else { "opened" });
+                    self.sleeper.cover(closed, now)
+                }
+            };
+            self.act(action);
+        }
+        Ok(())
+    }
+}
+
+/// Nickel's sleep and power-off times; the defaults without its settings.
+fn nickel_timeouts() -> Timeouts {
+    let storage = super::storage::paths().storage.as_deref().unwrap_or(std::path::Path::new("/mnt/onboard"));
+    let conf = storage.join(".kobo/Kobo/Kobo eReader.conf");
+    match std::fs::read_to_string(&conf) {
+        Ok(text) => Timeouts::from_conf(&text),
+        Err(e) => {
+            log::info!("{}: {e}; sleep and power-off times are the defaults", conf.display());
+            Timeouts::default()
+        }
+    }
+}
+
+impl Drop for Kobo {
+    /// Quitting while asleep (a signal) leaves nothing set for Nickel.
+    fn drop(&mut self) {
+        self.cancel_alarm();
+        self.set_extended(false);
+        for source in &mut self.keys {
+            source.set_repeat(true);
+        }
     }
 }
 
@@ -197,7 +400,8 @@ impl Platform for Kobo {
                 self.display.dark_refresh(),
             ),
             format!("touch: {}", self.touch.summary()),
-            format!("page buttons and gyro: {}", if keys.is_empty() { "none".into() } else { keys.join("; ") }),
+            format!("keys, gyro, power and cover: {}", if keys.is_empty() { "none".into() } else { keys.join("; ") }),
+            format!("sleep: {:?}", self.sleeper.timeouts()),
         ]
     }
 
@@ -226,6 +430,29 @@ impl Platform for Kobo {
         self.keys.iter().find_map(|source| source.held)
     }
 
+    fn prepare_sleep(&mut self) -> Result<()> {
+        self.sleep_screen = true;
+        self.queue.clear();
+        Ok(())
+    }
+
+    fn resume(&mut self) -> Result<()> {
+        self.cancel_alarm();
+        for source in &mut self.keys {
+            source.set_repeat(true);
+        }
+        // Touches made while asleep are dropped.
+        self.touch.resync()?;
+        self.queue.clear();
+        Ok(())
+    }
+
+    /// The drawer's Sleep tile: the same as the power button.
+    fn request_sleep(&mut self) {
+        let action = self.sleeper.sleep_tile();
+        self.act(action);
+    }
+
     fn set_dark_refresh(&mut self, dark: super::DarkRefresh) {
         self.display.set_dark_refresh(dark);
     }
@@ -236,13 +463,29 @@ impl Platform for Kobo {
             if take_quit() {
                 return Ok(Some(Event::Quit));
             }
+            if std::mem::take(&mut self.sleep_screen) && self.sleeper.drawing() {
+                let action = self.sleeper.screen_shown(Instant::now());
+                self.act(action);
+            }
             if let Some(e) = self.queue.pop_front() {
                 return Ok(Some(e));
+            }
+            let kept_awake = super::awake::kept_awake().unwrap_or(false);
+            let postponed = super::awake::postponed();
+            if std::mem::replace(&mut self.postponed, postponed) != postponed {
+                self.sleeper.activity(Instant::now());
+            }
+            let sleep_due = self.sleeper.deadline(kept_awake);
+            if sleep_due.is_some_and(|d| Instant::now() >= d) {
+                let action = self.sleeper.tick(Instant::now(), kept_awake);
+                self.act(action);
+                continue;
             }
             let wake = self.wake_fd.as_raw_fd();
             let mut fds: Vec<_> =
                 [self.touch.fd(), wake].into_iter().chain(self.keys.iter().map(KeySource::fd)).collect();
-            let Some((rc, pfds)) = poll_fds(&mut fds, wait_ms(deadline))? else {
+            let wait = [deadline, sleep_due].into_iter().flatten().min();
+            let Some((rc, pfds)) = poll_fds(&mut fds, wait_ms(wait))? else {
                 continue; // a signal; QUIT is checked at the top
             };
             if rc > 0 {
@@ -253,18 +496,7 @@ impl Platform for Kobo {
                 if pfds[0].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
                     bail!("the touchscreen stopped working (poll flags {:#x})", pfds[0].revents);
                 }
-                self.touch.read(&mut self.queue)?;
-                // Backwards, so dropping a device doesn't shift the ones left.
-                for i in (0..self.keys.len()).rev() {
-                    if pfds[2 + i].revents == 0 {
-                        continue;
-                    }
-                    let source = &mut self.keys[i];
-                    if let Err(e) = source.read(self.display.orientation, &mut self.gate, &mut self.queue) {
-                        log::warn!("{}: {e:#}; no longer read", source.label());
-                        self.keys.remove(i);
-                    }
-                }
+                self.read_input(&pfds)?;
             }
             if self.queue.is_empty() && deadline.is_some_and(|d| Instant::now() >= d) {
                 return Ok(None);

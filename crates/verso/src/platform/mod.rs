@@ -40,6 +40,9 @@ mod kobo;
 #[cfg(any(feature = "kobo", test))]
 #[cfg_attr(not(feature = "kobo"), allow(dead_code))]
 mod kobo_profiles;
+#[cfg(any(feature = "kobo", test))]
+#[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+mod kobo_sleep;
 #[cfg(feature = "kindle")]
 pub mod mdns;
 #[cfg_attr(not(feature = "kindle"), allow(dead_code))]

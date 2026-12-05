@@ -6,7 +6,8 @@
 //! Page-turn buttons (Oasis, Kobo) and remotes are separate key devices
 //! (`KeySource`), read alongside. On a Kobo the device with the buttons also
 //! carries the gyro's reports, which become `Event::Turned` while
-//! auto-rotate is on. Remotes come and go: `watch` follows `/dev/input`
+//! auto-rotate is on, and the power button and the sleep cover, which go
+//! to the Kobo's sleep machine. Remotes come and go: `watch` follows `/dev/input`
 //! with inotify. Their rules are in `platform/remote.rs`.
 
 use std::collections::{HashMap, VecDeque};
@@ -21,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-use crate::platform::input_scan::{self, Caps, KEY_BYTES, KEY_POWER, KeyBits, MSC_RAW, RotationMap};
+use crate::platform::input_scan::{self, Caps, KEY_BYTES, KEY_F1, KEY_H, KEY_POWER, KeyBits, MSC_RAW, RotationMap};
 use crate::platform::remote::{self, Gate, Kind};
 use crate::platform::touch::{
     ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_SLOT, BTN_TOUCH, Decoder, MAX_SLOTS, Mapping, Protocol,
@@ -84,6 +85,10 @@ const fn eviocgabs(axis: u16) -> u32 {
 }
 const EVIOCGKEY: u32 = ioc(IOC_READ, 0x18, KEY_BYTES as u32);
 const EVIOCGRAB: u32 = ioc(IOC_WRITE, 0x90, size_of::<libc::c_int>() as u32);
+#[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+const EVIOCGREP: u32 = ioc(IOC_READ, 0x03, size_of::<[libc::c_uint; 2]>() as u32);
+#[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+const EVIOCSREP: u32 = ioc(IOC_WRITE, 0x03, size_of::<[libc::c_uint; 2]>() as u32);
 
 pub struct TouchInput {
     file: File,
@@ -219,6 +224,14 @@ pub struct KeySource {
     pub rotate: bool,
     /// The way the gyro last said the device is held.
     pub held: Option<Orientation>,
+    /// A Kobo's power button and sleep cover on this device: their presses
+    /// go to `system` for the sleep machine (`kobo_sleep.rs`).
+    power: bool,
+    cover: bool,
+    pub system: VecDeque<SystemKey>,
+    /// The key repeat (delay, period) while it is switched off for sleep.
+    #[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+    saved_repeat: Option<[libc::c_uint; 2]>,
     counts: Counts,
     buf: Vec<InputEvent>,
 }
@@ -238,6 +251,13 @@ pub enum Remote {
     Found(KeySource),
     /// Asked for on the local port.
     Page(KeyAction),
+}
+
+/// A Kobo's power button (`true`: down) or sleep cover (`true`: closed).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemKey {
+    Power(bool),
+    Cover(bool),
 }
 
 /// The `Gate`'s id for the local port; devices count up from 1.
@@ -296,8 +316,8 @@ pub fn open(map: Mapping, layout: Option<PageButtons>) -> Result<(TouchInput, Op
 /// Scans every `/dev/input/event*` on a Kobo, logging what each device is
 /// for (`input_scan`). Opens the touchscreen, read by the model's
 /// `protocol` (`None`: by its slots), and the devices with page buttons or,
-/// when the model has a `gyro`, its reports. The power button and the cover
-/// are found but not read yet (Phase 6 of the kobo-support plan).
+/// when the model has a `gyro`, its reports, and the power button and the
+/// sleep cover.
 #[cfg(feature = "kobo")]
 pub fn open_kobo(
     map: Mapping,
@@ -323,7 +343,7 @@ pub fn open_kobo(
                 let map = map.take().expect("touch opened once");
                 touch = Some(TouchInput::from_file(file, &path, map, &caps, protocol)?);
             }
-        } else if roles.page_keys || (roles.rotation && gyro.is_some()) {
+        } else if roles.page_keys || (roles.rotation && gyro.is_some()) || roles.power || roles.cover {
             keys.push(KeySource::kobo(file, &path, &caps, roles, gyro));
         }
     }
@@ -481,12 +501,17 @@ impl KeySource {
             gyro: None,
             rotate: false,
             held: None,
+            power: false,
+            cover: false,
+            system: VecDeque::new(),
+            saved_repeat: None,
             counts: Counts::default(),
             buf: vec![InputEvent::default(); 16],
         })
     }
 
-    /// A Kobo's own device with page buttons or gyro reports.
+    /// A Kobo's own device with page buttons, gyro reports, the power button
+    /// or the sleep cover.
     #[cfg(feature = "kobo")]
     fn kobo(
         file: File,
@@ -508,6 +533,10 @@ impl KeySource {
             gyro: gyro.filter(|_| roles.rotation),
             rotate: false,
             held: None,
+            power: roles.power,
+            cover: roles.cover,
+            system: VecDeque::new(),
+            saved_repeat: None,
             counts: Counts::default(),
             buf: vec![InputEvent::default(); 16],
         }
@@ -570,7 +599,8 @@ impl KeySource {
     }
 
     /// Reads everything available (without blocking) and queues a key
-    /// event for each page-key press. Releases and auto-repeat are ignored.
+    /// event for each page-key press. Releases and auto-repeat are ignored,
+    /// except the power button's and the cover's, which go to `system`.
     pub fn read(&mut self, orientation: Orientation, gate: &mut Gate, out: &mut VecDeque<Event>) -> Result<()> {
         loop {
             let n = self.read_batch()?;
@@ -579,7 +609,12 @@ impl KeySource {
             }
             for i in 0..n {
                 let ev = self.buf[i];
-                if ev.kind == EV_KEY && ev.value == 1 {
+                if ev.kind == EV_KEY
+                    && ev.value != 2
+                    && let Some(key) = self.system_key(ev.code, ev.value == 1)
+                {
+                    self.system.push_back(key);
+                } else if ev.kind == EV_KEY && ev.value == 1 {
                     self.press(ev.code, orientation, gate, out);
                 } else if ev.kind == EV_MSC && ev.code == MSC_RAW {
                     self.gyro_report(ev.value, out);
@@ -617,6 +652,52 @@ impl KeySource {
             KeyAction::PagePrev => self.counts.back += 1,
         }
         out.push_back(Event::Key { action, button: self.kind == Kind::Buttons });
+    }
+
+    fn system_key(&self, code: u16, down: bool) -> Option<SystemKey> {
+        match code {
+            KEY_POWER if self.power => Some(SystemKey::Power(down)),
+            // A press is the cover closing (KOReader's `SleepCoverClosed`).
+            KEY_F1 | KEY_H if self.cover => Some(SystemKey::Cover(down)),
+            _ => None,
+        }
+    }
+
+    /// Whether this device has the sleep cover.
+    #[cfg(feature = "kobo")]
+    pub fn has_cover(&self) -> bool {
+        self.cover
+    }
+
+    /// Switches the key repeat off for sleep and back on: a closed cover is
+    /// a held key, which would otherwise repeat for as long as it stays
+    /// closed (KOReader does the same).
+    #[cfg(feature = "kobo")]
+    pub fn set_repeat(&mut self, on: bool) {
+        let fd = self.fd();
+        if on {
+            let Some(saved) = self.saved_repeat.take() else { return };
+            // SAFETY: EVIOCSREP reads two unsigned ints, the size in the request.
+            if unsafe { libc::ioctl(fd, EVIOCSREP as _, saved.as_ptr()) } < 0 {
+                log::warn!("{}: can't restore key repeat: {}", self.path, std::io::Error::last_os_error());
+            }
+            return;
+        }
+        if self.saved_repeat.is_some() {
+            return;
+        }
+        let mut saved: [libc::c_uint; 2] = [0; 2];
+        let off: [libc::c_uint; 2] = [0; 2];
+        // SAFETY: both requests carry two unsigned ints, the size encoded in them.
+        let ok = unsafe {
+            libc::ioctl(fd, EVIOCGREP as _, saved.as_mut_ptr()) >= 0
+                && libc::ioctl(fd, EVIOCSREP as _, off.as_ptr()) >= 0
+        };
+        if ok {
+            self.saved_repeat = Some(saved);
+        } else {
+            log::debug!("{}: can't switch key repeat off: {}", self.path, std::io::Error::last_os_error());
+        }
     }
 
     /// A Kobo gyro's report: the way the device is held now, sent on while

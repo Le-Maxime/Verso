@@ -11,6 +11,10 @@
 //! Called more often than the shortest timeout, it keeps the Kindle awake
 //! while the power button and a sleep cover still work, and nothing is left
 //! to undo if Verso dies. Wi-Fi transfer uses it.
+//!
+//! A Kobo has no powerd: Verso's own idle timer (`kobo_sleep.rs`) stops
+//! while kept awake and starts over when `postpone_sleep` is called; the
+//! power button and the cover still work.
 use anyhow::Result;
 
 /// Whether the device is currently kept awake.
@@ -26,6 +30,13 @@ pub fn keep_awake(on: bool) -> Result<()> {
 /// has no such property then) and doesn't wake it.
 pub fn postpone_sleep() -> Result<()> {
     imp::postpone()
+}
+
+/// How many times `postpone_sleep` was called: the Kobo's idle timer starts
+/// over when this changes.
+#[cfg(feature = "kobo")]
+pub fn postponed() -> u32 {
+    imp::postponed()
 }
 
 #[cfg(feature = "kindle")]
@@ -67,11 +78,15 @@ mod imp {
     }
 }
 
-/// The simulator has no idle sleep; the state is only remembered.
+/// Verso runs the Kobo's idle timer itself (`kobo_sleep.rs`), which reads
+/// this state and counts the postponements. The simulator has no idle
+/// sleep; the state is only remembered.
 #[cfg(not(feature = "kindle"))]
 mod imp {
     use anyhow::Result;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    static POSTPONED: AtomicU32 = AtomicU32::new(0);
 
     #[cfg(not(test))]
     static AWAKE: AtomicBool = AtomicBool::new(false);
@@ -101,6 +116,12 @@ mod imp {
     }
 
     pub fn postpone() -> Result<()> {
+        POSTPONED.fetch_add(1, Ordering::Relaxed);
         Ok(())
+    }
+
+    #[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+    pub fn postponed() -> u32 {
+        POSTPONED.load(Ordering::Relaxed)
     }
 }
