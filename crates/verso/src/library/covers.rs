@@ -1,7 +1,7 @@
 //! Fixed-size cover cache (8-bit grayscale in `Gray8`, 24-bit RGB in `Color32`).
 //! All source decoding happens on the library thread.
 use super::format::BookFormat;
-use super::{Book, Cover, LibraryIndex, Stamp, epub};
+use super::{Book, Cover, LibraryIndex, Stamp, epub, fb2};
 use crate::geom::Rect;
 use crate::gfx::{Canvas, ColorMode, luma};
 use crate::store::{Store, atomic_bytes};
@@ -581,8 +581,9 @@ pub fn sleep_cover(book: &Book, width: u32, height: u32, background: u8, color: 
             let cover_path = crate::markdown::resolve_cover_path(&book.path, cover)?;
             Some(read_bounded_image(&cover_path, epub::IMAGE_LIMIT)?)
         }
+        Some(BookFormat::Fb2) => Some(fb2::cover(&book.path, cover, epub::IMAGE_LIMIT)?),
         Some(BookFormat::Pdf | BookFormat::Comic) => None,
-        Some(BookFormat::Fb2 | BookFormat::Text) | None => anyhow::bail!("unsupported book format"),
+        Some(BookFormat::Text) | None => anyhow::bail!("unsupported book format"),
     };
     let image = match bytes {
         // A PDF's or comic's page 1, drawn to fit.
@@ -1254,6 +1255,23 @@ mod tests {
             assert!(matches!(listed_generate(&symlink_book, &store, &[])?, Cover::Unavailable(_)));
         }
 
+        Ok(())
+    }
+
+    #[test]
+    fn fb2_covers_come_from_their_binary_or_fall_back() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let store = Store::at(root.join("state"));
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        std::fs::copy(fixtures.join("tale.fb2"), root.join("tale.fb2"))?;
+        let scanned = scan(root, &Default::default(), false, &|| false, |_| {}).unwrap().index;
+        let mut tale = scanned.books.into_iter().next().unwrap();
+        assert!(matches!(listed_generate(&tale, &store, &[])?, Cover::Ready(_)));
+        // A cover id with no binary (or one over the limit) gets the title card.
+        tale.metadata.cover = Some("missing.png".into());
+        tale.stamp.size += 1;
+        assert!(matches!(listed_generate(&tale, &store, &[])?, Cover::Unavailable(_)));
         Ok(())
     }
 

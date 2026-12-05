@@ -129,11 +129,17 @@ fn without_bisac(text: &str) -> String {
 /// `Some(name)` for a known FB2 code, `Some(None)` for an unknown one
 /// (lowercase words joined by `_`), `None` for other text.
 fn fb2(text: &str) -> Option<Option<&'static str>> {
-    if let Some((_, name)) = FB2.iter().find(|(code, _)| *code == text) {
+    if let Some(name) = fb2_name(text) {
         return Some(Some(name));
     }
     let code = text.contains('_') && text.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
     code.then_some(None)
+}
+
+/// The English genre name of an FB2 genre code (`sf_fantasy` → `Fantasy`);
+/// `None` for one [`FB2`] doesn't list.
+pub fn fb2_name(code: &str) -> Option<&'static str> {
+    FB2.iter().find(|(c, _)| *c == code).map(|(_, name)| *name)
 }
 
 fn alias(name: &str) -> Option<&'static str> {
@@ -171,7 +177,7 @@ fn cased(name: &str) -> String {
     out
 }
 
-/// Common FB2 genre codes. Codes not listed are dropped.
+/// The FB2 2.1 genre codes and common later ones. Codes not listed are dropped.
 const FB2: &[(&str, &str)] = &[
     ("sf", "Science Fiction"),
     ("sf_action", "Science Fiction"),
@@ -242,6 +248,50 @@ const FB2: &[(&str, &str)] = &[
     ("nonf_biography", "Biography"),
     ("nonf_publicism", "Essays"),
     ("home_cooking", "Cooking"),
+    ("love_erotica", "Erotica"),
+    ("adv_indian", "Adventure"),
+    ("child_education", "Children's"),
+    ("antique_russian", "Classics"),
+    ("antique_east", "Classics"),
+    ("sci_culture", "Culture"),
+    ("sci_juris", "Law"),
+    ("sci_linguistic", "Linguistics"),
+    ("sci_medicine", "Medicine"),
+    ("sci_phys", "Physics"),
+    ("sci_math", "Mathematics"),
+    ("sci_chem", "Chemistry"),
+    ("sci_biology", "Biology"),
+    ("sci_tech", "Technology"),
+    ("science", "Science"),
+    ("comp_www", "Computers"),
+    ("comp_programming", "Computers"),
+    ("comp_hard", "Computers"),
+    ("comp_soft", "Computers"),
+    ("comp_db", "Computers"),
+    ("comp_osnet", "Computers"),
+    ("computers", "Computers"),
+    ("ref_encyc", "Reference"),
+    ("ref_dict", "Reference"),
+    ("ref_ref", "Reference"),
+    ("ref_guide", "Reference"),
+    ("reference", "Reference"),
+    ("nonf_criticism", "Criticism"),
+    ("design", "Art & Design"),
+    ("religion", "Religion"),
+    ("religion_rel", "Religion"),
+    ("religion_esoterics", "Esotericism"),
+    ("religion_self", "Self-Help"),
+    ("humor_anecdote", "Humor"),
+    ("humor_verse", "Humor"),
+    ("home", "Home"),
+    ("home_pets", "Pets"),
+    ("home_crafts", "Crafts"),
+    ("home_entertain", "Games"),
+    ("home_health", "Health"),
+    ("home_garden", "Gardening"),
+    ("home_diy", "DIY"),
+    ("home_sport", "Sports"),
+    ("home_sex", "Relationships"),
 ];
 
 /// Synonyms, by folded text, and the name they become.

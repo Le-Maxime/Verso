@@ -1,6 +1,6 @@
 //! The library index is independent of the reading engine.
 //!
-//! `epub` and `markdown` parse metadata/covers without opening crengine,
+//! `epub`, `fb2` and `markdown` parse metadata/covers without opening crengine,
 //! `pdf` reads a PDF's through MuPDF, `comic` a comic's `ComicInfo.xml`;
 //! `worker` scans configured roots incrementally by `(size, mtime)`, generates
 //! cover and tile thumbnails (`covers`), builds the folder hierarchy
@@ -14,6 +14,7 @@ pub mod comic;
 pub mod covers;
 pub mod discovery;
 pub mod epub;
+pub mod fb2;
 pub mod files;
 pub mod format;
 pub mod genres;
@@ -126,8 +127,9 @@ pub fn read_metadata(path: &std::path::Path) -> anyhow::Result<Metadata> {
         Some(format::BookFormat::Markdown) => crate::markdown::read(path),
         Some(format::BookFormat::Pdf) => pdf::read(path),
         Some(format::BookFormat::Comic) => comic::read(path),
-        // Until their metadata readers land: the file name as the title.
-        Some(format::BookFormat::Fb2 | format::BookFormat::Text) => {
+        Some(format::BookFormat::Fb2) => fb2::read(path),
+        // Until its metadata reader lands: the file name as the title.
+        Some(format::BookFormat::Text) => {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             Ok(Metadata { title: format::split_name(&name).0.to_owned(), ..Metadata::default() })
         }
@@ -140,9 +142,8 @@ pub fn read_synopsis(path: &std::path::Path) -> anyhow::Result<Option<String>> {
     match format::BookFormat::from_path(path) {
         Some(format::BookFormat::Epub) => epub::synopsis(path),
         Some(format::BookFormat::Markdown) => crate::markdown::synopsis(path),
-        Some(
-            format::BookFormat::Pdf | format::BookFormat::Comic | format::BookFormat::Fb2 | format::BookFormat::Text,
-        ) => Ok(None),
+        Some(format::BookFormat::Fb2) => fb2::synopsis(path),
+        Some(format::BookFormat::Pdf | format::BookFormat::Comic | format::BookFormat::Text) => Ok(None),
         None => anyhow::bail!("Unsupported book format: {}", path.display()),
     }
 }
@@ -702,6 +703,8 @@ mod identity_tests {
         let prose_meta = read_metadata(&fixtures.join("prose.markdown"))?;
         assert_eq!(prose_meta.title, "Plain Prose Notes");
         assert_eq!(read_synopsis(&fixtures.join("prose.markdown"))?, None);
+        assert_eq!(read_metadata(&fixtures.join("tale.fb2"))?.title, "Сказка о мостах");
+        assert!(read_synopsis(&fixtures.join("tale.fbz"))?.is_some_and(|s| s.starts_with("Короткая")));
         assert!(read_metadata(&fixtures.join("markdown-cover.png")).is_err());
         assert!(read_synopsis(&fixtures.join("markdown-cover.png")).is_err());
         Ok(())

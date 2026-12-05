@@ -33,7 +33,10 @@ zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2
 tar = { version = "0.4.46", default-features = false }
 # Decode-only bzip2 for .tar.bz2 dictionaries.
 bzip2-rs = "0.1.2"
-quick-xml = { version = "0.41", features = ["escape-html"] }
+# `encoding` reads FB2s declared in windows-1251 and the like.
+quick-xml = { version = "0.41", features = ["escape-html", "encoding"] }
+# FB2 covers are base64 in the book.
+base64 = "0.23"
 flate2 = "1.1"
 qrcode = { version = "0.14", default-features = false }
 sha2 = "0.10"
