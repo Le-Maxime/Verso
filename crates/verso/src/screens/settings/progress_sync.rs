@@ -5,8 +5,6 @@
 //! stored: kosync takes its MD5 as the key, so only that is saved. Tests and
 //! syncs run on `verso-sync`; the page sends the job and picks up the answer
 //! in `on_background`. Reading the last result never starts the service.
-use md5::{Digest, Md5};
-
 use crate::clock::LocalDateTime;
 use crate::geom::Rect;
 use crate::platform::TextInput;
@@ -14,7 +12,7 @@ use crate::screens::{Action, EventCx};
 use crate::store::Settings;
 use crate::sync::kosync::is_plain_http;
 use crate::sync::service::{Job, Reply, Status};
-use crate::sync::{Mode, Preset, SyncError};
+use crate::sync::{Mode, Preset, SyncError, parse_address, password_key};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
@@ -56,24 +54,6 @@ pub(super) fn summary(s: &Settings) -> String {
     match sync.mode {
         Mode::Off => "Off".into(),
         mode => format!("{} · {}", MODE_NAMES[index(&MODES, &mode)], PRESET_NAMES[index(&PRESETS, &sync.preset)]),
-    }
-}
-
-/// The kosync key for a password: its MD5 in lowercase hex.
-fn password_key(password: &str) -> String {
-    Md5::digest(password.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// A typed address, trimmed; an empty one clears it.
-fn parse_address(typed: &str) -> Result<String, &'static str> {
-    let address = typed.trim();
-    let scheme = ["https://", "http://"]
-        .into_iter()
-        .find(|s| address.get(..s.len()).is_some_and(|start| start.eq_ignore_ascii_case(s)));
-    match scheme {
-        _ if address.is_empty() => Ok(String::new()),
-        Some(s) if address.len() > s.len() => Ok(address.to_owned()),
-        _ => Err("Start the address with https:// or http://"),
     }
 }
 

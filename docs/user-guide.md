@@ -707,6 +707,10 @@ when you exit to connect over USB, or after 10 minutes without activity.
   Deleting a library folder or a KOReader folder asks you to confirm twice.
 - **Translate:** pick the translation service, and paste or remove a DeepL key.
   The page isn't encrypted, so only do this on a network you trust.
+- **Sync:** paste the address, username and password of your progress sync
+  server. Verso keeps only a hash of the password, and the page never shows it
+  again. Turn sync on and choose the server on the Kindle, in **Settings →
+  Reading → Progress sync**. The same network warning applies.
 
 ---
 

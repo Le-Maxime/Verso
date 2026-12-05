@@ -197,6 +197,30 @@ pub enum Preset {
     Other,
 }
 
+/// The kosync key for a password: its MD5 in lowercase hex. The password
+/// itself is never stored.
+pub fn password_key(password: &str) -> String {
+    use md5::{Digest, Md5};
+    Md5::digest(password.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A typed or pasted server address, trimmed; an empty one clears it. It
+/// needs its scheme, and holds no spaces or control characters.
+pub fn parse_address(typed: &str) -> Result<String, &'static str> {
+    let address = typed.trim();
+    if address.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("An address can’t contain spaces");
+    }
+    let scheme = ["https://", "http://"]
+        .into_iter()
+        .find(|s| address.get(..s.len()).is_some_and(|start| start.eq_ignore_ascii_case(s)));
+    match scheme {
+        _ if address.is_empty() => Ok(String::new()),
+        Some(s) if address.len() > s.len() => Ok(address.to_owned()),
+        _ => Err("Start the address with https:// or http://"),
+    }
+}
+
 /// `settings.json` `progress_sync`. The password is never stored: kosync
 /// takes its MD5 as the key. Problem reports redact the address, username
 /// and key (`report.sh`).

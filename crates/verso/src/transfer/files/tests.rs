@@ -124,6 +124,7 @@ impl Env {
                 dictionaries: None,
                 files: Some(files),
                 translate: None,
+                progress_sync: None,
             },
         ));
         let server = Server::start("127.0.0.1:0".parse().unwrap(), api, Timeouts::default()).unwrap();
