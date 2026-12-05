@@ -35,6 +35,7 @@ mod kindle_profiles;
 #[cfg(feature = "kobo")]
 mod kobo;
 #[cfg(any(feature = "kobo", test))]
+#[cfg_attr(not(feature = "kobo"), allow(dead_code))]
 mod kobo_profiles;
 #[cfg(feature = "kindle")]
 pub mod mdns;
@@ -255,8 +256,8 @@ pub struct DeviceModel {
     pub page_animation: bool,
 }
 
-/// The device has a screen or input Verso can't drive yet. The Kindle
-/// backend has already said so on screen; Verso exits with
+/// The device has a screen or input Verso can't drive yet. The backend has
+/// already said so on screen; Verso exits with
 /// `EXIT_UNSUPPORTED` and the launcher saves a problem report.
 #[derive(Debug)]
 pub struct Unsupported(pub String);

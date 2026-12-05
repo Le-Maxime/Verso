@@ -696,14 +696,16 @@ impl Display {
 }
 
 /// Clears the screen and prints, centred, that Verso can't run on this
-/// Kindle and why. The launcher saves a problem report and keeps the message
-/// up for a few seconds before the Kindle's home screen comes back.
-fn print_refusal(fd: i32, reason: &str) {
+/// device and why. The launcher saves a problem report and keeps the message
+/// up for a few seconds before the device's home screen comes back.
+pub fn print_refusal(fd: i32, reason: &str) {
+    let device = crate::platform::device_name();
+    let reports = if cfg!(feature = "kobo") { ".adds/verso/reports" } else { "verso/reports" };
     let lines = [
-        "Verso can't run on this Kindle yet:",
-        reason,
-        "A problem report is saved in verso/reports.",
-        "The Kindle's home screen comes back in a moment.",
+        format!("Verso can't run on this {device} yet:"),
+        reason.to_owned(),
+        format!("A problem report is saved in {reports}."),
+        format!("The {device}'s home screen comes back in a moment."),
     ];
     // SAFETY: FFI calls with an open FBInk fd and a valid, zero-initialised
     // config; the strings outlive the calls.
