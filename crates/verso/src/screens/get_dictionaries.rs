@@ -726,5 +726,4 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
 }
 
 #[cfg(test)]
-#[path = "get_dictionaries_tests.rs"]
 mod tests;

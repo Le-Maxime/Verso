@@ -1346,5 +1346,4 @@ fn orientation_name(o: Orientation, short: bool) -> &'static str {
 }
 
 #[cfg(test)]
-#[path = "top_drawer_tests.rs"]
 pub(crate) mod tests;
