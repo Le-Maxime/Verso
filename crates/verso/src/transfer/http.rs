@@ -258,7 +258,7 @@ pub fn cancelled_error() -> io::Error {
 /// The server's stop flag, for a handler's long work away from the socket
 /// (unpacking, copying, deleting): stopping joins the handler threads, so
 /// Done waits for that work unless it gives up.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Stop(Arc<AtomicBool>);
 
 impl Stop {

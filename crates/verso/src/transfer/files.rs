@@ -1047,18 +1047,31 @@ impl Files {
 
 /// `fs::remove_dir_all` that gives up when the server stops: a large
 /// folder takes a while on the Kindle's storage, and Done waits for it.
-fn remove_tree(dir: &Path, stop: &Stop) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        stop.check()?;
-        let entry = entry?;
-        // Not followed: a link inside goes, not what it points to.
-        if entry.file_type()?.is_dir() {
-            remove_tree(&entry.path(), stop)?;
+/// Walks with its own stack, not recursion: connection threads have little
+/// stack, and folders can nest a thousand deep.
+fn remove_tree(root: &Path, stop: &Stop) -> io::Result<()> {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.last() {
+        let mut subdirs = Vec::new();
+        for entry in fs::read_dir(dir)? {
+            stop.check()?;
+            let entry = entry?;
+            // Not followed: a link inside goes, not what it points to.
+            if entry.file_type()?.is_dir() {
+                subdirs.push(entry.path());
+            } else {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        // Emptied: gone. Otherwise looked at again once its folders are.
+        if subdirs.is_empty() {
+            fs::remove_dir(dir)?;
+            stack.pop();
         } else {
-            fs::remove_file(entry.path())?;
+            stack.extend(subdirs);
         }
     }
-    fs::remove_dir(dir)
+    Ok(())
 }
 
 /// Renames `from` to `to`, a name that differs only in letter case.

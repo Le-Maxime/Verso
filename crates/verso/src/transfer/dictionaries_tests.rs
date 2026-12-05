@@ -674,9 +674,20 @@ fn unpacking_and_copying_give_up_when_the_server_stops() {
 fn archive_paths_are_cleaned_or_refused() {
     assert_eq!(validate_archive_path("./a/./b.ifo").ok(), Some(PathBuf::from("a/b.ifo")));
     let long = format!("d/{}.ifo", "x".repeat(252));
-    for bad in
-        ["../a", "a/../../b", "/etc/passwd", "C:/x", "a\\..\\b", "a\0b", "a\u{1}b", "d./a.ifo", "d/a.ifo ", &long]
-    {
+    let deep = format!("{}a.ifo", "d/".repeat(40));
+    for bad in [
+        "../a",
+        "a/../../b",
+        "/etc/passwd",
+        "C:/x",
+        "a\\..\\b",
+        "a\0b",
+        "a\u{1}b",
+        "d./a.ifo",
+        "d/a.ifo ",
+        &long,
+        &deep,
+    ] {
         assert!(validate_archive_path(bad).is_err(), "{bad}");
     }
     assert_eq!(safe_folder_name(" ..Ozhegov: Толковый*  словарь.. "), "Ozhegov_ Толковый_ словарь");

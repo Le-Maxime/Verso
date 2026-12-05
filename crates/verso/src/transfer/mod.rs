@@ -595,8 +595,11 @@ fn run(device: &Device, shared: &Shared, waker: &Waker, label: &str) {
     let fail = |failure: Failure| {
         let running = {
             let mut state = shared.lock();
-            state.phase = Phase::Failed(failure);
-            state.revision += 1;
+            // A stop meanwhile (sleep, Done) shows as that stop.
+            if !matches!(state.phase, Phase::Stopped(_)) {
+                state.phase = Phase::Failed(failure);
+                state.revision += 1;
+            }
             std::mem::take(&mut state.running)
         };
         running.release(device);

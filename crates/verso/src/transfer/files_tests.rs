@@ -1024,3 +1024,22 @@ fn downloading_a_fifo_returns_400_without_blocking() {
     let (status, _, _) = env.req("GET", "/api/files/download?path=documents/pipe.txt", b"");
     assert_eq!(status, 400);
 }
+
+#[test]
+fn deep_folders_delete_on_a_small_stack() {
+    // Connection threads have a small stack; a recursive walk ran out.
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path().join("top");
+    let bottom = (0..1000).fold(top.clone(), |path, _| path.join("a"));
+    fs::create_dir_all(&bottom).unwrap();
+    fs::write(bottom.join("f"), "x").unwrap();
+    let walk = top.clone();
+    let removed = std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(move || remove_tree(&walk, &Stop::default()))
+        .unwrap()
+        .join()
+        .unwrap();
+    removed.unwrap();
+    assert!(!top.exists());
+}

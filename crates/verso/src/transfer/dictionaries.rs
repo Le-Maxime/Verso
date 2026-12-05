@@ -30,6 +30,9 @@ const FREE_SPACE_CHECK_STEP: u64 = 1024 * 1024;
 /// And every this many archive entries.
 const FREE_SPACE_CHECK_ENTRIES: usize = 64;
 const MAX_FOLDER_BYTES: usize = 120;
+/// Folders deeper than any dictionary uses; copying a shared `res/` folder
+/// recurses per level on a connection thread's small stack.
+const MAX_ARCHIVE_DEPTH: usize = 32;
 
 const LOOSE_SUFFIXES: [&str; 8] = [".ifo", ".ifo.gz", ".idx", ".idx.gz", ".dict", ".dict.dz", ".syn", ".syn.dz"];
 const COMPANION_EXTS: [&str; 8] = ["ifo", "ifo.gz", "idx", "idx.gz", "dict", "dict.dz", "syn", "syn.dz"];
@@ -1006,6 +1009,9 @@ pub(crate) fn validate_archive_path(raw: &str) -> Result<PathBuf, Response> {
                 return Err(err(400, "Archive contains an absolute path, which isn't allowed."));
             }
         }
+    }
+    if clean.components().count() > MAX_ARCHIVE_DEPTH {
+        return Err(err(400, "Archive has folders nested too deeply."));
     }
     Ok(normalize_suffix(clean))
 }
