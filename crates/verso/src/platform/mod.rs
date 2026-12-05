@@ -25,6 +25,9 @@ mod flash;
 mod framebuffer;
 #[cfg(feature = "desktop")]
 mod headless;
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
+mod input_scan;
 #[cfg(feature = "desktop")]
 mod kaleido;
 #[cfg(feature = "kindle")]
@@ -357,15 +360,16 @@ pub enum KeyAction {
     PagePrev,
 }
 
-/// How a model's page-turn buttons use the Kindle's page keys.
+/// How a model's page-turn buttons use the page keys.
 #[cfg(any(feature = "kindle", feature = "kobo", test))]
 #[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageButtons {
     /// As FBInk's input scan names them: `KEY_PAGEUP` and `KEY_F23` go back,
-    /// `KEY_PAGEDOWN` and `KEY_YEN` forward. "Back" is the upper one, which a
-    /// quarter turn clockwise (`Landscape`) moves to the right, where forward
-    /// belongs, so the two swap.
+    /// `KEY_PAGEDOWN`, `KEY_YEN` and `KEY_F24` (Kobo) forward. "Back" is
+    /// the upper one, which a quarter turn clockwise (`Landscape`) moves to
+    /// the right, where forward belongs, so the two swap. On the Forma and
+    /// the Libras the buttons are on the right edge, `KEY_F23` the upper one.
     Named,
     /// The Oasis: the top button sends `KEY_PAGEUP` but goes forward, as in
     /// Amazon's reader and KOReader. `Landscape` moves it to the right of the
@@ -384,9 +388,10 @@ impl KeyAction {
         const KEY_PAGEDOWN: u16 = 109;
         const KEY_YEN: u16 = 124;
         const KEY_F23: u16 = 193;
+        const KEY_F24: u16 = 194;
         let named = match code {
             KEY_PAGEUP | KEY_F23 => Self::PagePrev,
-            KEY_PAGEDOWN | KEY_YEN => Self::PageNext,
+            KEY_PAGEDOWN | KEY_YEN | KEY_F24 => Self::PageNext,
             _ => return None,
         };
         let upright = match (buttons, orientation.is_landscape()) {
@@ -680,9 +685,13 @@ mod tests {
     fn page_keys_follow_the_way_the_kindle_is_held() {
         use KeyAction::*;
         use Orientation::*;
-        for (code, named, other) in
-            [(104, PagePrev, PageNext), (193, PagePrev, PageNext), (109, PageNext, PagePrev), (124, PageNext, PagePrev)]
-        {
+        for (code, named, other) in [
+            (104, PagePrev, PageNext),
+            (193, PagePrev, PageNext),
+            (109, PageNext, PagePrev),
+            (124, PageNext, PagePrev),
+            (194, PageNext, PagePrev),
+        ] {
             for (buttons, portrait, landscape) in
                 [(PageButtons::Named, named, other), (PageButtons::Oasis, other, other)]
             {

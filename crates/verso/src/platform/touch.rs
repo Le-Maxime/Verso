@@ -1,12 +1,22 @@
 //! Touchscreen events to touches, everything but the device file
-//! (`kindle/input.rs`). A SYN_REPORT ends each batch of changes. Kindles have
-//! two kinds of panels, told apart by whether they have ABS_MT_SLOT:
+//! (`eink/input.rs`). A SYN_REPORT ends each batch of changes. Panels report
+//! fingers in one of three ways (`Protocol`):
 //!
-//! - **With slots** ("protocol B", nearly all): each finger lives in a numbered
-//!   slot and has a tracking id, which becomes -1 when it lifts.
-//! - **Without** (some Basic 3s): every batch names its fingers by tracking id,
-//!   which a later finger may have again. It never becomes -1: BTN_TOUCH = 0
-//!   says that the last finger lifted.
+//! - **Protocol B** (nearly every Kindle, most Kobos): each finger lives in a
+//!   numbered slot and has a tracking id, which becomes -1 when it lifts.
+//! - **Snow** (some Basic 3s, the Kobos KOReader names `snow_protocol`): no
+//!   slots; every batch names its fingers by tracking id, which a later
+//!   finger may have again. It never becomes -1: BTN_TOUCH = 0 says that the
+//!   last finger lifted. Newer revisions of snow Kobos ship protocol B
+//!   panels, so a -1 tracking id switches the decoder to protocol B for good.
+//! - **Phoenix** (the Nia; KOReader's `handleTouchEvPhoenix`): multitouch
+//!   protocol A. Each finger comes as its tracking id, then its axes;
+//!   ABS_MT_TOUCH_MAJOR = 0 lifts it, and BTN_TOUCH = 0 lifts them all.
+//!
+//! Raw axes become panel pixels through FBInk's per-model flags
+//! (`Mapping::swap_axes`, `mirror_x`, `mirror_y`): the axes are swapped
+//! first, then mirrored in panel pixels, like KOReader's
+//! `adjustABS_SwitchAxesAndMirrorX`.
 //!
 //! A finger that comes down in one of the model's `ColdSpot`s is ignored
 //! until it lifts.
@@ -27,6 +37,7 @@ pub const BTN_TOUCH: u16 = 0x14a;
 pub const ABS_MT_SLOT: u16 = 0x2f;
 pub const ABS_MT_POSITION_X: u16 = 0x35;
 pub const ABS_MT_POSITION_Y: u16 = 0x36;
+const ABS_MT_TOUCH_MAJOR: u16 = 0x30;
 const ABS_MT_TRACKING_ID: u16 = 0x39;
 
 pub const MAX_SLOTS: usize = 10;
@@ -66,6 +77,22 @@ impl ColdSpot {
     }
 }
 
+/// How the panel reports its fingers (the module comment).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protocol {
+    MtB,
+    Snow,
+    Phoenix,
+}
+
+impl Protocol {
+    /// For a panel whose protocol no profile names: protocol B when it has
+    /// slots, else snow, which turns into protocol B if the panel says so.
+    pub fn from_slots(slotted: bool) -> Self {
+        if slotted { Self::MtB } else { Self::Snow }
+    }
+}
+
 /// Raw-to-screen coordinate mapping.
 pub struct Mapping {
     /// The panel's native (portrait) size.
@@ -93,18 +120,17 @@ pub struct Decoder {
     pub map: Mapping,
     pub x_range: (i32, i32),
     pub y_range: (i32, i32),
-    /// The panel has ABS_MT_SLOT.
-    pub slotted: bool,
+    pub protocol: Protocol,
     slots: [Slot; MAX_SLOTS],
     slot: usize,
     /// After SYN_DROPPED, ignore everything up to the next SYN_REPORT.
     dropping: bool,
-    /// Without slots: fingers held through a `reset`, ignored until they lift.
+    /// Snow: fingers held through a `reset`, ignored until they lift.
     held: bool,
 }
 
 impl Decoder {
-    pub fn new(map: Mapping, x_range: (i32, i32), y_range: (i32, i32), slotted: bool) -> Self {
+    pub fn new(map: Mapping, x_range: (i32, i32), y_range: (i32, i32), protocol: Protocol) -> Self {
         let empty = Slot {
             id: -1,
             x: None,
@@ -114,7 +140,7 @@ impl Decoder {
             ignored_id: -1,
             changed: false,
         };
-        Self { map, x_range, y_range, slotted, slots: [empty; MAX_SLOTS], slot: 0, dropping: false, held: false }
+        Self { map, x_range, y_range, protocol, slots: [empty; MAX_SLOTS], slot: 0, dropping: false, held: false }
     }
 
     /// The kernel's value of a position axis for each slot.
@@ -139,7 +165,7 @@ impl Decoder {
         }
         self.slot = slot_index(slot);
         self.dropping = false;
-        self.held = held && !self.slotted;
+        self.held = held && self.protocol == Protocol::Snow;
     }
 
     /// Takes one event and queues touches at the end of a batch. True after
@@ -161,7 +187,7 @@ impl Decoder {
             }
             (EV_SYN, SYN_REPORT) => self.flush(now, out),
             _ if self.dropping => {}
-            (EV_KEY, BTN_TOUCH) if !self.slotted && value == 0 => {
+            (EV_KEY, BTN_TOUCH) if self.protocol != Protocol::MtB && value == 0 => {
                 self.held = false;
                 for slot in &mut self.slots {
                     slot.changed |= slot.id >= 0;
@@ -171,10 +197,17 @@ impl Decoder {
             _ if self.held => {}
             (EV_ABS, ABS_MT_SLOT) => self.slot = slot_index(value),
             (EV_ABS, ABS_MT_TRACKING_ID) => {
-                if !self.slotted && value >= 0 {
+                if value >= 0 && self.protocol != Protocol::MtB {
                     self.slot = self.slot_of(value);
+                } else if value < 0 && self.protocol == Protocol::Snow {
+                    log::warn!("touch: the panel lifts by tracking id; reading it as protocol B from now on");
+                    self.protocol = Protocol::MtB;
                 }
                 self.slots[self.slot].id = value;
+                self.slots[self.slot].changed = true;
+            }
+            (EV_ABS, ABS_MT_TOUCH_MAJOR) if self.protocol == Protocol::Phoenix && value == 0 => {
+                self.slots[self.slot].id = -1;
                 self.slots[self.slot].changed = true;
             }
             (EV_ABS, ABS_MT_POSITION_X) => {
@@ -190,7 +223,7 @@ impl Decoder {
         false
     }
 
-    /// Without slots: the finger's slot, or a free one for a new finger.
+    /// Snow and phoenix: the finger's slot, or a free one for a new finger.
     fn slot_of(&self, id: i32) -> usize {
         let find = |id| self.slots.iter().position(|s| s.id == id);
         find(id).or_else(|| find(-1)).unwrap_or(MAX_SLOTS - 1)
@@ -281,7 +314,7 @@ mod tests {
     const SYN: (u16, u16, i32) = (EV_SYN, SYN_REPORT, 0);
     const LIFT: [(u16, u16, i32); 2] = [(EV_KEY, BTN_TOUCH, 0), SYN];
 
-    fn decoder(slotted: bool) -> Decoder {
+    fn decoder(protocol: Protocol) -> Decoder {
         let map = Mapping {
             width: 600,
             height: 800,
@@ -291,7 +324,7 @@ mod tests {
             orientation: Orientation::Portrait,
             cold_spots: &[],
         };
-        Decoder::new(map, (0, 599), (0, 799), slotted)
+        Decoder::new(map, (0, 599), (0, 799), protocol)
     }
 
     fn feed(d: &mut Decoder, events: &[(u16, u16, i32)]) -> Vec<(i32, TouchPhase, i32, i32)> {
@@ -306,7 +339,7 @@ mod tests {
         touches.collect()
     }
 
-    /// A finger as a panel without slots reports it, in every batch.
+    /// A finger as a snow panel reports it, in every batch.
     fn finger(id: i32, x: i32, y: i32) -> [(u16, u16, i32); 3] {
         [(EV_ABS, ID, id), (EV_ABS, X, x), (EV_ABS, Y, y)]
     }
@@ -332,7 +365,7 @@ mod tests {
                 orientation,
                 cold_spots: &[],
             };
-            let mut d = Decoder::new(map, (0, w as i32 - 1), (0, h as i32 - 1), false);
+            let mut d = Decoder::new(map, (0, w as i32 - 1), (0, h as i32 - 1), Protocol::Snow);
             for (x, y) in [(0, 0), (cw - 1, 0), (1, ch - 1), (cw - 2, ch - 2)] {
                 // Draw one black canvas pixel and find it on the panel.
                 let mut c = Canvas::new(cw, ch);
@@ -356,8 +389,8 @@ mod tests {
     }
 
     #[test]
-    fn without_slots_fingers_go_by_tracking_id_and_lift_on_btn_touch() {
-        let mut d = decoder(false);
+    fn snow_fingers_go_by_tracking_id_and_lift_on_btn_touch() {
+        let mut d = decoder(Protocol::Snow);
         // Two taps with the same id.
         for (x, y) in [(100, 200), (300, 400)] {
             assert_eq!(feed(&mut d, &down(0, x, y)), [(0, Down, x, y)]);
@@ -378,7 +411,7 @@ mod tests {
 
     #[test]
     fn with_slots_fingers_lift_on_their_tracking_id_alone() {
-        let mut d = decoder(true);
+        let mut d = decoder(Protocol::MtB);
         let slot = |n| (EV_ABS, ABS_MT_SLOT, n);
         let tap = [&[slot(0)], &finger(7, 100, 200)[..], &[slot(1)], &finger(8, 300, 400), &[SYN]].concat();
         assert_eq!(feed(&mut d, &tap), [(7, Down, 100, 200), (8, Down, 300, 400)]);
@@ -389,10 +422,75 @@ mod tests {
     }
 
     #[test]
+    fn a_snow_panel_that_lifts_by_tracking_id_is_read_as_protocol_b_from_then_on() {
+        // A newer revision of a snow Kobo, with a protocol B panel.
+        let mut d = decoder(Protocol::Snow);
+        let slot = |n| (EV_ABS, ABS_MT_SLOT, n);
+        assert_eq!(feed(&mut d, &[&[slot(0)], &finger(40, 100, 200)[..], &[SYN]].concat()), [(40, Down, 100, 200)]);
+        assert_eq!(feed(&mut d, &[(EV_ABS, ID, -1), SYN]), [(40, Up, 100, 200)]);
+        assert_eq!(d.protocol, Protocol::MtB);
+        // Slots, not tracking ids, place the fingers now, and BTN_TOUCH = 0
+        // lifts nothing.
+        let two = [&[slot(0)], &finger(41, 10, 20)[..], &[slot(1)], &finger(42, 30, 40), &[SYN]].concat();
+        assert_eq!(feed(&mut d, &two), [(41, Down, 10, 20), (42, Down, 30, 40)]);
+        assert_eq!(feed(&mut d, &LIFT), []);
+        assert_eq!(feed(&mut d, &[slot(1), (EV_ABS, X, 35), SYN]), [(42, Move, 35, 40)]);
+        assert_eq!(feed(&mut d, &[slot(0), (EV_ABS, ID, -1), slot(1), (EV_ABS, ID, -1), SYN]).len(), 2);
+    }
+
+    #[test]
+    fn phoenix_fingers_lift_on_touch_major_zero_or_all_on_btn_touch() {
+        // The sequences KOReader's handleTouchEvPhoenix documents (the Nia).
+        const MAJOR: u16 = ABS_MT_TOUCH_MAJOR;
+        const MT_SYNC: (u16, u16, i32) = (EV_SYN, 2, 0); // SYN_MT_REPORT
+        let contact =
+            |id, major, x, y| [(EV_ABS, ID, id), (EV_ABS, MAJOR, major), (EV_ABS, X, x), (EV_ABS, Y, y), MT_SYNC];
+        let mut d = decoder(Protocol::Phoenix);
+        assert_eq!(feed(&mut d, &[&contact(0, 1, 100, 200)[..], &[SYN]].concat()), [(0, Down, 100, 200)]);
+        let both = [&contact(0, 1, 100, 210)[..], &contact(1, 1, 300, 400), &[SYN]].concat();
+        assert_eq!(feed(&mut d, &both), [(0, Move, 100, 210), (1, Down, 300, 400)]);
+        // Finger 0 up (repeating its last position), finger 1 held.
+        let up = [&contact(0, 0, 100, 210)[..], &contact(1, 1, 300, 400), &[SYN]].concat();
+        assert_eq!(feed(&mut d, &up), [(0, Up, 100, 210)]);
+        // A new finger gets a free slot again; then the last fingers lift
+        // together.
+        assert_eq!(
+            feed(&mut d, &[&contact(0, 1, 50, 60)[..], &contact(1, 1, 300, 400), &[SYN]].concat()),
+            [(0, Down, 50, 60)]
+        );
+        assert_eq!(feed(&mut d, &LIFT), [(0, Up, 50, 60), (1, Up, 300, 400)]);
+    }
+
+    #[test]
+    fn fbink_axis_flags_swap_then_mirror_in_panel_pixels() {
+        // A 600x800 panel and one raw point. With the axes swapped, raw x runs
+        // along the panel's height, so the ranges swap too.
+        let (raw_x, raw_y) = (100, 200);
+        for (swap, mirror_x, mirror_y, panel) in [
+            (false, false, false, (100, 200)),
+            (false, true, false, (499, 200)),
+            (false, false, true, (100, 599)),
+            (true, false, false, (200, 100)),
+            // Most Kobos (FBInk's default for NTX boards).
+            (true, true, false, (399, 100)),
+            // The Elipsa 2E and the Libra Colour.
+            (true, false, true, (200, 699)),
+        ] {
+            let mut d = decoder(Protocol::MtB);
+            (d.map.swap_axes, d.map.mirror_x, d.map.mirror_y) = (swap, mirror_x, mirror_y);
+            if swap {
+                (d.x_range, d.y_range) = ((0, 799), (0, 599));
+            }
+            let tap = [(EV_ABS, ID, 1), (EV_ABS, X, raw_x), (EV_ABS, Y, raw_y), SYN];
+            assert_eq!(feed(&mut d, &tap), [(1, Down, panel.0, panel.1)], "swap={swap} x={mirror_x} y={mirror_y}");
+        }
+    }
+
+    #[test]
     fn a_finger_coming_down_in_a_cold_spot_is_ignored_until_it_lifts() {
         // The Voyage's spots on a 600x800 panel, in landscape: they are in
         // panel pixels, so turning the device doesn't move them.
-        let mut d = decoder(true);
+        let mut d = decoder(Protocol::MtB);
         d.map.cold_spots = &[ColdSpot { x: 650, y: 400, r: 80 }];
         d.map.orientation = Orientation::Landscape;
         let lift = [(EV_ABS, ID, -1), SYN];
@@ -413,7 +511,7 @@ mod tests {
     fn unseeded_slot_waits_for_both_axes_before_reporting() {
         // Kernels before 3.6 lack EVIOCGMTSLOTS: if the first tap omits an
         // unchanged axis, don't fire a phantom tap at 0 on that axis.
-        let mut d = decoder(true);
+        let mut d = decoder(Protocol::MtB);
         assert_eq!(feed(&mut d, &[(EV_ABS, ID, 1), (EV_ABS, Y, 200), SYN]), []);
         assert_eq!(feed(&mut d, &[(EV_ABS, ID, -1), SYN]), []);
         // Once the missing axis arrives, the finger reports normally.

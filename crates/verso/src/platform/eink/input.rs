@@ -1,10 +1,13 @@
 //! The touchscreen, read straight from the Linux input device (evdev).
 //!
-//! What its events mean is in `platform/touch.rs`.
+//! What its events mean is in `platform/touch.rs`; what each device is for,
+//! from its capability bits, in `platform/input_scan.rs`.
 //!
-//! Page-turn buttons (Oasis) and remotes are separate key devices
-//! (`KeySource`), read alongside. Remotes come and go: `watch` follows
-//! `/dev/input` with inotify. Their rules are in `platform/remote.rs`.
+//! Page-turn buttons (Oasis, Kobo) and remotes are separate key devices
+//! (`KeySource`), read alongside. On a Kobo the device with the buttons also
+//! carries the gyro's reports, which become `Event::Turned` while
+//! auto-rotate is on. Remotes come and go: `watch` follows `/dev/input`
+//! with inotify. Their rules are in `platform/remote.rs`.
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::CStr;
@@ -18,17 +21,18 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
+use crate::platform::input_scan::{self, Caps, KEY_BYTES, KEY_POWER, KeyBits, MSC_RAW, RotationMap};
 use crate::platform::remote::{self, Gate, Kind};
 use crate::platform::touch::{
-    ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_SLOT, BTN_TOUCH, Decoder, MAX_SLOTS, Mapping,
+    ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_SLOT, BTN_TOUCH, Decoder, MAX_SLOTS, Mapping, Protocol,
 };
 use crate::platform::{Event, KeyAction, Orientation, PageButtons, Unsupported};
 
 // Event types and codes from <linux/input-event-codes.h>.
 const EV_KEY: u16 = 0x01;
 const EV_ABS: u16 = 0x03;
+const EV_MSC: u16 = 0x04;
 const KEY_VOLUMEDOWN: u16 = 114;
-const KEY_POWER: u16 = 116;
 
 /// `struct input_event` on 32-bit ARM: the timestamp is two `long`s.
 #[repr(C)]
@@ -72,6 +76,9 @@ const fn eviocgbit_abs(len: u32) -> u32 {
 const fn eviocgbit_key(len: u32) -> u32 {
     ioc(IOC_READ, 0x20 + EV_KEY as u32, len)
 }
+const fn eviocgbit_msc(len: u32) -> u32 {
+    ioc(IOC_READ, 0x20 + EV_MSC as u32, len)
+}
 const fn eviocgabs(axis: u16) -> u32 {
     ioc(IOC_READ, 0x40 + axis as u32, size_of::<AbsInfo>() as u32)
 }
@@ -87,23 +94,24 @@ pub struct TouchInput {
 }
 
 impl TouchInput {
-    fn from_file(file: File, path: &Path, map: Mapping) -> Result<Self> {
+    /// `protocol`: the model's, or `None` to go by whether the panel has slots.
+    fn from_file(file: File, path: &Path, map: Mapping, caps: &Caps, protocol: Option<Protocol>) -> Result<Self> {
         let fd = file.as_raw_fd();
         let name = device_name(fd);
         let x = abs_info(fd, ABS_MT_POSITION_X)?;
         let y = abs_info(fd, ABS_MT_POSITION_Y)?;
-        // Exclusive grab: the paused Kindle UI must not collect our taps.
+        // Exclusive grab: the paused Kindle UI (or Nickel) must not collect our taps.
         // The kernel releases it automatically if we exit or crash.
         // SAFETY: EVIOCGRAB takes an int argument by value.
         if unsafe { libc::ioctl(fd, EVIOCGRAB as _, 1 as libc::c_int) } < 0 {
             bail!("can't grab {}: {}", path.display(), std::io::Error::last_os_error());
         }
-        let slotted = abs_bits(fd).is_some_and(|bits| has_abs(&bits, ABS_MT_SLOT));
+        let protocol = protocol.unwrap_or(Protocol::from_slots(caps.slotted()));
         let mut input = Self {
             file,
             path: path.display().to_string(),
             device_name: name,
-            touches: Decoder::new(map, (x.minimum, x.maximum), (y.minimum, y.maximum), slotted),
+            touches: Decoder::new(map, (x.minimum, x.maximum), (y.minimum, y.maximum), protocol),
             buf: vec![InputEvent::default(); 64],
         };
         input.reset_contacts();
@@ -111,9 +119,9 @@ impl TouchInput {
     }
 
     pub fn summary(&self) -> String {
-        let Decoder { map, x_range, y_range, slotted, .. } = &self.touches;
+        let Decoder { map, x_range, y_range, protocol, .. } = &self.touches;
         format!(
-            "{} ({}), x {}..{}, y {}..{}, swap={}, mirror_x={}, mirror_y={}, slots={slotted}",
+            "{} ({}), x {}..{}, y {}..{}, swap={}, mirror_x={}, mirror_y={}, protocol={protocol:?}",
             self.path,
             self.device_name,
             x_range.0,
@@ -205,6 +213,12 @@ pub struct KeySource {
     can_grab: bool,
     grabbed: bool,
     has_volume_down: bool,
+    /// A Kobo gyro's reports on this device, and how to read them.
+    gyro: Option<&'static RotationMap>,
+    /// Send the gyro's turns (auto-rotate is on).
+    pub rotate: bool,
+    /// The way the gyro last said the device is held.
+    pub held: Option<Orientation>,
     counts: Counts,
     buf: Vec<InputEvent>,
 }
@@ -258,10 +272,11 @@ pub fn open(map: Mapping, layout: Option<PageButtons>) -> Result<(TouchInput, Op
             break;
         }
         let Ok(file) = open_device(&path) else { continue };
-        let fd = file.as_raw_fd();
-        if has_mt_position(fd) {
+        let caps = read_caps(file.as_raw_fd());
+        if caps.roles().touchscreen {
             if touch.is_none() {
-                touch = Some(TouchInput::from_file(file, &path, map.take().expect("touch opened once"))?);
+                let map = map.take().expect("touch opened once");
+                touch = Some(TouchInput::from_file(file, &path, map, &caps, None)?);
             }
             continue;
         }
@@ -276,6 +291,44 @@ pub fn open(map: Mapping, layout: Option<PageButtons>) -> Result<(TouchInput, Op
     }
     let touch = touch.ok_or_else(|| Unsupported("no touchscreen found in /dev/input".into()))?;
     Ok((touch, buttons))
+}
+
+/// Scans every `/dev/input/event*` on a Kobo, logging what each device is
+/// for (`input_scan`). Opens the touchscreen, read by the model's
+/// `protocol` (`None`: by its slots), and the devices with page buttons or,
+/// when the model has a `gyro`, its reports. The power button and the cover
+/// are found but not read yet (Phase 6 of the kobo-support plan).
+#[cfg(feature = "kobo")]
+pub fn open_kobo(
+    map: Mapping,
+    protocol: Option<Protocol>,
+    gyro: Option<&'static RotationMap>,
+) -> Result<(TouchInput, Vec<KeySource>)> {
+    let mut touch: Option<TouchInput> = None;
+    let mut keys = Vec::new();
+    let mut map = Some(map);
+    for path in event_paths()? {
+        let file = match open_device(&path) {
+            Ok(file) => file,
+            Err(e) => {
+                log::info!("input device {}: can't open: {e}", path.display());
+                continue;
+            }
+        };
+        let caps = read_caps(file.as_raw_fd());
+        let roles = caps.roles();
+        log::info!("input device {} ({}): {}", path.display(), device_name(file.as_raw_fd()), roles.describe());
+        if roles.touchscreen {
+            if touch.is_none() {
+                let map = map.take().expect("touch opened once");
+                touch = Some(TouchInput::from_file(file, &path, map, &caps, protocol)?);
+            }
+        } else if roles.page_keys || (roles.rotation && gyro.is_some()) {
+            keys.push(KeySource::kobo(file, &path, &caps, roles, gyro));
+        }
+    }
+    let touch = touch.ok_or_else(|| Unsupported("no touchscreen found in /dev/input".into()))?;
+    Ok((touch, keys))
 }
 
 /// Sends every remote there is and every one that appears later, until the
@@ -372,7 +425,7 @@ fn scan(seen: &mut HashMap<PathBuf, (u64, u64)>, found: &mut impl FnMut(KeySourc
         };
         seen.insert(path.clone(), id);
         log::info!("input device {}: {}", path.display(), device_name(file.as_raw_fd()));
-        if has_mt_position(file.as_raw_fd()) {
+        if read_caps(file.as_raw_fd()).roles().touchscreen {
             continue;
         }
         if let Some(source) = KeySource::from_file(file, &path, None) {
@@ -425,9 +478,39 @@ impl KeySource {
             can_grab: kind == Kind::Buttons && !keys.has(KEY_POWER),
             grabbed: false,
             has_volume_down: keys.has(KEY_VOLUMEDOWN),
+            gyro: None,
+            rotate: false,
+            held: None,
             counts: Counts::default(),
             buf: vec![InputEvent::default(); 16],
         })
+    }
+
+    /// A Kobo's own device with page buttons or gyro reports.
+    #[cfg(feature = "kobo")]
+    fn kobo(
+        file: File,
+        path: &Path,
+        caps: &Caps,
+        roles: input_scan::Roles,
+        gyro: Option<&'static RotationMap>,
+    ) -> Self {
+        Self {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            kind: Kind::Buttons,
+            layout: roles.page_keys.then_some(PageButtons::Named),
+            device_name: device_name(file.as_raw_fd()),
+            file,
+            path: path.display().to_string(),
+            can_grab: !caps.keys.has(KEY_POWER),
+            grabbed: false,
+            has_volume_down: false,
+            gyro: gyro.filter(|_| roles.rotation),
+            rotate: false,
+            held: None,
+            counts: Counts::default(),
+            buf: vec![InputEvent::default(); 16],
+        }
     }
 
     fn bound_in_mapper(&self) -> bool {
@@ -498,6 +581,8 @@ impl KeySource {
                 let ev = self.buf[i];
                 if ev.kind == EV_KEY && ev.value == 1 {
                     self.press(ev.code, orientation, gate, out);
+                } else if ev.kind == EV_MSC && ev.code == MSC_RAW {
+                    self.gyro_report(ev.value, out);
                 }
             }
         }
@@ -534,6 +619,20 @@ impl KeySource {
         out.push_back(Event::Key { action, button: self.kind == Kind::Buttons });
     }
 
+    /// A Kobo gyro's report: the way the device is held now, sent on while
+    /// auto-rotate is on. The board's driver settles a turn before it
+    /// reports it, so there's no dwell here (KOReader turns at once too).
+    fn gyro_report(&mut self, value: i32, out: &mut VecDeque<Event>) {
+        let Some(to) = self.gyro.and_then(|map| input_scan::rotation(map, value)) else { return };
+        if self.held != Some(to) {
+            log::info!("gyro: {value:#x} ({to:?}), auto-rotate {}", if self.rotate { "on" } else { "off" });
+        }
+        self.held = Some(to);
+        if self.rotate {
+            out.push_back(Event::Turned(to));
+        }
+    }
+
     /// The number of events now in `buf`; 0 when there are none waiting.
     fn read_batch(&mut self) -> Result<usize> {
         let event_size = size_of::<InputEvent>();
@@ -566,16 +665,6 @@ impl Drop for KeySource {
     }
 }
 
-/// A bit for each key (KEY_MAX is 0x2ff).
-const KEY_BYTES: usize = 96;
-struct KeyBits([u8; KEY_BYTES]);
-
-impl KeyBits {
-    fn has(&self, code: u16) -> bool {
-        self.0.get(code as usize / 8).is_some_and(|b| b & (1 << (code % 8)) != 0)
-    }
-}
-
 /// The keys a device has.
 fn key_bits(fd: RawFd) -> Option<KeyBits> {
     read_keys(fd, eviocgbit_key(KEY_BYTES as u32))
@@ -587,7 +676,7 @@ fn key_state(fd: RawFd) -> Option<KeyBits> {
 }
 
 fn read_keys(fd: RawFd, request: u32) -> Option<KeyBits> {
-    let mut bits = KeyBits([0; KEY_BYTES]);
+    let mut bits = KeyBits::default();
     // SAFETY: the buffer is as long as the size encoded in both requests.
     let rc = unsafe { libc::ioctl(fd, request as _, bits.0.as_mut_ptr()) };
     (rc >= 0).then_some(bits)
@@ -600,20 +689,17 @@ impl Drop for TouchInput {
     }
 }
 
-fn has_mt_position(fd: RawFd) -> bool {
-    abs_bits(fd).is_some_and(|bits| has_abs(&bits, ABS_MT_POSITION_X) && has_abs(&bits, ABS_MT_POSITION_Y))
+/// What `input_scan` classifies a device by; a bit set it can't read is empty.
+fn read_caps(fd: RawFd) -> Caps {
+    Caps { keys: key_bits(fd).unwrap_or_default(), abs: bits64(fd, eviocgbit_abs), msc: bits64(fd, eviocgbit_msc) }
 }
 
-/// The axes a device has (ABS_MAX is 0x3f, so 64 bits are enough).
-fn abs_bits(fd: RawFd) -> Option<[u8; 8]> {
+/// Up to 64 bits of one event type's codes (ABS_MAX is 0x3f, MSC_MAX 0x07).
+fn bits64(fd: RawFd, request: fn(u32) -> u32) -> u64 {
     let mut bits = [0u8; 8];
     // SAFETY: the buffer is as long as the size encoded in the request.
-    let rc = unsafe { libc::ioctl(fd, eviocgbit_abs(bits.len() as u32) as _, bits.as_mut_ptr()) };
-    (rc >= 0).then_some(bits)
-}
-
-fn has_abs(bits: &[u8; 8], code: u16) -> bool {
-    bits[code as usize / 8] & (1 << (code % 8)) != 0
+    let rc = unsafe { libc::ioctl(fd, request(bits.len() as u32) as _, bits.as_mut_ptr()) };
+    if rc < 0 { 0 } else { u64::from_le_bytes(bits) }
 }
 
 fn device_name(fd: RawFd) -> String {

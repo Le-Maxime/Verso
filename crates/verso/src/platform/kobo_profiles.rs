@@ -16,6 +16,8 @@
 //!
 //! Nobody has reported on a model yet, so none is `tested`.
 
+use super::input_scan::RotationMap;
+use super::touch::Protocol;
 use super::waveform::Column;
 use super::{DeviceModel, LightRange, Orientation};
 
@@ -96,27 +98,11 @@ pub struct Light {
 /// 0..=100 and the mixers' warmth 0..=10.
 pub const RANGE: LightRange = LightRange { brightness: 100, warmth: 10 };
 
-/// The touch panel's report protocol (`touch.rs`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TouchProtocol {
-    /// Multitouch protocol B.
-    MtB,
-    /// "Snow": the tracking id serves as the slot, a lift is `BTN_TOUCH 0`,
-    /// and a -1 tracking id switches to protocol B.
-    Snow,
-    /// "Phoenix": multitouch protocol A.
-    Phoenix,
-}
-
-/// The orientation each gyro report (`EV_MSC MSC_RAW` 0x17 to 0x1a on the
-/// NTX input device) means, indexed by `code - 0x17`.
-pub type GyroMap = [Orientation; 4];
-
 /// KOReader's one translation for every Kobo, valid at the canonical
 /// upright rotation Verso sets at start: 0x17 portrait down, 0x18 up, 0x19
 /// landscape right (a quarter turn clockwise), 0x1a landscape left.
 /// Unchecked on a device: the emulator has no gyro.
-pub const GYRO: GyroMap =
+pub const GYRO: RotationMap =
     [Orientation::PortraitFlipped, Orientation::Portrait, Orientation::Landscape, Orientation::LandscapeFlipped];
 
 #[derive(Debug)]
@@ -131,21 +117,17 @@ pub struct Profile {
     pub light: Light,
     /// Page-turn keys (`KEY_F23`/`KEY_F24`, codes 193 and 194).
     pub page_buttons: bool,
-    /// Gyro orientation reports and how to read them.
-    pub gyro: Option<&'static GyroMap>,
-    pub touch: TouchProtocol,
+    /// Gyro orientation reports (`EV_MSC MSC_RAW` on the NTX input device)
+    /// and how to read them.
+    pub gyro: Option<&'static RotationMap>,
+    /// The touch panel's report protocol (`touch.rs`).
+    pub touch: Protocol,
     /// `MXCFB_WAIT_FOR_UPDATE_COMPLETE` can time out for no reason: sleep
     /// instead of waiting (KOReader's `hasReliableMxcWaitFor = no`).
     pub unreliable_wait_for: bool,
 }
 
-const fn profile(
-    ids: &'static [u16],
-    model: &'static str,
-    family: Family,
-    light: Light,
-    touch: TouchProtocol,
-) -> Profile {
+const fn profile(ids: &'static [u16], model: &'static str, family: Family, light: Light, touch: Protocol) -> Profile {
     Profile {
         ids,
         model,
@@ -172,7 +154,7 @@ const fn with_keys_and_gyro(profile: Profile) -> Profile {
 
 use Family::{Mk7, Mk9_10, Mtk};
 use Mixer::{Path, Probe};
-use TouchProtocol::{MtB, Phoenix, Snow};
+use Protocol::{MtB, Phoenix, Snow};
 
 pub const PROFILES: &[Profile] = &[
     // MediaTek, 2023 on.
@@ -378,5 +360,25 @@ mod tests {
         assert_eq!([390, 690, 391, 393, 389, 388, 377].map(full), [true, true, true, true, false, false, false]);
         assert!(eclipse_needs_32bpp(389) && !eclipse_needs_32bpp(390));
         assert_eq!(models(|p| p.light.warmth.is_none()), ["Kobo Nia (2020)"]);
+    }
+
+    #[test]
+    fn gyro_reports_turn_into_orientations_on_the_models_with_a_gyro() {
+        use super::super::input_scan::rotation;
+        use Orientation::*;
+        // KOReader's gyroTranslation: 0x17 portrait down, 0x18 up, 0x19
+        // landscape right (a quarter turn clockwise), 0x1a left; 0x1b and
+        // 0x1c (face up, face down) keep the current orientation.
+        let read = |id: u16| lookup(id).and_then(|p| p.gyro).map(|map| (0x16..=0x1c).map(|c| rotation(map, c)));
+        let expected =
+            [None, Some(PortraitFlipped), Some(Portrait), Some(Landscape), Some(LandscapeFlipped), None, None];
+        // Libra Colour, Vision Color, Elipsa 2E, Libra 2, Forma, Epos 2, Libra H2O.
+        for id in [390, 690, 389, 388, 377, 677, 384] {
+            assert!(read(id).is_some_and(|codes| codes.eq(expected)), "{id}");
+        }
+        // Clara BW, Clara Colour, Clara 2E, Clara HD, Nia: no gyro.
+        for id in [391, 393, 386, 376, 382] {
+            assert!(read(id).is_none(), "{id}");
+        }
     }
 }

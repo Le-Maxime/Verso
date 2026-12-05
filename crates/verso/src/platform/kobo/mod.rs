@@ -1,16 +1,23 @@
-//! Kobo backend, written so far up to the display (the kobo-support plan,
-//! Phase 3). `open` identifies the device through FBInk and names it; a
-//! model Verso refuses (sunxi, or older than 2018) gets the Unsupported
-//! screen. Otherwise the display switches to 8 bpp (32 on color panels) at
-//! the canonical upright rotation and follows Kobo's waveform rules
-//! (`eink::display`). Input, sleep, battery, light and Wi-Fi come in later
-//! phases: until then `next_event` only wakes for the waker and quit signals,
-//! so Home draws and `SIGTERM` exits.
+//! Kobo backend, written so far up to input (the kobo-support plan, Phase
+//! 4). `open` identifies the device through FBInk and names it; a model
+//! Verso refuses (sunxi, or older than 2018) gets the Unsupported screen.
+//! Otherwise the display switches to 8 bpp (32 on color panels) at the
+//! canonical upright rotation and follows Kobo's waveform rules
+//! (`eink::display`).
+//!
+//! Input comes from Verso's own evdev scan (`eink::input::open_kobo`): the
+//! touchscreen, read by the model's protocol with FBInk's axis flags, and
+//! the NTX device's page buttons and gyro. `poll` waits on those and the
+//! wake `eventfd`. The gyro's turns go out as `Event::Turned` only while
+//! auto-rotate is on; the last one read is kept for `held_orientation` and
+//! for switching auto-rotate on. Sleep, the power button, battery, light and
+//! Wi-Fi come in later phases.
 
+use std::collections::VecDeque;
 use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use fbink_sys as fb;
 
 use super::eink::display::{Display, Setup, hwtcon_night};
@@ -18,6 +25,9 @@ pub use super::eink::display::{restore_fb_bpp, restore_fb_rotate};
 use super::eink::event_loop::{
     drain_wake, fd_waker, install_signal_handlers, new_wake_fd, poll_fds, take_quit, wait_ms,
 };
+use super::eink::input::{self, KeySource, TouchInput};
+use super::remote::Gate;
+use super::touch::Mapping;
 use super::waveform::{Column, GRAYSCALE_8BIT_INVERTED};
 use super::{DeviceInfo, DeviceModel, Event, FrameCheck, Orientation, Platform, Update, Waker, kobo_profiles};
 use crate::gfx::Canvas;
@@ -33,6 +43,13 @@ pub struct Kobo {
     profile_line: String,
     display: Display,
     wake_fd: std::sync::Arc<std::os::fd::OwnedFd>,
+    touch: TouchInput,
+    /// The devices with page buttons or the gyro (usually one, the NTX
+    /// device); one that fails is dropped.
+    keys: Vec<KeySource>,
+    gate: Gate,
+    auto_rotate: bool,
+    queue: VecDeque<Event>,
 }
 
 pub fn open() -> Result<Box<dyn Platform>> {
@@ -111,7 +128,30 @@ impl Kobo {
         };
         let wake_fd = new_wake_fd()?;
         log::debug!("startup stage: kobo open display_us={}", t0.elapsed().as_micros());
-        Ok(Self { info, model, profile_line, display, wake_fd })
+        let mapping = Mapping {
+            width: display.width,
+            height: display.height,
+            swap_axes: display.touch_swap_axes,
+            mirror_x: display.touch_mirror_x,
+            mirror_y: display.touch_mirror_y,
+            // `set_orientation` applies the settings' orientation.
+            orientation: Orientation::Portrait,
+            cold_spots: &[],
+        };
+        let (touch, keys) = input::open_kobo(mapping, profile.map(|p| p.touch), profile.and_then(|p| p.gyro))?;
+        log::debug!("startup stage: kobo open input_us={}", t0.elapsed().as_micros());
+        Ok(Self {
+            info,
+            model,
+            profile_line,
+            display,
+            wake_fd,
+            touch,
+            keys,
+            gate: Gate::default(),
+            auto_rotate: false,
+            queue: VecDeque::new(),
+        })
     }
 }
 
@@ -130,6 +170,7 @@ impl Platform for Kobo {
 
     fn session_details(&self) -> Vec<String> {
         let s = &self.display.session;
+        let keys = self.keys.iter().map(KeySource::summary).collect::<Vec<_>>();
         vec![
             format!("fbink: {}", s.fbink_version),
             format!("device: {} ({}, {}, id={})", s.device_name, s.codename, s.platform, s.device_id),
@@ -155,13 +196,34 @@ impl Platform for Kobo {
                 self.display.rendering(),
                 self.display.dark_refresh(),
             ),
+            format!("touch: {}", self.touch.summary()),
+            format!("page buttons and gyro: {}", if keys.is_empty() { "none".into() } else { keys.join("; ") }),
         ]
     }
 
     fn set_orientation(&mut self, orientation: Orientation) -> Result<()> {
         self.display.orientation = orientation;
+        self.touch.set_orientation(orientation);
         (self.info.width, self.info.height) = orientation.screen_size(self.display.width, self.display.height);
+        // Touches and button presses already queued were mapped for the old
+        // orientation.
+        self.queue.retain(|e| !matches!(e, Event::Touch(_) | Event::Key { .. }));
         Ok(())
+    }
+
+    fn set_auto_rotate(&mut self, on: bool) {
+        self.auto_rotate = on;
+        for source in &mut self.keys {
+            source.rotate = on;
+        }
+        // The gyro reports only turns, so switching on applies the last one.
+        if let Some(held) = self.held_orientation().filter(|_| on) {
+            self.queue.push_back(Event::Turned(held));
+        }
+    }
+
+    fn held_orientation(&mut self) -> Option<Orientation> {
+        self.keys.iter().find_map(|source| source.held)
     }
 
     fn set_dark_refresh(&mut self, dark: super::DarkRefresh) {
@@ -174,15 +236,37 @@ impl Platform for Kobo {
             if take_quit() {
                 return Ok(Some(Event::Quit));
             }
+            if let Some(e) = self.queue.pop_front() {
+                return Ok(Some(e));
+            }
             let wake = self.wake_fd.as_raw_fd();
-            let Some((rc, pfds)) = poll_fds(&mut [wake], wait_ms(deadline))? else {
+            let mut fds: Vec<_> =
+                [self.touch.fd(), wake].into_iter().chain(self.keys.iter().map(KeySource::fd)).collect();
+            let Some((rc, pfds)) = poll_fds(&mut fds, wait_ms(deadline))? else {
                 continue; // a signal; QUIT is checked at the top
             };
-            if rc > 0 && pfds[0].revents & libc::POLLIN != 0 {
-                drain_wake(wake);
-                return Ok(Some(Event::Background));
+            if rc > 0 {
+                if pfds[1].revents & libc::POLLIN != 0 {
+                    drain_wake(wake);
+                    return Ok(Some(Event::Background));
+                }
+                if pfds[0].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+                    bail!("the touchscreen stopped working (poll flags {:#x})", pfds[0].revents);
+                }
+                self.touch.read(&mut self.queue)?;
+                // Backwards, so dropping a device doesn't shift the ones left.
+                for i in (0..self.keys.len()).rev() {
+                    if pfds[2 + i].revents == 0 {
+                        continue;
+                    }
+                    let source = &mut self.keys[i];
+                    if let Err(e) = source.read(self.display.orientation, &mut self.gate, &mut self.queue) {
+                        log::warn!("{}: {e:#}; no longer read", source.label());
+                        self.keys.remove(i);
+                    }
+                }
             }
-            if deadline.is_some_and(|d| Instant::now() >= d) {
+            if self.queue.is_empty() && deadline.is_some_and(|d| Instant::now() >= d) {
                 return Ok(None);
             }
         }

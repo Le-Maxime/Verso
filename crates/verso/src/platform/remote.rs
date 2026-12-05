@@ -1,4 +1,4 @@
-//! Page-turner remotes, everything but the device files (`kindle/input.rs`):
+//! Page-turner remotes, everything but the device files (`eink/input.rs`):
 //! which input devices count, what their keys mean, and the local port.
 //!
 //! Verso doesn't do Bluetooth. A press reaches it one of three ways:
