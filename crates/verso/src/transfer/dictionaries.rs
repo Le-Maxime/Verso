@@ -1209,5 +1209,4 @@ fn prune_empty_dirs(start: &Path, stop_at: &Path) {
 }
 
 #[cfg(test)]
-#[path = "dictionaries_tests.rs"]
 mod tests;

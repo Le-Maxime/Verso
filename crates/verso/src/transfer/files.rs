@@ -1185,5 +1185,4 @@ pub fn simulator_root() -> PathBuf {
 }
 
 #[cfg(test)]
-#[path = "files_tests.rs"]
 mod tests;
