@@ -323,6 +323,29 @@ fn squash(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// A cover's base64 up to the next tag, without whitespace, read straight
+/// from the XML (base64 is ASCII in every encoding quick-xml reads). Fails
+/// as soon as it is longer than an image of `limit` bytes encodes to.
+fn binary_text(xml: &mut impl BufRead, limit: u64) -> Result<Vec<u8>> {
+    let most = limit.div_ceil(3) * 4;
+    let mut data = Vec::new();
+    loop {
+        let chunk = xml.fill_buf()?;
+        if chunk.is_empty() {
+            return Ok(data);
+        }
+        let end = chunk.iter().position(|&b| b == b'<');
+        let text = &chunk[..end.unwrap_or(chunk.len())];
+        data.extend(text.iter().filter(|b| !b.is_ascii_whitespace()));
+        ensure!(data.len() as u64 <= most, "cover image exceeds {limit} bytes");
+        let read = text.len();
+        xml.consume(read);
+        if end.is_some() {
+            return Ok(data);
+        }
+    }
+}
+
 fn walk(xml: &mut dyn BufRead, pass: Pass) -> Result<Found> {
     let mut reader = Reader::from_reader(xml);
     let sample_limit = if let Pass::Sample(limit) = pass { limit } else { 0 };
@@ -358,7 +381,10 @@ fn walk(xml: &mut dyn BufRead, pass: Pass) -> Result<Found> {
                         .map(|id| id.trim().to_owned())
                         .unwrap_or_default();
                     match pass {
-                        Pass::Cover(wanted, _) if id == wanted => walk.binary = Some(Vec::new()),
+                        // Read raw, so a huge block is refused before it is held.
+                        Pass::Cover(wanted, limit) if id == wanted => {
+                            walk.binary = Some(binary_text(&mut reader.stream(), limit)?)
+                        }
                         Pass::Synopsis | Pass::Sample(_) => break,
                         _ => {
                             walk.cover_found |= !walk.cover_id.is_empty() && id == walk.cover_id;

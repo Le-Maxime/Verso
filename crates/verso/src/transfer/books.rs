@@ -147,6 +147,10 @@ impl Books {
         if format == BookFormat::Markdown && size > markdown::MAX_BYTES as u64 {
             return Err(err(413, "Markdown files can be at most 16 MB."));
         }
+        let plain_xml = format == BookFormat::Fb2 && !is_zipped_fb2(&name);
+        if (plain_xml || format == BookFormat::Text) && size > library::fb2::XML_LIMIT {
+            return Err(err(413, "FB2 and text files can be at most 64 MB."));
+        }
         if format == BookFormat::Text {
             text_shown(&self.store.settings().text_files(), &name, size).map_err(|msg| err(400, &msg))?;
         }
@@ -1208,6 +1212,16 @@ mod tests {
         ] {
             let book = accepted(name, body);
             assert_eq!((book["title"].as_str(), book["filename"].as_str()), (Some("Сказка о мостах"), Some(saved)));
+        }
+        // A plain FB2 or TXT over 64 MB is refused before its body is sent.
+        let over = library::fb2::XML_LIMIT + 1;
+        let folder = encode(env.library_dir.to_str().unwrap());
+        for name in ["Big.fb2", "Big.txt"] {
+            let check = format!("/api/books/check?folder={folder}&name={name}&size={over}");
+            assert_eq!(
+                env.json("GET", &check, b""),
+                (413, json!({ "error": "FB2 and text files can be at most 64 MB." }))
+            );
         }
         // Without a book-title, the name without its whole extension.
         let mut untitled = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));

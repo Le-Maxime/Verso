@@ -105,9 +105,21 @@ impl BookFormat {
 }
 
 /// Stems of text files that are never books, alone or followed by `-`, `_`,
-/// `.` or a space (`LICENSE-OFL`, `readme_ru`), in any case.
-const IGNORED_STEMS: [&str; 10] =
-    ["readme", "license", "licence", "copying", "changelog", "changes", "notice", "authors", "install", "ofl"];
+/// `.` or a space (`LICENSE-OFL`, `readme_ru`), in any case. `My Clippings` is
+/// the Kindle's own highlights file in `documents`.
+const IGNORED_STEMS: [&str; 11] = [
+    "readme",
+    "license",
+    "licence",
+    "copying",
+    "changelog",
+    "changes",
+    "notice",
+    "authors",
+    "install",
+    "ofl",
+    "my clippings",
+];
 
 /// Which `.txt` files are books (Settings → Library → Text files): text
 /// files are on, the file is at least the minimum size, and its stem isn't
@@ -171,10 +183,13 @@ mod tests {
             (any, "authors.txt", 900 * kb, false),
             (any, "INSTALL.txt", 900 * kb, false),
             (any, "OFL.txt", 900 * kb, false),
+            (any, "My Clippings.txt", 900 * kb, false),
+            (any, "my clippings-old.txt", 900 * kb, false),
             // A name that only starts with one is a book.
             (any, "Readmes of Old.txt", 900 * kb, true),
             (any, "Authorship.txt", 900 * kb, true),
             (any, "The Notice.txt", 900 * kb, true),
+            (any, "My Clippingsworth.txt", 900 * kb, true),
         ] {
             assert_eq!(BookFormat::listed(Path::new(name), &rule, || Some(size)), listed, "{name} {size} {rule:?}");
         }

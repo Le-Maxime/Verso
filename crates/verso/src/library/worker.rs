@@ -2,6 +2,7 @@
 //! separately: status is small and always delivered, while an index is cloned,
 //! published and saved only after its content actually changed.
 use super::collections::{self, Collections, Navigation};
+use super::discovery;
 use super::format::{BookFormat, TextFiles};
 use super::groups::{self, Browse, Groups};
 use super::home::Summary;
@@ -1630,9 +1631,14 @@ fn fingerprint_status(path: &Path, result: Result<String>, errors: &mut Vec<Stri
     }
 }
 /// Book files below `root`. Text files are checked by name here; their size
-/// is checked once `scan_roots` has read it, so listing stats nothing.
+/// is checked once `scan_roots` has read it, so listing stats nothing. In a
+/// library folder itself (`top`), the Kindle's and the apps' own folders are
+/// skipped as setup's discovery skips them, so Verso's reports and
+/// KOReader's files never become books.
+#[allow(clippy::too_many_arguments)]
 fn enumerate(
     root: &Path,
+    top: bool,
     text_files: &TextFiles,
     cancelled: &impl Fn() -> bool,
     files: &mut Vec<PathBuf>,
@@ -1672,7 +1678,9 @@ fn enumerate(
         empty = false;
         match item.file_type() {
             Ok(kind) if kind.is_dir() && !name.to_string_lossy().ends_with(".sdr") => {
-                enumerate(&item.path(), text_files, cancelled, files, uncertain, empty_folders, errors)
+                if !(top && discovery::is_app_folder(&name.to_string_lossy())) {
+                    enumerate(&item.path(), false, text_files, cancelled, files, uncertain, empty_folders, errors)
+                }
             }
             Ok(kind) if kind.is_file() && BookFormat::listed(&item.path(), text_files, || None) => {
                 files.push(item.path())
@@ -1712,7 +1720,7 @@ pub fn scan_roots(
     let mut empty_folders = Vec::new();
     let mut errors = Vec::new();
     for root in roots {
-        enumerate(root, text_files, cancelled, &mut paths, &mut uncertain, &mut empty_folders, &mut errors);
+        enumerate(root, true, text_files, cancelled, &mut paths, &mut uncertain, &mut empty_folders, &mut errors);
     }
     paths.sort();
     paths.dedup();
@@ -2390,6 +2398,11 @@ mod folder_tests {
         std::fs::write(root.join("Dotfiles/.hidden"), b"hidden")?;
         std::fs::write(root.join(".hidden/book.epub"), b"hidden")?;
         std::fs::write(root.join("Book.sdr/book.epub"), b"sidecar")?;
+        // The apps' own folders in a library folder, skipped as setup skips them.
+        for app in ["koreader", "Verso/reports", "extensions"] {
+            std::fs::create_dir_all(root.join(app))?;
+            std::fs::write(root.join(app).join("book.epub"), b"app")?;
+        }
         let scan = scan(&root, &Default::default(), false, &|| false, |_| {}).unwrap();
         assert!(scan.index.books.is_empty());
         assert_eq!(scan.index.empty_folders, [root.join("Dotfiles"), root.join("nested/Empty")]);

@@ -20,7 +20,9 @@ use std::sync::mpsc::{self, Receiver};
 /// Counting stops here ("1,000+ books").
 pub const COUNT_CAP: usize = 1000;
 
-/// Top-level folders that belong to the Kindle or to apps.
+/// Top-level folders that belong to the Kindle or to apps, lowercase. The
+/// library scan skips them too, inside each library folder
+/// ([`is_app_folder`]).
 const SKIPPED: [&str; 11] = [
     "system",
     "extensions",
@@ -34,6 +36,11 @@ const SKIPPED: [&str; 11] = [
     "mrpackages",
     "libkh",
 ];
+
+/// Whether a top-level folder's name is one of [`SKIPPED`], in any case.
+pub fn is_app_folder(name: &str) -> bool {
+    SKIPPED.iter().any(|skipped| name.eq_ignore_ascii_case(skipped))
+}
 
 /// A folder for the Library page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -133,7 +140,7 @@ fn top_level(root: &Path) -> Vec<PathBuf> {
         .filter_map(Result::ok)
         .filter(|e| {
             let name = e.file_name().to_string_lossy().to_lowercase();
-            !name.starts_with('.') && !name.ends_with(".sdr") && !SKIPPED.contains(&name.as_str())
+            !name.starts_with('.') && !name.ends_with(".sdr") && !is_app_folder(&name)
         })
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.path())

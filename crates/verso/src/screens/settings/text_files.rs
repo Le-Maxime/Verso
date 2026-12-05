@@ -49,11 +49,13 @@ impl TextFilesPage {
         self.panel.open(t, &kb.to_string(), digits);
     }
 
-    /// Saves a minimum in range; Save is disabled for any other.
+    /// Saves a minimum in range. The panel's Save is disabled for any
+    /// other, but the keyboard's own Save key isn't, so it says why.
     fn save_min(&mut self, cx: &mut EventCx) {
-        if let Some(kb) = parse_min_kb(self.panel.field.value())
-            && super::save(&self.store, cx, "text files", |s| s.text_files_min_kb = kb)
-        {
+        let Some(kb) = parse_min_kb(self.panel.field.value()) else {
+            return cx.toast("Enter 0 to 100,000", None);
+        };
+        if super::save(&self.store, cx, "text files", |s| s.text_files_min_kb = kb) {
             self.panel.close();
         }
     }
@@ -192,6 +194,11 @@ mod tests {
         assert!(page.page.panel.save.enabled);
         type_in(&mut page, TextInput::Clear);
         assert!(!page.page.panel.save.enabled, "empty");
+        // The keyboard's own Save key says why instead of saving.
+        let mut redraw = false;
+        let toast = with_cx(&t, screen, &mut redraw, |cx| assert!(page.on_text_input(&TextInput::Submit, cx)));
+        assert_eq!(toast.as_deref(), Some("Enter 0 to 100,000"));
+        assert!(page.page.panel.open);
         type_in(&mut page, TextInput::Insert("0".into()));
         let save = page.page.panel.save.rect();
         tap(&mut page, &t, screen, save);
