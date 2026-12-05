@@ -1,6 +1,7 @@
 //! Book thread tests: pixel pool, prepared highlights and marks, layout
 //! coalescing and PDF parts.
 
+use super::pool::POOL_MAX_BUFFERS;
 use super::*;
 
 #[test]
