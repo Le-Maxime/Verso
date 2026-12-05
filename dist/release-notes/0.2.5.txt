@@ -1,0 +1,22 @@
+A new update to Verso 0.2.0 Beta, with an Auto-rotate choice, passcode support
+after sleep and library folder fixes.
+
+## New
+- Auto-rotate is now a choice of Off, Portrait, Landscape or All. Portrait and
+  Landscape follow only the upside-down turns that keep the screen's shape, so
+  reading on your side with the Kindle held upright no longer turns the screen
+  sideways. Find it in Settings → Display and in the Top Drawer's rotation
+  panel.
+- When you narrow a library folder in setup, or switch off a folder that is on
+  only because a wider folder holds it, Verso narrows the wider folder to the
+  other folders inside it.
+
+## Fixed
+- Verso no longer freezes after waking a Kindle that has a passcode. It now
+  hands over to the Kindle's PIN dialog and returns to your book once you have
+  unlocked the Kindle.
+- A library folder such as documents no longer skips its own KOReader or fonts
+  folders. Only the Kindle's and apps' folders directly in the storage root are
+  left out.
+- Setup no longer ticks a found folder, such as the whole Kindle storage, when
+  it holds folders you already ticked. Switching those folders off now works.
