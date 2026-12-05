@@ -6,7 +6,8 @@
 //! a grid of up to 8 tiles the reader chooses in Settings → Display → Interface →
 //! Top Drawer (`Settings::drawer_tiles`, read each time the drawer opens),
 //! Settings always last. A Bluetooth tile shows
-//! once a reading finds the device has it. The Orientation tile swaps the
+//! once a reading finds the device has it, and a Page turn animation tile
+//! where the display can animate (`TileSupport`). The Orientation tile swaps the
 //! grid for the rotation panel (`RotationPicker`) in place, growing the drawer only where the tiles are
 //! shorter than the picker; on devices with a motion sensor its title row
 //! also has the Auto-rotate switch, and the tile reads Auto or Locked. Wi-Fi and SSH switch on [`DrawerWorker`]'s thread, so
@@ -54,14 +55,34 @@ pub enum Tile {
     Sleep,
     Exit,
     Report,
+    PageAnimation,
+}
+
+/// The tiles only some Kindles can show: Bluetooth once a reading finds
+/// it, Page turn animation where the display can (`Store::has_page_animation`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TileSupport {
+    pub bluetooth: bool,
+    pub page_animation: bool,
+}
+
+impl TileSupport {
+    /// Whether this device shows `tile`.
+    pub fn has(self, tile: Tile) -> bool {
+        match tile {
+            Tile::Bluetooth => self.bluetooth,
+            Tile::PageAnimation => self.page_animation,
+            _ => true,
+        }
+    }
 }
 
 /// The saved tiles (`Settings::drawer_tiles`) the drawer shows, in order:
-/// Bluetooth only where the device has it. A saved list can hold one more
-/// than fits when it has Bluetooth (`store::fix_drawer_tiles`): the last
-/// one before Settings gives way.
-pub fn shown_tiles(saved: &[Tile], bluetooth: bool) -> Vec<Tile> {
-    let mut shown: Vec<Tile> = saved.iter().copied().filter(|&k| k != Tile::Bluetooth || bluetooth).collect();
+/// those the device can't show left out. A saved list can hold more than
+/// fit when it has tiles only some Kindles show (`store::fix_drawer_tiles`):
+/// the last ones before Settings give way.
+pub fn shown_tiles(saved: &[Tile], support: TileSupport) -> Vec<Tile> {
+    let mut shown: Vec<Tile> = saved.iter().copied().filter(|&k| support.has(k)).collect();
     if shown.len() > MAX_DRAWER_TILES {
         shown.drain(MAX_DRAWER_TILES - 1..shown.len() - 1);
     }
@@ -70,13 +91,14 @@ pub fn shown_tiles(saved: &[Tile], bluetooth: bool) -> Vec<Tile> {
 
 impl Tile {
     /// Every tile, in the order the Top Drawer editor lists those not shown.
-    pub const ALL: [Tile; 11] = [
+    pub const ALL: [Tile; 12] = [
         Tile::Wifi,
         Tile::Bluetooth,
         Tile::Ssh,
         Tile::DarkMode,
         Tile::Orientation,
         Tile::Refresh,
+        Tile::PageAnimation,
         Tile::Transfer,
         Tile::Sleep,
         Tile::Exit,
@@ -98,6 +120,7 @@ impl Tile {
             Tile::Sleep => "Sleep",
             Tile::Exit => "Exit",
             Tile::Report => "Report",
+            Tile::PageAnimation => "Page turn animation",
         }
     }
 
@@ -115,6 +138,7 @@ impl Tile {
             Tile::Sleep => Icon::Power,
             Tile::Exit => Icon::Exit,
             Tile::Report => Icon::Report,
+            Tile::PageAnimation => Icon::BookOpen,
         }
     }
 }
@@ -124,7 +148,8 @@ impl Tile {
 pub enum TileState {
     /// White, black outline: off, or an action.
     Off,
-    /// Solid black: Wi-Fi or Bluetooth on, SSH running, Dark mode on.
+    /// Solid black: Wi-Fi or Bluetooth on, SSH running, Dark mode or Page
+    /// turn animation on.
     On,
     /// Light gray with a dashed outline: switching; taps are ignored.
     Pending,
@@ -150,6 +175,8 @@ pub enum DrawerEvent {
     Ssh(bool),
     /// Switch dark mode on or off.
     DarkMode(bool),
+    /// Switch the page turn animation on or off.
+    PageAnimation(bool),
     /// Turn the screen.
     Orientation(Orientation),
     /// The rotation panel's Auto-rotate switch.
@@ -736,6 +763,8 @@ pub struct TopDrawer {
     rotation_open: bool,
     /// Auto-rotate on or off; `None` without a motion sensor.
     auto_rotate: Option<bool>,
+    /// Page turn animation on or off; `None` where the display can't.
+    page_animation: Option<bool>,
     net: NetState,
     clock: Option<String>,
     clock_due: Instant,
@@ -776,6 +805,7 @@ impl TopDrawer {
             rotation: RotationPanel::new(t, Rect::default(), orientation, None),
             rotation_open: false,
             auto_rotate: None,
+            page_animation: None,
             net,
             clock: None,
             clock_due: now,
@@ -796,6 +826,20 @@ impl TopDrawer {
         self.auto_rotate = auto_rotate;
         self.place(t);
         self
+    }
+
+    /// Where the display can: whether the page turn animation is on.
+    pub fn with_page_animation(mut self, t: &Theme, page_animation: Option<bool>) -> Self {
+        self.page_animation = page_animation;
+        self.place(t);
+        self
+    }
+
+    /// Puts the tile back after a failed save.
+    pub fn set_page_animation(&mut self, on: bool) {
+        if self.page_animation.is_some() {
+            self.page_animation = Some(on);
+        }
     }
 
     /// Puts the switch back after a failed save.
@@ -866,11 +910,11 @@ impl TopDrawer {
     }
 
     /// The saved tiles in their order, without those the device can't use
-    /// (Bluetooth until a reading finds it). A saved list can hold one more
-    /// than fits when it has Bluetooth (`store::fix_drawer_tiles`): the
-    /// last one before Settings gives way.
+    /// (Bluetooth until a reading finds it), as `shown_tiles`.
     pub fn tile_kinds(&self) -> Vec<Tile> {
-        shown_tiles(&self.chosen, self.net.bluetooth.is_some())
+        let support =
+            TileSupport { bluetooth: self.net.bluetooth.is_some(), page_animation: self.page_animation.is_some() };
+        shown_tiles(&self.chosen, support)
     }
 
     /// One step per powerd step, like the Kindle's own sliders.
@@ -1052,6 +1096,11 @@ impl TopDrawer {
             Tile::Sleep => (TileState::Off, tile.icon(), "Sleep", "Now".to_owned()),
             Tile::Exit => (TileState::Off, tile.icon(), "Exit", "To Kindle".to_owned()),
             Tile::Report => (TileState::Off, tile.icon(), "Report", "Problem report".to_owned()),
+            Tile::PageAnimation => {
+                let (state, sub) =
+                    if self.page_animation == Some(true) { (TileState::On, "On") } else { (TileState::Off, "Off") };
+                (state, tile.icon(), "Animation", sub.to_owned())
+            }
         }
     }
 
@@ -1153,6 +1202,11 @@ impl TopDrawer {
             Tile::Sleep => Some(DrawerEvent::Sleep),
             Tile::Exit => Some(DrawerEvent::Exit),
             Tile::Report => Some(DrawerEvent::Report),
+            Tile::PageAnimation => {
+                let on = !self.page_animation?;
+                self.page_animation = Some(on);
+                Some(DrawerEvent::PageAnimation(on))
+            }
         }
     }
 

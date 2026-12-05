@@ -20,6 +20,8 @@ SMALL = {'VERSO_SIM_SIZE': '600x800', 'VERSO_SIM_DPI': '167'}
 TILES = ['wifi', 'bluetooth', 'dark_mode', 'orientation', 'refresh', 'transfer', 'settings']
 OLD_TILES = ['wifi', 'bluetooth', 'ssh', 'dark_mode', 'orientation', 'refresh', 'transfer', 'settings']
 OLD = {'drawer_tiles': OLD_TILES}
+# With the Page turn animation tile, on a Kindle whose display can (4 + 4).
+ANIMATION = {'drawer_tiles': [*TILES[:5], 'page_animation', *TILES[5:]]}
 # A trimmed set: 3 + 2 in portrait, a shorter drawer.
 FIVE = {'drawer_tiles': ['wifi', 'dark_mode', 'ssh', 'exit', 'settings']}
 
@@ -129,13 +131,16 @@ def main():
     states = {}
     for name, (settings, steps, *env) in scenes.items():
         states[name] = capture(name, settings, steps, books, env[0] if env else {})
+    # Page turn animation: off, then switched on from its tile (6th: second row, second column).
+    for name, steps in [('pw6-animation', P['swipe']), ('pw6-animation-on', [*P['swipe'], '--tap', '489,613'])]:
+        states[name] = capture(name, ANIMATION, steps, books, {}, device='pw6')
     check(states)
     print(OUT)
 
 
-def capture(name, settings, steps, books, extra_env):
+def capture(name, settings, steps, books, extra_env, device=None):
     state = sim.state(OUT / 'state' / name, books, {'drawer_tiles': TILES, **settings})
-    return sim.run(OUT / (name + '.png'), steps, state, books, env=extra_env)
+    return sim.run(OUT / (name + '.png'), steps, state, books, device=device, env=extra_env)
 
 
 def check(states):
@@ -146,6 +151,7 @@ def check(states):
     assert settings('portrait-reader-turned-back').get('orientation', 'portrait') == 'portrait'
     assert settings('portrait-library-turned')['orientation'] == 'landscape'
     assert settings('dark-portrait-switched-reader')['dark_mode'] is True
+    assert settings('pw6-animation-on')['page_animation'] is True
 
 
 if __name__ == '__main__':

@@ -83,7 +83,8 @@ impl App {
         net.read_ssh();
         net.probe();
         let net_state = net.state();
-        let tiles = services.store.settings().drawer_tiles;
+        let settings = services.store.settings();
+        let tiles = settings.drawer_tiles.clone();
         let book = self.stack.last().and_then(|s| s.top_drawer_book());
         if let Some(screen) = self.stack.last_mut() {
             screen.top_drawer_opened();
@@ -102,7 +103,8 @@ impl App {
                 book,
                 now,
             )
-            .with_auto_rotate(&self.theme, services.store.has_accelerometer().then_some(self.auto_rotate)),
+            .with_auto_rotate(&self.theme, services.store.has_accelerometer().then_some(self.auto_rotate))
+            .with_page_animation(&self.theme, services.store.has_page_animation().then_some(settings.page_animation)),
         );
         self.needs_redraw = true;
     }
@@ -170,6 +172,18 @@ impl App {
                     return;
                 }
                 self.switch_dark(dark);
+            }
+            DrawerEvent::PageAnimation(on) => {
+                // The drawer stays open; an open book takes the setting
+                // from the store (`Reader::sync_settings`).
+                let Some(services) = &self.services else { return };
+                if let Err(e) = services.store.update_settings(|s| s.page_animation = on) {
+                    log::error!("saving page turn animation: {e:#}");
+                    self.toast = Some(Toast::new("Couldn't save page turn animation", None, Instant::now()));
+                    if let Some(drawer) = &mut self.drawer {
+                        drawer.set_page_animation(!on);
+                    }
+                }
             }
             DrawerEvent::Orientation(orientation) => {
                 self.close_drawer();
@@ -790,6 +804,26 @@ pub(super) mod tests {
         tap(&mut d.app, p);
         assert!(d.app.canvas.is_dark(), "failed save leaves dark mode on");
         assert!(d.app.toast.is_some(), "failed save reports toast");
+    }
+
+    #[test]
+    fn page_animation_tile_saves_and_keeps_the_drawer_open() {
+        use top_drawer::Tile;
+        let mut d = drawer_app(true, true);
+        let store = d.store.clone().with_page_animation(true);
+        store.update_settings(|s| s.drawer_tiles = vec![Tile::PageAnimation, Tile::Settings]).unwrap();
+        d.app.set_services(Services {
+            store: store.clone(),
+            waker: Waker::new(|| {}),
+            net: d.ops.clone(),
+            wifi: d.ops.keeper(),
+        });
+        tap(&mut d.app, Point::new(300, 600));
+        let p = tile(&d.app, Tile::PageAnimation);
+        tap(&mut d.app, p);
+        assert!(d.app.drawer.is_some() && store.settings().page_animation);
+        tap(&mut d.app, p);
+        assert!(!store.settings().page_animation);
     }
 
     #[test]

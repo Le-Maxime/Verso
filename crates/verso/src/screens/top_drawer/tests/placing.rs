@@ -3,20 +3,6 @@
 
 use super::*;
 
-const ALL_TILES: [Tile; 11] = [
-    Tile::Wifi,
-    Tile::Bluetooth,
-    Tile::Ssh,
-    Tile::DarkMode,
-    Tile::Orientation,
-    Tile::Refresh,
-    Tile::Transfer,
-    Tile::Settings,
-    Tile::Sleep,
-    Tile::Exit,
-    Tile::Report,
-];
-
 fn rows(l: &DrawerLayout) -> Vec<Vec<Rect>> {
     let mut rows: Vec<Vec<Rect>> = Vec::new();
     for &r in &l.tiles {
@@ -284,7 +270,7 @@ fn tile_labels_fit_across_devices() {
             .min()
             .unwrap();
         let inner = (min_tile_w - 2 * t.mm(1.2)) as f32;
-        for tile in ALL_TILES {
+        for tile in Tile::ALL {
             let (_, _, title, _) = d.tile_view(tile);
             let w = text.width(title, title_style);
             assert!(w <= inner, "{name} title {title:?} width {w} > inner {inner} (tile {min_tile_w}px)");

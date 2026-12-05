@@ -55,7 +55,7 @@ fn ssh_tile_is_always_shown_and_stays_when_the_server_stops() {
 }
 
 #[test]
-fn bluetooth_tile_appears_only_on_devices_with_it() {
+fn bluetooth_and_page_animation_tiles_appear_only_on_devices_with_them() {
     let (t, mut d) = drawer(net(Some(true), false));
     assert!(!d.tile_kinds().contains(&Tile::Bluetooth));
     d.set_net(&t, NetState { bluetooth: Some(false), ..net(Some(true), false) }, Instant::now());
@@ -71,6 +71,17 @@ fn bluetooth_tile_appears_only_on_devices_with_it() {
     let view = d.tile_view(Tile::Bluetooth);
     assert_eq!((view.0, view.3.as_str()), (TileState::Off, "Off"), "turning off shows as off at once");
     assert_eq!(tap_tile(&mut d, Tile::Bluetooth), Some(DrawerEvent::Bluetooth(true)));
+    // Page turn animation: saved, but shown only where the display can.
+    d.chosen = vec![Tile::Wifi, Tile::PageAnimation, Tile::Settings];
+    d.place(&t);
+    assert_eq!(d.tile_kinds(), [Tile::Wifi, Tile::Settings]);
+    let mut d = d.with_page_animation(&t, Some(false));
+    assert_eq!(d.tile_kinds(), [Tile::Wifi, Tile::PageAnimation, Tile::Settings]);
+    assert_eq!(d.tile_view(Tile::PageAnimation), (TileState::Off, Icon::BookOpen, "Animation", "Off".into()));
+    assert_eq!(tap_tile(&mut d, Tile::PageAnimation), Some(DrawerEvent::PageAnimation(true)));
+    assert_eq!(d.tile_view(Tile::PageAnimation).0, TileState::On, "switches at once");
+    d.set_page_animation(false);
+    assert_eq!(d.tile_view(Tile::PageAnimation).0, TileState::Off, "back after a failed save");
 }
 
 #[test]

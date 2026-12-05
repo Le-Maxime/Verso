@@ -3,15 +3,15 @@
 //! drawer order with ▲/▼, Settings pinned last; tapping a number turns a
 //! tile off, and tapping a tile under More tiles adds it just before
 //! Settings, up to `MAX_DRAWER_TILES`. Bluetooth is listed only once a
-//! reading found it (`Store::has_bluetooth`); unlisted, it stays where it
-//! was saved. Every change saves at once. Like Library folders it's a list,
+//! reading found it (`Store::has_bluetooth`), and Page turn animation only
+//! where the display can; unlisted, a tile stays where it was saved. Every change saves at once. Like Library folders it's a list,
 //! not settings, so it is a screen of its own and pages where the rows
 //! don't fit.
 use std::ops::Range;
 
 use crate::geom::Rect;
 use crate::gfx::HAlign;
-use crate::screens::top_drawer::{Tile, shown_tiles};
+use crate::screens::top_drawer::{Tile, TileSupport, shown_tiles};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::{DRAWER_TILES, MAX_DRAWER_TILES, Store, fix_drawer_tiles};
 use crate::ui::gesture::Gesture;
@@ -44,12 +44,18 @@ fn note(tile: Tile) -> &'static str {
         Tile::Sleep => "Like the power button",
         Tile::Exit => "Back to the Kindle home",
         Tile::Report => "Save a problem report",
+        Tile::PageAnimation => "Switch the animation on or off",
     }
+}
+
+/// The tiles this device can show.
+fn support(store: &Store) -> TileSupport {
+    TileSupport { bluetooth: store.has_bluetooth(), page_animation: store.has_page_animation() }
 }
 
 /// The tiles shown on this device: the count on Display's row.
 pub(super) fn summary(store: &Store) -> String {
-    match shown_tiles(&store.settings().drawer_tiles, store.has_bluetooth()).len() {
+    match shown_tiles(&store.settings().drawer_tiles, support(store)).len() {
         1 => "1 tile".into(),
         n => format!("{n} tiles"),
     }
@@ -59,23 +65,23 @@ pub(super) fn summary(store: &Store) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Tiles {
     saved: Vec<Tile>,
-    bluetooth: bool,
+    support: TileSupport,
 }
 
 impl Tiles {
     fn read(store: &Store) -> Self {
-        Self { saved: store.settings().drawer_tiles, bluetooth: store.has_bluetooth() }
+        Self { saved: store.settings().drawer_tiles, support: support(store) }
     }
 
     /// In drawer order, Settings last.
     fn shown(&self) -> Vec<Tile> {
-        shown_tiles(&self.saved, self.bluetooth)
+        shown_tiles(&self.saved, self.support)
     }
 
     /// The device's other tiles, in `Tile::ALL` order.
     fn more(&self) -> Vec<Tile> {
         let shown = self.shown();
-        Tile::ALL.into_iter().filter(|t| !shown.contains(t) && (*t != Tile::Bluetooth || self.bluetooth)).collect()
+        Tile::ALL.into_iter().filter(|&t| !shown.contains(&t) && self.support.has(t)).collect()
     }
 
     /// Without `tile`; Settings stays.
@@ -409,7 +415,9 @@ impl Screen for DrawerScreen {
 
     /// The tiles changed elsewhere, or Bluetooth was found.
     fn on_background(&mut self, cx: &mut EventCx) {
-        if self.store.settings_saves() != self.settings_seen || self.store.has_bluetooth() != self.tiles.bluetooth {
+        if self.store.settings_saves() != self.settings_seen
+            || self.store.has_bluetooth() != self.tiles.support.bluetooth
+        {
             self.load(cx.theme);
             cx.redraw();
         }
@@ -504,7 +512,8 @@ mod tests {
     }
 
     /// Until a reading finds Bluetooth it isn't listed or counted, and it
-    /// stays saved where it was through an edit.
+    /// stays saved where it was through an edit. Page turn animation is
+    /// listed only where the display can.
     #[test]
     fn bluetooth_unfound_is_left_out_and_kept() {
         let dir = tempfile::tempdir().unwrap();
@@ -514,6 +523,9 @@ mod tests {
         draw(&mut s, &t, PW);
         assert_eq!(summary(&store), "6 tiles");
         assert!(!s.shown_names().contains(&"Bluetooth") && !s.tiles.more().contains(&Tile::Bluetooth));
+        assert!(!s.tiles.more().contains(&Tile::PageAnimation), "no animating display, no tile");
+        let s2 = DrawerScreen::new(&t, PW, store.clone().with_page_animation(true));
+        assert!(s2.tiles.more().contains(&Tile::PageAnimation));
         let wifi = lead(&s.shown, 0, &t);
         tap(&mut s, &t, PW, wifi);
         assert_eq!(store.settings().drawer_tiles[0], Tile::Bluetooth, "Wi-Fi off, Bluetooth kept");

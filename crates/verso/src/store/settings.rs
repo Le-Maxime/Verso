@@ -278,7 +278,8 @@ fn read_drawer_tiles<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Res
     Ok(fix_drawer_tiles(names.iter().filter_map(|name| Tile::deserialize(name).ok())))
 }
 /// Drops repeats, puts Settings last (adding it when missing) and keeps at
-/// most `MAX_DRAWER_TILES`, Settings included and Bluetooth not counted.
+/// most `MAX_DRAWER_TILES`, Settings included and the tiles only some
+/// Kindles show (`TileSupport`) not counted.
 pub fn fix_drawer_tiles(tiles: impl IntoIterator<Item = Tile>) -> Vec<Tile> {
     let mut fixed = Vec::new();
     let mut counted = 1;
@@ -286,7 +287,7 @@ pub fn fix_drawer_tiles(tiles: impl IntoIterator<Item = Tile>) -> Vec<Tile> {
         if tile == Tile::Settings || fixed.contains(&tile) {
             continue;
         }
-        if tile != Tile::Bluetooth {
+        if !matches!(tile, Tile::Bluetooth | Tile::PageAnimation) {
             if counted == MAX_DRAWER_TILES {
                 continue;
             }
@@ -546,9 +547,10 @@ mod tests {
                 Tile::Settings
             ]
         );
-        let with_bluetooth = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","bluetooth","orientation","refresh","transfer","sleep"]}"#;
+        // Bluetooth and Page turn animation don't count toward the eight.
+        let device_tiles = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","bluetooth","orientation","page_animation","refresh","transfer","sleep"]}"#;
         assert_eq!(
-            read(with_bluetooth)?,
+            read(device_tiles)?,
             [
                 Tile::Exit,
                 Tile::Wifi,
@@ -556,6 +558,7 @@ mod tests {
                 Tile::DarkMode,
                 Tile::Bluetooth,
                 Tile::Orientation,
+                Tile::PageAnimation,
                 Tile::Refresh,
                 Tile::Transfer,
                 Tile::Settings
