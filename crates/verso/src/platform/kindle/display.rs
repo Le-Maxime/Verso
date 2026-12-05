@@ -539,7 +539,7 @@ impl Display {
         let rendering = self.rendering.for_frame(self.grayscale.is_some_and(|g| g.night()));
         let full_screen = [Update { rect: canvas_bounds, mode: RefreshMode::Full }];
         let updates = if polarity_changed { &full_screen[..] } else { updates };
-        let mut swipe = self.swipe.plan(updates, canvas_bounds, dark, self.orientation);
+        let mut swipe = self.swipe.plan(updates, canvas_bounds, dark, self.orientation, std::time::Instant::now());
         if let Some(plan) = swipe.filter(|p| p.set_first) {
             // SAFETY: plain FFI call; FBInk checks the platform.
             let rc = unsafe { fb::fbink_mtk_set_swipe_data(swipe_index(plan.dir), SWIPE_STEPS) };
@@ -548,6 +548,12 @@ impl Display {
                 self.swipe.failed();
                 swipe = None;
             } else {
+                // The direction is in framebuffer coordinates; whether the
+                // kernel reads it that way on a Kindle whose upright rotate
+                // isn't 0 is unchecked, so the first swipe says which it was.
+                if self.swipe.is_unset() {
+                    log::info!("page turn animation: first swipe {:?} at fb rotate {}", plan.dir, self.rotate);
+                }
                 self.swipe.set(plan.dir);
             }
         }
@@ -577,6 +583,9 @@ impl Display {
             // SAFETY: FFI call with a valid fd and config.
             let rc = unsafe { fb::fbink_refresh(self.fd, r.y as u32, r.x as u32, r.w as u32, r.h as u32, &self.cfg) };
             self.cfg.is_animated = false;
+            if animated {
+                self.swipe.played(std::time::Instant::now());
+            }
             if rc < 0 {
                 self.failed_refreshes += 1;
                 log::warn!("refresh of {r:?} ({:?}) failed: {rc}", u.mode);

@@ -8,6 +8,7 @@
 
 use crate::geom::Rect;
 use crate::platform::{Orientation, RefreshMode, Update};
+use std::time::{Duration, Instant};
 
 /// Panel capabilities reported by FBInk at startup.
 #[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]
@@ -351,6 +352,9 @@ pub fn panel_swipe(dir: TurnDirection, orientation: Orientation) -> SwipeDir {
     }
 }
 
+/// How long a 12-step swipe plays on the PW6 panel (measured: about 400 ms).
+const SWIPE_ON_SCREEN: Duration = Duration::from_millis(450);
+
 /// The page turn animation's state in `Display`: the swipe the next
 /// `present` plays, and the direction last given to the panel, which is
 /// global state set only when it changes.
@@ -359,6 +363,8 @@ pub fn panel_swipe(dir: TurnDirection, orientation: Orientation) -> SwipeDir {
 pub struct Swipe {
     next: Option<TurnDirection>,
     set: Option<SwipeDir>,
+    /// When the last swipe started.
+    last: Option<Instant>,
     /// Setting the direction failed: no animation for the session.
     off: bool,
 }
@@ -380,24 +386,38 @@ impl Swipe {
     pub fn request(&mut self, swipe: Option<TurnDirection>) {
         self.next = swipe;
     }
-    /// Plans one `present` of `updates`, spending the request. Only the
-    /// full-screen `Page` update of a light frame swipes: an animated
-    /// refresh drops the eclipse waveforms dark frames need.
+    /// Plans one `present` of `updates` at `now`, spending the request.
+    /// Only the full-screen `Page` update of a light frame swipes: an
+    /// animated refresh drops the eclipse waveforms dark frames need. A turn
+    /// while the last swipe still plays doesn't swipe: the panel plays swipes
+    /// one after another, so rapid turns would fall behind, and a flash
+    /// queued behind them would block `present` until they finish.
     pub fn plan(
         &mut self,
         updates: &[Update],
         bounds: Rect,
         dark: bool,
         orientation: Orientation,
+        now: Instant,
     ) -> Option<SwipePlan> {
         let turn = self.next.take()?;
-        if self.off || dark {
+        if self.off || dark || self.last.is_some_and(|t| now.saturating_duration_since(t) < SWIPE_ON_SCREEN) {
             return None;
         }
         let update =
             updates.iter().position(|u| u.mode == RefreshMode::Page && u.rect.intersect(&bounds) == Some(bounds))?;
         let dir = panel_swipe(turn, orientation);
         Some(SwipePlan { update, dir, set_first: self.set != Some(dir) })
+    }
+    /// No direction given to the panel yet this session.
+    #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+    pub fn is_unset(&self) -> bool {
+        self.set.is_none()
+    }
+    /// The swipe went to the panel at `at` (after any wait for a flash, so
+    /// not when it was planned).
+    pub fn played(&mut self, at: Instant) {
+        self.last = Some(at);
     }
     /// The panel took `dir`.
     pub fn set(&mut self, dir: SwipeDir) {
@@ -430,23 +450,34 @@ mod tests {
     }
 
     /// One `present` only, only its full-screen `Page` update of a light
-    /// frame, the direction set only when it changes, and never again after
-    /// the panel refused one.
+    /// frame, the direction set only when it changes, not while the last
+    /// swipe still plays, and never again after the panel refused one.
     #[test]
     fn a_swipe_plays_once_on_the_full_screen_page_update_of_a_light_frame() {
+        // Each plan a while after the last, so no swipe is still playing.
+        let start = Instant::now();
+        let mut at = 0;
+        let mut later = || {
+            at += 1;
+            start + SWIPE_ON_SCREEN * at
+        };
         let screen = Rect::new(0, 0, 600, 800);
         let page = Update { rect: screen, mode: RefreshMode::Page };
         let bar = Update { rect: Rect::new(0, 760, 600, 40), mode: RefreshMode::Ui };
         let (portrait, forward) = (Orientation::Portrait, Some(TurnDirection::Forward));
         let mut swipe = Swipe::default();
-        assert_eq!(swipe.plan(&[page], screen, false, portrait), None, "not asked");
+        assert_eq!(swipe.plan(&[page], screen, false, portrait, later()), None, "not asked");
         swipe.request(forward);
-        let plan = swipe.plan(&[bar, page], screen, false, portrait);
+        let plan = swipe.plan(&[bar, page], screen, false, portrait, later());
         assert_eq!(plan, Some(SwipePlan { update: 1, dir: SwipeDir::Left, set_first: true }));
         swipe.set(SwipeDir::Left);
-        assert_eq!(swipe.plan(&[page], screen, false, portrait), None, "spent by the present that asked");
+        assert_eq!(swipe.plan(&[page], screen, false, portrait, later()), None, "spent by the present that asked");
         swipe.request(forward);
-        assert_eq!(swipe.plan(&[page], screen, false, portrait).map(|p| p.set_first), Some(false), "already set");
+        assert_eq!(
+            swipe.plan(&[page], screen, false, portrait, later()).map(|p| p.set_first),
+            Some(false),
+            "already set"
+        );
         let half = Update { rect: Rect::new(0, 0, 600, 400), ..page };
         for (updates, dark) in [
             (vec![Update { mode: RefreshMode::Full, ..page }], false),
@@ -455,12 +486,20 @@ mod tests {
             (vec![page], true),
         ] {
             swipe.request(forward);
-            assert_eq!(swipe.plan(&updates, screen, dark, portrait), None, "{updates:?} dark={dark}");
-            assert_eq!(swipe.plan(&[page], screen, false, portrait), None, "not carried to the next present");
+            assert_eq!(swipe.plan(&updates, screen, dark, portrait, later()), None, "{updates:?} dark={dark}");
+            assert_eq!(swipe.plan(&[page], screen, false, portrait, later()), None, "not carried to the next present");
         }
+        // A turn while the last swipe plays doesn't swipe.
+        swipe.request(forward);
+        let now = later();
+        assert!(swipe.plan(&[page], screen, false, portrait, now).is_some());
+        swipe.played(now);
+        swipe.request(forward);
+        let rapid = now + SWIPE_ON_SCREEN - Duration::from_millis(1);
+        assert_eq!(swipe.plan(&[page], screen, false, portrait, rapid), None, "rapid turn");
         swipe.failed();
         swipe.request(forward);
-        assert_eq!(swipe.plan(&[page], screen, false, portrait), None, "off for the session");
+        assert_eq!(swipe.plan(&[page], screen, false, portrait, later()), None, "off for the session");
     }
 
     const ALL_MODES: [RefreshMode; 5] =

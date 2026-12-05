@@ -296,6 +296,7 @@ def main():
     parser.add_argument('--dictionary-cache', metavar='STATE',
                         help='Copy STATE/dictionary-cache (e.g. a dictionary.py cold state) into the run state')
     parser.add_argument('--dark-mode', action='store_true', help='Enable Settings::dark_mode')
+    parser.add_argument('--page-animation', action='store_true', help='Enable Settings::page_animation')
     parser.add_argument('--env', action='append', default=[], metavar='KEY=VALUE',
                         help='Extra environment variable exported by the wrapper')
     args = parser.parse_args()
@@ -338,6 +339,8 @@ def main():
                 'orientation': args.orientation, 'page_flash': args.page_flash, 'setup_done': True}
     if args.dark_mode:
         settings['dark_mode'] = True
+    if args.page_animation:
+        settings['page_animation'] = True
     if args.page_layout is not None:
         settings['page_layout'] = args.page_layout
     else:
