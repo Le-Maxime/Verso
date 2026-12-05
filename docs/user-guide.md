@@ -93,7 +93,10 @@ Verso opens on **Home**:
   can pin up to four books from any book's action menu; pinned books come first
   in **Recent books** (most recently pinned first), and unpinned recent books
   fill any slots left. While a pinned book is in **Continue reading**, it shows
-  only there. When nothing is in progress and no books are pinned, **Start
+  only there. In landscape, where **Recent books** has room for three, a fourth
+  pin waits until you rotate back or unpin another book. Did-not-finish books
+  can't be pinned, and pinning isn't offered while **Recent books** is off.
+  When nothing is in progress and no books are pinned, **Start
   reading** offers up to eight books you haven't opened yet, newest first. You
   can turn **Recent books** or **Reading stats** off in **Settings → Library →
   Home**; your reading time is still recorded.

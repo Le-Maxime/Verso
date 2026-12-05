@@ -905,9 +905,11 @@ impl BookState {
         self.status_at = now;
         true
     }
-    /// Whether the book is pinned to Home's Recent books row.
+    /// Whether the book is pinned to Home's Recent books row. Matches
+    /// `home::Entry::is_pinned`: a stale pin on a hidden or did-not-finish
+    /// book doesn't count.
     pub fn pinned(&self) -> bool {
-        self.pinned_at > 0
+        self.pinned_at > 0 && !self.did_not_finish && !self.hidden_from_continue
     }
     /// Whether the book belongs in Continue reading: it has a place, isn't
     /// hidden or did-not-finish, and is unfinished or being re-read.

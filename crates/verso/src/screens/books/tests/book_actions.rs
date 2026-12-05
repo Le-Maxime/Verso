@@ -28,7 +28,7 @@ fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::R
             ("saved-position", false, false, false, true, true, 7),
             ("saved-position", true, false, false, false, true, 6),
             ("saved-position", false, true, false, false, false, 5),
-            ("saved-position", false, false, true, false, false, 6),
+            ("saved-position", false, false, true, false, false, 5),
         ] {
             let state = BookState {
                 position: crate::document::Position(position.into()),
@@ -695,13 +695,19 @@ fn pinning_books_respects_limit_and_status_rules() -> anyhow::Result<()> {
         assert!(store.book("1").finished && store.book("1").pinned());
         // Marking did-not-finish clears the pin and frees a slot.
         books.mark_did_not_finish("2", cx);
-        assert!(store.book("2").did_not_finish && !store.book("2").pinned());
+        assert!(store.book("2").did_not_finish && store.book("2").pinned_at == 0);
         assert_eq!(books.pinned_count(), 3);
+        // A did-not-finish book isn't offered a pin, and pinning it changes nothing.
+        books.open_menu("2".into(), Point::new(600, 600), &t);
+        assert!(!books.menu().unwrap().items.iter().any(|(_, l)| l.contains("Pin")));
+        books.overlay = None;
+        books.set_pinned("2", true, cx);
+        assert!(store.book("2").did_not_finish && store.book("2").pinned_at == 0);
         books.set_pinned("4", true, cx);
         assert!(store.book("4").pinned());
         // Remove from Home clears the pin.
         books.hide_from_continue("3", cx);
-        assert!(store.book("3").hidden_from_continue && !store.book("3").pinned());
+        assert!(store.book("3").hidden_from_continue && store.book("3").pinned_at == 0);
         // Unpinning clears the pin and updates the menu label.
         books.open_menu("0".into(), Point::new(600, 600), &t);
         assert!(books.menu().unwrap().items.iter().any(|(_, l)| l == "Unpin from Home"));
@@ -710,6 +716,11 @@ fn pinning_books_respects_limit_and_status_rules() -> anyhow::Result<()> {
         assert!(!store.book("0").pinned());
         books.open_menu("0".into(), Point::new(600, 600), &t);
         assert!(books.menu().unwrap().items.iter().any(|(_, l)| l == "Pin to Home"));
+        books.overlay = None;
+        // With Recent books off a pin would show nowhere, so none is offered.
+        books.home_recent_books = false;
+        books.open_menu("0".into(), Point::new(600, 600), &t);
+        assert!(!books.menu().unwrap().items.iter().any(|(_, l)| l == "Pin to Home"));
     });
     drop(books);
     std::fs::remove_dir_all(root)?;

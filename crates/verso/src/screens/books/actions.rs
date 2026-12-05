@@ -24,9 +24,11 @@ impl Books {
                 items.push((Some(Icon::Close), "Mark did not finish".into()));
             }
         }
+        // Pinning never changes a reading status: did-not-finish books can't be
+        // pinned, and with Recent books off a pin would show nowhere.
         if state.pinned() {
             items.push((Some(Icon::PinOff), "Unpin from Home".into()));
-        } else {
+        } else if !state.did_not_finish && self.home_recent_books {
             items.push((Some(Icon::Pin), "Pin to Home".into()));
         }
         if self.is_home()
@@ -129,18 +131,16 @@ impl Books {
             Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
         }
     }
+    /// Both counts can fall short (a partial Home before its first rebuild,
+    /// states still warming up), so the cap takes the larger.
     pub(super) fn pinned_count(&self) -> usize {
-        let home_count = self.home.pinned_count();
-        if self.home.complete || !self.states_loaded {
-            home_count
-        } else {
-            self.index
-                .books
-                .iter()
-                .filter(|b| b.available && self.states.get(&b.id).is_some_and(BookState::pinned))
-                .count()
-                .max(home_count)
-        }
+        let known = self
+            .index
+            .books
+            .iter()
+            .filter(|b| b.available && self.states.get(&b.id).is_some_and(BookState::pinned))
+            .count();
+        known.max(self.home.pinned_count())
     }
     pub(super) fn set_pinned(&mut self, id: &str, pinned: bool, cx: &mut EventCx) {
         if let Some(book) = self.book(id) {
@@ -153,6 +153,9 @@ impl Books {
                 return;
             }
         };
+        if pinned && state.did_not_finish {
+            return;
+        }
         if pinned && !state.pinned() && self.pinned_count() >= library::home::MAX_PINNED {
             cx.toast(format!("Up to {} books can be pinned. Unpin one first.", library::home::MAX_PINNED), None);
             return;
@@ -161,7 +164,6 @@ impl Books {
             let max_pinned = self.home.books.iter().map(|e| e.status.pinned_at).max().unwrap_or(0);
             state.pinned_at = crate::update::unix_now().max(max_pinned + 1);
             state.hidden_from_continue = false;
-            state.did_not_finish = false;
         } else {
             state.pinned_at = 0;
         }
