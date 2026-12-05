@@ -1,7 +1,7 @@
 //! Folder rules in scans: empty and hidden folders, text files, cancelled
 //! scans, queued edits and the shared store handle.
 
-use super::scan::{Cancelled, fingerprint};
+use super::scan::{Cancelled, fingerprint, scan_roots};
 use super::*;
 use crate::library::{collections::Collections, files};
 #[test]
@@ -14,12 +14,23 @@ fn empty_rule_nested_hidden_sidecars_and_other_formats() -> Result<()> {
     std::fs::write(root.join("Dotfiles/.hidden"), b"hidden")?;
     std::fs::write(root.join(".hidden/book.epub"), b"hidden")?;
     std::fs::write(root.join("Book.sdr/book.epub"), b"sidecar")?;
-    // The apps' own folders in a library folder, skipped as setup skips them.
+    // The apps' own folders in the storage root, skipped as setup skips them;
+    // in another library folder (`documents/KOReader`) they hold books.
+    let documents = root.with_extension("documents");
     for app in ["koreader", "Verso/reports", "extensions"] {
-        std::fs::create_dir_all(root.join(app))?;
-        std::fs::write(root.join(app).join("book.epub"), b"app")?;
+        for folder in [&root, &documents] {
+            std::fs::create_dir_all(folder.join(app))?;
+            std::fs::write(folder.join(app).join("book.epub"), b"app")?;
+        }
     }
-    let scan = scan(&root, &Default::default(), false, &|| false, |_| {}).unwrap();
+    let library = |folder: &Path| {
+        let folders = [folder.to_owned()];
+        scan_roots(&folders, Some(&root), &Default::default(), &Default::default(), false, &|| false, |_| {}).unwrap()
+    };
+    let in_documents = library(&documents).index.books.len();
+    std::fs::remove_dir_all(&documents)?;
+    assert_eq!(in_documents, 3);
+    let scan = library(&root);
     assert!(scan.index.books.is_empty());
     assert_eq!(scan.index.empty_folders, [root.join("Dotfiles"), root.join("nested/Empty")]);
     let tree = Collections::from_index(&scan.index, std::slice::from_ref(&root));

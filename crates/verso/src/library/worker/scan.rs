@@ -62,14 +62,16 @@ pub(super) fn fingerprint_status(path: &Path, result: Result<String>, errors: &m
     }
 }
 /// Book files below `root`. Text files are checked by name here; their size
-/// is checked once `scan_roots` has read it, so listing stats nothing. In a
-/// library folder itself (`top`), the Kindle's and the apps' own folders are
-/// skipped as setup's discovery skips them, so Verso's reports and
-/// KOReader's files never become books.
+/// is checked once `scan_roots` has read it, so listing stats nothing. When
+/// the library folder is the storage root itself (`storage_root`), the
+/// Kindle's and the apps' own folders in it are skipped as setup's discovery
+/// skips them, so Verso's reports and KOReader's files never become books.
+/// Anywhere else they are the user's folders: `documents/KOReader` holds
+/// books.
 #[allow(clippy::too_many_arguments)]
 fn enumerate(
     root: &Path,
-    top: bool,
+    storage_root: bool,
     text_files: &TextFiles,
     cancelled: &impl Fn() -> bool,
     files: &mut Vec<PathBuf>,
@@ -109,7 +111,7 @@ fn enumerate(
         empty = false;
         match item.file_type() {
             Ok(kind) if kind.is_dir() && !name.to_string_lossy().ends_with(".sdr") => {
-                if !(top && discovery::is_app_folder(&name.to_string_lossy())) {
+                if !(storage_root && discovery::is_app_folder(&name.to_string_lossy())) {
                     enumerate(&item.path(), false, text_files, cancelled, files, uncertain, empty_folders, errors)
                 }
             }
@@ -131,6 +133,7 @@ fn enumerate(
 
 pub fn scan_roots(
     roots: &[PathBuf],
+    storage_root: Option<&Path>,
     text_files: &TextFiles,
     previous: &LibraryIndex,
     retry: bool,
@@ -162,7 +165,17 @@ pub fn scan_roots(
             missing.push(root.to_owned());
             continue;
         }
-        enumerate(root, true, text_files, cancelled, &mut paths, &mut uncertain, &mut empty_folders, &mut errors);
+        let at_storage_root = storage_root == Some(root.as_path());
+        enumerate(
+            root,
+            at_storage_root,
+            text_files,
+            cancelled,
+            &mut paths,
+            &mut uncertain,
+            &mut empty_folders,
+            &mut errors,
+        );
     }
     paths.sort();
     paths.dedup();
@@ -335,5 +348,5 @@ pub fn scan(
     cancelled: &impl Fn() -> bool,
     checkpoint: impl FnMut(&LibraryIndex),
 ) -> Option<Scan> {
-    scan_roots(&[root.to_owned()], &TextFiles::default(), previous, retry, cancelled, checkpoint)
+    scan_roots(&[root.to_owned()], None, &TextFiles::default(), previous, retry, cancelled, checkpoint)
 }

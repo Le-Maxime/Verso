@@ -153,22 +153,31 @@ impl Background {
             let (channel, store, roots, text_files) = (&self.channel, &self.store, &self.roots, &self.text_files);
             let (built, grouped) = (&mut self.collections, &mut self.groups);
             // Checkpoints happen only when the scan found new files to read.
-            scan_roots(roots, text_files, &self.index, retry, &|| channel.yield_point(), |checkpoint| {
-                if let Err(e) = store.save_library(checkpoint) {
-                    push_error(&mut errors, format!("Couldn't save library: {e}"));
-                }
-                let collections = hierarchy(built, checkpoint, roots);
-                let groups = groups(grouped, checkpoint, roots, &collections);
-                channel.content(Snapshot {
-                    index: checkpoint.clone(),
-                    partial: true,
-                    revision: self.revision,
-                    collections: Some((roots.clone(), collections)),
-                    groups: Some(groups),
-                    cached: false,
-                });
-                checkpoint_index = Some(checkpoint.clone());
-            })
+            let storage_root = crate::store::storage_root();
+            scan_roots(
+                roots,
+                storage_root.as_deref(),
+                text_files,
+                &self.index,
+                retry,
+                &|| channel.yield_point(),
+                |checkpoint| {
+                    if let Err(e) = store.save_library(checkpoint) {
+                        push_error(&mut errors, format!("Couldn't save library: {e}"));
+                    }
+                    let collections = hierarchy(built, checkpoint, roots);
+                    let groups = groups(grouped, checkpoint, roots, &collections);
+                    channel.content(Snapshot {
+                        index: checkpoint.clone(),
+                        partial: true,
+                        revision: self.revision,
+                        collections: Some((roots.clone(), collections)),
+                        groups: Some(groups),
+                        cached: false,
+                    });
+                    checkpoint_index = Some(checkpoint.clone());
+                },
+            )
         };
         let checkpointed = checkpoint_index.is_some();
         self.published |= checkpointed;
