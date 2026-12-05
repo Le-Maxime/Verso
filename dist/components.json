@@ -8,7 +8,7 @@
   { "id": "fonts", "install": "verso/fonts", "required": true, "description": "Literata book font" },
   { "id": "licenses", "install": "verso/licenses", "required": true, "description": "Third-party license texts" },
   { "id": "wordforms-ru", "install": "verso/wordforms", "required": false, "name": "Russian word forms", "description": "Dictionary lookup of inflected words" },
-  { "id": "fonts-serif", "install": "verso/fonts/serif", "required": false, "name": "Serif fonts", "description": "Charis, Source Serif 4 and EB Garamond" },
+  { "id": "fonts-serif", "install": "verso/fonts/serif", "required": false, "name": "Serif fonts", "description": "Charis, Source Serif 4, EB Garamond and Libron" },
   { "id": "fonts-sans", "install": "verso/fonts/sans", "required": false, "name": "Sans-serif font", "description": "Atkinson Hyperlegible" },
   { "id": "fonts-scripts", "install": "verso/fonts/scripts", "required": false, "name": "Scripts", "description": "Thai, Armenian, Georgian, Khmer, Myanmar, Ethiopic, Sinhala, Gurmukhi and Odia" }
 ]

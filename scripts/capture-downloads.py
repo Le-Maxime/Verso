@@ -35,12 +35,12 @@ COMPONENTS = [
     {'id': 'wordforms-ru', 'install': 'verso/wordforms', 'required': False,
      'name': 'Russian word forms', 'description': 'Dictionary lookup of inflected words'},
     {'id': 'fonts-serif', 'install': 'verso/fonts/serif', 'required': False,
-     'name': 'Serif fonts', 'description': 'Charis, Source Serif 4 and EB Garamond'},
+     'name': 'Serif fonts', 'description': 'Charis, Source Serif 4, EB Garamond and Libron'},
     {'id': 'fonts-sans', 'install': 'verso/fonts/sans', 'required': False,
      'name': 'Sans-serif font', 'description': 'Atkinson Hyperlegible'},
 ]
 # Module sizes, in random (incompressible) bytes, for realistic download sizes.
-SIZES = {'wordforms-ru': 2_800_000, 'fonts-serif': 4_300_000, 'fonts-sans': 1_500_000}
+SIZES = {'wordforms-ru': 2_800_000, 'fonts-serif': 4_800_000, 'fonts-sans': 1_500_000}
 
 
 def release(folder, version, app_build):

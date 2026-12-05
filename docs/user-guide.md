@@ -724,7 +724,7 @@ day, and not below 20% battery unless the Kindle is charging.
 and lists optional extras that updates then keep up to date:
 
 - Russian word forms
-- serif fonts: Charis, Source Serif 4 and EB Garamond
+- serif fonts: Charis, Source Serif 4, EB Garamond and Libron
 - Atkinson Hyperlegible
 - **Scripts** fonts for Thai, Armenian, Georgian, Khmer, Myanmar, Ethiopic,
   Sinhala, Gurmukhi and Odia. Arabic, Hebrew, Indic and CJK text already uses
