@@ -1,3 +1,6 @@
+//! Shared helpers and fixtures for the Books tests: the test `impl Books`
+//! accessors, `with_cx`, `tap`, `wait_warm` and the `*_fixture` libraries.
+//! The tests are in `tests/`.
 use super::home::{HOME_CARD_GAP_MM, HomeCard, continue_cover_rect, stats_subtitle};
 use super::*;
 use crate::library::selection_tests::book;

@@ -1,3 +1,6 @@
+//! Shared helpers for the Reader tests: `test_reader`, `test_cx`, `test_page`,
+//! `text_page`, `at`, `with_bars`, `draw_reader`, `tap_at`, `refreshes`.
+//! The tests are in `tests/`.
 use super::*;
 use crate::document::thread::ImageRequest;
 use crate::stats::tracker::PageMark;

@@ -1,5 +1,6 @@
-//! Text for the Books screens: book status and reading stats, counts, folder
-//! subtitles and delete messages, and shortened paths.
+//! Text for the Books screens: `status` and `reading_stats` for a book,
+//! `smart_counts` and `counted`, `folder_subtitle` and
+//! `folder_delete_message`, and `path_tail` for shortened paths.
 use super::*;
 
 /// Smart folder/book count omitting zero parts:

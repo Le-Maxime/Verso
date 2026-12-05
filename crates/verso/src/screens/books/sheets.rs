@@ -1,5 +1,6 @@
-//! The Books sheets: folder naming, book details, delete confirmation and page
-//! jump, with the synopsis markup and detail paging they use.
+//! The Books sheets: `NameSheet` (naming a folder), `Details` (a book's
+//! details, paged by `detail_pages`, synopsis from `synopsis_html`),
+//! `ConfirmDelete` and `PageJump`, plus `refresh_sheet_page`.
 use super::text::reading_stats;
 use super::*;
 

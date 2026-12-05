@@ -1,5 +1,7 @@
-//! Library grid dimensions and cover drawing: finished and series badges,
-//! outlines, title styles and covers drawn without an image.
+//! Library grid geometry and cover drawing: `library_grid_dims`,
+//! `library_grid_gaps`, `grid_cover_rect`, `grid_folder_rect`, the badges
+//! (`draw_finished_badge`, `draw_number_badge`), `cover_outline`, the title
+//! styles, and `draw_cover`/`draw_cover_fit` (a title card when there is no image).
 use super::*;
 
 const LIBRARY_BOOK_LABELS_MM: f32 = 8.0;
