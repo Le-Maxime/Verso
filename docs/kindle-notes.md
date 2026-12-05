@@ -52,6 +52,9 @@ behaviour on other models is **(to verify)**.
   on 1648/1680/2480 px), pushing full refreshes past `yres` (MTK returns `EBADF`).
 - **MediaTek `hwtcon_v2` (measured):** `is_mtk = 1`, `canRotate = 0` (software
   rotation), `hasEclipseWfm = 1`, `canHWInvert = 1`.
+- **MTK can animate a refresh in hardware:** FBInk `is_animated` with
+  `fbink_mtk_set_swipe_data` (up to 60 steps; Amazon's reader uses 12). See
+  `third_party/FBInk/fbink.h`.
 - **Upright `rotate` differs by model (reports):** 0 on Oasis 3, Colorsoft, PW6;
   3 on PW4, PW5, Basic 3, Basic 5. Amazon's UI on the Oasis turns it when held
   upside down (seen at launch too), so on the Oasis 3 Verso sets 0 at launch and

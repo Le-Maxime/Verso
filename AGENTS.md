@@ -101,7 +101,7 @@ these safety invariants always hold:
 | How one module works inside | Its `//!` doc comment |
 | Why code looks odd and must not be "fixed" | A comment at that code |
 | What the user sees and does | `docs/user-guide.md` (no line budget; see below) |
-| Device facts | `docs/kindle-notes.md` (about 200 lines) |
+| Device facts | `docs/kindle-notes.md` (about 400 lines) |
 | Measurements, timings, verification results | The commit message; `notes/` if worth keeping |
 | History, rejected options, planning debate | `notes/` only |
 
@@ -163,6 +163,11 @@ changed, and move the plan to `notes/archive/` (listed in its `README.md`).
 - **Ask for help** when you need the user to do something, and say why.
 - **Push back** plainly on features that are very hard, unconventional or likely
   to hurt performance.
+- **Check outside facts that carry an answer.** When an answer or pushback rests
+  on what KOReader, Amazon's reader, the hardware or a library does, check it
+  first: `third_party/` headers and source, `docs/kindle-notes.md`, then the
+  web. If you can't, say it's unchecked and don't let the recommendation hinge
+  on it.
 - **Beta compatibility:** refactor internal code cleanly without shims,
   but keep existing users' books, settings, reading state and annotations
   working across updates (migrate or fall back cleanly when changing persisted
