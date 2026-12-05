@@ -326,13 +326,14 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     settings.dark_page_flash = Some(2);
     settings.dark_chapter_flash = true;
     settings.developer = true;
+    settings.page_animation = true;
     settings.page_layout.top.on = true;
     r.store.save_settings(&settings)?;
     r.layout_at = None;
     test_cx(&theme, |cx| r.on_background(cx));
     assert_eq!(r.settings.tap_zones, crate::reader::TapZones::Halves);
     assert_eq!(r.settings.page_flash, 3);
-    assert!(r.settings.developer);
+    assert!(r.settings.developer && r.settings.page_animation);
     // Setup/Settings turned a bar on and changed text size: both apply and trigger a relayout.
     assert!(r.settings.page_layout.top.on);
     assert_eq!(r.settings.typography.size_pt, 20.0);
