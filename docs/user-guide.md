@@ -122,8 +122,12 @@ long you spent reading the book.
 
 Verso looks for books in the folders chosen during setup (or
 `/mnt/us/documents` if you skipped it). It searches these folders and all
-their subfolders for `.epub`, `.pdf`, `.cbz`, `.cbt`, `.md` and `.markdown`
-files, skipping hidden files, `.sdr` folders and symlinks.
+their subfolders for `.epub`, `.fb2`, `.fbz`, `.fb2.zip`, `.pdf`, `.cbz`,
+`.cbt`, `.md`, `.markdown` and `.txt` files, skipping hidden files, `.sdr`
+folders and symlinks. When a library folder is the whole Kindle storage, Verso
+also skips the folders of apps that live there (`extensions`, `koreader`,
+`verso`, `system`, `fonts` and a few more) so their files never show up as
+books.
 
 **Settings → Library → Library folders** lists these folders, along with any
 other folders where books were found. Each shows its number of books and a
@@ -247,6 +251,8 @@ Verso reads these formats:
 - **EPUB** (`.epub`), versions 2 and 3
 - **PDF** (`.pdf`)
 - **CBZ and CBT comics** (`.cbz`, `.cbt`)
+- **FB2** (`.fb2`, and zipped as `.fbz` or `.fb2.zip`)
+- **Text** (`.txt`)
 - **Markdown** (`.md`, `.markdown`): CommonMark, with GFM tables,
   strikethrough, task lists and footnotes
 
@@ -263,6 +269,23 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   from the file name when it has none. Comics have no Search or Contents. In
   dark mode only the bars go dark, and the pages stay as they were drawn. CBR
   and CB7 files aren't supported.
+- **FB2 books** show the title, authors, series, genres, synopsis, cover and
+  language from the book's own description. Footnotes open as in an EPUB. A
+  book in `windows-1251` or another common encoding reads correctly.
+- **Text files** have the file name as their title and a plain title-card
+  cover. Verso detects the language from the text, so hyphenation and
+  dictionaries match it. Verso lays the text out itself, so line breaks in the
+  file don't show as page breaks.
+- **Text files in the Library:** a `.txt` file is often a README, a licence or
+  a note rather than a book, so Verso lists only the ones that look like
+  books. A text file shows when it is at least the minimum size (50 KB by default) and its name isn't one of
+  `README`, `LICENSE`, `COPYING`, `CHANGELOG`, `NOTICE`, `AUTHORS`,
+  `INSTALL` and similar (also with a suffix, such as `LICENSE-OFL` or
+  `readme_ru`). Amazon's `My Clippings.txt` never shows. Change this in
+  **Settings → Library → Text files**: **Show text files** turns the list on
+  or off, and **Minimum size** is typed in KB (0 shows every size, up to
+  100,000). Names on the list stay hidden at any size. Hiding a file keeps its
+  reading progress, which returns when the file shows again.
 - **Markdown frontmatter:** a Markdown file can start with optional YAML
   frontmatter on its first line, with these fields:
   - `title`; without it, Verso uses the first `#` heading, then the file name
@@ -633,9 +656,11 @@ again afterwards (right away when Automatic Wi-Fi is off, or after 3 minutes
 when it's on). Transfer stops when you tap **Done**, when the Kindle sleeps,
 when you exit to connect over USB, or after 10 minutes without activity.
 
-- **Books:** drag and drop EPUB, PDF, CBZ, CBT or Markdown files into any
-  folder, or make a new one with **+ New folder**. The library folder with the
-  most books is chosen for you to start with. You can also search books
+- **Books:** drag and drop EPUB, FB2, PDF, CBZ, CBT, Markdown or text files
+  into any folder, or make a new one with **+ New folder**. The library folder with the
+  most books is chosen for you to start with. A plain FB2 or a text file can
+  be at most 64 MB, and a text file the Library would hide (see **Text files**
+  above) is refused with the reason. You can also search books
   (accents don't matter), download them or delete them. **Highlights**
   downloads one book's highlights as Markdown, or all of them with **Download
   all (.zip)**.
@@ -832,6 +857,9 @@ read through the text file before sharing it publicly.
 
 ## 11. Known limitations in 0.2
 
+- **Text files and KOReader:** KOReader lays a `.txt` out as preformatted text, so
+  its reading position can't be matched in Verso. Verso doesn't offer or import
+  KOReader progress for text files. FB2 books are matched like EPUBs.
 - **PDFs and comics:** PDFs don't support text selection, highlights or
   dictionary lookup. Comics and manga read left to right only; there's no
   right-to-left mode.
