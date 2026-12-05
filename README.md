@@ -1,7 +1,7 @@
 # Verso
 
 A fast, modern e-reader for jailbroken Kindles, written in Rust. It reads
-EPUB, PDF, CBZ/CBT comics and Markdown.
+EPUB, FB2, PDF, CBZ/CBT comics, Markdown and plain text.
 
 **Website:** [verso-reader.app](https://verso-reader.app)
 
@@ -37,8 +37,9 @@ required), pausing Amazon's UI while you read and restoring it cleanly on exit.
 
 **Verso focuses on reading books well:**
 
-- **Formats:** DRM-free EPUB (2 and 3), PDF (with automatic margin crop and
-  Page · Width · Columns views), CBZ/CBT comics and Markdown.
+- **Formats:** DRM-free EPUB (2 and 3), FB2 (also zipped), PDF (with automatic
+  margin crop and Page · Width · Columns views), CBZ/CBT comics, Markdown and
+  plain text.
 - **Fast, clean reading:** crengine EPUB layout with bundled Literata, the
   Kindle's built-in fonts and `/mnt/us/fonts`, live typography previews,
   customisable top and bottom bars, footnotes, full-text book search,
@@ -55,7 +56,8 @@ required), pausing Amazon's UI while you read and restoring it cleanly on exit.
 - **Built-in Wi-Fi transfer:** a local web app on `http://verso.local` to add
   books, upload dictionaries, export highlights and manage files from a phone
   or computer, with a 4-digit pairing code and QR code.
-- **E-ink native and light:** no animations, targeted dirty-rect refreshes,
+- **E-ink native and light:** no animations by default (an optional page-turn
+  animation on newer Kindles), targeted dirty-rect refreshes,
   low memory (~25–45 MB resident) and crash-safe launcher recovery.
 
 **What Verso intentionally leaves out:**
@@ -149,9 +151,9 @@ device presets and verification rules.
 
 ## Status
 
-Verso is in public beta as **Verso 0.2.0 Beta**, after a closed beta on the
-Kindles above. It is used daily on a Kindle Paperwhite 6 (2024); other models
-move to Tested as reports come in. Known limitations are listed in the
+Verso is in public beta, after a closed beta on the Kindles above. It is used
+daily on a Kindle Paperwhite 6 (2024); other models move to Tested as reports
+come in. Known limitations are listed in the
 [user guide](docs/user-guide.md#11-known-limitations-in-02), and the
 [roadmap](https://verso-reader.app/roadmap) shows what's planned. File issues
 with a redacted problem report from `verso/reports/` when something misbehaves
