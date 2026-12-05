@@ -1,6 +1,9 @@
 //! The open book's language for dictionary sets and word forms: a reliable
 //! detection from the book's text, else the EPUB tag. Detection runs once
-//! per open on its own thread, never on the UI thread.
+//! per open on its own thread, never on the UI thread. The reader's side:
+//! `detected_language`, `book_language`, `start_language_detection`,
+//! `receive_language`.
+use super::*;
 use crate::library::language::{self, DetectedLanguage};
 use crate::platform::Waker;
 use std::path::PathBuf;
@@ -77,6 +80,36 @@ impl BookLanguage {
                 self.running = None;
                 None
             }
+        }
+    }
+}
+
+impl Reader {
+    /// The language saved in the book's state, if any.
+    pub fn detected_language(&mut self, detected: Option<DetectedLanguage>) {
+        self.language.detected = detected;
+    }
+    /// The book language for dictionary sets and word forms: a reliable
+    /// detection, else the tag.
+    pub(super) fn book_language(&self) -> String {
+        self.language.resolve()
+    }
+    /// Detects the book's language on a background thread; the result
+    /// arrives in `on_background` and is saved with the reading state.
+    pub(super) fn start_language_detection(&mut self) {
+        let Some(path) = self.book_path.clone() else { return };
+        self.language.start(path, self.worker.waker());
+    }
+    pub(super) fn receive_language(&mut self) {
+        let Some(detected) = self.language.receive() else { return };
+        self.persistence.save_language(detected.clone());
+        let before = self.book_language();
+        self.language.detected = Some(detected);
+        // The warm-up (or a lookup) already ran with the tag:
+        // warm the detected language's word forms instead.
+        if self.book_language() != before && self.dictionary_prepare_at.is_none() && self.dictionary.is_some() {
+            let selection = self.dictionary_selection(&self.store.book(&self.id));
+            self.dictionary_service().prepare(selection);
         }
     }
 }

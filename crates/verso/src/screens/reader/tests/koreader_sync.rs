@@ -1,6 +1,7 @@
 //! KOReader sync: the position check, its card and the jumps it offers.
 
 use super::*;
+use crate::document::thread::LocateRequest;
 
 fn koreader_progress(position: &str) -> crate::koreader::Progress {
     crate::koreader::Progress {

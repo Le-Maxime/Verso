@@ -1,6 +1,7 @@
 //! Touches: `gesture` (the body of `Screen::on_gesture`) routes them to the
 //! selection, the open overlay or the page; `waiting_for_open` says whether
 //! the previous screen stays up while a book opens.
+use super::draw::bar_data;
 use super::*;
 
 impl Reader {

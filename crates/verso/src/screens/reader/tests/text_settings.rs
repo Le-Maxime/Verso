@@ -2,6 +2,7 @@
 //! sheet.
 
 use super::*;
+use crate::screens::reader::draw::bar_data;
 
 #[test]
 fn text_settings_errors_survive_rendering_and_retry_without_overwriting_other_settings() -> anyhow::Result<()> {

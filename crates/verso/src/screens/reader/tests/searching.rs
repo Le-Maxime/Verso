@@ -1,6 +1,7 @@
 //! Searching the book: hits, their highlights and the way back.
 
 use super::*;
+use crate::screens::reader::search::{BarEvent, SearchEvent};
 
 #[test]
 fn search_hits_highlight_navigate_and_return_to_where_search_began() {

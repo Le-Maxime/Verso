@@ -2,7 +2,9 @@
 //! has a newer position for the book, a card over the first page offers to
 //! go there. The I/O thread reads the sidecar, the book thread finds the page
 //! without moving the reader, and anything other than *Go there* counts as
-//! *Stay here*.
+//! *Stay here*. The reader's side: `koreader_checked`, `koreader_locate`,
+//! `koreader_located`, `koreader_card_visible`, `koreader_answer`.
+use super::*;
 use crate::clock::LocalDateTime;
 use crate::document::Position;
 use crate::document::thread::LocateRequest;
@@ -262,6 +264,83 @@ impl Card {
 }
 
 /// The card over a full screen, for `screens/fit_tests.rs`.
+impl Reader {
+    /// The I/O thread's KOReader check arrived.
+    pub(super) fn koreader_checked(
+        &mut self,
+        result: Result<Option<(crate::koreader::OnOpen, crate::koreader::Progress)>, String>,
+    ) {
+        if let Some(seen) = self.koreader.checked(result) {
+            self.persistence.save_seen(seen);
+        }
+        self.koreader_locate();
+    }
+    /// Asks the book thread for a found position's page, once the book is
+    /// open. Only in the layout it opened with: after a relayout the check
+    /// is dropped, and the next open asks again.
+    pub(super) fn koreader_locate(&mut self) {
+        if self.cache.generation != self.bars.opened {
+            self.koreader.abandon();
+        } else if self.pages > 0
+            && let Some((request, position)) = self.koreader.locate(self.cache.generation)
+        {
+            self.worker.send(Command::Locate { request, position });
+        }
+    }
+    pub(super) fn koreader_located(&mut self, request: LocateRequest, found: Option<(usize, u32)>, cx: &mut EventCx) {
+        // The page on screen, unless a turn is under way.
+        let here = (self.shown.as_ref())
+            .filter(|p| self.is_target(p) && !self.pending_turn && !self.turn_pending)
+            .map(|p| (p.generation, p.number));
+        match self.koreader.located(request, found, here, self.cache.generation) {
+            koreader::Located::Ignore => {}
+            koreader::Located::Record(seen) => self.persistence.save_seen(seen),
+            koreader::Located::Offer { progress, page, page_progress, here } => {
+                let t = cx.theme;
+                let percent = reader::bars::book_percent(page, self.pages, page_progress);
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .ok()
+                    .and_then(|d| crate::clock::LocalDateTime::at(d.as_secs()));
+                let font_px = self.settings.typography.font_px(t.dpi);
+                let geometry = self.settings.page_layout.geometry(self.screen.w, self.screen.h, t.dpi, font_px);
+                // Above the bottom bar, or over the bottom margin.
+                let bottom = geometry.bottom_bar.map_or(self.screen.bottom() - t.mm(3.0), |b| b.y - t.mm(1.5));
+                let area = Rect { h: bottom - self.screen.y, ..self.screen };
+                let card = koreader::Card::new(progress, page, percent, here, now, t, area);
+                log::info!("KOReader position offered: p. {} of {}", page + 1, self.pages);
+                self.koreader.show(card);
+                cx.redraw();
+            }
+        }
+    }
+    /// The KOReader card shows over the page it was offered on, with
+    /// nothing else over it.
+    pub(super) fn koreader_card_visible(&self) -> bool {
+        let Some(card) = self.koreader.card() else { return false };
+        matches!(self.overlay, Overlay::None)
+            && self.selection.selected.is_none()
+            && !self.selection.extending
+            && self.search_bar.is_none()
+            && !self.laying_out
+            && self.layout_at.is_none()
+            && self.shown.as_ref().is_some_and(|p| (p.generation, p.number) == card.here)
+    }
+    /// Closes the KOReader card: *Go there* jumps, with the way back
+    /// offered; anything else is *Stay here*. Either way the position is
+    /// recorded as dealt with.
+    pub(super) fn koreader_answer(&mut self, answer: koreader::Answer, cx: Option<&mut EventCx>) {
+        let Some(card) = self.koreader.take_card() else { return };
+        self.persistence.save_seen(card.progress.seen());
+        let Some(cx) = cx else { return };
+        if answer == koreader::Answer::Go {
+            let page = (card.here.0 == self.cache.generation).then_some(card.page);
+            self.jump_away(page, card.progress.position, cx);
+        }
+        cx.redraw();
+    }
+}
+
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
     let progress = Progress {

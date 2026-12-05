@@ -3,6 +3,7 @@
 //! `show_preview` put a page on screen. Layouts: `send_layout`,
 //! `close_text`, `layout_landed`, `trying_text`, `layout_notice`. Pages:
 //! `prefetch`, `neighbour`, `is_target`, `target_shown`, `request_target`.
+use super::draw::same_pixels;
 use super::*;
 
 impl Reader {

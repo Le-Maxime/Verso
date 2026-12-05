@@ -1,7 +1,10 @@
 //! Search in book: the session (query, hits, where the search began), the
 //! full-screen results list and the bar shown while visiting results.
 //! Hits arrive in bounded batches from the book thread; only the reply for the
-//! current request ID and layout generation is accepted.
+//! current request ID and layout generation is accepted. The reader's side:
+//! `open_search`, `open_hit`, `show_hit`, `hit_shown`, `return_to_origin`,
+//! `on_bar`, `on_search`.
+use super::*;
 use crate::document::{
     Position, SearchBatch, SearchHit, SearchStatus, TocEntry,
     thread::{Command, SearchRequest, Worker},
@@ -874,6 +877,150 @@ impl SearchBar {
             (FoldedPart::Next, around(next)),
             (FoldedPart::Show, target(show_x, band.right() - show_x)),
         ];
+    }
+}
+
+impl Reader {
+    pub(super) fn open_search(&mut self, prefill: Option<&str>, cx: &mut EventCx) {
+        let generation = self.cache.generation;
+        let query = prefill.map(|q| q.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        if !query.is_empty() && query != self.search.query {
+            self.search_redraw = None;
+            self.search.start(&query, generation, &self.worker);
+        } else {
+            self.search.refresh(generation, &self.worker);
+        }
+        self.selection.clear();
+        let mut view = SearchView::new(
+            cx.theme,
+            self.screen,
+            &self.search,
+            self.search.query.is_empty(),
+            &self.store.settings().keyboard_layouts,
+        );
+        view.reveal(&mut self.search);
+        self.overlay = Overlay::Search(Box::new(view));
+        cx.redraw();
+    }
+    /// Opens hit `index`; `unfold` shows the bar open (from Results)
+    /// rather than keeping its folded state (stepping from the bar).
+    pub(super) fn open_hit(&mut self, index: usize, unfold: bool, cx: &mut EventCx) {
+        let Some(hit) = self.search.hits.get(index).cloned() else { return };
+        let Some(shown) = self.shown.clone() else { return };
+        // During a relayout the page numbers are about to change: queue the
+        // hit's stable text position, like any other jump.
+        let relayout = self.laying_out || self.layout_at.is_some();
+        if !relayout && self.search.stale(self.cache.generation) {
+            return;
+        }
+        self.search.origin.get_or_insert_with(|| Origin {
+            position: shown.position.clone(),
+            page: shown.number,
+            generation: shown.generation,
+        });
+        self.search.current = Some(index);
+        // The search bar's Return is the way back from hits.
+        self.back = None;
+        self.overlay = Overlay::None;
+        let bar = self.search_bar.get_or_insert_with(|| SearchBar::new(cx.theme, self.screen));
+        if unfold {
+            bar.set_folded(false);
+        }
+        self.highlight = None;
+        self.highlight_found = None;
+        if self.jump_position(Some(hit.page), hit.range.start.clone(), cx) && !relayout {
+            self.next_highlight += 1;
+            let request = SelectionRequest {
+                generation: self.cache.generation,
+                page: hit.page,
+                id: HIGHLIGHT_ID | self.next_highlight,
+            };
+            self.highlight_pending = Some(request);
+            let query = if self.pdf.is_some() {
+                SelectionQuery::Boxes { at: hit.range.start.clone(), boxes: hit.boxes.clone() }
+            } else {
+                SelectionQuery::Range(hit.range.clone())
+            };
+            self.worker.send(Command::Select { request, query });
+        }
+        cx.redraw();
+    }
+    /// Highlights a search hit on the displayed page.
+    pub(super) fn show_hit(&mut self, request: SelectionRequest, rects: Vec<Rect>) {
+        self.highlight = Some((request, rects));
+    }
+    /// The highlight of a search hit for `request` fits the displayed page
+    /// in the current layout (and, in a PDF, the part `at` names).
+    pub(super) fn hit_shown(&self, request: SelectionRequest, at: &Position) -> bool {
+        if self.laying_out || self.layout_at.is_some() {
+            return false;
+        }
+        self.shown.as_ref().is_some_and(|p| {
+            (p.generation, p.number) == (self.cache.generation, request.page)
+                && p.generation == request.generation
+                && (self.pdf.is_none() || pdf::parse_position(at).is_some_and(|(_, part)| part == p.part))
+        })
+    }
+    fn return_to_origin(&mut self, cx: &mut EventCx) {
+        let Some(origin) = self.search.origin.clone() else { return };
+        let page = (origin.generation == self.cache.generation).then_some(origin.page);
+        if self.jump_position(page, origin.position, cx) {
+            self.search.origin = None;
+            self.search_bar = None;
+            self.highlight = None;
+            self.highlight_pending = None;
+            self.highlight_found = None;
+            self.overlay = Overlay::None;
+        }
+        cx.redraw();
+    }
+    pub(super) fn on_bar(&mut self, event: BarEvent, cx: &mut EventCx) {
+        // After a relayout the old hits are useless, so restart first; during
+        // the layout debounce the book thread would drop that, so on_tick
+        // restarts it once Layout is queued and a hit opened meanwhile goes by
+        // its text position. After a sleep interruption the hits are still
+        // valid: step through them, then restart the search so it streams the
+        // rest. Closing the bar or returning never restarts it.
+        let restart = matches!(event, BarEvent::Previous | BarEvent::Next) && self.layout_at.is_none();
+        let stale = self.search.stale(self.cache.generation);
+        if restart && stale {
+            self.search.refresh(self.cache.generation, &self.worker);
+        }
+        let current = self.search.current.unwrap_or(0);
+        match event {
+            BarEvent::Previous if current > 0 => self.open_hit(current - 1, false, cx),
+            BarEvent::Next => self.open_hit(current + 1, false, cx),
+            BarEvent::Previous => {}
+            BarEvent::Results => self.open_search(None, cx),
+            BarEvent::Return => self.return_to_origin(cx),
+            BarEvent::Close => {
+                self.search.origin = None;
+                self.search_bar = None;
+                self.highlight = None;
+                self.highlight_pending = None;
+                self.highlight_found = None;
+            }
+            BarEvent::Fold | BarEvent::Unfold => {
+                if let Some(bar) = &mut self.search_bar {
+                    bar.set_folded(matches!(event, BarEvent::Fold));
+                }
+            }
+        }
+        if restart && !stale {
+            self.search.refresh(self.cache.generation, &self.worker);
+        }
+    }
+    pub(super) fn on_search(&mut self, event: SearchEvent, cx: &mut EventCx) {
+        match event {
+            SearchEvent::Close => self.overlay = Overlay::None,
+            SearchEvent::Submit(query) => {
+                self.search_redraw = None;
+                self.search.start(&query, self.cache.generation, &self.worker);
+            }
+            SearchEvent::Open(index) => self.open_hit(index, true, cx),
+            SearchEvent::Return => self.return_to_origin(cx),
+        }
+        cx.redraw();
     }
 }
 

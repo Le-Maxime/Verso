@@ -1,0 +1,212 @@
+//! The menu and the sheets that change how the book reads: `menu`, `kind`,
+//! `text`, `page_view`, `saved_pdf_view`, `pdf_changed`, `leave_layout`,
+//! `apply_layout`; saving and applying text settings: `save_text_settings`,
+//! `changed`, `text_changed`, `contrast_changed`, `apply_contrast`,
+//! `contrast`, `relayout`, `flush_text_settings`, `sync_settings`.
+use super::*;
+
+impl Reader {
+    pub(super) fn menu(&mut self, cx: &EventCx) {
+        self.overlay = Overlay::Menu(Box::new(ReaderMenu::new(
+            cx.theme,
+            self.screen,
+            &self.metadata.title,
+            self.target,
+            self.pages,
+            self.kind(),
+        )));
+    }
+    /// A book of text, a PDF or a comic (a PDF opened from a comic file).
+    pub(super) fn kind(&self) -> BookKind {
+        let comic = || {
+            self.book_path.as_deref().and_then(crate::library::format::BookFormat::from_path)
+                == Some(crate::library::format::BookFormat::Comic)
+        };
+        match &self.pdf {
+            None => BookKind::Text,
+            Some(_) if comic() => BookKind::Comic,
+            Some(_) => BookKind::Pdf,
+        }
+    }
+    pub(super) fn text(&mut self, t: &Theme) {
+        self.overlay = Overlay::Text(Box::new(TextSheet::new(t, self.screen, &self.settings.typography)));
+    }
+    /// A PDF's Page view sheet, in place of the text sheet.
+    pub(super) fn page_view(&mut self, t: &Theme) {
+        let view = self.pdf.clone().unwrap_or_default();
+        self.overlay = Overlay::PageView(Box::new(PageViewSheet::new(t, self.screen, &view)));
+    }
+    /// The view saved for this book, which it opens in.
+    pub fn saved_pdf_view(&mut self, view: Option<PdfView>) {
+        self.saved_pdf = view;
+    }
+    /// The Page view sheet changed the PDF's view, crop or contrast: saved,
+    /// and the PDF laid out again at the same page, redrawn with `Full`.
+    pub(super) fn pdf_changed(&mut self, view: PdfView) {
+        self.saved_pdf = Some(view.clone());
+        self.persistence.save_pdf_view(view.clone());
+        self.pdf = Some(view);
+        self.relayout();
+    }
+    /// Closes the Page layout screen, if open, and applies what it changed:
+    /// one re-layout when margins or bars moved the text, otherwise only a
+    /// save and a redraw.
+    pub(super) fn leave_layout(&mut self) -> bool {
+        if !matches!(self.overlay, Overlay::Layout(_)) {
+            return false;
+        }
+        let Overlay::Layout(view) = std::mem::replace(&mut self.overlay, Overlay::None) else { unreachable!() };
+        self.apply_layout(view.layout);
+        true
+    }
+    fn apply_layout(&mut self, layout: PageLayout) {
+        if layout == self.settings.page_layout {
+            return;
+        }
+        let moves_text = layout.moves_text(&self.settings.page_layout);
+        self.settings.page_layout = layout;
+        if moves_text {
+            self.changed();
+        } else {
+            self.save_text_settings();
+        }
+    }
+    /// Text settings and the page layout are saved together; a failure stays
+    /// pending, shows a message and is retried on the next change, sleep and exit.
+    fn save_text_settings(&mut self) {
+        self.settings_save_pending = true;
+        let _ = self.flush_text_settings();
+    }
+    pub(super) fn changed(&mut self) {
+        self.relayout();
+        self.save_text_settings();
+    }
+    /// The text sheet changed the text settings from `before`.
+    pub(super) fn text_changed(&mut self, before: &Typography) {
+        let rest = Typography { contrast: before.contrast, ..self.settings.typography.clone() };
+        if rest == *before {
+            self.contrast_changed();
+        } else {
+            self.relayout();
+        }
+        self.settings_save_pending = true;
+        self.settings_save_at = Some(Instant::now() + TEXT_SAVE_DELAY);
+    }
+    /// Contrast only changes how pages draw: the page on screen is drawn
+    /// again in the same layout, and its neighbours once it shows.
+    fn contrast_changed(&mut self) {
+        self.save_text_settings();
+        self.apply_contrast();
+    }
+    fn apply_contrast(&mut self) {
+        // A PDF keeps its own contrast, in its view.
+        if self.pdf.is_some() {
+            return;
+        }
+        self.worker.send(Command::Contrast(self.contrast()));
+        // Every page cached or on its way has the old contrast.
+        self.cache.reset(self.cache.generation);
+        // A page asked for now would end the preview with a full layout: the
+        // page is previewed again instead.
+        if self.trying {
+            self.relayout();
+            return;
+        }
+        // A layout under way draws its first page again when it arrives.
+        if !self.laying_out && self.layout_at.is_none() && self.pages > 0 {
+            self.request_target();
+        }
+    }
+    /// The contrast pages are drawn with: the PDF view's, or the text settings'.
+    pub(super) fn contrast(&self) -> i32 {
+        match &self.pdf {
+            Some(view) => view.contrast,
+            None => Typography::CONTRAST.clamp(self.settings.typography.contrast),
+        }
+    }
+    /// Lays the book out again (debounced) for new text settings.
+    fn relayout(&mut self) {
+        self.koreader_answer(koreader::Answer::Stay, None);
+        self.koreader.abandon();
+        self.pending_turn = false;
+        if self.jump != 0 {
+            self.pending_position = self.jump_destination.take();
+            self.jump = 0;
+        }
+        self.extension = None;
+        self.selection.clear();
+        self.highlight = None;
+        self.highlight_pending = None;
+        self.highlight_found = None;
+        // A short debounce makes several quick taps one layout.
+        self.annotations.invalidate_import("Text layout changed. Preview the import again.");
+        self.cache.reset(self.cache.generation + 1);
+        self.layout_at = Some(Instant::now() + Duration::from_millis(180));
+    }
+    pub(super) fn flush_text_settings(&mut self) -> anyhow::Result<()> {
+        self.settings_save_at = None;
+        if !self.settings_save_pending {
+            return Ok(());
+        }
+        // Other screens or background writers may have saved while this reader was retained.
+        self.store
+            .update_settings(|settings| {
+                settings.typography = self.settings.typography.clone();
+                settings.page_layout = self.settings.page_layout.clone();
+            })
+            .map_err(|e| {
+                log::error!("saving typography: {e:#}");
+                anyhow::anyhow!("Couldn't save text settings: {e:#}")
+            })?;
+        self.settings_save_pending = false;
+        // Includes any other screen's saves read above.
+        let saved = self.store.settings();
+        self.sync_settings(&saved);
+        Ok(())
+    }
+    /// Takes settings saved by another screen over an open book, including
+    /// `page_layout` and `typography` (unless this reader's own text/layout
+    /// edits are still waiting to be saved).
+    pub(super) fn sync_settings(&mut self, saved: &Settings) {
+        self.settings_seen = self.store.settings_saves();
+        self.settings.tap_zones = saved.tap_zones;
+        self.settings.bookmark_corner = saved.bookmark_corner;
+        self.settings.developer = saved.developer;
+        if !self.settings_save_pending {
+            let mut needs_relayout = false;
+            let mut contrast_only = false;
+            if saved.page_layout != self.settings.page_layout {
+                needs_relayout |= saved.page_layout.moves_text(&self.settings.page_layout);
+                self.settings.page_layout = saved.page_layout.clone();
+            }
+            if saved.typography != self.settings.typography {
+                let rest = Typography { contrast: self.settings.typography.contrast, ..saved.typography.clone() };
+                let only_contrast = rest == self.settings.typography;
+                self.settings.typography = saved.typography.clone();
+                if self.pdf.is_none() {
+                    if only_contrast {
+                        contrast_only = true;
+                    } else {
+                        needs_relayout = true;
+                    }
+                }
+            }
+            if needs_relayout {
+                self.relayout();
+            } else if contrast_only {
+                self.apply_contrast();
+            }
+        }
+        if self.settings.page_flash != saved.page_flash {
+            self.settings.page_flash = saved.page_flash;
+            self.refresh.set_every(saved.page_flash);
+        }
+        if (self.settings.dark_page_flash, self.settings.dark_chapter_flash)
+            != (saved.dark_page_flash, saved.dark_chapter_flash)
+        {
+            self.settings.dark_page_flash = saved.dark_page_flash;
+            self.settings.dark_chapter_flash = saved.dark_chapter_flash;
+            self.refresh.set_dark(saved.dark_page_flash, saved.dark_chapter_flash);
+        }
+    }
+}

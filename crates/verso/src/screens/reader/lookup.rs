@@ -1,0 +1,108 @@
+//! Selection and lookup glue: `selection_context`, `selected_rect`,
+//! `handle_cover`, `selection_released` and `open_passage_actions` for the
+//! selection; `lookup` opens the card, with `dictionary_service`,
+//! `dictionary_selection`, `online_languages` and `save_choice`.
+use super::*;
+
+impl Reader {
+    pub(super) fn dictionary_service(&mut self) -> &Rc<crate::dictionary::worker::Worker> {
+        self.dictionary.get_or_insert_with(|| {
+            Rc::new(crate::dictionary::worker::Worker::new(self.store.clone(), self.worker.waker()))
+        })
+    }
+    /// The book's dictionary set choice and language, for lookups and the
+    /// warm-up.
+    pub(super) fn dictionary_selection(&self, state: &crate::store::BookState) -> crate::dictionary::sets::Selection {
+        crate::dictionary::sets::Selection { book_set: state.dictionary_set.clone(), language: self.book_language() }
+    }
+    /// Saves something chosen in the lookup card with the book.
+    pub(super) fn save_choice(&mut self, choose: impl FnOnce(&mut crate::store::BookState)) -> anyhow::Result<()> {
+        self.flush_position()?;
+        let mut state = self.store.book_to_edit(&self.id)?;
+        choose(&mut state);
+        self.store.save_book(&self.id, &state)
+    }
+    /// The overlay drawn over the selection, which hides the handles of lines
+    /// under it.
+    pub(super) fn handle_cover(&self, t: &Theme) -> Option<Rect> {
+        match &self.overlay {
+            Overlay::Lookup(lookup) => Some(lookup.rect(t)),
+            Overlay::SelectionActions(bar) => Some(bar.bounds(t)),
+            _ => None,
+        }
+    }
+
+    /// Where the selection is on the page: the box around its rectangles.
+    fn selected_rect(&self) -> Option<Rect> {
+        self.selection.selected.as_ref().and_then(|s| s.rects.iter().copied().reduce(|a, b| a.union(&b)))
+    }
+    /// What the lookup card's online tabs look things up in.
+    pub(super) fn online_languages(&self, state: &crate::store::BookState, settings: &Settings) -> Languages {
+        use crate::online::{translate, wikipedia::Edition};
+        let chosen = state.wikipedia_language.as_deref();
+        let language = self.book_language();
+        let book = Edition::for_language(&language);
+        let wikipedia = chosen.and_then(Edition::for_language).or(book);
+        Languages {
+            wikipedia: wikipedia.unwrap_or(Edition::ENGLISH),
+            book,
+            source: None,
+            target: settings.translate_language.as_deref().and_then(translate::language),
+            written: translate::language(&language),
+            provider: settings.translate_provider,
+            deepl_api_key: settings.deepl_api_key.clone(),
+        }
+    }
+    pub(in crate::screens) fn lookup(&mut self, query: &str, tab: Tab, cx: &mut EventCx) {
+        self.dictionary_prepare_at = None;
+        let service = self.dictionary_service().clone();
+        let settings = self.store.settings();
+        // Without the word, the card takes its place at the bottom.
+        let word = if settings.dictionary_at_bottom { None } else { self.selected_rect() };
+        let state = self.store.book(&self.id);
+        let selection = self.dictionary_selection(&state);
+        let languages = self.online_languages(&state, &settings);
+        let tabs = Tabs::new(tab, self.store.online(), self.worker.waker(), languages);
+        let offer = self.store.updates().offer("wordforms-ru");
+        let mut lookup = Lookup::new(query, service, cx.theme, self.screen, word, selection, tabs)
+            .with_keyboard_layouts(&settings.keyboard_layouts, cx.theme)
+            .with_forms_offer(offer, cx.theme);
+        if settings.dictionary_expanded {
+            lookup = lookup.expanded(cx.theme);
+        }
+        self.overlay = Overlay::Lookup(Box::new(lookup));
+        cx.redraw();
+    }
+    pub(super) fn selection_released(&mut self, cx: &mut EventCx) {
+        if let Some(text) = self.selection.take_released() {
+            if self.selection.extending {
+                return;
+            }
+            if text.split_whitespace().count() == 1 && text.trim().chars().count() <= LONGEST_WORD {
+                self.lookup(&text, Tab::Dictionary, cx);
+            } else {
+                self.open_passage_actions(cx);
+            }
+        }
+    }
+    /// The floating bar beside the selected passage; centred when its
+    /// rectangles are unknown.
+    pub(super) fn open_passage_actions(&mut self, cx: &mut EventCx) {
+        let passage = self.selected_rect().unwrap_or_else(|| Rect::centered(self.screen.center(), 0, 0));
+        let text = self.selection.selected.as_ref().map_or("", |s| s.text.as_str());
+        let bar = SelectionActions::new(cx.theme, self.screen, passage, text);
+        self.overlay = Overlay::SelectionActions(Box::new(bar));
+        cx.redraw();
+    }
+    /// The page text can be selected on; PDFs have no selection (or lookup).
+    pub(super) fn selection_context(&self) -> Option<SelectionRequest> {
+        if self.laying_out || self.layout_at.is_some() || self.pdf.is_some() {
+            return None;
+        }
+        self.shown.as_ref().filter(|p| p.generation == self.cache.generation).map(|p| SelectionRequest {
+            generation: p.generation,
+            page: p.number,
+            id: 0,
+        })
+    }
+}

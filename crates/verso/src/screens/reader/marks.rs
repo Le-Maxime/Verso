@@ -1,0 +1,260 @@
+//! Highlights, notes and bookmarks: `open_highlights`, `draft`,
+//! `save_highlight`, `note_selection`, `export_names`, `annotation_event`;
+//! `bookmark_page`, `page_bookmarked`, `redraw_for_annotations`,
+//! `toggle_bookmark`, `mark_changed`, `mark_rect`, `bookmark_corner`.
+use super::*;
+
+impl Reader {
+    pub(super) fn open_highlights(&mut self, ids: Option<Vec<usize>>, cx: &mut EventCx) {
+        self.selection.clear();
+        self.extension = None;
+        let here = self.shown.as_ref().filter(|p| p.generation == self.cache.generation).map(|p| p.number);
+        self.overlay = Overlay::Highlights(Box::new(annotations::View::new(
+            cx.theme,
+            self.screen,
+            &self.annotations,
+            &self.page_map,
+            ids,
+            here,
+            &self.store.settings().keyboard_layouts,
+            self.store.color_mode() == crate::gfx::ColorMode::Color32,
+        )));
+        cx.redraw();
+    }
+    /// A new record for the current selection (not yet added or saved).
+    pub(super) fn draft(&self, mark: crate::annotations::Mark) -> Option<crate::annotations::Annotation> {
+        let s = self.selection.selected.clone()?;
+        let service = self.annotations.service.as_ref()?;
+        let created = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos().to_string();
+        let id = crate::annotations::digest(
+            format!("{}:{}:{}", service.book.annotation_id, created, s.range.start.0).as_bytes(),
+        );
+        Some(crate::annotations::Annotation {
+            version: 1,
+            kind: crate::annotations::Kind::Highlight,
+            style: mark.style,
+            color: mark.color,
+            id,
+            book: service.book.annotation_id.clone(),
+            fingerprint: service.book.fingerprint.clone(),
+            range: s.range,
+            quotation: s.text,
+            created: crate::annotations::created_now(),
+            chapter: reader::chapter(&self.toc, s.start_page).map(|i| self.toc[i].title.clone()).unwrap_or_default(),
+            note: None,
+            provenance: None,
+        })
+    }
+    /// Saves the selection as a highlight with the remembered style and
+    /// colour, or with `picked` in the style picker, which is remembered.
+    pub(super) fn save_highlight(&mut self, picked: Option<crate::annotations::Mark>, cx: &mut EventCx) {
+        if !self.annotations.can_save() || self.selection.busy() {
+            cx.toast(annotations::NOT_READY, None);
+            return;
+        }
+        let Some(a) = self.draft(picked.unwrap_or(self.store.settings().highlight)) else { return };
+        if let Err(message) = self.annotations.add(a) {
+            cx.toast(message, None);
+            return;
+        }
+        if let Some(mark) = picked
+            && let Err(e) = self.store.update_settings(|s| s.highlight = mark)
+        {
+            log::error!("saving the highlight style: {e:#}");
+            cx.toast("Couldn’t remember the highlight style", None);
+        }
+        self.annotations.resolve(self.cache.generation, &self.worker);
+        self.selection.clear();
+        self.extension = None;
+        self.overlay = Overlay::None;
+        cx.redraw();
+    }
+    /// Opens the note editor for the selection; saving the note saves the
+    /// highlight with it. The selection is cleared: Cancel returns to reading.
+    pub(super) fn note_selection(&mut self, cx: &mut EventCx) {
+        if !self.annotations.ready || self.selection.busy() {
+            cx.toast(annotations::NOT_READY, None);
+            return;
+        }
+        let Some(a) = self.draft(self.store.settings().highlight) else { return };
+        self.open_highlights(None, cx);
+        if let Overlay::Highlights(view) = &mut self.overlay {
+            view.edit_note(annotations::NoteTarget::New(Box::new(a)), &self.annotations, cx.theme);
+        }
+    }
+    /// Book title and author for an export: library metadata, then the
+    /// opened document's, then the file name.
+    fn export_names(&self) -> (String, String) {
+        let book = self.annotations.service.as_ref().map(|w| &w.book);
+        let pick = |a: Option<&String>, b: &String| a.filter(|s| !s.trim().is_empty()).unwrap_or(b).clone();
+        let mut title = pick(book.map(|b| &b.metadata.title), &self.metadata.title);
+        if title.trim().is_empty() {
+            title = book.and_then(|b| b.path.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        }
+        (title, pick(book.map(|b| &b.metadata.authors), &self.metadata.authors))
+    }
+    pub(super) fn annotation_event(&mut self, event: annotations::Event, cx: &mut EventCx) {
+        use annotations::Event;
+        match event {
+            Event::Close => {
+                self.annotations.cancel_import();
+                self.overlay = Overlay::None;
+            }
+            Event::Jump(i) => {
+                if let Some(a) = self.annotations.collection.records.get(i) {
+                    let p = a.range.start.clone();
+                    self.overlay = Overlay::None;
+                    self.jump_away(None, p, cx);
+                }
+            }
+            Event::Remove(i) => {
+                if self.annotations.remove(i, self.cache.generation, &self.worker) {
+                    // A removed bookmark's mark goes when the list closes,
+                    // which draws the page again.
+                    if let Overlay::Highlights(view) = &mut self.overlay {
+                        view.after_remove(&self.annotations, &self.page_map, cx.theme);
+                    }
+                }
+            }
+            Event::Preview(path) => self.annotations.start_import(path),
+            Event::Confirm => {
+                self.annotations.confirm(self.cache.generation, &self.worker);
+                self.open_highlights(None, cx);
+            }
+            Event::CancelImport => {
+                self.annotations.cancel_import();
+                self.annotations.resolve(self.cache.generation, &self.worker);
+            }
+            Event::Retry => self.annotations.save(),
+            Event::SaveNote(target, text) => {
+                let note = crate::annotations::clean_note(&text);
+                // A note that can't be saved yet stays in the open editor.
+                let result = match target {
+                    annotations::NoteTarget::New(mut a) => {
+                        a.note = note;
+                        self.annotations.add(*a).map(|()| {
+                            self.annotations.resolve(self.cache.generation, &self.worker);
+                            self.overlay = Overlay::None;
+                        })
+                    }
+                    annotations::NoteTarget::Existing(i) => self.annotations.set_note(i, note).map(|_| {
+                        if let Overlay::Highlights(view) = &mut self.overlay {
+                            view.refresh_keep(&self.annotations, &self.page_map, cx.theme);
+                            view.close_note(cx.theme);
+                        }
+                    }),
+                };
+                if let Err(message) = result {
+                    cx.toast(message, None);
+                }
+            }
+            Event::DeleteNote(i) => match self.annotations.set_note(i, None) {
+                Ok(_) => {
+                    if let Overlay::Highlights(view) = &mut self.overlay {
+                        view.refresh_keep(&self.annotations, &self.page_map, cx.theme);
+                        view.detail(i);
+                    }
+                }
+                Err(message) => cx.toast(message, None),
+            },
+            Event::Style(i, style, color) => {
+                let before = self.annotations.collection.records.get(i).map(|a| (a.style, a.color));
+                match self.annotations.set_style(i, style, color, self.cache.generation, &self.worker) {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        // Remembered for the next Highlight: what was picked,
+                        // keeping the other half of the choice.
+                        let (old_style, old_color) = before.unwrap_or_default();
+                        let saved = self.store.update_settings(|s| {
+                            if style != old_style {
+                                s.highlight.style = style;
+                            }
+                            if color != old_color {
+                                s.highlight.color = color;
+                            }
+                        });
+                        if let Err(e) = saved {
+                            log::error!("saving the highlight style: {e:#}");
+                            cx.toast("Couldn’t remember the highlight style", None);
+                        }
+                        if let Overlay::Highlights(view) = &mut self.overlay {
+                            view.refresh_keep(&self.annotations, &self.page_map, cx.theme);
+                        }
+                    }
+                    Err(message) => cx.toast(message, None),
+                }
+            }
+            Event::Export => {
+                let (title, author) = self.export_names();
+                self.annotations.export(title, author, self.pages, &self.page_map);
+            }
+        }
+        cx.redraw();
+    }
+    /// The displayed page, when its bookmark can be toggled: laid out in the
+    /// current layout.
+    fn bookmark_page(&self) -> Option<usize> {
+        let laid_out = !self.laying_out && self.layout_at.is_none();
+        self.shown.as_ref().filter(|p| laid_out && p.generation == self.cache.generation).map(|p| p.number)
+    }
+    /// The displayed page shows the bookmark mark.
+    pub(super) fn page_bookmarked(&self) -> bool {
+        self.shown.as_ref().is_some_and(|p| self.annotations.bookmarked(p.number))
+    }
+    /// After annotation state changed: plain reading shows it only as the
+    /// page's ribbon (highlights come with the page rendered again), so a
+    /// frame is needed only for that or for an open overlay.
+    pub(super) fn redraw_for_annotations(&self, bookmarked: bool, cx: &mut EventCx) {
+        if !matches!(self.overlay, Overlay::None) || self.page_bookmarked() != bookmarked {
+            cx.redraw();
+        }
+    }
+    /// Toggles the bookmark on the displayed page (the corner tap, the menu's
+    /// ribbon or a confirmed removal). Bookmarks with a note are removed only
+    /// after asking; `from_menu` returns there after the question.
+    pub(super) fn toggle_bookmark(&mut self, confirmed: bool, from_menu: bool, cx: &mut EventCx) {
+        let Some(page) = self.bookmark_page() else {
+            cx.toast(annotations::NOT_READY, None);
+            return;
+        };
+        match self.annotations.toggle_bookmark(self.cache.generation, page, confirmed, &self.worker) {
+            Err(message) => cx.toast(message, None),
+            // Added when the page's opening words arrive (`Reply::Opening`).
+            Ok(annotations::Toggle::Requested) => {}
+            Ok(annotations::Toggle::Removed) => self.mark_changed(),
+            Ok(annotations::Toggle::Confirm) => {
+                let several = self.annotations.bookmarks_on(page).len() > 1;
+                let message = if several {
+                    "This page has several bookmarks, and one has a note. Removing them deletes the note too."
+                } else {
+                    "This bookmark has a note. Removing the bookmark deletes the note too."
+                };
+                self.overlay = Overlay::RemoveBookmark(Box::new(ConfirmDelete::with_action(
+                    cx.theme,
+                    self.screen,
+                    from_menu,
+                    "Remove bookmark and its note?",
+                    message.into(),
+                    "Remove",
+                    Icon::Trash,
+                )));
+            }
+        }
+        cx.redraw();
+    }
+    /// The mark appeared or went: over the bare page only its corner is
+    /// updated, fast. Under an overlay the page is drawn again when it closes.
+    pub(super) fn mark_changed(&mut self) {
+        self.mark_fast = matches!(self.overlay, Overlay::None);
+    }
+    /// Where the bookmark mark hangs, for the current margins.
+    pub(super) fn mark_rect(&self, t: &Theme) -> Rect {
+        let font_px = self.settings.typography.font_px(t.dpi);
+        let side = self.settings.page_layout.geometry(self.screen.w, self.screen.h, t.dpi, font_px).side;
+        reader::bookmark_mark(self.screen, side, |mm| t.mm(mm))
+    }
+    /// The bookmark corner's side in pixels, when the corner tap is on.
+    pub(super) fn bookmark_corner(&self, t: &Theme) -> Option<i32> {
+        self.settings.bookmark_corner.then(|| t.mm(reader::BOOKMARK_CORNER_MM))
+    }
+}
