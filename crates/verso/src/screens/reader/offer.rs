@@ -59,8 +59,7 @@ impl Source {
     pub fn device(&self) -> &str {
         match self {
             Source::Koreader(_) => "KOReader",
-            Source::Server(r, _) if r.device.is_empty() => "Another device",
-            Source::Server(r, _) => &r.device,
+            Source::Server(r, _) => device_name(r),
         }
     }
     /// For the log, which never names the user's devices.
@@ -72,8 +71,13 @@ impl Source {
     }
 }
 
+/// The name a server record's device goes by on the card and the pill.
+pub(super) fn device_name(remote: &Remote) -> &str {
+    if remote.device.is_empty() { "Another device" } else { &remote.device }
+}
+
 /// The page `percent` (0–1) falls on, with its progress (0–10000).
-fn page_by_progress(percent: f64, pages: usize) -> (usize, u32) {
+pub(super) fn page_by_progress(percent: f64, pages: usize) -> (usize, u32) {
     let percent = percent.clamp(0.0, 1.0);
     let page = ((percent * pages as f64) as usize).min(pages.saturating_sub(1));
     (page, (percent * 10000.0).round() as u32)
@@ -197,11 +201,15 @@ impl Check {
             return None;
         }
         let Stage::Found(source) = std::mem::take(&mut self.stage) else { unreachable!() };
-        self.next_id += 1;
-        let request = LocateRequest { generation, id: self.next_id };
+        let request = self.request(generation);
         let position = source.position().cloned();
         self.stage = Stage::Locating(request, source);
         Some((request, position))
+    }
+    /// A new book-thread query id, for the card's lookups and the pill's.
+    pub fn request(&mut self, generation: u64) -> LocateRequest {
+        self.next_id += 1;
+        LocateRequest { generation, id: self.next_id }
     }
     /// The layout changed or the open failed before the card: a pending
     /// lookup is dropped (the book thread drops it too) and nothing is
@@ -392,6 +400,7 @@ impl Reader {
         let here = self.shown.as_ref().map(|p| (p.generation, p.number));
         if self.sync.woke || !self.offer.on_opened_page(here) {
             self.sync_later(remote, pushed);
+            self.pill_locate(cx);
             return;
         }
         let had_card = self.offer.card().is_some();
@@ -430,7 +439,10 @@ impl Reader {
             .map(|p| (p.generation, p.number));
         match self.offer.located(request, found, here, self.cache.generation, self.pages) {
             offer::Located::Ignore => {}
-            offer::Located::Late(source) => self.offer_dropped(Some(source)),
+            offer::Located::Late(source) => {
+                self.offer_dropped(Some(source));
+                self.pill_locate(cx);
+            }
             offer::Located::Record(source) => self.offer_record(source),
             offer::Located::Offer { source, page, page_progress, by_progress, here } => {
                 let t = cx.theme;

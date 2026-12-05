@@ -7,7 +7,7 @@
 //! unless they carry this open's generation and book. A new one goes to the
 //! card (`offer`) while the reader is still on the page it opened at;
 //! otherwise, and always after a wake, the newest waits in `State::pulled`
-//! for the pill. An offer dealt with is recorded as `sync_seen` through the
+//! for the pill (`sync_pill`). An offer dealt with is recorded as `sync_seen` through the
 //! position writer. The reader's side: `start_sync`, `sync_presented`,
 //! `queue_sync`, `sync_on_wake`, `receive_sync`, `sync_later`,
 //! `record_sync_seen`.
@@ -37,6 +37,14 @@ pub(super) struct State {
     pub pulled: Option<(Remote, u64)>,
     /// The Kindle woke since the open: no more cards, only the pill.
     pub woke: bool,
+    /// `pulled` found in a layout, for the pill (`sync_pill`).
+    pub pill: Option<super::sync_pill::Pill>,
+    /// The book thread is finding this remote's page for the pill.
+    pub lookup: Option<(crate::document::thread::LocateRequest, Remote)>,
+    /// Where the pill was drawn last, and whether the current touch
+    /// started on it.
+    pub rect: crate::geom::Rect,
+    pub touch: bool,
 }
 
 impl Reader {

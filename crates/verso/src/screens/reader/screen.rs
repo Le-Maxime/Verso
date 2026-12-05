@@ -203,6 +203,10 @@ impl Screen for Reader {
             let pill = Toast { text: self.back_label(), icon: Some(Icon::ArrowLeft), until: Instant::now() };
             self.back_rect = pill.draw_above(cx, self.screen.bottom() - t.mm(1.5));
         }
+        // The server's position, above the back pill when both show.
+        let bottom =
+            if self.back_rect.is_empty() { self.screen.bottom() - t.mm(1.5) } else { self.back_rect.y - t.mm(2.0) };
+        self.draw_pill(cx, bottom);
         if self.card_visible()
             && let Some(card) = self.offer.card()
         {

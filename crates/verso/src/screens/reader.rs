@@ -25,6 +25,7 @@ mod screen;
 mod search;
 mod selection;
 mod server_sync;
+mod sync_pill;
 use crate::document::{
     FontFace, Link, Metadata, PageMap, Position, SelectionQuery, TocEntry, Typography,
     pdf::{self, PdfView},

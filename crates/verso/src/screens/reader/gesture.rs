@@ -66,6 +66,10 @@ impl Reader {
                 (false, _) => {}
             }
         }
+        // Touches on the pills never turn pages or select text.
+        if self.pill_gesture(&g, cx) {
+            return Action::None;
+        }
         if let Gesture::Down(p) = g {
             self.back_touch = self.back_visible() && self.back_rect.contains(p);
         }

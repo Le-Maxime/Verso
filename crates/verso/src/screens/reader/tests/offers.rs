@@ -337,7 +337,7 @@ fn a_server_offer_shows_the_card_while_on_the_opened_page() {
     assert!(r.offer.card().is_none());
     assert_eq!(sync_seen(&mut r), Some(crate::sync::Seen::of(&phone)));
     remove_store("server-card");
-    // After a page turn, or a wake, it waits unshown and unrecorded.
+    // After a page turn, or a wake, the pill offers it, unrecorded.
     for (name, woke) in [("server-turned", false), ("server-woke", true)] {
         let (mut r, commands) = opened_reader(name, &theme, false);
         if woke {
@@ -347,11 +347,62 @@ fn a_server_offer_shows_the_card_while_on_the_opened_page() {
             tap_at(&mut r, &theme, Point::new(590, 400));
         }
         test_cx(&theme, |cx| r.offer_server(phone.clone(), 0, cx));
-        assert!(locate_sent(&commands).is_none() && r.offer.card().is_none(), "{name}");
+        assert!(r.offer.card().is_none(), "{name}");
         assert_eq!(r.sync.pulled.as_ref().map(|(remote, _)| remote), Some(&phone), "{name}");
+        let (request, position) = locate_sent(&commands).expect("the pill's page is looked up");
+        assert_eq!(position.0, "/s", "{name}");
+        test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
+        assert!(r.pill_visible(), "{name}");
+        assert_eq!(r.pill_label(), "Phone: p. 10 · Go there", "{name}");
         assert_eq!(sync_seen(&mut r), None, "{name}");
         remove_store(name);
     }
+}
+
+/// A reader turned to page 2 with the phone's position on page 10 in the
+/// pill, drawn.
+fn reader_with_pill(name: &str, theme: &Theme) -> (Reader, std::sync::mpsc::Receiver<Command>, crate::sync::Remote) {
+    let phone = remote(Some("/s"), 0.45);
+    let (mut r, commands) = opened_reader(name, theme, false);
+    r.cache.insert(test_page(1, 1), (0, 0));
+    tap_at(&mut r, theme, crate::geom::Point::new(590, 400));
+    test_cx(theme, |cx| r.offer_server(phone.clone(), 0, cx));
+    let (request, _) = locate_sent(&commands).unwrap();
+    test_cx(theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
+    draw_reader(&mut r, theme);
+    assert!(r.pill_visible());
+    (r, commands, phone)
+}
+
+#[test]
+fn the_pills_jump_and_its_dismissal_record_sync_seen() {
+    use crate::geom::Point;
+    let theme = Theme::for_dpi(150);
+    // A tap jumps there, with the way back.
+    let (mut r, commands, phone) = reader_with_pill("pill-go", &theme);
+    let at = r.sync.rect.center();
+    tap_at(&mut r, &theme, at);
+    let (position, jump) = commands
+        .try_iter()
+        .find_map(|c| match c {
+            Command::Position { position, jump, .. } => Some((position, jump)),
+            _ => None,
+        })
+        .expect("the pill jumps");
+    assert_eq!(position.0, "/s");
+    test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, 9) }, cx));
+    assert!(r.sync.pill.is_none() && r.back_visible());
+    assert_eq!(r.back_label(), "Back to p. 2");
+    assert_eq!(sync_seen(&mut r), Some(crate::sync::Seen::of(&phone)));
+    remove_store("pill-go");
+    // The next page turn dismisses it.
+    let (mut r, _commands, phone) = reader_with_pill("pill-turn", &theme);
+    r.cache.insert(test_page(1, 2), (1, 0));
+    tap_at(&mut r, &theme, Point::new(590, 400));
+    assert_eq!(r.shown.as_ref().unwrap().number, 2, "the page still turns");
+    assert!(r.sync.pill.is_none() && r.sync.pulled.is_none());
+    assert_eq!(sync_seen(&mut r), Some(crate::sync::Seen::of(&phone)));
+    remove_store("pill-turn");
 }
 
 #[test]
