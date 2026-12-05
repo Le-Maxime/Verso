@@ -277,5 +277,4 @@ impl<F: Fn() -> bool> Scan<'_, F> {
 }
 
 #[cfg(test)]
-#[path = "discovery_tests.rs"]
 mod tests;

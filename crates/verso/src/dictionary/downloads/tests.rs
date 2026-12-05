@@ -8,10 +8,10 @@ use std::collections::HashMap;
 use std::sync::atomic::AtomicU64;
 use verso_update::{CATALOG_FORMAT, Languages};
 
-const CATALOG: &[u8] = include_bytes!("../../../verso-update/testdata/catalog.json");
-const CATALOG_SIG: &str = include_str!("../../../verso-update/testdata/catalog.json.minisig");
-const CATALOG_RELEASE_SIG: &str = include_str!("../../../verso-update/testdata/catalog.json.release.minisig");
-const CATALOG_KEY: &str = include_str!("../../../verso-update/testdata/catalog.pub");
+const CATALOG: &[u8] = include_bytes!("../../../../verso-update/testdata/catalog.json");
+const CATALOG_SIG: &str = include_str!("../../../../verso-update/testdata/catalog.json.minisig");
+const CATALOG_RELEASE_SIG: &str = include_str!("../../../../verso-update/testdata/catalog.json.release.minisig");
+const CATALOG_KEY: &str = include_str!("../../../../verso-update/testdata/catalog.pub");
 
 /// A pack's archive as `vdict-build` lays it out: `word` defined as
 /// `text`, with a prebuilt index and `pack.json`.

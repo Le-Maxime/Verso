@@ -920,5 +920,4 @@ fn unpack(archive: impl Read, pack: &Pack, dest: &Path, cancelled: &dyn Fn() -> 
 }
 
 #[cfg(test)]
-#[path = "downloads_tests.rs"]
 mod tests;

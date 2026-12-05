@@ -1,3 +1,6 @@
+//! Dictionary discovery: folders, links, metadata and the preference read
+//! limit.
+
 use super::*;
 use crate::dictionary::merged_preferences;
 use std::{
