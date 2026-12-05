@@ -213,6 +213,11 @@ impl Keyboard {
         Self { layouts: fix_keyboard_layouts(layouts.iter().copied()), ..Self::default() }
     }
 
+    /// The layouts it types in, as `new` fixed them.
+    pub fn layouts(&self) -> &[KeyboardLayout] {
+        &self.layouts
+    }
+
     fn layout(&self) -> KeyboardLayout {
         self.layouts.get(self.language).copied().unwrap_or(KeyboardLayout::En)
     }

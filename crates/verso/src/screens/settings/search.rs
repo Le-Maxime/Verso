@@ -32,6 +32,14 @@ use crate::ui::widgets::{Keyboard, List, ListEvent, Pager, PagerEvent, TextField
 use super::model::RowId;
 use super::{Env, PageId, SettingsScreen};
 
+/// The keyboard in the settings' layouts, its submit key Done.
+fn keyboard(t: &Theme, screen: Rect, env: &Env) -> Keyboard {
+    let mut keyboard = Keyboard::new(&env.store.settings().keyboard_layouts);
+    keyboard.set_submit("Done");
+    keyboard.place(screen, t);
+    keyboard
+}
+
 /// One thing search finds: a page, or a row on one.
 pub(super) struct Entry {
     /// The page it opens.
@@ -167,9 +175,7 @@ impl SettingsSearch {
         let x = screen.x + t.margin + t.target - t.mm(1.0);
         let bar = top.rect();
         field.place(Rect::new(x, bar.center().y - t.target / 2, screen.right() - t.margin - x, t.target));
-        let mut keyboard = Keyboard::new(&env.store.settings().keyboard_layouts);
-        keyboard.set_submit("Done");
-        keyboard.place(screen, t);
+        let mut keyboard = keyboard(t, screen, &env);
         (keyboard.visible, field.focused) = (query.is_empty(), query.is_empty());
         let mut this = Self {
             top,
@@ -191,9 +197,17 @@ impl SettingsSearch {
         this
     }
 
-    /// The index again, for settings changed since, and the results in it.
+    /// The index again, for settings changed since, and the results in it;
+    /// the keyboard again when its layouts changed (Keyboard layouts is
+    /// found from here).
     fn reindex(&mut self, t: &Theme) {
         self.settings_seen = self.env.store.settings_saves();
+        let keyboard = keyboard(t, self.screen, &self.env);
+        if keyboard.layouts() != self.keyboard.layouts() {
+            let visible = self.keyboard.visible;
+            self.keyboard = keyboard;
+            self.keyboard.visible = visible;
+        }
         self.index = index(t, self.screen, &self.env);
         self.results = find(&self.index, &self.query);
         self.place(t);
@@ -436,6 +450,7 @@ mod tests {
     use super::*;
     use crate::store::TranslateProvider;
     use crate::ui::theme::PAPER;
+    use crate::ui::widgets::KeyboardLayout;
 
     const SCREEN: Rect = Rect { x: 0, y: 0, w: 1272, h: 1696 };
 
@@ -605,9 +620,11 @@ mod tests {
         tap(page, &t, SCREEN, Rect::new(SCREEN.w / 2, SCREEN.h - t.margin / 2, 1, 1));
         assert!(!marked(page), "until the next touch");
 
+        store.update_settings(|s| s.keyboard_layouts = vec![KeyboardLayout::En, KeyboardLayout::Ru]).unwrap();
         with_cx(&t, SCREEN, &mut redraw, |cx| search.on_return(cx));
         draw(&mut search, &t, SCREEN);
         assert_eq!(search.shown()[..2], ["Sleep screen", "Sleep screen shows"]);
+        assert_eq!(search.keyboard.layouts(), [KeyboardLayout::En, KeyboardLayout::Ru], "layouts changed meanwhile");
         let mut state = RelayoutState::default();
         search.relayout_state(&mut state);
         assert_eq!(state.settings, [SettingsScreen::Search("sleep".into())]);
