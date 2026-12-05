@@ -552,7 +552,9 @@ fn receive_book(
 /// The library's entry for a book just saved at `target`.
 fn library_book(target: &Path, mut metadata: library::Metadata, fingerprint: String) -> Result<Book, Response> {
     if metadata.title.is_empty() {
-        metadata.title = target.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        // The whole extension goes: `Book.fb2.zip` is "Book".
+        let name = target.file_name().unwrap_or_default().to_string_lossy();
+        metadata.title = library::format::split_name(&name).0.to_owned();
     }
     let stamp = std::fs::metadata(target).map_err(anyhow::Error::from).and_then(|m| library::worker::stamp(&m));
     let stamp = stamp.map_err(|e| {
@@ -1207,6 +1209,12 @@ mod tests {
             let book = accepted(name, body);
             assert_eq!((book["title"].as_str(), book["filename"].as_str()), (Some("Сказка о мостах"), Some(saved)));
         }
+        // Without a book-title, the name without its whole extension.
+        let mut untitled = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        untitled.start_file("u.fb2", zip::write::SimpleFileOptions::default()).unwrap();
+        untitled.write_all(b"<FictionBook><description><title-info/></description><body/></FictionBook>").unwrap();
+        let untitled = untitled.finish().unwrap().into_inner();
+        assert_eq!(accepted("Untitled.fb2.zip", &untitled)["title"], "Untitled");
 
         // TXT: shown only as the Text files rule says, checked before the body.
         let prose = fixture_bytes("prose.txt");

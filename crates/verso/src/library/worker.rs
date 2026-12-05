@@ -1781,7 +1781,7 @@ pub fn scan_roots(
                 cached.map_or_else(|| (String::new(), false), |b| (b.fingerprint.clone(), b.fingerprint_attempted))
             };
         let mut metadata = Metadata {
-            title: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+            title: super::format::split_name(&path.file_name().unwrap_or_default().to_string_lossy()).0.to_owned(),
             ..Metadata::default()
         };
         let mut metadata_pending = true;

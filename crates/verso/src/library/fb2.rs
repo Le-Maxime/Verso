@@ -156,6 +156,9 @@ struct Walk {
     count: u64,
     space: bool,
     sample: String,
+    /// How much body text `sample` keeps: only the sample pass wants it,
+    /// and the metadata pass reads every body.
+    sample_limit: usize,
     /// The wanted cover's base64 while inside its `<binary>`.
     binary: Option<Vec<u8>>,
 }
@@ -251,7 +254,7 @@ impl Walk {
             }
         }
         if let Some(body) = self.body {
-            if BLOCKS.contains(&name) && !self.sample.ends_with(' ') {
+            if BLOCKS.contains(&name) && self.sample.len() < self.sample_limit && !self.sample.ends_with(' ') {
                 self.sample.push(' ');
             }
             if depth == body {
@@ -278,7 +281,9 @@ impl Walk {
                 }
                 self.space = space;
             }
-            self.sample.push_str(text);
+            if self.sample.len() < self.sample_limit {
+                self.sample.push_str(text);
+            }
         }
     }
 
@@ -320,7 +325,8 @@ fn squash(s: &str) -> String {
 
 fn walk(xml: &mut dyn BufRead, pass: Pass) -> Result<Found> {
     let mut reader = Reader::from_reader(xml);
-    let mut walk = Walk::default();
+    let sample_limit = if let Pass::Sample(limit) = pass { limit } else { 0 };
+    let mut walk = Walk { sample_limit, ..Walk::default() };
     let (mut buf, mut skip) = (Vec::new(), Vec::new());
     let mut root = false;
     loop {
@@ -507,6 +513,8 @@ mod tests {
         assert_eq!(m.length, 8);
         assert_eq!(m.cover.as_deref(), Some("c"));
         assert_eq!(squash(&sample(&path, 1024)?), "Ab cd & e");
+        // Only the sample pass keeps the text: the others read every body.
+        assert!(with_xml(&path, |xml| walk(xml, Pass::Metadata))?.sample.is_empty());
         assert_eq!(cover(&path, "c", 3)?, [0, 0, 0]);
         // A cover over the limit is refused, so the title card shows.
         assert!(cover(&path, "c", 2).is_err());
