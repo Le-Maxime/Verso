@@ -1,6 +1,7 @@
 //! Home: Continue reading, Recent books, the update or crash notice, and the
 //! Library and Reading stats cards. `HomeView` keeps where they are and
 //! what is pressed; the books come from `Books::home`, the summary.
+use super::cover_draw::draw_cover_fit;
 use super::*;
 
 pub(super) const HOME_RECENT_LABELS_MM: f32 = 8.0;

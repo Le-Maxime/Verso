@@ -2,6 +2,7 @@
 //! screen sizes.
 
 use super::*;
+use crate::screens::books::cover_draw::{cover_title_style, library_grid_dims, library_grid_gaps};
 
 #[test]
 fn library_grid_columns_follow_the_screen_size() {

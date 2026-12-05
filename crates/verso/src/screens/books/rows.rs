@@ -4,8 +4,10 @@
 //! right; book rows add their progress bar below, from `progress`); views
 //! of only folders use one-line rows that touch, like the sort menu's. No covers or previews are drawn or requested, so pages refresh
 //! with `Ui` instead of `Clean`.
+use super::cover_draw::{library_grid_dims, library_grid_gaps};
 use super::progress::{self, Fill};
-use super::{Books, Target, counted, folder_subtitle, library_grid_dims, library_grid_gaps, path_tail};
+use super::text::{counted, folder_subtitle, path_tail};
+use super::{Books, Target};
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::library::{self, Book, collections};

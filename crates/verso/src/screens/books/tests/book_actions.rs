@@ -2,6 +2,8 @@
 //! the synopsis and the details sheet.
 
 use super::*;
+use crate::screens::books::sheets::detail_pages;
+use crate::screens::books::text::reading_stats;
 
 #[test]
 fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::Result<()> {
