@@ -162,9 +162,8 @@ changed, and move the plan to `notes/archive/` (listed in its `README.md`).
 - Use a worktree only for independent work that ends in its own commit and
   doesn't edit the files that work running beside it edits. Its first build
   takes about a minute and 3 GB.
-- Create one with `echo '{"name":"<name>"}' | scripts/worktree-create.sh`
-  (it prints the path) and remove it with
-  `echo '{"worktree_path":"<path>"}' | scripts/worktree-remove.sh`, not with
+- Create one with `scripts/worktree-create.sh <name>` (it prints the path)
+  and remove it with `scripts/worktree-remove.sh <name or path>`, not with
   `git worktree` directly. The script links `notes/`, `testbooks/` and the
   skills to the main checkout's and fills `third_party/` from it without the
   network. `notes/` there is the shared one; commit to it with `git -C notes`

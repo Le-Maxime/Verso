@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Makes a worktree that can build and follow plans like the main checkout.
 # Claude Code runs it as its WorktreeCreate hook (.claude/settings.json); other
-# agents run it by hand: echo '{"name":"<name>"}' | scripts/worktree-create.sh
+# agents run it by hand: scripts/worktree-create.sh <name>
 #
-# Reads {"name": ...} on stdin and prints the new worktree's path on stdout
+# Takes the name as its argument, or else reads {"name": ...} on stdin (the
+# hook's form), and prints the new worktree's path on stdout
 # (everything else goes to stderr). The worktree goes to
 # .claude/worktrees/<name> on branch worktree-<name>, from the main checkout's
 # HEAD (local commits included). Then:
@@ -18,7 +19,7 @@
 # set (in ~/.cargo/config.toml on the maintainer's machine).
 set -euo pipefail
 
-name=$(jq -er .name)
+if [ $# -gt 0 ]; then name=$1; else name=$(jq -er .name); fi
 case $name in
     ''|.*|*/*|*[!A-Za-z0-9._-]*) echo "worktree-create: bad name '$name'" >&2; exit 1 ;;
 esac
