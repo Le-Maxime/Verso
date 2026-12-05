@@ -399,10 +399,7 @@ impl TextRenderer {
     fn shape_styled(&mut self, paragraph: &StyledParagraph, width: f32) -> ParagraphLayout {
         self.ensure_scripts(&paragraph.text);
         let base = paragraph.base;
-        let family = match base.family {
-            Family::Book(i) => self.book_families.get(i as usize).map(String::as_str).unwrap_or("Literata"),
-            other => other.name(),
-        };
+        let family = self.families.name(base.family);
         let attrs = |style: SpanStyle| {
             // Inter has no italic face. Keep phonetic text in its complete,
             // upright IPA face, including when the surrounding prose is italic.
@@ -434,7 +431,7 @@ impl TextRenderer {
         if end < paragraph.text.len() || spans.is_empty() {
             spans.push((&paragraph.text[end..], default_attrs.clone()));
         }
-        let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(base.size, base.line_height()));
+        let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(self.families.size(&base), base.line_height()));
         buffer.set_size(Some(width - paragraph.indent), None);
         buffer.set_wrap(Wrap::WordOrGlyph);
         buffer.set_rich_text(spans, &default_attrs, Shaping::Advanced, Some(Align::Left));

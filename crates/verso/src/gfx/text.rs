@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cosmic_text::{
@@ -58,7 +58,8 @@ const CACHE_LIMIT: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Family {
-    /// Inter: controls, labels, everything you tap.
+    /// Inter, or the interface font chosen in its place
+    /// (`TextRenderer::set_ui_font`): controls, labels, everything you tap.
     Sans,
     /// Literata: screen titles and book titles.
     Serif,
@@ -66,13 +67,6 @@ pub enum Family {
 }
 
 impl Family {
-    fn name(self) -> &'static str {
-        match self {
-            Family::Sans => "Inter",
-            Family::Serif | Family::Book(_) => "Literata",
-        }
-    }
-
     /// Height of capital letters, as a fraction of the font size. Text is
     /// centred on its capitals, so labels look centred in their boxes.
     fn cap_height(self) -> f32 {
@@ -163,9 +157,46 @@ struct Layout {
     buffer: Buffer,
 }
 
+/// The interface font that replaces Inter for `Family::Sans`.
+struct UiFace {
+    family: String,
+    /// Sans text is shaped at its size times this, so the font's capitals
+    /// are as tall as Inter's.
+    scale: f32,
+}
+
+/// The font family names each `Family` shapes with, apart from the font
+/// system so a name can be borrowed while shaping.
+#[derive(Default)]
+struct Families {
+    ui: Option<UiFace>,
+    books: Vec<String>,
+}
+
+impl Families {
+    fn name(&self, family: Family) -> &str {
+        match family {
+            Family::Sans => self.ui.as_ref().map_or("Inter", |ui| ui.family.as_str()),
+            Family::Serif => "Literata",
+            Family::Book(i) => self.books.get(i as usize).map_or("Literata", String::as_str),
+        }
+    }
+
+    /// The size `style` is shaped at: its own, except for a scaled
+    /// interface font.
+    fn size(&self, style: &TextStyle) -> f32 {
+        match (&self.ui, style.family) {
+            (Some(ui), Family::Sans) => style.size * ui.scale,
+            _ => style.size,
+        }
+    }
+}
+
 pub struct TextRenderer {
     fonts: FontSystem,
-    book_families: Vec<String>,
+    families: Families,
+    /// The interface font last asked for, so asking again does nothing.
+    ui_request: Option<(String, PathBuf)>,
     /// Font names whose file didn't load: not read (or logged) again.
     failed_book_fonts: HashSet<String>,
     script_dirs: Vec<PathBuf>,
@@ -196,11 +227,12 @@ impl TextRenderer {
         ] {
             db.load_font_source(fontdb::Source::Binary(Arc::new(data)));
         }
-        db.set_sans_serif_family(Family::Sans.name());
-        db.set_serif_family(Family::Serif.name());
+        db.set_sans_serif_family("Inter");
+        db.set_serif_family("Literata");
         Self {
             fonts: FontSystem::new_with_locale_and_db_and_fallback("en-US".into(), db, InterFirst),
-            book_families: Vec::new(),
+            families: Families::default(),
+            ui_request: None,
             failed_book_fonts: HashSet::new(),
             script_dirs,
             attempted_scripts: HashSet::new(),
@@ -223,7 +255,7 @@ impl TextRenderer {
 
     /// Load a selected font locally, without copying any Kindle font off the device.
     pub fn book_family(&mut self, name: &str, path: Option<&std::path::Path>) -> Family {
-        if let Some(i) = self.book_families.iter().position(|f| f == name) {
+        if let Some(i) = self.families.books.iter().position(|f| f == name) {
             return Family::Book(i as u16);
         }
         if self.failed_book_fonts.contains(name) {
@@ -236,9 +268,56 @@ impl TextRenderer {
             self.failed_book_fonts.insert(name.into());
             return Family::Serif;
         }
-        let id = self.book_families.len();
-        self.book_families.push(name.into());
+        let id = self.families.books.len();
+        self.families.books.push(name.into());
         Family::Book(id as u16)
+    }
+
+    /// Draws `Family::Sans` in the font `name` from `file` instead of
+    /// Inter, or in Inter again for `None`. Characters the font lacks still
+    /// come from Inter. False when the file can't be read as a font: Inter
+    /// stays. Cached layouts are dropped, so screens must measure again.
+    pub fn set_ui_font(&mut self, font: Option<(&str, &Path)>) -> bool {
+        let request = font.map(|(name, file)| (name.to_owned(), file.to_owned()));
+        if request == self.ui_request {
+            return font.is_none() || self.families.ui.is_some();
+        }
+        self.ui_request = request;
+        self.families.ui = font.and_then(|(name, file)| self.load_ui_font(name, file));
+        let sans = self.families.name(Family::Sans).to_owned();
+        self.fonts.db_mut().set_sans_serif_family(sans);
+        self.layouts.clear();
+        self.older.clear();
+        font.is_none() || self.families.ui.is_some()
+    }
+
+    fn load_ui_font(&mut self, name: &str, file: &Path) -> Option<UiFace> {
+        let from_file = |source: &fontdb::Source| match source {
+            fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => path == file,
+            fontdb::Source::Binary(_) => false,
+        };
+        // A book font preview may have loaded the file already.
+        let mut ids: Vec<_> = self.fonts.db().faces().filter(|f| from_file(&f.source)).map(|f| f.id).collect();
+        if ids.is_empty() {
+            ids = self.fonts.db_mut().load_font_source(fontdb::Source::File(file.to_owned())).to_vec();
+        }
+        let db = self.fonts.db();
+        let faces: Vec<_> = ids.iter().filter_map(|&id| db.face(id)).collect();
+        let named = |f: &&&fontdb::FaceInfo| f.families.iter().any(|(n, _)| n == name);
+        let Some(face) = faces.iter().find(named).or(faces.first()) else {
+            log::warn!("interface font {name}: {} isn't a readable font, using Inter", file.display());
+            return None;
+        };
+        let family = face.families.iter().find(|(n, _)| n == name).unwrap_or(&face.families[0]).0.clone();
+        let (id, weight) = (face.id, face.weight);
+        let cap = self.fonts.get_font(id, weight).map_or(0.0, |font| {
+            let metrics = font.as_swash().metrics(&[]);
+            metrics.cap_height / f32::from(metrics.units_per_em.max(1))
+        });
+        // Broken or extreme metrics: no more than a quarter larger or smaller.
+        let scale = if cap > 0.0 { (Family::Sans.cap_height() / cap).clamp(0.8, 1.25) } else { 1.0 };
+        log::info!("interface font {family} from {}, scaled {scale:.3}", file.display());
+        Some(UiFace { family, scale })
     }
 
     /// Size of the laid-out text: the widest line, and lines × line height.
@@ -377,11 +456,8 @@ impl TextRenderer {
         for &para in paragraphs {
             self.ensure_scripts(para);
         }
-        let family = match style.family {
-            Family::Book(i) => self.book_families.get(i as usize).map(String::as_str).unwrap_or("Literata"),
-            other => other.name(),
-        };
-        let attrs = Attrs::new().family(CtFamily::Name(family)).weight(weight);
+        let attrs = Attrs::new().family(CtFamily::Name(self.families.name(style.family))).weight(weight);
+        let size = self.families.size(&style);
         let align = if justify { Align::Justified } else { Align::Left };
         let mut y = rect.y as f32;
         let mut drew_any = false;
@@ -393,7 +469,7 @@ impl TextRenderer {
                 break;
             }
             let text: std::borrow::Cow<'_, str> = if indent { format!("    {para}").into() } else { para.into() };
-            let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(style.size, line_height));
+            let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, line_height));
             buffer.set_size(Some(rect.w as f32), None);
             buffer.set_text(&text, &attrs, Shaping::Advanced, Some(align));
             buffer.shape_until_scroll(&mut self.fonts, false);
@@ -528,7 +604,8 @@ impl TextRenderer {
 
     fn shape(&mut self, text: &str, style: TextStyle, width: Option<f32>, max_lines: usize, align: HAlign) -> Buffer {
         self.ensure_scripts(text);
-        let metrics = Metrics::new(style.size, style.line_height());
+        // Sans text in a scaled interface font keeps Inter's line height.
+        let metrics = Metrics::new(self.families.size(&style), style.line_height());
         let mut buffer = Buffer::new(&mut self.fonts, metrics);
         buffer.set_size(width, None);
         if max_lines == 1 {
@@ -541,11 +618,7 @@ impl TextRenderer {
             Weight::Regular => fontdb::Weight::NORMAL,
             Weight::SemiBold => fontdb::Weight::SEMIBOLD,
         };
-        let family = match style.family {
-            Family::Book(i) => self.book_families.get(i as usize).map(String::as_str).unwrap_or("Literata"),
-            other => other.name(),
-        };
-        let mut attrs = Attrs::new().family(CtFamily::Name(family)).weight(weight);
+        let mut attrs = Attrs::new().family(CtFamily::Name(self.families.name(style.family))).weight(weight);
         if style.tracking != 0.0 {
             attrs = attrs.letter_spacing(style.tracking);
         }
@@ -681,6 +754,59 @@ mod tests {
         assert_eq!(runs[2].0, " ");
         assert!(runs[2].1 > 9.0, "the leading space is skipped");
         assert_eq!(runs[0].1, 0.0, "a paragraph's own first character is kept");
+    }
+
+    fn literata() -> PathBuf {
+        scripts::repo_path("assets/fonts/Literata-Regular.ttf")
+    }
+
+    /// Rows of ink in a capital H drawn in Sans at `size`.
+    fn cap_rows(t: &mut TextRenderer, size: f32) -> i32 {
+        let mut c = Canvas::new(400, 240);
+        t.line(&mut c, "H", STYLE.size(size), Rect::new(0, 0, 400, 240), HAlign::Center);
+        let gray = ink(&c);
+        (0..240).filter(|&y| (0..400).any(|x| gray[y * 400 + x] < 128)).count() as i32
+    }
+
+    #[test]
+    fn an_interface_font_replaces_inter_with_inters_capital_height() {
+        let mut t = TextRenderer::new();
+        let inter_w = t.width("Verso", STYLE);
+        let inter_caps = [40.0, 160.0].map(|size| cap_rows(&mut t, size));
+        assert!(t.set_ui_font(Some(("Literata", &literata()))));
+        // A width cached before the switch isn't reused.
+        let w = t.width("Verso", STYLE);
+        assert!((w - inter_w).abs() > 1.0, "Literata {w} vs Inter {inter_w}");
+        // Literata's capitals are 4% lower than Inter's: only scaling keeps
+        // them within a pixel at 160 px.
+        for (size, inter_cap) in [40.0, 160.0].into_iter().zip(inter_caps) {
+            let cap = cap_rows(&mut t, size);
+            assert!((cap - inter_cap).abs() <= 1, "at {size} px: capitals {cap} px tall, Inter's {inter_cap}");
+        }
+        assert!(t.set_ui_font(None));
+        assert_eq!(t.width("Verso", STYLE), inter_w);
+    }
+
+    #[test]
+    fn an_unreadable_interface_font_keeps_inter() {
+        let mut t = TextRenderer::new();
+        let inter_w = t.width("Verso", STYLE);
+        for file in ["assets/fonts/Missing-Regular.ttf", "Cargo.toml"] {
+            assert!(!t.set_ui_font(Some(("Missing", &scripts::repo_path(file)))), "{file}");
+            assert_eq!(t.width("Verso", STYLE), inter_w, "{file}");
+        }
+    }
+
+    #[test]
+    fn characters_the_interface_font_lacks_come_from_inter() {
+        let mut t = TextRenderer::new();
+        assert!(t.set_ui_font(Some(("Literata", &literata()))));
+        let buffer = t.shape("aɐ", STYLE, None, 0, HAlign::Left);
+        let glyphs: Vec<_> = buffer.layout_runs().flat_map(|run| run.glyphs.iter()).collect();
+        let faces: Vec<_> =
+            glyphs.iter().map(|g| t.fonts.db().face(g.font_id).unwrap().families[0].0.as_str()).collect();
+        assert_eq!(faces, ["Literata", "Inter"]);
+        assert!(glyphs.iter().all(|g| g.glyph_id != 0));
     }
 
     #[test]

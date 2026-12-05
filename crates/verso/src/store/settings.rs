@@ -144,6 +144,18 @@ pub struct Settings {
     /// style picker (a long-press on Highlight) changes it, and so does
     /// Settings → Reading → Highlights.
     pub highlight: crate::annotations::Mark,
+    /// The font that replaces Inter in the interface; `None` is Inter.
+    /// Settings → Display → Interface font.
+    pub ui_font: Option<UiFont>,
+}
+
+/// An interface font: its family name and file, from `FontFace`. The file
+/// is kept because the first frame is drawn before the book worker has
+/// listed the fonts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiFont {
+    pub name: String,
+    pub file: PathBuf,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -198,6 +210,7 @@ impl Default for Settings {
             confirm_exit: false,
             keyboard_layouts: vec![KeyboardLayout::En],
             highlight: Default::default(),
+            ui_font: None,
         }
     }
 }
@@ -468,6 +481,7 @@ mod tests {
         settings.normalize();
         assert_eq!(settings.folder_preview, FolderPreview::Stack);
         assert!(settings.koreader_progress, "KOReader progress is on by default, in existing files too");
+        assert_eq!(settings.ui_font, None, "the interface font is Inter");
         assert_eq!(settings.text_files(), TextFiles { show: true, min_kb: 50 }, "text files too");
         // A minimum over the limit reads as the default; the limit itself stays.
         for (saved, read) in [(100_001, 50), (100_000, 100_000), (0, 0)] {

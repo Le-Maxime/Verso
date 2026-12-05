@@ -188,6 +188,13 @@ impl App {
         self.orientation = orientation;
     }
 
+    /// Draws the interface in `font` instead of Inter (`None`); false when
+    /// its file can't be read and Inter stays. Call before screens measure
+    /// text: at startup, before the first frame.
+    pub fn set_ui_font(&mut self, font: Option<&crate::store::UiFont>) -> bool {
+        self.text.set_ui_font(font.map(|f| (f.name.as_str(), f.file.as_path())))
+    }
+
     /// Sets whether the canvas copies out inverted for dark mode.
     pub fn set_dark(&mut self, dark: bool) {
         self.dark_pending = None;
