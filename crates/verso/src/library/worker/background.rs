@@ -58,6 +58,10 @@ impl Background {
                 {
                     self.roots = roots;
                     self.roots_changed = true;
+                    // Folders no longer chosen aren't missing; the pass
+                    // checks the rest, and its status must not name old ones.
+                    let roots = &self.roots;
+                    self.missing.retain(|path| roots.contains(path));
                 }
                 if let Some(text_files) = state.text_files.take()
                     && text_files != self.text_files
