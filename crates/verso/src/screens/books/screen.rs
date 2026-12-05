@@ -326,6 +326,8 @@ impl Screen for Books {
                 self.groups_empty_message()
             } else if !self.is_top_level() {
                 "This folder is empty".into()
+            } else if self.missing_shown() {
+                missing_message(&self.missing_roots)
             } else if self.scanning {
                 format!(
                     "Finding books in {}…",
@@ -343,6 +345,10 @@ impl Screen for Books {
                 Rect::new(t.margin, self.grid.rect().y + t.mm(4.0), self.screen.w - 2 * t.margin, t.mm(24.0)),
                 HAlign::Left,
             );
+            if self.missing_shown() {
+                self.home_view.folders.enabled = !Store::library_folders_overridden();
+                self.home_view.folders.draw(cx);
+            }
         }
         if self.is_home() {
             self.draw_home_footer(cx);
@@ -621,6 +627,13 @@ impl Screen for Books {
                     cx.toast("Library updated", None);
                 }
             }
+            if status.missing != self.missing_roots {
+                self.missing_roots = status.missing;
+                if self.reader.is_none() {
+                    self.refresh(cx.theme);
+                    cx.redraw();
+                }
+            }
             self.errors = status.errors;
         }
         self.redraw_home_status(cx);
@@ -676,6 +689,11 @@ impl Screen for Books {
     fn on_wake(&mut self, now: std::time::Instant) {
         // Waking is usually for reading: wait for the idle delay again.
         self.last_input = now;
+        // A library folder that went missing may be back (a computer
+        // restored it, or the storage is ready now).
+        if !self.missing_roots.is_empty() {
+            self.library.rescan();
+        }
         // A new day or week since the card was drawn.
         self.reload_stats_card();
     }

@@ -9,6 +9,9 @@ use crate::library::format;
 pub struct Scan {
     pub index: LibraryIndex,
     pub errors: Vec<String>,
+    /// Library folders that don't exist (renamed, moved or deleted). Their
+    /// books stay listed like those of any unreadable folder.
+    pub missing: Vec<PathBuf>,
     pub metadata_reads: usize,
 }
 pub(crate) fn stamp(meta: &std::fs::Metadata) -> Result<Stamp> {
@@ -147,7 +150,18 @@ pub fn scan_roots(
     let mut uncertain = Vec::new();
     let mut empty_folders = Vec::new();
     let mut errors = Vec::new();
+    let mut missing = Vec::new();
     for root in roots {
+        let found = match std::fs::metadata(root) {
+            Ok(meta) => meta.is_dir(),
+            Err(e) => !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory),
+        };
+        if !found {
+            uncertain.push(root.to_owned());
+            errors.push(format!("Can't find the library folder {}", root.display()));
+            missing.push(root.to_owned());
+            continue;
+        }
         enumerate(root, true, text_files, cancelled, &mut paths, &mut uncertain, &mut empty_folders, &mut errors);
     }
     paths.sort();
@@ -310,7 +324,7 @@ pub fn scan_roots(
         index.books.iter().filter(|b| b.available).count(),
         working_time(started, paused.get())
     );
-    Some(Scan { index, errors, metadata_reads: reads })
+    Some(Scan { index, errors, missing, metadata_reads: reads })
 }
 
 #[cfg(test)]

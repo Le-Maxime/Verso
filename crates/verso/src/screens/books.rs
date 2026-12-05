@@ -87,7 +87,7 @@ pub(crate) use sheets::{ConfirmDelete, Details};
 use sheets::{
     ConfirmRequest, JumpEvent, NameEvent, NameOperation, NameSheet, PageJump, refresh_sheet_page, synopsis_html,
 };
-use text::{counted, folder_delete_message, folder_subtitle, path_tail, smart_counts, status};
+use text::{counted, folder_delete_message, folder_subtitle, missing_message, path_tail, smart_counts, status};
 use thumbnails::{CoverSpec, Fit, Thumbnails};
 
 /// Untouched this long with the library settled, books likely to be opened
@@ -280,6 +280,9 @@ pub struct Books {
     /// Search's folded fields, kept between searches and updated per book.
     search_cache: SearchCache,
     errors: Vec<String>,
+    /// The library folders the last finished scan couldn't find
+    /// (`library::worker::Status::missing`).
+    missing_roots: Vec<PathBuf>,
     thumbnails: Thumbnails,
     reader: Option<Reader>,
     /// Picks each sleep picture.
@@ -471,6 +474,7 @@ impl Books {
             manual_rescan: None,
             search_cache: SearchCache::default(),
             errors: Vec::new(),
+            missing_roots: Vec::new(),
             thumbnails,
             reader: None,
             sleep_chooser: sleep::Chooser::default(),
@@ -516,6 +520,17 @@ impl Books {
             return self.navigation.group.is_none();
         }
         self.navigation.folder.as_deref() == self.collections.single_root(&self.roots)
+    }
+    /// Library's top level is empty and a library folder is missing: it says
+    /// so and offers Choose folders (Home's button) in place of an empty grid.
+    pub(super) fn missing_shown(&self) -> bool {
+        !self.is_home()
+            && self.search.is_none()
+            && !self.in_groups()
+            && self.is_top_level()
+            && !self.missing_roots.is_empty()
+            && self.books.is_empty()
+            && self.folders.is_empty()
     }
     /// `New folder` is shown inside any folder during normal browsing and
     /// Cut-and-paste carrying, hidden at the multi-root list and during multi-select.

@@ -180,6 +180,7 @@ impl Background {
         };
         log::debug!("scan completed with {} metadata reads", scan.metadata_reads);
         errors.extend(scan.errors);
+        self.missing = scan.missing;
         if checkpointed || self.index != scan.index || std::mem::take(&mut self.roots_changed) {
             if checkpointed || self.index != scan.index {
                 let stale = stale_cover_keys(&self.index, &scan.index, self.store.color_mode());
@@ -369,10 +370,15 @@ impl Background {
         }
     }
     pub(super) fn set_status(&mut self, scanning: bool, working: bool, errors: &[String]) {
-        if self.status.scanning == scanning && self.status.working == working && self.status.errors == errors {
+        if self.status.scanning == scanning
+            && self.status.working == working
+            && self.status.errors == errors
+            && self.status.missing == self.missing
+        {
             return;
         }
-        self.status = Status { scanning, working, errors: errors.to_vec(), rescan: self.status.rescan };
+        let missing = self.missing.clone();
+        self.status = Status { scanning, working, errors: errors.to_vec(), missing, rescan: self.status.rescan };
         self.channel.status(self.status.clone());
     }
 

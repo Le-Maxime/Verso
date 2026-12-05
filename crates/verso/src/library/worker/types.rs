@@ -12,6 +12,8 @@ pub struct Status {
     pub scanning: bool,
     pub working: bool,
     pub errors: Vec<String>,
+    /// The library folders the last finished scan couldn't find.
+    pub missing: Vec<PathBuf>,
     /// The newest [`Worker::rescan`] the current or last pass covers: a pass
     /// that ends before an asked rescan starts doesn't announce it.
     pub rescan: u64,
@@ -19,7 +21,7 @@ pub struct Status {
 impl Default for Status {
     /// Matches the UI's initial state: a launch always starts with a pass.
     fn default() -> Self {
-        Self { scanning: true, working: true, errors: Vec::new(), rescan: 0 }
+        Self { scanning: true, working: true, errors: Vec::new(), missing: Vec::new(), rescan: 0 }
     }
 }
 /// A changed library index. `partial` marks a scan checkpoint whose metadata or

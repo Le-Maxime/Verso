@@ -723,6 +723,7 @@ fn manual_refresh_triggers_rescan_and_toasts_on_completion() -> anyhow::Result<(
         scanning: false,
         working: false,
         errors: Vec::new(),
+        missing: Vec::new(),
         rescan: asked - 1,
     });
     with_cx(&t, screen, |cx| {
@@ -744,6 +745,43 @@ fn manual_refresh_triggers_rescan_and_toasts_on_completion() -> anyhow::Result<(
     }
     assert_eq!(toasted.as_deref(), Some("Library updated"));
     assert!(books.manual_rescan.is_none());
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+/// A library folder that's gone: Home and Library say so and offer Choose
+/// folders, New folder is off, and waking looks for the folder again.
+#[test]
+fn a_missing_library_folder_offers_choose_folders_until_it_returns() -> anyhow::Result<()> {
+    let root = temp_root("missing-folder");
+    let library = root.join("epubs");
+    let store = Store::at(root.join("data"));
+    store.save_library_folders(vec![library.clone()])?;
+    let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+    let mut books = Books::with_store(&t, screen, Rc::new(Worker::stub()), store);
+    let toasts = wait_while(&mut books, &t, screen, |b| {
+        b.scanning || b.working || b.home_message() != Some(HomeMessage::FolderMissing)
+    });
+    assert_eq!(toasts, [format!("Can't find the library folder {}", library.display())]);
+    assert_eq!(books.missing_roots, std::slice::from_ref(&library));
+    with_cx(&t, screen, |cx| books.open_library(cx));
+    assert!(books.missing_shown() && !books.new_folder.enabled);
+    let (mut canvas, mut text, mut icons) = renderers(screen.w, screen.h);
+    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    let choose = books.home_view.folders.rect();
+    assert!(choose.y > books.grid.rect().y, "Choose folders sits under the message");
+    with_cx(&t, screen, |cx| {
+        books.on_gesture(Gesture::Down(choose.center()), cx);
+        let Action::Push(pushed) = books.on_gesture(Gesture::Tap(choose.center()), cx) else {
+            panic!("Choose folders opens Settings")
+        };
+        assert_eq!(pushed.name(), "Library");
+    });
+    std::fs::create_dir_all(&library)?;
+    books.on_wake(std::time::Instant::now());
+    wait_while(&mut books, &t, screen, |b| !b.missing_roots.is_empty());
+    assert!(!books.missing_shown() && books.new_folder.enabled);
     drop(books);
     std::fs::remove_dir_all(root)?;
     Ok(())

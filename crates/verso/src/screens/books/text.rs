@@ -1,7 +1,17 @@
 //! Text for the Books screens: `status` and `reading_stats` for a book,
 //! `smart_counts` and `counted`, `folder_subtitle` and
-//! `folder_delete_message`, and `path_tail` for shortened paths.
+//! `folder_delete_message`, `path_tail` for shortened paths, and
+//! `missing_message` for missing library folders.
 use super::*;
+
+/// What Library says in place of books when library folders are missing.
+pub(super) fn missing_message(missing: &[PathBuf]) -> String {
+    let paths = missing.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" • ");
+    let (folder, it, back) = if missing.len() == 1 { ("folder", "It", "it's") } else { ("folders", "They", "they're") };
+    format!(
+        "Verso can't find the library {folder} {paths}. {it} may have been renamed, moved or deleted.\nChoose your folders again, or tap Refresh if {back} back."
+    )
+}
 
 /// Smart folder/book count omitting zero parts:
 /// `"23 folders · 7 books"`, `"14 books"`, `"5 folders"`, or `"Empty"`.

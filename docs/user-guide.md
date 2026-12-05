@@ -145,6 +145,13 @@ This is how you narrow a library that was set to the whole Kindle storage.
 Books sitting loose at the top of the Kindle's storage, outside any folder,
 aren't shown; setup and Library folders tell you when there are some.
 
+If a library folder is renamed, moved or deleted, for example from a
+computer, Verso can no longer find it. When that leaves your library empty,
+Home and Library say so and show **Choose folders**, so you can pick your
+library folders again. You can't make new folders inside the missing one. If
+the folder comes back, tap **Refresh**. Verso also looks for it again each
+time the Kindle wakes.
+
 - **Ordering:** subfolders come first, by name, including empty ones. Books
   follow. The **Sort** button, here and in Search, offers:
   - **Title** (default). When a book has a sort title in its metadata, Verso

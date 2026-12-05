@@ -28,11 +28,13 @@ fn multiple_folders_spaces_overlaps_and_partial_failure() -> Result<()> {
     let first = scan_roots(&roots, &TextFiles::default(), &Default::default(), false, &|| false, |_| {}).unwrap();
     assert_eq!(first.index.books.len(), 2);
     assert_ne!(first.index.books[0].id, first.index.books[1].id);
+    assert!(first.missing.is_empty());
     std::fs::rename(&library, root.join("offline"))?;
     // Enumerate only the original roots: the inaccessible one retains its entry.
     let next = scan_roots(&roots[1..], &TextFiles::default(), &first.index, false, &|| false, |_| {}).unwrap();
     assert_eq!(next.index.books.iter().filter(|b| b.available).count(), 2);
     assert!(!next.errors.is_empty());
+    assert_eq!(next.missing, [library], "a folder that's gone is reported as missing");
     std::fs::remove_dir_all(root)?;
     Ok(())
 }

@@ -64,6 +64,8 @@ struct Background {
     /// The last status sent to the UI; identical updates are not resent.
     status: Status,
     last_errors: Vec<String>,
+    /// The library folders the last finished scan couldn't find.
+    missing: Vec<PathBuf>,
     /// Each cover key is repaired at most once per session; repeated failures
     /// keep the title cover instead of looping.
     attempted: HashSet<String>,
@@ -173,6 +175,7 @@ impl Worker {
                     covers_needed: false,
                     status: Status::default(),
                     last_errors: Vec::new(),
+                    missing: Vec::new(),
                     attempted: HashSet::new(),
                     startup,
                     revision: 0,

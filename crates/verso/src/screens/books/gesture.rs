@@ -137,9 +137,13 @@ impl Books {
             let stats = crate::screens::stats::StatsScreen::new(cx.theme, self.screen, self.store.clone());
             return Action::Push(Box::new(stats));
         }
-        let no_books = self.is_home() && self.selection.is_none() && self.home_message() == Some(HomeMessage::NoBooks);
+        let message = if self.is_home() && self.selection.is_none() { self.home_message() } else { None };
+        let no_books = message == Some(HomeMessage::NoBooks);
+        let choose = no_books
+            || message == Some(HomeMessage::FolderMissing)
+            || (self.selection.is_none() && self.missing_shown());
         self.home_view.transfer.enabled = no_books;
-        self.home_view.folders.enabled = no_books && !Store::library_folders_overridden();
+        self.home_view.folders.enabled = choose && !Store::library_folders_overridden();
         if self.home_view.transfer.on_gesture(g) {
             self.flush_navigation();
             return Action::Push(Box::new(crate::screens::transfer::TransferScreen::new(

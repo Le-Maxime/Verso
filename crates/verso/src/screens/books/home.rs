@@ -101,7 +101,7 @@ impl Books {
         let scanned = !self.scanning && self.scanned.as_ref() == Some(&self.roots);
         let unapplied = self.changes.last().is_some_and(|(revision, _)| *revision > self.worker_home_revision);
         Some(if scanned && self.pending_home.is_none() && !unapplied {
-            HomeMessage::NoBooks
+            if self.missing_roots.is_empty() { HomeMessage::NoBooks } else { HomeMessage::FolderMissing }
         } else {
             HomeMessage::Finding
         })
@@ -442,15 +442,22 @@ impl Books {
         let t = cx.theme;
         let status = self.home_status();
         if let Some(message) = status.0 {
-            let area = if message == HomeMessage::NoBooks {
-                self.home_view.transfer.enabled = true;
-                self.home_view.folders.enabled = !Store::library_folders_overridden();
-                self.home_view.transfer.draw(cx);
-                self.home_view.folders.draw(cx);
-                let h = t.mm(HOME_PROMPT_MM);
-                Rect { y: self.home_view.transfer.rect().y - h, h, ..self.home_view.prompt }
-            } else {
-                self.home_view.prompt
+            let h = t.mm(HOME_PROMPT_MM);
+            let area = match message {
+                HomeMessage::NoBooks => {
+                    self.home_view.transfer.enabled = true;
+                    self.home_view.folders.enabled = !Store::library_folders_overridden();
+                    self.home_view.transfer.draw(cx);
+                    self.home_view.folders.draw(cx);
+                    Rect { y: self.home_view.transfer.rect().y - h, h, ..self.home_view.prompt }
+                }
+                // Books can't be sent to a folder that isn't there.
+                HomeMessage::FolderMissing => {
+                    self.home_view.folders.enabled = !Store::library_folders_overridden();
+                    self.home_view.folders.draw(cx);
+                    Rect { y: self.home_view.folders.rect().y - h, h, ..self.home_view.prompt }
+                }
+                HomeMessage::Finding | HomeMessage::OpenLibrary => self.home_view.prompt,
             };
             cx.paragraph(message.text(), t.body.gray(INK2), area, HAlign::Center);
         }
@@ -486,6 +493,8 @@ pub(super) enum HomeMessage {
     Finding,
     /// A finished scan found nothing.
     NoBooks,
+    /// A finished scan found nothing, and a library folder is missing.
+    FolderMissing,
     OpenLibrary,
 }
 impl HomeMessage {
@@ -493,6 +502,7 @@ impl HomeMessage {
         match self {
             Self::Finding => "Finding your books…",
             Self::NoBooks => "No books yet. Verso reads EPUB, PDF, FB2, comic, Markdown and text files.",
+            Self::FolderMissing => "Verso can't find your library folder. It may have been renamed, moved or deleted.",
             Self::OpenLibrary => "Open a book from Library to start reading",
         }
     }

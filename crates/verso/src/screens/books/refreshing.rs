@@ -171,6 +171,11 @@ impl Books {
             self.update_header_rect(t);
             self.header = Rect::default();
         }
+        if self.missing_shown() {
+            // Under the message the empty state draws at the grid's top.
+            let w = (self.screen.w - 2 * t.margin).min(t.mm(70.0));
+            self.home_view.folders.place(Rect::new(t.margin, self.grid.rect().y + t.mm(30.0), w, t.button_h), t);
+        }
         self.load_page_states();
         self.retain_selection();
         self.prioritize();

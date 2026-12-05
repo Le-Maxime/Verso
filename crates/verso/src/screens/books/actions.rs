@@ -302,9 +302,10 @@ impl Books {
         self.roots.iter().any(|r| r.starts_with(path))
     }
     /// A new folder must land inside a library folder, or no scan would ever
-    /// show it. A folder that only contains a root lies outside every one.
+    /// show it. A folder that only contains a root lies outside every one,
+    /// and nothing can be made in a library folder that is missing.
     pub(super) fn folder_creatable(&self, path: &std::path::Path) -> bool {
-        self.roots.iter().any(|r| path.starts_with(r))
+        self.roots.iter().any(|r| path.starts_with(r) && !self.missing_roots.contains(r))
     }
     pub(super) fn open_folder_menu(&mut self, path: PathBuf, anchor: Point, t: &Theme) {
         let ids = self.folder_book_ids(&path);
