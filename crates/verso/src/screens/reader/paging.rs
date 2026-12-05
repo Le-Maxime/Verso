@@ -1,0 +1,325 @@
+//! Moving through the book. Turns: `step`, `go`, `go_to`, `go_to_part`,
+//! `commit_turn`. The end: `at_end`, `turned_forward_onto`, `mark_finished`,
+//! `open_end`, `leave_book`. Jumps and the way back: `jump_position`,
+//! `here`, `jump_away`, `back_visible`, `back_label`, `go_back`. Links and
+//! pictures on the page: `follow_link`, `link_arrived`, `hold_image`,
+//! `image_arrived`.
+use super::*;
+
+impl Reader {
+    /// A page turn: one part or page back, or forward, or past the last
+    /// page, which opens the end-of-book sheet.
+    pub(super) fn step(&mut self, step: isize, cx: &mut EventCx) {
+        if self.finalizing {
+            // Pages are known once the layout lands; "Laying out…" shows until then.
+            if self.pending_step.replace(step.signum()).is_none() {
+                cx.redraw();
+            }
+            return;
+        }
+        if step > 0 && self.at_end() {
+            self.open_end(cx);
+        } else if let Some((page, part)) = self.neighbour(step > 0) {
+            self.go_to_part(page, part, true, cx);
+        }
+    }
+    /// The last page is on screen, laid out, with no turn under way.
+    fn at_end(&self) -> bool {
+        !self.laying_out
+            && self.layout_at.is_none()
+            && !self.pending_turn
+            && self.pages > 0
+            && self.target + 1 == self.pages
+            && self
+                .shown
+                .as_ref()
+                .is_some_and(|p| p.generation == self.cache.generation && self.is_target(p) && p.part + 1 >= p.parts)
+    }
+    /// A forward page turn showed `page`. Onto the last part of the last
+    /// page it marks the book finished (like `at_end`); the session's first
+    /// one elsewhere in a finished book starts a re-read, and in a did-not-finish
+    /// book resumes it. Jumps never come here.
+    pub(super) fn turned_forward_onto(&mut self, page: &Page) {
+        let first = !std::mem::replace(&mut self.turned_forward, true);
+        if page.number + 1 >= self.pages && page.part + 1 >= page.parts {
+            self.mark_finished();
+        } else if first && self.finished && !self.rereading {
+            self.rereading = true;
+            self.persistence.status(Status::Rereading);
+        } else if first && self.did_not_finish {
+            self.did_not_finish = false;
+            self.persistence.status(Status::Resumed(crate::update::unix_now()));
+        }
+    }
+    /// Marks the book finished through the position writer, unless it
+    /// already is (and isn't being re-read).
+    fn mark_finished(&mut self) {
+        if self.finished && !self.rereading {
+            return;
+        }
+        self.finished = true;
+        self.rereading = false;
+        self.did_not_finish = false;
+        self.persistence.status(Status::Finished(crate::update::unix_now()));
+    }
+    fn open_end(&mut self, cx: &mut EventCx) {
+        self.mark_finished();
+        let next = self.next_book.get_or_insert_with(|| {
+            let path = self.book_path.as_ref()?;
+            crate::document::prelayout::next_in_folder(&self.store.library(), path).cloned()
+        });
+        let next_title = next.as_ref().map(book_title);
+        let title = if self.metadata.title.is_empty() {
+            self.book_path.as_deref().map(file_title).unwrap_or_default()
+        } else {
+            self.metadata.title.clone()
+        };
+        // The sheet covers the page: its dwell ends now and counts.
+        self.stats.pause(Moment::now());
+        let read = end::read_line(&self.stats_saved.with(&self.stats.sittings()));
+        self.overlay =
+            Overlay::End(Box::new(EndSheet::new(cx.theme, self.screen, &title, read, next_title.as_deref())));
+        cx.redraw();
+    }
+    /// Closes the book for `leave`, unless saving fails.
+    pub(super) fn leave_book(&mut self, leave: Leave, cx: &mut EventCx) -> Action {
+        match self.close() {
+            Ok(()) => {
+                self.leave = leave;
+                Action::Pop
+            }
+            Err(e) => {
+                cx.toast(e.to_string(), None);
+                Action::None
+            }
+        }
+    }
+    pub(super) fn go(&mut self, page: usize, cx: &mut EventCx) {
+        self.go_to(page, true, cx);
+    }
+    /// `stepping`: a page turn rather than a jump (the progress slider), for
+    /// reading speed and the end of the book.
+    pub(super) fn go_to(&mut self, page: usize, stepping: bool, cx: &mut EventCx) {
+        self.go_to_part(page, 0, stepping, cx);
+    }
+    /// `go_to` a part of a PDF page (`LAST_PART` for its last).
+    fn go_to_part(&mut self, page: usize, part: usize, stepping: bool, cx: &mut EventCx) {
+        if self.laying_out || self.layout_at.is_some() || self.pages == 0 {
+            return;
+        }
+        let page = page.min(self.pages - 1);
+        if (self.target, self.target_part) == (page, part) {
+            return;
+        }
+        self.back = None;
+        self.jump = 0;
+        self.jump_destination = None;
+        self.target = page;
+        self.target_part = part;
+        self.turn_pending = true;
+        self.bars.stepping = stepping;
+        if self.batching {
+            // Wait until the queued input batch finishes so rapid taps skip
+            // intermediate pages rather than drawing or requesting them.
+            self.pending_turn = true;
+            return;
+        }
+        self.commit_turn(cx);
+    }
+    pub(super) fn commit_turn(&mut self, cx: &mut EventCx) {
+        if !std::mem::take(&mut self.pending_turn) && self.batching {
+            return;
+        }
+        if self.laying_out || self.layout_at.is_some() || self.pages == 0 {
+            return;
+        }
+        if self.shown.as_ref().is_some_and(|p| self.is_target(p) && p.dark == self.dark) {
+            self.turn_pending = false;
+            self.bars.stepping = false;
+            return;
+        }
+        if let Some(p) = self.cache.get(self.target, self.target_part) {
+            self.display(p, cx);
+        } else {
+            self.request_target();
+        }
+    }
+    /// `page` is the position's page in the current layout, when known.
+    pub(super) fn jump_position(&mut self, page: Option<usize>, position: Position, cx: &mut EventCx) -> bool {
+        self.pending_turn = false;
+        if self.laying_out || self.layout_at.is_some() {
+            // Page numbers will change. Keep only the stable text destination;
+            // the latest choice wins after the new layout's first page arrives.
+            self.pending_position = Some(position);
+            self.jump = 0;
+            self.jump_destination = None;
+            return true;
+        }
+        self.pending_position = None;
+        self.turn_pending = true;
+        self.bars.stepping = false;
+        // A PDF position names its part too.
+        let part = pdf::parse_position(&position).filter(|_| self.pdf.is_some()).map_or(0, |(_, part)| part);
+        if let Some(p) = page.map(|p| p.min(self.pages.saturating_sub(1))).and_then(|p| self.cache.get(p, part)) {
+            self.jump = 0;
+            self.jump_destination = None;
+            self.target = p.number;
+            self.target_part = p.part;
+            self.display(p, cx);
+        } else {
+            self.next_jump += 1;
+            self.jump = self.next_jump;
+            if let Some(page) = page {
+                self.target = page.min(self.pages.saturating_sub(1));
+                self.target_part = part;
+            }
+            self.jump_destination = Some(position.clone());
+            self.worker.send(Command::Position { generation: self.cache.generation, position, jump: self.jump });
+        }
+        true
+    }
+    /// The displayed page, as a place to come back to.
+    pub(super) fn here(&self) -> Option<Origin> {
+        self.shown.as_ref().map(|p| Origin { position: p.position.clone(), page: p.number, generation: p.generation })
+    }
+    /// A jump that offers the way back to where the reader was.
+    pub(super) fn jump_away(&mut self, page: Option<usize>, position: Position, cx: &mut EventCx) {
+        let origin = self.back.take().or_else(|| self.here());
+        self.jump_position(page, position, cx);
+        self.back = origin;
+    }
+    /// Asks the book thread where the link under `p` leads: the nearest link
+    /// text within `slop` pixels on the displayed page. False when there is
+    /// none, so the tap turns the page as usual.
+    pub(super) fn follow_link(&mut self, p: crate::geom::Point, slop: i32) -> bool {
+        if self.laying_out || self.layout_at.is_some() {
+            return false;
+        }
+        let Some(page) = self.shown.as_ref().filter(|page| page.generation == self.cache.generation) else {
+            return false;
+        };
+        let distance = |r: &Rect| {
+            let dx = i64::from((r.x - p.x).max(p.x - (r.right() - 1)).max(0));
+            let dy = i64::from((r.y - p.y).max(p.y - (r.bottom() - 1)).max(0));
+            dx * dx + dy * dy
+        };
+        let slop = i64::from(slop);
+        let Some(&(link, rect)) =
+            page.links.iter().filter(|(_, r)| distance(r) <= slop * slop).min_by_key(|(_, r)| distance(r))
+        else {
+            return false;
+        };
+        self.next_link += 1;
+        let request = LinkRequest { generation: page.generation, page: page.number, link, id: self.next_link };
+        self.link_pending = Some((request, rect));
+        self.worker.send(Command::Link(request));
+        true
+    }
+    /// A footnote opens over the page it's marked on; any other link jumps,
+    /// with the way back offered. Only for the tap still waiting, while its
+    /// page is shown with nothing over it.
+    pub(super) fn link_arrived(
+        &mut self,
+        request: LinkRequest,
+        result: Result<Option<Link>, String>,
+        cx: &mut EventCx,
+    ) {
+        let Some((_, marker)) = self.link_pending.take_if(|(pending, _)| *pending == request) else { return };
+        let shown = self.shown.as_ref().is_some_and(|p| p.generation == request.generation && p.number == request.page);
+        if !shown || !matches!(self.overlay, Overlay::None) || self.selection.selected.is_some() {
+            return;
+        }
+        match result {
+            Ok(Some(Link { target, note: Some(note) })) => {
+                self.overlay = Overlay::Footnote(Box::new(Footnote::new(&note, target, cx.theme, self.screen, marker)));
+                cx.redraw();
+            }
+            Ok(Some(link)) => self.jump_away(None, link.target, cx),
+            Ok(None) => {}
+            Err(message) => log::warn!("link: {message}"),
+        }
+    }
+    /// Asks the book thread for the picture held at `p` on the displayed
+    /// page. Only pictures at least 8 mm across or down count: smaller ones
+    /// are inline icons and letters, which a hold selects like text. False
+    /// when there is none.
+    pub(super) fn hold_image(&mut self, p: crate::geom::Point, t: &Theme) -> bool {
+        if self.laying_out || self.layout_at.is_some() {
+            return false;
+        }
+        let Some(page) = self.shown.as_ref().filter(|page| page.generation == self.cache.generation) else {
+            return false;
+        };
+        let min = t.mm(8.0);
+        let Some(image) = (page.image_rects.iter().enumerate())
+            .filter(|(_, r)| (r.w >= min || r.h >= min) && r.contains(p))
+            .min_by_key(|(_, r)| i64::from(r.w) * i64::from(r.h))
+            .map(|(i, _)| i)
+        else {
+            return false;
+        };
+        self.next_image += 1;
+        let request = ImageRequest { generation: page.generation, page: page.number, image, id: self.next_image };
+        self.image_pending = Some(request);
+        self.worker.send(Command::Image(request));
+        true
+    }
+    /// The held picture opens full screen, while its page is still shown
+    /// with nothing over it.
+    pub(super) fn image_arrived(
+        &mut self,
+        request: ImageRequest,
+        result: Result<crate::document::ViewerImage, String>,
+        cx: &mut EventCx,
+    ) {
+        if self.image_pending.take_if(|pending| *pending == request).is_none() {
+            return;
+        }
+        let shown = self.shown.as_ref().is_some_and(|p| p.generation == request.generation && p.number == request.page);
+        if !shown || !matches!(self.overlay, Overlay::None) || self.selection.selected.is_some() {
+            return;
+        }
+        match result {
+            Ok(image) => {
+                self.bars.sampler.reset();
+                self.overlay = Overlay::ImageViewer(Box::new(ImageViewer::new(image, self.screen, cx.theme)));
+                cx.refresh(self.screen, RefreshMode::Clean);
+            }
+            Err(message) => {
+                log::warn!("image: {message}");
+                cx.toast("Couldn’t open this picture", None);
+            }
+        }
+    }
+    /// The back pill shows on the page a jump arrived at, over the bare page.
+    pub(super) fn back_visible(&self) -> bool {
+        matches!(self.overlay, Overlay::None)
+            && !self.selection.extending
+            && self.selection.selected.is_none()
+            && self.search_bar.is_none()
+            && !self.laying_out
+            && self.layout_at.is_none()
+            && self.back.as_ref().is_some_and(|o| {
+                self.shown.as_ref().is_some_and(|p| p.generation != o.generation || p.number != o.page)
+            })
+    }
+    pub(super) fn back_label(&self) -> String {
+        let Some(origin) = &self.back else { return String::new() };
+        if origin.generation != self.cache.generation {
+            // Page numbers changed with the layout; the place itself didn't.
+            return "Back to where you were".into();
+        }
+        let mut label = format!("Back to p. {}", origin.page + 1);
+        if let Some(i) = reader::chapter(&self.toc, origin.page) {
+            label.push_str(" · ");
+            label.push_str(&self.toc[i].title);
+        }
+        label
+    }
+    pub(super) fn go_back(&mut self, cx: &mut EventCx) {
+        let Some(origin) = self.back.take() else { return };
+        let page = (origin.generation == self.cache.generation).then_some(origin.page);
+        self.jump_position(page, origin.position, cx);
+        cx.redraw();
+    }
+}

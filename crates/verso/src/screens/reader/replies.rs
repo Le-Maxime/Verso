@@ -1,0 +1,524 @@
+//! Worker replies and the requests that lead to them: `receive` handles
+//! each reply and `report_error` shows what failed; `display` and
+//! `show_preview` put a page on screen. Layouts: `send_layout`,
+//! `close_text`, `layout_landed`, `trying_text`, `layout_notice`. Pages:
+//! `prefetch`, `neighbour`, `is_target`, `target_shown`, `request_target`.
+use super::*;
+
+impl Reader {
+    pub fn receive(&mut self, reply: Reply, cx: &mut EventCx) {
+        match reply {
+            reply @ Reply::Resolved { generation, preview, revision, .. } if generation == self.cache.generation => {
+                let current = if preview {
+                    revision == self.annotations.import_id
+                } else {
+                    revision == self.annotations.revision
+                };
+                let bookmarked = self.page_bookmarked();
+                if current && self.annotations.receive(reply) {
+                    if !preview {
+                        // Pages painted under another revision are rendered
+                        // again only where highlights were or now are; the
+                        // others would come back with the same pixels.
+                        let annotations = &self.annotations;
+                        let stale = |p: &Page| {
+                            p.annotation_revision != annotations.painted
+                                && (!p.annotations.is_empty()
+                                    || !p.painted.is_empty()
+                                    || annotations.highlighted(p.number))
+                        };
+                        self.cache.evict(stale);
+                        let shown = self.shown.as_ref().is_some_and(|p| {
+                            p.generation == self.cache.generation
+                                && self.is_target(p)
+                                && p.dark == self.dark
+                                && !stale(p)
+                        });
+                        if !shown && self.cache.get(self.target, self.target_part).is_none() {
+                            self.annotations.paint_pending = true;
+                            self.request_target();
+                        }
+                        self.prefetch();
+                    }
+                    if let Overlay::Highlights(view) = &mut self.overlay {
+                        view.refresh_keep(&self.annotations, &self.page_map, cx.theme);
+                    }
+                    self.redraw_for_annotations(bookmarked, cx);
+                }
+            }
+            Reply::Selection { request, result } if self.highlight_pending == Some(request) => {
+                self.highlight_pending = None;
+                match result {
+                    Ok(Some(found)) if self.hit_shown(request, &found.range.start) => {
+                        self.show_hit(request, found.rects);
+                        cx.redraw();
+                    }
+                    // Not on screen yet: keep it for when its page arrives.
+                    Ok(Some(found)) if request.generation == self.cache.generation && !self.laying_out => {
+                        self.highlight_found = Some((request, found.range.start, found.rects));
+                    }
+                    Ok(_) => {}
+                    Err(message) => log::warn!("search highlight: {message}"),
+                }
+            }
+            Reply::Selection { request, result } => {
+                let context = self.selection_context();
+                self.selection.receive(request, result, context, &self.worker, cx);
+                self.selection_released(cx);
+            }
+            Reply::Jumped { jump, page } if page.generation == self.cache.generation => {
+                if jump == self.jump {
+                    self.jump = 0;
+                    self.jump_destination = None;
+                    self.target = page.number;
+                    self.target_part = page.part;
+                }
+                let dark_ok = page.dark == self.dark;
+                let current = page.contrast == self.contrast() && dark_ok;
+                if current {
+                    self.cache.insert(page.clone(), (self.target, self.target_part));
+                }
+                if self.is_target(&page) {
+                    if dark_ok {
+                        self.display(page, cx);
+                    } else if let Some(cached) = self.cache.get(self.target, self.target_part) {
+                        self.display(cached, cx);
+                    }
+                    if !current {
+                        self.request_target();
+                    }
+                }
+            }
+            Reply::Link { request, result } => self.link_arrived(request, result, cx),
+            Reply::Image { request, result } => self.image_arrived(request, result, cx),
+            Reply::Located { request, found } => self.koreader_located(request, found, cx),
+            Reply::Opening { request, result } => {
+                let chapter =
+                    reader::chapter(&self.toc, request.page).map(|i| self.toc[i].title.clone()).unwrap_or_default();
+                let before = self.annotations.bookmarked(request.page);
+                if let Some(message) = self.annotations.receive_opening(request, result, self.cache.generation, chapter)
+                {
+                    cx.toast(message, None);
+                }
+                if self.annotations.bookmarked(request.page) != before {
+                    self.mark_changed();
+                }
+                cx.redraw();
+            }
+            Reply::Search { request, result } => {
+                if self.search.receive(request, result)
+                    && (matches!(self.overlay, Overlay::Search(_)) || self.search_bar.is_some())
+                    && (!self.search.running() || self.search_redraw.is_none_or(|t| cx.now >= t))
+                {
+                    // Bounded e-ink updates while hits stream in; the final reply always shows.
+                    self.search_redraw = Some(cx.now + Duration::from_secs(1));
+                    cx.redraw();
+                }
+            }
+            Reply::Opened { generation, metadata, toc, page_map, pages, current, part, lost, pdf }
+                if generation == self.cache.generation =>
+            {
+                self.metadata = metadata;
+                // Untitled books (common for PDFs) show their file name, as
+                // in the library, rather than the bars' "Book".
+                if self.metadata.title.trim().is_empty()
+                    && let Some(path) = &self.book_path
+                {
+                    self.metadata.title = file_title(path);
+                }
+                self.toc = toc;
+                self.page_map = page_map;
+                self.pages = pages.max(1);
+                self.pdf = pdf;
+                // The crop computed on first open, or a view the book thread
+                // corrected: saved in order with positions.
+                if let Some(view) = &self.pdf
+                    && self.saved_pdf.as_ref() != Some(view)
+                {
+                    self.saved_pdf = Some(view.clone());
+                    self.persistence.save_pdf_view(view.clone());
+                }
+                // Not lost progress: a KOReader position that doesn't fit.
+                if lost && generation == self.bars.opened && self.koreader.saved_from_koreader() {
+                    cx.toast(koreader::LOST, None);
+                }
+                self.koreader_locate();
+                self.annotations.resolve(generation, &self.worker);
+                self.target = current.min(self.pages - 1);
+                self.target_part = part;
+                if matches!(self.overlay, Overlay::Contents(_)) {
+                    self.overlay = Overlay::Contents(Box::new(Contents::new(
+                        cx.theme,
+                        self.screen,
+                        &self.toc,
+                        self.target,
+                        self.pages,
+                    )));
+                    cx.redraw();
+                } else if matches!(self.overlay, Overlay::Menu(_)) {
+                    cx.redraw();
+                }
+            }
+            Reply::TextMap { generation, map } if generation == self.bars.opened => {
+                self.bars.text = Some(map);
+                // Time left and ticks can now show; the first page is often up already.
+                let layout = &self.settings.page_layout;
+                let uses = |bar: &crate::page_layout::Bar| {
+                    bar.on
+                        && bar.slots.iter().flatten().any(|i| {
+                            matches!(
+                                i,
+                                crate::page_layout::BarItem::TimeLeftChapter
+                                    | crate::page_layout::BarItem::TimeLeftBook
+                            )
+                        })
+                };
+                let time_left = self.bars.speed.value().is_some() && (uses(&layout.top) || uses(&layout.bottom));
+                if self.shown.is_some() && (time_left || layout.progress != crate::page_layout::ProgressLine::Off) {
+                    cx.redraw();
+                }
+            }
+            // Drawn before a contrast or polarity change: only the page wanted now is drawn again.
+            Reply::Page(page)
+                if page.generation == self.cache.generation
+                    && (page.contrast != self.contrast() || page.dark != self.dark) =>
+            {
+                if self.is_target(&page)
+                    && !self.pending_turn
+                    && self.cache.get(self.target, self.target_part).is_none()
+                    && self.cache.request(page.number, page.part)
+                {
+                    self.worker.send(Command::Page {
+                        generation: page.generation,
+                        number: page.number,
+                        part: page.part,
+                        dark: self.dark,
+                    });
+                }
+            }
+            Reply::Page(page)
+                if page.generation == self.cache.generation
+                    && (self.annotations.service.is_none()
+                        || self.annotations.resolving
+                        || page.annotation_revision == self.annotations.painted) =>
+            {
+                self.cache.insert(page.clone(), (self.target, self.target_part));
+                if self.is_target(&page) && !self.pending_turn {
+                    self.annotations.paint_pending = false;
+                    self.display(page, cx);
+                }
+            }
+            // Painted under a resolution since replaced: asked for again if
+            // wanted now, and never left in `requested`.
+            Reply::Page(page) if page.generation == self.cache.generation => {
+                self.cache.failed(page.number);
+                if page.number == self.target && !self.pending_turn && self.cache.request(page.number, page.part) {
+                    self.worker.send(Command::Page {
+                        generation: page.generation,
+                        number: page.number,
+                        part: page.part,
+                        dark: self.dark,
+                    });
+                }
+            }
+            Reply::PageFailed { generation, number, message } if generation == self.cache.generation => {
+                self.cache.failed(number);
+                log::error!("page {}: {message}", number + 1);
+                // A speculative failure must not abandon another pending turn.
+                if number == self.target {
+                    self.target_shown();
+                    self.turn_pending = false;
+                    self.pending_turn = false;
+                    // Over a page still shown, the toast is enough: reading goes on.
+                    if self.shown.is_none() {
+                        self.error = Some(message.clone());
+                    }
+                    self.report_error(message, cx);
+                }
+            }
+            Reply::Preview(page) if page.generation == self.cache.generation && self.trying => {
+                self.show_preview(page, cx);
+            }
+            Reply::Error { generation, message } if generation == 0 || generation == self.cache.generation => {
+                log::error!("{message}");
+                self.koreader.abandon();
+                self.error = Some(message.clone());
+                // A failed layout drops the resolution it would have started.
+                self.annotations.resolving = false;
+                self.opening_notice_at = None;
+                self.laying_out = false;
+                self.layout_at = None;
+                self.layout_landed();
+                self.pending_position = None;
+                self.jump = 0;
+                self.jump_destination = None;
+                self.turn_pending = false;
+                self.pending_turn = false;
+                self.target_shown();
+                if self.shown.is_none() {
+                    cx.refresh(self.screen, RefreshMode::Ui);
+                }
+                self.report_error(message, cx);
+            }
+            _ => {}
+        }
+    }
+    /// A toast over the page; without one, `draw` shows the error itself.
+    fn report_error(&self, message: String, cx: &mut EventCx) {
+        if self.shown.is_some() {
+            cx.toast(message, None);
+        } else {
+            cx.redraw();
+        }
+    }
+    pub(super) fn display(&mut self, page: Arc<Page>, cx: &mut EventCx) {
+        let layout_changed = self.laying_out;
+        // The full layout after closing the Text sheet: usually the same
+        // pixels as the preview on screen, which then stays without a flash.
+        let finalized = layout_changed && self.finalizing;
+        let unchanged = finalized && self.shown.as_ref().is_some_and(|shown| same_pixels(shown, &page));
+        let queued = if finalized { self.pending_step.take() } else { None };
+        let different = self
+            .shown
+            .as_ref()
+            .is_none_or(|p| p.generation != page.generation || (p.number, p.part) != (page.number, page.part));
+        if !different {
+            // A jump to the page already shown: it has arrived.
+            if page.number == self.target {
+                self.turn_pending = false;
+                self.bars.stepping = false;
+                // Drawn again (a polarity change, say): the engine works again.
+                if self.error.take().is_some() {
+                    cx.redraw();
+                }
+            }
+            if let Some(shown) = &self.shown
+                && (shown.annotation_revision != page.annotation_revision
+                    || shown.contrast != page.contrast
+                    || shown.dark != page.dark)
+            {
+                let polarity_changed = shown.dark != page.dark;
+                // Rendered again after a resolution: without highlights on
+                // either version, the pixels are the same.
+                let unmarked = |p: &Page| p.annotations.is_empty() && p.painted.is_empty();
+                let same = !polarity_changed && shown.contrast == page.contrast && unmarked(shown) && unmarked(&page);
+                self.shown = Some(page);
+                if !same {
+                    cx.redraw();
+                }
+                if polarity_changed {
+                    self.prefetch();
+                }
+            }
+            return;
+        }
+        self.laying_out = false;
+        self.opening_notice_at = None;
+        if layout_changed {
+            // The latest layout asked for, in full.
+            self.trying = false;
+            self.bars.pages_stale = false;
+            self.layout_landed();
+        }
+        let turn = match self.shown.as_deref() {
+            Some(p) if std::mem::take(&mut self.bars.stepping) && !layout_changed => {
+                let last = p.part + 1 >= p.parts;
+                if (page.number, page.part) == (p.number, p.part + 1)
+                    || page.number == p.number + 1 && page.part == 0 && last
+                {
+                    Turn::Forward
+                } else if page.number == p.number && page.part + 1 == p.part
+                    || page.number + 1 == p.number && page.part + 1 >= page.parts && p.part == 0
+                {
+                    Turn::Back
+                } else {
+                    Turn::Jump
+                }
+            }
+            _ => Turn::Jump,
+        };
+        self.stats_turn = turn;
+        if turn == Turn::Forward {
+            self.turned_forward_onto(&page);
+        }
+        if let Some(sample) = self.bars.sampler.shown(cx.now, page.offset, turn) {
+            self.bars.speed.add(sample);
+            self.bars.global_speed.add(sample);
+            self.bars.unsaved_seed = true;
+        }
+        self.bars.stepping = false;
+        self.bars.live_due = true;
+        if !self.selection.extending {
+            self.selection.clear();
+        }
+        self.highlight = None;
+        if !self.trying_text() {
+            self.anchor = page.position.clone();
+        }
+        if let Some((request, _, rects)) = self.highlight_found.take_if(|(r, at, _)| {
+            page.generation == r.generation
+                && page.number == r.page
+                && (self.pdf.is_none() || pdf::parse_position(at).is_some_and(|(_, part)| part == page.part))
+        }) && self.layout_at.is_none()
+        {
+            self.show_hit(request, rects);
+        }
+        self.koreader.shown(page.generation, page.number);
+        if page.number == self.target {
+            // A last part asked for is now known.
+            self.target_part = page.part;
+        }
+        self.shown = Some(page.clone());
+        if self.selection.extending
+            && let Some(context) = self.selection_context()
+        {
+            self.selection.page(context, &self.worker);
+        }
+        self.save_pending = true;
+        self.error = None;
+        // Each part of a PDF page is a turn of its own; its chapter starts
+        // on the first part.
+        let chapter_start = page.part == 0 && self.toc.iter().any(|c| c.level <= 2 && c.page == page.number);
+        let mode = if unchanged {
+            // Only the bars change: `FrameDiff` finds them.
+            None
+        } else if finalized && page.images || layout_changed && !finalized && !self.trying_text() {
+            Some(RefreshMode::Full)
+        } else if layout_changed {
+            // Trying text settings, and the layout after: calm, no flash.
+            Some(RefreshMode::Ui)
+        } else if self.turn_pending {
+            self.turned = true;
+            Some(self.refresh.turn(page.images, chapter_start, cx.dark, cx.now))
+        } else {
+            Some(RefreshMode::Ui)
+        };
+        self.turn_pending = false;
+        match mode {
+            Some(mode) => cx.refresh(self.screen, mode),
+            None => cx.redraw(),
+        }
+        self.prefetch();
+        if let Overlay::Menu(menu) = &mut self.overlay {
+            menu.progress.value = page.number as f32;
+            menu.progress.max = self.pages.saturating_sub(1) as f32;
+        }
+        if layout_changed && let Some(position) = self.pending_position.take() {
+            self.jump_position(None, position, cx);
+        }
+        if let Some(step) = queued {
+            self.step(step, cx);
+        }
+    }
+    /// A preview of tried text settings, in partial layout at the pinned
+    /// anchor. It is no place to save or read ahead from: the full layout
+    /// that follows closing the sheet is.
+    fn show_preview(&mut self, page: Arc<Page>, cx: &mut EventCx) {
+        self.laying_out = false;
+        self.layout_landed();
+        self.bars.pages_stale = true;
+        self.error = None;
+        self.shown = Some(page);
+        cx.refresh(self.screen, RefreshMode::Ui);
+    }
+    /// The layout under way has replied: no "Laying out…" is due for it.
+    fn layout_landed(&mut self) {
+        self.finalizing = false;
+        self.pending_step = None;
+        self.notice_at = None;
+        self.notice_shown = false;
+    }
+    /// The Text sheet or Font list is open: text settings are being tried.
+    pub(super) fn trying_text(&self) -> bool {
+        matches!(self.overlay, Overlay::Text(_) | Overlay::Fonts(_))
+    }
+    /// Whether `draw` shows "Laying out…".
+    pub(super) fn layout_notice(&self) -> bool {
+        if self.finalizing {
+            self.pending_step.is_some()
+        } else if self.trying_text() {
+            self.notice_shown
+        } else {
+            self.laying_out || self.layout_at.is_some()
+        }
+    }
+    /// Sends the layout for the current settings at the anchor.
+    pub(super) fn send_layout(&mut self, preview: bool) {
+        self.layout_at = None;
+        self.laying_out = true;
+        self.finalizing = false;
+        self.pending_step = None;
+        self.worker.send(Command::Layout {
+            generation: self.cache.generation,
+            typography: self.settings.typography.clone(),
+            page: self.settings.page_layout.clone(),
+            position: self.anchor.clone(),
+            pdf: self.pdf.clone(),
+            preview,
+        });
+        // Hit pages belong to a layout: re-run the query for the new one. A
+        // search would end a preview with a full layout, so it waits for one.
+        if !preview {
+            self.search.refresh_after_layout(self.cache.generation, &self.worker);
+        }
+    }
+    /// Closes the Text sheet or Font list onto the page on screen. After
+    /// settings were tried, the book is laid out in full at once, silently.
+    pub(super) fn close_text(&mut self) {
+        self.overlay = Overlay::None;
+        if !self.trying && self.layout_at.is_none() {
+            return;
+        }
+        self.trying = false;
+        // Previews of the old generation that land late are dropped.
+        self.cache.reset(self.cache.generation + 1);
+        self.send_layout(false);
+        self.finalizing = true;
+    }
+    fn prefetch(&mut self) {
+        self.cache.retain_neighbours((self.target, self.target_part));
+        // Forward first: it is the common direction.
+        for (number, part) in [self.neighbour(true), self.neighbour(false)].into_iter().flatten() {
+            if self.cache.request(number, part) {
+                self.worker.send(Command::Page { generation: self.cache.generation, number, part, dark: self.dark });
+            }
+        }
+    }
+    /// The page and part one turn forward or back from the target: the
+    /// next part of a PDF page, else the next page (onto its last part going
+    /// back). A page whose parts aren't known yet turns as a whole.
+    pub(super) fn neighbour(&self, forward: bool) -> Option<(usize, usize)> {
+        let (page, part) = (self.target, self.cache.resolve(self.target, self.target_part));
+        let parts = self.cache.parts(page);
+        if forward {
+            match parts {
+                Some(parts) if part + 1 < parts => Some((page, part + 1)),
+                _ => (page + 1 < self.pages).then_some((page + 1, 0)),
+            }
+        } else if part > 0 && part != LAST_PART {
+            Some((page, part - 1))
+        } else {
+            let last = if self.pdf.is_some() { LAST_PART } else { 0 };
+            page.checked_sub(1).map(|p| (p, last))
+        }
+    }
+    /// Whether `p` is the page and part the reader wants on screen.
+    pub(super) fn is_target(&self, p: &Page) -> bool {
+        reader::shows(p, self.target, self.target_part)
+    }
+    /// The target goes back to the page on screen.
+    fn target_shown(&mut self) {
+        (self.target, self.target_part) = self.shown.as_ref().map_or((0, 0), |p| (p.number, p.part));
+    }
+    /// Asks for the target page unless it is cached or on its way.
+    pub(super) fn request_target(&mut self) {
+        if self.cache.request(self.target, self.target_part) {
+            self.worker.send(Command::Page {
+                generation: self.cache.generation,
+                number: self.target,
+                part: self.target_part,
+                dark: self.dark,
+            });
+        }
+    }
+}
