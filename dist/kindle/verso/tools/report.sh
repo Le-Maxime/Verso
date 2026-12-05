@@ -14,7 +14,7 @@
 #         3. Crash report list + newest crash report
 #         4. Tail of verso.log and verso.log.old (up to 1,000 lines, redacted)
 #         5. Hardware diagnostics (collect-diagnostics.sh)
-#         6. /tmp space and the mDNS responder's log (names and addresses redacted)
+#         6. /tmp space and the mDNS responder's log (names redacted, addresses kept)
 #
 # Environment overrides (simulator / tests):
 #   VERSO_STORAGE_ROOT  replaces /mnt/us

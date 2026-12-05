@@ -64,14 +64,7 @@ pub fn newest_unseen_crash(data: &Path) -> Option<CrashNotice> {
 
 /// Marks `filename` as seen so the Home notice isn't shown again for this crash.
 pub fn dismiss_crash(data: &Path, filename: &str) -> Result<()> {
-    let path = seen_path(data);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("txt.tmp");
-    std::fs::write(&tmp, format!("{filename}\n"))?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(())
+    crate::store::atomic_bytes(&seen_path(data), format!("{filename}\n").as_bytes())
 }
 
 /// Locates `report.sh`: installed under `<storage_root>/verso/tools/report.sh`,
