@@ -138,12 +138,15 @@ books.
 **Settings → Library → Library folders** lists these folders, along with any
 other folders where books were found. Each shows its number of books and a
 switch. Switching a folder off hides its books without deleting any files or
-reading progress. To add another folder, tap **Add folder** and open the folder
-you want. You can also open a folder inside one of your library folders and tap
-**Use this folder instead**. The library then shows only that folder's books.
-This is how you narrow a library that was set to the whole Kindle storage.
-Books sitting loose at the top of the Kindle's storage, outside any folder,
-aren't shown; setup and Library folders tell you when there are some.
+reading progress. When a switched-on folder holds other listed folders, as the
+whole Kindle storage does, they show as on too. Switching one of them off
+switches the wider folder off and keeps the others on. To add another folder,
+tap **Add folder** and open the folder you want. You can also open a folder
+inside one of your library folders and tap **Use this folder instead**. The
+library then shows only that folder's books. This is how you narrow a library
+that was set to the whole Kindle storage. Books sitting loose at the top of the
+Kindle's storage, outside any folder, aren't shown; setup and Library folders
+tell you when there are some.
 
 If a library folder is renamed, moved or deleted, for example from a
 computer, Verso can no longer find it. When that leaves your library empty,

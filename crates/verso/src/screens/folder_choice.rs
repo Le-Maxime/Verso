@@ -3,9 +3,11 @@
 //! folders first (listed even without books), then the storage's top-level
 //! folders with books and KOReader's home folder, each with its book count.
 //! A chosen folder keeps its row inside a found one, so it can still be
-//! switched off. Each switch is saved at once, and the last folder stays.
-//! With `tick_found` (a first setup, before any folder list was saved)
-//! folders found with books start ticked and are saved when the walk ends.
+//! switched off; switching off a row inside a chosen folder narrows that
+//! folder to the other rows inside it. Each switch is saved at once, and the
+//! last folder stays. With `tick_found` (a first setup, before any folder
+//! list was saved) folders found with books start ticked, except one holding
+//! ticked folders, and are saved when the walk ends.
 //! Until a list is saved the library falls back to the device default
 //! (`documents` on a Kindle), which is no choice: it is listed like any
 //! folder, only with books.
@@ -171,9 +173,13 @@ impl FolderChoice {
         } else {
             return;
         }
+        // A found folder holding ticked ones (KOReader's home set to the
+        // whole storage) is left off: ticking it would swallow them and
+        // widen a first setup to the whole storage.
         if self.auto_tick
             && folder.discovered
             && folder.books > 0
+            && !self.folders.iter().any(|f| f.starts_with(&path))
             && let Some(folders) = with_folder(&self.folders, &path)
         {
             self.folders = folders;
@@ -277,7 +283,21 @@ impl FolderChoice {
 
     fn toggle(&mut self, i: usize, cx: &mut EventCx) {
         let path = self.rows[i].path.clone();
-        let folders = if self.ticked(&path) {
+        let folders = if let Some(outer) = self.folders.iter().find(|f| **f != path && path.starts_with(f)).cloned() {
+            // Ticked as part of a wider chosen folder: narrow that one to
+            // the other rows inside it, as the picker narrows.
+            let mut left: Vec<PathBuf> = self.folders.iter().filter(|f| **f != outer).cloned().collect();
+            for r in &self.rows {
+                if r.path != outer && r.path.starts_with(&outer) && !r.path.starts_with(&path) {
+                    left = with_folder(&left, &r.path).unwrap_or(left);
+                }
+            }
+            if !left.iter().any(|f| f.starts_with(&outer)) {
+                cx.toast(format!("It’s inside {}, which is chosen", display_folder(&outer)), None);
+                return;
+            }
+            left
+        } else if self.ticked(&path) {
             let left: Vec<PathBuf> = self.folders.iter().filter(|f| !f.starts_with(&path)).cloned().collect();
             if left.is_empty() {
                 cx.toast("Keep at least one folder", None);
@@ -483,6 +503,46 @@ mod tests {
         toggle(&mut c, &t, "More");
         assert_eq!(saved(), [books.clone(), root.join("More")]);
         assert!(c.ticked(&root.join("More/Inner")), "inside a ticked folder");
+        assert_eq!(
+            toggle(&mut c, &t, "More/Inner"),
+            Some(format!("It’s inside {}, which is chosen", display_folder(&root.join("More"))))
+        );
+        assert_eq!(saved(), [books.clone(), root.join("More")]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_wide_folder_never_swallows_rows_that_can_be_switched_off() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("us");
+        epubs(&root.join("documents"), 1)?;
+        epubs(&root.join("Books"), 1)?;
+        // KOReader's home is the whole storage, found after its folders.
+        let lua = dir.path().join("settings.reader.lua");
+        std::fs::write(&lua, format!("return {{\n    [\"home_dir\"] = \"{}\",\n}}\n", root.display()))?;
+        let t = Theme::for_dpi(300);
+        let store = Store::at(dir.path().join("data"));
+        let saved = || store.settings().library_folders.unwrap_or_default();
+        let (docs, books) = (root.join("documents"), root.join("Books"));
+        let mut c = FolderChoice::new(&t, store.clone(), Waker::new(|| {}), true);
+        (c.root, c.koreader_settings) = (Some(root.clone()), Some(lua));
+        c.reload(&t);
+        c.place(SCREEN, Rect::new(0, SCREEN.h, SCREEN.w, 100), 0, &t);
+        walk(&mut c, &t);
+
+        // A first setup leaves the home off rather than swallow the rest.
+        let mut sorted = saved();
+        sorted.sort();
+        assert_eq!(sorted, [books.clone(), docs.clone()]);
+        assert!(!c.ticked(&root));
+        // Ticked by hand it holds both; switching one off narrows it to the
+        // other.
+        toggle(&mut c, &t, "us");
+        assert_eq!(saved(), std::slice::from_ref(&root));
+        assert!(c.ticked(&docs) && c.ticked(&books));
+        assert_eq!(toggle(&mut c, &t, "documents"), None);
+        assert_eq!(saved(), std::slice::from_ref(&books));
+        assert!(!c.ticked(&root) && !c.ticked(&docs));
         Ok(())
     }
 
