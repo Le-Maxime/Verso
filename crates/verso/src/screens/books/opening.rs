@@ -1,0 +1,460 @@
+//! Opening books, the reader's replies and return, reading states, library
+//! warm-up and background pre-layout.
+use super::*;
+
+impl Books {
+    pub(super) fn book(&self, id: &str) -> Option<&Book> {
+        self.books
+            .iter()
+            .find(|b| b.id == id)
+            .or_else(|| self.home.books.iter().find(|e| e.book.id == id).map(|e| &e.book))
+    }
+    /// Home entries are display summaries: use the full index when opening a
+    /// reader so language and other source metadata reach its lookup session.
+    pub(super) fn reading_book(&self, id: &str) -> Option<Book> {
+        let displayed = self.book(id)?.clone();
+        if !self.is_home() {
+            return Some(displayed);
+        }
+        let full = |index: &LibraryIndex| {
+            index
+                .books
+                .iter()
+                .find(|book| book.id == id && book.path == displayed.path && !book.metadata_pending)
+                .cloned()
+        };
+        (self.browsing_ready.then(|| full(&self.index)).flatten())
+            .or_else(|| self.pending.as_ref().and_then(|snapshot| full(&snapshot.index)))
+            .or_else(|| full(&self.store.library()))
+            .or(Some(displayed))
+    }
+    pub(super) fn open(&mut self, id: String, cx: &mut EventCx) {
+        if let Some(error) = &self.engine_error {
+            cx.toast(error.clone(), None);
+            return;
+        }
+        let Some(book) = self.reading_book(&id) else { return };
+        self.open_book(book, cx.theme);
+    }
+    /// The open book's id.
+    pub fn open_book_id(&self) -> Option<&str> {
+        self.reader.as_ref().map(Reader::book_id)
+    }
+    /// Library (a folder and page) rather than Home, under any open book.
+    pub fn is_in_library(&self) -> bool {
+        !self.home_active
+    }
+    /// A fresh `Books` after the display turned: back to the Library folder
+    /// and page `Navigation` saved, or Home, and the open book reopened at
+    /// the position its reader saved on the way out.
+    /// A reader `kept` from before (`Screen::take_reader`, same screen
+    /// size) is adopted as it is when it shows that book: no reopen.
+    pub fn reopen_after_relayout(&mut self, state: &RelayoutState, t: &Theme, kept: Option<KeptReader>) {
+        self.generation = self.generation.max(state.book_generation);
+        if state.library_open {
+            self.home_active = false;
+            self.prepare_browsing();
+            self.pager.page = self.navigation.page();
+            self.refresh(t);
+        }
+        let Some(id) = &state.open_book else { return };
+        if let Some(KeptReader { mut reader, path }) = kept.filter(|k| k.reader.book_id() == id) {
+            self.library.pause(true);
+            self.thumbnails.clear();
+            self.generation = self.generation.max(reader.generation());
+            reader.interface_changed();
+            self.reader = Some(reader);
+            self.reader_path = Some(path);
+            return;
+        }
+        // A book opened from search or another page isn't displayed now.
+        let find = |index: &LibraryIndex| index.books.iter().find(|b| &b.id == id).cloned();
+        let book = self
+            .reading_book(id)
+            .or_else(|| self.browsing_ready.then(|| find(&self.index)).flatten())
+            .or_else(|| self.pending.as_ref().and_then(|snapshot| find(&snapshot.index)))
+            .or_else(|| find(&self.store.library()));
+        match book {
+            Some(book) => self.open_book(book, t),
+            None => log::warn!("book {id} to reopen after turning the screen is gone"),
+        }
+    }
+    #[cfg(feature = "desktop")]
+    pub fn open_path(&mut self, path: PathBuf, t: &Theme) -> anyhow::Result<()> {
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        let id = crate::store::book_id(&path)?;
+        let metadata = match crate::library::format::BookFormat::from_path(&path) {
+            Some(crate::library::format::BookFormat::Markdown) => crate::markdown::read(&path).unwrap_or_default(),
+            _ => crate::library::Metadata::default(),
+        };
+        self.open_book(
+            Book {
+                path,
+                id: id.clone(),
+                annotation_id: id.clone(),
+                legacy_id: id,
+                fingerprint: String::new(),
+                fingerprint_attempted: false,
+                stamp: crate::library::Stamp::default(),
+                metadata,
+                error: None,
+                cover: Cover::Pending,
+                available: true,
+                metadata_pending: false,
+            },
+            t,
+        );
+        Ok(())
+    }
+    pub(super) fn open_book(&mut self, book: Book, t: &Theme) {
+        let id = book.id.clone();
+        let path = book.path.clone();
+        let annotation_book = book.clone();
+        self.store.select_home_book(&book);
+        self.save_navigation();
+        self.warm_seq = self.warm_seq.wrapping_add(1);
+        self.warm_touched.insert(id.clone());
+        self.library.pause(true);
+        self.thumbnails.clear();
+        let settings = self.store.settings();
+        self.worker.set_dark(settings.dark_mode);
+        let (layout, typography, page) = self.open_settings(&settings, t);
+        let saved = self.store.book(&id);
+        self.generation += 1;
+        self.reader = Some(Reader::new(
+            self.screen,
+            self.worker.clone(),
+            self.store.clone(),
+            id,
+            self.generation,
+            settings.clone(),
+            self.fonts.clone(),
+            saved.position.clone(),
+        ));
+        self.reader_path = Some(path.clone());
+        self.reader.as_mut().unwrap().annotations(annotation_book, &saved);
+        self.reader.as_mut().unwrap().reading_speed(saved.reading_speed, self.store.reading_speed());
+        self.reader.as_mut().unwrap().detected_language(saved.language);
+        // The end-of-book sheet's Next, from an index already in memory: the
+        // reader would otherwise read the library on the UI thread.
+        let index = if self.browsing_ready {
+            Some(&self.index)
+        } else {
+            self.pending.as_ref().filter(|s| !s.partial).map(|s| &s.index)
+        };
+        if let Some(index) = index {
+            let next = crate::document::prelayout::next_in_folder(index, &path).cloned();
+            self.reader.as_mut().unwrap().next_book(next);
+        }
+        self.reader.as_mut().unwrap().saved_pdf_view(saved.pdf.clone());
+        self.worker.send(Command::Open {
+            generation: self.generation,
+            path,
+            language: book.metadata.language.clone(),
+            layout,
+            typography,
+            page,
+            position: saved.position,
+            progress: saved.progress,
+            pdf: saved.pdf,
+        });
+    }
+    /// What a book opens with. Background pre-layout uses the same, so the
+    /// layout it caches is the one the reader asks for.
+    fn open_settings(&self, settings: &crate::store::Settings, t: &Theme) -> (Layout, Typography, PageLayout) {
+        let margin = (7.0 * t.dpi / 25.4).round() as u32;
+        let layout = Layout {
+            width: self.screen.w as u32,
+            height: self.screen.h as u32,
+            margins: [margin; 4],
+            font_size: t.pt(settings.typography.size_pt) as u32,
+            shaping: settings.text_shaping,
+            hanging_punctuation: settings.hanging_punctuation,
+        };
+        (layout, settings.typography.clone(), settings.page_layout.clone())
+    }
+    /// When background pre-layout should start, if it's due: once the engine
+    /// is up, the library has settled and nothing was touched for a while.
+    pub(super) fn prelayout_at(&self) -> Option<std::time::Instant> {
+        (self.prelayout_due
+            && self.reader.is_none()
+            && self.engine_error.is_none()
+            && !self.fonts.is_empty()
+            && !self.scanning
+            && !self.working)
+            .then(|| self.last_input + PRELAYOUT_IDLE)
+    }
+    pub(super) fn set_book_state(&mut self, id: String, state: BookState) {
+        self.warm_touched.insert(id.clone());
+        self.states.insert(id, state);
+        self.status_groups = None;
+    }
+    pub(super) fn remove_book_state(&mut self, id: &str) {
+        self.warm_touched.insert(id.to_owned());
+        self.states.remove(id);
+        self.status_groups = None;
+    }
+    /// Drops a deleted book's state and its place on Home at once; the
+    /// worker's changes settle the rest.
+    pub(super) fn forget_deleted(&mut self, id: &str) {
+        self.remove_book_state(id);
+        self.home.books.retain(|e| e.book.id != id);
+    }
+    /// Reads the reading states the page shown needs, and those of the other
+    /// books shown when few are missing. Many go to the worker, which lists
+    /// them off the UI thread; folder-only views read none.
+    pub(super) fn load_page_states(&mut self) {
+        if self.states_loaded {
+            return;
+        }
+        let started = std::time::Instant::now();
+        let page: Vec<Book> = self.grid.cells().into_iter().filter_map(|(i, _)| self.grid_book(i).cloned()).collect();
+        let (mut reads, mut listed) = load_states(&self.store, &mut self.states, &mut self.states_loaded, &page);
+        if !self.states_loaded {
+            let missing = self.books.iter().filter(|b| !self.states.contains_key(&b.id)).count();
+            if missing > LISTED_STATES {
+                self.request_states(missing);
+            } else {
+                let rest = load_states(&self.store, &mut self.states, &mut self.states_loaded, &self.books);
+                (reads, listed) = (reads + rest.0, listed || rest.1);
+            }
+        }
+        log::debug!(
+            "startup stage: cached states reads={reads} listed={listed} elapsed_us={}",
+            started.elapsed().as_micros()
+        );
+    }
+    /// Asks the worker for every reading state, once per warm-up.
+    pub(super) fn request_states(&mut self, missing: usize) {
+        if self.states_seq == Some(self.warm_seq) {
+            return;
+        }
+        self.warm_seq = self.warm_seq.wrapping_add(1);
+        self.states_seq = Some(self.warm_seq);
+        log::info!("{missing} reading states to load");
+        self.library.warm(WarmRequest {
+            seq: self.warm_seq,
+            navigation: self.navigation.clone(),
+            per_page: 0,
+            folder_preview: FolderPreview::Icon,
+            need_states: true,
+            known_ranks: None,
+            sort: self.sort,
+        });
+    }
+    /// The index changed: Status groups are rebuilt, and a warm-up for
+    /// their states, which a scan may have cancelled, asked again.
+    pub(super) fn index_states_changed(&mut self) {
+        self.status_groups = None;
+        self.states_seq = None;
+    }
+    /// When Home should prepare the library's first page: once the worker's
+    /// index is in (preparing never reads it here), the scan is done and
+    /// nothing was touched for a moment.
+    pub(super) fn warm_at(&self) -> Option<std::time::Instant> {
+        // Only Folders is warmed; a view of groups draws from the newest snapshot.
+        (self.warm_due
+            && !self.in_groups()
+            && self.is_home()
+            && self.reader.is_none()
+            && self.selection.is_none()
+            && !self.overlay_open()
+            && !self.touching
+            && !self.scanning
+            && (self.browsing_ready || self.pending.is_some()))
+        .then(|| self.last_input + WARM_IDLE)
+    }
+    /// Starts preparing the remembered Library folder and page off the UI
+    /// thread. The library worker reads states and `opened.json` and picks
+    /// the page's tiles; `apply_warm` absorbs them and hands covers to
+    /// `verso-thumb`.
+    pub(super) fn warm_library(&mut self, t: &Theme) {
+        self.warm_due = false;
+        self.warm_seq = self.warm_seq.wrapping_add(1);
+        self.warm_touched.clear();
+        self.opened_touched = false;
+        let per_page = self.browsing_grid(0, false, t).paging().per_page;
+        // List picks no previews; the warm-up still loads reading states.
+        let list = self.view == LibraryView::List;
+        self.library.warm(WarmRequest {
+            seq: self.warm_seq,
+            navigation: self.navigation.clone(),
+            per_page,
+            folder_preview: if list { FolderPreview::Icon } else { self.folder_preview },
+            need_states: !self.states_loaded,
+            known_ranks: self.previews.ranks(),
+            sort: self.sort,
+        });
+    }
+    /// Absorbs the worker's off-thread warm-up result on the UI thread without
+    /// file I/O or full-library cloning/sorting, and queues that page's covers
+    /// on `verso-thumb` while still on Home.
+    pub(super) fn apply_warm(&mut self, mut warm: WarmResult, t: &Theme) -> usize {
+        if warm.seq != self.warm_seq {
+            return 0;
+        }
+        let started = std::time::Instant::now();
+        if let Some(loaded) = warm.states.take() {
+            for (id, state) in loaded {
+                if !self.warm_touched.contains(&id) && !self.states.contains_key(&id) {
+                    self.states.insert(id, state);
+                }
+            }
+            self.status_groups = None;
+            if warm.states_complete {
+                self.states_loaded = true;
+            }
+        }
+        if let Some(ranks) = warm.opened_ranks.take()
+            && !self.opened_touched
+            && !self.previews.has_order()
+        {
+            self.previews.set_ranks(ranks);
+        }
+        if !self.is_home() || self.reader.is_some() {
+            return 0;
+        }
+        let covers = self.warm_covers(&warm, t);
+        let count = covers.len();
+        log::info!(
+            "library warm: page {} with {} covers prepared in {:?} (worker {:?}, reads={}, listed={})",
+            warm.page,
+            count,
+            started.elapsed(),
+            warm.elapsed,
+            warm.reads,
+            warm.listed,
+        );
+        self.thumbnails.prefetch(covers);
+        count
+    }
+    /// Converts the worker's single-page `WarmTile`s into `CoverSpec`s using
+    /// the exact same grid and tile geometry as `page_covers`.
+    pub(super) fn warm_covers(&self, warm: &WarmResult, t: &Theme) -> Vec<CoverSpec> {
+        if self.view == LibraryView::List {
+            return Vec::new();
+        }
+        let grid = self.browsing_grid(warm.total_items, false, t);
+        let mut specs = Vec::new();
+        let mut add = |id: &str, cover: &Cover, rect: Rect, fit: Fit| specs.extend(CoverSpec::of(id, cover, rect, fit));
+        for ((_, cell), tile) in grid.cells_for_page(warm.page).into_iter().zip(&warm.tiles) {
+            match tile {
+                WarmTile::Folder { parent_line, picks } => {
+                    let r = grid_folder_rect(&grid, cell, *parent_line, t);
+                    for (k, rect, fit) in folder_tile::covers(self.folder_preview, picks.len(), r, t) {
+                        let (id, cover) = &picks[k];
+                        add(id, cover, rect, fit);
+                    }
+                }
+                WarmTile::Book { id, cover } => add(id, cover, grid_cover_rect(&grid, cell, t), Fit::Cover),
+            }
+        }
+        specs
+    }
+    pub(super) fn start_prelayout(&mut self, cx: &EventCx) {
+        self.prelayout_due = false;
+        if cx.battery.is_some_and(|b| b.percent < PRELAYOUT_MIN_BATTERY && !b.charging) {
+            log::info!("prelayout: skipped on low battery");
+            return;
+        }
+        let (layout, typography, page) = self.open_settings(&self.store.settings(), cx.theme);
+        self.worker.send(Command::Prelayout { layout, typography, page });
+    }
+    /// A book thread reply for the open reader. A book that didn't open
+    /// closes it at once, its message shown over the screen it returns to.
+    pub(super) fn reader_reply(&mut self, reply: Reply, cx: &mut EventCx) {
+        let Some(r) = &mut self.reader else { return };
+        r.receive(reply, cx);
+        if let Some(message) = r.open_error() {
+            cx.toast(message.to_owned(), None);
+            self.worker.send(Command::Close);
+            self.returned(cx);
+        }
+    }
+    pub(super) fn returned(&mut self, cx: &mut EventCx) {
+        let leave = self.reader.as_mut().map_or(Leave::Back, Reader::take_leave);
+        self.library.pause(false);
+        self.prelayout_due = true;
+        self.warm_due = true;
+        self.warm_seq = self.warm_seq.wrapping_add(1);
+        self.last_input = cx.now;
+        self.reload_home();
+        if self.pending_home.as_ref().is_none_or(|summary| !summary.complete) {
+            self.library.refresh_home();
+        }
+        // Only the reader writes reading state while it is open, so its book
+        // is the only cached state that can be stale.
+        self.reader_path = None;
+        if let Some(r) = self.reader.take() {
+            self.generation = r.generation();
+            let id = r.book_id();
+            self.set_book_state(id.to_owned(), self.store.book(id));
+            // The book now leads the opened order, unless it already did.
+            if !self.previews.leads(id) {
+                self.previews.forget_order();
+                self.opened_touched = true;
+            }
+        }
+        // The reader is dropped, which joined its writer: the summary is current.
+        self.reload_stats_card();
+        self.apply_pending(cx);
+        self.refresh(cx.theme);
+        self.save_navigation();
+        // The end-of-book sheet's Next and Home.
+        match leave {
+            // The old page stays up until the next book's first page.
+            Leave::Next(book) => return self.open_book(*book, cx.theme),
+            Leave::Home if !self.is_home() => {
+                self.open_home(cx);
+                if self.is_home() {
+                    return; // open_home refreshed the screen
+                }
+            }
+            Leave::Home | Leave::Back => {}
+        }
+        cx.refresh(self.screen, RefreshMode::Clean);
+    }
+}
+
+/// Caches the reading states of `books`. Returns the records read and whether
+/// the state directory was listed. Once a listing succeeds (`states_loaded`),
+/// only saved records stay in `states` and absent ids are known to be default.
+pub(super) fn load_states(
+    store: &Store,
+    states: &mut HashMap<String, BookState>,
+    states_loaded: &mut bool,
+    books: &[Book],
+) -> (usize, bool) {
+    if *states_loaded {
+        return (0, false);
+    }
+    let mut missing: Vec<_> = books.iter().map(|b| b.id.as_str()).filter(|id| !states.contains_key(*id)).collect();
+    missing.sort_unstable();
+    missing.dedup();
+    if missing.len() > LISTED_STATES
+        && let Some(saved) = store.book_state_ids()
+    {
+        let mut reads = 0;
+        for id in saved {
+            states.entry(id).or_insert_with_key(|id| {
+                reads += 1;
+                store.book(id)
+            });
+        }
+        *states_loaded = true;
+        return (reads, true);
+    }
+    let mut reads = 0;
+    for id in missing {
+        reads += 1;
+        states.insert(id.to_owned(), store.book(id));
+    }
+    (reads, false)
+}
+
+/// The open book's reader and file, carried through a rebuild at the same
+/// screen size (`Screen::take_reader`).
+pub struct KeptReader {
+    pub(super) reader: Reader,
+    pub(super) path: PathBuf,
+}

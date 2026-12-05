@@ -20,6 +20,7 @@
 //! view), a few missing ones are read here. Until then the view shows the
 //! loading message. A state change drops them, so a book marked finished
 //! moves at the next refresh.
+use super::opening::load_states;
 use super::*;
 use crate::library::groups::{self, Group, ReadingStatus};
 

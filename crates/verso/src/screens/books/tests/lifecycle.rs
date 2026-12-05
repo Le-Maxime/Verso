@@ -2,6 +2,7 @@
 //! import, opened ordering and rescans.
 
 use super::*;
+use crate::screens::books::navigation::relayout_stack_from;
 
 #[test]
 fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow::Result<()> {

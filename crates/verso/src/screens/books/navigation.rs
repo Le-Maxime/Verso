@@ -1,0 +1,402 @@
+//! Moving between Home, Library, folders and Search, applying published
+//! indexes and settings changes, and rebuilding the stack after a relayout.
+use super::*;
+
+impl Books {
+    pub(super) fn open_library(&mut self, cx: &mut EventCx) {
+        self.end_selection(cx);
+        self.home_active = false;
+        self.prepare_browsing();
+        self.pager.page = self.navigation.page();
+        self.refresh(cx.theme);
+        self.save_navigation();
+        cx.refresh(self.screen, RefreshMode::Clean);
+    }
+    pub(super) fn open_home(&mut self, cx: &mut EventCx) {
+        if self.is_home() || self.carrying() {
+            return;
+        }
+        self.end_selection(cx);
+        if self.search.is_none() {
+            self.save_navigation();
+        }
+        self.home_active = true;
+        self.refresh(cx.theme);
+        cx.refresh(self.screen, RefreshMode::Clean);
+    }
+    pub(super) fn navigate(&mut self, folder: Option<PathBuf>, cx: &mut EventCx) {
+        if !self.carrying() {
+            self.end_selection(cx);
+        }
+        let started = std::time::Instant::now();
+        let old_grid = self.grid.rect();
+        self.home_active = false;
+        self.prepare_browsing();
+        self.navigation.set_page(self.pager.page);
+        self.navigation.folder =
+            folder.or_else(|| self.collections.single_root(&self.roots).map(std::path::Path::to_owned));
+        self.pager.page = self.navigation.page();
+        self.refresh(cx.theme);
+        self.save_navigation();
+        self.refresh_grid(cx, old_grid);
+        log::info!("collection switch {:?}: prepared in {:?}", self.navigation.folder, started.elapsed());
+    }
+    /// Library folders or the text-file rule edited in Settings: scan again.
+    /// The index that scan publishes rebuilds collections and restores
+    /// navigation as usual.
+    pub(super) fn apply_folder_changes(&mut self, cx: &mut EventCx) {
+        self.drain_sort_saves();
+        let saves = self.store.settings_saves();
+        if saves == self.settings_seen {
+            return;
+        }
+        self.settings_seen = saves;
+        self.prelayout_due = true;
+        let settings = self.store.settings();
+        let mode = settings.folder_preview;
+        if mode != self.folder_preview {
+            log::info!("folder previews: {mode:?}");
+            self.folder_preview = mode;
+            self.warm_seq = self.warm_seq.wrapping_add(1);
+            if self.is_home() {
+                self.warm_due = true;
+            }
+            // Picks don't depend on the mode; each mode shows a prefix.
+            self.thumbnails.clear();
+            if !self.is_home() {
+                self.refresh(cx.theme);
+                cx.refresh(self.screen, RefreshMode::Clean);
+            }
+        }
+        // Badges and progress bars are lines and text over still covers: the
+        // tiles' own hints refresh what changed, without a flash.
+        if settings.series_badges != self.series_badges {
+            self.series_badges = settings.series_badges;
+            cx.redraw();
+        }
+        if progress::Look::of(&settings) != self.progress {
+            self.progress = progress::Look::of(&settings);
+            cx.redraw();
+        }
+        if settings.home_recent_books != self.home_recent_books
+            || settings.home_reading_stats != self.home_reading_stats
+        {
+            let stats_turned_on = settings.home_reading_stats && !self.home_reading_stats;
+            self.home_recent_books = settings.home_recent_books;
+            self.home_reading_stats = settings.home_reading_stats;
+            if stats_turned_on {
+                self.reload_stats_card();
+            }
+            if self.is_home() {
+                self.refresh(cx.theme);
+                cx.refresh(self.screen, RefreshMode::Clean);
+            }
+        }
+        if settings.library_view != self.view {
+            self.choices_unsaved = false;
+            self.switch_view(settings.library_view, cx.theme);
+            if !self.is_home() {
+                cx.refresh(self.screen, RefreshMode::Clean);
+            }
+        }
+        if settings.library_sort != self.sort {
+            log::info!("library sort: {:?}", settings.library_sort);
+            self.sort = settings.library_sort;
+            self.choices_unsaved = false;
+            self.warm_seq = self.warm_seq.wrapping_add(1);
+            self.pager.page = 0;
+            if !self.navigation.folder_pages.is_empty() || !self.navigation.group_pages.is_empty() {
+                self.navigation.folder_pages.clear();
+                self.navigation.group_pages.clear();
+                self.navigation_unsaved = true;
+            }
+            if self.is_home() {
+                self.warm_due = true;
+            } else {
+                self.refresh(cx.theme);
+                cx.refresh(self.screen, RefreshMode::Clean);
+            }
+        }
+        let roots = self.store.library_folders();
+        if roots != self.roots {
+            log::info!("library folders changed: {roots:?}");
+            self.end_selection(cx);
+            self.roots = roots.clone();
+            self.warm_seq = self.warm_seq.wrapping_add(1);
+            if self.is_home() {
+                self.warm_due = true;
+            }
+            // Setup may have asked for this list already: its pass's status
+            // is still in the mailbox.
+            if self.library.set_roots(roots) {
+                self.scanning = true;
+                self.working = true;
+            }
+            if self.browsing_ready {
+                // Folders outside the new list leave Collections at once.
+                self.rebuild_collections();
+                self.navigation.folder = self.collections.restore_for(self.navigation.folder.as_deref(), &self.roots);
+                self.home.set_library_counts(self.collections.top_level_counts(&self.roots));
+            }
+            self.refresh(cx.theme);
+            cx.redraw();
+        }
+        // The text-file rule changed: the pass's index adds or drops the
+        // `.txt` books like any other.
+        let text_files = settings.text_files();
+        if self.library.set_text_files(text_files) {
+            log::info!("text files changed: {text_files:?}");
+            self.scanning = true;
+            self.working = true;
+        }
+    }
+    /// A published index waits for touches and overlays in `pending`. The
+    /// saved index, unchanged, is only of use before browsing has read one.
+    pub(super) fn receive(&mut self, snapshot: Snapshot, cx: &mut EventCx) {
+        self.prelayout_due = true;
+        if snapshot.cached && self.browsing_ready {
+            return;
+        }
+        self.pending = Some(snapshot);
+        self.apply_pending(cx);
+    }
+    /// A menu, sheet or dialog is open over the screen.
+    pub(super) fn overlay_open(&self) -> bool {
+        self.overlay.is_some()
+    }
+    pub(super) fn apply_pending(&mut self, cx: &mut EventCx) {
+        if self.touching || self.overlay_open() || self.reader.is_some() {
+            return;
+        }
+        self.apply_update_status(cx);
+        if let Some(mut home) = self.pending_home.take()
+            && {
+                let mut replayed = false;
+                let text_files = self.store.settings().text_files();
+                for (revision, change) in &self.changes {
+                    if *revision > self.pending_home_revision {
+                        change.apply_home(&mut home, &self.roots, &text_files);
+                        replayed = true;
+                    }
+                }
+                if replayed && self.browsing_ready {
+                    home.set_library_counts(self.collections.top_level_counts(&self.roots));
+                }
+                self.home != home
+            }
+        {
+            self.home = home;
+            if self.is_home() {
+                self.refresh(cx.theme);
+                cx.redraw();
+            }
+        }
+        self.redraw_home_status(cx);
+        // Retain only the newest index while Home is visible. Do not prepare it.
+        if self.is_home() {
+            return;
+        }
+        let opened_changed = std::mem::take(&mut self.pending_opened);
+        let old_grid = self.grid.rect();
+        let before_visible = (opened_changed && self.sort == Sort::RecentlyRead).then(|| self.visible_book_ids());
+        let mut refreshed = false;
+        let mut grid_flashed = false;
+        if let Some(mut snapshot) = self.pending.take() {
+            let mut replayed = false;
+            for (revision, change) in &self.changes {
+                if *revision > snapshot.revision {
+                    change.apply(&mut snapshot.index);
+                    replayed = true;
+                }
+            }
+            let started = std::time::Instant::now();
+            cx.redraw();
+            self.sort_keys.index_changed(&self.index.books, &snapshot.index.books);
+            self.index = snapshot.index;
+            self.index_revision = snapshot.revision;
+            self.prune_changes();
+            self.use_collections(snapshot.collections.take(), snapshot.groups.take(), replayed);
+            if let Some(search) = &mut self.search {
+                search.cache.sync(&self.index);
+            }
+            let old_navigation = self.navigation.clone();
+            let place = |n: &Navigation| (n.folder.clone(), n.group.clone(), n.series.clone());
+            let old_folder = place(&self.navigation);
+            // Initial metadata checkpoints may not yet contain the saved folder.
+            if !snapshot.partial {
+                self.navigation.folder = self.collections.restore_for(self.navigation.folder.as_deref(), &self.roots);
+                self.navigation.folder_pages.retain(|p, _| self.collections.folders.contains_key(p));
+                self.restore_group();
+                self.home.set_library_counts(self.collections.top_level_counts(&self.roots));
+            }
+            if old_folder != place(&self.navigation) && !self.carrying() {
+                self.end_selection(cx);
+            }
+            let page = self.pager.page;
+            self.pager.page = self.search.as_ref().map_or_else(|| self.navigation.page(), |s| s.page);
+            self.refresh(cx.theme);
+            refreshed = true;
+            if !snapshot.partial {
+                if self.search.is_none() {
+                    self.navigation.set_page(self.pager.page);
+                }
+                self.navigation_unsaved |= old_navigation != self.navigation;
+            }
+            if self.search.is_none() && (self.pager.page != page || old_folder != place(&self.navigation)) {
+                self.refresh_grid(cx, old_grid);
+                grid_flashed = true;
+            }
+            log::info!(
+                "startup stage: snapshot application books={} elapsed_us={}",
+                self.index.books.len(),
+                started.elapsed().as_micros()
+            );
+        }
+        if let Some(before) = before_visible {
+            if !refreshed {
+                self.refresh(cx.theme);
+            }
+            if !grid_flashed && self.visible_book_ids() != before {
+                self.refresh_grid(cx, old_grid);
+            }
+        } else if opened_changed && !refreshed && self.browsing_ready {
+            self.prioritize();
+        }
+    }
+    pub(super) fn toggle_search(&mut self, cx: &mut EventCx) {
+        self.end_selection(cx);
+        if let Some(search) = self.search.take() {
+            self.search_cache = search.cache;
+            self.search_action.icon = Icon::Search;
+            self.pager.page = self.navigation.page();
+            self.refresh(cx.theme);
+            self.save_navigation();
+        } else {
+            self.save_navigation();
+            self.prepare_browsing();
+            let mut cache = std::mem::take(&mut self.search_cache);
+            let started = std::time::Instant::now();
+            cache.sync(&self.index);
+            log::info!("search cache: {} books in {:?}", self.index.books.len(), started.elapsed());
+            // At the top of a view, "here" is the whole library.
+            let here = if self.home_active || self.is_top_level() {
+                None
+            } else if self.in_groups() {
+                self.group_scope()
+            } else {
+                self.navigation.folder.clone().map(Scope::Collection)
+            };
+            let label = match self.navigation.browse {
+                _ if here.is_none() => "This folder",
+                Browse::Folders => "This folder",
+                _ if self.in_series() => "This series",
+                Browse::Authors => "This author",
+                Browse::Genres => "This genre",
+                _ => "This group",
+            };
+            let mut current = Button::new(label, ButtonKind::Secondary);
+            current.enabled = here.is_some();
+            let mut keyboard = Keyboard::new(&self.store.settings().keyboard_layouts);
+            keyboard.visible = true;
+            keyboard.place(self.screen, cx.theme);
+            let mut field = TextField::new("Title, author, series or genre");
+            field.focused = true;
+            self.search = Some(SearchSession {
+                field,
+                folded: String::new(),
+                debounce_at: None,
+                scope: here.clone().unwrap_or(Scope::All),
+                here,
+                page: 0,
+                cache,
+                all: Button::new("All books", ButtonKind::Primary),
+                current,
+                keyboard,
+            });
+            self.search_action.icon = Icon::Close;
+            self.pager.page = 0;
+            self.refresh(cx.theme);
+        }
+    }
+
+    pub(super) fn apply_search(&mut self, cx: &mut EventCx) {
+        let Some(search) = &mut self.search else { return };
+        search.debounce_at = None;
+        let folded = search::fold(search.field.value().trim());
+        if folded == search.folded {
+            return;
+        }
+        self.selection = None;
+        let started = std::time::Instant::now();
+        search.folded = folded;
+        self.pager.page = 0;
+        self.refresh(cx.theme);
+        cx.redraw();
+        log::debug!("search query: {} matches prepared in {:?}", self.books.len(), started.elapsed());
+    }
+
+    pub(super) fn edit_search(&mut self, input: &TextInput, cx: &mut EventCx) {
+        let Some(search) = &mut self.search else { return };
+        if matches!(input, TextInput::Submit | TextInput::Dismiss) {
+            search.keyboard.visible = false;
+            search.field.focused = false;
+            self.apply_search(cx);
+        } else if search.field.edit(input) {
+            let had_selection = self.selection.take().is_some();
+            if matches!(input, TextInput::Clear) {
+                self.apply_search(cx);
+            } else {
+                if search::fold(search.field.value().trim()) == search.folded {
+                    search.debounce_at = None;
+                } else {
+                    // Coalesce rapid keystrokes so sorting and grid redraws wait for a brief pause.
+                    search.debounce_at = Some(cx.now + SEARCH_DEBOUNCE);
+                }
+                if had_selection {
+                    self.update_header_rect(cx.theme);
+                }
+            }
+        }
+    }
+}
+
+/// Home or Library and any open book after the display turned (or the
+/// interface font changed, `kept` holding the open book's reader), with the
+/// settings screens (and setup) on top as they were.
+pub fn relayout_stack(
+    state: &RelayoutState,
+    t: &Theme,
+    screen: Rect,
+    worker: Rc<Worker>,
+    store: Store,
+    kept: Option<KeptReader>,
+) -> Vec<Box<dyn Screen>> {
+    let waker = worker.waker();
+    let books = Books::with_store(t, screen, worker, store.clone());
+    relayout_stack_from(books, state, t, store, waker, kept)
+}
+/// [`relayout_stack`] with `Books` made by the caller (tests stub its library worker).
+pub(super) fn relayout_stack_from(
+    mut books: Books,
+    state: &RelayoutState,
+    t: &Theme,
+    store: Store,
+    waker: crate::platform::Waker,
+    kept: Option<KeptReader>,
+) -> Vec<Box<dyn Screen>> {
+    let screen = books.screen;
+    books.reopen_after_relayout(state, t, kept);
+    // The KOReader import leaves out the book open under Settings.
+    let open = books.open_book_id().map(str::to_owned);
+    let mut screens: Vec<Box<dyn Screen>> = vec![Box::new(books)];
+    if let Some(stats) = &state.in_stats {
+        screens.push(Box::new(crate::screens::stats::StatsScreen::resume(t, screen, store.clone(), stats)));
+    }
+    let env = crate::screens::settings::Env { store: store.clone(), waker: waker.clone(), open_book: open.clone() };
+    screens.extend(crate::screens::settings::rebuild(&state.settings, t, screen, &env));
+    if let Some(setup) = &state.setup {
+        let setup = crate::screens::setup::SetupScreen::resume(t, screen, store, waker, setup);
+        screens.push(Box::new(setup.with_open_book(open)));
+    }
+    screens
+}

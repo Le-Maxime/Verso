@@ -2,6 +2,7 @@
 //! and browse by.
 
 use super::*;
+use crate::screens::books::opening::load_states;
 
 #[test]
 fn top_drawer_opens_from_the_battery_only_in_normal_home_and_library_states() -> anyhow::Result<()> {
