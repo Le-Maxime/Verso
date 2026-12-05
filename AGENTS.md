@@ -7,6 +7,9 @@ development. It is in public beta (Verso 0.2.0 Beta).
 ## What to read
 
 - **Always:** this file, the code you're changing, and its `//!` module comment.
+- **Split modules:** a big `foo.rs` keeps its types and has children in `foo/`,
+  with tests in `foo/tests.rs` plus `foo/tests/*.rs`. Pick a file with
+  `rg -n '^//!' <dir>` instead of opening the parent whole.
 - **For design work:** [docs/architecture.md](docs/architecture.md). For device
   facts: [docs/kindle-notes.md](docs/kindle-notes.md). For what the user sees:
   [docs/user-guide.md](docs/user-guide.md).

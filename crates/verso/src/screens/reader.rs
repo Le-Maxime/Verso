@@ -1,4 +1,9 @@
 //! A book screen. Only displayed pages are persisted; speculative renders never are.
+//!
+//! Children: `replies` (engine replies and requests), `paging` (turns, jumps,
+//! links), `gesture` (touches), `screen` (`impl Screen`, `draw`), `marks`
+//! (highlights, notes, bookmarks), `menu_sync` (menu and text sheets), `lookup`,
+//! `search`, `koreader` and `lifecycle`; `rg -n '^//!'` lists the rest.
 mod annotations;
 mod bars;
 mod book_language;

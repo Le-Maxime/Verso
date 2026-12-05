@@ -3,6 +3,11 @@
 //! Library and Search show cover tiles or, in List, text rows (`rows`) in the
 //! same grid; Home always shows covers. Grid changes refresh with `Clean` in
 //! Tiles, which has pictures to clean, and with `Ui` in List.
+//!
+//! Children: `refreshing` (what Library and Search show), `navigation`,
+//! `opening` (books and the reader's replies), `actions` (menus, naming,
+//! deleting), `gesture`, `screen` (`impl Screen`, `draw`), `sheets`, `text` and
+//! `cover_draw`; `rg -n '^//!'` lists the rest.
 use crate::document::{
     FontFace, Layout, Typography,
     thread::{Command, Reply, Worker},

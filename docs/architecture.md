@@ -123,7 +123,7 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 | One-shot helpers | Various | `verso-input-init` (touch and buttons open during the first frame), `verso-postpone` (idle sleep, while a remote is used), `verso-frontlight` (startup read), `verso-sleep` (the Sleep tile's `lipc`), `verso-language` (`whatlang`), `verso-koreader` (bulk import), `verso-report` (`report.sh`), `verso-stats` (Stats screen history read), `started` (5 s trial marker), `ssh-restart`. |
 
 
-### Live text preview (`screens/reader.rs`, `document/thread.rs`)
+### Live text preview (`screens/reader/replies.rs`, `document/thread.rs`)
 
 - While the Text sheet or Font list is open, each change sends `Command::Layout { preview: true }`. On a multi-section book crengine lays out only the section at the pinned anchor (`verso_cre_partial_*`, about 20 ms of CPU on the PW6) and the reply is `Reply::Preview`. Single-section and small books, or one fragment over 80% of the book, decline and take the normal full layout.
 - A preview never moves `Reader::anchor`, saves a position, prefetches neighbours or updates the page count (the bars hide the pagination items while `pages_stale`). It refreshes with `Ui`, not `Full`.
