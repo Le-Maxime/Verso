@@ -1,5 +1,6 @@
 //! Scan, discovery, cover and checkpoint tests for the library worker.
 
+use super::scan::{Scan, fingerprint, fingerprint_status, scan_roots};
 use super::*;
 use crate::library::epub::tests::fixture;
 #[test]

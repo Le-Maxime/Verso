@@ -1,0 +1,452 @@
+//! The worker thread's loop: `Background::run` waits for requests and runs
+//! `pass` (scan, covers, identities), `sleep_pictures`, queued `change_paths`,
+//! and publishing (`changed`, `publish`, `save`, `set_status`) and Home
+//! (`rebuild_home`, `refresh_home_metadata`). `hierarchy` and `groups` build
+//! the cached Collections hierarchy and groups each publication ships.
+use super::cover_work::{cover_key, stale_cover_keys};
+use super::scan::scan_roots;
+use super::types::{push_error, working_time};
+use super::*;
+
+/// Changed books between index checkpoints, so an interrupted pass keeps progress.
+pub(super) const SAVE_EVERY: usize = 64;
+
+impl Background {
+    pub(super) fn run(mut self) {
+        {
+            self.channel.lock().current = Some(Arc::new(self.index.clone()));
+            self.channel.notify_applied();
+        }
+        // Before the Home rebuild: Home already loads thumbnails from their
+        // shards, so legacy flat ones should move there as soon as possible.
+        covers::sweep(&self.store);
+        if self.store.home_summary().is_none_or(|summary| !summary.complete)
+            || self.store.opened().is_none_or(|opened| !opened.complete)
+        {
+            self.rebuild_home();
+        }
+        self.tile_sizes = covers::tile_sizes(&self.store);
+        loop {
+            let (retry, rescans, scan, home, hero, run_covers, repairs, run_sleep) = {
+                let mut state = self.channel.lock();
+                while !state.stop
+                    && !state.requested
+                    && !state.home_requested
+                    && state.changes.is_empty()
+                    && state.drawn_sizes.is_empty()
+                    && ((state.paused || state.covers_paused > 0)
+                        || (!self.covers_needed
+                            && !self.sleep_needed
+                            && !state.sleep_requested
+                            && state.hero_request.is_none()
+                            && state.repairs.is_empty()))
+                    && (state.paused || state.warm_request.is_none())
+                {
+                    state = self.channel.wait(state);
+                }
+                if state.stop {
+                    break;
+                }
+                let changes = std::mem::take(&mut state.changes);
+                // With the folders: a request made once the lock is released
+                // belongs to the next pass, which takes its folders too.
+                let requested = std::mem::take(&mut state.requested);
+                let rescans = state.rescans;
+                let retry = std::mem::take(&mut state.retry);
+                if let Some(roots) = state.roots.take()
+                    && roots != self.roots
+                {
+                    self.roots = roots;
+                    self.roots_changed = true;
+                }
+                if let Some(text_files) = state.text_files.take()
+                    && text_files != self.text_files
+                {
+                    self.text_files = text_files;
+                    self.roots_changed = true;
+                }
+                let drawn = std::mem::take(&mut state.drawn_sizes);
+                self.sleep_needed |= std::mem::take(&mut state.sleep_requested);
+                drop(state);
+                if self.use_tile_sizes(&drawn) {
+                    self.covers_needed = true;
+                }
+                let needs_scan = changes.iter().any(|(_, _, rescan)| *rescan);
+                self.change_paths(&changes);
+                let mut state = self.channel.lock();
+                let covers_ok = !state.paused && state.covers_paused == 0;
+                let hero = if covers_ok { state.hero_request.take() } else { None };
+                let scan = requested || needs_scan;
+                let run_covers = !scan && covers_ok && std::mem::take(&mut self.covers_needed);
+                let repairs = !scan && !run_covers && covers_ok && !state.repairs.is_empty();
+                let run_sleep = !scan && !run_covers && !repairs && covers_ok && std::mem::take(&mut self.sleep_needed);
+                (retry, rescans, scan, std::mem::take(&mut state.home_requested), hero, run_covers, repairs, run_sleep)
+            };
+            if home {
+                self.rebuild_home();
+            }
+            if let Some((id, w, h)) = hero {
+                self.render_hero(&id, w, h);
+            }
+            if scan {
+                self.status.rescan = rescans;
+                if !self.pass(retry) {
+                    break;
+                }
+            } else if run_covers {
+                // Missing covers (from added books or a new tile size), without a scan.
+                let mut errors = self.last_errors.clone();
+                self.set_status(false, true, &errors);
+                let mut interrupted = self.covers(&mut errors);
+                if !interrupted {
+                    // Identity work a scan-free edit interrupted resumes here.
+                    interrupted = self.fingerprint_books(&mut errors).0;
+                }
+                if interrupted && !self.channel.stopped() {
+                    self.covers_needed = true;
+                }
+                self.save(&mut errors, "covers");
+                if std::mem::take(&mut self.home_stale) {
+                    self.refresh_home_metadata();
+                }
+                self.publish();
+                self.set_status(false, interrupted && !self.channel.stopped(), &errors);
+                self.last_errors = errors;
+            } else if repairs {
+                // Outside a pass, only an actual cover change is saved and published.
+                let mut errors = self.last_errors.clone();
+                if self.repair_requested(&mut errors).1 {
+                    self.save(&mut errors, "covers");
+                    self.refresh_home_metadata();
+                    self.publish();
+                }
+                self.set_status(false, false, &errors);
+                self.last_errors = errors;
+            } else if run_sleep {
+                self.sleep_pictures();
+            } else if let Some(request) = self.channel.take_warm_request() {
+                self.warm(request);
+            }
+        }
+        // File operations already happened on the UI thread. Persist their
+        // queued index edits even when shutdown interrupted the current pass.
+        let changes = std::mem::take(&mut self.channel.lock().changes);
+        self.change_paths(&changes);
+        // Covers and fingerprints since the last checkpoint are done: keep them
+        // rather than redo up to `SAVE_EVERY` of them next launch.
+        let mut errors = Vec::new();
+        self.save(&mut errors, "library");
+        errors.iter().for_each(|e| log::warn!("{e}"));
+        self.channel.notify_applied();
+    }
+
+    /// One scan, cover and identity pass. Returns false on shutdown.
+    fn pass(&mut self, retry: bool) -> bool {
+        let mut errors = Vec::new();
+        self.set_status(true, true, &errors);
+        let mut checkpoint_index = None;
+        let result = {
+            let (channel, store, roots, text_files) = (&self.channel, &self.store, &self.roots, &self.text_files);
+            let (built, grouped) = (&mut self.collections, &mut self.groups);
+            // Checkpoints happen only when the scan found new files to read.
+            scan_roots(roots, text_files, &self.index, retry, &|| channel.yield_point(), |checkpoint| {
+                if let Err(e) = store.save_library(checkpoint) {
+                    push_error(&mut errors, format!("Couldn't save library: {e}"));
+                }
+                let collections = hierarchy(built, checkpoint, roots);
+                let groups = groups(grouped, checkpoint, roots, &collections);
+                channel.content(Snapshot {
+                    index: checkpoint.clone(),
+                    partial: true,
+                    revision: self.revision,
+                    collections: Some((roots.clone(), collections)),
+                    groups: Some(groups),
+                    cached: false,
+                });
+                checkpoint_index = Some(checkpoint.clone());
+            })
+        };
+        let checkpointed = checkpoint_index.is_some();
+        self.published |= checkpointed;
+        let Some(scan) = result else {
+            // A folder edit or shutdown cancelled the scan after it showed new
+            // books. Keep that index, which is already saved and published, so
+            // the edit applies to it and the restarted scan continues from it
+            // instead of hiding the books and reading them all again.
+            if let Some(checkpoint) = checkpoint_index {
+                self.index = checkpoint;
+            }
+            return !self.channel.stopped();
+        };
+        log::debug!("scan completed with {} metadata reads", scan.metadata_reads);
+        errors.extend(scan.errors);
+        if checkpointed || self.index != scan.index || std::mem::take(&mut self.roots_changed) {
+            if checkpointed || self.index != scan.index {
+                let stale = stale_cover_keys(&self.index, &scan.index, self.store.color_mode());
+                self.index = scan.index;
+                for key in stale {
+                    covers::remove(&self.store, &key, &self.tile_sizes);
+                }
+                self.unsaved = true;
+                self.unpublished = true;
+            }
+            self.home_stale = false;
+            self.rebuild_home();
+        }
+        self.save(&mut errors, "library");
+        self.channel.scanned(&self.roots);
+        self.publish();
+        self.set_status(false, true, &errors);
+        if let Some(request) = self.channel.take_warm_request() {
+            self.warm(request);
+        }
+
+        let mut interrupted = self.covers(&mut errors);
+        if interrupted && !self.channel.stopped() {
+            self.covers_needed = true;
+        } else if !interrupted {
+            self.covers_needed = false;
+        }
+
+        let (identity_started, waited) = (Instant::now(), self.channel.waited.get());
+        // Fingerprinting new additions is deferred until metadata and covers are
+        // visible. Only possible moves need it before identity assignment. Identity
+        // is persisted but not displayed, so it changes no UI publication.
+        let mut fingerprinted = 0;
+        if !interrupted {
+            (interrupted, fingerprinted) = self.fingerprint_books(&mut errors);
+        }
+        if self.channel.stopped() {
+            return false;
+        }
+        if interrupted {
+            // A scan edit restarts the pass at once. A scan-free edit does not, so
+            // leave the remaining identity work to the idle cover branch.
+            self.covers_needed = true;
+            self.sleep_needed = true;
+            self.publish();
+            self.set_status(false, true, &errors);
+            return true;
+        }
+        let took = working_time(identity_started, self.channel.waited.get() - waited);
+        log::info!("library identities: {fingerprinted} fingerprinted in {took}");
+        self.save(&mut errors, "library");
+        if std::mem::take(&mut self.home_stale) {
+            self.refresh_home_metadata();
+        }
+        self.publish();
+        self.set_status(false, false, &errors);
+        self.last_errors = errors;
+        log::info!("startup stage: background complete elapsed_us={}", self.startup.elapsed().as_micros());
+        let channel = &self.channel;
+        if let Err(e) = crate::stats::store::sync_books(&self.store, &self.index, &|| channel.stopped()) {
+            log::warn!("naming books in the statistics: {e:#}");
+        }
+        // Last: the library comes first, and pictures new since the last
+        // pass are rare.
+        self.sleep_pictures();
+        true
+    }
+
+    /// Prepares new sleep pictures and publishes the ready list.
+    fn sleep_pictures(&mut self) {
+        let (started, waited, prepared) = (Instant::now(), self.channel.waited.get(), self.sleep.prepared);
+        let channel = &self.channel;
+        match self.sleep.pass(&self.store, &|| channel.interrupted()) {
+            sleep::Outcome::Off => {}
+            sleep::Outcome::Interrupted => self.sleep_needed = !self.channel.stopped(),
+            sleep::Outcome::Done(pictures) => {
+                let took = working_time(started, self.channel.waited.get() - waited);
+                log::info!(
+                    "sleep pictures: {} ready, {} skipped, {} prepared in {took}",
+                    pictures.ready.len(),
+                    pictures.skipped,
+                    self.sleep.prepared - prepared
+                );
+                self.channel.sleep_pictures(pictures);
+            }
+        }
+    }
+
+    fn change_paths(&mut self, changes: &[(u64, PathChange, bool)]) {
+        if changes.is_empty() {
+            return;
+        }
+        let color = self.store.color_mode();
+        let old_keys = changes
+            .iter()
+            .any(|(_, c, _)| matches!(c, PathChange::Add(_)))
+            .then(|| self.index.books.iter().map(|b| cover_key(b, color)).collect::<HashSet<_>>());
+        for (revision, change, _) in changes {
+            match change {
+                PathChange::Remove(path) => {
+                    for book in self.index.books.iter().filter(|b| b.path.starts_with(path)) {
+                        if let Err(e) = self.store.remove_book(&book.id) {
+                            log::warn!("removing deleted reading state: {e}");
+                        }
+                        covers::remove(&self.store, &cover_key(book, self.store.color_mode()), &self.tile_sizes);
+                    }
+                }
+                PathChange::Add(_) => {
+                    self.covers_needed = true;
+                }
+                PathChange::Move(_, _) | PathChange::AddEmpty(_) => {}
+            }
+            change.apply(&mut self.index);
+            self.revision = *revision;
+        }
+        if let Some(old_keys) = old_keys {
+            let color = self.store.color_mode();
+            let kept: HashSet<String> =
+                self.index.books.iter().flat_map(|b| [cover_key(b, color), covers::key(b, color)]).collect();
+            for key in old_keys.into_iter().filter(|k| !kept.contains(k)) {
+                covers::remove(&self.store, &key, &self.tile_sizes);
+            }
+        }
+        self.unsaved = true;
+        self.unpublished = true;
+        let mut errors = Vec::new();
+        self.save(&mut errors, "library");
+        if !errors.is_empty() {
+            errors.iter().for_each(|e| log::warn!("{e}"));
+            let mut all = self.status.errors.clone();
+            for e in errors {
+                if !all.contains(&e) {
+                    push_error(&mut all, e);
+                }
+            }
+            self.set_status(self.status.scanning, self.status.working, &all);
+        }
+        // This also runs during shutdown; stop between records then.
+        let counts = hierarchy(&mut self.collections, &self.index, &self.roots).top_level_counts(&self.roots);
+        let channel = &self.channel;
+        match self.store.rebuild_home_summary_until(&self.index, counts, &|| channel.stopped()) {
+            Ok(rebuilt) => self.channel.rebuilt(rebuilt, self.revision),
+            Err(_) if self.channel.stopped() => {}
+            Err(e) => log::warn!("rebuilding Home after file edits: {e:#}"),
+        }
+        self.publish();
+        {
+            let mut state = self.channel.lock();
+            state.applied_revision = state.applied_revision.max(self.revision);
+        }
+        self.channel.notify_applied();
+    }
+    /// Records a displayed content change.
+    pub(super) fn changed(&mut self) {
+        self.unsaved = true;
+        self.unpublished = true;
+        self.home_stale = true;
+    }
+    /// Sends a changed index to the UI. The first call sends it even when
+    /// unchanged (`cached`), with its hierarchy, so the first visit to
+    /// Collections or All books does no index work on the UI thread.
+    pub(super) fn publish(&mut self) {
+        let changed = std::mem::take(&mut self.unpublished);
+        if changed || !self.published {
+            let started = Instant::now();
+            let collections = hierarchy(&mut self.collections, &self.index, &self.roots);
+            let groups = groups(&mut self.groups, &self.index, &self.roots, &collections);
+            self.channel.content(Snapshot {
+                index: self.index.clone(),
+                partial: false,
+                revision: self.revision,
+                collections: Some((self.roots.clone(), collections)),
+                groups: Some(groups),
+                cached: !changed && !self.published,
+            });
+            self.published = true;
+            log::debug!("library published: {} books in {:?}", self.index.books.len(), started.elapsed());
+        }
+    }
+    pub(super) fn save(&mut self, errors: &mut Vec<String>, what: &str) {
+        if !self.unsaved {
+            return;
+        }
+        match self.store.save_library(&self.index) {
+            Ok(()) => self.unsaved = false,
+            Err(e) => push_error(errors, format!("Couldn't save {what}: {e}")),
+        }
+    }
+    pub(super) fn set_status(&mut self, scanning: bool, working: bool, errors: &[String]) {
+        if self.status.scanning == scanning && self.status.working == working && self.status.errors == errors {
+            return;
+        }
+        self.status = Status { scanning, working, errors: errors.to_vec(), rescan: self.status.rescan };
+        self.channel.status(self.status.clone());
+    }
+
+    pub(super) fn rebuild_home(&mut self) {
+        let counts = hierarchy(&mut self.collections, &self.index, &self.roots).top_level_counts(&self.roots);
+        let channel = &self.channel;
+        match self.store.rebuild_home_summary_until(&self.index, counts, &|| channel.stopped()) {
+            Ok(rebuilt) => channel.rebuilt(rebuilt, self.revision),
+            Err(_) if channel.stopped() => {}
+            Err(error) => log::warn!("rebuilding Home summary: {error:#}"),
+        }
+    }
+    pub(super) fn refresh_home_metadata(&mut self) {
+        match self.store.refresh_home_metadata(&self.index) {
+            Ok(Some(summary)) => self.channel.home(summary, self.revision),
+            Ok(None) => self.rebuild_home(),
+            Err(error) => log::warn!("refreshing Home metadata: {error:#}"),
+        }
+    }
+}
+
+/// `index`'s Collections hierarchy under `roots`, reusing `cache` when no
+/// book path, availability, empty folder or root changed.
+pub(super) fn hierarchy(
+    cache: &mut Option<(u64, Arc<Collections>)>,
+    index: &LibraryIndex,
+    roots: &[PathBuf],
+) -> Arc<Collections> {
+    let mut hasher = DefaultHasher::new();
+    roots.hash(&mut hasher);
+    for book in &index.books {
+        (book.available, &book.path).hash(&mut hasher);
+    }
+    index.empty_folders.hash(&mut hasher);
+    let key = hasher.finish();
+    if let Some((cached, collections)) = cache
+        && *cached == key
+    {
+        return collections.clone();
+    }
+    let collections = Arc::new(Collections::from_index(index, roots));
+    *cache = Some((key, collections.clone()));
+    collections
+}
+
+/// `index`'s groups, reusing `cache` when nothing they read changed.
+fn groups(
+    cache: &mut Option<(u64, Arc<Groups>)>,
+    index: &LibraryIndex,
+    roots: &[PathBuf],
+    collections: &Collections,
+) -> Arc<Groups> {
+    let mut hasher = DefaultHasher::new();
+    roots.hash(&mut hasher);
+    for book in &index.books {
+        let m = &book.metadata;
+        (book.available, &book.path, &m.title, &m.authors, &m.author_sort, &m.creators).hash(&mut hasher);
+        (&m.series, &m.series_index, &m.subjects).hash(&mut hasher);
+    }
+    let key = hasher.finish();
+    if let Some((cached, groups)) = cache
+        && *cached == key
+    {
+        return groups.clone();
+    }
+    let started = Instant::now();
+    let groups = Arc::new(Groups::build(index, collections));
+    log::debug!(
+        "groups built: {} authors, {} series, {} genres in {:?}",
+        groups.authors.len(),
+        groups.series.len(),
+        groups.genres.len(),
+        started.elapsed()
+    );
+    *cache = Some((key, groups.clone()));
+    groups
+}

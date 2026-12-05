@@ -1,6 +1,7 @@
 //! Folder rules in scans: empty and hidden folders, text files, cancelled
 //! scans, queued edits and the shared store handle.
 
+use super::scan::{Cancelled, fingerprint};
 use super::*;
 use crate::library::{collections::Collections, files};
 #[test]

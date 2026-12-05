@@ -320,7 +320,7 @@ impl Books {
         Self::with_library(t, screen, worker, store, None)
     }
     /// [`Books::with_store`]'s setup with the library worker supplied by the
-    /// caller, so tests can pass [`LibraryWorker::stub`] and run without the
+    /// caller, so tests can pass `LibraryWorker::stub` and run without the
     /// background thread; `None` starts the real worker where `with_store`
     /// always has.
     fn with_library(t: &Theme, screen: Rect, worker: Rc<Worker>, store: Store, library: Option<LibraryWorker>) -> Self {
