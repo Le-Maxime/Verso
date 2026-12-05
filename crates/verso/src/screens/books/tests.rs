@@ -2882,6 +2882,8 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         books.ask_delete_folder(new.clone(), cx);
         let delete = books.confirm().unwrap().delete.rect().center();
         tap(&mut books, delete, cx);
+        assert!(books.has_pending_work() && new.exists(), "a folder tree deletes after its progress frame");
+        books.run_pending_work(cx);
         assert!(!new.exists());
         assert_eq!(books.navigation.folder, Some(library.clone()));
         assert!(books.folders.contains(&old));

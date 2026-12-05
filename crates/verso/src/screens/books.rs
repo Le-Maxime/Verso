@@ -3490,9 +3490,12 @@ impl Screen for Books {
                 cx.redraw();
             }
             match answer {
-                // A selection can be large: show "Deleting…" first, then delete
-                // in `run_pending_work` once that frame is on screen.
-                Some(true) if matches!(confirm.target, ConfirmRequest::Selection(_)) => confirm.start_working(),
+                // A selection, a folder tree or a folder's books can be large:
+                // show progress first, then act in `run_pending_work` once
+                // that frame is on screen.
+                Some(true) if !matches!(confirm.target, ConfirmRequest::Item(Target::Book(_))) => {
+                    confirm.start_working()
+                }
                 Some(true) => {
                     let Some(Overlay::Confirm(confirm)) = self.overlay.take() else { unreachable!() };
                     let target = confirm.target;
@@ -4227,11 +4230,11 @@ impl<T> ConfirmDelete<T> {
 }
 impl ConfirmDelete<ConfirmRequest> {
     fn start_working(&mut self) {
-        let count = match &self.target {
-            ConfirmRequest::Selection(targets) => targets.len(),
-            ConfirmRequest::Item(_) | ConfirmRequest::Mark(..) => 1,
+        self.message = match &self.target {
+            ConfirmRequest::Selection(targets) => format!("Deleting {}…", counted(targets.len(), "item")),
+            ConfirmRequest::Item(_) => "Deleting…".into(),
+            ConfirmRequest::Mark(name, ..) => format!("Marking “{name}”…"),
         };
-        self.message = format!("Deleting {}…", counted(count, "item"));
         self.cancel.enabled = false;
         self.delete.enabled = false;
         self.working = true;
