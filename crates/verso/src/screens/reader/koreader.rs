@@ -263,7 +263,6 @@ impl Card {
     }
 }
 
-/// The card over a full screen, for `screens/fit_tests.rs`.
 impl Reader {
     /// The I/O thread's KOReader check arrived.
     pub(super) fn koreader_checked(
@@ -341,6 +340,7 @@ impl Reader {
     }
 }
 
+/// The card over a full screen, for `screens/fit_tests.rs`.
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
     let progress = Progress {
