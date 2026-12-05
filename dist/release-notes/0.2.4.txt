@@ -1,0 +1,45 @@
+A new update to Verso 0.2.0 Beta, with FB2 and text books, a choice of
+interface font, pinned books on Home and a page turn animation.
+
+## New
+- Verso now opens FB2 books (.fb2, and zipped as .fbz or .fb2.zip) and plain
+  text files (.txt). FB2 books show their title, authors, series, genres,
+  synopsis and cover in the Library. You can send both over Wi-Fi, and Verso
+  reads their KOReader progress.
+- Text files under 50 KB, and files such as README, stay out of the Library.
+  Settings → Library → Text files changes the minimum size or hides text files.
+- Settings → Display → Interface can replace Inter with any of your fonts for
+  Verso's own menus and screens. The new Interface page also holds Dark mode
+  and the Top Drawer.
+- Pin up to four books to Home from any book's menu. Pinned books come first
+  in Recent books and show a pin on their cover.
+- On Kindles with a MediaTek display, such as the Paperwhite 6, Colorsoft and
+  Scribe, Settings → Display → Page turn animation plays a swipe as you turn
+  the page. It is off by default.
+- The Top Drawer can show an Animation tile for the page turn animation and,
+  on Kindles with page buttons, a Swap keys tile. Add them under More tiles.
+- New German, Norwegian, Swedish/Finnish and Ukrainian keyboard layouts.
+- Libron joins the optional Serif fonts.
+- The folder picker can narrow a wide library folder, such as the whole Kindle
+  storage, to a folder inside it.
+- If a library folder goes missing, Home and the Library now say so and offer
+  Choose folders, instead of showing an empty folder.
+- The Kindle Scribe 2 and Kindle Colorsoft are now marked as tested, and
+  Auto-rotate now works on the Scribe 2.
+
+## Fixed
+- Amazon's interface no longer draws over Verso's first screen on some
+  Kindles, such as the Scribe 2.
+- Download progress for updates and dictionaries no longer blurs or leaves old
+  digits behind on fast connections.
+- Covers from phone photos are no longer shown sideways.
+- Deleting a folder or marking a folder's books now shows progress right away.
+- A finished book you are re-reading is no longer marked did not finish by a
+  KOReader import.
+- Turning on keyboard layouts from Settings search now adds the Globe key to
+  the search keyboard straight away.
+- Looking up a word that ends in a line break now finds its base forms.
+- A pending Wi-Fi switch is no longer dropped after Wi-Fi fails to report its
+  state.
+- Deleting very deeply nested folders over Wi-Fi no longer crashes the
+  transfer.
