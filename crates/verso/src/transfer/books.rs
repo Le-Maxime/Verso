@@ -1,11 +1,13 @@
 //! The Books tab API: list, search, upload,
 //! download, delete and New folder. Uploads accept `.epub`, `.pdf`, `.cbz`, `.cbt`,
-//! `.md` and `.markdown`, check the zip header (EPUB, CBZ), `%PDF-` (PDF), `ustar` at
-//! offset 257 (CBT) or NUL/UTF-8/size (Markdown) early, stream into a `.part`
-//! file while hashing SHA-256 in 64 KB chunks, validate with `library::epub`,
-//! `library::pdf`, `library::comic` or `markdown`, resolve name clashes as
-//! `Name (2).<ext>`, and insert into the library worker via `PathChange::Add`
-//! without a scan pass.
+//! `.fb2`, `.fbz`, `.fb2.zip`, `.txt`, `.md` and `.markdown`, and check early: the
+//! zip header (EPUB, CBZ, zipped FB2), `%PDF-` (PDF), `ustar` at offset 257
+//! (CBT), `<?xml` or `<FictionBook` (FB2), NUL bytes (TXT), NUL/UTF-8/size
+//! (Markdown), and that a TXT would show under the Text files rule. They
+//! stream into a `.part` file while hashing SHA-256 in 64 KB chunks, validate
+//! with the library's metadata readers, resolve name clashes as
+//! `Name (2).<ext>` (keeping `.fb2.zip` whole), and insert into the library
+//! worker via `PathChange::Add` without a scan pass.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
@@ -37,6 +39,11 @@ const PDF_HEADER: &[u8; 5] = b"%PDF-";
 const PDF_HEADER_WITHIN: usize = 1024;
 /// A TAR (`.cbt`) has "ustar" at this offset of its first header.
 const TAR_MAGIC: (usize, &[u8; 5]) = (257, b"ustar");
+/// An FB2 starts with `<?xml` or `<FictionBook` within this many bytes
+/// (after a BOM and blank lines).
+const FB2_HEADER_WITHIN: usize = 64;
+/// The refusal for a file that isn't a book; `page.html` says the same.
+const UNSUPPORTED_BOOK: &str = "Only EPUB, PDF, FB2, comic (CBZ, CBT), Markdown and text (TXT) books can be added here. Use the Files tab for other files.";
 const WINDOWS_UNSAFE: [char; 7] = [':', '*', '?', '"', '<', '>', '|'];
 const MAX_FILENAME_BYTES: usize = 235;
 
@@ -139,6 +146,9 @@ impl Books {
         let format = BookFormat::from_path(Path::new(&name)).expect("validated by sanitize_book_name");
         if format == BookFormat::Markdown && size > markdown::MAX_BYTES as u64 {
             return Err(err(413, "Markdown files can be at most 16 MB."));
+        }
+        if format == BookFormat::Text {
+            text_shown(&self.store.settings().text_files(), &name, size).map_err(|msg| err(400, &msg))?;
         }
         let reserved = self.space.reserve(&dest_dir, size)?;
         Ok((roots, dest_dir, name, format, reserved))
@@ -463,8 +473,25 @@ fn sniff(format: BookFormat, name: &str, first: &[u8]) -> Result<(), Response> {
                 return Err(err(400, "This file isn't a valid comic. Use the Files tab for other files."));
             }
         }
-        // Refused by `sanitize_book_name`.
-        BookFormat::Fb2 | BookFormat::Text => return Err(err(400, "This book format can't be added here yet.")),
+        BookFormat::Fb2 => {
+            let valid = if is_zipped_fb2(name) {
+                first.starts_with(ZIP_HEADER)
+            } else {
+                let window = &first[..first.len().min(FB2_HEADER_WITHIN)];
+                let start = window.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(window).trim_ascii_start();
+                start.starts_with(b"<?xml") || start.starts_with(b"<FictionBook")
+            };
+            if !valid {
+                return Err(err(400, "This file isn't a valid FB2 book. Use the Files tab for other files."));
+            }
+        }
+        BookFormat::Text => {
+            // UTF-16 holds NUL bytes; anything else with one isn't text.
+            let utf16 = first.starts_with(&[0xFF, 0xFE]) || first.starts_with(&[0xFE, 0xFF]);
+            if !utf16 && first.contains(&0) {
+                return Err(err(400, "This file isn't a text file. Use the Files tab for other files."));
+            }
+        }
         BookFormat::Markdown => {
             let invalid_utf8 = std::str::from_utf8(first).err().is_some_and(|e| e.error_len().is_some());
             if first.contains(&0) || invalid_utf8 {
@@ -507,8 +534,11 @@ fn receive_book(
         BookFormat::Comic => {
             library::comic::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid comic: {e:#}")))
         }
-        BookFormat::Fb2 | BookFormat::Text => {
-            library::read_metadata(part.path()).map_err(|e| err(400, &format!("{e:#}")))
+        BookFormat::Fb2 => {
+            library::fb2::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid FB2 book: {e:#}")))
+        }
+        BookFormat::Text => {
+            library::text::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid text file: {e:#}")))
         }
         BookFormat::Markdown => {
             markdown::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid Markdown file: {e:#}")))
@@ -545,12 +575,32 @@ fn library_book(target: &Path, mut metadata: library::Metadata, fingerprint: Str
     })
 }
 
+/// Whether an uploaded FB2 is zipped (`.fbz`, `.fb2.zip`) rather than plain XML.
+fn is_zipped_fb2(name: &str) -> bool {
+    !crate::library::format::split_name(name).1.is_some_and(|e| e.eq_ignore_ascii_case("fb2"))
+}
+
+/// `Ok` when the library would list a text file named `name` of `size`
+/// bytes, else why it wouldn't.
+fn text_shown(rule: &library::format::TextFiles, name: &str, size: u64) -> Result<(), String> {
+    const CHANGE: &str = "Change this in Settings → Library → Text files.";
+    if !rule.show {
+        Err(format!("Text files are hidden. {CHANGE}"))
+    } else if !rule.names(name) {
+        Err("Text files named README, LICENSE and similar are always hidden.".into())
+    } else if !rule.size(size) {
+        Err(format!("Text files under {} KB are hidden. {CHANGE}", rule.min_kb))
+    } else {
+        Ok(())
+    }
+}
+
 /// Whether an uploaded comic is a TAR (`.cbt`) rather than a ZIP (`.cbz`).
 fn is_cbt(name: &str) -> bool {
     Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("cbt"))
 }
 
-/// Reads the first chunk from `body`. For EPUBs, PDFs and comics, loops until their
+/// Reads the first chunk from `body`. For EPUBs, PDFs, comics and FB2s, loops until their
 /// header's bytes arrive or EOF so a split TCP write can't fail the header check.
 fn read_first_chunk(body: &mut Body<'_>, buf: &mut [u8], format: BookFormat, name: &str) -> io::Result<usize> {
     let min_bytes = match format {
@@ -558,7 +608,9 @@ fn read_first_chunk(body: &mut Body<'_>, buf: &mut [u8], format: BookFormat, nam
         BookFormat::Pdf => PDF_HEADER_WITHIN,
         BookFormat::Comic if is_cbt(name) => TAR_MAGIC.0 + TAR_MAGIC.1.len(),
         BookFormat::Comic => ZIP_HEADER.len(),
-        BookFormat::Markdown | BookFormat::Fb2 | BookFormat::Text => 1,
+        BookFormat::Fb2 if is_zipped_fb2(name) => ZIP_HEADER.len(),
+        BookFormat::Fb2 => FB2_HEADER_WITHIN,
+        BookFormat::Markdown | BookFormat::Text => 1,
     };
     let mut filled = 0;
     while filled < min_bytes {
@@ -637,8 +689,8 @@ fn has_hidden_or_sidecar(rel: &Path) -> bool {
     })
 }
 
-/// Checks that an uploaded book name is a safe `.epub`, `.pdf`, `.cbz`, `.cbt`, `.md`, or `.markdown`
-/// filename (no path separators, dotfiles or control chars; Windows-reserved
+/// Checks that an uploaded book name is a safe filename of any [`BookFormat`]
+/// (no path separators, dotfiles or control chars; Windows-reserved
 /// punctuation is replaced so the Kindle stays readable over USB).
 pub(crate) fn sanitize_book_name(raw: &str) -> Result<String, &'static str> {
     let trimmed = raw.trim();
@@ -651,13 +703,11 @@ pub(crate) fn sanitize_book_name(raw: &str) -> Result<String, &'static str> {
     {
         return Err("Invalid file name.");
     }
-    if matches!(BookFormat::from_path(Path::new(trimmed)), None | Some(BookFormat::Fb2 | BookFormat::Text)) {
-        return Err(
-            "Only EPUB, PDF, comic (CBZ, CBT) and Markdown books can be added here. Use the Files tab for other files.",
-        );
+    if !BookFormat::is_book(Path::new(trimmed)) {
+        return Err(UNSUPPORTED_BOOK);
     }
     let cleaned: String = trimmed.chars().map(|c| if WINDOWS_UNSAFE.contains(&c) { '_' } else { c }).collect();
-    let stem = Path::new(&cleaned).file_stem().and_then(OsStr::to_str).unwrap_or_default().trim();
+    let stem = crate::library::format::split_name(&cleaned).0.trim();
     if stem.is_empty() || stem.starts_with('.') || stem.to_ascii_lowercase().ends_with(".sdr") {
         return Err("Invalid file name.");
     }
@@ -1030,7 +1080,7 @@ mod tests {
     fn epub_check_matches_the_library_and_cleans_up_part_files() {
         let env = Env::new();
         // Wrong extension: refused before reading/creating a part file.
-        let (status, body) = env.upload(&env.library_dir, "notes.txt", b"plain text");
+        let (status, body) = env.upload(&env.library_dir, "notes.docx", b"plain text");
         assert_eq!(status, 400);
         assert!(body["error"].as_str().unwrap().contains("Files tab"));
 
@@ -1120,6 +1170,58 @@ mod tests {
         let (status, book) = env.upload(&env.library_dir, "Locked.pdf", &fixture_bytes("locked.pdf"));
         assert_eq!(status, 201, "{book}");
         assert_eq!(book["title"], "Locked");
+    }
+
+    #[test]
+    fn fb2_and_text_uploads_check_their_content_and_the_text_files_rule() {
+        let env = Env::new();
+        let refused = |name: &str, body: &[u8], what: &str| {
+            let (status, reply) = env.upload(&env.library_dir, name, body);
+            assert_eq!(status, 400, "{name}: {reply}");
+            assert!(reply["error"].as_str().unwrap().contains(what), "{name}: {reply}");
+            assert!(!env.library_dir.join(name).exists() && !env.library_dir.join(".verso-upload.part").exists());
+        };
+        let accepted = |name: &str, body: &[u8]| {
+            let (status, book) = env.upload(&env.library_dir, name, body);
+            assert_eq!(status, 201, "{name}: {book}");
+            book
+        };
+        let fb2 = fixture_bytes("tale.fb2");
+        // Mislabelled FB2s: not XML, XML of another kind, plain XML named as zipped.
+        refused("fake.fb2", b"just some words", "isn't a valid FB2");
+        refused("feed.fb2", b"<?xml version=\"1.0\"?><rss></rss>", "Not a valid FB2 book");
+        refused("plain.fbz", &fb2, "isn't a valid FB2");
+        refused("plain.fb2.zip", &fb2, "isn't a valid FB2");
+        // Each extension, read like the library reads it (after a BOM too);
+        // a clash keeps .fb2.zip whole.
+        let mut bom = b"\xEF\xBB\xBF\n".to_vec();
+        bom.extend(&fb2);
+        let zipped = fixture_bytes("tale.fbz");
+        for (name, body, saved) in [
+            ("Tale.fb2", &fb2, "Tale.fb2"),
+            ("Bom.fb2", &bom, "Bom.fb2"),
+            ("Tale.fbz", &zipped, "Tale.fbz"),
+            ("Tale.fb2.zip", &zipped, "Tale.fb2.zip"),
+            ("Tale.fb2.zip", &zipped, "Tale (2).fb2.zip"),
+        ] {
+            let book = accepted(name, body);
+            assert_eq!((book["title"].as_str(), book["filename"].as_str()), (Some("Сказка о мостах"), Some(saved)));
+        }
+
+        // TXT: shown only as the Text files rule says, checked before the body.
+        let prose = fixture_bytes("prose.txt");
+        let under = "Text files under 50 KB are hidden. Change this in Settings → Library → Text files.";
+        refused("Prose.txt", &prose, under);
+        let check =
+            format!("/api/books/check?folder={}&name=Prose.txt&size=1000", encode(env.library_dir.to_str().unwrap()));
+        assert_eq!(env.json("GET", &check, b""), (400, json!({ "error": under })));
+        env.store.update_settings(|s| s.text_files_min_kb = 0).unwrap();
+        refused("README.txt", &prose, "always hidden");
+        refused("binary.txt", b"MZ\x90\0\x03\0\0\0", "isn't a text file");
+        assert_eq!(accepted("Prose.txt", &prose)["title"], "Prose");
+        assert_eq!(accepted("Война.txt", &fixture_bytes("russian.txt"))["title"], "Война");
+        env.store.update_settings(|s| s.text_files = false).unwrap();
+        refused("Other.txt", &prose, "Text files are hidden.");
     }
 
     #[test]
@@ -1756,7 +1858,10 @@ mod tests {
             "a/b.epub",
             "a\\b.md",
             "a\x01b.markdown",
-            "book.txt",
+            "book.docx",
+            "archive.zip",
+            ".fb2.zip",
+            "x.sdr.fb2.zip",
             ".hidden.pdf",
             ".epub",
             ".md",
@@ -1773,6 +1878,7 @@ mod tests {
         assert_eq!(sanitize_book_name("Заметки.MARKDOWN").unwrap(), "Заметки.MARKDOWN");
         assert_eq!(sanitize_book_name("Paper: v2.PDF").unwrap(), "Paper_ v2.PDF");
         assert_eq!(sanitize_book_name("Saga: 1?.CBZ").unwrap(), "Saga_ 1_.CBZ");
+        assert_eq!(sanitize_book_name("Tale: 2?.fb2.zip").unwrap(), "Tale_ 2_.fb2.zip");
         assert!(sanitize_book_name("Saga.cbr").is_err(), "RAR comics aren't supported");
         let _ = auth::COOKIE;
     }

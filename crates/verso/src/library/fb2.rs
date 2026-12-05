@@ -30,12 +30,13 @@ const DEPTH_LIMIT: usize = 256;
 const BUFFER: usize = 64 * 1024;
 
 /// Runs `read` on the book's XML: the file itself, or the first `.fb2`
-/// entry of a zipped one, at most [`XML_LIMIT`] bytes of it.
+/// entry of a zipped one (a file starting with a ZIP header), at most
+/// [`XML_LIMIT`] bytes of it.
 fn with_xml<T>(path: &Path, read: impl FnOnce(&mut dyn BufRead) -> Result<T>) -> Result<T> {
-    let file = std::fs::File::open(path)?;
-    let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-    if name.ends_with(".fb2") {
-        return read(&mut BufReader::with_capacity(BUFFER, file));
+    // Told by content, not by name: an upload's `.part` file has neither.
+    let mut file = BufReader::with_capacity(BUFFER, std::fs::File::open(path)?);
+    if !file.fill_buf()?.starts_with(b"PK\x03\x04") {
+        return read(&mut file);
     }
     let mut zip = zip::ZipArchive::new(file).context("not a zipped FB2 book")?;
     ensure!(zip.len() <= 10_000, "too many entries in the zipped FB2");

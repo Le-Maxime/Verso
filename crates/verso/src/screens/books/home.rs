@@ -491,7 +491,7 @@ impl HomeMessage {
     pub(super) fn text(self) -> &'static str {
         match self {
             Self::Finding => "Finding your books…",
-            Self::NoBooks => "No books yet. Verso reads EPUB, PDF, comic and Markdown files.",
+            Self::NoBooks => "No books yet. Verso reads EPUB, PDF, FB2, comic, Markdown and text files.",
             Self::OpenLibrary => "Open a book from Library to start reading",
         }
     }

@@ -1,6 +1,6 @@
 //! KOReader's reading progress, read one way: KOReader → Verso. Only
-//! `Book.sdr/metadata.epub.lua` (or `metadata.pdf.lua`, `metadata.cbz.lua`,
-//! `metadata.cbt.lua`) beside the book and
+//! `Book.sdr/metadata.epub.lua` (or `metadata.fb2.lua`, `metadata.pdf.lua`, and so
+//! on for each format KOReader reads) beside the book and
 //! KOReader's `history.lua` are read; Verso never writes either.
 use crate::annotations::lua;
 use crate::document::Position;
@@ -60,14 +60,20 @@ impl Progress {
 /// PDFs and comics (paged) by `last_page`.
 const PAGED: [&str; 3] = ["pdf", "cbz", "cbt"];
 
-/// The book's `metadata.epub.lua`, `metadata.pdf.lua`, `metadata.cbz.lua` or
-/// `metadata.cbt.lua` inside its `Book.sdr` sidecar. Each format keeps its own
-/// file there, so a sidecar shared by `Book.epub` and `Book.pdf` works too.
-/// None for other books.
+/// Formats KOReader keeps an XPointer for, by the book's last extension.
+const FLOWING: [&str; 4] = ["epub", "fb2", "fbz", "txt"];
+
+/// The book's `metadata.<ext>.lua` inside its `Book.sdr` sidecar, for an
+/// EPUB, FB2, TXT, PDF or comic. KOReader names both by the last extension
+/// only: `Book.fb2.zip` keeps `Book.fb2.sdr/metadata.zip.lua`. Each format
+/// keeps its own file there, so a sidecar shared by `Book.epub` and
+/// `Book.pdf` works too. None for other books (Markdown).
 pub fn metadata_path(book: &Path) -> Option<PathBuf> {
     let ext = book.extension()?.to_str()?;
-    (ext.eq_ignore_ascii_case("epub") || PAGED.iter().any(|p| ext.eq_ignore_ascii_case(p)))
-        .then(|| crate::library::files::sidecar(book).join(format!("metadata.{ext}.lua")))
+    let known = FLOWING.iter().chain(&PAGED).any(|p| ext.eq_ignore_ascii_case(p))
+        || (ext.eq_ignore_ascii_case("zip")
+            && crate::library::format::BookFormat::from_path(book) == Some(crate::library::format::BookFormat::Fb2));
+    known.then(|| crate::library::files::sidecar(book).join(format!("metadata.{ext}.lua")))
 }
 
 /// The metadata file of a PDF or comic, whose position is `last_page`.
@@ -457,7 +463,12 @@ mod tests {
         assert_eq!(metadata_path(&dir.join("Paper.PDF")), Some(dir.join("Paper.sdr/metadata.PDF.lua")));
         assert_eq!(metadata_path(&dir.join("Saga.CBZ")), Some(dir.join("Saga.sdr/metadata.CBZ.lua")));
         assert_eq!(metadata_path(&dir.join("Saga.cbt")), Some(dir.join("Saga.sdr/metadata.cbt.lua")));
-        assert_eq!(metadata_path(&dir.join("Notes.md")), None, "EPUB, PDF and comics only");
+        assert_eq!(metadata_path(&dir.join("War.FB2")), Some(dir.join("War.sdr/metadata.FB2.lua")));
+        assert_eq!(metadata_path(&dir.join("War.fbz")), Some(dir.join("War.sdr/metadata.fbz.lua")));
+        assert_eq!(metadata_path(&dir.join("War.fb2.zip")), Some(dir.join("War.fb2.sdr/metadata.zip.lua")));
+        assert_eq!(metadata_path(&dir.join("Diary.txt")), Some(dir.join("Diary.sdr/metadata.txt.lua")));
+        assert_eq!(metadata_path(&dir.join("Notes.md")), None, "no Markdown");
+        assert_eq!(metadata_path(&dir.join("Archive.zip")), None, "a bare zip isn't a book");
         // A book without a sidecar, and a plain file where the folder would be.
         assert_eq!(modified(&path)?, None);
         assert_eq!(read(&path, &|| false)?, None);

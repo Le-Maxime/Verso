@@ -30,7 +30,7 @@ use crate::ui::widgets::{List, ListEvent, Pager, PagerEvent, Row};
 /// The status line under the rows: up to three lines of small text
 /// ([`NO_BOOKS`] and [`loose_text`] are the longest).
 pub const STATUS_MM: f32 = 12.0;
-pub const NO_BOOKS: &str = "No books on this Kindle yet. Verso opens EPUB, PDF, CBZ and CBT comics, and Markdown, but not Amazon’s AZW3, KFX or MOBI books. Send some over Wi-Fi from a computer or phone.";
+pub const NO_BOOKS: &str = "No books on this Kindle yet. Verso opens EPUB, PDF, FB2, TXT, comics and Markdown, but not Amazon’s AZW3, KFX or MOBI books. Send some over Wi-Fi from a computer or phone.";
 
 /// A folder list was saved (or `VERSO_BOOKS` sets one).
 fn saved(settings: &Settings) -> bool {

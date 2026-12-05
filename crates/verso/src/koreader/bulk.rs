@@ -571,7 +571,8 @@ mod tests {
     fn every_row_then_import_and_run_again() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
         let (store, mut index) = library(dir.path(), 12);
-        // 8: a PDF. 9: not available.
+        // 2: a zipped FB2 (KOReader's `2.fb2.sdr/metadata.zip.lua`). 8: a PDF. 9: not available.
+        index.books[2].path = dir.path().join("lib/2.fb2.zip");
         index.books[8].path = dir.path().join("lib/8.pdf");
         index.books[9].available = false;
         let path = |i: usize| index.books[i].path.clone();
@@ -616,7 +617,11 @@ mod tests {
         let mut reports = Vec::new();
         let found = scan(&store, &index, &history, Some("7"), &|| false, &mut |d, t| reports.push((d, t))).unwrap();
         assert_eq!(snapshot(dir.path()), before, "the scan writes nothing");
-        assert_eq!((reports.first(), reports.last()), (Some(&(0, 11)), Some(&(11, 11))), "EPUBs and PDFs available");
+        assert_eq!(
+            (reports.first(), reports.last()),
+            (Some(&(0, 11)), Some(&(11, 11))),
+            "EPUBs, FB2s and PDFs available"
+        );
         let p = &found.preview;
         assert_eq!(
             (p.not_started, p.newer_in_koreader, p.newer_in_verso, p.up_to_date, p.finished, p.open_skipped),

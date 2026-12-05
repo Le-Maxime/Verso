@@ -308,9 +308,17 @@ redact_stream() {
             return n
         }
         if (find_path(s, wide)) s = substr(s, 1, at - 1)
-        # The last .epub, .pdf, .cbz, .cbt, .markdown or .md, with what extends it (.part) unless it is a folder.
+        # Files in the verso folder (crash-*.txt, report-*.txt) are not books: a path ends before them.
+        for (i = 1; i <= n_storage; i++) {
+            pos = index(s, storage[i] "/verso/")
+            if (pos > 0) s = substr(s, 1, pos - 1)
+        }
+        # The last book extension (.fb2.zip as .fb2), with what extends it (.zip, .part) unless it is a folder.
         low = tolower(s)
         n = last_ext_end(low, ".epub")
+        pos = last_ext_end(low, ".fb2"); if (pos > n) n = pos
+        pos = last_ext_end(low, ".fbz"); if (pos > n) n = pos
+        pos = last_ext_end(low, ".txt"); if (pos > n) n = pos
         pos = last_ext_end(low, ".pdf"); if (pos > n) n = pos
         pos = last_ext_end(low, ".cbz"); if (pos > n) n = pos
         pos = last_ext_end(low, ".cbt"); if (pos > n) n = pos

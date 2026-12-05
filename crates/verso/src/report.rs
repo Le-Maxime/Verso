@@ -242,7 +242,7 @@ mod tests {
             (r#"removed Some("/mnt/us/documents/Say \"Hi\".epub")"#, r#"removed Some("<book 9>")"#),
             ("read /mnt/us/documents/Sci-Fi: Two: Denied (os error 13)", "read <book 10>: Denied (os error 13)"),
             ("moved /mnt/us/documents/D1 to /mnt/us/documents/D2", "moved <book 11> to <book 12>"),
-            ("deleted /mnt/us/documents/Own.epub/Chapter.txt (files)", "deleted <book 13>"),
+            ("deleted /mnt/us/documents/Own.epub/Chapter.txt (files)", "deleted <book 13> (files)"),
             // Library folders themselves, and one whose name only starts like one.
             (
                 r#"collection switch Some("/mnt/us/Secret Shelf"): 3 ms"#,
@@ -299,7 +299,7 @@ mod tests {
             ("opened /mnt/us/documents/Long Essay.markdown: parse 5 ms", "opened <book 23>: parse 5 ms"),
             ("writing /mnt/us/documents/Draft.md.part: full", "writing <book 24>: full"),
             ("moved /mnt/us/documents/A.md to /mnt/us/documents/B.markdown", "moved <book 25> to <book 26>"),
-            ("deleted /mnt/us/documents/Own.md/note.txt (files)", "deleted <book 27>"),
+            ("deleted /mnt/us/documents/Own.md/note.txt (files)", "deleted <book 27> (files)"),
             ("File Field_Notes.md.571d7876.0.cr3 is not", "File <cache> is not"),
             // PDF book paths.
             ("opened /mnt/us/documents/Tax Return 2025.PDF: crop", "opened <book 28>: crop"),
@@ -307,6 +307,19 @@ mod tests {
             // Comics.
             ("opened /mnt/us/documents/Saga 12.CBZ: crop", "opened <book 30>: crop"),
             ("writing /mnt/us/documents/Manga.cbt.part: full", "writing <book 31>: full"),
+            // FB2 and TXT books; Verso's own report names stay readable.
+            ("opened /mnt/us/documents/War and Peace.FB2: parse 9 ms", "opened <book 32>: parse 9 ms"),
+            ("writing /mnt/us/documents/Tale.fb2.zip.part: full", "writing <book 33>: full"),
+            ("opened /mnt/us/documents/Tale 2.fbz: parse", "opened <book 34>: parse"),
+            ("opened /mnt/us/documents/Diary, 1999.txt: parse 2 ms", "opened <book 35>: parse 2 ms"),
+            (
+                "opened /mnt/us/documents/A.txt, crash report /mnt/us/verso/reports/crash-20261122-120000.txt",
+                "opened <book 36>, crash report /mnt/us/verso/reports/crash-20261122-120000.txt",
+            ),
+            (
+                "web app: received /mnt/us/documents/B.txt (files) /mnt/us/verso/reports/report-20261122-120000.txt",
+                "web app: received <book 37> (files) /mnt/us/verso/reports/report-20261122-120000.txt",
+            ),
         ];
         let lines: String = redacted.iter().map(|(line, _)| format!("{line}\n")).collect();
         fs::write(app.join("verso.log"), format!("{cur_log}\n{lines}")).unwrap();

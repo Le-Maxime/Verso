@@ -30,7 +30,7 @@ fn preview_note(preview: FolderPreview) -> &'static str {
     }
 }
 
-const FOLDERS_NOTE: &str = "Verso shows EPUB, PDF, comic and Markdown books from the folders switched on here, and their subfolders. Switching one off keeps its books and reading progress on the Kindle.";
+const FOLDERS_NOTE: &str = "Verso shows EPUB, PDF, FB2, comic, Markdown and text books from the folders switched on here, and their subfolders. Switching one off keeps its books and reading progress on the Kindle.";
 
 pub(super) fn folders_summary(count: usize) -> String {
     match count {

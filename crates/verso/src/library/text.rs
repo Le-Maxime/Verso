@@ -68,6 +68,12 @@ fn decode(path: &Path, mut visit: impl FnMut(&str) -> bool) -> Result<()> {
 /// (a run of whitespace as one, as `epub::TextCounter` counts) and the
 /// language detected from the opening text. No authors, cover or synopsis.
 pub fn read(path: &Path) -> Result<Metadata> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    Ok(Metadata { title: super::format::split_name(&name).0.to_owned(), ..read_metadata(path)? })
+}
+
+/// [`read`] without the title (an upload's `.part` file has the wrong name).
+pub fn read_metadata(path: &Path) -> Result<Metadata> {
     let (mut length, mut space, mut sample) = (0u64, false, String::new());
     decode(path, |text| {
         for c in text.chars() {
@@ -82,10 +88,8 @@ pub fn read(path: &Path) -> Result<Metadata> {
         }
         true
     })?;
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
     let detected = language::detect(&language::truncate(sample));
     Ok(Metadata {
-        title: super::format::split_name(&name).0.to_owned(),
         language: detected.trusted().unwrap_or_default().to_owned(),
         synopsis: Some(false),
         length: length.min(u32::MAX as u64) as u32,
