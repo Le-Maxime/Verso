@@ -1,5 +1,6 @@
-//! Touches on Home, Library and Search: what each one changes, and the
-//! settings screens they open.
+//! Touches: `handle_gesture` (the body of `Screen::on_gesture`) routes them
+//! to the open book, an overlay or the search keyboard; `normal_gesture`
+//! handles Home, Library and Search and opens the settings screens.
 use super::*;
 
 impl Books {

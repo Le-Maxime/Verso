@@ -1,5 +1,6 @@
 //! Moving between Home, Library, folders and Search, applying published
-//! indexes and settings changes, and rebuilding the stack after a relayout.
+//! indexes, settings changes and update status, and rebuilding the stack
+//! after a relayout.
 use super::*;
 
 impl Books {
@@ -358,7 +359,6 @@ impl Books {
             }
         }
     }
-    /// Reload status changes from Store without accepting older cached paths.
     /// A check finished, or Later or Skip was chosen: the notice and the
     /// dot follow, in their reserved places, once no finger or overlay is
     /// on Home (see `apply_pending`). Nothing else moves.
@@ -376,6 +376,7 @@ impl Books {
             cx.redraw();
         }
     }
+    /// Reload status changes from Store without accepting older cached paths.
     pub(super) fn reload_home(&mut self) {
         // A summary the worker left (while another screen was on top, or
         // before a book opened) is in `home.json` already and may predate
