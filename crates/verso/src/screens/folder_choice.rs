@@ -174,8 +174,8 @@ impl FolderChoice {
             return;
         }
         // A found folder holding ticked ones (KOReader's home set to the
-        // whole storage) is left off: ticking it would swallow them, and
-        // their rows could no longer be switched off one by one.
+        // whole storage) is left off: ticking it would swallow them and
+        // widen a first setup to the whole storage.
         if self.auto_tick
             && folder.discovered
             && folder.books > 0
@@ -503,6 +503,11 @@ mod tests {
         toggle(&mut c, &t, "More");
         assert_eq!(saved(), [books.clone(), root.join("More")]);
         assert!(c.ticked(&root.join("More/Inner")), "inside a ticked folder");
+        assert_eq!(
+            toggle(&mut c, &t, "More/Inner"),
+            Some(format!("It’s inside {}, which is chosen", display_folder(&root.join("More"))))
+        );
+        assert_eq!(saved(), [books.clone(), root.join("More")]);
         Ok(())
     }
 
