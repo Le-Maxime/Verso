@@ -13,8 +13,11 @@ development. It is in public beta (Verso 0.2.0 Beta).
 - **The plan the task names**, if any. Read other plans, `notes/archive/` or
   `notes/research/` only when asked.
 - **Searches across many files** (where is X used, how do the screens do Y) go to
-  a read-only research subagent where you have one, so its file dumps stay out
-  of your context.
+  the read-only `Explore` subagent, not a `general-purpose` one, so its file
+  dumps stay out of your context.
+- **Big docs by section.** `docs/architecture.md` and `docs/user-guide.md` are
+  long: list their headings with `rg -n '^#' <file>` and read only the section
+  you need.
 
 `notes/` is the maintainer's private, gitignored notes folder (plans, research,
 archive, roadmap, skills). It may not exist in your checkout. It is its own git
