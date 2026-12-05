@@ -130,6 +130,14 @@ impl Default for Summary {
         }
     }
 }
+/// The book Continue reading features: the one opened last that can resume.
+/// Pinned books sort first, so it isn't simply the first one.
+fn resume_of(books: &[Entry]) -> Option<&Entry> {
+    books
+        .iter()
+        .filter(|entry| entry.can_resume())
+        .max_by(|a, b| (a.status.last_opened, &a.book.id).cmp(&(b.status.last_opened, &b.book.id)))
+}
 impl Summary {
     pub const VERSION: u32 = 7;
     pub fn set_library_counts(&mut self, (roots, folders, books): (usize, usize, usize)) {
@@ -144,10 +152,7 @@ impl Summary {
             && self.books.iter().map(|entry| &entry.book.id).collect::<HashSet<_>>().len() == self.books.len()
     }
     pub fn resume(&self) -> Option<&Entry> {
-        self.books
-            .iter()
-            .filter(|entry| entry.can_resume())
-            .max_by(|a, b| (a.status.last_opened, &a.book.id).cmp(&(b.status.last_opened, &b.book.id)))
+        resume_of(&self.books)
     }
     pub fn pinned_count(&self) -> usize {
         self.books.iter().filter(|entry| entry.is_pinned()).count()
@@ -180,11 +185,7 @@ impl Summary {
         });
         let mut seen = HashSet::new();
         books.retain(|entry| seen.insert(entry.book.id.clone()));
-        let resume = books
-            .iter()
-            .filter(|entry| entry.can_resume())
-            .max_by(|a, b| (a.status.last_opened, &a.book.id).cmp(&(b.status.last_opened, &b.book.id)))
-            .map(|entry| entry.book.id.clone());
+        let resume = resume_of(&books).map(|entry| entry.book.id.clone());
         let is_resume = |entry: &Entry| Some(&entry.book.id) == resume.as_ref();
         let (mut books, mut rest): (Vec<_>, Vec<_>) =
             books.into_iter().partition(|entry| entry.can_recent() || is_resume(entry));
