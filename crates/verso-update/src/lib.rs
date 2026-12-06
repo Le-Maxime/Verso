@@ -21,7 +21,7 @@ pub use manifest::{
     MAX_NOTES, MAX_SIGNATURE_BYTES, MODE_EXEC, MODE_FILE, Manifest, component_hash, is_safe_path, sha256_hex,
 };
 pub use sign::{
-    catalog_keys, catalog_trusted_comment, release_key_names, release_keys, trusted_comment, verify_catalog,
+    Platform, catalog_keys, catalog_trusted_comment, release_key_names, release_keys, trusted_comment, verify_catalog,
     verify_manifest,
 };
 pub use version::{ParseVersionError, Version};

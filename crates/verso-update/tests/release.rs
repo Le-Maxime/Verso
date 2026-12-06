@@ -8,7 +8,7 @@ use std::{
 };
 use tempfile::TempDir;
 use verso_update::{
-    INSTALLED_PATH, Installed, MODE_EXEC, MODE_FILE, Manifest,
+    INSTALLED_PATH, Installed, MODE_EXEC, MODE_FILE, Manifest, Platform,
     release::{self, ComponentSpec, PackOptions, ZipLayout},
 };
 
@@ -468,7 +468,7 @@ fn verify_release_checks_signature_then_archives() {
     let dir = tmp.path();
     let copy = |name: &str| fs::copy(Path::new("testdata").join(name), dir.join(name)).unwrap();
     let key = include_str!("../testdata/test.pub");
-    let err_of = |keys: &[&str]| format!("{:#}", release::verify_release(dir, keys).unwrap_err());
+    let err_of = |keys: &[&str]| format!("{:#}", release::verify_release(dir, keys, Platform::Kindle).unwrap_err());
 
     copy("latest.json");
     assert!(err_of(&[key]).contains("not signed yet"));
@@ -479,7 +479,7 @@ fn verify_release_checks_signature_then_archives() {
     // Extra artifacts like the zip and .kpkg alongside the signed manifest
     // must not break release verification.
     fs::write(dir.join("verso-0.3.0.kpkg"), b"kpkg").unwrap();
-    let m = release::verify_release(dir, &[key]).unwrap();
+    let m = release::verify_release(dir, &[key], Platform::Kindle).unwrap();
     assert_eq!(m.version.to_string(), "0.3.0");
 
     assert!(err_of(&[include_str!("../testdata/other.pub")]).contains("unknown key"));

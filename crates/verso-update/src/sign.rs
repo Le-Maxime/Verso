@@ -26,19 +26,32 @@ pub fn catalog_keys() -> Vec<&'static str> {
     CATALOG_KEYS.iter().map(|(_, key)| *key).collect()
 }
 
+/// The device a release is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Platform {
+    Kindle,
+    Kobo,
+}
+
 /// The trusted comment a release's signature must carry. It is covered by the
-/// signature, so an old manifest can't be presented as a newer release.
-pub fn trusted_comment(version: &Version) -> String {
-    format!("verso {version}")
+/// signature, so an old manifest can't be presented as a newer release, nor
+/// one platform's manifest as the other's.
+pub fn trusted_comment(version: &Version, platform: Platform) -> String {
+    match platform {
+        // Exactly what every Kindle release so far carries: installed Kindles
+        // check for it.
+        Platform::Kindle => format!("verso {version}"),
+        Platform::Kobo => format!("verso {version} kobo"),
+    }
 }
 
 /// Checks `signature` (the text of `latest.json.minisig`) over the raw
 /// manifest bytes with `keys` (`.pub` file contents or bare base64 keys), and
-/// only then parses and validates the manifest.
-pub fn verify_manifest(manifest: &[u8], signature: &str, keys: &[&str]) -> Result<Manifest, Error> {
+/// only then parses and validates the manifest, which must be `platform`'s.
+pub fn verify_manifest(manifest: &[u8], signature: &str, keys: &[&str], platform: Platform) -> Result<Manifest, Error> {
     let signature = check_signature(manifest, signature, keys)?;
     let parsed = Manifest::parse(manifest)?;
-    let expected = trusted_comment(&parsed.version);
+    let expected = trusted_comment(&parsed.version, platform);
     if signature.trusted_comment() != expected {
         return Err(Error::TrustedComment { expected, found: signature.trusted_comment().to_string() });
     }

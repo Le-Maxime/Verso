@@ -2,7 +2,8 @@
 # Signs a packaged release's latest.json with minisign, then checks the
 # signature and every archive with the release keys built into Verso
 # (crates/verso-update/keys/). A Kobo release in its kobo/ folder
-# (scripts/package.sh --kobo) is signed with it, under one password prompt.
+# (scripts/package.sh --kobo) is signed with it, under one password prompt,
+# with its own trusted comment.
 #
 #   scripts/sign-release.sh            the version in Cargo.toml
 #   scripts/sign-release.sh 0.3.0      another packaged version
@@ -30,18 +31,40 @@ fi
 
 cargo build --release --locked --quiet -p verso-update --bin verso-release
 TOOL=target/release/verso-release
-# The signed comment names the version, so the manifest can't be relabelled.
-# Both platforms' manifests carry the same version, so one comment signs both.
-COMMENT="$("$TOOL" trusted-comment --manifest "$OUT/latest.json")"
-MANIFESTS=()
+# The signed comment names the version and the platform, so a manifest can't
+# be relabelled as another release or served to the other platform.
+KINDLE_COMMENT="$("$TOOL" trusted-comment --manifest "$OUT/latest.json")"
 for d in "${DIRS[@]}"; do
-    [ "$("$TOOL" trusted-comment --manifest "$d/latest.json")" = "$COMMENT" ] ||
+    # Compared as Kindle comments, which name only the version.
+    [ "$("$TOOL" trusted-comment --manifest "$d/latest.json")" = "$KINDLE_COMMENT" ] ||
         die "$d/latest.json is for another version than $OUT/latest.json; package both again"
     rm -f "$d/latest.json.minisig"
-    MANIFESTS+=("$d/latest.json")
 done
-# Each file gets its own <file>.minisig.
-minisign -S -s "$KEY" -t "$COMMENT" -m "${MANIFESTS[@]}"
+# One comment per minisign call, so a call per manifest. minisign reads the
+# password from stdin when it isn't a terminal, so an encrypted key (its KDF
+# is "Sc") is asked for once and given to each call.
+PASSWORD=""
+ENCRYPTED=0
+if [ "$(sed -n 2p "$KEY" | base64 -d 2>/dev/null | head -c 4 | tail -c 2 | tr -cd A-Za-z)" = Sc ]; then
+    ENCRYPTED=1
+    read -rsp "Password for $KEY: " PASSWORD </dev/tty
+    echo >&2
+fi
 for d in "${DIRS[@]}"; do
-    "$TOOL" verify --release "$d"
+    platform=()
+    [ "$d" = "$OUT/kobo" ] && platform=(--kobo)
+    comment="$("$TOOL" trusted-comment --manifest "$d/latest.json" "${platform[@]}")"
+    if [ "$ENCRYPTED" = 1 ]; then
+        # Its own "Password:" prompt is noise here; its errors are shown.
+        if ! err="$(printf '%s\n' "$PASSWORD" | minisign -S -s "$KEY" -t "$comment" -m "$d/latest.json" 2>&1 >/dev/null)"; then
+            die "minisign failed for $d/latest.json: $err"
+        fi
+    else
+        minisign -S -s "$KEY" -t "$comment" -m "$d/latest.json"
+    fi
+done
+for d in "${DIRS[@]}"; do
+    platform=()
+    [ "$d" = "$OUT/kobo" ] && platform=(--kobo)
+    "$TOOL" verify --release "$d" "${platform[@]}"
 done

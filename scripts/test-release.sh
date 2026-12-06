@@ -4,7 +4,8 @@
 # only with --prerelease, and --prerelease only a pre-release version. Then
 # checks scripts/release-assets.sh: a Kindle and a Kobo release share one flat
 # asset list with the Kindle's names unchanged, and split restores the
-# package layout the update mirror serves.
+# package layout the update mirror serves. Last, verso-release's trusted
+# comments: the Kobo's names the platform, so a Kindle manifest fails its check.
 #
 #   scripts/test-release.sh
 set -uo pipefail
@@ -73,4 +74,19 @@ check "the release text has a Kobo line with a Kobo release" \
     sh -c '"$1" body "$2" "$3" | grep -qx "Kobo (.*): verso-0.3.0-kobo.zip"' - "$ASSETS" "$P/latest.json" "$P"
 rm -r "$P/kobo"
 check "and none without" sh -c '! "$1" body "$2" "$3" | grep -q Kobo' - "$ASSETS" "$P/latest.json" "$P"
+
+# The test fixture: a 0.3.0 release signed for the Kindle with test.pub.
+(cd "$ROOT" && cargo build --locked --quiet -p verso-update --bin verso-release) || { echo "FAIL build verso-release"; exit 1; }
+TOOL="$ROOT/target/debug/verso-release"
+FIX="$ROOT/crates/verso-update/testdata"
+check "the Kindle's trusted comment names the version" \
+    test "$("$TOOL" trusted-comment --manifest "$FIX/latest.json")" = "verso 0.3.0"
+check "the Kobo's names the platform too" \
+    test "$("$TOOL" trusted-comment --manifest "$FIX/latest.json" --kobo)" = "verso 0.3.0 kobo"
+mkdir -p "$W/signed"
+cp "$FIX"/latest.json "$FIX"/latest.json.minisig "$FIX"/*-0.3.0.tar.gz "$W/signed/"
+check "a Kindle release verifies as one" \
+    sh -c '"$1" verify --release "$2" --key "$3" >/dev/null' - "$TOOL" "$W/signed" "$FIX/test.pub"
+check "and not as a Kobo release" \
+    sh -c '"$1" verify --release "$2" --kobo --key "$3" 2>&1 | grep -q "verso 0.3.0 kobo"' - "$TOOL" "$W/signed" "$FIX/test.pub"
 exit "$FAILED"

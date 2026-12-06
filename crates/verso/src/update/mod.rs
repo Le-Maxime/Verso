@@ -70,6 +70,9 @@ fn manifest_url(configured: Option<&str>, kobo: bool) -> String {
         None => format!("{RELEASES_URL}{}", manifest_path(kobo)),
     }
 }
+/// Whose releases this build takes: the manifest's signature must name it.
+const PLATFORM: verso_update::Platform =
+    if cfg!(feature = "kobo") { verso_update::Platform::Kobo } else { verso_update::Platform::Kindle };
 /// A check is two small files; give up rather than keep a thread waiting.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);

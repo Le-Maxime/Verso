@@ -3,7 +3,7 @@
 //! Used by `verso-release` (scripts/package.sh and scripts/deploy.sh).
 use crate::{
     Archive, Component, FORMAT, FileEntry, INSTALLED_PATH, Installed, InstalledComponent, MODE_EXEC, MODE_FILE,
-    Manifest, Version, component_hash, is_safe_path, sha256_hex, verify_manifest,
+    Manifest, Platform, Version, component_hash, is_safe_path, sha256_hex, verify_manifest,
 };
 use anyhow::{Context, Result, bail, ensure};
 use flate2::{Compression, GzBuilder, read::GzDecoder};
@@ -469,14 +469,14 @@ fn append_tar_dir<W: Write>(tar: &mut tar::Builder<W>, path: &str) -> Result<()>
     Ok(())
 }
 
-/// Checks a release folder before publishing: the signature with `keys`, then
-/// every archive's size and hash, and that each archive holds exactly the
-/// component's files with the listed hashes and modes.
-pub fn verify_release(dir: &Path, keys: &[&str]) -> Result<Manifest> {
+/// Checks `platform`'s release folder before publishing: the signature with
+/// `keys`, then every archive's size and hash, and that each archive holds
+/// exactly the component's files with the listed hashes and modes.
+pub fn verify_release(dir: &Path, keys: &[&str], platform: Platform) -> Result<Manifest> {
     let manifest_bytes = fs::read(dir.join("latest.json"))?;
     let signature =
         fs::read_to_string(dir.join("latest.json.minisig")).context("reading latest.json.minisig (not signed yet?)")?;
-    let manifest = verify_manifest(&manifest_bytes, &signature, keys)?;
+    let manifest = verify_manifest(&manifest_bytes, &signature, keys, platform)?;
     for c in &manifest.components {
         let bytes = fs::read(dir.join(&c.archive.url)).with_context(|| format!("reading {}", c.archive.url))?;
         ensure!(bytes.len() as u64 == c.archive.size, "{}: size differs from the manifest", c.archive.url);

@@ -1,6 +1,11 @@
 //! Signature checks against fixtures signed with the minisign tool (see
 //! testdata/README.md).
-use verso_update::{Error, verify_catalog, verify_manifest};
+use verso_update::{Error, Platform, Version, trusted_comment, verify_catalog};
+
+/// The Kindle's check, as most tests here use it.
+fn verify_manifest(manifest: &[u8], signature: &str, keys: &[&str]) -> Result<verso_update::Manifest, Error> {
+    verso_update::verify_manifest(manifest, signature, keys, Platform::Kindle)
+}
 
 const MANIFEST: &[u8] = include_bytes!("../testdata/latest.json");
 const SIG: &str = include_str!("../testdata/latest.json.minisig");
@@ -72,6 +77,19 @@ fn trusted_comment_must_name_the_version() {
     assert_eq!(
         verify_manifest(MANIFEST, SIG_COMMENT, &[TEST_KEY]),
         Err(Error::TrustedComment { expected: "verso 0.3.0".into(), found: "verso 0.2.0".into() })
+    );
+}
+
+#[test]
+fn trusted_comment_names_the_platform() {
+    // The Kindle's stays as every release so far signed it.
+    let v: Version = "0.3.0".parse().unwrap();
+    assert_eq!(trusted_comment(&v, Platform::Kindle), "verso 0.3.0");
+    assert_eq!(trusted_comment(&v, Platform::Kobo), "verso 0.3.0 kobo");
+    // So a Kindle manifest served at kobo/ is refused by a Kobo.
+    assert_eq!(
+        verso_update::verify_manifest(MANIFEST, SIG, &[TEST_KEY], Platform::Kobo),
+        Err(Error::TrustedComment { expected: "verso 0.3.0 kobo".into(), found: "verso 0.3.0".into() })
     );
 }
 

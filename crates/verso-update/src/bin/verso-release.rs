@@ -4,8 +4,8 @@
 //! ```text
 //! verso-release pack --components dist/components.json --stage DIR --out DIR --version 0.3.0 --released 2026-12-01 --notes FILE [--kpm DIR | --kobo [--root-file FILE]...]
 //! verso-release installed --components dist/components.json --stage DIR --version 0.3.0 [--dev] --out FILE
-//! verso-release trusted-comment --manifest latest.json
-//! verso-release verify --release DIR [--key FILE]...
+//! verso-release trusted-comment --manifest latest.json [--kobo]
+//! verso-release verify --release DIR [--kobo] [--key FILE]...
 //! verso-release catalog --entries DIR --generated 2026-12-01 --out FILE
 //! verso-release trusted-comment --catalog catalog.json
 //! verso-release verify-catalog --catalog FILE --archives DIR [--key FILE]...
@@ -17,7 +17,8 @@
 //! `installed.json` for the staged files and prints `id hash` lines.
 //! `trusted-comment` prints what the signature must carry. `verify` checks a
 //! signed release folder with the keys built into this binary, or with `--key`
-//! files.
+//! files. Both take `--kobo` for a Kobo release, whose signature names the
+//! platform.
 //!
 //! `catalog` gathers the `<id>.json` entries `vdict-build` wrote into the
 //! dictionary catalog, and `verify-catalog` checks a signed catalog
@@ -30,7 +31,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use verso_update::{
-    CATALOG_FORMAT, Catalog, MAX_CATALOG_BYTES, Manifest, Pack, Version, catalog_keys, catalog_trusted_comment,
+    CATALOG_FORMAT, Catalog, MAX_CATALOG_BYTES, Manifest, Pack, Platform, Version, catalog_keys,
+    catalog_trusted_comment,
     release::{self, PackOptions, ZipLayout},
     release_key_names, release_keys, trusted_comment, verify_catalog,
 };
@@ -38,8 +40,8 @@ use verso_update::{
 const USAGE: &str =
     "usage: verso-release pack --components FILE --stage DIR --out DIR --version V --released DATE --notes FILE [--kpm DIR | --kobo [--root-file FILE]...]
        verso-release installed --components FILE --stage DIR --version V [--dev] --out FILE
-       verso-release trusted-comment --manifest FILE
-       verso-release verify --release DIR [--key FILE]...
+       verso-release trusted-comment --manifest FILE [--kobo]
+       verso-release verify --release DIR [--kobo] [--key FILE]...
        verso-release catalog --entries DIR --generated DATE --out FILE
        verso-release trusted-comment --catalog FILE
        verso-release verify-catalog --catalog FILE --archives DIR [--key FILE]...";
@@ -99,6 +101,7 @@ fn run() -> Result<()> {
             other => bail!("unknown argument {other:?}\n{USAGE}"),
         }
     }
+    let platform = if args.kobo { Platform::Kobo } else { Platform::Kindle };
     let need = |v: Option<PathBuf>, name: &str| v.with_context(|| format!("{command} needs --{name}\n{USAGE}"));
     match command.as_str() {
         "pack" => {
@@ -140,7 +143,7 @@ fn run() -> Result<()> {
                 println!("{}", catalog_trusted_comment(&Catalog::parse(&fs::read(path)?)?));
             } else {
                 let manifest = Manifest::parse(&fs::read(need(args.manifest, "manifest")?)?)?;
-                println!("{}", trusted_comment(&manifest.version));
+                println!("{}", trusted_comment(&manifest.version, platform));
             }
         }
         "catalog" => {
@@ -185,7 +188,7 @@ fn run() -> Result<()> {
             } else {
                 (files.iter().map(String::as_str).collect(), "the given keys".into())
             };
-            let manifest = release::verify_release(&dir, &keys)?;
+            let manifest = release::verify_release(&dir, &keys, platform)?;
             println!(
                 "{} {}: signature and {} archives verified with {from}",
                 dir.display(),
