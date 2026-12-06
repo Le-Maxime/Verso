@@ -47,10 +47,29 @@ pub use status::file_size;
 #[cfg(test)]
 use status::offered;
 
-/// The newest release's manifest, on the R2 bucket that
+/// The newest release, on the R2 bucket that
 /// `.github/workflows/updates-mirror.yml` fills from each published GitHub
-/// Release. Archive URLs resolve against it. `VERSO_UPDATE_URL` replaces it.
-pub const DEFAULT_URL: &str = "https://updates.verso-reader.app/latest.json";
+/// Release: each platform's manifest ([`manifest_path`]) under this folder.
+/// Archive URLs resolve against the manifest. `VERSO_UPDATE_URL` replaces it.
+pub const RELEASES_URL: &str = "https://updates.verso-reader.app/";
+
+/// A platform's manifest in a release folder: the Kindle's `latest.json`
+/// at its root, the Kobo's in `kobo/` with the Kobo's archives beside it.
+/// Both list the same versions; the components differ.
+fn manifest_path(kobo: bool) -> &'static str {
+    if kobo { "kobo/latest.json" } else { "latest.json" }
+}
+
+/// The manifest address: `configured` (`VERSO_UPDATE_URL`) when it names
+/// one, the platform's manifest in it when it's a folder ending in `/`,
+/// else the platform's manifest in [`RELEASES_URL`].
+fn manifest_url(configured: Option<&str>, kobo: bool) -> String {
+    match configured.filter(|u| !u.trim().is_empty()) {
+        Some(folder) if folder.ends_with('/') => format!("{folder}{}", manifest_path(kobo)),
+        Some(url) => url.to_owned(),
+        None => format!("{RELEASES_URL}{}", manifest_path(kobo)),
+    }
+}
 /// A check is two small files; give up rather than keep a thread waiting.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -113,18 +132,13 @@ pub struct Source {
 
 impl Source {
     /// The public releases, or `VERSO_UPDATE_URL` (a manifest address, or a
-    /// folder ending in `/` that holds `latest.json`). The simulator also
-    /// trusts the public key file named by `VERSO_UPDATE_KEY`, for testing
-    /// against a local server with a throwaway key.
+    /// release folder ending in `/`, laid out like the public one). The
+    /// simulator also trusts the public key file named by `VERSO_UPDATE_KEY`,
+    /// for testing against a local server with a throwaway key.
     pub fn configured() -> Self {
-        let mut url = std::env::var("VERSO_UPDATE_URL").ok().filter(|u| !u.trim().is_empty());
-        if let Some(u) = &mut url
-            && u.ends_with('/')
-        {
-            u.push_str("latest.json");
-        }
+        let url = manifest_url(std::env::var("VERSO_UPDATE_URL").ok().as_deref(), cfg!(feature = "kobo"));
         let keys = verso_update::release_keys().into_iter().map(str::to_owned).chain(test_key()).collect();
-        Self { url: url.unwrap_or_else(|| DEFAULT_URL.to_owned()), keys }
+        Self { url, keys }
     }
 
     fn signature_url(&self) -> String {

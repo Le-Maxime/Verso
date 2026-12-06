@@ -474,11 +474,24 @@ fn one_check_at_a_time() {
 }
 
 #[test]
+fn each_platform_reads_its_own_manifest() {
+    for (configured, kindle, kobo) in [
+        (None, "https://updates.verso-reader.app/latest.json", "https://updates.verso-reader.app/kobo/latest.json"),
+        (Some("http://localhost:8000/"), "http://localhost:8000/latest.json", "http://localhost:8000/kobo/latest.json"),
+        (Some("http://localhost:8000/my.json"), "http://localhost:8000/my.json", "http://localhost:8000/my.json"),
+    ] {
+        assert_eq!(manifest_url(configured, false), kindle, "{configured:?}");
+        assert_eq!(manifest_url(configured, true), kobo, "{configured:?}");
+    }
+    assert_eq!(manifest_url(Some(" "), true), manifest_url(None, true), "a blank override is none");
+}
+
+#[test]
 fn sources_and_sizes() {
     let s = Source { url: "http://localhost:8000/latest.json".into(), keys: vec![] };
     assert!(!s.https_only());
     assert_eq!(s.signature_url(), "http://localhost:8000/latest.json.minisig");
-    assert!(Source { url: DEFAULT_URL.into(), keys: vec![] }.https_only());
+    assert!(Source { url: RELEASES_URL.into(), keys: vec![] }.https_only());
     assert_eq!(file_size(6_095_497), "6.1 MB");
     assert_eq!(file_size(94), "0.1 MB");
     assert_eq!(file_size(2_400_000_000), "2.4 GB");

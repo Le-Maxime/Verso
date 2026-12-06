@@ -78,19 +78,25 @@ pub fn paths() -> &'static DevicePaths {
 
 #[cfg(feature = "kobo")]
 fn device() -> DevicePaths {
-    kobo(Path::new("/mnt/onboard"))
+    let mut paths = kobo(Path::new("/mnt/onboard"));
+    // Unit tests built for the Kobo must not touch its real state.
+    if cfg!(test) {
+        paths.install_root = None;
+    }
+    paths
 }
 
 /// The Kobo's folders on its storage at `onboard`. Verso keeps everything in
 /// `.adds/verso`, the usual place for apps (KOReader is in `.adds/koreader`);
 /// the library is the whole storage, whose dot folders the scan skips.
+/// Components install relative to `.adds`, so `verso/` is that folder.
 #[cfg(any(feature = "kobo", test))]
 fn kobo(onboard: &Path) -> DevicePaths {
     let adds = onboard.join(".adds");
     let verso = adds.join("verso");
     DevicePaths {
         storage: Some(onboard.into()),
-        install_root: (!cfg!(test)).then(|| adds.clone()),
+        install_root: Some(adds.clone()),
         library_folders: vec![onboard.into()],
         browse_root: onboard.into(),
         browse_start: onboard.into(),
@@ -220,6 +226,7 @@ mod tests {
         }
         assert_eq!(p.font_packs.as_deref(), Some(verso.join("fonts").as_path()));
         assert_eq!(p.koreader.as_deref(), Some(Path::new("/mnt/onboard/.adds/koreader")));
-        assert_eq!(p.install_root, None, "unit tests never install");
+        assert_eq!(p.install_root.as_deref(), Some(Path::new("/mnt/onboard/.adds")));
+        assert_eq!(p.app(), verso, "components installed to verso/ are Verso's folder");
     }
 }

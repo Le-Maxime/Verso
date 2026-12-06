@@ -216,9 +216,10 @@ fn removals<'a>(
 /// The plan format the launcher reads; it refuses others.
 pub const PLAN_FORMAT: u32 = 1;
 
-/// The components whose files start Verso: the launcher, the KUAL menu
-/// and the library scriptlet. Their paths must never be empty, even for a moment.
-pub const ENTRY_COMPONENTS: [&str; 3] = ["launcher", "kual", "scriptlet"];
+/// The components whose files start Verso: the launcher, on the Kindle the
+/// KUAL menu and the library scriptlet, on the Kobo the NickelMenu entry and
+/// the KFMon config. Their paths must never be empty, even for a moment.
+pub const ENTRY_COMPONENTS: [&str; 5] = ["launcher", "kual", "scriptlet", "nickelmenu", "kfmon"];
 
 /// Writes `name` in `dir` through a synced temporary file and a rename.
 fn write_synced(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {

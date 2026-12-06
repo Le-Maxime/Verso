@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 use tempfile::TempDir;
 use verso_update::release::{self, ComponentSpec, PackOptions, ZipLayout};
-use verso_update::stage::STAGED_FILE;
+use verso_update::stage::{PLAN_FILE, STAGED_FILE};
 
 /// A packed release in a folder, as the server serves it.
 struct Release {
@@ -201,6 +201,77 @@ fn stages_every_file_and_writes_the_record_last() {
     assert!(steps.contains(&Step::Unpacking { done: 2, total: 2 }));
     // The archives came from the folder the manifest was requested from.
     assert_eq!(server.paths(), ["/rel/app-0.3.0.tar.gz", "/rel/fonts-0.3.0.tar.gz"]);
+}
+
+/// A Kobo release from `dist/kobo/components.json`, one file per component.
+fn build_kobo(version: &str) -> Release {
+    let specs_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/kobo/components.json");
+    let specs: Vec<ComponentSpec> = serde_json::from_slice(&fs::read(specs_path).unwrap()).unwrap();
+    let stage = tempfile::tempdir().unwrap();
+    for spec in &specs {
+        let name = match spec.id.as_str() {
+            "app" => "verso",
+            "launcher" => "verso.sh",
+            "nickelmenu" => "verso",
+            "kfmon" => "verso.ini",
+            _ => "file",
+        };
+        let path = stage.path().join(&spec.id).join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, format!("{} {version}", spec.id)).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = release::pack(&PackOptions {
+        specs: &specs,
+        stage: stage.path(),
+        out: dir.path(),
+        version: version.parse().unwrap(),
+        released: "2026-12-01".into(),
+        notes: String::new(),
+        kpm: None,
+        zip: ZipLayout::Kobo { root_files: &[] },
+    })
+    .unwrap();
+    Release { dir, manifest }
+}
+
+#[test]
+fn kobo_components_stage_for_the_adds_folder() {
+    let rel = build_kobo("0.3.0");
+    let server = serve(&rel, vec![]);
+    // The Kobo's install root is /mnt/onboard/.adds (platform/storage.rs).
+    let onboard = tempfile::tempdir().unwrap();
+    let root = onboard.path().join(".adds");
+    stage_all(&root, &rel, &server, PLENTY, &mut all).unwrap();
+    let dir = staged(&root);
+    assert_eq!(fs::read(dir.join("nickelmenu/verso")).unwrap(), b"nickelmenu 0.3.0");
+    assert_eq!(fs::read_dir(onboard.path()).unwrap().count(), 1, "nothing outside .adds");
+    let plan = fs::read_to_string(dir.join(PLAN_FILE)).unwrap();
+    let moves: BTreeMap<&str, &str> = plan
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            let op = f.next()?;
+            f.next()?;
+            Some((f.next()?, op))
+        })
+        .collect();
+    // The files Verso is started from are replaced in place; the rest of
+    // Verso goes to .adds/verso.
+    for (target, op) in [
+        ("verso/verso", "install"),
+        ("verso/verso.sh", "replace"),
+        ("nm/verso", "replace"),
+        ("kfmon/config/verso.ini", "replace"),
+        ("verso/bin/file", "install"),
+        ("verso/installed.json", "install"),
+    ] {
+        assert_eq!(moves.get(target), Some(&op), "{target} in {plan}");
+    }
+    let outside: Vec<_> =
+        moves.keys().filter(|t| !["verso/", "nm/", "kfmon/config/"].iter().any(|d| t.starts_with(d))).collect();
+    assert!(outside.is_empty(), "no KUAL entry or scriptlet on a Kobo: {outside:?}");
 }
 
 #[test]
