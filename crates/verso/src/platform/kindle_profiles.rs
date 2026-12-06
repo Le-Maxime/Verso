@@ -146,6 +146,7 @@ pub const PROFILES: &[Profile] = &[
     ),
     profile(&[0x1BC, 0x269, 0x26A], "Kindle Basic 2 (2016)", Light::None, Imx),
     Profile {
+        tested: true,
         cold_spots: VOYAGE_SENSORS,
         ..with_buttons(
             profile(&[0x13, 0x54, 0x2A, 0x4F, 0x52, 0x53], "Kindle Voyage (2014)", White, Imx),
@@ -267,7 +268,10 @@ mod tests {
     #[test]
     fn only_reported_models_are_tested() {
         let tested: Vec<_> = PROFILES.iter().filter(|p| p.tested).map(|p| p.model).collect();
-        assert_eq!(tested, ["Kindle Paperwhite 6 (2024)", "Kindle Colorsoft (2024)", "Kindle Scribe 2 (2024)"]);
+        assert_eq!(
+            tested,
+            ["Kindle Paperwhite 6 (2024)", "Kindle Colorsoft (2024)", "Kindle Scribe 2 (2024)", "Kindle Voyage (2014)"]
+        );
         assert!(!model(lookup(0xF9D), 0xF9D, "Scribe 2").untested);
         let pw6 = model(lookup(0xC89), 0xC89, "PaperWhite 6");
         assert!(!pw6.untested);
