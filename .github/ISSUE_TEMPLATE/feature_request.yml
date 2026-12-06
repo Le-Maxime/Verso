@@ -1,0 +1,40 @@
+name: Feature request
+description: Suggest a new feature or an improvement to Verso
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the suggestion! For crashes or something that doesn't work, use the bug report instead.
+
+  - type: textarea
+    id: request
+    attributes:
+      label: What would you like?
+      description: Describe the feature or change.
+    validations:
+      required: true
+
+  - type: textarea
+    id: use
+    attributes:
+      label: Why would it help?
+      description: How you'd use it, or what it would make easier.
+    validations:
+      required: false
+
+  - type: textarea
+    id: elsewhere
+    attributes:
+      label: How do other readers do it?
+      description: If KOReader, the Kindle's own reader or another app has this, how does it work there?
+    validations:
+      required: false
+
+  - type: input
+    id: verso_version
+    attributes:
+      label: Verso version
+      placeholder: e.g. 0.2.5
+    validations:
+      required: false
