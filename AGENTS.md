@@ -146,6 +146,10 @@ changed, and move the plan to `notes/archive/` (listed in its `README.md`).
 - **Bug fixes** get their own commit right after fixing and validating, unless
   something requested is undone or needs the user's decision: then report.
 - Keep unrelated workspace changes out of a commit.
+- **Issues.** When the work fixes a GitHub issue, end the message with
+  `Fixes #N`; use `Refs #N` if it only partly addresses it or the issue stays
+  open for more work. If you don't know the issue number, ask. Never comment
+  on, label or close issues yourself.
 - **Docs-only changes need no builds, tests or linters.** For code, validate once
   before committing and reuse passing results while the code is unchanged; a
   test run counts as a build.
