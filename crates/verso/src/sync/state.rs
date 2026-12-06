@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 pub const FILE: &str = "sync-state.json";
 /// Books whose refusal is remembered; the oldest record goes first.
 pub const MAX_REFUSED: usize = 50;
+/// A remembered record's JSON at most: an odd server answer (up to
+/// kosync's 64 KB) mustn't swell a file rewritten with every send.
+pub const MAX_REFUSED_BYTES: usize = 2048;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -61,9 +64,14 @@ impl State {
         self.keys.get(id).map(|c| c.key.clone())
     }
     /// Remembers the record that stopped a send of book `id`, unless a newer
-    /// one is remembered, dropping the oldest past [`MAX_REFUSED`].
+    /// one is remembered or it is over [`MAX_REFUSED_BYTES`], dropping the
+    /// oldest past [`MAX_REFUSED`].
     pub fn refuse(&mut self, id: &str, remote: Remote, login: &str) {
         self.forget_refused_unless(login);
+        if serde_json::to_vec(&remote).map_or(true, |json| json.len() > MAX_REFUSED_BYTES) {
+            log::info!("sync: book {id}: the server's record is too large to remember");
+            return;
+        }
         if self.refused.get(id).is_some_and(|r| r.timestamp >= remote.timestamp) {
             return;
         }
@@ -74,14 +82,16 @@ impl State {
         }
     }
     /// Forgets every refusal when they came under another login; true when
-    /// that changed something.
+    /// one was forgotten. With none, the new login is saved with the next
+    /// change, so a login change alone writes nothing.
     pub fn forget_refused_unless(&mut self, login: &str) -> bool {
         if self.refused_login == login {
             return false;
         }
         self.refused_login = login.to_owned();
+        let forgot = !self.refused.is_empty();
         self.refused.clear();
-        true
+        forgot
     }
     /// The book's key, computed when the file's stamp isn't the cached
     /// one's (a changed file gets a new key). `compute` is

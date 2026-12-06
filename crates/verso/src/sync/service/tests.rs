@@ -238,9 +238,9 @@ fn a_refused_push_is_answered_from_memory_until_dealt_with() {
     let counter = reached.clone();
     let t = setup_with(
         Some(Direction::Automatic),
-        Box::new(move |_, _| {
+        Box::new(move |trigger, _| {
             *lock(&counter) += 1;
-            Ok(None)
+            if trigger == Trigger::Sleep { Err(Offline) } else { Ok(None) }
         }),
     );
     let pull = |book: &Book| {
@@ -284,6 +284,16 @@ fn a_refused_push_is_answered_from_memory_until_dealt_with() {
     let [Reply::Pulled { remote: Some(checked), .. }] = &pull(&t.book)[..] else { panic!("checked") };
     assert_eq!(checked.timestamp, 6000);
     assert!(t.state().refused.is_empty());
+
+    // A wake whose own send (left pending by sleep) is refused offers that
+    // record at once.
+    lock(&t.config).check = Direction::Manual;
+    t.record("PHONE", 7000);
+    t.push_for("/body/p[5]", Trigger::Sleep);
+    t.service.send(Job::Pull { book: t.book.clone(), generation: 5, trigger: Trigger::Wake, battery: None });
+    t.service.wait_idle();
+    let [Reply::Pulled { remote: Some(woke), .. }] = &t.service.take_replies()[..] else { panic!("offered") };
+    assert_eq!(woke.timestamp, 7000);
 }
 
 /// An open that can't reach the server falls back to the remembered record,

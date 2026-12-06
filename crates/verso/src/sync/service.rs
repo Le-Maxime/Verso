@@ -514,11 +514,13 @@ impl Worker {
                     self.remembered(&book, generation);
                     return;
                 }
-                if !checks {
-                    self.remembered(&book, generation);
-                }
                 if sends {
                     let _ = self.flush(&config, Some(&book));
+                }
+                // After the send, so a record that stopped this wake's own
+                // send is offered now, not at the next open or wake.
+                if !checks {
+                    self.remembered(&book, generation);
                 }
             }
             Job::Push { book, local, trigger, battery } => {

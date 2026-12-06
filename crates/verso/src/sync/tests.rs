@@ -97,6 +97,9 @@ fn refused_keeps_the_newest_and_follows_the_login() {
     assert_eq!(state.refused["b1"].timestamp, 900);
     state.refuse("b2", remote(1, "PHONE", None, Some(0.1)), "you");
     assert_eq!(state.refused.keys().collect::<Vec<_>>(), ["b2"], "another login starts over");
+    let long = "/body/p".repeat(state::MAX_REFUSED_BYTES / 7);
+    state.refuse("b3", remote(2, "PHONE", Some(&long), None), "you");
+    assert!(!state.refused.contains_key("b3"), "too large to keep");
 }
 
 #[test]
