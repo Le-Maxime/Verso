@@ -74,20 +74,35 @@ fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
     assert_eq!(map.position_label(PageNumbers::Book, 2, 25).as_deref(), Some("iv"));
     assert_eq!(map.position_label(PageNumbers::Book, 7, 25).as_deref(), Some("12–13 / 340"));
     assert_eq!(alpha_end.position_label(PageNumbers::Book, 0, 10).as_deref(), Some("1"));
-    // Label cleaning: trims "Page " / "p. " prefixes and cuts labels over 12 chars with "…".
+    // Label cleaning: trims "Page " / "p. " prefixes (including newlines/tabs),
+    // collapses whitespace, drops control chars, cuts labels over 12 chars with
+    // "…", and ignores overly long numeric totals.
     let messy = PageMap {
         publisher: true,
         entries: vec![
-            PageMapEntry { label: "Page 12".into(), page: 0 },
-            PageMapEntry { label: "p. 13".into(), page: 0 },
+            PageMapEntry { label: "Page\n  12".into(), page: 0 },
+            PageMapEntry { label: "p.\t13".into(), page: 0 },
             PageMapEntry { label: "Introduction to Part One".into(), page: 2 },
-            PageMapEntry { label: "Page 340".into(), page: 5 },
+            PageMapEntry { label: "14\x00\n\t15".into(), page: 3 },
+            PageMapEntry { label: "\x01 \n".into(), page: 4 },
+            PageMapEntry { label: "Page\n340".into(), page: 5 },
         ],
     };
     assert_eq!(messy.point_label(PageNumbers::Book, 0).as_deref(), Some("12"));
     assert_eq!(messy.position_label(PageNumbers::Book, 0, 10).as_deref(), Some("12–13 / 340"));
     assert_eq!(messy.point_label(PageNumbers::Book, 2).as_deref(), Some("Introductio…"));
     assert_eq!(messy.position_label(PageNumbers::Book, 2, 10).as_deref(), Some("Introductio…"));
+    assert_eq!(messy.point_label(PageNumbers::Book, 3).as_deref(), Some("14 15"));
+    assert_eq!(messy.point_label(PageNumbers::Book, 4), None);
+    let huge_total = PageMap {
+        publisher: true,
+        entries: vec![
+            PageMapEntry { label: "1".into(), page: 0 },
+            PageMapEntry { label: "9999999999999".into(), page: 1 },
+        ],
+    };
+    assert_eq!(huge_total.total_label(), None);
+    assert_eq!(huge_total.position_label(PageNumbers::Book, 0, 5).as_deref(), Some("1"));
 }
 
 #[test]

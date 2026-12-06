@@ -340,7 +340,8 @@ impl PageMap {
     /// The last entry's label when it is a plain ASCII number (e.g. `"340"`).
     pub fn total_label(&self) -> Option<&str> {
         let last = strip_label_prefix(self.entries.last()?.label.as_str());
-        (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit())).then_some(last)
+        (!last.is_empty() && last.len() <= MAX_PAGE_LABEL_CHARS && last.bytes().all(|b| b.is_ascii_digit()))
+            .then_some(last)
     }
 
     /// First and last book-page labels visible on 0-based `screen_page`,
@@ -424,9 +425,10 @@ const MAX_PAGE_LABEL_CHARS: usize = 12;
 
 fn strip_label_prefix(raw: &str) -> &str {
     let s = raw.trim();
-    for prefix in ["page ", "p. "] {
+    for prefix in ["page", "p."] {
         if let Some(head) = s.get(..prefix.len())
             && head.eq_ignore_ascii_case(prefix)
+            && s[prefix.len()..].chars().next().is_some_and(char::is_whitespace)
         {
             return s[prefix.len()..].trim_start();
         }
@@ -435,10 +437,32 @@ fn strip_label_prefix(raw: &str) -> &str {
 }
 
 fn clean_label(raw: &str) -> String {
-    let s = strip_label_prefix(raw);
-    if s.chars().count() <= MAX_PAGE_LABEL_CHARS {
-        return s.to_owned();
+    let mut out = String::new();
+    let mut count = 0;
+    let mut in_space = false;
+    for ch in strip_label_prefix(raw).chars() {
+        if ch.is_whitespace() {
+            in_space = !out.is_empty();
+        } else if !ch.is_control() {
+            if in_space {
+                if count == MAX_PAGE_LABEL_CHARS {
+                    return truncate_label(&out);
+                }
+                out.push(' ');
+                count += 1;
+                in_space = false;
+            }
+            if count == MAX_PAGE_LABEL_CHARS {
+                return truncate_label(&out);
+            }
+            out.push(ch);
+            count += 1;
+        }
     }
+    out
+}
+
+fn truncate_label(s: &str) -> String {
     let prefix: String = s.chars().take(MAX_PAGE_LABEL_CHARS - 1).collect();
     format!("{}…", prefix.trim_end())
 }
