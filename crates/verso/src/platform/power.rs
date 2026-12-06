@@ -1,10 +1,12 @@
 //! Battery and cable state, from sysfs or powerd. lipc-wait-event emits one
 //! event name followed by optional arguments.
 //!
-//! Whether a cable leads to a computer: the supply's type when it says so
-//! (`USB_DCP` is a charger), else `com.lab126.hal usbConfigured` on firmware
-//! whose udev sends it (the host configured the USB gadget; the Oasis 3's
-//! charger and powerd both say USB on a wall charger), else powerd's `usb`.
+//! Whether a cable leads to a computer: `com.lab126.hal usbConfigured` on
+//! firmware whose udev sends it (the host configured the USB gadget; the Oasis
+//! 3's charger and powerd both say USB on a wall charger, and the Voyage's
+//! `USB_CDP` charger reads online with no cable), else the supply's type when
+//! it says so (`USB_DCP` is a charger), else powerd's `usb`. `USB_DCP` is a
+//! charger either way.
 //! On MTP firmware (PW6) `usbConfigured` comes from MTP, which needs the
 //! `volumd` our launcher stops, so it never arrives while Verso runs.
 use super::{Battery, Event};
@@ -181,7 +183,9 @@ impl Cable {
                 false
             }
             Link::Charger => false,
-            Link::Computer => true,
+            // The Voyage's max77696-charger reads USB_CDP and online=1 on battery
+            // (reported, 5.13.6), so hal decides where it can.
+            Link::Computer => self.configured.unwrap_or(true),
             Link::Unsure => match self.configured {
                 Some(configured) => configured,
                 None => *self.powerd.get_or_insert_with(|| ask().unwrap_or(true)),
@@ -424,6 +428,8 @@ mod tests {
         // The Oasis 3's wall charger: Mains, and nothing configures it.
         assert!(!cable.hal(Hal::PlugIn));
         assert!(!cable.computer(Link::Unsure, silent));
+        // The Voyage's charger reads USB_CDP and online on battery.
+        assert!(!cable.computer(Link::Computer, silent));
         // A computer configures the gadget a second or two after plug-in.
         assert!(cable.hal(Hal::Configured));
         assert!(cable.computer(Link::Unsure, silent));

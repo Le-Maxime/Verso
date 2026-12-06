@@ -210,8 +210,9 @@ rather than stopping it:
   presence; `Wireless` and `USB_WET` are ignored. `USB_DCP` (wall charger) never
   triggers the computer prompt; `Mains` may be either (on an Oasis 3 wall
   charger powerd's `usb` is true too). If `/lib/udev/bin/notifyusb` sends
-  `usbConfigured` (a host configured the gadget), only that makes `Mains` a
-  computer; on MTP firmware (PW6) it needs the stopped `volumd`, so powerd's
+  `usbConfigured` (a host configured the gadget), only that makes `Mains`,
+  `USB` or `USB_CDP` a computer (the Voyage's `USB_CDP` charger reads online
+  on battery); on MTP firmware (PW6) it needs the stopped `volumd`, so powerd's
   `usb` decides, asked after cable events and wake. Battery `status` turns
   `Charging` ~0.2 s *after* powerd's `charging` and unplugging reads `Mains`
   online for 0.1–0.2 s, so reads repeat after each cable event.
