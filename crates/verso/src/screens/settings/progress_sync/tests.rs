@@ -136,3 +136,17 @@ fn test_connection_and_sync_now_answer_on_the_page() {
     let idle = "Sends positions not sent yet and checks the open book.";
     assert_eq!(note(&page).as_deref(), Some(idle), "another login's result isn't shown");
 }
+
+/// A 401's note shows while either direction is Automatic: that one waits
+/// for a new login. With both Manual, nothing waits.
+#[test]
+fn the_stopped_note_shows_while_either_direction_is_automatic() {
+    use Direction::{Automatic as A, Manual as M};
+    let login = Config { address: "https://sync.example".into(), username: "reader".into(), ..Config::default() };
+    let status = Status { stopped: Some(login.clone()), ..Status::default() };
+    for (check, send, stopped) in [(A, M, true), (M, A, true), (M, M, false)] {
+        let sync = Config { on: true, check, send, ..login.clone() };
+        let note = status_note(Some(&status), &sync, 0);
+        assert_eq!(note.starts_with("Wrong username"), stopped, "{check:?} checking, {send:?} sending: {note}");
+    }
+}

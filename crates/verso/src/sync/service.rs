@@ -6,8 +6,9 @@
 //!   sent when a request may go out. Every send reads the server's record
 //!   first and drops the push when [`may_push`] says another device read
 //!   further since; the next open offers that position instead.
-//! - **Off** does nothing. **Manual** queues pushes but sends only on
-//!   *Sync now*. **Automatic** pulls and sends on its triggers.
+//! - **Off** does nothing. Checking and sending are each Automatic or
+//!   Manual: Manual waits for *Sync now* (pushes still queue), Automatic
+//!   pulls or sends on its triggers.
 //! - Network errors back off (1, 5, 15 min, or the server's `Retry-After`)
 //!   and keep `pending`; the thread retries a flush when the back-off ends.
 //!   A 401 stops automatic sync until the login changes. *Sync now* tries
@@ -17,7 +18,8 @@
 //!   the device): in Automatic Wi-Fi mode, opening, waking and closing hold
 //!   Wi-Fi and wait for a network, with the battery charging or at
 //!   [`download::MIN_BATTERY`]; everything else goes out only over Wi-Fi
-//!   that's already connected. A wake's pull also sends what is pending.
+//!   that's already connected. A wake's pull also sends what is pending
+//!   while sending is Automatic, whether or not it checks.
 //! - Sleep's send gets [`SLEEP_SEND`] in all, and its network errors don't
 //!   back off: sleep is turning Wi-Fi off, and the wake's pull should go.
 //! - Replies to a pull carry the reader's open generation, so the reader
@@ -52,7 +54,7 @@ const MAX_REPLIES: usize = 8;
 pub enum Trigger {
     /// A book opened.
     Open,
-    /// The Kindle woke with a book open.
+    /// The Kindle woke.
     Wake,
     /// A book closed.
     Close,
@@ -79,15 +81,17 @@ pub struct Book {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Job {
-    /// Asks for the open book's record (checking Automatic only). `generation`
+    /// Asks for the open book's record (checking Automatic only); a wake's
+    /// also sends what is pending while sending is Automatic. `generation`
     /// comes back with the reply. `battery`: the last reading, for
     /// whether Wi-Fi may be turned on.
     Pull { book: Book, generation: u64, trigger: Trigger, battery: Option<Battery> },
     /// Queues a position read here and, while sending is Automatic, sends
     /// what is pending.
     Push { book: Book, local: Local, trigger: Trigger, battery: Option<Battery> },
-    /// Sends what is pending (sending Automatic only).
-    Flush { trigger: Trigger },
+    /// Sends what is pending (sending Automatic only). `battery` as for
+    /// [`Job::Pull`].
+    Flush { trigger: Trigger, battery: Option<Battery> },
     /// Sends what is pending, then asks for the open book's record, in
     /// Manual too. `id` comes back with the answer.
     SyncNow { id: u64, open: Option<(Book, u64)> },
@@ -467,7 +471,7 @@ impl Worker {
                     Ok(message) => message,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         self.backoff.until = None;
-                        Message::Job(Job::Flush { trigger: Trigger::Retry })
+                        Message::Job(Job::Flush { trigger: Trigger::Retry, battery: None })
                     }
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 },
@@ -497,12 +501,19 @@ impl Worker {
         }
         match job {
             Job::Pull { book, generation, trigger, battery } => {
-                if !self.checks(&config) || self.backoff.blocked(Instant::now()) {
+                let checks = self.checks(&config);
+                // A wake sends what is pending under the same hold, checking
+                // or not: a sleep with Wi-Fi off left it waiting. Nothing
+                // pending holds no Wi-Fi.
+                let sends = trigger == Trigger::Wake && self.sends(&config) && !self.state.pending.is_empty();
+                if !(checks || sends) || self.backoff.blocked(Instant::now()) {
                     return;
                 }
                 let Ok(_hold) = (self.hooks.reach)(trigger, battery) else { return };
-                // A wake sends what was read since, under the same hold.
-                if self.pull(&config, &book, generation).is_ok() && trigger == Trigger::Wake && self.sends(&config) {
+                if checks && self.pull(&config, &book, generation).is_err() {
+                    return;
+                }
+                if sends {
                     let _ = self.flush(&config, Some(&book));
                 }
             }
@@ -517,11 +528,11 @@ impl Worker {
                     self.deadline = None;
                 }
             }
-            Job::Flush { trigger } => {
+            Job::Flush { trigger, battery } => {
                 if self.state.pending.is_empty() || !self.sends(&config) || self.backoff.blocked(Instant::now()) {
                     return;
                 }
-                let Ok(_hold) = (self.hooks.reach)(trigger, None) else { return };
+                let Ok(_hold) = (self.hooks.reach)(trigger, battery) else { return };
                 let _ = self.flush(&config, None);
             }
             Job::SyncNow { id, open } => {

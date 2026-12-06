@@ -59,7 +59,7 @@ pub(crate) struct Setup {
     pub data: PathBuf,
     pub book: Book,
     pub fake: Arc<Fake>,
-    config: Arc<Mutex<Config>>,
+    pub config: Arc<Mutex<Config>>,
     pub service: Arc<Service>,
 }
 
@@ -108,7 +108,7 @@ impl Setup {
     fn push(&self, position: &str) {
         self.push_for(position, Trigger::Close);
     }
-    fn push_for(&self, position: &str, trigger: Trigger) {
+    pub(crate) fn push_for(&self, position: &str, trigger: Trigger) {
         let local = Local { position: Position(position.into()), progress: 5000, at: 1 };
         self.service.send(Job::Push { book: self.book.clone(), local, trigger, battery: None });
         self.service.wait_idle();
@@ -159,25 +159,81 @@ fn our_own_record_is_overwritten_and_a_pull_carries_the_generation() {
     assert_eq!((id.as_str(), remote.device_id.as_str()), ("a", "KINDLE"));
 }
 
+/// Each direction works on its own: checking asks at open and wake, sending
+/// goes at close and wake, and Manual waits for *Sync now*.
 #[test]
-fn manual_never_sends_by_itself() {
-    let t = setup(Some(Direction::Manual));
-    t.push("/body/p[1]");
-    t.service.send(Job::Pull { book: t.book.clone(), generation: 1, trigger: Trigger::Open, battery: None });
-    t.service.send(Job::Flush { trigger: Trigger::Joined });
-    t.service.wait_idle();
-    assert!(t.fake.requests().is_empty());
-    assert!(t.service.take_replies().is_empty());
-    assert!(t.state().pending.contains_key("a"), "queued for Sync now");
-    let id = t.service.ask(Asker::Drawer, Ask::SyncNow);
-    t.service.wait_idle();
-    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]"]);
-    assert_eq!(t.service.answer(id), Some(Ok(())));
+fn each_direction_works_by_itself_and_manual_waits_for_sync_now() {
+    use Direction::{Automatic as A, Manual as M};
+    let (get, put1, put2) = ("GET a.epub", "PUT a.epub /body/p[1]", "PUT a.epub /body/p[2]");
+    // The requests each moment makes: open, close, and the wake after a
+    // sleep with Wi-Fi off.
+    let rows = [
+        (A, A, &[get][..], &[get, put1][..], &[get, get, put2][..]),
+        (A, M, &[get], &[], &[get]),
+        (M, A, &[], &[get, put1], &[get, put2]),
+        (M, M, &[], &[], &[]),
+    ];
+    for (check, send, open, close, wake) in rows {
+        let offline_sleep: Box<Reach> =
+            Box::new(|trigger, _| if trigger == Trigger::Sleep { Err(Offline) } else { Ok(None) });
+        let t = setup_with(Some(A), offline_sleep);
+        let mut config = lock(&t.config);
+        (config.check, config.send) = (check, send);
+        drop(config);
+        let mut seen = 0;
+        let mut step = |what: &str, expected: &[&str]| {
+            let requests = t.fake.requests();
+            assert_eq!(requests[seen..], *expected, "{check:?} checking, {send:?} sending: {what}");
+            seen = requests.len();
+        };
+        t.pull(Trigger::Open);
+        step("open", open);
+        t.push("/body/p[1]");
+        step("close", close);
+        t.push_for("/body/p[2]", Trigger::Sleep);
+        t.pull(Trigger::Wake);
+        step("wake", wake);
+        let pulled = t.service.take_replies().len();
+        assert_eq!(pulled, if check == A { 2 } else { 0 }, "{check:?} checking: replies");
+        let id = t.service.ask(Asker::Drawer, Ask::SyncNow);
+        t.service.wait_idle();
+        assert_eq!(t.service.answer(id), Some(Ok(())));
+        assert!(t.state().pending.is_empty(), "{check:?} checking, {send:?} sending: Sync now sends the rest");
+    }
+}
+
+/// A wake with checking Manual still sends what is pending, under the
+/// battery rule, and holds no Wi-Fi when nothing is.
+#[test]
+fn a_wake_sends_what_is_pending_under_the_battery_rule() {
+    use crate::platform::wifi::{Radio, tests::FakeRadio};
+    let (radio, keeper) = FakeRadio::auto_keeper();
+    let (wifi, link) = (keeper.clone(), radio.clone());
+    let reach =
+        Box::new(move |trigger, battery| reach(&wifi, &|| link.link(), Duration::from_secs(5), trigger, battery));
+    let t = setup_with(Some(Direction::Automatic), reach);
+    lock(&t.config).check = Direction::Manual;
+    let wake = |battery| {
+        t.service.send(Job::Pull { book: t.book.clone(), generation: 1, trigger: Trigger::Wake, battery });
+        t.service.send(Job::Flush { trigger: Trigger::Wake, battery });
+        t.service.wait_idle();
+    };
+    wake(None);
+    assert!(radio.calls().is_empty(), "nothing pending: no hold");
+    t.push_for("/body/p[1]", Trigger::Sleep);
+    assert!(t.state().pending.contains_key("a"), "sleep never turns Wi-Fi on");
+    wake(Some(Battery { percent: download::MIN_BATTERY - 1, charging: false }));
+    assert!(radio.calls().is_empty() && t.fake.requests().is_empty(), "too low to turn Wi-Fi on");
+    wake(Some(Battery { percent: download::MIN_BATTERY, charging: false }));
+    assert_eq!(radio.calls(), ["wifi true"]);
+    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]"], "sent once, without checking");
 }
 
 #[test]
 fn a_401_stops_automatic_sync_until_the_login_changes() {
     let t = setup(Some(Direction::Automatic));
+    // Sending alone is Automatic: a 401 stops it.
+    lock(&t.config).check = Direction::Manual;
     *lock(&t.fake.error) = Some(SyncError::Unauthorized);
     t.push("/body/p[1]");
     assert_eq!(t.fake.requests().len(), 1);
@@ -186,17 +242,21 @@ fn a_401_stops_automatic_sync_until_the_login_changes() {
     // Only the login lifts it: not an option or a direction.
     lock(&t.config).send_every = 15;
     t.push("/body/p[2]");
-    t.service.send(Job::Flush { trigger: Trigger::Joined });
-    t.service.send(Job::Pull { book: t.book.clone(), generation: 1, trigger: Trigger::Open, battery: None });
-    t.service.wait_idle();
+    t.service.send(Job::Flush { trigger: Trigger::Joined, battery: None });
+    t.pull(Trigger::Wake);
     assert_eq!(t.fake.requests().len(), 1, "nothing goes out with the same login");
     assert_eq!(t.state().pending.get("a").map(|l| l.position.0.as_str()), Some("/body/p[2]"), "kept to send");
-    lock(&t.config).check = Direction::Manual;
+    // Checking alone is Automatic: stopped too.
+    let mut config = lock(&t.config);
+    (config.check, config.send) = (Direction::Automatic, Direction::Manual);
+    drop(config);
     assert!(t.service.status().stopped_for(&lock(&t.config)), "a direction isn't the login");
-    lock(&t.config).check = Direction::Automatic;
+    t.pull(Trigger::Open);
+    assert_eq!(t.fake.requests().len(), 1, "checking waits too");
+    lock(&t.config).send = Direction::Automatic;
     lock(&t.config).key = "a1b2".into();
     assert!(!t.service.status().stopped_for(&lock(&t.config)), "Settings stops saying so at once");
-    t.service.send(Job::Flush { trigger: Trigger::Joined });
+    t.service.send(Job::Flush { trigger: Trigger::Joined, battery: None });
     t.service.wait_idle();
     assert_eq!(t.fake.requests()[1..], ["GET a.epub", "PUT a.epub /body/p[2]"]);
     assert_eq!(t.service.status().stopped, None);
@@ -215,7 +275,7 @@ fn test_connection_sets_and_lifts_the_stop_and_the_back_off() {
     assert!(t.service.status().stopped_for(&lock(&t.config)));
     *lock(&t.fake.error) = None;
     let accepted = t.service.ask(Asker::Settings, Ask::Check);
-    t.service.send(Job::Flush { trigger: Trigger::Joined });
+    t.service.send(Job::Flush { trigger: Trigger::Joined, battery: None });
     t.service.wait_idle();
     assert_eq!(t.fake.requests()[1..], ["check", "check", "GET a.epub", "PUT a.epub /body/p[1]"]);
     assert_eq!(t.service.status().stopped, None);
@@ -292,7 +352,7 @@ fn an_offline_read_is_pushed_on_the_next_join() {
     let hold = keeper.hold("a lookup");
     hold.wait_connected(Duration::from_secs(5)).unwrap();
     assert!(keeper.take_joined());
-    t.service.send(Job::Flush { trigger: Trigger::Joined });
+    t.service.send(Job::Flush { trigger: Trigger::Joined, battery: None });
     t.service.wait_idle();
     assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]"]);
     assert!(t.state().pending.is_empty());

@@ -1,6 +1,7 @@
-//! Progress sync's triggers in the reader. Opening the book and waking the
-//! Kindle ask the server for its position, sent with the next page shown so
-//! the battery reading in the bars is fresh. Close and sleep queue the page
+//! Progress sync's triggers in the reader. Opening the book (checking
+//! Automatic) and waking the Kindle (either direction Automatic) send a
+//! pull with the next page shown, so the battery reading in the bars is
+//! fresh; a wake's also sends what is pending. Close and sleep queue the page
 //! when it moved since the open or the last send, and while reading one is
 //! sent at most every [`PUSH_EVERY`]. Nothing here waits: `verso-sync` does
 //! the work, and its pull replies come back through the waker, dropped
@@ -126,11 +127,12 @@ impl Reader {
         self.store.sync().send(job);
     }
 
-    /// The Kindle woke: a pull goes with the next page shown, which sends
-    /// what is pending too.
+    /// The Kindle woke: a pull goes with the next page shown while either
+    /// direction is Automatic; it checks, sends what is pending, or both.
     pub(super) fn sync_on_wake(&mut self) {
         self.sync.woke = true;
-        if self.sync.book.is_some() && self.settings.progress_sync.checks_automatically() {
+        let config = &self.settings.progress_sync;
+        if self.sync.book.is_some() && (config.checks_automatically() || config.sends_automatically()) {
             self.sync.pull_due = Some(Trigger::Wake);
         }
     }

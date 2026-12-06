@@ -1182,6 +1182,15 @@ impl App {
             s.on_wake(now);
         }
         self.on_background();
+        // A sleep with Wi-Fi off can leave positions waiting. With a book open
+        // the reader's wake pull sends them; otherwise this does.
+        if let Some(services) = &self.services
+            && services.store.settings().progress_sync.sends_automatically()
+            && services.store.sync().open().is_none()
+        {
+            use crate::sync::service::{Job, Trigger};
+            services.store.sync().send(Job::Flush { trigger: Trigger::Wake, battery: self.battery });
+        }
         // Sleep turned Wi-Fi off and its holds stopped counting; a running SSH
         // server holds it again, so the Kindle can still be reached.
         if let Some(services) = &self.services {

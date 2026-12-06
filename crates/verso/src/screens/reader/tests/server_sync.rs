@@ -2,16 +2,17 @@
 //! sleep never wait on the network, and turning sync on or off in Settings
 //! reaches the open book.
 use super::*;
-use crate::sync::Direction;
 use crate::sync::service::tests::{Setup, setup_with};
-use crate::sync::service::{Offline, Reach};
+use crate::sync::service::{Offline, Reach, Trigger};
+use crate::sync::{Config, Direction};
 
-/// A reader for the setup's book, opened with `generation`, in Automatic sync.
+/// A reader for the setup's book, opened with `generation`, with the
+/// service's progress sync settings, On.
 fn sync_reader(t: &Setup, generation: u64) -> Reader {
     let (worker, _commands) = Worker::recording_stub();
     let store = Store::at(t.data.clone()).with_sync(t.service.clone());
     let mut settings = with_bars(false, false);
-    settings.progress_sync.on = true;
+    settings.progress_sync = Config { on: true, ..t.config.lock().unwrap().clone() };
     let id = t.book.id.clone();
     let mut reader = Reader::new(
         Rect::new(0, 0, 600, 800),
@@ -67,6 +68,25 @@ fn turning_sync_on_or_off_in_settings_reaches_the_open_book() {
     saved.progress_sync.on = true;
     reader.sync_settings(&saved);
     assert_eq!(t.service.open().map(|(book, generation)| (book.id, generation)), Some((t.book.id.clone(), 4)));
+}
+
+/// With checking Manual and sending Automatic, the wake sends what a
+/// sleep with Wi-Fi off left waiting.
+#[test]
+fn sending_alone_sends_on_wake() {
+    let reach: Box<Reach> = Box::new(|trigger, _| if trigger == Trigger::Sleep { Err(Offline) } else { Ok(None) });
+    let t = setup_with(Some(Direction::Automatic), reach);
+    t.config.lock().unwrap().check = Direction::Manual;
+    let mut reader = sync_reader(&t, 1);
+    present(&mut reader, 0);
+    present(&mut reader, 1);
+    reader.on_sleep();
+    t.service.wait_idle();
+    assert!(t.fake.requests().is_empty(), "nothing sent at sleep");
+    reader.sync_on_wake();
+    present(&mut reader, 1);
+    t.service.wait_idle();
+    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub page-1"]);
 }
 
 #[test]

@@ -746,7 +746,7 @@ fn run() -> Result<i32> {
                 store.updates().check_on_connect(&platform.waker());
             }
             if settings.progress_sync.on {
-                store.sync().send(sync::service::Job::Flush { trigger: sync::service::Trigger::Joined });
+                store.sync().send(sync::service::Job::Flush { trigger: sync::service::Trigger::Joined, battery: None });
             }
         }
     }
