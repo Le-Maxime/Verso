@@ -107,9 +107,10 @@ cmd_publish_local() {
     git rev-parse -q --verify "refs/tags/$tag" >/dev/null || git tag -a "$tag" -m "Verso $version"
     git push origin master
     echo "==> creating and publishing $tag from $out"
-    # The GitHub page also links the install guide; the notes file is shown on the Kindle.
+    # The GitHub page also links the install guide and adds the optional <version>.github.md
+    # (thanks to reporters); the notes file is shown on the Kindle.
     local body; body="$(mktemp)"
-    { cat "$notes"; printf '\nInstall guide: https://verso-reader.app/install\n'; } > "$body"
+    { cat "$notes"; [ ! -s "${notes%.txt}.github.md" ] || { echo; cat "${notes%.txt}.github.md"; }; printf '\nInstall guide: https://verso-reader.app/install\n'; } > "$body"
     gh release create "$tag" "$out"/* \
         --target "$(git rev-parse "$tag^{commit}")" \
         --title "Verso $version" \
