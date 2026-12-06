@@ -6,7 +6,7 @@
 //!
 //! The launch frame is also guarded: Amazon's UI can draw over it in the
 //! moments after the launcher pauses it (a settled library launch on a
-//! Scribe 2, 0.2.3). Nothing tells Verso when, so for a few seconds the
+//! Scribe 2, 0.2.3; a Voyage). Nothing tells Verso when, so for a few seconds the
 //! framebuffer is checked often and drawn again if it was overwritten.
 
 use std::time::{Duration, Instant};
@@ -17,8 +17,9 @@ use crate::platform::{TouchPhase, Update};
 /// After the frame, and past the wake cleanup's repaint.
 const CHECK_AFTER: Duration = Duration::from_secs(2);
 /// How long after the launch frame Amazon's UI may still draw over it, and
-/// how often to look.
-const GUARD_FOR: Duration = Duration::from_secs(5);
+/// how often to look. The Voyage on 5.13.6 drew over it 3-5 s after the
+/// frame, and once later than 5 s (reported, 0.2.5).
+const GUARD_FOR: Duration = Duration::from_secs(10);
 const GUARD_EVERY: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy)]
@@ -196,7 +197,7 @@ mod tests {
         // The repaint it asks for doesn't start the window over.
         watch.presented(&update, at(120));
         let looks = (101..20_000).filter(|&ms| watch.take_guard_due(at(ms)).is_some()).count();
-        assert_eq!(looks, 49, "every 0.1 s until 5 s after the frame");
+        assert_eq!(looks, 99, "every 0.1 s until 10 s after the frame");
         watch.sleep();
         watch.wake();
         watch.presented(&update, at(30_000));
