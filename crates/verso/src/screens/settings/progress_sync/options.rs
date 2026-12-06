@@ -93,14 +93,15 @@ impl Page for SyncOptionsPage {
         .note(if send_auto { SEND_EVERY_NOTE } else { SEND_MANUAL_NOTE })
         .keywords(&["sync", "send", "interval", "reading", "minutes"]);
 
+        let wifi_auto = s.wifi_auto && self.store.wifi().auto_available();
         let wifi_row = Row::choice(
             "wifi",
             "Turn Wi-Fi on to sync",
             WIFI_RULE_NAMES.to_vec(),
             Some(index(&WIFI_RULES, &sync.wifi)),
         )
-        .enabled(s.wifi_auto)
-        .note(if s.wifi_auto { WIFI_AUTO_NOTE } else { WIFI_MANUAL_NOTE })
+        .enabled(wifi_auto)
+        .note(if wifi_auto { WIFI_AUTO_NOTE } else { WIFI_MANUAL_NOTE })
         .keywords(&["sync", "wireless", "battery"]);
 
         vec![Section::new(vec![open_row, wake_row]), Section::new(vec![send_row]), Section::new(vec![wifi_row])]

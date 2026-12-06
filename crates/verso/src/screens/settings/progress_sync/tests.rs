@@ -245,6 +245,21 @@ fn sync_options_save_each_field_and_summarize() {
     tap(&mut page, &t, screen, wifi_never);
     assert_eq!(store.settings().progress_sync.wifi, WifiRule::Never);
     assert_eq!(PageId::ProgressSyncOptions.summary(&store), "Checks off · every 15 min · Wi-Fi never");
+
+    draw(&mut page, &t, screen);
+    tap(&mut page, &t, screen, open);
+    draw(&mut page, &t, screen);
+    let send_off = page.control("send_every").columns(4, 0)[0];
+    tap(&mut page, &t, screen, send_off);
+    assert_eq!(PageId::ProgressSyncOptions.summary(&store), "Open only · no reading send · Wi-Fi never");
+    for (send_every, wifi, want) in [
+        (1, WifiRule::Battery10, "Open only · every 1 min · Wi-Fi 10%+"),
+        (5, WifiRule::Battery30, "Open only · Wi-Fi 30%+"),
+        (5, WifiRule::Always, "Open only · Wi-Fi always"),
+    ] {
+        store.update_settings(|s| (s.progress_sync.send_every, s.progress_sync.wifi) = (send_every, wifi)).unwrap();
+        assert_eq!(PageId::ProgressSyncOptions.summary(&store), want);
+    }
 }
 
 /// Disabled states follow the check/send directions and Automatic Wi-Fi, each
@@ -276,12 +291,14 @@ fn sync_options_disabled_states_and_search() {
     // Tapping disabled controls leaves settings untouched.
     let open = page.control("check_on_open");
     tap(&mut page, &t, screen, open);
+    let wake = page.control("check_on_wake");
+    tap(&mut page, &t, screen, wake);
     let send_off = page.control("send_every").columns(4, 0)[0];
     tap(&mut page, &t, screen, send_off);
     let wifi_always = page.control("wifi").columns(5, 0)[4];
     tap(&mut page, &t, screen, wifi_always);
     let sync = store.settings().progress_sync;
-    assert!(sync.check_on_open && sync.send_every == 5 && sync.wifi == WifiRule::Battery20);
+    assert!(sync.check_on_open && sync.check_on_wake && sync.send_every == 5 && sync.wifi == WifiRule::Battery20);
 
     // Settings search reaches Sync options and its rows even while sync is Off.
     let idx = crate::screens::settings::search::index(&t, screen, &env(&store));

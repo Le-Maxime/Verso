@@ -544,6 +544,12 @@ fn the_battery_rule_stops_a_hold() {
             assert!(radio.calls().is_empty() && !keeper.held(), "{trigger:?} {battery:?} {rule:?}");
         }
     }
+    // Never (or below the battery rule) still uses Wi-Fi that is already connected.
+    let (radio, keeper) = FakeRadio::auto_keeper();
+    *radio.wifi.lock().unwrap() = true;
+    assert_eq!(reach(&keeper, &|| radio.link(), wait, Open, at(5, false), Never).map(|h| h.is_some()), Ok(false));
+    assert_eq!(reach(&keeper, &|| radio.link(), wait, Close, at(5, false), Battery20).map(|h| h.is_some()), Ok(false));
+    assert!(radio.calls().is_empty() && !keeper.held());
     // With Automatic Wi-Fi off, Wi-Fi is the reader's.
     let radio = FakeRadio::new(true);
     let manual = Keeper::new(radio.clone(), false);
