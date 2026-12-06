@@ -73,6 +73,8 @@ WIFI_RESTORE="${TMP}/verso-wifi-restore"
 FB_GRAYSCALE_MARKER="${TMP}/verso-fb-grayscale"
 # The framebuffer rotation Verso found when it turned it upright (display.rs).
 FB_ROTATE_MARKER="${TMP}/verso-fb-rotate"
+# Amazon's screensaver module, unloaded while Verso runs (see stop_drawing).
+SCREENSAVER_MARKER="${TMP}/verso-screensaver-unloaded"
 EXIT_INSTALL=85
 EXIT_GO_BACK=86
 EXIT_RESTART=87
@@ -368,10 +370,25 @@ stop_drawing() {
     killall -STOP awesome 2>/dev/null || true  # window manager: stops the UI drawing over us
     STATUS_STOPPED=yes
     killall -STOP JunoStatusBarDriver 2>/dev/null || true  # the clock has its own process on PW6
+    # Amazon's screensaver lives in blanket, not awesome, and repaints its
+    # sleep screen (a book cover with Display cover on) over Verso's when the
+    # Kindle hibernates, about an hour into sleep. The marker, in /tmp like
+    # the module's state, lets the next launch load it back if this one is
+    # killed.
+    case " $(lipc-get-prop com.lab126.blanket load 2>/dev/null) " in
+        *" screensaver "*)
+            : >"${SCREENSAVER_MARKER}"
+            lipc-set-prop com.lab126.blanket unload screensaver 2>>"${LOG}" || true
+            ;;
+    esac
 }
 
 # Undoes Verso's framebuffer changes and lets the Kindle UI draw again.
 resume_drawing() {
+    if [ -f "${SCREENSAVER_MARKER}" ]; then
+        lipc-set-prop com.lab126.blanket load screensaver 2>>"${LOG}" || log "couldn't load Amazon's screensaver back"
+        rm -f "${SCREENSAVER_MARKER}"
+    fi
     if [ -f "${FB_GRAYSCALE_MARKER}" ]; then
         orig_gs="$(cat "${FB_GRAYSCALE_MARKER}" 2>/dev/null)"
         rm -f "${FB_GRAYSCALE_MARKER}"

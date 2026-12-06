@@ -149,7 +149,11 @@ rather than stopping it:
 - **Sleep screen:** Verso draws its own and `awesome` stays paused: resuming it
   for Amazon's screensaver (until 0.1.0-beta.16) flashed Amazon's UI, and Home
   (`KPPMainApp`, never paused) redrew over Verso 0.3–0.5 s after the wake frame
-  **(measured)**.
+  **(measured)**. Amazon's screensaver is a module of `blanket`, its own
+  process, which repainted its sleep screen (a book cover) over Verso's at
+  hibernation (Oasis 3 report); the launcher unloads the module
+  (`com.lab126.blanket unload screensaver`) while Verso runs, with a `/tmp`
+  marker so a later launch loads it back.
 - **Passcode (measured, PW6 5.18.5):** with a device passcode, a wake sends
   `goingToPasswdDlg` and `outOfScreenSaver` only after the PIN is entered in
   Amazon's dialog, which can't show while `awesome` is paused, `pillow` is

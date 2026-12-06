@@ -569,6 +569,27 @@ absent "${R}/verso/running"
 [ "$(cat "${W}/fb")" = abcdefghijkl ] || fail "screen not restored as saved: $(cat "${W}/fb")"
 absent "${W}/tmp/verso-fb.dump"
 
+begin "Amazon's screensaver unloaded while Verso runs"
+fresh
+echo "screensaver langpicker blankwindow usb" >"${W}/prop-load"
+launch
+got="$(grep -E 'blanket|awesome' "${W}/calls" | tr '\n' '|')"
+[ "${got}" = "killall -STOP awesome|lipc-set-prop com.lab126.blanket unload screensaver|lipc-set-prop com.lab126.blanket load screensaver|killall -CONT awesome|" ] ||
+    fail "screensaver calls out of order: ${got}"
+absent "${W}/tmp/verso-screensaver-unloaded"
+# A killed launcher left it unloaded: the next one loads it back.
+: >"${W}/calls"
+echo "langpicker blankwindow usb" >"${W}/prop-load"
+: >"${W}/tmp/verso-screensaver-unloaded"
+launch
+[ "$(grep -c blanket "${W}/calls")" = 1 ] && grep -q 'blanket load screensaver' "${W}/calls" ||
+    fail "a screensaver left unloaded wasn't loaded back: $(grep blanket "${W}/calls")"
+absent "${W}/tmp/verso-screensaver-unloaded"
+# Not loaded and no marker (another hack's choice): left alone.
+: >"${W}/calls"
+launch
+! grep -q blanket "${W}/calls" || fail "touched a screensaver Verso didn't unload"
+
 begin "title bar shrunk below firmware 5.12.4"
 fresh
 mkdir -p "${R}/verso/bin"
