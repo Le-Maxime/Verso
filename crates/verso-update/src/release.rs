@@ -97,6 +97,13 @@ pub fn archive_name(id: &str, version: &Version) -> String {
     format!("{id}-{version}.tar.gz")
 }
 
+/// The archive name of a component in a Kobo release. The prefix keeps it
+/// apart from the Kindle's archive of the same component in the flat asset
+/// list of a GitHub Release (`scripts/release-assets.sh`).
+pub fn kobo_archive_name(id: &str, version: &Version) -> String {
+    format!("kobo-{}", archive_name(id, version))
+}
+
 /// The first-install zip's name.
 pub fn zip_name(version: &Version) -> String {
     format!("verso-{version}.zip")
@@ -212,7 +219,11 @@ pub fn pack(opts: &PackOptions) -> Result<Manifest> {
     for spec in opts.specs {
         let dir = opts.stage.join(&spec.id);
         let files = scan(&dir)?;
-        let archive = write_archive(&dir, &files, &opts.out.join(archive_name(&spec.id, &opts.version)))?;
+        let name = match opts.zip {
+            ZipLayout::Kindle => archive_name(&spec.id, &opts.version),
+            ZipLayout::Kobo { .. } => kobo_archive_name(&spec.id, &opts.version),
+        };
+        let archive = write_archive(&dir, &files, &opts.out.join(name))?;
         components.push(Component {
             id: spec.id.clone(),
             hash: component_hash(&spec.install, &files),

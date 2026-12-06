@@ -67,16 +67,15 @@ jobs:
       - name: Setup Kindle environment
         uses: ./.github/actions/setup-kindle
 
-      - name: Build & verify Kindle artifacts
+      - name: Build & verify Kindle and Kobo artifacts
         # More codegen units for verso cut its single-threaded optimize time
         # (about 3 min here) by more than half. The ELF guard checks the target
         # ABI, which doesn't depend on them; release.yml builds the shipped
         # binary with the real profile.
         run: |
           cargo kindle-build --locked --config 'profile.release.package.verso.codegen-units=16'
+          cargo kobo-build --locked --config 'profile.kobo.package.verso.codegen-units=16'
           scripts/build-ssh.sh
+          scripts/build-ssh.sh --kobo
           scripts/build-wordforms.sh
           scripts/test-package.sh
-
-      - name: Kobo build
-        run: cargo kobo-build --locked --config 'profile.kobo.package.verso.codegen-units=16'

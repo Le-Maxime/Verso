@@ -10,6 +10,10 @@
 # update mirror skips. Without the flag it is refused, so a beta can't become
 # every device's update by accident.
 #
+# A Kobo release in target/package/<V>/kobo/ (scripts/package.sh --kobo) is
+# signed and published with the Kindle's, under the asset names of
+# scripts/release-assets.sh; without one, only the Kindle's is published.
+#
 # Signing always stays local via scripts/sign-release.sh (~/.minisign/).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -77,11 +81,19 @@ cmd_publish() {
     echo "==> downloading draft release $tag into $out"
     rm -rf "$out" && mkdir -p "$out"
     gh release download "$tag" --dir "$out"
+    scripts/release-assets.sh split "$out"
     [ -f "$out/latest.json" ] || die "downloaded draft has no latest.json"
     echo "==> signing and verifying $version"
     scripts/sign-release.sh "$version"
-    echo "==> uploading signature and publishing $tag"
-    gh release upload "$tag" "$out/latest.json.minisig" --clobber
+    echo "==> uploading signatures and publishing $tag"
+    local sigs=("$out/latest.json.minisig") tmp
+    if [ -d "$out/kobo" ]; then
+        tmp="$(mktemp -d)"
+        cp "$out/kobo/latest.json.minisig" "$tmp/kobo-latest.json.minisig"
+        sigs+=("$tmp/kobo-latest.json.minisig")
+    fi
+    gh release upload "$tag" "${sigs[@]}" --clobber
+    [ -z "${tmp:-}" ] || rm -rf "$tmp"
     gh release edit "$tag" --draft=false "${CHANNEL[@]}"
     echo "==> published $tag: $(gh release view "$tag" --json url -q .url)"
     [ "$pre" = 1 ] || watch_mirror "$tag"
@@ -98,25 +110,30 @@ cmd_publish_local() {
     [ -f "$out/latest.json" ] || die "no $out/latest.json; run scripts/package.sh first"
     [ -s "$notes" ] || die "missing release notes: $notes"
     gh release view "$tag" >/dev/null 2>&1 && die "GitHub release $tag already exists"
-    if [ ! -f "$out/latest.json.minisig" ]; then
+    local dirs=("$out") d
+    [ ! -d "$out/kobo" ] || dirs+=("$out/kobo")
+    if [ ! -f "$out/latest.json.minisig" ] || { [ -d "$out/kobo" ] && [ ! -f "$out/kobo/latest.json.minisig" ]; }; then
         scripts/sign-release.sh "$version"
     else
         cargo build --release --locked --quiet -p verso-update --bin verso-release
-        target/release/verso-release verify --release "$out"
+        for d in "${dirs[@]}"; do target/release/verso-release verify --release "$d"; done
     fi
+    local assets; assets="$(mktemp -d)"
+    scripts/release-assets.sh flat "$out" "$assets"
     git rev-parse -q --verify "refs/tags/$tag" >/dev/null || git tag -a "$tag" -m "Verso $version"
     git push origin master
     echo "==> creating and publishing $tag from $out"
-    # The GitHub page also links the install guide and adds the optional <version>.github.md
-    # (thanks to reporters); the notes file is shown on the Kindle.
+    # The GitHub page also has the optional <version>.github.md (thanks to
+    # reporters), a Kobo line and the install guide; the notes file is shown
+    # on the device.
     local body; body="$(mktemp)"
-    { cat "$notes"; [ ! -s "${notes%.txt}.github.md" ] || { echo; cat "${notes%.txt}.github.md"; }; printf '\nInstall guide: https://verso-reader.app/install\n'; } > "$body"
-    gh release create "$tag" "$out"/* \
+    scripts/release-assets.sh body "$notes" "$out" > "$body"
+    gh release create "$tag" "$assets"/* \
         --target "$(git rev-parse "$tag^{commit}")" \
         --title "Verso $version" \
         --notes-file "$body" \
         "${CHANNEL[@]}"
-    rm -f "$body"
+    rm -rf "$body" "$assets"
     git fetch origin tag "$tag" >/dev/null 2>&1 || true
     echo "==> published $tag: $(gh release view "$tag" --json url -q .url)"
     [ "$pre" = 1 ] || watch_mirror "$tag"

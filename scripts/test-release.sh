@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Checks scripts/release.sh's channel guard with a fake gh that records its
 # calls and fails (nothing is published): a pre-release version publishes
-# only with --prerelease, and --prerelease only a pre-release version.
+# only with --prerelease, and --prerelease only a pre-release version. Then
+# checks scripts/release-assets.sh: a Kindle and a Kobo release share one flat
+# asset list with the Kindle's names unchanged, and split restores the
+# package layout the update mirror serves.
 #
 #   scripts/test-release.sh
 set -uo pipefail
@@ -40,4 +43,34 @@ expect "--prerelease refuses a release" "is not a pre-release version" no publis
 expect "--prerelease publishes a pre-release" "gh is not logged in" yes publish --prerelease 0.3.0-beta.1
 expect "publish takes a release" "gh is not logged in" yes publish-local 0.3.0
 expect "tag takes no --prerelease" "usage" no tag --prerelease
+
+ASSETS="$ROOT/scripts/release-assets.sh"
+# check NAME COMMAND...: the command succeeds.
+check() {
+    local name="$1"
+    shift
+    if "$@"; then echo "ok   $name"; else echo "FAIL $name"; FAILED=1; fi
+}
+P="$W/pkg"
+mkdir -p "$P/kobo"
+for f in latest.json latest.json.minisig app-0.3.0.tar.gz verso-0.3.0.zip verso-0.3.0.kpkg \
+    kobo/latest.json kobo/latest.json.minisig kobo/kobo-app-0.3.0.tar.gz kobo/verso-0.3.0-kobo.zip; do
+    echo "$f" >"$P/$f"
+done
+"$ASSETS" flat "$P" "$W/flat" >/dev/null 2>&1 || { echo "FAIL flat"; FAILED=1; }
+check "flat keeps the Kindle's names and renames the Kobo manifest" \
+    test "$(cd "$W/flat" && ls | tr '\n' ' ')" = "app-0.3.0.tar.gz kobo-app-0.3.0.tar.gz kobo-latest.json kobo-latest.json.minisig latest.json latest.json.minisig verso-0.3.0-kobo.zip verso-0.3.0.kpkg verso-0.3.0.zip "
+check "kobo-latest.json is the Kobo's manifest" cmp -s "$W/flat/kobo-latest.json" "$P/kobo/latest.json"
+"$ASSETS" split "$W/flat" >/dev/null 2>&1 || { echo "FAIL split"; FAILED=1; }
+check "split restores the package layout" diff -r "$P" "$W/flat"
+mkdir -p "$W/clash/kobo"
+cp "$P/latest.json" "$W/clash/"
+cp "$P/kobo/latest.json" "$P/kobo/kobo-app-0.3.0.tar.gz" "$W/clash/kobo/"
+cp "$P/app-0.3.0.tar.gz" "$W/clash/kobo/"
+check "flat refuses a Kobo file with a Kindle name" \
+    sh -c '! "$1" flat "$2" "$3" 2>/dev/null' - "$ASSETS" "$W/clash" "$W/clash-flat"
+check "the release text has a Kobo line with a Kobo release" \
+    sh -c '"$1" body "$2" "$3" | grep -qx "Kobo (.*): verso-0.3.0-kobo.zip"' - "$ASSETS" "$P/latest.json" "$P"
+rm -r "$P/kobo"
+check "and none without" sh -c '! "$1" body "$2" "$3" | grep -q Kobo' - "$ASSETS" "$P/latest.json" "$P"
 exit "$FAILED"

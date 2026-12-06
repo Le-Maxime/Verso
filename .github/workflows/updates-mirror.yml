@@ -1,10 +1,12 @@
 name: Mirror release to R2
 
 # Copies a published release's assets to the R2 bucket behind
-# updates.verso-reader.app, where Verso checks for updates. The bucket is flat,
-# like GitHub's latest/download/: archive URLs in latest.json resolve against
-# the manifest's URL. Archives go up first, then the signature, then the
-# manifest, so a manifest never names a missing file.
+# updates.verso-reader.app, where Verso checks for updates. Archive URLs in a
+# manifest resolve against the manifest's URL. The Kindle's files sit at the
+# bucket's root, like GitHub's latest/download/; the Kobo's, when the release
+# has them, under kobo/ with their package names (scripts/release-assets.sh).
+# Archives go up first, then the signatures, then the manifests, so a
+# manifest never names a missing file.
 on:
   release:
     types: [published]
@@ -44,6 +46,13 @@ jobs:
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
     steps:
+      - name: Checkout the asset layout script
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          sparse-checkout: scripts/release-assets.sh
+          sparse-checkout-cone-mode: false
+
       - name: Check the release is the latest
         run: |
           [ -n "$AWS_ACCESS_KEY_ID" ] && [ -n "$AWS_SECRET_ACCESS_KEY" ] && [ -n "$AWS_ENDPOINT_URL" ] \
@@ -69,16 +78,24 @@ jobs:
             echo "gh release download failed (attempt $attempt/5); retrying in 10s..." >&2
             sleep 10
           done
-          for f in latest.json latest.json.minisig; do
-            [ -s "assets/$f" ] || { echo "Release $TAG has no $f" >&2; exit 1; }
+          # Kobo assets move to assets/kobo/ under the names the bucket serves.
+          scripts/release-assets.sh split assets
+          dirs=assets
+          [ ! -d assets/kobo ] || dirs="assets assets/kobo"
+          for d in $dirs; do
+            for f in latest.json latest.json.minisig; do
+              [ -s "$d/$f" ] || { echo "Release $TAG has no $d/$f" >&2; exit 1; }
+            done
           done
-          ls -l assets
+          echo "DIRS=$dirs" >> "$GITHUB_ENV"
+          ls -lR assets
 
       - name: Upload archives
         run: |
-          for path in assets/*; do
-            f="${path#assets/}"
-            case "$f" in
+          for path in assets/* assets/kobo/*; do
+            [ -f "$path" ] || continue
+            f="${path#assets/}" # kobo/<name> for the Kobo's
+            case "${f#kobo/}" in
               latest.json|latest.json.minisig) continue ;;
               *.tar.gz) type=application/gzip ;;
               *.zip) type=application/zip ;;
@@ -92,21 +109,31 @@ jobs:
         # no-cache: the CDN revalidates every request, so devices see a new
         # manifest as soon as it is uploaded, never a stale one for minutes.
         run: |
-          aws s3 cp assets/latest.json.minisig "s3://$BUCKET/latest.json.minisig" --no-progress \
-            --content-type "text/plain; charset=utf-8" --cache-control "no-cache"
-          aws s3 cp assets/latest.json "s3://$BUCKET/latest.json" --no-progress \
-            --content-type "application/json" --cache-control "no-cache"
+          for d in $DIRS; do
+            p="${d#assets}"; p="${p#/}"; p="${p:+$p/}" # "" or kobo/
+            aws s3 cp "$d/latest.json.minisig" "s3://$BUCKET/${p}latest.json.minisig" --no-progress \
+              --content-type "text/plain; charset=utf-8" --cache-control "no-cache"
+            aws s3 cp "$d/latest.json" "s3://$BUCKET/${p}latest.json" --no-progress \
+              --content-type "application/json" --cache-control "no-cache"
+          done
 
       - name: Check the public files
         run: |
           # The query string skips any cached copy, so this compares what R2 holds.
-          for f in latest.json latest.json.minisig; do
-            curl -fsS --retry 3 --retry-all-errors --max-time 60 "$PUBLIC/$f?run=$GITHUB_RUN_ID" -o "public-$f"
-            cmp "assets/$f" "public-$f" || { echo "Public $f differs from the release asset" >&2; exit 1; }
+          for d in $DIRS; do
+            p="${d#assets}"; p="${p#/}"; p="${p:+$p/}"
+            for f in latest.json latest.json.minisig; do
+              curl -fsS --retry 3 --retry-all-errors --max-time 60 "$PUBLIC/$p$f?run=$GITHUB_RUN_ID" -o public-file
+              cmp "$d/$f" public-file || { echo "Public $p$f differs from the release asset" >&2; exit 1; }
+            done
           done
-          for path in assets/*; do
+          for path in assets/* assets/kobo/*; do
+            [ -f "$path" ] || continue
             f="${path#assets/}"
             size="$(curl -fsSI --retry 3 --retry-all-errors --max-time 60 "$PUBLIC/$f" | tr -d '\r' | awk 'tolower($1) == "content-length:" { print $2 }')"
             [ "$size" = "$(stat -c %s "$path")" ] || { echo "Public $f has size '$size'" >&2; exit 1; }
           done
-          echo "$PUBLIC/latest.json serves $TAG"
+          for d in $DIRS; do
+            p="${d#assets}"; p="${p#/}"
+            echo "$PUBLIC/${p:+$p/}latest.json serves $TAG"
+          done

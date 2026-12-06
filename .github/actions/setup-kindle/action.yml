@@ -137,23 +137,27 @@ runs:
         } | sha256sum | cut -d' ' -f1)"
         echo "key=$KEY" >> "$GITHUB_OUTPUT"
 
-    - name: Cache Kindle SSH binaries
+    - name: Cache Kindle and Kobo SSH binaries
       if: inputs.save-caches == 'true'
       uses: actions/cache@v6
       with:
         path: |
           target/kindle-ssh/bin
           target/kindle-ssh/.stamp
-        key: kindle-ssh-${{ steps.ssh-key.outputs.key }}
+          target/kobo-ssh/bin
+          target/kobo-ssh/.stamp
+        key: kindle-kobo-ssh-${{ steps.ssh-key.outputs.key }}
 
-    - name: Restore Kindle SSH binaries
+    - name: Restore Kindle and Kobo SSH binaries
       if: inputs.save-caches != 'true'
       uses: actions/cache/restore@v6
       with:
         path: |
           target/kindle-ssh/bin
           target/kindle-ssh/.stamp
-        key: kindle-ssh-${{ steps.ssh-key.outputs.key }}
+          target/kobo-ssh/bin
+          target/kobo-ssh/.stamp
+        key: kindle-kobo-ssh-${{ steps.ssh-key.outputs.key }}
 
     - name: Cache Russian word-form pack
       if: inputs.save-caches == 'true'

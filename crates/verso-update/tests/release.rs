@@ -168,13 +168,13 @@ fn zip_installs_required_components() {
 }
 
 #[test]
-fn kobo_zip_installs_under_adds_with_the_icon_at_the_root() {
+fn kobo_release_names_its_archives_and_installs_under_adds() {
     let tmp = TempDir::new().unwrap();
     let out = tmp.path().join("out");
     let icon = tmp.path().join("Verso.png");
     write(&icon, b"\x89PNG", 0o600);
     let root_files = [icon];
-    release::pack(&PackOptions {
+    let manifest = release::pack(&PackOptions {
         specs: &specs(),
         stage: &stage(tmp.path()),
         out: &out,
@@ -186,6 +186,11 @@ fn kobo_zip_installs_under_adds_with_the_icon_at_the_root() {
     })
     .unwrap();
     assert!(!out.join("verso-0.3.0.zip").exists());
+    // Kobo archives are named apart from the Kindle's, which share a GitHub Release.
+    for c in &manifest.components {
+        assert_eq!(c.archive.url, format!("kobo-{}-0.3.0.tar.gz", c.id));
+        assert!(out.join(&c.archive.url).is_file(), "{}", c.archive.url);
+    }
     let mut zip = zip::ZipArchive::new(fs::File::open(out.join("verso-0.3.0-kobo.zip")).unwrap()).unwrap();
     let names: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
     assert!(names.iter().all(|n| n == "Verso.png" || n.starts_with(".adds/")), "{names:?}");

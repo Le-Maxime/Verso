@@ -13,7 +13,9 @@
 #   scripts/package.sh --out DIR         write the release to DIR
 #   scripts/package.sh --kobo            the Kobo release instead, in DIR/kobo/:
 #                                        its archives, latest.json and
-#                                        verso-<version>-kobo.zip (no KPM)
+#                                        verso-<version>-kobo.zip (no KPM);
+#                                        run it after the Kindle's, which
+#                                        replaces DIR, kobo/ included
 #
 # VERSO_RELEASED=YYYY-MM-DD sets the release date (default: today, UTC), for
 # rebuilding an earlier release byte for byte.

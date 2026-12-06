@@ -296,16 +296,20 @@ prepared copies, and the last one shown in order, in `cache/sleep/`
 ### Updates and modules (`verso-update`, `update/`)
 
 - **Hosting:** `.github/workflows/updates-mirror.yml` copies each published
-  GitHub Release to a public R2 bucket, `updates.verso-reader.app`: a flat
-  folder, archives first and `latest.json` last, so a manifest never names a
-  missing file. Manifests and catalogs are `no-cache`, archives immutable.
+  GitHub Release to a public R2 bucket, `updates.verso-reader.app`: the
+  Kindle's files at its root and the Kobo's under `kobo/`, archives first and
+  manifests last, so a manifest never names a missing file. Manifests and
+  catalogs are `no-cache`, archives immutable.
   Every build keeps the address it shipped with, so it can't move. The host isn't trusted (the manifest is signed), and the app has no
   GitHub fallback. `release.sh` publishes only plain versions as latest;
   pre-releases (`--prerelease`) never reach the mirror or devices.
 - **Kobo:** its components are in `dist/kobo/components.json`, its manifest is
   `kobo/latest.json` with its archives beside it, and its install root is
   `.adds`, so `verso/` components land in `.adds/verso`. Starting files
-  (`stage::ENTRY_COMPONENTS`) include the NickelMenu and KFMon entries.
+  (`stage::ENTRY_COMPONENTS`) include the NickelMenu and KFMon entries. Its
+  archives are `kobo-<id>-<version>.tar.gz` so both platforms share one
+  GitHub Release, where its manifest is `kobo-latest.json`
+  (`scripts/release-assets.sh` maps the two layouts).
 - **Components** are listed in `dist/components.json`. A **module** is one with
   `required: false` (data or helper files, never app features): updated only
   once installed. A release changing only absent modules is not an update.

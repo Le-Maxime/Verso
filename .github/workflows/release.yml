@@ -73,17 +73,27 @@ jobs:
         if: steps.check.outputs.skip != 'true'
         run: scripts/package.sh
 
+      # No public Kobo release before a check on a real Kobo: the repository
+      # variable RELEASE_KOBO=true turns this on.
+      - name: Package Kobo release
+        if: steps.check.outputs.skip != 'true' && vars.RELEASE_KOBO == 'true'
+        run: scripts/package.sh --kobo
+
       - name: Create or update draft GitHub Release
         if: steps.check.outputs.skip != 'true'
         env:
           VERSION: ${{ steps.verify.outputs.version }}
         run: |
-          # The GitHub page also links the install guide and adds the optional
-          # <VERSION>.github.md (thanks to reporters); the notes file itself is
-          # shown on the Kindle and fit-checked, so it stays as written.
+          # Kobo files get names apart from the Kindle's in the flat asset list.
+          PACKAGE="target/package/$VERSION"
+          OUT=release-out
+          scripts/release-assets.sh flat "$PACKAGE" "$OUT"
+          # The GitHub page also has the optional <VERSION>.github.md (thanks
+          # to reporters), a Kobo line and the install guide; the notes file
+          # itself is shown on the device and fit-checked, so it stays as
+          # written.
           NOTES="$RUNNER_TEMP/release-body.md"
-          OUT="target/package/$VERSION"
-          { cat "dist/release-notes/$VERSION.txt"; [ ! -s "dist/release-notes/$VERSION.github.md" ] || { echo; cat "dist/release-notes/$VERSION.github.md"; }; printf '\nInstall guide: https://verso-reader.app/install\n'; } > "$NOTES"
+          scripts/release-assets.sh body "dist/release-notes/$VERSION.txt" "$PACKAGE" > "$NOTES"
           if STATE="$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null)"; then
             if [ "$STATE" != "true" ]; then
               echo "Release $TAG is already published; refusing to overwrite." >&2
