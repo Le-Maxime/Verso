@@ -1,0 +1,12 @@
+Sixth patch of the Verso 0.2 closed beta, with a fix for sleep screens on Kindles that hibernate and better charger detection on the Voyage.
+
+## New
+- The Kindle Voyage is now marked as tested.
+
+## Fixed
+- Amazon's screensaver no longer repaints its own sleep screen over Verso's
+  after about an hour of sleep, when the Kindle hibernates.
+- The Voyage no longer shows the computer prompt at every launch when it is
+  not plugged into a computer.
+- Amazon's interface no longer draws over Verso's first screen on the Voyage
+  a few seconds after launch.
