@@ -51,7 +51,7 @@ use crate::store::{
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::Toast;
+use crate::ui::widgets::{BusyDots, Toast};
 use book_language::BookLanguage;
 use end::{EndEvent, EndSheet};
 use image_viewer::ImageViewer;
@@ -127,6 +127,8 @@ pub struct Reader {
     /// Grace period before painting `"Opening book…"` so cached books land
     /// straight on their first page without flashing white.
     opening_notice_at: Option<Instant>,
+    /// Delayed animated dots for `"Opening book…"` when opening takes 5+ seconds.
+    opening_dots: BusyDots,
     selection: SelectionState,
     dictionary: Option<Rc<crate::dictionary::worker::Worker>>,
     language: BookLanguage,
@@ -294,6 +296,7 @@ impl Reader {
         let dark = settings.dark_mode;
         let mut refresh = Refresh::new(settings.page_flash);
         refresh.set_dark(settings.dark_page_flash, settings.dark_chapter_flash);
+        let now = Instant::now();
         Self {
             settings_seen: store.settings_saves(),
             screen,
@@ -334,8 +337,9 @@ impl Reader {
             settings_save_pending: false,
             settings_save_at: None,
             error: None,
-            opened_at: Some(Instant::now()),
-            opening_notice_at: Some(Instant::now() + OPENING_NOTICE_DELAY),
+            opened_at: Some(now),
+            opening_notice_at: Some(now + OPENING_NOTICE_DELAY),
+            opening_dots: BusyDots::start(now),
             selection: SelectionState::default(),
             dictionary: None,
             language: BookLanguage::default(),

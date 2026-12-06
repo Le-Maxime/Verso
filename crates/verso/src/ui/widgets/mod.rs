@@ -1,5 +1,6 @@
 //! The widgets. Each is a plain struct: place it, draw it, feed it gestures.
 
+pub mod busy;
 pub mod button;
 pub mod grid;
 pub mod keyboard;
@@ -17,6 +18,7 @@ pub mod toast;
 pub mod toggle;
 pub mod top_bar;
 
+pub use busy::BusyDots;
 pub use button::{Button, ButtonKind, IconButton};
 pub use grid::{Grid, GridEvent};
 pub use list::{List, ListEvent, Row};

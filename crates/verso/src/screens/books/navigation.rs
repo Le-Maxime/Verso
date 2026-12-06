@@ -10,6 +10,7 @@ impl Books {
         self.prepare_browsing();
         self.pager.page = self.navigation.page();
         self.refresh(cx.theme);
+        self.sync_scanning_dots(cx.now);
         self.save_navigation();
         cx.refresh(self.screen, RefreshMode::Clean);
     }
@@ -23,6 +24,7 @@ impl Books {
         }
         self.home_active = true;
         self.refresh(cx.theme);
+        self.sync_scanning_dots(cx.now);
         cx.refresh(self.screen, RefreshMode::Clean);
     }
     pub(super) fn navigate(&mut self, folder: Option<PathBuf>, cx: &mut EventCx) {
@@ -38,6 +40,7 @@ impl Books {
             folder.or_else(|| self.collections.single_root(&self.roots).map(std::path::Path::to_owned));
         self.pager.page = self.navigation.page();
         self.refresh(cx.theme);
+        self.sync_scanning_dots(cx.now);
         self.save_navigation();
         self.refresh_grid(cx, old_grid);
         log::info!("collection switch {:?}: prepared in {:?}", self.navigation.folder, started.elapsed());
@@ -45,12 +48,18 @@ impl Books {
     /// Library folders or the text-file rule edited in Settings: scan again.
     /// The index that scan publishes rebuilds collections and restores
     /// navigation as usual.
+    #[cfg(test)]
     pub(super) fn apply_folder_changes(&mut self, cx: &mut EventCx) {
+        self.apply_settings_changes(cx);
+    }
+    /// Applies Settings changes and returns whether a new library scan started.
+    pub(super) fn apply_settings_changes(&mut self, cx: &mut EventCx) -> bool {
         self.drain_sort_saves();
         let saves = self.store.settings_saves();
         if saves == self.settings_seen {
-            return;
+            return false;
         }
+        let mut started_scan = false;
         self.settings_seen = saves;
         self.prelayout_due = true;
         let settings = self.store.settings();
@@ -132,12 +141,18 @@ impl Books {
             if self.library.set_roots(roots) {
                 self.scanning = true;
                 self.working = true;
+                self.library_counts_scanning = true;
+                started_scan = true;
+            } else if self.scanning || self.scanned.as_ref() != Some(&self.roots) {
+                self.library_counts_scanning = true;
             }
             if self.browsing_ready {
                 // Folders outside the new list leave Collections at once.
                 self.rebuild_collections();
                 self.navigation.folder = self.collections.restore_for(self.navigation.folder.as_deref(), &self.roots);
                 self.home.set_library_counts(self.collections.top_level_counts(&self.roots));
+            } else {
+                self.home.set_library_counts((0, 0, 0));
             }
             self.refresh(cx.theme);
             cx.redraw();
@@ -149,7 +164,11 @@ impl Books {
             log::info!("text files changed: {text_files:?}");
             self.scanning = true;
             self.working = true;
+            self.library_counts_scanning = true;
+            started_scan = true;
         }
+        self.sync_scanning_dots(cx.now);
+        started_scan
     }
     /// A published index waits for touches and overlays in `pending`. The
     /// saved index, unchanged, is only of use before browsing has read one.
@@ -191,6 +210,9 @@ impl Books {
                 self.refresh(cx.theme);
                 cx.redraw();
             }
+        }
+        if !self.scanning && self.pending_home.is_none() && self.scanned.as_ref() == Some(&self.roots) {
+            self.library_counts_scanning = false;
         }
         self.redraw_home_status(cx);
         // Retain only the newest index while Home is visible. Do not prepare it.

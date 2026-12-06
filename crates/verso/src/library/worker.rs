@@ -344,6 +344,11 @@ impl Worker {
     pub fn post_status(&self, status: Status) {
         self.state().status = Some(status);
     }
+    /// Marks `roots` as the last finished scan, as a pass does.
+    #[cfg(test)]
+    pub fn post_scanned(&self, roots: Vec<PathBuf>) {
+        self.state().scanned = Some(roots);
+    }
     /// Marks `opened.json` changed for the UI, as a rebuild does.
     #[cfg(test)]
     pub fn post_opened_changed(&self) {

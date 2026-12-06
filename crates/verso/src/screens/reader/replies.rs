@@ -233,6 +233,7 @@ impl Reader {
                     // Over a page still shown, the toast is enough: reading goes on.
                     if self.shown.is_none() {
                         self.error = Some(message.clone());
+                        self.opening_dots.stop();
                     }
                     self.report_error(message, cx);
                 }
@@ -247,6 +248,7 @@ impl Reader {
                 // A failed layout drops the resolution it would have started.
                 self.annotations.resolving = false;
                 self.opening_notice_at = None;
+                self.opening_dots.stop();
                 self.laying_out = false;
                 self.layout_at = None;
                 self.layout_landed();
@@ -315,6 +317,7 @@ impl Reader {
         }
         self.laying_out = false;
         self.opening_notice_at = None;
+        self.opening_dots.stop();
         if layout_changed {
             // The latest layout asked for, in full.
             self.trying = false;

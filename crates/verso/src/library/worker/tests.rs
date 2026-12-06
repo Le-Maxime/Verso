@@ -480,3 +480,13 @@ fn checkpoints_can_resume_and_worker_stops_without_consuming_results() -> Result
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn yield_point_cancels_in_progress_scan_when_roots_change() {
+    let worker = Worker::stub();
+    let channel = Channel { shared: worker.inner.shared.clone(), waker: Waker::new(|| {}), waited: Default::default() };
+    assert!(!channel.yield_point(), "no pending changes or root updates");
+    assert!(worker.set_roots(vec![PathBuf::from("/new-library")]));
+    assert!(channel.yield_point(), "set_roots cancels an in-progress scan at the next yield point");
+    assert!(worker.state().requested, "cancelled scan stays requested for the new roots");
+}

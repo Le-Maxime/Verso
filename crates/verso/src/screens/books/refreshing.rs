@@ -37,6 +37,7 @@ impl Books {
         if complete {
             self.navigation.folder = self.collections.restore_for(self.navigation.folder.as_deref(), &self.roots);
             self.restore_group();
+            self.home.set_library_counts(self.collections.top_level_counts(&self.roots));
         }
         self.browsing_ready = true;
     }

@@ -662,3 +662,59 @@ fn plain_page_turns_ask_for_a_swipe_in_their_direction() {
     assert_eq!(turn(&mut r, 12, false), (page, None), "a jump");
     remove_store("swipe");
 }
+
+#[test]
+fn slow_book_open_animates_dots_after_five_seconds_and_stops_on_page_or_error() {
+    use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    let theme = Theme::for_dpi(150);
+    let (mut r, _) = test_reader("opening-dots");
+    let started = r.opened_at.unwrap();
+    // First deadline is the 150 ms opening notice grace period.
+    let notice_due = r.opening_notice_at.unwrap();
+    assert_eq!(r.deadline(), Some(notice_due));
+    let tick = |r: &mut Reader, now: Instant| -> bool {
+        let mut needs_redraw = false;
+        r.on_tick(&mut EventCx {
+            theme: &theme,
+            screen: r.screen,
+            now,
+            toast: &mut None,
+            forced: &mut vec![],
+            needs_redraw: &mut needs_redraw,
+            swipe: &mut None,
+            battery: None,
+            dark: false,
+        });
+        needs_redraw
+    };
+    assert!(tick(&mut r, notice_due), "150 ms notice shows static Opening book…");
+    // Next wakeup is at 5 seconds; nothing redraws before then.
+    let anim_start = started + crate::ui::widgets::busy::ANIMATE_AFTER;
+    assert_eq!(r.deadline(), Some(anim_start));
+    assert!(!tick(&mut r, anim_start - Duration::from_millis(1)));
+
+    // At 5s and 6s, Reader redraws and hints the dot slot with RefreshMode::Fast.
+    assert!(tick(&mut r, anim_start));
+    assert_eq!(r.opening_dots.dots(), ".");
+    assert_eq!(r.deadline(), Some(anim_start + Duration::from_secs(1)));
+    let mut canvas = Canvas::new(600, 800);
+    let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
+    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+    assert_eq!(hints.len(), 1);
+    assert_eq!(hints[0].mode, RefreshMode::Fast);
+
+    assert!(tick(&mut r, anim_start + Duration::from_secs(1)));
+    assert_eq!(r.opening_dots.dots(), "..");
+
+    // Once the first page arrives, no dot timer remains.
+    test_cx(&theme, |cx| r.display(test_page(1, 0), cx));
+    assert_eq!(r.deadline(), None);
+
+    // An open error also stops the dot timer.
+    let (mut r_err, _) = test_reader("opening-dots-err");
+    test_cx(&theme, |cx| r_err.receive(Reply::Error { generation: 1, message: "broken".into() }, cx));
+    assert_eq!(r_err.deadline(), None);
+
+    remove_store("opening-dots");
+    remove_store("opening-dots-err");
+}

@@ -316,38 +316,54 @@ impl Screen for Books {
             }
         }
         if !self.is_home() && self.books.is_empty() && self.folders.is_empty() && self.tiles.is_empty() {
-            let message = if let Some(search) = &self.search {
-                if search.folded.is_empty() {
-                    "No books in this scope.".into()
-                } else {
-                    "No matching books. Try another title, author or filename.".into()
+            if self.search.is_none()
+                && self.scanning
+                && (self.in_groups() || (self.is_top_level() && !self.missing_shown()))
+            {
+                let area = Rect::new(t.margin, self.grid.rect().y, self.screen.w - 2 * t.margin, self.grid.rect().h);
+                self.scanning_dots.draw_notice(cx, "Finding books", area);
+                if !self.in_groups() && !self.roots.is_empty() {
+                    let roots = self.roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" • ");
+                    let sub_y = area.y + area.h / 2 + (t.heading.line_height() / 2.0).ceil() as i32 + t.mm(2.0);
+                    let sub_h = ((t.small.line_height() * 2.0).ceil() as i32).min((area.bottom() - sub_y).max(0));
+                    if sub_h > 0 {
+                        cx.paragraph(
+                            &roots,
+                            t.small.gray(INK2),
+                            Rect::new(area.x, sub_y, area.w, sub_h),
+                            HAlign::Center,
+                        );
+                    }
                 }
-            } else if self.in_groups() {
-                self.groups_empty_message()
-            } else if !self.is_top_level() {
-                "This folder is empty".into()
-            } else if self.missing_shown() {
-                missing_message(&self.missing_roots)
-            } else if self.scanning {
-                format!(
-                    "Finding books in {}…",
-                    self.roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" • ")
-                )
             } else {
-                format!(
-                    "No books found in {}.\nAdd books, then tap Refresh.",
-                    self.roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" • ")
-                )
-            };
-            cx.paragraph(
-                &message,
-                t.body.gray(INK2),
-                Rect::new(t.margin, self.grid.rect().y + t.mm(4.0), self.screen.w - 2 * t.margin, t.mm(24.0)),
-                HAlign::Left,
-            );
-            if self.missing_shown() {
-                self.home_view.folders.enabled = !Store::library_folders_overridden();
-                self.home_view.folders.draw(cx);
+                let message = if let Some(search) = &self.search {
+                    if search.folded.is_empty() {
+                        "No books in this scope.".into()
+                    } else {
+                        "No matching books. Try another title, author or filename.".into()
+                    }
+                } else if self.in_groups() {
+                    self.groups_empty_message()
+                } else if !self.is_top_level() {
+                    "This folder is empty".into()
+                } else if self.missing_shown() {
+                    missing_message(&self.missing_roots)
+                } else {
+                    format!(
+                        "No books found in {}.\nAdd books, then tap Refresh.",
+                        self.roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" • ")
+                    )
+                };
+                cx.paragraph(
+                    &message,
+                    t.body.gray(INK2),
+                    Rect::new(t.margin, self.grid.rect().y + t.mm(4.0), self.screen.w - 2 * t.margin, t.mm(24.0)),
+                    HAlign::Left,
+                );
+                if self.missing_shown() {
+                    self.home_view.folders.enabled = !Store::library_folders_overridden();
+                    self.home_view.folders.draw(cx);
+                }
             }
         }
         if self.is_home() {
@@ -482,7 +498,8 @@ impl Screen for Books {
         if let Some(reader) = &self.reader {
             return reader.deadline();
         }
-        [self.search.as_ref().and_then(|s| s.debounce_at), self.prelayout_at(), self.warm_at()]
+        let scanning_dots = self.showing_finding_notice().then(|| self.scanning_dots.deadline()).flatten();
+        [self.search.as_ref().and_then(|s| s.debounce_at), self.prelayout_at(), self.warm_at(), scanning_dots]
             .into_iter()
             .flatten()
             .min()
@@ -508,6 +525,14 @@ impl Screen for Books {
         }
         if self.prelayout_at().is_some_and(|at| cx.now >= at) {
             self.start_prelayout(cx);
+        }
+        if self.showing_finding_notice() {
+            self.scanning_dots.ensure_started(cx.now);
+            if self.scanning_dots.on_tick(cx.now) {
+                cx.redraw();
+            }
+        } else {
+            self.scanning_dots.stop();
         }
         Action::None
     }
@@ -554,7 +579,7 @@ impl Screen for Books {
         // announces a finished scan whose Home isn't in hand.
         let status = self.library.take_status();
         self.scanned = self.library.scanned();
-        self.apply_folder_changes(cx);
+        let started_scan = self.apply_settings_changes(cx);
         if let Some((mut home, revision)) = self.library.take_home() {
             // Reading records can change after the worker assembled this summary.
             for entry in &mut home.books {
@@ -608,10 +633,14 @@ impl Screen for Books {
         // Status only redraws when the displayed scanning label actually changes.
         if let Some(status) = status {
             let was_scanning = self.scanning;
-            // An earlier pass ending doesn't end the asked rescan.
+            // An earlier pass ending doesn't end the asked rescan or a folder/text-file change.
             let asked = self.manual_rescan.filter(|&asked| status.rescan < asked);
-            self.scanning = status.scanning || asked.is_some();
-            self.working = status.working || asked.is_some();
+            let waiting_roots = self.library_counts_scanning && self.scanned.as_ref() != Some(&self.roots);
+            self.scanning = status.scanning || asked.is_some() || started_scan || waiting_roots;
+            self.working = status.working || asked.is_some() || started_scan || waiting_roots;
+            if !self.scanning && self.pending_home.is_none() && self.scanned.as_ref() == Some(&self.roots) {
+                self.library_counts_scanning = false;
+            }
             if self.reader.is_none() && was_scanning != self.scanning && !self.is_home() && self.search.is_none() {
                 cx.redraw();
             }
@@ -645,6 +674,7 @@ impl Screen for Books {
         if let Some(snapshot) = self.library.take() {
             self.receive(snapshot, cx);
         }
+        self.sync_scanning_dots(cx.now);
         for reply in self.worker.drain() {
             match reply {
                 Reply::Fonts(fonts) => {

@@ -154,7 +154,7 @@ impl Screen for Reader {
             let r = Rect::new(t.margin, self.screen.h / 2 - t.mm(10.0), width, t.mm(20.0));
             cx.paragraph(error, t.body, r, HAlign::Center);
         } else {
-            cx.line("Opening book…", t.heading, self.screen.inset(t.margin), HAlign::Center);
+            self.opening_dots.draw_notice(cx, "Opening book", self.screen.inset(t.margin));
         }
         let matching_page = self.shown.as_ref().is_some_and(|p| p.dark == self.dark);
         if let Some(page) = &self.shown
@@ -335,11 +335,14 @@ impl Screen for Reader {
             Overlay::Layout(view) => view.deadline(),
             _ => None,
         };
+        let opening_dots =
+            (self.shown.is_none() && self.error.is_none()).then(|| self.opening_dots.deadline()).flatten();
         [
             self.layout_at,
             self.notice_at,
             step,
             self.opening_notice_at,
+            opening_dots,
             self.dictionary_prepare_at,
             self.language.detect_at,
             self.settings_save_at,
@@ -383,6 +386,13 @@ impl Screen for Reader {
             if self.shown.is_none() && self.error.is_none() {
                 cx.refresh(self.screen, RefreshMode::Ui);
             }
+        }
+        if self.shown.is_none() && self.error.is_none() {
+            if self.opening_dots.on_tick(cx.now) {
+                cx.redraw();
+            }
+        } else {
+            self.opening_dots.stop();
         }
         if self.dictionary_prepare_at.is_some_and(|t| cx.now >= t) {
             self.dictionary_prepare_at = None;

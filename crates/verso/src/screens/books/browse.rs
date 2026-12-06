@@ -233,6 +233,7 @@ impl Books {
         }
         self.pager.page = self.navigation.page();
         self.refresh(cx.theme);
+        self.sync_scanning_dots(cx.now);
         self.save_navigation();
         self.refresh_grid(cx, old_grid);
         cx.redraw();
@@ -246,6 +247,7 @@ impl Books {
         (self.navigation.group, self.navigation.series) = (group, series);
         self.pager.page = self.navigation.page();
         self.refresh(cx.theme);
+        self.sync_scanning_dots(cx.now);
         self.save_navigation();
         self.refresh_grid(cx, old_grid);
         log::info!("group switch: prepared in {:?}", started.elapsed());

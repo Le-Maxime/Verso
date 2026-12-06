@@ -75,7 +75,9 @@ impl HomeView {
 impl Books {
     /// Subtitle for Home's Library card from cached counts, without touching the index.
     pub(super) fn library_card_subtitle(&self) -> String {
-        if self.home.library_folders > 0 || self.home.library_books > 0 {
+        if self.library_counts_scanning {
+            "Scanning…".into()
+        } else if self.home.library_folders > 0 || self.home.library_books > 0 {
             smart_counts(self.home.library_folders, self.home.library_books)
         } else if self.scanning || self.home_message() == Some(HomeMessage::Finding) {
             "Scanning…".into()
@@ -108,6 +110,9 @@ impl Books {
     }
     /// The Library subtitle where the whole one doesn't fit: books only.
     pub(super) fn library_card_fallback(&self) -> String {
+        if self.library_counts_scanning {
+            return "Scanning…".into();
+        }
         match self.home.library_books {
             0 => self.library_card_subtitle(),
             books => counted(books, "book"),
@@ -459,7 +464,11 @@ impl Books {
                 }
                 HomeMessage::Finding | HomeMessage::OpenLibrary => self.home_view.prompt,
             };
-            cx.paragraph(message.text(), t.body.gray(INK2), area, HAlign::Center);
+            if message == HomeMessage::Finding {
+                self.scanning_dots.draw_notice(cx, "Finding your books", area);
+            } else {
+                cx.paragraph(message.text(), t.body.gray(INK2), area, HAlign::Center);
+            }
         }
         if self.selection.is_none() {
             if self.crash_notice.is_some() {

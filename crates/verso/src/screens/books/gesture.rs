@@ -113,6 +113,7 @@ impl Books {
             self.manual_rescan = Some(self.library.rescan());
             self.scanning = true;
             self.working = true;
+            self.library_counts_scanning = true;
             return Action::None;
         }
         if !self.is_home() && self.search.is_none() && self.selection.is_none() && self.home_action.on_gesture(g) {

@@ -500,3 +500,72 @@ fn noop_gestures_and_settled_home_status_do_not_redraw_but_presses_do() -> anyho
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn changing_library_folders_shows_scanning_on_home_library_card_until_new_scan_finishes() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("home-folder-change")?;
+    let index = store.library();
+    store.rebuild_home_summary(&index)?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books =
+        Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+    let old_roots = books.roots.clone();
+    assert!(!books.browsing_ready);
+    assert!(books.home.library_books > 0);
+    assert_ne!(books.library_card_subtitle(), "Scanning…");
+    assert_ne!(books.library_card_fallback(), "Scanning…");
+
+    // 1. Replacing the library folder before Library was opened clears stale
+    // counts and shows "Scanning…" until the new folder's pass finishes.
+    let other = root.join("other");
+    std::fs::create_dir_all(&other)?;
+    store.save_library_folders(vec![other.clone()])?;
+    with_cx(&t, screen, |cx| books.on_background(cx));
+    assert_eq!((books.home.library_folders, books.home.library_books), (0, 0));
+    assert_eq!(books.library_card_subtitle(), "Scanning…");
+    assert_eq!(books.library_card_fallback(), "Scanning…");
+
+    // An earlier pass finishing for the old roots does not clear "Scanning…".
+    books.library.post_scanned(old_roots.clone());
+    books.library.post_status(crate::library::worker::Status { scanning: false, working: false, ..Default::default() });
+    with_cx(&t, screen, |cx| books.on_background(cx));
+    assert_eq!(books.library_card_subtitle(), "Scanning…");
+    assert_eq!(books.library_card_fallback(), "Scanning…");
+
+    // Once the new folder's pass finishes, Home shows its result.
+    books.library.post_scanned(vec![other.clone()]);
+    books.library.post_status(crate::library::worker::Status { scanning: false, working: false, ..Default::default() });
+    with_cx(&t, screen, |cx| books.on_background(cx));
+    assert_eq!(books.library_card_subtitle(), "Empty");
+    assert_eq!(books.library_card_fallback(), "Empty");
+
+    // 2. With browsing_ready and existing counts > 0, adding a second folder
+    // still shows "Scanning…" on both subtitle and fallback until the pass finishes.
+    books.index = index;
+    books.roots = old_roots.clone();
+    books.scanned = Some(old_roots.clone());
+    books.browsing_ready = true;
+    books.rebuild_collections();
+    books.home.set_library_counts(books.collections.top_level_counts(&books.roots));
+    assert!(books.home.library_books > 0);
+    let added = vec![old_roots[0].clone(), other];
+    store.save_library_folders(added.clone())?;
+    with_cx(&t, screen, |cx| books.on_background(cx));
+    assert!(books.home.library_books > 0, "existing folder's books remain in collections");
+    assert_eq!(books.library_card_subtitle(), "Scanning…");
+    assert_eq!(books.library_card_fallback(), "Scanning…");
+
+    let mut updated = Summary::default();
+    updated.set_library_counts((2, 2, 9));
+    books.library.post_home(updated, 0);
+    books.library.post_scanned(added);
+    books.library.post_status(crate::library::worker::Status { scanning: false, working: false, ..Default::default() });
+    with_cx(&t, screen, |cx| books.on_background(cx));
+    assert_eq!(books.library_card_subtitle(), "2 folders · 9 books");
+    assert_eq!(books.library_card_fallback(), "9 books");
+
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

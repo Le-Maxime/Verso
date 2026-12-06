@@ -197,18 +197,24 @@ impl Channel {
     pub(super) fn stopped(&self) -> bool {
         self.lock().stop
     }
-    /// Scan reads block while a book is open; true on shutdown or queued edits.
+    /// Scan reads block while a book is open; true on shutdown, queued edits,
+    /// or changed library folders or text-file rules.
     pub(super) fn yield_point(&self) -> bool {
         let mut state = self.lock();
-        while state.paused && !state.stop && state.changes.is_empty() {
+        while state.paused
+            && !state.stop
+            && state.changes.is_empty()
+            && state.roots.is_none()
+            && state.text_files.is_none()
+        {
             state = self.wait(state);
         }
-        if !state.changes.is_empty() {
+        if !state.changes.is_empty() || state.roots.is_some() || state.text_files.is_some() {
             // A scan was interrupted before completing; run it again after the
-            // queued changes are applied.
+            // queued changes or new folder/text-file settings are applied.
             state.requested = true;
         }
-        state.stop || !state.changes.is_empty()
+        state.stop || !state.changes.is_empty() || state.roots.is_some() || state.text_files.is_some()
     }
     /// Fingerprint reads also yield while cover work is paused (Wi-Fi transfer)
     /// and never escalate a non-scanning edit into a full scan pass.

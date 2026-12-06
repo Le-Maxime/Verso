@@ -42,8 +42,8 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{
-    Button, ButtonKind, Grid, GridEvent, IconButton, Keyboard, KeyboardLayout, MenuEvent, Pager, PagerEvent, PopupMenu,
-    Segmented, Sheet, Slider, SliderEvent, TextField,
+    BusyDots, Button, ButtonKind, Grid, GridEvent, IconButton, Keyboard, KeyboardLayout, MenuEvent, Pager, PagerEvent,
+    PopupMenu, Segmented, Sheet, Slider, SliderEvent, TextField,
 };
 use crate::update::Job;
 use std::collections::{HashMap, HashSet};
@@ -273,7 +273,12 @@ pub struct Books {
     /// `opened.json` changed in the background while browsing; consumed in `apply_pending`.
     pending_opened: bool,
     scanning: bool,
+    /// Delayed animated dots for `"Finding books…"` / `"Finding your books…"`.
+    scanning_dots: BusyDots,
     working: bool,
+    /// Library folders, text-file rules, or a manual rescan invalidated Home's
+    /// cached Library card counts until the new scan finishes.
+    library_counts_scanning: bool,
     /// The folders of the last finished scan (`LibraryWorker::scanned`).
     scanned: Option<Vec<PathBuf>>,
     /// The manual rescan whose finished pass toasts, by [`library::worker::Status::rescan`].
@@ -473,7 +478,9 @@ impl Books {
             pending: None,
             pending_opened: false,
             scanning: true,
+            scanning_dots: BusyDots::default(),
             working: true,
+            library_counts_scanning: false,
             scanned: None,
             manual_rescan: None,
             wake_rescan: None,
@@ -503,6 +510,7 @@ impl Books {
         s.reload_stats_card();
         let t_ref = std::time::Instant::now();
         s.refresh(t);
+        s.sync_scanning_dots(std::time::Instant::now());
         let refresh_us = t_ref.elapsed().as_micros();
         let t_pre = std::time::Instant::now();
         if s.is_home() {
@@ -517,6 +525,28 @@ impl Books {
     }
     fn is_home(&self) -> bool {
         self.home_active && self.search.is_none()
+    }
+    /// True when the active view is displaying a `"Finding books…"` or
+    /// `"Finding your books…"` notice whose dots animate after 5 seconds.
+    pub(super) fn showing_finding_notice(&self) -> bool {
+        if self.reader.is_some() || self.search.is_some() || self.overlay.is_some() {
+            return false;
+        }
+        if self.is_home() {
+            self.home_message() == Some(HomeMessage::Finding)
+        } else if self.books.is_empty() && self.folders.is_empty() && self.tiles.is_empty() {
+            if self.in_groups() { self.scanning } else { self.is_top_level() && !self.missing_shown() && self.scanning }
+        } else {
+            false
+        }
+    }
+    /// Keeps `scanning_dots` aligned with `showing_finding_notice()`.
+    pub(super) fn sync_scanning_dots(&mut self, now: std::time::Instant) {
+        if self.showing_finding_notice() {
+            self.scanning_dots.ensure_started(now);
+        } else {
+            self.scanning_dots.stop();
+        }
     }
     /// True when Library is at its top level (either the single active root or
     /// the multi-root chooser `None`).
