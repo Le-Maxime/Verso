@@ -121,6 +121,19 @@ impl BarItem {
     }
 }
 
+/// Which page numbering the reader uses outside the page bars (Contents,
+/// Reader Menu, highlights, search results and return labels).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageNumbers {
+    #[default]
+    Screen,
+    Book,
+}
+impl PageNumbers {
+    pub const ALL: [PageNumbers; 2] = [PageNumbers::Screen, PageNumbers::Book];
+}
+
 /// A thin line across the top or bottom of the page, filled to the book
 /// percentage: on the bar's edge towards the text, or in a thin strip of its
 /// own when the bar on that side is off.

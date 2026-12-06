@@ -225,56 +225,27 @@ pub(super) fn partial_layout_checks(engine: &CreEngine, layout: &Layout) {
     }
 }
 
-/// Synthetic page map fallback for books without a page-list, and EPUB 3
-/// publisher page-list preserved without being overwritten by synthetic pages.
+/// Synthetic page map fallback for EPUB and TXT without a page-list, and the
+/// `page-list.epub` fixture's EPUB 3 publisher page-list with unnumbered front
+/// matter before the first marker.
 pub(super) fn page_map_checks(engine: &CreEngine, layout: &Layout, book: &std::path::Path) {
-    let mut doc = engine.open(book, layout, None).unwrap();
-    let synthetic = doc.page_map();
-    assert!(!synthetic.publisher, "fixture EPUB has no publisher page-list");
-    assert!(!synthetic.is_empty(), "synthetic page map is populated");
-    assert!(synthetic.entries.windows(2).all(|w| w[0].page <= w[1].page), "entries are monotonic");
-    assert!(synthetic.entries.iter().all(|e| !e.label.is_empty()));
-    drop(doc);
+    let fixtures = book.parent().unwrap();
+    for path in [book, &fixtures.join("prose.txt")] {
+        let mut doc = engine.open(path, layout, None).unwrap();
+        let synthetic = doc.page_map();
+        assert!(!synthetic.publisher, "{} has no publisher page-list", path.display());
+        assert!(!synthetic.is_empty(), "{} gets a synthetic page map", path.display());
+        assert!(synthetic.entries.windows(2).all(|w| w[0].page <= w[1].page), "entries are monotonic");
+        assert!(synthetic.entries.iter().all(|e| !e.label.is_empty()));
+    }
 
-    use std::io::Write;
-    let path = std::env::temp_dir().join(format!("verso-pagemap-cre-{}.epub", std::process::id()));
-    let mut out = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-    let opts = zip::write::SimpleFileOptions::default();
-    out.start_file(
-        "mimetype",
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
-    )
-    .unwrap();
-    out.write_all(b"application/epub+zip").unwrap();
-    out.start_file("META-INF/container.xml", opts).unwrap();
-    out.write_all(
-        br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
-    )
-    .unwrap();
-    out.start_file("content.opf", opts).unwrap();
-    out.write_all(
-        br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>PageMap Fixture</dc:title></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="ch1"/></spine></package>"#,
-    )
-    .unwrap();
-    out.start_file("nav.xhtml", opts).unwrap();
-    out.write_all(
-        br#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Nav</title></head><body><nav epub:type="toc"><ol><li><a href="ch1.xhtml">Chapter 1</a></li></ol></nav><nav epub:type="page-list"><ol><li><a href="ch1.xhtml#p1">iv</a></li><li><a href="ch1.xhtml#p2">1</a></li><li><a href="ch1.xhtml#p3">2</a></li></ol></nav></body></html>"#,
-    )
-    .unwrap();
-    out.start_file("ch1.xhtml", opts).unwrap();
-    out.write_all(
-        br#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Ch1</title></head><body><p><span id="p1"></span>Preface text here.</p><p><span id="p2"></span>First page text here.</p><p><span id="p3"></span>Second page text here.</p></body></html>"#,
-    )
-    .unwrap();
-    out.finish().unwrap();
-
-    let mut doc = engine.open(&path, layout, None).unwrap();
+    let mut doc = engine.open(&fixtures.join("page-list.epub"), layout, None).unwrap();
     let pub_map = doc.page_map();
-    assert!(pub_map.publisher, "EPUB 3 page-list must be reported as publisher-provided");
+    assert!(pub_map.publisher, "page-list.epub must be reported as publisher-provided");
     let labels: Vec<&str> = pub_map.entries.iter().map(|e| e.label.as_str()).collect();
-    assert_eq!(labels, vec!["iv", "1", "2"]);
-    drop(doc);
-    let _ = std::fs::remove_file(&path);
+    assert_eq!(labels, vec!["iv", "v", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]);
+    assert_eq!(pub_map.labels_on(0), None, "title page precedes the first marker");
+    assert!(pub_map.entries[0].page > 0, "roman front matter starts after the title page");
 }
 
 /// Book alignment keeps center/right `<p>` headers; Left and Justify

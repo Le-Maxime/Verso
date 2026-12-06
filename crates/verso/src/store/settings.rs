@@ -3,7 +3,7 @@
 use super::{DarkPictures, DarkRefresh, Orientation, TapZones, TranslateProvider, read_to_edit};
 use crate::document::{TextShaping, Typography};
 use crate::library::format::TextFiles;
-use crate::page_layout::PageLayout;
+use crate::page_layout::{BarItem, PageLayout, PageNumbers};
 use crate::screens::top_drawer::Tile;
 use crate::ui::widgets::{KeyboardLayout, fix_keyboard_layouts};
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,11 @@ pub struct Settings {
     pub typography: Typography,
     /// Margins and the reader's top and bottom bars.
     pub page_layout: PageLayout,
+    /// Which page numbering the reader uses outside the page bars. Missing in
+    /// a saved file reads as `None`, which `normalize` migrates from the bars;
+    /// read through `Settings::page_numbers()`.
+    #[serde(default)]
+    pub page_numbers: Option<PageNumbers>,
     /// The old progress-footer toggle, read once to migrate into
     /// `page_layout` and never written again.
     #[serde(rename = "footer", skip_serializing)]
@@ -141,7 +146,7 @@ pub struct Settings {
     /// Group a day's sessions by book in Reading Stats' Calendar tab.
     pub stats_group_by_book: bool,
     /// Ask before exiting (about a running SSH server when there is one);
-    /// off, exits never ask and SSH keeps running. Settings → Reading.
+    /// off, exits never ask and SSH keeps running. Settings → Advanced.
     pub confirm_exit: bool,
     /// The on-screen keyboard's layouts, which Globe cycles; English alone
     /// for everyone until chosen. Settings → Reading → Keyboard layouts.
@@ -170,6 +175,7 @@ impl Default for Settings {
         Self {
             typography: Typography::default(),
             page_layout: PageLayout::default(),
+            page_numbers: Some(PageNumbers::Screen),
             legacy_footer: None,
             library_folder: None,
             library_folders: None,
@@ -224,6 +230,10 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    /// Which page numbering the reader uses outside the page bars.
+    pub fn page_numbers(&self) -> PageNumbers {
+        self.page_numbers.unwrap_or(PageNumbers::Screen)
+    }
     /// Which `.txt` files the library lists.
     pub fn text_files(&self) -> TextFiles {
         TextFiles { show: self.text_files, min_kb: self.text_files_min_kb }
@@ -236,6 +246,19 @@ impl Settings {
     pub fn normalize(&mut self) {
         self.page_layout.migrate(self.legacy_footer.take(), self.typography.legacy_margins.take());
         self.page_layout.normalize();
+        if self.page_numbers.is_none() {
+            let shown_has = |item| {
+                [&self.page_layout.top, &self.page_layout.bottom]
+                    .into_iter()
+                    .filter(|bar| bar.on)
+                    .any(|bar| bar.slots.contains(&Some(item)))
+            };
+            self.page_numbers = Some(if shown_has(BarItem::BookPage) && !shown_has(BarItem::PageTotal) {
+                PageNumbers::Book
+            } else {
+                PageNumbers::Screen
+            });
+        }
         self.typography.normalize();
         if !FolderPreview::OFFERED.contains(&self.folder_preview) {
             self.folder_preview = FolderPreview::default();
@@ -865,6 +888,41 @@ mod tests {
         assert_eq!(serde_json::from_str::<Settings>(&json)?.text_shaping, TextShaping::FreeType);
         let full: Settings = serde_json::from_str(r#"{"text_shaping":"full"}"#)?;
         assert_eq!(full.text_shaping, TextShaping::Full);
+        Ok(())
+    }
+    #[test]
+    fn page_numbers_migrates_from_bars_and_round_trips() -> Result<()> {
+        let load = |json: &str| -> Result<Settings> {
+            let mut s: Settings = serde_json::from_str(json)?;
+            s.normalize();
+            Ok(s)
+        };
+        // Fresh default is Screen.
+        let mut fresh = Settings::default();
+        fresh.normalize();
+        assert_eq!(fresh.page_numbers(), PageNumbers::Screen);
+        // Missing field with BookPage (and no PageTotal) in a shown bar -> Book.
+        let migrated =
+            load(r#"{"page_layout":{"bottom":{"on":true,"slots":["chapter_title","book_page","percent"]}}}"#)?;
+        assert_eq!(migrated.page_numbers(), PageNumbers::Book);
+        // Both BookPage and PageTotal in shown bars -> Screen.
+        let both = load(
+            r#"{"page_layout":{"top":{"on":true,"slots":["book_page",null,null]},"bottom":{"on":true,"slots":[null,"page_total",null]}}}"#,
+        )?;
+        assert_eq!(both.page_numbers(), PageNumbers::Screen);
+        // BookPage only in a bar that is off -> Screen.
+        let hidden = load(
+            r#"{"page_layout":{"top":{"on":false,"slots":["book_page",null,null]},"bottom":{"on":true,"slots":[null,"percent",null]}}}"#,
+        )?;
+        assert_eq!(hidden.page_numbers(), PageNumbers::Screen);
+        // Explicit Screen stays Screen even with BookPage in a shown slot.
+        let explicit =
+            load(r#"{"page_numbers":"screen","page_layout":{"bottom":{"on":true,"slots":[null,"book_page",null]}}}"#)?;
+        assert_eq!(explicit.page_numbers(), PageNumbers::Screen);
+        // Round-trip.
+        let json = serde_json::to_string(&migrated)?;
+        assert!(json.contains(r#""page_numbers":"book""#), "{json}");
+        assert_eq!(load(&json)?.page_numbers(), PageNumbers::Book);
         Ok(())
     }
 }

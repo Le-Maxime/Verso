@@ -57,6 +57,37 @@ fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
     assert_eq!(alpha_end.total_label(), None);
     assert_eq!(alpha_end.format_bar(0).as_deref(), Some("1"));
     assert!(PageMap::default().is_empty());
+
+    // Unified label helpers: Screen mode, empty-map fallback, Book point/position forms.
+    assert_eq!(map.point_label(PageNumbers::Screen, 0).as_deref(), Some("1"));
+    assert_eq!(map.position_label(PageNumbers::Screen, 7, 25).as_deref(), Some("8 / 25"));
+    assert_eq!(map.position_label(PageNumbers::Screen, 0, 0), None);
+    let empty = PageMap::default();
+    assert_eq!(empty.point_label(PageNumbers::Book, 7).as_deref(), Some("8"));
+    assert_eq!(empty.position_label(PageNumbers::Book, 7, 25).as_deref(), Some("8 / 25"));
+    // Book mode: point_label uses the first label on the screen page, None before first marker.
+    assert_eq!(map.point_label(PageNumbers::Book, 0), None);
+    assert_eq!(map.point_label(PageNumbers::Book, 2).as_deref(), Some("iv"));
+    assert_eq!(map.point_label(PageNumbers::Book, 7).as_deref(), Some("12"));
+    // Book mode: position_label uses range + total, or omits non-numeric total.
+    assert_eq!(map.position_label(PageNumbers::Book, 0, 25), None);
+    assert_eq!(map.position_label(PageNumbers::Book, 2, 25).as_deref(), Some("iv"));
+    assert_eq!(map.position_label(PageNumbers::Book, 7, 25).as_deref(), Some("12–13 / 340"));
+    assert_eq!(alpha_end.position_label(PageNumbers::Book, 0, 10).as_deref(), Some("1"));
+    // Label cleaning: trims "Page " / "p. " prefixes and cuts labels over 12 chars with "…".
+    let messy = PageMap {
+        publisher: true,
+        entries: vec![
+            PageMapEntry { label: "Page 12".into(), page: 0 },
+            PageMapEntry { label: "p. 13".into(), page: 0 },
+            PageMapEntry { label: "Introduction to Part One".into(), page: 2 },
+            PageMapEntry { label: "Page 340".into(), page: 5 },
+        ],
+    };
+    assert_eq!(messy.point_label(PageNumbers::Book, 0).as_deref(), Some("12"));
+    assert_eq!(messy.position_label(PageNumbers::Book, 0, 10).as_deref(), Some("12–13 / 340"));
+    assert_eq!(messy.point_label(PageNumbers::Book, 2).as_deref(), Some("Introductio…"));
+    assert_eq!(messy.position_label(PageNumbers::Book, 2, 10).as_deref(), Some("Introductio…"));
 }
 
 #[test]

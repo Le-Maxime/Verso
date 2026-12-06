@@ -1,10 +1,11 @@
-//! Settings → Reading: links to Text, Page layout, Tap zones and Highlights,
-//! the page buttons (on Kindles with buttons), KOReader's progress,
-//! confirming exit and Keyboard layouts; plus the Tap zones, Highlights and
-//! Keyboard layouts pages.
+//! Settings → Reading: links to Text, Page layout, Page numbers, Tap zones
+//! and Highlights, the page buttons (on Kindles with buttons), KOReader's
+//! progress and Keyboard layouts; plus the Page numbers, Tap zones, Highlights
+//! and Keyboard layouts pages.
 use crate::annotations::{Color, Style};
 use crate::geom::Rect;
 use crate::gfx::{HAlign, TextRenderer};
+use crate::page_layout::PageNumbers;
 use crate::screens::{Action, EventCx};
 use crate::store::{Settings, Store, TapZones};
 use crate::ui::theme::{INK2, Theme};
@@ -15,6 +16,11 @@ use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, draw_zones, join, save};
 
 const ZONE_NAMES: [&str; 3] = ["Standard", "Left-handed", "Halves"];
+const PAGE_NUMBER_NAMES: [&str; 2] = ["Screen pages", "Book pages"];
+
+fn page_numbers_index(mode: PageNumbers) -> usize {
+    PageNumbers::ALL.iter().position(|&m| m == mode).unwrap_or(0)
+}
 
 /// The note beside the tap-zones picture.
 fn zones_note(zones: TapZones) -> String {
@@ -34,13 +40,16 @@ pub(super) fn tap_zones_summary(s: &Settings) -> String {
     ZONE_NAMES[zones_index(s.tap_zones)].into()
 }
 
+pub(super) fn page_numbers_summary(s: &Settings) -> String {
+    PAGE_NUMBER_NAMES[page_numbers_index(s.page_numbers())].into()
+}
+
 pub(super) fn summary(s: &Settings) -> String {
     join(&[
         Some(format!("{} {} pt", s.typography.font, s.typography.size_pt.round() as i32)),
         Some(format!("{} tap zones", ZONE_NAMES[zones_index(s.tap_zones)])),
         s.bookmark_corner.then(|| "bookmark corner".into()),
         s.koreader_progress.then(|| "KOReader check".into()),
-        s.confirm_exit.then(|| "exit confirmation".into()),
     ])
 }
 
@@ -76,11 +85,6 @@ impl Page for ReadingPage {
                 .keywords(&["sync", "position"]),
         );
         switches.push(
-            Row::switch("confirm_exit", "Confirm before exiting", s.confirm_exit)
-                .note("Ask before closing Verso, and whether to stop SSH if it’s running.")
-                .keywords(&["quit", "close", "ssh"]),
-        );
-        switches.push(
             Row::link("keyboard", PageId::KeyboardLayouts.title())
                 .value(PageId::KeyboardLayouts.summary(store))
                 .keywords(&["language", "typing", "russian", "danish"])
@@ -92,6 +96,9 @@ impl Page for ReadingPage {
                 Row::link("page_layout", PageId::PageLayout.title())
                     .value(PageId::PageLayout.summary(store))
                     .opens(PageId::PageLayout),
+                Row::link("page_numbers", PageId::PageNumbers.title())
+                    .value(PageId::PageNumbers.summary(store))
+                    .opens(PageId::PageNumbers),
                 Row::link("tap_zones", PageId::TapZones.title())
                     .value(PageId::TapZones.summary(store))
                     .opens(PageId::TapZones),
@@ -110,6 +117,9 @@ impl Page for ReadingPage {
             ("page_layout", RowEvent::Tap) => {
                 return Action::Push(PageId::PageLayout.open(cx.theme, cx.screen, &self.env));
             }
+            ("page_numbers", RowEvent::Tap) => {
+                return Action::Push(PageId::PageNumbers.open(cx.theme, cx.screen, &self.env));
+            }
             ("tap_zones", RowEvent::Tap) => {
                 return Action::Push(PageId::TapZones.open(cx.theme, cx.screen, &self.env));
             }
@@ -118,12 +128,52 @@ impl Page for ReadingPage {
             }
             ("swap", RowEvent::Switch(on)) => save(store, cx, "the page buttons", |s| s.swap_page_buttons = on),
             ("koreader", RowEvent::Switch(on)) => save(store, cx, "KOReader progress", |s| s.koreader_progress = on),
-            ("confirm_exit", RowEvent::Switch(on)) => save(store, cx, "exit confirmation", |s| s.confirm_exit = on),
             ("keyboard", RowEvent::Tap) => {
                 return Action::Push(PageId::KeyboardLayouts.open(cx.theme, cx.screen, &self.env));
             }
             _ => false,
         };
+        Action::None
+    }
+}
+
+/// Settings → Reading → Page numbers: Screen pages or Book pages.
+pub(super) struct PageNumbersPage {
+    store: Store,
+}
+
+impl PageNumbersPage {
+    pub(super) fn new(store: Store) -> Self {
+        Self { store }
+    }
+}
+
+impl Page for PageNumbersPage {
+    fn id(&self) -> PageId {
+        PageId::PageNumbers
+    }
+
+    fn sections(&self) -> Vec<Section> {
+        let s = self.store.settings();
+        vec![Section::new(vec![
+            Row::choice(
+                "page_numbers",
+                "Page numbers",
+                PAGE_NUMBER_NAMES.to_vec(),
+                Some(page_numbers_index(s.page_numbers())),
+            )
+            .note(
+                "Used in Contents, the Reader Menu, and the lists of highlights and search results. \
+                 Book pages are the publisher’s when the book has them.",
+            )
+            .keywords(&["book page", "publisher", "real pages", "numbering"]),
+        ])]
+    }
+
+    fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
+        if let ("page_numbers", RowEvent::Choose(i)) = (id, event) {
+            save(&self.store, cx, "page numbers", |s| s.page_numbers = Some(PageNumbers::ALL[i]));
+        }
         Action::None
     }
 }
@@ -377,9 +427,11 @@ mod tests {
             assert_eq!(store.settings().koreader_progress, on);
             draw(&mut page, &t, screen);
         }
-        let confirm = page.control("confirm_exit");
-        tap(&mut page, &t, screen, confirm);
-        assert!(store.settings().confirm_exit);
+        let mut numbers = SettingsPage::new(&t, screen, store.clone(), PageNumbersPage::new(store.clone()));
+        draw(&mut numbers, &t, screen);
+        let book = numbers.control("page_numbers").columns(2, 0)[1];
+        tap(&mut numbers, &t, screen, book);
+        assert_eq!(store.settings().page_numbers(), PageNumbers::Book);
         let buttons = store.clone().with_page_buttons(true);
         let mut page = SettingsPage::new(&t, screen, buttons.clone(), ReadingPage::new(env(&buttons)));
         draw(&mut page, &t, screen);

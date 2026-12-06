@@ -1,5 +1,5 @@
-//! Settings → Advanced: text shaping and hanging punctuation, and in
-//! developer mode the Developer screen.
+//! Settings → Advanced: text shaping, hanging punctuation, confirming exit,
+//! and in developer mode the Developer screen.
 use crate::document::TextShaping;
 use crate::screens::developer::DeveloperScreen;
 use crate::screens::{Action, EventCx};
@@ -32,6 +32,7 @@ pub(super) fn summary(s: &Settings) -> String {
     join(&[
         Some(format!("{} text shaping", SHAPING_NAMES[shaping_index(s.text_shaping)])),
         s.hanging_punctuation.then(|| "hanging punctuation".into()),
+        s.confirm_exit.then(|| "exit confirmation".into()),
         s.developer.then(|| "developer mode".into()),
     ])
 }
@@ -63,6 +64,11 @@ impl Page for AdvancedPage {
                 .keywords(&["typography", "margin"]),
             Row::text("next_book", "Both apply from the next book you open."),
         ])];
+        sections.push(Section::new(vec![
+            Row::switch("confirm_exit", "Confirm before exiting", s.confirm_exit)
+                .note("Ask before closing Verso, and whether to stop SSH if it’s running.")
+                .keywords(&["quit", "close", "ssh"]),
+        ]));
         if s.developer {
             sections.push(Section::new(vec![Row::link("developer", "Developer").keywords(&["debug"])]));
         }
@@ -78,9 +84,33 @@ impl Page for AdvancedPage {
             ("hanging", RowEvent::Switch(on)) => {
                 save(store, cx, "hanging punctuation", |s| s.hanging_punctuation = on);
             }
+            ("confirm_exit", RowEvent::Switch(on)) => {
+                save(store, cx, "exit confirmation", |s| s.confirm_exit = on);
+            }
             ("developer", RowEvent::Tap) => return Action::Push(Box::new(DeveloperScreen::new(cx.theme, cx.screen))),
             _ => {}
         }
         Action::None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::SettingsPage;
+    use super::super::screen::tests::{draw, tap};
+    use super::*;
+    use crate::geom::Rect;
+    use crate::ui::theme::Theme;
+
+    #[test]
+    fn confirm_exit_saves_from_advanced() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+        let mut page = SettingsPage::new(&t, screen, store.clone(), AdvancedPage::new(store.clone()));
+        draw(&mut page, &t, screen);
+        let confirm = page.control("confirm_exit");
+        tap(&mut page, &t, screen, confirm);
+        assert!(store.settings().confirm_exit);
     }
 }

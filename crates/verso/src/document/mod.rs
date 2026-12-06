@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 
-use crate::page_layout::PageLayout;
+use crate::page_layout::{PageLayout, PageNumbers};
 
 pub use crengine::{CreDocument, CreEngine};
 
@@ -339,7 +339,7 @@ impl PageMap {
 
     /// The last entry's label when it is a plain ASCII number (e.g. `"340"`).
     pub fn total_label(&self) -> Option<&str> {
-        let last = self.entries.last()?.label.as_str();
+        let last = strip_label_prefix(self.entries.last()?.label.as_str());
         (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit())).then_some(last)
     }
 
@@ -361,16 +361,25 @@ impl PageMap {
     /// Book page label(s) for `screen_page`: `"12"` or `"12–13"`.
     pub fn format_page(&self, screen_page: usize) -> Option<String> {
         let (first, last) = self.labels_on(screen_page)?;
-        Some(if first == last { first.to_string() } else { format!("{first}–{last}") })
+        let first = clean_label(first);
+        let last = clean_label(last);
+        if first.is_empty() || last.is_empty() {
+            return None;
+        }
+        Some(if first == last { first } else { format!("{first}–{last}") })
     }
 
     /// Status-bar form for `screen_page`: `"12 / 340"`, `"12–13 / 340"`, or
     /// `"iv"` when the active label or total is non-numeric.
     pub fn format_bar(&self, screen_page: usize) -> Option<String> {
         let (first, last) = self.labels_on(screen_page)?;
-        let page = if first == last { first.to_string() } else { format!("{first}–{last}") };
+        let first = clean_label(first);
+        let last = clean_label(last);
+        if first.is_empty() || last.is_empty() {
+            return None;
+        }
+        let page = if first == last { first } else { format!("{first}–{last}") };
         if let Some(total) = self.total_label()
-            && !last.is_empty()
             && last.bytes().all(|b| b.is_ascii_digit())
         {
             Some(format!("{page} / {total}"))
@@ -378,6 +387,60 @@ impl PageMap {
             Some(page)
         }
     }
+
+    /// Label for one point (Contents entry, search hit, highlight, return
+    /// label): 1-based screen page in `Screen` mode or with an empty map;
+    /// the first cleaned book-page label on `screen_page` in `Book` mode
+    /// (`None` before the first marker).
+    #[allow(dead_code)] // Used in Phases 2–3 (Contents, highlights, search, return labels).
+    pub fn point_label(&self, mode: PageNumbers, screen_page: usize) -> Option<String> {
+        if mode == PageNumbers::Screen || self.is_empty() {
+            return Some((screen_page + 1).to_string());
+        }
+        let (first, _) = self.labels_on(screen_page)?;
+        let label = clean_label(first);
+        (!label.is_empty()).then_some(label)
+    }
+
+    /// Label for the current reading position (Contents header, Reader Menu):
+    /// `"N / total"` in `Screen` mode or with an empty map; `format_bar`
+    /// (`"12–13 / 340"` or `"iv"`, `None` before the first marker) in `Book`
+    /// mode. Returns `None` while `screen_pages == 0`.
+    #[allow(dead_code)] // Used in Phase 2 (Contents header, Reader Menu).
+    pub fn position_label(&self, mode: PageNumbers, screen_page: usize, screen_pages: usize) -> Option<String> {
+        if screen_pages == 0 {
+            return None;
+        }
+        let page = screen_page.min(screen_pages - 1);
+        if mode == PageNumbers::Screen || self.is_empty() {
+            return Some(format!("{} / {screen_pages}", page + 1));
+        }
+        self.format_bar(page)
+    }
+}
+
+/// Maximum characters kept in a cleaned publisher page label.
+const MAX_PAGE_LABEL_CHARS: usize = 12;
+
+fn strip_label_prefix(raw: &str) -> &str {
+    let s = raw.trim();
+    for prefix in ["page ", "p. "] {
+        if let Some(head) = s.get(..prefix.len())
+            && head.eq_ignore_ascii_case(prefix)
+        {
+            return s[prefix.len()..].trim_start();
+        }
+    }
+    s
+}
+
+fn clean_label(raw: &str) -> String {
+    let s = strip_label_prefix(raw);
+    if s.chars().count() <= MAX_PAGE_LABEL_CHARS {
+        return s.to_owned();
+    }
+    let prefix: String = s.chars().take(MAX_PAGE_LABEL_CHARS - 1).collect();
+    format!("{}…", prefix.trim_end())
 }
 
 #[derive(Clone, Debug, Default)]

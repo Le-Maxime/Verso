@@ -175,6 +175,7 @@ impl Reader {
         self.settings_seen = self.store.settings_saves();
         self.settings.tap_zones = saved.tap_zones;
         self.settings.bookmark_corner = saved.bookmark_corner;
+        self.settings.page_numbers = saved.page_numbers;
         self.settings.developer = saved.developer;
         self.settings.page_animation = saved.page_animation;
         if !self.settings_save_pending {
