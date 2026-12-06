@@ -1,4 +1,4 @@
-//! Lets computers on the Wi-Fi find the Kindle as `verso.local` while the
+//! Lets computers on the Wi-Fi find the device as `verso.local` while the
 //! SSH server runs or Wi-Fi transfer is open, through the bundled responder
 //! (crates/verso-mdns, installed as verso/bin/verso-mdns). The responder
 //! watches the process it serves and exits when it does: the SSH server
@@ -6,22 +6,23 @@
 //! transfer, so it can't outlive a crash.
 
 use std::fs::{File, OpenOptions};
-use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::process::{alive, runs_replaced, spawn_detached, wait_until};
 
-const BINARY: &str = "/mnt/us/verso/bin/verso-mdns";
+fn binary() -> PathBuf {
+    super::storage::paths().app().join("bin/verso-mdns")
+}
 /// A few lines per run: start, address, the name won, why it stopped.
 const LOG: &str = "/tmp/verso-mdns.log";
-const INTERFACE: &str = "wlan0";
 
 /// Starts the responder for the process `pid` called `name` (the SSH
 /// server), unless it's already running the current build.
 pub fn ensure(label: &str, pid: i32, name: &str) {
     if let Some(pid) = verso_mdns::running_pid() {
-        if !runs_replaced(pid, BINARY) {
+        if !runs_replaced(pid, &binary().to_string_lossy()) {
             return;
         }
         // deploy.sh renames the new binary into place, and an update moves
@@ -30,18 +31,19 @@ pub fn ensure(label: &str, pid: i32, name: &str) {
         log::info!("mDNS: restarting the responder to run the updated binary");
         terminate(pid);
     }
-    if !Path::new(BINARY).exists() {
-        log::warn!("mDNS: {BINARY} is missing; not advertising a name");
+    let binary = binary();
+    if !binary.exists() {
+        log::warn!("mDNS: {} is missing; not advertising a name", binary.display());
         return;
     }
     let label = if verso_mdns::valid_label(label) { label } else { verso_mdns::DEFAULT_LABEL };
     let log = open_log().map_or_else(Stdio::null, Stdio::from);
-    let mut command = Command::new(BINARY);
-    command
-        .args(["--watch", &pid.to_string(), "--watch-name", name, "--firewall", INTERFACE, label])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(log);
+    let mut command = Command::new(binary);
+    command.args(["--watch", &pid.to_string(), "--watch-name", name]);
+    if super::firewall::needed() {
+        command.args(["--firewall", super::wifi::interface()]);
+    }
+    command.arg(label).stdin(Stdio::null()).stdout(Stdio::null()).stderr(log);
     match spawn_detached(&mut command) {
         Ok(true) => log::info!("mDNS: advertising the device name"),
         Ok(false) => log::warn!("mDNS: couldn't start the responder"),

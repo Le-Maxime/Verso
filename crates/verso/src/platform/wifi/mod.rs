@@ -1,6 +1,14 @@
 //! On-demand Wi-Fi control. The firmware owns saved networks and reconnecting;
 //! Verso only reads and changes whether Wi-Fi is enabled. Every switch goes
 //! through the `Keeper` (keeper.rs), on a thread of its own.
+//!
+//! On a Kindle, `lipc` asks Amazon's wifid. On a Kobo, Verso runs the
+//! shipped `tools/wifi-on.sh` and `wifi-off.sh` (`kobo_wifi.rs` picks
+//! what they're told), and `wpa_supplicant` joins the networks saved in
+//! Kobo's settings by itself. Wi-Fi is on while the interface exists, and
+//! connected once its `operstate` is up with an address. Wi-Fi goes off
+//! before every suspend (`off_before_sleep`) and, through the launcher,
+//! before Nickel comes back.
 
 mod keeper;
 #[cfg(test)]
@@ -29,9 +37,9 @@ impl Radio for DeviceRadio {
         link()
     }
     fn has_default_route(&self) -> bool {
-        #[cfg(feature = "kindle")]
-        return imp::has_default_route();
-        #[cfg(not(feature = "kindle"))]
+        #[cfg(any(feature = "kindle", feature = "kobo"))]
+        return has_default_route();
+        #[cfg(not(any(feature = "kindle", feature = "kobo")))]
         true
     }
     fn bluetooth_staying_on(&self) -> bool {
@@ -56,6 +64,9 @@ impl Radio for DeviceRadio {
     }
     fn switches(&self) -> Result<(bool, bool)> {
         imp::switches()
+    }
+    fn off_in_sleep(&self) -> bool {
+        cfg!(feature = "kobo")
     }
 }
 
@@ -90,15 +101,54 @@ pub enum Link {
 /// (an access point's hardware address can be looked up on a map), the band
 /// and the signal. None where it can't be read (a firmware without
 /// `wpa_cli`).
-#[cfg(feature = "kindle")]
+#[cfg(any(feature = "kindle", feature = "kobo"))]
 pub fn link_details() -> Option<String> {
-    imp::link_details()
+    use std::process::{Command, Stdio};
+    let wpa_cli = |command: &str| {
+        Command::new("wpa_cli")
+            .args(["-i", interface(), command])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default()
+    };
+    let wireless = std::fs::read_to_string("/proc/net/wireless").unwrap_or_default();
+    describe_link(&wpa_cli("status"), &wpa_cli("signal_poll"), &wireless)
+}
+
+/// The Wi-Fi interface: `wlan0`, or on a Kobo with FW 4 what Nickel says.
+#[cfg(any(feature = "kindle", feature = "kobo"))]
+pub fn interface() -> &'static str {
+    imp::interface()
+}
+
+/// Traffic can leave the local network: Wi-Fi has the default route.
+#[cfg(any(feature = "kindle", feature = "kobo"))]
+fn has_default_route() -> bool {
+    // Columns: interface, destination (all zeroes for the default), …
+    std::fs::read_to_string("/proc/net/route").is_ok_and(|routes| {
+        routes.lines().any(|line| {
+            let mut fields = line.split_ascii_whitespace();
+            fields.next() == Some(interface()) && fields.next() == Some("00000000")
+        })
+    })
+}
+
+/// Turns Wi-Fi off before a suspend if it's still on, after any switch the
+/// keeper is running (its off for the sleep, usually). Blocks for as long
+/// as the script runs.
+#[cfg(feature = "kobo")]
+pub fn off_before_sleep() {
+    imp::off_now();
 }
 
 /// Puts together `wpa_cli status`, `wpa_cli signal_poll` and
 /// /proc/net/wireless (signal when `signal_poll` has none), each possibly
 /// empty.
-#[cfg(any(feature = "kindle", test))]
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
 fn describe_link(status: &str, signal: &str, wireless: &str) -> Option<String> {
     use sha2::{Digest, Sha256};
     fn value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
@@ -141,18 +191,22 @@ fn describe_link(status: &str, signal: &str, wireless: &str) -> Option<String> {
 
 /// Wi-Fi's address on the network (`wlan0`'s), if it has joined one. Read
 /// with `getifaddrs`, so a network without a gateway counts too.
-#[cfg(feature = "kindle")]
+#[cfg(any(feature = "kindle", feature = "kobo"))]
 pub fn address() -> Option<std::net::Ipv4Addr> {
-    verso_mdns::interface_address(imp::INTERFACE).map(|a| a.addr)
+    verso_mdns::interface_address(interface()).map(|a| a.addr)
 }
 
 /// Reads the link without changing anything: an address lookup, and on the
 /// Kindle a `lipc` call when `wifid enable` is due (`ENABLE_EVERY`), so call
 /// it off the UI thread.
 pub fn link() -> Result<Link> {
+    #[cfg(feature = "kobo")]
+    return imp::link();
+    #[cfg(not(feature = "kobo"))]
     link_with(&ENABLE, Instant::now(), imp::enabled, imp::has_route)
 }
 
+#[cfg_attr(feature = "kobo", allow(dead_code))]
 fn link_with(
     enable: &EnableCache,
     now: Instant,
@@ -246,38 +300,13 @@ mod imp {
         }
     }
 
-    /// The Wi-Fi interface.
-    pub const INTERFACE: &str = "wlan0";
-
-    pub fn link_details() -> Option<String> {
-        let wpa_cli = |command: &str| {
-            Command::new("wpa_cli")
-                .args(["-i", INTERFACE, command])
-                .stdin(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-                .unwrap_or_default()
-        };
-        let wireless = std::fs::read_to_string("/proc/net/wireless").unwrap_or_default();
-        super::describe_link(&wpa_cli("status"), &wpa_cli("signal_poll"), &wireless)
+    pub fn interface() -> &'static str {
+        "wlan0"
     }
 
     /// Wi-Fi has an address once it has joined a network.
     pub fn has_route() -> bool {
         super::address().is_some()
-    }
-
-    pub fn has_default_route() -> bool {
-        // Columns: interface, destination (all zeroes for the default), …
-        std::fs::read_to_string("/proc/net/route").is_ok_and(|routes| {
-            routes.lines().any(|line| {
-                let mut fields = line.split_ascii_whitespace();
-                fields.next() == Some(INTERFACE) && fields.next() == Some("00000000")
-            })
-        })
     }
 
     /// Wi-Fi only: the keeper brings Bluetooth back after an off.
@@ -315,8 +344,127 @@ mod imp {
     }
 }
 
+#[cfg(feature = "kobo")]
+mod imp {
+    use super::Link;
+    use crate::platform::kobo_wifi::{self, Setup};
+    use anyhow::{Context, Result, bail};
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+    use std::sync::{LazyLock, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// Bringing Wi-Fi up waits for the chip and the module (a few seconds);
+    /// a script still running after this is stuck.
+    const SCRIPT_TIMEOUT: Duration = Duration::from_secs(60);
+
+    static SETUP: LazyLock<Setup> = LazyLock::new(|| {
+        let firmware = kobo_wifi::firmware_line(|path| Path::new(path).exists());
+        let setup = Setup::new(|name| std::env::var(name).ok(), firmware);
+        log::info!(
+            "Wi-Fi: module {}, platform {}, interface {}, firmware {}.x",
+            setup.module.as_deref().unwrap_or("unknown"),
+            if setup.platform.is_empty() { "unknown" } else { &setup.platform },
+            setup.interface,
+            setup.firmware,
+        );
+        setup
+    });
+
+    /// One script at a time: the keeper's switches and `off_now`.
+    static SWITCH: Mutex<()> = Mutex::new(());
+
+    pub fn interface() -> &'static str {
+        &SETUP.interface
+    }
+
+    fn present() -> bool {
+        Path::new("/sys/class/net").join(interface()).exists()
+    }
+
+    pub fn enabled() -> Result<bool> {
+        Ok(present())
+    }
+
+    /// No airplane mode: both are whether Wi-Fi is on.
+    pub fn switches() -> Result<(bool, bool)> {
+        let on = present();
+        Ok((on, on))
+    }
+
+    pub fn link() -> Result<Link> {
+        let operstate = std::fs::read_to_string(Path::new("/sys/class/net").join(interface()).join("operstate")).ok();
+        Ok(kobo_wifi::link(present(), operstate.as_deref(), super::address().is_some()))
+    }
+
+    pub fn set_enabled(on: bool) -> Result<()> {
+        let _switch = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+        // An off for nothing would still poke the MediaTek chip, whose
+        // module stays loaded.
+        if !on && !present() {
+            return Ok(());
+        }
+        run(on)
+    }
+
+    pub fn off_now() {
+        let _switch = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+        if present() {
+            log::info!("Wi-Fi: turning off before suspending");
+            if let Err(e) = run(false) {
+                log::error!("Wi-Fi: turning off before suspending: {e:#}");
+            }
+        }
+    }
+
+    /// Runs the script, its output into the log.
+    fn run(on: bool) -> Result<()> {
+        let paths = crate::platform::storage::paths();
+        let app = paths.app();
+        let onboard = paths.storage.as_deref().unwrap_or(Path::new("/mnt/onboard"));
+        let verso = std::env::current_exe().unwrap_or_else(|_| app.join("verso"));
+        let script = SETUP.script(on, &app.join("tools"), onboard, &verso).map_err(anyhow::Error::msg)?;
+        // Into a file, not a pipe: wpa_supplicant and the DHCP client stay
+        // behind as daemons, and a pipe they kept would never close.
+        let output = paths.temp.join("verso-wifi.log");
+        let out = std::fs::File::create(&output).with_context(|| format!("creating {}", output.display()))?;
+        let started = Instant::now();
+        let mut child = Command::new("sh")
+            .arg(&script.path)
+            .envs(script.env.iter().map(|(k, v)| (k, v)))
+            .current_dir(app)
+            .stdin(Stdio::null())
+            .stdout(out.try_clone()?)
+            .stderr(out)
+            .spawn()
+            .with_context(|| format!("running {}", script.path.display()))?;
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break Some(status);
+            }
+            if started.elapsed() >= SCRIPT_TIMEOUT {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let name = script.path.file_name().unwrap_or_default().to_string_lossy();
+        for line in std::fs::read_to_string(&output).unwrap_or_default().lines().filter(|l| !l.trim().is_empty()) {
+            log::info!("{name}: {line}");
+        }
+        let _ = std::fs::remove_file(&output);
+        log::info!("Wi-Fi: {name} took {} ms", started.elapsed().as_millis());
+        match status {
+            None => bail!("{name} didn't finish in {} s", SCRIPT_TIMEOUT.as_secs()),
+            Some(s) if !s.success() => bail!("{name} failed ({s})"),
+            Some(_) => Ok(()),
+        }
+    }
+}
+
 /// Simulated state lasts for the process, including reopening Settings.
-#[cfg(not(feature = "kindle"))]
+#[cfg(not(any(feature = "kindle", feature = "kobo")))]
 mod imp {
     use anyhow::Result;
     use std::sync::atomic::{AtomicBool, Ordering};

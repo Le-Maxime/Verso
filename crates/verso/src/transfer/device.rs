@@ -71,16 +71,16 @@ impl Device {
     /// This device, or the desktop simulator. Verso's data folder stands in
     /// for user storage where the device has none.
     pub fn current(store: &Store) -> Device {
-        #[cfg(feature = "kindle")]
+        #[cfg(any(feature = "kindle", feature = "kobo"))]
         {
             device(store.root(), store.wifi())
         }
-        #[cfg(not(feature = "kindle"))]
+        #[cfg(not(any(feature = "kindle", feature = "kobo")))]
         simulator(store.root(), &std::env::var("VERSO_SIM_TRANSFER").unwrap_or_default())
     }
 }
 
-#[cfg(feature = "kindle")]
+#[cfg(any(feature = "kindle", feature = "kobo"))]
 fn device(data: PathBuf, wifi: Arc<wifi::Keeper>) -> Device {
     use crate::platform::{awake, firewall, mdns};
     const PORT: u16 = 80;
@@ -121,7 +121,7 @@ fn device(data: PathBuf, wifi: Arc<wifi::Keeper>) -> Device {
 /// off, `edited` counts Verso's data as edited (the Restart sheet), and
 /// `phase=starting|waiting|no-network|idle|slept|no-wifi|port` shows that
 /// state without starting anything.
-#[cfg(not(feature = "kindle"))]
+#[cfg(not(any(feature = "kindle", feature = "kobo")))]
 pub fn simulator(storage: PathBuf, options: &str) -> Device {
     let has = |name: &str| options.split(',').any(|o| o.trim() == name);
     let value = |name: &str| options.split(',').find_map(|o| o.trim().strip_prefix(name)?.strip_prefix('='));
@@ -166,7 +166,7 @@ pub fn simulator(storage: PathBuf, options: &str) -> Device {
     }
 }
 
-#[cfg(not(feature = "kindle"))]
+#[cfg(not(any(feature = "kindle", feature = "kobo")))]
 mod sim {
     use crate::platform::wifi::{self, Link};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -191,7 +191,7 @@ mod sim {
 }
 
 /// What a few minutes of use look like, for captures.
-#[cfg(not(feature = "kindle"))]
+#[cfg(not(any(feature = "kindle", feature = "kobo")))]
 fn sample_activity() -> Vec<Activity> {
     let received = |name: &str, folder: &str| Activity::Received { name: name.into(), folder: folder.into() };
     vec![

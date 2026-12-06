@@ -6,7 +6,8 @@
 //! unless a hold came back. The manual switch (the drawer tile, Settings) is
 //! a hold of its own until `sleep`, which also turns Wi-Fi off at once: holds
 //! taken before a sleep no longer count, so nothing brings Wi-Fi back after
-//! the wake until a new hold. With Automatic mode off, `set_manual` switches
+//! the wake until a new hold. Where the radio says so (`off_in_sleep`, the
+//! Kobo), `sleep` turns Wi-Fi off with Automatic mode off too. With Automatic mode off, `set_manual` switches
 //! straight through, and a hold turns Wi-Fi on only when it was off, and
 //! back off without a grace once the last hold is dropped (Wi-Fi transfer).
 //! `keep` holds for what runs until stopped (the SSH server), taken again
@@ -75,6 +76,11 @@ pub trait Radio: Send + Sync {
     /// Turns Bluetooth back on after an off. Can take tens of seconds;
     /// `asked` is called once the switch on was sent.
     fn restore_bluetooth(&self, asked: &dyn Fn());
+    /// Wi-Fi must be off in sleep whatever the mode (a Kobo, where nothing
+    /// else turns it off before the suspend), not only in Automatic mode.
+    fn off_in_sleep(&self) -> bool {
+        false
+    }
     /// Airplane mode's switch (`wirelessEnable`) and Wi-Fi's (`wifid enable`),
     /// for the restore marker.
     fn switches(&self) -> Result<(bool, bool)> {
@@ -177,6 +183,9 @@ pub(super) struct Core {
     pub(super) errors: Vec<&'static str>,
     /// Automatic mode was turned off: the restore marker goes.
     forget_launch_state: bool,
+    /// `Radio::off_in_sleep`: a sleep turns Wi-Fi off with Automatic mode
+    /// off too.
+    pub(super) off_in_sleep: bool,
     quit: bool,
 }
 
@@ -208,6 +217,7 @@ impl Core {
             joined: false,
             errors: Vec::new(),
             forget_launch_state: false,
+            off_in_sleep: false,
             quit: false,
         }
     }
@@ -361,6 +371,15 @@ impl Core {
 
     pub(super) fn sleep(&mut self, now: Instant) {
         if !self.auto {
+            if self.off_in_sleep {
+                // As the reader's switch would, so holds from before the
+                // sleep don't turn it back on.
+                self.epoch += 1;
+                self.turned_on = false;
+                if self.wifi != Some(false) {
+                    self.request = Some(false);
+                }
+            }
             return;
         }
         self.manual = false;
@@ -470,13 +489,10 @@ pub struct Keeper {
 
 impl Keeper {
     pub fn new(radio: Arc<dyn Radio>, auto: bool) -> Self {
-        let shared = Shared {
-            core: Mutex::new(Core::new(auto)),
-            changed: Condvar::new(),
-            radio,
-            waker: Mutex::new(None),
-            marker: None,
-        };
+        let mut core = Core::new(auto);
+        core.off_in_sleep = radio.off_in_sleep();
+        let shared =
+            Shared { core: Mutex::new(core), changed: Condvar::new(), radio, waker: Mutex::new(None), marker: None };
         Self {
             shared: Arc::new(shared),
             auto_available: true,
@@ -573,8 +589,9 @@ impl Keeper {
         self.change(|core, now| core.set_manual(on, now));
     }
 
-    /// The Kindle is going to sleep: in Automatic mode, Wi-Fi goes off now,
-    /// and only holds taken after this keep it on again.
+    /// The device is going to sleep: in Automatic mode (and on a Kobo in
+    /// any mode), Wi-Fi goes off now, and only holds taken after this keep
+    /// it on again.
     pub fn sleep(&self) {
         self.change(|core, now| core.sleep(now));
     }

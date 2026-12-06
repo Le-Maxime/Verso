@@ -1,7 +1,9 @@
 /* Verso's build options for upstream Dropbear (all options and their defaults
  * are in third_party/dropbear/src/default_options.h). scripts/build-ssh.sh
  * puts this file next to a copy of the sources. The paths are where
- * scripts/deploy.sh installs the server on the Kindle. */
+ * scripts/deploy.sh installs the server on the Kindle; for the Kobo,
+ * build-ssh.sh --kobo puts /mnt/onboard/.adds/verso/ in place of
+ * /mnt/us/verso/. */
 
 /* Key login only, no passwords. */
 #define DROPBEAR_SVR_PASSWORD_AUTH 0

@@ -1165,7 +1165,7 @@ fn read_input<T: serde::de::DeserializeOwned>(body: &mut Body<'_>) -> Result<T, 
 
 /// The simulator's Files root (VERSO_SIM_FILES, or a folder in the temporary
 /// folder), never `/`. A new one gets a small Kindle-like layout.
-#[cfg(not(feature = "kindle"))]
+#[cfg(not(any(feature = "kindle", feature = "kobo")))]
 pub fn simulator_root() -> PathBuf {
     if let Some(root) = std::env::var_os("VERSO_SIM_FILES") {
         return PathBuf::from(root);

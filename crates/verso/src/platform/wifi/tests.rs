@@ -140,6 +140,24 @@ fn automatic_off_passes_switches_straight_through() {
 }
 
 #[test]
+fn where_the_radio_says_so_sleep_turns_wifi_off_with_automatic_mode_off_too() {
+    let t = Instant::now();
+    let mut c = core(false, true, t);
+    c.off_in_sleep = true;
+    let before = c.hold();
+    c.sleep(t);
+    assert_eq!(step(&mut c, t), Some(false));
+    assert_eq!(step(&mut c, t), None, "the hold from before the sleep doesn't bring it back");
+    c.sleep(t);
+    assert_eq!(step(&mut c, t), None, "already off");
+    c.release(before, t);
+    let after = c.hold();
+    assert_eq!(step(&mut c, t), Some(true), "a new hold does");
+    c.release(after, t);
+    assert_eq!(step(&mut c, t), Some(false));
+}
+
+#[test]
 fn a_failed_switch_leaves_the_manual_switch_off_and_retries_an_off_after_a_grace() {
     let t = Instant::now();
     let failed = |c: &mut Core, now: Instant, wifi: bool| {

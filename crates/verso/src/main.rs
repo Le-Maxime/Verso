@@ -104,6 +104,14 @@ fn main() {
         }
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("--wifi-chip") {
+        let on = match std::env::args().nth(2).as_deref() {
+            Some("on") => true,
+            Some("off") => false,
+            _ => std::process::exit(2),
+        };
+        std::process::exit(if platform::wifi_chip(on) { 0 } else { 1 });
+    }
     if std::env::args().nth(1).as_deref() == Some("--restore-fb-bpp") {
         if let Some(val) = std::env::args().nth(2).and_then(|s| s.parse::<u32>().ok()) {
             platform::restore_fb_bpp(val);

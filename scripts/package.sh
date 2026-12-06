@@ -62,7 +62,7 @@ RELEASED="${VERSO_RELEASED:-$(date -u +%F)}"
 if [ "$BUILD" = 1 ]; then
     echo "==> building"
     if [ "$KOBO" = 1 ]; then cargo kobo-build --locked; else cargo kindle-build --locked; fi
-    scripts/build-ssh.sh
+    if [ "$KOBO" = 1 ]; then scripts/build-ssh.sh --kobo; else scripts/build-ssh.sh; fi
     scripts/build-wordforms.sh
 fi
 # The packaging tool runs on this computer. Dev profile already compiles its

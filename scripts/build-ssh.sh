@@ -2,16 +2,24 @@
 # Builds Verso's SSH server for the Kindle: upstream Dropbear and OpenSSH's
 # sftp-server (for scp and sftp), as small static armv7 binaries (musl libc)
 # with zig cc. scripts/deploy.sh runs this and installs the result in
-# /mnt/us/verso/bin.
+# /mnt/us/verso/bin. With --kobo, the same with the Kobo's folder
+# (/mnt/onboard/.adds/verso) in the paths Dropbear has built in.
 #
-# Output: target/kindle-ssh/bin/ (the two programs and their licences).
-# Does nothing when the submodules, options and this script are unchanged.
-# Builds from copies of the sources, so third_party/ stays untouched.
+# Output: target/kindle-ssh/bin/ or target/kobo-ssh/bin/ (the two programs
+# and their licences). Does nothing when the submodules, options and this
+# script are unchanged. Builds from copies of the sources, so third_party/
+# stays untouched.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 OUT=target/kindle-ssh
+APP_DIR=/mnt/us/verso
+case "${1:-}" in
+    "") ;;
+    --kobo) OUT=target/kobo-ssh; APP_DIR=/mnt/onboard/.adds/verso ;;
+    *) echo "usage: $0 [--kobo]" >&2; exit 2 ;;
+esac
 BIN="$OUT/bin"
 OPTIONS=scripts/ssh/localoptions.h
 ZIG="${ZIG:-zig}"
@@ -20,6 +28,7 @@ STAMP="$({
     git -C third_party/dropbear rev-parse HEAD
     git -C third_party/openssh-portable rev-parse HEAD
     cat "$OPTIONS" "$0"
+    echo "$APP_DIR"
     "$ZIG" version
 } | sha256sum | cut -d' ' -f1)"
 if [ -x "$BIN/dropbear" ] && [ -x "$BIN/sftp-server" ] && [ "$(cat "$OUT/.stamp" 2>/dev/null)" = "$STAMP" ]; then
@@ -53,7 +62,9 @@ git -C third_party/openssh-portable archive HEAD | tar -x -C "$BUILD/openssh"
 
 (
     cd "$BUILD/dropbear"
-    cp "$ROOT/$OPTIONS" localoptions.h
+    # The options name the Kindle's folder.
+    sed "s|/mnt/us/verso/|$APP_DIR/|" "$ROOT/$OPTIONS" >localoptions.h
+    grep -q "\"$APP_DIR/ssh/" localoptions.h || { echo "build-ssh.sh: no paths to set in $OPTIONS" >&2; exit 1; }
     # shellcheck disable=SC2086
     ./configure --host=arm-linux-musleabihf --enable-static --disable-zlib $NO_RECORDS \
         --disable-pututline --disable-pututxline LTM_CFLAGS=-Os >configure.log 2>&1 ||

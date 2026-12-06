@@ -29,8 +29,12 @@
 //!
 //! The light (`kobo_light.rs`, `light.rs`) starts at Nickel's level until
 //! main sets the one Verso kept in its settings. It ramps off when a sleep
-//! starts, back on in `resume`, and goes off at power-off. Wi-Fi comes in a
-//! later part of the plan.
+//! starts, back on in `resume`, and goes off at power-off.
+//!
+//! Wi-Fi (`wifi/mod.rs`, `kobo_wifi.rs`) is the keeper's; the keeper turns
+//! it off when the app goes to sleep, and the first suspend of a sleep and
+//! power-off make sure it is off (`wifi::off_before_sleep`), waiting for a
+//! switch that's running.
 
 mod light;
 mod suspend;
@@ -120,6 +124,27 @@ pub fn restore_fb_grayscale(value: u8) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => eprintln!("restore-fb-grayscale: {e}"),
         _ => {}
     }
+}
+
+/// Powers the Wi-Fi chip on or off through ntx_io (`CM_WIFI_CTRL`), for
+/// `tools/wifi-on.sh` and `wifi-off.sh` (`verso --wifi-chip on|off`) on
+/// `moal` and on models without `sdio_wifi_pwr.ko`. As KOReader's
+/// `ntx_io.lua` does it (unchecked on a device). False when it failed.
+pub fn wifi_chip(on: bool) -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
+    const CM_WIFI_CTRL: libc::c_ulong = 208;
+    let device = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open("/dev/ntx_io");
+    let result = device.and_then(|f| {
+        // SAFETY: an ioctl with an int argument on an fd we own.
+        match unsafe { libc::ioctl(f.as_raw_fd(), CM_WIFI_CTRL as _, libc::c_int::from(on)) } {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        }
+    });
+    if let Err(e) = &result {
+        eprintln!("wifi-chip: /dev/ntx_io: {e}");
+    }
+    result.is_ok()
 }
 
 impl Kobo {
@@ -276,9 +301,10 @@ impl Kobo {
         }
     }
 
-    /// The first suspend of a sleep: the light off, the power-off alarm, and
-    /// no key repeat from a closed cover.
+    /// The first suspend of a sleep: Wi-Fi and the light off, the power-off
+    /// alarm, and no key repeat from a closed cover.
     fn start_sleep(&mut self) {
+        super::wifi::off_before_sleep();
         if let Some(light) = &mut self.light {
             light.ramp_off();
         }
@@ -336,6 +362,7 @@ impl Kobo {
     fn power_off(&mut self) {
         log::info!("powering off");
         self.cancel_alarm();
+        super::wifi::off_before_sleep();
         if let Some(light) = &mut self.light {
             light.off();
         }

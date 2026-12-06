@@ -17,6 +17,7 @@ cd "$ROOT"
 STAGE=target/package/stage
 PLATFORM=kindle
 PROFILE=""
+# The SSH server has each platform's paths built in (scripts/build-ssh.sh).
 SSH=target/kindle-ssh/bin
 CRE=third_party/crengine/cr3gui/data
 WF=assets/wordforms/opencorpora
@@ -116,7 +117,7 @@ usage() {
 }
 while [ "$#" -gt 0 ]; do
     case "$1" in
-    --kobo) PLATFORM=kobo; STAGE=target/package/stage-kobo; shift ;;
+    --kobo) PLATFORM=kobo; STAGE=target/package/stage-kobo; SSH=target/kobo-ssh/bin; shift ;;
     --profile) [ "$#" -ge 2 ] || usage; PROFILE="$2"; shift 2 ;;
     *) usage ;;
     esac
@@ -137,6 +138,7 @@ copy launcher dist/kindle/verso/tools/report.sh tools/report.sh
 copy launcher scripts/collect-diagnostics.sh tools/collect-diagnostics.sh
 copy tools "$BIN/verso-mdns"
 if [ "$PLATFORM" = kobo ]; then
+    copy launcher dist/kobo/verso/tools/wifi-on.sh tools/wifi-on.sh
     copy launcher dist/kobo/verso/tools/wifi-off.sh tools/wifi-off.sh
     copy nickelmenu dist/kobo/nm/verso
     copy kfmon dist/kobo/kfmon/config/verso.ini

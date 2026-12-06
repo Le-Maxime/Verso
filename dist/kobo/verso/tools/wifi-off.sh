@@ -1,18 +1,19 @@
 #!/bin/sh
-# Turns Wi-Fi fully off. Nickel misbehaves if it starts with Wi-Fi up, so the
-# launcher runs this before restarting it. Ported from KOReader's
-# platform/kobo/nickel.sh (Copyright (C) the KOReader contributors,
-# AGPL-3.0-or-later, https://github.com/koreader/koreader), under the same
-# licence as Verso.
+# Turns Wi-Fi fully off. Verso runs it before every suspend and when the
+# reader turns Wi-Fi off (platform/wifi/mod.rs), and the launcher before
+# restarting Nickel, which misbehaves if it starts with Wi-Fi up. Ported
+# from KOReader's platform/kobo/disable-wifi.sh and nickel.sh (Copyright (C)
+# the KOReader contributors, AGPL-3.0-or-later,
+# https://github.com/koreader/koreader), under the same licence as Verso.
 #
 # Needs WIFI_MODULE, INTERFACE and PLATFORM, which the launcher takes from
-# Nickel's environment. The NXP moal module, and models without
-# sdio_wifi_pwr.ko, power the chip down with an ntx_io ioctl that Verso has
-# no tool for yet; there the chip stays powered until Nickel turns it off.
+# Nickel's environment. VERSO, Verso's binary, powers the chip down through
+# ntx_io on moal and on models without sdio_wifi_pwr.ko.
 PATH="/sbin:/bin:/usr/sbin:/usr/bin:${PATH}"
+VERSO="${VERSO:-$(dirname "$0")/../verso}"
 
 grep -q "^${WIFI_MODULE} " /proc/modules || exit 0
-IF="${INTERFACE:-eth0}"
+IF="${INTERFACE:-wlan0}"
 # FW 5 says eth0 while the interface is wlan0.
 [ -e "/sys/class/net/${IF}" ] || IF=wlan0
 
@@ -50,6 +51,8 @@ case "${WIFI_MODULE}" in
             usleep 250000
             rmmod mlan
         fi
+        usleep 250000
+        "${VERSO}" --wifi-chip off
         ;;
     wlan_drv_gen4m)
         # MediaTek: the module stays loaded; unloading it can reboot the Kobo.
@@ -61,6 +64,11 @@ case "${WIFI_MODULE}" in
         if grep -q "^sdio_wifi_pwr " /proc/modules; then
             usleep 250000
             rmmod sdio_wifi_pwr
+        fi
+        # Models without the power module take an ioctl.
+        if [ ! -e "/drivers/${PLATFORM}/wifi/sdio_wifi_pwr.ko" ]; then
+            usleep 250000
+            "${VERSO}" --wifi-chip off
         fi
         ;;
 esac

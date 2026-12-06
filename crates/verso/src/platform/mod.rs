@@ -15,7 +15,7 @@ pub mod bluetooth;
 mod desktop;
 #[cfg(any(feature = "kindle", feature = "kobo"))]
 mod eink;
-#[cfg(any(feature = "kindle", test))]
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
 pub mod firewall;
 #[cfg(any(feature = "kindle", feature = "kobo", test))]
 #[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
@@ -49,14 +49,17 @@ mod kobo_profiles;
 #[cfg(any(feature = "kobo", test))]
 #[cfg_attr(not(feature = "kobo"), allow(dead_code))]
 mod kobo_sleep;
-#[cfg(feature = "kindle")]
+#[cfg(any(feature = "kobo", test))]
+#[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+mod kobo_wifi;
+#[cfg(any(feature = "kindle", feature = "kobo"))]
 pub mod mdns;
 #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
 mod motion;
 #[cfg(any(feature = "kindle", test))]
 mod power;
-#[cfg(any(feature = "kindle", test))]
-#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
 mod process;
 #[cfg(any(feature = "kindle", feature = "kobo", test))]
 #[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
@@ -679,6 +682,19 @@ pub fn restore_fb_rotate(value: u32) {
     kobo::restore_fb_rotate(value);
     #[cfg(feature = "desktop")]
     let _ = value;
+}
+
+/// Powers a Kobo's Wi-Fi chip on or off through ntx_io (`verso
+/// --wifi-chip`, for the Wi-Fi scripts). False when it failed or there is
+/// no such switch.
+pub fn wifi_chip(on: bool) -> bool {
+    #[cfg(feature = "kobo")]
+    return kobo::wifi_chip(on);
+    #[cfg(not(feature = "kobo"))]
+    {
+        let _ = on;
+        false
+    }
 }
 
 /// Restores the framebuffer's bit depth (called by the Kobo launcher on
