@@ -346,12 +346,13 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   or follow your tap zones.
 - **Bookmark corner:** tapping the top-right corner adds or removes a bookmark
   on the page. You can turn this off in **Settings → Reading → Tap zones**.
-- **Confirm before exiting** (**Settings → Reading**, off by default): when on,
+- **Confirm before exiting** (**Settings → Advanced**, off by default): when on,
   Exit asks before leaving, and offers to stop the SSH server if it is running.
   When off, SSH keeps running after you exit.
 - **Back pill:** after you jump somewhere (from Contents, Notes, the chapter
   arrows, the slider or a link), a `← Back to p. N` pill takes you back in one
-  tap. It goes away once you turn pages again.
+  tap. It follows **Settings → Reading → Page numbers** and goes away once you
+  turn pages again.
 
 ### Top Drawer
 
@@ -422,23 +423,24 @@ a remote may disconnect for a moment when Wi-Fi turns off.
 
 - **Reader Menu:** the top bar has back, the book's title, the **Bookmark
   ribbon**, **Search**, the light and the battery. The bottom panel shows your
-  progress and a slider to jump through the book, with chapter buttons (`‹`
-  and `›`). Below them are two pairs of buttons: **Contents** and **Notes**,
-  and **Aa** and **Layout**. **Aa** opens **Text**, or **Page view** for PDFs and
-  comics.
+  progress (using your **Page numbers** setting) and a slider to jump through
+  the book, with chapter buttons (`‹` and `›`). Below them are two pairs of
+  buttons: **Contents** and **Notes**, and **Aa** and **Layout**. **Aa** opens
+  **Text**, or **Page view** for PDFs and comics.
 - **Contents:** the table of contents is indented by level and spread over
   pages. It opens at the entry you're reading, which is marked with a bar, and
-  shows your current page. A table longer than two pages opens folded to the
-  top level, except around the entry you're reading. Tap `▸` or `▾` to open or
-  fold a section, and tap a title to go there.
+  shows your current page. Entry numbers and your current page follow
+  **Settings → Reading → Page numbers**. A table longer than two pages opens
+  folded to the top level, except around the entry you're reading. Tap `▸` or
+  `▾` to open or fold a section, and tap a title to go there.
 - **Search in book:** matches appear as they're found, each with its chapter,
-  page and surrounding text. Tap a match to jump to it and step between results
-  from the bar at the bottom. Tap `⌄` (**Fold**) or swipe down to tuck the bar
-  away so the whole page shows. The page's bottom bar then shows your search
-  and `‹ 10 of 200 ›`, so you can keep stepping through matches. Tap **Show
-  bar** or swipe up from the bottom edge to bring the search bar back (if
-  you've turned the page's bottom bar off, a short line on the bottom edge
-  marks where to tap).
+  page (following **Page numbers**) and surrounding text. Tap a match to jump
+  to it and step between results from the bar at the bottom. Tap `⌄` (**Fold**)
+  or swipe down to tuck the bar away so the whole page shows. The page's bottom
+  bar then shows your search and `‹ 10 of 200 ›`, so you can keep stepping
+  through matches. Tap **Show bar** or swipe up from the bottom edge to bring
+  the search bar back (if you've turned the page's bottom bar off, a short line
+  on the bottom edge marks where to tap).
 - **Footnotes and links:** tapping a footnote marker opens the note in a
   **Note** sheet, with pages if it's long. **Go to note** shows the full passage
   in the book. Other links inside the book jump straight to their target, and
@@ -500,7 +502,9 @@ books reopen instantly.
     or book title, pages or time left, percent, clock or battery) or *Nothing*.
     *Book page* shows the publisher's page numbers when the EPUB has them, and
     otherwise steady pages of about 1,024 characters that don't change with
-    your font settings. Time-left estimates learn how fast you read.
+    your font settings. The bar items stay independent of **Page numbers**, so
+    you can still show screen pages, book pages, or both in the bars. Time-left
+    estimates learn how fast you read.
   - **Progress line:** *Off*, *Top* or *Bottom* (default), with optional
     **Chapter marks**. It runs in a thin strip between the text and that edge's
     bar, or on its own when the bar is off. The bars sit close to the screen
@@ -509,6 +513,13 @@ books reopen instantly.
     2 mm), each from 2 to 20 mm. **Reset** brings back the defaults. In
     landscape, the text column is centred. PDFs and comics ignore text margins,
     leaving space only for enabled bars and the progress line.
+- **Page numbers** (**Settings → Reading → Page numbers**) chooses whether
+  Contents, the Reader Menu, the Notes list, Search results and the Back pill
+  show *Screen pages* (default) or *Book pages*. *Book pages* uses the
+  publisher's page numbers when the book has them, and otherwise steady pages
+  of about 1,024 characters. Front matter before the first numbered page leaves
+  the page number blank rather than mixing in screen pages. PDFs and comics
+  always show screen pages.
 - **Full page refresh** (**Settings → Display → Full page refresh**) sets how
   often the whole screen flashes as you turn pages, which clears ghosting:
   *Every page*, *Every 6*, *Every 12* or *Never* (default). Chapter starts and
