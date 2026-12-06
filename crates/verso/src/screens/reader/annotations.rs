@@ -1012,7 +1012,10 @@ impl View {
                         Kind::Highlight => (style_icon(a.style), one_line(&a.quotation)),
                         Kind::Bookmark => (Icon::BookmarkFilled, bookmark_label(&a.quotation)),
                     };
-                    let mut row = Row::new(label).sub(sub.join(" · ")).icon(icon);
+                    let mut row = Row::new(label).icon(icon);
+                    if !sub.is_empty() {
+                        row = row.sub(sub.join(" · "));
+                    }
                     if a.kind == Kind::Highlight && self.colors.is_some() {
                         row.swatch = Some(a.color.tint());
                     }
@@ -1021,7 +1024,9 @@ impl View {
             })
             .collect();
         self.list.place(self.list_rect, self.row_h, 0);
-        self.pager.set(self.pager.page, self.list.paging().pages());
+        if matches!(self.mode, Mode::List) {
+            self.pager.set(self.pager.page, self.list.paging().pages());
+        }
     }
     /// The editor's quotation line, note box and (with the keyboard hidden)
     /// Save · Cancel row. A short screen with the keyboard up drops the
@@ -1106,9 +1111,12 @@ impl View {
                             .flatten()
                             .filter(|s| !s.is_empty())
                             .collect();
+                        let mut header = place.join(" · ");
+                        if !header.is_empty() {
+                            header.push('\n');
+                        }
                         let text = format!(
-                            "{}\n{}\n\n{}{}{}",
-                            place.join(" · "),
+                            "{header}{}\n\n{}{}{}",
                             crate::annotations::created_local(&a.created),
                             match a.kind {
                                 Kind::Highlight => a.quotation.clone(),

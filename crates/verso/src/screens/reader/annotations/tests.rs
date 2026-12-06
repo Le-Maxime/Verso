@@ -486,9 +486,23 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
     assert_eq!(pub_view.list.rows[0].sub.as_deref(), Some("Chapter · p. 3"), "before first marker");
     assert_eq!(pub_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 5 (book 12–13)"));
     let pub_book = PageNumbering { map: &pub_map, mode: PageNumbers::Book };
-    let book_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, pub_book, None, None, &[], false);
+    let mut book_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, pub_book, None, None, &[], false);
     assert_eq!(book_view.list.rows[0].sub.as_deref(), Some("Chapter"), "before first marker in book mode");
     assert_eq!(book_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 12"));
+    // Refreshing while reading page 2 of a detail view must not clamp pager to the 1-page list.
+    book_view.detail(1);
+    book_view.pager.set(1, 2);
+    book_view.refresh_keep(&state, pub_book);
+    assert_eq!(book_view.pager.page, 1, "detail page survives refresh");
+    // No chapter + before first marker in Book mode: omit empty sub and leading newline in detail.
+    let mut no_chapter = with_bookmarks();
+    no_chapter.collection.records[0].chapter.clear();
+    let mut bare_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &no_chapter, pub_book, None, None, &[], false);
+    assert_eq!(bare_view.list.rows[0].sub, None);
+    bare_view.detail(0);
+    let mut canvas = Canvas::new(1072, 1448);
+    bare_view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &no_chapter, pub_book);
+    assert!(!bare_view.detail_pages[0].starts_with('\n'), "no blank leading line: {:?}", bare_view.detail_pages[0]);
     let synth_map = PageMap { publisher: false, ..pub_map };
     let synth_screen = PageNumbering { map: &synth_map, mode: PageNumbers::Screen };
     let synth_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, synth_screen, None, None, &[], false);

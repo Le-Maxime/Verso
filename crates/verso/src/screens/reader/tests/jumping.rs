@@ -482,6 +482,7 @@ fn contents_opened_while_book_is_opening_populates_when_opened_arrives() {
     let theme = Theme::for_dpi(150);
     // Initial open hasn't finished yet: pages is 0 and toc is empty.
     assert_eq!(r.pages, 0);
+    r.bars.pages_stale = true;
     r.open_contents(&theme);
     let toc = vec![TocEntry { title: "Chapter 1".into(), level: 1, page: 2, position: Position("ch1".into()) }];
     let p = crate::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
@@ -500,7 +501,13 @@ fn contents_opened_while_book_is_opening_populates_when_opened_arrives() {
             },
             cx,
         );
-        r.laying_out = false;
+        // Pages are still stale until the first page of the new layout arrives.
+        let Overlay::Contents(contents) = &r.overlay else { panic!("Contents closed") };
+        assert_eq!(contents.position(), "");
+        r.receive(Reply::Page(test_page(r.cache.generation, 0)), cx);
+        let Overlay::Contents(contents) = &r.overlay else { panic!("Contents closed") };
+        assert_eq!(contents.position(), "p. 1 / 10");
+        while commands.try_recv().is_ok() {}
         r.on_gesture(Gesture::Down(p), cx);
         r.on_gesture(Gesture::Tap(p), cx);
     });

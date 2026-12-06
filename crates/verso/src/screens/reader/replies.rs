@@ -411,6 +411,10 @@ impl Reader {
             menu.progress.value = page.number as f32;
             menu.progress.max = self.pages.saturating_sub(1) as f32;
         }
+        if layout_changed && let Overlay::Contents(contents) = &mut self.overlay {
+            let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+            contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
+        }
         if layout_changed && let Some(position) = self.pending_position.take() {
             self.jump_position(None, position, cx);
         }
