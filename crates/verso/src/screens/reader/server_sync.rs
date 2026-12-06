@@ -109,25 +109,31 @@ impl Reader {
         }
     }
 
-    /// The book closes: *Sync now* no longer checks it.
+    /// The book closes: sends the page if it moved, else flushes anything
+    /// still waiting from an offline reading or sleep send, and tells the
+    /// service *Sync now* no longer checks it.
     pub(super) fn sync_closed(&mut self) {
-        self.queue_sync(Trigger::Close);
+        if !self.queue_sync(Trigger::Close) && self.sync.book.is_some() {
+            self.store.sync().send(Job::Flush { trigger: Trigger::Close, battery: self.bars.battery });
+        }
         if self.sync.book.is_some() {
             self.store.sync().closed(self.bars.opened);
         }
     }
 
-    /// Close, sleep and reading: queues the page shown when it moved.
-    pub(super) fn queue_sync(&mut self, trigger: Trigger) {
-        let (Some(book), Some(page)) = (&self.sync.book, &self.shown) else { return };
+    /// Close, sleep and reading: queues the page shown when it moved; returns
+    /// true when a push was sent.
+    pub(super) fn queue_sync(&mut self, trigger: Trigger) -> bool {
+        let (Some(book), Some(page)) = (&self.sync.book, &self.shown) else { return false };
         if self.sync.sent.as_ref() == Some(&page.position) {
-            return;
+            return false;
         }
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let local = Local { position: page.position.clone(), progress: page.progress, at };
         self.sync.sent = Some(page.position.clone());
         let job = Job::Push { book: book.clone(), local, trigger, battery: self.bars.battery };
         self.store.sync().send(job);
+        true
     }
 
     /// The Kindle woke: a pull goes with the next page shown.

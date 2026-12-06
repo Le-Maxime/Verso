@@ -153,6 +153,11 @@ impl SyncServerPage {
     fn can_test(&self) -> bool {
         self.env.store.settings().progress_sync.has_login() && self.asking.id.is_none()
     }
+
+    #[cfg(test)]
+    pub(in crate::screens::settings) fn set_tested(&mut self, result: Result<(), SyncError>) {
+        self.tested = Some(result);
+    }
 }
 
 impl Page for SyncServerPage {
@@ -187,6 +192,7 @@ impl Page for SyncServerPage {
         let note = match (self.asking.id, &self.tested) {
             (Some(_), _) => "Testing the connection…".to_owned(),
             (None, Some(Ok(()))) => "Connected: the address and login work.".to_owned(),
+            (None, Some(Err(SyncError::Network(_)))) => "Couldn't reach the server.".to_owned(),
             (None, Some(Err(e))) => format!("{e}."),
             (None, None) => "Checks the address and login without syncing.".to_owned(),
         };

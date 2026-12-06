@@ -87,6 +87,9 @@ fn status_note(status: Option<&Status>, sync: &Config, now: u64) -> String {
     }
     match status.and_then(|s| s.last_for(sync)) {
         Some((at, Ok(()))) => format!("Synced {}.", ago(*at, now)),
+        Some((at, Err(crate::sync::SyncError::Network(_)))) => {
+            format!("Couldn't reach the server. Tried {}.", ago(*at, now))
+        }
         Some((at, Err(e))) => format!("{e}. Tried {}.", ago(*at, now)),
         None => "Sends positions not sent yet and checks the open book.".into(),
     }

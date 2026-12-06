@@ -573,3 +573,31 @@ fn sleep_sends_within_its_bound_and_doesnt_back_off() {
     );
     assert_eq!(lock(&t.fake.bounds).last(), Some(&None), "and its requests have the usual timeout");
 }
+
+/// With sync On but an incomplete login, automatic jobs never call `reach`,
+/// never hit the server and never queue `pending`, while `SyncNow` and
+/// `Check` answer `NoLogin` without calling `reach`.
+#[test]
+fn without_a_login_nothing_reaches_or_queues_and_asks_answer_no_login() {
+    let reached = Arc::new(Mutex::new(0));
+    let counter = reached.clone();
+    let t = setup_with(
+        Some(Direction::Automatic),
+        Box::new(move |_, _, _| {
+            *lock(&counter) += 1;
+            Ok(None)
+        }),
+    );
+    lock(&t.config).key.clear();
+    t.pull(Trigger::Open);
+    t.push("/body/p[1]");
+    t.service.send(Job::Flush { trigger: Trigger::Close, battery: None });
+    let sync_id = t.service.ask(Asker::Settings, Ask::SyncNow);
+    let check_id = t.service.ask(Asker::Settings, Ask::Check);
+    t.service.wait_idle();
+    assert_eq!(*lock(&reached), 0, "reach is never called");
+    assert!(t.fake.requests().is_empty(), "server is never hit");
+    assert!(t.state().pending.is_empty(), "nothing queued");
+    assert_eq!(t.service.answer(sync_id), Some(Err(SyncError::NoLogin)));
+    assert_eq!(t.service.answer(check_id), Some(Err(SyncError::NoLogin)));
+}

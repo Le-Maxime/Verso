@@ -210,6 +210,14 @@ fn the_stopped_note_shows_while_either_direction_is_automatic() {
         let note = status_note(Some(&status), &sync, 0);
         assert_eq!(note.starts_with("Wrong username"), stopped, "{check:?} checking, {send:?} sending: {note}");
     }
+    // Network errors stay concise rather than embedding raw transport text.
+    let net_status = Status {
+        last: Some((100, Err(crate::sync::SyncError::Network("dns error: very long transport detail".into())))),
+        last_login: Some(login.login()),
+        stopped: None,
+    };
+    let sync = Config { on: true, ..login };
+    assert_eq!(status_note(Some(&net_status), &sync, 110), "Couldn't reach the server. Tried just now.");
 }
 
 /// Each option row saves its field, and the link's summary reflects changes.

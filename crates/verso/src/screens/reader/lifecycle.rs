@@ -120,8 +120,11 @@ impl Reader {
     }
     pub fn close(&mut self) -> anyhow::Result<()> {
         self.stop_pending();
+        // Flush `sync_seen` to `books/<id>.json` before `sync_closed` may send
+        // a `Job::Flush` that reads it on `verso-sync`.
+        let saved = self.save_all_and_dictionary();
         self.sync_closed();
-        self.save_all_and_dictionary()?;
+        saved?;
         // The page buffers go before the book thread trims the heap on Close.
         self.shown = None;
         self.cache.reset(self.cache.generation);

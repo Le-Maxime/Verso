@@ -343,6 +343,11 @@ impl Service {
         lock(&self.shared).status.clone()
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_status(&self, status: Status) {
+        lock(&self.shared).status = status;
+    }
+
     /// Waits until every job sent before has run.
     #[cfg(test)]
     pub(crate) fn wait_idle(&self) {
@@ -507,6 +512,12 @@ impl Worker {
             }
             return;
         }
+        if !config.has_login() {
+            if let Job::SyncNow { id, .. } | Job::Check { id } = job {
+                self.reply(Reply::Answered { id, result: Err(SyncError::NoLogin) });
+            }
+            return;
+        }
         match job {
             Job::Pull { book, generation, trigger, battery } => {
                 // Each moment's own toggle; Manual checking ignores them.
@@ -587,7 +598,7 @@ impl Worker {
                         self.backoff.succeed();
                     }
                     Err(SyncError::Unauthorized) => self.stopped = Some(config.login()),
-                    Err(_) => {}
+                    Err(e) => log::info!("sync: check: {}", loggable(e)),
                 }
                 lock(&self.shared).status.stopped = self.stopped.clone();
                 self.reply(Reply::Answered { id, result });

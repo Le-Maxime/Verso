@@ -81,23 +81,40 @@ fn every_page_fits_every_screen() {
         errors.extend(fit(&t, screen, &store, help::HelpPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, advanced::AdvancedPage::new(store.clone())));
         // Progress sync, its Server page and Sync options with every row: an
-        // http address shows its warning; both checks off shows its note.
+        // http address shows its warning; both checks off shows its note;
+        // status notes are checked with both the 401 stop and a long network error.
         let sync = store.clone();
-        sync.update_settings(|s| {
-            s.progress_sync = crate::sync::Config {
-                on: true,
-                check_on_open: false,
-                check_on_wake: false,
-                preset: crate::sync::Preset::BookOrbit,
-                address: "http://192.168.100.200:3000".into(),
-                username: "a-long-user-name@example.com".into(),
-                key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
-                ..Default::default()
-            }
-        })
-        .unwrap();
-        errors.extend(fit(&t, screen, &sync, progress_sync::ProgressSyncPage::new(env.clone())));
-        errors.extend(fit(&t, screen, &sync, progress_sync::SyncServerPage::new(screen, env.clone())));
+        let sync_cfg = crate::sync::Config {
+            on: true,
+            check_on_open: false,
+            check_on_wake: false,
+            preset: crate::sync::Preset::BookOrbit,
+            address: "http://192.168.100.200:3000".into(),
+            username: "a-long-user-name@example.com".into(),
+            key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
+            ..Default::default()
+        };
+        sync.update_settings(|s| s.progress_sync = sync_cfg.clone()).unwrap();
+        let long_net = crate::sync::SyncError::Network(
+            "dns error: failed to lookup address information for very-long-hostname.local.example.com: Name or service not known".into(),
+        );
+        let login = sync_cfg.login();
+        let statuses = [
+            crate::sync::service::Status { stopped: Some(login.clone()), ..Default::default() },
+            crate::sync::service::Status {
+                last: Some((0, Err(long_net.clone()))),
+                last_login: Some(login),
+                stopped: None,
+            },
+        ];
+        for status in statuses {
+            sync.sync().set_status(status);
+            errors.extend(fit(&t, screen, &sync, progress_sync::ProgressSyncPage::new(env.clone())));
+        }
+        sync.sync().set_status(Default::default());
+        let mut server = progress_sync::SyncServerPage::new(screen, env.clone());
+        server.set_tested(Err(long_net));
+        errors.extend(fit(&t, screen, &sync, server));
         errors.extend(fit(&t, screen, &sync, progress_sync::SyncOptionsPage::new(sync.clone())));
         sync.update_settings(|s| s.progress_sync = Default::default()).unwrap();
         errors.extend(fit(&t, screen, &store, dark_mode::DarkModePage::new(store.clone())));

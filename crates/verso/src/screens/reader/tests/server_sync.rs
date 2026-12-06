@@ -194,3 +194,37 @@ fn sleep_and_close_return_without_waiting_on_the_network() {
     let pending = t.state().pending;
     assert_eq!(pending.get("a").map(|l| l.position.0.as_str()), Some("page-2"), "both queued; the newest kept");
 }
+
+/// Closing on the same page after an offline reading push still flushes what
+/// is pending and holds Wi-Fi under the Wi-Fi rule.
+#[test]
+fn close_on_same_page_flushes_after_an_offline_reading_push() {
+    use crate::platform::wifi::{Radio, tests::FakeRadio};
+    let (radio, keeper) = FakeRadio::auto_keeper();
+    let (wifi, link) = (keeper.clone(), radio.clone());
+    let reach: Box<Reach> = Box::new(move |trigger, battery, rule| {
+        crate::sync::service::reach(&wifi, &|| link.link(), Duration::from_secs(5), trigger, battery, rule)
+    });
+    let t = setup_with(Some(Direction::Automatic), reach);
+    {
+        let mut cfg = t.config.lock().unwrap();
+        cfg.check = Direction::Manual;
+        cfg.send_every = 1;
+    }
+    let mut reader = sync_reader(&t, 1);
+    let start = Instant::now();
+    reader.shown = Some(test_page(1, 0));
+    reader.sync_presented(start);
+    // Reading push after 1 min: Wi-Fi is off and Reading never holds Wi-Fi.
+    reader.shown = Some(test_page(1, 1));
+    reader.sync_presented(start + Duration::from_secs(60));
+    t.service.wait_idle();
+    assert!(radio.calls().is_empty() && t.fake.requests().is_empty(), "reading push stayed offline");
+    assert!(t.state().pending.contains_key("a"), "queued in pending");
+    // Close without turning another page: must flush pending and hold Wi-Fi.
+    reader.close().unwrap();
+    t.service.wait_idle();
+    assert_eq!(radio.calls(), ["wifi true"], "close holds Wi-Fi to flush");
+    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub page-1"]);
+    assert!(t.state().pending.is_empty());
+}

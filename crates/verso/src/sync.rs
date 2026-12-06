@@ -86,6 +86,8 @@ pub enum SyncError {
     Unreadable,
     /// *Sync now* or *Test connection* with sync Off.
     Off,
+    /// *Sync now* or *Test connection* without a complete server login.
+    NoLogin,
 }
 impl std::fmt::Display for SyncError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -97,6 +99,7 @@ impl std::fmt::Display for SyncError {
             Self::Network(e) => write!(f, "Couldn't reach the server: {e}"),
             Self::Unreadable => f.write_str("The server's answer couldn't be read"),
             Self::Off => f.write_str("Progress sync is off"),
+            Self::NoLogin => f.write_str("Server login isn't set"),
         }
     }
 }
