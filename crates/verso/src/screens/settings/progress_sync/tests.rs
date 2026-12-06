@@ -11,7 +11,7 @@ use crate::screens::settings::screen::tests::{draw, env, settle, tap, with_cx};
 use crate::store::Store;
 use crate::sync::service::Reply;
 use crate::sync::service::tests::setup_with;
-use crate::sync::{Config, Direction};
+use crate::sync::{Config, Direction, WifiRule};
 
 fn page(store: &Store) -> (Theme, Rect, SettingsPage<ProgressSyncPage>) {
     let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
@@ -25,6 +25,19 @@ fn server_page(store: &Store) -> (Theme, Rect, SettingsPage<SyncServerPage>) {
     let mut page = SettingsPage::new(&t, screen, store.clone(), SyncServerPage::new(screen, env(store)));
     draw(&mut page, &t, screen);
     (t, screen, page)
+}
+
+fn options_page(store: &Store) -> (Theme, Rect, SettingsPage<SyncOptionsPage>) {
+    let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+    let mut page = SettingsPage::new(&t, screen, store.clone(), SyncOptionsPage::new(store.clone()));
+    draw(&mut page, &t, screen);
+    (t, screen, page)
+}
+
+/// Whether row `id` is enabled on `page`.
+fn enabled<P: Page>(page: &SettingsPage<P>, id: RowId) -> bool {
+    let sections = page.page.sections();
+    sections.iter().flat_map(|s| &s.rows).find(|r| r.id == id).expect(id).enabled
 }
 
 /// The note under row `id`.
@@ -197,4 +210,88 @@ fn the_stopped_note_shows_while_either_direction_is_automatic() {
         let note = status_note(Some(&status), &sync, 0);
         assert_eq!(note.starts_with("Wrong username"), stopped, "{check:?} checking, {send:?} sending: {note}");
     }
+}
+
+/// Each option row saves its field, and the link's summary reflects changes.
+#[test]
+fn sync_options_save_each_field_and_summarize() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    let (t, screen, mut page) = options_page(&store);
+    assert_eq!(PageId::ProgressSyncOptions.summary(&store), "Default");
+    assert!(note(&page, "check_on_wake").is_none());
+
+    let open = page.control("check_on_open");
+    tap(&mut page, &t, screen, open);
+    assert!(!store.settings().progress_sync.check_on_open);
+    assert_eq!(PageId::ProgressSyncOptions.summary(&store), "Wake only");
+
+    draw(&mut page, &t, screen);
+    let wake = page.control("check_on_wake");
+    tap(&mut page, &t, screen, wake);
+    assert!(!store.settings().progress_sync.check_on_wake);
+    assert!(
+        note(&page, "check_on_wake").as_deref().is_some_and(|n| n.contains("Manual")),
+        "both checks off shows the Manual note"
+    );
+
+    draw(&mut page, &t, screen);
+    let send_15 = page.control("send_every").columns(4, 0)[3];
+    tap(&mut page, &t, screen, send_15);
+    assert_eq!(store.settings().progress_sync.send_every, 15);
+
+    draw(&mut page, &t, screen);
+    let wifi_never = page.control("wifi").columns(5, 0)[0];
+    tap(&mut page, &t, screen, wifi_never);
+    assert_eq!(store.settings().progress_sync.wifi, WifiRule::Never);
+    assert_eq!(PageId::ProgressSyncOptions.summary(&store), "Checks off · every 15 min · Wi-Fi never");
+}
+
+/// Disabled states follow the check/send directions and Automatic Wi-Fi, each
+/// with a note explaining why; search still reaches the page and its rows.
+#[test]
+fn sync_options_disabled_states_and_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    let (t, screen, mut page) = options_page(&store);
+    for id in ["check_on_open", "check_on_wake", "send_every", "wifi"] {
+        assert!(enabled(&page, id), "{id} enabled by default");
+    }
+
+    store
+        .update_settings(|s| {
+            s.progress_sync.check = Direction::Manual;
+            s.progress_sync.send = Direction::Manual;
+            s.wifi_auto = false;
+        })
+        .unwrap();
+    draw(&mut page, &t, screen);
+    for id in ["check_on_open", "check_on_wake", "send_every", "wifi"] {
+        assert!(!enabled(&page, id), "{id} disabled");
+    }
+    assert!(note(&page, "check_on_wake").as_deref().is_some_and(|n| n.contains("Check the server")));
+    assert!(note(&page, "send_every").as_deref().is_some_and(|n| n.contains("Send my position")));
+    assert!(note(&page, "wifi").as_deref().is_some_and(|n| n.contains("Automatic Wi-Fi")));
+
+    // Tapping disabled controls leaves settings untouched.
+    let open = page.control("check_on_open");
+    tap(&mut page, &t, screen, open);
+    let send_off = page.control("send_every").columns(4, 0)[0];
+    tap(&mut page, &t, screen, send_off);
+    let wifi_always = page.control("wifi").columns(5, 0)[4];
+    tap(&mut page, &t, screen, wifi_always);
+    let sync = store.settings().progress_sync;
+    assert!(sync.check_on_open && sync.send_every == 5 && sync.wifi == WifiRule::Battery20);
+
+    // Settings search reaches Sync options and its rows even while sync is Off.
+    let idx = crate::screens::settings::search::index(&t, screen, &env(&store));
+    let pages = |q: &str| {
+        crate::screens::settings::search::find(&idx, q)
+            .into_iter()
+            .map(|i| (idx[i].page, idx[i].row))
+            .collect::<Vec<_>>()
+    };
+    assert!(pages("sync options").contains(&(PageId::ProgressSyncOptions, None)));
+    assert!(pages("turn wifi on to sync").contains(&(PageId::ProgressSyncOptions, Some("wifi"))));
+    assert!(pages("send while reading").contains(&(PageId::ProgressSyncOptions, Some("send_every"))));
 }

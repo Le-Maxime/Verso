@@ -1,10 +1,11 @@
 //! Settings → Reading → Progress sync: Off or On, then checking the server
 //! and sending the position, each Automatic or Manual (turning sync Off keeps
-//! both for turning it On again), a link to the server page, and *Sync now*
-//! with the last result. Syncs run on `verso-sync`; the page sends the job
-//! and picks up the answer in `on_background`. Reading the last result never
-//! starts the service. The server page (the preset, the address, the login
-//! and *Test connection*) is in `server.rs`.
+//! both for turning it On again), links to the server and options pages, and
+//! *Sync now* with the last result. Syncs run on `verso-sync`; the page sends
+//! the job and picks up the answer in `on_background`. Reading the last result
+//! never starts the service. The server page (the preset, the address, the
+//! login and *Test connection*) is in `server.rs`; the options page is in
+//! `options.rs`.
 use crate::clock::LocalDateTime;
 use crate::geom::Rect;
 use crate::screens::{Action, EventCx};
@@ -19,7 +20,9 @@ use crate::ui::widgets::{Button, ButtonKind};
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, save};
 
+mod options;
 mod server;
+pub(super) use options::{SyncOptionsPage, options_summary};
 pub(super) use server::{SyncServerPage, server_summary};
 
 const ON_NAMES: [&str; 2] = ["Off", "On"];
@@ -161,6 +164,9 @@ impl Page for ProgressSyncPage {
             direction("send", "Send my position", sync.send).keywords(&["sync", "automatic", "manual", "push"]);
         let server =
             Row::link("server", PageId::SyncServer.title()).value(server_summary(&s)).opens(PageId::SyncServer);
+        let options = Row::link("options", PageId::ProgressSyncOptions.title())
+            .value(options_summary(&s))
+            .opens(PageId::ProgressSyncOptions);
         let note = if self.asking.id.is_some() {
             "Syncing…".to_owned()
         } else {
@@ -168,7 +174,7 @@ impl Page for ProgressSyncPage {
             status_note(status.as_ref(), sync, unix_now())
         };
         let actions = Row::custom("actions", "Sync now").keywords(&["check", "send"]).note(note);
-        vec![Section::new(vec![sync_row, check_row, send_row]), Section::new(vec![server, actions])]
+        vec![Section::new(vec![sync_row, check_row, send_row]), Section::new(vec![server, options, actions])]
     }
 
     fn custom_height(&self, _id: RowId, _w: i32, t: &Theme, _text: &mut crate::gfx::TextRenderer) -> i32 {
@@ -204,6 +210,9 @@ impl Page for ProgressSyncPage {
                 save(store, cx, "progress sync", |s| s.progress_sync.send = DIRECTIONS[i]);
             }
             ("server", RowEvent::Tap) => return Action::Push(PageId::SyncServer.open(cx.theme, cx.screen, &self.env)),
+            ("options", RowEvent::Tap) => {
+                return Action::Push(PageId::ProgressSyncOptions.open(cx.theme, cx.screen, &self.env));
+            }
             _ => {}
         }
         Action::None

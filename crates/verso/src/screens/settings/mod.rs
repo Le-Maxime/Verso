@@ -77,6 +77,7 @@ pub enum PageId {
     InterfaceFont,
     ProgressSync,
     SyncServer,
+    ProgressSyncOptions,
 }
 
 impl PageId {
@@ -93,7 +94,7 @@ impl PageId {
     ];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 25] = [
+    pub const ALL: [PageId; 26] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -119,6 +120,7 @@ impl PageId {
         Self::InterfaceFont,
         Self::ProgressSync,
         Self::SyncServer,
+        Self::ProgressSyncOptions,
     ];
 
     pub fn title(self) -> &'static str {
@@ -148,6 +150,7 @@ impl PageId {
             Self::InterfaceFont => "Interface font",
             Self::ProgressSync => "Progress sync",
             Self::SyncServer => "Server",
+            Self::ProgressSyncOptions => "Sync options",
         }
     }
 
@@ -173,7 +176,7 @@ impl PageId {
             Self::Lookup => Icon::TextSize,
             Self::Wifi => Icon::Wifi,
             Self::Updates => Icon::Refresh,
-            Self::ProgressSync | Self::SyncServer => Icon::Sync,
+            Self::ProgressSync | Self::SyncServer | Self::ProgressSyncOptions => Icon::Sync,
             Self::Help => Icon::Info,
             Self::Advanced => Icon::Settings,
             Self::DarkMode => Icon::Moon,
@@ -191,7 +194,7 @@ impl PageId {
             Self::DarkMode | Self::TopDrawer | Self::InterfaceFont | Self::KeyboardLayouts => Some(Self::Interface),
             Self::Translate => Some(Self::Lookup),
             Self::LibraryFolders | Self::Home | Self::ProgressBars | Self::TextFiles => Some(Self::Library),
-            Self::SyncServer => Some(Self::ProgressSync),
+            Self::SyncServer | Self::ProgressSyncOptions => Some(Self::ProgressSync),
             Self::Text | Self::PageLayout | Self::TapZones | Self::Highlights | Self::ProgressSync => {
                 Some(Self::Reading)
             }
@@ -260,6 +263,7 @@ impl PageId {
             Self::InterfaceFont => &["typeface", "ui", "menus", "inter"],
             Self::ProgressSync => &["sync", "bookorbit", "koreader", "server", "kosync", "position"],
             Self::SyncServer => &["sync", "bookorbit", "koreader", "kosync", "address", "login", "password"],
+            Self::ProgressSyncOptions => &["sync", "open", "wake", "interval", "wi-fi", "battery"],
             Self::Reading | Self::Advanced => &[],
         }
     }
@@ -292,6 +296,7 @@ impl PageId {
             Self::InterfaceFont => "interface-font",
             Self::ProgressSync => "progress-sync",
             Self::SyncServer => "sync-server",
+            Self::ProgressSyncOptions => "sync-options",
         }
     }
 
@@ -326,6 +331,7 @@ impl PageId {
             Self::InterfaceFont => interface::font_summary(&s),
             Self::ProgressSync => progress_sync::summary(&s),
             Self::SyncServer => progress_sync::server_summary(&s),
+            Self::ProgressSyncOptions => progress_sync::options_summary(&s),
         }
     }
 
@@ -372,6 +378,7 @@ impl PageId {
             Self::InterfaceFont => Box::new(interface::InterfaceFontScreen::new(t, screen, env.clone())),
             Self::ProgressSync => page!(progress_sync::ProgressSyncPage::new(env.clone())),
             Self::SyncServer => page!(progress_sync::SyncServerPage::new(screen, env.clone())),
+            Self::ProgressSyncOptions => page!(progress_sync::SyncOptionsPage::new(store)),
         }
     }
 
@@ -401,6 +408,7 @@ impl PageId {
             Self::Interface => interface::InterfacePage::new(env.clone()).sections(),
             Self::ProgressSync => progress_sync::ProgressSyncPage::new(env.clone()).sections(),
             Self::SyncServer => progress_sync::SyncServerPage::new(screen, env.clone()).sections(),
+            Self::ProgressSyncOptions => progress_sync::SyncOptionsPage::new(store).sections(),
             Self::LibraryFolders | Self::TopDrawer | Self::Text | Self::PageLayout | Self::InterfaceFont => Vec::new(),
         }
     }

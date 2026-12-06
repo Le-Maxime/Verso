@@ -80,12 +80,14 @@ fn every_page_fits_every_screen() {
         }
         errors.extend(fit(&t, screen, &store, help::HelpPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, advanced::AdvancedPage::new(store.clone())));
-        // Progress sync and its Server page with every row: an http address
-        // shows its warning.
+        // Progress sync, its Server page and Sync options with every row: an
+        // http address shows its warning; both checks off shows its note.
         let sync = store.clone();
         sync.update_settings(|s| {
             s.progress_sync = crate::sync::Config {
                 on: true,
+                check_on_open: false,
+                check_on_wake: false,
                 preset: crate::sync::Preset::BookOrbit,
                 address: "http://192.168.100.200:3000".into(),
                 username: "a-long-user-name@example.com".into(),
@@ -96,6 +98,7 @@ fn every_page_fits_every_screen() {
         .unwrap();
         errors.extend(fit(&t, screen, &sync, progress_sync::ProgressSyncPage::new(env.clone())));
         errors.extend(fit(&t, screen, &sync, progress_sync::SyncServerPage::new(screen, env.clone())));
+        errors.extend(fit(&t, screen, &sync, progress_sync::SyncOptionsPage::new(sync.clone())));
         sync.update_settings(|s| s.progress_sync = Default::default()).unwrap();
         errors.extend(fit(&t, screen, &store, dark_mode::DarkModePage::new(store.clone())));
         let mut sleep = sleep::SleepPage::new(store.clone());
@@ -202,6 +205,7 @@ fn every_page_opens_from_its_row_and_back_returns() {
     store.update_settings(|s| s.progress_sync.on = true).unwrap();
     let mut sync = SettingsPage::new(&t, screen, store.clone(), progress_sync::ProgressSyncPage::new(env.clone()));
     opens(&mut sync, "server", PageId::SyncServer, &t, screen);
+    opens(&mut sync, "options", PageId::ProgressSyncOptions, &t, screen);
     for id in PageId::ALL {
         assert_eq!(id.parent().is_none(), PageId::CATEGORIES.contains(&id), "{id:?}");
     }

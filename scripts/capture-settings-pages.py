@@ -6,7 +6,8 @@ columns, Dark mode in landscape and with a hand-made mix (Custom), the
 Top Drawer editor with 8 tiles shown and paged on a 6" Basic in landscape, and
 Translate with DeepL without and with a key, and typing a key. Keyboard
 layouts with two on. Progress sync Off (in PAGES) and On with checking
-Manual, and its Server page with a plain HTTP address and its warning. Search (`--screen settings/search`): typing on pw6 with
+Manual, its Server page with a plain HTTP address and its warning, and Sync
+options. Search (`--screen settings/search`): typing on pw6 with
 one keyboard layout (no Globe key) and with two, the keyboard down, a result
 opened with its row marked, and typing on a 6" Basic in landscape.
 
@@ -70,6 +71,7 @@ if __name__ == '__main__':
     capture('keyboard-layouts-two', 'keyboard-layouts', settings=TWO_LAYOUTS)
     capture('progress-sync-check-manual', 'progress-sync', settings=SYNC_HTTP)
     capture('sync-server-http', 'sync-server', settings=SYNC_HTTP)
+    capture('sync-options', 'sync-options', settings=SYNC_HTTP)
     capture('search-typing', 'search', steps=['--text', 'dark'])
     capture('search-typing-two-layouts', 'search', settings=TWO_LAYOUTS, steps=['--text', 'dark'])
     capture('search-done', 'search', steps=['--text', 'sleep', '--edit', 'submit'])
