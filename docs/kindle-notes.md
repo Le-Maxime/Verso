@@ -152,8 +152,8 @@ rather than stopping it:
   **(measured)**. Amazon's screensaver is a module of `blanket`, its own
   process, which repainted its sleep screen (a book cover) over Verso's at
   hibernation (Oasis 3 report); the launcher unloads the module
-  (`com.lab126.blanket unload screensaver`) while Verso runs, with a `/tmp`
-  marker so a later launch loads it back.
+  (`com.lab126.blanket unload screensaver`, or `ad_screensaver` with Special
+  Offers) while Verso runs, with a `/tmp` marker so a later launch loads it back.
 - **Passcode (measured, PW6 5.18.5):** with a device passcode, a wake sends
   `goingToPasswdDlg` and `outOfScreenSaver` only after the PIN is entered in
   Amazon's dialog, which can't show while `awesome` is paused, `pillow` is

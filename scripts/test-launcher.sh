@@ -577,10 +577,17 @@ got="$(grep -E 'blanket|awesome' "${W}/calls" | tr '\n' '|')"
 [ "${got}" = "killall -STOP awesome|lipc-set-prop com.lab126.blanket unload screensaver|lipc-set-prop com.lab126.blanket load screensaver|killall -CONT awesome|" ] ||
     fail "screensaver calls out of order: ${got}"
 absent "${W}/tmp/verso-screensaver-unloaded"
+# Special Offers: the ad screensaver instead.
+: >"${W}/calls"
+echo "langpicker blankwindow ad_screensaver usb" >"${W}/prop-load"
+launch
+got="$(grep blanket "${W}/calls" | tr '\n' '|')"
+[ "${got}" = "lipc-set-prop com.lab126.blanket unload ad_screensaver|lipc-set-prop com.lab126.blanket load ad_screensaver|" ] ||
+    fail "ad screensaver calls: ${got}"
 # A killed launcher left it unloaded: the next one loads it back.
 : >"${W}/calls"
 echo "langpicker blankwindow usb" >"${W}/prop-load"
-: >"${W}/tmp/verso-screensaver-unloaded"
+echo screensaver >"${W}/tmp/verso-screensaver-unloaded"
 launch
 [ "$(grep -c blanket "${W}/calls")" = 1 ] && grep -q 'blanket load screensaver' "${W}/calls" ||
     fail "a screensaver left unloaded wasn't loaded back: $(grep blanket "${W}/calls")"
