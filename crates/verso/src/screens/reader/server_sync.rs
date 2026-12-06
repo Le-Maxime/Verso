@@ -1,7 +1,8 @@
-//! Progress sync's triggers in the reader. Opening the book (checking
-//! Automatic) and waking the Kindle (either direction Automatic) send a
-//! pull with the next page shown, so the battery reading in the bars is
-//! fresh; a wake's also sends what is pending. Close and sleep queue the page
+//! Progress sync's triggers in the reader. Opening the book and waking the
+//! Kindle always send a pull with the next page shown, so the battery
+//! reading in the bars is fresh; the service decides from its settings
+//! whether it checks the server, sends what is pending (a wake's) or answers
+//! from the record that stopped one of our sends. Close and sleep queue the page
 //! when it moved since the open or the last send, and while reading one is
 //! sent at most every [`PUSH_EVERY`]. Nothing here waits: `verso-sync` does
 //! the work, and its pull replies come back through the waker, dropped
@@ -52,19 +53,16 @@ pub(super) struct State {
 }
 
 impl Reader {
-    /// The book opened with `saved`: a pull goes with its first page while
-    /// checking is Automatic.
+    /// The book opened with `saved`: a pull goes with its first page.
     pub(super) fn start_sync(&mut self, path: &std::path::Path, saved: &BookState) {
         let config = &self.settings.progress_sync;
-        let checks = config.checks_automatically();
         if !config.on || !crate::sync::syncable(path) {
             return;
         }
         let book = Book { id: self.id.clone(), path: path.to_path_buf(), seen: saved.sync_seen.clone() };
         let sync = self.store.sync();
         sync.set_open(book.clone(), self.bars.opened);
-        self.sync = State { book: Some(book), ..State::default() };
-        self.sync.pull_due = checks.then_some(Trigger::Open);
+        self.sync = State { book: Some(book), pull_due: Some(Trigger::Open), ..State::default() };
         sync.set_waker(self.worker.waker());
     }
 
@@ -127,12 +125,10 @@ impl Reader {
         self.store.sync().send(job);
     }
 
-    /// The Kindle woke: a pull goes with the next page shown while either
-    /// direction is Automatic; it checks, sends what is pending, or both.
+    /// The Kindle woke: a pull goes with the next page shown.
     pub(super) fn sync_on_wake(&mut self) {
         self.sync.woke = true;
-        let config = &self.settings.progress_sync;
-        if self.sync.book.is_some() && (config.checks_automatically() || config.sends_automatically()) {
+        if self.sync.book.is_some() {
             self.sync.pull_due = Some(Trigger::Wake);
         }
     }

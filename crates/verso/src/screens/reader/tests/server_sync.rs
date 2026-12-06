@@ -89,6 +89,44 @@ fn sending_alone_sends_on_wake() {
     assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub page-1"]);
 }
 
+/// With checking Manual, the record that stopped a send at close shows on
+/// the card at the next open, and one that stopped it at sleep in the pill
+/// after the wake: the reader asks and the service answers from memory.
+#[test]
+fn a_refusal_shows_at_the_next_open_or_wake_without_checking() {
+    let server = |reader: &Reader| match reader.offer.waiting() {
+        Some(super::offer::Source::Server(remote, _)) => Some(remote.device_id.clone()),
+        _ => reader.sync.pulled.as_ref().map(|(remote, _)| remote.device_id.clone()),
+    };
+    for at_sleep in [false, true] {
+        let t = setup_with(Some(Direction::Automatic), Box::new(|_, _| Ok(None)));
+        t.config.lock().unwrap().check = Direction::Manual;
+        t.record("PHONE", 500);
+        let mut reader = sync_reader(&t, 1);
+        present(&mut reader, 0);
+        present(&mut reader, 1);
+        if at_sleep {
+            reader.on_sleep();
+        } else {
+            reader.close().unwrap();
+            reader = sync_reader(&t, 2);
+        }
+        t.service.wait_idle();
+        assert_eq!(t.fake.requests(), ["GET a.epub"], "refused, at_sleep {at_sleep}");
+        test_cx(&Theme::for_dpi(150), |cx| reader.receive_sync(cx));
+        assert_eq!(server(&reader), None, "nothing offered before the next moment, at_sleep {at_sleep}");
+        if at_sleep {
+            reader.sync_on_wake();
+        }
+        present(&mut reader, 1);
+        t.service.wait_idle();
+        test_cx(&Theme::for_dpi(150), |cx| reader.receive_sync(cx));
+        assert_eq!(t.fake.requests(), ["GET a.epub"], "answered from memory, at_sleep {at_sleep}");
+        assert_eq!(server(&reader).as_deref(), Some("PHONE"), "at_sleep {at_sleep}");
+        assert_eq!(reader.offer.waiting().is_some(), !at_sleep, "the card at an open, the pill after a wake");
+    }
+}
+
 #[test]
 fn sleep_and_close_return_without_waiting_on_the_network() {
     // Wi-Fi never comes: each request waits until the test lets it go.
