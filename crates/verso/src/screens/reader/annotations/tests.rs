@@ -406,23 +406,24 @@ fn the_note_editor_saves_on_submit_hides_its_keyboard_and_fits_short_screens() {
     let mut icons = IconRenderer::default();
     let t = Theme::for_dpi(300);
     let empty_map = PageMap::default();
+    let empty = PageNumbering { map: &empty_map, mode: PageNumbers::Screen };
     for (w, h) in [(1072, 1448), (1448, 1072), (1272, 1696), (1696, 1272)] {
         let screen = Rect::new(0, 0, w, h);
-        let mut view = View::new(&t, screen, &state, &empty_map, None, None, &[], false);
+        let mut view = View::new(&t, screen, &state, empty, None, None, &[], false);
         view.detail(0);
         view.edit_note(NoteTarget::Existing(0), &state, &t);
         let mut canvas = Canvas::new(w as u32, h as u32);
-        view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, &empty_map);
+        view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, empty);
         let area = view.note.rect();
         assert!(area.h >= 3 * t.body.line_height() as i32, "{w}x{h}: room to type");
         assert!(area.bottom() <= view.keyboard.rect().y, "{w}x{h}: above the keyboard");
         view.input(&TextInput::Dismiss);
-        view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, &empty_map);
+        view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, empty);
         assert!(view.note.rect().bottom() <= view.save_note.rect().y, "{w}x{h}");
         assert!(view.save_note.rect().h >= t.target, "{w}x{h}");
     }
     // The flow, once.
-    let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None, &[], false);
+    let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, empty, None, None, &[], false);
     view.detail(0);
     view.edit_note(NoteTarget::Existing(0), &state, &t);
     assert!(view.editing_note() && view.keyboard.visible);
@@ -445,11 +446,12 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
     let state = with_bookmarks();
     let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
     let empty_map = PageMap::default();
+    let empty = PageNumbering { map: &empty_map, mode: PageNumbers::Screen };
     // 6" screens in both orientations, and the 300 dpi presets.
     for (w, h, dpi) in [(600, 800, 167), (800, 600, 167), (1072, 1448, 300), (1696, 1272, 300)] {
         let t = Theme::for_dpi(dpi);
         let screen = Rect::new(0, 0, w, h);
-        let mut view = View::new(&t, screen, &state, &empty_map, None, Some(6), &[], false);
+        let mut view = View::new(&t, screen, &state, empty, None, Some(6), &[], false);
         assert_eq!(view.ids, vec![0, 1, 3, 4, 2], "{w}x{h}: reading order, both kinds");
         assert!(view.import.rect().bottom() < view.filter.rect().y, "{w}x{h}");
         assert!(view.filter.rect().bottom() < view.list_rect.y, "{w}x{h}");
@@ -460,35 +462,46 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
         // (page 6), the highlight that follows the page's bookmarks.
         assert_eq!(view.pager.page, view.list.paging().page_of(4), "{w}x{h}");
         let mut canvas = Canvas::new(w as u32, h as u32);
-        view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, &empty_map);
-        assert_eq!(
-            View::new(&t, screen, &state, &empty_map, None, Some(0), &[], false).pager.page,
-            0,
-            "before every entry"
-        );
+        view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, empty);
+        assert_eq!(View::new(&t, screen, &state, empty, None, Some(0), &[], false).pager.page, 0, "before every entry");
     }
     let t = Theme::for_dpi(300);
-    let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None, &[], false);
+    let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, empty, None, None, &[], false);
     let rows = &view.list.rows;
     assert_eq!((rows[0].icon, rows[1].icon), (Some(Icon::Highlighter), Some(Icon::BookmarkFilled)));
     assert_eq!(rows[0].label, "Quote h0");
     assert_eq!(rows[1].label, "Quote b0…", "a bookmark shows its opening words");
     assert_eq!(rows[1].sub.as_deref(), Some("Chapter · p. 5"));
-    // Publisher page map appends `(book <label>)`; synthetic map does not.
-    let pub_map =
-        PageMap { publisher: true, entries: vec![crate::document::PageMapEntry { label: "12".into(), page: 4 }] };
-    let pub_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &pub_map, None, None, &[], false);
+    // Screen mode: publisher page map appends `(book <label>)`; synthetic map does not.
+    // Book mode: shows the first book label (`p. 12`), or omits it before the first marker.
+    let pub_map = PageMap {
+        publisher: true,
+        entries: vec![
+            crate::document::PageMapEntry { label: "12".into(), page: 4 },
+            crate::document::PageMapEntry { label: "13".into(), page: 4 },
+        ],
+    };
+    let pub_screen = PageNumbering { map: &pub_map, mode: PageNumbers::Screen };
+    let pub_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, pub_screen, None, None, &[], false);
     assert_eq!(pub_view.list.rows[0].sub.as_deref(), Some("Chapter · p. 3"), "before first marker");
-    assert_eq!(pub_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 5 (book 12)"));
+    assert_eq!(pub_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 5 (book 12–13)"));
+    let pub_book = PageNumbering { map: &pub_map, mode: PageNumbers::Book };
+    let book_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, pub_book, None, None, &[], false);
+    assert_eq!(book_view.list.rows[0].sub.as_deref(), Some("Chapter"), "before first marker in book mode");
+    assert_eq!(book_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 12"));
     let synth_map = PageMap { publisher: false, ..pub_map };
-    let synth_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &synth_map, None, None, &[], false);
+    let synth_screen = PageNumbering { map: &synth_map, mode: PageNumbers::Screen };
+    let synth_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, synth_screen, None, None, &[], false);
     assert_eq!(synth_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 5"));
+    let synth_book = PageNumbering { map: &synth_map, mode: PageNumbers::Book };
+    let synth_book_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, synth_book, None, None, &[], false);
+    assert_eq!(synth_book_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 12"));
     // The filter, from its segments' taps.
     let tap = |view: &mut View, segment: usize| {
         let r = view.filter.rect();
         let p = crate::geom::Point::new(r.x + r.w * (2 * segment as i32 + 1) / 6, r.center().y);
-        view.gesture(&Gesture::Down(p), &state, &empty_map, &t);
-        view.gesture(&Gesture::Tap(p), &state, &empty_map, &t)
+        view.gesture(&Gesture::Down(p), &state, empty, &t);
+        view.gesture(&Gesture::Tap(p), &state, empty, &t)
     };
     assert!(tap(&mut view, 2).is_none());
     assert_eq!(view.ids, vec![1, 3, 4]);
@@ -497,25 +510,27 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
     tap(&mut view, 0);
     assert_eq!(view.ids.len(), 5);
     // A tapped overlap subset has no filter; removing returns to the full list.
-    let mut subset = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, Some(vec![2]), None, &[], false);
+    let mut subset = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, empty, Some(vec![2]), None, &[], false);
     assert_eq!(subset.list_rect.y, subset.body.y, "no room kept for a filter");
-    subset.after_remove(&state, &empty_map, &t);
+    subset.after_remove(&state, empty, &t);
     assert_eq!((subset.ids.len(), subset.list_rect.y > subset.filter.rect().bottom()), (5, true));
     // Unresolved and textless bookmarks.
     let mut state = with_bookmarks();
     state.collection.records[1].quotation.clear();
     state.resolved.retain(|e| e.index != 3);
     state.resolved.push(Resolved { index: 3, page: None, last: 0 });
-    let view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, &empty_map, None, None, &[], false);
+    let view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, empty, None, None, &[], false);
     assert_eq!(view.list.rows[1].label, "A page without text");
     assert_eq!(view.list.rows[4].sub.as_deref(), Some("Chapter · Unresolved"));
 }
 /// Taps segment `k` of a row of `n`.
 fn tap_segment(view: &mut View, row: Rect, k: usize, n: usize, state: &State) -> Option<Event> {
     let t = Theme::for_dpi(300);
+    let empty_map = PageMap::default();
+    let empty = PageNumbering { map: &empty_map, mode: PageNumbers::Screen };
     let p = crate::geom::Point::new(row.x + row.w * (2 * k as i32 + 1) / (2 * n as i32), row.center().y);
-    view.gesture(&Gesture::Down(p), state, &PageMap::default(), &t);
-    view.gesture(&Gesture::Tap(p), state, &PageMap::default(), &t)
+    view.gesture(&Gesture::Down(p), state, empty, &t);
+    view.gesture(&Gesture::Tap(p), state, empty, &t)
 }
 #[test]
 fn restyling_a_highlight_swaps_its_record_quietly_and_resolves_again() {
@@ -543,6 +558,8 @@ fn the_details_sheet_picks_a_style_and_on_colour_screens_a_colour_but_not_for_bo
     use crate::gfx::{Canvas, ColorMode, IconRenderer, TextRenderer};
     let state = with_bookmarks();
     let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
+    let empty_map = PageMap::default();
+    let empty = PageNumbering { map: &empty_map, mode: PageNumbers::Screen };
     for (w, h, dpi, color) in [
         (600, 800, 167, false),
         (800, 600, 167, false),
@@ -551,7 +568,7 @@ fn the_details_sheet_picks_a_style_and_on_colour_screens_a_colour_but_not_for_bo
         (1680, 1264, 300, true),
     ] {
         let t = Theme::for_dpi(dpi);
-        let mut view = View::new(&t, Rect::new(0, 0, w, h), &state, &PageMap::default(), None, None, &[], color);
+        let mut view = View::new(&t, Rect::new(0, 0, w, h), &state, empty, None, None, &[], color);
         assert_eq!(view.colors.is_some(), color, "{w}x{h}: a colour row only on colour screens");
         let rows_top = view.colors.as_ref().unwrap_or(&view.styles).rect().y;
         assert!(view.highlight_body.bottom() < rows_top, "{w}x{h}");
@@ -563,11 +580,7 @@ fn the_details_sheet_picks_a_style_and_on_colour_screens_a_colour_but_not_for_bo
         let mut drawn = |view: &mut View, detail| {
             view.detail(detail);
             let mut canvas = Canvas::with_mode(w as u32, h as u32, mode);
-            view.draw(
-                &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()),
-                &state,
-                &PageMap::default(),
-            );
+            view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, empty);
             canvas.raw().to_vec()
         };
         let (highlight, bookmark) = (drawn(&mut view, 0), drawn(&mut view, 1));
@@ -578,7 +591,7 @@ fn the_details_sheet_picks_a_style_and_on_colour_screens_a_colour_but_not_for_bo
         assert!(drawn(&mut view, 1) == bookmark, "{w}x{h}: a bookmark has no rows");
     }
     let t = Theme::for_dpi(300);
-    let mut view = View::new(&t, Rect::new(0, 0, 1264, 1680), &state, &PageMap::default(), None, None, &[], true);
+    let mut view = View::new(&t, Rect::new(0, 0, 1264, 1680), &state, empty, None, None, &[], true);
     view.detail(0);
     let (styles, colors) = (view.styles.rect(), view.colors.as_ref().unwrap().rect());
     assert!(tap_segment(&mut view, styles, 0, 3, &state).is_none(), "the current style");
@@ -608,10 +621,12 @@ fn colour_chips_list_one_colours_highlights_in_reading_order() {
     state.resolved.insert(0, Resolved { index: 5, page: Some(1), last: 1 });
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1264, 1680);
-    let gray = View::new(&t, screen, &state, &PageMap::default(), None, None, &[], false);
+    let empty_map = PageMap::default();
+    let empty = PageNumbering { map: &empty_map, mode: PageNumbers::Screen };
+    let gray = View::new(&t, screen, &state, empty, None, None, &[], false);
     assert!(gray.chips.is_none() && gray.colors.is_none(), "gray screens pick and filter no colour");
     assert!(gray.list.rows.iter().all(|r| r.swatch.is_none()));
-    let mut view = View::new(&t, screen, &state, &PageMap::default(), None, None, &[], true);
+    let mut view = View::new(&t, screen, &state, empty, None, None, &[], true);
     let chips = view.chips.as_ref().unwrap().rect();
     assert!(view.filter.rect().bottom() < chips.y && chips.bottom() < view.list_rect.y);
     assert_eq!(view.list.rows[0].icon, Some(Icon::Underline));
@@ -627,7 +642,7 @@ fn colour_chips_list_one_colours_highlights_in_reading_order() {
     let filter = view.filter.rect();
     tap_segment(&mut view, filter, 2, 3, &state);
     assert_eq!((view.ids.clone(), view.chip), (vec![1, 3, 4], None), "Bookmarks clears the chip");
-    let subset = View::new(&t, screen, &state, &PageMap::default(), Some(vec![2]), None, &[], true);
+    let subset = View::new(&t, screen, &state, empty, Some(vec![2]), None, &[], true);
     assert_eq!(subset.list_rect.y, subset.body.y, "a tapped overlap has no filter or chips");
 }
 #[test]
@@ -658,7 +673,8 @@ fn full_list_opened_while_loading_populates_when_loaded_while_subset_stays_narro
     let screen = Rect::new(0, 0, 1072, 1448);
     let mut state = State::default();
     let empty_map = PageMap::default();
-    let mut full = View::new(&t, screen, &state, &empty_map, None, None, &[], false);
+    let empty = PageNumbering { map: &empty_map, mode: PageNumbers::Screen };
+    let mut full = View::new(&t, screen, &state, empty, None, None, &[], false);
     assert!(full.ids.is_empty(), "empty while loading");
 
     let mut loaded = Collection::default();
@@ -666,11 +682,11 @@ fn full_list_opened_while_loading_populates_when_loaded_while_subset_stays_narro
     loaded.add(entry("second", None));
     let mut send = |_: Command| {};
     state.apply(worker::Reply::Loaded(Ok((loaded, "fp".into()))), 1, &mut send);
-    full.refresh_keep(&state, &empty_map, &t);
+    full.refresh_keep(&state, empty);
     assert_eq!(full.ids, vec![0, 1], "full list populates once the collection loads");
     assert_eq!(full.list.rows.len(), 2);
 
-    let mut subset = View::new(&t, screen, &state, &empty_map, Some(vec![1]), None, &[], false);
-    subset.refresh_keep(&state, &empty_map, &t);
+    let mut subset = View::new(&t, screen, &state, empty, Some(vec![1]), None, &[], false);
+    subset.refresh_keep(&state, empty);
     assert_eq!(subset.ids, vec![1], "overlap subset stays narrowed across refreshes");
 }

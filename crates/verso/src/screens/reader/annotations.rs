@@ -6,11 +6,12 @@
 use crate::{
     annotations::{Annotation, Collection, Color, Kind, NOTE_LIMIT, Style, export::Export, import::Preview, worker},
     document::{
-        Opening, PageMap,
+        Opening, PageMap, PageNumbering,
         thread::{Command, OpeningRequest, Reply, Resolved, Worker},
     },
     geom::Rect,
     gfx::{HAlign, Icon},
+    page_layout::PageNumbers,
     platform::TextInput,
     screens::{EventCx, dictionary::style_icon},
     ui::{
@@ -694,13 +695,18 @@ fn bookmark_label(opening: &str) -> String {
     let words = opening.split_whitespace().collect::<Vec<_>>().join(" ");
     if words.is_empty() { "A page without text".into() } else { format!("{words}…") }
 }
-fn format_page_status(screen_page: usize, page_map: &PageMap) -> String {
-    if page_map.publisher
-        && let Some(label) = page_map.format_page(screen_page)
-    {
-        format!("p. {} (book {})", screen_page + 1, label)
-    } else {
-        format!("p. {}", screen_page + 1)
+fn format_page_status(screen_page: usize, numbering: PageNumbering<'_>) -> String {
+    match numbering.mode {
+        PageNumbers::Book => numbering.point_label(screen_page).map(|l| format!("p. {l}")).unwrap_or_default(),
+        PageNumbers::Screen => {
+            if numbering.map.publisher
+                && let Some(label) = numbering.map.format_page(screen_page)
+            {
+                format!("p. {} (book {})", screen_page + 1, label)
+            } else {
+                format!("p. {}", screen_page + 1)
+            }
+        }
     }
 }
 /// The import preview's status: what is new by kind, what was found
@@ -762,6 +768,7 @@ pub(super) struct View {
     body: Rect,
     /// The list's rows: below the filter, down to the export status line.
     list_rect: Rect,
+    row_h: i32,
     /// The page shown when the list opened: the list starts near it.
     here: Option<usize>,
     /// A bookmark's details text; a highlight's ends above its style rows.
@@ -779,7 +786,7 @@ impl View {
         t: &Theme,
         screen: Rect,
         state: &State,
-        page_map: &PageMap,
+        numbering: PageNumbering<'_>,
         ids: Option<Vec<usize>>,
         here: Option<usize>,
         layouts: &[KeyboardLayout],
@@ -870,6 +877,7 @@ impl View {
             screen,
             body,
             list_rect: Rect::default(),
+            row_h: t.row2,
             here,
             detail_body,
             highlight_body,
@@ -882,7 +890,7 @@ impl View {
             colors,
         };
         v.place_list(t);
-        v.refresh(state, page_map, ids, t);
+        v.refresh(state, numbering, ids);
         v.show_here(state);
         v
     }
@@ -911,11 +919,11 @@ impl View {
     }
     /// Back to the full list after an entry was removed (indices shifted, so
     /// a tapped overlap subset no longer applies), keeping the filter.
-    pub fn after_remove(&mut self, state: &State, page_map: &PageMap, t: &Theme) {
+    pub fn after_remove(&mut self, state: &State, numbering: PageNumbering<'_>, t: &Theme) {
         self.subset = false;
         self.place_list(t);
         self.mode = Mode::List;
-        self.refresh(state, page_map, None, t);
+        self.refresh(state, numbering, None);
     }
     /// The details text's area: a highlight's ends above its style rows.
     fn detail_body(&self, kind: Kind) -> Rect {
@@ -947,15 +955,20 @@ impl View {
     pub fn editing_note(&self) -> bool {
         matches!(self.mode, Mode::Note(_))
     }
+    #[cfg(test)]
+    pub fn row_subs(&self) -> Vec<Option<&str>> {
+        self.list.rows.iter().map(|r| r.sub.as_deref()).collect()
+    }
     /// Refreshes after a worker reply. A view opened for a tapped overlap
     /// keeps that subset; the full list refreshes from the whole collection so
     /// opening it while highlights are still loading populates once ready.
-    pub fn refresh_keep(&mut self, state: &State, page_map: &PageMap, t: &Theme) {
+    pub fn refresh_keep(&mut self, state: &State, numbering: PageNumbering<'_>) {
         let ids =
             self.subset.then(|| self.ids.iter().copied().filter(|i| *i < state.collection.records.len()).collect());
-        self.refresh(state, page_map, ids, t);
+        self.refresh(state, numbering, ids);
     }
-    pub fn refresh(&mut self, state: &State, page_map: &PageMap, ids: Option<Vec<usize>>, t: &Theme) {
+    pub fn refresh(&mut self, state: &State, numbering: PageNumbering<'_>, ids: Option<Vec<usize>>) {
+        self.detail_pages.clear();
         let records = &state.collection.records;
         let kind = match self.filter.selected {
             1 => Some(Kind::Highlight),
@@ -981,7 +994,7 @@ impl View {
                     let status = if state.resolving {
                         "Locating…".to_string()
                     } else if let Some(page) = pages.get(*i).copied().flatten() {
-                        format_page_status(page, page_map)
+                        format_page_status(page, numbering)
                     } else {
                         "Unresolved".to_string()
                     };
@@ -1007,7 +1020,7 @@ impl View {
                 })
             })
             .collect();
-        self.list.place(self.list_rect, t.row2, 0);
+        self.list.place(self.list_rect, self.row_h, 0);
         self.pager.set(self.pager.page, self.list.paging().pages());
     }
     /// The editor's quotation line, note box and (with the keyboard hidden)
@@ -1025,7 +1038,7 @@ impl View {
             (None, Rect::new(t.margin, top, w, bottom - top))
         }
     }
-    pub fn draw(&mut self, cx: &mut DrawCx, state: &State, page_map: &PageMap) {
+    pub fn draw(&mut self, cx: &mut DrawCx, state: &State, numbering: PageNumbering<'_>) {
         let t = cx.theme;
         cx.canvas.fill(PAPER);
         self.top.title = if self.editing_note() { "Note" } else { "Notes" }.into();
@@ -1086,7 +1099,8 @@ impl View {
             &Mode::Detail(index) => {
                 if let Some(a) = state.collection.records.get(index) {
                     if self.detail_pages.is_empty() {
-                        let page = state.pages().get(index).copied().flatten().map(|p| format_page_status(p, page_map));
+                        let page =
+                            state.pages().get(index).copied().flatten().map(|p| format_page_status(p, numbering));
                         let place: Vec<&str> = [Some(a.chapter.trim()), page.as_deref()]
                             .into_iter()
                             .flatten()
@@ -1249,7 +1263,7 @@ impl View {
         self.list.page = page;
         true
     }
-    pub fn gesture(&mut self, g: &Gesture, state: &State, page_map: &PageMap, t: &Theme) -> Option<Event> {
+    pub fn gesture(&mut self, g: &Gesture, state: &State, numbering: PageNumbering<'_>, t: &Theme) -> Option<Event> {
         if self.keyboard.visible {
             if let Some(i) = self.keyboard.on_gesture(g, t) {
                 return self.input(&i).1;
@@ -1294,7 +1308,7 @@ impl View {
                     if self.filter.selected != 1 {
                         self.chip = None;
                     }
-                    self.refresh(state, page_map, None, t);
+                    self.refresh(state, numbering, None);
                     self.show_here(state);
                     return None;
                 }
@@ -1306,7 +1320,7 @@ impl View {
                     if self.chip.is_some() {
                         self.filter.selected = 1;
                     }
-                    self.refresh(state, page_map, None, t);
+                    self.refresh(state, numbering, None);
                     self.show_here(state);
                     return None;
                 }

@@ -240,8 +240,14 @@ impl Screen for Reader {
             Overlay::Contents(contents) => contents.draw(cx),
             Overlay::Lookup(lookup) => lookup.draw(cx),
             Overlay::SelectionActions(actions) => actions.draw(cx),
-            Overlay::Search(view) => view.draw(cx, &self.search, &self.toc, self.cache.generation),
-            Overlay::Highlights(view) => view.draw(cx, &self.annotations, &self.page_map),
+            Overlay::Search(view) => {
+                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                view.draw(cx, &self.search, &self.toc, self.cache.generation, numbering);
+            }
+            Overlay::Highlights(view) => {
+                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                view.draw(cx, &self.annotations, numbering);
+            }
             Overlay::Footnote(note) => note.draw(cx),
             Overlay::RemoveBookmark(confirm) => confirm.draw(cx),
             Overlay::Install(sheet) => sheet.draw(cx),
@@ -453,7 +459,8 @@ impl Screen for Reader {
         let bookmarked = self.page_bookmarked();
         if self.annotations.drain(self.cache.generation, &self.worker, cx) {
             if let Overlay::Highlights(view) = &mut self.overlay {
-                view.refresh_keep(&self.annotations, &self.page_map, cx.theme);
+                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                view.refresh_keep(&self.annotations, numbering);
             }
             self.redraw_for_annotations(bookmarked, cx);
         }

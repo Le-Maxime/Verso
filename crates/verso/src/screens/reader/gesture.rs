@@ -327,7 +327,8 @@ impl Reader {
             }
             Overlay::Highlights(view) => {
                 cx.redraw();
-                if let Some(event) = view.gesture(&g, &self.annotations, &self.page_map, cx.theme) {
+                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                if let Some(event) = view.gesture(&g, &self.annotations, numbering, cx.theme) {
                     self.annotation_event(event, cx);
                 }
             }

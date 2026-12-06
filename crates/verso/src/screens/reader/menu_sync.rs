@@ -193,8 +193,14 @@ impl Reader {
         self.settings.page_numbers = saved.page_numbers;
         if page_numbers_changed {
             let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
-            if let Overlay::Contents(contents) = &mut self.overlay {
-                contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
+            match &mut self.overlay {
+                Overlay::Contents(contents) => {
+                    contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
+                }
+                Overlay::Highlights(view) => {
+                    view.refresh_keep(&self.annotations, numbering);
+                }
+                _ => {}
             }
         }
         self.settings.developer = saved.developer;

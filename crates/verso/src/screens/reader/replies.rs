@@ -42,7 +42,8 @@ impl Reader {
                         self.prefetch();
                     }
                     if let Overlay::Highlights(view) = &mut self.overlay {
-                        view.refresh_keep(&self.annotations, &self.page_map, cx.theme);
+                        let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                        view.refresh_keep(&self.annotations, numbering);
                     }
                     self.redraw_for_annotations(bookmarked, cx);
                 }

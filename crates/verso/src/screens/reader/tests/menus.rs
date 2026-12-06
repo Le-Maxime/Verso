@@ -438,6 +438,32 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert_eq!(contents.position(), "p. 12 / 340");
     assert_eq!(contents.row_values(), vec![None, Some("12")]);
     assert!(r.layout_at.is_some());
+    // Changing Page numbers also refreshes an open Highlights overlay on return.
+    r.annotations.ready = true;
+    r.annotations.collection.add(crate::annotations::Annotation {
+        version: 1,
+        kind: crate::annotations::Kind::Highlight,
+        style: Default::default(),
+        color: Default::default(),
+        id: "h1".into(),
+        book: "b".into(),
+        fingerprint: String::new(),
+        range: crate::document::TextRange { start: Position("a".into()), end: Position("b".into()) },
+        quotation: "Quoted text".into(),
+        created: "2026-01-01T00:00:00Z".into(),
+        chapter: "Chapter 1".into(),
+        note: None,
+        provenance: None,
+    });
+    r.annotations.resolved = vec![crate::document::thread::Resolved { index: 0, page: Some(7), last: 7 }];
+    test_cx(&theme, |cx| r.open_highlights(None, cx));
+    let Overlay::Highlights(view) = &r.overlay else { unreachable!() };
+    assert_eq!(view.row_subs(), vec![Some("Chapter 1 · p. 12")]);
+    settings.page_numbers = Some(crate::page_layout::PageNumbers::Screen);
+    r.store.save_settings(&settings)?;
+    test_cx(&theme, |cx| r.on_return(cx));
+    let Overlay::Highlights(view) = &r.overlay else { unreachable!() };
+    assert_eq!(view.row_subs(), vec![Some("Chapter 1 · p. 8 (book 12)")]);
     // The new refresh interval applies to the next turns.
     let start = Instant::now();
     let modes: Vec<_> =

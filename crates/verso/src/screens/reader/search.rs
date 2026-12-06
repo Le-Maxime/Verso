@@ -332,18 +332,21 @@ impl SearchView {
         (event == Some(PressEvent::Tap)).then_some(SearchEvent::Open(index))
     }
 
-    pub fn draw(&mut self, cx: &mut DrawCx, session: &Session, toc: &[TocEntry], generation: u64) {
+    pub fn draw(
+        &mut self,
+        cx: &mut DrawCx,
+        session: &Session,
+        toc: &[TocEntry],
+        generation: u64,
+        numbering: PageNumbering<'_>,
+    ) {
         let t = cx.theme;
         cx.canvas.fill(PAPER);
         self.top.draw(cx);
         self.field.draw(cx);
         self.submit.draw(cx);
         let status = if let Some(origin) = &session.origin {
-            self.back.label = if origin.generation == generation {
-                format!("Return to page {}", origin.page + 1)
-            } else {
-                "Return".into()
-            };
+            self.back.label = return_label(origin, generation, numbering);
             self.back.draw(cx);
             self.status
         } else {
@@ -362,11 +365,7 @@ impl SearchView {
             let inner = r.inset_xy(t.margin, t.mm(2.0));
             let chapter = reader::chapter(toc, hit.page).map_or("Book", |c| toc[c].title.as_str());
             let caption = t.caption.line_height().ceil() as i32;
-            let context = if session.stale(generation) {
-                chapter.to_owned()
-            } else {
-                format!("{chapter} · page {}", hit.page + 1)
-            };
+            let context = result_context(chapter, hit.page, session.stale(generation), numbering);
             cx.line(&context, t.caption.gray(fg2), Rect { h: caption, ..inner }, HAlign::Left);
             let lines = Rect { y: inner.y + caption, h: inner.h - caption, ..inner };
             draw_snippet(cx, hit, lines, fg, !pressed);
@@ -379,6 +378,24 @@ impl SearchView {
         }
         self.pager.draw(cx);
         self.keyboard.draw(cx);
+    }
+}
+
+fn return_label(origin: &Origin, generation: u64, numbering: PageNumbering<'_>) -> String {
+    if origin.generation == generation
+        && let Some(label) = numbering.point_label(origin.page)
+    {
+        format!("Return to page {label}")
+    } else {
+        "Return".into()
+    }
+}
+
+fn result_context(chapter: &str, page: usize, stale: bool, numbering: PageNumbering<'_>) -> String {
+    if !stale && let Some(label) = numbering.point_label(page) {
+        format!("{chapter} · page {label}")
+    } else {
+        chapter.to_owned()
     }
 }
 
@@ -1215,5 +1232,27 @@ mod tests {
         session.start("   ", 5, &worker);
         assert!(matches!(commands.try_recv(), Ok(Command::CancelSearch)));
         assert_eq!(session.summary(), "Type a word or phrase");
+    }
+
+    #[test]
+    fn search_labels_use_book_pages_and_hide_stale_results() {
+        use crate::document::{PageMap, PageMapEntry};
+        use crate::page_layout::PageNumbers;
+        let map = PageMap {
+            publisher: true,
+            entries: vec![PageMapEntry { label: "12".into(), page: 3 }, PageMapEntry { label: "13".into(), page: 3 }],
+        };
+        let screen = PageNumbering { map: &map, mode: PageNumbers::Screen };
+        let book = PageNumbering { map: &map, mode: PageNumbers::Book };
+        assert_eq!(result_context("Chapter 1", 3, false, screen), "Chapter 1 · page 4");
+        assert_eq!(result_context("Chapter 1", 3, false, book), "Chapter 1 · page 12");
+        assert_eq!(result_context("Cover", 0, false, book), "Cover");
+        assert_eq!(result_context("Chapter 1", 3, true, book), "Chapter 1");
+        let origin = Origin { position: Position("p".into()), page: 3, generation: 2 };
+        assert_eq!(return_label(&origin, 2, screen), "Return to page 4");
+        assert_eq!(return_label(&origin, 2, book), "Return to page 12");
+        assert_eq!(return_label(&origin, 3, book), "Return");
+        let front = Origin { position: Position("f".into()), page: 0, generation: 2 };
+        assert_eq!(return_label(&front, 2, book), "Return");
     }
 }

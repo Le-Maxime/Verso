@@ -312,7 +312,10 @@ impl Reader {
             // Page numbers changed with the layout; the place itself didn't.
             return "Back to where you were".into();
         }
-        let mut label = format!("Back to p. {}", origin.page + 1);
+        let Some(page) = self.page_numbering().point_label(origin.page) else {
+            return "Back to where you were".into();
+        };
+        let mut label = format!("Back to p. {page}");
         if let Some(i) = reader::chapter(&self.toc, origin.page) {
             label.push_str(" · ");
             label.push_str(&self.toc[i].title);
