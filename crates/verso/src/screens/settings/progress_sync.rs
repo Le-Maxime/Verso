@@ -1,4 +1,5 @@
-//! Settings → Reading → Progress sync: the mode (Off, Manual, Automatic),
+//! Settings → Reading → Progress sync: Off, Manual or Automatic (for now
+//! one row setting both directions),
 //! the server (a preset, the address, the username and the password, each
 //! typed in a panel above the keyboard), the plain-HTTP warning, *Test
 //! connection*, *Sync now* and the last result. The password is never
@@ -12,7 +13,7 @@ use crate::screens::{Action, EventCx};
 use crate::store::Settings;
 use crate::sync::kosync::is_plain_http;
 use crate::sync::service::{Ask, Asker, Status};
-use crate::sync::{Config, Mode, Preset, SyncError, parse_address, password_key};
+use crate::sync::{Config, Direction, Preset, SyncError, parse_address, password_key};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
@@ -22,8 +23,21 @@ use super::input_panel::{InputPanel, PanelEvent};
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, save};
 
-const MODES: [Mode; 3] = [Mode::Off, Mode::Manual, Mode::Automatic];
+/// The one Sync row's choices, by index; Manual and Automatic set both
+/// directions.
 const MODE_NAMES: [&str; 3] = ["Off", "Manual", "Automatic"];
+const OFF: usize = 0;
+const MANUAL: usize = 1;
+const AUTOMATIC: usize = 2;
+
+/// The Sync row's choice: Automatic only when both directions are.
+fn mode(sync: &Config) -> usize {
+    match (sync.on, sync.check, sync.send) {
+        (false, ..) => OFF,
+        (true, Direction::Automatic, Direction::Automatic) => AUTOMATIC,
+        _ => MANUAL,
+    }
+}
 const PRESETS: [Preset; 3] = [Preset::BookOrbit, Preset::Koreader, Preset::Other];
 const PRESET_NAMES: [&str; 3] = ["BookOrbit", "KOReader", "Other"];
 
@@ -31,13 +45,13 @@ const PRESET_NAMES: [&str; 3] = ["BookOrbit", "KOReader", "Other"];
 pub(super) const HTTP_WARNING: &str =
     "This server isn’t encrypted: your login and positions can be read on the network.";
 
-fn mode_note(mode: Mode) -> &'static str {
+fn mode_note(mode: usize) -> &'static str {
     match mode {
-        Mode::Off => {
+        OFF => {
             "Pick up where you left off on a phone, a web reader or another e-reader, through a BookOrbit or KOReader sync server."
         }
-        Mode::Manual => "Positions are sent and checked only when you tap Sync now.",
-        Mode::Automatic => "Opening a book and waking check for a newer position. Closing and sleeping send yours.",
+        MANUAL => "Positions are sent and checked only when you tap Sync now.",
+        _ => "Opening a book and waking check for a newer position. Closing and sleeping send yours.",
     }
 }
 
@@ -51,9 +65,9 @@ fn index<T: PartialEq>(all: &[T], value: &T) -> usize {
 /// The Progress sync row's value: "Off", or the mode and the server.
 pub(super) fn summary(s: &Settings) -> String {
     let sync = &s.progress_sync;
-    match sync.mode {
-        Mode::Off => "Off".into(),
-        mode => format!("{} · {}", MODE_NAMES[index(&MODES, &mode)], PRESET_NAMES[index(&PRESETS, &sync.preset)]),
+    match mode(sync) {
+        OFF => "Off".into(),
+        mode => format!("{} · {}", MODE_NAMES[mode], PRESET_NAMES[index(&PRESETS, &sync.preset)]),
     }
 }
 
@@ -84,7 +98,8 @@ fn unix_now() -> u64 {
 /// The last request's outcome, under the buttons.
 /// Another login's or server's result isn't shown: it says nothing about this one.
 fn status_note(status: Option<&Status>, sync: &Config, now: u64) -> String {
-    if sync.mode == Mode::Automatic && status.is_some_and(|s| s.stopped_for(sync)) {
+    let automatic = sync.checks_automatically() || sync.sends_automatically();
+    if automatic && status.is_some_and(|s| s.stopped_for(sync)) {
         return "Wrong username or password. Automatic sync waits until you change the login.".into();
     }
     match status.and_then(|s| s.last_for(sync)) {
@@ -234,19 +249,19 @@ impl Page for ProgressSyncPage {
     fn sections(&self) -> Vec<Section> {
         let s = self.env.store.settings();
         let sync = &s.progress_sync;
-        let mode = index(&MODES, &sync.mode);
+        let mode = mode(sync);
         // Off shows its note alone; the others keep room for each other's.
-        let other = match sync.mode {
-            Mode::Off => vec![],
-            Mode::Manual => vec![mode_note(Mode::Automatic)],
-            Mode::Automatic => vec![mode_note(Mode::Manual)],
+        let other = match mode {
+            OFF => vec![],
+            MANUAL => vec![mode_note(AUTOMATIC)],
+            _ => vec![mode_note(MANUAL)],
         };
         let mode_row = Row::choice("mode", "Sync", MODE_NAMES.to_vec(), Some(mode))
             .search("Progress sync")
             .keywords(&["sync", "position", "bookorbit", "koreader", "server"])
-            .note(mode_note(sync.mode))
+            .note(mode_note(mode))
             .variants(other);
-        if sync.mode == Mode::Off {
+        if mode == OFF {
             return vec![Section::new(vec![mode_row])];
         }
         let preset = index(&PRESETS, &sync.preset);
@@ -333,7 +348,15 @@ impl Page for ProgressSyncPage {
         let store = &self.env.store;
         match (id, event) {
             ("mode", RowEvent::Choose(i)) => {
-                save(store, cx, "progress sync", |s| s.progress_sync.mode = MODES[i]);
+                // Off keeps the directions for turning sync on again.
+                save(store, cx, "progress sync", |s| {
+                    let sync = &mut s.progress_sync;
+                    sync.on = i != OFF;
+                    if i != OFF {
+                        let direction = if i == AUTOMATIC { Direction::Automatic } else { Direction::Manual };
+                        (sync.check, sync.send) = (direction, direction);
+                    }
+                });
             }
             // Only the kind of server changes: the login stays for switching back.
             ("preset", RowEvent::Choose(i)) => {

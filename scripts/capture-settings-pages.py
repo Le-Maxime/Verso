@@ -33,8 +33,8 @@ DEEPL = {'translate_provider': 'deepl'}
 KEY = {**DEEPL, 'deepl_api_key': '12345678-1234-1234-1234-1234567890ab:fx'}
 TWO_LAYOUTS = {'keyboard_layouts': ['en', 'ru']}
 # Automatic sync with a BookOrbit server over plain HTTP and a saved login.
-SYNC_HTTP = {'progress_sync': {'mode': 'automatic', 'preset': 'book_orbit', 'address': 'http://192.168.1.20:3000',
-                               'username': 'reader', 'key': '5f4dcc3b5aa765d61d8327deb882cf99'}}
+SYNC_HTTP = {'progress_sync': {'on': True, 'check': 'automatic', 'send': 'automatic', 'preset': 'book_orbit',
+                               'address': 'http://192.168.1.20:3000', 'username': 'reader', 'key': '5f4dcc3b5aa765d61d8327deb882cf99'}}
 
 
 def result_center(device, index):

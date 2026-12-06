@@ -27,8 +27,8 @@ SWAP = {'drawer_tiles': [*TILES[:5], 'swap_page_buttons', *TILES[5:]]}
 # With the Sync tile, progress sync on (Manual) with a login. Nothing is
 # pending and no book is open, so the tap answers Synced without a request (4 + 4).
 SYNC = {'drawer_tiles': [*TILES[:5], 'sync', *TILES[5:]],
-        'progress_sync': {'mode': 'manual', 'preset': 'other', 'address': 'http://127.0.0.1:9',
-                          'username': 'reader', 'key': '5f4dcc3b5aa765d61d8327deb882cf99'}}
+        'progress_sync': {'on': True, 'check': 'manual', 'send': 'manual', 'preset': 'other',
+                          'address': 'http://127.0.0.1:9', 'username': 'reader', 'key': '5f4dcc3b5aa765d61d8327deb882cf99'}}
 # A trimmed set: 3 + 2 in portrait, a shorter drawer.
 FIVE = {'drawer_tiles': ['wifi', 'dark_mode', 'ssh', 'exit', 'settings']}
 

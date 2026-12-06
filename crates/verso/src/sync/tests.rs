@@ -123,15 +123,25 @@ fn push_never_overwrites_a_newer_position_from_another_device() {
 #[test]
 fn config_reads_field_by_field() -> anyhow::Result<()> {
     let read = |json: &str| serde_json::from_str::<Config>(json);
-    let full = r#"{"mode":"automatic","preset":"other","address":"http://pc:3000","username":"me","key":"k"}"#;
+    let full = r#"{"on":true,"check":"manual","send":"automatic","check_on_open":false,"check_on_wake":true,
+        "send_every":15,"wifi":"battery_30","preset":"other","address":"http://pc:3000","username":"me","key":"k"}"#;
     let config = read(full)?;
-    assert_eq!((config.mode, config.preset, config.username.as_str()), (Mode::Automatic, Preset::Other, "me"));
-    assert_eq!(serde_json::to_value(&config)?, serde_json::from_str::<serde_json::Value>(full)?);
-    // A newer build's mode resets only itself; anything but an object is the default.
-    let config = read(r#"{"mode":"sometimes","preset":"koreader","username":7,"address":"a"}"#)?;
     assert_eq!(
-        (config.mode, config.preset, config.username.as_str(), config.address.as_str()),
-        (Mode::Off, Preset::Koreader, "", "a")
+        (config.on, config.check, config.check_on_open, config.send_every, config.wifi, config.username.as_str()),
+        (true, Direction::Manual, false, 15, WifiRule::Battery30, "me")
+    );
+    assert_eq!(serde_json::to_value(&config)?, serde_json::from_str::<serde_json::Value>(full)?);
+    // A newer build's value resets only itself, as does an interval not
+    // offered; anything but an object is the default. The old `mode` is
+    // ignored: sync reads as Off.
+    let config = read(
+        r#"{"mode":"automatic","check":"sometimes","send":"manual","send_every":7,"preset":"koreader","username":7,"address":"a"}"#,
+    )?;
+    let want = Config { send: Direction::Manual, preset: Preset::Koreader, address: "a".into(), ..Config::default() };
+    assert_eq!(config, want);
+    assert_eq!(
+        (config.on, config.check, config.send_every, config.wifi),
+        (false, Direction::Automatic, 5, WifiRule::Battery20)
     );
     assert_eq!(read(r#""on""#)?, Config::default());
     Ok(())

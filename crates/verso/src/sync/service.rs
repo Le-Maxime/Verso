@@ -24,12 +24,12 @@
 //!   drops answers for a book it has since closed. *Sync now* and *Test
 //!   connection* are asked through [`Service::ask`] and answered by id, so
 //!   Settings and the Top Drawer each take only their own answer; they are
-//!   answered in every mode (Off answers an error). At most [`MAX_REPLIES`]
+//!   answered whatever the settings (Off answers an error). At most [`MAX_REPLIES`]
 //!   wait to be taken: older ones nobody took are dropped.
 //!
 //! The address, username and key never go into the log.
 use super::state::State;
-use super::{Config, Key, Local, Mode, Remote, Seen, Server, SyncError, may_push};
+use super::{Config, Key, Local, Remote, Seen, Server, SyncError, may_push};
 use crate::platform::wifi::{self, Hold, Keeper, Link};
 use crate::platform::{Battery, Waker};
 use crate::update::download;
@@ -79,17 +79,17 @@ pub struct Book {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Job {
-    /// Asks for the open book's record (Automatic only). `generation`
+    /// Asks for the open book's record (checking Automatic only). `generation`
     /// comes back with the reply. `battery`: the last reading, for
     /// whether Wi-Fi may be turned on.
     Pull { book: Book, generation: u64, trigger: Trigger, battery: Option<Battery> },
-    /// Queues a position read here and, in Automatic mode, sends what is
-    /// pending.
+    /// Queues a position read here and, while sending is Automatic, sends
+    /// what is pending.
     Push { book: Book, local: Local, trigger: Trigger, battery: Option<Battery> },
-    /// Sends what is pending (Automatic only).
+    /// Sends what is pending (sending Automatic only).
     Flush { trigger: Trigger },
     /// Sends what is pending, then asks for the open book's record, in
-    /// Manual mode too. `id` comes back with the answer.
+    /// Manual too. `id` comes back with the answer.
     SyncNow { id: u64, open: Option<(Book, u64)> },
     /// *Test connection*: checks the address and login (Manual too).
     Check { id: u64 },
@@ -400,9 +400,16 @@ impl Backoff {
     }
 }
 
-/// The login a 401 answered: the configuration without its mode.
+/// The login a 401 answered: the server and account only, so changing a
+/// direction or an option keeps the stop and the last result.
 fn login(config: &Config) -> Config {
-    Config { mode: Mode::Off, ..config.clone() }
+    Config {
+        preset: config.preset,
+        address: config.address.clone(),
+        username: config.username.clone(),
+        key: config.key.clone(),
+        ..Config::default()
+    }
 }
 
 /// An error for the log: a network error's text can name the server.
@@ -481,7 +488,7 @@ impl Worker {
 
     fn job(&mut self, job: Job) {
         let config = (self.hooks.config)();
-        if config.mode == Mode::Off {
+        if !config.on {
             // Settings and the Top Drawer wait for these.
             if let Job::SyncNow { id, .. } | Job::Check { id } = job {
                 self.reply(Reply::Answered { id, result: Err(SyncError::Off) });
@@ -490,12 +497,12 @@ impl Worker {
         }
         match job {
             Job::Pull { book, generation, trigger, battery } => {
-                if !self.automatic(&config) || self.backoff.blocked(Instant::now()) {
+                if !self.checks(&config) || self.backoff.blocked(Instant::now()) {
                     return;
                 }
                 let Ok(_hold) = (self.hooks.reach)(trigger, battery) else { return };
                 // A wake sends what was read since, under the same hold.
-                if self.pull(&config, &book, generation).is_ok() && trigger == Trigger::Wake {
+                if self.pull(&config, &book, generation).is_ok() && trigger == Trigger::Wake && self.sends(&config) {
                     let _ = self.flush(&config, Some(&book));
                 }
             }
@@ -503,7 +510,7 @@ impl Worker {
                 if !self.queue(&config, &book, local) {
                     return;
                 }
-                if self.automatic(&config) && !self.backoff.blocked(Instant::now()) {
+                if self.sends(&config) && !self.backoff.blocked(Instant::now()) {
                     let Ok(_hold) = (self.hooks.reach)(trigger, battery) else { return };
                     self.deadline = (trigger == Trigger::Sleep).then(|| Instant::now() + SLEEP_SEND);
                     let _ = self.flush(&config, Some(&book));
@@ -511,7 +518,7 @@ impl Worker {
                 }
             }
             Job::Flush { trigger } => {
-                if self.state.pending.is_empty() || !self.automatic(&config) || self.backoff.blocked(Instant::now()) {
+                if self.state.pending.is_empty() || !self.sends(&config) || self.backoff.blocked(Instant::now()) {
                     return;
                 }
                 let Ok(_hold) = (self.hooks.reach)(trigger, None) else { return };
@@ -549,9 +556,14 @@ impl Worker {
         }
     }
 
-    /// Automatic mode, and no 401 for this login.
-    fn automatic(&self, config: &Config) -> bool {
-        config.mode == Mode::Automatic && self.stopped.as_ref() != Some(&login(config))
+    /// Checking is Automatic, and no 401 for this login.
+    fn checks(&self, config: &Config) -> bool {
+        config.checks_automatically() && self.stopped.as_ref() != Some(&login(config))
+    }
+
+    /// Sending is Automatic, and no 401 for this login.
+    fn sends(&self, config: &Config) -> bool {
+        config.sends_automatically() && self.stopped.as_ref() != Some(&login(config))
     }
 
     /// The server for this login. During sleep's send, its requests give up

@@ -2,7 +2,7 @@
 //! sleep never wait on the network, and turning sync on or off in Settings
 //! reaches the open book.
 use super::*;
-use crate::sync::Mode;
+use crate::sync::Direction;
 use crate::sync::service::tests::{Setup, setup_with};
 use crate::sync::service::{Offline, Reach};
 
@@ -11,7 +11,7 @@ fn sync_reader(t: &Setup, generation: u64) -> Reader {
     let (worker, _commands) = Worker::recording_stub();
     let store = Store::at(t.data.clone()).with_sync(t.service.clone());
     let mut settings = with_bars(false, false);
-    settings.progress_sync.mode = Mode::Automatic;
+    settings.progress_sync.on = true;
     let id = t.book.id.clone();
     let mut reader = Reader::new(
         Rect::new(0, 0, 600, 800),
@@ -35,7 +35,7 @@ fn present(reader: &mut Reader, number: usize) {
 
 #[test]
 fn a_stale_reply_after_closing_is_dropped() {
-    let t = setup_with(Mode::Automatic, Box::new(|_, _| Ok(None)));
+    let t = setup_with(Some(Direction::Automatic), Box::new(|_, _| Ok(None)));
     t.record("PHONE", 500);
     let mut first = sync_reader(&t, 1);
     present(&mut first, 0);
@@ -57,14 +57,14 @@ fn a_stale_reply_after_closing_is_dropped() {
 
 #[test]
 fn turning_sync_on_or_off_in_settings_reaches_the_open_book() {
-    let t = setup_with(Mode::Manual, Box::new(|_, _| Ok(None)));
+    let t = setup_with(Some(Direction::Manual), Box::new(|_, _| Ok(None)));
     let mut reader = sync_reader(&t, 4);
     reader.book_path = Some(t.book.path.clone());
     let mut saved = reader.settings.clone();
-    saved.progress_sync.mode = Mode::Off;
+    saved.progress_sync.on = false;
     reader.sync_settings(&saved);
     assert_eq!(t.service.open(), None, "Sync now no longer checks it");
-    saved.progress_sync.mode = Mode::Manual;
+    saved.progress_sync.on = true;
     reader.sync_settings(&saved);
     assert_eq!(t.service.open().map(|(book, generation)| (book.id, generation)), Some((t.book.id.clone(), 4)));
 }
@@ -78,7 +78,7 @@ fn sleep_and_close_return_without_waiting_on_the_network() {
         let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(10));
         Err(Offline)
     });
-    let t = setup_with(Mode::Automatic, reach);
+    let t = setup_with(Some(Direction::Automatic), reach);
     let mut reader = sync_reader(&t, 1);
     present(&mut reader, 0);
     let started = Instant::now();

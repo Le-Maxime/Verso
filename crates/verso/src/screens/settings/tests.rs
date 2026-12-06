@@ -84,11 +84,12 @@ fn every_page_fits_every_screen() {
         let sync = store.clone();
         sync.update_settings(|s| {
             s.progress_sync = crate::sync::Config {
-                mode: crate::sync::Mode::Automatic,
+                on: true,
                 preset: crate::sync::Preset::BookOrbit,
                 address: "http://192.168.100.200:3000".into(),
                 username: "a-long-user-name@example.com".into(),
                 key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
+                ..Default::default()
             }
         })
         .unwrap();

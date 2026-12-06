@@ -57,7 +57,7 @@ fn support(store: &Store) -> TileSupport {
         bluetooth: store.has_bluetooth(),
         page_animation: store.has_page_animation(),
         page_buttons: store.has_page_buttons(),
-        sync: store.settings().progress_sync.mode != crate::sync::Mode::Off,
+        sync: store.settings().progress_sync.on,
     }
 }
 
@@ -537,10 +537,10 @@ mod tests {
         assert!(!s.tiles.more().contains(&Tile::Sync), "sync Off, no tile");
         let s2 = DrawerScreen::new(&t, PW, store.clone().with_page_animation(true).with_page_buttons(true));
         assert!(s2.tiles.more().contains(&Tile::PageAnimation) && s2.tiles.more().contains(&Tile::SwapPageButtons));
-        store.update_settings(|s| s.progress_sync.mode = crate::sync::Mode::Manual).unwrap();
+        store.update_settings(|s| s.progress_sync.on = true).unwrap();
         super::super::screen::tests::settle(&mut s, &t, PW);
         assert!(s.tiles.more().contains(&Tile::Sync), "listed once sync is on");
-        store.update_settings(|s| s.progress_sync.mode = crate::sync::Mode::Off).unwrap();
+        store.update_settings(|s| s.progress_sync.on = false).unwrap();
         let wifi = lead(&s.shown, 0, &t);
         tap(&mut s, &t, PW, wifi);
         assert_eq!(store.settings().drawer_tiles[0], Tile::Bluetooth, "Wi-Fi off, Bluetooth kept");

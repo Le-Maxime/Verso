@@ -18,7 +18,7 @@ use super::{EventCx, Reader};
 use crate::document::Position;
 use crate::store::BookState;
 use crate::sync::service::{Book, Job, Reply, Trigger};
-use crate::sync::{Config, Local, Mode, Remote, Seen};
+use crate::sync::{Config, Local, Remote, Seen};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// While reading, positions go out at most this often.
@@ -51,18 +51,19 @@ pub(super) struct State {
 }
 
 impl Reader {
-    /// The book opened with `saved`: a pull goes with its first page in
-    /// Automatic mode.
+    /// The book opened with `saved`: a pull goes with its first page while
+    /// checking is Automatic.
     pub(super) fn start_sync(&mut self, path: &std::path::Path, saved: &BookState) {
-        let mode = self.settings.progress_sync.mode;
-        if mode == Mode::Off || !crate::sync::syncable(path) {
+        let config = &self.settings.progress_sync;
+        let checks = config.checks_automatically();
+        if !config.on || !crate::sync::syncable(path) {
             return;
         }
         let book = Book { id: self.id.clone(), path: path.to_path_buf(), seen: saved.sync_seen.clone() };
         let sync = self.store.sync();
         sync.set_open(book.clone(), self.bars.opened);
         self.sync = State { book: Some(book), ..State::default() };
-        self.sync.pull_due = (mode == Mode::Automatic).then_some(Trigger::Open);
+        self.sync.pull_due = checks.then_some(Trigger::Open);
         sync.set_waker(self.worker.waker());
     }
 
@@ -70,13 +71,13 @@ impl Reader {
     /// Off starts sync for it as opening it would; going Off forgets it, so
     /// *Sync now* no longer checks it.
     pub(super) fn sync_config_changed(&mut self, config: &Config) {
-        let was = std::mem::replace(&mut self.settings.progress_sync, config.clone()).mode;
-        if was == Mode::Off && config.mode != Mode::Off {
+        let was = std::mem::replace(&mut self.settings.progress_sync, config.clone()).on;
+        if !was && config.on {
             // Not open yet: `annotations` starts sync with these settings.
             let Some(path) = self.book_path.clone() else { return };
             let saved = self.store.book(&self.id);
             self.start_sync(&path, &saved);
-        } else if was != Mode::Off && config.mode == Mode::Off {
+        } else if was && !config.on {
             if self.sync.book.is_some() {
                 self.store.sync().closed(self.bars.opened);
             }
@@ -95,7 +96,7 @@ impl Reader {
         // The page the book opened at isn't sent back.
         self.sync.sent.get_or_insert_with(|| page.position.clone());
         let next = *self.sync.next_push.get_or_insert(now + PUSH_EVERY);
-        if self.settings.progress_sync.mode == Mode::Automatic
+        if self.settings.progress_sync.sends_automatically()
             && now >= next
             && self.sync.sent.as_ref() != Some(&page.position)
         {
@@ -129,7 +130,7 @@ impl Reader {
     /// what is pending too.
     pub(super) fn sync_on_wake(&mut self) {
         self.sync.woke = true;
-        if self.sync.book.is_some() && self.settings.progress_sync.mode == Mode::Automatic {
+        if self.sync.book.is_some() && self.settings.progress_sync.checks_automatically() {
             self.sync.pull_due = Some(Trigger::Wake);
         }
     }

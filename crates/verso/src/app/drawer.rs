@@ -110,7 +110,7 @@ impl App {
                 &self.theme,
                 services.store.has_page_buttons().then_some(settings.swap_page_buttons),
             )
-            .with_sync(&self.theme, settings.progress_sync.mode != crate::sync::Mode::Off),
+            .with_sync(&self.theme, settings.progress_sync.on),
         );
         self.needs_redraw = true;
     }
@@ -936,10 +936,10 @@ pub(super) mod tests {
     /// drawer and toasts *Sync now*'s result.
     #[test]
     fn sync_tile_shows_unless_off_and_toasts_the_result() {
-        use crate::sync::{Config, Mode, service::tests::setup_with};
+        use crate::sync::{Config, Direction, service::tests::setup_with};
         use top_drawer::Tile;
         let mut d = drawer_app(true, true);
-        let sync = setup_with(Mode::Manual, Box::new(|_, _| Ok(None)));
+        let sync = setup_with(Some(Direction::Manual), Box::new(|_, _| Ok(None)));
         let store = d.store.clone().with_sync(sync.service.clone());
         store.update_settings(|s| s.drawer_tiles = vec![Tile::Sync, Tile::Settings]).unwrap();
         d.app.set_services(Services {
@@ -951,7 +951,13 @@ pub(super) mod tests {
         tap(&mut d.app, Point::new(300, 600));
         assert_eq!(d.app.drawer.as_ref().unwrap().tile_kinds(), [Tile::Settings], "Off: no tile");
         d.app.close_drawer();
-        let login = Config { mode: Mode::Manual, address: "https://sync.example".into(), ..Config::default() };
+        let login = Config {
+            on: true,
+            check: Direction::Manual,
+            send: Direction::Manual,
+            address: "https://sync.example".into(),
+            ..Config::default()
+        };
         store
             .update_settings(|s| s.progress_sync = Config { username: "reader".into(), key: "5f4d".into(), ..login })
             .unwrap();

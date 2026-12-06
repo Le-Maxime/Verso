@@ -2247,7 +2247,7 @@ $("deepl-remove").addEventListener("click", async () => {
 
 // ---- Sync tab ----
 
-let syncData = { mode: "off", preset: "book_orbit", address: "", username: "", has_password: false, restart: false };
+let syncData = { on: false, preset: "book_orbit", address: "", username: "", has_password: false, restart: false };
 
 function addSyncNotice(text, isError) {
   addNoticeTo("sync-notices", text, isError);
@@ -2294,7 +2294,7 @@ function renderSync(fill) {
     $("sync-password").value = "";
   }
   $("sync-password").placeholder = syncData.has_password ? "Saved (leave empty to keep it)" : "";
-  $("sync-mode-hint").textContent = syncData.mode === "off"
+  $("sync-mode-hint").textContent = !syncData.on
     ? "Progress sync is off. Turn it on and choose the server on the {{DEVICE}}: Settings → Reading → Progress sync."
     : "Turn sync on or off and choose the server on the {{DEVICE}}: Settings → Reading → Progress sync.";
   renderSyncAddressHint();

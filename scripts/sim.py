@@ -503,7 +503,7 @@ def kosync(record, delay=0.0):
     """A local kosync server whose every book has `record` (progress,
     percentage, device, device_id; `age` seconds old), answered after
     `delay` seconds; pushes are accepted. Returns the progress_sync settings
-    that point at it, in Automatic mode."""
+    that point at it, with sync On and both directions Automatic."""
     import hashlib
     import time
 
@@ -532,7 +532,7 @@ def kosync(record, delay=0.0):
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    return {'mode': 'automatic', 'preset': 'other', 'address': f'http://127.0.0.1:{server.server_port}',
+    return {'on': True, 'check': 'automatic', 'send': 'automatic', 'preset': 'other', 'address': f'http://127.0.0.1:{server.server_port}',
             'username': 'reader', 'key': hashlib.md5(b'password').hexdigest()}
 
 

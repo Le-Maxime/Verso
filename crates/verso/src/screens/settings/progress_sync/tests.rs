@@ -6,9 +6,9 @@ use crate::screens::Screen;
 use crate::screens::settings::screen::SettingsPage;
 use crate::screens::settings::screen::tests::{draw, env, settle, tap, with_cx};
 use crate::store::Store;
-use crate::sync::Config;
 use crate::sync::service::Reply;
 use crate::sync::service::tests::setup_with;
+use crate::sync::{Config, Direction};
 
 fn page(store: &Store) -> (Theme, Rect, SettingsPage<ProgressSyncPage>) {
     let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
@@ -74,11 +74,12 @@ fn switching_presets_keeps_the_login() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().join("data"));
     let login = Config {
-        mode: Mode::Automatic,
+        on: true,
         preset: Preset::BookOrbit,
         address: "https://books.example".into(),
         username: "reader".into(),
         key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
+        ..Config::default()
     };
     store.update_settings(|s| s.progress_sync = login.clone()).unwrap();
     let (t, screen, mut page) = page(&store);
@@ -95,14 +96,16 @@ fn switching_presets_keeps_the_login() {
 
 #[test]
 fn test_connection_and_sync_now_answer_on_the_page() {
-    let sync = setup_with(Mode::Manual, Box::new(|_, _| Ok(None)));
+    let sync = setup_with(Some(Direction::Manual), Box::new(|_, _| Ok(None)));
     let store = Store::at(sync.data.clone()).with_sync(sync.service.clone());
     store
         .update_settings(|s| {
             s.progress_sync =
                 // The service's login, so its result shows as this login's.
                 Config {
-                    mode: Mode::Manual,
+                    on: true,
+                    check: Direction::Manual,
+                    send: Direction::Manual,
                     preset: Preset::Other,
                     username: "reader".into(),
                     key: "5f4d".into(),

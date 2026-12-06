@@ -38,7 +38,7 @@ pub(super) fn summary(s: &Settings) -> String {
         Some(format!("{} tap zones", ZONE_NAMES[zones_index(s.tap_zones)])),
         s.bookmark_corner.then(|| "bookmark corner".into()),
         s.koreader_progress.then(|| "KOReader check".into()),
-        (s.progress_sync.mode != crate::sync::Mode::Off).then(|| "progress sync".into()),
+        s.progress_sync.on.then(|| "progress sync".into()),
     ])
 }
 

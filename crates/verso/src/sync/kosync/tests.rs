@@ -1,9 +1,9 @@
 use super::*;
 use crate::net::tests::{Reply, Server};
-use crate::sync::{Mode, Server as _};
+use crate::sync::Server as _;
 
 fn config(preset: Preset, address: &str) -> Config {
-    Config { mode: Mode::Manual, preset, address: address.into(), username: "reader".into(), key: "5f4dcc3b".into() }
+    Config { preset, address: address.into(), username: "reader".into(), key: "5f4dcc3b".into(), ..Config::default() }
 }
 fn kosync(server: &Server) -> Kosync {
     Kosync::new(&config(Preset::Other, &server.base), "KINDLE")

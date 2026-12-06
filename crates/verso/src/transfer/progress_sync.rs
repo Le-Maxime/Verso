@@ -2,7 +2,7 @@
 //! username and password over Wi-Fi, so readers can paste them from a phone
 //! or computer instead of typing them on e-ink. As on the Kindle, only the
 //! password's MD5 is saved (kosync's key), and responses never carry it:
-//! only whether one is saved. The mode and the server stay on the Kindle.
+//! only whether one is saved. Turning sync on and the server stay on the Kindle.
 
 use std::sync::Arc;
 
@@ -101,7 +101,7 @@ impl ProgressSync {
     fn state(&self, settings: &Settings) -> Value {
         let sync = &settings.progress_sync;
         json!({
-            "mode": sync.mode,
+            "on": sync.on,
             "preset": sync.preset,
             "address": sync.address,
             "username": sync.username,
@@ -113,7 +113,6 @@ impl ProgressSync {
 
 #[cfg(test)]
 mod tests {
-    use crate::sync::Mode;
     use crate::transfer::translate::tests::Env;
     use serde_json::json;
 
@@ -124,7 +123,7 @@ mod tests {
         assert_eq!(code, 200);
         assert_eq!(
             body,
-            json!({"mode": "off", "preset": "book_orbit", "address": "", "username": "", "has_password": false, "restart": false})
+            json!({"on": false, "preset": "book_orbit", "address": "", "username": "", "has_password": false, "restart": false})
         );
 
         // An address needs its scheme and holds no spaces; nothing is saved.
@@ -143,11 +142,11 @@ mod tests {
         assert_eq!(code, 200);
         assert_eq!(
             body,
-            json!({"mode": "off", "preset": "book_orbit", "address": "http://sync.example.lan:3000", "username": "reader", "has_password": true, "restart": false})
+            json!({"on": false, "preset": "book_orbit", "address": "http://sync.example.lan:3000", "username": "reader", "has_password": true, "restart": false})
         );
         let sync = env.store.settings().progress_sync;
         assert_eq!(sync.key, "2ab96390c7dbe3439de74d0c9b0b1767", "only the password's MD5 is saved");
-        assert_eq!(sync.mode, Mode::Off, "the mode stays on the Kindle");
+        assert!(!sync.on, "turning sync on stays on the Kindle");
         let saved = std::fs::read_to_string(env.dir().join("data/settings.json")).unwrap();
         assert!(!saved.contains("hunter2"), "{saved}");
         for (_, body) in [env.get("/api/sync"), env.put("/api/sync", json!({"username": "reader"}))] {

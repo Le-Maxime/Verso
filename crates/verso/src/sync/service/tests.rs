@@ -1,6 +1,6 @@
 use super::*;
 use crate::document::Position;
-use crate::sync::Preset;
+use crate::sync::{Direction, Preset};
 use std::path::Path;
 
 /// A server in memory: one record per key, and every request it saw.
@@ -63,14 +63,15 @@ pub(crate) struct Setup {
     pub service: Arc<Service>,
 }
 
-/// A service in `mode` with the device id KINDLE and one book, a.epub,
+/// A service with sync On and both directions `direction` (Off for
+/// `None`), the device id KINDLE and one book, a.epub,
 /// whose requests may always go out.
-fn setup(mode: Mode) -> Setup {
-    setup_with(mode, Box::new(|_, _| Ok(None)))
+fn setup(direction: Option<Direction>) -> Setup {
+    setup_with(direction, Box::new(|_, _| Ok(None)))
 }
 
 /// The same, with Wi-Fi's rules in `reach`.
-pub(crate) fn setup_with(mode: Mode, reach: Box<Reach>) -> Setup {
+pub(crate) fn setup_with(direction: Option<Direction>, reach: Box<Reach>) -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().to_path_buf();
     let mut state = State::load(&State::path(&data));
@@ -81,11 +82,14 @@ pub(crate) fn setup_with(mode: Mode, reach: Box<Reach>) -> Setup {
     let book = Book { id: "a".into(), path, seen: None };
     let fake = Arc::new(Fake::default());
     let config = Arc::new(Mutex::new(Config {
-        mode,
+        on: direction.is_some(),
+        check: direction.unwrap_or_default(),
+        send: direction.unwrap_or_default(),
         preset: Preset::Other,
         address: "https://sync.example".into(),
         username: "reader".into(),
         key: "5f4d".into(),
+        ..Config::default()
     }));
     let (server, settings) = (fake.clone(), config.clone());
     let hooks = Hooks {
@@ -130,7 +134,7 @@ impl Setup {
 
 #[test]
 fn a_newer_remote_from_another_device_blocks_the_push() {
-    let t = setup(Mode::Automatic);
+    let t = setup(Some(Direction::Automatic));
     t.record("PHONE", 500);
     t.push("/body/p[1]");
     assert_eq!(t.fake.requests(), ["GET a.epub"], "read, and not overwritten");
@@ -139,7 +143,7 @@ fn a_newer_remote_from_another_device_blocks_the_push() {
 
 #[test]
 fn our_own_record_is_overwritten_and_a_pull_carries_the_generation() {
-    let t = setup(Mode::Automatic);
+    let t = setup(Some(Direction::Automatic));
     t.record("KINDLE", 500);
     t.push("/body/p[1]");
     assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]"]);
@@ -157,7 +161,7 @@ fn our_own_record_is_overwritten_and_a_pull_carries_the_generation() {
 
 #[test]
 fn manual_never_sends_by_itself() {
-    let t = setup(Mode::Manual);
+    let t = setup(Some(Direction::Manual));
     t.push("/body/p[1]");
     t.service.send(Job::Pull { book: t.book.clone(), generation: 1, trigger: Trigger::Open, battery: None });
     t.service.send(Job::Flush { trigger: Trigger::Joined });
@@ -173,7 +177,7 @@ fn manual_never_sends_by_itself() {
 
 #[test]
 fn a_401_stops_automatic_sync_until_the_login_changes() {
-    let t = setup(Mode::Automatic);
+    let t = setup(Some(Direction::Automatic));
     *lock(&t.fake.error) = Some(SyncError::Unauthorized);
     t.push("/body/p[1]");
     assert_eq!(t.fake.requests().len(), 1);
@@ -185,6 +189,11 @@ fn a_401_stops_automatic_sync_until_the_login_changes() {
     t.service.wait_idle();
     assert_eq!(t.fake.requests().len(), 1, "nothing goes out with the same login");
     assert_eq!(t.state().pending.get("a").map(|l| l.position.0.as_str()), Some("/body/p[2]"), "kept to send");
+    // Only the login lifts it: not a direction or an option.
+    lock(&t.config).check = Direction::Manual;
+    lock(&t.config).send_every = 15;
+    assert!(t.service.status().stopped_for(&lock(&t.config)), "a direction isn't the login");
+    lock(&t.config).check = Direction::Automatic;
     lock(&t.config).key = "a1b2".into();
     assert!(!t.service.status().stopped_for(&lock(&t.config)), "Settings stops saying so at once");
     t.service.send(Job::Flush { trigger: Trigger::Joined });
@@ -197,7 +206,7 @@ fn a_401_stops_automatic_sync_until_the_login_changes() {
 /// success lifts the stop and a back-off, so a fixed address syncs again.
 #[test]
 fn test_connection_sets_and_lifts_the_stop_and_the_back_off() {
-    let t = setup(Mode::Automatic);
+    let t = setup(Some(Direction::Automatic));
     *lock(&t.fake.error) = Some(SyncError::Network("no route".into()));
     t.push("/body/p[1]");
     *lock(&t.fake.error) = Some(SyncError::Unauthorized);
@@ -224,7 +233,7 @@ fn answers_go_to_their_asker_and_never_pile_up() {
     let (release, gate) = std::sync::mpsc::channel::<()>();
     let gate = Mutex::new(gate);
     let t = setup_with(
-        Mode::Manual,
+        Some(Direction::Manual),
         Box::new(move |_, _| {
             let _ = lock(&gate).recv_timeout(Duration::from_secs(10));
             Ok(None)
@@ -241,7 +250,7 @@ fn answers_go_to_their_asker_and_never_pile_up() {
     assert_eq!(t.service.answer(sync), Some(Ok(())), "the drawer's, not Settings'");
     assert_eq!(t.service.answer(check), Some(Ok(())));
 
-    lock(&t.config).mode = Mode::Off;
+    lock(&t.config).on = false;
     let ids: Vec<u64> = (0..=MAX_REPLIES).map(|_| t.service.ask(Asker::Settings, Ask::Check)).collect();
     t.service.wait_idle();
     assert_eq!(t.service.answer(ids[MAX_REPLIES]), Some(Err(SyncError::Off)));
@@ -275,7 +284,7 @@ fn an_offline_read_is_pushed_on_the_next_join() {
     let (wifi, link) = (keeper.clone(), radio.clone());
     let reach =
         Box::new(move |trigger, battery| reach(&wifi, &|| link.link(), Duration::from_secs(5), trigger, battery));
-    let t = setup_with(Mode::Automatic, reach);
+    let t = setup_with(Some(Direction::Automatic), reach);
     t.push_for("/body/p[1]", Trigger::Reading);
     assert!(t.fake.requests().is_empty() && radio.calls().is_empty(), "reading never turns Wi-Fi on");
     assert!(t.state().pending.contains_key("a"));
@@ -315,7 +324,7 @@ fn the_battery_rule_stops_a_hold() {
 
 #[test]
 fn sleep_sends_within_its_bound_and_doesnt_back_off() {
-    let t = setup(Mode::Automatic);
+    let t = setup(Some(Direction::Automatic));
     *lock(&t.fake.error) = Some(SyncError::Network("Wi-Fi went off".into()));
     t.push_for("/body/p[1]", Trigger::Sleep);
     let bound = *lock(&t.fake.bounds).last().unwrap();

@@ -528,10 +528,14 @@ settings_summary() {
                 continue
             }
             if (key == "progress_sync") {
-                # The mode and preset only: never the address, username or key.
+                # The switches and preset only: never the address, username or key.
                 shown = ""
-                if (match(val, /"mode" ?: ?"[a-z_]*"/)) shown = substr(val, RSTART, RLENGTH)
-                if (match(val, /"preset" ?: ?"[a-z_]*"/)) shown = shown (shown == "" ? "" : ", ") substr(val, RSTART, RLENGTH)
+                sync_n = split("on check send send_every wifi preset", sync_names, " ")
+                for (sync_f = 1; sync_f <= sync_n; sync_f++) {
+                    if (match(val, "\"" sync_names[sync_f] "\" ?: ?(\"[a-z0-9_]*\"|true|false|[0-9]+)")) {
+                        shown = shown (shown == "" ? "" : ", ") substr(val, RSTART, RLENGTH)
+                    }
+                }
                 printf "  %s: {%s} (address, username and key redacted)\n", key, shown
                 printed++
                 continue
