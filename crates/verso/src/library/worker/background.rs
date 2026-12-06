@@ -334,7 +334,10 @@ impl Background {
         // This also runs during shutdown; stop between records then.
         let counts = hierarchy(&mut self.collections, &self.index, &self.roots).top_level_counts(&self.roots);
         let channel = &self.channel;
-        match self.store.rebuild_home_summary_until(&self.index, counts, &|| channel.stopped()) {
+        match self
+            .store
+            .rebuild_home_summary_until(&self.index, counts, &self.roots, self.text_files, &|| channel.stopped())
+        {
             Ok(rebuilt) => self.channel.rebuilt(rebuilt, self.revision),
             Err(_) if self.channel.stopped() => {}
             Err(e) => log::warn!("rebuilding Home after file edits: {e:#}"),
@@ -398,7 +401,10 @@ impl Background {
     pub(super) fn rebuild_home(&mut self) {
         let counts = hierarchy(&mut self.collections, &self.index, &self.roots).top_level_counts(&self.roots);
         let channel = &self.channel;
-        match self.store.rebuild_home_summary_until(&self.index, counts, &|| channel.stopped()) {
+        match self
+            .store
+            .rebuild_home_summary_until(&self.index, counts, &self.roots, self.text_files, &|| channel.stopped())
+        {
             Ok(rebuilt) => channel.rebuilt(rebuilt, self.revision),
             Err(_) if channel.stopped() => {}
             Err(error) => log::warn!("rebuilding Home summary: {error:#}"),

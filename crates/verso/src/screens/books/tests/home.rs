@@ -526,6 +526,14 @@ fn changing_library_folders_shows_scanning_on_home_library_card_until_new_scan_f
     assert_eq!(books.library_card_subtitle(), "Scanning…");
     assert_eq!(books.library_card_fallback(), "Scanning…");
 
+    // Reopening before the new scan finishes does not show stale counts from home.json.
+    let reopened = Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+    assert!(reopened.library_counts_scanning);
+    assert_eq!((reopened.home.library_folders, reopened.home.library_books), (0, 0));
+    assert_eq!(reopened.library_card_subtitle(), "Scanning…");
+    assert_eq!(reopened.library_card_fallback(), "Scanning…");
+    drop(reopened);
+
     // An earlier pass finishing for the old roots does not clear "Scanning…".
     books.library.post_scanned(old_roots.clone());
     books.library.post_status(crate::library::worker::Status { scanning: false, working: false, ..Default::default() });

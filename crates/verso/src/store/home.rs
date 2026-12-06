@@ -53,6 +53,8 @@ impl Store {
         &self,
         index: &LibraryIndex,
         counts: (usize, usize, usize),
+        roots: &[std::path::PathBuf],
+        text_files: crate::library::format::TextFiles,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(Summary, bool)> {
         let started = std::time::Instant::now();
@@ -73,6 +75,7 @@ impl Store {
         }
         summary.complete = true;
         summary.set_library_counts(counts);
+        summary.library_scope = Some(crate::library::home::LibraryScope::new(roots, text_files));
         if let Err(error) = self.persist_home(&summary, self.home_summary().as_ref()) {
             self.invalidate_home_locked();
             return Err(error);
@@ -97,8 +100,9 @@ impl Store {
     #[cfg(test)]
     pub fn rebuild_home_summary(&self, index: &LibraryIndex) -> Result<Summary> {
         let roots = self.library_folders();
+        let text_files = self.settings().text_files();
         let counts = crate::library::collections::Collections::from_index(index, &roots).top_level_counts(&roots);
-        self.rebuild_home_summary_until(index, counts, &|| false).map(|(summary, _)| summary)
+        self.rebuild_home_summary_until(index, counts, &roots, text_files, &|| false).map(|(summary, _)| summary)
     }
 
     /// Confirmed cover/metadata changes need only update the bounded selection.
@@ -436,7 +440,17 @@ mod tests {
         store.rebuild_home_summary(&index)?;
         assert!(store.home_summary().is_some_and(|s| s.complete));
         assert!(store.opened().is_some_and(|o| o.complete));
-        assert!(store.rebuild_home_summary_until(&index, (0, 0, 0), &|| true).is_err());
+        assert!(
+            store
+                .rebuild_home_summary_until(
+                    &index,
+                    (0, 0, 0),
+                    &[],
+                    crate::library::format::TextFiles::default(),
+                    &|| true
+                )
+                .is_err()
+        );
         assert!(store.home_summary().is_none(), "cancelled rebuild removes stale home.json");
         assert!(store.opened().is_none(), "cancelled rebuild removes stale opened.json");
         std::fs::remove_dir_all(root)?;

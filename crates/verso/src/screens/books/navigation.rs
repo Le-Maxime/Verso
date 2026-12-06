@@ -191,15 +191,19 @@ impl Books {
         self.apply_update_status(cx);
         if let Some(mut home) = self.pending_home.take()
             && {
-                let mut replayed = false;
                 let text_files = self.store.settings().text_files();
+                let stale = home.library_counts_stale(&self.roots, text_files);
+                if stale {
+                    home.set_library_counts((0, 0, 0));
+                }
+                let mut replayed = false;
                 for (revision, change) in &self.changes {
                     if *revision > self.pending_home_revision {
                         change.apply_home(&mut home, &self.roots, &text_files);
                         replayed = true;
                     }
                 }
-                if replayed && self.browsing_ready {
+                if replayed && self.browsing_ready && !stale {
                     home.set_library_counts(self.collections.top_level_counts(&self.roots));
                 }
                 self.home != home

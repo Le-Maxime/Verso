@@ -1,8 +1,10 @@
 //! A bounded display cache, never the authoritative reading position.
 use super::Book;
+use super::format::TextFiles;
 use crate::store::BookState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 /// Maximum number of books a reader can pin to Home's Recent books row.
 pub const MAX_PINNED: usize = 4;
@@ -101,6 +103,19 @@ impl Entry {
     }
 }
 
+/// Library roots and text-file rules a [`Summary`]'s Library counts were built for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryScope {
+    pub roots: Vec<PathBuf>,
+    pub text_files: bool,
+    pub text_files_min_kb: u32,
+}
+impl LibraryScope {
+    pub fn new(roots: &[PathBuf], text_files: TextFiles) -> Self {
+        Self { roots: roots.to_vec(), text_files: text_files.show, text_files_min_kb: text_files.min_kb }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Summary {
     pub version: u32,
@@ -117,6 +132,10 @@ pub struct Summary {
     pub library_folders: usize,
     #[serde(default)]
     pub library_books: usize,
+    /// Library roots and text-file rules these counts were computed for.
+    /// `None` on summaries written before this field existed.
+    #[serde(default)]
+    pub library_scope: Option<LibraryScope>,
 }
 impl Default for Summary {
     fn default() -> Self {
@@ -127,6 +146,7 @@ impl Default for Summary {
             library_root_count: 0,
             library_folders: 0,
             library_books: 0,
+            library_scope: None,
         }
     }
 }
@@ -144,6 +164,11 @@ impl Summary {
         self.library_root_count = roots;
         self.library_folders = folders;
         self.library_books = books;
+    }
+    /// True when the cached Library counts were built for different roots or
+    /// text-file rules than `roots` and `text_files`.
+    pub fn library_counts_stale(&self, roots: &[PathBuf], text_files: TextFiles) -> bool {
+        self.library_scope.as_ref().is_some_and(|scope| *scope != LibraryScope::new(roots, text_files))
     }
     pub fn valid(&self) -> bool {
         self.version == Self::VERSION

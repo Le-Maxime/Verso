@@ -354,7 +354,11 @@ impl Books {
             home.is_some(),
             started.elapsed().as_micros()
         );
-        let home = home.unwrap_or_default();
+        let mut home = home.unwrap_or_default();
+        let library_counts_scanning = home.library_counts_stale(&roots, settings.text_files());
+        if library_counts_scanning {
+            home.set_library_counts((0, 0, 0));
+        }
         let t_nav = std::time::Instant::now();
         let navigation = store.navigation();
         let nav_us = t_nav.elapsed().as_micros();
@@ -480,7 +484,7 @@ impl Books {
             scanning: true,
             scanning_dots: BusyDots::default(),
             working: true,
-            library_counts_scanning: false,
+            library_counts_scanning,
             scanned: None,
             manual_rescan: None,
             wake_rescan: None,
