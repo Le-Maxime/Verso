@@ -188,12 +188,12 @@ pub enum Direction {
 }
 
 /// When opening, waking and closing may turn Wi-Fi on to sync (with
-/// Automatic Wi-Fi only).
+/// Automatic Wi-Fi only). `BatteryN`: while charging, at N% or more, or
+/// when the level is unknown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WifiRule {
     #[serde(rename = "never")]
     Never,
-    /// While charging, at this battery level or more, or when it's unknown.
     #[serde(rename = "battery_10")]
     Battery10,
     #[default]

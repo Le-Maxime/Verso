@@ -183,15 +183,15 @@ fn a_401_stops_automatic_sync_until_the_login_changes() {
     assert_eq!(t.fake.requests().len(), 1);
     assert!(t.service.status().stopped_for(&lock(&t.config)));
     *lock(&t.fake.error) = None;
+    // Only the login lifts it: not an option or a direction.
+    lock(&t.config).send_every = 15;
     t.push("/body/p[2]");
     t.service.send(Job::Flush { trigger: Trigger::Joined });
     t.service.send(Job::Pull { book: t.book.clone(), generation: 1, trigger: Trigger::Open, battery: None });
     t.service.wait_idle();
     assert_eq!(t.fake.requests().len(), 1, "nothing goes out with the same login");
     assert_eq!(t.state().pending.get("a").map(|l| l.position.0.as_str()), Some("/body/p[2]"), "kept to send");
-    // Only the login lifts it: not a direction or an option.
     lock(&t.config).check = Direction::Manual;
-    lock(&t.config).send_every = 15;
     assert!(t.service.status().stopped_for(&lock(&t.config)), "a direction isn't the login");
     lock(&t.config).check = Direction::Automatic;
     lock(&t.config).key = "a1b2".into();
