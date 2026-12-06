@@ -5,8 +5,8 @@ list and Reading on a 6" Basic in landscape, where they stand in two
 columns, Dark mode in landscape and with a hand-made mix (Custom), the
 Top Drawer editor with 8 tiles shown and paged on a 6" Basic in landscape, and
 Translate with DeepL without and with a key, and typing a key. Keyboard
-layouts with two on. Progress sync Off (in PAGES) and Automatic with a plain
-HTTP address and its warning. Search (`--screen settings/search`): typing on pw6 with
+layouts with two on. Progress sync Off (in PAGES) and On with checking
+Manual, and its Server page with a plain HTTP address and its warning. Search (`--screen settings/search`): typing on pw6 with
 one keyboard layout (no Globe key) and with two, the keyboard down, a result
 opened with its row marked, and typing on a 6" Basic in landscape.
 
@@ -32,8 +32,9 @@ FOLDERS = [*TWO_FOLDERS, '/mnt/us/comics', '/mnt/us/documents/Calibre', '/mnt/us
 DEEPL = {'translate_provider': 'deepl'}
 KEY = {**DEEPL, 'deepl_api_key': '12345678-1234-1234-1234-1234567890ab:fx'}
 TWO_LAYOUTS = {'keyboard_layouts': ['en', 'ru']}
-# Automatic sync with a BookOrbit server over plain HTTP and a saved login.
-SYNC_HTTP = {'progress_sync': {'on': True, 'check': 'automatic', 'send': 'automatic', 'preset': 'book_orbit',
+# Sync On, checking Manual and sending Automatic, with a BookOrbit server over
+# plain HTTP and a saved login.
+SYNC_HTTP = {'progress_sync': {'on': True, 'check': 'manual', 'send': 'automatic', 'preset': 'book_orbit',
                                'address': 'http://192.168.1.20:3000', 'username': 'reader', 'key': '5f4dcc3b5aa765d61d8327deb882cf99'}}
 
 
@@ -67,7 +68,8 @@ if __name__ == '__main__':
     capture('translate-key', 'translate', settings=KEY)
     capture('translate-typing', 'translate', settings=DEEPL, steps=[*sim.tap(KEY_FIELD), '--text', 'abc-123'])
     capture('keyboard-layouts-two', 'keyboard-layouts', settings=TWO_LAYOUTS)
-    capture('progress-sync-automatic-http', 'progress-sync', settings=SYNC_HTTP)
+    capture('progress-sync-check-manual', 'progress-sync', settings=SYNC_HTTP)
+    capture('sync-server-http', 'sync-server', settings=SYNC_HTTP)
     capture('search-typing', 'search', steps=['--text', 'dark'])
     capture('search-typing-two-layouts', 'search', settings=TWO_LAYOUTS, steps=['--text', 'dark'])
     capture('search-done', 'search', steps=['--text', 'sleep', '--edit', 'submit'])

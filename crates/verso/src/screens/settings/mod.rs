@@ -76,6 +76,7 @@ pub enum PageId {
     Interface,
     InterfaceFont,
     ProgressSync,
+    SyncServer,
 }
 
 impl PageId {
@@ -92,7 +93,7 @@ impl PageId {
     ];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 24] = [
+    pub const ALL: [PageId; 25] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -117,6 +118,7 @@ impl PageId {
         Self::Interface,
         Self::InterfaceFont,
         Self::ProgressSync,
+        Self::SyncServer,
     ];
 
     pub fn title(self) -> &'static str {
@@ -145,6 +147,7 @@ impl PageId {
             Self::Interface => "Interface",
             Self::InterfaceFont => "Interface font",
             Self::ProgressSync => "Progress sync",
+            Self::SyncServer => "Server",
         }
     }
 
@@ -170,7 +173,7 @@ impl PageId {
             Self::Lookup => Icon::TextSize,
             Self::Wifi => Icon::Wifi,
             Self::Updates => Icon::Refresh,
-            Self::ProgressSync => Icon::Sync,
+            Self::ProgressSync | Self::SyncServer => Icon::Sync,
             Self::Help => Icon::Info,
             Self::Advanced => Icon::Settings,
             Self::DarkMode => Icon::Moon,
@@ -188,6 +191,7 @@ impl PageId {
             Self::DarkMode | Self::TopDrawer | Self::InterfaceFont | Self::KeyboardLayouts => Some(Self::Interface),
             Self::Translate => Some(Self::Lookup),
             Self::LibraryFolders | Self::Home | Self::ProgressBars | Self::TextFiles => Some(Self::Library),
+            Self::SyncServer => Some(Self::ProgressSync),
             Self::Text | Self::PageLayout | Self::TapZones | Self::Highlights | Self::ProgressSync => {
                 Some(Self::Reading)
             }
@@ -255,6 +259,7 @@ impl PageId {
             Self::Interface => &["appearance"],
             Self::InterfaceFont => &["typeface", "ui", "menus", "inter"],
             Self::ProgressSync => &["sync", "bookorbit", "koreader", "server", "kosync", "position"],
+            Self::SyncServer => &["sync", "bookorbit", "koreader", "kosync", "address", "login", "password"],
             Self::Reading | Self::Advanced => &[],
         }
     }
@@ -286,6 +291,7 @@ impl PageId {
             Self::Interface => "interface",
             Self::InterfaceFont => "interface-font",
             Self::ProgressSync => "progress-sync",
+            Self::SyncServer => "sync-server",
         }
     }
 
@@ -319,6 +325,7 @@ impl PageId {
             Self::Interface => interface::summary(&s),
             Self::InterfaceFont => interface::font_summary(&s),
             Self::ProgressSync => progress_sync::summary(&s),
+            Self::SyncServer => progress_sync::server_summary(&s),
         }
     }
 
@@ -363,7 +370,8 @@ impl PageId {
             Self::TextFiles => page!(text_files::TextFilesPage::new(t, screen, store)),
             Self::Interface => page!(interface::InterfacePage::new(env.clone())),
             Self::InterfaceFont => Box::new(interface::InterfaceFontScreen::new(t, screen, env.clone())),
-            Self::ProgressSync => page!(progress_sync::ProgressSyncPage::new(screen, env.clone())),
+            Self::ProgressSync => page!(progress_sync::ProgressSyncPage::new(env.clone())),
+            Self::SyncServer => page!(progress_sync::SyncServerPage::new(screen, env.clone())),
         }
     }
 
@@ -391,7 +399,8 @@ impl PageId {
             Self::Highlights => reading::HighlightsPage::new(store).sections(),
             Self::TextFiles => text_files::TextFilesPage::new(t, screen, store).sections(),
             Self::Interface => interface::InterfacePage::new(env.clone()).sections(),
-            Self::ProgressSync => progress_sync::ProgressSyncPage::new(screen, env.clone()).sections(),
+            Self::ProgressSync => progress_sync::ProgressSyncPage::new(env.clone()).sections(),
+            Self::SyncServer => progress_sync::SyncServerPage::new(screen, env.clone()).sections(),
             Self::LibraryFolders | Self::TopDrawer | Self::Text | Self::PageLayout | Self::InterfaceFont => Vec::new(),
         }
     }

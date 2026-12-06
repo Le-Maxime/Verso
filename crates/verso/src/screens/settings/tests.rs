@@ -80,7 +80,8 @@ fn every_page_fits_every_screen() {
         }
         errors.extend(fit(&t, screen, &store, help::HelpPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, advanced::AdvancedPage::new(store.clone())));
-        // Progress sync with every row: an http address shows its warning.
+        // Progress sync and its Server page with every row: an http address
+        // shows its warning.
         let sync = store.clone();
         sync.update_settings(|s| {
             s.progress_sync = crate::sync::Config {
@@ -93,7 +94,8 @@ fn every_page_fits_every_screen() {
             }
         })
         .unwrap();
-        errors.extend(fit(&t, screen, &sync, progress_sync::ProgressSyncPage::new(screen, env.clone())));
+        errors.extend(fit(&t, screen, &sync, progress_sync::ProgressSyncPage::new(env.clone())));
+        errors.extend(fit(&t, screen, &sync, progress_sync::SyncServerPage::new(screen, env.clone())));
         sync.update_settings(|s| s.progress_sync = Default::default()).unwrap();
         errors.extend(fit(&t, screen, &store, dark_mode::DarkModePage::new(store.clone())));
         let mut sleep = sleep::SleepPage::new(store.clone());
@@ -197,6 +199,9 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut library, "home", PageId::Home, &t, screen);
     opens(&mut library, "progress_bars", PageId::ProgressBars, &t, screen);
     opens(&mut library, "text_files", PageId::TextFiles, &t, screen);
+    store.update_settings(|s| s.progress_sync.on = true).unwrap();
+    let mut sync = SettingsPage::new(&t, screen, store.clone(), progress_sync::ProgressSyncPage::new(env.clone()));
+    opens(&mut sync, "server", PageId::SyncServer, &t, screen);
     for id in PageId::ALL {
         assert_eq!(id.parent().is_none(), PageId::CATEGORIES.contains(&id), "{id:?}");
     }

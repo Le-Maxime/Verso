@@ -1,73 +1,59 @@
-//! Settings → Reading → Progress sync: Off, Manual or Automatic (for now
-//! one row setting both directions),
-//! the server (a preset, the address, the username and the password, each
-//! typed in a panel above the keyboard), the plain-HTTP warning, *Test
-//! connection*, *Sync now* and the last result. The password is never
-//! stored: kosync takes its MD5 as the key, so only that is saved. Tests and
-//! syncs run on `verso-sync`; the page sends the job and picks up the answer
-//! in `on_background`. Reading the last result never starts the service.
+//! Settings → Reading → Progress sync: Off or On, then checking the server
+//! and sending the position, each Automatic or Manual (turning sync Off keeps
+//! both for turning it On again), a link to the server page, and *Sync now*
+//! with the last result. Syncs run on `verso-sync`; the page sends the job
+//! and picks up the answer in `on_background`. Reading the last result never
+//! starts the service. The server page (the preset, the address, the login
+//! and *Test connection*) is in `server.rs`.
 use crate::clock::LocalDateTime;
 use crate::geom::Rect;
-use crate::platform::TextInput;
 use crate::screens::{Action, EventCx};
 use crate::store::Settings;
-use crate::sync::kosync::is_plain_http;
 use crate::sync::service::{Ask, Asker, Status};
-use crate::sync::{Config, Direction, Preset, SyncError, parse_address, password_key};
+use crate::sync::{Config, Direction, Preset};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{Button, ButtonKind, TextField};
+use crate::ui::widgets::{Button, ButtonKind};
 
-use super::input_panel::{InputPanel, PanelEvent};
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, save};
 
-/// The one Sync row's choices, by index; Manual and Automatic set both
-/// directions.
-const MODE_NAMES: [&str; 3] = ["Off", "Manual", "Automatic"];
-const OFF: usize = 0;
-const MANUAL: usize = 1;
-const AUTOMATIC: usize = 2;
+mod server;
+pub(super) use server::{SyncServerPage, server_summary};
 
-/// The Sync row's choice: Automatic only when both directions are.
-fn mode(sync: &Config) -> usize {
-    match (sync.on, sync.check, sync.send) {
-        (false, ..) => OFF,
-        (true, Direction::Automatic, Direction::Automatic) => AUTOMATIC,
-        _ => MANUAL,
-    }
-}
+const ON_NAMES: [&str; 2] = ["Off", "On"];
+/// A direction's choices, by index.
+const DIRECTIONS: [Direction; 2] = [Direction::Automatic, Direction::Manual];
+const DIRECTION_NAMES: [&str; 2] = ["Automatic", "Manual"];
 const PRESETS: [Preset; 3] = [Preset::BookOrbit, Preset::Koreader, Preset::Other];
 const PRESET_NAMES: [&str; 3] = ["BookOrbit", "KOReader", "Other"];
 
-/// Under an `http://` address.
-pub(super) const HTTP_WARNING: &str =
-    "This server isn’t encrypted: your login and positions can be read on the network.";
-
-fn mode_note(mode: usize) -> &'static str {
-    match mode {
-        OFF => {
-            "Pick up where you left off on a phone, a web reader or another e-reader, through a BookOrbit or KOReader sync server."
-        }
-        MANUAL => "Positions are sent and checked only when you tap Sync now.",
-        _ => "Opening a book and waking check for a newer position. Closing and sleeping send yours.",
-    }
-}
-
-/// KOReader's server has no address to type: what to do instead.
-const KOREADER_NOTE: &str = "KOReader’s public server. Create the account in KOReader first.";
+/// Under the Sync row while Off.
+const OFF_NOTE: &str = "Pick up where you left off on a phone, a web reader or another e-reader, through a BookOrbit or KOReader sync server.";
 
 fn index<T: PartialEq>(all: &[T], value: &T) -> usize {
     all.iter().position(|v| v == value).unwrap_or(0)
 }
 
-/// The Progress sync row's value: "Off", or the mode and the server.
+/// The server's name: "BookOrbit", "KOReader" or "Other".
+fn preset_name(sync: &Config) -> &'static str {
+    PRESET_NAMES[index(&PRESETS, &sync.preset)]
+}
+
+/// The Progress sync row's value: "Off", or the server, followed by the
+/// directions unless both are Automatic.
 pub(super) fn summary(s: &Settings) -> String {
     let sync = &s.progress_sync;
-    match mode(sync) {
-        OFF => "Off".into(),
-        mode => format!("{} · {}", MODE_NAMES[mode], PRESET_NAMES[index(&PRESETS, &sync.preset)]),
+    if !sync.on {
+        return "Off".into();
+    }
+    let server = preset_name(sync);
+    match (sync.checks_automatically(), sync.sends_automatically()) {
+        (true, true) => server.into(),
+        (true, false) => format!("{server} · check only"),
+        (false, true) => format!("{server} · send only"),
+        (false, false) => format!("{server} · Manual"),
     }
 }
 
@@ -85,17 +71,11 @@ fn ago(at: u64, now: u64) -> String {
     }
 }
 
-/// `rect` split in two side by side, with a gap.
-fn halves(rect: Rect, t: &Theme) -> (Rect, Rect) {
-    let w = (rect.w - t.mm(3.0)) / 2;
-    (Rect::new(rect.x, rect.y, w, rect.h), Rect::new(rect.right() - w, rect.y, w, rect.h))
-}
-
 fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// The last request's outcome, under the buttons.
+/// The last request's outcome, under *Sync now*.
 /// Another login's or server's result isn't shown: it says nothing about this one.
 fn status_note(status: Option<&Status>, sync: &Config, now: u64) -> String {
     let automatic = sync.checks_automatically() || sync.sends_automatically();
@@ -109,135 +89,52 @@ fn status_note(status: Option<&Status>, sync: &Config, now: u64) -> String {
     }
 }
 
-/// A login field the panel is typing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Field {
-    Address,
-    Username,
-    Password,
+/// What a page asked `verso-sync` and is waiting for: one kind of question
+/// per page, so a page rebuilt for a turn takes back only its own.
+struct Asking {
+    kind: Ask,
+    /// The question's id, until its answer comes.
+    id: Option<u64>,
+}
+
+impl Asking {
+    fn new(env: &Env, kind: Ask) -> Self {
+        let waiting = env.store.sync_started().and_then(|sync| sync.waiting(Asker::Settings));
+        Self { kind, id: waiting.filter(|&(_, ask)| ask == kind).map(|(id, _)| id) }
+    }
+
+    /// Sends the question; the answer comes back through the waker.
+    fn ask(&mut self, env: &Env, cx: &mut EventCx) {
+        let sync = env.store.sync();
+        sync.set_waker(env.waker.clone());
+        self.id = Some(sync.ask(Asker::Settings, self.kind));
+        cx.redraw();
+    }
+
+    /// The answer, once, when it has come.
+    fn answer(&mut self, env: &Env) -> Option<Result<(), crate::sync::SyncError>> {
+        let result = env.store.sync().answer(self.id?)?;
+        self.id = None;
+        Some(result)
+    }
 }
 
 pub(super) struct ProgressSyncPage {
     env: Env,
-    screen: Rect,
-    /// The field being typed, with its panel open (built only then).
-    editing: Option<(Field, InputPanel)>,
-    /// The test or sync sent and its id, waiting for the answer.
-    asked: Option<(u64, Ask)>,
-    /// *Test connection*'s answer, while the page is open.
-    tested: Option<Result<(), SyncError>>,
-    /// The login row: each field opens its panel.
-    username_field: TextField,
-    password_field: TextField,
-    /// *Test connection* and *Sync now*, side by side in one row.
-    test: Button,
+    /// *Sync now*, until its answer comes.
+    asking: Asking,
     sync_now: Button,
 }
 
 impl ProgressSyncPage {
-    pub(super) fn new(screen: Rect, env: Env) -> Self {
-        // A page rebuilt for a turn or a new font waits on for its question.
-        let asked = env.store.sync_started().and_then(|sync| sync.waiting(Asker::Settings));
-        Self {
-            env,
-            screen,
-            editing: None,
-            asked,
-            tested: None,
-            username_field: TextField::new("Username"),
-            password_field: TextField::new("Password"),
-            test: Button::new("Test connection", ButtonKind::Secondary),
-            sync_now: Button::new("Sync now", ButtonKind::Primary),
-        }
+    pub(super) fn new(env: Env) -> Self {
+        let asking = Asking::new(&env, Ask::SyncNow);
+        Self { env, asking, sync_now: Button::new("Sync now", ButtonKind::Primary) }
     }
 
-    /// The two buttons, side by side.
-    fn place_buttons(&mut self, rect: Rect, t: &Theme) {
-        let (left, right) = halves(rect, t);
-        self.test.place(left, t);
-        self.sync_now.place(right, t);
-    }
-
-    /// The login fields side by side: the saved username, and dots for a
-    /// saved password (only its MD5 is kept, so there is nothing to show).
-    fn show_login(&mut self, rect: Rect, t: &Theme) {
-        let sync = self.env.store.settings().progress_sync;
-        let (left, right) = halves(rect, t);
-        if self.username_field.value() != sync.username {
-            self.username_field.edit(&TextInput::Clear);
-            self.username_field.edit(&TextInput::Insert(sync.username));
-        }
-        self.password_field.placeholder = if sync.key.is_empty() { "Password" } else { "••••••••" };
-        self.username_field.place(left);
-        self.password_field.place(right);
-    }
-
-    /// Opens `field`'s panel with its saved value; the password's starts empty.
-    fn edit(&mut self, field: Field, t: &Theme) {
-        let s = self.env.store.settings();
-        let sync = &s.progress_sync;
-        let (heading, placeholder, value, limit) = match field {
-            Field::Address => ("Server address", "https://…", sync.address.clone(), 512),
-            Field::Username => ("Username", "Username", sync.username.clone(), 256),
-            Field::Password => ("Password", "Password", String::new(), 256),
-        };
-        let mut panel = InputPanel::new(t, self.screen, &s.keyboard_layouts, heading, placeholder);
-        panel.open(t, &value, limit);
-        self.editing = Some((field, panel));
-    }
-
-    fn close(&mut self) {
-        self.editing = None;
-    }
-
-    /// Saves what was typed; a value that can't be one stays with a toast
-    /// saying why.
-    fn save_field(&mut self, cx: &mut EventCx) {
-        let Some((field, panel)) = &self.editing else { return };
-        let (field, typed) = (*field, panel.field.value().to_owned());
-        let store = &self.env.store;
-        let saved = match field {
-            Field::Address => match parse_address(&typed) {
-                Ok(address) => save(store, cx, "the sync address", |s| s.progress_sync.address = address),
-                Err(why) => return cx.toast(why, None),
-            },
-            Field::Username => {
-                let username = typed.trim().to_owned();
-                save(store, cx, "the sync username", |s| s.progress_sync.username = username)
-            }
-            Field::Password if typed.is_empty() => return cx.toast("Enter a password", None),
-            Field::Password => {
-                let key = password_key(&typed);
-                save(store, cx, "the sync password", |s| s.progress_sync.key = key)
-            }
-        };
-        if saved {
-            self.tested = None;
-            self.close();
-        }
-    }
-
-    fn apply_input(&mut self, input: &TextInput, cx: &mut EventCx) {
-        if matches!(input, TextInput::Submit) {
-            self.save_field(cx);
-        } else if let Some((_, panel)) = &mut self.editing {
-            panel.field.edit(input);
-        }
-    }
-
-    /// Sends a test or a sync to `verso-sync`; the answer comes back
-    /// through the waker.
-    fn ask(&mut self, ask: Ask, cx: &mut EventCx) {
-        let sync = self.env.store.sync();
-        sync.set_waker(self.env.waker.clone());
-        self.asked = Some((sync.ask(Asker::Settings, ask), ask));
-        self.tested = None;
-        cx.redraw();
-    }
-
-    /// The login is complete enough to try.
-    fn ready(&self, s: &Settings) -> bool {
-        s.progress_sync.has_login()
+    /// The login is complete and nothing is on its way.
+    fn can_sync(&self) -> bool {
+        self.env.store.settings().progress_sync.has_login() && self.asking.id.is_none()
     }
 }
 
@@ -249,97 +146,46 @@ impl Page for ProgressSyncPage {
     fn sections(&self) -> Vec<Section> {
         let s = self.env.store.settings();
         let sync = &s.progress_sync;
-        let mode = mode(sync);
-        // Off shows its note alone; the others keep room for each other's.
-        let other = match mode {
-            OFF => vec![],
-            MANUAL => vec![mode_note(AUTOMATIC)],
-            _ => vec![mode_note(MANUAL)],
-        };
-        let mode_row = Row::choice("mode", "Sync", MODE_NAMES.to_vec(), Some(mode))
+        let sync_row = Row::choice("sync", "Sync", ON_NAMES.to_vec(), Some(usize::from(sync.on)))
             .search("Progress sync")
-            .keywords(&["sync", "position", "bookorbit", "koreader", "server"])
-            .note(mode_note(mode))
-            .variants(other);
-        if mode == OFF {
-            return vec![Section::new(vec![mode_row])];
+            .keywords(&["sync", "position", "bookorbit", "koreader", "server"]);
+        if !sync.on {
+            return vec![Section::new(vec![sync_row.note(OFF_NOTE)])];
         }
-        let preset = index(&PRESETS, &sync.preset);
-        let mut preset_row = Row::choice("preset", "Server", PRESET_NAMES.to_vec(), Some(preset))
-            .search("Sync server")
-            .keywords(&["bookorbit", "koreader", "kosync"]);
-        let unset = |value: &str| if value.is_empty() { "Not set".to_owned() } else { value.to_owned() };
-        let mut login = Vec::new();
-        if sync.preset == Preset::Koreader {
-            preset_row = preset_row.note(KOREADER_NOTE);
-        } else {
-            login.push(
-                Row::link("address", "Address")
-                    .value(unset(&sync.address))
-                    .search("Sync server address")
-                    .keywords(&["server", "url"]),
-            );
-            if is_plain_http(sync.address.trim()) {
-                login.push(Row::text("http_warning", HTTP_WARNING));
-            }
-        }
-        login.push(Row::custom("login", "Username and password").keywords(&["login", "account", "user name"]));
-
-        let note = match (self.asked, &self.tested) {
-            (Some((_, Ask::Check)), _) => "Testing the connection…".to_owned(),
-            (Some((_, Ask::SyncNow)), _) => "Syncing…".to_owned(),
-            (None, Some(Ok(()))) => "Connected: the address and login work.".to_owned(),
-            (None, Some(Err(e))) => format!("{e}."),
-            (None, None) => {
-                let status = self.env.store.sync_started().map(|service| service.status());
-                status_note(status.as_ref(), sync, unix_now())
-            }
+        let direction = |id: RowId, label: &str, value: Direction| {
+            Row::choice(id, label, DIRECTION_NAMES.to_vec(), Some(index(&DIRECTIONS, &value)))
         };
-        login.push(
-            Row::custom("actions", "Sync now")
-                .search("Sync now")
-                .keywords(&["test connection", "check", "send"])
-                .note(note),
-        );
-        vec![Section::new(vec![mode_row, preset_row]), Section::new(login)]
+        let check_row =
+            direction("check", "Check the server", sync.check).keywords(&["sync", "automatic", "manual", "pull"]);
+        let send_row =
+            direction("send", "Send my position", sync.send).keywords(&["sync", "automatic", "manual", "push"]);
+        let server =
+            Row::link("server", PageId::SyncServer.title()).value(server_summary(&s)).opens(PageId::SyncServer);
+        let note = if self.asking.id.is_some() {
+            "Syncing…".to_owned()
+        } else {
+            let status = self.env.store.sync_started().map(|service| service.status());
+            status_note(status.as_ref(), sync, unix_now())
+        };
+        let actions = Row::custom("actions", "Sync now").keywords(&["check", "send"]).note(note);
+        vec![Section::new(vec![sync_row, check_row, send_row]), Section::new(vec![server, actions])]
     }
 
-    fn custom_height(&self, id: RowId, _w: i32, t: &Theme, _text: &mut crate::gfx::TextRenderer) -> i32 {
-        if id == "login" { t.target } else { t.button_h }
+    fn custom_height(&self, _id: RowId, _w: i32, t: &Theme, _text: &mut crate::gfx::TextRenderer) -> i32 {
+        t.button_h
     }
 
-    fn draw_custom(&mut self, id: RowId, rect: Rect, cx: &mut DrawCx) {
-        if id == "login" {
-            self.show_login(rect, cx.theme);
-            self.username_field.draw(cx);
-            self.password_field.draw(cx);
-            return;
-        }
-        let enabled = self.ready(&self.env.store.settings()) && self.asked.is_none();
-        self.place_buttons(rect, cx.theme);
-        for button in [&mut self.test, &mut self.sync_now] {
-            button.enabled = enabled;
-            button.draw(cx);
-        }
+    fn draw_custom(&mut self, _id: RowId, rect: Rect, cx: &mut DrawCx) {
+        self.sync_now.enabled = self.can_sync();
+        self.sync_now.place(rect, cx.theme);
+        self.sync_now.draw(cx);
     }
 
-    fn custom_gesture(&mut self, id: RowId, rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
-        if id == "login" {
-            self.show_login(rect, cx.theme);
-            if self.username_field.on_gesture(g) {
-                self.edit(Field::Username, cx.theme);
-            } else if self.password_field.on_gesture(g) {
-                self.edit(Field::Password, cx.theme);
-            }
-            return Action::None;
-        }
-        self.place_buttons(rect, cx.theme);
-        let enabled = self.ready(&self.env.store.settings()) && self.asked.is_none();
-        (self.test.enabled, self.sync_now.enabled) = (enabled, enabled);
-        if self.test.on_gesture(g) {
-            self.ask(Ask::Check, cx);
-        } else if self.sync_now.on_gesture(g) {
-            self.ask(Ask::SyncNow, cx);
+    fn custom_gesture(&mut self, _id: RowId, rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
+        self.sync_now.place(rect, cx.theme);
+        self.sync_now.enabled = self.can_sync();
+        if self.sync_now.on_gesture(g) {
+            self.asking.ask(&self.env, cx);
         }
         Action::None
     }
@@ -347,83 +193,40 @@ impl Page for ProgressSyncPage {
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         let store = &self.env.store;
         match (id, event) {
-            ("mode", RowEvent::Choose(i)) => {
-                // Off keeps the directions for turning sync on again.
-                save(store, cx, "progress sync", |s| {
-                    let sync = &mut s.progress_sync;
-                    sync.on = i != OFF;
-                    if i != OFF {
-                        let direction = if i == AUTOMATIC { Direction::Automatic } else { Direction::Manual };
-                        (sync.check, sync.send) = (direction, direction);
-                    }
-                });
+            // Off keeps the directions for turning sync on again.
+            ("sync", RowEvent::Choose(i)) => {
+                save(store, cx, "progress sync", |s| s.progress_sync.on = i == 1);
             }
-            // Only the kind of server changes: the login stays for switching back.
-            ("preset", RowEvent::Choose(i)) => {
-                if save(store, cx, "the sync server", |s| s.progress_sync.preset = PRESETS[i]) {
-                    self.tested = None;
-                }
+            ("check", RowEvent::Choose(i)) => {
+                save(store, cx, "progress sync", |s| s.progress_sync.check = DIRECTIONS[i]);
             }
-            ("address", RowEvent::Tap) => self.edit(Field::Address, cx.theme),
+            ("send", RowEvent::Choose(i)) => {
+                save(store, cx, "progress sync", |s| s.progress_sync.send = DIRECTIONS[i]);
+            }
+            ("server", RowEvent::Tap) => return Action::Push(PageId::SyncServer.open(cx.theme, cx.screen, &self.env)),
             _ => {}
         }
         Action::None
     }
 
-    fn has_overlay(&self) -> bool {
-        self.editing.is_some()
-    }
-
-    fn draw_overlay(&mut self, cx: &mut DrawCx) {
-        if let Some((_, panel)) = &mut self.editing {
-            panel.draw(cx);
-        }
-    }
-
-    fn overlay_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
-        let Some((_, panel)) = &mut self.editing else { return Action::None };
-        match panel.on_gesture(g, cx.theme) {
-            Some(PanelEvent::Input(input)) => self.apply_input(&input, cx),
-            Some(PanelEvent::Cancel) => self.close(),
-            Some(PanelEvent::Save) => self.save_field(cx),
-            None => {}
-        }
-        Action::None
-    }
-
-    fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
-        if self.editing.is_none() {
-            return false;
-        }
-        cx.redraw();
-        self.apply_input(input, cx);
-        true
-    }
-
-    /// Takes the answer to the test or sync sent, and no one else's.
+    /// Takes the answer to the sync sent, and no one else's.
     fn on_background(&mut self, cx: &mut EventCx) {
-        let Some((id, ask)) = self.asked else { return };
-        let Some(result) = self.env.store.sync().answer(id) else { return };
-        match &result {
-            Ok(()) if ask == Ask::Check => cx.toast("Connected", None),
+        let Some(result) = self.asking.answer(&self.env) else { return };
+        match result {
             Ok(()) => cx.toast("Synced", None),
             Err(e) => cx.toast(e.to_string(), None),
         }
-        if ask == Ask::Check {
-            self.tested = Some(result);
-        }
-        self.asked = None;
         cx.redraw();
     }
 
     fn busy(&self) -> bool {
-        self.asked.is_some()
+        self.asking.id.is_some()
     }
 
     /// A rebuilt page waits on for the question (`Service::waiting`), but
     /// an answer arriving in between would go unshown.
     fn can_auto_turn(&self) -> bool {
-        self.asked.is_none()
+        self.asking.id.is_none()
     }
 }
 
