@@ -22,12 +22,12 @@
 //!   A 401 stops automatic sync until the login changes. *Sync now* tries
 //!   regardless of both.
 //! - Whether a request may go out, and whether to hold Wi-Fi for it, is the
-//!   [`Reach`] hook's call, made from the job's [`Trigger`] ([`reach`] on
-//!   the device): in Automatic Wi-Fi mode, opening, waking and closing hold
-//!   Wi-Fi and wait for a network, with the battery charging or at
-//!   [`download::MIN_BATTERY`]; everything else goes out only over Wi-Fi
-//!   that's already connected. A wake's pull also sends what is pending
-//!   while sending is Automatic, whether or not it checks.
+//!   [`Reach`] hook's call, made from the job's [`Trigger`] and the
+//!   [`WifiRule`] setting ([`reach`] on the device): in Automatic Wi-Fi mode,
+//!   opening, waking and closing hold Wi-Fi and wait for a network when the
+//!   rule allows it; *Sync now* always holds; everything else goes out only
+//!   over Wi-Fi that's already connected. A wake's pull also sends what is
+//!   pending while sending is Automatic, whether or not it checks.
 //! - Sleep's send gets [`SLEEP_SEND`] in all, and its network errors don't
 //!   back off: sleep is turning Wi-Fi off, and the wake's pull should go.
 //! - Replies to a pull carry the reader's open generation, so the reader
@@ -39,10 +39,9 @@
 //!
 //! The address, username and key never go into the log.
 use super::state::State;
-use super::{Config, Key, Local, Login, Remote, Seen, Server, SyncError, fresh, may_push};
+use super::{Config, Key, Local, Login, Remote, Seen, Server, SyncError, WifiRule, fresh, may_push};
 use crate::platform::wifi::{self, Hold, Keeper, Link};
 use crate::platform::{Battery, Waker};
-use crate::update::download;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
@@ -161,7 +160,7 @@ pub struct Offline;
 
 /// Whether a request may go out for a job, and the Wi-Fi hold to keep
 /// while it runs (Automatic Wi-Fi). Runs on `verso-sync` and may wait.
-pub type Reach = dyn Fn(Trigger, Option<Battery>) -> Result<Option<Hold>, Offline> + Send;
+pub type Reach = dyn Fn(Trigger, Option<Battery>, WifiRule) -> Result<Option<Hold>, Offline> + Send;
 /// Builds the server for a configuration and this device's id; each
 /// request gives up after the duration (None: the adapter's own).
 pub(crate) type MakeServer = dyn Fn(&Config, &str, Option<Duration>) -> Box<dyn Server> + Send;
@@ -224,7 +223,9 @@ impl Service {
                     None => super::kosync::Kosync::new(config, device_id),
                 })
             }),
-            reach: Box::new(move |trigger, battery| reach(&wifi, &wifi::link, wifi::CONNECT_WAIT, trigger, battery)),
+            reach: Box::new(move |trigger, battery, rule| {
+                reach(&wifi, &wifi::link, wifi::CONNECT_WAIT, trigger, battery, rule)
+            }),
             seen: Box::new(move |id| books.book(id).sync_seen),
         };
         Arc::new(Self::with(path, hooks))
@@ -355,20 +356,27 @@ impl Service {
 
 /// Whether a job may reach the server now, and the Wi-Fi hold to keep while
 /// it runs. In Automatic Wi-Fi mode, opening, waking and closing hold Wi-Fi
-/// and wait up to `wait` for a network, with the battery charging or at
-/// [`download::MIN_BATTERY`] (unknown counts as enough), as the update
-/// check does; *Sync now* holds it whatever the battery, as a lookup does.
-/// Otherwise Wi-Fi must be connected already. Waits, so `verso-sync` only.
+/// and wait up to `wait` for a network when `rule` allows it (`BatteryN`
+/// holds when charging, at N% or more, or when the level is unknown); *Sync
+/// now* holds it whatever the battery, as a lookup does. Otherwise Wi-Fi
+/// must be connected already. Waits, so `verso-sync` only.
 pub(crate) fn reach(
     keeper: &Keeper,
     link: &dyn Fn() -> anyhow::Result<Link>,
     wait: Duration,
     trigger: Trigger,
     battery: Option<Battery>,
+    rule: WifiRule,
 ) -> Result<Option<Hold>, Offline> {
-    let charged = battery.is_none_or(|b| b.charging || b.percent >= download::MIN_BATTERY);
+    let allowed = match rule {
+        WifiRule::Never => false,
+        WifiRule::Battery10 => battery.is_none_or(|b| b.charging || b.percent >= 10),
+        WifiRule::Battery20 => battery.is_none_or(|b| b.charging || b.percent >= 20),
+        WifiRule::Battery30 => battery.is_none_or(|b| b.charging || b.percent >= 30),
+        WifiRule::Always => true,
+    };
     let holds = match trigger {
-        Trigger::Open | Trigger::Wake | Trigger::Close => charged,
+        Trigger::Open | Trigger::Wake | Trigger::Close => allowed,
         Trigger::SyncNow => true,
         Trigger::Sleep | Trigger::Reading | Trigger::Joined | Trigger::Retry => false,
     };
@@ -515,7 +523,8 @@ impl Worker {
                 // Reach only for a request: a pull answered from memory
                 // holds no Wi-Fi.
                 let wants = (checks || sends) && !self.backoff.blocked(Instant::now());
-                let Some(_hold) = wants.then(|| (self.hooks.reach)(trigger, battery).ok()).flatten() else {
+                let Some(_hold) = wants.then(|| (self.hooks.reach)(trigger, battery, config.wifi).ok()).flatten()
+                else {
                     self.remembered(&book, generation);
                     return;
                 };
@@ -541,7 +550,7 @@ impl Worker {
                     return;
                 }
                 if self.sends(&config) && !self.backoff.blocked(Instant::now()) {
-                    let Ok(_hold) = (self.hooks.reach)(trigger, battery) else { return };
+                    let Ok(_hold) = (self.hooks.reach)(trigger, battery, config.wifi) else { return };
                     self.deadline = (trigger == Trigger::Sleep).then(|| Instant::now() + SLEEP_SEND);
                     let _ = self.flush(&config, Some(&book));
                     self.deadline = None;
@@ -551,11 +560,11 @@ impl Worker {
                 if self.state.pending.is_empty() || !self.sends(&config) || self.backoff.blocked(Instant::now()) {
                     return;
                 }
-                let Ok(_hold) = (self.hooks.reach)(trigger, battery) else { return };
+                let Ok(_hold) = (self.hooks.reach)(trigger, battery, config.wifi) else { return };
                 let _ = self.flush(&config, None);
             }
             Job::SyncNow { id, open } => {
-                let result = match (self.hooks.reach)(Trigger::SyncNow, None) {
+                let result = match (self.hooks.reach)(Trigger::SyncNow, None, config.wifi) {
                     Err(Offline) => Err(SyncError::Network("no Wi-Fi connection".into())),
                     Ok(_hold) => self.flush(&config, open.as_ref().map(|(book, _)| book)).and_then(|()| match &open {
                         Some((book, generation)) => self.pull(&config, book, *generation).map(|_| ()),
@@ -565,7 +574,7 @@ impl Worker {
                 self.reply(Reply::Answered { id, result });
             }
             Job::Check { id } => {
-                let result = match (self.hooks.reach)(Trigger::SyncNow, None) {
+                let result = match (self.hooks.reach)(Trigger::SyncNow, None, config.wifi) {
                     Err(Offline) => Err(SyncError::Network("no Wi-Fi connection".into())),
                     Ok(_hold) => self.server(&config).check(),
                 };

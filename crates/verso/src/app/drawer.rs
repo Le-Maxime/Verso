@@ -939,7 +939,7 @@ pub(super) mod tests {
         use crate::sync::{Config, Direction, service::tests::setup_with};
         use top_drawer::Tile;
         let mut d = drawer_app(true, true);
-        let sync = setup_with(Some(Direction::Manual), Box::new(|_, _| Ok(None)));
+        let sync = setup_with(Some(Direction::Manual), Box::new(|_, _, _| Ok(None)));
         let store = d.store.clone().with_sync(sync.service.clone());
         store.update_settings(|s| s.drawer_tiles = vec![Tile::Sync, Tile::Settings]).unwrap();
         d.app.set_services(Services {

@@ -243,7 +243,7 @@ fn initial_frontlight_notifies_screen_once_without_overwriting_user_choice() {
 fn a_wake_without_a_book_sends_what_is_waiting() {
     use crate::sync::Direction;
     use crate::sync::service::{Offline, Reach, Trigger, tests::setup_with};
-    let reach: Box<Reach> = Box::new(|trigger, _| if trigger == Trigger::Sleep { Err(Offline) } else { Ok(None) });
+    let reach: Box<Reach> = Box::new(|trigger, _, _| if trigger == Trigger::Sleep { Err(Offline) } else { Ok(None) });
     let sync = setup_with(Some(Direction::Automatic), reach);
     sync.config.lock().unwrap().check = Direction::Manual;
     sync.push_for("/body/p[1]", Trigger::Sleep);

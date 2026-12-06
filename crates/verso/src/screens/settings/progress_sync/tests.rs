@@ -143,7 +143,7 @@ fn switching_presets_keeps_the_login() {
 
 #[test]
 fn test_connection_and_sync_now_answer_on_the_page() {
-    let sync = setup_with(Some(Direction::Manual), Box::new(|_, _| Ok(None)));
+    let sync = setup_with(Some(Direction::Manual), Box::new(|_, _, _| Ok(None)));
     let store = Store::at(sync.data.clone()).with_sync(sync.service.clone());
     store
         .update_settings(|s| {

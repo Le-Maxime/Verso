@@ -36,7 +36,7 @@ fn present(reader: &mut Reader, number: usize) {
 
 #[test]
 fn a_stale_reply_after_closing_is_dropped() {
-    let t = setup_with(Some(Direction::Automatic), Box::new(|_, _| Ok(None)));
+    let t = setup_with(Some(Direction::Automatic), Box::new(|_, _, _| Ok(None)));
     t.record("PHONE", 500);
     let mut first = sync_reader(&t, 1);
     present(&mut first, 0);
@@ -58,7 +58,7 @@ fn a_stale_reply_after_closing_is_dropped() {
 
 #[test]
 fn turning_sync_on_or_off_in_settings_reaches_the_open_book() {
-    let t = setup_with(Some(Direction::Manual), Box::new(|_, _| Ok(None)));
+    let t = setup_with(Some(Direction::Manual), Box::new(|_, _, _| Ok(None)));
     let mut reader = sync_reader(&t, 4);
     reader.book_path = Some(t.book.path.clone());
     let mut saved = reader.settings.clone();
@@ -74,7 +74,7 @@ fn turning_sync_on_or_off_in_settings_reaches_the_open_book() {
 /// sleep with Wi-Fi off left waiting.
 #[test]
 fn sending_alone_sends_on_wake() {
-    let reach: Box<Reach> = Box::new(|trigger, _| if trigger == Trigger::Sleep { Err(Offline) } else { Ok(None) });
+    let reach: Box<Reach> = Box::new(|trigger, _, _| if trigger == Trigger::Sleep { Err(Offline) } else { Ok(None) });
     let t = setup_with(Some(Direction::Automatic), reach);
     t.config.lock().unwrap().check = Direction::Manual;
     let mut reader = sync_reader(&t, 1);
@@ -99,7 +99,7 @@ fn a_refusal_shows_at_the_next_open_or_wake_without_checking() {
         _ => reader.sync.pulled.as_ref().map(|(remote, _)| remote.device_id.clone()),
     };
     for at_sleep in [false, true] {
-        let t = setup_with(Some(Direction::Automatic), Box::new(|_, _| Ok(None)));
+        let t = setup_with(Some(Direction::Automatic), Box::new(|_, _, _| Ok(None)));
         t.config.lock().unwrap().check = Direction::Manual;
         t.record("PHONE", 500);
         let mut reader = sync_reader(&t, 1);
@@ -141,7 +141,7 @@ fn reading_sends_every_send_every_minutes() {
     };
     let (start, minute, second) = (Instant::now(), Duration::from_secs(60), Duration::from_secs(1));
     let reader_every = |minutes| {
-        let t = setup_with(Some(Direction::Automatic), Box::new(|_, _| Ok(None)));
+        let t = setup_with(Some(Direction::Automatic), Box::new(|_, _, _| Ok(None)));
         t.config.lock().unwrap().send_every = minutes;
         let mut reader = sync_reader(&t, 1);
         show(&mut reader, 0, start);
@@ -173,7 +173,7 @@ fn sleep_and_close_return_without_waiting_on_the_network() {
     // Wi-Fi never comes: each request waits until the test lets it go.
     let (release, gate) = std::sync::mpsc::channel::<()>();
     let gate = std::sync::Mutex::new(gate);
-    let reach: Box<Reach> = Box::new(move |_, _| {
+    let reach: Box<Reach> = Box::new(move |_, _, _| {
         let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(10));
         Err(Offline)
     });
