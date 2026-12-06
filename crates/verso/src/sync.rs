@@ -24,7 +24,7 @@ mod tests;
 pub struct Key(pub String);
 
 /// A server's record of a book.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Remote {
     /// An XPointer, or `pdf:<page>` for paged formats.
     pub position: Option<Position>,
@@ -292,6 +292,15 @@ impl Config {
     pub fn sends_automatically(&self) -> bool {
         self.on && self.send == Direction::Automatic
     }
+    /// The server and account, without the directions and options.
+    pub fn login(&self) -> Login {
+        Login {
+            preset: self.preset,
+            address: self.address.clone(),
+            username: self.username.clone(),
+            key: self.key.clone(),
+        }
+    }
     /// The address (KOReader's server has its own), username and password
     /// are all set, so a request can be tried.
     pub fn has_login(&self) -> bool {
@@ -300,6 +309,30 @@ impl Config {
             && !self.key.is_empty()
     }
 }
+/// The server and account of a [`Config`]: what a 401 stop, the last
+/// result and the remembered refusals belong to. Changing a direction or
+/// an option keeps them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Login {
+    pub preset: Preset,
+    pub address: String,
+    pub username: String,
+    pub key: String,
+}
+impl Login {
+    /// A hash of the login, for `sync-state.json`, which keeps no address,
+    /// username or key.
+    pub fn fingerprint(&self) -> String {
+        use md5::{Digest, Md5};
+        let mut hash = Md5::new();
+        for part in [format!("{:?}", self.preset).as_str(), &self.address, &self.username, &self.key] {
+            hash.update(part.as_bytes());
+            hash.update([0]);
+        }
+        hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
+
 /// Field by field: one invalid value (a newer build's direction, after a
 /// rollback) resets only itself, and anything but an object is the default.
 /// A `mode` from before the two directions is ignored: sync reads as Off.

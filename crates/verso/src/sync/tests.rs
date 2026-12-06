@@ -57,6 +57,7 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty() -> anyhow::Result<
     assert_eq!(state.key("b1", &stamp, || panic!("cached"))?.0, "first");
     state.pushed.insert("b1".into(), 77);
     state.pending.insert("b1".into(), Local { position: Position("/p".into()), progress: 5000, at: 9 });
+    state.refuse("b1", remote(300, "PHONE", Some("/a"), Some(0.5)), "login");
     state.save(&path)?;
 
     let mut loaded = State::load(&path);
@@ -67,12 +68,35 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty() -> anyhow::Result<
     assert_eq!(loaded.key("b1", &changed, || key("second"))?.0, "second");
     assert_eq!(loaded.key("b1", &changed, || panic!("cached"))?.0, "second");
 
+    // A file from before `refused` loads.
+    std::fs::write(&path, r#"{"device_id":"ABC","pushed":{"b1":5}}"#)?;
+    let old = State::load(&path);
+    assert_eq!((old.device_id.as_str(), old.pushed.get("b1"), old.refused.len()), ("ABC", Some(&5), 0));
+
     std::fs::write(&path, r#"{"device_id":"ABC","pending":{"b1":7}}"#)?;
     let broken = State::load(&path);
     assert!(broken.pending.is_empty() && broken.pushed.is_empty());
     assert_eq!(broken.device_id.len(), 32);
     assert_ne!(broken.device_id, state.device_id);
     Ok(())
+}
+
+/// Refusals keep the newest record per book and the newest
+/// `MAX_REFUSED` books, under one login.
+#[test]
+fn refused_keeps_the_newest_and_follows_the_login() {
+    let mut state = State::default();
+    for i in 0..=state::MAX_REFUSED as u64 {
+        state.refuse(&format!("b{i}"), remote(100 + i, "PHONE", Some("/a"), None), "me");
+    }
+    assert_eq!(state.refused.len(), state::MAX_REFUSED);
+    assert!(!state.refused.contains_key("b0"), "the oldest went");
+    state.refuse("b1", remote(50, "PHONE", Some("/b"), None), "me");
+    assert_eq!(state.refused["b1"].timestamp, 101, "an older record doesn't replace a newer one");
+    state.refuse("b1", remote(900, "PHONE", Some("/b"), None), "me");
+    assert_eq!(state.refused["b1"].timestamp, 900);
+    state.refuse("b2", remote(1, "PHONE", None, Some(0.1)), "you");
+    assert_eq!(state.refused.keys().collect::<Vec<_>>(), ["b2"], "another login starts over");
 }
 
 #[test]

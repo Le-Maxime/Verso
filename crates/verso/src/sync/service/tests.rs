@@ -229,6 +229,88 @@ fn a_wake_sends_what_is_pending_under_the_battery_rule() {
     assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]"], "sent once, without checking");
 }
 
+/// A record that stopped our send is offered when a pull doesn't reach the
+/// server, with no request and no Wi-Fi, until it is seen, our push goes
+/// through, or a check finds a newer one.
+#[test]
+fn a_refused_push_is_answered_from_memory_until_dealt_with() {
+    let reached = Arc::new(Mutex::new(0));
+    let counter = reached.clone();
+    let t = setup_with(
+        Some(Direction::Automatic),
+        Box::new(move |_, _| {
+            *lock(&counter) += 1;
+            Ok(None)
+        }),
+    );
+    let pull = |book: &Book| {
+        t.service.send(Job::Pull { book: book.clone(), generation: 4, trigger: Trigger::Open, battery: None });
+        t.service.wait_idle();
+        t.service.take_replies()
+    };
+    t.record("PHONE", 500);
+    t.push("/body/p[1]");
+    lock(&t.config).check = Direction::Manual;
+    let (requests, reaches) = (t.fake.requests().len(), *lock(&reached));
+    let [Reply::Pulled { generation: 4, remote: Some(remote), pushed: 0, .. }] = &pull(&t.book)[..] else {
+        panic!("answered from memory");
+    };
+    assert_eq!((remote.device_id.as_str(), remote.timestamp), ("PHONE", 500));
+    assert_eq!((t.fake.requests().len(), *lock(&reached)), (requests, reaches), "no request, no hold");
+    // Seen by the reader: dropped.
+    let seen = Book { seen: Some(Seen::of(remote)), ..t.book.clone() };
+    assert!(pull(&seen).is_empty() && t.state().refused.is_empty());
+
+    // Our later push, once allowed, drops it.
+    t.record("PHONE", 600);
+    t.push("/body/p[2]");
+    assert!(t.state().refused.contains_key("a"));
+    let seen =
+        Book { seen: Some(Seen { timestamp: 600, device_id: "PHONE".into(), position: None }), ..t.book.clone() };
+    t.service.send(Job::Push {
+        book: seen,
+        local: Local { position: Position("/body/p[3]".into()), progress: 1, at: 2 },
+        trigger: Trigger::Close,
+        battery: None,
+    });
+    t.service.wait_idle();
+    assert!(t.state().refused.is_empty(), "sent over it");
+
+    // A check that finds a newer record drops it: that reply offers it.
+    t.record("PHONE", 5000);
+    t.push("/body/p[4]");
+    t.record("PHONE", 6000);
+    lock(&t.config).check = Direction::Automatic;
+    let [Reply::Pulled { remote: Some(checked), .. }] = &pull(&t.book)[..] else { panic!("checked") };
+    assert_eq!(checked.timestamp, 6000);
+    assert!(t.state().refused.is_empty());
+}
+
+/// An open that can't reach the server falls back to the remembered record,
+/// and a new login forgets every one.
+#[test]
+fn an_offline_open_falls_back_to_memory_and_a_new_login_forgets_it() {
+    let offline = Arc::new(Mutex::new(false));
+    let switch = offline.clone();
+    let t = setup_with(
+        Some(Direction::Automatic),
+        Box::new(move |_, _| if *lock(&switch) { Err(Offline) } else { Ok(None) }),
+    );
+    t.record("PHONE", 500);
+    t.push("/body/p[1]");
+    *lock(&offline) = true;
+    t.pull(Trigger::Open);
+    assert!(matches!(&t.service.take_replies()[..], [Reply::Pulled { remote: Some(_), .. }]), "offline: from memory");
+    // An option isn't the login; the username is.
+    lock(&t.config).send_every = 15;
+    t.pull(Trigger::Wake);
+    assert_eq!(t.service.take_replies().len(), 1);
+    lock(&t.config).username = "someone".into();
+    t.pull(Trigger::Open);
+    assert!(t.service.take_replies().is_empty());
+    assert!(t.state().refused.is_empty(), "forgotten with the old login");
+}
+
 #[test]
 fn a_401_stops_automatic_sync_until_the_login_changes() {
     let t = setup(Some(Direction::Automatic));

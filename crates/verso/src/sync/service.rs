@@ -6,6 +6,11 @@
 //!   sent when a request may go out. Every send reads the server's record
 //!   first and drops the push when [`may_push`] says another device read
 //!   further since; the next open offers that position instead.
+//! - The record that stopped a send is remembered (`refused`) and offered
+//!   when an open or wake doesn't reach the server (checking off, offline,
+//!   back-off, battery, the 401 stop), without the network. It is dropped
+//!   once seen or older than our last push, when our push for the book
+//!   goes through, when a check gets a newer record, and with the login.
 //! - **Off** does nothing. Checking and sending are each Automatic or
 //!   Manual: Manual waits for *Sync now* (pushes still queue), Automatic
 //!   pulls or sends on its triggers.
@@ -31,7 +36,7 @@
 //!
 //! The address, username and key never go into the log.
 use super::state::State;
-use super::{Config, Key, Local, Remote, Seen, Server, SyncError, may_push};
+use super::{Config, Key, Local, Login, Remote, Seen, Server, SyncError, fresh, may_push};
 use crate::platform::wifi::{self, Hold, Keeper, Link};
 use crate::platform::{Battery, Waker};
 use crate::update::download;
@@ -81,7 +86,8 @@ pub struct Book {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Job {
-    /// Asks for the open book's record (checking Automatic only); a wake's
+    /// Asks for the open book's record (checking Automatic only; otherwise,
+    /// or when that fails, a remembered refusal answers); a wake's
     /// also sends what is pending while sending is Automatic. `generation`
     /// comes back with the reply. `battery`: the last reading, for
     /// whether Wi-Fi may be turned on.
@@ -129,20 +135,20 @@ pub struct Status {
     /// Unix seconds and the outcome.
     pub last: Option<(u64, Result<(), SyncError>)>,
     /// The login and server `last` was for: another's result isn't shown.
-    pub last_login: Option<Config>,
+    pub last_login: Option<Login>,
     /// The login a 401 answered: automatic sync waits until it changes.
-    pub stopped: Option<Config>,
+    pub stopped: Option<Login>,
 }
 impl Status {
     /// A 401 stopped automatic sync for `config`'s login (a changed login
     /// lifts it before any request goes out).
     pub fn stopped_for(&self, config: &Config) -> bool {
-        self.stopped.as_ref() == Some(&login(config))
+        self.stopped.as_ref() == Some(&config.login())
     }
 
     /// How the last request with `config`'s login and server ended.
     pub fn last_for(&self, config: &Config) -> Option<&(u64, Result<(), SyncError>)> {
-        self.last.as_ref().filter(|_| self.last_login.as_ref() == Some(&login(config)))
+        self.last.as_ref().filter(|_| self.last_login.as_ref() == Some(&config.login()))
     }
 }
 
@@ -404,18 +410,6 @@ impl Backoff {
     }
 }
 
-/// The login a 401 answered: the server and account only, so changing a
-/// direction or an option keeps the stop and the last result.
-fn login(config: &Config) -> Config {
-    Config {
-        preset: config.preset,
-        address: config.address.clone(),
-        username: config.username.clone(),
-        key: config.key.clone(),
-        ..Config::default()
-    }
-}
-
 /// An error for the log: a network error's text can name the server.
 fn loggable(e: &SyncError) -> String {
     match e {
@@ -452,12 +446,12 @@ struct Worker {
     state: State,
     hooks: Hooks,
     /// Built for this login and request timeout.
-    server: Option<(Config, Option<Duration>, Box<dyn Server>)>,
+    server: Option<(Login, Option<Duration>, Box<dyn Server>)>,
     /// Sleep's send: requests stop at this moment.
     deadline: Option<Instant>,
     backoff: Backoff,
     /// The login a 401 answered.
-    stopped: Option<Config>,
+    stopped: Option<Login>,
     shared: Arc<Mutex<Shared>>,
 }
 
@@ -492,6 +486,9 @@ impl Worker {
 
     fn job(&mut self, job: Job) {
         let config = (self.hooks.config)();
+        if self.state.forget_refused_unless(&config.login().fingerprint()) {
+            self.save();
+        }
         if !config.on {
             // Settings and the Top Drawer wait for these.
             if let Job::SyncNow { id, .. } | Job::Check { id } = job {
@@ -506,12 +503,19 @@ impl Worker {
                 // or not: a sleep with Wi-Fi off left it waiting. Nothing
                 // pending holds no Wi-Fi.
                 let sends = trigger == Trigger::Wake && self.sends(&config) && !self.state.pending.is_empty();
-                if !(checks || sends) || self.backoff.blocked(Instant::now()) {
+                // Reach only for a request: a pull answered from memory
+                // holds no Wi-Fi.
+                let wants = (checks || sends) && !self.backoff.blocked(Instant::now());
+                let Some(_hold) = wants.then(|| (self.hooks.reach)(trigger, battery).ok()).flatten() else {
+                    self.remembered(&book, generation);
+                    return;
+                };
+                if checks && self.pull(&config, &book, generation).is_err() {
+                    self.remembered(&book, generation);
                     return;
                 }
-                let Ok(_hold) = (self.hooks.reach)(trigger, battery) else { return };
-                if checks && self.pull(&config, &book, generation).is_err() {
-                    return;
+                if !checks {
+                    self.remembered(&book, generation);
                 }
                 if sends {
                     let _ = self.flush(&config, Some(&book));
@@ -558,7 +562,7 @@ impl Worker {
                         self.stopped = None;
                         self.backoff.succeed();
                     }
-                    Err(SyncError::Unauthorized) => self.stopped = Some(login(&config)),
+                    Err(SyncError::Unauthorized) => self.stopped = Some(config.login()),
                     Err(_) => {}
                 }
                 lock(&self.shared).status.stopped = self.stopped.clone();
@@ -569,18 +573,18 @@ impl Worker {
 
     /// Checking is Automatic, and no 401 for this login.
     fn checks(&self, config: &Config) -> bool {
-        config.checks_automatically() && self.stopped.as_ref() != Some(&login(config))
+        config.checks_automatically() && self.stopped.as_ref() != Some(&config.login())
     }
 
     /// Sending is Automatic, and no 401 for this login.
     fn sends(&self, config: &Config) -> bool {
-        config.sends_automatically() && self.stopped.as_ref() != Some(&login(config))
+        config.sends_automatically() && self.stopped.as_ref() != Some(&config.login())
     }
 
     /// The server for this login. During sleep's send, its requests give up
     /// at the deadline, so it's built again for each one.
     fn server(&mut self, config: &Config) -> &dyn Server {
-        let login = login(config);
+        let login = config.login();
         let total = self.deadline.map(|d| d.saturating_duration_since(Instant::now()));
         if self.server.as_ref().is_none_or(|(built, bound, _)| *built != login || *bound != total) {
             let server = (self.hooks.server)(config, &self.state.device_id, total);
@@ -667,13 +671,18 @@ impl Worker {
         let pushed = self.state.pushed.get(id).copied().unwrap_or(0);
         self.in_time()?;
         let remote = self.server(config).pull(key)?;
-        if may_push(remote.as_ref(), &device_id, seen, pushed) {
-            self.in_time()?;
-            let timestamp = self.server(config).push(key, &local)?;
-            log::info!("sync: sent book {id}");
-            self.state.pushed.insert(id.to_owned(), timestamp);
-        } else {
-            log::info!("sync: book {id} was read further on another device; not sending");
+        match remote {
+            Some(remote) if !may_push(Some(&remote), &device_id, seen, pushed) => {
+                log::info!("sync: book {id} was read further on another device; not sending");
+                self.state.refuse(id, remote, &config.login().fingerprint());
+            }
+            _ => {
+                self.in_time()?;
+                let timestamp = self.server(config).push(key, &local)?;
+                log::info!("sync: sent book {id}");
+                self.state.pushed.insert(id.to_owned(), timestamp);
+                self.state.refused.remove(id);
+            }
         }
         self.state.pending.remove(id);
         self.save();
@@ -685,10 +694,33 @@ impl Worker {
         let result = self.in_time().and_then(|()| self.server(config).pull(&key));
         self.outcome(config, result.as_ref().map(|_| ()).map_err(Clone::clone));
         let remote = result?;
+        let newer = |old: &Remote| remote.as_ref().is_some_and(|r| r.timestamp > old.timestamp);
+        if self.state.refused.get(&book.id).is_some_and(newer) {
+            self.state.refused.remove(&book.id);
+            self.save();
+        }
         let pushed = self.state.pushed.get(&book.id).copied().unwrap_or(0);
         let ours = self.state.device_id.clone();
         self.reply(Reply::Pulled { generation, id: book.id.clone(), remote, pushed, ours });
         Ok(())
+    }
+
+    /// Answers a pull that didn't reach the server with the record that
+    /// stopped our send, while it is still new against what the reader and
+    /// `books/<id>.json` have seen and our last push; otherwise forgets it.
+    /// Needs no key and no network.
+    fn remembered(&mut self, book: &Book, generation: u64) {
+        let Some(remote) = self.state.refused.get(&book.id).cloned() else { return };
+        let pushed = self.state.pushed.get(&book.id).copied().unwrap_or(0);
+        let ours = self.state.device_id.clone();
+        let stored = (self.hooks.seen)(&book.id);
+        if !(fresh(&remote, &ours, book.seen.as_ref(), pushed) && fresh(&remote, &ours, stored.as_ref(), pushed)) {
+            self.state.refused.remove(&book.id);
+            self.save();
+            return;
+        }
+        log::info!("sync: book {}: offering the position that stopped our send", book.id);
+        self.reply(Reply::Pulled { generation, id: book.id.clone(), remote: Some(remote), pushed, ours });
     }
 
     /// Notes how a request ended: back-off, the 401 stop, and Settings' status.
@@ -701,7 +733,7 @@ impl Worker {
             }
             Err(SyncError::Unauthorized) => {
                 log::warn!("sync: wrong username or password; automatic sync stops until the login changes");
-                self.stopped = Some(login(config));
+                self.stopped = Some(config.login());
             }
             Err(e @ SyncError::Network(_)) if self.deadline.is_some() => {
                 log::info!("sync: before sleep: {}", loggable(e));
@@ -716,8 +748,11 @@ impl Worker {
             }
         }
         let mut shared = lock(&self.shared);
-        shared.status =
-            Status { last: Some((unix_now(), result)), last_login: Some(login(config)), stopped: self.stopped.clone() };
+        shared.status = Status {
+            last: Some((unix_now(), result)),
+            last_login: Some(config.login()),
+            stopped: self.stopped.clone(),
+        };
     }
 
     fn reply(&self, reply: Reply) {

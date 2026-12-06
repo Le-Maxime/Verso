@@ -191,7 +191,7 @@ fn test_connection_and_sync_now_answer_on_the_page() {
 fn the_stopped_note_shows_while_either_direction_is_automatic() {
     use Direction::{Automatic as A, Manual as M};
     let login = Config { address: "https://sync.example".into(), username: "reader".into(), ..Config::default() };
-    let status = Status { stopped: Some(login.clone()), ..Status::default() };
+    let status = Status { stopped: Some(login.login()), ..Status::default() };
     for (check, send, stopped) in [(A, M, true), (M, A, true), (M, M, false)] {
         let sync = Config { on: true, check, send, ..login.clone() };
         let note = status_note(Some(&status), &sync, 0);
