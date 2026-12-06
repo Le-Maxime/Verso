@@ -135,7 +135,8 @@ pub struct Settings {
     #[serde(default = "legacy_drawer_tiles", deserialize_with = "read_drawer_tiles")]
     pub drawer_tiles: Vec<Tile>,
     /// Minutes a day the reader means to read, for Reading Stats' goal bar
-    /// and streaks; 0 is off. One of `DAILY_GOALS`, set in Reading Stats.
+    /// and streaks; 0 is off, at most `MAX_DAILY_GOAL_MINS`. Set in Reading Stats
+    /// in 15 minute steps; a value off that grid is kept.
     pub daily_reading_goal_mins: u32,
     /// Group a day's sessions by book in Reading Stats' Calendar tab.
     pub stats_group_by_book: bool,
@@ -244,13 +245,12 @@ impl Settings {
         if self.text_files_min_kb > TextFiles::MAX_MIN_KB {
             self.text_files_min_kb = TextFiles::DEFAULT_MIN_KB;
         }
-        let goal = self.daily_reading_goal_mins;
-        self.daily_reading_goal_mins = DAILY_GOALS.into_iter().min_by_key(|g| g.abs_diff(goal)).unwrap_or(0);
+        self.daily_reading_goal_mins = self.daily_reading_goal_mins.min(MAX_DAILY_GOAL_MINS);
     }
 }
-/// The daily reading goals offered, in minutes; 0 is off. Any other saved
-/// value reads as the nearest.
-pub const DAILY_GOALS: [u32; 5] = [0, 15, 30, 45, 60];
+/// The longest daily reading goal, in minutes: 8 hours. A longer saved one
+/// reads as this.
+pub const MAX_DAILY_GOAL_MINS: u32 = 8 * 60;
 pub const DEFAULT_PAGE_FLASH: u32 = 0;
 /// The Top Drawer's tiles on a new install.
 pub const DRAWER_TILES: [Tile; 7] =
@@ -842,7 +842,7 @@ mod tests {
         let restored: Settings = serde_json::from_str(&json)?;
         assert_eq!((restored.page_flash, restored.tap_zones, restored.bookmark_corner), (6, TapZones::Mirrored, false));
         assert_eq!((restored.home_recent_books, restored.home_reading_stats), (false, false));
-        // The daily goal starts off, round-trips and snaps to an offered one.
+        // The daily goal starts off, round-trips and stays within 8 hours.
         assert_eq!(restored.daily_reading_goal_mins, 0);
         let goal = |mins: u32| -> Result<u32> {
             let mut s: Settings = serde_json::from_str(&serde_json::to_string(&Settings {
@@ -852,7 +852,7 @@ mod tests {
             s.normalize();
             Ok(s.daily_reading_goal_mins)
         };
-        assert_eq!([goal(45)?, goal(20)?, goal(7)?, goal(500)?], [45, 15, 0, 60]);
+        assert_eq!([goal(45)?, goal(20)?, goal(480)?, goal(500)?], [45, 20, 480, 480]);
         Ok(())
     }
     #[test]

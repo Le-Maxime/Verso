@@ -195,8 +195,10 @@ fn a_goal_picked_inline_is_saved_and_shows_at_once() {
     assert!(s.overview.picker);
     frame.draw(&mut s, &t);
     assert_eq!(frame.pixels(chart), before.1, "opening the picker moves nothing below it");
-    tap(&mut s, |s| segment(s.overview.goals.rect(), 5, 2), &t, PORTRAIT);
-    assert_eq!(s.overview.goal, 30);
+    let more = |s: &StatsScreen| s.overview.goals.parts().2.center();
+    tap(&mut s, more, &t, PORTRAIT);
+    tap(&mut s, more, &t, PORTRAIT);
+    assert_eq!((s.overview.goal, s.overview.goals.value.as_str()), (30, "30 min"));
     let saved = Store::at(dir.path().to_path_buf()).settings().daily_reading_goal_mins;
     assert_eq!(saved, 30, "saved to settings.json");
     // 20 minutes a day no longer keeps a streak, and the week shows the goal.
@@ -204,11 +206,36 @@ fn a_goal_picked_inline_is_saved_and_shows_at_once() {
     frame.draw(&mut s, &t);
     assert_ne!(frame.pixels(streak), before.0);
     assert_ne!(frame.pixels(chart), before.1);
+    // Holding a side repeats on screen and saves once it lifts.
+    let saved = || Store::at(dir.path().to_path_buf()).settings().daily_reading_goal_mins;
+    let p = more(&s);
+    gesture(&mut s, Gesture::Down(p), &t, PORTRAIT);
+    gesture(&mut s, Gesture::LongPress(p), &t, PORTRAIT);
+    let at = s.deadline().expect("the held side repeats");
+    let tick = |s: &mut StatsScreen, now| {
+        with_cx(&t, PORTRAIT, |cx| {
+            cx.now = now;
+            s.on_tick(cx)
+        })
+    };
+    tick(&mut s, at);
+    assert_eq!((s.overview.goal, s.overview.goals.value.as_str(), saved()), (60, "1 h", 30));
+    gesture(&mut s, Gesture::End(p), &t, PORTRAIT);
+    assert_eq!((saved(), s.deadline()), (60, None));
     tap(&mut s, |s| s.overview.l.done.center(), &t, PORTRAIT);
     assert!(!s.overview.picker);
     // A new screen opens with the saved goal.
     let reopened = StatsScreen::load(&t, PORTRAIT, Store::at(dir.path().to_path_buf()), Some(day("2026-12-01")));
-    assert_eq!(reopened.overview.goal, 30);
+    assert_eq!(reopened.overview.goal, 60);
+}
+
+#[test]
+fn the_goal_steps_by_15_minutes_from_off_to_8_hours() {
+    use super::overview::{goal_label, stepped_goal};
+    use crate::ui::widgets::Step::{Less, More};
+    let steps = [(0, More), (15, Less), (60, More), (465, More), (480, More), (20, More), (20, Less), (999, Less)];
+    assert_eq!(steps.map(|(goal, step)| stepped_goal(goal, step)), [15, 0, 75, 480, 480, 30, 15, 465]);
+    assert_eq!([0, 45, 60, 75, 480].map(goal_label), ["Off", "45 min", "1 h", "1 h 15 min", "8 h"]);
 }
 
 #[test]

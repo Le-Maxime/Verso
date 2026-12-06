@@ -5,7 +5,12 @@
 //! stacks them; landscape puts the chart to the right of the rest.
 //!
 //! The goal area is as tall as the picker, so opening it never moves the
-//! chart.
+//! chart. The picker is a stepper from Off to 8 hours in 15 minute steps;
+//! a value saved off that grid steps to the grid's next one. A tap saves at
+//! once; a held side repeats on screen and saves when the finger lifts, as
+//! each save is a synced write.
+
+use std::time::Instant;
 
 use super::{MONTHS, compact, days, duration, grouped, line_h, runs};
 use crate::clock::civil_from_days;
@@ -14,13 +19,15 @@ use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
 use crate::platform::RefreshMode;
 use crate::stats::Day;
 use crate::stats::aggregate::{Bar, History, Period, Span, mins};
-use crate::store::DAILY_GOALS;
+use crate::store::MAX_DAILY_GOAL_MINS;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{IconButton, Segmented};
+use crate::ui::widgets::{IconButton, Segmented, SideLabel, Step, Stepper};
 
 const SPANS: [Span; 4] = [Span::Week, Span::Month, Span::Year, Span::AllTime];
+/// The goal picker's step, in minutes.
+const GOAL_STEP: u32 = 15;
 /// Where everything goes; see `Overview::place`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Layout {
@@ -45,14 +52,17 @@ pub struct Overview {
     pub(super) next: IconButton,
     pill: Press,
     done: Press,
-    pub(super) goals: Segmented,
+    pub(super) goals: Stepper,
+    /// The goal changed while a side was held: saved once it lifts.
+    unsaved: bool,
     pub(super) l: Layout,
     compact: bool,
     landscape: bool,
 }
 
 impl Overview {
-    pub fn new(period: Period, goal: u32) -> Self {
+    pub fn new(t: &Theme, period: Period, goal: u32) -> Self {
+        let sign = |text: &str| SideLabel { text: text.into(), style: t.heading };
         let mut s = Self {
             period,
             goal,
@@ -62,13 +72,41 @@ impl Overview {
             next: IconButton::new(Icon::ChevronRight),
             pill: Press::default(),
             done: Press::default(),
-            goals: Segmented::texts(&["Off", "15m", "30m", "45m", "60m"], 0),
+            goals: Stepper::new(sign("−"), sign("+"), ""),
+            unsaved: false,
             l: Layout::default(),
             compact: false,
             landscape: false,
         };
         s.show(period);
+        s.sync_goals();
         s
+    }
+
+    /// The picker shows the goal and greys out a side at its limit.
+    fn sync_goals(&mut self) {
+        self.goals.value = goal_label(self.goal);
+        self.goals.can_less = self.goal > 0;
+        self.goals.can_more = self.goal < MAX_DAILY_GOAL_MINS;
+    }
+
+    fn step_goal(&mut self, step: Step) {
+        self.goal = stepped_goal(self.goal, step);
+        self.sync_goals();
+    }
+
+    /// When a held side of the picker repeats next.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.goals.deadline()
+    }
+
+    /// Repeats a held side of the picker; true when the goal changed. It is
+    /// saved when the finger lifts.
+    pub fn on_tick(&mut self, now: Instant) -> bool {
+        let Some(step) = self.goals.on_tick(now) else { return false };
+        self.step_goal(step);
+        self.unsaved = true;
+        true
     }
 
     /// Shows `period`, its span selected.
@@ -108,7 +146,7 @@ impl Overview {
         self.next.size = Some(t.mm(4.4));
         let pill_w = z.pill_w;
         let header = Rect { h: z.header_h, ..goal };
-        self.goals.place(Rect::new(goal.x, header.bottom() + t.mm(1.1), goal.w, z.seg_h));
+        self.goals.place(Rect::new(goal.x, header.bottom() + t.mm(1.1), goal.w, z.seg_h), t.mm(16.0).max(t.target));
         self.l = Layout {
             label: nav.inset_xy(z.nav_h, 0),
             kpis,
@@ -126,7 +164,7 @@ impl Overview {
         self.next.enabled = history.step(self.period, true).is_some();
     }
 
-    /// A new goal when one was picked.
+    /// A new goal to save when one was picked.
     pub fn on_gesture(&mut self, g: &Gesture, history: &History) -> Option<u32> {
         self.sync(history);
         let goal = self.picked(g, history);
@@ -154,12 +192,19 @@ impl Overview {
             }
             return None;
         }
-        self.goals.selected = DAILY_GOALS.iter().position(|&m| m == self.goal).unwrap_or(0);
+        self.sync_goals();
         if self.done.on_gesture(g, self.l.done) == Some(PressEvent::Tap) {
             self.picker = false;
         }
-        let i = self.goals.on_gesture(g)?;
-        self.goal = DAILY_GOALS[i];
+        if let Some(step) = self.goals.on_gesture(g) {
+            self.step_goal(step);
+            self.unsaved = true;
+        }
+        // Not while a side is held: it repeats.
+        if !self.unsaved || self.goals.pressed().is_some() {
+            return None;
+        }
+        self.unsaved = false;
         Some(self.goal)
     }
 
@@ -183,7 +228,7 @@ impl Overview {
         let streaks = history.streaks(self.goal);
         draw_streaks(cx, self.l.streak, streaks.current, streaks.longest);
         if self.picker {
-            self.goals.selected = DAILY_GOALS.iter().position(|&m| m == self.goal).unwrap_or(0);
+            self.sync_goals();
             self.draw_picker(cx, &z);
         } else {
             self.draw_goal(cx, mins(history.totals_on(history.today()).secs));
@@ -215,11 +260,21 @@ impl Overview {
             let y = r.center().y - (line_h + gap + bar_h) / 2;
             let rest = match goal.saturating_sub(today_mins) {
                 0 => " · Goal met".to_owned(),
-                left => format!(" · {left} min left"),
+                left => format!(" · {} left", duration(left * 60)),
             };
-            let bold = format!("Today: {today_mins} / {goal} min");
+            let long = format!("Today: {} / {}", duration(today_mins * 60), duration(goal * 60));
+            let short = format!("Today: {} / {}", short_mins(today_mins), short_mins(goal));
             let semibold = t.small.weight(Weight::SemiBold);
-            runs(cx, Rect::new(r.x, y, text_w, line_h), &[(&bold, semibold), (&rest, t.small.gray(INK2))]);
+            // Where the line is narrow, short units come first, then what's
+            // left gives way.
+            let fits = |cx: &mut DrawCx, bold: &str, rest: &str| {
+                cx.text.width(bold, semibold).ceil() + cx.text.width(rest, t.small).ceil() <= text_w as f32
+            };
+            let (bold, rest) = [(&long, rest.as_str()), (&short, rest.as_str())]
+                .into_iter()
+                .find(|&(bold, rest)| fits(cx, bold, rest))
+                .unwrap_or((&short, ""));
+            runs(cx, Rect::new(r.x, y, text_w, line_h), &[(bold, semibold), (rest, t.small.gray(INK2))]);
             let bar = Rect::new(r.x, y + line_h + gap, text_w, bar_h);
             let radius = bar_h as f32 / 2.0;
             cx.canvas.fill_rounded_rect(bar, radius, FILL);
@@ -229,7 +284,7 @@ impl Overview {
             }
             cx.canvas.stroke_rounded_rect(bar, radius, t.hairline as f32, LINE);
         }
-        let label = if goal == 0 { "Set goal".to_owned() } else { format!("Goal: {goal}m") };
+        let label = if goal == 0 { "Set goal".to_owned() } else { format!("Goal: {}", short_mins(goal)) };
         pill(cx, self.l.pill, &label, self.pill.is_down());
     }
 
@@ -268,7 +323,7 @@ impl Sizes {
             header_h: t.mm(6.8),
             kpi_pad: t.mm(pick(1.5, 2.1)),
             kpi_inset: t.mm(pick(1.8, 2.4)),
-            pill_w: t.mm(pick(16.0, 21.0)),
+            pill_w: t.mm(pick(20.0, 21.0)),
             kpi_value: TextStyle::new(t.pt(pick(9.8, 11.0)), Weight::SemiBold, Family::Sans),
             bar_value: t.caption.size(t.pt(pick(5.6, 6.2))).gray(INK2),
             bar_label: t.caption.size(t.pt(pick(5.8, 6.4))).gray(INK2),
@@ -285,6 +340,30 @@ impl Sizes {
 
     fn picker_h(&self, t: &Theme) -> i32 {
         self.header_h + t.mm(1.1) + self.seg_h
+    }
+}
+
+/// The picker's value: `Off`, `45 min`, `1 h`, `1 h 15 min`.
+pub(super) fn goal_label(goal: u32) -> String {
+    if goal == 0 { "Off".into() } else { duration(u64::from(goal) * 60) }
+}
+
+/// The goal a step of the picker leads to: the grid's next value that way,
+/// from Off to the most.
+pub(super) fn stepped_goal(goal: u32, step: Step) -> u32 {
+    let goal = goal.min(MAX_DAILY_GOAL_MINS);
+    match step {
+        Step::Less => goal.saturating_sub(1) / GOAL_STEP * GOAL_STEP,
+        Step::More => (goal / GOAL_STEP * GOAL_STEP + GOAL_STEP).min(MAX_DAILY_GOAL_MINS),
+    }
+}
+
+/// `45m`, `1h`, `1h 15m`: where room is short.
+fn short_mins(mins: u64) -> String {
+    match (mins / 60, mins % 60) {
+        (0, m) => format!("{m}m"),
+        (h, 0) => format!("{h}h"),
+        (h, m) => format!("{h}h {m}m"),
     }
 }
 
@@ -391,13 +470,10 @@ impl Chart {
     /// Minutes under an hour; hours and minutes for days and weeks, whole
     /// hours for months and years.
     fn value(&self, secs: u64) -> String {
-        let mins = mins(secs);
-        match (mins / 60, mins % 60) {
-            (0, 0) => "<1m".into(),
-            (0, m) => format!("{m}m"),
-            _ if matches!(self.span, Span::Year | Span::AllTime) => format!("{}h", (mins + 30) / 60),
-            (h, 0) => format!("{h}h"),
-            (h, m) => format!("{h}h {m}m"),
+        match mins(secs) {
+            0 => "<1m".into(),
+            m if m >= 60 && matches!(self.span, Span::Year | Span::AllTime) => format!("{}h", (m + 30) / 60),
+            m => short_mins(m),
         }
     }
 
@@ -414,7 +490,7 @@ impl Chart {
         cx.section_label(self.title(), header);
         // The meta gives way, the goal first, where the chart is narrow.
         let read = format!("{} read", days(self.days_read));
-        let goal = self.goal_mins().map(|goal| format!("{read} · {goal}m goal"));
+        let goal = self.goal_mins().map(|goal| format!("{read} · {} goal", short_mins(goal)));
         let room = header.w - t.mm(2.0) - cx.text.width(&self.title().to_uppercase(), t.section).ceil() as i32;
         let meta = goal.into_iter().chain([read]).find(|m| cx.text.width(m, t.caption) <= room as f32);
         if let Some(meta) = meta {
@@ -527,10 +603,14 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
         parts.push(Parts::new("Reading stats total", panel, []).title(*cell, value));
     }
     let semibold = t.small.weight(Weight::SemiBold);
-    let today = text.width("Today: 45 / 60 min", semibold) + text.width(" · 15 min left", t.small);
+    // The long units and what's left may give way; the rest fits any goal.
+    let today = text.width("Today: 7h 44m / 7h 45m", semibold);
     let line = Rect { w: o.l.pill.x - o.l.goal.x - t.mm(2.0), ..o.l.goal };
     parts.push(Parts::new("Reading stats today", panel, []).title(line, today.ceil() as i32));
-    let goal = text.width("Goal: 60m", semibold).ceil() as i32;
+    let goal = text.width("Goal: 7h 45m", semibold).ceil() as i32;
+    let (_, value, _) = o.goals.parts();
+    let longest = text.width(&goal_label(7 * 60 + 45), t.button).ceil() as i32;
+    parts.push(Parts::new("Reading stats goal picker value", panel, []).title(value, longest));
     parts.push(Parts::new("Reading stats goal button", panel, []).title(o.l.pill.inset_xy(t.mm(1.5), 0), goal));
     parts
 }

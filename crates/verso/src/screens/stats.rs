@@ -14,7 +14,8 @@
 //! (`books::BooksTab`). Each change redraws the
 //! whole scene and `FrameDiff` refreshes only what changed, with `Ui`;
 //! nothing here forces a refresh. A goal picked is saved to
-//! `Settings::daily_reading_goal_mins` at once. The Day and Book Stats
+//! `Settings::daily_reading_goal_mins` at once, or when a held stepper side
+//! lifts. The Day and Book Stats
 //! sheets take the touches while they are open.
 
 mod books;
@@ -199,7 +200,7 @@ impl StatsScreen {
         let goal = settings.daily_reading_goal_mins;
         let group_by_book = settings.stats_group_by_book;
         let mut s = Self {
-            overview: Overview::new(history.period(Span::Week), goal),
+            overview: Overview::new(t, history.period(Span::Week), goal),
             calendar: Calendar::new(history.period(Span::Month), group_by_book),
             books: BooksTab::new(store.clone()),
             store,
@@ -382,13 +383,19 @@ impl Screen for StatsScreen {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.loading.as_ref().map(|l| l.poll_at)
+        let poll = self.loading.as_ref().map(|l| l.poll_at);
+        poll.into_iter().chain(self.overview.deadline()).min()
     }
 
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if self.overview.on_tick(cx.now) {
+            cx.redraw();
+        }
         if self.poll(cx.theme, cx.screen, false) {
             cx.redraw();
-        } else if let Some(loading) = &mut self.loading {
+        } else if let Some(loading) = &mut self.loading
+            && cx.now >= loading.poll_at
+        {
             loading.poll_at = cx.now + POLL;
         }
         Action::None

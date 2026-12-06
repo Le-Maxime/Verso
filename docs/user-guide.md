@@ -116,7 +116,7 @@ than that means you stepped away, so it doesn't count at all.
 The stats have three tabs:
 
 - **Overview:** totals from this week up to all time, a chart, your streaks and
-  an optional daily **goal**.
+  an optional daily **goal** of up to 8 hours, set in steps of 15 minutes.
 - **Calendar:** swipe between months, and tap a day to see its reading
   sessions.
 - **Books:** **All** or **Finished** books, including books you've deleted.

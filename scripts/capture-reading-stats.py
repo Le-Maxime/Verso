@@ -136,6 +136,23 @@ def day_center(s, year, month, day):
     return s.mm(5) + (i % 7) * (col_w + gap) + col_w // 2, y + (i // 7) * (row_h + gap) + row_h // 2
 
 
+def goal_points(s):
+    """The Overview's Goal button, and the picker's + side once it opens."""
+    _, _, y, _, compact = body(s)
+    pick = (lambda small, large: s.mm(small if compact else large))
+    gap, seg_h = pick(1.6, 2.4), pick(7.2, 7.8)
+    kpi_cell = 2 * pick(1.5, 2.1) + line_h(s, 9.8 if compact else 11.0) + s.mm(0.45) + line_h(s, 6.5)
+    y += seg_h + gap + pick(7.6, 8.8) + gap + 2 * kpi_cell + gap + line_h(s, 7.5) + s.mm(1.5)
+    width = s.w - 2 * s.mm(5)
+    if s.w > s.h:
+        width = width * (53 if compact else 47) // 100
+    right = s.mm(5) + width
+    picker_h = s.mm(6.8) + s.mm(1.1) + seg_h
+    button = (right - pick(20.0, 21.0) // 2, y + picker_h // 2)
+    more = (right - s.mm(16) // 2, y + s.mm(6.8) + s.mm(1.1) + seg_h // 2)
+    return button, more
+
+
 def book_row_center(s, index):
     """A book on the Books tab's first page."""
     _, _, y, _, compact = body(s)
@@ -162,6 +179,10 @@ def overview(books):
         stats = sim.tap(sim.stats_card_center(s.size, s.dpi))
         sim.run(OUT / f'home-{name}.png', [], state, books, size=(s.size, s.dpi))
         sim.run(OUT / f'overview-week-{name}.png', stats, state, books, size=(s.size, s.dpi))
+        # The goal picker, stepped from 30 min to 1 h 15 min.
+        button, more = goal_points(s)
+        sim.run(OUT / f'overview-goal-{name}.png', [*stats, *sim.tap(button), *sim.tap(more) * 3], state, books,
+                size=(s.size, s.dpi))
         sim.run(OUT / f'overview-year-{name}.png', [*stats, *sim.tap(span_center(s, 2))], state, books,
                 size=(s.size, s.dpi))
         # November 2026: six rows.

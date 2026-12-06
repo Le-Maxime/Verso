@@ -32,8 +32,8 @@ pub use dictionary_folders::{
 };
 use serde::{Deserialize, Serialize};
 pub use settings::{
-    AutoRotate, DAILY_GOALS, DRAWER_TILES, FolderPreview, LibraryView, MAX_DRAWER_TILES, ProgressStyle, Settings,
-    SleepBackground, SleepFit, SleepOrder, SleepShow, UiFont, fix_drawer_tiles,
+    AutoRotate, DRAWER_TILES, FolderPreview, LibraryView, MAX_DAILY_GOAL_MINS, MAX_DRAWER_TILES, ProgressStyle,
+    Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, UiFont, fix_drawer_tiles,
 };
 #[cfg(test)]
 pub(crate) use settings::{DEFAULT_PAGE_FLASH, LEGACY_DRAWER_TILES};
