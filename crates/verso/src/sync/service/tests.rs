@@ -60,6 +60,8 @@ pub(crate) struct Setup {
     pub book: Book,
     pub fake: Arc<Fake>,
     pub config: Arc<Mutex<Config>>,
+    /// What `books/<id>.json` has seen, as the `seen` hook answers.
+    pub stored: Arc<Mutex<Option<Seen>>>,
     pub service: Arc<Service>,
 }
 
@@ -91,7 +93,8 @@ pub(crate) fn setup_with(direction: Option<Direction>, reach: Box<Reach>) -> Set
         key: "5f4d".into(),
         ..Config::default()
     }));
-    let (server, settings) = (fake.clone(), config.clone());
+    let stored = Arc::new(Mutex::new(None));
+    let (server, settings, read) = (fake.clone(), config.clone(), stored.clone());
     let hooks = Hooks {
         config: Box::new(move || lock(&settings).clone()),
         server: Box::new(move |_, device_id, bound| {
@@ -99,10 +102,10 @@ pub(crate) fn setup_with(direction: Option<Direction>, reach: Box<Reach>) -> Set
             Box::new(Handle(server.clone(), device_id.into()))
         }),
         reach,
-        seen: Box::new(|_| None),
+        seen: Box::new(move |_| lock(&read).clone()),
     };
     let service = Arc::new(Service::with(State::path(&data), hooks));
-    Setup { _dir: dir, data, book, fake, config, service }
+    Setup { _dir: dir, data, book, fake, config, stored, service }
 }
 impl Setup {
     fn push(&self, position: &str) {
@@ -231,7 +234,7 @@ fn a_wake_sends_what_is_pending_under_the_battery_rule() {
 
 /// A record that stopped our send is offered when a pull doesn't reach the
 /// server, with no request and no Wi-Fi, until it is seen, our push goes
-/// through, or a check finds a newer one.
+/// through, or a check finds any other record.
 #[test]
 fn a_refused_push_is_answered_from_memory_until_dealt_with() {
     let reached = Arc::new(Mutex::new(0));
@@ -260,6 +263,12 @@ fn a_refused_push_is_answered_from_memory_until_dealt_with() {
     // Seen by the reader: dropped.
     let seen = Book { seen: Some(Seen::of(remote)), ..t.book.clone() };
     assert!(pull(&seen).is_empty() && t.state().refused.is_empty());
+    // Seen as books/<id>.json stores it: dropped.
+    t.push("/body/p[1]");
+    assert!(t.state().refused.contains_key("a"));
+    *lock(&t.stored) = t.state().refused.get("a").map(Seen::of);
+    assert!(pull(&t.book).is_empty() && t.state().refused.is_empty(), "stored as seen");
+    *lock(&t.stored) = None;
 
     // Our later push, once allowed, drops it.
     t.record("PHONE", 600);
@@ -284,6 +293,15 @@ fn a_refused_push_is_answered_from_memory_until_dealt_with() {
     let [Reply::Pulled { remote: Some(checked), .. }] = &pull(&t.book)[..] else { panic!("checked") };
     assert_eq!(checked.timestamp, 6000);
     assert!(t.state().refused.is_empty());
+    // A check that finds the same record keeps it; one that finds none
+    // drops it.
+    t.record("PHONE", 6500);
+    t.push("/body/p[5]");
+    assert_eq!(pull(&t.book).len(), 1);
+    assert!(t.state().refused.contains_key("a"), "the same record");
+    lock(&t.fake.records).clear();
+    let [Reply::Pulled { remote: None, .. }] = &pull(&t.book)[..] else { panic!("checked") };
+    assert!(t.state().refused.is_empty(), "the server has none");
 
     // A wake whose own send (left pending by sleep) is refused offers that
     // record at once.
@@ -315,6 +333,15 @@ fn an_offline_open_falls_back_to_memory_and_a_new_login_forgets_it() {
     lock(&t.config).send_every = 15;
     t.pull(Trigger::Wake);
     assert_eq!(t.service.take_replies().len(), 1);
+    // Online, a book that can't be named is answered from memory too.
+    *lock(&offline) = false;
+    let requests = t.fake.requests().len();
+    let gone = Book { path: t.data.join("gone.epub"), ..t.book.clone() };
+    t.service.send(Job::Pull { book: gone, generation: 1, trigger: Trigger::Open, battery: None });
+    t.service.wait_idle();
+    assert!(matches!(&t.service.take_replies()[..], [Reply::Pulled { remote: Some(_), .. }]), "unnamed: from memory");
+    assert_eq!(t.fake.requests().len(), requests);
+    *lock(&offline) = true;
     lock(&t.config).username = "someone".into();
     t.pull(Trigger::Open);
     assert!(t.service.take_replies().is_empty());

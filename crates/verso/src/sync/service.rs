@@ -8,9 +8,10 @@
 //!   further since; the next open offers that position instead.
 //! - The record that stopped a send is remembered (`refused`) and offered
 //!   when an open or wake doesn't reach the server (checking off, offline,
-//!   back-off, battery, the 401 stop), without the network. It is dropped
-//!   once seen or older than our last push, when our push for the book
-//!   goes through, when a check gets a newer record, and with the login.
+//!   back-off, battery, the 401 stop, a book it can't name), without the
+//!   network. It is dropped once seen or older than our last push, when our
+//!   push for the book goes through, when a check gets any other record or
+//!   none, and with the login.
 //! - **Off** does nothing. Checking and sending are each Automatic or
 //!   Manual: Manual waits for *Sync now* (pushes still queue), Automatic
 //!   pulls or sends on its triggers.
@@ -510,16 +511,20 @@ impl Worker {
                     self.remembered(&book, generation);
                     return;
                 };
-                if checks && self.pull(&config, &book, generation).is_err() {
-                    self.remembered(&book, generation);
-                    return;
-                }
+                let replied = match checks.then(|| self.pull(&config, &book, generation)) {
+                    Some(Ok(replied)) => replied,
+                    Some(Err(_)) => {
+                        self.remembered(&book, generation);
+                        return;
+                    }
+                    None => false,
+                };
                 if sends {
                     let _ = self.flush(&config, Some(&book));
                 }
                 // After the send, so a record that stopped this wake's own
                 // send is offered now, not at the next open or wake.
-                if !checks {
+                if !replied {
                     self.remembered(&book, generation);
                 }
             }
@@ -545,7 +550,7 @@ impl Worker {
                 let result = match (self.hooks.reach)(Trigger::SyncNow, None) {
                     Err(Offline) => Err(SyncError::Network("no Wi-Fi connection".into())),
                     Ok(_hold) => self.flush(&config, open.as_ref().map(|(book, _)| book)).and_then(|()| match &open {
-                        Some((book, generation)) => self.pull(&config, book, *generation),
+                        Some((book, generation)) => self.pull(&config, book, *generation).map(|_| ()),
                         None => Ok(()),
                     }),
                 };
@@ -691,20 +696,23 @@ impl Worker {
         Ok(())
     }
 
-    fn pull(&mut self, config: &Config, book: &Book, generation: u64) -> Result<(), SyncError> {
-        let Some(key) = self.key(config, book) else { return Ok(()) };
+    /// Asks the server for the book's record and replies with it; false,
+    /// with no reply, when the book can't be named.
+    fn pull(&mut self, config: &Config, book: &Book, generation: u64) -> Result<bool, SyncError> {
+        let Some(key) = self.key(config, book) else { return Ok(false) };
         let result = self.in_time().and_then(|()| self.server(config).pull(&key));
         self.outcome(config, result.as_ref().map(|_| ()).map_err(Clone::clone));
         let remote = result?;
-        let newer = |old: &Remote| remote.as_ref().is_some_and(|r| r.timestamp > old.timestamp);
-        if self.state.refused.get(&book.id).is_some_and(newer) {
+        // The server is authoritative: what it has now, even nothing,
+        // supersedes the record it had when it stopped our send.
+        if self.state.refused.get(&book.id).is_some_and(|old| remote.as_ref() != Some(old)) {
             self.state.refused.remove(&book.id);
             self.save();
         }
         let pushed = self.state.pushed.get(&book.id).copied().unwrap_or(0);
         let ours = self.state.device_id.clone();
         self.reply(Reply::Pulled { generation, id: book.id.clone(), remote, pushed, ours });
-        Ok(())
+        Ok(true)
     }
 
     /// Answers a pull that didn't reach the server with the record that

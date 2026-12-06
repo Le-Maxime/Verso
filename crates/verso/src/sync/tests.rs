@@ -72,6 +72,15 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty() -> anyhow::Result<
     std::fs::write(&path, r#"{"device_id":"ABC","pushed":{"b1":5}}"#)?;
     let old = State::load(&path);
     assert_eq!((old.device_id.as_str(), old.pushed.get("b1"), old.refused.len()), ("ABC", Some(&5), 0));
+    // A remembered record that doesn't parse goes alone.
+    let refused = serde_json::to_value(&state.refused["b1"])?;
+    let json = serde_json::json!({"device_id": "ABC", "pushed": {"b1": 5}, "refused": {"b1": refused, "b2": {"timestamp": "x"}}});
+    std::fs::write(&path, json.to_string())?;
+    let partly = State::load(&path);
+    assert_eq!(
+        (partly.pushed.get("b1"), partly.refused.keys().map(String::as_str).collect::<Vec<_>>()),
+        (Some(&5), vec!["b1"])
+    );
 
     std::fs::write(&path, r#"{"device_id":"ABC","pending":{"b1":7}}"#)?;
     let broken = State::load(&path);

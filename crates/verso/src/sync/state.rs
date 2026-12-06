@@ -31,7 +31,10 @@ pub struct State {
     /// Positions not sent yet, by book id: the newest only.
     pub pending: BTreeMap<String, Local>,
     /// The server's record that stopped our last send, by book id: the
-    /// newest per book, at most [`MAX_REFUSED`] books.
+    /// newest per book, at most [`MAX_REFUSED`] books. Loaded entry by
+    /// entry: one that doesn't parse (a field added by a later build) is
+    /// dropped instead of failing the whole file.
+    #[serde(deserialize_with = "read_refused")]
     pub refused: BTreeMap<String, Remote>,
     /// The [`super::Login::fingerprint`] `refused` came under.
     pub refused_login: String,
@@ -104,6 +107,19 @@ impl State {
         self.keys.insert(id.to_owned(), CachedKey { stamp: stamp.clone(), key: key.clone() });
         Ok(key)
     }
+}
+
+fn read_refused<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Remote>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    let Some(entries) = value.as_object() else { return Ok(BTreeMap::new()) };
+    let parsed = entries.iter().filter_map(|(id, remote)| match Remote::deserialize(remote) {
+        Ok(remote) => Some((id.clone(), remote)),
+        Err(e) => {
+            log::info!("sync: forgetting the remembered record of book {id}: {e}");
+            None
+        }
+    });
+    Ok(parsed.collect())
 }
 
 /// 32 random hex digits, as KOReader's device ids.
