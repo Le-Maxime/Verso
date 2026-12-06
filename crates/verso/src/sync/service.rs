@@ -14,7 +14,9 @@
 //!   none, and with the login.
 //! - **Off** does nothing. Checking and sending are each Automatic or
 //!   Manual: Manual waits for *Sync now* (pushes still queue), Automatic
-//!   pulls or sends on its triggers.
+//!   pulls or sends on its triggers. Automatic checking asks at an open or
+//!   a wake only while that moment's toggle (`check_on_open`,
+//!   `check_on_wake`) is on.
 //! - Network errors back off (1, 5, 15 min, or the server's `Retry-After`)
 //!   and keep `pending`; the thread retries a flush when the back-off ends.
 //!   A 401 stops automatic sync until the login changes. *Sync now* tries
@@ -499,7 +501,13 @@ impl Worker {
         }
         match job {
             Job::Pull { book, generation, trigger, battery } => {
-                let checks = self.checks(&config);
+                // Each moment's own toggle; Manual checking ignores them.
+                let toggle = match trigger {
+                    Trigger::Open => config.check_on_open,
+                    Trigger::Wake => config.check_on_wake,
+                    _ => true,
+                };
+                let checks = toggle && self.checks(&config);
                 // A wake sends what is pending under the same hold, checking
                 // or not: a sleep with Wi-Fi off left it waiting. Nothing
                 // pending holds no Wi-Fi.

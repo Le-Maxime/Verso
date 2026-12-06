@@ -314,6 +314,27 @@ fn a_refused_push_is_answered_from_memory_until_dealt_with() {
     assert_eq!(woke.timestamp, 7000);
 }
 
+/// With checking Automatic, an open or a wake whose toggle is off is
+/// answered from memory without a request; the other moment still checks.
+#[test]
+fn a_check_toggle_off_answers_that_moment_from_memory() {
+    for (open, wake) in [(false, true), (true, false)] {
+        let t = setup(Some(Direction::Automatic));
+        t.record("PHONE", 500);
+        t.push("/body/p[1]");
+        let mut config = lock(&t.config);
+        (config.check_on_open, config.check_on_wake) = (open, wake);
+        drop(config);
+        for (trigger, checks) in [(Trigger::Open, open), (Trigger::Wake, wake)] {
+            let requests = t.fake.requests().len();
+            t.pull(trigger);
+            let replies = t.service.take_replies();
+            assert!(matches!(&replies[..], [Reply::Pulled { remote: Some(_), .. }]), "{trigger:?} offers it");
+            assert_eq!(t.fake.requests().len() - requests, usize::from(checks), "{trigger:?} checks: {checks}");
+        }
+    }
+}
+
 /// An open that can't reach the server falls back to the remembered record,
 /// and a new login forgets every one.
 #[test]

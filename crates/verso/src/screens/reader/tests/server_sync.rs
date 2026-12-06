@@ -127,6 +127,47 @@ fn a_refusal_shows_at_the_next_open_or_wake_without_checking() {
     }
 }
 
+/// While reading, a page goes out once `send_every` minutes have passed
+/// (never at 0), and a new interval restarts the timer.
+#[test]
+fn reading_sends_every_send_every_minutes() {
+    fn show(reader: &mut Reader, number: usize, at: Instant) {
+        reader.shown = Some(test_page(1, number));
+        reader.sync_presented(at);
+    }
+    let puts = |t: &Setup| {
+        t.service.wait_idle();
+        t.fake.requests().iter().filter(|r| r.starts_with("PUT")).count()
+    };
+    let (start, minute, second) = (Instant::now(), Duration::from_secs(60), Duration::from_secs(1));
+    let reader_every = |minutes| {
+        let t = setup_with(Some(Direction::Automatic), Box::new(|_, _| Ok(None)));
+        t.config.lock().unwrap().send_every = minutes;
+        let mut reader = sync_reader(&t, 1);
+        show(&mut reader, 0, start);
+        (t, reader)
+    };
+    let (t, mut reader) = reader_every(0);
+    show(&mut reader, 1, start + 60 * minute);
+    assert_eq!(puts(&t), 0, "never at 0");
+
+    let (t, mut reader) = reader_every(1);
+    show(&mut reader, 1, start + minute - second);
+    assert_eq!(puts(&t), 0, "not before a minute");
+    show(&mut reader, 2, start + minute);
+    assert_eq!(puts(&t), 1, "the first page after a minute");
+    // Five minutes from the next page shown after the change.
+    let mut saved = reader.settings.clone();
+    saved.progress_sync.send_every = 5;
+    reader.sync_settings(&saved);
+    let changed = start + 90 * second;
+    show(&mut reader, 3, changed);
+    show(&mut reader, 4, changed + 5 * minute - second);
+    assert_eq!(puts(&t), 1, "restarted at the change");
+    show(&mut reader, 5, changed + 5 * minute);
+    assert_eq!(puts(&t), 2);
+}
+
 #[test]
 fn sleep_and_close_return_without_waiting_on_the_network() {
     // Wi-Fi never comes: each request waits until the test lets it go.
