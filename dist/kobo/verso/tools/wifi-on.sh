@@ -105,7 +105,9 @@ if ! loaded "${WIFI_MODULE}"; then
     # The regulatory domain Nickel was set to, where the module takes one.
     COUNTRY_PARM=""
     KOBO_CONF="/mnt/onboard/.kobo/Kobo/Kobo eReader.conf"
-    COUNTRY="$(grep "^WifiRegulatoryDomain=" "${KOBO_CONF}" 2>/dev/null | cut -d '=' -f2)"
+    COUNTRY="$(grep "^WifiRegulatoryDomain=" "${KOBO_CONF}" 2>/dev/null | cut -d '=' -f2 | tr -d '\r')"
+    # The file is on the user storage: only a country code goes on to insmod.
+    case "${COUNTRY}" in [A-Za-z0-9][A-Za-z0-9]) ;; *) COUNTRY="" ;; esac
     if [ -n "${COUNTRY}" ]; then
         case "${WIFI_MODULE}" in
             8821cs) COUNTRY_PARM="rtw_country_code=${COUNTRY}" ;;

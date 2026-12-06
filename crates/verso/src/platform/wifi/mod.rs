@@ -5,8 +5,8 @@
 //! On a Kindle, `lipc` asks Amazon's wifid. On a Kobo, Verso runs the
 //! shipped `tools/wifi-on.sh` and `wifi-off.sh` (`kobo_wifi.rs` picks
 //! what they're told), and `wpa_supplicant` joins the networks saved in
-//! Kobo's settings by itself. Wi-Fi is on while the interface exists, and
-//! connected once its `operstate` is up with an address. Wi-Fi goes off
+//! Kobo's settings by itself. Wi-Fi is on while the interface exists and is
+//! up, and connected once its `operstate` is up with an address. Wi-Fi goes off
 //! before every suspend (`off_before_sleep`) and, through the launcher,
 //! before Nickel comes back.
 
@@ -116,7 +116,7 @@ pub fn link_details() -> Option<String> {
             .unwrap_or_default()
     };
     let wireless = std::fs::read_to_string("/proc/net/wireless").unwrap_or_default();
-    describe_link(&wpa_cli("status"), &wpa_cli("signal_poll"), &wireless)
+    describe_link(&wpa_cli("status"), &wpa_cli("signal_poll"), &wireless, interface())
 }
 
 /// The Wi-Fi interface: `wlan0`, or on a Kobo with FW 4 what Nickel says.
@@ -146,10 +146,10 @@ pub fn off_before_sleep() {
 }
 
 /// Puts together `wpa_cli status`, `wpa_cli signal_poll` and
-/// /proc/net/wireless (signal when `signal_poll` has none), each possibly
-/// empty.
+/// /proc/net/wireless (signal when `signal_poll` has none, from
+/// `interface`'s line), each possibly empty.
 #[cfg(any(feature = "kindle", feature = "kobo", test))]
-fn describe_link(status: &str, signal: &str, wireless: &str) -> Option<String> {
+fn describe_link(status: &str, signal: &str, wireless: &str, interface: &str) -> Option<String> {
     use sha2::{Digest, Sha256};
     fn value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
         text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).map(str::trim).filter(|v| !v.is_empty())
@@ -177,7 +177,9 @@ fn describe_link(status: &str, signal: &str, wireless: &str) -> Option<String> {
     }
     // /proc/net/wireless: "wlan0: 0000   54.  -56.  -256 …", the level third.
     let level = || {
-        let line = wireless.lines().find(|l| l.trim_start().starts_with("wlan0:"))?;
+        let line = wireless
+            .lines()
+            .find(|l| l.trim_start().strip_prefix(interface).is_some_and(|rest| rest.starts_with(':')))?;
         line.split_whitespace().nth(3)?.trim_end_matches('.').parse::<i32>().ok().filter(|&dbm| dbm < 0)
     };
     if let Some(dbm) = value(signal, "RSSI").and_then(|r| r.parse::<i32>().ok()).or_else(level) {
@@ -378,23 +380,33 @@ mod imp {
         &SETUP.interface
     }
 
+    /// The interface exists: the module may be loaded and the chip powered,
+    /// so the offs (`set_enabled`, `off_now`) run the script.
     fn present() -> bool {
         Path::new("/sys/class/net").join(interface()).exists()
     }
 
+    /// Wi-Fi is on: the interface exists and is up. `wifi-off.sh` takes it
+    /// down on every module, while MediaTek's may stay (its module stays
+    /// loaded), and that must read as off for the keeper to turn it on.
+    fn on() -> bool {
+        let flags = std::fs::read_to_string(Path::new("/sys/class/net").join(interface()).join("flags")).ok();
+        present() && kobo_wifi::interface_up(flags.as_deref())
+    }
+
     pub fn enabled() -> Result<bool> {
-        Ok(present())
+        Ok(on())
     }
 
     /// No airplane mode: both are whether Wi-Fi is on.
     pub fn switches() -> Result<(bool, bool)> {
-        let on = present();
+        let on = on();
         Ok((on, on))
     }
 
     pub fn link() -> Result<Link> {
         let operstate = std::fs::read_to_string(Path::new("/sys/class/net").join(interface()).join("operstate")).ok();
-        Ok(kobo_wifi::link(present(), operstate.as_deref(), super::address().is_some()))
+        Ok(kobo_wifi::link(on(), operstate.as_deref(), super::address().is_some()))
     }
 
     pub fn set_enabled(on: bool) -> Result<()> {

@@ -99,8 +99,9 @@ pub struct Script {
     pub env: Vec<(&'static str, String)>,
 }
 
-/// The link from the interface: on while it exists, connected once its
-/// `operstate` is up and it has an IPv4 address. Some drivers never set
+/// The link from the interface: on while it exists and is up
+/// ([`interface_up`]), connected once its `operstate` is up and it has an
+/// IPv4 address. Some drivers never set
 /// `operstate` and leave it `unknown`; the address decides there.
 pub fn link(present: bool, operstate: Option<&str>, address: bool) -> Link {
     if !present {
@@ -110,6 +111,11 @@ pub fn link(present: bool, operstate: Option<&str>, address: bool) -> Link {
         Some("up" | "unknown") if address => Link::Connected,
         _ => Link::Connecting,
     }
+}
+
+/// Whether an interface's sysfs `flags` (`0x1003`) have `IFF_UP`.
+pub fn interface_up(flags: Option<&str>) -> bool {
+    flags.and_then(|f| u32::from_str_radix(f.trim().trim_start_matches("0x"), 16).ok()).is_some_and(|f| f & 1 != 0)
 }
 
 /// Whether /proc/mounts has a devpts at /dev/pts, which SSH sessions need
@@ -186,6 +192,10 @@ mod tests {
         assert_eq!(link(true, Some("up\n"), false), Link::Connecting, "no lease yet");
         assert_eq!(link(true, Some("up\n"), true), Link::Connected);
         assert_eq!(link(true, Some("unknown\n"), true), Link::Connected, "a driver without operstate");
+        // On needs the interface up: MediaTek's stays after wifi-off.sh takes it down.
+        assert!(interface_up(Some("0x1003\n")));
+        assert!(!interface_up(Some("0x1002\n")), "down");
+        assert!(!interface_up(None) && !interface_up(Some("")), "unreadable");
     }
 
     #[test]
