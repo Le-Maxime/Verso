@@ -39,11 +39,11 @@
 //!
 //! The address, username and key never go into the log.
 use super::state::State;
-use super::{Config, Key, Local, Login, Remote, Seen, Server, SyncError, WifiRule, fresh, may_push};
+use super::{Config, Key, Local, Login, Preset, Remote, Seen, Server, SyncError, WifiRule, fresh, may_push};
 use crate::platform::wifi::{self, Hold, Keeper, Link};
 use crate::platform::{Battery, Waker};
-use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::collections::{HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
@@ -54,6 +54,8 @@ pub const SLEEP_SEND: Duration = Duration::from_secs(3);
 /// Replies waiting to be taken; older ones are dropped (a pull for a book
 /// since closed, an answer whose page was left).
 const MAX_REPLIES: usize = 8;
+/// How many completed books `flush` batches before writing `sync-state.json`.
+const SAVE_BATCH: usize = 10;
 
 /// Why a job runs. [`Reach`] decides from it whether a request may go out
 /// and whether it may hold Wi-Fi on for it.
@@ -167,6 +169,14 @@ pub(crate) type MakeServer = dyn Fn(&Config, &str, Option<Duration>) -> Box<dyn 
 /// A book's `sync_seen` by id.
 pub(crate) type ReadSeen = dyn Fn(&str) -> Option<Seen> + Send;
 
+/// A previously opened syncable book, for the first *Sync now* backfill.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OpenedBook {
+    pub id: String,
+    pub path: PathBuf,
+    pub local: Local,
+}
+
 /// What the service asks of the rest of Verso; tests replace it.
 pub(crate) struct Hooks {
     /// `Settings::progress_sync` now.
@@ -177,6 +187,9 @@ pub(crate) struct Hooks {
     /// `BookState::sync_seen` from `books/<id>.json`, for pending pushes
     /// sent with no reader around.
     pub seen: Box<ReadSeen>,
+    /// Previously opened syncable books from `library.json` and
+    /// `books/<id>.json`. `None` when the library index is empty.
+    pub opened_books: Box<dyn Fn() -> Option<Vec<OpenedBook>> + Send>,
 }
 
 enum Message {
@@ -215,6 +228,7 @@ impl Service {
     pub fn new(store: crate::store::Store, wifi: Arc<Keeper>) -> Arc<Self> {
         let path = State::path(&store.root());
         let books = store.clone();
+        let library = store.clone();
         let hooks = Hooks {
             config: Box::new(move || store.settings().progress_sync),
             server: Box::new(|config, device_id, total| {
@@ -227,6 +241,7 @@ impl Service {
                 reach(&wifi, &wifi::link, wifi::CONNECT_WAIT, trigger, battery, rule)
             }),
             seen: Box::new(move |id| books.book(id).sync_seen),
+            opened_books: Box::new(move || opened_books(&library)),
         };
         Arc::new(Self::with(path, hooks))
     }
@@ -456,6 +471,48 @@ fn answer(shared: &Mutex<Shared>, reply: Reply) {
     }
 }
 
+/// Reads previously opened syncable books from `library.json` and
+/// `books/<id>.json`. Returns `None` when the library index is empty so a
+/// backfill before the first scan doesn't mark `backfilled`.
+pub(crate) fn opened_books(store: &crate::store::Store) -> Option<Vec<OpenedBook>> {
+    let library = store.library();
+    if library.books.is_empty() {
+        return None;
+    }
+    let saved = store.book_state_ids();
+    let mut seen_ids = HashSet::new();
+    let mut opened = Vec::new();
+    for book in library.books {
+        if !book.available || book.id.is_empty() || !super::syncable(&book.path) {
+            continue;
+        }
+        if !seen_ids.insert(book.id.clone()) {
+            continue;
+        }
+        if saved.as_ref().is_some_and(|ids| !ids.contains(&book.id)) {
+            continue;
+        }
+        let state = store.book(&book.id);
+        if state.position.0.is_empty() {
+            continue;
+        }
+        opened.push(OpenedBook {
+            id: book.id,
+            path: book.path,
+            local: Local { position: state.position, progress: state.progress, at: state.last_opened },
+        });
+    }
+    Some(opened)
+}
+
+/// How sending one pending book ended without stopping the flush.
+enum SendOutcome {
+    /// Pushed, refused (remote ahead), or already absent from `pending`.
+    Done,
+    /// Server rejected `PUT` with 404 or 422 (e.g. a local-only book).
+    Rejected(SyncError),
+}
+
 /// The thread's side: everything here lives on `verso-sync`.
 struct Worker {
     path: PathBuf,
@@ -502,9 +559,6 @@ impl Worker {
 
     fn job(&mut self, job: Job) {
         let config = (self.hooks.config)();
-        if self.state.forget_refused_unless(&config.login().fingerprint()) {
-            self.save();
-        }
         if !config.on {
             // Settings and the Top Drawer wait for these.
             if let Job::SyncNow { id, .. } | Job::Check { id } = job {
@@ -517,6 +571,9 @@ impl Worker {
                 self.reply(Reply::Answered { id, result: Err(SyncError::NoLogin) });
             }
             return;
+        }
+        if self.state.for_login(&config.login().fingerprint()) {
+            self.save();
         }
         match job {
             Job::Pull { book, generation, trigger, battery } => {
@@ -572,15 +629,19 @@ impl Worker {
                     return;
                 }
                 let Ok(_hold) = (self.hooks.reach)(trigger, battery, config.wifi) else { return };
-                let _ = self.flush(&config, None);
+                let open = lock(&self.shared).open.as_ref().map(|(book, _)| book.clone());
+                let _ = self.flush(&config, open.as_ref());
             }
             Job::SyncNow { id, open } => {
                 let result = match (self.hooks.reach)(Trigger::SyncNow, None, config.wifi) {
                     Err(Offline) => Err(SyncError::Network("no Wi-Fi connection".into())),
-                    Ok(_hold) => self.flush(&config, open.as_ref().map(|(book, _)| book)).and_then(|()| match &open {
-                        Some((book, generation)) => self.pull(&config, book, *generation).map(|_| ()),
-                        None => Ok(()),
-                    }),
+                    Ok(_hold) => {
+                        self.backfill(&config);
+                        self.flush(&config, open.as_ref().map(|(book, _)| book)).and_then(|()| match &open {
+                            Some((book, generation)) => self.pull(&config, book, *generation).map(|_| ()),
+                            None => Ok(()),
+                        })
+                    }
                 };
                 self.reply(Reply::Answered { id, result });
             }
@@ -636,41 +697,77 @@ impl Worker {
         }
     }
 
-    /// The book's key, computed from the file when its stamp changed.
-    fn key(&mut self, config: &Config, book: &Book) -> Option<Key> {
-        let stamp = std::fs::metadata(&book.path)
-            .and_then(|m| crate::library::worker::stamp(&m).map_err(std::io::Error::other));
+    /// The book's key, computed from the file when its stamp changed. Does not
+    /// save `state`; returns `(key, computed)`.
+    fn ensure_key(&mut self, config: &Config, id: &str, path: &Path) -> Option<(Key, bool)> {
+        let stamp = std::fs::metadata(path).and_then(|m| {
+            if !m.is_file() {
+                return Err(std::io::Error::other("not a regular file"));
+            }
+            crate::library::worker::stamp(&m).map_err(std::io::Error::other)
+        });
         let stamp = match stamp {
             Ok(stamp) => stamp,
             Err(e) => {
-                log::warn!("sync: reading book {}: {e}", book.id);
+                log::warn!("sync: reading book {id}: {e}");
                 return None;
             }
         };
         self.server(config);
         let server = &self.server.as_ref().expect("just built").2;
         let mut computed = false;
-        let key = self.state.key(&book.id, &stamp, || {
+        let key = self.state.key(id, &stamp, || {
             computed = true;
-            server.book_key(&book.path)
+            server.book_key(path)
         });
         match key {
-            Ok(key) => {
-                if computed {
-                    self.save();
-                }
-                Some(key)
-            }
+            Ok(key) => Some((key, computed)),
             Err(e) => {
-                log::warn!("sync: naming book {}: {e}", book.id);
+                log::warn!("sync: naming book {id}: {e}");
                 None
             }
         }
     }
 
+    /// The book's key, computed from the file when its stamp changed.
+    fn key(&mut self, config: &Config, book: &Book) -> Option<Key> {
+        let (key, computed) = self.ensure_key(config, &book.id, &book.path)?;
+        if computed {
+            self.save();
+        }
+        Some(key)
+    }
+
+    /// Queues previously opened syncable books once per login, on the first
+    /// online *Sync now*.
+    fn backfill(&mut self, config: &Config) {
+        if self.state.backfilled {
+            return;
+        }
+        let Some(books) = (self.hooks.opened_books)() else {
+            return;
+        };
+        let mut queued = 0usize;
+        for book in books {
+            if self.state.pending.contains_key(&book.id) || self.state.pushed.contains_key(&book.id) {
+                continue;
+            }
+            if self.ensure_key(config, &book.id, &book.path).is_none() {
+                continue;
+            }
+            self.state.pending.insert(book.id, book.local);
+            queued += 1;
+        }
+        self.state.backfilled = true;
+        self.save();
+        if queued > 0 {
+            log::info!("sync: backfill queued {queued} books");
+        }
+    }
+
     /// Adds a position to `pending`; false when the book can't be named.
     fn queue(&mut self, config: &Config, book: &Book, local: Local) -> bool {
-        if self.key(config, book).is_none() {
+        if self.ensure_key(config, &book.id, &book.path).is_none() {
             return false;
         }
         self.state.pending.insert(book.id.clone(), local);
@@ -678,50 +775,127 @@ impl Worker {
         true
     }
 
-    /// Sends every pending position, each after reading the server's
-    /// record. Stops at the first error, keeping the rest pending.
+    /// Sends every pending position (open book first, then newest `local.at`
+    /// first, tie-broken by `id`), each after reading the server's record.
+    /// Stops at the first error (except per-book `PUT` 404/422 rejections),
+    /// keeping the rest pending.
     fn flush(&mut self, config: &Config, open: Option<&Book>) -> Result<(), SyncError> {
-        let ids: Vec<String> = self.state.pending.keys().cloned().collect();
+        let open_id = open.map(|b| b.id.as_str());
+        let mut ids: Vec<String> = self.state.pending.keys().cloned().collect();
+        ids.sort_by(|a, b| {
+            let a_open = open_id == Some(a.as_str());
+            let b_open = open_id == Some(b.as_str());
+            b_open
+                .cmp(&a_open)
+                .then_with(|| {
+                    let a_at = self.state.pending.get(a).map_or(0, |l| l.at);
+                    let b_at = self.state.pending.get(b).map_or(0, |l| l.at);
+                    b_at.cmp(&a_at)
+                })
+                .then_with(|| a.cmp(b))
+        });
+        let mut unsaved = 0usize;
+        let mut succeeded = 0usize;
+        let mut last_rejected: Option<SyncError> = None;
         for id in ids {
             let Some(key) = self.state.known_key(&id) else {
                 log::warn!("sync: book {id} has no key; dropping its position");
                 self.state.pending.remove(&id);
-                self.save();
+                unsaved += 1;
+                if unsaved >= SAVE_BATCH {
+                    self.save();
+                    unsaved = 0;
+                }
                 continue;
             };
             let seen = match open.filter(|book| book.id == id) {
                 Some(book) => book.seen.clone(),
                 None => (self.hooks.seen)(&id),
             };
-            let result = self.send_one(config, &id, &key, seen.as_ref());
-            self.outcome(config, result.clone());
-            result?;
+            match self.send_one(config, &id, &key, seen.as_ref()) {
+                Ok(SendOutcome::Done) => {
+                    succeeded += 1;
+                    self.outcome(config, Ok(()));
+                    unsaved += 1;
+                    if unsaved >= SAVE_BATCH {
+                        self.save();
+                        unsaved = 0;
+                    }
+                }
+                Ok(SendOutcome::Rejected(e)) => {
+                    last_rejected = Some(e);
+                    unsaved += 1;
+                    if unsaved >= SAVE_BATCH {
+                        self.save();
+                        unsaved = 0;
+                    }
+                }
+                Err(e) => {
+                    if unsaved > 0 {
+                        self.save();
+                    }
+                    self.outcome(config, Err(e.clone()));
+                    return Err(e);
+                }
+            }
+        }
+        if unsaved > 0 {
+            self.save();
+        }
+        if succeeded == 0
+            && let Some(err) = last_rejected
+        {
+            if config.preset == Preset::BookOrbit {
+                self.outcome(config, Ok(()));
+                return Ok(());
+            }
+            lock(&self.shared).status = Status {
+                last: Some((unix_now(), Err(err.clone()))),
+                last_login: Some(config.login()),
+                stopped: self.stopped.clone(),
+            };
+            return Err(err);
         }
         Ok(())
     }
 
-    fn send_one(&mut self, config: &Config, id: &str, key: &Key, seen: Option<&Seen>) -> Result<(), SyncError> {
-        let Some(local) = self.state.pending.get(id).cloned() else { return Ok(()) };
+    fn send_one(
+        &mut self,
+        config: &Config,
+        id: &str,
+        key: &Key,
+        seen: Option<&Seen>,
+    ) -> Result<SendOutcome, SyncError> {
+        let Some(local) = self.state.pending.get(id).cloned() else { return Ok(SendOutcome::Done) };
         let device_id = self.state.device_id.clone();
         let pushed = self.state.pushed.get(id).copied().unwrap_or(0);
         self.in_time()?;
         let remote = self.server(config).pull(key)?;
-        match remote {
+        let outcome = match remote {
             Some(remote) if !may_push(Some(&remote), &device_id, seen, pushed) => {
                 log::info!("sync: book {id} was read further on another device; not sending");
                 self.state.refuse(id, remote, &config.login().fingerprint());
+                SendOutcome::Done
             }
             _ => {
                 self.in_time()?;
-                let timestamp = self.server(config).push(key, &local)?;
-                log::info!("sync: sent book {id}");
-                self.state.pushed.insert(id.to_owned(), timestamp);
-                self.state.refused.remove(id);
+                match self.server(config).push(key, &local) {
+                    Ok(timestamp) => {
+                        log::info!("sync: sent book {id}");
+                        self.state.pushed.insert(id.to_owned(), timestamp);
+                        self.state.refused.remove(id);
+                        SendOutcome::Done
+                    }
+                    Err(e @ SyncError::Status(404 | 422)) => {
+                        log::info!("sync: book {id} was rejected by the server ({e}); dropping");
+                        SendOutcome::Rejected(e)
+                    }
+                    Err(e) => return Err(e),
+                }
             }
-        }
+        };
         self.state.pending.remove(id);
-        self.save();
-        Ok(())
+        Ok(outcome)
     }
 
     /// Asks the server for the book's record and replies with it; false,

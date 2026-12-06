@@ -10,6 +10,8 @@ pub(crate) struct Fake {
     requests: Mutex<Vec<String>>,
     /// Answers every request while set.
     error: Mutex<Option<SyncError>>,
+    /// Per-key error returned by `PUT` (checked after `error`).
+    push_errors: Mutex<std::collections::HashMap<String, SyncError>>,
     clock: Mutex<u64>,
     /// The request timeout each server was built with.
     bounds: Mutex<Vec<Option<Duration>>>,
@@ -34,6 +36,9 @@ impl Server for Handle {
     }
     fn push(&self, key: &Key, local: &Local) -> Result<u64, SyncError> {
         self.0.answer(format!("PUT {} {}", key.0, local.position.0))?;
+        if let Some(err) = lock(&self.0.push_errors).get(&key.0).cloned() {
+            return Err(err);
+        }
         let timestamp = {
             let mut clock = lock(&self.0.clock);
             *clock += 1000;
@@ -62,6 +67,8 @@ pub(crate) struct Setup {
     pub config: Arc<Mutex<Config>>,
     /// What `books/<id>.json` has seen, as the `seen` hook answers.
     pub stored: Arc<Mutex<Option<Seen>>>,
+    /// What `opened_books` returns during backfill.
+    pub opened: Arc<Mutex<Option<Vec<OpenedBook>>>>,
     pub service: Arc<Service>,
 }
 
@@ -94,7 +101,8 @@ pub(crate) fn setup_with(direction: Option<Direction>, reach: Box<Reach>) -> Set
         ..Config::default()
     }));
     let stored = Arc::new(Mutex::new(None));
-    let (server, settings, read) = (fake.clone(), config.clone(), stored.clone());
+    let opened = Arc::new(Mutex::new(None));
+    let (server, settings, read, library) = (fake.clone(), config.clone(), stored.clone(), opened.clone());
     let hooks = Hooks {
         config: Box::new(move || lock(&settings).clone()),
         server: Box::new(move |_, device_id, bound| {
@@ -103,9 +111,10 @@ pub(crate) fn setup_with(direction: Option<Direction>, reach: Box<Reach>) -> Set
         }),
         reach,
         seen: Box::new(move |_| lock(&read).clone()),
+        opened_books: Box::new(move || lock(&library).clone()),
     };
     let service = Arc::new(Service::with(State::path(&data), hooks));
-    Setup { _dir: dir, data, book, fake, config, stored, service }
+    Setup { _dir: dir, data, book, fake, config, stored, opened, service }
 }
 impl Setup {
     fn push(&self, position: &str) {
@@ -124,6 +133,9 @@ impl Setup {
         State::load(&State::path(&self.data))
     }
     pub(crate) fn record(&self, device_id: &str, timestamp: u64) {
+        self.record_for("a.epub", device_id, timestamp);
+    }
+    fn record_for(&self, key: &str, device_id: &str, timestamp: u64) {
         let remote = Remote {
             position: Some(Position("/body/p[9]".into())),
             percent: Some(0.9),
@@ -131,7 +143,17 @@ impl Setup {
             device_id: device_id.into(),
             timestamp,
         };
-        lock(&self.fake.records).insert("a.epub".into(), remote);
+        lock(&self.fake.records).insert(key.into(), remote);
+    }
+    fn file(&self, name: &str) -> PathBuf {
+        let path = self.data.join(name);
+        std::fs::write(&path, format!("book {name}")).unwrap();
+        path
+    }
+    fn sync_now(&self) -> Result<(), SyncError> {
+        let id = self.service.ask(Asker::Settings, Ask::SyncNow);
+        self.service.wait_idle();
+        self.service.answer(id).expect("answered")
     }
 }
 
@@ -600,4 +622,325 @@ fn without_a_login_nothing_reaches_or_queues_and_asks_answer_no_login() {
     assert!(t.state().pending.is_empty(), "nothing queued");
     assert_eq!(t.service.answer(sync_id), Some(Err(SyncError::NoLogin)));
     assert_eq!(t.service.answer(check_id), Some(Err(SyncError::NoLogin)));
+}
+
+fn opened(id: &str, path: PathBuf, pos: &str, at: u64) -> OpenedBook {
+    OpenedBook { id: id.into(), path, local: Local { position: Position(pos.into()), progress: 2500, at } }
+}
+
+/// First Sync now backfills opened syncable books not already pending or
+/// pushed, skips missing/unreadable files, respects `may_push`, and a second
+/// Sync now for the same login does not re-queue pushed or refused books.
+#[test]
+fn sync_now_backfills_once_per_login_skips_unreadable_and_respects_may_push() {
+    let t = setup(Some(Direction::Manual));
+    // `a` is already pushed; `b` is already pending with a newer local position;
+    // `c` will be backfilled and pushed; `d` is ahead on another device (refused);
+    // `missing` does not exist; `dir` is a directory, not a regular file.
+    let b_path = t.file("b.epub");
+    let c_path = t.file("c.epub");
+    let d_path = t.file("d.pdf");
+    let dir_path = t.data.join("folder.epub");
+    std::fs::create_dir(&dir_path).unwrap();
+
+    // Push `a` first so it's in `pushed`, and queue `b` into `pending`.
+    lock(&t.config).send = Direction::Automatic;
+    t.push("/body/p[1]");
+    lock(&t.config).send = Direction::Manual;
+    t.service.send(Job::Push {
+        book: Book { id: "b".into(), path: b_path.clone(), seen: None },
+        local: Local { position: Position("/body/p[pending]".into()), progress: 4000, at: 50 },
+        trigger: Trigger::Close,
+        battery: None,
+    });
+    t.service.wait_idle();
+    t.record_for("d.pdf", "PHONE", 500);
+
+    *lock(&t.opened) = Some(vec![
+        opened("a", t.book.path.clone(), "/body/p[old]", 10),
+        opened("b", b_path, "/body/p[stale]", 20),
+        opened("c", c_path, "/body/p[3]", 30),
+        opened("d", d_path, "pdf:2", 40),
+        opened("missing", t.data.join("missing.epub"), "/body/p[1]", 60),
+        opened("dir", dir_path, "/body/p[1]", 70),
+    ]);
+
+    let before = t.fake.requests().len();
+    assert_eq!(t.sync_now(), Ok(()));
+    assert_eq!(
+        t.fake.requests()[before..],
+        ["GET b.epub", "PUT b.epub /body/p[pending]", "GET d.pdf", "GET c.epub", "PUT c.epub /body/p[3]",],
+        "b kept its pending position, d was refused without overwriting, c was pushed, a/missing/dir were skipped"
+    );
+    let state = t.state();
+    assert!(state.backfilled);
+    assert!(state.pending.is_empty());
+    assert!(state.pushed.contains_key("a") && state.pushed.contains_key("b") && state.pushed.contains_key("c"));
+    assert!(!state.pushed.contains_key("d"));
+    assert_eq!(state.refused.get("d").map(|r| r.timestamp), Some(500));
+
+    // A second Sync now for the same login does not re-queue pushed or refused books.
+    let after_first = t.fake.requests().len();
+    assert_eq!(t.sync_now(), Ok(()));
+    assert_eq!(t.fake.requests().len(), after_first);
+}
+
+/// Offline Sync now does not run backfill or mark `backfilled`; an empty
+/// library index (`None`) also leaves `backfilled = false` so a later Sync now
+/// after scanning still backfills; a non-empty library with zero opened books
+/// (`Some([])`) marks `backfilled = true`.
+#[test]
+fn offline_and_empty_library_sync_now_do_not_mark_backfilled() {
+    let offline = Arc::new(Mutex::new(true));
+    let switch = offline.clone();
+    let t = setup_with(
+        Some(Direction::Manual),
+        Box::new(move |_, _, _| if *lock(&switch) { Err(Offline) } else { Ok(None) }),
+    );
+    let b_path = t.file("b.epub");
+    *lock(&t.opened) = Some(vec![opened("b", b_path.clone(), "/body/p[1]", 10)]);
+
+    assert!(matches!(t.sync_now(), Err(SyncError::Network(_))));
+    assert!(!t.state().backfilled);
+    assert!(t.state().pending.is_empty());
+
+    // Online with an empty library index (`None`): does not set `backfilled`.
+    *lock(&offline) = false;
+    *lock(&t.opened) = None;
+    assert_eq!(t.sync_now(), Ok(()));
+    assert!(!t.state().backfilled);
+    assert!(t.fake.requests().is_empty());
+
+    // Once the library is scanned, the next Sync now backfills.
+    *lock(&t.opened) = Some(vec![opened("b", b_path, "/body/p[1]", 10)]);
+    assert_eq!(t.sync_now(), Ok(()));
+    assert!(t.state().backfilled);
+    assert_eq!(t.fake.requests(), ["GET b.epub", "PUT b.epub /body/p[1]"]);
+
+    // Non-empty library with zero opened syncable books sets `backfilled = true`.
+    let t2 = setup(Some(Direction::Manual));
+    *lock(&t2.opened) = Some(vec![]);
+    assert_eq!(t2.sync_now(), Ok(()));
+    assert!(t2.state().backfilled);
+    assert!(t2.fake.requests().is_empty());
+}
+
+/// Mid-backfill network error / 429 stops the flush, persists completed books,
+/// keeps unsent books in `pending`, and does not re-queue already-sent books on
+/// retry or next Sync now.
+#[test]
+fn mid_backfill_error_persists_completed_books_and_resumes_cleanly() {
+    let t = setup(Some(Direction::Automatic));
+    let b_path = t.file("b.epub");
+    let c_path = t.file("c.epub");
+    *lock(&t.opened) = Some(vec![
+        opened("a", t.book.path.clone(), "/body/p[1]", 30),
+        opened("b", b_path, "/body/p[2]", 20),
+        opened("c", c_path, "/body/p[3]", 10),
+    ]);
+    lock(&t.fake.push_errors).insert("b.epub".into(), SyncError::TooManyRequests { retry_after: Some(60) });
+
+    assert_eq!(t.sync_now(), Err(SyncError::TooManyRequests { retry_after: Some(60) }));
+    let state = t.state();
+    assert!(state.backfilled);
+    assert!(state.pushed.contains_key("a"), "completed book persisted");
+    assert!(!state.pending.contains_key("a"));
+    assert!(state.pending.contains_key("b") && state.pending.contains_key("c"), "unsent books kept in pending");
+
+    // Clear the error and run Sync now again: sends only b and c, not a.
+    lock(&t.fake.push_errors).clear();
+    let before_resume = t.fake.requests().len();
+    assert_eq!(t.sync_now(), Ok(()));
+    assert_eq!(
+        t.fake.requests()[before_resume..],
+        ["GET b.epub", "PUT b.epub /body/p[2]", "GET c.epub", "PUT c.epub /body/p[3]"]
+    );
+    assert!(t.state().pending.is_empty());
+}
+
+/// Switching login (server or username) clears `pushed`/`refused`/`backfilled`
+/// and backfills again on the new login's first Sync now; an incomplete login
+/// does not clear state.
+#[test]
+fn switching_login_clears_state_and_backfills_again_while_incomplete_login_keeps_it() {
+    let t = setup(Some(Direction::Manual));
+    let b_path = t.file("b.epub");
+    t.record_for("b.epub", "PHONE", 500);
+    *lock(&t.opened) =
+        Some(vec![opened("a", t.book.path.clone(), "/body/p[1]", 20), opened("b", b_path, "/body/p[2]", 10)]);
+    assert_eq!(t.sync_now(), Ok(()));
+    let state = t.state();
+    assert!(state.backfilled && state.pushed.contains_key("a") && state.refused.contains_key("b"));
+
+    // Editing the login to an incomplete state must not clear pushed/refused/backfilled.
+    lock(&t.config).username.clear();
+    assert_eq!(t.sync_now(), Err(SyncError::NoLogin));
+    let state = t.state();
+    assert!(state.backfilled && state.pushed.contains_key("a") && state.refused.contains_key("b"));
+
+    // Switching to another complete login clears them and backfills on its first Sync now.
+    lock(&t.config).username = "other".into();
+    lock(&t.fake.records).clear();
+    let before_switch = t.fake.requests().len();
+    assert_eq!(t.sync_now(), Ok(()));
+    assert_eq!(
+        t.fake.requests()[before_switch..],
+        ["GET a.epub", "PUT a.epub /body/p[1]", "GET b.epub", "PUT b.epub /body/p[2]"]
+    );
+    let state = t.state();
+    assert!(state.backfilled && state.pushed.contains_key("a") && state.pushed.contains_key("b"));
+    assert!(state.refused.is_empty());
+}
+
+/// `flush()` sends the open book first (even over a newer `local.at`), then
+/// pending books newest `local.at` first (tie-broken by `id` ascending), both
+/// in `SyncNow` and `Job::Flush`.
+#[test]
+fn flush_sends_open_book_first_then_newest_at_first_tie_broken_by_id() {
+    for use_sync_now in [true, false] {
+        let t = setup(Some(Direction::Manual));
+        let b_path = t.file("b.epub");
+        let c_path = t.file("c.epub");
+        let d_path = t.file("d.epub");
+        let books = [
+            ("a", t.book.path.clone(), 10), // oldest, but currently open
+            ("d", d_path, 50),              // tie at 50 (after c)
+            ("c", c_path, 50),              // tie at 50 (before d)
+            ("b", b_path, 90),              // newest non-open
+        ];
+        for (id, path, at) in books {
+            t.service.send(Job::Push {
+                book: Book { id: id.into(), path, seen: None },
+                local: Local { position: Position(format!("/{id}")), progress: 1000, at },
+                trigger: Trigger::Close,
+                battery: None,
+            });
+        }
+        t.service.wait_idle();
+        t.service.set_open(t.book.clone(), 1);
+
+        if use_sync_now {
+            assert_eq!(t.sync_now(), Ok(()));
+        } else {
+            lock(&t.config).send = Direction::Automatic;
+            t.service.send(Job::Flush { trigger: Trigger::Joined, battery: None });
+            t.service.wait_idle();
+        }
+
+        let puts: Vec<String> = t.fake.requests().into_iter().filter(|r| r.starts_with("PUT ")).collect();
+        assert_eq!(
+            puts,
+            ["PUT a.epub /a", "PUT b.epub /b", "PUT c.epub /c", "PUT d.epub /d"],
+            "use_sync_now={use_sync_now}"
+        );
+    }
+}
+
+/// `opened_books` against a real `Store` includes opened syncable books
+/// (including `progress == 0`) and skips unopened books, unavailable
+/// tombstones, duplicate IDs, and non-syncable formats.
+#[test]
+fn opened_books_filters_real_store_entries() -> anyhow::Result<()> {
+    use crate::library::{Book as LibraryBook, Cover, LibraryIndex, Metadata, Stamp};
+    use crate::store::{BookState, Store};
+
+    let dir = tempfile::tempdir()?;
+    let store = Store::at(dir.path().to_path_buf());
+    // Empty library index returns None.
+    assert_eq!(opened_books(&store), None);
+
+    let entry = |id: &str, name: &str, available: bool| LibraryBook {
+        path: dir.path().join(name),
+        id: id.into(),
+        annotation_id: String::new(),
+        legacy_id: String::new(),
+        fingerprint: String::new(),
+        fingerprint_attempted: false,
+        stamp: Stamp::default(),
+        metadata: Metadata::default(),
+        error: None,
+        cover: Cover::default(),
+        available,
+        metadata_pending: false,
+    };
+    let index = LibraryIndex {
+        books: vec![
+            entry("epub-zero", "zero.epub", true),
+            entry("pdf-open", "doc.pdf", true),
+            entry("pdf-open", "doc-dup.pdf", true), // duplicate ID
+            entry("cbz-open", "comic.cbz", true),
+            entry("cbt-open", "comic.cbt", true),
+            entry("unopened", "never.epub", true),
+            entry("empty-pos", "empty.epub", true),
+            entry("tombstone", "gone.epub", false),
+            entry("fb2", "book.fb2", true),
+            entry("txt", "notes.txt", true),
+            entry("md", "readme.md", true),
+        ],
+        ..Default::default()
+    };
+    store.save_library(&index)?;
+
+    let save_state = |id: &str, pos: &str, progress: u32, last_opened: u64| -> anyhow::Result<()> {
+        store
+            .save_book(id, &BookState { position: Position(pos.into()), progress, last_opened, ..BookState::default() })
+    };
+    save_state("epub-zero", "/body/p[1]", 0, 100)?;
+    save_state("pdf-open", "pdf:4", 2000, 200)?;
+    save_state("cbz-open", "pdf:1", 500, 300)?;
+    save_state("cbt-open", "pdf:2", 750, 400)?;
+    save_state("empty-pos", "", 0, 500)?;
+    save_state("tombstone", "/body/p[2]", 1000, 600)?;
+    save_state("fb2", "/body/p[1]", 1000, 700)?;
+    save_state("txt", "/body/p[1]", 1000, 800)?;
+    save_state("md", "/body/p[1]", 1000, 900)?;
+
+    let got = opened_books(&store).expect("non-empty library");
+    let ids: Vec<&str> = got.iter().map(|b| b.id.as_str()).collect();
+    assert_eq!(ids, ["epub-zero", "pdf-open", "cbz-open", "cbt-open"]);
+    assert_eq!(got[0].local, Local { position: Position("/body/p[1]".into()), progress: 0, at: 100 });
+    assert_eq!(got[1].path, dir.path().join("doc.pdf"), "first entry wins on duplicate ID");
+    Ok(())
+}
+
+/// A `PUT` `Status(404)` or `Status(422)` drops that book from `pending` and
+/// continues flushing the rest without arming back-off; if every book in a
+/// flush gets `404`/`422`, `Preset::BookOrbit` still succeeds while
+/// `Preset::Other` surfaces the error.
+#[test]
+fn put_404_and_422_drop_book_without_backoff_and_surface_only_for_other_when_all_rejected() {
+    let t = setup(Some(Direction::Automatic));
+    let b_path = t.file("b.epub");
+    let c_path = t.file("c.epub");
+    *lock(&t.opened) = Some(vec![
+        opened("a", t.book.path.clone(), "/body/p[1]", 30),
+        opened("b", b_path.clone(), "/body/p[2]", 20),
+        opened("c", c_path.clone(), "/body/p[3]", 10),
+    ]);
+    {
+        let mut errs = lock(&t.fake.push_errors);
+        errs.insert("a.epub".into(), SyncError::Status(404));
+        errs.insert("b.epub".into(), SyncError::Status(422));
+    }
+    assert_eq!(t.sync_now(), Ok(()), "c succeeded, so flush succeeds");
+    let state = t.state();
+    assert!(state.pending.is_empty(), "rejected books dropped from pending");
+    assert!(!state.pushed.contains_key("a") && !state.pushed.contains_key("b"));
+    assert!(state.pushed.contains_key("c"));
+
+    // No back-off was armed: an automatic push goes out immediately.
+    let before_auto = t.fake.requests().len();
+    lock(&t.fake.push_errors).clear();
+    t.push("/body/p[4]");
+    assert_eq!(t.fake.requests()[before_auto..], ["GET a.epub", "PUT a.epub /body/p[4]"]);
+
+    // When every book in a flush gets 404/422: BookOrbit succeeds, Other surfaces the error.
+    for (preset, want) in [(Preset::BookOrbit, Ok(())), (Preset::Other, Err(SyncError::Status(404)))] {
+        let t = setup(Some(Direction::Manual));
+        lock(&t.config).preset = preset;
+        lock(&t.fake.push_errors).insert("a.epub".into(), SyncError::Status(404));
+        t.push("/body/p[1]");
+        assert_eq!(t.sync_now(), want, "preset={preset:?}");
+        assert!(t.state().pending.is_empty(), "dropped from pending for {preset:?}");
+    }
 }

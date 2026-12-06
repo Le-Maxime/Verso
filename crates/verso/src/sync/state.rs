@@ -36,8 +36,13 @@ pub struct State {
     /// dropped instead of failing the whole file.
     #[serde(deserialize_with = "read_refused")]
     pub refused: BTreeMap<String, Remote>,
-    /// The [`super::Login::fingerprint`] `refused` came under.
-    pub refused_login: String,
+    /// The [`super::Login::fingerprint`] that `pushed`, `refused`, and
+    /// `backfilled` belong to.
+    #[serde(alias = "refused_login")]
+    pub login: String,
+    /// Whether the first *Sync now* for `login` has queued previously opened
+    /// syncable books from the library.
+    pub backfilled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -70,7 +75,7 @@ impl State {
     /// one is remembered or it is over [`MAX_REFUSED_BYTES`], dropping the
     /// oldest past [`MAX_REFUSED`].
     pub fn refuse(&mut self, id: &str, remote: Remote, login: &str) {
-        self.forget_refused_unless(login);
+        self.for_login(login);
         if serde_json::to_vec(&remote).map_or(true, |json| json.len() > MAX_REFUSED_BYTES) {
             log::info!("sync: book {id}: the server's record is too large to remember");
             return;
@@ -84,17 +89,21 @@ impl State {
             self.refused.remove(&oldest.expect("not empty"));
         }
     }
-    /// Forgets every refusal when they came under another login; true when
-    /// one was forgotten. With none, the new login is saved with the next
-    /// change, so a login change alone writes nothing.
-    pub fn forget_refused_unless(&mut self, login: &str) -> bool {
-        if self.refused_login == login {
+    /// Scopes `pushed`, `refused`, and `backfilled` to `login`, clearing them
+    /// when the login changes while keeping `keys` and `pending`. Returns
+    /// `true` when any login-scoped data was cleared; otherwise the new login
+    /// is saved with the next change, so a login change on an empty state
+    /// writes nothing.
+    pub fn for_login(&mut self, login: &str) -> bool {
+        if self.login == login {
             return false;
         }
-        self.refused_login = login.to_owned();
-        let forgot = !self.refused.is_empty();
+        self.login = login.to_owned();
+        let cleared = !self.pushed.is_empty() || !self.refused.is_empty() || self.backfilled;
+        self.pushed.clear();
         self.refused.clear();
-        forgot
+        self.backfilled = false;
+        cleared
     }
     /// The book's key, computed when the file's stamp isn't the cached
     /// one's (a changed file gets a new key). `compute` is

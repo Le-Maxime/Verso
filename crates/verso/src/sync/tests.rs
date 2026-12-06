@@ -72,8 +72,21 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty() -> anyhow::Result<
     std::fs::write(&path, r#"{"device_id":"ABC","pushed":{"b1":5}}"#)?;
     let old = State::load(&path);
     assert_eq!((old.device_id.as_str(), old.pushed.get("b1"), old.refused.len()), ("ABC", Some(&5), 0));
-    // A remembered record that doesn't parse goes alone.
+    // An older file with `refused_login` and no `backfilled` maps `refused_login`
+    // into `login`, keeps `refused`, and defaults `backfilled` to `false`.
     let refused = serde_json::to_value(&state.refused["b1"])?;
+    let legacy = serde_json::json!({
+        "device_id": "ABC",
+        "pushed": {"b1": 5},
+        "refused": {"b1": refused},
+        "refused_login": "old-login",
+    });
+    std::fs::write(&path, legacy.to_string())?;
+    let migrated = State::load(&path);
+    assert_eq!(migrated.login, "old-login");
+    assert_eq!(migrated.refused.len(), 1);
+    assert!(!migrated.backfilled);
+    // A remembered record that doesn't parse goes alone.
     let json = serde_json::json!({"device_id": "ABC", "pushed": {"b1": 5}, "refused": {"b1": refused, "b2": {"timestamp": "x"}}});
     std::fs::write(&path, json.to_string())?;
     let partly = State::load(&path);
@@ -87,6 +100,42 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty() -> anyhow::Result<
     assert!(broken.pending.is_empty() && broken.pushed.is_empty());
     assert_eq!(broken.device_id.len(), 32);
     assert_ne!(broken.device_id, state.device_id);
+    Ok(())
+}
+
+#[test]
+fn for_login_scopes_pushed_refused_and_backfilled_while_keeping_keys_and_pending() -> anyhow::Result<()> {
+    let mut state = State::default();
+    // Changing login on an empty state updates `login` but reports nothing cleared.
+    assert!(!state.for_login("login-a"));
+    assert_eq!(state.login, "login-a");
+    // Same login never clears or reports a change.
+    let stamp = Stamp { size: 10, modified_secs: 1, modified_nanos: 0 };
+    state.key("b1", &stamp, || Ok(Key("k1".into())))?;
+    state.pending.insert("b1".into(), Local { position: Position("/p".into()), progress: 100, at: 1 });
+    state.pushed.insert("b1".into(), 50);
+    state.refuse("b2", remote(200, "PHONE", Some("/a"), None), "login-a");
+    state.backfilled = true;
+    assert!(!state.for_login("login-a"));
+    assert_eq!(state.pushed.len(), 1);
+    assert_eq!(state.refused.len(), 1);
+    assert!(state.backfilled);
+
+    // Changing login clears pushed, refused, and backfilled, while keeping keys and pending.
+    assert!(state.for_login("login-b"));
+    assert_eq!(state.login, "login-b");
+    assert!(state.pushed.is_empty());
+    assert!(state.refused.is_empty());
+    assert!(!state.backfilled);
+    assert_eq!(state.known_key("b1"), Some(Key("k1".into())));
+    assert!(state.pending.contains_key("b1"));
+
+    // Returns true even when only `backfilled` was set.
+    state.backfilled = true;
+    assert!(state.for_login("login-c"));
+    assert!(!state.backfilled);
+    // And false when everything login-scoped is empty again.
+    assert!(!state.for_login("login-d"));
     Ok(())
 }
 
