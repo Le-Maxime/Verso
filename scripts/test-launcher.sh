@@ -1661,7 +1661,7 @@ make_kobo_bin() {
     KB="${W}/kbin"
     rm -rf "${KB}"
     mkdir -p "${KB}"
-    for c in mv rm cp mkdir sync; do
+    for c in mv rm cp mkdir sync iptables; do
         cp "${W}/bin/${c}" "${KB}/${c}"
     done
     cat >"${KB}/pidof" <<'EOF'
@@ -1846,6 +1846,24 @@ log "launcher version 2"' "${KOBO_LAUNCHER}" >"${W}/launcher-2.sh"
     kobo_launch
     runs_are "0.1.0"
     nickel_started_fw4
+
+    begin "kobo: Wi-Fi transfer left on"
+    kobo_fresh 4
+    printf '%s\n' "${open80}" "OUTPUT -p tcp --sport 80 -m conntrack --ctstate ESTABLISHED -j ACCEPT" \
+        "INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" >"${W}/rules"
+    : >"${W}/tmp/verso-transfer-firewall"
+    echo crash >"${W}/default-0.1.0"
+    kobo_launch
+    absent "${W}/tmp/verso-transfer-firewall"
+    [ "$(cat "${W}/rules")" = "INPUT -p tcp --dport 22 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" ] ||
+        fail "firewall rules left: $(cat "${W}/rules")"
+    logged "closed port 80"
+    # Nothing added (INPUT let everything in): nothing to remove, nothing logged.
+    kobo_fresh 4
+    : >"${W}/tmp/verso-transfer-firewall"
+    kobo_launch
+    absent "${W}/tmp/verso-transfer-firewall"
+    ! grep -qF "closed port 80" "${R}/verso/verso.log" || fail "logged a port it didn't close"
 
     begin "kobo: update rollback"
     kobo_fresh 4

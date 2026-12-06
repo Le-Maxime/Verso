@@ -53,6 +53,9 @@ EXCLUDE_SYNC='ExcludeSyncFolders=(\\.(?!kobo|adobe).+|([^.][^/]*/)+\\..+)'
 # Nickel's FIFO for hardware events on FW 4 and 5. Without a reader, udev and
 # udhcpc scripts hang opening it.
 HARDWARE_FIFO="${TMP}/nickel-hardware-status"
+# Wi-Fi transfer's marker while it may have port 80 open in the firewall.
+TRANSFER_FIREWALL="${TMP}/verso-transfer-firewall"
+TRANSFER_PORT=80
 
 run_from_tmp "$@"
 
@@ -218,6 +221,26 @@ exclude_sync_folders() {
     fi
 }
 
+# Removes every copy of the two firewall rules that open port $1, in both
+# variants (crates/verso/src/platform/firewall.rs adds them, on a Kobo only
+# when INPUT blocks something; -m state where the kernel lacks conntrack).
+# Ported from the Kindle launcher; succeeds when it removed any.
+close_port() {
+    removed=1
+    for rule in "INPUT -p tcp --dport $1 -m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT" \
+        "OUTPUT -p tcp --sport $1 -m conntrack --ctstate ESTABLISHED -j ACCEPT" \
+        "INPUT -p tcp --dport $1 -m state --state NEW,ESTABLISHED -j ACCEPT" \
+        "OUTPUT -p tcp --sport $1 -m state --state ESTABLISHED -j ACCEPT"; do
+        n=0
+        # shellcheck disable=SC2086 # the rule is split into words on purpose
+        while [ "${n}" -lt 4 ] && iptables -D ${rule} 2>/dev/null; do
+            n=$((n + 1))
+            removed=0
+        done
+    done
+    return "${removed}"
+}
+
 # Nickel misbehaves when it starts with Wi-Fi up (tools/wifi-off.sh).
 wifi_off() {
     [ -n "${WIFI_MODULE}" ] || return 0
@@ -292,6 +315,13 @@ restore() {
     # Keep-awake for an update download is Verso's own on Kobo; it ended
     # with Verso.
     rm -f "${HUNG}" "${RUNNING}" "${AWAKE_MARKER}"
+    # Wi-Fi transfer may have opened port 80 while its screen was open, with
+    # a marker. If Verso died first, remove the rules it added (none where
+    # the firewall let everything in).
+    if [ -f "${TRANSFER_FIREWALL}" ]; then
+        close_port "${TRANSFER_PORT}" && log "closed port ${TRANSFER_PORT}, left open by Wi-Fi transfer"
+        rm -f "${TRANSFER_FIREWALL}"
+    fi
     wifi_off
     if [ "${NICKEL_STOPPED}" = yes ]; then
         start_nickel

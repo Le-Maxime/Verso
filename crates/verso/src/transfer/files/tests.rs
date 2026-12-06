@@ -286,8 +286,39 @@ fn classifies_every_class_ignoring_case() {
         (&["System"], Class::System),
         (&["LIBKH"], Class::System),
     ];
-    for (rel, class) in cases {
-        assert_eq!(classify(&s(rel)), *class, "{rel:?}");
+    // The Kobo keeps Verso in `.adds/verso`, under the Kindle `verso`'s rules;
+    // the rest of `.adds` is run as root, and `.kobo` holds the Wi-Fi passwords.
+    let kobo: &[(&[&str], Class)] = &[
+        (&["Book.epub"], Class::User),
+        (&["fonts", "Literata.ttf"], Class::User),
+        (&["verso", "data", "settings.json"], Class::User),
+        (&[".adds", "verso", "data", "dictionaries", "o.ifo"], Class::User),
+        (&[".adds", "verso", "data", "exports", "Book.md"], Class::User),
+        (&[".adds", "verso", "sleep", "beach.jpg"], Class::User),
+        (&[".adds", "verso", "data", "settings.json"], Class::LiveData),
+        (&[".ADDS", "Verso", "Data", "Books", "x"], Class::LiveData),
+        (&[".adds", "verso", "data", "covers"], Class::Cache),
+        (&[".adds", "verso", "cache", "sleep"], Class::Cache),
+        (&[".adds", "verso"], Class::App),
+        (&[".adds", "verso", "tools", "wifi-on.sh"], Class::App),
+        (&[".adds"], Class::App),
+        (&[".adds", "nm", "verso"], Class::App),
+        (&[".adds", "nm", "config"], Class::App),
+        (&[".adds", "kfmon", "config", "verso.ini"], Class::App),
+        (&[".adds", "koreader", "koreader.sh"], Class::App),
+        (&[".kobo", "wpa_supplicant.conf"], Class::System),
+        (&[".Kobo", "KoboReader.sqlite"], Class::System),
+        (&[".kobo-images", "x"], Class::System),
+        (&["lost+found"], Class::System),
+        (&["libkh"], Class::User),
+    ];
+    // The Files shortcuts (Dictionaries, Exports, Sleep pictures) follow it.
+    assert_eq!(Layout::Kobo.verso_path("verso/sleep"), ".adds/verso/sleep");
+    assert_eq!(Layout::Kindle.verso_path("verso/sleep"), "verso/sleep");
+    for (layout, cases) in [(Layout::Kindle, cases), (Layout::Kobo, kobo)] {
+        for (rel, class) in cases {
+            assert_eq!(classify(layout, &s(rel)), *class, "{layout:?} {rel:?}");
+        }
     }
     for rel in [
         &[][..],
@@ -298,7 +329,7 @@ fn classifies_every_class_ignoring_case() {
         &["Verso", "data", "Exports"],
         &["system"],
     ] {
-        assert!(holds_protected(&s(rel)), "{rel:?}");
+        assert!(holds_protected(Layout::Kindle, &s(rel)), "{rel:?}");
     }
     for rel in [
         &["documents", "Russian"][..],
@@ -307,7 +338,15 @@ fn classifies_every_class_ignoring_case() {
         &["verso", "data", "exports", "Book.md"],
         &["koreader"],
     ] {
-        assert!(!holds_protected(&s(rel)), "{rel:?}");
+        assert!(!holds_protected(Layout::Kindle, &s(rel)), "{rel:?}");
+    }
+    for rel in
+        [&[".adds"][..], &[".adds", "verso"], &[".ADDS", "verso", "sleep"], &[".adds", "nm", "verso"], &[".kobo"]]
+    {
+        assert!(holds_protected(Layout::Kobo, &s(rel)), "{rel:?}");
+    }
+    for rel in [&[".adds", "nm", "config"][..], &[".adds", "koreader"], &["verso"], &["documents"]] {
+        assert!(!holds_protected(Layout::Kobo, &s(rel)), "{rel:?}");
     }
 }
 

@@ -33,8 +33,8 @@
 //!
 //! Wi-Fi (`wifi/mod.rs`, `kobo_wifi.rs`) is the keeper's; the keeper turns
 //! it off when the app goes to sleep, and the first suspend of a sleep and
-//! power-off make sure it is off (`wifi::off_before_sleep`), waiting for a
-//! switch that's running.
+//! power-off make sure it is off (`wifi::off_before_sleep`), after the light
+//! is off, waiting for a switch that's running.
 
 mod light;
 mod suspend;
@@ -301,13 +301,14 @@ impl Kobo {
         }
     }
 
-    /// The first suspend of a sleep: Wi-Fi and the light off, the power-off
-    /// alarm, and no key repeat from a closed cover.
+    /// The first suspend of a sleep: the light and Wi-Fi off, the power-off
+    /// alarm, and no key repeat from a closed cover. The light goes first:
+    /// the Wi-Fi off may wait for a switch that's running.
     fn start_sleep(&mut self) {
-        super::wifi::off_before_sleep();
         if let Some(light) = &mut self.light {
             light.ramp_off();
         }
+        super::wifi::off_before_sleep();
         if let Some(after) = self.sleeper.timeouts().power_off {
             self.alarm = suspend::set_alarm(after).inspect_err(|e| log::warn!("setting the power-off alarm: {e}")).ok();
         }
@@ -362,10 +363,10 @@ impl Kobo {
     fn power_off(&mut self) {
         log::info!("powering off");
         self.cancel_alarm();
-        super::wifi::off_before_sleep();
         if let Some(light) = &mut self.light {
             light.off();
         }
+        super::wifi::off_before_sleep();
         if let Err(e) = suspend::power_off(self.mtk) {
             log::error!("powering off: {e}");
             self.sleeper.power_off_failed();

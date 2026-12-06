@@ -1,5 +1,6 @@
 //! The Files tab API: a plain
-//! browser of the Kindle's storage (`/mnt/us`) with guardrails. Every path is
+//! browser of the device's storage (`/mnt/us`, `/mnt/onboard`) with
+//! guardrails, by the device's path table (`Layout`). Every path is
 //! classified on the server, ignoring ASCII case, both as given and after
 //! following symlinks, and the stricter class wins. Names the classes depend
 //! on must be spelled the way their folder lists them (`check_spelling`), so
@@ -122,35 +123,103 @@ fn under(rel: &[String], pattern: &[&str]) -> bool {
     rel.len() >= pattern.len() && rel.iter().zip(pattern).all(|(a, b)| a == b)
 }
 
+/// Kobo system folders at the top of the storage: Nickel's database and
+/// settings (`.kobo` holds `wpa_supplicant.conf` with the Wi-Fi passwords),
+/// its cover cache, and `lost+found`. Lowercase.
+const KOBO_SYSTEM: [&str; 3] = [".kobo", ".kobo-images", "lost+found"];
+
+/// Which device's path table classifies the storage. The Kobo keeps Verso in
+/// `.adds/verso`, where its folder takes the Kindle `verso`'s rules;
+/// everything else in `.adds` (NickelMenu, KFMon, KOReader, Verso's entries
+/// in the first two) is read only outside developer mode, as the Kindle's
+/// jailbreak tools are, because Nickel's launchers run it as root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Kindle,
+    Kobo,
+}
+
+impl Layout {
+    /// The build's: the simulator browses a Kindle-like folder.
+    pub fn current() -> Layout {
+        if cfg!(feature = "kobo") { Layout::Kobo } else { Layout::Kindle }
+    }
+
+    /// The folders above Verso's own: none on the Kindle, `.adds` on the Kobo.
+    fn adds(self) -> &'static [&'static str] {
+        match self {
+            Layout::Kindle => &[],
+            Layout::Kobo => &[".adds"],
+        }
+    }
+
+    /// `rel` from Verso's folder on, starting with `verso`, if it is in there.
+    fn in_verso(self, rel: &[String]) -> Option<&[String]> {
+        let adds = self.adds();
+        (under(rel, adds) && rel.get(adds.len()).is_some_and(|c| c == "verso")).then(|| &rel[adds.len()..])
+    }
+
+    /// A path given from Verso's folder on (`verso/sleep`), from the root.
+    fn verso_path(self, path: &str) -> String {
+        self.adds().iter().map(|a| format!("{a}/")).collect::<String>() + path
+    }
+
+    /// KOReader's folders: deleting one asks twice.
+    fn koreader(self) -> &'static [&'static [&'static str]] {
+        match self {
+            Layout::Kindle => &KOREADER,
+            Layout::Kobo => &[&[".adds", "koreader"]],
+        }
+    }
+}
+
 /// The class of a path given as its components under the storage root,
 /// compared ignoring ASCII case.
-pub fn classify(rel: &[String]) -> Class {
+pub fn classify(layout: Layout, rel: &[String]) -> Class {
     let rel = lower(rel);
     let Some(first) = rel.first() else { return Class::User };
-    if SYSTEM.contains(&first.as_str()) {
-        return Class::System;
+    match layout {
+        Layout::Kindle => {
+            if SYSTEM.contains(&first.as_str()) {
+                return Class::System;
+            }
+            if under(&rel, &["extensions", "verso"])
+                || under(&rel, &["documents", "verso.sh"])
+                || JAILBREAK.iter().any(|p| under(&rel, p))
+                || (rel.len() == 2 && rel[0] == "documents" && rel[1].starts_with("kual") && rel[1].ends_with(".azw2"))
+            {
+                return Class::App;
+            }
+        }
+        Layout::Kobo => {
+            if KOBO_SYSTEM.contains(&first.as_str()) {
+                return Class::System;
+            }
+            if first == ".adds" && layout.in_verso(&rel).is_none() {
+                return Class::App;
+            }
+        }
     }
-    if under(&rel, &["extensions", "verso"])
-        || under(&rel, &["documents", "verso.sh"])
-        || JAILBREAK.iter().any(|p| under(&rel, p))
-        || (rel.len() == 2 && rel[0] == "documents" && rel[1].starts_with("kual") && rel[1].ends_with(".azw2"))
-    {
-        return Class::App;
+    match layout.in_verso(&rel) {
+        Some(verso) => classify_verso(verso),
+        None => Class::User,
     }
-    if first != "verso" {
+}
+
+/// The class of a path in Verso's folder, given from that folder on
+/// (`verso/data/settings.json`).
+fn classify_verso(rel: &[String]) -> Class {
+    if PINNED.iter().any(|p| under(rel, p)) {
         return Class::User;
     }
-    if PINNED.iter().any(|p| under(&rel, p)) {
-        return Class::User;
-    }
-    if under(&rel, &["verso", "cache"])
-        || ["covers", "cre", "dictionary-cache"].iter().any(|c| under(&rel, &["verso", "data", c]))
+    if under(rel, &["verso", "cache"])
+        || ["covers", "cre", "dictionary-cache"].iter().any(|c| under(rel, &["verso", "data", c]))
     {
         return Class::Cache;
     }
-    if under(&rel, &["verso", "data", "books"])
-        || under(&rel, &["verso", "data", "annotations"])
-        || under(&rel, &["verso", "data", "stats"])
+    if under(rel, &["verso", "data", "books"])
+        || under(rel, &["verso", "data", "annotations"])
+        || under(rel, &["verso", "data", "stats"])
         || (rel.len() == 3 && rel[1] == "data" && rel[2].ends_with(".json"))
     {
         return Class::LiveData;
@@ -159,31 +228,46 @@ pub fn classify(rel: &[String]) -> Class {
 }
 
 /// Whether `rel` is, or holds, a path that must stay: Verso's folder, its
-/// KUAL extension, `documents` (which holds `Verso.sh`), the jailbreak and
+/// launcher entries (the KUAL extension and `documents`, which holds
+/// `Verso.sh`, on the Kindle; NickelMenu's and KFMon's on the Kobo), the
 /// system folders, the pinned folders (and `verso/data`, which holds them) and
 /// the root. Classes depend only on paths, so comparing against these
 /// locations checks everything inside a folder without walking it.
-fn holds_protected(rel: &[String]) -> bool {
+fn holds_protected(layout: Layout, rel: &[String]) -> bool {
     let rel = lower(rel);
     let prefix_of = |loc: &[&str]| rel.len() <= loc.len() && rel.iter().zip(loc).all(|(a, b)| a == b);
-    rel.is_empty()
-        || prefix_of(&["verso"])
-        || prefix_of(&["extensions", "verso"])
-        || prefix_of(&["documents"])
-        || SYSTEM.iter().any(|s| prefix_of(&[s]))
-        || PINNED.iter().any(|p| prefix_of(p))
+    let adds = layout.adds();
+    let in_verso = |p: &[&str]| prefix_of(&[adds, p].concat());
+    let launchers = match layout {
+        Layout::Kindle => {
+            prefix_of(&["extensions", "verso"]) || prefix_of(&["documents"]) || SYSTEM.iter().any(|s| prefix_of(&[s]))
+        }
+        Layout::Kobo => {
+            prefix_of(&[".adds", "nm", "verso"])
+                || prefix_of(&[".adds", "kfmon", "config", "verso.ini"])
+                || KOBO_SYSTEM.iter().any(|s| prefix_of(&[s]))
+        }
+    };
+    rel.is_empty() || launchers || in_verso(&["verso"]) || PINNED.iter().any(|p| in_verso(p))
 }
 
 /// How many leading parts of `rel` decide its class by their spelling: the
 /// storage root's names (`verso`, `extensions`, `documents`, the system
 /// folders), the names in `extensions` and `documents`, and in `verso` the
 /// next two (`verso/data/settings.json`, `verso/data/covers`): developers may
-/// write app files, so `verso/data./settings.json` must not pass as one.
-/// Deeper names and names elsewhere don't change classes.
-fn spelling_checked(rel: &[String]) -> usize {
-    let checked = match rel.first() {
-        Some(first) if first.eq_ignore_ascii_case("extensions") || first.eq_ignore_ascii_case("documents") => 2,
-        Some(first) if first.eq_ignore_ascii_case("verso") => 3,
+/// write app files, so `verso/data./settings.json` must not pass as one. On
+/// the Kobo, `.adds` and the next three (`.adds/verso/data/settings.json`,
+/// `.adds/kfmon/config/verso.ini`). Deeper names and names elsewhere don't
+/// change classes.
+fn spelling_checked(layout: Layout, rel: &[String]) -> usize {
+    let checked = match (layout, rel.first()) {
+        (Layout::Kindle, Some(first))
+            if first.eq_ignore_ascii_case("extensions") || first.eq_ignore_ascii_case("documents") =>
+        {
+            2
+        }
+        (Layout::Kindle, Some(first)) if first.eq_ignore_ascii_case("verso") => 3,
+        (Layout::Kobo, Some(first)) if first.eq_ignore_ascii_case(".adds") => 4,
         _ => 1,
     };
     checked.min(rel.len())
@@ -237,6 +321,8 @@ struct Target {
     path: PathBuf,
     canon: PathBuf,
     class: Class,
+    /// The path table it was classified by.
+    layout: Layout,
     /// The path itself is a symlink.
     link: bool,
     /// What it is, following symlinks.
@@ -247,7 +333,9 @@ struct Target {
 impl Target {
     /// Can be renamed, moved or deleted.
     fn movable(&self, developer: bool) -> bool {
-        self.class.writable(developer) && !holds_protected(&self.rel) && !holds_protected(&self.canon_rel)
+        self.class.writable(developer)
+            && !holds_protected(self.layout, &self.rel)
+            && !holds_protected(self.layout, &self.canon_rel)
     }
 
     fn name(&self) -> &str {
@@ -262,6 +350,8 @@ pub struct Files {
     space: Space,
     activity: Arc<dyn ActivitySink>,
     developer: bool,
+    /// Which path table classifies the storage.
+    layout: Layout,
     /// Set when a change may have touched a library folder: Done rescans.
     library_changed: Arc<AtomicBool>,
     /// Set when a change may have touched a dictionary folder.
@@ -280,9 +370,19 @@ impl Files {
         library_changed: Arc<AtomicBool>,
         dictionaries_changed: Arc<AtomicBool>,
     ) -> Self {
-        Self { root, store, space, activity, developer, library_changed, dictionaries_changed, list: list_names }
+        let layout = Layout::current();
+        Self {
+            root,
+            store,
+            space,
+            activity,
+            developer,
+            layout,
+            library_changed,
+            dictionaries_changed,
+            list: list_names,
+        }
     }
-
     /// Lists folders with `list` instead of reading them.
     #[cfg(test)]
     pub(super) fn listing_with(mut self, list: fn(&Path) -> io::Result<Vec<String>>) -> Self {
@@ -318,7 +418,7 @@ impl Files {
     /// a different inode number per name.
     fn check_spelling(&self, base: &Path, rel: &[String]) -> Result<(), Response> {
         let mut dir = base.to_path_buf();
-        for name in &rel[..spelling_checked(rel)] {
+        for name in &rel[..spelling_checked(self.layout, rel)] {
             if self.alias(&dir, name)? {
                 log::info!("web app: refusing a name in {}: not spelled as listed", dir.display());
                 return Err(err(400, "Use the name as the folder lists it."));
@@ -334,7 +434,7 @@ impl Files {
         let checked = |rel: &[String]| {
             let mut rel = rel.to_vec();
             rel.push(name.to_owned());
-            spelling_checked(&rel) == rel.len()
+            spelling_checked(self.layout, &rel) == rel.len()
         };
         if (checked(&folder.rel) || checked(&folder.canon_rel)) && self.alias(&folder.canon, name)? {
             return Err(err(409, "Something with that name is already there."));
@@ -379,12 +479,22 @@ impl Files {
         if canon_rel != rel {
             self.check_spelling(canon_root, &canon_rel)?;
         }
-        let class = classify(&rel).stricter(classify(&canon_rel));
+        let class = classify(self.layout, &rel).stricter(classify(self.layout, &canon_rel));
         if !class.visible(self.developer) {
             return Err(err(404, "That no longer exists."));
         }
         let meta = fs::metadata(&canon).map_err(|_| err(404, "That no longer exists."))?;
-        Ok(Target { rel, canon_rel, path, canon, class, link, dir: meta.is_dir(), len: meta.len() })
+        Ok(Target {
+            rel,
+            canon_rel,
+            path,
+            canon,
+            class,
+            layout: self.layout,
+            link,
+            dir: meta.is_dir(),
+            len: meta.len(),
+        })
     }
 
     /// An existing folder that new things may go in.
@@ -404,7 +514,7 @@ impl Files {
         let with = |rel: &[String]| {
             let mut rel = rel.to_vec();
             rel.push(name.to_owned());
-            classify(&rel)
+            classify(folder.layout, &rel)
         };
         with(&folder.rel).stricter(with(&folder.canon_rel))
     }
@@ -491,13 +601,13 @@ impl Files {
         }
         let (rel, canon_rel) = (lower(&target.rel), lower(&target.canon_rel));
         let at = |p: &[&str]| is(&rel, p) || is(&canon_rel, p);
-        if KOREADER.iter().any(|p| at(p)) {
+        if target.layout.koreader().iter().any(|p| at(p)) {
             needs.push("koreader");
         }
         if library_roots.iter().any(|r| r.starts_with(&target.canon)) {
             needs.push("library");
         }
-        if at(&["documents"]) {
+        if target.layout == Layout::Kindle && at(&["documents"]) {
             needs.push("documents");
         }
         needs
@@ -612,7 +722,7 @@ impl Files {
         let name = rel.last()?.clone();
         let mut canon_rel = folder.canon_rel.clone();
         canon_rel.push(name.clone());
-        let class = classify(&rel).stricter(classify(&canon_rel));
+        let class = classify(self.layout, &rel).stricter(classify(self.layout, &canon_rel));
         if !class.visible(self.developer) {
             return None;
         }
@@ -622,6 +732,7 @@ impl Files {
             rel,
             canon_rel,
             class,
+            layout: self.layout,
             link: false,
             dir: meta.is_dir(),
             len: meta.len(),
@@ -640,13 +751,13 @@ impl Files {
             out.push(json!({ "label": "Books", "path": join(&books) }));
         }
         for (label, path) in [
-            ("Fonts", "fonts"),
-            ("Dictionaries", "verso/data/dictionaries"),
-            ("Exports", "verso/data/exports"),
-            ("Sleep pictures", "verso/sleep"),
-            ("Reports", "verso/reports"),
+            ("Fonts", "fonts".to_owned()),
+            ("Dictionaries", self.layout.verso_path("verso/data/dictionaries")),
+            ("Exports", self.layout.verso_path("verso/data/exports")),
+            ("Sleep pictures", self.layout.verso_path("verso/sleep")),
+            ("Reports", self.layout.verso_path("verso/reports")),
         ] {
-            if self.root.join(path).is_dir() {
+            if self.root.join(&path).is_dir() {
                 out.push(json!({ "label": label, "path": path }));
             }
         }

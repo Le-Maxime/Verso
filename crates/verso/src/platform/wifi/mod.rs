@@ -351,6 +351,7 @@ mod imp {
     use super::Link;
     use crate::platform::kobo_wifi::{self, Setup};
     use anyhow::{Context, Result, bail};
+    use std::os::unix::process::CommandExt;
     use std::path::Path;
     use std::process::{Command, Stdio};
     use std::sync::{LazyLock, Mutex};
@@ -434,14 +435,18 @@ mod imp {
         let paths = crate::platform::storage::paths();
         let app = paths.app();
         let onboard = paths.storage.as_deref().unwrap_or(Path::new("/mnt/onboard"));
-        let verso = std::env::current_exe().unwrap_or_else(|_| app.join("verso"));
+        // Not current_exe(): once an update replaced the binary, that reads
+        // "verso (deleted)".
+        let verso = app.join("verso");
         let script = SETUP.script(on, &app.join("tools"), onboard, &verso).map_err(anyhow::Error::msg)?;
         // Into a file, not a pipe: wpa_supplicant and the DHCP client stay
         // behind as daemons, and a pipe they kept would never close.
         let output = paths.temp.join("verso-wifi.log");
         let out = std::fs::File::create(&output).with_context(|| format!("creating {}", output.display()))?;
         let started = Instant::now();
+        // In a process group of its own, so a timeout stops what it started too.
         let mut child = Command::new("sh")
+            .process_group(0)
             .arg(&script.path)
             .envs(script.env.iter().map(|(k, v)| (k, v)))
             .current_dir(app)
@@ -455,6 +460,11 @@ mod imp {
                 break Some(status);
             }
             if started.elapsed() >= SCRIPT_TIMEOUT {
+                let group = i32::try_from(child.id()).unwrap_or(0);
+                if group > 0 {
+                    // SAFETY: kill(2) with a negative PID signals the group; no memory is involved.
+                    unsafe { libc::kill(-group, libc::SIGKILL) };
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 break None;
