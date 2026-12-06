@@ -376,12 +376,22 @@ impl Reader {
                     Some(MenuEvent::Text) if self.pdf.is_some() => self.page_view(cx.theme),
                     Some(MenuEvent::Text) => self.text(cx.theme),
                     Some(MenuEvent::Layout) => {
-                        self.overlay = Overlay::Layout(Box::new(LayoutView::new(
-                            cx.theme,
-                            self.screen,
-                            &self.settings.page_layout,
-                            &self.settings.typography,
-                        )))
+                        let view = if self.pdf.is_some() {
+                            LayoutView::for_fixed_page(
+                                cx.theme,
+                                self.screen,
+                                &self.settings.page_layout,
+                                &self.settings.typography,
+                            )
+                        } else {
+                            LayoutView::new(
+                                cx.theme,
+                                self.screen,
+                                &self.settings.page_layout,
+                                &self.settings.typography,
+                            )
+                        };
+                        self.overlay = Overlay::Layout(Box::new(view));
                     }
                     Some(MenuEvent::QuickSettings) => {
                         self.overlay = Overlay::None;

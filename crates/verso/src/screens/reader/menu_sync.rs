@@ -63,9 +63,13 @@ impl Reader {
         if layout == self.settings.page_layout {
             return;
         }
-        let moves_text = layout.moves_text(&self.settings.page_layout);
+        let moves = if self.pdf.is_some() {
+            layout.moves_fixed(&self.settings.page_layout)
+        } else {
+            layout.moves_text(&self.settings.page_layout)
+        };
         self.settings.page_layout = layout;
-        if moves_text {
+        if moves {
             self.changed();
         } else {
             self.save_text_settings();
@@ -177,7 +181,11 @@ impl Reader {
             let mut needs_relayout = false;
             let mut contrast_only = false;
             if saved.page_layout != self.settings.page_layout {
-                needs_relayout |= saved.page_layout.moves_text(&self.settings.page_layout);
+                needs_relayout |= if self.pdf.is_some() {
+                    saved.page_layout.moves_fixed(&self.settings.page_layout)
+                } else {
+                    saved.page_layout.moves_text(&self.settings.page_layout)
+                };
                 self.settings.page_layout = saved.page_layout.clone();
             }
             if saved.typography != self.settings.typography {

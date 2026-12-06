@@ -301,8 +301,7 @@ impl Reader {
                     .duration_since(UNIX_EPOCH)
                     .ok()
                     .and_then(|d| crate::clock::LocalDateTime::at(d.as_secs()));
-                let font_px = self.settings.typography.font_px(t.dpi);
-                let geometry = self.settings.page_layout.geometry(self.screen.w, self.screen.h, t.dpi, font_px);
+                let geometry = self.page_geometry(t.dpi);
                 // Above the bottom bar, or over the bottom margin.
                 let bottom = geometry.bottom_bar.map_or(self.screen.bottom() - t.mm(3.0), |b| b.y - t.mm(1.5));
                 let area = Rect { h: bottom - self.screen.y, ..self.screen };

@@ -247,10 +247,11 @@ pub fn parse_position(p: &Position) -> Option<(usize, usize)> {
 }
 
 /// The area of a `width` × `height` screen pages are drawn in: all of its
-/// width, and between the reader's top and bottom bars and margins.
+/// width, and between any enabled top and bottom bars or progress line
+/// (ignoring reflowable text margins).
 pub fn viewport(width: u32, height: u32, dpi: u32, layout: &PageLayout) -> Rect {
     let (w, h) = (width as i32, height as i32);
-    let g = layout.geometry(w, h, dpi as f32, 0);
+    let g = layout.fixed_geometry(w, h, dpi as f32);
     let (top, bottom) = (g.top.clamp(0, h / 4), g.bottom.clamp(0, h / 4));
     Rect::new(0, top, w, h - top - bottom)
 }

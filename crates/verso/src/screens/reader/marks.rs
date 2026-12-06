@@ -247,10 +247,19 @@ impl Reader {
     pub(super) fn mark_changed(&mut self) {
         self.mark_fast = matches!(self.overlay, Overlay::None);
     }
+    /// Page geometry for the open book: fixed-page geometry for PDFs and
+    /// comics (ignoring reflowable text margins), reflowable geometry otherwise.
+    pub(super) fn page_geometry(&self, dpi: f32) -> crate::page_layout::PageGeometry {
+        if self.pdf.is_some() {
+            self.settings.page_layout.fixed_geometry(self.screen.w, self.screen.h, dpi)
+        } else {
+            let font_px = self.settings.typography.font_px(dpi);
+            self.settings.page_layout.geometry(self.screen.w, self.screen.h, dpi, font_px)
+        }
+    }
     /// Where the bookmark mark hangs, for the current margins.
     pub(super) fn mark_rect(&self, t: &Theme) -> Rect {
-        let font_px = self.settings.typography.font_px(t.dpi);
-        let side = self.settings.page_layout.geometry(self.screen.w, self.screen.h, t.dpi, font_px).side;
+        let side = self.page_geometry(t.dpi).side;
         reader::bookmark_mark(self.screen, side, |mm| t.mm(mm))
     }
     /// The bookmark corner's side in pixels, when the corner tap is on.

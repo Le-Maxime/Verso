@@ -135,8 +135,7 @@ impl Screen for Reader {
             let layout = &self.settings.page_layout;
             if layout.top.on || layout.bottom.on || layout.progress != crate::page_layout::ProgressLine::Off {
                 let started = Instant::now();
-                let font_px = self.settings.typography.font_px(t.dpi);
-                let geometry = layout.geometry(self.screen.w, self.screen.h, t.dpi, font_px);
+                let geometry = self.page_geometry(t.dpi);
                 let data = bar_data(
                     &self.toc,
                     &self.metadata,
@@ -190,13 +189,13 @@ impl Screen for Reader {
         // bars' geometry), or on the bottom edge; with no page there is
         // nothing to fold onto.
         if !self.selection.extending
-            && let Some(bar) = &mut self.search_bar
-            && (!bar.folded() || self.shown.is_some())
+            && self.search_bar.as_ref().is_some_and(|bar| !bar.folded() || self.shown.is_some())
         {
-            let font_px = self.settings.typography.font_px(t.dpi);
-            let geometry = self.settings.page_layout.geometry(self.screen.w, self.screen.h, t.dpi, font_px);
-            bar.place_folded(geometry.bottom_bar);
-            bar.draw(cx, &self.search);
+            let bottom_bar = self.page_geometry(t.dpi).bottom_bar;
+            if let Some(bar) = &mut self.search_bar {
+                bar.place_folded(bottom_bar);
+                bar.draw(cx, &self.search);
+            }
         }
         self.back_rect = Rect::default();
         if self.back_visible() {

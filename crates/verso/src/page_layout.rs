@@ -216,8 +216,14 @@ impl PageLayout {
     /// bar toggles, the progress line's side and its chapter marks do; slot
     /// contents don't.
     pub fn moves_text(&self, other: &PageLayout) -> bool {
-        self.margins != other.margins
-            || self.band(ProgressLine::Top) != other.band(ProgressLine::Top)
+        self.margins != other.margins || self.moves_fixed(other)
+    }
+
+    /// True when going from `other` to this layout moves a fixed page (PDF or
+    /// comic): bar toggles, the progress line's side and its chapter marks do;
+    /// text margins and slot contents don't.
+    pub fn moves_fixed(&self, other: &PageLayout) -> bool {
+        self.band(ProgressLine::Top) != other.band(ProgressLine::Top)
             || self.band(ProgressLine::Bottom) != other.band(ProgressLine::Bottom)
     }
 
@@ -244,9 +250,36 @@ impl PageLayout {
             let column = (font_px as f32 * LANDSCAPE_COLUMN_EM) as i32;
             side = side.max((width - column) / 2);
         }
+        self.build_geometry(width, height, dpi, side, self.margins.top, self.margins.bottom)
+    }
+
+    /// Geometry for fixed-page formats (PDFs and comics): ignores the
+    /// reflowable text margins. A side with no bar and no progress line gets
+    /// `0 mm` so the page reaches the screen edge; a side with a bar or
+    /// progress line gets a small fixed pad (`MIN_MARGIN_MM`) around it.
+    pub fn fixed_geometry(&self, width: i32, height: i32, dpi: f32) -> PageGeometry {
+        let mm = |v: f32| (v * dpi / 25.4).round() as i32;
+        let side = mm(Margins::default().sides as f32);
+        let pad = |which: ProgressLine| {
+            let b = self.band(which);
+            if b.bar || b.line { MIN_MARGIN_MM } else { 0 }
+        };
+        self.build_geometry(width, height, dpi, side, pad(ProgressLine::Top), pad(ProgressLine::Bottom))
+    }
+
+    fn build_geometry(
+        &self,
+        width: i32,
+        height: i32,
+        dpi: f32,
+        side: i32,
+        top_margin_mm: u32,
+        bottom_margin_mm: u32,
+    ) -> PageGeometry {
+        let mm = |v: f32| (v * dpi / 25.4).round() as i32;
         let column = width - 2 * side;
         // From the screen edge: half the margin, the bar, the line's strip,
-        // the other half of the margin, then the text.
+        // the other half of the margin, then the content.
         let (top, bottom) = (self.band(ProgressLine::Top), self.band(ProgressLine::Bottom));
         // A band from `from` to `to` mm away from the edge, if it isn't empty.
         let rect = |from: f32, to: f32, at_bottom: bool| {
@@ -259,12 +292,12 @@ impl PageLayout {
             let bar_end = half + band.bar_mm();
             (rect(half, bar_end, at_bottom), rect(bar_end, bar_end + band.line_mm(), at_bottom))
         };
-        let (top_bar, top_line) = bands(self.margins.top, top, false);
-        let (bottom_bar, bottom_line) = bands(self.margins.bottom, bottom, true);
+        let (top_bar, top_line) = bands(top_margin_mm, top, false);
+        let (bottom_bar, bottom_line) = bands(bottom_margin_mm, bottom, true);
         PageGeometry {
             side,
-            top: mm(self.margins.top as f32 + top.bar_mm() + top.line_mm()),
-            bottom: mm(self.margins.bottom as f32 + bottom.bar_mm() + bottom.line_mm()),
+            top: mm(top_margin_mm as f32 + top.bar_mm() + top.line_mm()),
+            bottom: mm(bottom_margin_mm as f32 + bottom.bar_mm() + bottom.line_mm()),
             top_bar,
             bottom_bar,
             progress_line: top_line.or(bottom_line),
@@ -368,9 +401,32 @@ mod tests {
             let mut margins = base.clone();
             change(&mut margins.margins);
             assert!(margins.moves_text(&base));
+            assert!(!margins.moves_fixed(&base), "fixed pages ignore text margins");
         }
+        assert!(bar.moves_fixed(&base));
+        assert!(line_top.moves_fixed(&base));
         let labels: std::collections::HashSet<_> = BarItem::ALL.iter().map(|i| i.label()).collect();
         assert_eq!(labels.len(), BarItem::ALL.len(), "every item has its own name");
+    }
+
+    #[test]
+    fn fixed_geometry_ignores_text_margins_and_keeps_bar_space() {
+        let mut layout = PageLayout { margins: Margins { sides: 20, top: 20, bottom: 20 }, ..Default::default() };
+        let mm = |v: f32| (v * 300.0 / 25.4).round() as i32;
+        let g = layout.fixed_geometry(1272, 1696, 300.0);
+        assert_eq!(g.top, 0, "top bar and line are off, so fixed pages reach the top edge");
+        assert_eq!(g.top_bar, None);
+        assert_eq!(g.side, mm(3.0), "bars use the default side inset, ignoring text side margin");
+        assert_eq!(g.bottom, mm(6.2), "enabled bottom bar + progress line keep a small fixed pad");
+        let bar = g.bottom_bar.unwrap();
+        assert_eq!((bar.y, bar.bottom()), (1696 - mm(4.0), 1696 - mm(1.0)));
+        // Landscape doesn't squeeze bars into a text column either.
+        assert_eq!(layout.fixed_geometry(1696, 1272, 300.0).side, mm(3.0));
+        // With all bars and the progress line off, both top and bottom are 0.
+        layout.bottom.on = false;
+        layout.progress = ProgressLine::Off;
+        let bare = layout.fixed_geometry(1272, 1696, 300.0);
+        assert_eq!((bare.top, bare.bottom, bare.bottom_bar, bare.progress_line), (0, 0, None, None));
     }
 
     #[test]

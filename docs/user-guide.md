@@ -507,7 +507,8 @@ books reopen instantly.
     edge, so they take little room from the text.
   - **Margins:** Side (default 3 mm), Top (default 2 mm) and Bottom (default
     2 mm), each from 2 to 20 mm. **Reset** brings back the defaults. In
-    landscape, the text column is centred.
+    landscape, the text column is centred. PDFs and comics ignore text margins,
+    leaving space only for enabled bars and the progress line.
 - **Full page refresh** (**Settings → Display → Full page refresh**) sets how
   often the whole screen flashes as you turn pages, which clears ghosting:
   *Every page*, *Every 6*, *Every 12* or *Never* (default). Chapter starts and

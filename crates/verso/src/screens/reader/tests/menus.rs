@@ -372,16 +372,18 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert!(r.layout_at.is_none());
     assert!(commands.try_recv().is_err());
     r.settings_save_pending = false;
-    // On a PDF, external typography saves update stored typography without relayout or Command::Contrast.
+    // On a PDF, external typography and margin-only layout saves update stored settings without relayout.
     r.pdf = Some(PdfView::default());
     r.layout_at = None;
     settings.typography.size_pt = 24.0;
     settings.typography.contrast = 2;
     settings.page_layout = r.settings.page_layout.clone();
+    settings.page_layout.margins.top = 16;
     r.store.save_settings(&settings)?;
     test_cx(&theme, |cx| r.on_background(cx));
     assert_eq!(r.settings.typography.size_pt, 24.0);
     assert_eq!(r.settings.typography.contrast, 2);
+    assert_eq!(r.settings.page_layout.margins.top, 16);
     assert!(r.layout_at.is_none());
     assert!(commands.try_recv().is_err());
     settings.typography.contrast = 3;

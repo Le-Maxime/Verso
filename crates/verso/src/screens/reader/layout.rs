@@ -96,6 +96,9 @@ pub(crate) struct LayoutView {
     /// Distance between text lines on the page, in pixels.
     line_pitch: f32,
     justify: bool,
+    /// True when opened from a PDF or comic: hides the Margins section and
+    /// sketches fixed-page bar geometry.
+    fixed_page: bool,
     /// None when embedded.
     top_bar: Option<TopBar>,
     /// The sketch: the top and bottom of the page, `half` tall each, with
@@ -139,11 +142,21 @@ pub(crate) struct LayoutView {
 impl LayoutView {
     /// The Page layout screen over the whole of `screen`.
     pub fn new(t: &Theme, screen: Rect, layout: &PageLayout, typography: &Typography) -> Self {
+        Self::full_screen(t, screen, layout, typography, false)
+    }
+
+    /// The Page layout screen for a PDF or comic: hides text margins and
+    /// sketches fixed-page bar geometry.
+    pub fn for_fixed_page(t: &Theme, screen: Rect, layout: &PageLayout, typography: &Typography) -> Self {
+        Self::full_screen(t, screen, layout, typography, true)
+    }
+
+    fn full_screen(t: &Theme, screen: Rect, layout: &PageLayout, typography: &Typography, fixed_page: bool) -> Self {
         let mut top_bar = TopBar::new("Page layout", true);
         top_bar.place(screen, t);
         let body_y = top_bar.rect().bottom();
         let frame = Rect::new(screen.x, body_y, screen.w, screen.bottom() - body_y);
-        Self::build(t, screen, frame, Some(top_bar), layout, typography)
+        Self::build(t, screen, frame, Some(top_bar), layout, typography, fixed_page)
     }
 
     /// Shows the battery icon in the top bar (for Settings → Reading → Page layout).
@@ -157,7 +170,7 @@ impl LayoutView {
     /// The editor inside `frame` (already clear of the screen's margins),
     /// with no top bar and only the bar rows: setup's Your page.
     pub fn embedded(t: &Theme, screen: Rect, frame: Rect, layout: &PageLayout, typography: &Typography) -> Self {
-        Self::build(t, screen, frame, None, layout, typography)
+        Self::build(t, screen, frame, None, layout, typography, false)
     }
 
     fn build(
@@ -167,8 +180,10 @@ impl LayoutView {
         top_bar: Option<TopBar>,
         layout: &PageLayout,
         typography: &Typography,
+        fixed_page: bool,
     ) -> Self {
         let full = top_bar.is_some();
+        let show_margins = full && !fixed_page;
         let wide = screen.w > screen.h;
         let pad = t.mm(3.5);
         // Embedded, the frame already keeps clear of the margins and edges.
@@ -194,9 +209,9 @@ impl LayoutView {
         let margins_block_h = margins_hdr_h + margins_hdr_gap + margin_lbl_h + margin_lbl_gap + ctl_h;
 
         let controls_h = if wide {
-            prog_block_h + if full { row_gap + margins_block_h } else { 0 }
+            prog_block_h + if show_margins { row_gap + margins_block_h } else { 0 }
         } else {
-            bars_h + gap_above_prog + prog_block_h + if full { gap_above_margins + margins_block_h } else { 0 }
+            bars_h + gap_above_prog + prog_block_h + if show_margins { gap_above_margins + margins_block_h } else { 0 }
         };
 
         let controls = Rect::new(frame.x + inset, frame.bottom() - edge - controls_h, inner_w, controls_h);
@@ -249,7 +264,7 @@ impl LayoutView {
         let marks_hit_w = t.mm(30.0).min((prog_col.w - t.mm(23.5)).max(t.target));
         let marks_hit = Rect::new(prog_col.right() - marks_hit_w, progress_rect.y - t.target, marks_hit_w, t.target);
 
-        let (margins_hdr, reset_pill, reset_hit, margin_labels, show_unit, margins) = if full {
+        let (margins_hdr, reset_pill, reset_hit, margin_labels, show_unit, margins) = if show_margins {
             let mhdr = Rect::new(controls.x, next_y, controls.w, margins_hdr_h);
             let reset_w = t.mm(14.5);
             let rpill = Rect::new(mhdr.right() - reset_w, mhdr.y, reset_w, mhdr.h);
@@ -286,6 +301,7 @@ impl LayoutView {
             font_px,
             line_pitch: font_px as f32 * 1.2 * spacing,
             justify: typography.alignment != Alignment::Left,
+            fixed_page,
             top_bar,
             sketch,
             half,
@@ -395,6 +411,9 @@ impl LayoutView {
     /// The page's geometry as the sketch shows it: on short screens the blank
     /// space above and below the bars is shortened (see `blank`).
     fn sketch_geometry(&self, dpi: f32) -> PageGeometry {
+        if self.fixed_page {
+            return self.layout.fixed_geometry(self.screen.w, self.screen.h, dpi);
+        }
         let mut g = self.layout.geometry(self.screen.w, self.screen.h, dpi, self.font_px);
         let m = &self.layout.margins;
         // What leaves each half of a margin: outside the bar, and by the text.
@@ -1071,5 +1090,18 @@ mod tests {
         assert_eq!(view.layout.margins.sides, 5);
         view.on_gesture(&Gesture::End(p), &t, &d);
         assert!(view.deadline().is_none());
+    }
+
+    #[test]
+    fn fixed_page_layout_hides_margins_and_sketches_fixed_geometry() {
+        let screen = Rect::new(0, 0, 1272, 1696);
+        let t = Theme::for_dpi(300);
+        let layout = PageLayout { margins: Margins { sides: 18, top: 18, bottom: 18 }, ..Default::default() };
+        let view = LayoutView::for_fixed_page(&t, screen, &layout, &Typography::default());
+        assert!(view.top_bar.is_some());
+        assert!(view.margins_hdr.is_none());
+        assert!(view.margins.is_empty());
+        assert_eq!(view.sketch_geometry(t.dpi).top, 0);
+        assert!(view.sketch.intersect(&view.controls).is_none());
     }
 }
