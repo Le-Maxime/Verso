@@ -103,6 +103,25 @@ fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
     };
     assert_eq!(huge_total.total_label(), None);
     assert_eq!(huge_total.position_label(PageNumbers::Book, 0, 5).as_deref(), Some("1"));
+    // Huge whitespace/control-char labels are bounded to the first 256 bytes
+    // (at a UTF-8 char boundary), and cleaning is idempotent.
+    let huge_ws = format!("{}42", " \t\x01\n".repeat(100_000));
+    let non_ascii_boundary = format!("a{}", "é".repeat(200));
+    let bounded = PageMap {
+        publisher: true,
+        entries: vec![
+            PageMapEntry { label: huge_ws.clone(), page: 0 },
+            PageMapEntry { label: non_ascii_boundary.clone(), page: 1 },
+        ],
+    };
+    assert_eq!(bounded.point_label(PageNumbers::Book, 0), None);
+    assert_eq!(bounded.total_label(), None);
+    assert_eq!(bounded.point_label(PageNumbers::Book, 1).as_deref(), Some("aéééééééééé…"));
+    for sample in ["Page 12", "Page Page 12", "\x00Page 12", "Introduction to Part One", &huge_ws, &non_ascii_boundary]
+    {
+        let once = clean_label(sample);
+        assert_eq!(clean_label(&once), once, "clean_label must be idempotent for {sample:?}");
+    }
 }
 
 #[test]

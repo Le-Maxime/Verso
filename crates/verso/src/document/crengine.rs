@@ -745,10 +745,11 @@ impl Document for CreDocument {
             if page < 0 {
                 continue;
             }
-            let Ok(label) = read_string(|buf, len| unsafe { sys::verso_cre_pagemap_entry(self.raw, i, 0, buf, len) })
+            let Ok(raw) = read_string(|buf, len| unsafe { sys::verso_cre_pagemap_entry(self.raw, i, 0, buf, len) })
             else {
                 continue;
             };
+            let label = super::clean_label(&raw);
             if label.is_empty() {
                 continue;
             }

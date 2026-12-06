@@ -438,17 +438,38 @@ impl PageNumbering<'_> {
 /// Maximum characters kept in a cleaned publisher page label.
 const MAX_PAGE_LABEL_CHARS: usize = 12;
 
+/// Maximum raw UTF-8 bytes inspected when cleaning a publisher page label.
+const MAX_RAW_PAGE_LABEL_BYTES: usize = 256;
+
+fn bound_raw_label(raw: &str) -> &str {
+    if raw.len() <= MAX_RAW_PAGE_LABEL_BYTES {
+        return raw;
+    }
+    let mut end = MAX_RAW_PAGE_LABEL_BYTES;
+    while !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    &raw[..end]
+}
+
 fn strip_label_prefix(raw: &str) -> &str {
-    let s = raw.trim();
-    for prefix in ["page", "p."] {
-        if let Some(head) = s.get(..prefix.len())
-            && head.eq_ignore_ascii_case(prefix)
-            && s[prefix.len()..].chars().next().is_some_and(char::is_whitespace)
-        {
-            return s[prefix.len()..].trim_start();
+    let mut s = bound_raw_label(raw).trim_matches(|c: char| c.is_whitespace() || c.is_control());
+    loop {
+        let mut stripped = false;
+        for prefix in ["page", "p."] {
+            if let Some(head) = s.get(..prefix.len())
+                && head.eq_ignore_ascii_case(prefix)
+                && s[prefix.len()..].chars().next().is_some_and(char::is_whitespace)
+            {
+                s = s[prefix.len()..].trim_start_matches(|c: char| c.is_whitespace() || c.is_control());
+                stripped = true;
+                break;
+            }
+        }
+        if !stripped {
+            return s;
         }
     }
-    s
 }
 
 fn clean_label(raw: &str) -> String {

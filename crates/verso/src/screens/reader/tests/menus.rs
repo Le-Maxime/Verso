@@ -464,6 +464,36 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     test_cx(&theme, |cx| r.on_return(cx));
     let Overlay::Highlights(view) = &r.overlay else { unreachable!() };
     assert_eq!(view.row_subs(), vec![Some("Chapter 1 · p. 8 (book 12)")]);
+    // A relayout's Reply::Opened refreshes an open Highlights list so stale
+    // page numbers switch to "Locating…" while annotations re-resolve.
+    let mut opened_redraw = false;
+    r.receive(
+        Reply::Opened {
+            generation: r.cache.generation,
+            metadata: Metadata::default(),
+            toc: vec![],
+            page_map: r.page_map.clone(),
+            pages: 20,
+            current: 7,
+            part: 0,
+            lost: false,
+            pdf: None,
+        },
+        &mut EventCx {
+            theme: &theme,
+            screen: r.screen,
+            now: Instant::now(),
+            toast: &mut None,
+            forced: &mut vec![],
+            needs_redraw: &mut opened_redraw,
+            swipe: &mut None,
+            battery: None,
+            dark: false,
+        },
+    );
+    assert!(opened_redraw);
+    let Overlay::Highlights(view) = &r.overlay else { unreachable!() };
+    assert_eq!(view.row_subs(), vec![Some("Chapter 1 · Locating…")]);
     // The new refresh interval applies to the next turns.
     let start = Instant::now();
     let modes: Vec<_> =

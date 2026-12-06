@@ -151,6 +151,10 @@ impl Reader {
                 if matches!(self.overlay, Overlay::Contents(_)) {
                     self.open_contents(cx.theme);
                     cx.redraw();
+                } else if let Overlay::Highlights(view) = &mut self.overlay {
+                    let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                    view.refresh_keep(&self.annotations, numbering);
+                    cx.redraw();
                 } else if matches!(self.overlay, Overlay::Menu(_)) {
                     cx.redraw();
                 }
