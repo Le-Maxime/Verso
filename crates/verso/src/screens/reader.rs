@@ -23,7 +23,7 @@ mod screen;
 mod search;
 mod selection;
 use crate::document::{
-    FontFace, Link, Metadata, PageMap, Position, SelectionQuery, TocEntry, Typography,
+    FontFace, Link, Metadata, PageMap, PageNumbering, Position, SelectionQuery, TocEntry, Typography,
     pdf::{self, PdfView},
     thread::{Command, ImageRequest, LAST_PART, LinkRequest, Page, Reply, SelectionRequest, Worker},
 };
@@ -39,7 +39,7 @@ use crate::screens::dictionary::{Languages, Lookup, LookupEvent, SelectionAction
 use crate::screens::downloads::ModuleSheet;
 use crate::screens::footnote::{Footnote, FootnoteEvent};
 use crate::screens::page_view::{PageViewEvent, PageViewSheet};
-use crate::screens::reader_menu::{BookKind, MenuEvent, ReaderMenu};
+use crate::screens::reader_menu::{BookKind, MenuBook, MenuEvent, ReaderMenu};
 use crate::screens::text_sheet::{FirstFont, FontEvent, FontList, MoreFonts, TextEvent, TextSheet};
 use crate::screens::update::UpdateScreen;
 use crate::screens::{Action, EventCx, Screen, TopDrawerBook, TopDrawerBookAction};

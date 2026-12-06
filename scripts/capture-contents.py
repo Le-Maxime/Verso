@@ -7,6 +7,8 @@ Run cargo build first. Outputs go to gitignored screenshots/contents/.
 
     python3 scripts/capture-contents.py
 """
+import shutil
+from pathlib import Path
 import sim
 
 OUT = sim.out_dir('contents', clean=True)
@@ -43,6 +45,17 @@ def main():
         # Part 1's chapters fill the first page: the second page starts with Part 2's.
         sim.run(OUT / f'{device}-unfold.png', [*opened, *s.tap(s.mm(5), row(1))], state('unfold'), library,
                 device=device)
+
+    # Book pages on the publisher page-list fixture (portrait).
+    fixture_dir = OUT / 'page-list-books'
+    fixture_dir.mkdir(parents=True, exist_ok=True)
+    fixture = Path(__file__).resolve().parent.parent / 'crates/verso/tests/fixtures/page-list.epub'
+    shutil.copyfile(fixture, fixture_dir / fixture.name)
+    s = sim.Screen(*sim.DEVICES['pw6'])
+    forward = [step for _ in range(4) for step in s.swipe(s.w * 0.8, s.h / 2, s.w * 0.2, s.h / 2)]
+    opened = [*s.open_book(), *forward, *s.tap(s.w / 2, s.h / 2), *s.menu_button(0)]
+    book_state = sim.state(OUT / 'state' / 'pw6-book-pages', fixture_dir, settings={'page_numbers': 'book'})
+    sim.run(OUT / 'pw6-book-pages.png', opened, book_state, fixture_dir, device='pw6')
 
 
 if __name__ == '__main__':

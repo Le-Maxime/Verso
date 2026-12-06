@@ -1,6 +1,7 @@
 //! The centre-tap menu. Controls use the shared toolkit; the bottom action row
 //! groups navigation (`[ Contents | Notes ]`) and appearance (`[ Aa ⌃ | Layout ]`)
 //! into two Outlined (Round) joined pills.
+use crate::document::PageNumbering;
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextRenderer, TextStyle, Weight};
 use crate::platform::RefreshMode;
@@ -53,6 +54,16 @@ pub enum BookKind {
     Pdf,
     /// As a PDF, without search and Contents: comics have no text or outline.
     Comic,
+}
+
+/// Book state `ReaderMenu::draw` formats for the slider's current page.
+pub struct MenuBook<'a> {
+    pub chapter: &'a str,
+    pub pages: usize,
+    pub percent: Option<u32>,
+    pub pages_ready: bool,
+    pub pages_stale: bool,
+    pub numbering: PageNumbering<'a>,
 }
 
 pub struct ReaderMenu {
@@ -244,9 +255,9 @@ impl ReaderMenu {
     pub fn is_narrow(&self) -> bool {
         self.narrow
     }
-    /// `percent` is the book percentage of the slider's page, once that page
-    /// is on screen (while scrubbing elsewhere, only the page number shows).
-    pub fn draw(&mut self, cx: &mut DrawCx, chapter: &str, pages: usize, percent: Option<u32>, pages_ready: bool) {
+    /// `book.percent` is the book percentage of the slider's page, once that
+    /// page is on screen (while scrubbing elsewhere, only the page label shows).
+    pub fn draw(&mut self, cx: &mut DrawCx, book: &MenuBook<'_>) {
         let t = cx.theme;
         // Same pull-down visual language as TopDrawer: rounded bottom corners,
         // side borders just off-screen, and a centered handle pill.
@@ -272,10 +283,12 @@ impl ReaderMenu {
         cx.canvas.fill_rounded_rect(h, h.h as f32 / 2.0, LINE);
         cx.fill(self.panel, PAPER);
         cx.hline(self.panel.y, 0, self.panel.right(), t.border, INK);
-        let progress = progress_label(self.progress.value as usize, pages, percent);
-        cx.line(chapter, t.body, Rect { w: self.info.w - t.mm(36.0), ..self.info }, HAlign::Left);
+        let progress =
+            progress_label(book.numbering, self.progress.value as usize, book.pages, book.percent, book.pages_stale);
+        let reserve = if progress.is_empty() { 0 } else { cx.text.width(&progress, t.small).ceil() as i32 + t.mm(2.0) };
+        cx.line(book.chapter, t.body, Rect { w: (self.info.w - reserve).max(0), ..self.info }, HAlign::Left);
         cx.line(&progress, t.small.gray(INK2), self.info, HAlign::Right);
-        if pages_ready {
+        if book.pages_ready {
             self.progress.draw(cx);
         } else {
             cx.line("Laying out…", t.small.gray(INK2), self.progress.bounds(), HAlign::Center);
@@ -503,26 +516,45 @@ fn draw_icon_label(
     cx.line_measured(label, style.gray(fg), Rect::new(text_x, rect.y, text_w + 2, rect.h));
 }
 
-/// `"{page} / {pages} · {percent}%"` for the zero-based `page`, or just
-/// `"{page} / {pages}"` while its percentage isn't known.
-fn progress_label(page: usize, pages: usize, percent: Option<u32>) -> String {
-    let pages = pages.max(1);
-    let page = (page + 1).min(pages);
-    match percent {
-        Some(percent) => format!("{page} / {pages} · {percent}%"),
-        None => format!("{page} / {pages}"),
+/// `"{pos} · {percent}%"` for the zero-based `page`, just `"{pos}"` while
+/// its percentage isn't known, just `"{percent}%"` when no page label
+/// applies, or empty while pages are stale.
+fn progress_label(
+    numbering: PageNumbering<'_>,
+    page: usize,
+    pages: usize,
+    percent: Option<u32>,
+    pages_stale: bool,
+) -> String {
+    if pages_stale {
+        return String::new();
+    }
+    match (numbering.position_label(page, pages), percent) {
+        (Some(pos), Some(percent)) => format!("{pos} · {percent}%"),
+        (Some(pos), None) => pos,
+        (None, Some(percent)) => format!("{percent}%"),
+        (None, None) => String::new(),
     }
 }
 
 /// The menu's two panels, for `screens/fit_tests.rs`.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::Parts;
     let m = ReaderMenu::new(t, screen, "A long book title that will not fit the top bar", 10, 100, BookKind::Text);
     let mut buttons = vec![m.prev.rect(), m.progress.bounds(), m.next.rect()];
     buttons.extend(m.button_rects());
     let top = [m.bookmark.rect(), m.search.as_ref().unwrap().rect(), m.light.rect(), m.battery];
-    vec![Parts::new("ReaderMenu top", m.top_panel, top), Parts::new("ReaderMenu", m.panel, buttons)]
+    // A 12-character book-page label plus " · 100%" fits on the info line with
+    // room left for the chapter title.
+    let long_label = "Introductio… · 100%";
+    let needed = text.width(long_label, t.small).ceil() as i32;
+    let progress_room = Rect { w: t.mm(36.0).min(m.info.w / 2), ..m.info };
+    vec![
+        Parts::new("ReaderMenu top", m.top_panel, top),
+        Parts::new("ReaderMenu", m.panel, buttons),
+        Parts::new("ReaderMenu progress", m.panel, []).title(progress_room, needed),
+    ]
 }
 
 #[cfg(test)]
@@ -690,10 +722,34 @@ mod tests {
 
     #[test]
     fn progress_label_shows_page_count_and_the_book_percent_once_known() {
-        assert_eq!(progress_label(111, 438, Some(26)), "112 / 438 · 26%");
-        assert_eq!(progress_label(0, 438, Some(0)), "1 / 438 · 0%");
-        assert_eq!(progress_label(437, 438, Some(100)), "438 / 438 · 100%");
-        assert_eq!(progress_label(0, 0, Some(100)), "1 / 1 · 100%");
-        assert_eq!(progress_label(111, 438, None), "112 / 438");
+        use crate::document::{PageMap, PageMapEntry};
+        use crate::page_layout::PageNumbers;
+        let empty = PageMap::default();
+        let screen = PageNumbering { map: &empty, mode: PageNumbers::Screen };
+        assert_eq!(progress_label(screen, 111, 438, Some(26), false), "112 / 438 · 26%");
+        assert_eq!(progress_label(screen, 0, 438, Some(0), false), "1 / 438 · 0%");
+        assert_eq!(progress_label(screen, 437, 438, Some(100), false), "438 / 438 · 100%");
+        assert_eq!(progress_label(screen, 0, 0, Some(100), false), "100%");
+        assert_eq!(progress_label(screen, 111, 438, None, false), "112 / 438");
+
+        let map = PageMap {
+            publisher: true,
+            entries: vec![
+                PageMapEntry { page: 2, label: "iv".into() },
+                PageMapEntry { page: 7, label: "12".into() },
+                PageMapEntry { page: 7, label: "13".into() },
+                PageMapEntry { page: 20, label: "340".into() },
+            ],
+        };
+        let book = PageNumbering { map: &map, mode: PageNumbers::Book };
+        assert_eq!(progress_label(book, 7, 25, Some(26), false), "12–13 / 340 · 26%");
+        assert_eq!(progress_label(book, 7, 25, None, false), "12–13 / 340");
+        assert_eq!(progress_label(book, 2, 25, Some(5), false), "iv · 5%");
+        // Before the first marker: no book label, so just the percentage (or empty while scrubbing).
+        assert_eq!(progress_label(book, 0, 25, Some(2), false), "2%");
+        assert_eq!(progress_label(book, 0, 25, None, false), "");
+        // While pages are stale, the label is hidden in both modes.
+        assert_eq!(progress_label(book, 7, 25, Some(26), true), "");
+        assert_eq!(progress_label(screen, 111, 438, Some(26), true), "");
     }
 }

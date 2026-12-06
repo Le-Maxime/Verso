@@ -148,13 +148,7 @@ impl Reader {
                 self.target = current.min(self.pages - 1);
                 self.target_part = part;
                 if matches!(self.overlay, Overlay::Contents(_)) {
-                    self.overlay = Overlay::Contents(Box::new(Contents::new(
-                        cx.theme,
-                        self.screen,
-                        &self.toc,
-                        self.target,
-                        self.pages,
-                    )));
+                    self.open_contents(cx.theme);
                     cx.redraw();
                 } else if matches!(self.overlay, Overlay::Menu(_)) {
                     cx.redraw();

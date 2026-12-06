@@ -6,7 +6,7 @@
 //! Each level indents one disclosure slot; top-level rows of a nested table
 //! are SemiBold, and the current entry (or its folded section) is marked.
 
-use crate::document::{Position, TocEntry};
+use crate::document::{PageNumbering, Position, TocEntry};
 use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::ui::gesture::Gesture;
@@ -27,6 +27,8 @@ pub struct Contents {
     list: List,
     pager: Pager,
     entries: Vec<TocEntry>,
+    /// Per entry: formatted page label (`None` before the first book-page marker).
+    labels: Vec<Option<String>>,
     /// Per entry: its parent entry, and whether entries sit under it.
     parent: Vec<Option<usize>>,
     has_children: Vec<bool>,
@@ -36,15 +38,26 @@ pub struct Contents {
     shown: Vec<usize>,
     /// The entry holding the current page.
     current: Option<usize>,
-    /// "p. 12 / 340", or empty while the book is still opening.
+    /// "p. 12 / 340", "p. 12–13 / 340", "p. iv", or empty while opening,
+    /// before the first marker, or while pages are stale.
     position: String,
+    /// True while the book hasn't finished opening (`pages == 0`).
+    loading: bool,
     /// Bumped by each fold or unfold, so the reader sees a visual change.
     folds: usize,
 }
 impl Contents {
     /// `current` is the reader's page and `pages` the book's count (0 while
     /// it is still opening, when an empty table shows "Loading contents…").
-    pub fn new(t: &Theme, screen: Rect, toc: &[TocEntry], current: usize, pages: usize) -> Self {
+    pub fn new(
+        t: &Theme,
+        screen: Rect,
+        toc: &[TocEntry],
+        numbering: PageNumbering<'_>,
+        current: usize,
+        pages: usize,
+        pages_stale: bool,
+    ) -> Self {
         let mut top = TopBar::new("Contents", true);
         top.place(screen, t);
         let mut pager = Pager::new(1);
@@ -77,17 +90,21 @@ impl Contents {
             level = (only + 1..toc.len()).filter(|&i| parent[i] == Some(only)).collect();
         }
 
+        let labels = toc.iter().map(|e| numbering.point_label(e.page)).collect();
+        let position = format_position(numbering, current, pages, pages_stale);
         let mut contents = Self {
             top,
             list,
             pager,
             entries: toc.to_vec(),
+            labels,
             parent,
             has_children,
             open,
             shown: Vec::new(),
             current: current_entry,
-            position: if pages > 0 { format!("p. {} / {}", current.min(pages - 1) + 1, pages) } else { String::new() },
+            position,
+            loading: pages == 0,
             folds: 0,
         };
         contents.rebuild();
@@ -95,6 +112,25 @@ impl Contents {
         contents.list.page = contents.list.paging().clamp(marked.unwrap_or(0) / per);
         contents.pager.set(contents.list.page, contents.list.paging().pages());
         contents
+    }
+
+    /// Rebuilds the entry labels and position label for updated page-number
+    /// settings, keeping the current fold state and list page.
+    pub fn refresh_labels(&mut self, numbering: PageNumbering<'_>, current: usize, pages: usize, pages_stale: bool) {
+        self.labels = self.entries.iter().map(|e| numbering.point_label(e.page)).collect();
+        self.position = format_position(numbering, current, pages, pages_stale);
+        self.loading = pages == 0;
+        self.rebuild();
+    }
+
+    #[cfg(test)]
+    pub fn position(&self) -> &str {
+        &self.position
+    }
+
+    #[cfg(test)]
+    pub fn row_values(&self) -> Vec<Option<&str>> {
+        self.list.rows.iter().map(|r| r.value.as_deref()).collect()
     }
 
     /// The entry the mark goes on: the current one, or the folded section
@@ -135,7 +171,10 @@ impl Contents {
                 let e = &self.entries[i];
                 let depth = self.depth(i);
                 let indent = depth.min(MAX_INDENT_DEPTH) as i32 * step;
-                let mut row = Row::new(e.title.clone()).value((e.page + 1).to_string());
+                let mut row = Row::new(e.title.clone());
+                if let Some(label) = &self.labels[i] {
+                    row = row.value(label.clone());
+                }
                 row = if self.has_children[i] {
                     row.disclosure(self.open[i]).indent(indent)
                 } else {
@@ -167,7 +206,7 @@ impl Contents {
         cx.line(&self.position, t.small.gray(INK2), Rect::new(pad, bar.y, bar.x - pad, bar.h), HAlign::Left);
         if self.entries.is_empty() {
             cx.line(
-                if self.position.is_empty() { "Loading contents…" } else { "This book has no table of contents" },
+                if self.loading { "Loading contents…" } else { "This book has no table of contents" },
                 t.body,
                 Rect::new(t.margin, t.top_bar, cx.canvas.width() as i32 - 2 * t.margin, t.row),
                 HAlign::Left,
@@ -211,6 +250,15 @@ impl Contents {
     }
 }
 
+/// Formats the current position ("p. 12 / 340", "p. 12–13 / 340", "p. iv"),
+/// or empty when pages are stale or no label applies.
+fn format_position(numbering: PageNumbering<'_>, current: usize, pages: usize, pages_stale: bool) -> String {
+    if pages_stale {
+        return String::new();
+    }
+    numbering.position_label(current, pages).map_or_else(String::new, |label| format!("p. {label}"))
+}
+
 /// Each entry's parent (the nearest earlier entry with a lower level) and
 /// whether any entry has it as parent. Levels may skip (1 → 3).
 fn tree(toc: &[TocEntry]) -> (Vec<Option<usize>>, Vec<bool>) {
@@ -233,7 +281,9 @@ fn tree(toc: &[TocEntry]) -> (Vec<Option<usize>>, Vec<bool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::{PageMap, PageMapEntry};
     use crate::geom::Point;
+    use crate::page_layout::PageNumbers;
 
     fn entry(title: &str, level: usize, page: usize) -> TocEntry {
         TocEntry { title: title.into(), level, page, position: Position(title.into()) }
@@ -260,7 +310,9 @@ mod tests {
                 toc.push(entry(&format!("Part {p} ch {c}"), 4, p * 10 + c * 3 + 1));
             }
         }
-        let mut c = Contents::new(&theme, screen, &toc, 54, 200);
+        let empty = PageMap::default();
+        let screen_num = PageNumbering { map: &empty, mode: PageNumbers::Screen };
+        let mut c = Contents::new(&theme, screen, &toc, screen_num, 54, 200, false);
         assert_eq!(c.position, "p. 55 / 200");
         // The root opens by itself, and only the current part shows its chapters.
         let mut expected = vec!["Book".to_string()];
@@ -298,7 +350,45 @@ mod tests {
         assert!(matches!(jump, Some(ContentsEvent::Position(Position(p))) if p == "Part 6"));
 
         // A table that fits on two pages opens unfolded.
-        let c = Contents::new(&theme, screen, &toc[..5], 0, 200);
+        let c = Contents::new(&theme, screen, &toc[..5], screen_num, 0, 200, false);
         assert_eq!(c.shown.len(), 5);
+
+        // Book pages: entries use the first label on their screen page (blank before
+        // the first marker); the header uses the bar's range + total form, and is
+        // hidden while pages are stale while rows keep their labels.
+        let map = PageMap {
+            publisher: true,
+            entries: vec![
+                PageMapEntry { page: 2, label: "iv".into() },
+                PageMapEntry { page: 7, label: "12".into() },
+                PageMapEntry { page: 7, label: "13".into() },
+                PageMapEntry { page: 20, label: "340".into() },
+            ],
+        };
+        let short_toc = vec![entry("Cover", 1, 0), entry("Preface", 1, 2), entry("Chapter 1", 1, 7)];
+        let book_num = PageNumbering { map: &map, mode: PageNumbers::Book };
+        let c = Contents::new(&theme, screen, &short_toc, book_num, 7, 25, false);
+        assert_eq!(c.position(), "p. 12–13 / 340");
+        assert_eq!(c.row_values(), vec![None, Some("iv"), Some("12")]);
+        let front = Contents::new(&theme, screen, &short_toc, book_num, 0, 25, false);
+        assert_eq!(front.position(), "");
+        assert!(!front.loading);
+        let roman = Contents::new(&theme, screen, &short_toc, book_num, 2, 25, false);
+        assert_eq!(roman.position(), "p. iv");
+        // While pages are stale, the header is hidden in both modes; rows keep theirs.
+        let stale_book = Contents::new(&theme, screen, &short_toc, book_num, 7, 25, true);
+        assert_eq!(stale_book.position(), "");
+        assert_eq!(stale_book.row_values(), vec![None, Some("iv"), Some("12")]);
+        let stale_screen = Contents::new(
+            &theme,
+            screen,
+            &short_toc,
+            PageNumbering { map: &map, mode: PageNumbers::Screen },
+            7,
+            25,
+            true,
+        );
+        assert_eq!(stale_screen.position(), "");
+        assert_eq!(stale_screen.row_values(), vec![Some("1"), Some("3"), Some("8")]);
     }
 }

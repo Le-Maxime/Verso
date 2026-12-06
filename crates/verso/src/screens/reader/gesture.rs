@@ -361,15 +361,7 @@ impl Reader {
                         };
                     }
                     Some(MenuEvent::Close) => self.overlay = Overlay::None,
-                    Some(MenuEvent::Contents) => {
-                        self.overlay = Overlay::Contents(Box::new(Contents::new(
-                            cx.theme,
-                            self.screen,
-                            &self.toc,
-                            self.target,
-                            self.pages,
-                        )))
-                    }
+                    Some(MenuEvent::Contents) => self.open_contents(cx.theme),
                     Some(MenuEvent::Search) => self.open_search(None, cx),
                     Some(MenuEvent::Bookmark) => self.toggle_bookmark(false, true, cx),
                     Some(MenuEvent::Notes) => self.open_highlights(None, cx),

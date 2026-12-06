@@ -220,7 +220,18 @@ impl Screen for Reader {
                 let laid_out = !self.laying_out && self.layout_at.is_none();
                 let on = self.shown.as_ref().is_some_and(|p| self.annotations.bookmarked(p.number));
                 menu.set_bookmark(on, laid_out && !self.annotations.checking());
-                menu.draw(cx, title, self.pages, percent, laid_out);
+                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                menu.draw(
+                    cx,
+                    &MenuBook {
+                        chapter: title,
+                        pages: self.pages,
+                        percent,
+                        pages_ready: laid_out,
+                        pages_stale: self.bars.pages_stale,
+                        numbering,
+                    },
+                );
             }
             Overlay::Text(sheet) => sheet.draw(cx, &self.settings.typography),
             Overlay::PageView(sheet) => sheet.draw(cx),

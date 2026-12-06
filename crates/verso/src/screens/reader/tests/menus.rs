@@ -134,7 +134,8 @@ fn page_buttons_turn_pages_in_plain_reading_and_page_open_lists() {
     let toc: Vec<_> = (0..100)
         .map(|i| TocEntry { title: format!("Chapter {i}"), level: 1, page: i / 5, position: Position(format!("{i}")) })
         .collect();
-    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &toc, 0, r.pages)));
+    let numbering = r.page_numbering();
+    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &toc, numbering, 0, r.pages, false)));
     let contents_page = |r: &Reader| match &r.overlay {
         Overlay::Contents(contents) => contents.visual_state().1.0,
         _ => panic!("Contents closed"),
@@ -393,10 +394,29 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert!(r.layout_at.is_none());
     assert!(commands.try_recv().is_err());
     r.pdf = None;
-    // Returning from Settings syncs newly saved typography and page_layout immediately and redraws.
+    // Returning from Settings syncs newly saved typography, page_layout and page_numbers
+    // immediately, rebuilds an open Contents overlay, and redraws.
     r.layout_at = None;
+    r.pages = 25;
+    r.target = 7;
+    r.toc = vec![
+        TocEntry { title: "Cover".into(), level: 1, page: 0, position: Position("cover".into()) },
+        TocEntry { title: "Chapter 1".into(), level: 1, page: 7, position: Position("ch1".into()) },
+    ];
+    r.page_map = PageMap {
+        publisher: true,
+        entries: vec![
+            crate::document::PageMapEntry { page: 7, label: "12".into() },
+            crate::document::PageMapEntry { page: 20, label: "340".into() },
+        ],
+    };
+    r.open_contents(&theme);
+    let Overlay::Contents(contents) = &r.overlay else { unreachable!() };
+    assert_eq!(contents.position(), "p. 8 / 25");
+    assert_eq!(contents.row_values(), vec![Some("1"), Some("8")]);
     settings.typography.size_pt = 18.0;
     settings.page_layout.bottom.on = true;
+    settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
     r.store.save_settings(&settings)?;
     let mut needs_redraw = false;
     r.on_return(&mut EventCx {
@@ -413,6 +433,10 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert!(needs_redraw);
     assert_eq!(r.settings.typography.size_pt, 18.0);
     assert!(r.settings.page_layout.bottom.on);
+    assert_eq!(r.settings.page_numbers(), crate::page_layout::PageNumbers::Book);
+    let Overlay::Contents(contents) = &r.overlay else { unreachable!() };
+    assert_eq!(contents.position(), "p. 12 / 340");
+    assert_eq!(contents.row_values(), vec![None, Some("12")]);
     assert!(r.layout_at.is_some());
     // The new refresh interval applies to the next turns.
     let start = Instant::now();

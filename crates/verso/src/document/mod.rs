@@ -393,7 +393,6 @@ impl PageMap {
     /// label): 1-based screen page in `Screen` mode or with an empty map;
     /// the first cleaned book-page label on `screen_page` in `Book` mode
     /// (`None` before the first marker).
-    #[allow(dead_code)] // Used in Phases 2–3 (Contents, highlights, search, return labels).
     pub fn point_label(&self, mode: PageNumbers, screen_page: usize) -> Option<String> {
         if mode == PageNumbers::Screen || self.is_empty() {
             return Some((screen_page + 1).to_string());
@@ -407,7 +406,6 @@ impl PageMap {
     /// `"N / total"` in `Screen` mode or with an empty map; `format_bar`
     /// (`"12–13 / 340"` or `"iv"`, `None` before the first marker) in `Book`
     /// mode. Returns `None` while `screen_pages == 0`.
-    #[allow(dead_code)] // Used in Phase 2 (Contents header, Reader Menu).
     pub fn position_label(&self, mode: PageNumbers, screen_page: usize, screen_pages: usize) -> Option<String> {
         if screen_pages == 0 {
             return None;
@@ -417,6 +415,23 @@ impl PageMap {
             return Some(format!("{} / {screen_pages}", page + 1));
         }
         self.format_bar(page)
+    }
+}
+
+/// Page-number inputs shared by UI that formats page labels.
+#[derive(Clone, Copy)]
+pub struct PageNumbering<'a> {
+    pub map: &'a PageMap,
+    pub mode: PageNumbers,
+}
+
+impl PageNumbering<'_> {
+    pub fn point_label(self, screen_page: usize) -> Option<String> {
+        self.map.point_label(self.mode, screen_page)
+    }
+
+    pub fn position_label(self, screen_page: usize, screen_pages: usize) -> Option<String> {
+        self.map.position_label(self.mode, screen_page, screen_pages)
     }
 }
 
