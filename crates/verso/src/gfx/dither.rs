@@ -39,9 +39,9 @@ const fn table() -> [[u8; 256]; 64] {
 }
 
 /// The gray for `v` at a cell with `threshold` (1..=64): its step below,
-/// or the one above when `v`'s remainder reaches the threshold. Unlike
-/// crengine's `(v * 961) / 255`, `v * 64 / 17` leaves panel grays exact
-/// (crengine lifts one pixel in 64 of a flat `0x88` a step).
+/// or the one above when `v`'s remainder reaches the threshold. `v * 64 / 17`
+/// leaves panel grays exact (crengine's `v * 961 / 255` lifted one pixel in
+/// 64 of a flat `0x88` a step; `CRENGINE_FIXES` gives it this formula).
 const fn quantize(v: u32, threshold: u32) -> u8 {
     let t = v * 64 / 17;
     let (level, rest) = (t >> 6, t & 63);
