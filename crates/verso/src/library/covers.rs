@@ -272,6 +272,20 @@ pub fn fill_size(iw: u32, ih: u32, w: u32, h: u32) -> (u32, u32) {
     let (sw, sh) = if w * ih >= h * iw { (w, (ih * w).div_ceil(iw)) } else { ((iw * h).div_ceil(ih), h) };
     (sw as u32, sh as u32)
 }
+/// The centred source size inside `iw × ih` that covers a `w × h` box's aspect
+/// ratio, so filling an extreme strip crops before scaling instead of
+/// allocating a huge intermediate buffer.
+fn fill_crop(iw: u32, ih: u32, w: u32, h: u32) -> (u32, u32) {
+    let (iw, ih) = (iw.max(1) as u64, ih.max(1) as u64);
+    let (w, h) = (w.max(1) as u64, h.max(1) as u64);
+    if iw * h > w * ih {
+        ((ih * w).div_ceil(h).clamp(1, iw) as u32, ih as u32)
+    } else if iw * h < w * ih {
+        (iw as u32, (iw * h).div_ceil(w).clamp(1, ih) as u32)
+    } else {
+        (iw as u32, ih as u32)
+    }
+}
 /// A thumbnail scaled until it covers a `w × h` slot, cropped centred across
 /// and from the top down, where titles usually sit. Cover-shaped slots lose at
 /// most a rounding pixel. Made on the library thread, so it uses the
@@ -527,8 +541,9 @@ pub fn remove(store: &Store, key: &str, sizes: &[(u32, u32)]) {
 const COVER_SIDE: u32 = 6144;
 const COVER_PIXELS: u64 = 16 * 1024 * 1024;
 /// A PNG, JPEG, WebP or GIF (its first frame) cover, framed by `frame` (Fill
-/// scales it to cover the box and leaves the crop to the caller) and turned
-/// upright by its EXIF orientation (phone photos are stored sideways).
+/// crops the source to the box's aspect ratio before scaling, leaving any
+/// rounding overflow to the caller) and turned upright by its EXIF orientation
+/// (phone photos are stored sideways).
 fn raster(bytes: &[u8], width: u32, height: u32, frame: Frame) -> Result<RgbaImage> {
     use image::ImageFormat::{Gif, Jpeg, Png, WebP};
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
@@ -552,8 +567,12 @@ fn raster(bytes: &[u8], width: u32, height: u32, frame: Frame) -> Result<RgbaIma
         Frame::Fit => image.thumbnail(tw, th),
         Frame::Stretch => image.thumbnail_exact(tw, th),
         Frame::Fill => {
-            let (fw, fh) = fill_size(w, h, tw, th);
-            image.thumbnail_exact(fw, fh)
+            let (iw, ih) = (image.width(), image.height());
+            let (cw, ch) = fill_crop(iw, ih, tw, th);
+            let cropped =
+                if (cw, ch) != (iw, ih) { image.crop_imm((iw - cw) / 2, (ih - ch) / 2, cw, ch) } else { image };
+            let (fw, fh) = fill_size(cw, ch, tw, th);
+            cropped.thumbnail_exact(fw, fh)
         }
     };
     image.apply_orientation(orientation);
@@ -1254,6 +1273,10 @@ mod tests {
         assert_eq!(fill_size(WIDTH, HEIGHT, 243, 365), (244, 365), "a rounding pixel is cropped");
         assert_eq!(fill_size(WIDTH, HEIGHT, 240, 300), (240, 360), "wide slots crop the bottom");
         assert_eq!(fill_size(WIDTH, HEIGHT, 120, 300), (200, 300), "tall slots crop the sides");
+        assert_eq!(fill_crop(6144, 100, 1264, 1680), (76, 100));
+        assert_eq!(fill_size(76, 100, 1264, 1680), (1277, 1680));
+        assert_eq!(fill_crop(100, 6144, 1264, 1680), (100, 133));
+        assert_eq!(fill_size(100, 133, 1264, 1680), (1264, 1682));
         let CoverImage::Gray(wide) = tile(&cover, 240, 300) else { panic!("expected gray tile") };
         assert_eq!(wide.dimensions(), (240, 300));
         assert_eq!((wide.get_pixel(0, 0)[0], wide.get_pixel(0, 299)[0]), (0xff, 0));
@@ -1340,6 +1363,12 @@ mod tests {
         let filled = sleep(&rich, true);
         assert_eq!(filled.dimensions(), (600, 800));
         assert!(filled.pixels().all(|p| p[0].abs_diff(32) <= 1), "a filled 2:3 cover leaves no bars");
+        // An extreme wide strip crops to the centred band before scaling.
+        let strip = GrayImage::from_fn(4000, 40, |x, _| image::Luma([if (1980..2020).contains(&x) { 120 } else { 0 }]));
+        image::DynamicImage::ImageLuma8(strip).save(root.join("markdown-cover.png"))?;
+        let filled_strip = sleep(&rich, true);
+        assert_eq!(filled_strip.dimensions(), (600, 800));
+        assert!(filled_strip.pixels().all(|p| p[0].abs_diff(120) <= 1), "filled strip keeps only the centred band");
 
         let svg_book = find("svg.md");
         let Cover::Ready(k_svg) = listed_generate(&svg_book, &store, &[])? else { panic!("svg.md cover missing") };

@@ -203,7 +203,12 @@ impl Background {
         log::debug!("scan completed with {} metadata reads", scan.metadata_reads);
         errors.extend(scan.errors);
         self.missing = scan.missing;
-        if checkpointed || self.index != scan.index || std::mem::take(&mut self.roots_changed) {
+        let roots_changed = std::mem::take(&mut self.roots_changed);
+        if checkpointed
+            || self.index != scan.index
+            || roots_changed
+            || self.store.home_summary().is_none_or(|s| s.library_counts_stale(&self.roots, self.text_files))
+        {
             if checkpointed || self.index != scan.index {
                 let stale = stale_cover_keys(&self.index, &scan.index, self.store.color_mode(), self.stretch_covers);
                 self.index = scan.index;

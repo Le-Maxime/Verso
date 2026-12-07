@@ -348,6 +348,16 @@ fn unchanged_covers_skip_decoding_and_visible_failures_repair_once() -> Result<(
     assert!(!rebuilt.library_counts_stale(std::slice::from_ref(&books), store.settings().text_files()));
     assert_eq!(store.home_summary(), Some(rebuilt));
     drop(worker);
+    // Changing roots across a restart without changing the book list still
+    // rebuilds Home so library_scope and library_root_count stay current.
+    let roots = vec![books.clone(), root.join("missing")];
+    let worker = Worker::new(store.clone(), roots.clone(), Waker::new(|| {}));
+    finished(&worker);
+    let (rebuilt, _) = worker.take_home().expect("stale library_scope across restart is rebuilt");
+    assert!(!rebuilt.library_counts_stale(&roots, store.settings().text_files()));
+    assert_eq!(rebuilt.library_scope.as_ref().map(|s| &s.roots), Some(&roots));
+    assert_eq!(store.home_summary(), Some(rebuilt));
+    drop(worker);
     // A corrupt, current cache file is reused by the unchanged pass without
     // decoding. The pass writes no library file and hands over the saved
     // index only marked unchanged, with its hierarchy, so browsing needn't
@@ -359,7 +369,6 @@ fn unchanged_covers_skip_decoding_and_visible_failures_repair_once() -> Result<(
     let written = std::fs::metadata(&library_file)?.modified()?;
     let home_file = root.join("state/home.json");
     let home_written = std::fs::metadata(&home_file)?.modified()?;
-    let roots = vec![books.clone(), root.join("missing")];
     let worker = Worker::new(store.clone(), roots.clone(), Waker::new(|| {}));
     let (content, status) = finished(&worker);
     let content = content.expect("the first pass hands over the saved index");
