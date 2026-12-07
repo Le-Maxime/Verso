@@ -27,6 +27,11 @@ pub(super) fn bookmark_checks(engine: &CreEngine, layout: &Layout, book: &std::p
     assert_eq!(doc.annotation_finish(2), vec![0, 1], "the page start comes first");
     assert_eq!(marked(&mut doc, 5), vec![1], "only highlights are painted");
     assert!(marked(&mut doc, 4).is_empty());
+    // A page past the end lists the page shown, wherever it is now.
+    assert_eq!(marked(&mut doc, 100_000), vec![1]);
+    doc.go_to_page(4);
+    assert!(marked(&mut doc, 100_000).is_empty(), "not page 5's kept range");
+    doc.go_to_page(5);
     // Edited text, a reversed range, a missing start and a half-empty
     // bookmark all fail.
     assert!(!doc.bookmark_check(&opening.range, "Some other opening words").unwrap());

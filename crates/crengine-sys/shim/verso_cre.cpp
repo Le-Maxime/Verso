@@ -156,15 +156,17 @@ static ldomXPointer page_bookmark(VersoCreDoc *doc) {
     return bm;
 }
 
-// getPageDocumentRange(page) (-1: the page shown), kept for the last page
-// asked while its layout stays. The range is shared: callers only read it.
+// getPageDocumentRange(page) (-1 or past the end: the page shown), kept for
+// the last page asked while its layout stays. The range is shared: callers
+// only read it.
 static LVRef<ldomXRange> page_range(VersoCreDoc *doc, int page) {
     LVDocView *v = doc->view;
     if (!v->IsRendered()) {
         forget_page(doc);
         v->checkRender(); // as getPageDocumentRange would, before the key is read
     }
-    if (page < 0) page = v->getCurPage(true);
+    // Keyed on the page it is, so a later page turn doesn't reuse it.
+    if (page < 0 || page >= v->getPageCount(true)) page = v->getCurPage(true);
     lUInt32 hash, partial;
     layout_key(v, hash, partial);
     if (page == doc->range_page && hash == doc->range_hash && partial == doc->range_partial)
