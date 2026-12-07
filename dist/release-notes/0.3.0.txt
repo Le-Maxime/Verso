@@ -1,0 +1,28 @@
+Verso 0.3.0 Beta, with progress sync, publisher page numbers and new cover and margin options.
+
+## New
+- Progress sync keeps your place the same across devices through a KOReader
+  sync server. Set it up in Settings → Reading → Progress sync, then use Sync
+  now there or the new Sync tile in the Top Drawer. Verso can check when a
+  book opens or the Kindle wakes, and send while you read.
+- Wi-Fi transfer can now paste your progress sync login.
+- Settings → Reading → Page numbers lets you show the publisher's page
+  numbers, when the book has them, instead of Verso's own pages in the Reader
+  Menu, Contents, Search, your notes and the Back pill.
+- Book margins, on the Format tab of the Text sheet, can be turned off to
+  ignore a book's own page margins and keep only the ones set in Layout.
+- Settings → Library → Covers has a new Stretch covers to fill option that
+  fills the cover frame instead of leaving white bars. Folder previews and
+  Series numbers on covers moved there too.
+- Settings → Display → Sleep screen has a new Fill the screen with the cover
+  option.
+- Pictures in books are now dithered to the screen's 16 grays, and library
+  covers are dithered once when they are cached.
+- The daily reading goal can be set up to 8 hours.
+- Slow loads and scans now show animated dots, and the Home Library card
+  keeps showing Scanning… after a restart until a changed folder finishes
+  scanning.
+
+## Fixed
+- Dark pages now swipe correctly when the Kindle's night mode is on.
+- PDFs and comics no longer apply the reflowable text margins.
