@@ -387,8 +387,11 @@ impl Swipe {
         self.next = swipe;
     }
     /// Plans one `present` of `updates` at `now`, spending the request.
-    /// Only the full-screen `Page` update of a light frame swipes: an
-    /// animated refresh drops the eclipse waveforms dark frames need. A turn
+    /// Only the full-screen `Page` update swipes, of a light frame or a dark
+    /// one under engaged driver night mode (`dark` is the frame's rendering).
+    /// A software-flipped dark frame would get light waveforms. Under driver
+    /// night mode the display sends the swipe as KOReader does (GLKW16, full);
+    /// the PW6 doesn't animate it, other models may. A turn
     /// while the last swipe still plays doesn't swipe: the panel plays swipes
     /// one after another, so rapid turns would fall behind, and a flash
     /// queued behind them would block `present` until they finish.
@@ -396,12 +399,15 @@ impl Swipe {
         &mut self,
         updates: &[Update],
         bounds: Rect,
-        dark: bool,
+        dark: Option<DarkRendering>,
         orientation: Orientation,
         now: Instant,
     ) -> Option<SwipePlan> {
         let turn = self.next.take()?;
-        if self.off || dark || self.last.is_some_and(|t| now.saturating_duration_since(t) < SWIPE_ON_SCREEN) {
+        if self.off
+            || dark.is_some_and(|r| r != DarkRendering::DriverNight)
+            || self.last.is_some_and(|t| now.saturating_duration_since(t) < SWIPE_ON_SCREEN)
+        {
             return None;
         }
         let update =
@@ -450,10 +456,10 @@ mod tests {
     }
 
     /// One `present` only, only its full-screen `Page` update of a light
-    /// frame, the direction set only when it changes, not while the last
+    /// frame or one under driver night mode, the direction set only when it changes, not while the last
     /// swipe still plays, and never again after the panel refused one.
     #[test]
-    fn a_swipe_plays_once_on_the_full_screen_page_update_of_a_light_frame() {
+    fn a_swipe_plays_once_on_the_full_screen_page_update_of_a_light_or_night_frame() {
         // Each plan a while after the last, so no swipe is still playing.
         let start = Instant::now();
         let mut at = 0;
@@ -466,40 +472,43 @@ mod tests {
         let bar = Update { rect: Rect::new(0, 760, 600, 40), mode: RefreshMode::Ui };
         let (portrait, forward) = (Orientation::Portrait, Some(TurnDirection::Forward));
         let mut swipe = Swipe::default();
-        assert_eq!(swipe.plan(&[page], screen, false, portrait, later()), None, "not asked");
+        assert_eq!(swipe.plan(&[page], screen, None, portrait, later()), None, "not asked");
         swipe.request(forward);
-        let plan = swipe.plan(&[bar, page], screen, false, portrait, later());
+        let plan = swipe.plan(&[bar, page], screen, None, portrait, later());
         assert_eq!(plan, Some(SwipePlan { update: 1, dir: SwipeDir::Left, set_first: true }));
         swipe.set(SwipeDir::Left);
-        assert_eq!(swipe.plan(&[page], screen, false, portrait, later()), None, "spent by the present that asked");
+        assert_eq!(swipe.plan(&[page], screen, None, portrait, later()), None, "spent by the present that asked");
         swipe.request(forward);
         assert_eq!(
-            swipe.plan(&[page], screen, false, portrait, later()).map(|p| p.set_first),
+            swipe.plan(&[page], screen, None, portrait, later()).map(|p| p.set_first),
             Some(false),
             "already set"
         );
         let half = Update { rect: Rect::new(0, 0, 600, 400), ..page };
         for (updates, dark) in [
-            (vec![Update { mode: RefreshMode::Full, ..page }], false),
-            (vec![Update { mode: RefreshMode::Clean, ..page }], false),
-            (vec![half, bar], false),
-            (vec![page], true),
+            (vec![Update { mode: RefreshMode::Full, ..page }], None),
+            (vec![Update { mode: RefreshMode::Clean, ..page }], None),
+            (vec![half, bar], None),
+            (vec![page], Some(Eclipse)),
+            (vec![page], Some(Light)),
         ] {
             swipe.request(forward);
-            assert_eq!(swipe.plan(&updates, screen, dark, portrait, later()), None, "{updates:?} dark={dark}");
-            assert_eq!(swipe.plan(&[page], screen, false, portrait, later()), None, "not carried to the next present");
+            assert_eq!(swipe.plan(&updates, screen, dark, portrait, later()), None, "{updates:?} dark={dark:?}");
+            assert_eq!(swipe.plan(&[page], screen, None, portrait, later()), None, "not carried to the next present");
         }
+        swipe.request(forward);
+        assert!(swipe.plan(&[page], screen, Some(DriverNight), portrait, later()).is_some(), "driver night mode");
         // A turn while the last swipe plays doesn't swipe.
         swipe.request(forward);
         let now = later();
-        assert!(swipe.plan(&[page], screen, false, portrait, now).is_some());
+        assert!(swipe.plan(&[page], screen, None, portrait, now).is_some());
         swipe.played(now);
         swipe.request(forward);
         let rapid = now + SWIPE_ON_SCREEN - Duration::from_millis(1);
-        assert_eq!(swipe.plan(&[page], screen, false, portrait, rapid), None, "rapid turn");
+        assert_eq!(swipe.plan(&[page], screen, None, portrait, rapid), None, "rapid turn");
         swipe.failed();
         swipe.request(forward);
-        assert_eq!(swipe.plan(&[page], screen, false, portrait, later()), None, "off for the session");
+        assert_eq!(swipe.plan(&[page], screen, None, portrait, later()), None, "off for the session");
     }
 
     const ALL_MODES: [RefreshMode; 5] =

@@ -54,7 +54,11 @@ behaviour on other models is **(to verify)**.
   rotation), `hasEclipseWfm = 1`, `canHWInvert = 1`.
 - **MTK can animate a refresh in hardware:** FBInk `is_animated` with
   `fbink_mtk_set_swipe_data` (up to 60 steps; Amazon's reader uses 12). See
-  `third_party/FBInk/fbink.h`.
+  `third_party/FBInk/fbink.h`. FBInk forces AUTO + partial on animated
+  refreshes, so in driver night mode Verso sends the swipe itself as KOReader
+  does (GLKW16, full, `MTK_EPDC_FLAG_ENABLE_SWIPE`). The PW6 accepts both
+  but never animates them **(measured)**; another model animates the GLKW16
+  one **(reports)**.
 - **Upright `rotate` differs by model (reports):** 0 on Oasis 3, Colorsoft, PW6;
   3 on PW4, PW5, Basic 3, Basic 5. Amazon's UI on the Oasis turns it when held
   upside down (seen at launch too), so on the Oasis 3 Verso sets 0 at launch and

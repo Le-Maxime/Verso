@@ -344,6 +344,13 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   extension (1.6.0 or later), and map them to *Next page* and *Previous page*
   on its **Auto** tab. Mappings on its **Kindle** tab either don't reach Verso
   or follow your tap zones.
+- **Page turn animation** (**Settings → Display**, off by default): when on,
+  a page swipes in from the side as it turns. The setting is only on Kindles
+  with a MediaTek chip: Paperwhite 5 and 6, Colorsoft, Basic 4 and 5, and the
+  Scribes. Page turns that flash, such as chapter starts, pages with pictures
+  and the periodic full refresh, don't animate. In dark mode, some Kindles play
+  the animation and others, such as the Paperwhite 6, turn the page without
+  it. The Colorsoft never animates dark pages.
 - **Bookmark corner:** tapping the top-right corner adds or removes a bookmark
   on the page. You can turn this off in **Settings → Reading → Tap zones**.
 - **Confirm before exiting** (**Settings → Advanced**, off by default): when on,

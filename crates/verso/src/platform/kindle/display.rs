@@ -10,7 +10,9 @@
 //!
 //! A page turn can swipe across the panel on MediaTek Kindles
 //! (`waveform::Swipe`): FBInk's `is_animated` on one refresh, in the
-//! direction last set with `fbink_mtk_set_swipe_data`.
+//! direction last set with `fbink_mtk_set_swipe_data`. A dark frame under
+//! driver night mode swipes too, sent directly as KOReader sends it
+//! (`send_night_swipe`), since FBInk forces AUTO + partial on animated refreshes.
 //!
 //! Verso turns its frames in software on top of one framebuffer rotation,
 //! the session's upright one: the model's `Profile::upright` where it has
@@ -34,6 +36,33 @@ use crate::platform::{FrameCheck, Orientation, RefreshMode, TurnDirection, Unsup
 /// Strips a page turn's swipe takes, as in Amazon's reader (FBInk's note on
 /// `fbink_mtk_set_swipe_data`).
 const SWIPE_STEPS: u8 = 12;
+
+/// `struct mxcfb_update_data_mtk` (`third_party/FBInk/eink/mtk-kindle.h`).
+#[repr(C)]
+#[derive(Default)]
+struct MtkUpdate {
+    region: [u32; 4],
+    waveform_mode: u32,
+    update_mode: u32,
+    update_marker: u32,
+    temp: i32,
+    flags: u32,
+    dither_mode: i32,
+    quant_bit: i32,
+    alt_buffer_data: [u32; 7],
+    swipe_data: [u32; 2],
+    hist_bw_waveform_mode: u32,
+    hist_gray_waveform_mode: u32,
+    ts_pxp: u32,
+    ts_epdc: u32,
+}
+const _: () = assert!(std::mem::size_of::<MtkUpdate>() == 96);
+/// `MXCFB_SEND_UPDATE_MTK`: `_IOW('F', 0x2E, struct mxcfb_update_data_mtk)`.
+const MXCFB_SEND_UPDATE_MTK: u32 = 0x4060_462e;
+const MTK_EPDC_FLAG_ENABLE_SWIPE: u32 = 0x1_0000;
+const MTK_WAVEFORM_MODE_GLKW16: u32 = 9;
+const UPDATE_MODE_FULL: u32 = 1;
+const TEMP_USE_AMBIENT: i32 = 0x1000;
 
 fn swipe_index(dir: SwipeDir) -> fb::MTK_SWIPE_DIRECTION_INDEX_T {
     match dir {
@@ -539,7 +568,13 @@ impl Display {
         let rendering = self.rendering.for_frame(self.grayscale.is_some_and(|g| g.night()));
         let full_screen = [Update { rect: canvas_bounds, mode: RefreshMode::Full }];
         let updates = if polarity_changed { &full_screen[..] } else { updates };
-        let mut swipe = self.swipe.plan(updates, canvas_bounds, dark, self.orientation, std::time::Instant::now());
+        let mut swipe = self.swipe.plan(
+            updates,
+            canvas_bounds,
+            dark.then_some(rendering),
+            self.orientation,
+            std::time::Instant::now(),
+        );
         if let Some(plan) = swipe.filter(|p| p.set_first) {
             // SAFETY: plain FFI call; FBInk checks the platform.
             let rc = unsafe { fb::fbink_mtk_set_swipe_data(swipe_index(plan.dir), SWIPE_STEPS) };
@@ -581,7 +616,12 @@ impl Display {
             let animated = swipe.is_some_and(|s| s.update == i);
             self.cfg.is_animated = animated;
             // SAFETY: FFI call with a valid fd and config.
-            let rc = unsafe { fb::fbink_refresh(self.fd, r.y as u32, r.x as u32, r.w as u32, r.h as u32, &self.cfg) };
+            let rc = match swipe.filter(|_| animated && dark) {
+                Some(s) => self.send_night_swipe(r.x as u32, r.y as u32, r.w as u32, r.h as u32, s.dir),
+                None => unsafe {
+                    fb::fbink_refresh(self.fd, r.y as u32, r.x as u32, r.w as u32, r.h as u32, &self.cfg)
+                },
+            };
             self.cfg.is_animated = false;
             if animated {
                 self.swipe.played(std::time::Instant::now());
@@ -612,6 +652,27 @@ impl Display {
         if rc < 0 {
             log::warn!("waiting for refresh {marker} to complete failed: {rc}");
         }
+    }
+
+    /// A swipe under driver night mode, as KOReader sends it: GLKW16, full,
+    /// with the swipe flag. FBInk would force AUTO + partial, which the PW6
+    /// driver doesn't animate in night mode.
+    fn send_night_swipe(&self, x: u32, y: u32, w: u32, h: u32, dir: SwipeDir) -> i32 {
+        static MARKER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x5000_0000);
+        let update = MtkUpdate {
+            region: [y, x, w, h],
+            waveform_mode: MTK_WAVEFORM_MODE_GLKW16,
+            update_mode: UPDATE_MODE_FULL,
+            update_marker: MARKER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            temp: TEMP_USE_AMBIENT,
+            flags: MTK_EPDC_FLAG_ENABLE_SWIPE,
+            swipe_data: [u32::from(swipe_index(dir)), u32::from(SWIPE_STEPS)],
+            hist_bw_waveform_mode: 1,
+            hist_gray_waveform_mode: 2,
+            ..Default::default()
+        };
+        // SAFETY: a valid fb fd and a struct with the driver's layout (size asserted).
+        unsafe { libc::ioctl(self.fd, MXCFB_SEND_UPDATE_MTK as _, &update as *const MtkUpdate) }
     }
 
     fn wait_for_pending_flash(&mut self) {
