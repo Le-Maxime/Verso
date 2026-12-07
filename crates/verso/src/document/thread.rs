@@ -539,8 +539,10 @@ impl Worker {
                         search = None;
                         resolution = None;
                         if !matches!(command, Command::Layout { .. }) {
-                            // The book closes: its partial layout was never saved.
+                            // The book closes: its partial layout was never saved,
+                            // and a PDF relayout must not reuse its contents.
                             partial = None;
+                            contents.clear();
                             annotations = Painted::default();
                             annotation_revision = 0;
                             checked_fingerprint.clear();
