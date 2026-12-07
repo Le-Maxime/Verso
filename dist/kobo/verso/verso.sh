@@ -390,6 +390,9 @@ find_product
 log "firmware ${FIRMWARE}.x, product ${PRODUCT:-unknown}, platform ${PLATFORM:-unknown}, Wi-Fi module ${WIFI_MODULE:-unknown}"
 if [ -n "${NICKEL}" ]; then
     stop_nickel
+    # stop_nickel killed the DHCP client; Nickel's Wi-Fi would stay half on, with
+    # nothing to renew its lease. Verso turns Wi-Fi on when something needs it.
+    wifi_off
 else
     log "Nickel isn't running"
 fi
