@@ -67,6 +67,7 @@ fn every_page_fits_every_screen() {
         errors.extend(fit(&t, screen, &store, interface::InterfacePage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, library::LibraryPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, library::HomePage::new(store.clone())));
+        errors.extend(fit(&t, screen, &store, library::CoversPage::new(store.clone())));
         errors.extend(fit(&t, screen, &store, library::ProgressBarsPage::new(store.clone())));
         errors.extend(fit(&t, screen, &store, text_files::TextFilesPage::new(&t, screen, store.clone())));
         errors.extend(fit(&t, screen, &store, lookup::LookupPage::new(env.clone())));
@@ -219,6 +220,7 @@ fn every_page_opens_from_its_row_and_back_returns() {
     let mut library = SettingsPage::new(&t, screen, store.clone(), library::LibraryPage::new(env.clone()));
     opens(&mut library, "folders", PageId::LibraryFolders, &t, screen);
     opens(&mut library, "home", PageId::Home, &t, screen);
+    opens(&mut library, "covers", PageId::Covers, &t, screen);
     opens(&mut library, "progress_bars", PageId::ProgressBars, &t, screen);
     opens(&mut library, "text_files", PageId::TextFiles, &t, screen);
     store.update_settings(|s| s.progress_sync.on = true).unwrap();
@@ -313,6 +315,9 @@ fn summaries_follow_the_settings() {
     assert_eq!(PageId::Display.summary(&store), "Portrait · no full refresh · dark mode");
     assert_eq!(PageId::DarkMode.summary(&store), "Balanced");
     assert_eq!(PageId::Advanced.summary(&store), "Light text shaping · hanging punctuation");
+    assert_eq!(PageId::Covers.summary(&store), "Stacked covers · series numbers");
+    store.update_settings(|s| s.stretch_covers = true).unwrap();
+    assert_eq!(PageId::Covers.summary(&store), "Stacked covers · stretched · series numbers");
     assert_eq!(PageId::ProgressBars.summary(&store), "Solid");
     store
         .update_settings(|s| (s.library_progress_style, s.library_progress_by_length) = (ProgressStyle::Dotted, true))

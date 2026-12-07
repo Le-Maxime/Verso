@@ -50,6 +50,8 @@ struct Background {
     roots: Vec<PathBuf>,
     /// Which `.txt` files are books.
     text_files: TextFiles,
+    /// Stretch covers to fill their 2:3 frame without margins.
+    stretch_covers: bool,
     /// The sizes tile thumbnails are kept at, most recently drawn first.
     tile_sizes: Vec<(u32, u32)>,
     index: LibraryIndex,
@@ -143,12 +145,15 @@ pub struct Worker {
 
 impl Worker {
     pub fn new(store: Store, roots: Vec<PathBuf>, waker: Waker) -> Self {
-        let text_files = store.settings().text_files();
+        let settings = store.settings();
+        let text_files = settings.text_files();
+        let stretch_covers = settings.stretch_covers;
         let shared = Arc::new(SyncState {
             state: Mutex::new(Shared {
                 requested: true,
                 wanted: roots.clone(),
                 wanted_text_files: text_files,
+                wanted_stretch_covers: stretch_covers,
                 ..Shared::default()
             }),
             wake: Condvar::new(),
@@ -167,6 +172,7 @@ impl Worker {
                     store,
                     roots,
                     text_files,
+                    stretch_covers,
                     tile_sizes: Vec::new(),
                     index,
                     unpublished: false,
@@ -309,6 +315,18 @@ impl Worker {
         state.wanted_text_files = text_files;
         state.text_files = Some(text_files);
         state.requested = true;
+        self.inner.shared.wake.notify_all();
+        true
+    }
+    /// Regenerate cached covers with a new stretch-to-fill setting, without a
+    /// filesystem scan. Returns whether a cover pass started.
+    pub fn set_stretch_covers(&self, stretch: bool) -> bool {
+        let mut state = self.state();
+        if state.wanted_stretch_covers == stretch {
+            return false;
+        }
+        state.wanted_stretch_covers = stretch;
+        state.stretch_covers = Some(stretch);
         self.inner.shared.wake.notify_all();
         true
     }

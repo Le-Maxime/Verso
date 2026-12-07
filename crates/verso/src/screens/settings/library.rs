@@ -1,5 +1,5 @@
-//! Settings → Library: links to the library folders, Home, and the progress
-//! bars, text files, folder previews, series numbers and the KOReader import; the Home and
+//! Settings → Library: links to the library folders, text files, Home,
+//! Covers, Progress bars and the KOReader import; the Home, Covers and
 //! Progress bars pages; and the Library folders screen, the one settings page
 //! that pages, since it's a list rather than settings.
 use crate::geom::Rect;
@@ -39,6 +39,20 @@ pub(super) fn folders_summary(count: usize) -> String {
     }
 }
 
+pub(super) fn covers_summary(s: &Settings) -> String {
+    let previews = match s.folder_preview {
+        FolderPreview::Covers => "Cover grids",
+        FolderPreview::Stack => "Stacked covers",
+        FolderPreview::Latest => "Latest covers",
+        FolderPreview::Icon => "Folder icons",
+    };
+    join(&[
+        Some(previews.into()),
+        s.stretch_covers.then(|| "stretched".into()),
+        s.series_badges.then(|| "series numbers".into()),
+    ])
+}
+
 pub(super) fn summary(s: &Settings, store: &Store) -> String {
     let previews = match s.folder_preview {
         FolderPreview::Covers => "cover grids",
@@ -49,6 +63,7 @@ pub(super) fn summary(s: &Settings, store: &Store) -> String {
     join(&[
         Some(folders_summary(store.library_folders().len())),
         Some(previews.into()),
+        s.stretch_covers.then(|| "stretched".into()),
         s.series_badges.then(|| "series numbers".into()),
     ])
 }
@@ -79,8 +94,6 @@ impl Page for LibraryPage {
 
     fn sections(&self) -> Vec<Section> {
         let store = &self.env.store;
-        let s = store.settings();
-        let preview = FolderPreview::OFFERED.iter().position(|&p| p == s.folder_preview);
         vec![
             Section::new(vec![
                 Row::link("folders", PageId::LibraryFolders.title())
@@ -97,14 +110,10 @@ impl Page for LibraryPage {
                     .opens(PageId::Home),
             ]),
             Section::new(vec![
-                // Covers is disabled for now; see FolderPreview::OFFERED.
-                Row::choice("previews", "Folder previews", PREVIEW_NAMES.to_vec(), preview)
-                    .note(preview_note(s.folder_preview))
-                    .variants(FolderPreview::OFFERED.map(preview_note))
-                    .keywords(&["thumbnails"]),
-                Row::switch("series", "Series numbers on covers", s.series_badges)
-                    .note("From each book’s series metadata.")
-                    .keywords(&["badges"]),
+                Row::link("covers", PageId::Covers.title())
+                    .value(PageId::Covers.summary(store))
+                    .keywords(&["thumbnails", "badges", "stretch", "aspect ratio", "margins"])
+                    .opens(PageId::Covers),
                 Row::link("progress_bars", PageId::ProgressBars.title())
                     .value(PageId::ProgressBars.summary(store))
                     .opens(PageId::ProgressBars),
@@ -122,18 +131,14 @@ impl Page for LibraryPage {
             ("home", RowEvent::Tap) => {
                 return Action::Push(PageId::Home.open(cx.theme, cx.screen, &self.env));
             }
+            ("covers", RowEvent::Tap) => {
+                return Action::Push(PageId::Covers.open(cx.theme, cx.screen, &self.env));
+            }
             ("progress_bars", RowEvent::Tap) => {
                 return Action::Push(PageId::ProgressBars.open(cx.theme, cx.screen, &self.env));
             }
             ("text_files", RowEvent::Tap) => {
                 return Action::Push(PageId::TextFiles.open(cx.theme, cx.screen, &self.env));
-            }
-            // Collections shows the new previews when Settings closes.
-            ("previews", RowEvent::Choose(i)) => {
-                save(store, cx, "folder previews", |s| s.folder_preview = FolderPreview::OFFERED[i]);
-            }
-            ("series", RowEvent::Switch(on)) => {
-                save(store, cx, "series numbers", |s| s.series_badges = on);
             }
             ("koreader", RowEvent::Tap) => {
                 let (store, waker, open) = (store.clone(), self.env.waker.clone(), self.env.open_book.clone());
@@ -223,6 +228,60 @@ impl Page for HomePage {
             }
             ("home_reading_stats", RowEvent::Switch(on)) => {
                 save(&self.store, cx, "Home", |s| s.home_reading_stats = on);
+            }
+            _ => {}
+        }
+        Action::None
+    }
+}
+
+/// Settings → Library → Covers: folder previews, stretching covers to fill
+/// their frame, and series number badges. `Books` picks changes up when
+/// Settings closes.
+pub(super) struct CoversPage {
+    store: Store,
+}
+
+impl CoversPage {
+    pub(super) fn new(store: Store) -> Self {
+        Self { store }
+    }
+}
+
+impl Page for CoversPage {
+    fn id(&self) -> PageId {
+        PageId::Covers
+    }
+
+    fn sections(&self) -> Vec<Section> {
+        let s = self.store.settings();
+        let preview = FolderPreview::OFFERED.iter().position(|&p| p == s.folder_preview);
+        vec![Section::new(vec![
+            // Covers is disabled for now; see FolderPreview::OFFERED.
+            Row::choice("previews", "Folder previews", PREVIEW_NAMES.to_vec(), preview)
+                .note(preview_note(s.folder_preview))
+                .variants(FolderPreview::OFFERED.map(preview_note))
+                .keywords(&["thumbnails"]),
+            Row::switch("stretch_covers", "Stretch covers to fill", s.stretch_covers)
+                .note("Fills the cover frame without margins.")
+                .keywords(&["aspect ratio", "margins", "borders", "fit"]),
+            Row::switch("series", "Series numbers on covers", s.series_badges)
+                .note("From each book’s series metadata.")
+                .keywords(&["badges"]),
+        ])]
+    }
+
+    fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
+        match (id, event) {
+            // Collections shows the new previews when Settings closes.
+            ("previews", RowEvent::Choose(i)) => {
+                save(&self.store, cx, "folder previews", |s| s.folder_preview = FolderPreview::OFFERED[i]);
+            }
+            ("stretch_covers", RowEvent::Switch(on)) => {
+                save(&self.store, cx, "stretch covers", |s| s.stretch_covers = on);
+            }
+            ("series", RowEvent::Switch(on)) => {
+                save(&self.store, cx, "series numbers", |s| s.series_badges = on);
             }
             _ => {}
         }

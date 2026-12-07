@@ -10,17 +10,24 @@ use super::*;
 /// Real cover changes are batched into one index publication per interval.
 const PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
 
-pub(super) fn cover_key(book: &Book, color: crate::gfx::ColorMode) -> String {
+pub(super) fn cover_key(book: &Book, color: crate::gfx::ColorMode, stretch: bool) -> String {
     match &book.cover {
         Cover::Ready(key) | Cover::Unavailable(key) => key.clone(),
-        Cover::Pending => covers::key(book, color),
+        Cover::Pending => covers::key(book, color, stretch),
     }
 }
 /// Cover keys the old index used that no book of the new one does: a changed
 /// file or a reassigned identity gets a new key and strands the old files.
-pub(super) fn stale_cover_keys(old: &LibraryIndex, new: &LibraryIndex, color: crate::gfx::ColorMode) -> Vec<String> {
-    let kept: HashSet<String> = new.books.iter().flat_map(|b| [cover_key(b, color), covers::key(b, color)]).collect();
-    let stale: HashSet<String> = old.books.iter().map(|b| cover_key(b, color)).filter(|k| !kept.contains(k)).collect();
+pub(super) fn stale_cover_keys(
+    old: &LibraryIndex,
+    new: &LibraryIndex,
+    color: crate::gfx::ColorMode,
+    stretch: bool,
+) -> Vec<String> {
+    let kept: HashSet<String> =
+        new.books.iter().flat_map(|b| [cover_key(b, color, stretch), covers::key(b, color, stretch)]).collect();
+    let stale: HashSet<String> =
+        old.books.iter().map(|b| cover_key(b, color, stretch)).filter(|k| !kept.contains(k)).collect();
     stale.into_iter().collect()
 }
 
@@ -141,7 +148,8 @@ impl Background {
                 Next::Cover(i) => i,
             };
             pending.remove(&next);
-            match covers::generate(&self.index.books[next], &self.store, &self.tile_sizes, &listed) {
+            match covers::generate(&self.index.books[next], &self.store, &self.tile_sizes, &listed, self.stretch_covers)
+            {
                 Ok(cover) if cover != self.index.books[next].cover => {
                     let next_key = match &cover {
                         Cover::Ready(k) | Cover::Unavailable(k) => Some(k.as_str()),
@@ -177,7 +185,7 @@ impl Background {
             self.set_status(false, true, errors);
         }
         let color = self.store.color_mode();
-        let keep = self.index.books.iter().map(|b| cover_key(b, color)).collect();
+        let keep = self.index.books.iter().map(|b| cover_key(b, color, self.stretch_covers)).collect();
         covers::sweep_orphans(&self.store, &listed, &keep);
         let took = working_time(covers_started, self.channel.waited.get() - waited);
         log::info!("library covers: {confirmed} confirmed, {changed} changed in {took}");
@@ -186,7 +194,12 @@ impl Background {
 
     fn next_cover(&self, pending: &BTreeSet<usize>, id_indices: &HashMap<String, usize>, home: &[usize]) -> Next {
         let mut state = self.channel.lock();
-        while (state.paused || state.covers_paused > 0) && !state.stop && !state.requested && state.changes.is_empty() {
+        while (state.paused || state.covers_paused > 0)
+            && !state.stop
+            && !state.requested
+            && state.changes.is_empty()
+            && state.stretch_covers.is_none()
+        {
             state = self.channel.wait(state);
         }
         // Removing or adding shifts book indices, so stop this cover pass. Only
@@ -197,7 +210,7 @@ impl Background {
             }
             return Next::Interrupted;
         }
-        if state.stop || state.requested {
+        if state.stop || state.requested || state.stretch_covers.is_some() {
             return Next::Interrupted;
         }
         if !state.repairs.is_empty() {
@@ -214,8 +227,15 @@ impl Background {
         if ids.is_empty() {
             return (Vec::new(), false);
         }
-        let (repaired, changed) =
-            repair_covers(&mut self.index, &ids, &self.store, &self.tile_sizes, &mut self.attempted, errors);
+        let (repaired, changed) = repair_covers(
+            &mut self.index,
+            &ids,
+            &self.store,
+            &self.tile_sizes,
+            self.stretch_covers,
+            &mut self.attempted,
+            errors,
+        );
         if !repaired.is_empty() {
             self.channel.lock().repaired.extend(repaired.iter().map(|&i| self.index.books[i].id.clone()));
             self.channel.waker.wake();
@@ -232,6 +252,7 @@ fn repair_covers(
     ids: &[String],
     store: &Store,
     tile_sizes: &[(u32, u32)],
+    stretch: bool,
     attempted: &mut HashSet<String>,
     errors: &mut Vec<String>,
 ) -> (Vec<usize>, bool) {
@@ -239,10 +260,10 @@ fn repair_covers(
     let mut changed = false;
     for id in ids {
         let Some(i) = index.books.iter().position(|b| &b.id == id && b.available) else { continue };
-        if !attempted.insert(covers::key(&index.books[i], store.color_mode())) {
+        if !attempted.insert(covers::key(&index.books[i], store.color_mode(), stretch)) {
             continue;
         }
-        match covers::repair(&index.books[i], store, tile_sizes) {
+        match covers::repair(&index.books[i], store, tile_sizes, stretch) {
             Ok(cover) if cover != index.books[i].cover => {
                 index.books[i].cover = cover;
                 changed = true;

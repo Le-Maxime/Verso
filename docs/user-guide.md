@@ -172,15 +172,20 @@ time the Kindle wakes.
   The rest follow, ordered by the first number in their file name or title.
   When only some books of a series have this metadata, check that the order
   looks right. To show series numbers on covers, turn on **Settings → Library →
-  Series numbers on covers**.
+  Covers → Series numbers on covers**.
 - **Navigation:** tap a folder to open it, and the back arrow to go up. Tap the
   current path to see the folder's full location. Swipe, or tap the pager
   arrows, to turn pages. They wrap around: ‹ on the first page goes to the
   last. Tap the outlined page counter (`1 / N`) for a **Go to page** slider.
-- **Folder previews** (**Settings → Library → Folder previews**):
-  - **Stack** (default): three covers, with the book you read last in front.
-  - **Latest**: the cover of the book you read last, under a folder tab.
-  - **Icon**: a folder icon with the number of books.
+- **Covers** (**Settings → Library → Covers**):
+  - **Folder previews**: **Stack** (default, three covers with the book you read
+    last in front), **Latest** (the cover of the book you read last under a
+    folder tab), or **Icon** (a folder icon with the number of books).
+  - **Stretch covers to fill** (off by default): stretches book covers to fill
+    their 2:3 frame without margins, instead of keeping their original aspect
+    ratio.
+  - **Series numbers on covers** (on by default): shows each book's series
+    number in the top-right corner of its cover.
 - **Progress bars** appear under covers, and under rows in List view. In
   **Settings → Library → Progress bars**, choose a **Style**: *Solid* (default)
   or *Dotted*, where the read part shows as larger dots. **Bar length follows

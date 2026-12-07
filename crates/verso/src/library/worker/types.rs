@@ -129,6 +129,10 @@ pub(super) struct Shared {
     /// The rule last asked for (at start or by `set_text_files`).
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) wanted_text_files: TextFiles,
+    /// A new stretch-covers setting from Settings, used from the next cover pass.
+    pub(super) stretch_covers: Option<bool>,
+    /// The stretch-covers value last asked for (at start or by `set_stretch_covers`).
+    pub(super) wanted_stretch_covers: bool,
     /// The folders of the last scan pass that finished.
     pub(super) scanned: Option<Vec<PathBuf>>,
     /// Cover sizes the library screen drew since the worker last looked.
@@ -220,13 +224,18 @@ impl Channel {
     /// and never escalate a non-scanning edit into a full scan pass.
     pub(super) fn fingerprint_yield(&self) -> bool {
         let mut state = self.lock();
-        while (state.paused || state.covers_paused > 0) && !state.stop && !state.requested && state.changes.is_empty() {
+        while (state.paused || state.covers_paused > 0)
+            && !state.stop
+            && !state.requested
+            && state.changes.is_empty()
+            && state.stretch_covers.is_none()
+        {
             state = self.wait(state);
         }
         if state.changes.iter().any(|(_, _, rescan)| *rescan) {
             state.requested = true;
         }
-        state.stop || state.requested || !state.changes.is_empty()
+        state.stop || state.requested || !state.changes.is_empty() || state.stretch_covers.is_some()
     }
     /// Cover and identity work stop for a new scan request or queued edits.
     pub(super) fn interrupted(&self) -> bool {

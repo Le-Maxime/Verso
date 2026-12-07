@@ -69,6 +69,9 @@ pub struct Settings {
     pub library_sort: crate::library::sort::Sort,
     /// Series numbers on library covers. Settings → Library.
     pub series_badges: bool,
+    /// Stretch book covers to fill their 2:3 frame without margins.
+    /// Settings → Library.
+    pub stretch_covers: bool,
     /// Library and Search items as cover tiles or rows of text, chosen in
     /// the sort menu.
     pub library_view: LibraryView,
@@ -197,6 +200,7 @@ impl Default for Settings {
             folder_preview: FolderPreview::default(),
             library_sort: Default::default(),
             series_badges: true,
+            stretch_covers: false,
             library_view: LibraryView::default(),
             library_progress_style: ProgressStyle::default(),
             library_progress_by_length: false,

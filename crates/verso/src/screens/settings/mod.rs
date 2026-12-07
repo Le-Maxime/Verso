@@ -65,6 +65,7 @@ pub enum PageId {
     Translate,
     LibraryFolders,
     Home,
+    Covers,
     ProgressBars,
     TopDrawer,
     KeyboardLayouts,
@@ -95,7 +96,7 @@ impl PageId {
     ];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 27] = [
+    pub const ALL: [PageId; 28] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -109,6 +110,7 @@ impl PageId {
         Self::Translate,
         Self::LibraryFolders,
         Self::Home,
+        Self::Covers,
         Self::ProgressBars,
         Self::TopDrawer,
         Self::KeyboardLayouts,
@@ -140,6 +142,7 @@ impl PageId {
             Self::Translate => "Translate",
             Self::LibraryFolders => "Library folders",
             Self::Home => "Home",
+            Self::Covers => "Covers",
             Self::ProgressBars => "Progress bars",
             Self::TopDrawer => "Top Drawer",
             Self::KeyboardLayouts => "Keyboard layouts",
@@ -174,7 +177,7 @@ impl PageId {
             Self::Text | Self::InterfaceFont => Icon::TextSize,
             Self::PageLayout => Icon::Layout,
             Self::Display => Icon::Sun,
-            Self::Library | Self::LibraryFolders | Self::ProgressBars | Self::TextFiles => Icon::Folder,
+            Self::Library | Self::LibraryFolders | Self::Covers | Self::ProgressBars | Self::TextFiles => Icon::Folder,
             Self::Home => Icon::Home,
             Self::Lookup => Icon::TextSize,
             Self::Wifi => Icon::Wifi,
@@ -196,7 +199,9 @@ impl PageId {
             Self::SleepScreen | Self::Interface => Some(Self::Display),
             Self::DarkMode | Self::TopDrawer | Self::InterfaceFont | Self::KeyboardLayouts => Some(Self::Interface),
             Self::Translate => Some(Self::Lookup),
-            Self::LibraryFolders | Self::Home | Self::ProgressBars | Self::TextFiles => Some(Self::Library),
+            Self::LibraryFolders | Self::Home | Self::Covers | Self::ProgressBars | Self::TextFiles => {
+                Some(Self::Library)
+            }
             Self::SyncServer | Self::ProgressSyncOptions => Some(Self::ProgressSync),
             Self::Text
             | Self::PageLayout
@@ -231,6 +236,7 @@ impl PageId {
             Self::Translate => &["deepl", "google"],
             Self::TopDrawer => &["tiles", "quick settings"],
             Self::Home => &["recent", "stats", "reading stats", "start reading"],
+            Self::Covers => &["thumbnails", "badges", "stretch", "aspect ratio", "margins"],
             Self::ProgressBars => &["reading", "percent", "dots"],
             Self::KeyboardLayouts => &["typing", "language"],
             Self::Text => &[
@@ -291,6 +297,7 @@ impl PageId {
             Self::Translate => "translate",
             Self::LibraryFolders => "library-folders",
             Self::Home => "home",
+            Self::Covers => "covers",
             Self::ProgressBars => "progress-bars",
             Self::TopDrawer => "top-drawer",
             Self::KeyboardLayouts => "keyboard-layouts",
@@ -327,6 +334,7 @@ impl PageId {
             Self::Translate => translate::translate_summary(&s),
             Self::LibraryFolders => library::folders_summary(store.library_folders().len()),
             Self::Home => library::home_summary(&s),
+            Self::Covers => library::covers_summary(&s),
             Self::ProgressBars => library::progress_summary(&s),
             Self::TopDrawer => drawer::summary(store),
             Self::KeyboardLayouts => interface::keyboard_summary(&s),
@@ -375,6 +383,7 @@ impl PageId {
             Self::Translate => page!(translate::TranslatePage::new(t, screen, store, env.waker.clone())),
             Self::LibraryFolders => Box::new(library::FoldersScreen::new(t, screen, store, env.waker.clone())),
             Self::Home => page!(library::HomePage::new(store)),
+            Self::Covers => page!(library::CoversPage::new(store)),
             Self::ProgressBars => page!(library::ProgressBarsPage::new(store)),
             Self::TopDrawer => Box::new(drawer::DrawerScreen::new(t, screen, store)),
             Self::KeyboardLayouts => page!(interface::KeyboardLayoutsPage::new(store)),
@@ -410,6 +419,7 @@ impl PageId {
             Self::SleepScreen => sleep::SleepPage::new(store).sections(),
             Self::Translate => translate::TranslatePage::new(t, screen, store, env.waker.clone()).sections(),
             Self::Home => library::HomePage::new(store).sections(),
+            Self::Covers => library::CoversPage::new(store).sections(),
             Self::ProgressBars => library::ProgressBarsPage::new(store).sections(),
             Self::KeyboardLayouts => interface::KeyboardLayoutsPage::new(store).sections(),
             Self::PageNumbers => reading::PageNumbersPage::new(store).sections(),

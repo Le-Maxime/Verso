@@ -167,6 +167,10 @@ impl Books {
             self.library_counts_scanning = true;
             started_scan = true;
         }
+        if self.library.set_stretch_covers(settings.stretch_covers) {
+            log::info!("stretch covers: {}", settings.stretch_covers);
+            self.working = true;
+        }
         self.sync_scanning_dots(cx.now);
         started_scan
     }

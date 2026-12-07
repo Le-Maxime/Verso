@@ -36,6 +36,7 @@ impl Background {
                     && !state.home_requested
                     && state.changes.is_empty()
                     && state.drawn_sizes.is_empty()
+                    && state.stretch_covers.is_none()
                     && ((state.paused || state.covers_paused > 0)
                         || (!self.covers_needed
                             && !self.sleep_needed
@@ -70,6 +71,12 @@ impl Background {
                 {
                     self.text_files = text_files;
                     self.roots_changed = true;
+                }
+                if let Some(stretch) = state.stretch_covers.take()
+                    && stretch != self.stretch_covers
+                {
+                    self.stretch_covers = stretch;
+                    self.covers_needed = true;
                 }
                 let drawn = std::mem::take(&mut state.drawn_sizes);
                 self.sleep_needed |= std::mem::take(&mut state.sleep_requested);
@@ -198,7 +205,7 @@ impl Background {
         self.missing = scan.missing;
         if checkpointed || self.index != scan.index || std::mem::take(&mut self.roots_changed) {
             if checkpointed || self.index != scan.index {
-                let stale = stale_cover_keys(&self.index, &scan.index, self.store.color_mode());
+                let stale = stale_cover_keys(&self.index, &scan.index, self.store.color_mode(), self.stretch_covers);
                 self.index = scan.index;
                 for key in stale {
                     covers::remove(&self.store, &key, &self.tile_sizes);
@@ -292,7 +299,7 @@ impl Background {
         let old_keys = changes
             .iter()
             .any(|(_, c, _)| matches!(c, PathChange::Add(_)))
-            .then(|| self.index.books.iter().map(|b| cover_key(b, color)).collect::<HashSet<_>>());
+            .then(|| self.index.books.iter().map(|b| cover_key(b, color, self.stretch_covers)).collect::<HashSet<_>>());
         for (revision, change, _) in changes {
             match change {
                 PathChange::Remove(path) => {
@@ -300,7 +307,11 @@ impl Background {
                         if let Err(e) = self.store.remove_book(&book.id) {
                             log::warn!("removing deleted reading state: {e}");
                         }
-                        covers::remove(&self.store, &cover_key(book, self.store.color_mode()), &self.tile_sizes);
+                        covers::remove(
+                            &self.store,
+                            &cover_key(book, self.store.color_mode(), self.stretch_covers),
+                            &self.tile_sizes,
+                        );
                     }
                 }
                 PathChange::Add(_) => {
@@ -313,8 +324,13 @@ impl Background {
         }
         if let Some(old_keys) = old_keys {
             let color = self.store.color_mode();
-            let kept: HashSet<String> =
-                self.index.books.iter().flat_map(|b| [cover_key(b, color), covers::key(b, color)]).collect();
+            let stretch = self.stretch_covers;
+            let kept: HashSet<String> = self
+                .index
+                .books
+                .iter()
+                .flat_map(|b| [cover_key(b, color, stretch), covers::key(b, color, stretch)])
+                .collect();
             for key in old_keys.into_iter().filter(|k| !kept.contains(k)) {
                 covers::remove(&self.store, &key, &self.tile_sizes);
             }

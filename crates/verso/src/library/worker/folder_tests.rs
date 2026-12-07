@@ -427,3 +427,35 @@ fn scans_mixed_epub_md_and_markdown_roots() -> Result<()> {
     assert!(by_name("book.epub").error.is_none());
     Ok(())
 }
+
+#[test]
+fn set_stretch_covers_regenerates_thumbnails_and_replaces_old_files() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("library");
+    std::fs::create_dir_all(&root)?;
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    std::fs::copy(fixtures.join("library2.epub"), root.join("book.epub"))?;
+    let store = Store::at(dir.path().join("data"));
+    let worker = Worker::new(store.clone(), vec![root], Waker::new(|| {}));
+    let wait_key = |want_stretch: bool| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let index = worker.current();
+            if let Some(book) = index.books.first() {
+                let want = covers::key(book, store.color_mode(), want_stretch);
+                if matches!(&book.cover, Cover::Ready(k) if k == &want) && store.cover_path(&want).exists() {
+                    return want;
+                }
+            }
+            assert!(Instant::now() < deadline, "cover never updated to stretch={want_stretch}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let fit_key = wait_key(false);
+    assert!(!worker.set_stretch_covers(false), "same value starts no pass");
+    assert!(worker.set_stretch_covers(true));
+    let stretch_key = wait_key(true);
+    assert_ne!(fit_key, stretch_key);
+    assert!(!store.cover_path(&fit_key).exists(), "old unstretched cover removed");
+    Ok(())
+}
