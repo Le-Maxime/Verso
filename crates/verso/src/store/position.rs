@@ -47,6 +47,9 @@ enum Command {
     /// The KOReader position offered, taken or recorded on open, saved in
     /// order with positions for the same reason.
     Seen(crate::koreader::Seen),
+    /// The server position offered or answered (progress sync), in order
+    /// with positions for the same reason.
+    SyncSeen(crate::sync::Seen),
     /// Reading statistics: snapshots of sittings, in order with positions
     /// so both update the same `BookState`.
     Stats(Vec<Sitting>),
@@ -67,6 +70,9 @@ trait Backend: Send + 'static {
         Ok(())
     }
     fn seen(&mut self, _seen: &crate::koreader::Seen) -> Result<()> {
+        Ok(())
+    }
+    fn sync_seen(&mut self, _seen: &crate::sync::Seen) -> Result<()> {
         Ok(())
     }
     fn status(&mut self, _status: Status) -> Result<()> {
@@ -188,6 +194,11 @@ impl Backend for StoreBackend {
     fn seen(&mut self, seen: &crate::koreader::Seen) -> Result<()> {
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         state.koreader_seen = Some(seen.clone());
+        self.write(state, generation, lock)
+    }
+    fn sync_seen(&mut self, seen: &crate::sync::Seen) -> Result<()> {
+        let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
+        state.sync_seen = Some(seen.clone());
         self.write(state, generation, lock)
     }
     fn pdf_view(&mut self, view: &PdfView) -> Result<()> {
@@ -387,6 +398,11 @@ impl Writer {
                                 log::warn!("saving the KOReader position seen: {e:#}");
                             }
                         }
+                        Command::SyncSeen(seen) => {
+                            if let Err(e) = backend.sync_seen(&seen) {
+                                log::warn!("saving the server position seen: {e:#}");
+                            }
+                        }
                         Command::Stats(sittings) => write_stats(&mut backend, &mut failed_stats, sittings),
                         Command::Title(title) => backend.title(title),
                         // Best effort: without it the book opens in its last saved view.
@@ -440,6 +456,10 @@ impl Writer {
     /// Queues the KOReader position dealt with on open; nothing waits for it.
     pub fn save_seen(&self, seen: crate::koreader::Seen) {
         let _ = self.tx.send(Command::Seen(seen));
+    }
+    /// Queues the server position dealt with; nothing waits for it.
+    pub fn save_sync_seen(&self, seen: crate::sync::Seen) {
+        let _ = self.tx.send(Command::SyncSeen(seen));
     }
     /// Queues a PDF's view; nothing waits for it.
     pub fn save_pdf_view(&self, view: PdfView) {
@@ -669,6 +689,8 @@ mod tests {
         writer.save_language(DetectedLanguage { code: "fr".into(), reliable: true, version: 1 });
         let seen = crate::koreader::Seen { modified: 7, position: Position("/k".into()) };
         writer.save_seen(seen.clone());
+        let sync_seen = crate::sync::Seen { timestamp: 9, device_id: "PHONE".into(), position: None };
+        writer.save_sync_seen(sync_seen.clone());
         let view = PdfView { view: crate::document::pdf::View::Columns, crop: false, ..PdfView::default() };
         writer.save_pdf_view(view.clone());
         writer.save(presented(2))?;
@@ -678,6 +700,7 @@ mod tests {
         assert_eq!(after_lang.dictionary_set.as_deref(), Some("english"));
         assert_eq!(after_lang.language.as_ref().map(|l| l.code.as_str()), Some("fr"));
         assert_eq!(after_lang.koreader_seen, Some(seen.clone()), "kept by the position saved after it");
+        assert_eq!(after_lang.sync_seen, Some(sync_seen.clone()), "the server's too");
         assert_eq!(after_lang.pdf, Some(view.clone()), "the PDF view too");
         // External dictionary_set save (via Store::save_book) invalidates cached BookState.
         let mut updated = after_lang;
@@ -690,6 +713,7 @@ mod tests {
         assert_eq!(after_ext.dictionary_set.as_deref(), Some("french"));
         assert_eq!(after_ext.language.as_ref().map(|l| l.code.as_str()), Some("fr"));
         assert_eq!(after_ext.koreader_seen, Some(seen));
+        assert_eq!(after_ext.sync_seen, Some(sync_seen));
         assert_eq!(after_ext.pdf, Some(view));
         Ok(())
     }

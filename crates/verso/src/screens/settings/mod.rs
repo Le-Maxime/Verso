@@ -1,7 +1,7 @@
 //! Settings: a list of eight categories (`list`), each a page of its own,
 //! with deeper pages under some (Text, Page layout, Page numbers, Tap zones, Highlights,
-//! Keyboard layouts, Interface, Dark mode, Sleep screen, Top Drawer, Interface font, Translate, Library folders,
-//! Home, Progress bars, Text files). A page is data (`model`): sections of rows rebuilt from
+//! Progress sync, Interface, Dark mode, Sleep screen, Top Drawer, Interface font, Keyboard layouts,
+//! Translate, Library folders, Home, Progress bars, Text files). A page is data (`model`): sections of rows rebuilt from
 //! the stored settings on every draw, laid out (`layout`) and shown by
 //! `SettingsPage` (`screen`). Every page is an ordinary screen on the app
 //! stack, so Back and links from elsewhere work like the rest of the app,
@@ -25,6 +25,7 @@ mod list;
 mod lookup;
 mod model;
 mod page_layout;
+mod progress_sync;
 mod reading;
 mod report;
 mod screen;
@@ -75,6 +76,9 @@ pub enum PageId {
     TextFiles,
     Interface,
     InterfaceFont,
+    ProgressSync,
+    SyncServer,
+    ProgressSyncOptions,
 }
 
 impl PageId {
@@ -91,7 +95,7 @@ impl PageId {
     ];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 24] = [
+    pub const ALL: [PageId; 27] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -116,6 +120,9 @@ impl PageId {
         Self::TextFiles,
         Self::Interface,
         Self::InterfaceFont,
+        Self::ProgressSync,
+        Self::SyncServer,
+        Self::ProgressSyncOptions,
     ];
 
     pub fn title(self) -> &'static str {
@@ -144,6 +151,9 @@ impl PageId {
             Self::TextFiles => "Text files",
             Self::Interface => "Interface",
             Self::InterfaceFont => "Interface font",
+            Self::ProgressSync => "Progress sync",
+            Self::SyncServer => "Server",
+            Self::ProgressSyncOptions => "Sync options",
         }
     }
 
@@ -160,7 +170,7 @@ impl PageId {
     /// Its picture on the list (and in search results).
     pub fn icon(self) -> Icon {
         match self {
-            Self::Reading | Self::KeyboardLayouts | Self::PageNumbers | Self::TapZones => Icon::BookOpen,
+            Self::Reading | Self::PageNumbers | Self::TapZones => Icon::BookOpen,
             Self::Text | Self::InterfaceFont => Icon::TextSize,
             Self::PageLayout => Icon::Layout,
             Self::Display => Icon::Sun,
@@ -169,12 +179,13 @@ impl PageId {
             Self::Lookup => Icon::TextSize,
             Self::Wifi => Icon::Wifi,
             Self::Updates => Icon::Refresh,
+            Self::ProgressSync | Self::SyncServer | Self::ProgressSyncOptions => Icon::Sync,
             Self::Help => Icon::Info,
             Self::Advanced => Icon::Settings,
             Self::DarkMode => Icon::Moon,
             Self::SleepScreen => Icon::Portrait,
             Self::Translate => Icon::Globe,
-            Self::TopDrawer | Self::Interface => Icon::Menu,
+            Self::TopDrawer | Self::Interface | Self::KeyboardLayouts => Icon::Menu,
             Self::Highlights => Icon::Highlighter,
         }
     }
@@ -183,15 +194,16 @@ impl PageId {
     pub fn parent(self) -> Option<PageId> {
         match self {
             Self::SleepScreen | Self::Interface => Some(Self::Display),
-            Self::DarkMode | Self::TopDrawer | Self::InterfaceFont => Some(Self::Interface),
+            Self::DarkMode | Self::TopDrawer | Self::InterfaceFont | Self::KeyboardLayouts => Some(Self::Interface),
             Self::Translate => Some(Self::Lookup),
             Self::LibraryFolders | Self::Home | Self::ProgressBars | Self::TextFiles => Some(Self::Library),
-            Self::KeyboardLayouts
-            | Self::Text
+            Self::SyncServer | Self::ProgressSyncOptions => Some(Self::ProgressSync),
+            Self::Text
             | Self::PageLayout
             | Self::PageNumbers
             | Self::TapZones
-            | Self::Highlights => Some(Self::Reading),
+            | Self::Highlights
+            | Self::ProgressSync => Some(Self::Reading),
             _ => None,
         }
     }
@@ -256,6 +268,9 @@ impl PageId {
             Self::TextFiles => &["txt", "plain text", "readme"],
             Self::Interface => &["appearance"],
             Self::InterfaceFont => &["typeface", "ui", "menus", "inter"],
+            Self::ProgressSync => &["sync", "bookorbit", "koreader", "server", "kosync", "position"],
+            Self::SyncServer => &["sync", "bookorbit", "koreader", "kosync", "address", "login", "password"],
+            Self::ProgressSyncOptions => &["sync", "open", "wake", "interval", "wi-fi", "battery"],
             Self::Reading | Self::Advanced => &[],
         }
     }
@@ -287,6 +302,9 @@ impl PageId {
             Self::TextFiles => "text-files",
             Self::Interface => "interface",
             Self::InterfaceFont => "interface-font",
+            Self::ProgressSync => "progress-sync",
+            Self::SyncServer => "sync-server",
+            Self::ProgressSyncOptions => "sync-options",
         }
     }
 
@@ -311,7 +329,7 @@ impl PageId {
             Self::Home => library::home_summary(&s),
             Self::ProgressBars => library::progress_summary(&s),
             Self::TopDrawer => drawer::summary(store),
-            Self::KeyboardLayouts => reading::keyboard_summary(&s),
+            Self::KeyboardLayouts => interface::keyboard_summary(&s),
             Self::Text => text::summary(&s),
             Self::PageLayout => page_layout::summary(&s),
             Self::PageNumbers => reading::page_numbers_summary(&s),
@@ -320,6 +338,9 @@ impl PageId {
             Self::TextFiles => text_files::summary(&s),
             Self::Interface => interface::summary(&s),
             Self::InterfaceFont => interface::font_summary(&s),
+            Self::ProgressSync => progress_sync::summary(&s),
+            Self::SyncServer => progress_sync::server_summary(&s),
+            Self::ProgressSyncOptions => progress_sync::options_summary(&s),
         }
     }
 
@@ -356,7 +377,7 @@ impl PageId {
             Self::Home => page!(library::HomePage::new(store)),
             Self::ProgressBars => page!(library::ProgressBarsPage::new(store)),
             Self::TopDrawer => Box::new(drawer::DrawerScreen::new(t, screen, store)),
-            Self::KeyboardLayouts => page!(reading::KeyboardLayoutsPage::new(store)),
+            Self::KeyboardLayouts => page!(interface::KeyboardLayoutsPage::new(store)),
             Self::Text => Box::new(text::TextScreen::new(t, screen, env.clone())),
             Self::PageLayout => Box::new(page_layout::PageLayoutScreen::new(t, screen, store)),
             Self::PageNumbers => page!(reading::PageNumbersPage::new(store)),
@@ -365,6 +386,9 @@ impl PageId {
             Self::TextFiles => page!(text_files::TextFilesPage::new(t, screen, store)),
             Self::Interface => page!(interface::InterfacePage::new(env.clone())),
             Self::InterfaceFont => Box::new(interface::InterfaceFontScreen::new(t, screen, env.clone())),
+            Self::ProgressSync => page!(progress_sync::ProgressSyncPage::new(env.clone())),
+            Self::SyncServer => page!(progress_sync::SyncServerPage::new(screen, env.clone())),
+            Self::ProgressSyncOptions => page!(progress_sync::SyncOptionsPage::new(store)),
         }
     }
 
@@ -387,12 +411,15 @@ impl PageId {
             Self::Translate => translate::TranslatePage::new(t, screen, store, env.waker.clone()).sections(),
             Self::Home => library::HomePage::new(store).sections(),
             Self::ProgressBars => library::ProgressBarsPage::new(store).sections(),
-            Self::KeyboardLayouts => reading::KeyboardLayoutsPage::new(store).sections(),
+            Self::KeyboardLayouts => interface::KeyboardLayoutsPage::new(store).sections(),
             Self::PageNumbers => reading::PageNumbersPage::new(store).sections(),
             Self::TapZones => reading::TapZonesPage::new(screen, store).sections(),
             Self::Highlights => reading::HighlightsPage::new(store).sections(),
             Self::TextFiles => text_files::TextFilesPage::new(t, screen, store).sections(),
             Self::Interface => interface::InterfacePage::new(env.clone()).sections(),
+            Self::ProgressSync => progress_sync::ProgressSyncPage::new(env.clone()).sections(),
+            Self::SyncServer => progress_sync::SyncServerPage::new(screen, env.clone()).sections(),
+            Self::ProgressSyncOptions => progress_sync::SyncOptionsPage::new(store).sections(),
             Self::LibraryFolders | Self::TopDrawer | Self::Text | Self::PageLayout | Self::InterfaceFont => Vec::new(),
         }
     }

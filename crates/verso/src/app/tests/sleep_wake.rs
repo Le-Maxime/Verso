@@ -236,3 +236,25 @@ fn initial_frontlight_notifies_screen_once_without_overwriting_user_choice() {
     assert_eq!(app.frontlight, Some(hw));
     assert_eq!(backgrounds.get(), 1);
 }
+
+/// Waking on Home sends what a sleep with Wi-Fi off left waiting while
+/// sending is Automatic; over a book, the reader's wake pull does.
+#[test]
+fn a_wake_without_a_book_sends_what_is_waiting() {
+    use crate::sync::Direction;
+    use crate::sync::service::{Offline, Reach, Trigger, tests::setup_with};
+    let reach: Box<Reach> = Box::new(|trigger, _, _| if trigger == Trigger::Sleep { Err(Offline) } else { Ok(None) });
+    let sync = setup_with(Some(Direction::Automatic), reach);
+    sync.config.lock().unwrap().check = Direction::Manual;
+    sync.push_for("/body/p[1]", Trigger::Sleep);
+    let store = crate::store::Store::at(sync.data.join("app")).with_sync(sync.service.clone());
+    let config = sync.config.lock().unwrap().clone();
+    store.update_settings(|s| s.progress_sync = config).unwrap();
+    let net = std::sync::Arc::new(crate::screens::top_drawer::tests::FakeNet::new(false, false));
+    let mut app = book_app(false);
+    let waker = crate::platform::Waker::new(|| {});
+    app.set_services(Services { store, waker, net: net.clone(), wifi: net.keeper() });
+    app.on_wake();
+    sync.service.wait_idle();
+    assert_eq!(sync.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]"]);
+}

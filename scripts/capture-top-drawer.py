@@ -24,6 +24,11 @@ OLD = {'drawer_tiles': OLD_TILES}
 ANIMATION = {'drawer_tiles': [*TILES[:5], 'page_animation', *TILES[5:]]}
 # With the Swap page buttons tile, on a Kindle with page buttons (4 + 4).
 SWAP = {'drawer_tiles': [*TILES[:5], 'swap_page_buttons', *TILES[5:]]}
+# With the Sync tile, progress sync on (Manual) with a login. Nothing is
+# pending and no book is open, so the tap answers Synced without a request (4 + 4).
+SYNC = {'drawer_tiles': [*TILES[:5], 'sync', *TILES[5:]],
+        'progress_sync': {'on': True, 'check': 'manual', 'send': 'manual', 'preset': 'other',
+                          'address': 'http://127.0.0.1:9', 'username': 'reader', 'key': '5f4dcc3b5aa765d61d8327deb882cf99'}}
 # A trimmed set: 3 + 2 in portrait, a shorter drawer.
 FIVE = {'drawer_tiles': ['wifi', 'dark_mode', 'ssh', 'exit', 'settings']}
 
@@ -139,6 +144,9 @@ def main():
     # Swap page buttons, the same place on the Oasis 3.
     for name, steps in [('oasis3-swap', P['swipe']), ('oasis3-swap-on', [*P['swipe'], '--tap', '489,613'])]:
         states[name] = capture(name, SWAP, steps, books, {}, device='oasis3')
+    # Sync, the same place: the tile, then its result.
+    for name, steps in [('portrait-home-sync', P['swipe']), ('portrait-home-sync-tapped', [*P['swipe'], '--tap', '489,613'])]:
+        states[name] = capture(name, SYNC, steps, books, {})
     check(states)
     print(OUT)
 

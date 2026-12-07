@@ -48,7 +48,7 @@ impl Reader {
             && !self.selection.extending
             && self.extension.is_none()
             && self.search_bar.is_none()
-            && !self.koreader_card_visible();
+            && !self.card_visible();
         match &self.shown {
             Some(page) if bare => {
                 let mark = PageMark { generation: page.generation, number: page.number, offset: page.offset };
@@ -120,7 +120,11 @@ impl Reader {
     }
     pub fn close(&mut self) -> anyhow::Result<()> {
         self.stop_pending();
-        self.save_all_and_dictionary()?;
+        // Flush `sync_seen` to `books/<id>.json` before `sync_closed` may send
+        // a `Job::Flush` that reads it on `verso-sync`.
+        let saved = self.save_all_and_dictionary();
+        self.sync_closed();
+        saved?;
         // The page buffers go before the book thread trims the heap on Close.
         self.shown = None;
         self.cache.reset(self.cache.generation);

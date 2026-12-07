@@ -281,6 +281,8 @@ def main():
                         help='Sample settled idle CPU outside the timed turns (0 skips)')
     parser.add_argument('--page-layout', type=json.loads,
                         help='JSON for settings.page_layout (reader bars and margins); default is the old footer')
+    parser.add_argument('--progress-sync', type=json.loads,
+                        help='JSON for settings.progress_sync, for sync runs (reading runs only)')
     parser.add_argument('--reading-speed', type=float,
                         help='Seed reading-speed.json (chars/sec, 10 samples) so time-left bar items render')
     parser.add_argument('--queued-input', action='store_true',
@@ -346,6 +348,8 @@ def main():
     else:
         typography['margins'] = 0
         settings['footer'] = True
+    if args.progress_sync is not None:
+        settings['progress_sync'] = args.progress_sync
     upload(state + '/settings.json', json.dumps(settings).encode())
     if args.reading_speed is not None:
         upload(state + '/reading-speed.json',

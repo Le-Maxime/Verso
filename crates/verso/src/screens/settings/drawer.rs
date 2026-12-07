@@ -4,8 +4,8 @@
 //! tile off, and tapping a tile under More tiles adds it just before
 //! Settings, up to `MAX_DRAWER_TILES`. Bluetooth is listed only once a
 //! reading found it (`Store::has_bluetooth`), Page turn animation only
-//! where the display can, and Swap page buttons only where there are page
-//! buttons; unlisted, a tile stays where it was saved. Every change saves at once. Like Library folders it's a list,
+//! where the display can, Swap page buttons only where there are page
+//! buttons, and Progress sync only while it isn't Off; unlisted, a tile stays where it was saved. Every change saves at once. Like Library folders it's a list,
 //! not settings, so it is a screen of its own and pages where the rows
 //! don't fit.
 use std::ops::Range;
@@ -47,6 +47,7 @@ fn note(tile: Tile) -> &'static str {
         Tile::Report => "Save a problem report",
         Tile::PageAnimation => "Switch the animation on or off",
         Tile::SwapPageButtons => "Each button turns the other way",
+        Tile::Sync => "Sync your reading position now",
     }
 }
 
@@ -56,6 +57,7 @@ fn support(store: &Store) -> TileSupport {
         bluetooth: store.has_bluetooth(),
         page_animation: store.has_page_animation(),
         page_buttons: store.has_page_buttons(),
+        sync: store.settings().progress_sync.on,
     }
 }
 
@@ -519,7 +521,8 @@ mod tests {
 
     /// Until a reading finds Bluetooth it isn't listed or counted, and it
     /// stays saved where it was through an edit. Page turn animation and Swap
-    /// page buttons are listed only where the device has them.
+    /// page buttons are listed only where the device has them, Progress sync
+    /// only while it isn't Off.
     #[test]
     fn bluetooth_unfound_is_left_out_and_kept() {
         let dir = tempfile::tempdir().unwrap();
@@ -531,8 +534,13 @@ mod tests {
         assert!(!s.shown_names().contains(&"Bluetooth") && !s.tiles.more().contains(&Tile::Bluetooth));
         assert!(!s.tiles.more().contains(&Tile::PageAnimation), "no animating display, no tile");
         assert!(!s.tiles.more().contains(&Tile::SwapPageButtons), "no page buttons, no tile");
+        assert!(!s.tiles.more().contains(&Tile::Sync), "sync Off, no tile");
         let s2 = DrawerScreen::new(&t, PW, store.clone().with_page_animation(true).with_page_buttons(true));
         assert!(s2.tiles.more().contains(&Tile::PageAnimation) && s2.tiles.more().contains(&Tile::SwapPageButtons));
+        store.update_settings(|s| s.progress_sync.on = true).unwrap();
+        super::super::screen::tests::settle(&mut s, &t, PW);
+        assert!(s.tiles.more().contains(&Tile::Sync), "listed once sync is on");
+        store.update_settings(|s| s.progress_sync.on = false).unwrap();
         let wifi = lead(&s.shown, 0, &t);
         tap(&mut s, &t, PW, wifi);
         assert_eq!(store.settings().drawer_tiles[0], Tile::Bluetooth, "Wi-Fi off, Bluetooth kept");

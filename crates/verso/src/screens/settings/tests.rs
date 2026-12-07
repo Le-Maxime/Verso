@@ -59,7 +59,7 @@ fn every_page_fits_every_screen() {
         errors.extend(fit(&t, screen, &buttons, reading::ReadingPage::new(super::screen::tests::env(&buttons))));
         errors.extend(fit(&t, screen, &store, reading::PageNumbersPage::new(store.clone())));
         errors.extend(fit(&t, screen, &store, reading::TapZonesPage::new(screen, store.clone())));
-        errors.extend(fit(&t, screen, &store, reading::KeyboardLayoutsPage::new(store.clone())));
+        errors.extend(fit(&t, screen, &store, interface::KeyboardLayoutsPage::new(store.clone())));
         let colour = store.clone().with_color(crate::gfx::ColorMode::Color32);
         errors.extend(fit(&t, screen, &colour, reading::HighlightsPage::new(colour.clone())));
         let sensor = store.clone().with_accelerometer(dpi >= 300);
@@ -81,6 +81,43 @@ fn every_page_fits_every_screen() {
         }
         errors.extend(fit(&t, screen, &store, help::HelpPage::new(env.clone())));
         errors.extend(fit(&t, screen, &store, advanced::AdvancedPage::new(store.clone())));
+        // Progress sync, its Server page and Sync options with every row: an
+        // http address shows its warning; both checks off shows its note;
+        // status notes are checked with both the 401 stop and a long network error.
+        let sync = store.clone();
+        let sync_cfg = crate::sync::Config {
+            on: true,
+            check_on_open: false,
+            check_on_wake: false,
+            preset: crate::sync::Preset::BookOrbit,
+            address: "http://192.168.100.200:3000".into(),
+            username: "a-long-user-name@example.com".into(),
+            key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
+            ..Default::default()
+        };
+        sync.update_settings(|s| s.progress_sync = sync_cfg.clone()).unwrap();
+        let long_net = crate::sync::SyncError::Network(
+            "dns error: failed to lookup address information for very-long-hostname.local.example.com: Name or service not known".into(),
+        );
+        let login = sync_cfg.login();
+        let statuses = [
+            crate::sync::service::Status { stopped: Some(login.clone()), ..Default::default() },
+            crate::sync::service::Status {
+                last: Some((0, Err(long_net.clone()))),
+                last_login: Some(login),
+                stopped: None,
+            },
+        ];
+        for status in statuses {
+            sync.sync().set_status(status);
+            errors.extend(fit(&t, screen, &sync, progress_sync::ProgressSyncPage::new(env.clone())));
+        }
+        sync.sync().set_status(Default::default());
+        let mut server = progress_sync::SyncServerPage::new(screen, env.clone());
+        server.set_tested(Err(long_net));
+        errors.extend(fit(&t, screen, &sync, server));
+        errors.extend(fit(&t, screen, &sync, progress_sync::SyncOptionsPage::new(sync.clone())));
+        sync.update_settings(|s| s.progress_sync = Default::default()).unwrap();
         errors.extend(fit(&t, screen, &store, dark_mode::DarkModePage::new(store.clone())));
         let mut sleep = sleep::SleepPage::new(store.clone());
         let ready = Ready { name: "a.png".into(), path: PathBuf::new() };
@@ -169,7 +206,6 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut reading, "page_numbers", PageId::PageNumbers, &t, screen);
     opens(&mut reading, "tap_zones", PageId::TapZones, &t, screen);
     opens(&mut reading, "highlights", PageId::Highlights, &t, screen);
-    opens(&mut reading, "keyboard", PageId::KeyboardLayouts, &t, screen);
     let mut display = SettingsPage::new(&t, screen, store.clone(), display::DisplayPage::new(env.clone()));
     opens(&mut display, "interface", PageId::Interface, &t, screen);
     opens(&mut display, "sleep", PageId::SleepScreen, &t, screen);
@@ -177,6 +213,7 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut interface, "ui_font", PageId::InterfaceFont, &t, screen);
     opens(&mut interface, "dark_mode", PageId::DarkMode, &t, screen);
     opens(&mut interface, "top_drawer", PageId::TopDrawer, &t, screen);
+    opens(&mut interface, "keyboard", PageId::KeyboardLayouts, &t, screen);
     let mut lookup = SettingsPage::new(&t, screen, store.clone(), lookup::LookupPage::new(env.clone()));
     opens(&mut lookup, "translate", PageId::Translate, &t, screen);
     let mut library = SettingsPage::new(&t, screen, store.clone(), library::LibraryPage::new(env.clone()));
@@ -184,6 +221,10 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut library, "home", PageId::Home, &t, screen);
     opens(&mut library, "progress_bars", PageId::ProgressBars, &t, screen);
     opens(&mut library, "text_files", PageId::TextFiles, &t, screen);
+    store.update_settings(|s| s.progress_sync.on = true).unwrap();
+    let mut sync = SettingsPage::new(&t, screen, store.clone(), progress_sync::ProgressSyncPage::new(env.clone()));
+    opens(&mut sync, "server", PageId::SyncServer, &t, screen);
+    opens(&mut sync, "options", PageId::ProgressSyncOptions, &t, screen);
     for id in PageId::ALL {
         assert_eq!(id.parent().is_none(), PageId::CATEGORIES.contains(&id), "{id:?}");
     }

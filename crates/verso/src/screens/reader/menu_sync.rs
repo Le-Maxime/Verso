@@ -144,8 +144,9 @@ impl Reader {
     }
     /// Lays the book out again (debounced) for new text settings.
     fn relayout(&mut self) {
-        self.koreader_answer(koreader::Answer::Stay, None);
-        self.koreader.abandon();
+        self.offer_answer(offer::Answer::Stay, None);
+        let dropped = self.offer.abandon();
+        self.offer_dropped(dropped);
         self.pending_turn = false;
         if self.jump != 0 {
             self.pending_position = self.jump_destination.take();
@@ -205,6 +206,9 @@ impl Reader {
         }
         self.settings.developer = saved.developer;
         self.settings.page_animation = saved.page_animation;
+        if saved.progress_sync != self.settings.progress_sync {
+            self.sync_config_changed(&saved.progress_sync);
+        }
         if !self.settings_save_pending {
             let mut needs_relayout = false;
             let mut contrast_only = false;

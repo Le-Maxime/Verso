@@ -124,6 +124,8 @@ def main():
                         help='Home summary: as copied, removed (migration), or the saved real-library seed')
     parser.add_argument('--ui-font', nargs=2, metavar=('NAME', 'FILE'),
                         help='Run with this interface font (family name and device path) in the copied settings')
+    parser.add_argument('--settings', type=json.loads, metavar='JSON',
+                        help='Merged into the copied settings.json (e.g. progress_sync for sync runs)')
     args = parser.parse_args()
     assert re.fullmatch(r'[a-z0-9-]+', args.variant)
     assert re.fullmatch(r'\d+,\d+', args.collections_tap)
@@ -162,6 +164,10 @@ def main():
             if args.ui_font:
                 settings = json.loads(remote(f'cat {state}/settings.json'))
                 settings['ui_font'] = dict(name=args.ui_font[0], file=args.ui_font[1])
+                upload(state + '/settings.json', json.dumps(settings).encode())
+            if args.settings:
+                settings = json.loads(remote(f'cat {state}/settings.json'))
+                settings.update(args.settings)
                 upload(state + '/settings.json', json.dumps(settings).encode())
             # A predictable source view; real reading positions/flags stay copied.
             upload(state + '/library-navigation.json', b'{"tab":"all_books","all_page":0}')

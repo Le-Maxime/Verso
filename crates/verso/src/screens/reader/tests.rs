@@ -8,13 +8,14 @@ use crate::store::BookState;
 
 mod ending;
 mod jumping;
-mod koreader_sync;
 mod languages;
 mod menus;
+mod offers;
 mod pdf_view;
 mod redrawing;
 mod searching;
 mod selecting;
+mod server_sync;
 mod text_settings;
 
 fn with_bars(top: bool, bottom: bool) -> Settings {

@@ -1,6 +1,6 @@
 //! HTTPS with `ureq` and `rustls`, trusting the certificate list built into
-//! Verso (`webpki-roots`) rather than the firmware's. Updates and online
-//! lookup share it. Calls block, so they belong on worker threads, and can't
+//! Verso (`webpki-roots`) rather than the firmware's. Updates, online
+//! lookup and progress sync share it. Calls block, so they belong on worker threads, and can't
 //! be aborted: timeouts bound them.
 use std::fmt;
 use std::fs::OpenOptions;
@@ -57,6 +57,16 @@ impl fmt::Display for FetchError {
 }
 
 impl std::error::Error for FetchError {}
+
+/// An answer whatever its status, for APIs whose error statuses mean
+/// something to the caller (`Client::get_answer`, `Client::put_json`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub status: u16,
+    /// `Retry-After` in seconds; an HTTP date reads as None.
+    pub retry_after: Option<u64>,
+    pub body: Vec<u8>,
+}
 
 /// Why saving a download to a file stopped.
 #[derive(Debug)]
@@ -214,6 +224,33 @@ impl Client {
         }
         read(request.send_form(form.iter().copied()), limit)
     }
+
+    /// GETs `url` with extra request headers and returns the answer
+    /// whatever its status. Bodies longer than `limit` are refused.
+    pub fn get_answer(&self, url: &str, headers: &[(&str, &str)], limit: u64) -> Result<Answer, FetchError> {
+        let mut request = self.agent.get(url).config().http_status_as_error(false).build();
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        answer(request.call(), limit)
+    }
+
+    /// PUTs `json` to `url`, otherwise like `get_answer`.
+    pub fn put_json(&self, url: &str, headers: &[(&str, &str)], json: &[u8], limit: u64) -> Result<Answer, FetchError> {
+        let mut request = self.agent.put(url).config().http_status_as_error(false).build();
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        answer(request.header("Content-Type", "application/json").send(json), limit)
+    }
+}
+
+fn answer(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>, limit: u64) -> Result<Answer, FetchError> {
+    let mut response = response.map_err(|e| classify(e, limit))?;
+    let status = response.status().as_u16();
+    let retry_after = response.headers().get("retry-after").and_then(|v| v.to_str().ok()?.trim().parse().ok());
+    let body = response.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| classify(e, limit))?;
+    Ok(Answer { status, retry_after, body })
 }
 
 fn read(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>, limit: u64) -> Result<Vec<u8>, FetchError> {
@@ -280,6 +317,8 @@ pub(crate) mod tests {
         /// Promises the whole body, sends the first `n` bytes (of the part
         /// asked for, honouring ranges) and closes the connection.
         Cut(Vec<u8>, usize),
+        /// A status with extra header lines (each ending in `\r\n`) and a body.
+        Answer(u16, String, Vec<u8>),
     }
 
     /// A request as the test server got it.
@@ -292,6 +331,8 @@ pub(crate) mod tests {
         pub authorization: String,
         pub accept_encoding: String,
         pub content_type: String,
+        /// Every header, its name in lowercase.
+        pub headers: Vec<(String, String)>,
         pub body: String,
     }
 
@@ -301,6 +342,11 @@ pub(crate) mod tests {
             let query = self.path.split_once('?').map_or("", |(_, q)| q);
             let mut pairs = query.split('&').chain(self.body.split('&')).filter_map(|p| p.split_once('='));
             pairs.find(|(n, _)| *n == name).map(|(_, value)| crate::transfer::http::decode_component(value).unwrap())
+        }
+
+        /// A header's value, by its lowercase name.
+        pub(crate) fn header(&self, name: &str) -> Option<&str> {
+            self.headers.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str())
         }
     }
 
@@ -375,6 +421,7 @@ pub(crate) mod tests {
             }
             if let Some((name, value)) = header.split_once(':') {
                 let value = value.trim().to_string();
+                request.headers.push((name.to_ascii_lowercase(), value.clone()));
                 match name.to_ascii_lowercase().as_str() {
                     "user-agent" => request.user_agent = value,
                     "authorization" => request.authorization = value,
@@ -411,6 +458,9 @@ pub(crate) mod tests {
                 stream.write_all(header.as_bytes()).and_then(|()| stream.write_all(&body))
             }
             Reply::Status(code) => stream.write_all(head(&format!("{code} Error"), "", 0).as_bytes()),
+            Reply::Answer(code, extra, body) => stream
+                .write_all(head(&format!("{code} Answer"), &extra, body.len()).as_bytes())
+                .and_then(|()| stream.write_all(&body)),
             Reply::Redirect(to) => stream.write_all(head("302 Found", &format!("Location: {to}\r\n"), 0).as_bytes()),
             Reply::Stall(len) => {
                 let _ = stream.write_all(head("200 OK", "", len).as_bytes()).and_then(|()| stream.write_all(b"x"));

@@ -1,5 +1,6 @@
-//! Settings → Display → Interface: links to the Interface font, Dark mode
-//! and Top Drawer pages. Interface font is the font list (`FontList::page`)
+//! Settings → Display → Interface: links to the Interface font, Dark mode,
+//! Top Drawer and Keyboard layouts pages; plus the Keyboard layouts page.
+//! Interface font is the font list (`FontList::page`)
 //! with "Inter (default)" first and no "Publisher font". A tap saves the
 //! font's name and file (Inter saves `None`) and returns `Action::UiFont`;
 //! the app then rebuilds every screen in the new font and lands back here.
@@ -13,7 +14,7 @@ use crate::store::{Settings, Store, UiFont};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{PAPER, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::TopBar;
+use crate::ui::widgets::{KeyboardLayout, TopBar, fix_keyboard_layouts};
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, SettingsScreen, join, save};
@@ -64,6 +65,10 @@ impl Page for InterfacePage {
             Row::link("top_drawer", PageId::TopDrawer.title())
                 .value(PageId::TopDrawer.summary(store))
                 .opens(PageId::TopDrawer),
+            Row::link("keyboard", PageId::KeyboardLayouts.title())
+                .value(PageId::KeyboardLayouts.summary(store))
+                .keywords(&["language", "typing", "russian", "danish"])
+                .opens(PageId::KeyboardLayouts),
         ])]
     }
 
@@ -72,9 +77,78 @@ impl Page for InterfacePage {
             ("ui_font", RowEvent::Tap) => PageId::InterfaceFont,
             ("dark_mode", RowEvent::Tap) => PageId::DarkMode,
             ("top_drawer", RowEvent::Tap) => PageId::TopDrawer,
+            ("keyboard", RowEvent::Tap) => PageId::KeyboardLayouts,
             _ => return Action::None,
         };
         Action::Push(page.open(cx.theme, cx.screen, &self.env))
+    }
+}
+
+/// The layouts' names, in the keyboard's order.
+pub(super) fn keyboard_summary(s: &Settings) -> String {
+    s.keyboard_layouts.iter().map(|l| l.name()).collect::<Vec<_>>().join(", ")
+}
+
+/// Settings → Display → Interface → Keyboard layouts: a switch per layout. The last
+/// one on can't be switched off.
+pub(super) struct KeyboardLayoutsPage {
+    store: Store,
+}
+
+impl KeyboardLayoutsPage {
+    pub(super) fn new(store: Store) -> Self {
+        Self { store }
+    }
+}
+
+/// A layout's row.
+fn layout_row(layout: KeyboardLayout) -> RowId {
+    match layout {
+        KeyboardLayout::En => "en",
+        KeyboardLayout::De => "de",
+        KeyboardLayout::Da => "da",
+        KeyboardLayout::No => "no",
+        KeyboardLayout::Sv => "sv",
+        KeyboardLayout::Ru => "ru",
+        KeyboardLayout::Uk => "uk",
+    }
+}
+
+impl Page for KeyboardLayoutsPage {
+    fn id(&self) -> PageId {
+        PageId::KeyboardLayouts
+    }
+
+    fn sections(&self) -> Vec<Section> {
+        let on = self.store.settings().keyboard_layouts;
+        let mut rows: Vec<_> = KeyboardLayout::ALL
+            .into_iter()
+            .map(|layout| {
+                let enabled = on.contains(&layout);
+                Row::switch(layout_row(layout), layout.name(), enabled)
+                    .enabled(!(enabled && on.len() == 1))
+                    .keywords(&["keyboard", "layout", "language"])
+            })
+            .collect();
+        rows.push(Row::text(
+            "keyboard_note",
+            "With more than one on, the globe key on the keyboard switches between them.",
+        ));
+        vec![Section::new(rows)]
+    }
+
+    fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
+        let layout = KeyboardLayout::ALL.into_iter().find(|&l| layout_row(l) == id);
+        if let (Some(layout), RowEvent::Switch(on)) = (layout, event) {
+            save(&self.store, cx, "keyboard layouts", |s| {
+                let others = s.keyboard_layouts.iter().copied().filter(|&l| l != layout);
+                let chosen: Vec<_> = others.chain(on.then_some(layout)).collect();
+                if !chosen.is_empty() {
+                    s.keyboard_layouts = fix_keyboard_layouts(chosen);
+                }
+            });
+        }
+        Action::None
     }
 }
 
@@ -208,6 +282,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
+    use super::super::screen::SettingsPage;
     use super::super::screen::tests::{back, draw, env, tap};
     use super::*;
 
@@ -248,5 +323,25 @@ mod tests {
         assert!(matches!(tap(&mut s, &t, PW, inter).0, Action::UiFont(None)));
         assert_eq!(store.settings().ui_font, None);
         assert!(matches!(tap(&mut s, &t, PW, back(&t)).0, Action::Pop));
+    }
+
+    #[test]
+    fn keyboard_layouts_switch_and_the_last_stays_on() {
+        use KeyboardLayout::{Da, En};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+        let mut page = SettingsPage::new(&t, screen, store.clone(), KeyboardLayoutsPage::new(store.clone()));
+        draw(&mut page, &t, screen);
+        let mut flip = |id| {
+            let at = page.control(id);
+            tap(&mut page, &t, screen, at);
+            draw(&mut page, &t, screen);
+            store.settings().keyboard_layouts
+        };
+        assert_eq!(flip("da"), [En, Da]);
+        assert_eq!(flip("en"), [Da]);
+        assert_eq!(flip("da"), [Da], "the last one on can't go");
+        assert_eq!(PageId::KeyboardLayouts.summary(&store), "Dansk");
     }
 }

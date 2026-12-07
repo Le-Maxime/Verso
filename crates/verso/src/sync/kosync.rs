@@ -1,0 +1,224 @@
+//! The KOReader sync protocol (kosync), which BookOrbit serves under
+//! `/api/v1/koreader`. A book is named by KOReader's partial MD5 of its
+//! file, so only byte-identical copies match across devices. Requests carry
+//! the username and the password's MD5 in `x-auth-user` and `x-auth-key`.
+//! A record's `progress` is an XPointer, or for paged formats KOReader's
+//! 1-based page number as text, which maps to Verso's 0-based `pdf:<page>`.
+//! Only an `http://` address gets a client that allows plain HTTP; any
+//! other refuses it, redirects included.
+use super::{Config, Key, Local, Preset, Remote, Server, SyncError};
+use crate::document::{Position, pdf};
+use crate::net::{Answer, Client, FetchError};
+use md5::{Digest, Md5};
+use serde_json::Value;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::Path;
+use std::time::Duration;
+
+/// Where BookOrbit serves kosync, under its address.
+pub const BOOKORBIT_PATH: &str = "/api/v1/koreader";
+/// KOReader's public sync server.
+pub const KOREADER_SERVER: &str = "https://sync.koreader.rocks";
+/// The `device` our records carry.
+const DEVICE: &str = "Verso";
+/// What KOReader's client asks for.
+const ACCEPT: &str = "application/vnd.koreader.v1+json";
+const CONNECT: Duration = Duration::from_secs(10);
+const TOTAL: Duration = Duration::from_secs(20);
+/// A progress record is a few hundred bytes.
+const MAX_REPLY: u64 = 64 * 1024;
+
+/// The kosync root the settings point at, without a trailing slash.
+pub fn base(config: &Config) -> String {
+    let address = config.address.trim().trim_end_matches('/');
+    match config.preset {
+        Preset::BookOrbit => format!("{address}{BOOKORBIT_PATH}"),
+        Preset::Koreader => KOREADER_SERVER.to_owned(),
+        Preset::Other => address.to_owned(),
+    }
+}
+
+/// Whether `url` is plain HTTP, which only the sync client allows.
+pub fn is_plain_http(url: &str) -> bool {
+    url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
+}
+
+/// A kosync server and the login for it.
+pub struct Kosync {
+    base: String,
+    client: Client,
+    username: String,
+    /// The password's MD5.
+    key: String,
+    /// This device's id (`State::device_id`), sent with every push.
+    device_id: String,
+}
+
+impl Kosync {
+    pub fn new(config: &Config, device_id: &str) -> Self {
+        Self::bounded(config, device_id, TOTAL)
+    }
+
+    /// Each request gives up after `total` (sleep's short send).
+    pub fn bounded(config: &Config, device_id: &str, total: Duration) -> Self {
+        let base = base(config);
+        let client = Client::new(CONNECT.min(total), total, !is_plain_http(&base));
+        Self {
+            base,
+            client,
+            username: config.username.clone(),
+            key: config.key.clone(),
+            device_id: device_id.to_owned(),
+        }
+    }
+
+    fn headers(&self) -> [(&str, &str); 3] {
+        [("Accept", ACCEPT), ("x-auth-user", &self.username), ("x-auth-key", &self.key)]
+    }
+
+    fn get(&self, path: &str) -> Result<Answer, SyncError> {
+        let url = format!("{}{path}", self.base);
+        self.client.get_answer(&url, &self.headers(), MAX_REPLY).map_err(fetch_error)
+    }
+}
+
+impl Server for Kosync {
+    fn book_key(&self, path: &Path) -> io::Result<Key> {
+        partial_md5(path)
+    }
+
+    /// An empty record (`{}`) or a 404 is no progress.
+    fn pull(&self, key: &Key) -> Result<Option<Remote>, SyncError> {
+        let answer = self.get(&format!("/syncs/progress/{}", key.0))?;
+        match answer.status {
+            200 => remote(&answer.body),
+            404 => Ok(None),
+            _ => Err(status_error(&answer)),
+        }
+    }
+
+    fn push(&self, key: &Key, local: &Local) -> Result<u64, SyncError> {
+        let body = serde_json::json!({
+            "document": key.0,
+            "progress": progress(&local.position),
+            "percentage": f64::from(local.progress) / 10_000.0,
+            "device": DEVICE,
+            "device_id": self.device_id,
+        });
+        let url = format!("{}/syncs/progress", self.base);
+        let answer =
+            self.client.put_json(&url, &self.headers(), body.to_string().as_bytes(), MAX_REPLY).map_err(fetch_error)?;
+        if !matches!(answer.status, 200 | 202) {
+            return Err(status_error(&answer));
+        }
+        let timestamp = serde_json::from_slice::<Value>(&answer.body).ok().and_then(|v| v.get("timestamp")?.as_u64());
+        match timestamp {
+            Some(timestamp) => Ok(timestamp),
+            // Not every server answers with the record's time: read it back.
+            None => match self.pull(key)? {
+                Some(remote) if remote.device_id == self.device_id => Ok(remote.timestamp),
+                _ => Err(SyncError::Unreadable),
+            },
+        }
+    }
+
+    fn check(&self) -> Result<(), SyncError> {
+        let answer = self.get("/users/auth")?;
+        if answer.status == 200 { Ok(()) } else { Err(status_error(&answer)) }
+    }
+}
+
+/// A position as kosync's `progress`: KOReader's 1-based page for a paged
+/// format, else the XPointer.
+fn progress(position: &Position) -> String {
+    match pdf::parse_position(position) {
+        Some((page, _)) => (page + 1).to_string(),
+        None => position.0.clone(),
+    }
+}
+
+/// kosync's `progress` as a position. A page number is all digits, which
+/// an XPointer never is.
+fn position(progress: &str) -> Option<Position> {
+    if !progress.is_empty() && progress.bytes().all(|b| b.is_ascii_digit()) {
+        let page = progress.parse::<usize>().ok()?.checked_sub(1)?;
+        return Some(pdf::position(page, 0));
+    }
+    (!progress.is_empty()).then(|| Position(progress.to_owned()))
+}
+
+/// A `GET syncs/progress` body; None when it holds nothing to go to.
+fn remote(body: &[u8]) -> Result<Option<Remote>, SyncError> {
+    let record: Value = serde_json::from_slice(body).map_err(|_| SyncError::Unreadable)?;
+    if !record.is_object() {
+        return Err(SyncError::Unreadable);
+    }
+    let text = |name: &str| record.get(name).and_then(Value::as_str).filter(|s| !s.is_empty());
+    let position = match record.get("progress") {
+        Some(Value::String(s)) => position(s),
+        Some(Value::Number(n)) => position(&n.to_string()),
+        _ => None,
+    };
+    let percent = match record.get("percentage") {
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(Value::String(s)) => s.parse().ok(),
+        _ => None,
+    }
+    .filter(|p| p.is_finite())
+    .map(|p| p.clamp(0.0, 1.0));
+    if position.is_none() && percent.is_none() {
+        return Ok(None);
+    }
+    let timestamp = record.get("timestamp").and_then(Value::as_u64).ok_or(SyncError::Unreadable)?;
+    Ok(Some(Remote {
+        position,
+        percent,
+        device: text("device_name").or_else(|| text("device")).unwrap_or_default().to_owned(),
+        device_id: text("device_id").unwrap_or_default().to_owned(),
+        timestamp,
+    }))
+}
+
+fn status_error(answer: &Answer) -> SyncError {
+    match answer.status {
+        401 => SyncError::Unauthorized,
+        403 => SyncError::Forbidden,
+        429 => SyncError::TooManyRequests { retry_after: answer.retry_after },
+        code => SyncError::Status(code),
+    }
+}
+
+/// Statuses come back as answers, so what's left is the network (or a
+/// plain-HTTP address or redirect where HTTPS is required), or an answer
+/// too large to be a record.
+fn fetch_error(e: FetchError) -> SyncError {
+    match e {
+        FetchError::TooLarge(_) => SyncError::Unreadable,
+        FetchError::Status(code) => SyncError::Status(code),
+        e => SyncError::Network(e.to_string()),
+    }
+}
+
+/// KOReader's `util.partialMD5`: the MD5 of up to 1 KiB at offset 0, then
+/// at `1024 << 2i` for i = 0..10, stopping at the end of the file. About
+/// 12 KB read. KOReader starts at `lshift(1024, -2)`, which LuaJIT's
+/// masked shift makes 0: checked against 50 real sidecars'
+/// `partial_md5_checksum`.
+pub fn partial_md5(path: &Path) -> io::Result<Key> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hash = Md5::new();
+    let mut sample = Vec::with_capacity(1024);
+    for offset in std::iter::once(0).chain((0..=10).map(|i| 1024u64 << (2 * i))) {
+        file.seek(SeekFrom::Start(offset))?;
+        sample.clear();
+        (&mut file).take(1024).read_to_end(&mut sample)?;
+        if sample.is_empty() {
+            break;
+        }
+        hash.update(&sample);
+    }
+    Ok(Key(hash.finalize().iter().map(|b| format!("{b:02x}")).collect()))
+}
+
+#[cfg(test)]
+mod tests;

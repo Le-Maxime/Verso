@@ -4,17 +4,20 @@ that offers KOReader's newer position when a book opens, in portrait,
 landscape and on a 6" screen; Go there with the way back, Stay here, a page
 turn, the setting off, a position that isn't in the book, and the Settings
 row. Then the bulk import: Settings → Library's KOReader row, the preview
-sheet with highlights, Import, and the saved states and highlights.
+sheet with highlights, Import, and the saved states and highlights. Then
+progress sync's offers from a local kosync server (`sync` runs only
+these): the card naming the device, and the pill for a late answer.
 
 Run cargo build first. Outputs go to gitignored screenshots/koreader-progress/,
 each scene with isolated state. Taps come from the theme's millimetre sizes
 (scripts/sim.py).
 
-    python3 scripts/capture-koreader-progress.py
+    python3 scripts/capture-koreader-progress.py [sync]
 """
 import json
 import os
 import shutil
+import sys
 import time
 
 import sim
@@ -88,10 +91,14 @@ def saved(state):
     return json.loads(files[0].read_text()) if files else {}
 
 
-def main():
+def fixture_book():
     shutil.rmtree(OUT / 'book', ignore_errors=True)
     (OUT / 'book').mkdir(parents=True)
     shutil.copyfile(sim.FIXTURES / 'selection.epub', OUT / 'book/selection.epub')
+
+
+def main():
+    fixture_book()
     portrait = sim.Screen(*sim.DEVICES['pw6'])
     stay, go = card_buttons(portrait)
     source = sidecar(KOREADER)
@@ -147,6 +154,7 @@ def main():
     sidecar(KOREADER)
     assert source.read_bytes() == before, 'KOReader files stay untouched'
     bulk_import()
+    sync_offers()
     print(OUT)
 
 
@@ -264,5 +272,27 @@ def bulk_import():
     assert all(p.read_bytes() == b for p, b in checksums.items()), 'KOReader files stay untouched'
 
 
+def sync_offers():
+    """Progress sync (Phase 4): the phone's newer position two hours ago,
+    offered on the card when the book opens, and in the pill when the answer
+    comes after a page turn. Neither is answered, so nothing is recorded."""
+    portrait = sim.Screen(*sim.DEVICES['pw6'])
+    phone = {'progress': KOREADER, 'percentage': 0.78, 'device': 'Phone', 'device_id': 'PHONE', 'age': 7200}
+    settings = {'koreader_progress': False, 'progress_sync': sim.kosync(phone)}
+    state = run('sync-card', 'pw6', settings, [*book(portrait), '--settle', '--settle'])
+    assert 'sync_seen' not in saved(state)
+    # Answered 2 s late: the reader has turned the page by then.
+    settings = {'koreader_progress': False, 'progress_sync': sim.kosync(phone, delay=2.0)}
+    cy = portrait.h / 2
+    turn = portrait.swipe(portrait.w * 0.8, cy, portrait.w * 0.2, cy)
+    state = run('sync-pill', 'pw6', settings, [*book(portrait), *turn, '--settle', '--settle', '--settle'])
+    assert 'sync_seen' not in saved(state)
+
+
 if __name__ == '__main__':
-    main()
+    if sys.argv[1:] == ['sync']:
+        fixture_book()
+        sync_offers()
+        print(OUT)
+    else:
+        main()

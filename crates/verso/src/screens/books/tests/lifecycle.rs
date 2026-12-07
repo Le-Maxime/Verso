@@ -167,6 +167,8 @@ fn returning_over_a_book_closes_it_only_when_its_file_was_removed() -> anyhow::R
         assert!(books.top_drawer_book().is_none(), "Home has no open book");
         books.open(book.id.clone(), cx);
         assert!(books.reader.is_some());
+        books.on_wake(std::time::Instant::now());
+        assert!(books.reader.as_ref().unwrap().woke_for_sync(), "a wake reaches the open book");
         assert!(books.allows_top_drawer(), "plain reading allows the drawer");
         assert!(books.top_drawer_book().is_some(), "open book exposes its header context");
         // In-book drawer Search opens search; CloseBook closes the book back to Home.

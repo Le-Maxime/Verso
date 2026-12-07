@@ -12,6 +12,10 @@ const LABEL_PAD_MM: f32 = 1.0;
 const PILL_INSET_MM: f32 = 0.7;
 /// Labels shrink together down to this much of their size to fit.
 const MIN_SHRINK: f32 = 0.8;
+/// Single words may shrink further down to this much of their size so they
+/// stay on one line rather than breaking mid-word.
+#[cfg(test)]
+const MIN_WORD_SHRINK: f32 = 0.65;
 
 fn label_pad(t: &Theme) -> i32 {
     t.mm(LABEL_PAD_MM.max(PILL_INSET_MM)) + t.border / 2
@@ -142,9 +146,19 @@ impl Segmented {
     #[cfg(test)]
     pub fn label_fits(t: &Theme, text: &mut crate::gfx::TextRenderer, label: &str, size: Rect) -> bool {
         let w = (size.w - 2 * label_pad(t)) as f32;
-        let style = t.button.size(t.button.size * MIN_SHRINK);
+        let mut style = t.button;
+        let min_size = (t.button.size * MIN_WORD_SHRINK).floor().max(1.0);
+        let fit = w / text.width(label, style).max(1.0);
+        let word_fit = label.split_whitespace().map(|word| w / text.width(word, style).max(1.0)).fold(1.0f32, f32::min);
+        let scale = fit.max(MIN_SHRINK).min(word_fit);
+        if scale < 1.0 {
+            style.size = (style.size * scale).floor().max(min_size);
+        }
+        while style.size > min_size && label.split_whitespace().any(|word| text.width(word, style) > w) {
+            style.size -= 1.0;
+        }
         let (wrapped_w, h) = text.measure(label, style, Some(w));
-        wrapped_w <= w && h <= size.h as f32
+        label.split_whitespace().all(|word| text.width(word, style) <= w) && wrapped_w <= w && h <= size.h as f32
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
@@ -156,6 +170,7 @@ impl Segmented {
         // Labels shrink together, down to 80%, rather than being cut short
         // (five tabs on a 600 px wide screen). Past that they wrap at spaces
         // instead: five choices in a column on a 6" screen held sideways.
+        // Single words shrink further if needed so they never break mid-word.
         let pad = label_pad(t);
         let inset = t.mm(PILL_INSET_MM);
         let div_inset = self.rect.h / 4;
@@ -168,10 +183,34 @@ impl Segmented {
                 _ => None,
             })
             .fold(1.0f32, f32::min);
-        if fit < 1.0 {
-            style.size = (style.size * fit.max(MIN_SHRINK)).floor();
+        let word_fit = segs
+            .iter()
+            .zip(&self.items)
+            .filter_map(|(seg, item)| match item {
+                Segment::Text(s) => {
+                    let w = (seg.w - 2 * pad) as f32;
+                    s.split_whitespace().map(|word| w / cx.text.width(word, style).max(1.0)).reduce(f32::min)
+                }
+                _ => None,
+            })
+            .fold(1.0f32, f32::min);
+        let scale = fit.max(MIN_SHRINK).min(word_fit);
+        if scale < 1.0 {
+            style.size = (style.size * scale).floor().max(1.0);
         }
-        let wrap = fit < MIN_SHRINK;
+        // Font metrics aren't strictly linear in size: step down if a word
+        // still overflows after flooring.
+        while style.size > 1.0
+            && segs.iter().zip(&self.items).any(|(seg, item)| match item {
+                Segment::Text(s) => {
+                    let w = (seg.w - 2 * pad) as f32;
+                    s.split_whitespace().any(|word| cx.text.width(word, style) > w)
+                }
+                _ => false,
+            })
+        {
+            style.size -= 1.0;
+        }
         for (i, (seg, item)) in segs.iter().zip(&self.items).enumerate() {
             let selected = i == self.selected;
             let fg = if selected {
@@ -189,8 +228,14 @@ impl Segmented {
                 if self.disabled.contains(&i) { INK3 } else { INK }
             };
             match item {
-                Segment::Text(s) if wrap => cx.paragraph(s, style.gray(fg), seg.inset_xy(pad, 0), HAlign::Center),
-                Segment::Text(s) => cx.line(s, style.gray(fg), seg.inset_xy(pad, 0), HAlign::Center),
+                Segment::Text(s) => {
+                    let inner = seg.inset_xy(pad, 0);
+                    if cx.text.width(s, style) > inner.w as f32 {
+                        cx.paragraph(s, style.gray(fg), inner, HAlign::Center);
+                    } else {
+                        cx.line(s, style.gray(fg), inner, HAlign::Center);
+                    }
+                }
                 Segment::Icon(icon) => cx.icon(*icon, *seg, t.icon_small, fg),
                 Segment::Glyph(draw) => draw(cx, *seg, fg),
                 Segment::Swatch(tint) => {
@@ -325,6 +370,28 @@ mod tests {
             for (label, seg) in labels.iter().zip(&segs) {
                 assert!(Segmented::label_fits(&t, &mut text, label, *seg), "{label:?} in {}x{}", seg.w, seg.h);
             }
+        }
+    }
+
+    #[test]
+    fn single_word_shrinks_to_stay_on_one_line_and_rejects_unreadable_words() {
+        let mut text = crate::gfx::TextRenderer::new();
+        // 5-option row in one column of a 2-column 6" landscape Settings page
+        // (800x600 @ 167 dpi and 1448x1072 @ 300 dpi).
+        for (w, dpi) in [(800, 167), (1448, 300)] {
+            let t = Theme::for_dpi(dpi);
+            let col_w = (w - 2 * t.margin - t.mm(6.0)) / 2;
+            let labels = ["Never", "10%+", "20%+", "30%+", "Always"];
+            let mut s = Segmented::texts(&labels, 0);
+            s.place(Rect::new(0, 0, col_w, t.button_h));
+            for (label, seg) in labels.iter().zip(s.segments()) {
+                assert!(Segmented::label_fits(&t, &mut text, label, seg), "{label:?} at {w}px/{dpi}dpi");
+            }
+            let seg = s.segments()[0];
+            assert!(
+                !Segmented::label_fits(&t, &mut text, "Automatically", seg),
+                "overly long single word rejected at {w}px/{dpi}dpi"
+            );
         }
     }
 }

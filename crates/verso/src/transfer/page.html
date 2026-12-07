@@ -31,6 +31,11 @@ nav button {
   padding: .75rem .75rem .6rem; cursor: pointer; white-space: nowrap;
 }
 nav button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
+/* Five tabs fit a phone's width. */
+@media (max-width: 26rem) {
+  nav { gap: 0; padding: 0 .5rem; }
+  nav button { padding-left: .45rem; padding-right: .45rem; }
+}
 main { max-width: 52rem; margin: 0 auto; padding: 1.25rem 1.25rem 3rem; }
 .empty { color: var(--ink2); padding: 2.5rem 1rem; text-align: center; border: 1px dashed var(--line); border-radius: .5rem; }
 .card {
@@ -71,7 +76,7 @@ button.ghost:hover:not(:disabled) { color: var(--ink); background: var(--wash); 
   display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: center; font-size: .92rem;
 }
 .drop-dest label { color: var(--ink2); }
-select, input[type="text"], input[type="search"] {
+select, input[type="text"], input[type="search"], input[type="password"] {
   font: inherit; padding: .42rem .65rem; border: 1px solid var(--line); border-radius: .4rem;
   background: #fff; color: var(--ink); min-width: 0;
 }
@@ -202,6 +207,9 @@ details.group[open] summary::before { content: "▾"; }
 .key-saved .key-desc { flex: 1 1 16rem; }
 .key-saved code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .95rem; }
 .key-form input { flex: 1 1 16rem; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .95rem; }
+.login-field { margin-top: 1rem; }
+.login-field input { width: 100%; }
+#sync-form .primary { margin-top: 1rem; }
 footer { padding: 1.5rem 1.25rem; text-align: center; color: var(--ink2); font-size: .85rem; }
 footer a { color: inherit; }
 </style>
@@ -234,6 +242,7 @@ footer a { color: inherit; }
     <button role="tab" id="tab-dictionaries" aria-controls="dictionaries">Dictionaries</button>
     <button role="tab" id="tab-files" aria-controls="files">Files</button>
     <button role="tab" id="tab-translate" aria-controls="translate">Translate</button>
+    <button role="tab" id="tab-sync" aria-controls="sync">Sync</button>
   </nav>
   <main>
     <section role="tabpanel" id="books" aria-labelledby="tab-books">
@@ -398,6 +407,31 @@ footer a { color: inherit; }
           <p class="settings-hint">Free keys (up to 500,000 characters/month at deepl.com) end with :fx; Pro keys are detected automatically. Languages DeepL doesn’t support fall back to Google Translate. Your key is stored only on this {{DEVICE}} and omitted from problem reports. This page isn’t encrypted, so others on the network could read the key: paste it only on a network you trust.</p>
         </div>
       </div>
+    </section>
+    <section role="tabpanel" id="sync" aria-labelledby="tab-sync" hidden>
+      <p id="sync-readonly" class="readonly-note" hidden></p>
+      <div id="sync-notices" class="notices" aria-live="polite"></div>
+      <form id="sync-form" class="settings-card">
+        <span class="settings-label">Progress sync login</span>
+        <p id="sync-mode-hint" class="settings-hint"></p>
+        <div class="login-field">
+          <label class="settings-label" for="sync-address">Server address</label>
+          <!-- &#47; keeps URLs out of the page source (api.rs checks). -->
+          <input type="text" id="sync-address" inputmode="url" placeholder="https:&#47;&#47;books.example.com"
+                 autocomplete="off" spellcheck="false" autocapitalize="off">
+          <p id="sync-address-hint" class="settings-hint" hidden></p>
+        </div>
+        <div class="login-field">
+          <label class="settings-label" for="sync-username">Username</label>
+          <input type="text" id="sync-username" autocomplete="username" spellcheck="false" autocapitalize="off">
+        </div>
+        <div class="login-field">
+          <label class="settings-label" for="sync-password">Password</label>
+          <input type="password" id="sync-password" autocomplete="new-password">
+        </div>
+        <button type="submit" class="primary" id="sync-save">Save</button>
+        <p class="settings-hint">Only a hash of the password is kept on this {{DEVICE}}, and it is never shown again: leave the password empty to keep the saved one. This page isn’t encrypted, so others on the network could read the login: enter it only on a network you trust.</p>
+      </form>
     </section>
   </main>
 </div>
@@ -568,6 +602,9 @@ function select(name) {
   }
   if (!$("app").hidden && name === "translate") {
     loadTranslate().catch(() => {});
+  }
+  if (!$("app").hidden && name === "sync") {
+    loadSync().catch(() => {});
   }
 }
 select("books");
@@ -2208,6 +2245,96 @@ $("deepl-remove").addEventListener("click", async () => {
   }
 });
 
+// ---- Sync tab ----
+
+let syncData = { on: false, preset: "book_orbit", address: "", username: "", has_password: false, restart: false };
+
+function addSyncNotice(text, isError) {
+  addNoticeTo("sync-notices", text, isError);
+}
+
+async function loadSync() {
+  const response = await call("/api/sync");
+  if (response.status === 401) {
+    show("signin");
+    return;
+  }
+  if (!response.ok) return;
+  syncData = await response.json();
+  renderSync(true);
+}
+
+function isPlainHttp(address) {
+  return /^http:\/\//i.test(address.trim());
+}
+
+function renderSyncAddressHint() {
+  const hint = $("sync-address-hint");
+  if (syncData.preset === "koreader") {
+    hint.textContent = "KOReader’s public server is chosen on the {{DEVICE}}, so the address isn’t used.";
+  } else if (isPlainHttp($("sync-address").value)) {
+    hint.textContent = "This server isn’t encrypted: your login and positions can be read on the network.";
+  } else {
+    hint.textContent = "";
+  }
+  hint.hidden = !hint.textContent;
+}
+
+// fill: replace what the fields hold with the saved values.
+function renderSync(fill) {
+  const locked = !!syncData.restart;
+  const note = $("sync-readonly");
+  note.hidden = !locked;
+  note.replaceChildren(svgIcon("icon-lock"),
+    document.createTextNode("Sync settings are read-only until Verso restarts, because you changed its data in Files. Tap Done on the {{DEVICE}}, then Restart."));
+  for (const id of ["sync-address", "sync-username", "sync-password", "sync-save"]) $(id).disabled = locked;
+  if (fill) {
+    $("sync-address").value = syncData.address;
+    $("sync-username").value = syncData.username;
+    $("sync-password").value = "";
+  }
+  $("sync-password").placeholder = syncData.has_password ? "Saved (leave empty to keep it)" : "";
+  $("sync-mode-hint").textContent = !syncData.on
+    ? "Progress sync is off. Turn it on and choose the server on the {{DEVICE}}: Settings → Reading → Progress sync."
+    : "Turn sync on or off and choose the server on the {{DEVICE}}: Settings → Reading → Progress sync.";
+  renderSyncAddressHint();
+}
+
+$("sync-address").addEventListener("input", renderSyncAddressHint);
+$("sync-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const payload = { address: $("sync-address").value.trim(), username: $("sync-username").value.trim() };
+  const password = $("sync-password").value;
+  if (password) payload.password = password;
+  else if (!syncData.has_password) {
+    addSyncNotice("Enter the password first.", true);
+    return;
+  }
+  $("sync-save").disabled = true;
+  try {
+    const response = await call("/api/sync", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (response.status === 401) {
+      show("signin");
+      return;
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      addSyncNotice(data.error || "Couldn't save the sync settings.", true);
+      if (data.restart) loadStatus().catch(() => {});
+      return;
+    }
+    syncData = data;
+    renderSync(true);
+    addSyncNotice("Saved the sync login. Tap Test connection on the {{DEVICE}} to check it.", false);
+  } finally {
+    $("sync-save").disabled = !!syncData.restart;
+  }
+});
+
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && !$("app").hidden) {
     loadStatus().then((ok) => {
@@ -2216,6 +2343,7 @@ document.addEventListener("visibilitychange", () => {
       if (activeTab === "dictionaries") loadDictionaries().catch(() => {});
       if (activeTab === "files") loadFiles().catch(() => {});
       if (activeTab === "translate") loadTranslate().catch(() => {});
+      if (activeTab === "sync") loadSync().catch(() => {});
     }).catch(() => {});
   }
 });

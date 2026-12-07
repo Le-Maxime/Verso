@@ -114,10 +114,11 @@ fn key_hint(key: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::transfer::api::{Api, Context};
     use crate::transfer::auth::Auth;
+    use crate::transfer::progress_sync::ProgressSync;
     use crate::transfer::server::{Server, Timeouts};
     use std::io::{Read, Write};
     use std::net::TcpStream;
@@ -125,7 +126,7 @@ mod tests {
     use std::time::Duration;
 
     #[derive(Default)]
-    struct Recorded(Mutex<Vec<Activity>>);
+    pub(crate) struct Recorded(pub Mutex<Vec<Activity>>);
 
     impl ActivitySink for Recorded {
         fn begin_receiving(&self, _name: String) -> u64 {
@@ -137,20 +138,22 @@ mod tests {
         }
     }
 
-    struct Env {
-        _dir: tempfile::TempDir,
-        store: Store,
+    /// A web app with the Translate and Sync tabs, signed in.
+    pub(crate) struct Env {
+        dir: tempfile::TempDir,
+        pub store: Store,
         server: Server,
         cookie: String,
-        activity: Arc<Recorded>,
+        pub activity: Arc<Recorded>,
     }
 
     impl Env {
-        fn new() -> Self {
+        pub fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let store = Store::at(dir.path().join("data"));
             let activity = Arc::new(Recorded::default());
             let translate = Translate::new(store.clone(), activity.clone());
+            let progress_sync = ProgressSync::new(store.clone(), activity.clone());
             let api = Arc::new(Api::new(
                 Auth::with_code("4827".into()),
                 Context {
@@ -162,10 +165,11 @@ mod tests {
                     dictionaries: None,
                     files: None,
                     translate: Some(translate),
+                    progress_sync: Some(progress_sync),
                 },
             ));
             let server = Server::start("127.0.0.1:0".parse().unwrap(), api, Timeouts::default()).unwrap();
-            let mut env = Self { _dir: dir, store, server, cookie: String::new(), activity };
+            let mut env = Self { dir, store, server, cookie: String::new(), activity };
             let (status, head, _) = env
                 .raw("POST /api/login HTTP/1.1\r\nHost: verso.local\r\nX-Verso-Request: 1\r\n", r#"{"code":"4827"}"#);
             assert_eq!(status, 200);
@@ -185,15 +189,19 @@ mod tests {
             (h[9..12].parse().unwrap(), h.to_owned(), b.to_owned())
         }
 
-        fn get(&self) -> (u16, Value) {
-            let head = format!("GET /api/translate HTTP/1.1\r\nHost: verso.local\r\nCookie: {}\r\n", self.cookie);
+        pub fn dir(&self) -> &std::path::Path {
+            self.dir.path()
+        }
+
+        pub fn get(&self, path: &str) -> (u16, Value) {
+            let head = format!("GET {path} HTTP/1.1\r\nHost: verso.local\r\nCookie: {}\r\n", self.cookie);
             let (code, _, body) = self.raw(&head, "");
             (code, serde_json::from_str(&body).unwrap())
         }
 
-        fn put(&self, payload: Value) -> (u16, Value) {
+        pub fn put(&self, path: &str, payload: Value) -> (u16, Value) {
             let head = format!(
-                "PUT /api/translate HTTP/1.1\r\nHost: verso.local\r\nCookie: {}\r\nX-Verso-Request: 1\r\n",
+                "PUT {path} HTTP/1.1\r\nHost: verso.local\r\nCookie: {}\r\nX-Verso-Request: 1\r\n",
                 self.cookie
             );
             let (code, _, body) = self.raw(&head, &payload.to_string());
@@ -204,7 +212,7 @@ mod tests {
     #[test]
     fn saves_validates_clears_and_echoes_only_a_hint_of_the_deepl_key() {
         let env = Env::new();
-        let (code, body) = env.get();
+        let (code, body) = env.get("/api/translate");
         assert_eq!(code, 200);
         assert_eq!(
             body,
@@ -213,7 +221,7 @@ mod tests {
 
         // Save a Free key (with whitespace trimmed) and switch to DeepL.
         let key = "12345678-1234-1234-1234-1234567890ab:fx";
-        let (code, body) = env.put(json!({"provider": "deepl", "api_key": format!("  {key}\n")}));
+        let (code, body) = env.put("/api/translate", json!({"provider": "deepl", "api_key": format!("  {key}\n")}));
         assert_eq!(code, 200);
         assert_eq!(
             body,
@@ -225,20 +233,20 @@ mod tests {
 
         // GET reports Pro tier for a Pro key and echoes only its last four
         // characters; a short key echoes none.
-        let (code, body) = env.put(json!({"api_key": "pro-key-12345678"}));
+        let (code, body) = env.put("/api/translate", json!({"api_key": "pro-key-12345678"}));
         assert_eq!(code, 200);
         assert_eq!(body["key_tier"], "pro");
-        let (code, body) = env.get();
+        let (code, body) = env.get("/api/translate");
         assert_eq!(code, 200);
         assert_eq!(body["key_hint"], "5678");
         assert!(!body.to_string().contains("pro-key"));
-        assert_eq!(env.put(json!({"api_key": "short:fx"})).1["key_hint"], ":fx");
+        assert_eq!(env.put("/api/translate", json!({"api_key": "short:fx"})).1["key_hint"], ":fx");
 
         // Rejects control chars / whitespace inside a key.
-        assert_eq!(env.put(json!({"api_key": "bad key\r\nX: 1"})).0, 400);
+        assert_eq!(env.put("/api/translate", json!({"api_key": "bad key\r\nX: 1"})).0, 400);
 
         // Clearing with empty string removes the key cleanly.
-        let (code, body) = env.put(json!({"api_key": ""}));
+        let (code, body) = env.put("/api/translate", json!({"api_key": ""}));
         assert_eq!(code, 200);
         assert_eq!(body["has_key"], false);
         assert_eq!(env.store.settings().deepl_api_key, None);
@@ -246,6 +254,6 @@ mod tests {
 
         // Live-data edits lock writes with 409.
         env.store.note_live_data_edit();
-        assert_eq!(env.put(json!({"provider": "google"})).0, 409);
+        assert_eq!(env.put("/api/translate", json!({"provider": "google"})).0, 409);
     }
 }

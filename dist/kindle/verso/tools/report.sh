@@ -174,23 +174,34 @@ stored_secrets() {
             }
             return out
         }
+        # Prints the string after the first match of pattern (a key, its colon
+        # and the opening quote) in s, when it has at least min characters.
+        function value_at(s, pattern, min,    esc, cur, n, i, c, v) {
+            if (!match(s, pattern)) return
+            s = substr(s, RSTART + RLENGTH)
+            esc = 0; cur = ""
+            n = length(s)
+            for (i = 1; i <= n; i++) {
+                c = substr(s, i, 1)
+                if (esc) { cur = cur "\\" c; esc = 0 }
+                else if (c == "\\") { esc = 1 }
+                else if (c == "\"") {
+                    v = unescape(cur)
+                    if (v != "" && length(v) >= min) print v
+                    return
+                } else { cur = cur c }
+            }
+        }
         { content = content "\n" $0 }
         END {
-            rest = content
-            if (match(rest, /"deepl_api_key"[ \t\r\n]*:[ \t\r\n]*"/)) {
-                rest = substr(rest, RSTART + RLENGTH)
-                esc = 0; cur = ""
-                n = length(rest)
-                for (i = 1; i <= n; i++) {
-                    c = substr(rest, i, 1)
-                    if (esc) { cur = cur "\\" c; esc = 0 }
-                    else if (c == "\\") { esc = 1 }
-                    else if (c == "\"") {
-                        v = unescape(cur)
-                        if (v != "") print v
-                        break
-                    } else { cur = cur c }
-                }
+            value_at(content, "\"deepl_api_key\"[ \t\r\n]*:[ \t\r\n]*\"", 1)
+            # The progress sync login. Values shorter than 4 characters are
+            # left: they would blank out common words in every log line.
+            if (match(content, /"progress_sync"[ \t\r\n]*:[ \t\r\n]*[{][^}]*[}]/)) {
+                login = substr(content, RSTART, RLENGTH)
+                value_at(login, "\"address\"[ \t\r\n]*:[ \t\r\n]*\"", 4)
+                value_at(login, "\"username\"[ \t\r\n]*:[ \t\r\n]*\"", 4)
+                value_at(login, "\"key\"[ \t\r\n]*:[ \t\r\n]*\"", 4)
             }
         }
         ' "${SETTINGS}" 2>/dev/null
@@ -514,6 +525,19 @@ settings_summary() {
                     printf "  %s: <redacted>\n", key
                     printed++
                 }
+                continue
+            }
+            if (key == "progress_sync") {
+                # The switches and preset only: never the address, username or key.
+                shown = ""
+                sync_n = split("on check send send_every wifi preset", sync_names, " ")
+                for (sync_f = 1; sync_f <= sync_n; sync_f++) {
+                    if (match(val, "\"" sync_names[sync_f] "\" ?: ?(\"[a-z0-9_]*\"|true|false|[0-9]+)")) {
+                        shown = shown (shown == "" ? "" : ", ") substr(val, RSTART, RLENGTH)
+                    }
+                }
+                printf "  %s: {%s} (address, username and key redacted)\n", key, shown
+                printed++
                 continue
             }
             if (key == "library_folders" || key == "library_folder" || key == "hostname") {

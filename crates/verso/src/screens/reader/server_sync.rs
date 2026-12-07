@@ -1,0 +1,195 @@
+//! Progress sync's triggers in the reader. Opening the book and waking the
+//! Kindle always send a pull with the next page shown, so the battery
+//! reading in the bars is fresh; the service decides from its settings
+//! whether it checks the server, sends what is pending (a wake's) or answers
+//! from the record that stopped one of our sends. Close and sleep queue the page
+//! when it moved since the open or the last send, and while reading one is
+//! sent at most every `send_every` minutes (never at 0); a new interval
+//! restarts the timer. Nothing here waits: `verso-sync` does
+//! the work, and its pull replies come back through the waker, dropped
+//! unless they carry this open's generation and book. A new one goes to the
+//! card (`offer`) while the reader is still on the page it opened at;
+//! otherwise, and always after a wake, the newest waits in `State::pulled`
+//! for the pill (`sync_pill`). An offer dealt with is recorded as `sync_seen` through the
+//! position writer. The service also knows the open book, so *Sync now*
+//! from Settings checks it too. Turning sync on or off in Settings starts
+//! or forgets it for the open book. The reader's side: `start_sync`,
+//! `sync_config_changed`, `sync_presented`,
+//! `queue_sync`, `sync_closed`, `sync_on_wake`, `receive_sync`, `sync_later`,
+//! `record_sync_seen`.
+use super::{EventCx, Reader};
+use crate::document::Position;
+use crate::store::BookState;
+use crate::sync::service::{Book, Job, Reply, Trigger};
+use crate::sync::{Config, Local, Remote, Seen};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+#[derive(Default)]
+pub(super) struct State {
+    /// The open book, when sync isn't Off and its format syncs.
+    book: Option<Book>,
+    /// A pull to send with the next page shown.
+    pull_due: Option<Trigger>,
+    /// The position queued last, or the one the book opened at: an
+    /// unchanged page isn't sent again.
+    sent: Option<Position>,
+    /// When the next push while reading may go.
+    next_push: Option<Instant>,
+    /// The server's newer position from another device, with our last
+    /// push's timestamp, waiting for the pill.
+    pub pulled: Option<(Remote, u64)>,
+    /// The Kindle woke since the open: no more cards, only the pill.
+    pub woke: bool,
+    /// `pulled` found in a layout, for the pill (`sync_pill`).
+    pub pill: Option<super::sync_pill::Pill>,
+    /// The book thread is finding this remote's page for the pill.
+    pub lookup: Option<(crate::document::thread::LocateRequest, Remote)>,
+    /// Where the pill was drawn last, and whether the current touch
+    /// started on it.
+    pub rect: crate::geom::Rect,
+    pub touch: bool,
+}
+
+impl Reader {
+    /// The book opened with `saved`: a pull goes with its first page.
+    pub(super) fn start_sync(&mut self, path: &std::path::Path, saved: &BookState) {
+        let config = &self.settings.progress_sync;
+        if !config.on || !crate::sync::syncable(path) {
+            return;
+        }
+        let book = Book { id: self.id.clone(), path: path.to_path_buf(), seen: saved.sync_seen.clone() };
+        let sync = self.store.sync();
+        sync.set_open(book.clone(), self.bars.opened);
+        self.sync = State { book: Some(book), pull_due: Some(Trigger::Open), ..State::default() };
+        sync.set_waker(self.worker.waker());
+    }
+
+    /// Settings saved a new progress sync setup over the open book. Leaving
+    /// Off starts sync for it as opening it would; going Off forgets it, so
+    /// *Sync now* no longer checks it. A new reading interval starts again
+    /// from the next page shown.
+    pub(super) fn sync_config_changed(&mut self, config: &Config) {
+        let old = std::mem::replace(&mut self.settings.progress_sync, config.clone());
+        if old.send_every != config.send_every {
+            self.sync.next_push = None;
+        }
+        let was = old.on;
+        if !was && config.on {
+            // Not open yet: `annotations` starts sync with these settings.
+            let Some(path) = self.book_path.clone() else { return };
+            let saved = self.store.book(&self.id);
+            self.start_sync(&path, &saved);
+        } else if was && !config.on {
+            if self.sync.book.is_some() {
+                self.store.sync().closed(self.bars.opened);
+            }
+            self.sync = State::default();
+        }
+    }
+
+    /// A frame reached the screen: the due pull, and a push while reading.
+    pub(super) fn sync_presented(&mut self, now: Instant) {
+        let (Some(book), Some(page)) = (&self.sync.book, &self.shown) else { return };
+        let battery = self.bars.battery;
+        if let Some(trigger) = self.sync.pull_due.take() {
+            let job = Job::Pull { book: book.clone(), generation: self.bars.opened, trigger, battery };
+            self.store.sync().send(job);
+        }
+        // The page the book opened at isn't sent back.
+        self.sync.sent.get_or_insert_with(|| page.position.clone());
+        let config = &self.settings.progress_sync;
+        if config.send_every == 0 {
+            return;
+        }
+        let every = Duration::from_secs(60 * u64::from(config.send_every));
+        let next = *self.sync.next_push.get_or_insert(now + every);
+        if config.sends_automatically() && now >= next && self.sync.sent.as_ref() != Some(&page.position) {
+            self.sync.next_push = Some(now + every);
+            self.queue_sync(Trigger::Reading);
+        }
+    }
+
+    /// The book closes: sends the page if it moved, else flushes anything
+    /// still waiting from an offline reading or sleep send, and tells the
+    /// service *Sync now* no longer checks it.
+    pub(super) fn sync_closed(&mut self) {
+        if !self.queue_sync(Trigger::Close) && self.sync.book.is_some() {
+            self.store.sync().send(Job::Flush { trigger: Trigger::Close, battery: self.bars.battery });
+        }
+        if self.sync.book.is_some() {
+            self.store.sync().closed(self.bars.opened);
+        }
+    }
+
+    /// Close, sleep and reading: queues the page shown when it moved; returns
+    /// true when a push was sent.
+    pub(super) fn queue_sync(&mut self, trigger: Trigger) -> bool {
+        let (Some(book), Some(page)) = (&self.sync.book, &self.shown) else { return false };
+        if self.sync.sent.as_ref() == Some(&page.position) {
+            return false;
+        }
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let local = Local { position: page.position.clone(), progress: page.progress, at };
+        self.sync.sent = Some(page.position.clone());
+        let job = Job::Push { book: book.clone(), local, trigger, battery: self.bars.battery };
+        self.store.sync().send(job);
+        true
+    }
+
+    /// The Kindle woke: a pull goes with the next page shown.
+    pub(super) fn sync_on_wake(&mut self) {
+        self.sync.woke = true;
+        if self.sync.book.is_some() {
+            self.sync.pull_due = Some(Trigger::Wake);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn woke_for_sync(&self) -> bool {
+        self.sync.woke
+    }
+
+    /// Takes the pull replies: a new position for this open is offered,
+    /// the rest (an earlier open's, one already dealt with) dropped.
+    pub(super) fn receive_sync(&mut self, cx: &mut EventCx) {
+        if self.sync.book.is_none() {
+            return;
+        }
+        for reply in self.store.sync().take_pulls() {
+            let Some(book) = &self.sync.book else { return };
+            let Reply::Pulled { generation, id, remote, pushed, ours } = reply else { continue };
+            if generation != self.bars.opened || id != book.id {
+                log::debug!("sync: dropping a reply for an earlier open");
+                continue;
+            }
+            match remote {
+                Some(remote) if crate::sync::fresh(&remote, &ours, book.seen.as_ref(), pushed) => {
+                    log::info!("sync: the server has a newer position from another device");
+                    self.offer_server(remote, pushed, cx);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// A new position the card can't offer waits for the pill, unless a
+    /// newer one already does.
+    pub(super) fn sync_later(&mut self, remote: Remote, pushed: u64) {
+        if self.sync.pulled.as_ref().is_none_or(|(r, _)| r.timestamp < remote.timestamp) {
+            self.sync.pulled = Some((remote, pushed));
+        }
+    }
+
+    /// The server's position was offered and dealt with: later pulls and
+    /// pushes for this open see it, and the next open reads it from
+    /// `books/<id>.json`.
+    pub(super) fn record_sync_seen(&mut self, remote: &Remote) {
+        let seen = Seen::of(remote);
+        if let Some(book) = &mut self.sync.book {
+            book.seen = Some(seen.clone());
+            self.store.sync().set_open(book.clone(), self.bars.opened);
+        }
+        self.sync.pulled.take_if(|(r, _)| r.timestamp <= seen.timestamp);
+        self.persistence.save_sync_seen(seen);
+    }
+}

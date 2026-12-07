@@ -1,5 +1,5 @@
 //! Bottom keyboard overlay; its owner consumes every touch while it is open.
-//! It types in the layouts enabled in Settings → Reading → Keyboard layouts
+//! It types in the layouts enabled in Settings → Display → Interface → Keyboard layouts
 //! (`Settings::keyboard_layouts`); the Globe key cycles them and is left
 //! out, its slot going to Space, when only one is enabled.
 use std::time::{Duration, Instant};

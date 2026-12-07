@@ -1,0 +1,322 @@
+//! The Progress sync and Server pages: the directions save and survive
+//! Off, the password saves only as its MD5, switching servers keeps the
+//! login, and Test connection and Sync now answer on their pages, Sync now
+//! checking the book the reader has open.
+use super::server::{Field, halves};
+use super::*;
+use crate::platform::TextInput;
+use crate::screens::Screen;
+use crate::screens::settings::screen::SettingsPage;
+use crate::screens::settings::screen::tests::{draw, env, settle, tap, with_cx};
+use crate::store::Store;
+use crate::sync::service::Reply;
+use crate::sync::service::tests::setup_with;
+use crate::sync::{Config, Direction, WifiRule};
+
+fn page(store: &Store) -> (Theme, Rect, SettingsPage<ProgressSyncPage>) {
+    let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+    let mut page = SettingsPage::new(&t, screen, store.clone(), ProgressSyncPage::new(env(store)));
+    draw(&mut page, &t, screen);
+    (t, screen, page)
+}
+
+fn server_page(store: &Store) -> (Theme, Rect, SettingsPage<SyncServerPage>) {
+    let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+    let mut page = SettingsPage::new(&t, screen, store.clone(), SyncServerPage::new(screen, env(store)));
+    draw(&mut page, &t, screen);
+    (t, screen, page)
+}
+
+fn options_page(store: &Store) -> (Theme, Rect, SettingsPage<SyncOptionsPage>) {
+    let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+    let mut page = SettingsPage::new(&t, screen, store.clone(), SyncOptionsPage::new(store.clone()));
+    draw(&mut page, &t, screen);
+    (t, screen, page)
+}
+
+/// Whether row `id` is enabled on `page`.
+fn enabled<P: Page>(page: &SettingsPage<P>, id: RowId) -> bool {
+    let sections = page.page.sections();
+    sections.iter().flat_map(|s| &s.rows).find(|r| r.id == id).expect(id).enabled
+}
+
+/// The note under row `id`.
+fn note<P: Page>(page: &SettingsPage<P>, id: RowId) -> Option<String> {
+    let sections = page.page.sections();
+    sections.iter().flat_map(|s| &s.rows).find(|r| r.id == id).and_then(|r| r.note.clone())
+}
+
+/// Types `text` into the open panel and presses the keyboard's Save; the toast.
+fn type_and_save(page: &mut SettingsPage<SyncServerPage>, t: &Theme, screen: Rect, text: &str) -> Option<String> {
+    let mut redraw = false;
+    with_cx(t, screen, &mut redraw, |cx| {
+        assert!(page.on_text_input(&TextInput::Clear, cx));
+        assert!(page.on_text_input(&TextInput::Insert(text.into()), cx));
+        assert!(page.on_text_input(&TextInput::Submit, cx));
+    })
+}
+
+#[test]
+fn saving_a_password_stores_only_its_md5() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    let (t, screen, mut page) = server_page(&store);
+    assert_eq!(PageId::SyncServer.summary(&store), "BookOrbit · login not set");
+
+    let password = halves(page.control("login"), &t).1;
+    tap(&mut page, &t, screen, password);
+    assert!(page.page.has_overlay() && !page.can_auto_turn(), "typed text would be lost");
+    let typing = page.page.editing.as_ref().map(|(field, panel)| (*field, panel.field.value()));
+    assert_eq!(typing, Some((Field::Password, "")), "the password is never shown again");
+    type_and_save(&mut page, &t, screen, "hunter2");
+    assert!(!page.page.has_overlay());
+    assert_eq!(store.settings().progress_sync.key, "2ab96390c7dbe3439de74d0c9b0b1767");
+    let saved = std::fs::read_to_string(dir.path().join("data/settings.json")).unwrap();
+    assert!(!saved.contains("hunter2"), "{saved}");
+
+    // An address needs its scheme; a plain HTTP one shows the warning.
+    draw(&mut page, &t, screen);
+    assert!(!page.row_ids().contains(&"http_warning"));
+    let address = page.control("address");
+    tap(&mut page, &t, screen, address);
+    let toast = type_and_save(&mut page, &t, screen, "sync.example.lan");
+    assert_eq!(toast.as_deref(), Some("Start the address with https:// or http://"));
+    assert!(page.page.has_overlay(), "kept for fixing");
+    type_and_save(&mut page, &t, screen, " http://sync.example.lan:3000 ");
+    assert_eq!(store.settings().progress_sync.address, "http://sync.example.lan:3000");
+    draw(&mut page, &t, screen);
+    assert!(page.row_ids().contains(&"http_warning"));
+}
+
+/// Each direction saves on its own, and turning sync Off hides every other
+/// row but keeps both directions for turning it On again (§2 of the plan).
+#[test]
+fn off_hides_the_other_rows_and_keeps_the_directions() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    let (t, screen, mut page) = page(&store);
+    assert_eq!(page.row_ids(), ["sync"], "Off shows only the Sync row");
+    let on = page.control("sync").columns(2, 0)[1];
+    tap(&mut page, &t, screen, on);
+    draw(&mut page, &t, screen);
+    assert_eq!(page.row_ids()[..3], ["sync", "check", "send"]);
+
+    let check_manual = page.control("check").columns(2, 0)[1];
+    tap(&mut page, &t, screen, check_manual);
+    let sync = store.settings().progress_sync;
+    assert_eq!((sync.check, sync.send), (Direction::Manual, Direction::Automatic));
+    assert_eq!(PageId::ProgressSync.summary(&store), "BookOrbit · send only");
+    draw(&mut page, &t, screen);
+    let send_manual = page.control("send").columns(2, 0)[1];
+    tap(&mut page, &t, screen, send_manual);
+    assert_eq!(store.settings().progress_sync.send, Direction::Manual);
+    assert_eq!(PageId::ProgressSync.summary(&store), "BookOrbit · Manual");
+    draw(&mut page, &t, screen);
+    let check_automatic = page.control("check").columns(2, 0)[0];
+    tap(&mut page, &t, screen, check_automatic);
+    assert_eq!(PageId::ProgressSync.summary(&store), "BookOrbit · check only");
+
+    draw(&mut page, &t, screen);
+    let off = page.control("sync").columns(2, 0)[0];
+    tap(&mut page, &t, screen, off);
+    draw(&mut page, &t, screen);
+    assert_eq!(page.row_ids(), ["sync"]);
+    assert_eq!(PageId::ProgressSync.summary(&store), "Off");
+    tap(&mut page, &t, screen, on);
+    let sync = store.settings().progress_sync;
+    assert!(sync.on);
+    assert_eq!((sync.check, sync.send), (Direction::Automatic, Direction::Manual), "kept through Off");
+}
+
+#[test]
+fn switching_presets_keeps_the_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    let login = Config {
+        on: true,
+        preset: Preset::BookOrbit,
+        address: "https://books.example".into(),
+        username: "reader".into(),
+        key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
+        ..Config::default()
+    };
+    store.update_settings(|s| s.progress_sync = login.clone()).unwrap();
+    let (t, screen, mut page) = server_page(&store);
+    assert_eq!(PageId::SyncServer.summary(&store), "BookOrbit");
+    let presets = page.control("preset").columns(3, 0);
+    tap(&mut page, &t, screen, presets[1]);
+    assert_eq!(store.settings().progress_sync, Config { preset: Preset::Koreader, ..login.clone() });
+    draw(&mut page, &t, screen);
+    assert!(!page.row_ids().contains(&"address"), "KOReader's server has its own address");
+    tap(&mut page, &t, screen, presets[2]);
+    assert_eq!(store.settings().progress_sync, Config { preset: Preset::Other, ..login });
+    draw(&mut page, &t, screen);
+    assert!(page.row_ids().contains(&"address"));
+}
+
+#[test]
+fn test_connection_and_sync_now_answer_on_the_page() {
+    let sync = setup_with(Some(Direction::Manual), Box::new(|_, _, _| Ok(None)));
+    let store = Store::at(sync.data.clone()).with_sync(sync.service.clone());
+    store
+        .update_settings(|s| {
+            s.progress_sync =
+                // The service's login, so its result shows as this login's.
+                Config {
+                    on: true,
+                    check: Direction::Manual,
+                    send: Direction::Manual,
+                    preset: Preset::Other,
+                    username: "reader".into(),
+                    key: "5f4d".into(),
+                    ..Config::default()
+                }
+        })
+        .unwrap();
+    let (t, screen, mut server) = server_page(&store);
+    assert!(!server.page.test.enabled, "no address yet");
+    store.update_settings(|s| s.progress_sync.address = "https://sync.example".into()).unwrap();
+    draw(&mut server, &t, screen);
+    assert!(server.page.test.enabled);
+    let test = server.page.test.rect();
+    tap(&mut server, &t, screen, test);
+    assert_eq!(settle(&mut server, &t, screen).as_deref(), Some("Connected"));
+    assert_eq!(sync.fake.requests(), ["check"]);
+    assert_eq!(note(&server, "test").as_deref(), Some("Connected: the address and login work."));
+
+    // The reader's open book is checked too.
+    sync.service.set_open(sync.book.clone(), 3);
+    let (t, screen, mut page) = page(&store);
+    let sync_now = page.page.sync_now.rect();
+    tap(&mut page, &t, screen, sync_now);
+    assert_eq!(settle(&mut page, &t, screen).as_deref(), Some("Synced"));
+    assert_eq!(sync.fake.requests(), ["check", "GET a.epub"]);
+    assert!(matches!(&sync.service.take_pulls()[..], [Reply::Pulled { generation: 3, .. }]));
+    assert_eq!(note(&page, "actions").as_deref(), Some("Synced just now."));
+    store.update_settings(|s| s.progress_sync.username = "other".into()).unwrap();
+    let idle = "Sends positions not sent yet and checks the open book.";
+    assert_eq!(note(&page, "actions").as_deref(), Some(idle), "another login's result isn't shown");
+}
+
+/// A 401's note shows while either direction is Automatic: that one waits
+/// for a new login. With both Manual, nothing waits.
+#[test]
+fn the_stopped_note_shows_while_either_direction_is_automatic() {
+    use Direction::{Automatic as A, Manual as M};
+    let login = Config { address: "https://sync.example".into(), username: "reader".into(), ..Config::default() };
+    let status = Status { stopped: Some(login.login()), ..Status::default() };
+    for (check, send, stopped) in [(A, M, true), (M, A, true), (M, M, false)] {
+        let sync = Config { on: true, check, send, ..login.clone() };
+        let note = status_note(Some(&status), &sync, 0);
+        assert_eq!(note.starts_with("Wrong username"), stopped, "{check:?} checking, {send:?} sending: {note}");
+    }
+    // Network errors stay concise rather than embedding raw transport text.
+    let net_status = Status {
+        last: Some((100, Err(crate::sync::SyncError::Network("dns error: very long transport detail".into())))),
+        last_login: Some(login.login()),
+        stopped: None,
+    };
+    let sync = Config { on: true, ..login };
+    assert_eq!(status_note(Some(&net_status), &sync, 110), "Couldn't reach the server. Tried just now.");
+}
+
+/// Each option row saves its field, and the link's summary reflects changes.
+#[test]
+fn sync_options_save_each_field_and_summarize() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    let (t, screen, mut page) = options_page(&store);
+    assert_eq!(PageId::ProgressSyncOptions.summary(&store), "Default");
+    assert!(note(&page, "check_on_wake").is_none());
+
+    let open = page.control("check_on_open");
+    tap(&mut page, &t, screen, open);
+    assert!(!store.settings().progress_sync.check_on_open);
+    assert_eq!(PageId::ProgressSyncOptions.summary(&store), "Wake only");
+
+    draw(&mut page, &t, screen);
+    let wake = page.control("check_on_wake");
+    tap(&mut page, &t, screen, wake);
+    assert!(!store.settings().progress_sync.check_on_wake);
+    assert!(
+        note(&page, "check_on_wake").as_deref().is_some_and(|n| n.contains("Manual")),
+        "both checks off shows the Manual note"
+    );
+
+    draw(&mut page, &t, screen);
+    let send_15 = page.control("send_every").columns(4, 0)[3];
+    tap(&mut page, &t, screen, send_15);
+    assert_eq!(store.settings().progress_sync.send_every, 15);
+
+    draw(&mut page, &t, screen);
+    let wifi_never = page.control("wifi").columns(5, 0)[0];
+    tap(&mut page, &t, screen, wifi_never);
+    assert_eq!(store.settings().progress_sync.wifi, WifiRule::Never);
+    assert_eq!(PageId::ProgressSyncOptions.summary(&store), "Checks off · every 15 min · Wi-Fi never");
+
+    draw(&mut page, &t, screen);
+    tap(&mut page, &t, screen, open);
+    draw(&mut page, &t, screen);
+    let send_off = page.control("send_every").columns(4, 0)[0];
+    tap(&mut page, &t, screen, send_off);
+    assert_eq!(PageId::ProgressSyncOptions.summary(&store), "Open only · no reading send · Wi-Fi never");
+    for (send_every, wifi, want) in [
+        (1, WifiRule::Battery10, "Open only · every 1 min · Wi-Fi 10%+"),
+        (5, WifiRule::Battery30, "Open only · Wi-Fi 30%+"),
+        (5, WifiRule::Always, "Open only · Wi-Fi always"),
+    ] {
+        store.update_settings(|s| (s.progress_sync.send_every, s.progress_sync.wifi) = (send_every, wifi)).unwrap();
+        assert_eq!(PageId::ProgressSyncOptions.summary(&store), want);
+    }
+}
+
+/// Disabled states follow the check/send directions and Automatic Wi-Fi, each
+/// with a note explaining why; search still reaches the page and its rows.
+#[test]
+fn sync_options_disabled_states_and_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    let (t, screen, mut page) = options_page(&store);
+    for id in ["check_on_open", "check_on_wake", "send_every", "wifi"] {
+        assert!(enabled(&page, id), "{id} enabled by default");
+    }
+
+    store
+        .update_settings(|s| {
+            s.progress_sync.check = Direction::Manual;
+            s.progress_sync.send = Direction::Manual;
+            s.wifi_auto = false;
+        })
+        .unwrap();
+    draw(&mut page, &t, screen);
+    for id in ["check_on_open", "check_on_wake", "send_every", "wifi"] {
+        assert!(!enabled(&page, id), "{id} disabled");
+    }
+    assert!(note(&page, "check_on_wake").as_deref().is_some_and(|n| n.contains("Check the server")));
+    assert!(note(&page, "send_every").as_deref().is_some_and(|n| n.contains("Send my position")));
+    assert!(note(&page, "wifi").as_deref().is_some_and(|n| n.contains("Automatic Wi-Fi")));
+
+    // Tapping disabled controls leaves settings untouched.
+    let open = page.control("check_on_open");
+    tap(&mut page, &t, screen, open);
+    let wake = page.control("check_on_wake");
+    tap(&mut page, &t, screen, wake);
+    let send_off = page.control("send_every").columns(4, 0)[0];
+    tap(&mut page, &t, screen, send_off);
+    let wifi_always = page.control("wifi").columns(5, 0)[4];
+    tap(&mut page, &t, screen, wifi_always);
+    let sync = store.settings().progress_sync;
+    assert!(sync.check_on_open && sync.check_on_wake && sync.send_every == 5 && sync.wifi == WifiRule::Battery20);
+
+    // Settings search reaches Sync options and its rows even while sync is Off.
+    let idx = crate::screens::settings::search::index(&t, screen, &env(&store));
+    let pages = |q: &str| {
+        crate::screens::settings::search::find(&idx, q)
+            .into_iter()
+            .map(|i| (idx[i].page, idx[i].row))
+            .collect::<Vec<_>>()
+    };
+    assert!(pages("sync options").contains(&(PageId::ProgressSyncOptions, None)));
+    assert!(pages("turn wifi on to sync").contains(&(PageId::ProgressSyncOptions, Some("wifi"))));
+    assert!(pages("send while reading").contains(&(PageId::ProgressSyncOptions, Some("send_every"))));
+}

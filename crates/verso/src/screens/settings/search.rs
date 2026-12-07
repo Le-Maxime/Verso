@@ -118,15 +118,23 @@ fn page_entry(id: PageId, store: &Store) -> Entry {
     Entry::new(id, None, id.title(), Some(id.summary(store)), id.keywords())
 }
 
-/// Page `id`'s rows, and the pages its links open with theirs.
+/// Page `id`'s rows, and the pages its links open with theirs. A page
+/// under `id` whose link is hidden now (the sync server while sync is Off)
+/// comes after them, so search still finds it.
 fn add_rows(id: PageId, t: &Theme, screen: Rect, env: &Env, out: &mut Vec<Entry>) {
+    let mut linked = Vec::new();
     for row in id.sections(t, screen, env).iter().flat_map(|s| &s.rows) {
         if let Some(page) = row.opens {
+            linked.push(page);
             out.push(page_entry(page, &env.store));
             add_rows(page, t, screen, env, out);
         } else if let Some(name) = row.search_name() {
             out.push(Entry::new(id, Some(row.id), name, row.current(), row.keywords));
         }
+    }
+    for page in PageId::ALL.into_iter().filter(|p| p.parent() == Some(id) && !linked.contains(p)) {
+        out.push(page_entry(page, &env.store));
+        add_rows(page, t, screen, env, out);
     }
 }
 
@@ -466,7 +474,8 @@ mod tests {
     /// Every page and every named row is found by its own name, with every
     /// row kind among them. Three folders (Library links to their page),
     /// developer mode, page buttons, a motion sensor and DeepL without a
-    /// key show the most rows.
+    /// key show the most rows; progress sync Off hides the Server link, so
+    /// its page is found without it.
     #[test]
     fn every_page_and_row_is_found_by_its_name() {
         let dir = tempfile::tempdir().unwrap();

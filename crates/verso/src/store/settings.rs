@@ -106,6 +106,9 @@ pub struct Settings {
     /// problem reports (`report.sh`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deepl_api_key: Option<String>,
+    /// Reading-position sync with a server; Off until set up. Settings →
+    /// Reading → Progress sync. Read field by field (`sync::Config`).
+    pub progress_sync: crate::sync::Config,
     /// First-time setup was finished or skipped; until then it shows over
     /// Home on every launch (`screens/setup.rs`).
     pub setup_done: bool,
@@ -149,7 +152,7 @@ pub struct Settings {
     /// off, exits never ask and SSH keeps running. Settings → Advanced.
     pub confirm_exit: bool,
     /// The on-screen keyboard's layouts, which Globe cycles; English alone
-    /// for everyone until chosen. Settings → Reading → Keyboard layouts.
+    /// for everyone until chosen. Settings → Display → Interface → Keyboard layouts.
     /// Read forgivingly (`read_keyboard_layouts`).
     #[serde(deserialize_with = "read_keyboard_layouts")]
     pub keyboard_layouts: Vec<KeyboardLayout>,
@@ -208,6 +211,7 @@ impl Default for Settings {
             translate_language: None,
             translate_provider: TranslateProvider::default(),
             deepl_api_key: None,
+            progress_sync: Default::default(),
             setup_done: false,
             dark_mode: false,
             dark_page_flash: None,
@@ -304,8 +308,8 @@ fn read_drawer_tiles<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Res
     Ok(fix_drawer_tiles(names.iter().filter_map(|name| Tile::deserialize(name).ok())))
 }
 /// Drops repeats, puts Settings last (adding it when missing) and keeps at
-/// most `MAX_DRAWER_TILES`, Settings included and the tiles only some
-/// Kindles show (`TileSupport`) not counted.
+/// most `MAX_DRAWER_TILES`, Settings included and the tiles not always
+/// shown (`TileSupport`) not counted.
 pub fn fix_drawer_tiles(tiles: impl IntoIterator<Item = Tile>) -> Vec<Tile> {
     let mut fixed = Vec::new();
     let mut counted = 1;
@@ -313,7 +317,7 @@ pub fn fix_drawer_tiles(tiles: impl IntoIterator<Item = Tile>) -> Vec<Tile> {
         if tile == Tile::Settings || fixed.contains(&tile) {
             continue;
         }
-        if !matches!(tile, Tile::Bluetooth | Tile::PageAnimation | Tile::SwapPageButtons) {
+        if !matches!(tile, Tile::Bluetooth | Tile::PageAnimation | Tile::SwapPageButtons | Tile::Sync) {
             if counted == MAX_DRAWER_TILES {
                 continue;
             }
@@ -582,6 +586,7 @@ mod tests {
         settings.normalize();
         assert_eq!(settings.folder_preview, FolderPreview::Stack);
         assert!(settings.koreader_progress, "KOReader progress is on by default, in existing files too");
+        assert!(!settings.progress_sync.on, "progress sync is off");
         assert_eq!(settings.ui_font, None, "the interface font is Inter");
         assert_eq!(settings.text_files(), TextFiles { show: true, min_kb: 50 }, "text files too");
         // A minimum over the limit reads as the default; the limit itself stays.
@@ -642,8 +647,8 @@ mod tests {
                 Tile::Settings
             ]
         );
-        // The tiles only some Kindles show don't count toward the eight.
-        let device_tiles = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","bluetooth","orientation","page_animation","swap_page_buttons","refresh","transfer","sleep"]}"#;
+        // The tiles not always shown don't count toward the eight.
+        let device_tiles = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","bluetooth","orientation","page_animation","swap_page_buttons","sync","refresh","transfer","sleep"]}"#;
         assert_eq!(
             read(device_tiles)?,
             [
@@ -655,6 +660,7 @@ mod tests {
                 Tile::Orientation,
                 Tile::PageAnimation,
                 Tile::SwapPageButtons,
+                Tile::Sync,
                 Tile::Refresh,
                 Tile::Transfer,
                 Tile::Settings

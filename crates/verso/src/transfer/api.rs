@@ -13,6 +13,7 @@ use super::books::Books;
 use super::dictionaries::Dictionaries;
 use super::files::Files;
 use super::http::{Body, Method, Request, Response};
+use super::progress_sync::ProgressSync;
 use super::server::Handler;
 use super::translate::Translate;
 use super::upload::{err, read_json};
@@ -45,6 +46,8 @@ pub struct Context {
     pub files: Option<Files>,
     /// Translate tab handlers; None only in minimal unit tests.
     pub translate: Option<Translate>,
+    /// Sync tab handlers; None only in minimal unit tests.
+    pub progress_sync: Option<ProgressSync>,
 }
 
 pub struct Api {
@@ -163,6 +166,8 @@ impl Api {
             (Method::Post, "/api/files/move") => self.files().map_or_else(not_found, |f| f.move_to(body)),
             (Method::Get, "/api/translate") => self.translate().map_or_else(not_found, |t| t.get()),
             (Method::Put, "/api/translate") => self.translate().map_or_else(not_found, |t| t.update(body)),
+            (Method::Get, "/api/sync") => self.progress_sync().map_or_else(not_found, |s| s.get()),
+            (Method::Put, "/api/sync") => self.progress_sync().map_or_else(not_found, |s| s.update(body)),
             _ => not_found(),
         }
     }
@@ -181,6 +186,10 @@ impl Api {
 
     fn translate(&self) -> Option<&Translate> {
         self.cx.translate.as_ref()
+    }
+
+    fn progress_sync(&self) -> Option<&ProgressSync> {
+        self.cx.progress_sync.as_ref()
     }
 
     fn login(&self, request: &Request, body: &mut Body<'_>) -> Response {
@@ -349,6 +358,7 @@ mod tests {
                 dictionaries: None,
                 files: None,
                 translate: None,
+                progress_sync: None,
             },
         ));
         let server = Server::start("127.0.0.1:0".parse().unwrap(), api.clone(), Timeouts::default()).unwrap();

@@ -1,0 +1,154 @@
+use super::*;
+use crate::net::tests::{Reply, Server};
+use crate::sync::Server as _;
+
+fn config(preset: Preset, address: &str) -> Config {
+    Config { preset, address: address.into(), username: "reader".into(), key: "5f4dcc3b".into(), ..Config::default() }
+}
+fn kosync(server: &Server) -> Kosync {
+    Kosync::new(&config(Preset::Other, &server.base), "KINDLE")
+}
+fn json(status: u16, body: &str) -> Reply {
+    Reply::Answer(status, String::new(), body.as_bytes().to_vec())
+}
+fn local(position: &str, progress: u32) -> Local {
+    Local { position: Position(position.into()), progress, at: 5 }
+}
+
+#[test]
+fn a_push_sends_the_login_and_the_record() {
+    let server = Server::answering(|r| match r.method.as_str() {
+        "PUT" => json(200, r#"{"document":"abc","timestamp":1700}"#),
+        _ => Reply::Status(404),
+    });
+    assert_eq!(kosync(&server).push(&Key("abc".into()), &local("/body/DocFragment[3]/p[2]/text().0", 6234)), Ok(1700));
+    let put = server.request(0);
+    assert_eq!((put.method.as_str(), put.path.as_str()), ("PUT", "/syncs/progress"));
+    let headers = ["x-auth-user", "x-auth-key", "accept", "content-type"].map(|h| put.header(h).unwrap_or_default());
+    assert_eq!(headers, ["reader", "5f4dcc3b", "application/vnd.koreader.v1+json", "application/json"]);
+    let body: Value = serde_json::from_str(&put.body).unwrap();
+    let want = serde_json::json!({
+        "document": "abc",
+        "progress": "/body/DocFragment[3]/p[2]/text().0",
+        "percentage": 0.6234,
+        "device": "Verso",
+        "device_id": "KINDLE",
+    });
+    assert_eq!(body, want);
+}
+
+#[test]
+fn a_push_without_a_timestamp_reads_it_back() {
+    let server = Server::answering(|r| match r.method.as_str() {
+        "PUT" => json(202, ""),
+        _ => json(200, r#"{"progress":"/a","percentage":0.1,"device":"Verso","device_id":"KINDLE","timestamp":42}"#),
+    });
+    assert_eq!(kosync(&server).push(&Key("abc".into()), &local("/a", 1000)), Ok(42));
+    assert_eq!(server.paths(), ["/syncs/progress", "/syncs/progress/abc"]);
+}
+
+#[test]
+fn a_pull_reads_the_record_or_nothing() {
+    let server = Server::answering(|r| match r.path.as_str() {
+        "/syncs/progress/full" => json(
+            200,
+            r#"{"document":"full","progress":"/body/p[9]","percentage":0.62,"device":"KOReader","device_name":"Phone","device_id":"PHONE","timestamp":1700}"#,
+        ),
+        "/syncs/progress/kind" => json(200, r#"{"percentage":"0.5","device":"web","device_id":"W","timestamp":9}"#),
+        "/syncs/progress/empty" => json(200, "{}"),
+        _ => Reply::Status(404),
+    });
+    let k = kosync(&server);
+    let pull = |key: &str| k.pull(&Key(key.into()));
+    let full = Remote {
+        position: Some(Position("/body/p[9]".into())),
+        percent: Some(0.62),
+        device: "Phone".into(),
+        device_id: "PHONE".into(),
+        timestamp: 1700,
+    };
+    assert_eq!(pull("full"), Ok(Some(full)));
+    // A percentage alone, and the device's kind when it has no name.
+    let kind = Remote { position: None, percent: Some(0.5), device: "web".into(), device_id: "W".into(), timestamp: 9 };
+    assert_eq!(pull("kind"), Ok(Some(kind)));
+    assert_eq!(pull("empty"), Ok(None));
+    assert_eq!(pull("missing"), Ok(None));
+    let headers = server.request(0);
+    assert_eq!((headers.header("x-auth-user"), headers.header("x-auth-key")), (Some("reader"), Some("5f4dcc3b")));
+}
+
+#[test]
+fn paged_positions_are_koreader_pages() {
+    let server = Server::answering(|r| match (r.method.as_str(), r.path.as_str()) {
+        ("PUT", _) => json(200, r#"{"timestamp":1}"#),
+        (_, "/syncs/progress/text") => json(200, r#"{"progress":"5","device_id":"P","timestamp":2}"#),
+        (_, "/syncs/progress/number") => json(200, r#"{"progress":12,"device_id":"P","timestamp":2}"#),
+        _ => json(200, r#"{"progress":"0","percentage":0.25,"device_id":"P","timestamp":2}"#),
+    });
+    let k = kosync(&server);
+    // Verso's page 4 (0-based, any part of it) is KOReader's page 5.
+    k.push(&Key("a".into()), &local("pdf:4.2", 500)).unwrap();
+    let body: Value = serde_json::from_str(&server.request(0).body).unwrap();
+    assert_eq!(body["progress"], "5");
+    let position = |key: &str| k.pull(&Key(key.into())).unwrap().unwrap().position.map(|p| p.0);
+    assert_eq!(position("text").as_deref(), Some("pdf:4"));
+    assert_eq!(position("number").as_deref(), Some("pdf:11"));
+    // No page 0: only the percentage is left.
+    assert_eq!(position("zero"), None);
+}
+
+#[test]
+fn statuses_map_to_errors() {
+    let server = Server::answering(|r| match r.header("x-auth-user").unwrap_or_default() {
+        "busy" => Reply::Answer(429, "Retry-After: 30\r\n".into(), Vec::new()),
+        "busy-date" => Reply::Answer(429, "Retry-After: Wed, 21 Oct 2026 07:28:00 GMT\r\n".into(), Vec::new()),
+        "wrong" => json(401, r#"{"code":2001,"message":"Unauthorized"}"#),
+        "banned" => Reply::Status(403),
+        "broken" => Reply::Status(500),
+        "garbled" => json(200, "<html>"),
+        _ => json(200, r#"{"authorized":"OK"}"#),
+    });
+    for (user, want) in [
+        ("reader", Ok(())),
+        ("wrong", Err(SyncError::Unauthorized)),
+        ("banned", Err(SyncError::Forbidden)),
+        ("busy", Err(SyncError::TooManyRequests { retry_after: Some(30) })),
+        ("busy-date", Err(SyncError::TooManyRequests { retry_after: None })),
+        ("broken", Err(SyncError::Status(500))),
+    ] {
+        let mut settings = config(Preset::Other, &server.base);
+        settings.username = user.into();
+        assert_eq!(Kosync::new(&settings, "KINDLE").check(), want, "{user}");
+    }
+    assert!(server.paths().iter().all(|p| p == "/users/auth"), "{:?}", server.paths());
+    let mut settings = config(Preset::Other, &server.base);
+    settings.username = "garbled".into();
+    assert_eq!(Kosync::new(&settings, "KINDLE").pull(&Key("a".into())), Err(SyncError::Unreadable));
+    // Nothing listening.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let nobody = Kosync::new(&config(Preset::Other, &format!("http://{closed}")), "KINDLE");
+    assert!(matches!(nobody.check(), Err(SyncError::Network(_))), "{:?}", nobody.check());
+}
+
+#[test]
+fn presets_choose_the_root() {
+    let server = Server::answering(|_| json(200, r#"{"authorized":"OK"}"#));
+    // BookOrbit serves kosync under its address, with or without a slash.
+    let bookorbit = Kosync::new(&config(Preset::BookOrbit, &format!(" {}/ ", server.base)), "KINDLE");
+    assert_eq!(bookorbit.check(), Ok(()));
+    assert_eq!(server.paths(), ["/api/v1/koreader/users/auth"]);
+    assert_eq!(base(&config(Preset::Koreader, "https://ignored.example")), "https://sync.koreader.rocks");
+    assert_eq!(base(&config(Preset::Other, "https://sync.example/kosync/")), "https://sync.example/kosync");
+}
+
+#[test]
+fn only_an_http_address_allows_plain_http() {
+    let server = Server::answering(|_| Reply::Redirect("http://127.0.0.1:9/users/auth".into()));
+    // An https address whose server sends us to plain HTTP: the client is
+    // the same strict one, so it never makes a plain request.
+    let mut strict = Kosync::new(&config(Preset::Other, "HTTPS://sync.example"), "KINDLE");
+    strict.base = server.base.clone();
+    assert!(matches!(strict.check(), Err(SyncError::Network(e)) if e.contains("not HTTPS")));
+    assert!(server.paths().is_empty());
+    assert!(is_plain_http("HTTP://sync.example") && !is_plain_http("https://sync.example"));
+}
