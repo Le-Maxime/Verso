@@ -198,6 +198,10 @@ impl Band {
 }
 
 impl PageLayout {
+    /// Whether a bar that is on shows `item`.
+    pub fn shows(&self, item: BarItem) -> bool {
+        [&self.top, &self.bottom].into_iter().any(|bar| bar.on && bar.slots.contains(&Some(item)))
+    }
     /// Older settings had a footer toggle and three margin presets.
     /// Later ones hid a progress line whose bar was off (`standalone_line`).
     /// Called once per load, not on every normalize.

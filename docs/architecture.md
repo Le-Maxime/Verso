@@ -386,7 +386,7 @@ and Verso exits with `EXIT_RESTART` (87) for the launcher to relaunch cleanly.
   must register (via `fonts.list` or file open) so crengine's `font_list_hash`
   stays stable across runs; omitting a font invalidates every cached `.cr3`.
 - **Prelayout coordination:** always call `prelayout.before_open(&engine)` (kill
-  child + `verso_cre_cache_reload()`) before opening a book.
+  child + `verso_cre_cache_reload()` once a run started a book) before opening a book.
 - **No `Store` self-cycles:** worker clones strip `dictionary_service` and
   `library_worker` handles (`Store::dictionary_context`, `Store::library_worker`).
 - **Sort keys are built once** per index or sort change (`library::sort::Keys`;

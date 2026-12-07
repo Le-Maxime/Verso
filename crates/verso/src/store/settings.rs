@@ -246,6 +246,11 @@ impl Settings {
     pub fn page_numbers(&self) -> PageNumbers {
         self.page_numbers.unwrap_or(PageNumbers::Screen)
     }
+    /// Whether the page labels or a bar show book pages, so the reader
+    /// needs the page map with the first page.
+    pub fn shows_book_pages(&self) -> bool {
+        self.page_numbers() == PageNumbers::Book || self.page_layout.shows(BarItem::BookPage)
+    }
     /// Which `.txt` files the library lists.
     pub fn text_files(&self) -> TextFiles {
         TextFiles { show: self.text_files, min_kb: self.text_files_min_kb }
@@ -259,13 +264,8 @@ impl Settings {
         self.page_layout.migrate(self.legacy_footer.take(), self.typography.legacy_margins.take());
         self.page_layout.normalize();
         if self.page_numbers.is_none() {
-            let shown_has = |item| {
-                [&self.page_layout.top, &self.page_layout.bottom]
-                    .into_iter()
-                    .filter(|bar| bar.on)
-                    .any(|bar| bar.slots.contains(&Some(item)))
-            };
-            self.page_numbers = Some(if shown_has(BarItem::BookPage) && !shown_has(BarItem::PageTotal) {
+            let shows = |item| self.page_layout.shows(item);
+            self.page_numbers = Some(if shows(BarItem::BookPage) && !shows(BarItem::PageTotal) {
                 PageNumbers::Book
             } else {
                 PageNumbers::Screen

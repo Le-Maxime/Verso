@@ -115,6 +115,7 @@ fn layouts_coalesce_without_discarding_navigation() {
         position: Position::default(),
         pdf: None,
         preview,
+        book_pages: false,
     };
     // The latest layout wins whether it previews or not; the next command waits.
     let mut pending = VecDeque::new();
@@ -166,10 +167,11 @@ fn prefetches_yield_to_turns_and_to_commands_behind_them() {
         position: Position::default(),
         pdf: None,
         preview: false,
+        book_pages: false,
     };
     let (tx, rx) = mpsc::channel();
     let pending = RefCell::new(VecDeque::new());
-    let next = |first: Command, partial: Option<&(Typography, PageLayout)>| {
+    let next = |first: Command, partial: Option<&(Typography, PageLayout, bool)>| {
         let mut pending = pending.borrow_mut();
         let first = pending.pop_front().unwrap_or(first);
         schedule(first, &rx, &mut pending, false, 5, partial)
@@ -199,7 +201,7 @@ fn prefetches_yield_to_turns_and_to_commands_behind_them() {
         assert!(pending.borrow().is_empty());
     }
     // In partial layout, a promoted Position still gets the full layout first.
-    let partial = (Typography::default(), PageLayout::default());
+    let partial = (Typography::default(), PageLayout::default(), false);
     tx.send(Command::Position { generation: 5, position: Position::default(), jump: 1 }).unwrap();
     assert!(matches!(
         next(page(6, true), Some(&partial)),

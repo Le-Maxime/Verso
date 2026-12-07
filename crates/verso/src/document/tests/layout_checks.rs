@@ -65,12 +65,12 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         loop {
             for reply in worker.drain() {
                 match reply {
-                    Reply::Fonts(_) | Reply::TextMap { .. } => {}
                     Reply::Error { message, .. } => panic!("{message}"),
                     reply if last(&reply) => {
                         got.push(reply);
                         return got;
                     }
+                    Reply::Fonts(_) | Reply::TextMap { .. } | Reply::PageMap { .. } => {}
                     reply => got.push(reply),
                 }
             }
@@ -82,7 +82,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     let page = PageLayout::default();
     let base = Typography { size_pt: 12.0, ..Typography::default() };
     let bigger = Typography { size_pt: 16.0, ..base.clone() };
-    let open = |generation, path: &std::path::Path, typography: &Typography, position: Position| {
+    let open = |generation, path: &std::path::Path, typography: &Typography, position: Position, book_pages| {
         worker.send(Command::Open {
             generation,
             path: path.to_owned(),
@@ -93,6 +93,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
             position,
             progress: 0,
             pdf: None,
+            book_pages,
         });
     };
     let relayout = |generation, typography: &Typography, position: &Position, preview| {
@@ -103,6 +104,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
             position: position.clone(),
             pdf: None,
             preview,
+            book_pages: false,
         });
     };
     // (pages, current page, TOC pages) of an Opened, and its page.
@@ -114,8 +116,15 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         other => panic!("{} replies, not Opened and Page", other.len()),
     };
 
-    open(1, &book, &base, Position::default());
-    let ((pages, ..), _) = full(until(&is_page));
+    // The page map follows the first page unless book pages show.
+    open(1, &book, &base, Position::default(), false);
+    let replies = until(&is_page);
+    assert!(matches!(&replies[0], Reply::Opened { page_map, .. } if page_map.is_empty()));
+    let ((pages, ..), _) = full(replies);
+    match until(&|r| matches!(r, Reply::PageMap { .. })).as_slice() {
+        [Reply::PageMap { generation: 1, map }] => assert!(!map.is_empty()),
+        other => panic!("{} replies, not one page map", other.len()),
+    }
     worker.send(Command::Page { generation: 1, number: pages / 2, part: 0, dark: false, prefetch: false });
     let middle = match until(&is_page).as_slice() {
         [Reply::Page(p)] => p.clone(),
@@ -151,13 +160,15 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     assert!(matches!(turned, Some(Reply::Page(p)) if p.generation == 5));
 
     // A clean full layout at the final size agrees with the finished one.
-    open(6, &book, &bigger, anchor.clone());
-    let (clean, clean_page) = full(until(&is_page));
+    open(6, &book, &bigger, anchor.clone(), true);
+    let replies = until(&is_page);
+    assert!(matches!(&replies[0], Reply::Opened { page_map, .. } if !page_map.is_empty()), "book pages show");
+    let (clean, clean_page) = full(replies);
     assert_eq!(finished, clean);
     assert!(final_page.pixels == clean_page.pixels);
 
     // A single-section book previews with full layouts.
-    open(7, &single, &base, Position::default());
+    open(7, &single, &base, Position::default(), false);
     until(&is_page);
     relayout(8, &bigger, &Position::default(), true);
     let (_, p) = full(until(&is_page));
@@ -165,7 +176,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
 
     // A PDF relayout in another view keeps its contents.
     let pdf = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/text.pdf");
-    open(9, &pdf, &base, Position::default());
+    open(9, &pdf, &base, Position::default(), false);
     let ((.., contents), _) = full(until(&is_page));
     worker.send(Command::Layout {
         generation: 10,
@@ -174,6 +185,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         position: Position::default(),
         pdf: Some(pdf::PdfView { view: pdf::View::Width, ..pdf::PdfView::default() }),
         preview: false,
+        book_pages: false,
     });
     assert_eq!(full(until(&is_page)).0.2, contents);
 }

@@ -1,13 +1,15 @@
 //! Background pre-layout. While the library is idle, a
 //! separate `verso --prelayout` process opens and closes the books the reader
-//! is likely to open next, so crengine's cache holds their layout and their
-//! first open is as fast as a reopen. The process can be killed at any moment
+//! is likely to open next, so crengine's cache holds their layout, contents
+//! and page map, and their first open is as fast as a reopen. The process can be killed at any moment
 //! (a tapped book never waits behind it); crengine's cache survives that.
 
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -302,12 +304,23 @@ pub fn run_child() -> Result<()> {
         match engine.open_with_language(&path, &language, &job.layout, Some((&job.typography, &job.page))) {
             Ok(mut doc) => {
                 let (stats, pages) = (doc.stats, doc.page_count());
+                // The cache keeps the contents with their page numbers and a
+                // synthetic page map, so the reader's first open needn't work
+                // them out (a long book's map takes seconds).
+                let extras = Instant::now();
+                let contents = doc.toc().map(|toc| toc.len()).unwrap_or_else(|e| {
+                    log::warn!("prelayout: contents of {}: {e:#}", path.display());
+                    0
+                });
+                let map = doc.page_map().entries.len();
+                let extras_ms = extras.elapsed().as_millis();
                 let closing = Instant::now();
                 // Closing writes the layout to the cache.
                 drop(doc);
                 let close_ms = closing.elapsed().as_millis() as u32;
                 log::info!(
-                    "prelayout: {} laid out: parse {} ms, layout {} ms, close {close_ms} ms, {pages} pages",
+                    "prelayout: {} laid out: parse {} ms, layout {} ms, {contents} contents entries and \
+                     {map} map pages {extras_ms} ms, close {close_ms} ms, {pages} pages",
                     path.display(),
                     stats.load_ms,
                     stats.layout_ms
@@ -338,6 +351,25 @@ pub enum Event {
     Ended { run: u64 },
 }
 
+/// The reader thread: passes each report on, then `Ended`. A `Started`
+/// sets `stale` before it is passed on: the child writes to the cache only
+/// after one, and the book thread may open a book before it handles it.
+fn read_reports(reports: impl BufRead, run: u64, stale: &AtomicBool, events: impl Fn(Event)) {
+    for line in reports.lines() {
+        let Ok(line) = line else { break };
+        match serde_json::from_str(&line) {
+            Ok(report) => {
+                if matches!(report, Report::Started { .. }) {
+                    stale.store(true, Ordering::Release);
+                }
+                events(Event::Report { run, report });
+            }
+            Err(e) => log::warn!("prelayout: unreadable report {line:?}: {e}"),
+        }
+    }
+    events(Event::Ended { run });
+}
+
 struct Running {
     run: u64,
     key: String,
@@ -357,7 +389,8 @@ pub struct Runner {
     running: Option<Running>,
     runs: u64,
     /// A child may have changed the cache index since the engine read it.
-    cache_stale: bool,
+    /// Set by the reader thread (see `read_reports`).
+    cache_stale: Arc<AtomicBool>,
 }
 
 impl Runner {
@@ -373,7 +406,7 @@ impl Runner {
             record_unsaved: false,
             running: None,
             runs: 0,
-            cache_stale: false,
+            cache_stale: Arc::default(),
         }
     }
 
@@ -430,16 +463,10 @@ impl Runner {
         match spawn(job) {
             Ok(mut child) => {
                 let stdout = child.stdout.take().expect("piped");
-                let spawned = std::thread::Builder::new().name("verso-prelayout".into()).spawn(move || {
-                    for line in std::io::BufReader::new(stdout).lines() {
-                        let Ok(line) = line else { break };
-                        match serde_json::from_str(&line) {
-                            Ok(report) => events(Event::Report { run, report }),
-                            Err(e) => log::warn!("prelayout: unreadable report {line:?}: {e}"),
-                        }
-                    }
-                    events(Event::Ended { run });
-                });
+                let stale = self.cache_stale.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("verso-prelayout".into())
+                    .spawn(move || read_reports(std::io::BufReader::new(stdout), run, &stale, events));
                 // Without its reader the run could never end or be read, and
                 // would block a restart at the same settings.
                 let reader = match spawned {
@@ -452,7 +479,6 @@ impl Runner {
                     }
                 };
                 log::info!("prelayout: run {run} started (pid {})", child.id());
-                self.cache_stale = true;
                 self.running = Some(Running { run, key, child, reader, current: None, started: Instant::now() });
             }
             Err(e) => log::warn!("prelayout: couldn't start: {e:#}"),
@@ -480,15 +506,21 @@ impl Runner {
     /// Before the app opens a book: stop the child and read the cache index
     /// it may have changed, so the app neither loses nor overwrites its work.
     pub fn before_open(&mut self, engine: &CreEngine) {
-        self.stop("a book is opening");
-        if self.cache_stale {
-            self.cache_stale = false;
+        if self.cache_changed() {
             let started = Instant::now();
             match engine.reload_cache() {
                 Ok(()) => log::info!("prelayout: cache index reloaded in {:?}", started.elapsed()),
                 Err(e) => log::warn!("prelayout: {e:#}"),
             }
         }
+    }
+
+    /// Stops the child; whether a run started laying out a book since the
+    /// last call. Stopping joins the reader thread, so it has read every
+    /// report the child wrote.
+    fn cache_changed(&mut self) -> bool {
+        self.stop("a book is opening");
+        self.cache_stale.swap(false, Ordering::AcqRel)
     }
 
     pub fn on_event(&mut self, event: Event) {
@@ -788,6 +820,19 @@ mod tests {
         };
         runner.on_event(Event::Report { run: 1, report: late("/other.epub") });
         assert!(runner.record().has("new", &book, &stamp));
+    }
+
+    #[test]
+    fn only_a_started_book_makes_the_cache_index_stale() {
+        let started = serde_json::to_string(&Report::Started { path: "/a.epub".into() }).unwrap() + "\n";
+        // A run with nothing to do ends without reports; a Started the book
+        // thread hasn't handled yet still counts.
+        for (reports, stale) in [("", false), (started.as_str(), true)] {
+            let mut runner = Runner::new(None);
+            read_reports(reports.as_bytes(), 1, &runner.cache_stale, |_| {});
+            assert_eq!(runner.cache_changed(), stale, "{reports:?}");
+            assert!(!runner.cache_changed(), "read once");
+        }
     }
 
     #[test]

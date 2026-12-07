@@ -6,7 +6,9 @@
 //! (at most 4 buffers / 32 MiB) and closing a book drops pooled buffers and
 //! calls `malloc_trim(0)` so glibc returns freed arenas to the OS. Before any
 //! book open, `prelayout.before_open` kills any idle pre-layout child and
-//! reloads crengine's cache index. Search and annotation resolution run in
+//! reloads crengine's cache index if a run started laying out a book. An open
+//! or relayout sends `Reply::Opened`, the first page, then (unless book pages
+//! show, `book_pages`) the page map in `Reply::PageMap`. Search and annotation resolution run in
 //! bounded slices so user turns stay responsive. Checked annotations survive a
 //! relayout (crengine keeps them as DOM positions): pages keep painting them,
 //! and resolving the same records again only finds their new pages.
@@ -128,6 +130,10 @@ pub enum Command {
         progress: u32,
         /// How a PDF is shown (the defaults when None); ignored for books.
         pdf: Option<PdfView>,
+        /// The bars or page labels show book pages: the page map comes in
+        /// `Reply::Opened`. Otherwise it follows the first page in
+        /// `Reply::PageMap` (building a synthetic map can take seconds).
+        book_pages: bool,
     },
     /// Lays the book out again at `position` (its current place when
     /// empty) and replies with `Reply::Opened` and `Reply::Page`.
@@ -143,6 +149,8 @@ pub enum Command {
         /// with `Reply::Preview` alone. The next `preview: false` layout (or
         /// any other command for this layout) ends it with one full layout.
         preview: bool,
+        /// As in `Command::Open`.
+        book_pages: bool,
     },
     Page {
         generation: u64,
@@ -225,6 +233,7 @@ pub enum Reply {
         generation: u64,
         metadata: Metadata,
         toc: Vec<TocEntry>,
+        /// Empty when it follows in `Reply::PageMap` (see `Command::Open`).
         page_map: PageMap,
         pages: usize,
         current: usize,
@@ -241,6 +250,12 @@ pub enum Reply {
     TextMap {
         generation: u64,
         map: Arc<crate::reader::TextMap>,
+    },
+    /// The page map for the layout `Reply::Opened` left it out of, after
+    /// the first page (and the `TextMap`); not sent when empty.
+    PageMap {
+        generation: u64,
+        map: PageMap,
     },
     Page(Arc<Page>),
     /// The page at the anchor in a partial layout (`Command::Layout` with
@@ -336,8 +351,11 @@ impl Worker {
                 let mut dimensions = (0, 0);
                 // Commands taken from the queue ahead of their turn.
                 let mut pending: VecDeque<Command> = first.into_iter().collect();
-                // The text settings of the last preview while partial layout is on.
-                let mut partial: Option<(Typography, PageLayout)> = None;
+                // The text settings (and `book_pages`) of the last preview
+                // while partial layout is on.
+                let mut partial: Option<(Typography, PageLayout, bool)> = None;
+                // The last `Open` or `Layout`'s `book_pages`.
+                let mut map_first = false;
                 let mut resolution: Option<Resolution> = None;
                 // The records the last full check accepted, painted on pages
                 // as `annotation_revision`. A relayout keeps them: crengine's
@@ -673,8 +691,20 @@ impl Worker {
                                 }
                                 return Ok(());
                             }
-                            Command::Open { generation: g, path, language, layout, typography, page, position, progress, pdf } => {
+                            Command::Open {
+                                generation: g,
+                                path,
+                                language,
+                                layout,
+                                typography,
+                                page,
+                                position,
+                                progress,
+                                pdf,
+                                book_pages,
+                            } => {
                                 generation = g;
+                                map_first = book_pages;
                                 if let Some(old) = pool.take() {
                                     old.close();
                                 }
@@ -708,8 +738,9 @@ impl Worker {
                                 doc = Some(book);
                                 opened = true;
                             }
-                            Command::Layout { generation: g, typography, page, position, pdf, preview } => {
+                            Command::Layout { generation: g, typography, page, position, pdf, preview, book_pages } => {
                                 generation = g;
+                                map_first = book_pages;
                                 if let Some(d) = &mut doc {
                                     // A preview in partial layout: no contents (reading
                                     // them would save the partial layout in the cache
@@ -730,7 +761,7 @@ impl Worker {
                                         None => false,
                                     };
                                     if previewed {
-                                        partial = Some((typography, page));
+                                        partial = Some((typography, page, book_pages));
                                         if let Some(p) = &pool {
                                             send(Reply::Preview(render(
                                                 d,
@@ -871,13 +902,10 @@ impl Worker {
                             }
                             let toc = contents.clone();
                             let toc_took = started.elapsed();
-                            let started = Instant::now();
-                            let page_map = d.doc().page_map();
-                            log::info!(
-                                "toc() {toc_took:?} ({} entries), page_map() {:?}",
-                                toc.len(),
-                                started.elapsed()
-                            );
+                            log::info!("toc() {toc_took:?} ({} entries)", toc.len());
+                            // A synthetic map walks the whole text when the cache
+                            // has none: before the first page only if it shows.
+                            let page_map = if map_first { timed_page_map(d) } else { PageMap::default() };
                             let chapters: Vec<_> =
                                 toc.iter().filter(|e| e.level <= 2).map(|e| e.position.clone()).collect();
                             send(Reply::Opened { generation, metadata, toc, page_map, pages, current, part, lost, pdf });
@@ -905,6 +933,12 @@ impl Worker {
                                     log::info!("chapter offsets in {:?}", started.elapsed());
                                     let map = Arc::new(crate::reader::TextMap { length, starts });
                                     send(Reply::TextMap { generation, map });
+                                }
+                            }
+                            if !map_first {
+                                let map = timed_page_map(d);
+                                if !map.is_empty() {
+                                    send(Reply::PageMap { generation, map });
                                 }
                             }
                         }
@@ -1012,7 +1046,7 @@ fn schedule(
     pending: &mut VecDeque<Command>,
     dark: bool,
     generation: u64,
-    partial: Option<&(Typography, PageLayout)>,
+    partial: Option<&(Typography, PageLayout, bool)>,
 ) -> Scheduled {
     let Some(mut c) = coalesce(c, rx, pending, dark) else {
         return Scheduled::Skip;
@@ -1042,7 +1076,7 @@ fn schedule(
         }
     }
     match partial {
-        Some((typography, page)) if needs_full_layout(&c, generation) => {
+        Some((typography, page, book_pages)) if needs_full_layout(&c, generation) => {
             pending.push_front(c);
             Scheduled::Run(Command::Layout {
                 generation,
@@ -1051,10 +1085,17 @@ fn schedule(
                 position: Position::default(),
                 pdf: None,
                 preview: false,
+                book_pages: *book_pages,
             })
         }
         _ => Scheduled::Run(c),
     }
+}
+fn timed_page_map(d: &mut Book) -> PageMap {
+    let started = Instant::now();
+    let map = d.doc().page_map();
+    log::info!("page_map() {:?}", started.elapsed());
+    map
 }
 /// Skips a page render of the other polarity, and layouts followed by another
 /// (in `pending`, then `rx`): the latest wins, preview or not. The command

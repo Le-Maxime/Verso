@@ -192,6 +192,11 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
     assert!(*cx.needs_redraw);
     *cx.needs_redraw = false;
     cx.forced.clear();
+    // A page map after the first page is kept, with no redraw while no book pages show.
+    let map = PageMap { publisher: false, entries: vec![crate::document::PageMapEntry { label: "1".into(), page: 0 }] };
+    r.receive(Reply::PageMap { generation: 1, map: map.clone() }, &mut cx);
+    assert_eq!(r.page_map, map);
+    assert!(!*cx.needs_redraw);
     for reply in [page(1, 0), page(1, 1), page(0, 2)] {
         r.receive(reply, &mut cx);
         assert!(!*cx.needs_redraw);

@@ -179,6 +179,13 @@ impl Reader {
                     cx.redraw();
                 }
             }
+            Reply::PageMap { generation, map } if generation == self.cache.generation => {
+                self.page_map = map;
+                // Book pages turned on since the layout was asked for.
+                if self.shown.is_some() && self.settings.shows_book_pages() {
+                    cx.redraw();
+                }
+            }
             // Drawn before a contrast or polarity change: only the page wanted now is drawn again.
             Reply::Page(page)
                 if page.generation == self.cache.generation
@@ -484,6 +491,7 @@ impl Reader {
             position: self.anchor.clone(),
             pdf: self.pdf.clone(),
             preview,
+            book_pages: self.settings.shows_book_pages(),
         });
         // Hit pages belong to a layout: re-run the query for the new one. A
         // search would end a preview with a full layout, so it waits for one.
