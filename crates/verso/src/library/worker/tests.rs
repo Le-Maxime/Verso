@@ -337,6 +337,17 @@ fn unchanged_covers_skip_decoding_and_visible_failures_repair_once() -> Result<(
     assert_eq!(std::fs::read(root.join("state/books").join(format!("{}.json", book.id)))?, record);
     assert!(covers::load_small(&store, &key).is_ok_and(|s| s.width() == covers::SMALL_WIDTH));
     drop(worker);
+    // A complete summary saved without its Library scope is rebuilt once at
+    // start, so Home trusts its counts again.
+    let legacy = crate::library::home::Summary { library_scope: None, ..store.home_summary().unwrap() };
+    std::fs::write(root.join("state/home.json"), serde_json::to_vec(&legacy)?)?;
+    let worker = Worker::new(store.clone(), vec![books.clone()], Waker::new(|| {}));
+    finished(&worker);
+    let (rebuilt, _) = worker.take_home().expect("a summary without a scope is rebuilt");
+    assert!(rebuilt.library_scope.is_some());
+    assert!(!rebuilt.library_counts_stale(std::slice::from_ref(&books), store.settings().text_files()));
+    assert_eq!(store.home_summary(), Some(rebuilt));
+    drop(worker);
     // A corrupt, current cache file is reused by the unchanged pass without
     // decoding. The pass writes no library file and hands over the saved
     // index only marked unchanged, with its hierarchy, so browsing needn't

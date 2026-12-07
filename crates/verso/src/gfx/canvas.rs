@@ -419,7 +419,7 @@ impl Canvas {
         // Integer-coordinate rounded fills have exact pixel-aligned straight
         // sides between the two corner bands. Fill the straight middle directly
         // with `fill_rect` and only rasterize the top and bottom corner bands
-        // through tiny-skia (with a 1 px outset + 2 px margin matching draw_path).
+        // through tiny-skia (draw_path's 1 px outset plus a 2 px margin).
         let bounds = Rect::new(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2);
         let Some(area) = bounds.intersect(&self.bounds()) else { return };
         let top_end = ((rect.y as f32 + rad + 3.0).ceil() as i32).clamp(area.y, area.bottom());
