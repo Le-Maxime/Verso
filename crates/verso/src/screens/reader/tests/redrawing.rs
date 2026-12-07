@@ -514,7 +514,10 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     assert!(r.cache.get(4, 0).is_none());
     assert!(!r.save_pending && r.selection.selected.is_some());
     let sent: Vec<_> = commands.try_iter().collect();
-    assert!(matches!(sent.as_slice(), [Command::Page { generation: 1, number: 3, part: 0, dark: true }]));
+    assert!(matches!(
+        sent.as_slice(),
+        [Command::Page { generation: 1, number: 3, part: 0, dark: true, prefetch: false }]
+    ));
 
     // Timeout draw keeps dark paper (no "Opening book…", no light pixels, no white invert_rect boxes).
     let mut canvas = crate::gfx::Canvas::new(600, 800);
@@ -537,7 +540,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     assert!(!r.shown.as_ref().unwrap().dark);
     assert!(matches!(
         commands.try_iter().collect::<Vec<_>>().as_slice(),
-        [Command::Page { generation: 1, number: 3, part: 0, dark: true }]
+        [Command::Page { generation: 1, number: 3, part: 0, dark: true, prefetch: false }]
     ));
 
     // Stale-polarity Reply::Jumped accepts target without showing wrong-polarity page, and re-requests.
@@ -549,7 +552,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     assert_eq!(r.shown.as_ref().unwrap().number, 3, "light jumped page never displays");
     assert!(matches!(
         commands.try_iter().collect::<Vec<_>>().as_slice(),
-        [Command::Page { generation: 1, number: 6, part: 0, dark: true }]
+        [Command::Page { generation: 1, number: 6, part: 0, dark: true, prefetch: false }]
     ));
 
     // Back on target 3: arriving dark page replaces unmarked shown, redraws, prefetches, keeps sampler & selection.

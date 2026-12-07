@@ -46,7 +46,8 @@ pub(super) fn position_checks(engine: &CreEngine, layout: &Layout, book: &std::p
 }
 
 /// The book thread previews text settings in partial layout and ends it
-/// with one full layout; books that can't lay out in part get full ones.
+/// with one full layout; books that can't lay out in part get full ones. A
+/// PDF keeps its contents across a relayout.
 pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &Layout) {
     use thread::{Command, Reply, Worker};
     let dir = tempfile::tempdir().unwrap();
@@ -115,7 +116,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
 
     open(1, &book, &base, Position::default());
     let ((pages, ..), _) = full(until(&is_page));
-    worker.send(Command::Page { generation: 1, number: pages / 2, part: 0, dark: false });
+    worker.send(Command::Page { generation: 1, number: pages / 2, part: 0, dark: false, prefetch: false });
     let middle = match until(&is_page).as_slice() {
         [Reply::Page(p)] => p.clone(),
         other => panic!("{} replies, not one page", other.len()),
@@ -143,7 +144,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     // A command for the previewed layout first gets the full layout.
     relayout(5, &base, &anchor, true);
     until(&|r| matches!(r, Reply::Preview(_)));
-    worker.send(Command::Page { generation: 5, number: 3, part: 0, dark: false });
+    worker.send(Command::Page { generation: 5, number: 3, part: 0, dark: false, prefetch: false });
     let mut replies = until(&|r| matches!(r, Reply::Page(p) if p.number == 3));
     let turned = replies.pop();
     assert_eq!(full(replies).0.0, pages, "back at the opening size");
@@ -161,6 +162,20 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     relayout(8, &bigger, &Position::default(), true);
     let (_, p) = full(until(&is_page));
     assert_eq!(p.generation, 8);
+
+    // A PDF relayout in another view keeps its contents.
+    let pdf = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/text.pdf");
+    open(9, &pdf, &base, Position::default());
+    let ((.., contents), _) = full(until(&is_page));
+    worker.send(Command::Layout {
+        generation: 10,
+        typography: base.clone(),
+        page: page.clone(),
+        position: Position::default(),
+        pdf: Some(pdf::PdfView { view: pdf::View::Width, ..pdf::PdfView::default() }),
+        preview: false,
+    });
+    assert_eq!(full(until(&is_page)).0.2, contents);
 }
 
 /// Trying text settings in partial layout ends where a clean full layout

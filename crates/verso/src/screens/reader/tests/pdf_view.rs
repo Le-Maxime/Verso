@@ -4,7 +4,7 @@ use super::*;
 
 fn serve_pdf(r: &mut Reader, commands: &std::sync::mpsc::Receiver<Command>, parts: &[usize], cx: &mut EventCx) {
     while let Ok(command) = commands.try_recv() {
-        if let Command::Page { generation, number, part, dark } = command {
+        if let Command::Page { generation, number, part, dark, .. } = command {
             let part = part.min(parts[number] - 1);
             let mut page = (*test_page(generation, number)).clone();
             (page.part, page.parts, page.dark) = (part, parts[number], dark);

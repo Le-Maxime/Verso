@@ -194,6 +194,7 @@ impl Reader {
                         number: page.number,
                         part: page.part,
                         dark: self.dark,
+                        prefetch: false,
                     });
                 }
             }
@@ -219,7 +220,16 @@ impl Reader {
                         number: page.number,
                         part: page.part,
                         dark: self.dark,
+                        prefetch: false,
                     });
+                }
+            }
+            // Dropped for a newer turn: the next prefetch asks again, and
+            // the target (turned back to) is asked for now.
+            Reply::PrefetchDropped { generation, number, part } if generation == self.cache.generation => {
+                self.cache.dropped(number, part);
+                if number == self.target && !self.pending_turn {
+                    self.request_target();
                 }
             }
             Reply::PageFailed { generation, number, message } if generation == self.cache.generation => {
@@ -499,7 +509,13 @@ impl Reader {
         // Forward first: it is the common direction.
         for (number, part) in [self.neighbour(true), self.neighbour(false)].into_iter().flatten() {
             if self.cache.request(number, part) {
-                self.worker.send(Command::Page { generation: self.cache.generation, number, part, dark: self.dark });
+                self.worker.send(Command::Page {
+                    generation: self.cache.generation,
+                    number,
+                    part,
+                    dark: self.dark,
+                    prefetch: true,
+                });
             }
         }
     }
@@ -537,6 +553,7 @@ impl Reader {
                 number: self.target,
                 part: self.target_part,
                 dark: self.dark,
+                prefetch: false,
             });
         }
     }

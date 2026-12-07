@@ -158,6 +158,12 @@ impl PageCache {
     pub fn request(&mut self, page: usize, part: usize) -> bool {
         self.get(page, part).is_none() && self.requested.insert((page, self.resolve(page, part)))
     }
+    /// Releases the request for a part the book thread dropped unrendered.
+    pub fn dropped(&mut self, page: usize, part: usize) {
+        self.requested.remove(&(page, part));
+        let resolved = self.resolve(page, part);
+        self.requested.remove(&(page, resolved));
+    }
     /// Release only the failed request, leaving other in-flight renders alone.
     pub fn failed(&mut self, page: usize) {
         self.requested.retain(|&(n, _)| n != page);

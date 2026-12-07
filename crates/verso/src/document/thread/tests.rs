@@ -121,7 +121,7 @@ fn layouts_coalesce_without_discarding_navigation() {
     for (first, last) in [(true, false), (false, true)] {
         tx.send(layout(2, true)).unwrap();
         tx.send(layout(3, last)).unwrap();
-        tx.send(Command::Page { generation: 3, number: 9, part: 0, dark: false }).unwrap();
+        tx.send(Command::Page { generation: 3, number: 9, part: 0, dark: false, prefetch: false }).unwrap();
         tx.send(Command::Close).unwrap();
         assert!(matches!(
             coalesce(layout(1, first), &rx, &mut pending, false),
@@ -138,13 +138,75 @@ fn layouts_coalesce_without_discarding_navigation() {
     let dark = stub.dark.load(Ordering::Acquire);
     let (_, empty_rx) = mpsc::channel();
     assert!(
-        coalesce(Command::Page { generation: 2, number: 1, part: 0, dark: false }, &empty_rx, &mut pending, dark)
-            .is_none()
+        coalesce(
+            Command::Page { generation: 2, number: 1, part: 0, dark: false, prefetch: false },
+            &empty_rx,
+            &mut pending,
+            dark
+        )
+        .is_none()
     );
     assert!(matches!(
-        coalesce(Command::Page { generation: 2, number: 2, part: 0, dark: true }, &empty_rx, &mut pending, dark),
+        coalesce(
+            Command::Page { generation: 2, number: 2, part: 0, dark: true, prefetch: false },
+            &empty_rx,
+            &mut pending,
+            dark
+        ),
         Some(Command::Page { number: 2, dark: true, .. })
     ));
+}
+#[test]
+fn prefetches_yield_to_turns_and_to_commands_behind_them() {
+    let page = |number, prefetch| Command::Page { generation: 5, number, part: 0, dark: false, prefetch };
+    let layout = |generation| Command::Layout {
+        generation,
+        typography: Typography::default(),
+        page: PageLayout::default(),
+        position: Position::default(),
+        pdf: None,
+        preview: false,
+    };
+    let (tx, rx) = mpsc::channel();
+    let pending = RefCell::new(VecDeque::new());
+    let next = |first: Command, partial: Option<&(Typography, PageLayout)>| {
+        let mut pending = pending.borrow_mut();
+        let first = pending.pop_front().unwrap_or(first);
+        schedule(first, &rx, &mut pending, false, 5, partial)
+    };
+    // A turn queued behind stale prefetches runs first; a later prefetch stays.
+    for c in [page(4, true), page(9, false), page(10, true)] {
+        tx.send(c).unwrap();
+    }
+    assert!(matches!(next(page(6, true), None), Scheduled::Dropped { generation: 5, number: 6, part: 0 }));
+    assert!(matches!(next(page(0, true), None), Scheduled::Dropped { number: 4, .. }));
+    assert!(matches!(next(page(0, true), None), Scheduled::Run(Command::Page { number: 9, .. })));
+    assert!(matches!(next(page(0, true), None), Scheduled::Run(Command::Page { number: 10, .. })));
+    // Close, and a layout (the latest of those in a row), go before queued
+    // prefetches, which then follow in order.
+    for (behind, expected) in [(vec![Command::Close], 0), (vec![layout(6), layout(7)], 7)] {
+        tx.send(page(4, true)).unwrap();
+        for c in behind {
+            tx.send(c).unwrap();
+        }
+        match next(page(6, true), None) {
+            Scheduled::Run(Command::Close) => assert_eq!(expected, 0),
+            Scheduled::Run(Command::Layout { generation, .. }) => assert_eq!(generation, expected),
+            _ => panic!("the command behind the prefetches goes first"),
+        }
+        assert!(matches!(next(page(0, true), None), Scheduled::Run(Command::Page { number: 6, .. })));
+        assert!(matches!(next(page(0, true), None), Scheduled::Run(Command::Page { number: 4, .. })));
+        assert!(pending.borrow().is_empty());
+    }
+    // In partial layout, a promoted Position still gets the full layout first.
+    let partial = (Typography::default(), PageLayout::default());
+    tx.send(Command::Position { generation: 5, position: Position::default(), jump: 1 }).unwrap();
+    assert!(matches!(
+        next(page(6, true), Some(&partial)),
+        Scheduled::Run(Command::Layout { generation: 5, preview: false, .. })
+    ));
+    assert!(matches!(next(page(0, true), None), Scheduled::Run(Command::Position { jump: 1, .. })));
+    assert!(matches!(next(page(0, true), None), Scheduled::Run(Command::Page { number: 6, .. })));
 }
 #[test]
 fn pdf_pages_render_by_part() {

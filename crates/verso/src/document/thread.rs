@@ -12,7 +12,10 @@
 //! and resolving the same records again only finds their new pages.
 //! Text previews (`Command::Layout` with `preview`) use crengine's partial
 //! layout where the book allows it; the next full layout ends it, and any other
-//! command for that layout gets that full layout first.
+//! command for that layout gets that full layout first. A prefetched page
+//! yields to a turn queued behind it (dropped; the reader asks again) and
+//! to a `Close`, `Layout`, `Contrast` or `Position` waiting behind the
+//! prefetches (see `schedule`).
 //!
 //! This file holds `Worker`, `Command`, `Reply` and the command loop;
 //! `pool.rs` the page buffer pool, `paint.rs` pages, highlight bands and
@@ -147,6 +150,10 @@ pub enum Command {
         /// The part of a PDF page (0 for books); `LAST_PART` for its last.
         part: usize,
         dark: bool,
+        /// A neighbour drawn ahead of a turn. It yields to a turn queued
+        /// behind it (dropped, with `Reply::PrefetchDropped`) and to
+        /// `Close`, `Layout`, `Contrast` and `Position` (they go first).
+        prefetch: bool,
     },
     /// Draws the following pages at this `Typography::contrast`, in the
     /// same layout and generation.
@@ -245,6 +252,13 @@ pub enum Reply {
         number: usize,
         message: String,
     },
+    /// A prefetch dropped for a turn queued behind it: not drawn, so the
+    /// reader can ask for it again.
+    PrefetchDropped {
+        generation: u64,
+        number: usize,
+        part: usize,
+    },
     Jumped {
         jump: u64,
         page: Arc<Page>,
@@ -333,6 +347,9 @@ impl Worker {
                 let mut checked_fingerprint = String::new();
                 // (request, last reply, started, hits so far)
                 let mut search: Option<(SearchRequest, Instant, Instant, usize)> = None;
+                // The open book's contents: a PDF's page numbers don't change
+                // with its view, so its relayouts reuse them.
+                let mut contents: Vec<TocEntry> = Vec::new();
                 loop {
                     let command = match pending.pop_front() {
                         Some(command) => command,
@@ -485,31 +502,18 @@ impl Worker {
                             Err(_) => break,
                         },
                     };
-                    // Skip intermediate layouts and stale-polarity page renders, preserving ordering of other commands.
-                    let Some(command) = coalesce(command, &commands, &mut pending, worker_dark.load(Ordering::Acquire))
-                    else {
-                        continue;
+                    let dark = worker_dark.load(Ordering::Acquire);
+                    let command = match schedule(command, &commands, &mut pending, dark, generation, partial.as_ref()) {
+                        Scheduled::Run(command) => command,
+                        Scheduled::Skip => continue,
+                        Scheduled::Dropped { generation, number, part } => {
+                            send(Reply::PrefetchDropped { generation, number, part });
+                            continue;
+                        }
                     };
                     if matches!(command, Command::Shutdown) {
                         break;
                     }
-                    // Partial layout serves only previews: any other command
-                    // about this layout first gets the full layout a closing
-                    // preview would.
-                    let command = match &partial {
-                        Some((typography, page)) if needs_full_layout(&command, generation) => {
-                            pending.push_front(command);
-                            Command::Layout {
-                                generation,
-                                typography: typography.clone(),
-                                page: page.clone(),
-                                position: Position::default(),
-                                pdf: None,
-                                preview: false,
-                            }
-                        }
-                        _ => command,
-                    };
                     if matches!(
                         command,
                         Command::Open { .. } | Command::Layout { .. } | Command::Close | Command::Prelayout { .. }
@@ -771,7 +775,7 @@ impl Worker {
                                     }
                                 }
                             }
-                            Command::Page { generation: g, number, part, dark: req_dark } => {
+                            Command::Page { generation: g, number, part, dark: req_dark, .. } => {
                                 if g == generation
                                     && req_dark == worker_dark.load(Ordering::Acquire)
                                     && let (Some(d), Some(p)) = (&mut doc, &pool)
@@ -862,7 +866,10 @@ impl Worker {
                             let metadata = d.doc().metadata();
                             log::info!("book language {:?}", metadata.language);
                             let started = Instant::now();
-                            let toc = d.doc().toc()?;
+                            if opened || matches!(d, Book::Cre(_)) {
+                                contents = d.doc().toc()?;
+                            }
+                            let toc = contents.clone();
                             let toc_took = started.elapsed();
                             let started = Instant::now();
                             let page_map = d.doc().page_map();
@@ -979,9 +986,79 @@ impl Drop for Worker {
         }
     }
 }
-/// Skips a page render of the other polarity, and layouts followed by another:
-/// the latest wins, preview or not. The command read past a layout waits in
-/// `pending`.
+/// What the command loop does with the next command.
+// Returned once per command and matched at once: boxing would only add an allocation.
+#[allow(clippy::large_enum_variant)]
+enum Scheduled {
+    Run(Command),
+    /// A page of the other polarity.
+    Skip,
+    /// A stale prefetch, not drawn.
+    Dropped {
+        generation: u64,
+        number: usize,
+        part: usize,
+    },
+}
+/// Picks what runs next, given the command taken off the queue (`pending`,
+/// then `rx`): skips intermediate layouts and stale-polarity pages; a
+/// prefetch yields to a newer turn (dropped) and to a `Close`, `Layout`,
+/// `Contrast` or `Position` right behind the queued prefetches (it goes
+/// first). Partial layout serves only previews: any other command about
+/// this layout first gets the full layout a closing preview would.
+fn schedule(
+    c: Command,
+    rx: &mpsc::Receiver<Command>,
+    pending: &mut VecDeque<Command>,
+    dark: bool,
+    generation: u64,
+    partial: Option<&(Typography, PageLayout)>,
+) -> Scheduled {
+    let Some(mut c) = coalesce(c, rx, pending, dark) else {
+        return Scheduled::Skip;
+    };
+    if let Command::Page { generation: g, number, part, prefetch: true, .. } = c
+        && g == generation
+    {
+        pending.extend(rx.try_iter());
+        let turn = |p: &Command| matches!(p, Command::Page { generation, prefetch: false, dark: d, .. } if *generation == g && *d == dark);
+        if pending.iter().any(turn) {
+            return Scheduled::Dropped { generation: g, number, part };
+        }
+        let yields_to = pending.iter().position(|p| !matches!(p, Command::Page { prefetch: true, .. })).filter(|&i| {
+            matches!(
+                pending[i],
+                Command::Close | Command::Layout { .. } | Command::Contrast(_) | Command::Position { .. }
+            )
+        });
+        if let Some(i) = yields_to {
+            // Coalesced with the layouts right behind it.
+            let mut rest = pending.split_off(i);
+            let first = rest.pop_front().expect("found at i");
+            let first = coalesce(first, rx, &mut rest, dark).expect("only pages are skipped");
+            pending.append(&mut rest);
+            pending.push_front(c);
+            c = first;
+        }
+    }
+    match partial {
+        Some((typography, page)) if needs_full_layout(&c, generation) => {
+            pending.push_front(c);
+            Scheduled::Run(Command::Layout {
+                generation,
+                typography: typography.clone(),
+                page: page.clone(),
+                position: Position::default(),
+                pdf: None,
+                preview: false,
+            })
+        }
+        _ => Scheduled::Run(c),
+    }
+}
+/// Skips a page render of the other polarity, and layouts followed by another
+/// (in `pending`, then `rx`): the latest wins, preview or not. The command
+/// read past a layout waits in `pending`.
 fn coalesce(
     mut c: Command,
     rx: &mpsc::Receiver<Command>,
@@ -994,6 +1071,13 @@ fn coalesce(
         return None;
     }
     while matches!(c, Command::Layout { .. }) {
+        if matches!(pending.front(), Some(Command::Layout { .. })) {
+            c = pending.pop_front().unwrap();
+            continue;
+        }
+        if !pending.is_empty() {
+            break;
+        }
         match rx.try_recv() {
             Ok(next @ Command::Layout { .. }) => c = next,
             Ok(next) => {
