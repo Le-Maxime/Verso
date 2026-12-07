@@ -221,13 +221,16 @@ pub const PLAN_FORMAT: u32 = 1;
 /// the KFMon config. Their paths must never be empty, even for a moment.
 pub const ENTRY_COMPONENTS: [&str; 5] = ["launcher", "kual", "scriptlet", "nickelmenu", "kfmon"];
 
-/// Writes `name` in `dir` through a synced temporary file and a rename.
+/// Writes `name` in `dir` through a synced temporary file, a rename, and a
+/// post-rename sync of the renamed inode (on Linux VFAT, `sync_dir` alone does
+/// not write the inode's size and start cluster into the target entry).
 fn write_synced(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     let tmp = dir.join(format!("{name}.tmp"));
     let mut file = File::create(&tmp)?;
     file.write_all(bytes)?;
     file.sync_all()?;
-    fs::rename(&tmp, dir.join(name))
+    fs::rename(&tmp, dir.join(name))?;
+    file.sync_all()
 }
 
 /// Why a component couldn't be staged.

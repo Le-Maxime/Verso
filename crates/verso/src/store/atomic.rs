@@ -137,11 +137,17 @@ pub(crate) fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
         let _ = std::fs::remove_file(&tmp);
         return Err(e.into());
     }
-    drop(f);
     if let Err(e) = std::fs::rename(&tmp, path) {
+        drop(f);
         let _ = std::fs::remove_file(&tmp);
         return Err(e.into());
     }
+    // On Linux VFAT (Kobo's /mnt/onboard), rename attaches the inode to the
+    // target directory entry and only marks it dirty; syncing the parent
+    // directory does not flush that inode's size or start cluster. Syncing the
+    // renamed file itself writes them into the target entry before power can cut.
+    f.sync_all()?;
+    drop(f);
     sync_dir(parent, known)
 }
 
@@ -252,11 +258,17 @@ pub(super) fn atomic_batch_with_progress(
     }
 
     if written > 0 {
+        // Flush the renamed inodes too: on Linux VFAT, `sync_dir` does not
+        // write their size and start cluster into the target directory entries.
+        let post_sync = crate::platform::storage::sync_storage(dir);
         let dir_sync = sync_dir(dir, known);
-        if rename_error.is_none()
-            && let Err(e) = dir_sync
-        {
-            return (written, Some((None, e)));
+        if rename_error.is_none() {
+            if let Err(e) = post_sync {
+                return (written, Some((None, e)));
+            }
+            if let Err(e) = dir_sync {
+                return (written, Some((None, e)));
+            }
         }
     }
     (written, rename_error)
