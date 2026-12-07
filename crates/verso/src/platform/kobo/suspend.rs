@@ -72,6 +72,7 @@ const fn ioc(dir: u32, nr: u32, size: usize) -> u32 {
 }
 const RTC_RD_TIME: u32 = ioc(2, 0x09, size_of::<RtcTime>());
 const RTC_WKALM_SET: u32 = ioc(1, 0x0f, size_of::<RtcWakeAlarm>());
+const RTC_WKALM_RD: u32 = ioc(2, 0x10, size_of::<RtcWakeAlarm>());
 
 fn rtc() -> io::Result<File> {
     File::open(RTC)
@@ -127,8 +128,18 @@ pub fn set_alarm(after: Duration) -> io::Result<i64> {
     Ok(at)
 }
 
+/// Switches the alarm off. The kernel validates the time of every
+/// `RTC_WKALM_SET`, so an all-zero alarm is refused (`EINVAL`) and the old one
+/// stays armed: write back the alarm the RTC holds with `enabled` cleared.
 pub fn cancel_alarm() -> io::Result<()> {
-    set_wake_alarm(&rtc()?, &RtcWakeAlarm::default())
+    let rtc = rtc()?;
+    let mut alarm = RtcWakeAlarm::default();
+    // SAFETY: RTC_WKALM_RD writes one struct rtc_wkalrm, the size in the request.
+    if unsafe { libc::ioctl(rtc.as_raw_fd(), RTC_WKALM_RD as _, &mut alarm as *mut RtcWakeAlarm) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    alarm.enabled = 0;
+    set_wake_alarm(&rtc, &alarm)
 }
 
 /// Whether the alarm set for `at` is what woke the device.
