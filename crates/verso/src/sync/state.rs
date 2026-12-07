@@ -2,7 +2,10 @@
 //! id, each book's key by library stamp, the server's timestamp of our last
 //! push per book, the positions still to send, and the server records that
 //! stopped one of our sends (`refused`, answered from memory when an open or
-//! wake doesn't reach the server; `service` drops them). Everything here can be
+//! wake doesn't reach the server; `service` drops them). `pushed`, `refused`
+//! and `backfilled` (the first *Sync now*'s backfill ran) belong to `login`
+//! and are cleared when it changes ([`State::for_login`]); the keys and
+//! `pending` stay, as they don't depend on the account. Everything here can be
 //! rebuilt, so a missing or broken file loads empty (logged) with a new
 //! device id; load it once and keep it.
 use super::{Key, Local, Remote};

@@ -6,6 +6,14 @@
 //!   sent when a request may go out. Every send reads the server's record
 //!   first and drops the push when [`may_push`] says another device read
 //!   further since; the next open offers that position instead.
+//! - Pending positions go out with the open book first, then newest first.
+//!   A `PUT` the server rejects with 404 or 422 (a book BookOrbit doesn't
+//!   have) drops only that book; the rest still go, nothing backs off, and
+//!   only `Preset::Other` reports it when every book was rejected.
+//! - A login's first *Sync now* that reaches the server backfills: it queues
+//!   every opened syncable book from `library.json` and `books/<id>.json`
+//!   (`Hooks::opened_books`, read once) that isn't pending or pushed yet,
+//!   and sets `backfilled`. An empty library index leaves it unset.
 //! - The record that stopped a send is remembered (`refused`) and offered
 //!   when an open or wake doesn't reach the server (checking off, offline,
 //!   back-off, battery, the 401 stop, a book it can't name), without the

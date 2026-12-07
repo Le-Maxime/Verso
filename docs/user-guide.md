@@ -747,46 +747,80 @@ against the same server: Verso on this Kindle, KOReader on another reader, and
 BookOrbit's web reader in a browser. Only reading positions are synced. Books,
 highlights, bookmarks and reading statistics never leave the Kindle.
 
-Turn it on in **Settings → Reading → Progress sync**:
+Turn it on in **Settings → Reading → Progress sync** by setting **Sync** to
+**On**. The page then shows the two directions of sync, each **Automatic** (the
+default) or **Manual**:
 
-- **Mode:** **Off** (the default), **Manual** or **Automatic**.
+- **Check the server** looks for a place in the book that another device read
+  further to.
+- **Send my position** sends your place in the book to the server.
+
+Below them are the **Server** page, the **Sync options** page and **Sync now**.
+**Sync now** sends the positions that haven't been sent yet and checks the open
+book. The line under it shows the last result. Turning sync Off keeps your
+choices for when you turn it on again.
+
+On the **Server** page:
+
 - **Server:** *BookOrbit* (add `/api/v1/koreader` to its address for you),
-  *KOReader sync server* (the public server KOReader's own plugin uses), or
-  *Other* for any server that speaks the same protocol.
+  *KOReader* (the public server KOReader's own plugin uses), or *Other* for any
+  server that speaks the same protocol.
 - **Address, username and password:** create the account on the server itself
   (in BookOrbit's settings, or in KOReader for the public server); Verso never
   creates one. The password is saved only as a hash, never itself. **Test
-  connection** checks the login; **Sync now** sends what hasn't been sent and
-  checks the open book, and the line under them shows the last result.
+  connection** checks the address and login without syncing. If the server
+  says the login is wrong, automatic sync waits until you change it.
 
 You can also paste the address, username and password from a phone or computer
 in the Wi-Fi transfer web app's **Sync** tab, which never shows them again.
 
-**Automatic** checks the server when you open a book and when the Kindle wakes
-with a book open, and sends your position when you close the book, when the
-Kindle sleeps, and while you read (at most every 5 minutes, and only over Wi-Fi
-that's already connected). Positions you read without a network are sent the
-next time Wi-Fi connects. **Manual** does nothing by itself: **Sync now**, in
-Settings or as a Top Drawer tile, does both a send and a check.
+With **Check the server** on Automatic, Verso checks when you open a book and
+when the Kindle wakes with a book open. With **Send my position** on Automatic,
+it sends your position when you close the book, when the Kindle sleeps, and
+while you read. Sends while you read only use Wi-Fi that's already connected.
+Sleep never waits for the network. Positions that couldn't be sent wait, and go
+out the next time Wi-Fi connects or the Kindle wakes. A direction on **Manual**
+does nothing by itself: **Sync now**, in Settings or as a Top Drawer tile, does
+both a send and a check.
+
+The **Sync options** page sets when the Automatic directions run:
+
+- **Check when a book opens** and **Check when the Kindle wakes** are both on by
+  default. With both off, only **Sync now** checks.
+- **Send while reading** sets how often your position is sent while you read:
+  *Off*, *1 min*, *5 min* (the default) or *15 min*. The send happens on the
+  first page turn after that time. Closing the book and sleeping always send.
+- **Turn Wi-Fi on to sync** works with Automatic Wi-Fi (**Settings → Wi-Fi &
+  transfer**). Opening, waking and closing a book turn Wi-Fi on for the sync
+  when the battery is at the level you pick or charging: *Never*, *10%+*,
+  *20%+* (the default), *30%+* or *Always*. Wi-Fi goes off again about 3
+  minutes later. **Sync now** always turns Wi-Fi on. Without Automatic Wi-Fi,
+  this option is greyed out and sync uses Wi-Fi only when it's already on.
 
 When another device read further, Verso shows the same card KOReader's own
 progress check uses: *"Phone: p. 214 · 62% · 2 hours ago"*, with **Stay here**
 and **Go there**. An answer that arrives after you've turned the page, or after
-the Kindle wakes, shows as a small pill over the page instead, which goes away on the next turn. Verso
-never jumps on its own: **Go there** is the only thing that moves you, and it
-leaves a way back.
+the Kindle wakes, shows as a small pill over the page instead, which goes away
+on the next turn. Verso never jumps on its own: **Go there** is the only thing
+that moves you, and it leaves a way back.
+
+Verso never overwrites a position another device read further to. When a send
+stops for that reason, Verso remembers the other device's position. It offers
+it the next time you open the book, even with checking on Manual or without a
+network.
+
+The first **Sync now** for an account also sends the position of every book
+you've opened before, the most recently opened first. Books that another device
+read further are skipped and show the card when you next open them. Later taps
+send only what changed. After you switch to another server or account, its
+first **Sync now** sends all your books again.
 
 A book is matched by its content, not its name: the server compares the first
 few kilobytes of the file, so only byte-identical copies of the same book sync
 with each other. On a plain kosync server that's all it takes. BookOrbit syncs
-only books uploaded to its own library, so upload the book there too; a book it
-doesn't know is never pushed, and those failed sends pause automatic sync for
-a few minutes at a time. Only EPUB, PDF, CBZ and CBT books sync.
-
-**Wi-Fi and battery:** with Automatic Wi-Fi on, opening, waking and closing
-turn Wi-Fi on for the sync, but only with the battery charging or at 20% or
-more; it goes off again about 3 minutes later. While you read, sends only use
-Wi-Fi that's already connected. Sleep never waits for the network.
+only books uploaded to its own library, so upload the book there too. Verso
+skips a book BookOrbit doesn't have and goes on with the others. Only EPUB,
+PDF, CBZ and CBT books sync.
 
 An `http://` address (one without encryption) works, with a warning under the
 field: your login and reading positions can be read on the network. Only
