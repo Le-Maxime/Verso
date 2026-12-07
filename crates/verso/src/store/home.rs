@@ -204,13 +204,14 @@ impl Store {
         staged: Option<&Book>,
     ) -> Result<()> {
         let existing = self.home_summary();
-        let (complete, counts, mut books) = match &existing {
+        let (complete, counts, scope, mut books) = match &existing {
             Some(summary) => (
                 summary.complete,
                 (summary.library_root_count, summary.library_folders, summary.library_books),
+                summary.library_scope.clone(),
                 summary.books.clone(),
             ),
-            None => (false, (0, 0, 0), Vec::new()),
+            None => (false, (0, 0, 0), None, Vec::new()),
         };
         let mut changed = false;
         for (id, state) in saved {
@@ -229,6 +230,9 @@ impl Store {
         let mut summary = Summary::select(books);
         summary.complete = complete;
         summary.set_library_counts(counts);
+        // The counts stay those of this scope; without it Home couldn't tell
+        // they are stale after a folder or text-file change.
+        summary.library_scope = scope;
         let result = self.persist_home(&summary, existing.as_ref());
         if result.is_err() {
             let _ = std::fs::remove_file(self.root.join("home.json"));
@@ -478,6 +482,17 @@ mod tests {
         )?;
         let after = store.home_summary().unwrap();
         assert_eq!((after.library_root_count, after.library_folders, after.library_books), (1, 1, 2));
+        // The save keeps the counts' scope: a folder or text-file change
+        // still makes them stale.
+        let text_files = store.settings().text_files();
+        assert!(!after.library_counts_stale(&["/books".into()], text_files));
+        assert!(after.library_counts_stale(&["/other".into()], text_files));
+        let shown = crate::library::format::TextFiles { show: !text_files.show, ..text_files };
+        assert!(after.library_counts_stale(&["/books".into()], shown));
+        // A complete summary from before scopes existed is recounted once.
+        let legacy = Summary { library_scope: None, ..after };
+        assert!(legacy.library_counts_stale(&["/books".into()], text_files));
+        assert!(!Summary { complete: false, ..legacy }.library_counts_stale(&["/books".into()], text_files));
         std::fs::remove_dir_all(root)?;
         Ok(())
     }

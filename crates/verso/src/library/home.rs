@@ -166,9 +166,14 @@ impl Summary {
         self.library_books = books;
     }
     /// True when the cached Library counts were built for different roots or
-    /// text-file rules than `roots` and `text_files`.
+    /// text-file rules than `roots` and `text_files`. A complete summary
+    /// without a scope (saved by an earlier version) is stale too, so it gets
+    /// recounted once and its scope saved.
     pub fn library_counts_stale(&self, roots: &[PathBuf], text_files: TextFiles) -> bool {
-        self.library_scope.as_ref().is_some_and(|scope| *scope != LibraryScope::new(roots, text_files))
+        match &self.library_scope {
+            Some(scope) => *scope != LibraryScope::new(roots, text_files),
+            None => self.complete,
+        }
     }
     pub fn valid(&self) -> bool {
         self.version == Self::VERSION
