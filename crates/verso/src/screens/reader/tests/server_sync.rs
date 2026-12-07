@@ -70,6 +70,32 @@ fn turning_sync_on_or_off_in_settings_reaches_the_open_book() {
     assert_eq!(t.service.open().map(|(book, generation)| (book.id, generation)), Some((t.book.id.clone(), 4)));
 }
 
+/// *Sync now* from over the reader sends the page on screen, in Manual too,
+/// but not an unmoved one: that would overwrite a phone that read further,
+/// whose position is offered instead. A page it sent isn't sent again.
+#[test]
+fn sync_now_sends_the_page_on_screen_only_once_it_moved() {
+    let t = setup_with(Some(Direction::Manual), Box::new(|_, _, _| Ok(None)));
+    t.record("PHONE", 500);
+    let mut reader = sync_reader(&t, 1);
+    let sync_now = || {
+        let id = t.service.ask(crate::sync::service::Asker::Drawer, crate::sync::service::Ask::SyncNow);
+        t.service.wait_idle();
+        assert_eq!(t.service.answer(id), Some(Ok(())));
+    };
+    present(&mut reader, 0);
+    sync_now();
+    assert_eq!(t.fake.requests(), ["GET a.epub"], "the page it opened at isn't sent");
+    test_cx(&Theme::for_dpi(150), |cx| reader.receive_sync(cx));
+    assert!(matches!(reader.offer.waiting(), Some(super::offer::Source::Server(r, _)) if r.device_id == "PHONE"));
+    t.record("KINDLE", 500);
+    present(&mut reader, 1);
+    present(&mut reader, 2);
+    sync_now();
+    sync_now();
+    assert_eq!(t.fake.requests()[1..], ["GET a.epub", "PUT a.epub page-2", "GET a.epub", "GET a.epub"]);
+}
+
 /// With checking Manual and sending Automatic, the wake sends what a
 /// sleep with Wi-Fi off left waiting.
 #[test]

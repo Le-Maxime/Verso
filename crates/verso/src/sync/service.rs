@@ -20,6 +20,10 @@
 //!   network. It is dropped once seen or older than our last push, when our
 //!   push for the book goes through, when a check gets any other record or
 //!   none, and with the login.
+//! - *Sync now* first queues the open book's page on screen, which the
+//!   reader hands over (`Service::set_page`) only while it moved since the
+//!   open or the reader's last push: an unmoved page is never sent, so it
+//!   can't overwrite another device's record, and a refused one is offered.
 //! - **Off** does nothing. Checking and sending are each Automatic or
 //!   Manual: Manual waits for *Sync now* (pushes still queue), Automatic
 //!   pulls or sends on its triggers. Automatic checking asks at an open or
@@ -110,9 +114,10 @@ pub enum Job {
     /// Sends what is pending (sending Automatic only). `battery` as for
     /// [`Job::Pull`].
     Flush { trigger: Trigger, battery: Option<Battery> },
-    /// Sends what is pending, then asks for the open book's record, in
-    /// Manual too. `id` comes back with the answer.
-    SyncNow { id: u64, open: Option<(Book, u64)> },
+    /// Queues `page`, the open book's page on screen when it moved since
+    /// the open or its last push, sends what is pending, then asks for the
+    /// open book's record, in Manual too. `id` comes back with the answer.
+    SyncNow { id: u64, open: Option<(Book, u64)>, page: Option<Local> },
     /// *Test connection*: checks the address and login (Manual too).
     Check { id: u64 },
 }
@@ -218,6 +223,9 @@ struct Shared {
     /// The book the reader has open, and its open generation, for *Sync
     /// now* from Settings or the Top Drawer.
     open: Option<(Book, u64)>,
+    /// The open's page on screen while it moved since the open or the
+    /// reader's last push, with that open's generation: *Sync now* takes it.
+    page: Option<(u64, Local)>,
 }
 
 /// The handle in `Store`. Dropping it ends the thread after its job.
@@ -301,18 +309,24 @@ impl Service {
         taken.into()
     }
 
-    /// Sends *Sync now* (with the reader's open book) or *Test connection*
+    /// Sends *Sync now* (with the reader's open book and its unsent page) or *Test connection*
     /// for `asker`; returns the id its answer comes back with.
     pub fn ask(&self, asker: Asker, ask: Ask) -> u64 {
-        let (id, open) = {
+        let (id, open, page) = {
             let mut shared = lock(&self.shared);
             shared.next_id += 1;
             let id = shared.next_id;
             shared.asked.push((id, asker, ask));
-            (id, shared.open.clone())
+            let open = shared.open.clone();
+            // Taken once: the service keeps it pending until it goes out.
+            let page = match ask {
+                Ask::SyncNow => shared.page.take().filter(|(g, _)| open.as_ref().is_some_and(|(_, o)| o == g)),
+                Ask::Check => None,
+            };
+            (id, open, page.map(|(_, local)| local))
         };
         let sent = match ask {
-            Ask::SyncNow => self.send(Job::SyncNow { id, open }),
+            Ask::SyncNow => self.send(Job::SyncNow { id, open, page }),
             Ask::Check => self.send(Job::Check { id }),
         };
         if !sent {
@@ -349,7 +363,16 @@ impl Service {
 
     /// The reader closed the open with `generation`.
     pub fn closed(&self, generation: u64) {
-        lock(&self.shared).open.take_if(|(_, open)| *open == generation);
+        let mut shared = lock(&self.shared);
+        shared.open.take_if(|(_, open)| *open == generation);
+        shared.page.take_if(|(open, _)| *open == generation);
+    }
+
+    /// The open with `generation` shows a page that moved since the open or
+    /// its last push (None: it hasn't), for *Sync now*. Only pages that
+    /// reached the screen.
+    pub fn set_page(&self, generation: u64, page: Option<Local>) {
+        lock(&self.shared).page = page.map(|local| (generation, local));
     }
 
     /// The book the reader has open, for [`Job::SyncNow`].
@@ -640,7 +663,11 @@ impl Worker {
                 let open = lock(&self.shared).open.as_ref().map(|(book, _)| book.clone());
                 let _ = self.flush(&config, open.as_ref());
             }
-            Job::SyncNow { id, open } => {
+            Job::SyncNow { id, open, page } => {
+                // Queued first, so it waits in `pending` when offline.
+                if let (Some((book, _)), Some(local)) = (&open, page) {
+                    self.queue(&config, book, local);
+                }
                 let result = match (self.hooks.reach)(Trigger::SyncNow, None, config.wifi) {
                     Err(Offline) => Err(SyncError::Network("no Wi-Fi connection".into())),
                     Ok(_hold) => {
