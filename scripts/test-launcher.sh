@@ -1677,7 +1677,7 @@ EOF
 #!/bin/sh
 echo "killall $*" >>"${VERSO_TEST_DIR}/calls"
 for a in "$@"; do
-    [ "${a}" = nickel ] && rm -f "${VERSO_TEST_DIR}/nickel-running"
+    [ "${a}" = nickel ] && [ ! -f "${VERSO_TEST_DIR}/nickel-ignores-term" ] && rm -f "${VERSO_TEST_DIR}/nickel-running"
 done
 exit 0
 EOF
@@ -1693,7 +1693,7 @@ EOF
 # and version 1 installed.
 kobo_fresh() {
     fresh
-    rm -rf "${W}/sys" "${W}/onboard/.kobo" "${W}/env" "${W}/nickel-running"
+    rm -rf "${W}/sys" "${W}/onboard/.kobo" "${W}/env" "${W}/nickel-running" "${W}/nickel-ignores-term"
     S="${W}/sys"
     mkdir -p "${S}/proc/1234" "${S}/proc/1300" "${S}/etc/init.d" "${S}/etc/images" "${S}/usr/local/Kobo" \
         "${W}/onboard/.kobo/Kobo"
@@ -1882,6 +1882,27 @@ log "launcher version 2"' "${KOBO_LAUNCHER}" >"${W}/launcher-2.sh"
     not_called '^nickel '
     not_called '^reboot'
     logged "leaving it stopped"
+
+    begin "kobo: Nickel ignores SIGTERM"
+    kobo_fresh 4
+    : >"${W}/nickel-ignores-term"
+    : >"${W}/tmp/nickel-hardware-status"
+    ! kobo_launch || fail "launcher succeeded when Nickel stayed alive"
+    runs_are ""
+    called '^killall -q -TERM nickel'
+    not_called '^nickel '
+    not_called '^hindenburg'
+    not_called '^reboot'
+    not_called '^wifi-off'
+    present "${W}/tmp/nickel-hardware-status"
+    absent "${W}/tmp/verso-launcher.lock" "${W}/tmp/verso-launcher.pid" "${R}/verso/running"
+    logged "Nickel is still running after 4 s; not starting Verso"
+    logged "Nickel is still running; not starting another"
+    kobo_fresh 6
+    : >"${W}/nickel-ignores-term"
+    ! kobo_launch || fail "FW 6 launcher succeeded when Nickel stayed alive"
+    runs_are ""
+    not_called '^reboot'
 
     begin "kobo: crash"
     kobo_fresh 4

@@ -174,8 +174,9 @@ stop_nickel() {
     n=0
     while pidof nickel >/dev/null 2>&1; do
         if [ "${n}" -ge 16 ]; then
-            log "Nickel is still running after 4 s"
-            break
+            log "Nickel is still running after 4 s; not starting Verso"
+            NICKEL_STOPPED=no
+            return 1
         fi
         usleep 250000 2>/dev/null || sleep 1
         n=$((n + 1))
@@ -276,6 +277,10 @@ wifi_off() {
 # Starts Nickel again the way this firmware line's boot does, detached; on
 # FW 6, where no restart is known to work yet, restarts the Kobo.
 start_nickel() {
+    if pidof nickel >/dev/null 2>&1; then
+        log "Nickel is already running; not starting another"
+        return 0
+    fi
     if [ "${FIRMWARE}" = 6 ]; then
         log "restarting the Kobo: Nickel can't be restarted on firmware 6 yet"
         sync
@@ -350,10 +355,13 @@ restore() {
         rm -f "${TRANSFER_FIREWALL}"
     fi
     stop_ssh
-    wifi_off
-    if [ "${NICKEL_STOPPED}" = yes ]; then
+    if pidof nickel >/dev/null 2>&1; then
+        log "Nickel is still running; not starting another"
+    elif [ "${NICKEL_STOPPED}" = yes ]; then
+        wifi_off
         start_nickel
     else
+        wifi_off
         log "Nickel wasn't running at launch; leaving it stopped"
     fi
     log "done"
@@ -389,7 +397,9 @@ NICKEL="${NICKEL%% *}"
 find_product
 log "firmware ${FIRMWARE}.x, product ${PRODUCT:-unknown}, platform ${PLATFORM:-unknown}, Wi-Fi module ${WIFI_MODULE:-unknown}"
 if [ -n "${NICKEL}" ]; then
-    stop_nickel
+    if ! stop_nickel; then
+        exit 1
+    fi
     # stop_nickel killed the DHCP client; Nickel's Wi-Fi would stay half on, with
     # nothing to renew its lease. Verso turns Wi-Fi on when something needs it.
     wifi_off

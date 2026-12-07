@@ -41,7 +41,9 @@ fi
 
 wpa_cli -i "${IF}" terminate
 [ "${WIFI_MODULE}" = dhd ] && wlarm_le -i "${IF}" down
-ifconfig "${IF}" down
+if [ -e "/sys/class/net/${IF}" ]; then
+    ifconfig "${IF}" down 2>/dev/null
+fi
 
 case "${WIFI_MODULE}" in
     moal)

@@ -122,6 +122,24 @@ fn or_keep_bpp(bpp: Option<u32>) -> u8 {
 /// How long a wait for a refresh is replaced by on models whose wait-for
 /// ioctl is unreliable: KOReader's `stub_mxc_wait_for_update_complete`.
 const UNRELIABLE_WAIT: std::time::Duration = std::time::Duration::from_micros(2500);
+/// Warn when `fbink_wait_for_complete` blocks at least this long.
+const SLOW_WAIT_WARN: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Calls `fbink_wait_for_complete` and warns if it takes 1 second or longer.
+///
+/// # Safety
+/// `fd` must belong to an open FBInk session; `marker == 0` means the last
+/// refresh FBInk sent.
+unsafe fn wait_for_complete_logged(fd: i32, marker: u32, path: &str) -> i32 {
+    let start = std::time::Instant::now();
+    // SAFETY: the caller guarantees `fd` is an open FBInk fd.
+    let rc = unsafe { fb::fbink_wait_for_complete(fd, marker) };
+    let elapsed = start.elapsed();
+    if elapsed >= SLOW_WAIT_WARN {
+        log::warn!("fbink_wait_for_complete(marker={marker}) via {path} took {} ms (rc={rc})", elapsed.as_millis());
+    }
+    rc
+}
 
 /// Static display & FBInk facts logged in the startup session header.
 pub struct DisplaySession {
@@ -423,7 +441,7 @@ impl Display {
                 print_refusal(fd, &msg);
                 if rotate != launch_rotate || bpp != launch_bpp {
                     // Nothing else hands them back when Verso never starts.
-                    fb::fbink_wait_for_complete(fd, 0);
+                    wait_for_complete_logged(fd, 0, "open::fail");
                     hand_back_mode(
                         fd,
                         &cfg,
@@ -580,7 +598,7 @@ impl Display {
         let rotate = (self.launch_rotate != self.rotate).then_some(self.launch_rotate);
         let bpp = (self.launch_bpp != self.bpp).then_some(self.launch_bpp);
         if rotate.is_some() || bpp.is_some() {
-            self.wait_for_complete();
+            self.wait_for_complete_via("hand_back_mode/pending", "hand_back_mode/tail");
         }
         // SAFETY: valid fd and config; nothing draws after this.
         unsafe { hand_back_mode(self.fd, &self.cfg, rotate, bpp) };
@@ -659,7 +677,7 @@ impl Display {
             self.grayscale = Some(flag);
             return false;
         };
-        self.wait_for_complete();
+        self.wait_for_complete_via("sync_grayscale/pending", "sync_grayscale/tail");
         let from = flag.current();
         let marker = grayscale_marker_path();
         let result = if !flag.changed()
@@ -770,7 +788,7 @@ impl Display {
                 continue;
             }
             // Let any in-flight flash finish before writing new pixels over it.
-            self.wait_for_pending_flash();
+            self.wait_for_pending_flash("present/pending_flash");
             // SAFETY: the mapping is valid and at least `fb_len` bytes for as long
             // as the FBInk session is open (checked in `open`), and only we use it.
             let pixels = unsafe { std::slice::from_raw_parts_mut(self.fb, self.fb_len) };
@@ -820,15 +838,15 @@ impl Display {
         self.writer.check(canvas, self.orientation, pixels)
     }
 
-    fn wait_for_marker(&self, marker: u32) {
+    fn wait_for_marker(&self, marker: u32, path: &str) {
         if self.unreliable_wait_for {
             std::thread::sleep(UNRELIABLE_WAIT);
             return;
         }
         // SAFETY: FFI call with a valid fd; marker 0 means "the last refresh we sent".
-        let rc = unsafe { fb::fbink_wait_for_complete(self.fd, marker) };
+        let rc = unsafe { wait_for_complete_logged(self.fd, marker, path) };
         if rc < 0 {
-            log::warn!("waiting for refresh {marker} to complete failed: {rc}");
+            log::warn!("waiting for refresh {marker} ({path}) to complete failed: {rc}");
         }
     }
 
@@ -853,22 +871,26 @@ impl Display {
         unsafe { libc::ioctl(self.fd, MXCFB_SEND_UPDATE_MTK as _, &update as *const MtkUpdate) }
     }
 
-    fn wait_for_pending_flash(&mut self) {
+    fn wait_for_pending_flash(&mut self, path: &str) {
         if let Some(marker) = self.flash_fence.take_before_write() {
-            self.wait_for_marker(marker);
+            self.wait_for_marker(marker, path);
         }
     }
 
-    pub fn wait_for_complete(&mut self) {
+    fn wait_for_complete_via(&mut self, pending_path: &str, tail_path: &str) {
         // SAFETY: reads FBInk's last sent refresh marker.
         let last = unsafe { fb::fbink_get_last_marker() };
         let (pending, tail) = self.flash_fence.take_for_barrier(last);
         if let Some(marker) = pending {
-            self.wait_for_marker(marker);
+            self.wait_for_marker(marker, pending_path);
         }
         if let Some(marker) = tail {
-            self.wait_for_marker(marker);
+            self.wait_for_marker(marker, tail_path);
         }
+    }
+
+    pub fn wait_for_complete(&mut self) {
+        self.wait_for_complete_via("wait_for_complete/pending", "wait_for_complete/tail");
     }
 }
 
@@ -913,7 +935,7 @@ pub fn print_refusal(fd: i32, reason: &str) {
 impl Drop for Display {
     fn drop(&mut self) {
         // Don't hand the display back to the launcher mid-flash on an error exit.
-        self.wait_for_pending_flash();
+        self.wait_for_pending_flash("drop/pending_flash");
         self.hand_back_grayscale();
         self.hand_back_mode();
         // SAFETY: closes the session opened in `open`; the mapping isn't used after this.
