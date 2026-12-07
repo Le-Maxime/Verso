@@ -362,6 +362,7 @@ fn run() -> Result<i32> {
     let store = store
         .with_color(info.color)
         .with_panel(orientation.screen_size(info.width, info.height))
+        .with_model_name(model.name.clone())
         .with_page_buttons(model.page_buttons)
         .with_eclipse_waveforms(model.eclipse_waveforms)
         .with_accelerometer(model.accelerometer)

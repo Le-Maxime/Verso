@@ -547,3 +547,31 @@ fn pacer_publishes_once_a_second() {
         assert_eq!(pacer.due(progress, at(ms)), due, "{progress:?} at {ms} ms");
     }
 }
+
+/// `storage_space` reports the filesystem the path sits on, and agrees with
+/// `free_space` about what an unprivileged writer can use.
+#[test]
+fn storage_space_reports_a_plausible_filesystem() {
+    let dir = TempDir::new().unwrap();
+    let (free, total) = storage_space(dir.path()).unwrap();
+    assert!(total > 0, "a mounted filesystem has blocks");
+    assert!(free <= total, "free {free} exceeds total {total}");
+    // The same measure as the downloader's own check (`f_bavail`), so the
+    // two never disagree on screen. Compared loosely, not exactly: the rest
+    // of the suite writes to this filesystem between the two calls. The
+    // margin still catches reading the wrong field, which would be out by
+    // the reserved blocks or by a factor of the block size.
+    let reported = free_space(dir.path()).unwrap();
+    assert!(free.abs_diff(reported) < 1 << 30, "free {free} vs free_space {reported}");
+}
+
+/// Verso's storage folder may not exist yet on a fresh install, so the read
+/// walks up to the nearest existing ancestor instead of failing.
+#[test]
+fn storage_space_walks_up_to_an_existing_ancestor() {
+    let dir = TempDir::new().unwrap();
+    let missing = dir.path().join("verso/data/not/created/yet");
+    assert!(!missing.exists());
+    let (free, total) = storage_space(&missing).unwrap();
+    assert_eq!((free, total), storage_space(dir.path()).unwrap());
+}

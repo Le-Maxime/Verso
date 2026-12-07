@@ -390,5 +390,38 @@ pub fn free_space(path: &Path) -> io::Result<u64> {
     Ok(stat.f_bavail as u64 * stat.f_frsize as u64)
 }
 
+/// Free and total bytes on the filesystem holding `path`, for the About
+/// page. `free` matches [`free_space`]: what an unprivileged writer can use,
+/// which is less than the unused total because of the reserved blocks.
+/// Walks up to the nearest existing ancestor, so a folder Verso has not
+/// created yet still reports its filesystem rather than failing.
+// Phase 2's About page is the shipping consumer; until then only tests
+// call this. Remove with that commit.
+#[allow(dead_code)]
+pub fn storage_space(path: &Path) -> io::Result<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut probe = path;
+    let target = loop {
+        if probe.exists() {
+            break probe;
+        }
+        match probe.parent() {
+            Some(parent) => probe = parent,
+            None => return Err(io::Error::new(io::ErrorKind::NotFound, "no existing ancestor")),
+        }
+    };
+    let target = std::ffi::CString::new(target.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `target` is a valid C string and `stat` a writable statvfs.
+    if unsafe { libc::statvfs(target.as_ptr(), &mut stat) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // Cast each field before multiplying: they are u32 on 32-bit ARM, where
+    // blocks * frsize overflows a Kindle-sized card otherwise.
+    #[allow(clippy::unnecessary_cast)]
+    let (free, total) = (stat.f_bavail as u64 * stat.f_frsize as u64, stat.f_blocks as u64 * stat.f_frsize as u64);
+    Ok((free, total))
+}
+
 #[cfg(test)]
 mod tests;

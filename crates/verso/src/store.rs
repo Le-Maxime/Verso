@@ -186,6 +186,10 @@ pub struct Store {
     /// The panel's size held in portrait, which sleep pictures are prepared
     /// at; `(0, 0)` until the main loop sets it.
     panel: (u32, u32),
+    /// The model as a value for the About page ("Paperwhite 2 (2013)"),
+    /// plumbed from `platform.model()` at startup; empty off-device or when
+    /// the backend doesn't say.
+    model_name: String,
     /// The device has page-turn buttons, so Settings offers to swap them.
     page_buttons: bool,
     /// The panel has eclipse waveforms, so Settings offers dark mode's Updates row.
@@ -250,6 +254,7 @@ impl Store {
             live_data_edited: Default::default(),
             color: crate::gfx::ColorMode::Gray8,
             panel: (0, 0),
+            model_name: String::new(),
             page_buttons: false,
             eclipse_waveforms: false,
             accelerometer: false,
@@ -285,6 +290,18 @@ impl Store {
     /// The panel's size held in portrait; `(0, 0)` when unknown.
     pub fn panel(&self) -> (u32, u32) {
         self.panel
+    }
+    /// The model name for the About page, from `platform.model()`.
+    pub fn with_model_name(mut self, model_name: String) -> Self {
+        self.model_name = model_name;
+        self
+    }
+    /// The model as a value field, or `None` when the backend didn't say
+    /// (see `platform::sysinfo::display_model_name`).
+    // Read by Phase 2's About page; remove the allow with that commit.
+    #[allow(dead_code)]
+    pub fn model_name(&self) -> Option<String> {
+        crate::platform::sysinfo::display_model_name(&self.model_name)
     }
     pub fn with_page_buttons(mut self, page_buttons: bool) -> Self {
         self.page_buttons = page_buttons;
@@ -904,6 +921,7 @@ impl Store {
             live_data_edited: Default::default(),
             color: crate::gfx::ColorMode::Gray8,
             panel: (0, 0),
+            model_name: String::new(),
             page_buttons: false,
             eclipse_waveforms: false,
             accelerometer: false,
