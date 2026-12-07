@@ -96,6 +96,40 @@ pub fn parse_uevent(msg: &[u8]) -> Option<CableEvent> {
     }
 }
 
+/// Describes a kernel USB/power uevent that [`parse_uevent`] did not match,
+/// for diagnosing models whose devpaths differ from the standard two.
+pub fn unmatched_power_uevent(msg: &[u8]) -> Option<String> {
+    if parse_uevent(msg).is_some() {
+        return None;
+    }
+    let mut lines = msg.split(|&b| b == 0).filter(|l| !l.is_empty());
+    let header = lines.next()?;
+    if header.starts_with(b"libudev") || !header.windows(2).any(|w| w == b"@/") {
+        return None;
+    }
+    let (mut action, mut devpath, mut subsystem) = (None, None, None);
+    for line in lines {
+        if let Some(value) = line.strip_prefix(b"ACTION=") {
+            action = Some(value);
+        } else if let Some(value) = line.strip_prefix(b"DEVPATH=") {
+            devpath = Some(value);
+        } else if let Some(value) = line.strip_prefix(b"SUBSYSTEM=") {
+            subsystem = Some(value);
+        }
+    }
+    let action = std::str::from_utf8(action?).ok()?;
+    if !matches!(action, "add" | "remove" | "change") {
+        return None;
+    }
+    let devpath = std::str::from_utf8(devpath?).ok()?;
+    let subsystem = subsystem.and_then(|s| std::str::from_utf8(s).ok()).unwrap_or("");
+    let relevant = matches!(subsystem, "power_supply" | "usb" | "udc")
+        || devpath.contains("usb")
+        || devpath.contains("power_supply")
+        || devpath.contains("charger");
+    relevant.then(|| format!("{action} {devpath} (subsystem={subsystem})"))
+}
+
 /// What the uevents have said about the cable. Nothing is known before the
 /// first one: a cable already in at start reads as unplugged here, and the
 /// battery's status covers it.
@@ -229,5 +263,14 @@ mod tests {
         assert!(plugged(None, &cable));
         cable.forget();
         assert!(!plugged(None, &cable));
+
+        // Unmatched USB/power uevents are reported for diagnostics; matched or
+        // unrelated ones are ignored.
+        assert_eq!(unmatched_power_uevent(&msg("add", host)), None);
+        assert_eq!(unmatched_power_uevent(&msg("add", "/devices/platform/backlight")), None);
+        assert_eq!(
+            unmatched_power_uevent(&msg("add", "/devices/platform/usb_plug/extcon")),
+            Some("add /devices/platform/usb_plug/extcon (subsystem=platform)".to_owned())
+        );
     }
 }

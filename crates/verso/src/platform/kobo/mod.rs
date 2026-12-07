@@ -42,7 +42,7 @@ mod uevent;
 
 use std::collections::VecDeque;
 use std::os::fd::AsRawFd;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Result, bail};
 use fbink_sys as fb;
@@ -102,6 +102,8 @@ pub struct Kobo {
     alarm: Option<i64>,
     /// `awake::postponed` when last seen.
     postponed: u32,
+    /// Wall clock when the current sleep started (survives suspend-to-RAM).
+    slept_at: Option<SystemTime>,
     battery: Option<BatteryFiles>,
     cable: kobo_power::Cable,
     /// `None` when the socket couldn't be opened or failed: no cable events.
@@ -250,12 +252,17 @@ impl Kobo {
             extended: false,
             alarm: None,
             postponed: super::awake::postponed(),
+            slept_at: None,
             battery,
             cable: kobo_power::Cable::default(),
             uevents,
             battery_due: Instant::now() + BATTERY_POLL,
             light,
         })
+    }
+
+    fn battery_desc(&self) -> String {
+        self.battery.as_ref().map_or_else(|| "no battery".to_owned(), BatteryFiles::describe)
     }
 
     /// Does what the sleep machine asks, and what that leads to.
@@ -265,12 +272,20 @@ impl Kobo {
             let now = Instant::now();
             action = match a {
                 Action::Sleep => {
-                    log::info!("going to sleep");
+                    self.slept_at = Some(SystemTime::now());
+                    log::info!("going to sleep ({})", self.battery_desc());
                     self.queue.push_back(Event::Sleep);
                     None
                 }
                 Action::Wake => {
                     self.set_extended(false);
+                    let slept = self
+                        .slept_at
+                        .take()
+                        .and_then(|t| SystemTime::now().duration_since(t).ok())
+                        .map(|d| format!(", slept {}s", d.as_secs()))
+                        .unwrap_or_default();
+                    log::info!("waking up ({}{slept})", self.battery_desc());
                     self.queue.push_back(Event::Wake);
                     None
                 }
@@ -337,7 +352,7 @@ impl Kobo {
             Ok(()) => {
                 suspend::after_resume();
                 let alarm = self.alarm.is_some_and(suspend::alarm_due);
-                log::info!("resumed{}", if alarm { " by the power-off alarm" } else { "" });
+                log::info!("resumed{} ({})", if alarm { " by the power-off alarm" } else { "" }, self.battery_desc());
                 Ok(alarm)
             }
             Err(e) => {
@@ -417,7 +432,7 @@ impl Kobo {
 
     /// Reads the cable events waiting on the socket.
     fn read_uevents(&mut self) {
-        let Some(socket) = &self.uevents else { return };
+        let Some(socket) = &mut self.uevents else { return };
         let mut events = Vec::new();
         let lost = match socket.read(&mut events) {
             Ok(lost) => lost,

@@ -4,13 +4,18 @@
 //! large receive buffer, and an overrun (`ENOBUFS`) reported so the caller
 //! forgets what it knew.
 
+use std::collections::HashSet;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 
-use super::super::kobo_power::{CableEvent, parse_uevent};
+use super::super::kobo_power::{CableEvent, parse_uevent, unmatched_power_uevent};
+
+/// Maximum distinct unmatched USB/power uevents logged per session.
+const MAX_UNMATCHED_LOG: usize = 32;
 
 pub struct Uevents {
     fd: OwnedFd,
+    seen_unmatched: HashSet<String>,
 }
 
 impl Uevents {
@@ -51,7 +56,7 @@ impl Uevents {
         if rc < 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(Self { fd })
+        Ok(Self { fd, seen_unmatched: HashSet::new() })
     }
 
     pub fn fd(&self) -> RawFd {
@@ -60,7 +65,7 @@ impl Uevents {
 
     /// Reads every waiting message: the cable events, and whether some were
     /// lost.
-    pub fn read(&self, out: &mut Vec<CableEvent>) -> io::Result<bool> {
+    pub fn read(&mut self, out: &mut Vec<CableEvent>) -> io::Result<bool> {
         let mut buf = [0u8; 8192];
         let mut lost = false;
         loop {
@@ -76,7 +81,15 @@ impl Uevents {
                 }
                 continue;
             }
-            out.extend(parse_uevent(&buf[..n as usize]));
+            let msg = &buf[..n as usize];
+            if let Some(event) = parse_uevent(msg) {
+                out.push(event);
+            } else if self.seen_unmatched.len() < MAX_UNMATCHED_LOG
+                && let Some(desc) = unmatched_power_uevent(msg)
+                && self.seen_unmatched.insert(desc.clone())
+            {
+                log::info!("uevent (unmatched): {desc}");
+            }
         }
     }
 }

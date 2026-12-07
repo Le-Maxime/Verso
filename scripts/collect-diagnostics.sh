@@ -215,6 +215,21 @@ kindle_firmware() {
     fi
 }
 
+kobo_firmware() {
+    kv_file="${VERSO_KOBO_VERSION_FILE:-/mnt/onboard/.kobo/version}"
+    [ -r "$kv_file" ] || return
+    # Format: serial,linux_rev,fw_version,date,... — only field 3 (never field 1, the serial).
+    awk -F, '
+        NR == 1 {
+            v = $3
+            gsub(/[^[:print:]\t]/, "", v)
+            gsub(/^[ \t]+|[ \t]+$/, "", v)
+            if (v != "") print substr(v, 1, 64)
+            exit
+        }
+    ' "$kv_file" 2>/dev/null
+}
+
 libc_summary() {
     if command -v getconf >/dev/null 2>&1; then
         val=$(getconf GNU_LIBC_VERSION 2>/dev/null)
@@ -234,6 +249,8 @@ libc_summary() {
 identity() {
     printf 'Kindle model: %s\n' "$(kindle_model)"
     printf 'Kindle firmware: %s\n' "$(kindle_firmware)"
+    kfw="$(kobo_firmware)"
+    [ -n "$kfw" ] && printf 'Kobo firmware: %s\n' "$kfw"
     printf 'Kernel and architecture: %s\n' "$(uname -srm 2>/dev/null || printf '[unavailable]')"
     printf 'host libc: %s\n' "$(libc_summary)"
 }
@@ -248,6 +265,8 @@ report() {
     section 'System and CPU'
     printf 'Kindle model: %s\n' "$(kindle_model)"
     printf 'Kindle firmware: %s\n' "$(kindle_firmware)"
+    kfw="$(kobo_firmware)"
+    [ -n "$kfw" ] && printf 'Kobo firmware: %s\n' "$kfw"
     query 'Kernel and architecture' uname -srm
     query 'Collector effective UID' id -u
     if [ -r /proc/cpuinfo ]; then
