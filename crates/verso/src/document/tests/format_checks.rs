@@ -377,3 +377,64 @@ pub(super) fn markdown_checks(engine: &CreEngine, layout: &Layout, cache_dir: &s
     }
     Ok(())
 }
+
+/// Contents read the path and page crengine worked out when it laid the book
+/// out (and keeps in the `.cr3`): pages are where the positions lead, also
+/// after a relayout and when the contents come from the cache; an entry
+/// whose target is missing stays listed on the first page with no position.
+/// Text offsets count every page, in order.
+pub(super) fn toc_checks(engine: &CreEngine, layout: &Layout) -> Result<()> {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let dir = tempfile::tempdir()?;
+    let epub = dir.path().join("contents.epub");
+    let nav = |label: &str, src: &str, inner: &str| {
+        format!(
+            r#"<navPoint id="{label}"><navLabel><text>{label}</text></navLabel><content src="{src}"/>{inner}</navPoint>"#
+        )
+    };
+    // "Lost" leads to a file the book doesn't have; its child is fine.
+    let ncx = nav("One", "s0.xhtml", "")
+        + &nav("Lost", "missing.xhtml", &nav("Inner", "s1.xhtml", ""))
+        + &nav("Three", "s2.xhtml#nope", "");
+    write_ncx_epub(&epub, &[chapter(1, 30), chapter(2, 30), chapter(3, 30)], &ncx);
+    let fb2 = dir.path().join("contents.fb2");
+    std::fs::copy(fixtures.join("tale.fb2"), &fb2)?;
+    let entries = |doc: &mut CreDocument| -> Result<Vec<(usize, String, usize, String)>> {
+        Ok(doc.toc()?.into_iter().map(|e| (e.level, e.title, e.page, e.position.0)).collect())
+    };
+    let check_pages = |doc: &mut CreDocument, toc: &[(usize, String, usize, String)]| -> Result<()> {
+        for (_, title, page, position) in toc.iter().filter(|e| !e.3.is_empty()) {
+            doc.go_to_position(&Position(position.clone()))?;
+            assert_eq!(doc.current_page(), *page, "{title}");
+        }
+        Ok(())
+    };
+    for path in [epub, fb2] {
+        let mut doc = engine.open(&path, layout, None)?;
+        let toc = entries(&mut doc)?;
+        check_pages(&mut doc, &toc)?;
+        if path.extension().is_some_and(|e| e == "epub") {
+            let listed: Vec<_> = toc.iter().map(|(l, t, _, p)| (*l, t.as_str(), p.is_empty())).collect();
+            assert_eq!(listed, [(1, "One", false), (1, "Lost", true), (2, "Inner", false), (1, "Three", false)]);
+            assert_eq!(toc[1].2, 0, "an entry with no node is on the first page");
+        }
+        let positions: Vec<_> = toc.iter().filter(|e| !e.3.is_empty()).map(|e| Position(e.3.clone())).collect();
+        let (starts, length) = doc.text_offsets(&positions).unwrap();
+        assert!(starts.iter().all(|s| s.is_some_and(|s| s <= length)), "{starts:?}");
+        let mut last = 0;
+        for page in 0..doc.page_count() {
+            doc.go_to_page(page);
+            let offset = doc.page_info()?.offset.expect("every page is counted");
+            assert!(offset >= last && offset <= length, "page {page}: {offset} after {last}");
+            last = offset;
+        }
+        drop(doc);
+        let mut doc = engine.open(&path, layout, None)?;
+        assert_eq!(entries(&mut doc)?, toc, "the same from the cache: {}", path.display());
+        doc.set_typography(&Typography { size_pt: 16.0, ..Typography::default() }, 150, &PageLayout::default())?;
+        let relaid = entries(&mut doc)?;
+        assert!(relaid.last().unwrap().2 > toc.last().unwrap().2, "pages of the new layout");
+        check_pages(&mut doc, &relaid)?;
+    }
+    Ok(())
+}

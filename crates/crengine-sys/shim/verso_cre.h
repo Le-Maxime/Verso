@@ -264,6 +264,9 @@ int verso_cre_partial_finish(VersoCreDoc *doc, const VersoCreTypography *t);
 /* Sets only the glyph gamma (see VersoCreTypography::gamma_index): the next
  * draw shows it, with no new layout. Global, like the gamma in typography. */
 int verso_cre_gamma(int gamma_index);
+/* Lists the contents (their pages for the current layout); then
+ * verso_cre_toc_entry reads entry index's fields. An entry whose target the
+ * book lacks has an empty position and page 0. */
 int verso_cre_toc_count(VersoCreDoc *doc);
 enum {
     VERSO_CRE_TOC_NAME = 0,

@@ -11,7 +11,7 @@ mod search_checks;
 
 use bookmark_checks::{bookmark_checks, textless_bookmark_checks};
 use draw_checks::{color_draw_checks, image_scaling_checks, viewer_image_checks};
-use format_checks::{fb2_txt_checks, markdown_checks, missing_mimetype_checks};
+use format_checks::{fb2_txt_checks, markdown_checks, missing_mimetype_checks, toc_checks};
 use layout_checks::{
     alignment_checks, page_map_checks, partial_layout_checks, position_checks, preview_protocol_checks,
 };
@@ -188,13 +188,7 @@ fn opens_draws_and_relays_out_a_book() {
     assert_eq!(doc.current_page(), 5);
     let metadata = doc.metadata();
     assert!(!metadata.title.is_empty());
-    let fonts = engine.fonts();
-    assert!(!fonts.is_empty());
-    assert_eq!(
-        fonts.iter().map(|f| (&f.name, &f.file)).collect::<Vec<_>>(),
-        engine.fonts().iter().map(|f| (&f.name, &f.file)).collect::<Vec<_>>(),
-        "repeated font enumeration returns identical snapshot"
-    );
+    assert!(!engine.fonts().is_empty());
     assert!(doc.go_to_position(&Position("/no-such-element[999]".into())).is_err());
     doc.set_typography(&Typography { size_pt: 19.2, ..Typography::default() }, 150, &PageLayout::default()).unwrap();
     assert!(doc.page_count() > pages, "a bigger font should need more pages");
@@ -311,6 +305,7 @@ fn opens_draws_and_relays_out_a_book() {
     page_map_checks(&engine, &layout, &book);
     markdown_checks(&engine, &layout, &cache_dir).unwrap();
     fb2_txt_checks(&engine, &layout, &cache_dir).unwrap();
+    toc_checks(&engine, &layout).unwrap();
     partial_layout_checks(&engine, &layout);
     // crengine is one per process: the book thread takes this one.
     preview_protocol_checks(engine, worker_paths, &layout);
@@ -374,4 +369,29 @@ fn search_all(doc: &mut CreDocument, query: &str, budget: std::time::Duration) -
         }
         assert!(steps < 10_000, "search must finish");
     }
+}
+
+/// A generated EPUB 2 with one spine section per entry of `sections` and
+/// `ncx` (navPoints) as its contents.
+fn write_ncx_epub(path: &std::path::Path, sections: &[String], ncx: &str) {
+    use std::io::Write;
+    let mut out = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    out.start_file("mimetype", opts).unwrap();
+    out.write_all(b"application/epub+zip").unwrap();
+    out.start_file("META-INF/container.xml", opts).unwrap();
+    out.write_all(br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#).unwrap();
+    let items: String = (0..sections.len())
+        .map(|i| format!(r#"<item id="s{i}" href="s{i}.xhtml" media-type="application/xhtml+xml"/>"#))
+        .collect();
+    let spine: String = (0..sections.len()).map(|i| format!(r#"<itemref idref="s{i}"/>"#)).collect();
+    out.start_file("content.opf", opts).unwrap();
+    write!(out, r#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Contents</dc:title></metadata><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>{items}</manifest><spine toc="ncx">{spine}</spine></package>"#).unwrap();
+    out.start_file("toc.ncx", opts).unwrap();
+    write!(out, r#"<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head/><docTitle><text>Contents</text></docTitle><navMap>{ncx}</navMap></ncx>"#).unwrap();
+    for (i, body) in sections.iter().enumerate() {
+        out.start_file(format!("s{i}.xhtml"), opts).unwrap();
+        write!(out, r#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>S{i}</title></head><body>{body}</body></html>"#).unwrap();
+    }
+    out.finish().unwrap();
 }

@@ -56,6 +56,20 @@ struct FontFile {
     faces: String,
 }
 
+/// The registered font faces, read from the shim's snapshot.
+fn list_fonts() -> Vec<FontFace> {
+    let count = unsafe { sys::verso_cre_font_count() };
+    let faces = (0..count)
+        .filter_map(|i| {
+            let name = read_string(|buf, len| unsafe { sys::verso_cre_font_name(i, buf, len) }).ok()?;
+            let file = read_string(|buf, len| unsafe { sys::verso_cre_font_file(i, buf, len) }).ok().map(Into::into);
+            Some(FontFace { name, file })
+        })
+        .collect();
+    unsafe { sys::verso_cre_fonts_clear() };
+    faces
+}
+
 /// Registers every .ttf/.otf file in `dirs`, from `list` where it still
 /// describes the file (same size and time) and by opening the file where it
 /// doesn't. Every font is always registered: registering fewer would change
@@ -150,6 +164,7 @@ extern "C" fn log_message(message: *const c_char) {
 pub struct CreEngine {
     paths: Paths,
     dpi: u32,
+    faces: Vec<FontFace>,
     available_faces: HashSet<String>,
     fallback: RefCell<String>,
 }
@@ -237,9 +252,9 @@ impl CreEngine {
         if fonts == 0 {
             bail!("no fonts found in {:?}", paths.font_dirs);
         }
-        let engine = Self { paths, dpi, available_faces: HashSet::new(), fallback: RefCell::new(String::new()) };
-        let available_faces: HashSet<String> = engine.fonts().into_iter().map(|f| f.name).collect();
-        let engine = Self { available_faces, ..engine };
+        let faces = list_fonts();
+        let available_faces = faces.iter().map(|f| f.name.clone()).collect();
+        let engine = Self { paths, dpi, faces, available_faces, fallback: RefCell::new(String::new()) };
         engine.apply_fallback("");
         log::info!(
             "crengine ready: {fonts} fonts registered ({listed} from the font list) in {:?}, total {:?}, font hash {:08x}",
@@ -275,18 +290,10 @@ impl CreEngine {
         Ok(())
     }
 
-    pub fn fonts(&self) -> Vec<FontFace> {
-        let count = unsafe { sys::verso_cre_font_count() };
-        let faces = (0..count)
-            .filter_map(|i| {
-                let name = read_string(|buf, len| unsafe { sys::verso_cre_font_name(i, buf, len) }).ok()?;
-                let file =
-                    read_string(|buf, len| unsafe { sys::verso_cre_font_file(i, buf, len) }).ok().map(Into::into);
-                Some(FontFace { name, file })
-            })
-            .collect();
-        unsafe { sys::verso_cre_fonts_clear() };
-        faces
+    /// The registered font faces, listed once at start: fonts are registered
+    /// only then.
+    pub fn fonts(&self) -> &[FontFace] {
+        &self.faces
     }
 
     /// Opens and lays out a book. Slow for big books (seconds on the Kindle).
@@ -1066,7 +1073,8 @@ impl CreDocument {
             "image {image} on page {} has a bad size {w}x{h}",
             page + 1
         );
-        let mut buf = vec![255u8; w as usize * h as usize * channels as usize];
+        // Zeroed, not white: the shim fills it with white before decoding.
+        let mut buf = vec![0u8; w as usize * h as usize * channels as usize];
         anyhow::ensure!(decode(&mut buf, &mut w, &mut h) == 0, "image {image} on page {} doesn't decode", page + 1);
         log::info!("image {image} on page {}: {w}x{h} decoded in {:?}", page + 1, started.elapsed());
         let pixels = if channels == 1 { ViewerPixels::Gray8(buf) } else { ViewerPixels::Rgb8(buf) };

@@ -310,7 +310,7 @@ impl Worker {
                         return;
                     }
                 };
-                let fonts = engine.fonts();
+                let fonts = engine.fonts().to_vec();
                 *worker_fonts.lock_unpoisoned() = Some(fonts.clone());
                 send(Reply::Fonts(fonts));
                 let font_hash = engine.font_hash();

@@ -5,10 +5,10 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <string.h>
 #include <vector>
-#include <unordered_map>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -25,7 +25,9 @@ struct VersoCreDoc {
     LVDocView *view;
     lString8 css;
     std::vector<LVTocItem *> toc;
-    std::unordered_map<int, uint64_t> offsets;
+    // Text offsets: (text node data index, characters before it), sorted by
+    // index for binary search (see collect_offsets).
+    std::vector<std::pair<int, uint32_t>> offsets;
     uint64_t text_length = 0;
     lString32 selection_start, selection_end, selection_text;
     std::vector<VersoCreRect> selection_rects;
@@ -54,8 +56,13 @@ struct VersoCreDoc {
     // Internal links on the last page listed, and the last link resolved.
     std::vector<VersoCreRect> link_rects;
     std::vector<int> link_ids;
-    // Images on the last page listed.
+    // Images on the page shown and their window rectangles (image_rects[i]
+    // is where image_nodes[i] is drawn), kept like page_bm (see
+    // current_images): the viewer asks for an image's size, then decodes it.
+    std::vector<ldomNode *> image_nodes;
     std::vector<VersoCreRect> image_rects;
+    int images_page = -1;
+    lUInt32 images_hash = 0, images_partial = 0;
     lString32 link_target, link_label;
     lString8 link_note, link_rule;
     // Cached UTF-8 XPointer from the last verso_cre_page_info call.
@@ -117,14 +124,21 @@ static int copy_utf8(const lString32 &value, char *buf, int len) {
     return copy_lstring8(UnicodeToUtf8(value), buf, len);
 }
 
-// Forgets the page bookmark go_to_page kept and the page range page_range
-// kept: the layout changed or is about to. Called wherever the shim lays
-// out; their layout keys catch layouts crengine does on its own.
+static void forget_images(VersoCreDoc *doc) {
+    doc->image_nodes.clear();
+    doc->image_rects.clear();
+    doc->images_page = -1;
+}
+
+// Forgets the page bookmark go_to_page kept, the page range page_range kept
+// and the page's images: the layout changed or is about to. Called wherever
+// the shim lays out; their layout keys catch layouts crengine does on its own.
 static void forget_page(VersoCreDoc *doc) {
     doc->page_bm = ldomXPointer();
     doc->page_bm_page = -1;
     doc->range = LVRef<ldomXRange>();
     doc->range_page = -1;
+    forget_images(doc);
 }
 
 // The layout a page bookmark belongs to: crengine's rendering hash (settings,
@@ -201,15 +215,25 @@ static void collect_toc(LVTocItem *item, std::vector<LVTocItem *> &out) {
     }
 }
 
-static void collect_offsets(ldomNode *node, VersoCreDoc *doc) {
+static void walk_offsets(ldomNode *node, VersoCreDoc *doc) {
     if (!node) return;
     if (node->isText()) {
-        doc->offsets[node->getDataIndex()] = doc->text_length;
+        // 32 bits hold 4 billion characters, far past any book.
+        doc->offsets.emplace_back(node->getDataIndex(), (uint32_t)std::min<uint64_t>(doc->text_length, UINT32_MAX));
         doc->text_length += node->getText().length();
     } else {
         for (int i = 0; i < node->getChildCount(); ++i)
-            collect_offsets(node->getChildNode(i), doc);
+            walk_offsets(node->getChildNode(i), doc);
     }
+}
+
+// Counts the characters before every text node, in document order. Data
+// indexes aren't in document order or dense (element nodes share them), so
+// the table is sorted by index rather than indexed by it.
+static void collect_offsets(VersoCreDoc *doc) {
+    walk_offsets(doc->view->getDocument()->getRootNode(), doc);
+    std::sort(doc->offsets.begin(), doc->offsets.end());
+    doc->offsets.shrink_to_fit();
 }
 
 // Use crengine's Unicode properties and visible DOM traversal, including words
@@ -715,12 +739,28 @@ static void visible_images(LVDocView *v, std::vector<ldomNode *> &nodes, std::ve
     }
 }
 
-// The current page's images with their window rectangles.
-static void current_images(LVDocView *v, std::vector<ldomNode *> &nodes, std::vector<VersoCreRect> &rects) {
-    LVRef<ldomXRange> range = v->getPageDocumentRange(-1);
+// Keeps `found`, the images of the page shown, with their window rectangles.
+static void keep_images(VersoCreDoc *doc, std::vector<ldomNode *> &found) {
+    LVDocView *v = doc->view;
+    visible_images(v, found, doc->image_rects);
+    doc->image_nodes.swap(found);
+    doc->images_page = v->getCurPage(true);
+    layout_key(v, doc->images_hash, doc->images_partial);
+}
+
+// The page shown's images with their window rectangles, in doc->image_nodes
+// and doc->image_rects, found once per page and layout.
+static void current_images(VersoCreDoc *doc) {
+    LVDocView *v = doc->view;
+    LVRef<ldomXRange> range = page_range(doc, -1);
+    lUInt32 hash, partial;
+    layout_key(v, hash, partial);
+    if (doc->images_page == v->getCurPage(true) && hash == doc->images_hash && partial == doc->images_partial)
+        return;
+    std::vector<ldomNode *> nodes;
     scan_page_range(range, &nodes, nullptr);
     if (ldomNode *end = end_image(v, range)) nodes.push_back(end);
-    visible_images(v, nodes, rects);
+    keep_images(doc, nodes);
 }
 
 // The size an image decodes at: its own, scaled to about `cap` pixels
@@ -1346,6 +1386,12 @@ void verso_cre_set_logger(void (*logger)(const char *)) {
     app_logger = logger;
 }
 
+// The first monospace face (first_monospace_face), found again only after
+// fonts are registered: every layout's settings name it. getFaceList leaves
+// out the fonts a book embeds, so opening a book doesn't change it.
+static lString8 mono_face;
+static bool mono_face_known = false;
+
 int verso_cre_init(const char *hyph_dir, const char *cache_dir, int cache_max_bytes) {
     GUARD(-1, {
         crSetFatalErrorHandler(verso_cre_fatal_error);
@@ -1355,6 +1401,7 @@ int verso_cre_init(const char *hyph_dir, const char *cache_dir, int cache_max_by
             CRLog::setStderrLogger();
             CRLog::setLogLevel(CRLog::LL_ERROR);
         }
+        mono_face_known = false;
         if (!InitFontManager(lString8()))
             return -1;
         if (hyph_dir) {
@@ -1411,6 +1458,7 @@ int verso_cre_cache_reload(void) {
 }
 
 int verso_cre_register_font(const char *path) {
+    mono_face_known = false;
     GUARD(-1, { return fontMan->RegisterFont(lString8(path)) ? 0 : -1; })
 }
 
@@ -1422,6 +1470,7 @@ int verso_cre_describe_font(const char *path, char *buf, int len) {
 }
 
 int verso_cre_register_font_faces(const char *path, const char *description) {
+    mono_face_known = false;
     GUARD(-1, { return fontMan->RegisterFontFaces(lString8(path), lString8(description)); })
 }
 
@@ -1440,7 +1489,7 @@ int verso_cre_get_fallback_font_faces(char *buf, int len) {
     })
 }
 
-static lString8 first_monospace_face() {
+static lString8 find_monospace_face() {
     lString32Collection faces;
     fontMan->getFaceList(faces);
     for (int i = 0; i < faces.length(); ++i) {
@@ -1460,6 +1509,14 @@ static lString8 first_monospace_face() {
         }
     }
     return lString8();
+}
+
+static lString8 first_monospace_face() {
+    if (!mono_face_known) {
+        mono_face = find_monospace_face();
+        mono_face_known = true;
+    }
+    return mono_face;
 }
 
 VersoCreDoc *verso_cre_new(int width, int height, int dpi) {
@@ -1796,7 +1853,7 @@ int verso_cre_restore(VersoCreDoc *doc, const char *position) {
 // order. Text offsets depend only on the book, not the layout. A pointer at
 // an element counts from the first text inside or after it. -1 if unknown.
 static long long text_offset(VersoCreDoc *doc, const ldomXPointer &pos) {
-    if (doc->offsets.empty()) collect_offsets(doc->view->getDocument()->getRootNode(), doc);
+    if (doc->offsets.empty()) collect_offsets(doc);
     if (pos.isNull() || !doc->text_length) return -1;
     ldomXPointerEx p(pos);
     int offset = std::max(0, pos.getOffset());
@@ -1804,9 +1861,11 @@ static long long text_offset(VersoCreDoc *doc, const ldomXPointer &pos) {
         if (!p.nextText()) return (long long)doc->text_length;
         offset = 0;
     }
-    auto it = doc->offsets.find(p.getNode()->getDataIndex());
-    if (it == doc->offsets.end()) return -1;
-    return (long long)std::min<uint64_t>(it->second + offset, doc->text_length);
+    int index = p.getNode()->getDataIndex();
+    auto it = std::lower_bound(doc->offsets.begin(), doc->offsets.end(), index,
+                               [](const std::pair<int, uint32_t> &e, int i) { return e.first < i; });
+    if (it == doc->offsets.end() || it->first != index) return -1;
+    return (long long)std::min<uint64_t>((uint64_t)it->second + offset, doc->text_length);
 }
 int verso_cre_progress(VersoCreDoc *doc) {
     GUARD(0, {
@@ -1824,7 +1883,7 @@ long long verso_cre_text_offset(VersoCreDoc *doc, const char *position) {
 }
 long long verso_cre_text_length(VersoCreDoc *doc) {
     GUARD(-1, {
-        if (doc->offsets.empty()) collect_offsets(doc->view->getDocument()->getRootNode(), doc);
+        if (doc->offsets.empty()) collect_offsets(doc);
         return (long long)doc->text_length;
     })
 }
@@ -1860,7 +1919,7 @@ int verso_cre_page_info(VersoCreDoc *doc, const char *skip_pos, char *pos_buf, i
         out->has_images = images.empty() ? 0 : 1;
         collect_link_rects(v, anchors, doc->link_rects, doc->link_ids);
         out->link_rects = (int)doc->link_rects.size();
-        visible_images(v, images, doc->image_rects);
+        keep_images(doc, images);
         out->image_rects = (int)doc->image_rects.size();
         return 0;
     })
@@ -2035,8 +2094,12 @@ int verso_cre_toc_entry(VersoCreDoc *doc, int index, int field, char *buf, int l
         if (index < 0 || index >= (int)doc->toc.size()) return -1;
         LVTocItem *item = doc->toc[index];
         if (field == VERSO_CRE_TOC_NAME) return copy_utf8(item->getName(), buf, len);
-        if (field == VERSO_CRE_TOC_POSITION) return copy_utf8(item->getXPointer().toString(), buf, len);
-        if (field == VERSO_CRE_TOC_PAGE) return doc->view->getBookmarkPage(item->getXPointer());
+        // The path and page getToc() worked out (and the cache keeps):
+        // neither resolves the entry's node again. An entry with no node has
+        // an empty path and page -1; it stays listed on the first page, as
+        // getBookmarkPage of its null pointer put it.
+        if (field == VERSO_CRE_TOC_POSITION) return copy_utf8(item->getPath(), buf, len);
+        if (field == VERSO_CRE_TOC_PAGE) return std::max(0, item->getPage());
         return item->getLevel();
     })
 }
@@ -2145,12 +2208,13 @@ int verso_cre_page_images(VersoCreDoc *doc, int page, VersoCreRect *rects, int c
     GUARD(-1, {
         LVDocView *v = doc->view;
         if (!rects) {
-            doc->image_rects.clear();
-            if (page < 0 || page >= v->getPageCount()) return -1;
+            if (page < 0 || page >= v->getPageCount()) {
+                forget_images(doc);
+                return -1;
+            }
             if (v->getCurPage() != page)
                 v->goToPage(page, false, true, false);
-            std::vector<ldomNode *> nodes;
-            current_images(v, nodes, doc->image_rects);
+            current_images(doc);
         } else {
             int n = std::min((int)doc->image_rects.size(), capacity);
             std::copy_n(doc->image_rects.begin(), n, rects);
@@ -2167,11 +2231,9 @@ int verso_cre_image_decode(VersoCreDoc *doc, int page, int image, int channels, 
             return -1;
         if (v->getCurPage() != page)
             v->goToPage(page, false, true, false);
-        std::vector<ldomNode *> nodes;
-        std::vector<VersoCreRect> rects;
-        current_images(v, nodes, rects);
-        if (image < 0 || image >= (int)nodes.size()) return -1;
-        LVImageSourceRef img = nodes[image]->getObjectImageSource();
+        current_images(doc);
+        if (image < 0 || image >= (int)doc->image_nodes.size()) return -1;
+        LVImageSourceRef img = doc->image_nodes[image]->getObjectImageSource();
         if (img.isNull()) return -1;
         int sw = img->GetWidth();
         int sh = img->GetHeight();
@@ -2188,7 +2250,7 @@ int verso_cre_image_decode(VersoCreDoc *doc, int page, int image, int channels, 
         if (!buf) return 0;
         long long need = (long long)dw * dh * channels;
         if (len < need) return -1;
-        memset(buf, 255, need);
+        memset(buf, 255, need); // white under what WhiteDecoder leaves unwritten
         WhiteDecoder decoder(sw, sh, dw, dh, channels, scalable, buf);
         return img->Decode(&decoder) ? 0 : -1;
     })
