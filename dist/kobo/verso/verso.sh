@@ -128,16 +128,21 @@ find_product() {
     if [ -z "${PRODUCT}" ]; then
         # FW 5.18 and later have a hwdetect binary and utils.sh to ask it.
         if [ -e "${SYS}/usr/bin/hwdetect" ]; then
-            PRODUCT="$(. "${SYS}/usr/libexec/platform/utils.sh" && get_product_name)"
-        else
-            PRODUCT="$("${SYS}/usr/bin/hwdetect.sh" 2>/dev/null)"
+            PRODUCT="$(. "${SYS}/usr/libexec/platform/utils.sh" 2>/dev/null && get_product_name 2>/dev/null)"
         fi
+        # Tolino's 5.12 has the binary but no get_product_name; its script
+        # answers on every firmware without one.
+        [ -n "${PRODUCT}" ] || PRODUCT="$("${SYS}/usr/bin/hwdetect.sh" 2>/dev/null)"
     fi
     if [ -z "${PLATFORM}" ]; then
         PLATFORM="$(env_of "${udevd}" PLATFORM | sed 's/^PLATFORM=//')"
     fi
     if [ -z "${PLATFORM}" ] && [ -e "${SYS}/usr/bin/hwdetect" ]; then
         PLATFORM="$(. "${SYS}/usr/libexec/platform/utils.sh" && get_platform_name)"
+    fi
+    if [ -z "${PLATFORM}" ] && [ -x "${SYS}/usr/bin/hwdetect.sh" ]; then
+        # Where the binary has no get_platform_name (Tolino's 5.12).
+        PLATFORM="$("${SYS}/usr/bin/hwdetect.sh" --platform 2>/dev/null)"
     fi
     if [ -z "${PLATFORM}" ]; then
         cpu="$(ntx_hwconfig -s -p /dev/mmcblk0 CPU 2>/dev/null)"
@@ -241,6 +246,25 @@ close_port() {
     return "${removed}"
 }
 
+# Settings' SSH server (Dropbear and, watching it, the mDNS responder) lives
+# on after Verso exits, but under Nickel nothing of Verso may keep running,
+# and Wi-Fi comes back up there with the server reachable. Only Verso's own
+# Dropbear: the pidfile is KOReader's too. (The Kindle leaves it on by
+# design.)
+stop_ssh() {
+    pid="$(cat "${TMP}/dropbear_koreader.pid" 2>/dev/null)"
+    case "${pid}" in "" | *[!0-9]*) return 0 ;; esac
+    [ "$(cat "${SYS}/proc/${pid}/comm" 2>/dev/null)" = dropbear ] || return 0
+    tr '\0' '\n' <"${SYS}/proc/${pid}/cmdline" 2>/dev/null | grep -qxF "${APP_DIR}/bin/dropbear" || return 0
+    log "stopping the SSH server Verso left on"
+    # Open sessions are its children and outlive it.
+    pkill -TERM -P "${pid}" 2>/dev/null
+    kill -TERM "${pid}" 2>/dev/null
+    rm -f "${TMP}/dropbear_koreader.pid"
+    rm -rf "${TMP}/verso-ssh"
+    close_port 2222
+}
+
 # Nickel misbehaves when it starts with Wi-Fi up (tools/wifi-off.sh).
 wifi_off() {
     [ -n "${WIFI_MODULE}" ] || return 0
@@ -285,7 +309,10 @@ start_nickel() {
             unset LD_LIBRARY_PATH
             "${SYS}/etc/init.d/z-nickel-hardware-status"
             sync
-            "${SYS}/etc/rc.local" &
+            # Through sh, so the shebang's -e can't stop it half way: its
+            # "killall animator.sh" fails when no animation runs (none
+            # without a PRODUCT), and Nickel would never start.
+            sh "${SYS}/etc/rc.local" &
         else
             export LD_LIBRARY_PATH=/usr/local/Kobo
             export QT_GSTREAMER_PLAYBIN_AUDIOSINK=alsasink
@@ -322,6 +349,7 @@ restore() {
         close_port "${TRANSFER_PORT}" && log "closed port ${TRANSFER_PORT}, left open by Wi-Fi transfer"
         rm -f "${TRANSFER_FIREWALL}"
     fi
+    stop_ssh
     wifi_off
     if [ "${NICKEL_STOPPED}" = yes ]; then
         start_nickel

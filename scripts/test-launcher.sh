@@ -1818,6 +1818,49 @@ log "launcher version 2"' "${KOBO_LAUNCHER}" >"${W}/launcher-2.sh"
     not_called '^mkfifo'
     not_called '^reboot'
 
+    # rc.local's shebang has -e: a failing line (its "killall animator.sh"
+    # without an animation) mustn't keep Nickel from starting.
+    begin "kobo: firmware 5, rc.local with a failing line"
+    kobo_fresh 5
+    printf '#!/bin/sh -e\necho "rc.local" >>"${VERSO_TEST_DIR}/calls"\nfalse\necho "rc.local-went-on" >>"${VERSO_TEST_DIR}/calls"\n' >"${S}/etc/rc.local"
+    kobo_launch
+    wait_call '^rc.local-went-on' || fail "a failing line stopped rc.local"
+
+    # Tolino's 5.12: hwdetect and utils.sh without get_product_name, nothing
+    # in udev's environment; hwdetect.sh knows the product and the SoC.
+    begin "kobo: Tolino 5.12 product and platform"
+    kobo_fresh 5
+    : >"${S}/proc/1300/environ"
+    mkdir -p "${S}/usr/bin" "${S}/usr/libexec/platform"
+    : >"${S}/usr/bin/hwdetect"
+    : >"${S}/usr/libexec/platform/utils.sh"
+    printf '#!/bin/sh\n[ "$1" = --platform ] && echo mt8113t-ntx || echo monzaTolino\n' >"${S}/usr/bin/hwdetect.sh"
+    chmod 755 "${S}/usr/bin/hwdetect.sh"
+    : >"${S}/etc/images/monzaTolino-on-1.raw.gz"
+    kobo_launch
+    logged "product monzaTolino, platform mt8113t-ntx"
+    wait_call "^animator.sh ${W}/sys/etc/images/monzaTolino-on-1.raw.gz" || fail "the boot animation wasn't shown"
+
+    # Nothing of Verso keeps running under Nickel: its Dropbear goes (the
+    # pidfile is KOReader's too, so a foreign one stays).
+    begin "kobo: SSH server left on"
+    kobo_fresh 5
+    mkdir -p "${W}/tmp/verso-ssh" "${S}/proc/4194303"
+    echo 4194303 >"${W}/tmp/dropbear_koreader.pid"
+    echo dropbear >"${S}/proc/4194303/comm"
+    printf '%s\0-F\0' "${R}/verso/bin/dropbear" >"${S}/proc/4194303/cmdline"
+    kobo_launch
+    absent "${W}/tmp/dropbear_koreader.pid"
+    absent "${W}/tmp/verso-ssh"
+    logged "stopping the SSH server"
+    kobo_fresh 5
+    mkdir -p "${S}/proc/4194303"
+    echo 4194303 >"${W}/tmp/dropbear_koreader.pid"
+    echo dropbear >"${S}/proc/4194303/comm"
+    printf '%s\0-F\0' "/mnt/onboard/.adds/koreader/dropbear" >"${S}/proc/4194303/cmdline"
+    kobo_launch
+    [ -f "${W}/tmp/dropbear_koreader.pid" ] || fail "stopped KOReader's SSH server"
+
     begin "kobo: firmware 6"
     kobo_fresh 6
     kobo_launch
