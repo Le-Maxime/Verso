@@ -1,6 +1,7 @@
 //! Durable, atomic record writes (`<path>.tmp`, sync, rename, sync the
 //! folder) and the reads that go with them. `Store::freeze` stops every
 //! write under a data folder here.
+use crate::lock::MutexExt;
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::io::Write;
@@ -53,12 +54,12 @@ static FROZEN: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new()
 
 /// Stops every save under `root` (`Store::freeze`).
 pub(super) fn freeze(root: PathBuf) {
-    FROZEN.lock().unwrap_or_else(|e| e.into_inner()).push(root);
+    FROZEN.lock_unpoisoned().push(root);
 }
 
 /// Whether `path` is in a frozen data folder: its save is skipped.
 pub(super) fn frozen(path: &Path) -> bool {
-    let frozen = FROZEN.lock().unwrap_or_else(|e| e.into_inner());
+    let frozen = FROZEN.lock_unpoisoned();
     if frozen.is_empty() || !frozen.iter().any(|root| path.starts_with(root)) {
         return false;
     }
@@ -88,7 +89,7 @@ fn sync_dir(parent: &Path, known: Option<bool>) -> Result<()> {
             Err(e) => return Err(e.into()),
         };
     if known != Some(syncs) {
-        FOLDERS.lock().unwrap_or_else(|e| e.into_inner()).insert(parent.to_owned(), syncs);
+        FOLDERS.lock_unpoisoned().insert(parent.to_owned(), syncs);
     }
     Ok(())
 }
@@ -117,7 +118,7 @@ pub(crate) fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
         return Ok(());
     }
     let parent = path.parent().context("record has no parent directory")?;
-    let mut known = FOLDERS.lock().unwrap_or_else(|e| e.into_inner()).get(parent).copied();
+    let mut known = FOLDERS.lock_unpoisoned().get(parent).copied();
     if known.is_none() {
         std::fs::create_dir_all(parent)?;
     }
@@ -183,7 +184,7 @@ pub(super) fn atomic_batch_with_progress(
         };
     }
 
-    let mut known = FOLDERS.lock().unwrap_or_else(|e| e.into_inner()).get(dir).copied();
+    let mut known = FOLDERS.lock_unpoisoned().get(dir).copied();
     let mut dir_created = false;
     if known.is_none() {
         if let Err(e) = std::fs::create_dir_all(dir) {

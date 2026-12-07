@@ -7,19 +7,19 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-anyhow = "1.0.104"
-flate2 = "1.1"
-log = "0.4.35"
-sha2 = "0.10"
+anyhow = { workspace = true }
+flate2 = { workspace = true }
+log = { workspace = true }
+sha2 = { workspace = true }
 # `fold`, the key shared with word-form packs.
 verso-wordforms = { path = "../verso-wordforms", default-features = false }
 
-quick-xml = { version = "0.41", optional = true }
-serde = { version = "1", features = ["derive"], optional = true }
-serde_json = { version = "1", optional = true }
-tar = { version = "0.4.46", default-features = false, optional = true }
+quick-xml = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+tar = { workspace = true, optional = true }
 toml = { version = "1", optional = true }
-unicode-normalization = { version = "0.1", optional = true }
+unicode-normalization = { workspace = true, optional = true }
 
 [features]
 # The pack builder: source converters, the StarDict writer, packs and
@@ -40,4 +40,4 @@ name = "vdict-build"
 required-features = ["build"]
 
 [dev-dependencies]
-tempfile = "3"
+tempfile = { workspace = true }

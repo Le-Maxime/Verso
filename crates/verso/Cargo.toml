@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-anyhow = "1.0.104"
+anyhow = { workspace = true }
 crengine-sys = { path = "../crengine-sys" }
 mupdf-sys = { path = "../mupdf-sys" }
 # Base forms from user-installed Hunspell dictionaries.
@@ -15,31 +15,31 @@ hunspell-sys = { path = "../hunspell-sys" }
 cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash"] }
 # The script type in cosmic-text's font fallback trait, which it doesn't re-export.
 unicode-script = { version = "0.5.9", default-features = false }
-env_logger = { version = "0.11.11", default-features = false, features = ["auto-color", "humantime"] }
+env_logger = { version = "0.11.11", default-features = false, features = ["humantime"] }
 fbink-sys = { path = "../fbink-sys", optional = true }
 verso-mdns = { path = "../verso-mdns" }
 verso-wordforms = { path = "../verso-wordforms", default-features = false }
 # The dictionary index, shared with the pack builder.
 verso-dict = { path = "../verso-dict", default-features = false }
-libc = "0.2.191"
-log = "0.4.35"
+libc = { workspace = true }
+log = { workspace = true }
 resvg = { version = "0.49.0", default-features = false }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
 softbuffer = { version = "0.4.8", optional = true }
 tiny-skia = "0.12.0"
 winit = { version = "0.30.13", optional = true }
-zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2"] }
-tar = { version = "0.4.46", default-features = false }
+zip = { workspace = true }
+tar = { workspace = true }
 # Decode-only bzip2 for .tar.bz2 dictionaries.
 bzip2-rs = "0.1.2"
 # `encoding` reads FB2s declared in windows-1251 and the like.
-quick-xml = { version = "0.41", features = ["escape-html", "encoding"] }
+quick-xml = { workspace = true, features = ["escape-html", "encoding"] }
 # FB2 covers are base64 in the book.
 base64 = "0.23"
-flate2 = "1.1"
+flate2 = { workspace = true }
 qrcode = { version = "0.14", default-features = false }
-sha2 = "0.10"
+sha2 = { workspace = true }
 # KOReader's partial MD5 names a book for progress sync.
 md-5 = "0.10"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
@@ -47,8 +47,8 @@ unicode-segmentation = "1.13.3"
 # Book language detection from its text.
 whatlang = "0.18.0"
 pulldown-cmark = { version = "0.13", default-features = false }
-unicode-normalization = "0.1"
-caseless = "0.2.2"
+unicode-normalization = { workspace = true }
+caseless = { workspace = true }
 ureq = { version = "3.5.2", default-features = false, features = ["rustls", "gzip"] }
 verso-update = { path = "../verso-update", default-features = false }
 # Text files without a BOM or valid UTF-8: Mozilla's detector guesses the
@@ -59,12 +59,12 @@ encoding_rs = "0.8"
 [features]
 default = ["desktop"]
 # Desktop simulator: runs natively in a window.
-desktop = ["dep:winit", "dep:softbuffer"]
+desktop = ["dep:winit", "dep:softbuffer", "env_logger/auto-color"]
 # Kindle backend: FBInk display + raw evdev input.
 kindle = ["dep:fbink-sys"]
 
 [dev-dependencies]
-tempfile = "3"
+tempfile = { workspace = true }
 # Tests write small word-form packs with the builder.
 verso-wordforms = { path = "../verso-wordforms", features = ["build"] }
 # Tests build dictionary packs with the builder.

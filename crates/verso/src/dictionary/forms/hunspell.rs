@@ -130,7 +130,9 @@ impl Dictionary {
     /// reports no parse errors, so a dictionary that stems none of the first
     /// words of its own `.dic` is treated as unreadable.
     pub fn open(found: &Found) -> Result<Self, Problem> {
+        let started = std::time::Instant::now();
         let hunspell = Hunspell::open(&found.aff, &found.dic)?;
+        log::info!("hunspell dictionary {} loaded in {:?}", found.dic.display(), started.elapsed());
         let sample = sample_words(&found.dic, hunspell.encoding())
             .map_err(|e| Problem::Failed(format!("{} can't be read: {e}", found.dic.display())))?;
         if !sample.iter().any(|word| !hunspell.stem(word).is_empty()) {

@@ -4,6 +4,7 @@
 //! batches, unpack `.syn.dz`, validate with `Info::read` and `companion`, and
 //! delete native dictionaries after the dictionary service closes their files.
 
+use crate::lock::MutexExt;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -122,7 +123,7 @@ struct Receiving<'a> {
 
 impl Drop for Receiving<'_> {
     fn drop(&mut self) {
-        let mut batches = self.batches.lock().unwrap_or_else(|e| e.into_inner());
+        let mut batches = self.batches.lock_unpoisoned();
         let Some(batch) = batches.get_mut(&self.batch) else { return };
         batch.receiving.remove(&self.key);
         if batch.cancelled && batch.receiving.is_empty() {
@@ -176,8 +177,7 @@ impl Dictionaries {
 
     /// Removes all uncommitted loose-file staging batches (called on stop/drop).
     pub fn cleanup_batches(&self) {
-        let drained: Vec<Batch> =
-            self.batches.lock().unwrap_or_else(|e| e.into_inner()).drain().map(|(_, b)| b).collect();
+        let drained: Vec<Batch> = self.batches.lock_unpoisoned().drain().map(|(_, b)| b).collect();
         for batch in drained {
             let _ = fs::remove_dir_all(&batch.dir);
         }
@@ -252,7 +252,7 @@ impl Dictionaries {
         };
         let reserved = self.reserve(size)?;
         let key = name.to_lowercase();
-        let mut batches = self.batches.lock().unwrap_or_else(|e| e.into_inner());
+        let mut batches = self.batches.lock_unpoisoned();
         let Some(batch) = batches.get_mut(batch_id).filter(|b| !b.cancelled) else {
             return Err(err(404, "Dictionary upload batch not found."));
         };
@@ -345,7 +345,7 @@ impl Dictionaries {
         if let Err(e) = fs::create_dir(&dir) {
             return write_error("Couldn't create dictionary batch", e);
         }
-        self.batches.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), Batch::new(dir));
+        self.batches.lock_unpoisoned().insert(id.clone(), Batch::new(dir));
         Response::json(201, &json!({ "id": id }))
     }
 
@@ -378,7 +378,7 @@ impl Dictionaries {
         // storage, but two elsewhere: the old spelling goes before the new
         // file is in, or removing it would remove the new one there.
         let old = {
-            let mut batches = self.batches.lock().unwrap_or_else(|e| e.into_inner());
+            let mut batches = self.batches.lock_unpoisoned();
             batches.get_mut(batch_id).and_then(|batch| match batch.files.get(&receiving.key) {
                 Some((old, _)) if *old != name => batch.files.remove(&receiving.key).map(|(old, _)| old),
                 _ => None,
@@ -393,7 +393,7 @@ impl Dictionaries {
         }
 
         {
-            let mut batches = self.batches.lock().unwrap_or_else(|e| e.into_inner());
+            let mut batches = self.batches.lock_unpoisoned();
             match batches.get_mut(batch_id).filter(|b| !b.cancelled) {
                 Some(batch) => batch.files.insert(receiving.key.clone(), (name.clone(), written)),
                 // Cancelled while uploading: the last upload removes the folder.
@@ -410,7 +410,7 @@ impl Dictionaries {
     /// `DELETE /api/dictionaries/batch/<id>`
     pub fn cancel_batch(&self, batch_id: &str) -> Response {
         let batch = {
-            let mut batches = self.batches.lock().unwrap_or_else(|e| e.into_inner());
+            let mut batches = self.batches.lock_unpoisoned();
             match batches.get_mut(batch_id).filter(|b| !b.cancelled) {
                 None => return err(404, "Dictionary upload batch not found."),
                 // Uploads still running remove it as the last one ends.
@@ -429,7 +429,7 @@ impl Dictionaries {
     /// `POST /api/dictionaries/batch/<id>/commit`
     pub fn commit_batch(&self, batch_id: &str, stop: &Stop) -> Response {
         let batch = {
-            let mut batches = self.batches.lock().unwrap_or_else(|e| e.into_inner());
+            let mut batches = self.batches.lock_unpoisoned();
             match batches.get(batch_id).filter(|b| !b.cancelled) {
                 None => return err(404, "Dictionary upload batch not found."),
                 Some(batch) if !batch.receiving.is_empty() => {

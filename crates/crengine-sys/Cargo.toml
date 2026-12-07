@@ -9,4 +9,4 @@ links = "crengine"
 build = "build.rs"
 
 [build-dependencies]
-cc = { version = "1.11.1", features = ["parallel"] }
+cc = { workspace = true, features = ["parallel"] }

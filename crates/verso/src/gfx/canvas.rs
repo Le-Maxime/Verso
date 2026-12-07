@@ -425,7 +425,7 @@ impl Canvas {
         let top_end = ((rect.y as f32 + rad + 3.0).ceil() as i32).clamp(area.y, area.bottom());
         let bottom_start = ((rect.bottom() as f32 - rad - 3.0).floor() as i32).clamp(area.y, area.bottom());
         if top_end >= bottom_start {
-            self.draw_path(&path, None, gray, Some(radius));
+            self.draw_path(&path, None, gray);
             return;
         }
         self.fill_rect(Rect::new(rect.x, top_end, rect.w, bottom_start - top_end), gray);
@@ -467,7 +467,7 @@ impl Canvas {
         let Some(path) = rounded_path(inner, rad) else { return };
         let stroke = Stroke { width, ..Stroke::default() };
         if !integer_width {
-            self.draw_path(&path, Some(&stroke), gray, None);
+            self.draw_path(&path, Some(&stroke), gray);
             return;
         }
         // Integer-width outlines (rounded, or square 1 px hairlines and small
@@ -482,7 +482,7 @@ impl Canvas {
         let top_end = ((inner.top() + rad + half + 2.0).ceil() as i32).clamp(area.y, area.bottom());
         let bottom_start = ((inner.bottom() - rad - half - 2.0).floor() as i32).clamp(area.y, area.bottom());
         if top_end >= bottom_start {
-            self.draw_path(&path, Some(&stroke), gray, None);
+            self.draw_path(&path, Some(&stroke), gray);
             return;
         }
         let paint = paint(gray);
@@ -522,19 +522,19 @@ impl Canvas {
         let Some(path) = rounded_path(inner, rad) else { return };
         let Some(dash) = tiny_skia::StrokeDash::new(vec![dash.max(1.0), dash.max(1.0)], 0.0) else { return };
         let stroke = Stroke { width, dash: Some(dash), ..Stroke::default() };
-        self.draw_path(&path, Some(&stroke), gray, None);
+        self.draw_path(&path, Some(&stroke), gray);
     }
 
     pub fn fill_circle(&mut self, cx: f32, cy: f32, r: f32, gray: u8) {
         if let Some(path) = PathBuilder::from_circle(cx, cy, r) {
-            self.draw_path(&path, None, gray, None);
+            self.draw_path(&path, None, gray);
         }
     }
 
     /// Strokes a circle *inside* radius `r`.
     pub fn stroke_circle(&mut self, cx: f32, cy: f32, r: f32, width: f32, gray: u8) {
         if let Some(path) = PathBuilder::from_circle(cx, cy, r - width / 2.0) {
-            self.draw_path(&path, Some(&Stroke { width, ..Stroke::default() }), gray, None);
+            self.draw_path(&path, Some(&Stroke { width, ..Stroke::default() }), gray);
         }
     }
 
@@ -546,13 +546,13 @@ impl Canvas {
         }
         pb.close();
         if let Some(path) = pb.finish() {
-            self.draw_path(&path, None, gray, None);
+            self.draw_path(&path, None, gray);
         }
     }
 
     /// Seed shape-sized RGBA surfaces with the opaque destination before using
     /// the existing rasterizer, preserving antialiasing and blend rounding.
-    fn draw_path(&mut self, path: &Path, stroke: Option<&Stroke>, gray: u8, corner_radius: Option<f32>) {
+    fn draw_path(&mut self, path: &Path, stroke: Option<&Stroke>, gray: u8) {
         let b = path.bounds();
         let outset = stroke.map_or(1.0, |s| s.width / 2.0 + 1.0);
         let x = (b.left() - outset).floor() as i32;
@@ -560,38 +560,17 @@ impl Canvas {
         let bounds = Rect::new(x, y, (b.right() + outset).ceil() as i32 - x, (b.bottom() + outset).ceil() as i32 - y);
         let Some(area) = bounds.intersect(&self.bounds()) else { return };
         // Never split a curve across surfaces: clipping the middle of a curve
-        // changes tiny-skia's subdivision and can change edge coverage. Rounded
-        // fills have two curved caps and a straight middle. Circles and strokes
-        // stay in a single shape-sized surface: shifting a stroked cap to a
-        // separate surface can also change edge coverage through rounding.
-        let (mut top_end, bottom_start) = if let Some(radius) = corner_radius {
-            let radius = radius.max(0.0).min(b.width() / 2.0).min(b.height() / 2.0);
-            ((b.top() + radius + outset + 2.0).ceil() as i32, (b.bottom() - radius - outset - 2.0).floor() as i32)
-        } else {
-            (area.bottom(), area.bottom())
-        };
-        if top_end >= bottom_start {
-            top_end = area.bottom();
-        }
+        // changes tiny-skia's subdivision and can change edge coverage, and
+        // shifting a stroked cap to a separate surface can also change it
+        // through rounding. (`fill_rounded_rect` fills its straight middle
+        // itself and only comes here when there is none.)
         let paint = paint(gray);
         if let Pixels::Rgba(_) = self.pixels {
             // Nothing to copy: tiny-skia draws straight into the rows.
             self.rasterize_path(area, path, stroke, &paint);
             return;
         }
-        let mut top = area.y;
-        while top < area.bottom() {
-            let end = if top < top_end {
-                top_end
-            } else if top < bottom_start {
-                (top + SHAPE_ROWS as i32).min(bottom_start)
-            } else {
-                area.bottom()
-            }
-            .min(area.bottom());
-            self.rasterize_path(Rect::new(area.x, top, area.w, end - top), path, stroke, &paint);
-            top = end;
-        }
+        self.rasterize_path(area, path, stroke, &paint);
         self.trim_shape_rgba();
     }
 

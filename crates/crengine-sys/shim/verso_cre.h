@@ -53,6 +53,13 @@ typedef struct VersoCrePageInfo {
  * until the next call. Returns 1 for a selection, 0 for no text, -1 on error. */
 int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
                      const char *start, const char *end);
+enum {
+    VERSO_CRE_SELECTION_START = 0,
+    VERSO_CRE_SELECTION_END = 1,
+    VERSO_CRE_SELECTION_TEXT = 2,
+    VERSO_CRE_SELECTION_VISIBLE = 3,
+    VERSO_CRE_SELECTION_PAGE = 4,
+};
 /* Snapshot fields: 0=start, 1=exclusive end, 2=plain text,
  * 3=visible endpoint bits (start=1, end=2), 4=start page. */
 int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len);
@@ -78,6 +85,12 @@ int verso_cre_page_links(VersoCreDoc *doc, int page, VersoCreRect *rects, int *l
  * 2 another place in the book (jump there), 0 no target, -1 on error.
  * Stores a snapshot until the next call. */
 int verso_cre_link(VersoCreDoc *doc, int page, int link);
+enum {
+    VERSO_CRE_LINK_TARGET = 0,
+    VERSO_CRE_LINK_NOTE = 1,
+    VERSO_CRE_LINK_LABEL = 2,
+    VERSO_CRE_LINK_RULE = 3,
+};
 /* Snapshot fields: 0=target position, 1=the note as simple HTML (footnotes
  * only), 2=link text without brackets, 3=the rule that decided (for logs). */
 int verso_cre_link_text(VersoCreDoc *doc, int field, char *buf, int len);
@@ -106,6 +119,14 @@ int verso_cre_search_start(VersoCreDoc *doc, const char *query);
 int verso_cre_search_step(VersoCreDoc *doc, int max_ms);
 /* 0 = searching, 1 = finished, 2 = stopped at the hit limit. */
 int verso_cre_search_state(VersoCreDoc *doc, int *searched_pages);
+enum {
+    VERSO_CRE_HIT_START = 0,
+    VERSO_CRE_HIT_END = 1,
+    VERSO_CRE_HIT_BEFORE = 2,
+    VERSO_CRE_HIT_MATCH = 3,
+    VERSO_CRE_HIT_AFTER = 4,
+    VERSO_CRE_HIT_PAGE = 5,
+};
 /* Hit fields: 0=start, 1=exclusive end, 2=text before, 3=match, 4=text after
  * (UTF-8, returns full length), 5=page number (returned directly). */
 int verso_cre_search_hit(VersoCreDoc *doc, int index, int field, char *buf, int len);
@@ -242,8 +263,18 @@ int verso_cre_partial_finish(VersoCreDoc *doc, const VersoCreTypography *t);
  * draw shows it, with no new layout. Global, like the gamma in typography. */
 int verso_cre_gamma(int gamma_index);
 int verso_cre_toc_count(VersoCreDoc *doc);
+enum {
+    VERSO_CRE_TOC_NAME = 0,
+    VERSO_CRE_TOC_POSITION = 1,
+    VERSO_CRE_TOC_PAGE = 2,
+    VERSO_CRE_TOC_LEVEL = 3,
+};
 int verso_cre_toc_entry(VersoCreDoc *doc, int index, int field, char *buf, int len);
 int verso_cre_pagemap_count(VersoCreDoc *doc, int synthetic_chars, int *out_is_doc_provided);
+enum {
+    VERSO_CRE_PAGEMAP_LABEL = 0,
+    VERSO_CRE_PAGEMAP_PAGE = 1,
+};
 int verso_cre_pagemap_entry(VersoCreDoc *doc, int index, int field, char *buf, int len);
 int verso_cre_images(VersoCreDoc *doc);
 int verso_cre_embedded_fonts(VersoCreDoc *doc);
@@ -282,6 +313,11 @@ int verso_cre_annotation_page(VersoCreDoc *doc, int page, int *ids, int capacity
  * Returns the text's UTF-8 length, 0 for a page without text (empty end and
  * text), or -1. */
 int verso_cre_page_opening(VersoCreDoc *doc, const char *start, int max_chars);
+enum {
+    VERSO_CRE_OPENING_START = 0,
+    VERSO_CRE_OPENING_END = 1,
+    VERSO_CRE_OPENING_TEXT = 2,
+};
 /* The last opening's field 0 = start, 1 = end, 2 = text; full UTF-8 length. */
 int verso_cre_page_opening_text(VersoCreDoc *doc, int field, char *buf, int len);
 /* Checks a saved bookmark like verso_cre_annotation_check: the start must still

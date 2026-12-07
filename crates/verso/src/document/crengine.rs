@@ -577,11 +577,23 @@ impl Document for CreDocument {
             "selection rectangles changed"
         );
         Ok(Some(Selection {
-            range: TextRange { start: Position(string(0)?), end: Position(string(1)?) },
-            text: string(2)?,
-            start_page: unsafe { sys::verso_cre_selection_text(self.raw, 4, std::ptr::null_mut(), 0) }.max(0) as usize,
-            start_visible: unsafe { sys::verso_cre_selection_text(self.raw, 3, std::ptr::null_mut(), 0) } & 1 != 0,
-            end_visible: unsafe { sys::verso_cre_selection_text(self.raw, 3, std::ptr::null_mut(), 0) } & 2 != 0,
+            range: TextRange {
+                start: Position(string(sys::VERSO_CRE_SELECTION_START)?),
+                end: Position(string(sys::VERSO_CRE_SELECTION_END)?),
+            },
+            text: string(sys::VERSO_CRE_SELECTION_TEXT)?,
+            start_page: unsafe {
+                sys::verso_cre_selection_text(self.raw, sys::VERSO_CRE_SELECTION_PAGE, std::ptr::null_mut(), 0)
+            }
+            .max(0) as usize,
+            start_visible: unsafe {
+                sys::verso_cre_selection_text(self.raw, sys::VERSO_CRE_SELECTION_VISIBLE, std::ptr::null_mut(), 0)
+            } & 1
+                != 0,
+            end_visible: unsafe {
+                sys::verso_cre_selection_text(self.raw, sys::VERSO_CRE_SELECTION_VISIBLE, std::ptr::null_mut(), 0)
+            } & 2
+                != 0,
             rects: rects.into_iter().map(|r| Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top)).collect(),
         }))
     }
@@ -600,13 +612,17 @@ impl Document for CreDocument {
         for i in 0..n {
             let string =
                 |field| read_string(|buf, len| unsafe { sys::verso_cre_search_hit(self.raw, i, field, buf, len) });
-            let page = unsafe { sys::verso_cre_search_hit(self.raw, i, 5, std::ptr::null_mut(), 0) };
+            let page =
+                unsafe { sys::verso_cre_search_hit(self.raw, i, sys::VERSO_CRE_HIT_PAGE, std::ptr::null_mut(), 0) };
             hits.push(SearchHit {
-                range: TextRange { start: Position(string(0)?), end: Position(string(1)?) },
+                range: TextRange {
+                    start: Position(string(sys::VERSO_CRE_HIT_START)?),
+                    end: Position(string(sys::VERSO_CRE_HIT_END)?),
+                },
                 page: page.max(0) as usize,
-                before: string(2)?,
-                matched: string(3)?,
-                after: string(4)?,
+                before: string(sys::VERSO_CRE_HIT_BEFORE)?,
+                matched: string(sys::VERSO_CRE_HIT_MATCH)?,
+                after: string(sys::VERSO_CRE_HIT_AFTER)?,
                 boxes: Vec::new(),
             });
         }
@@ -718,15 +734,19 @@ impl Document for CreDocument {
         for i in 0..n {
             let string =
                 |field| read_string(|buf, len| unsafe { sys::verso_cre_toc_entry(self.raw, i, field, buf, len) });
-            let page = unsafe { sys::verso_cre_toc_entry(self.raw, i, 2, std::ptr::null_mut(), 0) };
+            let page =
+                unsafe { sys::verso_cre_toc_entry(self.raw, i, sys::VERSO_CRE_TOC_PAGE, std::ptr::null_mut(), 0) };
             if page < 0 {
                 continue;
             }
             entries.push(TocEntry {
-                title: string(0)?,
-                position: Position(string(1)?),
+                title: string(sys::VERSO_CRE_TOC_NAME)?,
+                position: Position(string(sys::VERSO_CRE_TOC_POSITION)?),
                 page: page as usize,
-                level: unsafe { sys::verso_cre_toc_entry(self.raw, i, 3, std::ptr::null_mut(), 0) }.max(1) as usize,
+                level: unsafe {
+                    sys::verso_cre_toc_entry(self.raw, i, sys::VERSO_CRE_TOC_LEVEL, std::ptr::null_mut(), 0)
+                }
+                .max(1) as usize,
             });
         }
         entries.sort_by_key(|e| e.page);
@@ -741,12 +761,15 @@ impl Document for CreDocument {
         }
         let mut entries = Vec::with_capacity(n as usize);
         for i in 0..n {
-            let page = unsafe { sys::verso_cre_pagemap_entry(self.raw, i, 1, std::ptr::null_mut(), 0) };
+            let page = unsafe {
+                sys::verso_cre_pagemap_entry(self.raw, i, sys::VERSO_CRE_PAGEMAP_PAGE, std::ptr::null_mut(), 0)
+            };
             if page < 0 {
                 continue;
             }
-            let Ok(raw) = read_string(|buf, len| unsafe { sys::verso_cre_pagemap_entry(self.raw, i, 0, buf, len) })
-            else {
+            let Ok(raw) = read_string(|buf, len| unsafe {
+                sys::verso_cre_pagemap_entry(self.raw, i, sys::VERSO_CRE_PAGEMAP_LABEL, buf, len)
+            }) else {
                 continue;
             };
             let label = super::clean_label(&raw);
@@ -943,9 +966,12 @@ impl CreDocument {
         let n = unsafe { sys::verso_cre_page_opening(self.raw, at, max_chars.try_into()?) };
         anyhow::ensure!(n >= 0, "couldn't read the page's opening words");
         let field = |f| read_string(|buf, len| unsafe { sys::verso_cre_page_opening_text(self.raw, f, buf, len) });
-        let start = Position(field(0)?);
+        let start = Position(field(sys::VERSO_CRE_OPENING_START)?);
         anyhow::ensure!(!start.0.is_empty(), "the page has no position");
-        Ok(Opening { range: TextRange { start, end: Position(field(1)?) }, text: field(2)? })
+        Ok(Opening {
+            range: TextRange { start, end: Position(field(sys::VERSO_CRE_OPENING_END)?) },
+            text: field(sys::VERSO_CRE_OPENING_TEXT)?,
+        })
     }
     /// Adds the range the last successful check accepted as annotation `id`,
     /// returning its first and last page (the same page unless `painted`).
@@ -1061,9 +1087,13 @@ impl CreDocument {
             return Ok(None);
         }
         let field = |f| read_string(|buf, len| unsafe { sys::verso_cre_link_text(self.raw, f, buf, len) });
-        let target = Position(field(0)?);
-        let rule = field(3)?;
-        let note = if kind == 1 { Some(Note { label: field(2)?, html: field(1)? }) } else { None };
+        let target = Position(field(sys::VERSO_CRE_LINK_TARGET)?);
+        let rule = field(sys::VERSO_CRE_LINK_RULE)?;
+        let note = if kind == 1 {
+            Some(Note { label: field(sys::VERSO_CRE_LINK_LABEL)?, html: field(sys::VERSO_CRE_LINK_NOTE)? })
+        } else {
+            None
+        };
         log::info!("link {link} on page {}: {} ({rule})", page + 1, if note.is_some() { "footnote" } else { "jump" });
         Ok(Some(Link { target, note }))
     }

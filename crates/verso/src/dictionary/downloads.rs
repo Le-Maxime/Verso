@@ -19,6 +19,7 @@
 //! - `.old/<id>/`: the version an update replaces, until the new one is in;
 //!   after a crash in between, [`recover`] puts it back
 //! - `.removing/<id>/`: a pack being deleted
+use crate::lock::MutexExt;
 use std::fs;
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -521,7 +522,7 @@ impl Downloads {
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+        self.state.lock_unpoisoned()
     }
 
     pub fn status(&self) -> Status {
@@ -591,7 +592,7 @@ impl Downloads {
     /// weak reference, and ends when `Downloads` is dropped.
     fn queue(self: &Arc<Self>, job: Job, battery: Option<Battery>, waker: &Waker) {
         self.lock().waker = Some(waker.clone());
-        let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut jobs = self.jobs.lock_unpoisoned();
         if jobs.is_none() {
             let (tx, rx) = mpsc::channel::<Queued>();
             let this = Arc::downgrade(self);

@@ -872,12 +872,12 @@ int verso_cre_search_hit(VersoCreDoc *doc, int index, int field, char *buf, int 
         if (index < 0 || index >= (int)doc->search_hits.size()) return -1;
         const VersoCreDoc::Hit &hit = doc->search_hits[index];
         switch (field) {
-            case 0: return copy_utf8(hit.start, buf, len);
-            case 1: return copy_utf8(hit.end, buf, len);
-            case 2: return copy_utf8(hit.before, buf, len);
-            case 3: return copy_utf8(hit.match, buf, len);
-            case 4: return copy_utf8(hit.after, buf, len);
-            case 5: return hit.page;
+            case VERSO_CRE_HIT_START: return copy_utf8(hit.start, buf, len);
+            case VERSO_CRE_HIT_END: return copy_utf8(hit.end, buf, len);
+            case VERSO_CRE_HIT_BEFORE: return copy_utf8(hit.before, buf, len);
+            case VERSO_CRE_HIT_MATCH: return copy_utf8(hit.match, buf, len);
+            case VERSO_CRE_HIT_AFTER: return copy_utf8(hit.after, buf, len);
+            case VERSO_CRE_HIT_PAGE: return hit.page;
         }
         return -1;
     })
@@ -942,11 +942,11 @@ int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
 }
 int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len) {
     GUARD(-1, {
-        if (field == 0) return copy_utf8(doc->selection_start, buf, len);
-        if (field == 1) return copy_utf8(doc->selection_end, buf, len);
-        if (field == 2) return copy_utf8(doc->selection_text, buf, len);
-        if (field == 3) return doc->selection_visible;
-        if (field == 4) return doc->selection_page;
+        if (field == VERSO_CRE_SELECTION_START) return copy_utf8(doc->selection_start, buf, len);
+        if (field == VERSO_CRE_SELECTION_END) return copy_utf8(doc->selection_end, buf, len);
+        if (field == VERSO_CRE_SELECTION_TEXT) return copy_utf8(doc->selection_text, buf, len);
+        if (field == VERSO_CRE_SELECTION_VISIBLE) return doc->selection_visible;
+        if (field == VERSO_CRE_SELECTION_PAGE) return doc->selection_page;
         return -1;
     })
 }
@@ -1001,12 +1001,7 @@ int verso_cre_annotation_check(VersoCreDoc *doc, const char *start, const char *
 int verso_cre_annotation_checked_text(VersoCreDoc *doc, char *buf, int len) {
     GUARD(-1, {
         const lString8 &text = doc->checked_text;
-        if (buf && len > 0) {
-            int n = std::min(text.length(), len - 1);
-            memcpy(buf, text.c_str(), n);
-            buf[n] = 0;
-        }
-        return text.length();
+        return copy_lstring8(text, buf, len);
     })
 }
 // The page an annotation starts on; `last` gets the page a highlight ends on
@@ -1183,9 +1178,9 @@ int verso_cre_page_opening(VersoCreDoc *doc, const char *start, int max_chars) {
 }
 int verso_cre_page_opening_text(VersoCreDoc *doc, int field, char *buf, int len) {
     GUARD(-1, {
-        if (field == 0) return copy_utf8(doc->opening_start, buf, len);
-        if (field == 1) return copy_utf8(doc->opening_end, buf, len);
-        if (field == 2) return copy_utf8(doc->opening_text, buf, len);
+        if (field == VERSO_CRE_OPENING_START) return copy_utf8(doc->opening_start, buf, len);
+        if (field == VERSO_CRE_OPENING_END) return copy_utf8(doc->opening_end, buf, len);
+        if (field == VERSO_CRE_OPENING_TEXT) return copy_utf8(doc->opening_text, buf, len);
         return -1;
     })
 }
@@ -1314,12 +1309,7 @@ int verso_cre_register_font(const char *path) {
 int verso_cre_describe_font(const char *path, char *buf, int len) {
     GUARD(-1, {
         lString8 text = fontMan->DescribeFontFile(lString8(path));
-        if (buf && len > 0) {
-            int n = std::min(text.length(), len - 1);
-            memcpy(buf, text.c_str(), n);
-            buf[n] = 0;
-        }
-        return text.length();
+        return copy_lstring8(text, buf, len);
     })
 }
 
@@ -1338,12 +1328,7 @@ int verso_cre_set_fallback_font_faces(const char *faces) {
 int verso_cre_get_fallback_font_faces(char *buf, int len) {
     GUARD(-1, {
         lString8 text = fontMan->GetFallbackFontFaces();
-        if (buf && len > 0) {
-            int n = std::min(text.length(), len - 1);
-            memcpy(buf, text.c_str(), n);
-            buf[n] = 0;
-        }
-        return text.length();
+        return copy_lstring8(text, buf, len);
     })
 }
 
@@ -1664,14 +1649,7 @@ int verso_cre_get_prop(VersoCreDoc *doc, const char *key, char *buf, int buf_len
             value = doc->view->getAuthors();
         else if (!strcmp(key, "language"))
             value = doc->view->getLanguage();
-        lString8 utf8 = UnicodeToUtf8(value);
-        int len = utf8.length();
-        if (buf && buf_len > 0) {
-            int n = len < buf_len - 1 ? len : buf_len - 1;
-            memcpy(buf, utf8.c_str(), n);
-            buf[n] = 0;
-        }
-        return len;
+        return copy_utf8(value, buf, buf_len);
     })
 }
 
@@ -1931,9 +1909,9 @@ int verso_cre_toc_entry(VersoCreDoc *doc, int index, int field, char *buf, int l
     GUARD(-1, {
         if (index < 0 || index >= (int)doc->toc.size()) return -1;
         LVTocItem *item = doc->toc[index];
-        if (field == 0) return copy_utf8(item->getName(), buf, len);
-        if (field == 1) return copy_utf8(item->getXPointer().toString(), buf, len);
-        if (field == 2) return doc->view->getBookmarkPage(item->getXPointer());
+        if (field == VERSO_CRE_TOC_NAME) return copy_utf8(item->getName(), buf, len);
+        if (field == VERSO_CRE_TOC_POSITION) return copy_utf8(item->getXPointer().toString(), buf, len);
+        if (field == VERSO_CRE_TOC_PAGE) return doc->view->getBookmarkPage(item->getXPointer());
         return item->getLevel();
     })
 }
@@ -1956,8 +1934,8 @@ int verso_cre_pagemap_entry(VersoCreDoc *doc, int index, int field, char *buf, i
         LVPageMap *pm = doc->view->getPageMap();
         if (!pm || index < 0 || index >= pm->getChildCount()) return -1;
         LVPageMapItem *item = pm->getChild(index);
-        if (field == 0) return copy_utf8(item->getLabel(), buf, len);
-        if (field == 1) return item->getPage();
+        if (field == VERSO_CRE_PAGEMAP_LABEL) return copy_utf8(item->getLabel(), buf, len);
+        if (field == VERSO_CRE_PAGEMAP_PAGE) return item->getPage();
         return -1;
     })
 }
@@ -2119,16 +2097,11 @@ int verso_cre_link(VersoCreDoc *doc, int page, int link) {
 
 int verso_cre_link_text(VersoCreDoc *doc, int field, char *buf, int len) {
     GUARD(-1, {
-        if (field == 0) return copy_utf8(doc->link_target, buf, len);
-        if (field == 2) return copy_utf8(doc->link_label, buf, len);
-        const lString8 &text = field == 1 ? doc->link_note : doc->link_rule;
-        if (field != 1 && field != 3) return -1;
-        if (buf && len > 0) {
-            int n = std::min(text.length(), len - 1);
-            memcpy(buf, text.c_str(), n);
-            buf[n] = 0;
-        }
-        return text.length();
+        if (field == VERSO_CRE_LINK_TARGET) return copy_utf8(doc->link_target, buf, len);
+        if (field == VERSO_CRE_LINK_LABEL) return copy_utf8(doc->link_label, buf, len);
+        const lString8 &text = field == VERSO_CRE_LINK_NOTE ? doc->link_note : doc->link_rule;
+        if (field != VERSO_CRE_LINK_NOTE && field != VERSO_CRE_LINK_RULE) return -1;
+        return copy_lstring8(text, buf, len);
     })
 }
 } // extern "C"

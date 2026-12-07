@@ -33,6 +33,7 @@ use crate::annotations::{Annotation, Color as MarkColor, Kind, Style};
 use crate::geom::Rect;
 use crate::gfx::{ColorMode, highlight_gray};
 use crate::library::format::BookFormat;
+use crate::lock::MutexExt;
 use crate::page_layout::PageLayout;
 use crate::platform::Waker;
 use anyhow::Result;
@@ -304,13 +305,13 @@ impl Worker {
                 let engine = match engine {
                     Ok(e) => e,
                     Err(e) => {
-                        *worker_fonts.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
+                        *worker_fonts.lock_unpoisoned() = Some(Vec::new());
                         send(Reply::Error { generation: 0, message: format!("Book engine: {e:#}") });
                         return;
                     }
                 };
                 let fonts = engine.fonts();
-                *worker_fonts.lock().unwrap_or_else(|e| e.into_inner()) = Some(fonts.clone());
+                *worker_fonts.lock_unpoisoned() = Some(fonts.clone());
                 send(Reply::Fonts(fonts));
                 let font_hash = engine.font_hash();
                 let mut doc: Option<Book> = None;
@@ -860,8 +861,16 @@ impl Worker {
                             let pages = d.doc().page_count();
                             let metadata = d.doc().metadata();
                             log::info!("book language {:?}", metadata.language);
+                            let started = Instant::now();
                             let toc = d.doc().toc()?;
+                            let toc_took = started.elapsed();
+                            let started = Instant::now();
                             let page_map = d.doc().page_map();
+                            log::info!(
+                                "toc() {toc_took:?} ({} entries), page_map() {:?}",
+                                toc.len(),
+                                started.elapsed()
+                            );
                             let chapters: Vec<_> =
                                 toc.iter().filter(|e| e.level <= 2).map(|e| e.position.clone()).collect();
                             send(Reply::Opened { generation, metadata, toc, page_map, pages, current, part, lost, pdf });
@@ -950,7 +959,7 @@ impl Worker {
         if !drained.is_empty() {
             return drained.clone();
         }
-        self.shared_fonts.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+        self.shared_fonts.lock_unpoisoned().clone().unwrap_or_default()
     }
     pub fn drain(&self) -> Vec<Reply> {
         let replies: Vec<_> = self.rx.borrow_mut().try_iter().collect();

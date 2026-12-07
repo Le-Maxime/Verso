@@ -53,6 +53,7 @@
 //! The address, username and key never go into the log.
 use super::state::State;
 use super::{Config, Key, Local, Login, Preset, Remote, Seen, Server, SyncError, WifiRule, fresh, may_push};
+use crate::lock::MutexExt;
 use crate::platform::wifi::{self, Hold, Keeper, Link};
 use crate::platform::{Battery, Waker};
 use std::collections::{HashSet, VecDeque};
@@ -235,7 +236,7 @@ pub struct Service {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
+    mutex.lock_unpoisoned()
 }
 
 impl Service {

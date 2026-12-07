@@ -12,6 +12,7 @@
 //! browser reached the Kindle at all is the first question a report about
 //! Wi-Fi transfer asks.
 
+use crate::lock::MutexExt;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -98,7 +99,7 @@ struct Conns {
 
 impl Shared {
     fn conns(&self) -> MutexGuard<'_, Conns> {
-        self.conns.lock().unwrap_or_else(|e| e.into_inner())
+        self.conns.lock_unpoisoned()
     }
 
     fn cancelled(&self) -> bool {
@@ -106,7 +107,7 @@ impl Shared {
     }
 
     fn stats(&self) -> MutexGuard<'_, Stats> {
-        self.stats.lock().unwrap_or_else(|e| e.into_inner())
+        self.stats.lock_unpoisoned()
     }
 }
 
@@ -122,7 +123,7 @@ impl<'a> Active<'a> {
 
 impl Drop for Active<'_> {
     fn drop(&mut self) {
-        *self.0.last_activity.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        *self.0.last_activity.lock_unpoisoned() = Instant::now();
         if self.0.in_flight.fetch_sub(1, Ordering::SeqCst) == 1
             && let Some(on_idle) = &self.0.on_idle
         {
@@ -178,7 +179,7 @@ impl Server {
         if self.shared.in_flight.load(Ordering::SeqCst) > 0 {
             return None;
         }
-        Some(*self.shared.last_activity.lock().unwrap_or_else(|e| e.into_inner()))
+        Some(*self.shared.last_activity.lock_unpoisoned())
     }
 
     /// Closes every connection and waits for all threads to finish.
@@ -396,7 +397,7 @@ pub struct PartFile {
 static PARTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 fn parts() -> MutexGuard<'static, Vec<PathBuf>> {
-    PARTS.lock().unwrap_or_else(|e| e.into_inner())
+    PARTS.lock_unpoisoned()
 }
 
 /// Removes `path`, a part file nothing has written to for a long time,
@@ -415,7 +416,7 @@ pub fn remove_stale_part(path: &Path) -> io::Result<bool> {
 /// keeps two of this server's handlers from passing that check together.
 pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     static RENAMES: Mutex<()> = Mutex::new(());
-    let _one_at_a_time = RENAMES.lock().unwrap_or_else(|e| e.into_inner());
+    let _one_at_a_time = RENAMES.lock_unpoisoned();
     crate::library::files::rename_free(from, to)
 }
 

@@ -8,6 +8,7 @@
 //! running side by side can't each see the same free space and together
 //! eat into `FREE_SPACE_RESERVE`.
 
+use crate::lock::MutexExt;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -96,7 +97,7 @@ impl Space {
     /// `Ok` if `dir`'s storage has room for `size` more bytes and the
     /// reserve, beside what's reserved.
     pub(super) fn check(&self, dir: &Path, size: u64) -> Result<(), Response> {
-        let pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let pending = self.pending.lock_unpoisoned();
         self.fits(dir, size, *pending)
     }
 
@@ -104,7 +105,7 @@ impl Space {
     /// written them (`Reservation::wrote`) or drops the reservation.
     pub(super) fn reserve(&self, dir: &Path, size: u64) -> Result<Reservation, Response> {
         // Held across the reading, so two uploads can't both pass on it.
-        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pending = self.pending.lock_unpoisoned();
         self.fits(dir, size, *pending)?;
         *pending = pending.saturating_add(size);
         Ok(Reservation { pending: self.pending.clone(), left: size })
@@ -137,7 +138,7 @@ impl Reservation {
         let n = n.min(self.left);
         if n > 0 {
             self.left -= n;
-            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            let mut pending = self.pending.lock_unpoisoned();
             *pending = pending.saturating_sub(n);
         }
     }

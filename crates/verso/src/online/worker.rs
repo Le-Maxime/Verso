@@ -2,6 +2,7 @@
 //! thread would make a retry wait behind a hung connection; each request gets
 //! its own short-lived thread instead, at most [`MAX_THREADS`] at a time. A
 //! request beyond that waits for one to end, unless it's obsolete by then.
+use crate::lock::MutexExt;
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -142,7 +143,7 @@ struct Inbox {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
+    mutex.lock_unpoisoned()
 }
 
 impl Job {

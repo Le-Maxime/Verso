@@ -17,6 +17,7 @@
 pub mod download;
 pub mod whats_new;
 
+use crate::lock::MutexExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -455,7 +456,7 @@ impl Updates {
 
     /// Locks the shared state, reading the files on first use.
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.lock_unpoisoned();
         if inner.installed.is_none() {
             inner.installed = Some(read_installed(&self.paths.installed()));
             inner.state = read_state(&self.paths.state());
@@ -514,7 +515,7 @@ impl Updates {
 
     /// Changes whenever `status()` would; cheap enough to poll per frame.
     pub fn revision(&self) -> u64 {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).revision
+        self.inner.lock_unpoisoned().revision
     }
 
     /// "Check for updates" in Settings: checks now, in the background.
@@ -573,14 +574,14 @@ impl Updates {
         let spawned = std::thread::Builder::new().name("update-wake".into()).spawn(move || this.run_after_wake(&waker));
         if let Err(e) = spawned {
             log::error!("starting the update check after a wake: {e}");
-            self.inner.lock().unwrap_or_else(|e| e.into_inner()).wake_until = None;
+            self.inner.lock_unpoisoned().wake_until = None;
         }
     }
 
     /// Starts or restarts the wait; true when a thread should start.
     fn begin_wake(&self) -> bool {
         let until = Instant::now() + self.timeouts.wake_window;
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.lock_unpoisoned();
         inner.wake_until.replace(until).is_none()
     }
 
@@ -616,7 +617,7 @@ impl Updates {
 
     /// Records the request; true when a worker should start.
     fn begin(&self, manual: bool) -> bool {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.lock_unpoisoned();
         if inner.downloading {
             // The download fetches the release again anyway.
             return false;
@@ -640,7 +641,7 @@ impl Updates {
         });
         if let Err(e) = spawned {
             log::error!("starting the update check: {e}");
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut inner = self.inner.lock_unpoisoned();
             (inner.running, inner.manual, inner.checking) = (false, false, false);
             inner.revision += 1;
         }
@@ -676,7 +677,7 @@ impl Updates {
         let started = Instant::now();
         // Kept until the check is done.
         let mut hold = self.reach(reach, "an update check", &|| false);
-        let mut manual = self.inner.lock().unwrap_or_else(|e| e.into_inner()).manual;
+        let mut manual = self.inner.lock_unpoisoned().manual;
         // Settings asked meanwhile: that check turns Wi-Fi on.
         if manual && reach == Reach::Connected && hold.as_ref().is_err_and(CheckError::before_network) {
             hold = self.reach(Reach::TurnOn, "an update check", &|| false);
@@ -684,7 +685,7 @@ impl Updates {
         let result = hold.as_ref().map(|_| ()).map_err(Clone::clone);
         let result = result.and_then(|()| {
             if !manual {
-                let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let mut inner = self.inner.lock_unpoisoned();
                 inner.checking = true;
                 inner.revision += 1;
             }
@@ -784,7 +785,7 @@ impl Updates {
         inner.saves += 1;
         let (state, number) = (inner.state.clone(), inner.saves);
         drop(inner);
-        let mut written = self.written.lock().unwrap_or_else(|e| e.into_inner());
+        let mut written = self.written.lock_unpoisoned();
         if *written >= number {
             return;
         }
@@ -796,7 +797,7 @@ impl Updates {
 
     /// A check is running (scripted screenshots wait for it).
     pub fn checking(&self) -> bool {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let inner = self.inner.lock_unpoisoned();
         inner.running && !inner.downloading
     }
 
@@ -841,7 +842,7 @@ impl Updates {
         });
         if let Err(e) = spawned {
             log::error!("starting the update download: {e}");
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut inner = self.inner.lock_unpoisoned();
             (inner.running, inner.downloading) = (false, false);
             inner.download = Some(DownloadState::Failed(DownloadError::Storage(e.to_string())));
             inner.revision += 1;
@@ -852,7 +853,7 @@ impl Updates {
     /// Cancel on the progress screen. The download stops at its next step,
     /// at most [`IDLE_TIMEOUT`] later while waiting on the network.
     pub fn cancel_download(&self) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.lock_unpoisoned();
         if inner.downloading {
             self.cancel.store(true, Ordering::Relaxed);
             inner.revision += 1;
@@ -874,7 +875,7 @@ impl Updates {
             if !pacer.due(progress, Instant::now()) {
                 return true;
             }
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut inner = self.inner.lock_unpoisoned();
             if inner.download.as_ref() != Some(&DownloadState::Working(step.clone())) {
                 inner.download = Some(DownloadState::Working(step));
                 inner.revision += 1;
@@ -892,7 +893,7 @@ impl Updates {
             Ok(staged) => log::info!("{job:?}: staged {} in {:?}", staged.version, started.elapsed()),
             Err(e) => log::warn!("{job:?}: stopped after {:?}: {} ({e:?})", started.elapsed(), e.plain()),
         }
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.lock_unpoisoned();
         inner.download = Some(match result {
             Ok(staged) => DownloadState::Ready(staged.version),
             Err(e) => DownloadState::Failed(e),
@@ -1064,7 +1065,7 @@ impl Updates {
     /// The first guard turns keep-awake on (when it was off); see
     /// [`Self::release_awake`].
     fn acquire_awake(&self) {
-        let mut holders = self.awake_holders.lock().unwrap_or_else(|e| e.into_inner());
+        let mut holders = self.awake_holders.lock_unpoisoned();
         holders.0 += 1;
         self.awake.store(true, Ordering::Relaxed);
         if holders.0 > 1 {
@@ -1093,7 +1094,7 @@ impl Updates {
 
     /// The last guard restores keep-awake.
     fn release_awake(&self) {
-        let mut holders = self.awake_holders.lock().unwrap_or_else(|e| e.into_inner());
+        let mut holders = self.awake_holders.lock_unpoisoned();
         holders.0 = holders.0.saturating_sub(1);
         if holders.0 > 0 {
             return;
@@ -1116,7 +1117,7 @@ impl Updates {
     /// this when Verso exits; this covers an older launcher.
     pub fn restore_awake_after_crash(&self) {
         let marker = self.paths.awake_marker();
-        if !marker.exists() || self.inner.lock().unwrap_or_else(|e| e.into_inner()).downloading {
+        if !marker.exists() || self.inner.lock_unpoisoned().downloading {
             return;
         }
         log::info!("turning off keep-awake left by an unfinished update download");

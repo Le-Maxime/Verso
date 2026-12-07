@@ -7,12 +7,12 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-anyhow = "1.0.104"
-caseless = "0.2.2"
+anyhow = { workspace = true }
+caseless = { workspace = true }
 fst = "0.4.7"
 memmap2 = "0.9.12"
-unicode-normalization = "0.1"
-quick-xml = { version = "0.41", optional = true }
+unicode-normalization = { workspace = true }
+quick-xml = { workspace = true, optional = true }
 
 [features]
 # The builder: the OpenCorpora reader, the pack writer and `vwf-build`. The

@@ -16,6 +16,7 @@
 //! added to `BookState.stats`, so sending a sitting again never counts it
 //! twice and a failed write is simply retried.
 use super::{BookStats, Day, SESSION_MERGE_GAP, Sitting, Title, Totals, Zone};
+use crate::lock::MutexExt;
 use crate::store::BookState;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -108,7 +109,7 @@ pub struct StatsSummary {
 static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn lock() -> std::sync::MutexGuard<'static, ()> {
-    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    LOCK.lock_unpoisoned()
 }
 
 pub fn dir(root: &Path) -> PathBuf {

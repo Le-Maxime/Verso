@@ -4,6 +4,7 @@
 //! deliberate tap.
 use super::{Store, atomic};
 use crate::library::collections::normalize;
+use crate::lock::MutexExt;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -52,7 +53,7 @@ impl Store {
     /// native-only and is kept as such (defaults are never reseeded).
     pub fn save_dictionary_folders(&self, folders: &[PathBuf]) -> Result<()> {
         let folders = clean(folders.iter().cloned())?;
-        let _guard = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = WRITE.lock_unpoisoned();
         let result = atomic(&self.root.join(FILE), &Record { version: VERSION, folders });
         SAVES.fetch_add(1, Ordering::Relaxed);
         self.dictionary_folder_revision.fetch_add(1, Ordering::Relaxed);

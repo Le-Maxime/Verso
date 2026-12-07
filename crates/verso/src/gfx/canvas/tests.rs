@@ -125,19 +125,19 @@ fn bounded_shapes_match_the_full_rgba_rasterizer() {
         *px = [g, g, g, 255];
     }
     let paths = [
-        (rounded_rect_path(Rect::new(5, 3, 360, 280), 17.3).unwrap(), Some(17.3)),
-        (rounded_rect_path(Rect::new(-11, -9, 150, 180), 9.8).unwrap(), Some(9.8)),
-        (rounded_rect_path(Rect::new(325, 229, 92, 103), 16.0).unwrap(), Some(16.0)),
-        (rounded_rect_path(Rect::new(29, 51, 300, 56), 28.0).unwrap(), Some(28.0)),
-        (rounded_rect_path(Rect::new(7, 113, 23, 150), 11.5).unwrap(), Some(11.5)),
-        (PathBuilder::from_circle(187.25, 137.75, 103.6).unwrap(), None),
-        (PathBuilder::from_circle(-1.5, 280.5, 28.75).unwrap(), None),
+        rounded_rect_path(Rect::new(5, 3, 360, 280), 17.3).unwrap(),
+        rounded_rect_path(Rect::new(-11, -9, 150, 180), 9.8).unwrap(),
+        rounded_rect_path(Rect::new(325, 229, 92, 103), 16.0).unwrap(),
+        rounded_rect_path(Rect::new(29, 51, 300, 56), 28.0).unwrap(),
+        rounded_rect_path(Rect::new(7, 113, 23, 150), 11.5).unwrap(),
+        PathBuilder::from_circle(187.25, 137.75, 103.6).unwrap(),
+        PathBuilder::from_circle(-1.5, 280.5, 28.75).unwrap(),
     ];
-    for (i, (path, radius)) in paths.iter().enumerate() {
+    for (i, path) in paths.iter().enumerate() {
         for width in [None, Some(0.75), Some(1.0), Some(3.5), Some(9.0)] {
             let stroke = width.map(|width| Stroke { width, ..Stroke::default() });
             let gray = (i * 47) as u8;
-            canvas.draw_path(path, stroke.as_ref(), gray, radius.filter(|_| stroke.is_none()));
+            canvas.draw_path(path, stroke.as_ref(), gray);
             if let Some(stroke) = &stroke {
                 rgba.stroke_path(path, &paint(gray), stroke, Transform::identity(), None);
             } else {

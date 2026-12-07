@@ -404,12 +404,7 @@ impl Books {
             cx.canvas.stroke_rounded_rect(press_rect, t.radius, t.border as f32, INK);
             cx.hint(press_rect, RefreshMode::Fast);
         }
-        cx.line(
-            &"Continue reading".to_uppercase(),
-            t.section,
-            Rect::new(text_x, section_y, text_w, m.section_h),
-            HAlign::Center,
-        );
+        cx.line("CONTINUE READING", t.section, Rect::new(text_x, section_y, text_w, m.section_h), HAlign::Center);
         cx.text.draw_lines(
             cx.canvas,
             &book.metadata.title,

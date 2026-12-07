@@ -22,6 +22,7 @@ mod server;
 mod translate;
 mod upload;
 
+use crate::lock::MutexExt;
 use std::net::Ipv4Addr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -240,7 +241,7 @@ struct Running {
 
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+        self.state.lock_unpoisoned()
     }
 }
 
@@ -441,7 +442,7 @@ impl Session {
 
     /// For `/api/status`; the screen passes on each reading.
     pub fn set_battery(&self, battery: Option<Battery>) {
-        *self.shared.battery.lock().unwrap_or_else(|e| e.into_inner()) = battery;
+        *self.shared.battery.lock_unpoisoned() = battery;
     }
 
     /// Wait for Wi-Fi again, after NETWORK_WAIT ran out.
@@ -577,7 +578,7 @@ fn status(device: &Device, shared: &Weak<Shared>, developer: bool, store: &Store
         Some(shared) => {
             let state = shared.lock();
             let name = state.hostname.as_ref().map(|h| format!("{h}.local")).or(state.address.map(|a| a.to_string()));
-            (name, *shared.battery.lock().unwrap_or_else(|e| e.into_inner()))
+            (name, *shared.battery.lock_unpoisoned())
         }
         None => (None, None),
     };

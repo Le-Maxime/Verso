@@ -4,6 +4,42 @@
 
 use std::os::raw::{c_char, c_int};
 
+// `verso_cre_selection_text` fields.
+pub const VERSO_CRE_SELECTION_START: c_int = 0;
+pub const VERSO_CRE_SELECTION_END: c_int = 1;
+pub const VERSO_CRE_SELECTION_TEXT: c_int = 2;
+pub const VERSO_CRE_SELECTION_VISIBLE: c_int = 3;
+pub const VERSO_CRE_SELECTION_PAGE: c_int = 4;
+
+// `verso_cre_link_text` fields.
+pub const VERSO_CRE_LINK_TARGET: c_int = 0;
+pub const VERSO_CRE_LINK_NOTE: c_int = 1;
+pub const VERSO_CRE_LINK_LABEL: c_int = 2;
+pub const VERSO_CRE_LINK_RULE: c_int = 3;
+
+// `verso_cre_search_hit` fields.
+pub const VERSO_CRE_HIT_START: c_int = 0;
+pub const VERSO_CRE_HIT_END: c_int = 1;
+pub const VERSO_CRE_HIT_BEFORE: c_int = 2;
+pub const VERSO_CRE_HIT_MATCH: c_int = 3;
+pub const VERSO_CRE_HIT_AFTER: c_int = 4;
+pub const VERSO_CRE_HIT_PAGE: c_int = 5;
+
+// `verso_cre_toc_entry` fields.
+pub const VERSO_CRE_TOC_NAME: c_int = 0;
+pub const VERSO_CRE_TOC_POSITION: c_int = 1;
+pub const VERSO_CRE_TOC_PAGE: c_int = 2;
+pub const VERSO_CRE_TOC_LEVEL: c_int = 3;
+
+// `verso_cre_pagemap_entry` fields.
+pub const VERSO_CRE_PAGEMAP_LABEL: c_int = 0;
+pub const VERSO_CRE_PAGEMAP_PAGE: c_int = 1;
+
+// `verso_cre_page_opening_text` fields.
+pub const VERSO_CRE_OPENING_START: c_int = 0;
+pub const VERSO_CRE_OPENING_END: c_int = 1;
+pub const VERSO_CRE_OPENING_TEXT: c_int = 2;
+
 #[repr(C)]
 pub struct VersoCreDoc {
     _private: [u8; 0],

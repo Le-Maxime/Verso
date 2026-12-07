@@ -8,13 +8,13 @@ repository.workspace = true
 
 [dependencies]
 minisign-verify = "0.3"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.10"
-flate2 = "1.1"
-tar = { version = "0.4.46", default-features = false }
-anyhow = { version = "1.0.104", optional = true }
-zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2"], optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+flate2 = { workspace = true }
+tar = { workspace = true }
+anyhow = { workspace = true, optional = true }
+zip = { workspace = true, optional = true }
 
 [features]
 # The packaging side: reading staged components, writing archives, the
@@ -28,7 +28,7 @@ name = "verso-release"
 required-features = ["release"]
 
 [dev-dependencies]
-tempfile = "3"
+tempfile = { workspace = true }
 
 [[test]]
 name = "release"

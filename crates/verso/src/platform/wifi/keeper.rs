@@ -28,6 +28,7 @@
 //! sent after that off. While something wants the network and it isn't
 //! connected yet, the link is read every `LINK_POLL`.
 
+use crate::lock::MutexExt;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -443,13 +444,13 @@ struct Shared {
 
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Core> {
-        self.core.lock().unwrap_or_else(|e| e.into_inner())
+        self.core.lock_unpoisoned()
     }
 
     /// Tells the thread, waiting holds and the UI that something changed.
     fn wake(&self) {
         self.changed.notify_all();
-        let waker = self.waker.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let waker = self.waker.lock_unpoisoned().clone();
         if let Some(waker) = waker {
             waker.wake();
         }
@@ -507,7 +508,7 @@ impl Keeper {
 
     /// Wakes the UI whenever the status changes.
     pub fn set_waker(&self, waker: Waker) {
-        *self.shared.waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(waker);
+        *self.shared.waker.lock_unpoisoned() = Some(waker);
     }
 
     pub fn status(&self) -> Status {
@@ -534,7 +535,7 @@ impl Keeper {
     /// what runs until it's stopped, like the SSH server. A hold from before
     /// a sleep is taken again, so Wi-Fi comes back on for it.
     pub fn keep(&self, reason: &'static str, on: bool) {
-        let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        let mut kept = self.kept.lock_unpoisoned();
         if !on || !self.auto() {
             kept.remove(reason);
             return;
@@ -617,7 +618,7 @@ impl Keeper {
     pub fn shutdown(&self) {
         self.shared.lock().quit = true;
         self.shared.changed.notify_all();
-        if let Some(thread) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        if let Some(thread) = self.thread.lock_unpoisoned().take() {
             let _ = thread.join();
         }
         let asked = |core: &Core, _| !core.restoring || (!core.restore_owed && !core.restore_unasked);
@@ -634,7 +635,7 @@ impl Keeper {
     }
 
     fn start(&self) {
-        let mut thread = self.thread.lock().unwrap_or_else(|e| e.into_inner());
+        let mut thread = self.thread.lock_unpoisoned();
         if thread.is_some() || self.shared.lock().quit {
             return;
         }

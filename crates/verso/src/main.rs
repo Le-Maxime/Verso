@@ -28,6 +28,7 @@ mod gfx;
 #[cfg_attr(not(test), allow(dead_code))]
 mod koreader;
 mod library;
+mod lock;
 mod logging;
 mod markdown;
 mod net;

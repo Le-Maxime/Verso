@@ -13,7 +13,7 @@ crengine-sys = { path = "../crengine-sys" }
 
 [dev-dependencies]
 png = "0.18"
-tempfile = "3"
+tempfile = { workspace = true }
 
 [build-dependencies]
-cc = { version = "1.11.1", features = ["parallel"] }
+cc = { workspace = true, features = ["parallel"] }

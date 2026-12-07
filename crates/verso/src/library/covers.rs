@@ -426,17 +426,11 @@ pub fn remove_tile_size(store: &Store, size: (u32, u32)) {
         }
     }
 }
-/// Writes a thumbnail, making its shard folder the first time.
+/// Writes a thumbnail; `atomic_bytes` makes its shard folder the first time.
 pub(super) fn write_png(path: &Path, image: &CoverImage) -> Result<()> {
     let mut bytes = Cursor::new(Vec::new());
     image.write_to_png(&mut bytes)?;
-    match atomic_bytes(path, bytes.get_ref()) {
-        Err(_) if path.parent().is_some_and(|shard| !shard.is_dir()) => {
-            std::fs::create_dir_all(path.parent().unwrap())?;
-            atomic_bytes(path, bytes.get_ref())
-        }
-        result => result,
-    }
+    atomic_bytes(path, bytes.get_ref())
 }
 /// Tidies `covers/` once at worker startup, before any cover writes begin:
 /// removes temp files left by interrupted writes (`*.tmp`, and legacy

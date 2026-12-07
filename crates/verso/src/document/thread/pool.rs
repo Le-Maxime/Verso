@@ -2,6 +2,7 @@
 //! `take`, `close`), the `PixelBuf` it lends each `Page`, and
 //! `pixel_bytes`, the size of one page's buffer.
 use super::*;
+use crate::lock::MutexExt;
 
 /// Maximum buffers kept in a page pixel pool (capped further by byte budget).
 pub(super) const POOL_MAX_BUFFERS: usize = 4;
@@ -37,7 +38,7 @@ impl PixelPool {
 
     pub(super) fn take(self: &Arc<Self>) -> PixelBuf {
         let (reused, bytes) = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut inner = self.inner.lock_unpoisoned();
             (inner.buffers.pop(), inner.bytes)
         };
         let data = match reused {
@@ -50,7 +51,7 @@ impl PixelPool {
     fn put(&self, buf: Vec<u8>) {
         // Drop any rejected buffer outside the lock.
         let discarded = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut inner = self.inner.lock_unpoisoned();
             if !inner.closed && buf.len() == inner.bytes && inner.buffers.len() < inner.max_buffers {
                 inner.buffers.push(buf);
                 None
@@ -66,7 +67,7 @@ impl PixelPool {
     /// does not retain page buffers).
     pub(super) fn close(&self) {
         let buffers = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut inner = self.inner.lock_unpoisoned();
             inner.closed = true;
             std::mem::take(&mut inner.buffers)
         };
@@ -75,7 +76,7 @@ impl PixelPool {
 
     #[cfg(test)]
     pub(super) fn len(&self) -> usize {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).buffers.len()
+        self.inner.lock_unpoisoned().buffers.len()
     }
 }
 

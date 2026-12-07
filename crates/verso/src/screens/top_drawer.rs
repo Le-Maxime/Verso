@@ -18,6 +18,7 @@
 //! responder. Bluetooth switches on a thread of its own: it can take tens of
 //! seconds, and mustn't hold up the others.
 
+use crate::lock::MutexExt;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -523,7 +524,7 @@ impl DrawerWorker {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
-        self.shared.lock().unwrap_or_else(|e| e.into_inner())
+        self.shared.lock_unpoisoned()
     }
 
     /// The worker's state, with Wi-Fi as the keeper has it.
@@ -685,7 +686,7 @@ fn switch_bluetooth(ops: &dyn NetOps, shared: &Mutex<Shared>, waker: &Waker, mut
             log::error!("Bluetooth: {e:#}");
         }
         let bluetooth = ops.bluetooth_enabled();
-        let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let mut shared = shared.lock_unpoisoned();
         if let Some(next) = shared.state.bluetooth_pending
             && next != on
         {
@@ -706,7 +707,7 @@ fn switch_bluetooth(ops: &dyn NetOps, shared: &Mutex<Shared>, waker: &Waker, mut
 }
 
 fn run_jobs(ops: &dyn NetOps, wifi: &wifi::Keeper, shared: &Mutex<Shared>, waker: &Waker, rx: mpsc::Receiver<Job>) {
-    let lock = || shared.lock().unwrap_or_else(|e| e.into_inner());
+    let lock = || shared.lock_unpoisoned();
     for job in rx {
         match job {
             Job::Probe => {
