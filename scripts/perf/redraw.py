@@ -189,7 +189,7 @@ def library_turns(args):
         wait_for(f'grep -q "startup stage: background complete" {APP}/verso.log', 600)
         remote('sleep 3')
         probe = f'VERSO_BENCH_TRACE={trace} {APP}/bin/probe'
-        remote(f'{probe} tap {pid} 1 1 prime; sleep 2; {probe} tap {pid} 636 1559 library; sleep 8')
+        remote(f'{probe} tap {pid} 1 1 prime; sleep 2; {probe} tap {pid} 338 1559 library; sleep 8')
         remote(f'cp {APP}/verso.log {APP}/{run}.setup.log; : > {APP}/verso.log; '
                f'cat /proc/{pid}/stat > {APP}/{run}.start.stat')
         remote(f'i=1; while [ "$i" -le {args.library_turns} ]; do '
@@ -399,7 +399,7 @@ def main():
         forward = (1500, 600) if landscape else (1100, 1000)
         # Prime axes: evdev can omit unchanged ABS values between sessions.
         # Verso launches on Home; tap the bottom Library card before opening the first book.
-        home = tap(848 if landscape else 636, 1135 if landscape else 1559, 'library') + '; sleep 2; '
+        home = tap(848 if landscape else 338, 1135 if landscape else 1559, 'library') + '; sleep 2; '
         remote(f'{tap(1, 1, "prime")}; sleep 2; {home}{tap(200, 550, "open")}; sleep 5')
         wait_for(f'grep -q "page .* rendered in" {APP}/verso.log', 120)
         remote(f'{tap(*center, "seek_menu")}; sleep 1; '
