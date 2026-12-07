@@ -5,9 +5,9 @@
 //! from the record that stopped one of our sends. Close and sleep queue the page
 //! when it moved since the open or the last send, and while reading one is
 //! sent at most every `send_every` minutes (never at 0); a new interval
-//! restarts the timer. A page that moved since then and reached the screen
-//! is also handed to the service (`set_page`) for *Sync now* from Settings
-//! or the Top Drawer, in Manual too. Nothing here waits: `verso-sync` does
+//! restarts the timer. Each new page that reaches the screen, moved or not,
+//! is also handed to the service (`set_page`): *Sync now* from Settings or
+//! the Top Drawer sends it, in Manual too. Nothing here waits: `verso-sync` does
 //! the work, and its pull replies come back through the waker, dropped
 //! unless they carry this open's generation and book. A new one goes to the
 //! card (`offer`) while the reader is still on the page it opened at;
@@ -35,8 +35,8 @@ pub(super) struct State {
     /// The position queued last, or the one the book opened at: an
     /// unchanged page isn't sent again.
     sent: Option<Position>,
-    /// The page last handed to the service for *Sync now*, while one is.
-    unsent: Option<Position>,
+    /// The page last handed to the service for *Sync now*.
+    handed: Option<Position>,
     /// When the next push while reading may go.
     next_push: Option<Instant>,
     /// The server's newer position from another device, with our last
@@ -100,10 +100,10 @@ impl Reader {
             self.store.sync().send(job);
         }
         // The page the book opened at isn't sent back.
-        let sent = self.sync.sent.get_or_insert_with(|| page.position.clone());
-        if *sent != page.position && self.sync.unsent.as_ref() != Some(&page.position) {
-            self.sync.unsent = Some(page.position.clone());
-            self.store.sync().set_page(self.bars.opened, Some(local(page)));
+        self.sync.sent.get_or_insert_with(|| page.position.clone());
+        if self.sync.handed.as_ref() != Some(&page.position) {
+            self.sync.handed = Some(page.position.clone());
+            self.store.sync().set_page(self.bars.opened, local(page));
         }
         let config = &self.settings.progress_sync;
         if config.send_every == 0 {
@@ -138,11 +138,7 @@ impl Reader {
         }
         let job = Job::Push { book: book.clone(), local: local(page), trigger, battery: self.bars.battery };
         self.sync.sent = Some(page.position.clone());
-        let sync = self.store.sync();
-        if self.sync.unsent.take().is_some() {
-            sync.set_page(self.bars.opened, None);
-        }
-        sync.send(job);
+        self.store.sync().send(job);
         true
     }
 

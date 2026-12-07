@@ -71,10 +71,10 @@ fn turning_sync_on_or_off_in_settings_reaches_the_open_book() {
 }
 
 /// *Sync now* from over the reader sends the page on screen, in Manual too,
-/// but not an unmoved one: that would overwrite a phone that read further,
-/// whose position is offered instead. A page it sent isn't sent again.
+/// even the one the book opened at; a phone that read further and that we
+/// haven't seen still stops the send, and its position is offered instead.
 #[test]
-fn sync_now_sends_the_page_on_screen_only_once_it_moved() {
+fn sync_now_sends_the_page_on_screen_unless_another_device_read_further() {
     let t = setup_with(Some(Direction::Manual), Box::new(|_, _, _| Ok(None)));
     t.record("PHONE", 500);
     let mut reader = sync_reader(&t, 1);
@@ -85,15 +85,15 @@ fn sync_now_sends_the_page_on_screen_only_once_it_moved() {
     };
     present(&mut reader, 0);
     sync_now();
-    assert_eq!(t.fake.requests(), ["GET a.epub"], "the page it opened at isn't sent");
+    assert_eq!(t.fake.requests(), ["GET a.epub", "GET a.epub"], "refused: read, not overwritten");
     test_cx(&Theme::for_dpi(150), |cx| reader.receive_sync(cx));
     assert!(matches!(reader.offer.waiting(), Some(super::offer::Source::Server(r, _)) if r.device_id == "PHONE"));
     t.record("KINDLE", 500);
+    sync_now();
     present(&mut reader, 1);
-    present(&mut reader, 2);
     sync_now();
-    sync_now();
-    assert_eq!(t.fake.requests()[1..], ["GET a.epub", "PUT a.epub page-2", "GET a.epub", "GET a.epub"]);
+    let sent: Vec<_> = t.fake.requests().into_iter().filter(|r| r.starts_with("PUT")).collect();
+    assert_eq!(sent, ["PUT a.epub page-0", "PUT a.epub page-1"], "the unmoved page too");
 }
 
 /// With checking Manual and sending Automatic, the wake sends what a

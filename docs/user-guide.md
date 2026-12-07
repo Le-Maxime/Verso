@@ -774,9 +774,8 @@ default) or **Manual**:
 - **Send my position** sends your place in the book to the server.
 
 Below them are the **Server** page, the **Sync options** page and **Sync now**.
-**Sync now** sends your place in the open book if you've turned the page since
-it was last sent, sends any other positions that haven't been sent yet, and
-checks the open book. The line under it shows the last result. Turning sync Off keeps your
+**Sync now** sends your place in the open book, sends any other positions that
+haven't been sent yet, and checks the open book. The line under it shows the last result. Turning sync Off keeps your
 choices for when you turn it on again.
 
 On the **Server** page:

@@ -277,8 +277,9 @@ impl App {
         }
     }
 
-    /// The Sync tile: sends *Sync now* (pushing the open book's page and
-    /// what is pending, and checking the open book, as in Settings) unless one is on its way;
+    /// The Sync tile: sends *Sync now* (pushing the open book's page on
+    /// screen and what is pending, and checking the open book, as in
+    /// Settings) unless one is on its way;
     /// `finish_sync` shows the result.
     fn sync_now(&mut self) {
         let Some(services) = &self.services else { return };

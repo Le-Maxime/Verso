@@ -21,9 +21,10 @@
 //!   push for the book goes through, when a check gets any other record or
 //!   none, and with the login.
 //! - *Sync now* first queues the open book's page on screen, which the
-//!   reader hands over (`Service::set_page`) only while it moved since the
-//!   open or the reader's last push: an unmoved page is never sent, so it
-//!   can't overwrite another device's record, and a refused one is offered.
+//!   reader hands over (`Service::set_page`) whenever a new one reaches the
+//!   screen, moved since the open or not: the user asked to send it. Its
+//!   send reads the server first like any other, so a record from another
+//!   device that we haven't seen stops it and the check offers that.
 //! - **Off** does nothing. Checking and sending are each Automatic or
 //!   Manual: Manual waits for *Sync now* (pushes still queue), Automatic
 //!   pulls or sends on its triggers. Automatic checking asks at an open or
@@ -114,8 +115,7 @@ pub enum Job {
     /// Sends what is pending (sending Automatic only). `battery` as for
     /// [`Job::Pull`].
     Flush { trigger: Trigger, battery: Option<Battery> },
-    /// Queues `page`, the open book's page on screen when it moved since
-    /// the open or its last push, sends what is pending, then asks for the
+    /// Queues `page`, the open book's page on screen, sends what is pending, then asks for the
     /// open book's record, in Manual too. `id` comes back with the answer.
     SyncNow { id: u64, open: Option<(Book, u64)>, page: Option<Local> },
     /// *Test connection*: checks the address and login (Manual too).
@@ -223,8 +223,8 @@ struct Shared {
     /// The book the reader has open, and its open generation, for *Sync
     /// now* from Settings or the Top Drawer.
     open: Option<(Book, u64)>,
-    /// The open's page on screen while it moved since the open or the
-    /// reader's last push, with that open's generation: *Sync now* takes it.
+    /// The open's page on screen, with that open's generation, for *Sync
+    /// now*.
     page: Option<(u64, Local)>,
 }
 
@@ -318,9 +318,8 @@ impl Service {
             let id = shared.next_id;
             shared.asked.push((id, asker, ask));
             let open = shared.open.clone();
-            // Taken once: the service keeps it pending until it goes out.
             let page = match ask {
-                Ask::SyncNow => shared.page.take().filter(|(g, _)| open.as_ref().is_some_and(|(_, o)| o == g)),
+                Ask::SyncNow => shared.page.clone().filter(|(g, _)| open.as_ref().is_some_and(|(_, o)| o == g)),
                 Ask::Check => None,
             };
             (id, open, page.map(|(_, local)| local))
@@ -368,11 +367,10 @@ impl Service {
         shared.page.take_if(|(open, _)| *open == generation);
     }
 
-    /// The open with `generation` shows a page that moved since the open or
-    /// its last push (None: it hasn't), for *Sync now*. Only pages that
-    /// reached the screen.
-    pub fn set_page(&self, generation: u64, page: Option<Local>) {
-        lock(&self.shared).page = page.map(|local| (generation, local));
+    /// The open with `generation` shows `page`, for *Sync now*. Only pages
+    /// that reached the screen.
+    pub fn set_page(&self, generation: u64, page: Local) {
+        lock(&self.shared).page = Some((generation, page));
     }
 
     /// The book the reader has open, for [`Job::SyncNow`].
