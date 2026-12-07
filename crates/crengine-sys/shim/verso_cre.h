@@ -35,6 +35,8 @@ typedef struct VersoCreTypography {
     int hyphenate;
     /* The book's own CSS. */
     int book_styles;
+    /* The margins and padding the book's CSS puts on body. */
+    int book_margins;
 } VersoCreTypography;
 
 typedef struct VersoCrePageInfo {

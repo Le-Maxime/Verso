@@ -81,6 +81,7 @@ pub struct VersoCreTypography {
     pub paragraphs: c_int,
     pub hyphenate: c_int,
     pub book_styles: c_int,
+    pub book_margins: c_int,
 }
 
 #[repr(C)]
@@ -667,7 +668,7 @@ mod tests {
         let html = concat!(
             r#"<?xml version="1.0" encoding="utf-8"?>"#,
             r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><style>"#,
-            r#"html, body { margin: 0; padding: 0; background: #ffffff; }"#,
+            r#"html, body { margin: 0; padding: 0; background: #ffffff; } body { margin-left: 30px; }"#,
             r#"</style></head><body>"#,
             r#"<p><img src="left.png"/></p>"#,
             r#"<p><img src="wide.png"/></p>"#,
@@ -720,7 +721,8 @@ mod tests {
                 0
             );
 
-            for book_styles in [1, 0] {
+            // The book's 30 px body margin goes with book styles or book margins off.
+            for (book_styles, book_margins) in [(1, 1), (1, 0), (0, 1)] {
                 let typo = VersoCreTypography {
                     face: cface.as_ptr(),
                     px: 20,
@@ -736,6 +738,7 @@ mod tests {
                     paragraphs: 1, // Indent: p { text-indent: 1.2em !important; ... }
                     hyphenate: 0,
                     book_styles,
+                    book_margins,
                 };
                 assert_eq!(verso_cre_typography(doc, &typo), 0);
                 assert_eq!(verso_cre_page_count(doc), 1);
@@ -745,6 +748,10 @@ mod tests {
 
                 // Standalone left-aligned image sits flush at left margin.
                 let (lx0, lx1) = x_bounds(&rgba, w, h, left_rgb);
+                if book_margins == 1 && book_styles == 1 {
+                    assert_eq!(lx0, margin + 30, "the book's body margin adds to Verso's");
+                    continue;
+                }
                 assert_eq!((lx0, lx1), (margin, margin + 60 - 1), "left (book_styles={book_styles})");
 
                 // Standalone wide image fits strictly inside [margin, w - margin).

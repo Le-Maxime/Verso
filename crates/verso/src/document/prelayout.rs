@@ -67,7 +67,7 @@ pub fn key(layout: &Layout, typography: &Typography, page: &PageLayout, dpi: u32
     let px = t.font_px(dpi as f32);
     let g = p.geometry(layout.width as i32, layout.height as i32, dpi as f32, px);
     let text = format!(
-        "{}|{font_hash:08x}|{}x{}@{dpi}|{:?}|{:?}|{}|{}|{px}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{},{},{}",
+        "{}|{font_hash:08x}|{}x{}@{dpi}|{:?}|{:?}|{}|{}|{px}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{}|{},{},{}",
         env!("CARGO_PKG_VERSION"),
         layout.width,
         layout.height,
@@ -83,6 +83,7 @@ pub fn key(layout: &Layout, typography: &Typography, page: &PageLayout, dpi: u32
         t.alignment,
         t.hyphenate,
         t.book_styles,
+        t.book_margins,
         g.side,
         g.top,
         g.bottom
@@ -813,6 +814,7 @@ mod tests {
             Typography { alignment: super::super::Alignment::Justify, ..t.clone() },
             Typography { hyphenate: false, ..t.clone() },
             Typography { book_styles: false, ..t.clone() },
+            Typography { book_margins: false, ..t.clone() },
         ] {
             assert_ne!(k, key(&layout, &changed, &p, 300, 7), "{changed:?}");
         }

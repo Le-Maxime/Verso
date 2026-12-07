@@ -473,6 +473,7 @@ impl CreDocument {
             },
             hyphenate: t.hyphenate as c_int,
             book_styles: t.book_styles as c_int,
+            book_margins: t.book_margins as c_int,
         };
         let rc = f(self.raw, &settings);
         if rc == 0 {

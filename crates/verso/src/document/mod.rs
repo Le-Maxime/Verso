@@ -109,6 +109,8 @@ pub struct Typography {
     pub hyphenate: bool,
     /// The book's own CSS (sizes, indents, colours); off uses only Verso's.
     pub book_styles: bool,
+    /// The book's own page margins (on `body`); off leaves only Verso's.
+    pub book_margins: bool,
     /// The old Narrow/Normal/Wide preset, read once to migrate settings into
     /// `PageLayout` and never written again.
     #[serde(rename = "margins", skip_serializing)]
@@ -129,6 +131,7 @@ impl Default for Typography {
             alignment: Alignment::Book,
             hyphenate: true,
             book_styles: true,
+            book_margins: true,
             legacy_margins: None,
         }
     }

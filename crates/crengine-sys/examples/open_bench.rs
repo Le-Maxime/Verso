@@ -67,6 +67,7 @@ fn main() {
             paragraphs: 0,
             hyphenate: 1,
             book_styles: 1,
+            book_margins: 1,
         };
         assert_eq!(verso_cre_typography(doc, &settings), 0);
         let t = Instant::now();

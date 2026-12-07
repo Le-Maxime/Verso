@@ -114,6 +114,8 @@ pub struct TextSheet {
     book_styles: ToggleCell,
     alignment: Segmented,
     paragraphs: Segmented,
+    margins_divider: Rect,
+    book_margins: ToggleCell,
 }
 impl TextSheet {
     pub fn new(t: &Theme, screen: Rect, typography: &Typography) -> Self {
@@ -173,10 +175,11 @@ impl TextSheet {
                 + toggle_h
                 + bottom_pad
         };
+        let margins_h = body_gap + t.hairline + div_gap + toggle_h;
         let format_h = if wide {
-            top_pad + head_h + head_gap + field_h + body_gap + ctl_h + bottom_pad
+            top_pad + head_h + head_gap + field_h + body_gap + ctl_h + margins_h + bottom_pad
         } else {
-            top_pad + head_h + head_gap + ctl_h + body_gap + field_h + body_gap + field_h + bottom_pad
+            top_pad + head_h + head_gap + ctl_h + body_gap + field_h + body_gap + field_h + margins_h + bottom_pad
         };
 
         let panel_text = screen.split_bottom(text_h).0;
@@ -273,6 +276,9 @@ impl TextSheet {
             let para_rect = Rect::new(m, y + caption_h + caption_gap, cw, ctl_h);
             (ws_rect, align_rect, para_rect)
         };
+        let margins_divider = Rect::new(m, paragraphs_rect.bottom() + body_gap, cw, t.hairline);
+        let margins_cell = Rect::new(m, margins_divider.bottom() + div_gap, cw, toggle_h);
+        let book_margins = ToggleCell::new("Book margins", typography.book_margins, margins_cell, t);
 
         let sign = |text: &str| SideLabel { text: text.into(), style: t.heading };
         let number = |tab: usize,
@@ -367,6 +373,8 @@ impl TextSheet {
             book_styles,
             alignment,
             paragraphs,
+            margins_divider,
+            book_margins,
         }
     }
 
@@ -384,6 +392,7 @@ impl TextSheet {
         }
         self.hyphenate.toggle.on = typography.hyphenate;
         self.book_styles.toggle.on = typography.book_styles;
+        self.book_margins.toggle.on = typography.book_margins;
         self.alignment.selected = Alignment::ALL.iter().position(|&a| a == typography.alignment).unwrap_or(0);
         let choice = (typography.paragraphs, typography.spaced_indent && typography.paragraphs == Paragraphs::Spaced);
         self.paragraphs.selected = PARAGRAPHS.iter().position(|&(_, p, indent)| (p, indent) == choice).unwrap_or(0);
@@ -400,6 +409,7 @@ impl TextSheet {
         self.font_press = Press::default();
         self.hyphenate.press = Press::default();
         self.book_styles.press = Press::default();
+        self.book_margins.press = Press::default();
         let cancel = Gesture::Cancel(Point::default());
         for (_, n) in &mut self.numbers {
             n.stepper.on_gesture(&cancel);
@@ -484,6 +494,9 @@ impl TextSheet {
             if let Some(i) = self.paragraphs.on_gesture(g) {
                 (_, t.paragraphs, t.spaced_indent) = PARAGRAPHS[i];
             }
+            if let Some(on) = self.book_margins.on_gesture(g) {
+                t.book_margins = on;
+            }
         }
         (before != *t).then_some(TextEvent::Changed)
     }
@@ -547,6 +560,8 @@ impl TextSheet {
         } else {
             self.alignment.draw(cx);
             self.paragraphs.draw(cx);
+            cx.fill(self.margins_divider, LINE);
+            self.book_margins.draw(cx);
         }
     }
 
@@ -591,6 +606,7 @@ impl TextSheet {
         match label {
             "Hyphenation" => self.hyphenate.cell,
             "Book styles" => self.book_styles.cell,
+            "Book margins" => self.book_margins.cell,
             _ => panic!("unknown toggle {label:?}"),
         }
     }
@@ -1010,8 +1026,13 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
         text.hyphenate.cell,
         text.book_styles.cell,
     ];
-    let mut format_buttons =
-        vec![text.tabs_rects[TAB_FORMAT], text.close_rects[TAB_FORMAT], text.alignment.rect(), text.paragraphs.rect()];
+    let mut format_buttons = vec![
+        text.tabs_rects[TAB_FORMAT],
+        text.close_rects[TAB_FORMAT],
+        text.alignment.rect(),
+        text.paragraphs.rect(),
+        text.book_margins.cell,
+    ];
     for (tab, n) in &text.numbers {
         if *tab == TAB_TEXT {
             text_buttons.push(n.stepper.rect());
@@ -1120,7 +1141,7 @@ mod tests {
         let mut sheet = TextSheet::new(&t, screen, &typography);
 
         assert_eq!(sheet.active_tab(), TAB_TEXT);
-        assert!(sheet.sheets[TAB_FORMAT].rect().h < sheet.sheets[TAB_TEXT].rect().h);
+        assert!(sheet.sheets[TAB_FORMAT].rect().h <= sheet.sheets[TAB_TEXT].rect().h);
 
         // On Text tab, tapping Format's controls never mutates Format settings.
         let ws_more = sheet.stepper_parts("Word spacing").2.center();
@@ -1138,7 +1159,7 @@ mod tests {
             "Format Paragraphs isolated on Text tab"
         );
 
-        // Tap the Format tab; visual_state changes and sheet shrinks.
+        // Tap the Format tab; visual_state changes.
         let before = sheet.visual_state();
         let fmt_tab = sheet.tab_rect(TAB_FORMAT).center();
         assert!(tap(&mut sheet, &mut typography, fmt_tab).is_none());
@@ -1146,7 +1167,7 @@ mod tests {
         assert_ne!(sheet.visual_state(), before);
 
         // On Format tab, tapping Text's controls never mutates Text settings,
-        // and tapping the area exposed above the shorter Format sheet closes it.
+        // and tapping above the Format sheet closes it.
         let text_before = (
             typography.size_pt,
             typography.weight,
@@ -1177,9 +1198,8 @@ mod tests {
         );
         let font_p = sheet.font_rect().center();
         assert!(!matches!(tap(&mut sheet, &mut typography, font_p), Some(TextEvent::Fonts)));
-        let exposed = sheet.tabs_rects[TAB_TEXT].center();
-        assert!(exposed.y < sheet.sheet_rect().y, "Text header sits above the shorter Format sheet");
-        assert!(matches!(tap(&mut sheet, &mut typography, exposed), Some(TextEvent::Close)));
+        let above = Point::new(screen.w / 2, sheet.sheet_rect().y - 10);
+        assert!(matches!(tap(&mut sheet, &mut typography, above), Some(TextEvent::Close)));
 
         // Swipe right on the sheet switches back to Text; swipe outside does not.
         let outside = Point::new(screen.w / 2, 100);
@@ -1205,7 +1225,7 @@ mod tests {
     }
 
     #[test]
-    fn all_ten_controls_edit_typography_and_hold_repeats() {
+    fn all_eleven_controls_edit_typography_and_hold_repeats() {
         let t = Theme::for_dpi(300);
         let screen = Rect::new(0, 0, 1272, 1696);
         let mut typography = Typography::default();
@@ -1274,6 +1294,11 @@ mod tests {
         let para_both = sheet.segmented_rect("Paragraphs").columns(4, 0)[3].center();
         assert!(matches!(tap(&mut sheet, &mut typography, para_both), Some(TextEvent::Changed)));
         assert_eq!((typography.paragraphs, typography.spaced_indent), (Paragraphs::Spaced, true));
+
+        // 11. Book margins toggle.
+        let p = sheet.toggle_rect("Book margins").center();
+        assert!(matches!(tap(&mut sheet, &mut typography, p), Some(TextEvent::Changed)));
+        assert!(!typography.book_margins);
 
         // Close button emits Close.
         let close = sheet.close_rect().center();

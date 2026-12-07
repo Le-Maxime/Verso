@@ -500,6 +500,10 @@ books reopen instantly.
   - **Format tab:** **Word spacing** (50 to 200%), **Alignment** (the book's
     own, *Left* or *Justify*) and **Paragraphs** (the book's own, *Indent*,
     *Spaced* or *Both*). Hold `−` or `+` beside a number to keep changing it.
+  - **Book margins** (on the Format tab, on by default): many books add page
+    margins of their own on top of Verso's. Turn this off to remove them, so
+    that only the margins you set in **Layout** apply. Margins the book puts on
+    individual parts, such as quotations, stay.
 - **Page view**, for PDFs and comics: open it from the Reader Menu. Verso
   remembers it for each book.
   - **View:** *Page* fits the whole page on the screen. *Width* fills the
