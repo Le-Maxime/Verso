@@ -204,9 +204,9 @@ fn preview_fixture(label: &str) -> anyhow::Result<(Store, PathBuf)> {
         })
         .collect();
     for b in &mut books[..48] {
-        image::GrayImage::from_pixel(288, 432, image::Luma([128]))
+        image::GrayImage::from_pixel(288, 432, image::Luma([136]))
             .save(crate::library::covers::in_shard(store.cover_path(&b.id)))?;
-        image::GrayImage::from_pixel(144, 216, image::Luma([50]))
+        image::GrayImage::from_pixel(144, 216, image::Luma([51]))
             .save(crate::library::covers::in_shard(store.small_cover_path(&b.id)))?;
         b.cover = Cover::Ready(b.id.clone());
     }

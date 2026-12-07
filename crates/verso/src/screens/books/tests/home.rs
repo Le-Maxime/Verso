@@ -430,7 +430,7 @@ fn home_hero_cover_falls_back_then_upgrades_when_ready() -> anyhow::Result<()> {
         },
     )?;
     store.rebuild_home_summary(&index)?;
-    image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([100]))
+    image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([102]))
         .save(crate::library::covers::in_shard(store.cover_path(&key)))?;
 
     let t = Theme::for_dpi(300);
@@ -446,17 +446,17 @@ fn home_hero_cover_falls_back_then_upgrades_when_ready() -> anyhow::Result<()> {
     books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     let (cw, ch) = (cover.w as u32, cover.h as u32);
     let cache_key = (key.clone(), cover.w, cover.h, Fit::Hero);
-    assert_eq!(books.thumbnails.images[&cache_key].cover.sample_pixel(cw / 2, ch / 2), 100);
+    assert_eq!(books.thumbnails.images[&cache_key].cover.sample_pixel(cw / 2, ch / 2), 102);
     // Second draw before hero finishes does not duplicate the request.
     books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     assert!(books.thumbnails.take_hero_request().is_none());
 
     // Once the worker writes the hero PNG and notifies, the fallback entry is evicted and replaced.
     std::fs::create_dir_all(store.hero_cover_dir())?;
-    image::GrayImage::from_pixel(cw, ch, image::Luma([220])).save(store.hero_cover_path(&key, cw, ch))?;
+    image::GrayImage::from_pixel(cw, ch, image::Luma([221])).save(store.hero_cover_path(&key, cw, ch))?;
     books.thumbnails.hero_ready(&[(key.clone(), cw, ch)]);
     books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
-    assert_eq!(books.thumbnails.images[&cache_key].cover.sample_pixel(cw / 2, ch / 2), 220);
+    assert_eq!(books.thumbnails.images[&cache_key].cover.sample_pixel(cw / 2, ch / 2), 221);
     assert!(books.thumbnails.take_hero_request().is_none());
 
     drop(books);

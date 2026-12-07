@@ -65,6 +65,15 @@ fn row_cells(x: usize, y: usize) -> [&'static [u8; 256]; 8] {
     std::array::from_fn(|k| &TABLE[(y & 7) * 8 + ((x + k) & 7)])
 }
 
+/// Dithers a whole picture `width` pixels wide in place, keyed to its own
+/// pixel (`x`, `y`) at the top left rather than to the screen: for pictures
+/// dithered once and then copied as they are on every frame (library covers).
+pub fn dither_picture(px: &mut [u8], width: usize, x: usize, y: usize) {
+    for (i, row) in px.chunks_mut(width).enumerate() {
+        dither_row(row, x, y + i);
+    }
+}
+
 /// `dither_row` from `src` into `dst`, flipping the result when `flip`
 /// is `0xff` (a picture pre-flipped for dark mode is dithered first, so the
 /// panel shows the same grays as in light mode).

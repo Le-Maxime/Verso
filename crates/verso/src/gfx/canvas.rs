@@ -705,6 +705,12 @@ impl Canvas {
         self.rows_mut(r, |i, row| dither_row_from(row, src(i), x, y + i, flip), |_, _| {});
     }
 
+    /// `blit_gray_picture` for a picture already dithered to the panel's
+    /// grays (`dither_picture`), copied as it is.
+    pub fn blit_dithered_gray_picture(&mut self, rect: Rect, src: &[u8], stride: usize) {
+        self.blit_gray_inner(rect, src, stride, self.dark);
+    }
+
     fn blit_gray_inner(&mut self, rect: Rect, src: &[u8], stride: usize, invert: bool) {
         let Some(r) = rect.intersect(&self.bounds()) else { return };
         let flip = if invert { 0xff } else { 0 };

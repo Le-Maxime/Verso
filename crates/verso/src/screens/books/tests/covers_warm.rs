@@ -9,7 +9,7 @@ fn covers_use_tile_or_small_thumbnails_and_fall_back_to_the_full_one() -> anyhow
     let mut book = store.library().books[0].clone();
     book.cover = Cover::Ready("k".into());
     std::fs::create_dir_all(store.cover_path("k").parent().unwrap())?;
-    image::GrayImage::from_pixel(288, 432, image::Luma([128]))
+    image::GrayImage::from_pixel(288, 432, image::Luma([136]))
         .save(crate::library::covers::in_shard(store.cover_path("k")))?;
     let t = Theme::for_dpi(300);
     let (mut canvas, mut text, mut icons) = renderers(400, 400);
@@ -27,16 +27,16 @@ fn covers_use_tile_or_small_thumbnails_and_fall_back_to_the_full_one() -> anyhow
         cache.images.get(&("k".to_owned(), rect.w, rect.h, Fit::Cover)).map(|e| e.cover.sample_pixel(50, 50))
     };
     // Until the worker backfills it, a small slot resizes the full thumbnail.
-    assert_eq!(draw(small, &mut cache), Some(128));
-    image::GrayImage::from_pixel(144, 216, image::Luma([40]))
+    assert_eq!(draw(small, &mut cache), Some(136));
+    image::GrayImage::from_pixel(144, 216, image::Luma([34]))
         .save(crate::library::covers::in_shard(store.small_cover_path("k")))?;
-    assert_eq!(draw(small, &mut cache), Some(40));
-    assert_eq!(draw(large, &mut cache), Some(128), "larger slots keep the full thumbnail");
+    assert_eq!(draw(small, &mut cache), Some(34));
+    assert_eq!(draw(large, &mut cache), Some(136), "larger slots keep the full thumbnail");
     // Once the worker has made a thumbnail of the slot's size, it is used as it is.
     assert_eq!(cache.take_new_sizes(), [(200, 300)], "only sizes above the small one get tiles");
-    image::GrayImage::from_pixel(200, 300, image::Luma([90]))
+    image::GrayImage::from_pixel(200, 300, image::Luma([85]))
         .save(crate::library::covers::in_shard(store.tile_cover_path("k", 200, 300)))?;
-    assert_eq!(draw(large, &mut cache), Some(90));
+    assert_eq!(draw(large, &mut cache), Some(85));
     assert!(cache.take_new_sizes().is_empty(), "each size is sent to the worker once");
     // A broken small file shows the title cover and asks for one repair.
     std::fs::write(crate::library::covers::in_shard(store.small_cover_path("k")), b"corrupt")?;
@@ -98,7 +98,7 @@ fn decoded_covers_keep_nearby_pages_within_their_budget() -> anyhow::Result<()> 
     let mut index = store.library();
     std::fs::create_dir_all(store.cover_path("0").parent().unwrap())?;
     for b in &mut index.books {
-        image::GrayImage::from_pixel(288, 432, image::Luma([128]))
+        image::GrayImage::from_pixel(288, 432, image::Luma([136]))
             .save(crate::library::covers::in_shard(store.cover_path(&b.id)))?;
         b.cover = Cover::Ready(b.id.clone());
     }
@@ -294,7 +294,7 @@ fn folder_previews_decode_one_page_per_mode_and_icon_decodes_nothing() -> anyhow
         books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
         hints.iter().filter(|h| h.mode == RefreshMode::Ui).count()
     };
-    // Pixel values tell the small file (50) from the full one (128).
+    // Pixel values tell the small file (51) from the full one (136).
     let decoded = |books: &Books, behind: bool| {
         books
             .thumbnails
@@ -307,7 +307,7 @@ fn folder_previews_decode_one_page_per_mode_and_icon_decodes_nothing() -> anyhow
     assert_eq!(draw(&mut books), 12, "each preview tile is a grayscale area");
     assert_eq!(books.thumbnails.images.len(), 48, "four previews for each of twelve tiles");
     assert!(books.thumbnails.bytes() <= Thumbnails::MAX_BYTES);
-    assert!(decoded(&books, false).iter().all(|&v| v == 50), "mosaic slots decode small files");
+    assert!(decoded(&books, false).iter().all(|&v| v == 51), "mosaic slots decode small files");
     // Drawing again decodes nothing new, even with the files gone.
     let covers = store.covers_dir();
     let moved = root.join("covers-away");
@@ -332,8 +332,8 @@ fn folder_previews_decode_one_page_per_mode_and_icon_decodes_nothing() -> anyhow
     set_mode(&mut books, FolderPreview::Stack);
     assert_eq!(draw(&mut books), 12);
     assert_eq!(books.thumbnails.images.len(), 36);
-    assert_eq!(decoded(&books, false), [128; 12], "front covers decode the full file");
-    assert_eq!(decoded(&books, true), [50; 24], "covers behind decode small files");
+    assert_eq!(decoded(&books, false), [136; 12], "front covers decode the full file");
+    assert_eq!(decoded(&books, true), [51; 24], "covers behind decode small files");
     set_mode(&mut books, FolderPreview::Latest);
     assert_eq!(draw(&mut books), 12);
     assert_eq!(books.thumbnails.images.len(), 12);
@@ -361,7 +361,7 @@ fn failed_home_cover_shows_title_requests_one_repair_and_retries_after_reply() -
     let mut index = store.library();
     std::fs::create_dir_all(store.cover_path("0").parent().unwrap())?;
     for (i, b) in index.books.iter_mut().take(3).enumerate() {
-        image::GrayImage::from_pixel(288, 432, image::Luma([128]))
+        image::GrayImage::from_pixel(288, 432, image::Luma([136]))
             .save(crate::library::covers::in_shard(store.cover_path(&b.id)))?;
         b.cover = Cover::Ready(b.id.clone());
         store.save_book(
@@ -394,7 +394,7 @@ fn failed_home_cover_shows_title_requests_one_repair_and_retries_after_reply() -
     books.thumbnails.failed.insert(("2".into(), "missing".into()));
     draw(&mut books);
     assert!(books.thumbnails.requests.is_empty() && books.thumbnails.failed.len() == 2, "no reload loop");
-    image::GrayImage::from_pixel(288, 432, image::Luma([128]))
+    image::GrayImage::from_pixel(288, 432, image::Luma([136]))
         .save(crate::library::covers::in_shard(store.cover_path("1")))?;
     books.thumbnails.repaired(&["1".into()]);
     draw(&mut books);
