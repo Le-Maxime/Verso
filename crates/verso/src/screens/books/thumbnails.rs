@@ -638,8 +638,14 @@ mod tests {
         let rect = Rect::new(10, 20, w as i32, h as i32);
         strip.blit(&mut canvas, rect);
         let at = |canvas: &Canvas, x: i32, y: i32| canvas.gray_data()[(y * 300 + x) as usize];
-        assert_eq!(at(&canvas, 10, 20), strip.sample_pixel(0, 0));
-        assert_eq!(at(&canvas, rect.right() - 1, rect.bottom() - 1), strip.sample_pixel(w - 1, h - 1));
+        let dithered = |v: u8, x: i32, y: i32| {
+            let mut px = [v];
+            crate::gfx::dither_row(&mut px, x as usize, y as usize);
+            px[0]
+        };
+        assert_eq!(at(&canvas, 10, 20), dithered(strip.sample_pixel(0, 0), 10, 20));
+        let (r, b) = (rect.right() - 1, rect.bottom() - 1);
+        assert_eq!(at(&canvas, r, b), dithered(strip.sample_pixel(w - 1, h - 1), r, b));
         assert_eq!(at(&canvas, 10, 20 + d as i32), 0xee, "below the top strip, left of the right one");
         assert_eq!(at(&canvas, rect.right() - d as i32 - 1, rect.bottom() - 1), 0xee);
 
@@ -668,8 +674,9 @@ mod tests {
         strip.blit(&mut dark_gray, rect);
         let mut out_gray = vec![0u8; 300 * 400];
         dark_gray.copy_gray(dark_gray.bounds(), &mut out_gray, 300, true);
-        assert_eq!(out_gray[20 * 300 + 10], strip.sample_pixel(0, 0));
-        assert_eq!(out_gray[(20 + d as usize) * 300 + rect.right() as usize - 1], strip.sample_pixel(w - 1, d));
+        assert_eq!(out_gray[20 * 300 + 10], dithered(strip.sample_pixel(0, 0), 10, 20));
+        let (r, y) = (rect.right() - 1, 20 + d as i32);
+        assert_eq!(out_gray[(y * 300 + r) as usize], dithered(strip.sample_pixel(w - 1, d), r, y));
         assert_eq!(out_gray[(20 + d as usize) * 300 + 10], 0x00, "hidden strip area stays dark paper");
 
         let mut dark_color = Canvas::with_mode(300, 400, ColorMode::Color32);

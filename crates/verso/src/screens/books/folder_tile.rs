@@ -336,7 +336,7 @@ mod tests {
         std::fs::create_dir_all(store.cover_path("x").parent().unwrap())?;
         let mut b = crate::library::selection_tests::book(0);
         b.cover = Cover::Ready("c0".into());
-        image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([200]))
+        image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([0xcc]))
             .save(crate::library::covers::in_shard(store.cover_path("c0")))?;
         let (t, r) = tile();
         let l = layout(FolderPreview::Stack, 1, r, &t).unwrap();
@@ -357,7 +357,7 @@ mod tests {
         let px = |x: i32, y: i32| canvas.gray_data()[y as usize * 1272 + x as usize];
         assert_eq!(px(l.front.x, l.front.y), INK);
         assert_eq!(px(l.front.x + 1, l.front.y + 1), INK);
-        assert_eq!(px(l.front.x + 5, l.front.y + 5), 200);
+        assert_eq!(px(l.front.x + 5, l.front.y + 5), 0xcc);
         std::fs::remove_dir_all(root)?;
         Ok(())
     }
