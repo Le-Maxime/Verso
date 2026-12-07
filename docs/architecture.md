@@ -140,6 +140,12 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
   (4 bytes/px, when `has_color_panel && bpp == 32`) once at startup, branching
   per draw call rather than per pixel. Monochrome Kindles keep 1 byte/px
   buffers, 8-bit crengine rendering and grayscale cover caches.
+- **Pictures are dithered** on `Gray8` to the panel's 16 grays (ordered 8×8,
+  `gfx/dither.rs`; panel grays stay exact): crengine's `setDitherImages`,
+  gray PDF parts of pages with images, and the canvas `*_picture` blits.
+  Draw new picture paths through those; something drawn every frame (library
+  covers) is dithered once into its cache and copied with
+  `blit_dithered_gray_picture`.
 - Kindle panels cannot rotate in hardware (`canRotate = 0`), so Verso turns
   frames as it copies them, in any of four orientations (`Orientation`, which
   also maps rects and touches both ways). The landscape ones draw on a

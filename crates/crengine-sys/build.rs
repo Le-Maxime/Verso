@@ -787,6 +787,15 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
         "        callback->OnEndDecode(this, false);\n        free(storage);\n    }\n    png_destroy_read_struct(&png_ptr, &info_ptr, NULL);",
         "        free(verso_buf);\n        verso_buf = NULL;\n        callback->OnEndDecode(this, false);\n        }\n    }\n    png_infop ip = info_ptr;\n    png_destroy_read_struct(&png_ptr, ip ? &ip : NULL, NULL);",
     ),
+    // Verso dithers pictures with v * 64 / 17 (gfx/dither.rs), which leaves
+    // the panel's 16 grays exact. crengine's v * 961 / 255 lifts one pixel in
+    // 64 of a flat panel gray a step, dotting e.g. the 0xEE background of an
+    // EPUB image with white.
+    (
+        "crengine/include/lvdrawbuf.h",
+        "lUInt32 t = DIV255(v * ((15U << 6) + 1U));",
+        "lUInt32 t = (lUInt32)v * 64U / 17U;",
+    ),
     // Smooth scaling now keeps the image shrunk by the largest whole factor
     // that leaves it at least as large as the target, averaging each block of
     // pixels as the lines come in, and scales from that. The copy is then less

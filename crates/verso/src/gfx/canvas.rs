@@ -14,6 +14,7 @@
 
 use tiny_skia::{FillRule, Paint, Path, PathBuilder, PixmapMut, Stroke, Transform};
 
+use super::dither::{dither_row, dither_row_from};
 use crate::geom::Rect;
 use crate::platform::Orientation;
 
@@ -691,8 +692,22 @@ impl Canvas {
 
     /// Copies an 8-bit grayscale picture (`stride` bytes per row) onto the
     /// canvas, pre-flipping pixels when `self.dark` is true so copying to the
-    /// panel restores the picture unchanged.
+    /// panel restores the picture unchanged. A gray canvas dithers it to the
+    /// panel's grays.
     pub fn blit_gray_picture(&mut self, rect: Rect, src: &[u8], stride: usize) {
+        let Some(r) = rect.intersect(&self.bounds()) else { return };
+        if matches!(self.pixels, Pixels::Rgba(_)) {
+            return self.blit_gray_inner(rect, src, stride, self.dark);
+        }
+        let flip = if self.dark { 0xff } else { 0 };
+        let src = |i: usize| &src[source_at(rect, r, stride, i)..][..r.w as usize];
+        let (x, y) = (r.x as usize, r.y as usize);
+        self.rows_mut(r, |i, row| dither_row_from(row, src(i), x, y + i, flip), |_, _| {});
+    }
+
+    /// `blit_gray_picture` for a picture already dithered to the panel's
+    /// grays (`dither_picture`), copied as it is.
+    pub fn blit_dithered_gray_picture(&mut self, rect: Rect, src: &[u8], stride: usize) {
         self.blit_gray_inner(rect, src, stride, self.dark);
     }
 
@@ -715,16 +730,21 @@ impl Canvas {
     /// Copies a 24-bit RGB picture (`stride` pixels per row) onto the canvas,
     /// pre-flipping pixels when `self.dark` is true (on `Gray8`, flipping after
     /// `luma` to avoid 1-LSB truncation drift) so copying to the panel restores
-    /// the picture unchanged.
+    /// the picture unchanged. A gray canvas dithers it to the panel's grays.
     pub fn blit_rgb_picture(&mut self, rect: Rect, src: &[u8], stride: usize) {
         let Some(r) = rect.intersect(&self.bounds()) else { return };
         let flip = if self.dark { 0xff } else { 0 };
         let src = |i: usize| &src.as_chunks::<3>().0[source_at(rect, r, stride, i)..][..r.w as usize];
+        let (x, y) = (r.x as usize, r.y as usize);
         self.rows_mut(
             r,
             |i, row| {
                 for (out, px) in row.iter_mut().zip(src(i)) {
-                    *out = luma(px[0], px[1], px[2]) ^ flip;
+                    *out = luma(px[0], px[1], px[2]);
+                }
+                dither_row(row, x, y + i);
+                if flip != 0 {
+                    row.iter_mut().for_each(|v| *v ^= flip);
                 }
             },
             |i, row| {
@@ -739,7 +759,7 @@ impl Canvas {
     /// black (`channels` 1 for gray, 3 for RGB, `stride` pixels per row) and
     /// `alpha` how much of each pixel is the picture. Blended as the panel
     /// shows it, pre-flipped when `self.dark` is true, like the other
-    /// pictures.
+    /// pictures, and dithered on a gray canvas.
     pub fn blend_picture(&mut self, rect: Rect, src: &[u8], channels: usize, alpha: &[u8], stride: usize) {
         let Some(r) = rect.intersect(&self.bounds()) else { return };
         let flip = if self.dark { 0xff } else { 0 };
@@ -753,6 +773,7 @@ impl Canvas {
             let s = source_at(rect, r, stride, i);
             (&src[s * channels..(s + n) * channels], &alpha[s..s + n])
         };
+        let (x, y) = (r.x as usize, r.y as usize);
         self.rows_mut(
             r,
             |i, row| {
@@ -762,7 +783,12 @@ impl Canvas {
                         1 => src[j],
                         _ => luma(src[3 * j], src[3 * j + 1], src[3 * j + 2]),
                     };
-                    *out = over(gray, *out, alpha[j]);
+                    // In the panel's polarity, so the dither sees what it shows.
+                    *out = over(gray, *out, alpha[j]) ^ flip;
+                }
+                dither_row(row, x, y + i);
+                if flip != 0 {
+                    row.iter_mut().for_each(|v| *v ^= flip);
                 }
             },
             |i, row| {

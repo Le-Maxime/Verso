@@ -57,7 +57,7 @@ fn number_badges_follow_the_setting_and_multiselect_and_search_header_expands() 
         b.metadata.series = "Saga".into();
         b.metadata.series_index = format!("{}", k + 1);
         b.cover = Cover::Ready(b.id.clone());
-        image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([200]))
+        image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([0xcc]))
             .save(crate::library::covers::in_shard(store.cover_path(&b.id)))?;
     }
     store.save_library(&index)?;
@@ -85,7 +85,7 @@ fn number_badges_follow_the_setting_and_multiselect_and_search_header_expands() 
     let first_id = books.books[0].id.clone();
     let second_id = books.books[1].id.clone();
     with_cx(&t, screen, |cx| books.start_selection(Target::Book(first_id), cx));
-    assert_eq!(draw_px(&mut books), 200, "number badge hides during multi-select");
+    assert_eq!(draw_px(&mut books), 0xcc, "number badge hides during multi-select");
     // Carrying hides the selection tick and shows the number badge again.
     with_cx(&t, screen, |cx| books.start_move(vec![Target::Book(second_id)], cx));
     assert!(books.carrying());
@@ -107,7 +107,7 @@ fn number_badges_follow_the_setting_and_multiselect_and_search_header_expands() 
         dark: false,
     });
     assert!(forced.is_empty(), "covers don't flash for a badge: {forced:?}");
-    assert_eq!(draw_px(&mut books), 200, "the setting turns number badges off");
+    assert_eq!(draw_px(&mut books), 0xcc, "the setting turns number badges off");
 
     // Search header expands into sort_button's space during multi-select (with and without pager).
     with_cx(&t, screen, |cx| {
@@ -422,7 +422,7 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
     let mut index = store.library();
     for b in index.books.iter_mut().filter(|b| b.path.starts_with("/books/Fiction/Nested")) {
         b.cover = Cover::Ready(b.id.clone());
-        image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([200]))
+        image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([0xcc]))
             .save(crate::library::covers::in_shard(store.cover_path(&b.id)))?;
     }
     store.save_library(&index)?;
@@ -476,7 +476,7 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
     let c0 = books.cover_rect(cells[0].1, &t);
     assert_eq!(px(c0.x, c0.y), INK);
     assert_eq!(px(c0.x + 1, c0.y + 1), INK);
-    assert_eq!(px(c0.x + 5, c0.y + 5), 200);
+    assert_eq!(px(c0.x + 5, c0.y + 5), 0xcc);
     assert_eq!(px(c0.x + 10, c0.bottom() + 2), INK, "in-progress filled portion");
     assert_eq!(px(c0.right() - 10, c0.bottom() + 2), crate::ui::theme::INK3, "in-progress remaining track");
     assert!(books.states.get(&books.books[0].id).is_some_and(|s| !s.finished));
@@ -486,7 +486,7 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
         (cx - size / 2 + 2, cy)
     };
     let (bx, by) = badge(c0);
-    assert_eq!(px(bx, by), 200, "an unfinished cover has no badge");
+    assert_eq!(px(bx, by), 0xcc, "an unfinished cover has no badge");
     // Book 1 (finished): 2 px white gap below cover outline, then 100% solid INK bar.
     let c1 = books.cover_rect(cells[1].1, &t);
     assert_eq!(px(c1.x + 10, c1.bottom()), PAPER, "2 px white gap above finished bar");

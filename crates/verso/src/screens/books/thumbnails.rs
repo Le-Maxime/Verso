@@ -2,7 +2,7 @@
 //! the current one, a background decoder that prepares them, and the visible
 //! strips of Stack covers behind the front one.
 use crate::geom::Rect;
-use crate::gfx::{Canvas, ColorMode};
+use crate::gfx::{Canvas, ColorMode, dither_picture};
 use crate::library::{
     Book, Cover,
     covers::{self, CoverImage},
@@ -50,6 +50,8 @@ impl CoverSpec {
 }
 
 /// Decoded cover pixels (grayscale or RGB) ready to blit onto the canvas.
+/// Gray ones are dithered to the panel's grays once, by `dithered`, so the
+/// library redraws them as plain copies.
 pub(super) enum CachedCover {
     Full(CoverImage),
     /// Only the visible top (`w × d`) and right (`d × (h - d)`) strips of a
@@ -65,6 +67,24 @@ pub(super) enum CachedCover {
 }
 
 impl CachedCover {
+    /// Dithers a gray cover to the panel's grays, keyed to its own top left
+    /// corner: done per frame, the library's cover grid took about 7 ms more
+    /// to draw on a PW6.
+    pub(super) fn dithered(mut self) -> Self {
+        match &mut self {
+            Self::Full(CoverImage::Gray(i)) => {
+                let w = i.width() as usize;
+                dither_picture(i, w, 0, 0);
+            }
+            Self::Behind { top, right, w, d, rgb: false, .. } => {
+                dither_picture(top, *w as usize, 0, 0);
+                dither_picture(right, *d as usize, (*w - *d) as usize, *d as usize);
+            }
+            _ => {}
+        }
+        self
+    }
+
     pub(super) fn bytes(&self) -> usize {
         match self {
             Self::Full(image) => image.bytes(),
@@ -74,6 +94,7 @@ impl CachedCover {
 
     pub(super) fn blit(&self, canvas: &mut Canvas, rect: Rect) {
         match self {
+            Self::Full(CoverImage::Gray(i)) => canvas.blit_dithered_gray_picture(rect, i.as_raw(), i.width() as usize),
             Self::Full(image) => image.blit(canvas, rect),
             Self::Behind { top, right, w, h, d, rgb } => {
                 // Cached per slot size, so the strips match `rect`.
@@ -84,8 +105,8 @@ impl CachedCover {
                     canvas.blit_rgb_picture(top_rect, top, w as usize);
                     canvas.blit_rgb_picture(right_rect, right, d as usize);
                 } else {
-                    canvas.blit_gray_picture(top_rect, top, w as usize);
-                    canvas.blit_gray_picture(right_rect, right, d as usize);
+                    canvas.blit_dithered_gray_picture(top_rect, top, w as usize);
+                    canvas.blit_dithered_gray_picture(right_rect, right, d as usize);
                 }
             }
         }
@@ -479,6 +500,10 @@ impl Thumbnails {
 /// Returns `(cover, exact)` where `exact` is false only when a `Fit::Hero`
 /// load fell back to the upscaled library thumbnail.
 pub(super) fn decode_cover(store: &Store, key: &str, w: i32, h: i32, fit: Fit) -> anyhow::Result<(CachedCover, bool)> {
+    fit_cover(store, key, w, h, fit).map(|(cover, exact)| (cover.dithered(), exact))
+}
+
+fn fit_cover(store: &Store, key: &str, w: i32, h: i32, fit: Fit) -> anyhow::Result<(CachedCover, bool)> {
     let (w, h) = (w.max(1) as u32, h.max(1) as u32);
     if let Fit::Behind(d) = fit {
         return Ok((sample_behind_strip(&covers::load_small(store, key)?, w, h, d.max(1) as u32), true));
@@ -632,7 +657,11 @@ mod tests {
             let (a, b) = (strip.sample_pixel(x, y), whole.get_pixel(x, y)[0]);
             assert!(a.abs_diff(b) <= 2, "({x}, {y}): {a} vs {b}");
         }
-        // Blitting it leaves the part the cover in front hides untouched.
+        // Dithered once, it lands on the panel's grays and blits as it is,
+        // leaving the part the cover in front hides untouched.
+        let strip = strip.dithered();
+        let CachedCover::Behind { top, right, .. } = &strip else { unreachable!() };
+        assert!(top.iter().chain(right).all(|v| v % 17 == 0), "dithered to the panel's grays");
         let mut canvas = Canvas::new(300, 400);
         canvas.fill_rect(canvas.bounds(), 0xee);
         let rect = Rect::new(10, 20, w as i32, h as i32);
@@ -737,10 +766,10 @@ mod tests {
         let (store, root) = fixture("prefetch");
         let (w, h) = (209, 313);
         for id in ["a", "b"] {
-            image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([128]))
+            image::GrayImage::from_pixel(covers::WIDTH, covers::HEIGHT, image::Luma([136]))
                 .save(crate::library::covers::in_shard(store.cover_path(id)))
                 .unwrap();
-            image::GrayImage::from_pixel(covers::SMALL_WIDTH, covers::SMALL_HEIGHT, image::Luma([50]))
+            image::GrayImage::from_pixel(covers::SMALL_WIDTH, covers::SMALL_HEIGHT, image::Luma([51]))
                 .save(crate::library::covers::in_shard(store.small_cover_path(id)))
                 .unwrap();
         }
@@ -753,8 +782,8 @@ mod tests {
         assert!(cache.failed.is_empty() && cache.requests.is_empty());
         // Drawing them reads nothing.
         std::fs::remove_dir_all(store.cover_path("a").parent().unwrap()).unwrap();
-        assert_eq!(cache.load(&store, &book("a"), w, h, Fit::Cover).map(|c| c.sample_pixel(5, 5)), Some(128));
-        assert_eq!(cache.load(&store, &book("b"), w, h, Fit::Behind(24)).map(|c| c.sample_pixel(5, 5)), Some(50));
+        assert_eq!(cache.load(&store, &book("a"), w, h, Fit::Cover).map(|c| c.sample_pixel(5, 5)), Some(136));
+        assert_eq!(cache.load(&store, &book("b"), w, h, Fit::Behind(24)).map(|c| c.sample_pixel(5, 5)), Some(51));
         assert!(cache.failed.is_empty());
         assert!(cache.load(&store, &book("missing"), w, h, Fit::Cover).is_none());
         assert_eq!(cache.requests, ["missing"]);

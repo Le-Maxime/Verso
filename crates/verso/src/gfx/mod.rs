@@ -1,6 +1,7 @@
 //! Drawing: the canvas, text and icons.
 
 mod canvas;
+mod dither;
 mod icons;
 mod text;
 
@@ -11,6 +12,7 @@ pub use canvas::RotateScratch;
 pub use canvas::{BLUE, Canvas, ColorMode, GREEN, ORANGE, PINK, Tint, YELLOW, highlight_gray, luma};
 #[cfg(feature = "desktop")]
 pub use canvas::{save_gray_png, save_rgba_png};
+pub use dither::{dither_picture, dither_row};
 pub use icons::{Icon, IconRenderer};
 pub use text::styled::{SpanStyle, StyledBlock, StyledPagination, StyledParagraph, StyledSpan, StyledWordHit};
 pub use text::{Family, HAlign, TextRenderer, TextStyle, Weight};

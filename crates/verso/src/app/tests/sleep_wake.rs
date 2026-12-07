@@ -41,7 +41,8 @@ fn sleep_pictures_show_their_background_through_see_through_pixels() {
     }
     let info =
         DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
-    // What the panel shows at pixels 0, 1 and 2, over an awake frame of 200.
+    // What the panel shows at pixels 0, 1 and 2, over an awake frame of 200,
+    // before the picture is dithered to the panel's grays.
     for (background, dark, panel) in [
         (SleepBackground::Transparent, false, [200, 150, 100]),
         (SleepBackground::Transparent, true, [55, 77, 100]),
@@ -55,6 +56,8 @@ fn sleep_pictures_show_their_background_through_see_through_pixels() {
         app.draw_sleep_screen();
         let flip = if dark { 0xff } else { 0 };
         let shown: Vec<u8> = app.canvas.gray_data()[..3].iter().map(|&p| p ^ flip).collect();
+        let mut panel = panel;
+        crate::gfx::dither_row(&mut panel, 0, 0);
         assert_eq!(shown, panel, "{background:?} dark {dark}");
     }
 }

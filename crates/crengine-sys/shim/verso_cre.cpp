@@ -1579,6 +1579,10 @@ int verso_cre_go_to_page(VersoCreDoc *doc, int page) {
     GUARD(-1, { return doc->view->goToPage(page, false, true, false) ? 0 : -1; })
 }
 
+// Images on the gray page are dithered to the panel's 16 grays
+// (setDitherImages, crengine's dither_o8x8): rounded instead, the faint noise
+// of scanned pages turns into blotches. Verso's own pictures use the same map
+// (gfx/dither.rs).
 int verso_cre_draw(VersoCreDoc *doc, uint8_t *buf, int width, int height, int stride, int dark) {
     GUARD(-1, {
         doc->view->Resize(width, height);
@@ -1586,6 +1590,7 @@ int verso_cre_draw(VersoCreDoc *doc, uint8_t *buf, int width, int height, int st
         if (stride == width) {
             LVGrayDrawBuf draw(width, height, 8, buf);
             draw.setSmoothScalingImages(true);
+            draw.setDitherImages(true);
             if (dark)
                 draw.setInvertImages(true);
             doc->view->Draw(draw, false);
@@ -1593,6 +1598,7 @@ int verso_cre_draw(VersoCreDoc *doc, uint8_t *buf, int width, int height, int st
             std::vector<uint8_t> tmp((size_t)width * height);
             LVGrayDrawBuf draw(width, height, 8, tmp.data());
             draw.setSmoothScalingImages(true);
+            draw.setDitherImages(true);
             if (dark)
                 draw.setInvertImages(true);
             doc->view->Draw(draw, false);

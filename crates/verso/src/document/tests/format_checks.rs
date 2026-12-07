@@ -160,13 +160,13 @@ pub(super) fn markdown_checks(engine: &CreEngine, layout: &Layout, cache_dir: &s
         }
     }
     // The image's page depends on the installed fonts. Its 32x48 checkerboard
-    // of 180/220 grays renders at 100x150 (15,000 px) at 300 DPI, well above
-    // text smoothing in the 190..=215 band.
+    // of 180/220 grays renders at 100x150 (15,000 px) at 300 DPI, dithered to
+    // the panel grays between 170 and 221; text smoothing rarely lands on them.
     let mut figure = false;
     for p in 0..rich.page_count() {
         rich.go_to_page(p);
         rich.draw(&mut buf, 600, false)?;
-        figure |= buf.iter().filter(|&&v| (190..=215).contains(&v)).count() > 10_000;
+        figure |= buf.iter().filter(|&&v| matches!(v, 170 | 187 | 204 | 221)).count() > 10_000;
     }
     assert!(figure, "rich.md relative checkerboard image must render");
     assert!(rich_notes.get("1").is_some_and(|h| h.contains("First footnote explaining")), "{rich_notes:?}");
