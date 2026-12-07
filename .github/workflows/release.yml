@@ -19,22 +19,16 @@ permissions:
   contents: write
 
 jobs:
-  preflight:
-    name: Preflight checks
+  release:
+    name: Build, package & draft GitHub Release
     runs-on: ubuntu-latest
-    outputs:
-      skip: ${{ steps.check.outputs.skip }}
-      tag: ${{ steps.check.outputs.tag }}
-      version: ${{ steps.verify.outputs.version }}
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check if already published
         id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           if [ "$(gh release view "$TAG" -R "${{ github.repository }}" --json isDraft -q .isDraft 2>/dev/null || true)" = "false" ]; then
             echo "Release $TAG is already published; skipping."
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -66,108 +60,39 @@ jobs:
             exit 1
           fi
 
-  validate:
-    name: Desktop tests, lint & format
-    needs: preflight
-    if: needs.preflight.outputs.skip != 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.preflight.outputs.tag }}
-          fetch-depth: 1
-
-      - name: Setup desktop environment
-        uses: ./.github/actions/setup-desktop
-        with:
-          save-caches: ${{ github.ref_type != 'tag' }}
-
-      - name: Validate
-        run: |
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
-
-  launcher:
-    name: Launcher tests
-    needs: preflight
-    if: needs.preflight.outputs.skip != 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.preflight.outputs.tag }}
-          fetch-depth: 1
-
-      - name: Launcher tests
-        run: scripts/test-launcher.sh
-
-  package:
-    name: Build & package Kindle release
-    needs: preflight
-    if: needs.preflight.outputs.skip != 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.preflight.outputs.tag }}
-          fetch-depth: 1
-
+      # Read-only caches: tag-scoped saves can never be read by master or
+      # future tags, and workflow_dispatch for an old tag shouldn't pollute
+      # master's caches. ci.yml on master keeps the caches warm.
       - name: Setup Kindle environment
+        if: steps.check.outputs.skip != 'true'
         uses: ./.github/actions/setup-kindle
         with:
-          save-caches: ${{ github.ref_type != 'tag' }}
+          save-caches: 'false'
 
       - name: Package release
+        if: steps.check.outputs.skip != 'true'
         run: scripts/package.sh
 
-      - name: Upload package artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-package
-          path: target/package/${{ needs.preflight.outputs.version }}/*
-          retention-days: 1
-
-  draft-release:
-    name: Create draft GitHub Release
-    needs: [preflight, validate, launcher, package]
-    if: needs.preflight.outputs.skip != 'true'
-    runs-on: ubuntu-latest
-    env:
-      TAG: ${{ needs.preflight.outputs.tag }}
-      VERSION: ${{ needs.preflight.outputs.version }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.preflight.outputs.tag }}
-          fetch-depth: 1
-
-      - name: Download package artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: release-package
-          path: release-out
-
       - name: Create or update draft GitHub Release
+        if: steps.check.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.verify.outputs.version }}
         run: |
           # The GitHub page also links the install guide and adds the optional
           # <VERSION>.github.md (thanks to reporters); the notes file itself is
           # shown on the Kindle and fit-checked, so it stays as written.
           NOTES="$RUNNER_TEMP/release-body.md"
+          OUT="target/package/$VERSION"
           { cat "dist/release-notes/$VERSION.txt"; [ ! -s "dist/release-notes/$VERSION.github.md" ] || { echo; cat "dist/release-notes/$VERSION.github.md"; }; printf '\nInstall guide: https://verso-reader.app/install\n'; } > "$NOTES"
           if STATE="$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null)"; then
             if [ "$STATE" != "true" ]; then
               echo "Release $TAG is already published; refusing to overwrite." >&2
               exit 1
             fi
-            gh release upload "$TAG" release-out/* --clobber
+            gh release upload "$TAG" "$OUT"/* --clobber
             gh release edit "$TAG" --title "Verso $VERSION" --notes-file "$NOTES"
           else
-            gh release create "$TAG" release-out/* \
+            gh release create "$TAG" "$OUT"/* \
               --draft \
               --title "Verso $VERSION" \
               --notes-file "$NOTES"

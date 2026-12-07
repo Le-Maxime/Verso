@@ -105,6 +105,9 @@ runs:
       with:
         path: ${{ env.VERSO_NATIVE_CACHE }}
         key: native-kindle-${{ runner.os }}-${{ steps.native-key.outputs.key }}-${{ hashFiles('crates/crengine-sys/build.rs', 'crates/crengine-sys/config/**', 'crates/crengine-sys/shim/**', 'crates/crengine-sys/lunasvg/**', 'crates/hunspell-sys/build.rs', 'crates/hunspell-sys/shim/**', 'crates/mupdf-sys/build.rs', 'crates/mupdf-sys/shim/**', 'crates/fbink-sys/build.rs') }}
+        restore-keys: |
+          native-kindle-${{ runner.os }}-${{ steps.native-key.outputs.key }}-
+          native-kindle-${{ runner.os }}-
 
     - name: Restore native C/C++ libraries
       if: inputs.save-caches != 'true'
@@ -112,6 +115,9 @@ runs:
       with:
         path: ${{ env.VERSO_NATIVE_CACHE }}
         key: native-kindle-${{ runner.os }}-${{ steps.native-key.outputs.key }}-${{ hashFiles('crates/crengine-sys/build.rs', 'crates/crengine-sys/config/**', 'crates/crengine-sys/shim/**', 'crates/crengine-sys/lunasvg/**', 'crates/hunspell-sys/build.rs', 'crates/hunspell-sys/shim/**', 'crates/mupdf-sys/build.rs', 'crates/mupdf-sys/shim/**', 'crates/fbink-sys/build.rs') }}
+        restore-keys: |
+          native-kindle-${{ runner.os }}-${{ steps.native-key.outputs.key }}-
+          native-kindle-${{ runner.os }}-
 
     - name: Cache Cargo
       uses: Swatinem/rust-cache@v2

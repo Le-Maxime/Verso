@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const LINK_ORDER: &[&str] = &[
+    "verso_cre_shim",
     "verso_crengine",
     "verso_lunasvg",
     "verso_plutovg",
@@ -47,10 +48,17 @@ fn main() {
     let shared = env::join_paths(shared.iter().chain([&config.join("jpeg")])).unwrap();
     println!("cargo:include={}", shared.to_str().unwrap());
 
-    let cache_entry = native_cache_entry(&manifest, &tp, arm);
-    if let Some(ref entry) = cache_entry
-        && restore_cached_libs(entry, &out, LINK_ORDER)
-    {
+    // Cache the shim, crengine, and third-party C/C++ libraries separately so
+    // shim edits don't rebuild crengine or harfbuzz/freetype/lunasvg/etc.
+    let shim_cache =
+        native_cache_entry("shim-v1", &manifest, &tp, arm, LIBS, &["build.rs", "config", "shim", "lunasvg"]);
+    let crengine_cache =
+        native_cache_entry("crengine-v3", &manifest, &tp, arm, LIBS, &["build.rs", "config", "lunasvg"]);
+    let deps_cache = native_cache_entry("deps-v2", &manifest, &tp, arm, &LIBS[1..], &["build.rs", "config", "lunasvg"]);
+    let shim_hit = shim_cache.as_ref().is_some_and(|e| restore_cached_libs(e, &out, &LINK_ORDER[..1]));
+    let crengine_hit = crengine_cache.as_ref().is_some_and(|e| restore_cached_libs(e, &out, &LINK_ORDER[1..2]));
+    let deps_hit = deps_cache.as_ref().is_some_and(|e| restore_cached_libs(e, &out, &LINK_ORDER[2..]));
+    if shim_hit && crengine_hit && deps_hit {
         emit_link_directives(&out, arm);
         return;
     }
@@ -61,22 +69,39 @@ fn main() {
     fs::copy(tp.join("libpng/scripts/pnglibconf.h.prebuilt"), gen_inc.join("pnglibconf.h")).unwrap();
 
     let ctx = Ctx { tp: tp.clone(), config: config.clone(), lunasvg: manifest.join("lunasvg"), gen_inc, arm };
+    let cre = (!shim_hit || !crengine_hit).then(|| ctx.patched_crengine());
 
     // Order matters for linking: a library must come before the ones it uses.
-    let mut link_order = Vec::new();
-    ctx.shim_and_crengine(&mut link_order);
-    ctx.lunasvg(&mut link_order);
-    ctx.harfbuzz(&mut link_order);
-    ctx.freetype(&mut link_order);
-    ctx.libpng(&mut link_order);
-    ctx.libjpeg(&mut link_order);
-    ctx.zlib(&mut link_order);
-    ctx.libunibreak(&mut link_order);
-    ctx.utf8proc(&mut link_order);
-    assert_eq!(link_order, LINK_ORDER);
-
-    if let Some(ref entry) = cache_entry {
-        save_cached_libs(entry, &out, LINK_ORDER);
+    if !shim_hit {
+        let mut link_order = Vec::new();
+        ctx.shim(cre.as_deref().unwrap(), &mut link_order);
+        assert_eq!(link_order, &LINK_ORDER[..1]);
+        if let Some(ref entry) = shim_cache {
+            save_cached_libs(entry, &out, &LINK_ORDER[..1]);
+        }
+    }
+    if !crengine_hit {
+        let mut link_order = Vec::new();
+        ctx.crengine(cre.as_deref().unwrap(), &mut link_order);
+        assert_eq!(link_order, &LINK_ORDER[1..2]);
+        if let Some(ref entry) = crengine_cache {
+            save_cached_libs(entry, &out, &LINK_ORDER[1..2]);
+        }
+    }
+    if !deps_hit {
+        let mut link_order = Vec::new();
+        ctx.lunasvg(&mut link_order);
+        ctx.harfbuzz(&mut link_order);
+        ctx.freetype(&mut link_order);
+        ctx.libpng(&mut link_order);
+        ctx.libjpeg(&mut link_order);
+        ctx.zlib(&mut link_order);
+        ctx.libunibreak(&mut link_order);
+        ctx.utf8proc(&mut link_order);
+        assert_eq!(link_order, &LINK_ORDER[2..]);
+        if let Some(ref entry) = deps_cache {
+            save_cached_libs(entry, &out, &LINK_ORDER[2..]);
+        }
     }
 
     emit_link_directives(&out, arm);
@@ -94,14 +119,21 @@ fn emit_link_directives(out: &Path, arm: bool) {
 
 /// Content-addressed cache directory under `VERSO_NATIVE_CACHE` so CI can reuse
 /// the compiled static archives when submodules and build inputs are unchanged.
-fn native_cache_entry(manifest: &Path, tp: &Path, arm: bool) -> Option<PathBuf> {
+fn native_cache_entry(
+    kind: &str,
+    manifest: &Path,
+    tp: &Path,
+    arm: bool,
+    libs: &[&str],
+    trees: &[&str],
+) -> Option<PathBuf> {
     let root = env::var_os("VERSO_NATIVE_CACHE").filter(|v| !v.is_empty())?;
     let target = env::var("TARGET").ok()?;
     let opt = env::var("OPT_LEVEL").ok()?;
     let debug = env::var("DEBUG").ok()?;
 
     let mut h = Fnv128::new();
-    h.field(b"crengine-sys-v2");
+    h.field(kind.as_bytes());
     h.field(target.as_bytes());
     h.field(opt.as_bytes());
     h.field(debug.as_bytes());
@@ -127,7 +159,7 @@ fn native_cache_entry(manifest: &Path, tp: &Path, arm: bool) -> Option<PathBuf> 
     if arm && let Ok(out) = Command::new("zig").arg("version").output() {
         h.field(&out.stdout);
     }
-    for lib in LIBS {
+    for lib in libs {
         let out = Command::new("git").args(["-C", tp.join(lib).to_str()?, "rev-parse", "HEAD"]).output().ok()?;
         if !out.status.success() {
             return None;
@@ -135,10 +167,15 @@ fn native_cache_entry(manifest: &Path, tp: &Path, arm: bool) -> Option<PathBuf> 
         h.field(lib.as_bytes());
         h.field(&out.stdout);
     }
-    for rel in ["build.rs", "config", "shim", "lunasvg"] {
+    for rel in trees {
         hash_tree(&mut h, manifest, &manifest.join(rel))?;
     }
-    Some(PathBuf::from(root).join("crengine-sys").join(format!("{target}-O{opt}-d{debug}-{}", h.finish_hex())))
+    Some(
+        PathBuf::from(root)
+            .join("crengine-sys")
+            .join(kind)
+            .join(format!("{target}-O{opt}-d{debug}-{}", h.finish_hex())),
+    )
 }
 
 fn restore_cached_libs(entry: &Path, out: &Path, libs: &[&str]) -> bool {
@@ -177,8 +214,39 @@ fn save_cached_libs(entry: &Path, out: &Path, libs: &[&str]) {
         }
     }
     let tmp = entry.join(format!(".complete.tmp.{pid}"));
-    if fs::write(&tmp, b"ok\n").is_ok() && fs::rename(&tmp, entry.join(".complete")).is_err() {
-        let _ = fs::remove_file(&tmp);
+    if fs::write(&tmp, b"ok\n").is_ok() {
+        if fs::rename(&tmp, entry.join(".complete")).is_ok() {
+            prune_stale_entries(entry);
+        } else {
+            let _ = fs::remove_file(&tmp);
+        }
+    }
+}
+
+/// Keeps at most one cached entry per `(target, opt, debug)` under `entry`'s
+/// parent so fallback cache restores in CI don't accumulate dead archives.
+fn prune_stale_entries(entry: &Path) {
+    let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
+        return;
+    };
+    let Some(parent) = entry.parent() else {
+        return;
+    };
+    let Some(dash) = name.rfind('-') else {
+        return;
+    };
+    let prefix = &name[..=dash];
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for sibling in entries.flatten() {
+        let sib_name = sibling.file_name();
+        if let Some(s) = sib_name.to_str()
+            && s != name
+            && s.starts_with(prefix)
+        {
+            let _ = fs::remove_dir_all(sibling.path());
+        }
     }
 }
 
@@ -422,14 +490,8 @@ impl Ctx {
         link.push("verso_utf8proc");
     }
 
-    fn shim_and_crengine(&self, link: &mut Vec<&'static str>) {
-        let cre = self.patched_crengine();
+    fn crengine_cpp(&self, cre: &Path) -> cc::Build {
         let mut b = self.cpp();
-        b.file(PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("shim/verso_cre.cpp"));
-        b.file(cre.join("crengine/qimagescale/qimagescale.cpp"));
-        for f in CRENGINE_SOURCES {
-            b.file(cre.join("crengine/src").join(f));
-        }
         b.include(&self.config) // crsetup.h
             .include(cre.join("crengine/include"))
             .include(self.p("freetype/include"))
@@ -448,6 +510,22 @@ impl Ctx {
             .define("XXH_INLINE_ALL", None) // xxhash is header-only this way
             .flag_if_supported("-ftabstop=4")
             .flag_if_supported("-fvisibility-inlines-hidden");
+        b
+    }
+
+    fn shim(&self, cre: &Path, link: &mut Vec<&'static str>) {
+        let mut b = self.crengine_cpp(cre);
+        b.file(PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("shim/verso_cre.cpp"));
+        b.compile("verso_cre_shim");
+        link.push("verso_cre_shim");
+    }
+
+    fn crengine(&self, cre: &Path, link: &mut Vec<&'static str>) {
+        let mut b = self.crengine_cpp(cre);
+        b.file(cre.join("crengine/qimagescale/qimagescale.cpp"));
+        for f in CRENGINE_SOURCES {
+            b.file(cre.join("crengine/src").join(f));
+        }
         b.compile("verso_crengine");
         link.push("verso_crengine");
     }

@@ -16,7 +16,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const LIBS: &[&str] = &["verso_mupdf", "verso_mupdf_jbig2", "verso_mupdf_openjpeg", "verso_mupdf_webp"];
+const LIBS: &[&str] =
+    &["verso_mupdf_shim", "verso_mupdf", "verso_mupdf_jbig2", "verso_mupdf_openjpeg", "verso_mupdf_webp"];
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
@@ -52,10 +53,13 @@ fn main() {
 
     // -Os: on the PW6, pages drew as fast as at -O3 (the hot loops are mostly
     // in crengine-sys's zlib and FreeType) and the binary is 218 KB smaller.
-    let cache_entry = native_cache_entry(&manifest, &mu, &webp, &shared, arm);
-    if let Some(ref entry) = cache_entry
-        && restore_cached_libs(entry, &out)
-    {
+    // Cache the shim separately from MuPDF and its codecs so shim edits don't
+    // rebuild the whole library.
+    let shim_cache = native_cache_entry("shim-v1", &manifest, &mu, &webp, &shared, arm, &["build.rs", "shim"]);
+    let mupdf_cache = native_cache_entry("mupdf-v2", &manifest, &mu, &webp, &shared, arm, &["build.rs"]);
+    let shim_hit = shim_cache.as_ref().is_some_and(|e| restore_cached_libs(e, &out, &LIBS[..1]));
+    let mupdf_hit = mupdf_cache.as_ref().is_some_and(|e| restore_cached_libs(e, &out, &LIBS[1..]));
+    if shim_hit && mupdf_hit {
         emit_link_directives(&out);
         return;
     }
@@ -71,65 +75,79 @@ fn main() {
         }
     };
 
-    // MuPDF and the shim.
-    let mut b = cc::Build::new();
-    c(&mut b);
-    config(&mut b);
-    b.include(manifest.join("shim")).include(mu.join("include")).include(mu.join("thirdparty/jbig2dec"));
-    b.include(mu.join("thirdparty/openjpeg/src/lib/openjp2")).include(webp.join("src"));
-    for dir in &shared {
-        b.include(dir);
-    }
-    b.file(manifest.join("shim/verso_mupdf.c"));
-    let fixed = apply_fixes(&mu, &out.join("mupdf-fixes"));
-    for (original, _) in &fixed {
-        // The copy's own #include "x-imp.h" still finds the original's neighbours.
-        b.flag(format!("-iquote{}", original.parent().unwrap().display()));
-    }
-    for dir in ["source/fitz", "source/pdf", "source/cbz"] {
-        for file in sources(&mu.join(dir), "c") {
-            // muimg.c is the single-image document handler (FZ_ENABLE_IMG, off).
-            if file.ends_with("muimg.c") {
-                continue;
-            }
-            b.file(fixed.iter().find(|(o, _)| *o == file).map_or(&file, |(_, copy)| copy));
+    let mupdf_build = || {
+        let mut b = cc::Build::new();
+        c(&mut b);
+        config(&mut b);
+        b.include(manifest.join("shim")).include(mu.join("include")).include(mu.join("thirdparty/jbig2dec"));
+        b.include(mu.join("thirdparty/openjpeg/src/lib/openjp2")).include(webp.join("src"));
+        for dir in &shared {
+            b.include(dir);
+        }
+        b
+    };
+
+    if !shim_hit {
+        let mut b = mupdf_build();
+        b.file(manifest.join("shim/verso_mupdf.c"));
+        b.compile("verso_mupdf_shim");
+        if let Some(ref entry) = shim_cache {
+            save_cached_libs(entry, &out, &LIBS[..1]);
         }
     }
-    // The base 14 fonts, as C arrays checked into MuPDF's repository.
-    b.files(sources(&mu.join("generated/resources/fonts/urw"), "c"));
-    b.compile("verso_mupdf");
 
-    // jbig2dec and openjpeg, with the settings MuPDF's Makelists uses.
-    let mut t = cc::Build::new();
-    c(&mut t);
-    config(&mut t);
-    let jbig2 = mu.join("thirdparty/jbig2dec");
-    t.files(JBIG2DEC.iter().map(|f| jbig2.join(f)))
-        .include(mu.join("include"))
-        .include(&jbig2)
-        .define("HAVE_STDINT_H", None)
-        .define("JBIG_EXTERNAL_MEMENTO_H", "\"mupdf/memento.h\"");
-    t.compile("verso_mupdf_jbig2");
+    if !mupdf_hit {
+        let mut b = mupdf_build();
+        let fixed = apply_fixes(&mu, &out.join("mupdf-fixes"));
+        for (original, _) in &fixed {
+            // The copy's own #include "x-imp.h" still finds the original's neighbours.
+            b.flag(format!("-iquote{}", original.parent().unwrap().display()));
+        }
+        for dir in ["source/fitz", "source/pdf", "source/cbz"] {
+            for file in sources(&mu.join(dir), "c") {
+                // muimg.c is the single-image document handler (FZ_ENABLE_IMG, off).
+                if file.ends_with("muimg.c") {
+                    continue;
+                }
+                b.file(fixed.iter().find(|(o, _)| *o == file).map_or(&file, |(_, copy)| copy));
+            }
+        }
+        // The base 14 fonts, as C arrays checked into MuPDF's repository.
+        b.files(sources(&mu.join("generated/resources/fonts/urw"), "c"));
+        b.compile("verso_mupdf");
 
-    let mut o = cc::Build::new();
-    c(&mut o);
-    config(&mut o);
-    let opj = mu.join("thirdparty/openjpeg/src/lib/openjp2");
-    // No opj_malloc.c: MuPDF's load-jpx.c provides the allocator.
-    o.files(OPENJPEG.iter().map(|f| opj.join(f))).include(&opj).define("MUTEX_pthread", "0");
-    o.compile("verso_mupdf_openjpeg");
+        // jbig2dec and openjpeg, with the settings MuPDF's Makelists uses.
+        let mut t = cc::Build::new();
+        c(&mut t);
+        config(&mut t);
+        let jbig2 = mu.join("thirdparty/jbig2dec");
+        t.files(JBIG2DEC.iter().map(|f| jbig2.join(f)))
+            .include(mu.join("include"))
+            .include(&jbig2)
+            .define("HAVE_STDINT_H", None)
+            .define("JBIG_EXTERNAL_MEMENTO_H", "\"mupdf/memento.h\"");
+        t.compile("verso_mupdf_jbig2");
 
-    // libwebp's decoder, at -O2: unlike MuPDF's own code it is a hot loop.
-    // WEBP_USE_THREAD only makes its one-time DSP setup thread-safe (decoding
-    // stays on the calling thread); NEON comes from -mcpu=cortex-a9.
-    let mut w = cc::Build::new();
-    c(&mut w);
-    w.opt_level(2).include(&webp).define("WEBP_USE_THREAD", None);
-    w.files(WEBP.iter().map(|f| webp.join("src").join(f)));
-    w.compile("verso_mupdf_webp");
+        let mut o = cc::Build::new();
+        c(&mut o);
+        config(&mut o);
+        let opj = mu.join("thirdparty/openjpeg/src/lib/openjp2");
+        // No opj_malloc.c: MuPDF's load-jpx.c provides the allocator.
+        o.files(OPENJPEG.iter().map(|f| opj.join(f))).include(&opj).define("MUTEX_pthread", "0");
+        o.compile("verso_mupdf_openjpeg");
 
-    if let Some(ref entry) = cache_entry {
-        save_cached_libs(entry, &out);
+        // libwebp's decoder, at -O2: unlike MuPDF's own code it is a hot loop.
+        // WEBP_USE_THREAD only makes its one-time DSP setup thread-safe (decoding
+        // stays on the calling thread); NEON comes from -mcpu=cortex-a9.
+        let mut w = cc::Build::new();
+        c(&mut w);
+        w.opt_level(2).include(&webp).define("WEBP_USE_THREAD", None);
+        w.files(WEBP.iter().map(|f| webp.join("src").join(f)));
+        w.compile("verso_mupdf_webp");
+
+        if let Some(ref entry) = mupdf_cache {
+            save_cached_libs(entry, &out, &LIBS[1..]);
+        }
     }
     emit_link_directives(&out);
 }
@@ -330,14 +348,22 @@ const OPENJPEG: &[&str] = &[
 /// Content-addressed cache directory under VERSO_NATIVE_CACHE so CI can reuse
 /// the compiled archives when the submodules and build inputs are unchanged
 /// (as in crengine-sys).
-fn native_cache_entry(manifest: &Path, mu: &Path, webp: &Path, shared: &[PathBuf], arm: bool) -> Option<PathBuf> {
+fn native_cache_entry(
+    kind: &str,
+    manifest: &Path,
+    mu: &Path,
+    webp: &Path,
+    shared: &[PathBuf],
+    arm: bool,
+    trees: &[&str],
+) -> Option<PathBuf> {
     let root = env::var_os("VERSO_NATIVE_CACHE").filter(|v| !v.is_empty())?;
     let target = env::var("TARGET").ok()?;
     let opt = env::var("OPT_LEVEL").ok()?;
     let debug = env::var("DEBUG").ok()?;
 
     let mut h = Fnv128::new();
-    h.field(b"mupdf-sys-v1");
+    h.field(kind.as_bytes());
     h.field(target.as_bytes());
     h.field(opt.as_bytes());
     h.field(debug.as_bytes());
@@ -374,17 +400,17 @@ fn native_cache_entry(manifest: &Path, mu: &Path, webp: &Path, shared: &[PathBuf
             hash_tree(&mut h, dir, dir)?;
         }
     }
-    for rel in ["build.rs", "shim"] {
+    for rel in trees {
         hash_tree(&mut h, manifest, &manifest.join(rel))?;
     }
-    Some(PathBuf::from(root).join("mupdf-sys").join(format!("{target}-O{opt}-d{debug}-{}", h.finish_hex())))
+    Some(PathBuf::from(root).join("mupdf-sys").join(kind).join(format!("{target}-O{opt}-d{debug}-{}", h.finish_hex())))
 }
 
-fn restore_cached_libs(entry: &Path, out: &Path) -> bool {
-    if !entry.join(".complete").is_file() || LIBS.iter().any(|lib| !entry.join(format!("lib{lib}.a")).is_file()) {
+fn restore_cached_libs(entry: &Path, out: &Path, libs: &[&str]) -> bool {
+    if !entry.join(".complete").is_file() || libs.iter().any(|lib| !entry.join(format!("lib{lib}.a")).is_file()) {
         return false;
     }
-    LIBS.iter().all(|lib| {
+    libs.iter().all(|lib| {
         let name = format!("lib{lib}.a");
         let (src, dst) = (entry.join(&name), out.join(&name));
         let _ = fs::remove_file(&dst);
@@ -392,12 +418,12 @@ fn restore_cached_libs(entry: &Path, out: &Path) -> bool {
     })
 }
 
-fn save_cached_libs(entry: &Path, out: &Path) {
+fn save_cached_libs(entry: &Path, out: &Path, libs: &[&str]) {
     if fs::create_dir_all(entry).is_err() {
         return;
     }
     let pid = std::process::id();
-    for lib in LIBS {
+    for lib in libs {
         let name = format!("lib{lib}.a");
         let tmp = entry.join(format!("{name}.tmp.{pid}"));
         if fs::copy(out.join(&name), &tmp).is_err() || fs::rename(&tmp, entry.join(&name)).is_err() {
@@ -406,8 +432,39 @@ fn save_cached_libs(entry: &Path, out: &Path) {
         }
     }
     let tmp = entry.join(format!(".complete.tmp.{pid}"));
-    if fs::write(&tmp, b"ok\n").is_ok() && fs::rename(&tmp, entry.join(".complete")).is_err() {
-        let _ = fs::remove_file(&tmp);
+    if fs::write(&tmp, b"ok\n").is_ok() {
+        if fs::rename(&tmp, entry.join(".complete")).is_ok() {
+            prune_stale_entries(entry);
+        } else {
+            let _ = fs::remove_file(&tmp);
+        }
+    }
+}
+
+/// Keeps at most one cached entry per `(target, opt, debug)` under `entry`'s
+/// parent so fallback cache restores in CI don't accumulate dead archives.
+fn prune_stale_entries(entry: &Path) {
+    let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
+        return;
+    };
+    let Some(parent) = entry.parent() else {
+        return;
+    };
+    let Some(dash) = name.rfind('-') else {
+        return;
+    };
+    let prefix = &name[..=dash];
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for sibling in entries.flatten() {
+        let sib_name = sibling.file_name();
+        if let Some(s) = sib_name.to_str()
+            && s != name
+            && s.starts_with(prefix)
+        {
+            let _ = fs::remove_dir_all(sibling.path());
+        }
     }
 }
 

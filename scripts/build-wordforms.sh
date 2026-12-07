@@ -44,8 +44,11 @@ if [ "$CHECK_ONLY" = 0 ] && [ "$FORCE" = 0 ] && [ -f "$PACK" ] && [ "$(cat "$OUT
     exit 0
 fi
 
-# The host build, never cross-compiled: the pack is plain data.
-cargo build --release --quiet -p verso-wordforms --bin vwf-build
+# The host build, never cross-compiled: the pack is plain data. Skip LTO and
+# single-unit codegen since this tool is never shipped, while keeping -O3 so
+# parsing OpenCorpora stays fast (~6s instead of ~18s unoptimized).
+cargo build --release --quiet -p verso-wordforms --bin vwf-build \
+    --config 'profile.release.lto=false' --config 'profile.release.codegen-units=16'
 BUILDER=target/release/vwf-build
 
 if [ "$CHECK_ONLY" = 1 ]; then

@@ -139,8 +139,39 @@ fn save_cached_lib(entry: &Path, out: &Path, lib: &str) {
         return;
     }
     let tmp = entry.join(format!(".complete.tmp.{pid}"));
-    if fs::write(&tmp, b"ok\n").is_ok() && fs::rename(&tmp, entry.join(".complete")).is_err() {
-        let _ = fs::remove_file(&tmp);
+    if fs::write(&tmp, b"ok\n").is_ok() {
+        if fs::rename(&tmp, entry.join(".complete")).is_ok() {
+            prune_stale_entries(entry);
+        } else {
+            let _ = fs::remove_file(&tmp);
+        }
+    }
+}
+
+/// Keeps at most one cached entry per `(target, opt, debug)` under `entry`'s
+/// parent so fallback cache restores in CI don't accumulate dead archives.
+fn prune_stale_entries(entry: &Path) {
+    let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
+        return;
+    };
+    let Some(parent) = entry.parent() else {
+        return;
+    };
+    let Some(dash) = name.rfind('-') else {
+        return;
+    };
+    let prefix = &name[..=dash];
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for sibling in entries.flatten() {
+        let sib_name = sibling.file_name();
+        if let Some(s) = sib_name.to_str()
+            && s != name
+            && s.starts_with(prefix)
+        {
+            let _ = fs::remove_dir_all(sibling.path());
+        }
     }
 }
 
