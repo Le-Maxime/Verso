@@ -41,8 +41,8 @@ pub use paint::{
     ImageRequest, LinkRequest, LocateRequest, OpeningRequest, Page, Paint, Resolved, SearchRequest, SelectionRequest,
     SharedFonts,
 };
+use placement::{Painted, resolve_pdf, restyle, same_checks};
 pub(in crate::document) use placement::{holds, place};
-use placement::{resolve_pdf, restyle, same_checks};
 use pool::{PixelPool, pixel_bytes};
 pub(in crate::document) use render::image_reply;
 use render::{Book, render};
@@ -328,7 +328,7 @@ impl Worker {
                 // The records the last full check accepted, painted on pages
                 // as `annotation_revision`. A relayout keeps them: crengine's
                 // kept ranges are DOM positions, valid in any layout.
-                let mut annotations: Vec<Annotation> = vec![];
+                let mut annotations = Painted::default();
                 let mut annotation_revision = 0;
                 let mut checked_fingerprint = String::new();
                 // (request, last reply, started, hits so far)
@@ -429,7 +429,7 @@ impl Worker {
                                             }
                                             task.found.sort_by_key(|e| ranks[e.index]);
                                             annotation_revision = task.revision;
-                                            annotations = task.records;
+                                            annotations = Painted::new(task.records);
                                             checked_fingerprint = task.fingerprint;
                                         }
                                         log::info!(
@@ -519,7 +519,7 @@ impl Worker {
                         if !matches!(command, Command::Layout { .. }) {
                             // The book closes: its partial layout was never saved.
                             partial = None;
-                            annotations.clear();
+                            annotations = Painted::default();
                             annotation_revision = 0;
                             checked_fingerprint.clear();
                         }
@@ -536,7 +536,7 @@ impl Worker {
                                     let (entries, openings) = resolve_pdf(d, &mut records, &fingerprint, preview);
                                     if !preview {
                                         annotation_revision = revision;
-                                        annotations = records;
+                                        annotations = Painted::new(records);
                                         checked_fingerprint = fingerprint;
                                     }
                                     send(Reply::Resolved {
@@ -551,13 +551,13 @@ impl Worker {
                                     && let Some(d) = doc.as_mut().and_then(Book::cre)
                                 {
                                     let reuse =
-                                        !preview && fingerprint == checked_fingerprint && same_checks(&records, &annotations);
+                                        !preview && fingerprint == checked_fingerprint && same_checks(&records, annotations.records());
                                     if !preview && !reuse {
                                         // Until it finishes, the engine holds none of the
                                         // checked records: pages paint none, and a
                                         // resolution dropped half-way can't be reused.
                                         d.annotation_clear();
-                                        annotations.clear();
+                                        annotations = Painted::default();
                                         annotation_revision = 0;
                                         checked_fingerprint.clear();
                                     }

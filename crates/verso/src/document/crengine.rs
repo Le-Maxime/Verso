@@ -543,7 +543,7 @@ fn read_string(f: impl Fn(*mut c_char, c_int) -> c_int) -> Result<String> {
 
 impl Document for CreDocument {
     fn select(&mut self, page: usize, query: &SelectionQuery) -> Result<Option<Selection>> {
-        use crate::geom::{Point, Rect};
+        use crate::geom::Point;
         let (mode, point, range) = match query {
             SelectionQuery::Word(p) => (0, *p, None),
             SelectionQuery::Extend { anchor, focus } => (1, *focus, Some(anchor)),
@@ -570,13 +570,7 @@ impl Document for CreDocument {
         }
         let string =
             |field| read_string(|buf, len| unsafe { sys::verso_cre_selection_text(self.raw, field, buf, len) });
-        let n = unsafe { sys::verso_cre_selection_rects(self.raw, std::ptr::null_mut(), 0) };
-        anyhow::ensure!((0..=10000).contains(&n), "invalid selection rectangles");
-        let mut rects = vec![sys::VersoCreRect::default(); n as usize];
-        anyhow::ensure!(
-            unsafe { sys::verso_cre_selection_rects(self.raw, rects.as_mut_ptr(), n) } == n,
-            "selection rectangles changed"
-        );
+        let rects = self.selection_rects()?;
         Ok(Some(Selection {
             range: TextRange {
                 start: Position(string(sys::VERSO_CRE_SELECTION_START)?),
@@ -595,7 +589,7 @@ impl Document for CreDocument {
                 sys::verso_cre_selection_text(self.raw, sys::VERSO_CRE_SELECTION_VISIBLE, std::ptr::null_mut(), 0)
             } & 2
                 != 0,
-            rects: rects.into_iter().map(|r| Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top)).collect(),
+            rects,
         }))
     }
 
@@ -1100,8 +1094,9 @@ impl CreDocument {
     }
 
     /// The text line under each rectangle of the last geometry selection
-    /// (`SelectionQuery::Geometry`), in the same order; None where crengine
-    /// has no line for it. Empty after other selections.
+    /// (`SelectionQuery::Geometry`) or annotation geometry, in the same
+    /// order; None where crengine has no line for it. Empty after other
+    /// selections.
     pub fn selection_lines(&mut self) -> Vec<Option<super::TextLine>> {
         let n = unsafe { sys::verso_cre_selection_lines(self.raw, std::ptr::null_mut(), 0) };
         if !(1..=10000).contains(&n) {
@@ -1123,16 +1118,56 @@ impl CreDocument {
             .collect()
     }
 
-    pub fn annotation_page(&mut self, page: usize) -> Vec<usize> {
-        let n = unsafe { sys::verso_cre_annotation_page(self.raw, page as c_int, std::ptr::null_mut(), 0) };
+    /// The painted annotations on `page`, as (id, kept index) pairs: the id
+    /// given to [`Self::annotation_keep`], and the index
+    /// [`Self::annotation_geometry`] takes.
+    pub fn annotation_page(&mut self, page: usize) -> Vec<(usize, usize)> {
+        let n = unsafe {
+            sys::verso_cre_annotation_page(self.raw, page as c_int, std::ptr::null_mut(), std::ptr::null_mut(), 0)
+        };
         if n <= 0 {
             return vec![];
         }
-        let mut ids = vec![0; n as usize];
-        unsafe {
-            sys::verso_cre_annotation_page(self.raw, page as c_int, ids.as_mut_ptr(), n);
+        let (mut ids, mut kept) = (vec![0; n as usize], vec![0; n as usize]);
+        let n =
+            unsafe { sys::verso_cre_annotation_page(self.raw, page as c_int, ids.as_mut_ptr(), kept.as_mut_ptr(), n) };
+        ids.into_iter().zip(kept).take(n.max(0) as usize).map(|(id, k)| (id as usize, k as usize)).collect()
+    }
+
+    /// The screen rectangles of kept annotation `kept` (from
+    /// [`Self::annotation_page`]) on `page`, the page shown, and with
+    /// `lined` their text lines: what a [`SelectionQuery::Geometry`] select
+    /// of its range gives, without re-reading the range or its text. None
+    /// when it can't be drawn there.
+    pub fn annotation_geometry(
+        &mut self,
+        page: usize,
+        kept: usize,
+        lined: bool,
+    ) -> Option<(Vec<crate::geom::Rect>, Vec<Option<super::TextLine>>)> {
+        let rc = unsafe {
+            sys::verso_cre_annotation_geometry(self.raw, c_int::try_from(page).ok()?, c_int::try_from(kept).ok()?)
+        };
+        if rc < 0 {
+            return None;
         }
-        ids.into_iter().map(|i| i as usize).collect()
+        let rects = self.selection_rects().ok()?;
+        Some((rects, if lined { self.selection_lines() } else { Vec::new() }))
+    }
+
+    /// The screen rectangles of the last select or annotation geometry.
+    fn selection_rects(&self) -> Result<Vec<crate::geom::Rect>> {
+        let n = unsafe { sys::verso_cre_selection_rects(self.raw, std::ptr::null_mut(), 0) };
+        anyhow::ensure!((0..=10000).contains(&n), "invalid selection rectangles");
+        let mut rects = vec![sys::VersoCreRect::default(); n as usize];
+        anyhow::ensure!(
+            unsafe { sys::verso_cre_selection_rects(self.raw, rects.as_mut_ptr(), n) } == n,
+            "selection rectangles changed"
+        );
+        Ok(rects
+            .into_iter()
+            .map(|r| crate::geom::Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top))
+            .collect())
     }
 }
 

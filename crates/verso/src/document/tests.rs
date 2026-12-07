@@ -354,6 +354,11 @@ fn chapter(n: usize, paragraphs: usize) -> String {
     html
 }
 
+/// The ids of the annotations painted on `page`.
+fn marked(doc: &mut CreDocument, page: usize) -> Vec<usize> {
+    doc.annotation_page(page).into_iter().map(|(id, _)| id).collect()
+}
+
 fn search_all(doc: &mut CreDocument, query: &str, budget: std::time::Duration) -> (Vec<SearchHit>, usize) {
     doc.search_start(query).unwrap();
     let (mut hits, mut steps) = (Vec::new(), 0);

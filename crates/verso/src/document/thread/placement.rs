@@ -1,6 +1,6 @@
 //! Checking saved annotations in the open book: `holds`, `place` (a
 //! bookmark's opening words), `resolve_pdf`, and reusing a check
-//! (`same_checks`, `restyle`).
+//! (`same_checks`, `restyle`), and the records pages paint (`Painted`).
 use super::*;
 
 /// Whether checking `a` would give what checking `b` gave: the same records
@@ -11,12 +11,41 @@ pub(super) fn same_checks(a: &[Annotation], b: &[Annotation]) -> bool {
             a.kind == b.kind && a.range == b.range && a.quotation == b.quotation && a.fingerprint == b.fingerprint
         })
 }
+/// The records pages paint (the last full check's), with each record's
+/// number among the highlights (`Page::annotations`), counted once per check
+/// rather than per painted highlight.
+#[derive(Default)]
+pub(super) struct Painted {
+    records: Vec<Annotation>,
+    ordinals: Vec<usize>,
+}
+impl Painted {
+    pub(super) fn new(records: Vec<Annotation>) -> Self {
+        let ordinals = records
+            .iter()
+            .scan(0, |highlights, a| {
+                let ordinal = *highlights;
+                *highlights += usize::from(a.kind == Kind::Highlight);
+                Some(ordinal)
+            })
+            .collect();
+        Self { records, ordinals }
+    }
+    pub(super) fn records(&self) -> &[Annotation] {
+        &self.records
+    }
+    /// Record `index` when it's a highlight, with its number among them.
+    pub(super) fn highlight(&self, index: usize) -> Option<(&Annotation, usize)> {
+        let a = self.records.get(index).filter(|a| a.kind == Kind::Highlight)?;
+        Some((a, self.ordinals[index]))
+    }
+}
 /// A reused check (`same_checks`) keeps the records the engine holds, and
 /// with them the pages painted under `painted`, unless a style or colour
 /// changed: then pages paint the new records under `revision`.
-pub(super) fn restyle(records: &[Annotation], revision: u64, annotations: &mut Vec<Annotation>, painted: &mut u64) {
-    if records.iter().zip(annotations.iter()).any(|(a, b)| (a.style, a.color) != (b.style, b.color)) {
-        *annotations = records.to_vec();
+pub(super) fn restyle(records: &[Annotation], revision: u64, annotations: &mut Painted, painted: &mut u64) {
+    if records.iter().zip(annotations.records()).any(|(a, b)| (a.style, a.color) != (b.style, b.color)) {
+        *annotations = Painted::new(records.to_vec());
         *painted = revision;
     }
 }

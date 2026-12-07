@@ -69,6 +69,11 @@ struct VersoCreDoc {
     ldomXPointer page_bm;
     int page_bm_page = -1;
     lUInt32 page_bm_hash = 0, page_bm_partial = 0;
+    // The document range of the last page asked for, kept like page_bm (see
+    // page_range): drawing a page asks for it once per highlight.
+    LVRef<ldomXRange> range;
+    int range_page = -1;
+    lUInt32 range_hash = 0, range_partial = 0;
 };
 
 // Literal matching that ignores case, Unicode encoding/compatibility forms,
@@ -112,12 +117,14 @@ static int copy_utf8(const lString32 &value, char *buf, int len) {
     return copy_lstring8(UnicodeToUtf8(value), buf, len);
 }
 
-// Forgets the page bookmark go_to_page kept: the layout changed or is about
-// to. Called wherever the shim lays out; page_bookmark's layout key catches
-// layouts crengine does on its own.
-static void forget_page_bookmark(VersoCreDoc *doc) {
+// Forgets the page bookmark go_to_page kept and the page range page_range
+// kept: the layout changed or is about to. Called wherever the shim lays
+// out; their layout keys catch layouts crengine does on its own.
+static void forget_page(VersoCreDoc *doc) {
     doc->page_bm = ldomXPointer();
     doc->page_bm_page = -1;
+    doc->range = LVRef<ldomXRange>();
+    doc->range_page = -1;
 }
 
 // The layout a page bookmark belongs to: crengine's rendering hash (settings,
@@ -137,7 +144,7 @@ static void keep_page_bookmark(VersoCreDoc *doc, int page, const ldomXPointer &b
 // maps the page top back to the DOM, which costs a hit test per page turn.
 static ldomXPointer page_bookmark(VersoCreDoc *doc) {
     LVDocView *v = doc->view;
-    if (!v->IsRendered()) forget_page_bookmark(doc); // getCurPage lays out first
+    if (!v->IsRendered()) forget_page(doc); // getCurPage lays out first
     int page = v->getCurPage(true);
     lUInt32 hash, partial;
     layout_key(v, hash, partial);
@@ -149,17 +156,37 @@ static ldomXPointer page_bookmark(VersoCreDoc *doc) {
     return bm;
 }
 
+// getPageDocumentRange(page) (-1: the page shown), kept for the last page
+// asked while its layout stays. The range is shared: callers only read it.
+static LVRef<ldomXRange> page_range(VersoCreDoc *doc, int page) {
+    LVDocView *v = doc->view;
+    if (!v->IsRendered()) {
+        forget_page(doc);
+        v->checkRender(); // as getPageDocumentRange would, before the key is read
+    }
+    if (page < 0) page = v->getCurPage(true);
+    lUInt32 hash, partial;
+    layout_key(v, hash, partial);
+    if (page == doc->range_page && hash == doc->range_hash && partial == doc->range_partial)
+        return doc->range;
+    doc->range = v->getPageDocumentRange(page);
+    doc->range_page = page;
+    doc->range_hash = hash;
+    doc->range_partial = partial;
+    return doc->range;
+}
+
 // Lays out only when something asked for it (a new size, new settings).
 // Render() would lay out on every call: LVDocView::Render never checks
 // m_is_rendered.
 static void check_render(VersoCreDoc *doc) {
-    if (!doc->view->IsRendered()) forget_page_bookmark(doc);
+    if (!doc->view->IsRendered()) forget_page(doc);
     doc->view->checkRender();
 }
 
 // Render() for a shim call that changed settings: lays out now.
 static void render(VersoCreDoc *doc) {
-    forget_page_bookmark(doc);
+    forget_page(doc);
     doc->view->Render();
 }
 
@@ -939,13 +966,35 @@ int verso_cre_search_hit(VersoCreDoc *doc, int index, int field, char *buf, int 
     })
 }
 
+static void clear_geometry(VersoCreDoc *doc) {
+    doc->selection_rects.clear();
+    doc->selection_segments.clear();
+    doc->selection_lines.clear();
+    doc->selection_lines_ready = false;
+}
+// The window rectangles of `range` clipped to the page's `visible` range,
+// into selection_rects; with `segments`, also what selection_lines needs.
+static void page_geometry(VersoCreDoc *doc, ldomXRange range, ldomXRange &visible, bool segments) {
+    LVDocView *v = doc->view;
+    if (range.getStart().compare(visible.getStart()) < 0) range.setStart(visible.getStart());
+    if (range.getEnd().compare(visible.getEnd()) > 0) range.setEnd(visible.getEnd());
+    if (range.getStart().compare(range.getEnd()) >= 0) return;
+    LVArray<lvRect> rects;
+    range.getSegmentRects(rects);
+    for (int i = 0; i < rects.length(); ++i) {
+        lvPoint a = rects[i].topLeft();
+        lvPoint b = rects[i].bottomRight();
+        if (v->docToWindowPoint(a) && v->docToWindowPoint(b, true) && b.x > a.x && b.y > a.y) {
+            doc->selection_rects.push_back({a.x, a.y, b.x, b.y});
+            if (segments) doc->selection_segments.push_back(rects[i]);
+        }
+    }
+    if (segments) doc->selection_range = range;
+}
 int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
                      const char *start, const char *end) {
     GUARD(-1, {
-        doc->selection_rects.clear();
-        doc->selection_segments.clear();
-        doc->selection_lines.clear();
-        doc->selection_lines_ready = false;
+        clear_geometry(doc);
         doc->selection_start.clear(); doc->selection_end.clear(); doc->selection_text.clear();
         LVDocView *v = doc->view;
         if (page < 0 || page >= v->getPageCount() || mode < 0 || mode > 3) return -1;
@@ -978,21 +1027,7 @@ int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
         if (range.getStart().compare(visible->getStart()) >= 0 && range.getStart().compare(visible->getEnd()) < 0) doc->selection_visible |= 1;
         if (range.getEnd().compare(visible->getStart()) > 0 && range.getEnd().compare(visible->getEnd()) <= 0) doc->selection_visible |= 2;
         // Only paint geometry is clipped. Full endpoints/text always survive.
-        if (range.getStart().compare(visible->getStart()) < 0) range.setStart(visible->getStart());
-        if (range.getEnd().compare(visible->getEnd()) > 0) range.setEnd(visible->getEnd());
-        if (range.getStart().compare(range.getEnd()) >= 0) return 1;
-        LVArray<lvRect> rects;
-        range.getSegmentRects(rects);
-        for (int i = 0; i < rects.length(); ++i) {
-            lvPoint a = rects[i].topLeft();
-            lvPoint b = rects[i].bottomRight();
-            if (v->docToWindowPoint(a) && v->docToWindowPoint(b, true) && b.x > a.x && b.y > a.y) {
-                doc->selection_rects.push_back({a.x, a.y, b.x, b.y});
-                if (mode == 3) doc->selection_segments.push_back(rects[i]);
-            }
-        }
-        if (mode == 3) doc->selection_range = range;
-
+        page_geometry(doc, range, *visible, mode == 3);
         return 1;
     })
 }
@@ -1109,9 +1144,9 @@ int verso_cre_annotation_finish(VersoCreDoc *doc) {
 int verso_cre_annotation_order(VersoCreDoc *doc, int index) {
     GUARD(-1, { return index >= 0 && index < (int)doc->annotations.size() ? doc->annotations[index].id : -1; })
 }
-int verso_cre_annotation_page(VersoCreDoc *doc, int page, int *ids, int capacity) {
+int verso_cre_annotation_page(VersoCreDoc *doc, int page, int *ids, int *kept, int capacity) {
     GUARD(-1, {
-        auto visible = doc->view->getPageDocumentRange(page);
+        auto visible = page_range(doc, page);
         if (visible.isNull()) return 0;
         const auto &a = doc->annotations;
         // Prefix maximum ends skip every interval wholly before this page,
@@ -1123,9 +1158,24 @@ int verso_cre_annotation_page(VersoCreDoc *doc, int page, int *ids, int capacity
             if (a[i].start.compare(visible->getEnd()) >= 0) break;
             if (!a[i].painted || a[i].end.compare(visible->getStart()) <= 0) continue;
             if (ids && count < capacity) ids[count] = a[i].id;
+            if (kept && count < capacity) kept[count] = (int)i;
             count++;
         }
         return count;
+    })
+}
+int verso_cre_annotation_geometry(VersoCreDoc *doc, int page, int kept) {
+    GUARD(-1, {
+        clear_geometry(doc);
+        LVDocView *v = doc->view;
+        if (kept < 0 || kept >= (int)doc->annotations.size() || page != v->getCurPage()) return -1;
+        auto visible = page_range(doc, page);
+        if (visible.isNull()) return -1;
+        const auto &a = doc->annotations[kept];
+        ldomXRange range(a.start, a.end);
+        if (range.isNull() || range.getStart().compare(range.getEnd()) >= 0) return -1;
+        page_geometry(doc, range, *visible, true);
+        return (int)doc->selection_rects.size();
     })
 }
 // The first text position at or after `p`: a page start can point at an
@@ -1546,7 +1596,7 @@ void verso_cre_set_hanging_punctuation(VersoCreDoc *doc, int on) {
 void verso_cre_set_size(VersoCreDoc *doc, int width, int height) {
     try {
         doc->view->Resize(width, height);
-        if (!doc->view->IsRendered()) forget_page_bookmark(doc);
+        if (!doc->view->IsRendered()) forget_page(doc);
         verso_max_image_pixels = width * height;
     } catch (...) {
     }
@@ -1554,7 +1604,7 @@ void verso_cre_set_size(VersoCreDoc *doc, int width, int height) {
 
 int verso_cre_load(VersoCreDoc *doc, const char *path, const char *fallback_lang) {
     GUARD(-1, {
-        forget_page_bookmark(doc);
+        forget_page(doc);
         if (!doc->view->LoadDocument(path) || !doc->view->getDocument())
             return -1;
         // Default hyphenation language: the book's own (e.g. "ru", "en-GB"),
@@ -1578,7 +1628,7 @@ int verso_cre_load_html(VersoCreDoc *doc, const char *html, int html_len,
         LVStreamRef stream = LVCreateMemoryStream((void *)html, html_len, true, LVOM_READ);
         if (stream.isNull())
             return -1;
-        forget_page_bookmark(doc);
+        forget_page(doc);
         doc->view->Clear();
         lString32 dir = Utf8ToUnicode(base_dir);
         lString32 fn = Utf8ToUnicode(file_name);
@@ -1622,7 +1672,7 @@ int verso_cre_current_page(VersoCreDoc *doc) {
 int verso_cre_go_to_page(VersoCreDoc *doc, int page) {
     GUARD(-1, {
         LVDocView *v = doc->view;
-        if (!v->IsRendered()) forget_page_bookmark(doc); // goToPage lays out first
+        if (!v->IsRendered()) forget_page(doc); // goToPage lays out first
         bool moved = v->goToPage(page, false, false, false);
         if (v->getPageCount() <= 0) return -1; // goToPage kept the bookmark
         // What goToPage(.., true) does, keeping the bookmark for page_info.
@@ -1802,7 +1852,7 @@ int verso_cre_page_info(VersoCreDoc *doc, const char *skip_pos, char *pos_buf, i
         }
         std::vector<ldomNode *> anchors;
         std::vector<ldomNode *> images;
-        LVRef<ldomXRange> range = v->getPageDocumentRange(-1);
+        LVRef<ldomXRange> range = page_range(doc, -1);
         scan_page_range(range, &images, &anchors);
         if (ldomNode *end = end_image(v, range)) images.push_back(end);
         out->has_images = images.empty() ? 0 : 1;

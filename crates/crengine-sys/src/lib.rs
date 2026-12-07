@@ -113,7 +113,14 @@ unsafe extern "C" {
     pub fn verso_cre_annotation_kept(doc: *mut VersoCreDoc, index: c_int, page: *mut c_int, last: *mut c_int) -> c_int;
     pub fn verso_cre_annotation_finish(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_annotation_order(doc: *mut VersoCreDoc, index: c_int) -> c_int;
-    pub fn verso_cre_annotation_page(doc: *mut VersoCreDoc, page: c_int, ids: *mut c_int, capacity: c_int) -> c_int;
+    pub fn verso_cre_annotation_page(
+        doc: *mut VersoCreDoc,
+        page: c_int,
+        ids: *mut c_int,
+        kept: *mut c_int,
+        capacity: c_int,
+    ) -> c_int;
+    pub fn verso_cre_annotation_geometry(doc: *mut VersoCreDoc, page: c_int, kept: c_int) -> c_int;
     pub fn verso_cre_page_opening(doc: *mut VersoCreDoc, start: *const c_char, max_chars: c_int) -> c_int;
     pub fn verso_cre_page_opening_text(doc: *mut VersoCreDoc, field: c_int, buf: *mut c_char, len: c_int) -> c_int;
     pub fn verso_cre_bookmark_check(doc: *mut VersoCreDoc, start: *const c_char, end: *const c_char) -> c_int;

@@ -25,8 +25,8 @@ pub(super) fn bookmark_checks(engine: &CreEngine, layout: &Layout, book: &std::p
     assert!(doc.annotation_check(&after, rest).unwrap());
     assert_eq!(doc.annotation_keep(1, true).unwrap(), (5, 5));
     assert_eq!(doc.annotation_finish(2), vec![0, 1], "the page start comes first");
-    assert_eq!(doc.annotation_page(5), vec![1], "only highlights are painted");
-    assert!(doc.annotation_page(4).is_empty());
+    assert_eq!(marked(&mut doc, 5), vec![1], "only highlights are painted");
+    assert!(marked(&mut doc, 4).is_empty());
     // Edited text, a reversed range, a missing start and a half-empty
     // bookmark all fail.
     assert!(!doc.bookmark_check(&opening.range, "Some other opening words").unwrap());
@@ -61,14 +61,14 @@ pub(super) fn bookmark_checks(engine: &CreEngine, layout: &Layout, book: &std::p
     assert!(doc.annotation_check(&after, rest).unwrap());
     let (first, last) = doc.annotation_keep(1, true).unwrap();
     assert_eq!(kept, vec![(0, page, page), (1, first, last)]);
-    assert!(doc.annotation_page(first).contains(&1) && doc.annotation_page(last).contains(&1));
+    assert!(marked(&mut doc, first).contains(&1) && marked(&mut doc, last).contains(&1));
     doc.go_to_position(&opening.range.start).unwrap();
     assert_eq!(doc.current_page(), page);
     doc.annotation_clear();
     assert!(doc.bookmark_check(&opening.range, &opening.text).unwrap());
     doc.annotation_keep(0, false).unwrap();
     doc.annotation_finish(1);
-    assert!(doc.annotation_page(page).is_empty());
+    assert!(marked(&mut doc, page).is_empty());
     let reflowed = doc.opening_at(&opening.range.start, 80).unwrap();
     assert_eq!(reflowed.range.start, opening.range.start);
     assert!(doc.bookmark_check(&reflowed.range, &reflowed.text).unwrap());

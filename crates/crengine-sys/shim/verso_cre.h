@@ -305,7 +305,15 @@ int verso_cre_annotation_order(VersoCreDoc *doc, int index);
 // verso_cre_annotation_keep reports them. Kept ranges are DOM positions, so
 // they stay valid across relayouts of the same open book.
 int verso_cre_annotation_kept(VersoCreDoc *doc, int index, int *page, int *last);
-int verso_cre_annotation_page(VersoCreDoc *doc, int page, int *ids, int capacity);
+// The painted annotations on `page`: their ids, and in `kept` (may be
+// NULL) their indexes for verso_cre_annotation_geometry. Returns the count;
+// copies at most capacity.
+int verso_cre_annotation_page(VersoCreDoc *doc, int page, int *ids, int *kept, int capacity);
+// The geometry of kept annotation `kept` on `page`, which must be the page
+// shown: like a geometry select (3) of its range, read the same way
+// (verso_cre_selection_rects, verso_cre_selection_lines), without the
+// select's text and endpoints. Returns the rectangle count, or -1.
+int verso_cre_annotation_geometry(VersoCreDoc *doc, int page, int kept);
 
 /* Page bookmarks. The current page's opening words: from where the page
  * starts (the reading position's XPointer) to the end of the last whole word

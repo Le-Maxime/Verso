@@ -227,7 +227,7 @@ pub(super) fn markdown_checks(engine: &CreEngine, layout: &Layout, cache_dir: &s
     assert!(rich.annotation_check(&word.range, &word.text)?);
     let (ann_page, _) = rich.annotation_keep(1, true)?;
     assert_eq!(rich.annotation_finish(1), vec![1]);
-    assert_eq!(rich.annotation_page(ann_page), vec![1]);
+    assert_eq!(marked(&mut rich, ann_page), vec![1]);
     drop(rich);
 
     let mut reopened_rich =

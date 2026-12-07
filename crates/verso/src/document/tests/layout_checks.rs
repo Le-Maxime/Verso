@@ -186,8 +186,11 @@ pub(super) fn partial_layout_checks(engine: &CreEngine, layout: &Layout) {
     };
     let painted = |d: &mut CreDocument, o: &Opening| {
         let p = d.current_page();
-        assert_eq!(d.annotation_page(p), vec![1], "the highlight is on the shown page");
-        d.select(p, &SelectionQuery::Geometry(o.range.clone())).unwrap().unwrap().rects
+        let marks = d.annotation_page(p);
+        assert_eq!(marks.iter().map(|m| m.0).collect::<Vec<_>>(), vec![1], "the highlight is on the shown page");
+        let drawn = d.annotation_geometry(p, marks[0].1, false).unwrap().0;
+        assert_eq!(drawn, d.select(p, &SelectionQuery::Geometry(o.range.clone())).unwrap().unwrap().rects);
+        drawn
     };
 
     // A clean full layout with the final settings, from a page in the middle.

@@ -155,7 +155,7 @@ fn pdf_pages_render_by_part() {
     let mut book = Book::Pdf(Box::new(d));
     let pool = PixelPool::new(pixel_bytes(dims, ColorMode::Gray8));
     let page = |book: &mut Book, number, part| {
-        render(book, 1, Some((number, part)), dims, ColorMode::Gray8, &pool, 0, &[], false).unwrap()
+        render(book, 1, Some((number, part)), dims, ColorMode::Gray8, &pool, 0, &Painted::default(), false).unwrap()
     };
     let last = page(&mut book, 2, LAST_PART);
     assert!(last.parts > 1);
@@ -209,14 +209,19 @@ fn a_reused_check_repaints_only_when_a_style_or_colour_changed() {
         note: Some("a note isn't painted".into()),
         provenance: None,
     };
-    let (mut held, mut painted) = (vec![highlight.clone()], 3);
+    let (mut held, mut painted) = (Painted::new(vec![highlight.clone()]), 3);
     restyle(&[Annotation { note: None, ..highlight.clone() }], 7, &mut held, &mut painted);
-    assert_eq!((painted, held[0].note.is_some()), (3, true), "pages painted before stay");
-    let restyled = Annotation { style: crate::annotations::Style::Underline, ..highlight };
+    assert_eq!((painted, held.records()[0].note.is_some()), (3, true), "pages painted before stay");
+    let restyled = Annotation { style: crate::annotations::Style::Underline, ..highlight.clone() };
     let restyled = [restyled];
-    assert!(same_checks(&restyled, &held));
+    assert!(same_checks(&restyled, held.records()));
     restyle(&restyled, 7, &mut held, &mut painted);
-    assert_eq!((painted, held[0].style), (7, crate::annotations::Style::Underline));
+    assert_eq!((painted, held.records()[0].style), (7, crate::annotations::Style::Underline));
+    // Highlights are numbered among highlights only; bookmarks aren't painted.
+    let bookmark = Annotation { kind: Kind::Bookmark, ..highlight.clone() };
+    let mixed = Painted::new(vec![highlight.clone(), bookmark, highlight]);
+    let numbers: Vec<_> = (0..4).map(|i| mixed.highlight(i).map(|(_, n)| n)).collect();
+    assert_eq!(numbers, [Some(0), None, Some(1), None]);
 }
 #[test]
 fn pixel_pool_reuses_dropped_buffers_caps_count_and_clears_on_close() {

@@ -215,9 +215,27 @@ pub(super) fn selection_checks(engine: &CreEngine, layout: &Layout) {
     assert!(doc.annotation_check(&all, &clipped.text).unwrap());
     assert_eq!(doc.annotation_keep(9, true).unwrap(), (0, last_page), "a highlight reports its last page");
     assert_eq!(doc.annotation_finish(1), vec![9]);
+    // Pages paint what a geometry select of the range gives, on every page,
+    // and on the same page number after a relayout to a smaller font (a kept
+    // page range from the bigger one would miss lines).
+    let painted = |doc: &mut CreDocument, page| {
+        doc.go_to_page(page);
+        let marks = doc.annotation_page(page);
+        assert_eq!(marks.iter().map(|m| m.0).collect::<Vec<_>>(), vec![9]);
+        let drawn = doc.annotation_geometry(page, marks[0].1, true).unwrap();
+        let selected = doc.select(page, &SelectionQuery::Geometry(all.clone())).unwrap().unwrap().rects;
+        assert_eq!(drawn, (selected, doc.selection_lines()), "page {page}");
+        drawn.0
+    };
     for page in 0..=last_page {
-        assert_eq!(doc.annotation_page(page), vec![9]);
+        assert!(!painted(&mut doc, page).is_empty() || page == last_page, "page {page}");
     }
+    let settings = |size_pt| Typography { size_pt, ..Typography::default() };
+    let page_layout = PageLayout { bottom: crate::page_layout::Bar::default(), ..PageLayout::default() };
+    doc.set_typography(&settings(16.0), 150, &page_layout).unwrap();
+    let bigger = painted(&mut doc, 0);
+    doc.set_typography(&settings(12.0), 150, &page_layout).unwrap();
+    assert!(painted(&mut doc, 0).len() > bigger.len(), "drawn in the new layout");
     let reversed = TextRange { start: all.end.clone(), end: all.start.clone() };
     assert_eq!(doc.select(0, &SelectionQuery::Range(reversed)).unwrap().unwrap().text, clipped.text);
     assert!(clipped.rects.iter().all(|r| r.y >= 0 && r.bottom() <= layout.height as i32));

@@ -59,7 +59,7 @@ pub(super) fn render(
     color: ColorMode,
     pool: &Arc<PixelPool>,
     revision: u64,
-    annotations: &[Annotation],
+    annotations: &Painted,
     dark: bool,
 ) -> Result<Arc<Page>> {
     let started = std::time::Instant::now();
@@ -82,32 +82,28 @@ pub(super) fn render(
         Book::Pdf(d) => d.part(),
     };
     let contrast = d.doc().contrast();
-    let (geometry, painted) = match d.cre().filter(|_| !annotations.is_empty()) {
+    let (geometry, painted) = match d.cre().filter(|_| !annotations.records().is_empty()) {
         None => (Vec::new(), Vec::new()),
         Some(d) => {
-            let mut geometry = Vec::new();
+            let mut geometry: Vec<(usize, Vec<Rect>)> = Vec::new();
             let mut styles = Vec::new();
-            let mut lines = Vec::new();
-            let mut geometry_cache =
-                std::collections::HashMap::<(&str, &str, bool), (Vec<Rect>, Vec<Option<TextLine>>)>::new();
-            for index in d.annotation_page(info.page) {
-                let Some(a) = annotations.get(index).filter(|a| a.kind == Kind::Highlight) else { continue };
-                let number = annotations[..index].iter().filter(|a| a.kind == Kind::Highlight).count();
+            let mut lines: Vec<Vec<Option<TextLine>>> = Vec::new();
+            // Where a range already drawn on this page sits in `geometry`
+            // (two highlights on the same words): worked out once.
+            let mut drawn = std::collections::HashMap::<(&str, &str, bool), usize>::new();
+            for (index, kept) in d.annotation_page(info.page) {
+                let Some((a, number)) = annotations.highlight(index) else { continue };
                 // Only underlines and strikethroughs need text lines; fills skip
                 // that work in crengine.
                 let lined = a.style != Style::Highlight;
                 let key = (a.range.start.0.as_str(), a.range.end.0.as_str(), lined);
-                let (rects, text) = if let Some(cached) = geometry_cache.get(&key) {
-                    cached.clone()
-                } else {
-                    let Some(selection) =
-                        d.select(info.page, &SelectionQuery::Geometry(a.range.clone())).ok().flatten()
-                    else {
-                        continue;
-                    };
-                    let resolved = (selection.rects, if lined { d.selection_lines() } else { Vec::new() });
-                    geometry_cache.insert(key, resolved.clone());
-                    resolved
+                let (rects, text) = match drawn.get(&key) {
+                    Some(&at) => (geometry[at].1.clone(), lines[at].clone()),
+                    None => {
+                        let Some(found) = d.annotation_geometry(info.page, kept, lined) else { continue };
+                        drawn.insert(key, geometry.len());
+                        found
+                    }
                 };
                 geometry.push((number, rects));
                 styles.push((a.style, a.color));
