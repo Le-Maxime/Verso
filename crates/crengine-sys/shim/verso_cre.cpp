@@ -64,6 +64,11 @@ struct VersoCreDoc {
     lString32 opening_start, opening_end, opening_text;
     // Where reading resumes while partial re-layout is on (verso_cre_partial_begin).
     ldomXPointer partial_anchor;
+    // The bookmark of the page shown, taken by go_to_page and reused by
+    // page_info while the page and its layout stay (see page_bookmark).
+    ldomXPointer page_bm;
+    int page_bm_page = -1;
+    lUInt32 page_bm_hash = 0, page_bm_partial = 0;
 };
 
 // Literal matching that ignores case, Unicode encoding/compatibility forms,
@@ -105,6 +110,57 @@ static int copy_lstring8(const lString8 &text, char *buf, int len) {
 
 static int copy_utf8(const lString32 &value, char *buf, int len) {
     return copy_lstring8(UnicodeToUtf8(value), buf, len);
+}
+
+// Forgets the page bookmark go_to_page kept: the layout changed or is about
+// to. Called wherever the shim lays out; page_bookmark's layout key catches
+// layouts crengine does on its own.
+static void forget_page_bookmark(VersoCreDoc *doc) {
+    doc->page_bm = ldomXPointer();
+    doc->page_bm_page = -1;
+}
+
+// The layout a page bookmark belongs to: crengine's rendering hash (settings,
+// size, height and page count) and the partial re-layouts drawing has done.
+static void layout_key(LVDocView *v, lUInt32 &hash, lUInt32 &partial) {
+    hash = v->getDocumentRenderingHash(true);
+    partial = v->getDocument() ? v->getDocument()->getPartialRerenderingsCount() : 0;
+}
+
+static void keep_page_bookmark(VersoCreDoc *doc, int page, const ldomXPointer &bm) {
+    doc->page_bm = bm;
+    doc->page_bm_page = page;
+    layout_key(doc->view, doc->page_bm_hash, doc->page_bm_partial);
+}
+
+// getBookmark() for the page shown, computed once per page and layout: it
+// maps the page top back to the DOM, which costs a hit test per page turn.
+static ldomXPointer page_bookmark(VersoCreDoc *doc) {
+    LVDocView *v = doc->view;
+    if (!v->IsRendered()) forget_page_bookmark(doc); // getCurPage lays out first
+    int page = v->getCurPage(true);
+    lUInt32 hash, partial;
+    layout_key(v, hash, partial);
+    if (page == doc->page_bm_page && hash == doc->page_bm_hash && partial == doc->page_bm_partial
+        && !doc->page_bm.isNull())
+        return doc->page_bm;
+    ldomXPointer bm = v->getBookmark();
+    keep_page_bookmark(doc, page, bm);
+    return bm;
+}
+
+// Lays out only when something asked for it (a new size, new settings).
+// Render() would lay out on every call: LVDocView::Render never checks
+// m_is_rendered.
+static void check_render(VersoCreDoc *doc) {
+    if (!doc->view->IsRendered()) forget_page_bookmark(doc);
+    doc->view->checkRender();
+}
+
+// Render() for a shim call that changed settings: lays out now.
+static void render(VersoCreDoc *doc) {
+    forget_page_bookmark(doc);
+    doc->view->Render();
 }
 
 static void collect_toc(LVTocItem *item, std::vector<LVTocItem *> &out) {
@@ -1452,7 +1508,7 @@ void verso_cre_set_font_size(VersoCreDoc *doc, int px) {
         // Re-layout keeps the page *number*; keep the reading position instead.
         ldomXPointer pos = v->getBookmark();
         v->setFontSize(px);
-        v->Render();
+        render(doc);
         if (!pos.isNull()) {
             v->goToBookmark(pos);
             v->SetPos(pos.toPoint().y); // goToBookmark is lazy (as in KOReader's cre.cpp)
@@ -1490,6 +1546,7 @@ void verso_cre_set_hanging_punctuation(VersoCreDoc *doc, int on) {
 void verso_cre_set_size(VersoCreDoc *doc, int width, int height) {
     try {
         doc->view->Resize(width, height);
+        if (!doc->view->IsRendered()) forget_page_bookmark(doc);
         verso_max_image_pixels = width * height;
     } catch (...) {
     }
@@ -1497,6 +1554,7 @@ void verso_cre_set_size(VersoCreDoc *doc, int width, int height) {
 
 int verso_cre_load(VersoCreDoc *doc, const char *path, const char *fallback_lang) {
     GUARD(-1, {
+        forget_page_bookmark(doc);
         if (!doc->view->LoadDocument(path) || !doc->view->getDocument())
             return -1;
         // Default hyphenation language: the book's own (e.g. "ru", "en-GB"),
@@ -1520,6 +1578,7 @@ int verso_cre_load_html(VersoCreDoc *doc, const char *html, int html_len,
         LVStreamRef stream = LVCreateMemoryStream((void *)html, html_len, true, LVOM_READ);
         if (stream.isNull())
             return -1;
+        forget_page_bookmark(doc);
         doc->view->Clear();
         lString32 dir = Utf8ToUnicode(base_dir);
         lString32 fn = Utf8ToUnicode(file_name);
@@ -1547,7 +1606,7 @@ int verso_cre_load_html(VersoCreDoc *doc, const char *html, int html_len,
 
 void verso_cre_render(VersoCreDoc *doc) {
     try {
-        doc->view->Render();
+        render(doc);
     } catch (...) {
     }
 }
@@ -1561,7 +1620,19 @@ int verso_cre_current_page(VersoCreDoc *doc) {
 }
 
 int verso_cre_go_to_page(VersoCreDoc *doc, int page) {
-    GUARD(-1, { return doc->view->goToPage(page, false, true, false) ? 0 : -1; })
+    GUARD(-1, {
+        LVDocView *v = doc->view;
+        if (!v->IsRendered()) forget_page_bookmark(doc); // goToPage lays out first
+        bool moved = v->goToPage(page, false, false, false);
+        if (v->getPageCount() <= 0) return -1; // goToPage kept the bookmark
+        // What goToPage(.., true) does, keeping the bookmark for page_info.
+        // The view's bookmark is what a relayout (a new size or settings)
+        // returns to, so it must stay current (checkPos, lvdocview.cpp).
+        ldomXPointer bm = v->getBookmark();
+        v->setBookmark(bm);
+        keep_page_bookmark(doc, v->getCurPage(true), bm);
+        return moved ? 0 : -1;
+    })
 }
 
 // Images on the gray page are dithered to the panel's 16 grays
@@ -1571,7 +1642,7 @@ int verso_cre_go_to_page(VersoCreDoc *doc, int page) {
 int verso_cre_draw(VersoCreDoc *doc, uint8_t *buf, int width, int height, int stride, int dark) {
     GUARD(-1, {
         doc->view->Resize(width, height);
-        doc->view->Render();
+        check_render(doc);
         if (stride == width) {
             LVGrayDrawBuf draw(width, height, 8, buf);
             draw.setSmoothScalingImages(true);
@@ -1610,7 +1681,7 @@ int verso_cre_draw_rgba(VersoCreDoc *doc, uint8_t *buf, int width, int height, i
         if (!buf || width <= 0 || height <= 0 || stride < width * 4)
             return -1;
         doc->view->Resize(width, height);
-        doc->view->Render();
+        check_render(doc);
         if (stride == width * 4 && (((uintptr_t)buf) & 3) == 0) {
             LVColorDrawBuf draw(width, height, buf, 32);
             draw.setSmoothScalingImages(true);
@@ -1710,8 +1781,8 @@ int verso_cre_page_info(VersoCreDoc *doc, const char *skip_pos, char *pos_buf, i
     GUARD(-1, {
         if (!doc || !out) return -1;
         LVDocView *v = doc->view;
+        ldomXPointer bm = page_bookmark(doc);
         int page = v->getCurPage();
-        ldomXPointer bm = v->getBookmark();
         doc->page_position = UnicodeToUtf8(bm.toString());
         out->page = page;
         out->position_len = copy_lstring8(doc->page_position, pos_buf, pos_len);
@@ -1804,7 +1875,7 @@ int verso_cre_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
         ldomXPointer pos = v->getDocument() ? v->getBookmark() : ldomXPointer();
         apply_typography(doc, t);
         if (v->getDocument()) {
-            v->Render();
+            render(doc);
             if (!pos.isNull()) {
                 v->goToBookmark(pos);
                 v->SetPos(pos.toPoint().y);
@@ -1842,7 +1913,7 @@ int verso_cre_partial_begin(VersoCreDoc *doc, const char *position) {
             doc->partial_anchor = anchor;
             return 1;
         }
-        v->checkRender();
+        check_render(doc);
         // Needs a cache file and two or more sections.
         if (!dom->canBePartiallyRerendered()) return 0;
         // A section with most of the book (a cover, then one long body) would
@@ -1869,7 +1940,7 @@ int verso_cre_typography_partial(VersoCreDoc *doc, const VersoCreTypography *t) 
         ldomDocument *dom = v->getDocument();
         if (!dom || !dom->isPartialRerenderingEnabled()) return -1;
         apply_typography(doc, t);
-        v->Render(); // only notes the change: drawing lays out the section shown
+        render(doc); // only notes the change: drawing lays out the section shown
         go_to_anchor(v, doc->partial_anchor);
         forget_layout(doc);
         return 0;
@@ -1889,7 +1960,7 @@ int verso_cre_partial_finish(VersoCreDoc *doc, const VersoCreTypography *t) {
         if (t) apply_typography(doc, t);
         // Lays out the whole book when anything changed; else a no-op.
         if (redo || delayed) v->requestRender();
-        v->checkRender();
+        check_render(doc);
         if (!anchor.isNull()) go_to_anchor(v, anchor);
         forget_layout(doc);
         return 0;

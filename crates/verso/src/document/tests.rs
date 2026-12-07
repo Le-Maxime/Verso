@@ -12,7 +12,9 @@ mod search_checks;
 use bookmark_checks::{bookmark_checks, textless_bookmark_checks};
 use draw_checks::{color_draw_checks, image_scaling_checks, viewer_image_checks};
 use format_checks::{fb2_txt_checks, markdown_checks, missing_mimetype_checks};
-use layout_checks::{alignment_checks, page_map_checks, partial_layout_checks, preview_protocol_checks};
+use layout_checks::{
+    alignment_checks, page_map_checks, partial_layout_checks, position_checks, preview_protocol_checks,
+};
 use search_checks::{footnote_checks, search_checks, selection_checks};
 
 #[test]
@@ -305,6 +307,7 @@ fn opens_draws_and_relays_out_a_book() {
     bookmark_checks(&engine, &layout, &book);
     textless_bookmark_checks(&engine, &layout);
     alignment_checks(&engine, &layout);
+    position_checks(&engine, &layout, &book);
     page_map_checks(&engine, &layout, &book);
     markdown_checks(&engine, &layout, &cache_dir).unwrap();
     fb2_txt_checks(&engine, &layout, &cache_dir).unwrap();

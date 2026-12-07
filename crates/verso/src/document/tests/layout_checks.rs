@@ -1,7 +1,49 @@
-//! Layout checks for the book test: partial layout and the book thread's
-//! preview protocol, alignment, and synthetic and publisher page maps.
+//! Layout checks for the book test: the position across relayouts, partial
+//! layout and the book thread's preview protocol, alignment, and synthetic and
+//! publisher page maps.
 
 use super::*;
+
+/// The page shown holds text offset `offset`, and `page_info` reports that
+/// page's own bookmark (as a fresh `position()` reads it). Moves to the next
+/// page to check where this one ends.
+fn shows(doc: &mut CreDocument, offset: u64) {
+    let info = doc.page_info().unwrap();
+    assert_eq!(info.position, doc.position().unwrap(), "page_info's bookmark is the page's own");
+    assert!(info.offset.unwrap() <= offset, "page {} starts after the position", info.page);
+    doc.go_to_page(info.page + 1);
+    assert!(doc.page_info().unwrap().offset.unwrap() > offset, "page {} ends before the position", info.page);
+}
+
+/// The reading position survives a rotation and a font-size change, and
+/// `page_info`'s bookmark (kept from `go_to_page`) follows each relayout.
+pub(super) fn position_checks(engine: &CreEngine, layout: &Layout, book: &std::path::Path) {
+    let (w, h) = (layout.width as usize, layout.height as usize);
+    let draw = |d: &mut CreDocument, w: usize, h: usize| d.draw(&mut vec![255u8; w * h], w, false).unwrap();
+    let mut doc = engine.open(book, layout, None).unwrap();
+    doc.go_to_page(5);
+    draw(&mut doc, w, h);
+    let start = doc.page_info().unwrap();
+    assert_eq!(start.position, doc.position().unwrap());
+    let offset = start.offset.unwrap();
+
+    // A rotation lays out at the new size on the next draw; turning back
+    // shows the same page again (the view's bookmark is still that page's).
+    draw(&mut doc, h, w);
+    let turned = doc.page_info().unwrap();
+    assert_eq!(turned.position, doc.position().unwrap(), "page_info's bookmark is the page's own");
+    assert!(turned.offset.unwrap() <= offset, "the turned page starts at or before the position");
+    draw(&mut doc, w, h);
+    let back = doc.page_info().unwrap();
+    assert_eq!((back.page, &back.position), (5, &start.position));
+    draw(&mut doc, h, w);
+    shows(&mut doc, offset);
+
+    draw(&mut doc, w, h);
+    doc.go_to_page(5);
+    doc.set_typography(&Typography { size_pt: 19.2, ..Typography::default() }, 150, &PageLayout::default()).unwrap();
+    shows(&mut doc, offset);
+}
 
 /// The book thread previews text settings in partial layout and ends it
 /// with one full layout; books that can't lay out in part get full ones.
@@ -168,9 +210,13 @@ pub(super) fn partial_layout_checks(engine: &CreEngine, layout: &Layout) {
     let before = draw(&mut doc);
     assert!(doc.begin_partial(&anchor).unwrap(), "a book of several sections lays out in part");
     assert!(doc.is_partial());
+    let anchor_offset = doc.text_offsets(std::slice::from_ref(&anchor)).unwrap().0[0].unwrap();
     for size_pt in [14.0, 16.0] {
         doc.set_typography_partial(&Typography { size_pt, ..base.clone() }, 150, &page).unwrap();
         assert_ne!(draw(&mut doc), before, "{size_pt} pt shows");
+        let info = doc.page_info().unwrap();
+        assert_eq!(info.position, doc.position().unwrap(), "{size_pt} pt: the preview page's own bookmark");
+        assert!(info.offset.unwrap() <= anchor_offset, "{size_pt} pt: the preview starts at or before the anchor");
     }
     let preview = draw(&mut doc);
     let preview_rects = painted(&mut doc, &opening);
