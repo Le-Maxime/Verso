@@ -990,6 +990,10 @@ screen**:
 - **Show:** *Book cover* (default), *Pictures*, or *Cover while reading*, which
   shows the cover if the Kindle goes to sleep in a book, and a picture
   otherwise.
+- **Fill the screen with the cover:** off by default, so the whole cover shows
+  with bars on two sides. Turn it on to enlarge the cover until it fills the
+  screen. Covers seldom have the screen's shape, so a little of the cover's top
+  and bottom, or of its sides, is cut off.
 - **Order:** *Shuffle* (default), which shows every picture once before any
   repeats, or *In order*, by file name.
 - **Fit:** *Fill* (default), which crops a picture to fill the screen, or

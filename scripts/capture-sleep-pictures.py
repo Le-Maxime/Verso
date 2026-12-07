@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Sleep pictures captures (pw6, portrait): the Sleep screen page (Settings →
 Display → Sleep screen) with one picture ready, and the sleep screen showing
-that picture, filled and fitted (Home shows through Fit's bars), and a
-transparent picture over Home and on white (its own folder, state/clear).
+that picture, filled and fitted (Home shows through Fit's bars), a
+transparent picture over Home and on white (its own folder, state/clear),
+and an open book's cover, fitted and filling the screen.
 
 Run `cargo build` first. Output and disposable state stay under
 screenshots/sleep-pictures; the sleep folder is state/sleep, beside each
@@ -17,7 +18,7 @@ import sim
 OUT = sim.out_dir('sleep-pictures', clean=True)
 DEVICE = 'pw6'
 # Where Display's Sleep screen row is in portrait.
-SLEEP_ROW = (636, 1025)
+SLEEP_ROW = (636, 1170)
 
 
 def transparent_png(path, w=600, h=800):
@@ -38,9 +39,9 @@ def transparent_png(path, w=600, h=800):
     path.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) + chunk(b'IDAT', zlib.compress(b''.join(rows))) + chunk(b'IEND', b''))
 
 
-def capture(name, steps, settings, state=OUT / 'state'):
-    data = sim.state(state / name, None, settings)
-    sim.run(OUT / f'{name}.png', steps, data, device=DEVICE, quiet=False)
+def capture(name, steps, settings, state=OUT / 'state', library=None):
+    data = sim.state(state / name, library, settings)
+    sim.run(OUT / f'{name}.png', steps, data, library, device=DEVICE, quiet=False)
 
 
 if __name__ == '__main__':
@@ -63,4 +64,11 @@ if __name__ == '__main__':
     transparent_png(clear / 'sleep' / 'disc.png')
     capture('sleep-transparent', ['--sleep'], pictures, clear)
     capture('sleep-white', ['--sleep'], {**pictures, 'sleep_background': 'white'}, clear)
+    books = OUT / 'books'
+    books.mkdir(exist_ok=True)
+    shutil.copyfile(sim.FIXTURES / 'library2.epub', books / 'library2.epub')
+    # Opened from Home, so the sleep screen shows its cover.
+    book = ['--settle', *s.tap(188, 470), '--settle', '--sleep']
+    capture('cover-fit', book, {}, library=books)
+    capture('cover-fill', book, {'sleep_cover_fit': 'fill'}, library=books)
     print('captured', sorted(p.name for p in OUT.glob('*.png')))

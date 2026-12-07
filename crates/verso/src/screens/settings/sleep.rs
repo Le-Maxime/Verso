@@ -1,6 +1,6 @@
 //! Settings → Display → Sleep screen: what the sleep screen shows, in what
-//! order, how pictures fit and what shows through them, with the pictures
-//! ready and skipped.
+//! order, how covers and pictures fit and what shows through pictures,
+//! with the pictures ready and skipped.
 use std::sync::Arc;
 
 use crate::library::sleep;
@@ -34,8 +34,9 @@ const SLEEP_FOLDER_NOTE: &str =
     "Put PNG or JPEG pictures in verso/sleep over USB, or with Wi-Fi transfer → Files → Sleep pictures.";
 
 /// What the sleep screen shows: Show, with a note on the book cover or on
-/// the pictures ready and skipped and where to put them, then Order, Fit
-/// and Background, which are disabled for Book cover.
+/// the pictures ready and skipped and where to put them, and whether the
+/// cover fills the screen; then Order, Fit and Background, which are
+/// disabled for Book cover.
 pub(super) struct SleepPage {
     store: Store,
     /// The library worker's latest pass, for the note's counts.
@@ -66,6 +67,9 @@ impl Page for SleepPage {
                     .keywords(&["screensaver", "wallpaper", "cover", "pictures"])
                     .note(note)
                     .variants([SLEEP_COVER_NOTE.to_owned(), pictures]),
+                Row::switch("cover_fill", "Fill the screen with the cover", s.sleep_cover_fit == SleepFit::Fill)
+                    .search("Sleep cover fills the screen")
+                    .keywords(&["screensaver", "crop", "zoom", "scale", "bars", "fit"]),
             ]),
             Section::new(vec![
                 Row::choice("order", "Order", names(&SLEEP_ORDERS), Some(choice_index(&SLEEP_ORDERS, s.sleep_order)))
@@ -92,15 +96,20 @@ impl Page for SleepPage {
 
     /// Saves the choice and asks the library worker to prepare pictures for it.
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
-        let RowEvent::Choose(i) = event else { return Action::None };
-        let change = |s: &mut Settings| match id {
-            "show" => s.sleep_show = SLEEP_SHOWS[i].0,
-            "order" => s.sleep_order = SLEEP_ORDERS[i].0,
-            "fit" => s.sleep_fit = SLEEP_FITS[i].0,
-            "background" => s.sleep_background = SLEEP_BACKGROUNDS[i].0,
+        let change = |s: &mut Settings| match (id, event) {
+            ("cover_fill", RowEvent::Switch(on)) => s.sleep_cover_fit = if on { SleepFit::Fill } else { SleepFit::Fit },
+            (_, RowEvent::Choose(i)) => match id {
+                "show" => s.sleep_show = SLEEP_SHOWS[i].0,
+                "order" => s.sleep_order = SLEEP_ORDERS[i].0,
+                "fit" => s.sleep_fit = SLEEP_FITS[i].0,
+                "background" => s.sleep_background = SLEEP_BACKGROUNDS[i].0,
+                _ => {}
+            },
             _ => {}
         };
+        // Covers are drawn at sleep: only pictures are prepared ahead.
         if super::save(&self.store, cx, "sleep screen", change)
+            && id != "cover_fill"
             && let Some(worker) = self.store.running_library_worker()
         {
             worker.prepare_sleep_pictures();
@@ -172,6 +181,10 @@ mod tests {
         let mut page = SettingsPage::new(&t, screen, store.clone(), SleepPage::new(store.clone()));
         draw(&mut page, &t, screen);
         assert_eq!(state(&page.page), (Some(0), false, SLEEP_COVER_NOTE.into()));
+        // Filling works for Book cover.
+        let cover_fill = page.control("cover_fill");
+        tap(&mut page, &t, screen, cover_fill);
+        assert_eq!(store.settings().sleep_cover_fit, SleepFit::Fill);
         // Disabled rows ignore taps.
         let fit = page.control("fit").columns(2, 0)[1];
         tap(&mut page, &t, screen, fit);

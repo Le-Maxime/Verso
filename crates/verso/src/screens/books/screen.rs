@@ -72,7 +72,8 @@ impl Books {
         {
             book.metadata = metadata;
         }
-        match covers::sleep_cover(&book, width, height, 0, self.store.color_mode()) {
+        let fill = self.store.settings().sleep_cover_fit == crate::store::SleepFit::Fill;
+        match covers::sleep_cover(&book, width, height, 0, self.store.color_mode(), fill) {
             Ok(image) => Some(SleepArt::Cover(image)),
             Err(e) => {
                 log::debug!("sleep cover unavailable: {e:#}");

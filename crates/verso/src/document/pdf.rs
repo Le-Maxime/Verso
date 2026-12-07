@@ -710,18 +710,23 @@ pub fn info(path: &Path, noun: &str) -> Result<Info> {
 }
 
 /// The PDF's cover: page 1 cropped to its content like a book page, fit
-/// inside `width` × `height`. Returns its size and RGBA pixels.
-pub fn cover(path: &Path, width: u32, height: u32) -> Result<(u32, u32, Vec<u8>)> {
+/// inside `width` × `height`, or filling it cropped centred when `fill` is
+/// true. Returns its size and RGBA pixels.
+pub fn cover(path: &Path, width: u32, height: u32, fill: bool) -> Result<(u32, u32, Vec<u8>)> {
     let pdf = Pdf::open(path, LIBRARY_STORE_BYTES)?;
     let (pw, ph) = pdf.page_size(0)?;
     ensure!(pw > 0.0 && ph > 0.0, "page 1 has no size");
     let found = pdf.content_box(0, (pw, ph), &mut Vec::new())?;
     let b = book_crop(1, &[(0, found)]).odd.unwrap_or(CropBox { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 });
     let (bw, bh) = ((b.right - b.left) * pw, (b.bottom - b.top) * ph);
-    let scale = (width as f32 / bw).min(height as f32 / bh);
+    let (sx, sy) = (width as f32 / bw, height as f32 / bh);
+    let scale = if fill { sx.max(sy) } else { sx.min(sy) };
     let w = ((bw * scale).round() as u32).clamp(1, width);
     let h = ((bh * scale).round() as u32).clamp(1, height);
-    let src = Rect::new((b.left * pw * scale).round() as i32, (b.top * ph * scale).round() as i32, w as i32, h as i32);
+    // Fill's overflow is cut off centred.
+    let x = b.left * pw * scale + ((bw * scale - w as f32) / 2.0).max(0.0);
+    let y = b.top * ph * scale + ((bh * scale - h as f32) / 2.0).max(0.0);
+    let src = Rect::new(x.round() as i32, y.round() as i32, w as i32, h as i32);
     let mut px = vec![255; w as usize * h as usize * 4];
     pdf.render(0, scale, src, 4, &mut px, 0, w as usize * 4)?;
     Ok((w, h, px))

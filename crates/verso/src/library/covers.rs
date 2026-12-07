@@ -231,7 +231,7 @@ pub fn generate_hero(book: &Book, store: &Store, width: u32, height: u32, stretc
     if matches!(load_hero(store, &key, width, height), Ok(Some(_))) {
         return Ok(true);
     }
-    let image = render_cover(book, width, height, 255, color, stretch)?;
+    let image = render_cover(book, width, height, 255, color, Frame::stretch(stretch))?;
     let path = store.hero_cover_path(&key, width, height);
     write_png(&path, &image)?;
     prune_hero_dir(&store.hero_cover_dir(), &key, &path);
@@ -526,10 +526,10 @@ pub fn remove(store: &Store, key: &str, sizes: &[(u32, u32)]) {
 /// about 16 MP, decoded whole on the library thread (64 MiB as RGBA).
 const COVER_SIDE: u32 = 6144;
 const COVER_PIXELS: u64 = 16 * 1024 * 1024;
-/// A PNG, JPEG, WebP or GIF (its first frame) cover, scaled to fit (or
-/// stretched to fill when `stretch` is true) and turned upright by its EXIF
-/// orientation (phone photos are stored sideways).
-fn raster(bytes: &[u8], width: u32, height: u32, stretch: bool) -> Result<RgbaImage> {
+/// A PNG, JPEG, WebP or GIF (its first frame) cover, framed by `frame` (Fill
+/// scales it to cover the box and leaves the crop to the caller) and turned
+/// upright by its EXIF orientation (phone photos are stored sideways).
+fn raster(bytes: &[u8], width: u32, height: u32, frame: Frame) -> Result<RgbaImage> {
     use image::ImageFormat::{Gif, Jpeg, Png, WebP};
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     ensure!(matches!(reader.format(), Some(Png | Jpeg | WebP | Gif)), "unsupported cover codec");
@@ -548,11 +548,18 @@ fn raster(bytes: &[u8], width: u32, height: u32, stretch: bool) -> Result<RgbaIm
     );
     // Scale first, in the box as stored, then turn the small image.
     let (tw, th) = if turned { (height, width) } else { (width, height) };
-    let mut image = if stretch { image.thumbnail_exact(tw, th) } else { image.thumbnail(tw, th) };
+    let mut image = match frame {
+        Frame::Fit => image.thumbnail(tw, th),
+        Frame::Stretch => image.thumbnail_exact(tw, th),
+        Frame::Fill => {
+            let (fw, fh) = fill_size(w, h, tw, th);
+            image.thumbnail_exact(fw, fh)
+        }
+    };
     image.apply_orientation(orientation);
     Ok(image.to_rgba8())
 }
-fn svg(bytes: &[u8], width: u32, height: u32, stretch: bool) -> Result<RgbaImage> {
+fn svg(bytes: &[u8], width: u32, height: u32, frame: Frame) -> Result<RgbaImage> {
     ensure!(bytes.len() as u64 <= epub::XML_LIMIT, "SVG cover too large");
     epub::validate_svg(bytes)?;
     let options = resvg::usvg::Options {
@@ -565,14 +572,26 @@ fn svg(bytes: &[u8], width: u32, height: u32, stretch: bool) -> Result<RgbaImage
     let tree = resvg::usvg::Tree::from_data(bytes, &options)?;
     let size = tree.size();
     ensure!(size.width() <= 4096.0 && size.height() <= 4096.0, "SVG dimensions too large");
-    let (sx, sy, w, h) = if stretch {
-        (width as f32 / size.width(), height as f32 / size.height(), width, height)
-    } else {
-        let scale = (width as f32 / size.width()).min(height as f32 / size.height());
-        (scale, scale, (size.width() * scale).round().max(1.0) as u32, (size.height() * scale).round().max(1.0) as u32)
+    let (sx, sy) = (width as f32 / size.width(), height as f32 / size.height());
+    let transform = match frame {
+        Frame::Stretch => tiny_skia::Transform::from_scale(sx, sy),
+        Frame::Fit => tiny_skia::Transform::from_scale(sx.min(sy), sx.min(sy)),
+        // Drawn straight into the box, the overflow cut off centred.
+        Frame::Fill => {
+            let s = sx.max(sy);
+            let (dx, dy) = ((width as f32 - size.width() * s) / 2.0, (height as f32 - size.height() * s) / 2.0);
+            tiny_skia::Transform::from_row(s, 0.0, 0.0, s, dx, dy)
+        }
+    };
+    let (w, h) = match frame {
+        Frame::Fit => (
+            (size.width() * transform.sx).round().clamp(1.0, width as f32) as u32,
+            (size.height() * transform.sy).round().clamp(1.0, height as f32) as u32,
+        ),
+        Frame::Stretch | Frame::Fill => (width, height),
     };
     let mut pixmap = tiny_skia::Pixmap::new(w, h).context("allocate SVG thumbnail")?;
-    resvg::render(&tree, tiny_skia::Transform::from_scale(sx, sy), &mut pixmap.as_mut());
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
     // tiny-skia stores premultiplied pixels; unpremultiply before compositing below.
     let mut image = RgbaImage::new(w, h);
     for (out, p) in image.pixels_mut().zip(pixmap.pixels()) {
@@ -590,20 +609,45 @@ fn read_bounded_image(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Fits the cover inside `width` x `height`, centred on a `background` gray.
-pub fn sleep_cover(book: &Book, width: u32, height: u32, background: u8, color: ColorMode) -> Result<CoverImage> {
-    render_cover(book, width, height, background, color, false)
+/// How a cover meets its box's shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Frame {
+    /// The whole cover, centred on the background.
+    Fit,
+    /// Stretched to the box's shape.
+    Stretch,
+    /// Scaled to cover the box and cropped centred.
+    Fill,
+}
+
+impl Frame {
+    fn stretch(stretch: bool) -> Self {
+        if stretch { Self::Stretch } else { Self::Fit }
+    }
+}
+
+/// The cover at `width` x `height`: fitted and centred on a `background`
+/// gray, or filling it and cropped centred when `fill` is true.
+pub fn sleep_cover(
+    book: &Book,
+    width: u32,
+    height: u32,
+    background: u8,
+    color: ColorMode,
+    fill: bool,
+) -> Result<CoverImage> {
+    render_cover(book, width, height, background, color, if fill { Frame::Fill } else { Frame::Fit })
 }
 
 /// Renders the book's cover into `width` x `height` on `background` gray,
-/// preserving aspect ratio or stretching to fill when `stretch` is true.
+/// framed by `frame`.
 fn render_cover(
     book: &Book,
     width: u32,
     height: u32,
     background: u8,
     color: ColorMode,
-    stretch: bool,
+    frame: Frame,
 ) -> Result<CoverImage> {
     let cover = book.metadata.cover.as_ref().context("no cover")?;
     let bytes = match BookFormat::from_path(&book.path) {
@@ -620,10 +664,10 @@ fn render_cover(
         Some(BookFormat::Text) | None => anyhow::bail!("unsupported book format"),
     };
     let image = match bytes {
-        // A PDF's or comic's page 1, drawn to fit (and stretched when asked).
+        // A PDF's or comic's page 1, drawn to fit or fill (and stretched when asked).
         None => {
-            let (w, h, px) = crate::document::pdf::cover(&book.path, width, height)?;
-            if stretch && (w, h) != (width, height) {
+            let (w, h, px) = crate::document::pdf::cover(&book.path, width, height, frame == Frame::Fill)?;
+            if frame == Frame::Stretch && (w, h) != (width, height) {
                 let px = resample_rgba(&px, w, h, width, height);
                 RgbaImage::from_raw(width, height, px).context("page cover size")?
             } else {
@@ -631,9 +675,16 @@ fn render_cover(
             }
         }
         Some(bytes) if cover.rsplit('.').next().is_some_and(|s| s.eq_ignore_ascii_case("svg")) => {
-            svg(&bytes, width, height, stretch)?
+            svg(&bytes, width, height, frame)?
         }
-        Some(bytes) => raster(&bytes, width, height, stretch)?,
+        Some(bytes) => raster(&bytes, width, height, frame)?,
+    };
+    // Fill's overflow, cut off centred.
+    let image = if image.width() > width || image.height() > height {
+        let (w, h) = (image.width().min(width), image.height().min(height));
+        image::imageops::crop_imm(&image, (image.width() - w) / 2, (image.height() - h) / 2, w, h).to_image()
+    } else {
+        image
     };
     let dx = (width - image.width()) / 2;
     let dy = (height - image.height()) / 2;
@@ -740,7 +791,7 @@ pub fn repair(book: &Book, store: &Store, sizes: &[(u32, u32)], stretch: bool) -
         }
         return Ok(Cover::Ready(key));
     }
-    let image = match render_cover(book, WIDTH, HEIGHT, 255, color, stretch) {
+    let image = match render_cover(book, WIDTH, HEIGHT, 255, color, Frame::stretch(stretch)) {
         Ok(image) => image,
         Err(e) => {
             log::debug!("title cover for {}: {e:#}", book.path.display());
@@ -915,7 +966,7 @@ mod tests {
             };
             assert_eq!(image.dimensions(), (WIDTH, HEIGHT));
             assert!(image.pixels().any(|p| p[0] < 200));
-            let CoverImage::Gray(sleep) = sleep_cover(&book, 600, 800, 0, ColorMode::Gray8)? else {
+            let CoverImage::Gray(sleep) = sleep_cover(&book, 600, 800, 0, ColorMode::Gray8, false)? else {
                 panic!("expected gray sleep cover");
             };
             assert_eq!(sleep.get_pixel(0, 0)[0], 0, "padding is black");
@@ -939,11 +990,11 @@ mod tests {
                 br##"<svg xmlns="http://www.w3.org/2000/svg"><image href="/tmp/private.png"/></svg>"##,
                 WIDTH,
                 HEIGHT,
-                false
+                Frame::Fit
             )
             .is_err()
         );
-        assert!(raster(b"broken", WIDTH, HEIGHT, false).is_err());
+        assert!(raster(b"broken", WIDTH, HEIGHT, Frame::Fit).is_err());
         std::fs::remove_dir_all(root)?;
         Ok(())
     }
@@ -989,7 +1040,7 @@ mod tests {
         segment.extend((exif.len() as u16 + 2).to_be_bytes());
         segment.extend(exif);
         jpeg.splice(2..2, segment);
-        let (w, h) = raster(&jpeg, 100, 150, false)?.dimensions();
+        let (w, h) = raster(&jpeg, 100, 150, Frame::Fit)?.dimensions();
         assert!(h > w, "turned upright, not {w}x{h}");
         Ok(())
     }
@@ -1137,7 +1188,7 @@ mod tests {
         let p = tile_img.get_pixel(100, 150).0;
         assert!(p[0] > 180 && p[1] < 80 && p[2] < 80, "expected red tile pixel, got {p:?}");
 
-        let CoverImage::Rgb(sleep) = sleep_cover(book, 600, 800, 0, ColorMode::Color32)? else {
+        let CoverImage::Rgb(sleep) = sleep_cover(book, 600, 800, 0, ColorMode::Color32, false)? else {
             panic!("expected RGB sleep cover");
         };
         assert_eq!(sleep.get_pixel(0, 0).0, [0, 0, 0], "padding is black");
@@ -1270,7 +1321,7 @@ mod tests {
         let rich = find("rich.md");
         let Cover::Ready(k_png) = listed_generate(&rich, &store, &[])? else { panic!("rich.md cover missing") };
         assert_eq!(load(&store.cover_path(&k_png), ColorMode::Gray8)?.dimensions(), (WIDTH, HEIGHT));
-        assert_eq!(sleep_cover(&rich, 600, 800, 0, ColorMode::Gray8)?.dimensions(), (600, 800));
+        assert_eq!(sleep_cover(&rich, 600, 800, 0, ColorMode::Gray8, false)?.dimensions(), (600, 800));
 
         // Replacing the external cover image changes covers::key even when rich.md is untouched.
         let bigger = image::DynamicImage::ImageLuma8(GrayImage::from_pixel(40, 60, image::Luma([32])));
@@ -1279,10 +1330,22 @@ mod tests {
         assert_ne!(k_png_edited, k_png, "external cover edit must invalidate cache key");
         let Cover::Ready(k_new) = listed_generate(&rich, &store, &[])? else { panic!("edited cover failed") };
         assert_eq!(k_new, k_png_edited);
+        // A sleep cover fits with bars of the background, or fills with none.
+        let sleep = |book: &Book, fill| match sleep_cover(book, 600, 800, 255, ColorMode::Gray8, fill) {
+            Ok(CoverImage::Gray(image)) => image,
+            other => panic!("expected a gray sleep cover, got {:?}", other.map(|i| i.dimensions())),
+        };
+        let fitted = sleep(&rich, false);
+        assert_eq!((fitted.get_pixel(0, 0)[0], fitted.get_pixel(300, 400)[0]), (255, 32));
+        let filled = sleep(&rich, true);
+        assert_eq!(filled.dimensions(), (600, 800));
+        assert!(filled.pixels().all(|p| p[0].abs_diff(32) <= 1), "a filled 2:3 cover leaves no bars");
 
         let svg_book = find("svg.md");
         let Cover::Ready(k_svg) = listed_generate(&svg_book, &store, &[])? else { panic!("svg.md cover missing") };
         assert_eq!(load(&store.cover_path(&k_svg), ColorMode::Gray8)?.dimensions(), (WIDTH, HEIGHT));
+        assert_eq!(sleep(&svg_book, false).get_pixel(0, 0)[0], 255);
+        assert!(sleep(&svg_book, true).pixels().all(|p| p[0].abs_diff(0x20) <= 1), "a filled SVG cover leaves no bars");
 
         let prose = find("prose.markdown");
         assert!(matches!(listed_generate(&prose, &store, &[])?, Cover::Unavailable(_)));
@@ -1301,7 +1364,7 @@ mod tests {
         std::fs::write(root.join("outside.png"), std::fs::read(fixtures.join("markdown-cover.png"))?)?;
         let mut escaping = prose.clone();
         escaping.metadata.cover = Some("../outside.png".into());
-        assert!(sleep_cover(&escaping, WIDTH, HEIGHT, 255, ColorMode::Gray8).is_err());
+        assert!(sleep_cover(&escaping, WIDTH, HEIGHT, 255, ColorMode::Gray8, false).is_err());
         assert!(matches!(listed_generate(&escaping, &store, &[])?, Cover::Unavailable(_)));
 
         #[cfg(unix)]
@@ -1311,7 +1374,7 @@ mod tests {
             std::os::unix::fs::symlink(outside_dir.path().join("secret.png"), root.join("escape.png"))?;
             let mut symlink_book = prose;
             symlink_book.metadata.cover = Some("escape.png".into());
-            assert!(sleep_cover(&symlink_book, WIDTH, HEIGHT, 255, ColorMode::Gray8).is_err());
+            assert!(sleep_cover(&symlink_book, WIDTH, HEIGHT, 255, ColorMode::Gray8, false).is_err());
             assert!(matches!(listed_generate(&symlink_book, &store, &[])?, Cover::Unavailable(_)));
         }
 
@@ -1354,10 +1417,13 @@ mod tests {
         assert_eq!(load(&store.cover_path(&k), ColorMode::Gray8)?.dimensions(), (WIDTH, HEIGHT));
         // Page 1 holds a two-line title in wide margins: cropped, it fills the
         // width and is much shorter than the page.
-        let (w, h, px) = crate::document::pdf::cover(&text.path, WIDTH, HEIGHT)?;
+        let (w, h, px) = crate::document::pdf::cover(&text.path, WIDTH, HEIGHT, false)?;
         assert!(w == WIDTH && h < WIDTH / 2, "{w}x{h}");
         let ink = |x: u32| (0..h).any(|y| px[((y * w + x) * 4) as usize] < 128);
         assert!((0..w / 10).any(ink) && (w - w / 10..w).any(ink), "the title reaches near both sides");
+        // Filling, the short title block covers the whole box, its sides cut off.
+        let (w, h, _) = crate::document::pdf::cover(&text.path, WIDTH, HEIGHT, true)?;
+        assert_eq!((w, h), (WIDTH, HEIGHT));
         // Locked: no cover to draw.
         assert!(matches!(
             generate(&find("locked.pdf"), &store, &[], &Listing::default(), false)?,
@@ -1370,7 +1436,7 @@ mod tests {
             panic!("comic.cbz cover missing")
         };
         assert_eq!(load(&store.cover_path(&k), ColorMode::Gray8)?.dimensions(), (WIDTH, HEIGHT));
-        let (w, h, _) = crate::document::pdf::cover(&comic.path, WIDTH, HEIGHT)?;
+        let (w, h, _) = crate::document::pdf::cover(&comic.path, WIDTH, HEIGHT, false)?;
         assert!(w < WIDTH && h == HEIGHT, "a portrait page: {w}x{h}");
         Ok(())
     }

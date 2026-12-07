@@ -137,6 +137,9 @@ pub struct Settings {
     pub sleep_order: SleepOrder,
     /// How sleep pictures meet the screen's shape.
     pub sleep_fit: SleepFit,
+    /// How the sleep screen's book cover meets the screen's shape: Fit by
+    /// default, unlike pictures, so covers look as they did before it.
+    pub sleep_cover_fit: SleepFit,
     /// What shows through a sleep picture's see-through pixels.
     pub sleep_background: SleepBackground,
     /// The Top Drawer's tiles in drawer order, Settings last. A file without
@@ -226,6 +229,7 @@ impl Default for Settings {
             sleep_show: SleepShow::default(),
             sleep_order: SleepOrder::default(),
             sleep_fit: SleepFit::default(),
+            sleep_cover_fit: SleepFit::Fit,
             sleep_background: SleepBackground::default(),
             drawer_tiles: DRAWER_TILES.to_vec(),
             daily_reading_goal_mins: 0,
@@ -603,6 +607,7 @@ mod tests {
             (settings.sleep_show, settings.sleep_order, settings.sleep_fit, settings.sleep_background),
             (SleepShow::BookCover, SleepOrder::Shuffle, SleepFit::Fill, SleepBackground::Transparent)
         );
+        assert_eq!(settings.sleep_cover_fit, SleepFit::Fit, "sleep covers keep their bars by default");
         // Covers is disabled: a saved choice reads as Stack.
         let mut covers: Settings = serde_json::from_str(r#"{"folder_preview":"covers"}"#)?;
         covers.normalize();
