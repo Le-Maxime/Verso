@@ -252,6 +252,9 @@ fn fill_rounded_rect_matches_full_tiny_skia_pixel_for_pixel() {
         (1272, 1696, Rect::new(-4, -70, 1280, 245), 35.0, 255),
         (1272, 1696, Rect::new(-70, 896, 1412, 870), 35.0, 255),
         (1272, 1696, Rect::new(59, 200, 1154, 1300), 35.0, 240),
+        (1272, 1696, Rect::new(59, 609, 1154, 118), 59.0, 34), // Settings pill (Segmented, Stepper)
+        (1272, 1696, Rect::new(-30, 609, 600, 117), 58.5, 34), // clipped pill, odd height
+        (1272, 1696, Rect::new(30, 1200, 110, 150), 18.0, 68), // keyboard key
     ];
     for (i, &(w, h, rect, radius, gray)) in cases.iter().enumerate() {
         let page: Vec<u8> = (0..w as usize * h as usize).map(|k| ((k * 37 + i * 13) % 256) as u8).collect();

@@ -181,7 +181,7 @@ against the previous frame in **16×16 tiles**:
   `>= Ui` (page turn, wake, first frame) with no stronger local rect, tile
   diffing is skipped and `mark_canvas_as_baseline()` defers copying `Canvas`
   into `prev` until a partial frame actually needs to diff (`sync_baseline`).
-- **Skip rects (`changed_outside`):** pixels inside forced `Clean` or `Full`
+- **Skip rects (`FrameDiff::present`'s `skip`):** pixels inside forced `Clean` or `Full`
   rects (such as grid-only library paging) copy straight into `prev` without comparison;
   remaining bands check 16-row strips in 64-byte chunks before per-tile tests.
 - **Hints & ordering:** changed tiles take the strongest overlapping widget

@@ -23,7 +23,11 @@ use crate::platform::{RefreshMode, Update};
 /// big enough to keep the comparison and the rectangle count cheap.
 pub const TILE: i32 = 16;
 
+/// Pixel ranges `(start, end)` of a line.
+type Spans = [(usize, usize)];
+
 /// Which tiles changed between two frames.
+#[derive(Default)]
 pub struct Tiles {
     pub cols: i32,
     pub rows: i32,
@@ -61,6 +65,9 @@ pub struct FrameDiff {
     /// itself still holds that baseline, avoiding a full-buffer copy into
     /// `prev` across back-to-back full-screen frames (e.g. page turns).
     canvas_is_baseline: bool,
+    /// Scratch kept between frames by `present`.
+    tiles: Tiles,
+    planner: Planner,
     #[cfg(test)]
     full_copies: usize,
 }
@@ -75,6 +82,8 @@ impl FrameDiff {
             bpp: canvas.bytes_per_pixel(),
             prev: Vec::new(),
             canvas_is_baseline: true,
+            tiles: Tiles::default(),
+            planner: Planner::default(),
             #[cfg(test)]
             full_copies: 0,
         }
@@ -132,18 +141,45 @@ impl FrameDiff {
     /// sent to the panel anyway (a forced `Full` grid flash), so comparing
     /// them is wasted reading. Tiles straddling a skipped edge are still
     /// marked if their outside part changed.
+    #[cfg(test)]
     pub fn changed_outside(&mut self, canvas: &Canvas, skip: &[Rect]) -> Tiles {
-        let bounds = canvas.bounds();
-        let skip: Vec<Rect> = skip.iter().filter_map(|r| r.intersect(&bounds)).collect();
-        self.compare(canvas, &skip)
+        let mut tiles = Tiles::clean(canvas.bounds());
+        self.compare(canvas, skip, &mut tiles);
+        tiles
     }
 
-    /// Tile comparison outside `skip` (clipped to the canvas), copying the
-    /// skipped pixels into the baseline in the same pass while their rows
-    /// are in cache.
-    fn compare(&mut self, canvas: &Canvas, skip: &[Rect]) -> Tiles {
+    /// Finds what changed in `canvas` since the last frame (outside `skip`,
+    /// as in `changed_outside`), makes its `Fast` tiles black and white
+    /// (`binarize_fast`), remembers the frame, and returns the screen updates
+    /// to send (`plan`). The tile map and the planner's lists are kept for
+    /// the next frame.
+    pub fn present(
+        &mut self,
+        canvas: &mut Canvas,
+        skip: &[Rect],
+        hints: &[Update],
+        default: RefreshMode,
+        forced: &[Update],
+    ) -> Vec<Update> {
+        let mut tiles = std::mem::take(&mut self.tiles);
+        self.compare(canvas, skip, &mut tiles);
+        let mut planner = std::mem::take(&mut self.planner);
+        planner.tile_modes(&tiles, hints, default);
+        self.binarize_fast(canvas, &mut tiles, &mut planner.modes, hints, default);
+        let updates = planner.updates(&tiles, canvas.bounds(), forced);
+        self.commit(canvas, &tiles);
+        (self.tiles, self.planner) = (tiles, planner);
+        updates
+    }
+
+    /// Tile comparison outside `skip` into `tiles`, copying the skipped
+    /// pixels (clipped to the canvas) into the baseline in the same pass while
+    /// their rows are in cache.
+    fn compare(&mut self, canvas: &Canvas, skip: &[Rect], tiles: &mut Tiles) {
         debug_assert_eq!(canvas.bytes_per_pixel(), self.bpp, "the canvas changed mode");
         debug_assert!(!self.canvas_is_baseline, "sync_baseline must be called before mutating canvas for a diff");
+        let bounds = canvas.bounds();
+        let skip: Vec<Rect> = skip.iter().filter_map(|r| r.intersect(&bounds)).collect();
         let cur = canvas.raw();
         // Spans below are in pixels; `bpp` turns them into bytes (1 on a
         // gray canvas, so its loop is the same as ever).
@@ -151,8 +187,13 @@ impl FrameDiff {
         let width = self.width as usize;
         let stride = width * bpp;
         let (cols, rows) = ((self.width + TILE - 1) / TILE, (self.height + TILE - 1) / TILE);
-        let mut dirty = vec![false; (cols * rows) as usize];
-        for (row, tiles) in dirty.chunks_mut(cols as usize).enumerate() {
+        tiles.cols = cols;
+        tiles.rows = rows;
+        tiles.dirty.clear();
+        tiles.dirty.resize((cols * rows) as usize, false);
+        // With nothing skipped, a line is one span outside.
+        let whole_line = [(0, width)];
+        for (row, tiles) in tiles.dirty.chunks_mut(cols as usize).enumerate() {
             let y0 = row * TILE as usize;
             let y1 = (y0 + TILE as usize).min(self.height as usize);
             let band_skipped = skip.iter().any(|r| (r.y as usize) < y1 && r.bottom() as usize > y0);
@@ -192,17 +233,19 @@ impl FrameDiff {
                 let (top, bottom) = (r.y as usize, r.bottom() as usize);
                 bottom <= y0 || top >= y1 || (top <= y0 && bottom >= y1)
             });
-            let band_spans = if uniform { spans_at(y0) } else { Default::default() };
+            let band_spans = if uniform && !skip.is_empty() { spans_at(y0) } else { Default::default() };
             for y in y0..y1 {
                 let line = y * stride..(y + 1) * stride;
                 let a = &cur[line.clone()];
                 let b = &mut self.prev[line];
                 let line_spans;
-                let (outside, taken) = if uniform {
-                    &band_spans
+                let (outside, taken): (&Spans, &Spans) = if skip.is_empty() {
+                    (&whole_line, &[])
+                } else if uniform {
+                    (&band_spans.0, &band_spans.1)
                 } else {
                     line_spans = spans_at(y);
-                    &line_spans
+                    (&line_spans.0, &line_spans.1)
                 };
                 for &(s, e) in taken {
                     b[s * bpp..e * bpp].copy_from_slice(&a[s * bpp..e * bpp]);
@@ -222,25 +265,31 @@ impl FrameDiff {
                 }
             }
         }
-        Tiles { cols, rows, dirty }
     }
 
-    /// Binarizes the changed tiles of `canvas` that resolve to `Fast`: only
-    /// their pixels that differ from the baseline (the others are on the
-    /// glass already), so a widget hinting the whole screen `Fast` touches
-    /// no more than what changed. A tile that then matches the baseline is no
-    /// longer changed, so redrawing a `Fast` scene that already went out
-    /// black and white sends nothing.
-    pub fn binarize_fast(&self, canvas: &mut Canvas, tiles: &mut Tiles, hints: &[Update], default: RefreshMode) {
+    /// Binarizes the changed tiles of `canvas` that resolve to `Fast` (their
+    /// `modes` from `Planner::tile_modes`): only their pixels that differ
+    /// from the baseline (the others are on the glass already), so a widget
+    /// hinting the whole screen `Fast` touches no more than what changed. A
+    /// tile that then matches the baseline is no longer changed, so redrawing
+    /// a `Fast` scene that already went out black and white sends nothing.
+    fn binarize_fast(
+        &self,
+        canvas: &mut Canvas,
+        tiles: &mut Tiles,
+        modes: &mut [Option<RefreshMode>],
+        hints: &[Update],
+        default: RefreshMode,
+    ) {
         if default != RefreshMode::Fast && !hints.iter().any(|h| h.mode == RefreshMode::Fast) {
             return;
         }
-        for row in 0..tiles.rows {
-            for col in 0..tiles.cols {
-                let i = (row * tiles.cols + col) as usize;
-                let r = tiles.tile_rect(col, row);
-                if tiles.dirty[i] && tile_mode(r, hints, default) == RefreshMode::Fast {
-                    tiles.dirty[i] = canvas.binarize_changed(r, &self.prev);
+        for (i, mode) in modes.iter_mut().enumerate() {
+            if *mode == Some(RefreshMode::Fast) {
+                let (col, row) = (i as i32 % tiles.cols, i as i32 / tiles.cols);
+                if !canvas.binarize_changed(tiles.tile_rect(col, row), &self.prev) {
+                    tiles.dirty[i] = false;
+                    *mode = None;
                 }
             }
         }
@@ -268,85 +317,106 @@ impl FrameDiff {
 }
 
 /// Turns changed tiles plus hints and forced refreshes into the list of
-/// screen updates to send.
+/// screen updates to send, for a frame without a `FrameDiff` (a kept canvas)
+/// or a test.
 pub fn plan(tiles: &Tiles, bounds: Rect, hints: &[Update], default: RefreshMode, forced: &[Update]) -> Vec<Update> {
-    // Each changed tile's mode.
-    let modes: Vec<Option<RefreshMode>> = (0..tiles.rows)
-        .flat_map(|row| (0..tiles.cols).map(move |col| (col, row)))
-        .map(|(col, row)| {
-            tiles.dirty[(row * tiles.cols + col) as usize].then(|| tile_mode(tiles.tile_rect(col, row), hints, default))
-        })
-        .collect();
+    let mut planner = Planner::default();
+    planner.tile_modes(tiles, hints, default);
+    planner.updates(tiles, bounds, forced)
+}
 
-    // Runs of same-mode tiles in each row, grown downwards while the next
-    // row has a run with the same columns and mode.
-    let mut rects: Vec<(Rect, RefreshMode)> = Vec::new();
-    let mut open: Vec<usize> = Vec::new(); // indexes into `rects` that ended on the previous row
-    for row in 0..tiles.rows {
-        let mut next_open = Vec::new();
-        let mut col = 0;
-        while col < tiles.cols {
-            let Some(mode) = modes[(row * tiles.cols + col) as usize] else {
-                col += 1;
-                continue;
-            };
-            let start = col;
-            while col < tiles.cols && modes[(row * tiles.cols + col) as usize] == Some(mode) {
-                col += 1;
-            }
-            let run = Rect::new(start * TILE, row * TILE, (col - start) * TILE, TILE);
-            let grown = open.iter().copied().find(|&i| {
-                let (r, m) = rects[i];
-                m == mode && r.x == run.x && r.w == run.w && r.bottom() == run.y
-            });
-            match grown {
-                Some(i) => {
-                    rects[i].0.h += TILE;
-                    next_open.push(i);
-                }
-                None => {
-                    rects.push((run, mode));
-                    next_open.push(rects.len() - 1);
-                }
-            }
-        }
-        open = next_open;
+/// `plan`'s lists, kept by `FrameDiff` from frame to frame.
+#[derive(Default)]
+struct Planner {
+    /// Each tile's mode, `None` when it didn't change.
+    modes: Vec<Option<RefreshMode>>,
+    /// Indexes into the updates being built that ended on the previous row,
+    /// and on this one.
+    open: Vec<usize>,
+    next_open: Vec<usize>,
+}
+
+impl Planner {
+    fn tile_modes(&mut self, tiles: &Tiles, hints: &[Update], default: RefreshMode) {
+        self.modes.clear();
+        self.modes.extend(tiles.dirty.iter().enumerate().map(|(i, &dirty)| {
+            let (col, row) = (i as i32 % tiles.cols, i as i32 / tiles.cols);
+            dirty.then(|| tile_mode(tiles.tile_rect(col, row), hints, default))
+        }));
     }
 
-    merge_touching(&mut rects);
+    /// The updates for the changed tiles' `modes`, plus `forced`.
+    fn updates(&mut self, tiles: &Tiles, bounds: Rect, forced: &[Update]) -> Vec<Update> {
+        let modes = &self.modes;
+        // Runs of same-mode tiles in each row, grown downwards while the next
+        // row has a run with the same columns and mode.
+        let mut updates: Vec<Update> = Vec::new();
+        self.open.clear();
+        for row in 0..tiles.rows {
+            self.next_open.clear();
+            let mut col = 0;
+            while col < tiles.cols {
+                let Some(mode) = modes[(row * tiles.cols + col) as usize] else {
+                    col += 1;
+                    continue;
+                };
+                let start = col;
+                while col < tiles.cols && modes[(row * tiles.cols + col) as usize] == Some(mode) {
+                    col += 1;
+                }
+                let run = Rect::new(start * TILE, row * TILE, (col - start) * TILE, TILE);
+                let grown = self.open.iter().copied().find(|&i| {
+                    let Update { rect: r, mode: m } = updates[i];
+                    m == mode && r.x == run.x && r.w == run.w && r.bottom() == run.y
+                });
+                match grown {
+                    Some(i) => {
+                        updates[i].rect.h += TILE;
+                        self.next_open.push(i);
+                    }
+                    None => {
+                        updates.push(Update { rect: run, mode });
+                        self.next_open.push(updates.len() - 1);
+                    }
+                }
+            }
+            std::mem::swap(&mut self.open, &mut self.next_open);
+        }
 
-    let mut updates: Vec<Update> = rects
-        .into_iter()
-        .filter_map(|(r, mode)| r.intersect(&bounds).map(|rect| Update { rect, mode }))
-        // Skip what a forced refresh of at least the same strength covers anyway.
-        .filter(|u| !forced.iter().any(|f| f.mode >= u.mode && f.rect.contains_rect(&u.rect)))
-        .collect();
-    // Clip forced refreshes and drop any covered by a changed update or another
-    // forced refresh of at least the same strength (e.g. a Fast→Ui cleanup
-    // inside a changed area or inside a forced Full rect).
-    let clipped_forced: Vec<Update> =
-        forced.iter().filter_map(|f| f.rect.intersect(&bounds).map(|rect| Update { rect, mode: f.mode })).collect();
-    for (i, &u) in clipped_forced.iter().enumerate() {
-        let covered_by_changed = updates.iter().any(|other| other.mode >= u.mode && other.rect.contains_rect(&u.rect));
-        let covered_by_forced = clipped_forced.iter().enumerate().any(|(j, other)| {
-            j != i
-                && other.mode >= u.mode
-                && other.rect.contains_rect(&u.rect)
-                && (other.mode > u.mode || other.rect != u.rect || j < i)
+        merge_touching(&mut updates);
+
+        updates.retain_mut(|u| {
+            let Some(rect) = u.rect.intersect(&bounds) else { return false };
+            u.rect = rect;
+            // Skip what a forced refresh of at least the same strength covers anyway.
+            !forced.iter().any(|f| f.mode >= u.mode && f.rect.contains_rect(&u.rect))
         });
-        if !covered_by_changed && !covered_by_forced {
-            updates.push(u);
+        // Clip forced refreshes and drop any covered by a changed update or another
+        // forced refresh of at least the same strength (e.g. a Fast→Ui cleanup
+        // inside a changed area or inside a forced Full rect).
+        let clipped_forced: Vec<Update> =
+            forced.iter().filter_map(|f| f.rect.intersect(&bounds).map(|rect| Update { rect, mode: f.mode })).collect();
+        for (i, &u) in clipped_forced.iter().enumerate() {
+            let covered_by_changed =
+                updates.iter().any(|other| other.mode >= u.mode && other.rect.contains_rect(&u.rect));
+            let covered_by_forced = clipped_forced.iter().enumerate().any(|(j, other)| {
+                j != i
+                    && other.mode >= u.mode
+                    && other.rect.contains_rect(&u.rect)
+                    && (other.mode > u.mode || other.rect != u.rect || j < i)
+            });
+            if !covered_by_changed && !covered_by_forced {
+                updates.push(u);
+            }
         }
+        // Forced refreshes that overlap or touch (a drag's `Fast` debt cleaned up
+        // on lift) or a changed area of their mode go out as one refresh.
+        merge_touching(&mut updates);
+        // Send non-flashing updates before flashing ones so Display::present never
+        // blocks on a flash it just started in the same frame.
+        updates.sort_by_key(|u| u.mode >= RefreshMode::Clean);
+        updates
     }
-    // Forced refreshes that overlap or touch (a drag's `Fast` debt cleaned up
-    // on lift) or a changed area of their mode go out as one refresh.
-    let mut rects: Vec<(Rect, RefreshMode)> = updates.iter().map(|u| (u.rect, u.mode)).collect();
-    merge_touching(&mut rects);
-    let mut updates: Vec<Update> = rects.into_iter().map(|(rect, mode)| Update { rect, mode }).collect();
-    // Send non-flashing updates before flashing ones so Display::present never
-    // blocks on a flash it just started in the same frame.
-    updates.sort_by_key(|u| u.mode >= RefreshMode::Clean);
-    updates
 }
 
 /// A changed tile's mode: the strongest hint overlapping it, or `default`.
@@ -358,7 +428,7 @@ fn tile_mode(tile: Rect, hints: &[Update], default: RefreshMode) -> RefreshMode 
 /// bounding box. Fewer, larger refreshes are cheaper on e-ink than many
 /// small ones, but rectangles meeting only at a corner stay apart: their box
 /// would be mostly unchanged pixels.
-fn merge_touching(rects: &mut Vec<(Rect, RefreshMode)>) {
+fn merge_touching(rects: &mut Vec<Update>) {
     let touch = |a: &Rect, b: &Rect| {
         let (x, y) = (a.x <= b.right() && b.x <= a.right(), a.y <= b.bottom() && b.y <= a.bottom());
         x && y && (a.x < b.right() && b.x < a.right() || a.y < b.bottom() && b.y < a.bottom())
@@ -371,9 +441,9 @@ fn merge_touching(rects: &mut Vec<(Rect, RefreshMode)>) {
             // A grown rectangle may now touch ones already passed: look again.
             let mut j = i + 1;
             while j < rects.len() {
-                let ((a, ma), (b, mb)) = (rects[i], rects[j]);
+                let (Update { rect: a, mode: ma }, Update { rect: b, mode: mb }) = (rects[i], rects[j]);
                 if ma == mb && touch(&a, &b) {
-                    rects[i].0 = a.union(&b);
+                    rects[i].rect = a.union(&b);
                     rects.swap_remove(j);
                     merged = true;
                     j = i + 1;
@@ -530,28 +600,25 @@ mod tests {
             let mut diff = synced(&canvas);
 
             scene(&mut canvas, true);
-            let mut tiles = diff.changed(&canvas);
-            diff.binarize_fast(&mut canvas, &mut tiles, &fast, Ui);
             assert_eq!(
-                plan(&tiles, bounds(), &fast, Ui, &[]),
+                diff.present(&mut canvas, &[], &fast, Ui, &[]),
                 vec![Update { rect: Rect::new(0, 0, 16, 16), mode: Fast }]
             );
             assert_eq!([at(&canvas, 8, 8), at(&canvas, 8, 0)], [0, 255], "{mode:?}: changed pixels are 0 or 255");
             assert_eq!([at(&canvas, 2, 2), at(&canvas, 20, 2)], [0x99; 2], "{mode:?}: unchanged pixels stay");
-            diff.commit(&canvas, &tiles);
 
             // Redrawn under the same hint, the binarized scene is no change.
             scene(&mut canvas, true);
-            let mut tiles = diff.changed(&canvas);
-            diff.binarize_fast(&mut canvas, &mut tiles, &fast, Ui);
-            assert!(!tiles.any(), "{mode:?}");
+            assert_eq!(diff.present(&mut canvas, &[], &fast, Ui, &[]), vec![], "{mode:?}");
 
             // Without the hint (the finger lifted), the grays come back as a change.
             scene(&mut canvas, true);
-            let mut tiles = diff.changed(&canvas);
-            diff.binarize_fast(&mut canvas, &mut tiles, &[], Ui);
-            assert_eq!(plan(&tiles, bounds(), &[], Ui, &[]), vec![Update { rect: Rect::new(0, 0, 16, 16), mode: Ui }]);
+            assert_eq!(
+                diff.present(&mut canvas, &[], &[], Ui, &[]),
+                vec![Update { rect: Rect::new(0, 0, 16, 16), mode: Ui }]
+            );
             assert_eq!([at(&canvas, 8, 8), at(&canvas, 8, 0)], [0x22, 0xbb], "{mode:?}");
+            assert!(!diff.changed(&canvas).any(), "{mode:?}: committed");
         }
     }
 
@@ -775,16 +842,19 @@ mod tests {
         let after = time(true);
         let skip = [grid];
         let started = std::time::Instant::now();
+        let mut tiles = Tiles::default();
         for _ in 0..runs {
-            std::hint::black_box(diff.compare(&canvas, &skip));
+            diff.compare(&canvas, &skip, &mut tiles);
+            std::hint::black_box(&tiles);
         }
         let compare = started.elapsed() / runs;
         let started = std::time::Instant::now();
         for _ in 0..runs {
-            std::hint::black_box(diff.compare(&canvas, &[]));
+            diff.compare(&canvas, &[], &mut tiles);
+            std::hint::black_box(&tiles);
         }
         let compare_all = started.elapsed() / runs;
-        let tiles = diff.compare(&canvas, &[]);
+        diff.compare(&canvas, &[], &mut tiles);
         let started = std::time::Instant::now();
         for _ in 0..runs {
             diff.commit(&canvas, &tiles);

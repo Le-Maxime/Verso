@@ -417,22 +417,23 @@ impl Canvas {
         }
         let Some(path) = rounded_rect_path(rect, radius) else { return };
         // Integer-coordinate rounded fills have exact pixel-aligned straight
-        // sides between the two corner bands. Fill the straight middle directly
-        // with `fill_rect` and only rasterize the top and bottom corner bands
-        // through tiny-skia (draw_path's 1 px outset plus a 2 px margin).
+        // sides between the corners. Fill everything but the corner boxes
+        // directly with `fill_rect` and only rasterize those through tiny-skia
+        // (draw_path's 1 px outset plus a 2 px margin): a wide sheet's corner
+        // bands shrink to two corners, and a pill splits into its two caps.
         let bounds = Rect::new(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2);
         let Some(area) = bounds.intersect(&self.bounds()) else { return };
         let top_end = ((rect.y as f32 + rad + 3.0).ceil() as i32).clamp(area.y, area.bottom());
         let bottom_start = ((rect.bottom() as f32 - rad - 3.0).floor() as i32).clamp(area.y, area.bottom());
-        if top_end >= bottom_start {
+        let left_end = ((rect.x as f32 + rad + 3.0).ceil() as i32).clamp(area.x, area.right());
+        let right_start = ((rect.right() as f32 - rad - 3.0).floor() as i32).clamp(area.x, area.right());
+        let Some(cells) = self.corner_cells(true, bounds, area, (top_end, bottom_start), (left_end, right_start))
+        else {
+            // A circle: no straight part to cut along.
             self.draw_path(&path, None, gray);
             return;
-        }
-        self.fill_rect(Rect::new(rect.x, top_end, rect.w, bottom_start - top_end), gray);
-        let paint = paint(gray);
-        self.rasterize_path(Rect::new(area.x, area.y, area.w, top_end - area.y), &path, None, &paint);
-        self.rasterize_path(Rect::new(area.x, bottom_start, area.w, area.bottom() - bottom_start), &path, None, &paint);
-        self.trim_shape_rgba();
+        };
+        self.draw_corners(cells, &[rect], &path, None, gray);
     }
 
     /// Strokes the outline *inside* `rect`, so it never spills outside it.
@@ -471,24 +472,21 @@ impl Canvas {
             return;
         }
         // Integer-width outlines (rounded, or square 1 px hairlines and small
-        // squares) have exact pixel-aligned straight
-        // sides between the two corner bands. Stroke the path once, fill the
-        // straight vertical sides directly, and only rasterize the top and
-        // bottom corner bands through tiny-skia (with a 1 px margin matching
-        // draw_path so conservative bounds never clip an arc).
+        // squares) have exact pixel-aligned straight sides between the two
+        // corner bands. Stroke the path once, fill the straight vertical sides
+        // directly, and only rasterize the top and bottom corner bands through
+        // tiny-skia (with a 1 px margin matching draw_path so conservative
+        // bounds never clip an arc).
         let bounds = Rect::new(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2);
         let Some(area) = bounds.intersect(&self.bounds()) else { return };
         let w = width as i32;
         let top_end = ((inner.top() + rad + half + 2.0).ceil() as i32).clamp(area.y, area.bottom());
         let bottom_start = ((inner.bottom() - rad - half - 2.0).floor() as i32).clamp(area.y, area.bottom());
-        if top_end >= bottom_start {
+        // Rows only: see `corner_cells`.
+        let Some(cells) = self.corner_cells(false, bounds, area, (top_end, bottom_start), (0, 0)) else {
             self.draw_path(&path, Some(&stroke), gray);
             return;
-        }
-        let paint = paint(gray);
-        let mid_h = bottom_start - top_end;
-        self.fill_rect(Rect::new(rect.x, top_end, w, mid_h), gray);
-        self.fill_rect(Rect::new(rect.right() - w, top_end, w, mid_h), gray);
+        };
         // tiny-skia routes width <= 1.0 through its hairline rasterizer, so
         // only pre-stroke thick paths (width > 1.0) to match pixel-for-pixel.
         let stroked = (width > 1.0).then(|| path.stroke(&stroke, 1.0)).flatten();
@@ -496,13 +494,79 @@ impl Canvas {
             Some(stroked) => (stroked, None),
             None => (&path, Some(&stroke)),
         };
-        self.rasterize_path(Rect::new(area.x, area.y, area.w, top_end - area.y), band_path, band_stroke, &paint);
-        self.rasterize_path(
-            Rect::new(area.x, bottom_start, area.w, area.bottom() - bottom_start),
-            band_path,
-            band_stroke,
-            &paint,
-        );
+        let sides = [Rect::new(rect.x, rect.y, w, rect.h), Rect::new(rect.right() - w, rect.y, w, rect.h)];
+        self.draw_corners(cells, &sides, band_path, band_stroke, gray);
+    }
+
+    /// Cuts `area` (a rounded shape's bounds plus margin, on the canvas)
+    /// into a 3×3 grid along its straight row band `rows` and column band
+    /// `cols` (start, end), each empty when the corners leave no straight
+    /// part. The cuts cross only straight, pixel-aligned edges: cutting
+    /// through a curve changes tiny-skia's subdivision and so its edge
+    /// coverage. Columns are cut only on a gray canvas, as a color one is
+    /// drawn in full-width rows, and only when `cut_cols`: cutting a stroke's
+    /// outline into columns changed its coverage in a randomized comparison
+    /// with the whole path (thick and pill outlines), fills' didn't. An axis is cut only where no corner is
+    /// partly off the canvas `bounds` (the shape's, plus margin): tiny-skia
+    /// chops a curve at a surface edge, and moved to a corner cell's origin
+    /// the chop rounds differently. `None` when nothing can be cut.
+    fn corner_cells(
+        &self,
+        cut_cols: bool,
+        bounds: Rect,
+        area: Rect,
+        rows: (i32, i32),
+        cols: (i32, i32),
+    ) -> Option<[[(Rect, bool); 3]; 3]> {
+        // Each end is on the canvas, or its corner is wholly off it.
+        let whole = |(a, b): (i32, i32), (lo, hi): (i32, i32), (blo, bhi): (i32, i32)| {
+            a < b && (lo == blo || a == lo) && (hi == bhi || b == hi)
+        };
+        let split_rows = whole(rows, (area.y, area.bottom()), (bounds.y, bounds.bottom()));
+        let split_cols = cut_cols
+            && whole(cols, (area.x, area.right()), (bounds.x, bounds.right()))
+            && matches!(self.pixels, Pixels::Gray(_));
+        if !split_rows && !split_cols {
+            return None;
+        }
+        // (start, end, curved) along one axis; an unsplit axis is one curved
+        // range and two empty ones.
+        let ranges = |split: bool, (a, b): (i32, i32), (lo, hi): (i32, i32)| {
+            if split {
+                [(lo, a, true), (a, b, false), (b, hi, true)]
+            } else {
+                [(lo, hi, true), (hi, hi, false), (hi, hi, true)]
+            }
+        };
+        let ys = ranges(split_rows, rows, (area.y, area.bottom()));
+        let xs = ranges(split_cols, cols, (area.x, area.right()));
+        Some(ys.map(|(y0, y1, cy)| xs.map(|(x0, x1, cx)| (Rect::new(x0, y0, x1 - x0, y1 - y0), cy && cx))))
+    }
+
+    /// Draws a rounded shape from `corner_cells`: corner cells through
+    /// tiny-skia, the others by filling where they meet `solid`, the
+    /// shape's fully covered straight parts.
+    fn draw_corners(
+        &mut self,
+        cells: [[(Rect, bool); 3]; 3],
+        solid: &[Rect],
+        path: &Path,
+        stroke: Option<&Stroke>,
+        gray: u8,
+    ) {
+        let paint = paint(gray);
+        for (cell, corner) in cells.into_iter().flatten() {
+            if cell.w <= 0 || cell.h <= 0 {
+                continue;
+            }
+            if corner {
+                self.rasterize_path(cell, path, stroke, &paint);
+            } else {
+                for part in solid.iter().filter_map(|s| s.intersect(&cell)) {
+                    self.fill_rect(part, gray);
+                }
+            }
+        }
         self.trim_shape_rgba();
     }
 
@@ -596,17 +660,14 @@ impl Canvas {
         let band_width = area.w as usize;
         let height = area.h as usize;
         let size = band_width * height * 4;
-        if size > self.shape_rgba.capacity() {
-            self.shape_rgba.reserve_exact(size - self.shape_rgba.len());
-        }
-        self.shape_rgba.resize(size, 0);
-        let pixels = &mut self.shape_rgba[..size];
-        for (row, dst) in pixels.chunks_exact_mut(band_width * 4).enumerate() {
+        // Seeded straight from the canvas rows, without zeroing first.
+        self.shape_rgba.clear();
+        self.shape_rgba.reserve_exact(size);
+        for row in 0..height {
             let offset = (area.y as usize + row) * self.width as usize + area.x as usize;
-            for (px, &g) in dst.as_chunks_mut::<4>().0.iter_mut().zip(&gray[offset..offset + band_width]) {
-                *px = [g, g, g, 255];
-            }
+            self.shape_rgba.extend(gray[offset..offset + band_width].iter().flat_map(|&g| [g, g, g, 255]));
         }
+        let pixels = &mut self.shape_rgba[..];
         let mut surface = PixmapMut::from_bytes(pixels, band_width as u32, height as u32).unwrap();
         let transform = Transform::from_translate(-area.x as f32, -area.y as f32);
         if let Some(stroke) = stroke {
