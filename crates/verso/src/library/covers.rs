@@ -72,6 +72,13 @@ impl CoverImage {
         }
     }
 
+    pub fn rotate270(&self) -> Self {
+        match self {
+            Self::Gray(i) => Self::Gray(image::imageops::rotate270(i)),
+            Self::Rgb(i) => Self::Rgb(image::imageops::rotate270(i)),
+        }
+    }
+
     pub fn blit(&self, canvas: &mut Canvas, rect: Rect) {
         match self {
             Self::Gray(i) => canvas.blit_gray_picture(rect, i.as_raw(), i.width() as usize),

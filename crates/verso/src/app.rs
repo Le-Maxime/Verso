@@ -1065,10 +1065,10 @@ impl App {
     /// screen to Amazon's sleep screen showed Amazon's UI for a moment,
     /// which looked like Verso had crashed.
     pub fn draw_sleep_screen(&mut self) {
-        // The cover stays portrait, like Amazon's sleep screen, and stands
-        // up the way the device is held: unturned on a portrait canvas, and a
-        // quarter turn on a landscape one, which the display stands upright
-        // on the panel (`Landscape`) or upside down (`LandscapeFlipped`).
+        // The cover stays portrait, like Amazon's sleep screen. On a portrait
+        // canvas it stands up the way the device is held (upside down on the
+        // panel in `PortraitFlipped`); on a landscape one it is turned back
+        // against the canvas's quarter turn, so it stands upright on the panel.
         let (cover_w, cover_h) = self.orientation.screen_size(self.canvas.width(), self.canvas.height());
         let art = self.stack.iter_mut().rev().find_map(|s| s.sleep_art(cover_w, cover_h));
         let bounds = self.canvas.bounds();
@@ -1082,13 +1082,20 @@ impl App {
                     SleepBackground::White => self.canvas.fill(0xff ^ flip),
                     SleepBackground::Black => self.canvas.fill(flip),
                 }
-                let picture = if self.orientation.is_landscape() { picture.rotate90() } else { picture };
+                let picture = match self.orientation {
+                    Orientation::Landscape => picture.rotate90(),
+                    Orientation::LandscapeFlipped => picture.rotate270(),
+                    Orientation::Portrait | Orientation::PortraitFlipped => picture,
+                };
                 picture.draw(&mut self.canvas, bounds);
             }
             Some(SleepArt::Cover(cover)) => {
                 self.canvas.fill(PAPER);
-                // Canvas pixel (x, y) shows cover pixel (y, w - 1 - x).
-                let cover = if self.orientation.is_landscape() { cover.rotate90() } else { cover };
+                let cover = match self.orientation {
+                    Orientation::Landscape => cover.rotate90(),
+                    Orientation::LandscapeFlipped => cover.rotate270(),
+                    Orientation::Portrait | Orientation::PortraitFlipped => cover,
+                };
                 cover.blit(&mut self.canvas, bounds);
             }
             Some(SleepArt::Title { title, authors }) => {

@@ -62,7 +62,7 @@ fn sleep_pictures_show_their_background_through_see_through_pixels() {
     }
 }
 #[test]
-fn landscape_sleep_cover_is_drawn_turned_so_it_stands_upright() {
+fn landscape_sleep_cover_stands_upright_on_the_panel() {
     struct Marked;
     impl Screen for Marked {
         fn draw(&mut self, _: &mut DrawCx) {}
@@ -78,8 +78,8 @@ fn landscape_sleep_cover_is_drawn_turned_so_it_stands_upright() {
     }
     let info =
         DeviceInfo { name: "test".into(), width: 800, height: 600, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
-    // The marked corner is the cover's top left as the device is held:
-    // the panel's top left, or its bottom right upside down.
+    // The marked corner is the cover's top left: the panel's top left in
+    // either landscape, and its bottom right only in portrait upside down.
     for orientation in Orientation::ALL {
         let (w, h) = orientation.screen_size(600, 800);
         let info = DeviceInfo { width: w, height: h, ..info.clone() };
@@ -89,7 +89,8 @@ fn landscape_sleep_cover_is_drawn_turned_so_it_stands_upright() {
         let mut panel = vec![255u8; 600 * 800];
         let scratch = &mut crate::gfx::RotateScratch::default();
         app.canvas.copy_gray_oriented(app.canvas.bounds(), orientation, &mut panel, 600, scratch, false);
-        let (corner, next) = if orientation.is_flipped() { (600 * 800 - 1, 600 * 800 - 2) } else { (0, 1) };
+        let upside_down = orientation == Orientation::PortraitFlipped;
+        let (corner, next) = if upside_down { (600 * 800 - 1, 600 * 800 - 2) } else { (0, 1) };
         assert_eq!((panel[corner], panel[next]), (0, 119), "{orientation:?}");
     }
 

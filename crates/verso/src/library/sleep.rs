@@ -102,6 +102,10 @@ impl Picture {
         Self { image: self.image.rotate90(), alpha: self.alpha.as_ref().map(image::imageops::rotate90) }
     }
 
+    pub fn rotate270(&self) -> Self {
+        Self { image: self.image.rotate270(), alpha: self.alpha.as_ref().map(image::imageops::rotate270) }
+    }
+
     /// Draws the picture over what the canvas holds at `rect`.
     pub fn draw(&self, canvas: &mut crate::gfx::Canvas, rect: crate::geom::Rect) {
         let Some(alpha) = &self.alpha else { return self.image.blit(canvas, rect) };
