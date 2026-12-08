@@ -262,7 +262,7 @@ pub enum Reply {
         pdf: Option<PdfView>,
     },
     /// Sent once per open, after the first page: the book's text length and
-    /// the text offsets of chapter starts (top two TOC levels), by position.
+    /// the text offsets of chapter starts, by position.
     TextMap {
         generation: u64,
         map: Arc<crate::reader::TextMap>,
@@ -1105,7 +1105,7 @@ impl EngineLoop {
         // before the first page only if it shows, else when the reader asks
         // (`Command::PageMap`).
         let page_map = if self.map_first { timed_page_map(d) } else { d.doc().kept_page_map() };
-        let chapters: Vec<_> = toc.iter().filter(|e| e.level <= 2).map(|e| e.position.clone()).collect();
+        let chapters: Vec<_> = toc.iter().map(|e| e.position.clone()).collect();
         self.out.send(Reply::Opened { generation, metadata, toc, page_map, pages, current, part, lost, pdf });
         let dark = self.dark.load(Ordering::Acquire);
         let at = Some((current, part));

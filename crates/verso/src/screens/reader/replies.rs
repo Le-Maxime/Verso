@@ -420,7 +420,7 @@ impl Reader {
         self.error = None;
         // Each part of a PDF page is a turn of its own; its chapter starts
         // on the first part.
-        let chapter_start = page.part == 0 && self.toc.iter().any(|c| c.level <= 2 && c.page == page.number);
+        let chapter_start = page.part == 0 && self.toc.iter().any(|c| c.page == page.number);
         let mode = if unchanged {
             // Only the bars change: `FrameDiff` finds them.
             None

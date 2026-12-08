@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 pub struct TextMap {
     /// Characters of text in the book.
     pub length: u64,
-    /// Text offset of each chapter start (top two TOC levels), by position.
+    /// Text offset of each chapter start, by position.
     pub starts: std::collections::HashMap<String, u64>,
 }
 
@@ -90,17 +90,16 @@ pub fn tap_zone(screen: Rect, p: Point, zones: TapZones, corner: Option<i32>, rt
         Zone::Forward
     }
 }
-/// The chapter around `page`: the last level 1 or 2 contents entry that
-/// starts on or before it. Contents run in page order, so a binary search
-/// finds where the page falls and a short walk back finds the chapter.
+/// The chapter around `page`: the last contents entry that starts on or before
+/// it. Contents run in page order, so a binary search finds where the page
+/// falls.
 pub fn chapter(toc: &[TocEntry], page: usize) -> Option<usize> {
-    let after = toc.partition_point(|c| c.page <= page);
-    toc[..after].iter().rposition(|c| c.level <= 2 && c.page <= page)
+    toc.partition_point(|c| c.page <= page).checked_sub(1)
 }
-/// The first level 1 or 2 contents entry that starts after `page`.
+/// The first contents entry that starts after `page`.
 pub fn next_chapter(toc: &[TocEntry], page: usize) -> Option<usize> {
     let after = toc.partition_point(|c| c.page <= page);
-    toc[after..].iter().position(|c| c.level <= 2 && c.page > page).map(|i| after + i)
+    (after < toc.len()).then_some(after)
 }
 /// Pages kept around the one on screen, keyed by (page, part): a PDF page
 /// shows in parts, a book page is its own part 0. A part asked for as
@@ -281,9 +280,9 @@ mod tests {
         for len in 0..=toc.len() {
             let toc = &toc[..len];
             for page in 0..23 {
-                let linear = toc.iter().rposition(|c| c.level <= 2 && c.page <= page);
+                let linear = toc.iter().rposition(|c| c.page <= page);
                 assert_eq!(chapter(toc, page), linear, "{len} entries, page {page}");
-                let next = toc.iter().position(|c| c.level <= 2 && c.page > page);
+                let next = toc.iter().position(|c| c.page > page);
                 assert_eq!(next_chapter(toc, page), next, "{len} entries, page {page}");
             }
         }

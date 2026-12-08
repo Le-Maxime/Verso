@@ -237,7 +237,7 @@ drops queued refreshes and fast debt.
   exit.
 - **Periodic cadence (`reader/mod.rs`):** flashes every `page_flash` turns
   (default `0` = never). Pages with images request `Clean` and TOC chapter
-  starts (`level <= 2`) `Full`; both reset the counter. In dark mode
+  starts `Full`; both reset the counter. In dark mode
   (`EventCx::dark`) `dark_page_flash` replaces `page_flash` when set, chapter
   starts flash only with `dark_chapter_flash`, and text sheets never do. Rapid turns (`< 400 ms` apart)
   defer periodic flashes up to `2 × page_flash` turns.

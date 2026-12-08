@@ -407,9 +407,9 @@ impl Reader {
                     }
                     Some(MenuEvent::Chapter(delta)) => {
                         let chapter = if delta > 0 {
-                            self.toc.iter().find(|c| c.level <= 2 && c.page > self.target)
+                            self.toc.iter().find(|c| c.page > self.target)
                         } else {
-                            self.toc.iter().rev().find(|c| c.level <= 2 && c.page < self.target)
+                            self.toc.iter().rev().find(|c| c.page < self.target)
                         };
                         if let Some(c) = chapter {
                             let (page, position) = (c.page, c.position.clone());

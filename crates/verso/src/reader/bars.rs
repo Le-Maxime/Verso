@@ -136,7 +136,7 @@ impl BarData<'_> {
         let end = if chapter {
             self.toc
                 .iter()
-                .filter(|c| c.level <= 2 && c.page > self.page)
+                .filter(|c| c.page > self.page)
                 .find_map(|c| text.starts.get(&c.position.0).copied())
                 .unwrap_or(text.length)
         } else {
@@ -159,7 +159,7 @@ impl BarData<'_> {
             let mut starts: Vec<f32> = self
                 .toc
                 .iter()
-                .filter(|c| c.level <= 2 && c.page > 0)
+                .filter(|c| c.page > 0)
                 .filter_map(|c| text.starts.get(&c.position.0))
                 .filter(|&&o| o > 0 && o < text.length)
                 .map(|&o| o as f32 / text.length as f32)
@@ -173,7 +173,7 @@ impl BarData<'_> {
         let mut starts: Vec<f32> = self
             .toc
             .iter()
-            .filter(|c| c.level <= 2 && c.page > 0 && c.page < self.pages)
+            .filter(|c| c.page > 0 && c.page < self.pages)
             .map(|c| c.page as f32 / self.pages as f32)
             .collect();
         starts.dedup();
@@ -242,21 +242,21 @@ mod tests {
     fn items_describe_the_page() {
         let toc = toc();
         let d = data(&toc, 7);
-        assert_eq!(text(&d, BarItem::ChapterTitle), "One");
+        assert_eq!(text(&d, BarItem::ChapterTitle), "Detail");
         assert_eq!(
             d.text(BarItem::ChapterPagesLeft).unwrap(),
-            ItemText { head: "One".into(), tail: " · 2 pages left".into(), battery: None }
+            ItemText { head: "Detail".into(), tail: " · 2 pages left".into(), battery: None }
         );
         assert_eq!(text(&d, BarItem::BookTitle), "Dune");
         assert_eq!(text(&d, BarItem::Author), "Frank Herbert");
         assert_eq!(text(&d, BarItem::PagesLeft), "2 pages left");
-        // Deep subsections don't count as chapters: page 8 of 2..10 is 6 / 8.
-        assert_eq!(text(&d, BarItem::PageInChapter), "6 / 8");
+        // Deeper TOC levels (e.g. level 3 chapters in omnibuses) count: page 7 of 4..10 is 4 / 6.
+        assert_eq!(text(&d, BarItem::PageInChapter), "4 / 6");
         assert_eq!(text(&d, BarItem::Percent), "37%");
         assert_eq!(text(&d, BarItem::PageTotal), "8 / 20");
         let d = data(&toc, 9);
         assert_eq!(text(&d, BarItem::PagesLeft), "0 pages left");
-        assert_eq!(text(&d, BarItem::PageInChapter), "8 / 8");
+        assert_eq!(text(&d, BarItem::PageInChapter), "6 / 6");
         let d = data(&toc, 8);
         assert_eq!(text(&d, BarItem::PagesLeft), "1 page left");
         // The last chapter runs to the end; the last page reads 100%.
@@ -282,7 +282,7 @@ mod tests {
             assert_eq!(d.text(item), None, "{item:?}");
         }
         // The chapter keeps its title without the pages left.
-        assert_eq!(d.text(BarItem::ChapterPagesLeft), Some(ItemText::title("One")));
+        assert_eq!(d.text(BarItem::ChapterPagesLeft), Some(ItemText::title("Detail")));
         let fresh = BarData { pages_stale: false, ..d };
         for item in [
             BarItem::ChapterTitle,
@@ -359,8 +359,8 @@ mod tests {
         assert_eq!(battery.battery, Some(Battery { percent: 82, charging: true }), "drawn with its icon");
     }
 
-    /// Chapters One (page 2), Two (10), Three (15) start at these offsets in
-    /// a 20 000-character book; "Detail" is a subsection and doesn't count.
+    /// Chapters One (page 2), Detail (4), Two (10), Three (15) start at these
+    /// offsets in a 20 000-character book.
     fn text_map() -> TextMap {
         let starts = [("one", 2_000), ("detail", 4_000), ("two", 10_000), ("three", 15_000)];
         TextMap { length: 20_000, starts: starts.into_iter().map(|(p, o)| (p.to_owned(), o)).collect() }
@@ -377,7 +377,8 @@ mod tests {
     fn chars_left_run_to_the_next_chapter_or_the_book_end() {
         let (toc, map) = (toc_with_positions(), text_map());
         let at = |page, offset| BarData { offset: Some(offset), text: Some(&map), ..data(&toc, page) };
-        assert_eq!(at(7, 7_000).chars_left(true), Some(3_000), "to Two, past the subsection");
+        assert_eq!(at(3, 3_000).chars_left(true), Some(1_000), "to level-3 Detail");
+        assert_eq!(at(7, 7_000).chars_left(true), Some(3_000), "from Detail to Two");
         assert_eq!(at(7, 7_000).chars_left(false), Some(13_000));
         // Before the first chapter, the chapter is the book up to One.
         assert_eq!(at(0, 0).chars_left(true), Some(2_000));
@@ -421,17 +422,17 @@ mod tests {
     #[test]
     fn ticks_mark_chapter_starts() {
         let toc = toc();
-        assert_eq!(data(&toc, 0).chapter_starts(), vec![0.1, 0.5, 0.75]);
+        assert_eq!(data(&toc, 0).chapter_starts(), vec![0.1, 0.2, 0.5, 0.75]);
         let first = vec![TocEntry { title: "Start".into(), level: 1, page: 0, position: Position::default() }];
         assert!(data(&first, 0).chapter_starts().is_empty(), "no tick at the very start");
         assert!(BarData { pages: 1, ..data(&toc, 0) }.chapter_starts().is_empty());
         // Once text offsets are known, ticks sit where the fill crosses them.
         let (toc, map) = (toc_with_positions(), text_map());
         let d = BarData { text: Some(&map), ..data(&toc, 0) };
-        assert_eq!(d.chapter_starts(), vec![0.1, 0.5, 0.75]);
+        assert_eq!(d.chapter_starts(), vec![0.1, 0.2, 0.5, 0.75]);
         let mut shifted = text_map();
         shifted.starts.insert("two".into(), 9_000);
-        assert_eq!(BarData { text: Some(&shifted), ..data(&toc, 0) }.chapter_starts(), vec![0.1, 0.45, 0.75]);
+        assert_eq!(BarData { text: Some(&shifted), ..data(&toc, 0) }.chapter_starts(), vec![0.1, 0.2, 0.45, 0.75]);
     }
 
     #[test]
