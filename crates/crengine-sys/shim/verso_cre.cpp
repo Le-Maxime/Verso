@@ -2037,13 +2037,22 @@ int verso_cre_hidden_ranges(VersoCreDoc *doc, VersoCreRange *out, int capacity) 
         return n;
     })
 }
-int verso_cre_page_flows(VersoCreDoc *doc, uint16_t *out, int capacity) {
+int verso_cre_pages(VersoCreDoc *doc, uint16_t *starts, uint16_t *flows, int capacity) {
     GUARD(-1, {
         LVRendPageList *pages = doc->view->getPageList();
         int n = pages->length();
-        if (out && capacity > 0) {
+        if (capacity > 0 && (starts || flows)) {
             int count = std::min(n, capacity);
-            for (int i = 0; i < count; ++i) out[i] = (*pages)[i]->flow;
+            // The units of LVTocItem::_percent (updatePageNumbers).
+            long long h = starts ? doc->view->GetFullHeight() : 0;
+            for (int i = 0; i < count; ++i) {
+                LVRendPageInfo *page = (*pages)[i];
+                if (starts) {
+                    long long y = h > 0 ? (long long)page->start * 10000 / h : 0;
+                    starts[i] = (uint16_t)std::max(0LL, std::min(10000LL, y));
+                }
+                if (flows) flows[i] = page->flow;
+            }
         }
         return n;
     })
@@ -2270,6 +2279,9 @@ int verso_cre_toc_entry(VersoCreDoc *doc, int index, int field, char *buf, int l
         // getBookmarkPage of its null pointer put it.
         if (field == VERSO_CRE_TOC_POSITION) return copy_utf8(item->getPath(), buf, len);
         if (field == VERSO_CRE_TOC_PAGE) return std::max(0, item->getPage());
+        // Ten-thousandths of the book's height, from the same pass (and
+        // cache) as the page; negative when unknown.
+        if (field == VERSO_CRE_TOC_Y) return item->getPercent();
         return item->getLevel();
     })
 }

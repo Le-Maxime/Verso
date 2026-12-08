@@ -385,6 +385,19 @@ pub struct TocEntry {
     pub level: usize,
     pub page: usize,
     pub position: Position,
+    /// Where the entry starts, in ten-thousandths of the book's height (the
+    /// units of `PageList::starts`); None when unknown.
+    pub y: Option<u16>,
+}
+
+/// The pages of a layout, for main page numbers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageList {
+    /// Where each page starts, in ten-thousandths of the book's height.
+    pub starts: Vec<u16>,
+    /// Each page's flow (0 main text, above 0 a non-linear flow); empty when
+    /// every page is main text.
+    pub flows: Vec<u16>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -623,11 +636,10 @@ pub trait Document {
     fn hidden_ranges(&mut self) -> Vec<(u64, u64)> {
         Vec::new()
     }
-    /// Each page's flow in the current layout (0 main text, above 0 a
-    /// non-linear flow). Empty when every page is main text or the format
-    /// has no flows (e.g. PDF).
-    fn page_flows(&mut self) -> Vec<u16> {
-        Vec::new()
+    /// Where each page of the current layout starts and its flow, in one
+    /// pass over the pages. Empty where the format has neither (e.g. PDF).
+    fn page_list(&mut self) -> PageList {
+        PageList::default()
     }
     /// Whether the engine recorded any non-linear flows for this document.
     fn has_non_linear_flows(&mut self) -> bool {

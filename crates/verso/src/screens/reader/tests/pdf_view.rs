@@ -32,7 +32,7 @@ fn pdf_turns_step_through_parts_then_pages_in_each_view_forward_and_back() {
         let (mut r, commands) = test_reader(&format!("pdf-turns-{:?}", view.view));
         // Only chapter starts flash.
         r.refresh = Refresh::new(0);
-        let chapter = TocEntry { title: "Two".into(), level: 1, page: 1, position: pdf::position(1, 0) };
+        let chapter = TocEntry { title: "Two".into(), level: 1, page: 1, position: pdf::position(1, 0), y: None };
         // Shows the first page (x = 0) or taps at x: what shows, and whether it flashed.
         let turn = |r: &mut Reader, x: i32| {
             let mut forced = vec![];
@@ -59,6 +59,7 @@ fn pdf_turns_step_through_parts_then_pages_in_each_view_forward_and_back() {
                     lost: false,
                     pdf: Some(view.clone()),
                     flows: vec![],
+                    starts: vec![],
                 };
                 r.receive(opened, &mut cx);
                 r.receive(Reply::Page(Arc::new(Page { parts: parts[0], ..(*test_page(1, 0)).clone() })), &mut cx);
@@ -100,6 +101,7 @@ fn a_pdf_view_change_is_saved_and_lays_out_again_at_the_same_page_with_full() {
         lost: false,
         pdf: Some(view.clone()),
         flows: vec![],
+        starts: vec![],
     };
     let page = |generation, part, parts| {
         let mut page = (*test_page(generation, 2)).clone();
@@ -173,6 +175,7 @@ fn a_pdf_contrast_change_draws_the_page_again_with_full_without_a_layout() {
         lost: false,
         pdf: Some(view.clone()),
         flows: vec![],
+        starts: vec![],
     };
     test_cx(&theme, |cx| {
         r.receive(opened(1, &width), cx);

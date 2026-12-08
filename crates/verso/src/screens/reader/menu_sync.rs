@@ -19,7 +19,11 @@ impl Reader {
         let hide_notes =
             self.bars.text.as_ref().is_some_and(|t| t.has_non_linear_flows).then(|| self.effective_hide_notes());
         // PDFs have no text offsets to leave an entry out by.
-        let left_out = self.pdf.is_none().then(|| self.toc.iter().map(|e| self.section_hidden(&e.position)).collect());
+        let left_out = self.pdf.is_none().then(|| {
+            let hidden: std::collections::HashSet<(&str, usize)> =
+                self.hidden_sections.iter().map(|s| (s.position.as_str(), s.level)).collect();
+            self.toc.iter().map(|e| hidden.contains(&(e.position.0.as_str(), e.level))).collect()
+        });
         self.overlay = Overlay::Contents(Box::new(Contents::new(
             theme,
             self.screen,

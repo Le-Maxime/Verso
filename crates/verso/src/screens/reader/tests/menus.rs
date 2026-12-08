@@ -132,7 +132,13 @@ fn page_buttons_turn_pages_in_plain_reading_and_page_open_lists() {
     });
     // Over Contents they page its list as a swipe would, not the book.
     let toc: Vec<_> = (0..100)
-        .map(|i| TocEntry { title: format!("Chapter {i}"), level: 1, page: i / 5, position: Position(format!("{i}")) })
+        .map(|i| TocEntry {
+            title: format!("Chapter {i}"),
+            level: 1,
+            page: i / 5,
+            position: Position(format!("{i}")),
+            y: None,
+        })
         .collect();
     let numbering = r.page_numbering();
     r.overlay =
@@ -413,8 +419,8 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     r.pages = 25;
     r.target = 7;
     r.toc = vec![
-        TocEntry { title: "Cover".into(), level: 1, page: 0, position: Position("cover".into()) },
-        TocEntry { title: "Chapter 1".into(), level: 1, page: 7, position: Position("ch1".into()) },
+        TocEntry { title: "Cover".into(), level: 1, page: 0, position: Position("cover".into()), y: None },
+        TocEntry { title: "Chapter 1".into(), level: 1, page: 7, position: Position("ch1".into()), y: None },
     ];
     r.page_map = PageMap {
         publisher: true,
@@ -506,6 +512,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
             lost: false,
             pdf: None,
             flows: vec![],
+            starts: vec![],
         },
         &mut EventCx {
             theme: &theme,

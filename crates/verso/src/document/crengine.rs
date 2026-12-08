@@ -19,9 +19,9 @@ const MARKDOWN_CSS: &str = include_str!("markdown.css");
 const FB2_CSS: &str = "body[NonLinear] { -cr-hint: non-linear; }\n";
 
 use super::{
-    Alignment, Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, PageMap, PageMapEntry, Paragraphs,
-    Paths, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange, TextShaping, TocEntry,
-    Typography, ViewerImage, ViewerPixels,
+    Alignment, Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, PageList, PageMap, PageMapEntry,
+    Paragraphs, Paths, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange,
+    TextShaping, TocEntry, Typography, ViewerImage, ViewerPixels,
 };
 use crate::geom::Rect;
 use crate::gfx::ColorMode;
@@ -768,18 +768,23 @@ impl Document for CreDocument {
         buf.into_iter().map(|r| (r.start, r.end)).collect()
     }
 
-    fn page_flows(&mut self) -> Vec<u16> {
-        let n = unsafe { sys::verso_cre_page_flows(self.raw, std::ptr::null_mut(), 0) };
+    fn page_list(&mut self) -> PageList {
+        let n = unsafe { sys::verso_cre_pages(self.raw, std::ptr::null_mut(), std::ptr::null_mut(), 0) };
         if n <= 0 {
-            return Vec::new();
+            return PageList::default();
         }
-        let mut flows = vec![0u16; n as usize];
-        let got = unsafe { sys::verso_cre_page_flows(self.raw, flows.as_mut_ptr(), n) }.clamp(0, n) as usize;
+        // Only a book with non-linear flows has pages outside the main one.
+        let with_flows = self.has_non_linear_flows();
+        let mut starts = vec![0u16; n as usize];
+        let mut flows = vec![0u16; if with_flows { n as usize } else { 0 }];
+        let flows_out = if with_flows { flows.as_mut_ptr() } else { std::ptr::null_mut() };
+        let got = unsafe { sys::verso_cre_pages(self.raw, starts.as_mut_ptr(), flows_out, n) }.clamp(0, n) as usize;
+        starts.truncate(got);
         flows.truncate(got);
         if flows.iter().all(|&f| f == 0) {
             flows.clear();
         }
-        flows
+        PageList { starts, flows }
     }
 
     fn has_non_linear_flows(&mut self) -> bool {
@@ -806,6 +811,11 @@ impl Document for CreDocument {
                     sys::verso_cre_toc_entry(self.raw, i, sys::VERSO_CRE_TOC_LEVEL, std::ptr::null_mut(), 0)
                 }
                 .max(1) as usize,
+                y: u16::try_from(unsafe {
+                    sys::verso_cre_toc_entry(self.raw, i, sys::VERSO_CRE_TOC_Y, std::ptr::null_mut(), 0)
+                })
+                .ok()
+                .filter(|&y| y <= 10_000),
             });
         }
         entries.sort_by_key(|e| e.page);

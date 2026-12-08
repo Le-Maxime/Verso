@@ -1162,7 +1162,7 @@ impl Document for PdfDocument {
             .into_iter()
             .filter_map(|(depth, title, page)| {
                 let page = page?;
-                Some(TocEntry { title, level: depth + 1, page, position: position(page, 0) })
+                Some(TocEntry { title, level: depth + 1, page, position: position(page, 0), y: None })
             })
             .collect();
         entries.sort_by_key(|e| e.page);

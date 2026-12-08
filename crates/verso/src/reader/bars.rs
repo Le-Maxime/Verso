@@ -259,8 +259,13 @@ mod tests {
     use crate::document::Position;
 
     fn toc() -> Vec<TocEntry> {
-        let entry =
-            |title: &str, level, page| TocEntry { title: title.into(), level, page, position: Position::default() };
+        let entry = |title: &str, level, page| TocEntry {
+            title: title.into(),
+            level,
+            page,
+            position: Position::default(),
+            y: None,
+        };
         vec![entry("One", 1, 2), entry("Detail", 3, 4), entry("Two", 2, 10), entry("Three", 1, 15)]
     }
     fn data(toc: &[TocEntry], page: usize) -> BarData<'_> {
@@ -487,7 +492,7 @@ mod tests {
     fn ticks_mark_chapter_starts() {
         let toc = toc();
         assert_eq!(data(&toc, 0).chapter_starts(), vec![0.1, 0.2, 0.5, 0.75]);
-        let first = vec![TocEntry { title: "Start".into(), level: 1, page: 0, position: Position::default() }];
+        let first = vec![TocEntry { title: "Start".into(), level: 1, page: 0, position: Position::default(), y: None }];
         assert!(data(&first, 0).chapter_starts().is_empty(), "no tick at the very start");
         assert!(BarData { pages: 1, ..data(&toc, 0) }.chapter_starts().is_empty());
         // Once text offsets are known, ticks sit where the fill crosses them.

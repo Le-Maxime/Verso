@@ -260,9 +260,11 @@ pub enum Reply {
         lost: bool,
         /// A PDF's view, with its crop computed if it had none; None for books.
         pdf: Option<PdfView>,
-        /// Each page's flow in this layout (`Document::page_flows`); empty
+        /// Each page's flow in this layout (`PageList::flows`); empty
         /// when every page is main text.
         flows: Vec<u16>,
+        /// Where each page starts (`PageList::starts`); empty for a PDF.
+        starts: Vec<u16>,
     },
     /// Sent once per open, after the first page: the book's text length and
     /// the text offsets of chapter starts, by position.
@@ -1109,8 +1111,20 @@ impl EngineLoop {
         // (`Command::PageMap`).
         let page_map = if self.map_first { timed_page_map(d) } else { d.doc().kept_page_map() };
         let chapters: Vec<_> = toc.iter().map(|e| e.position.clone()).collect();
-        let flows = d.doc().page_flows();
-        self.out.send(Reply::Opened { generation, metadata, toc, page_map, pages, current, part, lost, pdf, flows });
+        let super::PageList { starts, flows } = d.doc().page_list();
+        self.out.send(Reply::Opened {
+            generation,
+            metadata,
+            toc,
+            page_map,
+            pages,
+            current,
+            part,
+            lost,
+            pdf,
+            flows,
+            starts,
+        });
         let dark = self.dark.load(Ordering::Acquire);
         let at = Some((current, part));
         let page = render(

@@ -30,6 +30,7 @@ pub const VERSO_CRE_TOC_NAME: c_int = 0;
 pub const VERSO_CRE_TOC_POSITION: c_int = 1;
 pub const VERSO_CRE_TOC_PAGE: c_int = 2;
 pub const VERSO_CRE_TOC_LEVEL: c_int = 3;
+pub const VERSO_CRE_TOC_Y: c_int = 4;
 
 // `verso_cre_pagemap_entry` fields.
 pub const VERSO_CRE_PAGEMAP_LABEL: c_int = 0;
@@ -247,7 +248,7 @@ unsafe extern "C" {
     pub fn verso_cre_text_offset(doc: *mut VersoCreDoc, position: *const c_char) -> std::os::raw::c_longlong;
     pub fn verso_cre_text_length(doc: *mut VersoCreDoc) -> std::os::raw::c_longlong;
     pub fn verso_cre_hidden_ranges(doc: *mut VersoCreDoc, out: *mut VersoCreRange, capacity: c_int) -> c_int;
-    pub fn verso_cre_page_flows(doc: *mut VersoCreDoc, out: *mut u16, capacity: c_int) -> c_int;
+    pub fn verso_cre_pages(doc: *mut VersoCreDoc, starts: *mut u16, flows: *mut u16, capacity: c_int) -> c_int;
     pub fn verso_cre_has_non_linear_flows(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_typography(doc: *mut VersoCreDoc, t: *const VersoCreTypography) -> c_int;
     pub fn verso_cre_partial_begin(doc: *mut VersoCreDoc, position: *const c_char) -> c_int;

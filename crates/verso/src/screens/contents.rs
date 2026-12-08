@@ -11,6 +11,7 @@
 use crate::document::{PageNumbering, Position, TocEntry};
 use crate::geom::Rect;
 use crate::gfx::HAlign;
+use crate::store::HiddenSection;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, LINE, Theme};
 use crate::ui::widget::DrawCx;
@@ -24,9 +25,8 @@ pub enum ContentsEvent {
     Close,
     Position(Position),
     HideNotes(bool),
-    /// Leave the entry at this position out of progress (true) or count it
-    /// in again (false).
-    LeaveOut(Position, bool),
+    /// Leave this entry out of progress (true) or count it in again (false).
+    LeaveOut(HiddenSection, bool),
 }
 pub struct Contents {
     screen: Rect,
@@ -161,11 +161,11 @@ impl Contents {
         }
     }
 
-    /// Marks the entries at `position` as left out of progress or not.
-    pub fn set_left_out(&mut self, position: &Position, on: bool) {
+    /// Marks the entries `section` names as left out of progress or not.
+    pub fn set_left_out(&mut self, section: &HiddenSection, on: bool) {
         let Some(left_out) = &mut self.left_out else { return };
         for (flag, e) in left_out.iter_mut().zip(&self.entries) {
-            if &e.position == position {
+            if e.position.0 == section.position && e.level == section.level {
                 *flag = on;
             }
         }
@@ -355,7 +355,9 @@ impl Contents {
                 Some(MenuEvent::Chosen(_)) => {
                     self.popup = None;
                     let hide = !self.left_out.as_ref().is_some_and(|l| l[i]);
-                    return Some(ContentsEvent::LeaveOut(self.entries[i].position.clone(), hide));
+                    let e = &self.entries[i];
+                    let section = HiddenSection { position: e.position.0.clone(), level: e.level };
+                    return Some(ContentsEvent::LeaveOut(section, hide));
                 }
                 Some(MenuEvent::Dismissed) => self.popup = None,
                 Some(MenuEvent::Switched(_)) | None => {}
@@ -435,7 +437,7 @@ mod tests {
     use crate::page_layout::PageNumbers;
 
     fn entry(title: &str, level: usize, page: usize) -> TocEntry {
-        TocEntry { title: title.into(), level, page, position: Position(title.into()) }
+        TocEntry { title: title.into(), level, page, position: Position(title.into()), y: None }
     }
 
     fn tap(c: &mut Contents, p: Point) -> Option<ContentsEvent> {

@@ -50,7 +50,7 @@ use crate::screens::update::UpdateScreen;
 use crate::screens::{Action, EventCx, Screen, TopDrawerBook, TopDrawerBookAction};
 use crate::stats::tracker::{Moment, ReadingTracker};
 use crate::store::{
-    Settings, Store,
+    HiddenSection, Settings, Store,
     position::{Status, Writer},
 };
 use crate::ui::gesture::{Direction, Gesture};
@@ -104,9 +104,9 @@ pub struct Reader {
     /// This book's own leave-notes-out-of-progress switch; `None` follows
     /// `settings.hide_notes`.
     hide_notes: Option<bool>,
-    /// Positions of the Contents entries left out of progress
+    /// The Contents entries left out of progress
     /// (`BookState::hidden_sections`).
-    hidden_sections: Vec<String>,
+    hidden_sections: Vec<HiddenSection>,
     /// Entries that no longer resolve were dropped from `hidden_sections`:
     /// the next position save writes the list.
     sections_pruned: bool,
@@ -242,6 +242,9 @@ struct BarState {
     /// Each page's flow in the current layout (`Reply::Opened`); empty when
     /// every page is main text.
     flows: Vec<u16>,
+    /// Where each page starts in the current layout (`Reply::Opened`), for
+    /// where left-out Contents entries begin and end mid-page.
+    starts: Vec<u16>,
     /// The progress line's chapter ticks, worked out at a draw from the
     /// contents, page count and `text`; None again when one of those changes.
     ticks: Option<Vec<f32>>,
@@ -542,27 +545,29 @@ impl Reader {
         self.save_pending = true;
     }
     /// The book's saved left-out Contents entries.
-    pub fn hidden_sections(&mut self, sections: Vec<String>) {
+    pub fn hidden_sections(&mut self, sections: Vec<HiddenSection>) {
         self.hidden_sections = sections;
         self.rebuild_hidden();
     }
-    /// Whether the Contents entry at `position` is left out of progress.
-    pub(super) fn section_hidden(&self, position: &Position) -> bool {
-        self.hidden_sections.contains(&position.0)
-    }
-    /// Leaves the Contents entry at `position` out of progress (`hide`) or
+    /// Leaves the Contents entry `section` out of progress (`hide`) or
     /// counts it in again: saves the book's list, recounts at once with no
     /// relayout, and queues a position save. False when nothing changed: it
-    /// already was, or no Contents entry has that position.
-    pub(super) fn set_section_hidden(&mut self, position: &Position, hide: bool) -> bool {
-        let listed = self.section_hidden(position);
-        if listed == hide || (hide && (position.0.is_empty() || !self.toc.iter().any(|e| &e.position == position))) {
+    /// already was, no Contents entry has that position and level, or (once
+    /// the text map is known) the entry has no place in the text.
+    pub(super) fn set_section_hidden(&mut self, section: &HiddenSection, hide: bool) -> bool {
+        let listed = self.hidden_sections.contains(section);
+        let resolves = || {
+            !section.position.is_empty()
+                && self.toc.iter().any(|e| e.position.0 == section.position && e.level == section.level)
+                && self.bars.text.as_ref().is_none_or(|t| t.starts.contains_key(&section.position))
+        };
+        if listed == hide || (hide && !resolves()) {
             return false;
         }
         if hide {
-            self.hidden_sections.push(position.0.clone());
+            self.hidden_sections.push(section.clone());
         } else {
-            self.hidden_sections.retain(|p| p != &position.0);
+            self.hidden_sections.retain(|s| s != section);
         }
         self.persistence.save_hidden_sections(self.hidden_sections.clone());
         self.sections_pruned = false;
@@ -582,10 +587,15 @@ impl Reader {
     pub(super) fn rebuild_hidden(&mut self) {
         use reader::hidden::{manual_sections, marked_pages};
         let text = self.bars.text.as_deref();
-        let manual = manual_sections(&self.hidden_sections, &self.toc, text, self.pages);
+        // A PDF has no text offsets to leave an entry out by.
+        let manual = if self.pdf.is_none() {
+            manual_sections(&self.hidden_sections, &self.toc, text, &self.bars.starts, self.pages)
+        } else {
+            Default::default()
+        };
         let any_manual = !manual.kept.is_empty();
         // Only once the text map came, after this open's Contents.
-        if text.is_some() && !self.toc.is_empty() && manual.kept != self.hidden_sections {
+        if self.pdf.is_none() && text.is_some() && !self.toc.is_empty() && manual.kept != self.hidden_sections {
             self.hidden_sections = manual.kept;
             self.sections_pruned = true;
         }

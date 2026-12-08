@@ -216,6 +216,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
             pdf: None,
             lost: false,
             flows: vec![],
+            starts: vec![],
         },
         &mut cx,
     );
@@ -384,6 +385,7 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
                 pdf: None,
                 lost: false,
                 flows: vec![],
+                starts: vec![],
             },
             cx,
         );
@@ -675,6 +677,7 @@ fn an_untitled_book_is_named_by_its_file() {
         lost: false,
         pdf: None,
         flows: vec![],
+        starts: vec![],
     };
     test_cx(&theme, |cx| r.receive(opened(""), cx));
     assert_eq!(r.metadata.title, "Field Notes");

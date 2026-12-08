@@ -4,6 +4,7 @@
 //! and the page numbers in Contents, the way back and the KOReader card.
 use super::*;
 use crate::screens::reader::draw::bar_data;
+use crate::store::HiddenSection;
 
 fn page_at(number: usize, progress: u32, offset: Option<u64>) -> Arc<Page> {
     let mut page = (*test_page(1, number)).clone();
@@ -301,6 +302,7 @@ fn notes_reader(name: &str, saved: BookState) -> Reader {
                 pdf: None,
                 lost: false,
                 flows: vec![0, 1, 1, 0, 0, 0, 1, 1],
+                starts: vec![],
             },
             cx,
         );
@@ -424,7 +426,8 @@ fn contents_the_way_back_and_the_koreader_card_show_main_page_numbers() {
     let mut r = notes_reader(name, BookState::default());
     r.bars.text = Some(notes_text_map());
     r.rebuild_hidden();
-    let entry = |title: &str, page| TocEntry { title: title.into(), level: 1, page, position: Position(title.into()) };
+    let entry =
+        |title: &str, page| TocEntry { title: title.into(), level: 1, page, position: Position(title.into()), y: None };
     r.toc = vec![entry("One", 0), entry("Notes", 1), entry("Two", 3)];
     place(&mut r, 4);
     r.open_contents(&t);
@@ -473,14 +476,21 @@ fn sections_reader(name: &str, saved: BookState) -> Reader {
     let mut r = open_reader(name, with_bars(false, false));
     r.store.save_book("book", &saved).unwrap();
     r.hidden_sections(saved.hidden_sections);
-    let entry = |title: &str, page| TocEntry { title: title.into(), level: 1, page, position: Position(title.into()) };
+    let entry =
+        |title: &str, page| TocEntry { title: title.into(), level: 1, page, position: Position(title.into()), y: None };
     let t = Theme::for_dpi(150);
     test_cx(&t, |cx| {
         r.receive(
             Reply::Opened {
                 generation: 1,
                 metadata: Metadata::default(),
-                toc: vec![entry("one", 0), entry("two", 4), entry("appendix", 8)],
+                toc: vec![
+                    entry("one", 0),
+                    entry("two", 4),
+                    entry("appendix", 8),
+                    // Not in the text map: an entry with no place in the text.
+                    TocEntry { level: 2, ..entry("nowhere", 9) },
+                ],
                 page_map: Default::default(),
                 pages: 10,
                 current: 4,
@@ -488,6 +498,7 @@ fn sections_reader(name: &str, saved: BookState) -> Reader {
                 pdf: None,
                 lost: false,
                 flows: Vec::new(),
+                starts: vec![],
             },
             cx,
         );
@@ -505,6 +516,11 @@ fn sections_reader(name: &str, saved: BookState) -> Reader {
     r
 }
 
+/// The level-1 entry at `position`, as stored.
+fn section(position: &str) -> HiddenSection {
+    HiddenSection { position: position.into(), level: 1 }
+}
+
 /// Percentage, page total and characters left in the book on page 4.
 fn counts(r: &Reader) -> (u32, String, Option<u64>) {
     let d = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
@@ -516,20 +532,24 @@ fn a_left_out_chapter_is_out_of_the_counts_until_counted_in_again() {
     let name = "hidden-sections";
     let mut r = sections_reader(name, BookState::default());
     let generation = r.cache.generation;
-    let appendix = Position("appendix".into());
+    let appendix = section("appendix");
     assert_eq!(counts(&r), (40, "5 / 10".into(), Some(6_000)));
 
     assert!(r.set_section_hidden(&appendix, true));
     assert_eq!(counts(&r), (50, "5 / 8".into(), Some(4_000)));
     assert!(r.save_pending && r.cache.generation == generation, "recounted with no relayout");
-    // Leaving it out again stores nothing new; an unknown entry isn't stored.
-    assert!(!r.set_section_hidden(&appendix, true) && !r.set_section_hidden(&Position("gone".into()), true));
+    // Leaving it out again stores nothing new; an entry not in the Contents
+    // (or not at that level), or with no place in the text, isn't stored.
+    for refused in [appendix.clone(), section("gone"), HiddenSection { level: 2, ..section("appendix") }] {
+        assert!(!r.set_section_hidden(&refused, true), "{refused:?}");
+    }
+    assert!(!r.set_section_hidden(&HiddenSection { level: 2, ..section("nowhere") }, true));
     r.after_present();
     r.flush_position().unwrap();
     let saved = r.store.book("book");
     assert_eq!(
         (saved.hidden_sections, saved.progress, saved.raw_progress),
-        (vec!["appendix".into()], 5_000, Some(4_000))
+        (vec![appendix.clone()], 5_000, Some(4_000))
     );
 
     assert!(r.set_section_hidden(&appendix, false));
@@ -545,13 +565,13 @@ fn a_left_out_chapter_is_out_of_the_counts_until_counted_in_again() {
 #[test]
 fn a_left_out_entry_that_no_longer_resolves_is_ignored_and_dropped_at_the_next_save() {
     let name = "hidden-sections-gone";
-    let saved = BookState { hidden_sections: vec!["gone".into(), "appendix".into()], ..Default::default() };
+    let saved = BookState { hidden_sections: vec![section("gone"), section("appendix")], ..Default::default() };
     let mut r = sections_reader(name, saved);
     assert_eq!(counts(&r), (50, "5 / 8".into(), Some(4_000)));
-    assert_eq!(r.store.book("book").hidden_sections, ["gone", "appendix"], "no write of its own");
+    assert_eq!(r.store.book("book").hidden_sections, [section("gone"), section("appendix")], "no write of its own");
     r.after_present();
     r.flush_position().unwrap();
-    assert_eq!(r.store.book("book").hidden_sections, ["appendix"]);
+    assert_eq!(r.store.book("book").hidden_sections, [section("appendix")]);
     drop(r);
     remove_store(name);
 }
@@ -595,8 +615,12 @@ fn the_contents_menu_leaves_an_entry_out_and_counts_it_in_again_except_in_pdfs()
     assert_eq!(counts(&r), (40, "5 / 10".into(), Some(6_000)));
     assert!(!open_contents(&r).dimmed("appendix"));
 
-    // A PDF's Contents offers no menu.
+    // A PDF's Contents offers no menu, and a PDF counts every page.
+    assert!(r.set_section_hidden(&section("appendix"), true));
     r.pdf = Some(Default::default());
+    r.rebuild_hidden();
+    assert_eq!(r.bars.hidden.label(4, 10), "5 / 10");
+    assert_eq!(r.hidden_sections, [section("appendix")], "kept for the book");
     r.open_contents(&t);
     let p = open_contents(&r).entry_rect("appendix").unwrap().center();
     test_cx(&t, |cx| {

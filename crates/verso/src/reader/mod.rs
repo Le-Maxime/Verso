@@ -292,7 +292,13 @@ mod tests {
         let toc: Vec<TocEntry> = pages
             .iter()
             .zip(levels)
-            .map(|(&page, level)| TocEntry { title: String::new(), level, page, position: Position::default() })
+            .map(|(&page, level)| TocEntry {
+                title: String::new(),
+                level,
+                page,
+                position: Position::default(),
+                y: None,
+            })
             .collect();
         for len in 0..=toc.len() {
             let toc = &toc[..len];

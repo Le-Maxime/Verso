@@ -37,6 +37,7 @@ fn opened_reader(name: &str, theme: &Theme, koreader: bool) -> (Reader, std::syn
                 pdf: None,
                 lost: false,
                 flows: vec![],
+                starts: vec![],
             },
             cx,
         );
@@ -228,6 +229,7 @@ fn positions_without_a_card_are_recorded() {
                 pdf: None,
                 lost: false,
                 flows: vec![],
+                starts: vec![],
             },
             cx,
         )
@@ -250,6 +252,7 @@ fn an_imported_position_not_in_the_book_says_so() {
         pdf: None,
         lost,
         flows: vec![],
+        starts: vec![],
     };
     let toast_for = |saved: &BookState, lost: bool| {
         let (mut r, _commands) = test_reader("koreader-lost");

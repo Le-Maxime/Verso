@@ -100,11 +100,46 @@ pub struct BookState {
     /// that differs from it; feeds `known_progress` on reopen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_progress: Option<u32>,
-    /// Positions of the Contents entries left out of progress, at most one
-    /// per entry. Ones that no longer resolve are ignored, and dropped at
-    /// the next position save.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub hidden_sections: Vec<String>,
+    /// The Contents entries left out of progress, at most one per entry.
+    /// Ones that no longer resolve are ignored, and dropped at the next
+    /// position save; a malformed list or item reads as nothing.
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_sections")]
+    pub hidden_sections: Vec<HiddenSection>,
+}
+/// A Contents entry left out of progress: its position and level, since a
+/// part and its first chapter can share a position.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct HiddenSection {
+    pub position: String,
+    pub level: usize,
+}
+/// `BookState::hidden_sections` as read: items that aren't a
+/// `HiddenSection` (an older bare position, say) are dropped, and anything
+/// but a list reads as none, so a bad value never fails the whole file.
+fn lenient_sections<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<HiddenSection>, D::Error> {
+    use serde::de::IgnoredAny;
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Item {
+        Section(HiddenSection),
+        Other(IgnoredAny),
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum List {
+        Items(Vec<Item>),
+        Other(IgnoredAny),
+    }
+    Ok(match List::deserialize(d)? {
+        List::Items(items) => items
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Section(section) => Some(section),
+                Item::Other(_) => None,
+            })
+            .collect(),
+        List::Other(_) => Vec::new(),
+    })
 }
 /// Snapshot of the ids that have a `books/<id>.json` state file.
 /// When the directory listing fails (`None`), every id is treated as possibly
@@ -1155,10 +1190,21 @@ mod tests {
             false,
         );
         state.hide_notes = Some(true);
-        state.hidden_sections = vec!["/body/DocFragment[9]".into()];
+        state.hidden_sections = vec![HiddenSection { position: "/body/DocFragment[9]".into(), level: 2 }];
         let round_trip: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;
         assert_eq!((round_trip.progress, round_trip.raw_progress, round_trip.raw_progress()), (5000, Some(4000), 4000));
         assert_eq!((round_trip.hide_notes, round_trip.hidden_sections), (Some(true), state.hidden_sections));
+
+        // A bad list or item reads as nothing rather than failing the file.
+        let mixed: BookState = serde_json::from_str(
+            r#"{"page":3,"hidden_sections":["/body/p[1]",{"position":"/body/p[2]","level":1},{"level":"x"}]}"#,
+        )?;
+        assert_eq!(
+            (mixed.page, mixed.hidden_sections),
+            (3, vec![HiddenSection { position: "/body/p[2]".into(), level: 1 }])
+        );
+        let bad: BookState = serde_json::from_str(r#"{"page":3,"hidden_sections":"/body/p[1]"}"#)?;
+        assert_eq!((bad.page, bad.hidden_sections), (3, vec![]));
         Ok(())
     }
     #[test]
