@@ -1,3 +1,6 @@
+//! Tests for the Dictionaries screen: editing sets, paging, views that
+//! disappear, and the word-forms and Hunspell rows.
+
 use super::*;
 use crate::geom::Point;
 use crate::ui::gesture::Direction;

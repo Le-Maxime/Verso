@@ -3,6 +3,8 @@
 use super::*;
 
 impl State {
+    /// The saved indices of the page bookmarks on `page` in the current
+    /// layout. Empty while a resolution runs: pages are known only after it.
     pub fn bookmarks_on(&self, page: usize) -> Vec<usize> {
         self.bookmark_indices(page).collect()
     }

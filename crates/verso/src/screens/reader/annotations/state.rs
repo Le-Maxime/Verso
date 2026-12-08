@@ -41,8 +41,6 @@ impl State {
             .nth(number)
             .map(|(i, _)| i)
     }
-    /// The saved indices of the page bookmarks on `page` in the current
-    /// layout. Empty while a resolution runs: pages are known only after it.
     /// Whether a page rendered under `revision` paints the current records'
     /// highlights. Never while a resolution runs: their numbers may change.
     pub fn paints_current(&self, revision: u64) -> bool {
