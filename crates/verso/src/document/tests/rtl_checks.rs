@@ -85,6 +85,17 @@ pub(super) fn rtl_checks(engine: &CreEngine, layout: &Layout, cache_dir: &std::p
         mix_start.x > mix_latin.x && mix_latin.x > mix_end.x,
         "mixed RTL/LTR order: start={mix_start:?} latin={mix_latin:?} end={mix_end:?}"
     );
+    // Each endpoint reports the direction its character was laid out in, also
+    // for a drag (Extend), whose reply carries no text.
+    let mix_hit = find_first(&mut full_doc, "بداية");
+    let dragged = full_doc
+        .select(mix_hit.page, &SelectionQuery::Extend { anchor: mix_hit.range.clone(), focus: mix_latin.center() })
+        .unwrap()
+        .unwrap();
+    assert!(dragged.text.is_empty());
+    assert_eq!((dragged.start_rtl, dragged.end_rtl), (true, false), "RTL start, Latin end");
+    let word = full_doc.select(mix_hit.page, &SelectionQuery::Range(mix_hit.range)).unwrap().unwrap();
+    assert_eq!((word.start_rtl, word.end_rtl), (true, true), "Arabic word");
 
     // 5 & 6. Alignment flags on RTL:
     // Measure leftmost dark pixel on the first line of a paragraph.

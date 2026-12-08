@@ -295,6 +295,10 @@ pub struct Selection {
     pub start_page: usize,
     pub start_visible: bool,
     pub end_visible: bool,
+    /// Whether the character at the start, and the last one before the end,
+    /// were laid out right to left: each handle sits on its endpoint's logical edge.
+    pub start_rtl: bool,
+    pub end_rtl: bool,
 }
 
 /// The text under a highlight rectangle, for placing underlines and

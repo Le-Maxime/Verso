@@ -1082,6 +1082,12 @@ static void page_geometry(VersoCreDoc *doc, ldomXRange range, ldomXRange &visibl
     }
     if (segments) doc->selection_range = range;
 }
+// Whether the character at `p` sits in a run laid out right to left.
+static bool laid_out_rtl(const ldomXPointer &p) {
+    lvRect rect;
+    int flags = RECT_CTX_NONE;
+    return p.getRect(rect, false, false, &flags) && (flags & RECT_CTX_IS_RTL);
+}
 int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
                      const char *start, const char *end) {
     GUARD(-1, {
@@ -1117,6 +1123,13 @@ int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
         doc->selection_visible = 0;
         if (range.getStart().compare(visible->getStart()) >= 0 && range.getStart().compare(visible->getEnd()) < 0) doc->selection_visible |= 1;
         if (range.getEnd().compare(visible->getStart()) > 0 && range.getEnd().compare(visible->getEnd()) <= 0) doc->selection_visible |= 2;
+        // Each handle sits on its endpoint's logical edge, which depends on the
+        // direction its character was laid out in, not on the selection's text.
+        if (laid_out_rtl(range.getStart())) doc->selection_visible |= 4;
+        ldomXPointerEx last(range.getEnd());
+        if (last.getOffset() > 0) last.setOffset(last.getOffset() - 1);
+        else if (last.prevVisibleText()) last.setOffset(std::max(0, last.getNode()->getText().length() - 1));
+        if (laid_out_rtl(last)) doc->selection_visible |= 8;
         // Only paint geometry is clipped. Full endpoints/text always survive.
         page_geometry(doc, range, *visible, mode == 3);
         return 1;
@@ -1127,7 +1140,7 @@ int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len) {
         if (field == VERSO_CRE_SELECTION_START) return copy_utf8(doc->selection_start, buf, len);
         if (field == VERSO_CRE_SELECTION_END) return copy_utf8(doc->selection_end, buf, len);
         if (field == VERSO_CRE_SELECTION_TEXT) return copy_utf8(doc->selection_text, buf, len);
-        if (field == VERSO_CRE_SELECTION_VISIBLE) return doc->selection_visible;
+        if (field == VERSO_CRE_SELECTION_ENDPOINTS) return doc->selection_visible;
         if (field == VERSO_CRE_SELECTION_PAGE) return doc->selection_page;
         return -1;
     })

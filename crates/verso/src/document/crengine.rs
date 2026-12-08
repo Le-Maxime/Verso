@@ -596,6 +596,10 @@ impl Document for CreDocument {
         let string =
             |field| read_string(|buf, len| unsafe { sys::verso_cre_selection_text(self.raw, field, buf, len) });
         let rects = self.selection_rects()?;
+        let endpoints = unsafe {
+            sys::verso_cre_selection_text(self.raw, sys::VERSO_CRE_SELECTION_ENDPOINTS, std::ptr::null_mut(), 0)
+        }
+        .max(0);
         Ok(Some(Selection {
             range: TextRange {
                 start: Position(string(sys::VERSO_CRE_SELECTION_START)?),
@@ -606,14 +610,10 @@ impl Document for CreDocument {
                 sys::verso_cre_selection_text(self.raw, sys::VERSO_CRE_SELECTION_PAGE, std::ptr::null_mut(), 0)
             }
             .max(0) as usize,
-            start_visible: unsafe {
-                sys::verso_cre_selection_text(self.raw, sys::VERSO_CRE_SELECTION_VISIBLE, std::ptr::null_mut(), 0)
-            } & 1
-                != 0,
-            end_visible: unsafe {
-                sys::verso_cre_selection_text(self.raw, sys::VERSO_CRE_SELECTION_VISIBLE, std::ptr::null_mut(), 0)
-            } & 2
-                != 0,
+            start_visible: endpoints & 1 != 0,
+            end_visible: endpoints & 2 != 0,
+            start_rtl: endpoints & 4 != 0,
+            end_rtl: endpoints & 8 != 0,
             rects,
         }))
     }

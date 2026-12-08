@@ -102,6 +102,8 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
         start_page: 0,
         start_visible: true,
         end_visible: true,
+        start_rtl: false,
+        end_rtl: false,
         range: TextRange { start: Position("hit-3".into()), end: Position("end-3".into()) },
         text: "Ada".into(),
         rects: rects.clone(),
@@ -289,6 +291,8 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
         start_page: 2,
         start_visible: true,
         end_visible: true,
+        start_rtl: false,
+        end_rtl: false,
     };
     r.receive(Reply::Jumped { jump, page: shown(1) }, &mut cx);
     r.receive(Reply::Selection { request, result: Ok(Some(found)) }, &mut cx);
@@ -309,6 +313,8 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
         start_page: 2,
         start_visible: true,
         end_visible: true,
+        start_rtl: false,
+        end_rtl: false,
     };
     r.receive(Reply::Selection { request, result: Ok(Some(found)) }, &mut cx);
     assert!(r.highlight.is_none() && r.highlight_found.is_some());

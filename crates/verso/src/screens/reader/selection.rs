@@ -112,10 +112,10 @@ impl SelectionState {
         let first = selection.rects.first()?;
         let last = selection.rects.last()?;
         let shown = |line: &Rect| cover.is_none_or(|c| !c.contains(line.center()));
-        let (start_rtl, end_rtl) = endpoint_directions(&selection.text);
         let (start_x, start_target_x) =
-            if start_rtl { (first.right(), first.right() - 1) } else { (first.x, first.x + 1) };
-        let (end_x, end_target_x) = if end_rtl { (last.x, last.x + 1) } else { (last.right(), last.right() - 1) };
+            if selection.start_rtl { (first.right(), first.right() - 1) } else { (first.x, first.x + 1) };
+        let (end_x, end_target_x) =
+            if selection.end_rtl { (last.x, last.x + 1) } else { (last.right(), last.right() - 1) };
         Some([
             (
                 if selection.start_visible && shown(first) {
@@ -288,25 +288,6 @@ impl SelectionState {
     }
 }
 
-fn char_dir(c: char) -> Option<bool> {
-    if crate::gfx::is_rtl_char(c) || c == '\u{200F}' {
-        Some(true)
-    } else if c.is_alphabetic() || c == '\u{200E}' {
-        Some(false)
-    } else {
-        None
-    }
-}
-
-/// Direction (`true` = RTL) of the selection's start and end endpoints,
-/// checked independently so mixed RTL/LTR selections place each handle on its
-/// logical edge.
-fn endpoint_directions(text: &str) -> (bool, bool) {
-    let start_rtl = text.chars().find_map(char_dir).unwrap_or(false);
-    let end_rtl = text.chars().rev().find_map(char_dir).unwrap_or(false);
-    (start_rtl, end_rtl)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,6 +322,8 @@ mod tests {
             start_page: 0,
             start_visible: true,
             end_visible: true,
+            start_rtl: false,
+            end_rtl: false,
         }
     }
     fn next(commands: &std::sync::mpsc::Receiver<Command>) -> (SelectionRequest, SelectionQuery) {
@@ -402,6 +385,29 @@ mod tests {
             assert!(state.on_gesture(Gesture::Tap(outside), CONTEXT, worker, cx));
             assert!(!state.on_gesture(Gesture::Down(outside), CONTEXT, worker, cx));
             assert!(!state.on_gesture(Gesture::Tap(outside), CONTEXT, worker, cx));
+
+            // An RTL start handle drags its line's right edge and keeps the end
+            // fixed; a drag reply (no text) moves the end handle to the edge its
+            // new endpoint's direction gives.
+            state.clear();
+            while commands.try_recv().is_ok() {}
+            state.selected = Some(Selection { start_rtl: true, ..selected("passage") });
+            let first = state.selected.as_ref().unwrap().rects[0];
+            let start = state.handles(cx.theme.mm(1.2), None).unwrap()[0].0;
+            assert_eq!(start.x, first.right());
+            assert!(state.on_gesture(Gesture::Down(start), CONTEXT, worker, cx));
+            assert!(state.on_gesture(Gesture::Move(Point::new(start.x - 100, start.y)), CONTEXT, worker, cx));
+            let (request, query) = next(commands);
+            match query {
+                SelectionQuery::Extend { anchor, focus } => {
+                    assert_eq!((&anchor.start, &anchor.end), (&Position("end".into()), &Position("end".into())));
+                    assert_eq!(focus, Point::new(first.right() - 1 - 100, first.center().y));
+                }
+                _ => panic!("expected handle adjustment"),
+            }
+            let reply = Selection { text: String::new(), start_rtl: true, end_rtl: true, ..selected("") };
+            state.receive(request, Ok(Some(reply)), Some(CONTEXT), worker, cx);
+            assert_eq!(state.handles(cx.theme.mm(1.2), None).unwrap()[1].0.x, first.x, "end handle follows the reply");
         });
     }
 
@@ -527,18 +533,17 @@ mod tests {
         let ltr_end = (Point::new(last.right(), last.bottom() + r), Point::new(last.right() - 1, last.center().y));
         let rtl_end = (Point::new(last.x, last.bottom() + r), Point::new(last.x + 1, last.center().y));
 
-        for (text, expected) in [
-            ("hello world", [ltr_start, ltr_end]),
-            ("مرحبا بالعالم", [rtl_start, rtl_end]),
-            ("«مرحبا» 123.", [rtl_start, rtl_end]),
-            ("مرحبا world", [rtl_start, ltr_end]),
-            ("hello عالم", [ltr_start, rtl_end]),
+        for ((start_rtl, end_rtl), expected) in [
+            ((false, false), [ltr_start, ltr_end]),
+            ((true, true), [rtl_start, rtl_end]),
+            ((true, false), [rtl_start, ltr_end]),
+            ((false, true), [ltr_start, rtl_end]),
         ] {
             let state = SelectionState {
-                selected: Some(Selection { rects: vec![first, last], ..selected(text) }),
+                selected: Some(Selection { rects: vec![first, last], start_rtl, end_rtl, ..selected("text") }),
                 ..Default::default()
             };
-            assert_eq!(state.handles(r, None), Some(expected), "{text}");
+            assert_eq!(state.handles(r, None), Some(expected), "{start_rtl} {end_rtl}");
         }
     }
 }

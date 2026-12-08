@@ -133,6 +133,7 @@ pub(super) fn selection_checks(engine: &CreEngine, layout: &Layout) {
     let extended =
         doc.select(0, &SelectionQuery::Extend { anchor: hello.range.clone(), focus: *russian_point }).unwrap().unwrap();
     assert!(extended.text.is_empty(), "drag requests only geometry");
+    assert!(!extended.start_rtl && !extended.end_rtl, "LTR endpoints");
     let extended = doc.select(0, &SelectionQuery::Range(extended.range)).unwrap().unwrap();
     assert!(extended.text.starts_with("Hello") && extended.text.ends_with("Привет"), "{:?}", extended.text);
     assert!(extended.rects.len() > 1);

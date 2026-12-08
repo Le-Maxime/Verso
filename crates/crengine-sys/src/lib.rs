@@ -8,7 +8,7 @@ use std::os::raw::{c_char, c_int};
 pub const VERSO_CRE_SELECTION_START: c_int = 0;
 pub const VERSO_CRE_SELECTION_END: c_int = 1;
 pub const VERSO_CRE_SELECTION_TEXT: c_int = 2;
-pub const VERSO_CRE_SELECTION_VISIBLE: c_int = 3;
+pub const VERSO_CRE_SELECTION_ENDPOINTS: c_int = 3;
 pub const VERSO_CRE_SELECTION_PAGE: c_int = 4;
 
 // `verso_cre_link_text` fields.

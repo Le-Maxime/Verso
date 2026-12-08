@@ -59,11 +59,12 @@ enum {
     VERSO_CRE_SELECTION_START = 0,
     VERSO_CRE_SELECTION_END = 1,
     VERSO_CRE_SELECTION_TEXT = 2,
-    VERSO_CRE_SELECTION_VISIBLE = 3,
+    VERSO_CRE_SELECTION_ENDPOINTS = 3,
     VERSO_CRE_SELECTION_PAGE = 4,
 };
 /* Snapshot fields: 0=start, 1=exclusive end, 2=plain text,
- * 3=visible endpoint bits (start=1, end=2), 4=start page. */
+ * 3=endpoint bits (start visible=1, end visible=2, start character laid out
+ * right to left=4, end's last character right to left=8), 4=start page. */
 int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len);
 /* Returns total count, copies at most capacity screen rectangles. */
 int verso_cre_selection_rects(VersoCreDoc *doc, VersoCreRect *rects, int capacity);

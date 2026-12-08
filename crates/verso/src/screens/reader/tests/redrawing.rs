@@ -561,6 +561,8 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
         start_page: 3,
         start_visible: true,
         end_visible: true,
+        start_rtl: false,
+        end_rtl: false,
     });
     r.cache.insert(test_page(1, 4), (3, 0));
     let _: Vec<_> = commands.try_iter().collect();
