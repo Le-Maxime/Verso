@@ -478,8 +478,10 @@ impl Books {
                         _ if matches!(event, MenuEvent::Chosen(index) if index == delete_index) => {
                             if let Some(book) = self.book(&id) {
                                 let title: String = book.metadata.title.chars().take(160).collect();
-                                let message =
-                                    format!("“{title}” and its reading progress will be removed from this device.");
+                                let message = format!(
+                                    "“{}” and its reading progress will be removed from this device.",
+                                    crate::gfx::isolate_bidi(&title),
+                                );
                                 self.overlay = Some(Overlay::Confirm(ConfirmDelete::new(
                                     cx.theme,
                                     self.screen,

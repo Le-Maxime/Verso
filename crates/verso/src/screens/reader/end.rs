@@ -64,7 +64,8 @@ impl EndSheet {
         let bottom = Rect::new(content.x, sheet.rect().bottom() - pad - t.button_h, content.w, t.button_h);
         let mut undo = Button::new("Undo", ButtonKind::Secondary);
         let mut home = Button::new("Home", if next.is_some() { ButtonKind::Secondary } else { ButtonKind::Primary });
-        let mut next = next.map(|title| Button::new(format!("Next: {title}"), ButtonKind::Primary));
+        let mut next =
+            next.map(|title| Button::new(format!("Next: {}", crate::gfx::isolate_bidi(title)), ButtonKind::Primary));
         // Undo and Home split what Next leaves of the bottom row.
         let pair = match &mut next {
             Some(button) if one_row => {
