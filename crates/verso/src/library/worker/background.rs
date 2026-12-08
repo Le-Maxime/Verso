@@ -19,7 +19,7 @@ impl Background {
         }
         // Before the Home rebuild: Home already loads thumbnails from their
         // shards, so legacy flat ones should move there as soon as possible.
-        covers::sweep(&self.store);
+        self.startup_listing = Some(covers::sweep(&self.store));
         // A complete summary without a Library scope (saved by an earlier
         // version) has counts Home can't trust; rebuilding saves the scope.
         if self.store.home_summary().is_none_or(|summary| !summary.complete || summary.library_scope.is_none())

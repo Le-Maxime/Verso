@@ -125,7 +125,7 @@ impl Background {
         let mut home = home_books(&self.store);
         let mut since_publish = Instant::now();
         let (mut confirmed, mut changed, mut unsaved) = (0, 0, 0);
-        let listed = covers::Listing::of(&self.store);
+        let listed = self.startup_listing.take().unwrap_or_else(|| covers::Listing::of(&self.store));
         while !pending.is_empty() {
             if self.channel.take_home_request() {
                 self.rebuild_home();

@@ -88,6 +88,9 @@ struct Background {
     /// A sleep pictures pass is due (asked for, or interrupted), run once
     /// cover work isn't paused, without a scan.
     sleep_needed: bool,
+    /// Shard listing built by the startup `covers::sweep`, reused once by the
+    /// first cover pass so the shard folders aren't walked twice.
+    startup_listing: Option<covers::Listing>,
 }
 
 pub(crate) struct WorkerInner {
@@ -191,6 +194,7 @@ impl Worker {
                     roots_changed: false,
                     sleep: sleep::Sleep::default(),
                     sleep_needed: false,
+                    startup_listing: None,
                 }
                 .run()
             })

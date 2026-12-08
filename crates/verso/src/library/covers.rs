@@ -4,7 +4,7 @@ use super::format::BookFormat;
 use super::{Book, Cover, LibraryIndex, Stamp, epub, fb2};
 use crate::geom::Rect;
 use crate::gfx::{Canvas, ColorMode, luma};
-use crate::store::{Store, atomic_bytes};
+use crate::store::{Store, atomic_batch, atomic_bytes};
 use anyhow::{Context, Result, ensure};
 use image::metadata::Orientation;
 use image::{DynamicImage, GrayImage, ImageDecoder, ImageReader, RgbImage, RgbaImage};
@@ -461,18 +461,35 @@ pub fn remove_tile_size(store: &Store, size: (u32, u32)) {
         }
     }
 }
-/// Writes a thumbnail; `atomic_bytes` makes its shard folder the first time.
-pub(super) fn write_png(path: &Path, image: &CoverImage) -> Result<()> {
+fn encode_png(image: &CoverImage) -> Result<Vec<u8>> {
     let mut bytes = Cursor::new(Vec::new());
     image.write_to_png(&mut bytes)?;
-    atomic_bytes(path, bytes.get_ref())
+    Ok(bytes.into_inner())
+}
+fn push_png(batch: &mut Vec<(String, Vec<u8>)>, path: &Path, image: &CoverImage) -> Result<()> {
+    let name = path.file_name().context("thumbnail has no file name")?.to_string_lossy().into_owned();
+    batch.push((name, encode_png(image)?));
+    Ok(())
+}
+/// Writes a book's thumbnails into its shard folder with one data sync.
+fn write_png_batch(dir: &Path, files: &[(String, Vec<u8>)]) -> Result<()> {
+    if let (_, Some((_, err))) = atomic_batch(dir, files) {
+        return Err(err);
+    }
+    Ok(())
+}
+/// Writes a thumbnail; `atomic_bytes` makes its shard folder the first time.
+pub(super) fn write_png(path: &Path, image: &CoverImage) -> Result<()> {
+    atomic_bytes(path, &encode_png(image)?)
 }
 /// Tidies `covers/` once at worker startup, before any cover writes begin:
 /// removes temp files left by interrupted writes (`*.tmp`, and legacy
 /// `*.json.tmp`) in it and its shards, and moves thumbnails from before
 /// sharding, flat in `covers/`, into their shards. The move is one-off, and
-/// one interrupted finishes on the next start.
-pub fn sweep(store: &Store) {
+/// one interrupted finishes on the next start. Returns the resulting shard
+/// listing (after moves, without removed `.tmp` files) for the first cover
+/// pass to reuse.
+pub fn sweep(store: &Store) -> Listing {
     let remove = |path: &Path| {
         if let Err(e) = std::fs::remove_file(path)
             && e.kind() != std::io::ErrorKind::NotFound
@@ -503,9 +520,12 @@ pub fn sweep(store: &Store) {
     if moved + failed > 0 {
         log::info!("covers: moved {moved} thumbnails into shards, {failed} failed");
     }
+    let mut files = std::collections::HashSet::new();
     for entry in shard_entries(store) {
         if entry.file_name().to_str().is_some_and(|name| name.ends_with(".tmp")) {
             remove(&entry.path());
+        } else if entry.file_type().is_ok_and(|t| t.is_file()) {
+            files.insert(entry.file_name());
         }
     }
     for entry in std::fs::read_dir(store.hero_cover_dir()).into_iter().flatten().flatten() {
@@ -513,6 +533,7 @@ pub fn sweep(store: &Store) {
             remove(&entry.path());
         }
     }
+    Listing(files)
 }
 /// Deletes the thumbnails `listed` has of keys not in `keep`: left by a
 /// crash between writing a new cover and forgetting the old one, a color
@@ -772,6 +793,9 @@ impl Listing {
 pub fn generate(book: &Book, store: &Store, sizes: &[(u32, u32)], listed: &Listing, stretch: bool) -> Result<Cover> {
     let color = store.color_mode();
     let key = key(book, color, stretch);
+    if matches!(&book.cover, Cover::Unavailable(old) if *old == unavailable(&key)) {
+        return Ok(book.cover.clone());
+    }
     if matches!(&book.cover, Cover::Ready(old) if old == &key && listed.has(&store.cover_path(&key))) {
         let small = !listed.has(&store.small_cover_path(&key));
         let tiles: Vec<_> =
@@ -780,16 +804,18 @@ pub fn generate(book: &Book, store: &Store, sizes: &[(u32, u32)], listed: &Listi
             return Ok(book.cover.clone());
         }
         if let Ok(full) = load(&store.cover_path(&key), color) {
+            let mut batch = Vec::with_capacity(usize::from(small) + tiles.len());
             if small {
-                write_png(&store.small_cover_path(&key), &shrink(&full))?;
+                push_png(&mut batch, &store.small_cover_path(&key), &shrink(&full))?;
             }
             for (w, h) in tiles {
-                write_png(&store.tile_cover_path(&key, w, h), &tile(&full, w, h))?;
+                push_png(&mut batch, &store.tile_cover_path(&key, w, h), &tile(&full, w, h))?;
             }
+            write_png_batch(&store.cover_shard(&key), &batch)?;
             return Ok(book.cover.clone());
         }
     }
-    repair(book, store, sizes, stretch)
+    repair_with_key(book, store, sizes, color, key, stretch)
 }
 /// The key a cover without art is remembered by: `key` and the decoders'
 /// generation, so art an older Verso couldn't decode (WebP, GIF, over 6 MP)
@@ -805,19 +831,32 @@ fn cached(path: &Path) -> bool {
 pub fn repair(book: &Book, store: &Store, sizes: &[(u32, u32)], stretch: bool) -> Result<Cover> {
     let color = store.color_mode();
     let key = key(book, color, stretch);
+    repair_with_key(book, store, sizes, color, key, stretch)
+}
+fn repair_with_key(
+    book: &Book,
+    store: &Store,
+    sizes: &[(u32, u32)],
+    color: ColorMode,
+    key: String,
+    stretch: bool,
+) -> Result<Cover> {
     if matches!(&book.cover, Cover::Unavailable(old) if *old == unavailable(&key)) {
         return Ok(book.cover.clone());
     }
+    let shard = store.cover_shard(&key);
     let (path, small) = (store.cover_path(&key), store.small_cover_path(&key));
     if let Ok(full) = load(&path, color) {
+        let mut batch = Vec::new();
         if load_small_file(&small, color).is_err() {
-            write_png(&small, &shrink(&full))?;
+            push_png(&mut batch, &small, &shrink(&full))?;
         }
         for &(w, h) in sizes {
             if !matches!(load_tile(store, &key, w, h), Ok(Some(_))) {
-                write_png(&store.tile_cover_path(&key, w, h), &tile(&full, w, h))?;
+                push_png(&mut batch, &store.tile_cover_path(&key, w, h), &tile(&full, w, h))?;
             }
         }
+        write_png_batch(&shard, &batch)?;
         return Ok(Cover::Ready(key));
     }
     let image = match render_cover(book, WIDTH, HEIGHT, 255, color, Frame::stretch(stretch)) {
@@ -827,11 +866,13 @@ pub fn repair(book: &Book, store: &Store, sizes: &[(u32, u32)], stretch: bool) -
             return Ok(Cover::Unavailable(unavailable(&key)));
         }
     };
-    write_png(&path, &image)?;
-    write_png(&small, &shrink(&image))?;
+    let mut batch = Vec::with_capacity(2 + sizes.len());
+    push_png(&mut batch, &path, &image)?;
+    push_png(&mut batch, &small, &shrink(&image))?;
     for &(w, h) in sizes {
-        write_png(&store.tile_cover_path(&key, w, h), &tile(&image, w, h))?;
+        push_png(&mut batch, &store.tile_cover_path(&key, w, h), &tile(&image, w, h))?;
     }
+    write_png_batch(&shard, &batch)?;
     Ok(Cover::Ready(key))
 }
 
@@ -1126,23 +1167,37 @@ mod tests {
         let scan = scan(&root, &Default::default(), false, &|| false, |_| {}).unwrap();
         let mut book = scan.index.books[0].clone();
         let sizes = [(243, 365), (209, 313)];
-        // A new book gets every tile from the same source read.
+        // A new book gets every tile from the same source read, with one data sync.
+        let before = crate::store::batch_sync_count();
         let Cover::Ready(k) = listed_generate(&book, &store, &sizes)? else { panic!("fixture cover missing") };
+        assert_eq!(crate::store::batch_sync_count(), before + 1, "one data sync for full, small and tiles");
         book.cover = Cover::Ready(k.clone());
         let full = load(&store.cover_path(&k), ColorMode::Gray8)?;
         for (w, h) in sizes {
             assert_eq!(load_tile(&store, &k, w, h)?, Some(tile(&full, w, h)));
         }
         std::fs::remove_file(root.join("3.epub"))?;
-        // A size added later is made from the full thumbnail.
+        // Backfilling several thumbnails from the full one uses one data sync too.
+        std::fs::remove_file(store.small_cover_path(&k))?;
+        std::fs::remove_file(store.tile_cover_path(&k, 243, 365))?;
+        let before = crate::store::batch_sync_count();
+        assert_eq!(listed_generate(&book, &store, &sizes)?, Cover::Ready(k.clone()));
+        assert_eq!(crate::store::batch_sync_count(), before + 1, "one data sync for backfilled files");
+        // A single size added later uses a per-file sync, not a batch sync.
         assert_eq!(load_tile(&store, &k, 180, 270)?, None, "not written yet");
+        let before = crate::store::batch_sync_count();
         assert_eq!(listed_generate(&book, &store, &[(180, 270)])?, Cover::Ready(k.clone()));
+        assert_eq!(crate::store::batch_sync_count(), before, "single file avoids batch sync");
         assert_eq!(load_tile(&store, &k, 180, 270)?.map(|i| i.dimensions()), Some((180, 270)));
-        // A broken tile is only size-checked by a pass and fixed by a repair.
+        // Broken thumbnails are only presence-checked by a pass and fixed in one batch by a repair.
+        std::fs::write(store.small_cover_path(&k), b"broken")?;
         std::fs::write(store.tile_cover_path(&k, 243, 365), b"broken")?;
         assert_eq!(listed_generate(&book, &store, &sizes)?, Cover::Ready(k.clone()));
         assert!(load_tile(&store, &k, 243, 365).is_err());
+        let before = crate::store::batch_sync_count();
         assert_eq!(repair(&book, &store, &sizes, false)?, Cover::Ready(k.clone()));
+        assert_eq!(crate::store::batch_sync_count(), before + 1, "one data sync for repaired files");
+        assert!(load_small(&store, &k).is_ok());
         assert!(load_tile(&store, &k, 243, 365)?.is_some());
         // Dropping a size removes it for every book; deleting a book removes its tiles.
         remove_tile_size(&store, (180, 270));
@@ -1307,28 +1362,57 @@ mod tests {
     #[test]
     fn sweep_shards_legacy_flat_thumbnails_and_removes_temps_and_orphans() -> Result<()> {
         let root = tempfile::tempdir()?;
-        let store = Store::at(root.path().to_owned());
-        let (kept, orphan) = ("ab12".to_owned(), "cd34".to_owned());
-        assert_eq!(store.cover_path(&kept), store.covers_dir().join("ab/ab12.png"));
-        assert_eq!(store.small_cover_path(&kept), store.covers_dir().join("ab/ab12-s.png"));
-        assert_eq!(store.tile_cover_path(&kept, 200, 300), store.covers_dir().join("ab/ab12-200x300.png"));
+        let books = root.path().join("books");
+        std::fs::create_dir_all(&books)?;
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library3.epub"),
+            books.join("3.epub"),
+        )?;
+        let mut book = scan(&books, &Default::default(), false, &|| false, |_| {}).unwrap().index.books.remove(0);
+        let store = Store::at(root.path().join("state"));
+        let kept = key(&book, ColorMode::Gray8, false);
+        let orphan = "cd34".to_owned();
+        book.cover = Cover::Ready(kept.clone());
+        let prefix = &kept[..2];
+        assert_eq!(store.cover_path(&kept), store.covers_dir().join(format!("{prefix}/{kept}.png")));
+        assert_eq!(store.small_cover_path(&kept), store.covers_dir().join(format!("{prefix}/{kept}-s.png")));
+        assert_eq!(
+            store.tile_cover_path(&kept, 200, 300),
+            store.covers_dir().join(format!("{prefix}/{kept}-200x300.png"))
+        );
         // Before sharding: thumbnails, a temp and a legacy temp, flat.
         let dir = store.covers_dir();
         std::fs::create_dir_all(&dir)?;
-        for name in ["ab12.png", "ab12-s.png", "ab12-200x300.png", "cd34.png", "x.png.tmp", "legacy.json.tmp"] {
+        let flat_files = [
+            format!("{kept}.png"),
+            format!("{kept}-s.png"),
+            format!("{kept}-200x300.png"),
+            "cd34.png".into(),
+            "x.png.tmp".into(),
+            "legacy.json.tmp".into(),
+        ];
+        for name in &flat_files {
             std::fs::write(dir.join(name), name)?;
         }
         std::fs::write(store.tile_sizes_path(), b"[]")?;
         std::fs::create_dir_all(store.cover_shard(&orphan))?;
-        std::fs::write(store.cover_shard(&orphan).join("cd34-s.png.tmp"), b"partial")?;
-        sweep(&store);
+        let shard_tmp = store.cover_shard(&orphan).join("cd34-s.png.tmp");
+        std::fs::write(&shard_tmp, b"partial")?;
+        let listed = sweep(&store);
         let flat: Vec<_> = std::fs::read_dir(&dir)?.flatten().filter(|e| e.path().is_file()).collect();
         assert_eq!(flat.iter().map(|e| e.file_name()).collect::<Vec<_>>(), ["sizes.json"]);
-        assert_eq!(std::fs::read(store.tile_cover_path(&kept, 200, 300))?, b"ab12-200x300.png");
-        assert!(store.cover_path(&orphan).exists() && !store.cover_shard(&orphan).join("cd34-s.png.tmp").exists());
+        assert_eq!(std::fs::read(store.tile_cover_path(&kept, 200, 300))?, format!("{kept}-200x300.png").as_bytes());
+        assert!(store.cover_path(&orphan).exists() && !shard_tmp.exists());
+        // The listing built by sweep sees the moved flat files and omits removed temps.
+        assert!(listed.has(&store.cover_path(&kept)));
+        assert!(listed.has(&store.small_cover_path(&kept)));
+        assert!(listed.has(&store.tile_cover_path(&kept, 200, 300)));
+        assert!(listed.has(&store.cover_path(&orphan)));
+        assert!(!listed.has(&shard_tmp));
+        // Reusing sweep's listing confirms the moved covers without regenerating them.
+        assert_eq!(generate(&book, &store, &[(200, 300)], &listed, false)?, Cover::Ready(kept.clone()));
+        assert_eq!(std::fs::read(store.cover_path(&kept))?, format!("{kept}.png").as_bytes());
         // After a cover pass, only the keys of the library's books stay.
-        let listed = Listing::of(&store);
-        assert!(listed.has(&store.small_cover_path(&kept)) && listed.has(&store.cover_path(&orphan)));
         sweep_orphans(&store, &listed, &[kept.clone()].into());
         assert!(!store.cover_path(&orphan).exists());
         for path in [store.cover_path(&kept), store.small_cover_path(&kept), store.tile_sizes_path()] {
