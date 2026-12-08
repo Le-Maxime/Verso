@@ -133,7 +133,6 @@ impl Reader {
     /// Contrast only changes how pages draw: the page on screen is drawn
     /// again in the same layout, and its neighbours once it shows.
     fn contrast_changed(&mut self) {
-        self.save_text_settings();
         self.apply_contrast();
     }
     fn apply_contrast(&mut self) {

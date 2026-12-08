@@ -462,36 +462,38 @@ fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
     r.on_tick(&mut cx);
     assert!(r.layout.running() && r.layout.due().is_none());
     assert!(!needs_redraw, "debounced layout_at sends command without a redundant redraw");
-    // Held TextSheet stepper repeats and redraws.
-    r.text(&theme);
-    let Overlay::Text(sheet) = &mut r.overlay else { unreachable!() };
-    let more = sheet.stepper_parts("Size").2.center();
-    let _ = sheet.on_gesture(&Gesture::Down(more), &mut r.settings.typography);
-    let _ = sheet.on_gesture(&Gesture::LongPress(more), &mut r.settings.typography);
-    let repeat_due = r.deadline().expect("stepper repeat deadline");
-    let mut needs_redraw = false;
-    let mut cx = EventCx {
-        theme: &theme,
-        screen: r.screen,
-        now: repeat_due,
-        battery: None,
-        toast: &mut toast,
-        forced: &mut forced,
-        needs_redraw: &mut needs_redraw,
-        swipe: &mut None,
-        dark: false,
-    };
-    r.on_tick(&mut cx);
-    assert!(needs_redraw, "held stepper tick updates visible font size");
-    let due = r.settings_save_at.expect("the step waits to be saved");
-    assert_ne!(r.store.settings().typography, r.settings.typography, "a step isn't written at once");
-    r.overlay = Overlay::None;
-    test_cx(&theme, |cx| {
-        cx.now = due;
-        r.on_tick(cx);
-    });
-    assert_eq!(r.store.settings().typography, r.settings.typography);
-    assert!(r.settings_save_at.is_none() && !r.settings_save_pending);
+    // Held TextSheet stepper repeats and redraws, but only save after they rest.
+    for label in ["Size", "Contrast"] {
+        r.text(&theme);
+        let Overlay::Text(sheet) = &mut r.overlay else { unreachable!() };
+        let more = sheet.stepper_parts(label).2.center();
+        let _ = sheet.on_gesture(&Gesture::Down(more), &mut r.settings.typography);
+        let _ = sheet.on_gesture(&Gesture::LongPress(more), &mut r.settings.typography);
+        let repeat_due = r.deadline().expect("stepper repeat deadline");
+        let mut needs_redraw = false;
+        let mut cx = EventCx {
+            theme: &theme,
+            screen: r.screen,
+            now: repeat_due,
+            battery: None,
+            toast: &mut toast,
+            forced: &mut forced,
+            needs_redraw: &mut needs_redraw,
+            swipe: &mut None,
+            dark: false,
+        };
+        r.on_tick(&mut cx);
+        assert!(needs_redraw, "held {label} stepper tick updates its visible setting");
+        let due = r.settings_save_at.expect("the step waits to be saved");
+        assert_ne!(r.store.settings().typography, r.settings.typography, "a {label} step isn't written at once");
+        r.overlay = Overlay::None;
+        test_cx(&theme, |cx| {
+            cx.now = due;
+            r.on_tick(cx);
+        });
+        assert_eq!(r.store.settings().typography, r.settings.typography);
+        assert!(r.settings_save_at.is_none() && !r.settings_save_pending);
+    }
     // Opening the top drawer (the way to Settings) saves a waiting step at once.
     let before = r.settings.typography.clone();
     r.settings.typography.size_pt += 1.0;
