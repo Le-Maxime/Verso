@@ -286,22 +286,16 @@ impl Books {
         let name = self.breadcrumb().pop().unwrap_or_default();
         Some(Scope::Group(name, Arc::new(paths)))
     }
-    fn tile_ids(&self, tile: &GroupTile) -> Vec<String> {
+    pub(super) fn tile_ids(&self, tile: &GroupTile) -> Vec<String> {
         tile.books.iter().filter_map(|&i| self.index.books.get(i)).map(|b| b.id.clone()).collect()
     }
     pub(super) fn open_group_menu(&mut self, i: usize, anchor: Point, t: &Theme) {
         let Some(tile) = self.tile(i) else { return };
         let ids = self.tile_ids(tile);
         let target = Target::Group(tile.group.clone(), tile.series.clone());
-        self.ensure_states(&ids);
-        let all_finished = !ids.is_empty() && ids.iter().all(|id| self.is_finished(id));
         let items = vec![
             (Some(Icon::Folder), "Open".into()),
-            if all_finished {
-                (Some(Icon::Close), "Mark all unfinished".into())
-            } else {
-                (Some(Icon::Check), "Mark all finished".into())
-            },
+            self.mark_all_item(&ids),
             (Some(Icon::Search), "Search in this group".into()),
         ];
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
@@ -310,15 +304,21 @@ impl Books {
         self.grid.on_gesture(&Gesture::Cancel(anchor));
     }
     /// A group's menu choice; the tile is found again by where it leads.
-    pub(super) fn group_menu_chosen(&mut self, group: String, series: Option<String>, item: usize, cx: &mut EventCx) {
+    /// `finished`: Mark all chose finished, as its label said.
+    pub(super) fn group_menu_chosen(
+        &mut self,
+        group: String,
+        series: Option<String>,
+        item: usize,
+        finished: bool,
+        cx: &mut EventCx,
+    ) {
         let Some(tile) = self.tiles.iter().find(|t| t.group == group && t.series == series) else { return };
         match item {
             0 => self.open_group(Some(group), series, cx),
             1 => {
                 let ids = self.tile_ids(tile);
                 let name = tile.name.clone();
-                self.ensure_states(&ids);
-                let finished = !ids.iter().all(|id| self.is_finished(id));
                 self.ask_mark_books(name, ids, finished, false, cx);
             }
             2 => {

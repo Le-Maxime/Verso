@@ -641,6 +641,9 @@ impl Screen for Books {
         if let Some(warm) = self.library.take_warm() {
             let waiting = self.status_waiting();
             self.apply_warm(warm, cx.theme);
+            if self.relabel_mark_all() {
+                cx.redraw();
+            }
             if waiting && self.reader.is_none() && !self.is_home() {
                 let old_grid = self.grid.rect();
                 self.refresh(cx.theme);

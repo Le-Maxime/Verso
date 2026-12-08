@@ -445,6 +445,9 @@ impl Books {
                 Some(MenuEvent::Chosen(i)) => menu.items.get(*i).map(|(_, label)| label.clone()),
                 _ => None,
             };
+            // A folder's or group's Mark all does what its label said, even
+            // if the states that would relabel it arrived since.
+            let mark_finished = chosen.as_deref() == Some("Mark all finished");
             let target = target.clone();
             if let Some(event) = event {
                 self.overlay = None;
@@ -497,7 +500,7 @@ impl Books {
                         _ => {}
                     },
                     (Target::Group(group, series), MenuEvent::Chosen(i)) => {
-                        self.group_menu_chosen(group, series, i, cx)
+                        self.group_menu_chosen(group, series, i, mark_finished, cx)
                     }
                     (Target::Group(..), _) => {}
                     (Target::Folder(path), event) => match event {
@@ -507,12 +510,7 @@ impl Books {
                             self.navigate(Some(path.clone()), cx);
                             self.toggle_search(cx);
                         }
-                        MenuEvent::Chosen(3) => {
-                            let ids = self.folder_book_ids(&path);
-                            self.ensure_states(&ids);
-                            let finished = !ids.iter().all(|id| self.is_finished(id));
-                            self.ask_mark_folder(path, finished, cx);
-                        }
+                        MenuEvent::Chosen(3) => self.ask_mark_folder(path, mark_finished, cx),
                         MenuEvent::Chosen(6) => self.start_name(NameOperation::Create(path), cx.theme),
                         MenuEvent::Chosen(7) => self.start_name(NameOperation::Rename(path), cx.theme),
                         MenuEvent::Chosen(8) => self.ask_delete_folder(path, cx),

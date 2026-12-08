@@ -78,30 +78,65 @@ impl Books {
             Err(e) => cx.toast(format!("Couldn't read the synopsis: {e:#}"), None),
         }
     }
-    /// Ensures the reading states of `ids` are cached, reading just those
-    /// records so a menu is correct immediately. Many missing states also ask
-    /// the worker for a warm-up; a menu never lists the whole library here.
-    pub(super) fn ensure_states(&mut self, ids: &[String]) {
+    /// Whether the reading states of `ids` are all cached. A few missing
+    /// records are read here; more are left to a worker warm-up, since a
+    /// large folder's reads would hold the UI thread, and callers make do
+    /// without them until it lands (`relabel_mark_all`).
+    pub(super) fn ensure_states(&mut self, ids: &[String]) -> bool {
         if self.states_loaded {
-            return;
+            return true;
         }
         let mut missing: Vec<_> = ids.iter().map(String::as_str).filter(|id| !self.states.contains_key(*id)).collect();
         missing.sort_unstable();
         missing.dedup();
         if missing.len() > LISTED_STATES {
             self.request_states(missing.len());
+            return false;
         }
         for id in missing {
             self.states.insert(id.to_owned(), self.store.book(id));
         }
+        true
     }
-    /// Whether a book is finished, from the loaded states, or the saved one
-    /// before they are all loaded.
+    /// Whether a book is finished, from the cached states: call
+    /// `ensure_states` first.
     pub(super) fn is_finished(&self, id: &str) -> bool {
-        match self.states.get(id) {
-            Some(state) => state.finished,
-            None => !self.states_loaded && self.store.book(id).finished,
+        self.states.get(id).is_some_and(|state| state.finished)
+    }
+    /// A folder or group menu's "Mark all" item for its books `ids`. Until
+    /// their states are known it offers Mark all finished.
+    pub(super) fn mark_all_item(&mut self, ids: &[String]) -> (Option<Icon>, String) {
+        if self.ensure_states(ids) && !ids.is_empty() && ids.iter().all(|id| self.is_finished(id)) {
+            (Some(Icon::Close), "Mark all unfinished".into())
+        } else {
+            (Some(Icon::Check), "Mark all finished".into())
         }
+    }
+    /// Corrects an open folder or group menu's "Mark all" item once every
+    /// state is loaded; true when it changed.
+    pub(super) fn relabel_mark_all(&mut self) -> bool {
+        if !self.states_loaded {
+            return false;
+        }
+        let Some(Overlay::Menu(target, menu)) = &self.overlay else { return false };
+        let Some(i) = menu.items.iter().position(|(_, label)| label.starts_with("Mark all ")) else { return false };
+        let ids = match target {
+            Target::Folder(path) => self.folder_book_ids(path),
+            Target::Group(group, series) => {
+                match self.tiles.iter().find(|t| &t.group == group && &t.series == series) {
+                    Some(tile) => self.tile_ids(tile),
+                    None => return false,
+                }
+            }
+            _ => return false,
+        };
+        let item = self.mark_all_item(&ids);
+        let Some(Overlay::Menu(_, menu)) = &mut self.overlay else { return false };
+        if menu.items[i] == item {
+            return false;
+        }
+        menu.items[i] = item;
+        true
     }
     pub(super) fn mark_book(&mut self, id: &str, finished: bool, cx: &mut EventCx) {
         if let Some(book) = self.book(id) {
@@ -269,8 +304,13 @@ impl Books {
         folder: bool,
         cx: &mut EventCx,
     ) {
-        self.ensure_states(&ids);
-        let count = counted(ids.iter().filter(|id| self.is_finished(id) != finished).count(), "book");
+        // The choice follows the menu's label; without the states (the
+        // worker still loading them) the count is left out.
+        let count = if self.ensure_states(&ids) {
+            counted(ids.iter().filter(|id| self.is_finished(id) != finished).count(), "book")
+        } else {
+            "the books".into()
+        };
         let place = if folder { format!("“{name}” and its subfolders") } else { format!("“{name}”") };
         let (title, message, action, icon) = if finished {
             (
@@ -363,17 +403,12 @@ impl Books {
     }
     pub(super) fn open_folder_menu(&mut self, path: PathBuf, anchor: Point, t: &Theme) {
         let ids = self.folder_book_ids(&path);
-        self.ensure_states(&ids);
-        let all_finished = !ids.is_empty() && ids.iter().all(|id| self.is_finished(id));
+        let mark_all = self.mark_all_item(&ids);
         let items = vec![
             (Some(Icon::Folder), "Open".into()),
             (Some(Icon::Info), "Details".into()),
             (Some(Icon::Search), "Search in this folder".into()),
-            if all_finished {
-                (Some(Icon::Close), "Mark all unfinished".into())
-            } else {
-                (Some(Icon::Check), "Mark all finished".into())
-            },
+            mark_all,
             (Some(Icon::SquareCheck), "Select".into()),
             (Some(Icon::FolderInput), "Move".into()),
             (Some(Icon::FolderPlus), "New folder…".into()),

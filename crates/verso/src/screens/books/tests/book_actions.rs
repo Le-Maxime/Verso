@@ -633,7 +633,7 @@ fn status_text_names_new_progress_finished_and_rereading() {
 }
 
 #[test]
-fn folder_menus_read_per_id_before_the_state_warmup() -> anyhow::Result<()> {
+fn large_folder_menus_leave_state_reads_to_the_worker() -> anyhow::Result<()> {
     let (store, root) = warm_fixture("menu-states", 40)?;
     let index = store.library();
     let ids_in = |folder: &std::path::Path| {
@@ -668,13 +668,12 @@ fn folder_menus_read_per_id_before_the_state_warmup() -> anyhow::Result<()> {
 
     books.overlay = None;
     books.open_folder_menu(folder.clone(), Point::new(200, 600), &t);
-    assert_eq!(label(&books), "Mark all unfinished", "the menu uses the folder's records immediately");
+    assert_eq!(label(&books), "Mark all finished", "provisional until the worker's states land");
     assert!(books.warm_seq > warm_seq);
     assert_eq!(books.states_seq, Some(books.warm_seq));
-    assert!(!books.states_loaded, "the worker, not this menu, completes the library cache");
-    assert!(large.iter().all(|id| books.states.get(id).is_some_and(|state| state.finished)));
-    assert!(!books.states.contains_key("8"), "a large folder must not read records outside it");
-    assert_eq!(books.states.len(), small.len() + large.len());
+    assert!(!books.states_loaded);
+    assert_eq!(books.states.len(), small.len(), "a large folder's records are not read on the UI thread");
+    assert!(!books.relabel_mark_all());
 
     // The live worker handles the state-only request even though the current
     // folder (/books) has no direct books, completing the library cache.
@@ -682,7 +681,9 @@ fn folder_menus_read_per_id_before_the_state_warmup() -> anyhow::Result<()> {
     assert!(warm.states_complete);
     books.apply_warm(warm, &t);
     assert!(books.states_loaded && books.states.contains_key("8"));
+    assert!(books.relabel_mark_all(), "the open menu is corrected when the states land");
     assert_eq!(label(&books), "Mark all unfinished");
+    assert!(!books.relabel_mark_all());
     books.open_folder_menu(folder, Point::new(200, 600), &t);
     assert_eq!(label(&books), "Mark all unfinished");
 
