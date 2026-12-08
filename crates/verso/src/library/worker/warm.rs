@@ -90,9 +90,8 @@ impl Background {
         };
         let ranks_for_picks = ranks.as_ref().filter(|_| previews);
 
-        let shared_names: HashSet<String> = if navigation.folder.is_none() && !page_folders.is_empty() {
-            let mut seen = HashSet::new();
-            folders.iter().map(|p| collections::name(p)).filter(|name| !seen.insert(name.clone())).collect()
+        let shared_names = if navigation.folder.is_none() && !page_folders.is_empty() {
+            collections::shared_names(&folders)
         } else {
             HashSet::new()
         };

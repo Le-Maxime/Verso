@@ -72,7 +72,7 @@ impl Books {
                 self.warm_due = true;
             }
             // Picks don't depend on the mode; each mode shows a prefix.
-            self.thumbnails.clear();
+            self.clear_thumbnails();
             if !self.is_home() {
                 self.refresh(cx.theme);
                 cx.refresh(self.screen, RefreshMode::Clean);

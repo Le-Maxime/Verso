@@ -545,7 +545,7 @@ pub(super) mod tests {
         tap(&mut d.app, Point::new(300, 600));
         let view = |d: &DrawerApp| {
             let (state, _, _, sub) = d.app.drawer.as_ref().unwrap().tile_view(Tile::Orientation);
-            (state, sub)
+            (state, sub.into_owned())
         };
         assert_eq!(view(&d), (TileState::On, "Auto".to_owned()));
         let p = tile(&d.app, Tile::Orientation);

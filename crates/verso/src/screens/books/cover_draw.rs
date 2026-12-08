@@ -127,7 +127,7 @@ pub(super) fn folder_title_style(t: &Theme, screen: Rect) -> TextStyle {
 /// mid-word. Never below 5.5 pt.
 pub(super) fn cover_title_style(text: &mut crate::gfx::TextRenderer, title: &str, width: i32, t: &Theme) -> TextStyle {
     let mut style = TextStyle { family: Family::Serif, ..t.heading };
-    let longest = title.split_whitespace().map(|word| text.width(word, style)).fold(0.0, f32::max);
+    let longest = text.longest_word(title, style);
     // A little slack for hinting at the smaller size.
     let room = width as f32 * 0.97;
     if longest > room {

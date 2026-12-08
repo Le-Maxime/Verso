@@ -59,6 +59,8 @@ impl Books {
         } else {
             Vec::new()
         };
+        self.shared_names =
+            if self.navigation.folder.is_none() { collections::shared_names(&self.folders) } else { HashSet::new() };
         if in_groups && self.navigation.browse == Browse::Status {
             // A state change can empty the open group.
             let place = self.navigation.group_place();
@@ -182,9 +184,16 @@ impl Books {
         self.prioritize();
         log::debug!("startup stage: view books={} elapsed_us={}", self.books.len(), started.elapsed().as_micros());
     }
+    /// Drops the decoded covers and the prefetcher's queue; the next draw
+    /// asks for the neighbouring pages' covers again.
+    pub(super) fn clear_thumbnails(&mut self) {
+        self.thumbnails.clear();
+        self.neighbours_due = true;
+    }
     /// Covers of visible books come first, then those of visible previews.
     /// List shows neither.
     pub(super) fn prioritize(&mut self) {
+        self.neighbours_due = true;
         if self.list() {
             self.library.prioritize(Vec::new());
             return;
@@ -295,16 +304,6 @@ impl Books {
             }
         }
     }
-    /// Folders inside a folder share its parent, already shown in the path
-    /// row, so their tiles give that line to the preview. Only configured
-    /// roots at the top level can share a name; those keep their parent.
-    pub(super) fn shared_names(&self) -> HashSet<String> {
-        if self.navigation.folder.is_some() {
-            return HashSet::new();
-        }
-        let mut seen = HashSet::new();
-        self.folders.iter().map(|p| collections::name(p)).filter(|name| !seen.insert(name.clone())).collect()
-    }
     /// Browsing grid layout (outside search) for `count` items, in rows of
     /// one line when the view holds only folders (List).
     /// Shared by `refresh` and Home's off-thread warm-up so prefetched cover
@@ -345,13 +344,12 @@ impl Books {
     }
     /// The covers drawn on `pages` of the browsing grid, in that order.
     pub(super) fn page_covers(&self, t: &Theme, pages: impl IntoIterator<Item = usize>) -> Vec<CoverSpec> {
-        let shared_names = self.shared_names();
         let mut specs = Vec::new();
         let mut add = |book: &Book, rect: Rect, fit: Fit| specs.extend(CoverSpec::of(&book.id, &book.cover, rect, fit));
         for p in pages {
             for (i, cell) in self.grid.cells_for_page(p) {
                 if let Some(path) = self.folders.get(i) {
-                    let parent_line = shared_names.contains(&collections::name(path));
+                    let parent_line = self.shared_names.contains(&collections::name(path));
                     let picks: Vec<&Book> = self.preview_books(path).collect();
                     let r = self.folder_rect(cell, parent_line, t);
                     for (k, rect, fit) in folder_tile::covers(self.folder_preview, picks.len(), r, t) {

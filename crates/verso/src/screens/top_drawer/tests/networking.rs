@@ -181,7 +181,7 @@ fn wifi_tile(d: &mut TopDrawer, t: &Theme, worker: &DrawerWorker) -> (TileState,
     settle(worker);
     d.set_net(t, worker.state(), Instant::now());
     let view = d.tile_view(Tile::Wifi);
-    (view.0, view.3)
+    (view.0, view.3.into_owned())
 }
 
 #[test]

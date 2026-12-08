@@ -217,16 +217,16 @@ impl Screen for Books {
             let heading = if self.home.recents(1).is_empty() { "Start reading" } else { "Recent books" };
             cx.line(heading, t.heading, self.header, HAlign::Left);
         }
-        let shared_names = self.shared_names();
+        let row_status = if self.list() { rows::status_width(cx) } else { 0 };
         for (i, cell) in self.grid.cells() {
             if self.list() {
-                self.draw_row(cx, i, cell, &shared_names);
+                self.draw_row(cx, i, cell, row_status);
                 continue;
             }
             if let Some(path) = self.folders.get(i) {
                 let folder = &self.collections.folders[path];
                 let name = collections::name(path);
-                let parent_line = shared_names.contains(&name);
+                let parent_line = self.shared_names.contains(&name);
                 let r = self.folder_rect(cell, parent_line, t);
                 // Fields, not preview_books, so the cache can be borrowed too.
                 let picks: Vec<&Book> = self
@@ -259,7 +259,9 @@ impl Screen for Books {
                     let y = r.bottom() + t.mm(1.1) + t.mm(3.5);
                     cx.line(&context, t.caption.gray(INK2), Rect::new(cell.x, y, cell.w, t.mm(3.2)), HAlign::Left);
                 }
-                self.draw_tick(cx, Target::Folder(path.clone()), cell, front);
+                if self.selection.is_some() {
+                    self.draw_tick(cx, Target::Folder(path.clone()), cell, front);
+                }
                 continue;
             }
             if self.tile(i).is_some() {
@@ -312,7 +314,7 @@ impl Screen for Books {
             cx.line(&book.metadata.title, title_style, Rect::new(cell.x, y, cell.w, title_h), HAlign::Left);
             let authors = Rect::new(cell.x, y + title_h, cell.w, t.mm(3.2));
             cx.line(&book.metadata.authors, t.caption.gray(INK2), authors, HAlign::Left);
-            if !self.is_home() {
+            if !self.is_home() && self.selection.is_some() {
                 self.draw_tick(cx, Target::Book(book.id.clone()), cell, cover);
             }
         }
@@ -399,7 +401,7 @@ impl Screen for Books {
             self.library.drew_cover_sizes(sizes);
         }
         // Home's own covers and the warm-up's own the prefetcher there.
-        if !self.is_home() {
+        if !self.is_home() && std::mem::take(&mut self.neighbours_due) {
             let neighbours = self.neighbour_covers(t);
             self.thumbnails.prefetch(neighbours);
         }

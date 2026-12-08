@@ -16,7 +16,6 @@ use crate::store::LibraryView;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Grid;
-use std::collections::HashSet;
 
 /// A row with a second line: a title over author and series, or a folder's
 /// name over its count.
@@ -65,14 +64,27 @@ pub(super) fn library_grid(
 /// `Brandon Sanderson · Mistborn · Book 3`.
 fn byline(book: &Book) -> String {
     let m = &book.metadata;
-    let number = library::series_number(&m.series_index);
+    let mut line = m.authors.trim().to_owned();
     let series = m.series.trim();
-    let parts = [
-        m.authors.trim().to_owned(),
-        series.to_owned(),
-        if series.is_empty() || number.is_empty() { String::new() } else { format!("Book {number}") },
-    ];
-    parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ")
+    if !series.is_empty() {
+        if !line.is_empty() {
+            line.push_str(" · ");
+        }
+        line.push_str(series);
+        let number = library::series_number(&m.series_index);
+        if !number.is_empty() {
+            line.push_str(" · Book ");
+            line.push_str(&number);
+        }
+    }
+    line
+}
+
+/// The strip a book row keeps clear at its right for the widest status, so
+/// bars by length compare across rows whatever their percent says.
+pub(super) fn status_width(cx: &mut DrawCx) -> i32 {
+    let t = cx.theme;
+    (cx.text.width("100%", t.small).ceil() as i32 + 1).max(t.icon_small)
 }
 
 impl Books {
@@ -87,8 +99,9 @@ impl Books {
     }
 
     /// Item `i` as a row in `cell`: a hairline below, inverted while pressed,
-    /// the selection tick at the left.
-    pub(super) fn draw_row(&self, cx: &mut DrawCx, i: usize, cell: Rect, shared_names: &HashSet<String>) {
+    /// the selection tick at the left. `status` is `status_width`, measured
+    /// once per draw.
+    pub(super) fn draw_row(&self, cx: &mut DrawCx, i: usize, cell: Rect, status: i32) {
         let t = cx.theme;
         let pressed = self.grid.pressed() == Some(i);
         let (fg, sub) = if pressed {
@@ -103,19 +116,23 @@ impl Books {
         let left = cell.x + t.mm(if ticked { TICK_MM } else { PAD_MM });
         let inner = Rect::new(left, cell.y, (cell.right() - t.mm(PAD_MM) - left).max(0), cell.h);
         let one_line = self.folders_only();
+        // Targets are built only while selecting, the only time ticks draw.
+        let selecting = self.selection.is_some();
         let target = if let Some(path) = self.folders.get(i) {
-            self.draw_folder_row(cx, path, inner, one_line, shared_names.contains(&collections::name(path)), fg, sub);
-            Target::Folder(path.clone())
+            let parent_line = self.shared_names.contains(&collections::name(path));
+            self.draw_folder_row(cx, path, inner, one_line, parent_line, fg, sub);
+            selecting.then(|| Target::Folder(path.clone()))
         } else if let Some(tile) = self.tile(i) {
             // Groups aren't selected: no tick.
             self.draw_named_row(cx, &tile.name, &counted(tile.books.len(), "book"), inner, one_line, fg, sub);
             return;
         } else if let Some(book) = self.grid_book(i) {
-            self.draw_book_row(cx, book, inner, pressed, fg, sub);
-            Target::Book(book.id.clone())
+            self.draw_book_row(cx, book, inner, pressed, status, fg, sub);
+            selecting.then(|| Target::Book(book.id.clone()))
         } else {
             return;
         };
+        let Some(target) = target else { return };
         // The tick's badge sits in the row's left, centred on it.
         let size = t.mm(4.4);
         let front = Rect::new(cell.x + t.mm(PAD_MM) - t.mm(1.0), cell.center().y - size / 2 - t.mm(1.0), size, size);
@@ -180,7 +197,8 @@ impl Books {
         (r.right(), 0)
     }
 
-    fn draw_book_row(&self, cx: &mut DrawCx, book: &Book, r: Rect, pressed: bool, fg: u8, sub: u8) {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_book_row(&self, cx: &mut DrawCx, book: &Book, r: Rect, pressed: bool, status: i32, fg: u8, sub: u8) {
         let t = cx.theme;
         let state = self.states.get(&book.id);
         // A check when finished, DNF when did not finish, the percent while reading, nothing unopened.
@@ -206,9 +224,6 @@ impl Books {
         cx.line(&book.metadata.title, t.body.weight(Weight::SemiBold).gray(fg), Rect { w, ..top }, HAlign::Left);
         cx.line(&byline(book), t.small.gray(sub), Rect { w, ..bottom }, HAlign::Left);
         if let Some(fill) = Fill::of(state, self.progress) {
-            // One strip for every row, clear of the widest status, so bars
-            // by length compare across rows whatever their percent says.
-            let status = (cx.text.width("100%", t.small).ceil() as i32 + 1).max(t.icon_small);
             let bar = Rect { w: (r.w - status - t.mm(3.0)).max(0), ..bar };
             progress::draw(cx, bar, book.metadata.length, fill, self.progress, pressed);
         }

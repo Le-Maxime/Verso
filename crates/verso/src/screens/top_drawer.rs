@@ -19,6 +19,7 @@
 //! seconds, and mustn't hold up the others.
 
 use crate::lock::MutexExt;
+use std::borrow::Cow;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -1114,7 +1115,7 @@ impl TopDrawer {
 
     /// The look and labels of a tile. Transfer uses concise labels when tiles
     /// are narrow.
-    pub fn tile_view(&self, tile: Tile) -> (TileState, Icon, &'static str, String) {
+    pub fn tile_view(&self, tile: Tile) -> (TileState, Icon, &'static str, Cow<'static, str>) {
         let narrow = self.tiles.len() >= 6;
         match tile {
             Tile::Wifi => {
@@ -1129,7 +1130,7 @@ impl TopDrawer {
                     (None, None) if self.net.probing => (TileState::Off, "Checking…"),
                     (None, None) => (TileState::Off, "Unknown"),
                 };
-                (state, tile.icon(), "Wi-Fi", sub.to_owned())
+                (state, tile.icon(), "Wi-Fi", sub.into())
             }
             Tile::Bluetooth => {
                 let (state, sub) = match (self.net.bluetooth_pending, self.net.bluetooth) {
@@ -1139,21 +1140,21 @@ impl TopDrawer {
                     // 20 s over it, and a failure turns the tile back on.
                     (Some(false), _) | (None, _) => (TileState::Off, "Off"),
                 };
-                (state, tile.icon(), "Bluetooth", sub.to_owned())
+                (state, tile.icon(), "Bluetooth", sub.into())
             }
             Tile::Ssh => {
                 let (state, sub) = match self.net.ssh_pending {
-                    Some(true) => (TileState::Pending, "Starting…".to_owned()),
-                    Some(false) => (TileState::Pending, "Stopping…".to_owned()),
-                    None if self.net.ssh.running => (TileState::On, format!("On · :{}", ssh::PORT)),
-                    None if self.net.ssh.unavailable.is_some() => (TileState::Off, "Unavailable".to_owned()),
-                    None => (TileState::Off, "Off".to_owned()),
+                    Some(true) => (TileState::Pending, "Starting…".into()),
+                    Some(false) => (TileState::Pending, "Stopping…".into()),
+                    None if self.net.ssh.running => (TileState::On, format!("On · :{}", ssh::PORT).into()),
+                    None if self.net.ssh.unavailable.is_some() => (TileState::Off, "Unavailable".into()),
+                    None => (TileState::Off, "Off".into()),
                 };
                 (state, tile.icon(), "SSH", sub)
             }
             Tile::DarkMode => {
                 let (state, sub) = if self.dark { (TileState::On, "On") } else { (TileState::Off, "Off") };
-                (state, tile.icon(), "Dark mode", sub.to_owned())
+                (state, tile.icon(), "Dark mode", sub.into())
             }
             Tile::Orientation => {
                 let icon = if self.orientation.is_landscape() { Icon::Landscape } else { Icon::Portrait };
@@ -1163,26 +1164,26 @@ impl TopDrawer {
                     Some(mode) => (TileState::On, mode.label()),
                     None => (TileState::Off, orientation_name(self.orientation, false)),
                 };
-                (state, icon, "Orientation", sub.to_owned())
+                (state, icon, "Orientation", sub.into())
             }
-            Tile::Refresh => (TileState::Off, tile.icon(), "Refresh", "Clear screen".to_owned()),
-            Tile::Transfer if narrow => (TileState::Off, tile.icon(), "Transfer", "Web app".to_owned()),
-            Tile::Transfer => (TileState::Off, tile.icon(), "Wi-Fi transfer", "Books & files".to_owned()),
-            Tile::Settings => (TileState::Off, tile.icon(), "Settings", "All options".to_owned()),
-            Tile::Sleep => (TileState::Off, tile.icon(), "Sleep", "Now".to_owned()),
-            Tile::Exit => (TileState::Off, tile.icon(), "Exit", "To Kindle".to_owned()),
-            Tile::Report => (TileState::Off, tile.icon(), "Report", "Problem report".to_owned()),
+            Tile::Refresh => (TileState::Off, tile.icon(), "Refresh", "Clear screen".into()),
+            Tile::Transfer if narrow => (TileState::Off, tile.icon(), "Transfer", "Web app".into()),
+            Tile::Transfer => (TileState::Off, tile.icon(), "Wi-Fi transfer", "Books & files".into()),
+            Tile::Settings => (TileState::Off, tile.icon(), "Settings", "All options".into()),
+            Tile::Sleep => (TileState::Off, tile.icon(), "Sleep", "Now".into()),
+            Tile::Exit => (TileState::Off, tile.icon(), "Exit", "To Kindle".into()),
+            Tile::Report => (TileState::Off, tile.icon(), "Report", "Problem report".into()),
             Tile::PageAnimation => {
                 let (state, sub) =
                     if self.page_animation == Some(true) { (TileState::On, "On") } else { (TileState::Off, "Off") };
-                (state, tile.icon(), "Animation", sub.to_owned())
+                (state, tile.icon(), "Animation", sub.into())
             }
             Tile::SwapPageButtons => {
                 let (state, sub) =
                     if self.swap_page_buttons == Some(true) { (TileState::On, "On") } else { (TileState::Off, "Off") };
-                (state, tile.icon(), "Swap keys", sub.to_owned())
+                (state, tile.icon(), "Swap keys", sub.into())
             }
-            Tile::Sync => (TileState::Off, tile.icon(), "Sync", "Now".to_owned()),
+            Tile::Sync => (TileState::Off, tile.icon(), "Sync", "Now".into()),
         }
     }
 
@@ -1335,14 +1336,7 @@ impl TopDrawer {
             if let Some(search) = &self.search {
                 search.draw(cx);
             }
-            let mut right = s.right();
-            if let Some(battery) = cx.battery {
-                let label = format!("{}%", battery.percent.min(100));
-                let w = t.mm(5.4) + t.mm(0.8) + cx.text.width(&label, t.small).ceil() as i32 + 2;
-                let rect = Rect::new(s.right() - w, s.y, w, s.h);
-                cx.battery_indicator(rect);
-                right = rect.x - t.mm(2.2);
-            }
+            let right = cx.battery_indicator_right(s.right(), s.y, s.h).map_or(s.right(), |x| x - t.mm(2.2));
             let search_right = self.search_slot.right();
             if !self.book_narrow(t)
                 && let Some(clock) = &self.clock
@@ -1362,14 +1356,7 @@ impl TopDrawer {
             }
             return;
         }
-        let mut right = s.right();
-        if let Some(battery) = cx.battery {
-            let label = format!("{}%", battery.percent.min(100));
-            let w = t.mm(5.4) + t.mm(0.8) + cx.text.width(&label, t.small).ceil() as i32 + 2;
-            let rect = Rect::new(s.right() - w, s.y, w, s.h);
-            cx.battery_indicator(rect);
-            right = rect.x - t.mm(3.0);
-        }
+        let right = cx.battery_indicator_right(s.right(), s.y, s.h).map_or(s.right(), |x| x - t.mm(3.0));
         let mut x = s.x;
         if let Some(clock) = &self.clock {
             let style = t.heading;
@@ -1450,13 +1437,13 @@ impl TopDrawer {
         let sub_style = t.caption.gray(sub_gray);
         let inner = rect.w - 2 * t.mm(1.2);
         if *tile == Tile::Transfer && cx.text.width(title, title_style) > inner as f32 {
-            (title, sub) = ("Transfer", "Web app".to_owned());
+            (title, sub) = ("Transfer", "Web app".into());
         }
         if *tile == Tile::Report && cx.text.width(&sub, sub_style) > inner as f32 {
-            sub = "Problems".to_owned();
+            sub = "Problems".into();
         }
         if *tile == Tile::Orientation && self.auto_rotate.is_none() && cx.text.width(&sub, sub_style) > inner as f32 {
-            sub = orientation_name(self.orientation, true).to_owned();
+            sub = orientation_name(self.orientation, true).into();
         }
         let icon_size = t.mm(3.9);
         let gap = t.mm(0.7);

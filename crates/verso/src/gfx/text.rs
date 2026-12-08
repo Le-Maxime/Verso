@@ -488,6 +488,27 @@ impl TextRenderer {
         self.measure(text, style, None).0
     }
 
+    /// Width of the widest word of `text` (split at whitespace), each set
+    /// on one line: `width` of each word, from one layout of the whole text
+    /// rather than one cached layout per word.
+    pub fn longest_word(&mut self, text: &str, style: TextStyle) -> f32 {
+        let buffer = self.layout(text, style, None, 0, HAlign::Left);
+        let mut longest = 0.0f32;
+        for run in buffer.layout_runs() {
+            let mut word = 0.0;
+            for g in run.glyphs {
+                if run.text[g.start..g.end].chars().all(char::is_whitespace) {
+                    longest = longest.max(word);
+                    word = 0.0;
+                } else {
+                    word += g.w;
+                }
+            }
+            longest = longest.max(word);
+        }
+        longest
+    }
+
     /// Split at shaped line boundaries, including empty paragraph lines.
     /// Shape at most 16 KiB at once, keeping long dictionary entries bounded.
     /// A piece's last, partial page is shaped again with the next piece, so
@@ -879,6 +900,22 @@ mod tests {
     use super::*;
 
     const STYLE: TextStyle = TextStyle::new(40.0, Weight::Regular, Family::Sans);
+
+    #[test]
+    fn longest_word_is_the_widest_word_measured_alone() {
+        let mut t = TextRenderer::new();
+        let serif = TextStyle::new(40.0, Weight::SemiBold, Family::Serif);
+        for (text, style) in [
+            ("The Way of Kings", serif),
+            ("  Extraordinarily  long\ttitle ", serif),
+            ("AVAST Ye, To Wit: Tea", STYLE),
+            ("Two\nparagraphs here", STYLE),
+            ("", STYLE),
+        ] {
+            let alone = text.split_whitespace().map(|w| t.width(w, style)).fold(0.0, f32::max);
+            assert_eq!(t.longest_word(text, style), alone, "{text:?}");
+        }
+    }
 
     fn ink(c: &Canvas) -> Vec<u8> {
         let mut gray = vec![0u8; (c.width() * c.height()) as usize];

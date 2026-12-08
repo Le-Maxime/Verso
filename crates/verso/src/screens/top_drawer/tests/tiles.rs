@@ -69,7 +69,7 @@ fn device_only_tiles_appear_only_on_devices_with_them() {
     let pending = NetState { bluetooth: Some(true), bluetooth_pending: Some(false), ..net(Some(true), false) };
     d.set_net(&t, pending, Instant::now());
     let view = d.tile_view(Tile::Bluetooth);
-    assert_eq!((view.0, view.3.as_str()), (TileState::Off, "Off"), "turning off shows as off at once");
+    assert_eq!((view.0, view.3.as_ref()), (TileState::Off, "Off"), "turning off shows as off at once");
     assert_eq!(tap_tile(&mut d, Tile::Bluetooth), Some(DrawerEvent::Bluetooth(true)));
     // Page turn animation: saved, but shown only where the display can.
     d.chosen = vec![Tile::Wifi, Tile::PageAnimation, Tile::Settings];
@@ -101,18 +101,18 @@ fn tile_states_follow_wifi_ssh_and_orientation() {
     d.net.probing = false;
     assert_eq!(d.tile_view(Tile::Wifi).3, "Unknown");
     d.net = net(Some(false), false);
-    assert_eq!((d.tile_view(Tile::Wifi).0, d.tile_view(Tile::Wifi).3.as_str()), (TileState::Off, "Off"));
+    assert_eq!((d.tile_view(Tile::Wifi).0, d.tile_view(Tile::Wifi).3.as_ref()), (TileState::Off, "Off"));
     d.net.wifi_pending = Some(true);
-    assert_eq!((d.tile_view(Tile::Wifi).0, d.tile_view(Tile::Wifi).3.as_str()), (TileState::Pending, "Turning on…"));
+    assert_eq!((d.tile_view(Tile::Wifi).0, d.tile_view(Tile::Wifi).3.as_ref()), (TileState::Pending, "Turning on…"));
     d.net = net(Some(true), false);
-    assert_eq!((d.tile_view(Tile::Wifi).0, d.tile_view(Tile::Wifi).3.as_str()), (TileState::On, "On"));
+    assert_eq!((d.tile_view(Tile::Wifi).0, d.tile_view(Tile::Wifi).3.as_ref()), (TileState::On, "On"));
     d.net.wifi_pending = Some(false);
     assert_eq!(d.tile_view(Tile::Wifi).3, "Turning off…");
-    assert_eq!((d.tile_view(Tile::Ssh).0, d.tile_view(Tile::Ssh).3.as_str()), (TileState::Off, "Off"));
+    assert_eq!((d.tile_view(Tile::Ssh).0, d.tile_view(Tile::Ssh).3.as_ref()), (TileState::Off, "Off"));
     d.net.ssh_pending = Some(true);
-    assert_eq!((d.tile_view(Tile::Ssh).0, d.tile_view(Tile::Ssh).3.as_str()), (TileState::Pending, "Starting…"));
+    assert_eq!((d.tile_view(Tile::Ssh).0, d.tile_view(Tile::Ssh).3.as_ref()), (TileState::Pending, "Starting…"));
     d.net = net(Some(true), true);
-    assert_eq!((d.tile_view(Tile::Ssh).0, d.tile_view(Tile::Ssh).3.as_str()), (TileState::On, "On · :2222"));
+    assert_eq!((d.tile_view(Tile::Ssh).0, d.tile_view(Tile::Ssh).3.as_ref()), (TileState::On, "On · :2222"));
     d.net.ssh_pending = Some(false);
     assert_eq!(d.tile_view(Tile::Ssh).3, "Stopping…");
     assert_eq!(d.tile_view(Tile::DarkMode), (TileState::Off, Icon::Moon, "Dark mode", "Off".into()));

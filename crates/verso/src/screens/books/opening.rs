@@ -60,7 +60,7 @@ impl Books {
         let Some(id) = &state.open_book else { return };
         if let Some(KeptReader { mut reader, path }) = kept.filter(|k| k.reader.book_id() == id) {
             self.library.pause(true);
-            self.thumbnails.clear();
+            self.clear_thumbnails();
             self.generation = self.generation.max(reader.generation());
             reader.interface_changed();
             self.reader = Some(reader);
@@ -115,7 +115,7 @@ impl Books {
         self.warm_seq = self.warm_seq.wrapping_add(1);
         self.warm_touched.insert(id.clone());
         self.library.pause(true);
-        self.thumbnails.clear();
+        self.clear_thumbnails();
         let settings = self.store.settings();
         self.worker.set_dark(settings.dark_mode);
         let (layout, typography, page) = self.open_settings(&settings, t);

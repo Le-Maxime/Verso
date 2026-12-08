@@ -242,6 +242,13 @@ pub fn name(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
 
+/// The names more than one of `folders` has: top-level roots that share a
+/// name show their parent too, to tell them apart.
+pub fn shared_names(folders: &[PathBuf]) -> HashSet<String> {
+    let mut seen = HashSet::new();
+    folders.iter().map(|p| name(p)).filter(|name| !seen.insert(name.clone())).collect()
+}
+
 /// Lexical normalization needs no stat/read_dir and works for offline roots.
 pub fn normalize(path: &Path) -> PathBuf {
     normalize_cow(path).into_owned()

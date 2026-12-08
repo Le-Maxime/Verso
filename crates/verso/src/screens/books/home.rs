@@ -169,6 +169,7 @@ impl Books {
             self.home_view.stats_card_press = Press::default();
         }
         self.folders.clear();
+        self.shared_names.clear();
         self.tiles.clear();
         self.home_view.continue_id = self.home.resume().map(|e| e.book.id.clone());
         self.home_view.continue_cover = Rect::default();

@@ -205,6 +205,13 @@ pub struct Books {
     /// Every book's key in `sort`; cleared with preview picks.
     sort_keys: sort::Keys,
     folders: Vec<PathBuf>,
+    /// Names two top-level `folders` share; those tiles and rows show their
+    /// parent. Set with `folders`. Folders inside a folder share its parent,
+    /// already shown in the path row, so this is empty there.
+    shared_names: HashSet<String>,
+    /// The page or what it shows changed since the neighbouring pages'
+    /// covers were last handed to the prefetcher (set by `prioritize`).
+    neighbours_due: bool,
     /// The worker's groups for `index` (see `use_collections`); built
     /// here when needed if it couldn't send them.
     groups: Option<Arc<Groups>>,
@@ -438,6 +445,8 @@ impl Books {
             view: settings.library_view,
             sort_keys: sort::Keys::default(),
             folders: Vec::new(),
+            shared_names: HashSet::new(),
+            neighbours_due: false,
             groups: None,
             status_groups: None,
             states_seq: None,

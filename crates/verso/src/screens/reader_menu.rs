@@ -272,13 +272,8 @@ impl ReaderMenu {
             search.draw(cx);
         }
         self.light.draw(cx);
-        if let Some(battery) = cx.battery {
-            let label = format!("{}%", battery.percent.min(100));
-            let w = t.mm(5.4) + t.mm(0.8) + cx.text.width(&label, t.small).ceil() as i32 + 2;
-            let bar = self.top.rect();
-            let rect = Rect::new(self.battery.right() - w, bar.y, w, bar.h);
-            cx.battery_indicator(rect);
-        }
+        let bar = self.top.rect();
+        cx.battery_indicator_right(self.battery.right(), bar.y, bar.h);
         let h = self.handle;
         cx.canvas.fill_rounded_rect(h, h.h as f32 / 2.0, LINE);
         cx.fill(self.panel, PAPER);

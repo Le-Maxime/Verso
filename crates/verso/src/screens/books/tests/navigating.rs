@@ -772,3 +772,23 @@ fn all_books_lists_every_library_book_in_sort_order_and_is_remembered() -> anyho
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn shared_folder_names_follow_the_folders_and_navigation() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("shared-names")?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
+    let shared = HashSet::from(["books".to_owned()]);
+    assert_eq!(books.shared_names, shared, "two top-level roots are named books");
+    with_cx(&t, screen, |cx| books.navigate(Some("/books".into()), cx));
+    assert!(books.shared_names.is_empty(), "inside a folder the path row names the parent");
+    with_cx(&t, screen, |cx| books.navigate(None, cx));
+    assert_eq!(books.shared_names, shared, "back at the top level");
+    books.roots.retain(|r| r != std::path::Path::new("/other/books"));
+    books.rebuild_collections();
+    books.refresh(&t);
+    assert!(books.shared_names.is_empty(), "one root left with that name");
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

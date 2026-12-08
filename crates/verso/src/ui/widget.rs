@@ -125,21 +125,43 @@ impl<'a> DrawCx<'a> {
     /// left-aligned inside `rect` and clipped to it so it never overflows.
     pub fn battery_indicator(&mut self, rect: Rect) {
         let Some(battery) = self.battery else { return };
+        self.battery_with_label(rect, battery, &battery_label(battery));
+    }
+
+    /// The battery indicator ending at `right` in the row `y`..`y + h`, as
+    /// wide as its label needs. Returns its left edge; None without a battery.
+    pub fn battery_indicator_right(&mut self, right: i32, y: i32, h: i32) -> Option<i32> {
+        let battery = self.battery?;
+        let t = self.theme;
+        let label = battery_label(battery);
+        let w = t.mm(BATTERY_ICON_MM) + t.mm(BATTERY_GAP_MM) + self.text.width(&label, t.small).ceil() as i32 + 2;
+        let rect = Rect::new(right - w, y, w, h);
+        self.battery_with_label(rect, battery, &label);
+        Some(rect.x)
+    }
+
+    fn battery_with_label(&mut self, rect: Rect, battery: crate::platform::Battery, label: &str) {
         if rect.is_empty() {
             return;
         }
         let t = self.theme;
         let style = t.small.gray(crate::ui::theme::INK);
-        let icon = t.mm(5.4).min(rect.h).min(rect.w);
+        let icon = t.mm(BATTERY_ICON_MM).min(rect.h).min(rect.w);
         let square = Rect::new(rect.x, rect.y + (rect.h - icon) / 2, icon, icon);
         self.battery_icon(square, battery, style.gray);
-        let gap = t.mm(0.8);
-        let text_x = square.right() + gap;
+        let text_x = square.right() + t.mm(BATTERY_GAP_MM);
         if text_x < rect.right() {
-            let label = format!("{}%", battery.percent.min(100));
-            self.line(&label, style, Rect::new(text_x, rect.y, rect.right() - text_x, rect.h), HAlign::Left);
+            self.line(label, style, Rect::new(text_x, rect.y, rect.right() - text_x, rect.h), HAlign::Left);
         }
     }
+}
+
+/// The battery indicator's icon, and the gap between it and its label.
+const BATTERY_ICON_MM: f32 = 5.4;
+const BATTERY_GAP_MM: f32 = 0.8;
+
+fn battery_label(battery: crate::platform::Battery) -> String {
+    format!("{}%", battery.percent.min(100))
 }
 
 /// Tracks a finger on something you can tap.
