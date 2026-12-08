@@ -242,7 +242,8 @@ fn mixed_selection_delete_confirms_once_and_batches_updates() -> anyhow::Result<
     }
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+    let mut books = browsing_books_live(&t, screen, Rc::new(Worker::stub()), store.clone());
+    wait_while(&mut books, &t, screen, |b| b.scanning || b.working);
     with_cx(&t, screen, |cx| {
         books.navigate(Some(library.clone()), cx);
         books.start_selection(Target::Folder(folder.clone()), cx);
@@ -250,6 +251,10 @@ fn mixed_selection_delete_confirms_once_and_batches_updates() -> anyhow::Result<
         tap(&mut books, all, cx);
         let delete = books.selection.as_ref().unwrap().delete.rect().center();
         tap(&mut books, delete, cx);
+        assert!(books.confirm().unwrap().working && folder.exists());
+        books.run_pending_work(cx);
+        assert!(!books.has_pending_work() && folder.exists(), "counting does not delete or redispatch");
+        wait_deleting(&mut books, cx);
         let confirm = books.confirm().unwrap();
         assert_eq!(
             confirm.message,
@@ -260,6 +265,8 @@ fn mixed_selection_delete_confirms_once_and_batches_updates() -> anyhow::Result<
         tap(&mut books, cancel, cx);
         assert!(folder.exists() && books.selection.is_some());
         tap(&mut books, delete, cx);
+        books.run_pending_work(cx);
+        wait_deleting(&mut books, cx);
         let delete = books.confirm().unwrap().delete.rect().center();
         tap(&mut books, delete, cx);
         // The sheet shows progress first; deleting waits for that frame.
@@ -270,7 +277,8 @@ fn mixed_selection_delete_confirms_once_and_batches_updates() -> anyhow::Result<
         tap(&mut books, cancel, cx);
         assert!(books.confirm().is_some(), "the sheet ignores touches while deleting");
         books.run_pending_work(cx);
-        assert!(!books.has_pending_work());
+        assert!(!books.has_pending_work() && folder.exists());
+        wait_deleting(&mut books, cx);
         assert!(books.selection.is_none() && books.confirm().is_none());
         assert!(!folder.exists() && !library.join("loose.epub").exists());
         assert!(books.index.books.is_empty());
@@ -289,7 +297,8 @@ fn mixed_selection_delete_confirms_once_and_batches_updates() -> anyhow::Result<
         books.collections = Arc::new(Collections::from_index(&books.index, &books.roots));
         books.refresh(&t);
         books.start_selection(Target::Book("2".into()), cx);
-        books.delete_selection(vec![Target::Book("2".into())], cx);
+        books.delete_selection(vec![Target::Book("2".into())]);
+        wait_deleting(&mut books, cx);
         assert!(books.details().unwrap().content.starts_with("Deleted 0 of 1:"));
         assert!(books.index.books.iter().any(|b| b.id == "2"));
     });

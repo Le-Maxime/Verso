@@ -169,7 +169,8 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
     store.save_library(&LibraryIndex { empty_folders: vec![library.clone()], ..Default::default() })?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+    let mut books = browsing_books_live(&t, screen, Rc::new(Worker::stub()), store.clone());
+    wait_while(&mut books, &t, screen, |b| b.scanning || b.working);
     with_cx(&t, screen, |cx| {
         books.navigate(Some(library.clone()), cx);
         books.open_folder_menu(library.clone(), Point::new(200, 600), &t);
@@ -240,14 +241,25 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         books.apply_pending(cx);
         assert!(books.index.empty_folders.contains(&old));
         books.ask_delete_folder(new.clone(), cx);
+        assert!(books.confirm().unwrap().working && new.exists());
+        books.run_pending_work(cx);
+        assert!(!books.has_pending_work() && new.exists(), "counting does not delete or redispatch");
+        wait_deleting(&mut books, cx);
+        assert!(!books.confirm().unwrap().working && new.exists());
         let cancel = books.confirm().unwrap().cancel.rect().center();
         tap(&mut books, cancel, cx);
         assert!(new.exists());
         books.ask_delete_folder(new.clone(), cx);
+        books.run_pending_work(cx);
+        wait_deleting(&mut books, cx);
         let delete = books.confirm().unwrap().delete.rect().center();
         tap(&mut books, delete, cx);
         assert!(books.has_pending_work() && new.exists(), "a folder tree deletes after its progress frame");
         books.run_pending_work(cx);
+        assert!(!books.has_pending_work() && new.exists());
+        books.run_pending_work(cx);
+        assert_eq!(books.pending_deletes.len(), 1, "a confirmed delete dispatches only once");
+        wait_deleting(&mut books, cx);
         assert!(!new.exists());
         assert_eq!(books.navigation.folder, Some(library.clone()));
         assert!(books.folders.contains(&old));

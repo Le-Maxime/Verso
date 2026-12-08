@@ -37,7 +37,10 @@ pub(crate) use scan::stamp;
 pub(crate) use scan::{fingerprint_for_test, scan};
 pub(crate) use types::LISTED_STATES;
 use types::{Channel, Shared, SyncState};
-pub use types::{MarkFinishedRequest, MarkFinishedResult, Snapshot, Status, WarmRequest, WarmResult, WarmTile};
+pub use types::{
+    DeleteOperation, DeleteRequest, DeleteResult, MarkFinishedRequest, MarkFinishedResult, Snapshot, Status,
+    WarmRequest, WarmResult, WarmTile,
+};
 
 const REPAIR_LIMIT: usize = 32;
 /// A page of book covers plus a page of folder previews (8 tiles × 4) and
@@ -427,6 +430,15 @@ impl Worker {
     /// The oldest finished-state batch reply not yet applied by the UI.
     pub fn take_mark_finished(&self) -> Option<MarkFinishedResult> {
         self.state().mark_finished_results.pop_front()
+    }
+    /// Queues a recursive count or confirmed delete off the UI thread.
+    pub fn delete_files(&self, request: DeleteRequest) {
+        self.state().delete_requests.push_back(request);
+        self.inner.shared.wake.notify_all();
+    }
+    /// The oldest delete reply not yet applied by the UI.
+    pub fn take_delete(&self) -> Option<DeleteResult> {
+        self.state().delete_results.pop_front()
     }
     pub fn change_paths(&self, changes: Vec<PathChange>) -> Vec<(u64, PathChange)> {
         let mut state = self.state();

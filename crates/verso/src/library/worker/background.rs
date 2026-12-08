@@ -1,13 +1,14 @@
 //! The worker thread's loop: `Background::run` waits for requests and runs
-//! `pass` (scan, covers, identities), finished-state batches, `sleep_pictures`,
-//! queued `change_paths`, and publishing (`changed`, `publish`, `save`,
-//! `set_status`) and Home (`rebuild_home`, `refresh_home_metadata`).
+//! `pass` (scan, covers, identities), finished-state batches, recursive counts
+//! and deletes, `sleep_pictures`, queued `change_paths`, and publishing
+//! (`changed`, `publish`, `save`, `set_status`) and Home (`rebuild_home`, `refresh_home_metadata`).
 //! `hierarchy` and `groups` build the cached Collections hierarchy and groups
 //! each publication ships.
 use super::cover_work::{cover_key, stale_cover_keys};
 use super::scan::scan_roots;
 use super::types::{push_error, working_time};
 use super::*;
+use crate::library::files;
 
 /// Changed books between index checkpoints, so an interrupted pass keeps progress.
 pub(super) const SAVE_EVERY: usize = 64;
@@ -36,10 +37,27 @@ impl Background {
                 self.mark_finished(request);
                 continue;
             }
+            if let Some(request) = self.channel.take_delete_request() {
+                if matches!(&request.operation, DeleteOperation::Folder(_) | DeleteOperation::Selection(_)) {
+                    // Deletes use the index to find reading states. Apply edits
+                    // queued by renames, moves and earlier deletes before it.
+                    let changes = {
+                        let mut state = self.channel.lock();
+                        if state.changes.iter().any(|(_, _, rescan)| *rescan) {
+                            state.requested = true;
+                        }
+                        std::mem::take(&mut state.changes)
+                    };
+                    self.change_paths(&changes);
+                }
+                self.delete_files(request);
+                continue;
+            }
             let (retry, rescans, scan, home, hero, run_covers, repairs, run_sleep) = {
                 let mut state = self.channel.lock();
                 while !state.stop
                     && state.mark_finished_requests.is_empty()
+                    && state.delete_requests.is_empty()
                     && !state.requested
                     && !state.home_requested
                     && state.changes.is_empty()
@@ -149,8 +167,7 @@ impl Background {
                 self.warm(request);
             }
         }
-        // File operations already happened on the UI thread. Persist their
-        // queued index edits even when shutdown interrupted the current pass.
+        // Persist queued index edits even when shutdown interrupted the current pass.
         let changes = std::mem::take(&mut self.channel.lock().changes);
         self.change_paths(&changes);
         // Covers and fingerprints since the last checkpoint are done: keep them
@@ -166,6 +183,39 @@ impl Background {
         let MarkFinishedRequest { seq, name, ids, finished, titles } = request;
         let (changed, error) = self.store.set_finished(&ids, finished, &|id| titles.get(id).cloned());
         self.channel.mark_finished(MarkFinishedResult { seq, name, finished, changed, error });
+    }
+
+    /// Walks and removes folder trees here; the UI only builds sheets and
+    /// applies the returned index changes.
+    fn delete_files(&self, request: DeleteRequest) {
+        let seq = request.seq;
+        let result = match request.operation {
+            DeleteOperation::CountFolder { path, text_files } => {
+                DeleteResult::Contents { seq, result: files::count_contents(&path, &text_files) }
+            }
+            DeleteOperation::CountSelection { items, text_files } => {
+                DeleteResult::Contents { seq, result: files::selection_contents(&items, &text_files) }
+            }
+            DeleteOperation::Folder(path) => {
+                let deletion = files::delete_folder(&path, &self.index, &self.store);
+                let parent_empty = deletion.error.is_none() && path.parent().is_some_and(files::is_empty);
+                DeleteResult::Folder { seq, path, parent_empty, deletion }
+            }
+            DeleteOperation::Selection(items) => {
+                let started = Instant::now();
+                let count = items.len();
+                let result = files::delete_selection(&items, &self.index, &self.store);
+                log::info!(
+                    "selection delete: {} items, {} failed, {} sidecar errors in {:?}",
+                    count,
+                    result.errors.len(),
+                    result.sidecar_errors.len(),
+                    started.elapsed()
+                );
+                DeleteResult::Selection { seq, item_count: count, result }
+            }
+        };
+        self.channel.delete_finished(result);
     }
 
     /// One scan, cover and identity pass. Returns false on shutdown.

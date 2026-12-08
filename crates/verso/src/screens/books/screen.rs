@@ -487,16 +487,34 @@ impl Screen for Books {
         self.reader.as_ref().map_or(
             self.working
                 || !self.pending_marks.is_empty()
+                || !self.pending_deletes.is_empty()
                 || self.updates.checking()
                 || self.search.as_ref().is_some_and(|s| s.debounce_at.is_some()),
             Screen::busy,
         )
     }
     fn has_pending_work(&self) -> bool {
-        self.reader.is_none() && matches!(&self.overlay, Some(Overlay::Confirm(c)) if c.working)
+        self.reader.is_none()
+            && self.pending_deletes.is_empty()
+            && matches!(&self.overlay, Some(Overlay::Confirm(c)) if c.working)
     }
     fn run_pending_work(&mut self, cx: &mut EventCx) -> Action {
-        if let Some(Overlay::Confirm(confirm)) = self.overlay.take_if(|o| matches!(o, Overlay::Confirm(c) if c.working))
+        if !self.pending_deletes.is_empty() {
+            return Action::None;
+        }
+        let counting = match &self.overlay {
+            Some(Overlay::Confirm(confirm))
+                if confirm.working
+                    && matches!(confirm.target, ConfirmRequest::CountItem(_) | ConfirmRequest::CountSelection(_)) =>
+            {
+                Some(confirm.target.clone())
+            }
+            _ => None,
+        };
+        if let Some(request) = counting {
+            self.count_delete_target(request);
+        } else if let Some(Overlay::Confirm(confirm)) =
+            self.overlay.take_if(|o| matches!(o, Overlay::Confirm(c) if c.working))
         {
             self.delete_target(confirm.target, cx);
         }
@@ -616,6 +634,9 @@ impl Screen for Books {
         }
         while let Some(result) = self.library.take_mark_finished() {
             self.apply_mark_finished(result, cx);
+        }
+        while let Some(result) = self.library.take_delete() {
+            self.apply_delete(result, cx);
         }
         if let Some(warm) = self.library.take_warm() {
             let waiting = self.status_waiting();

@@ -203,7 +203,12 @@ pub(super) fn refresh_sheet_page(rect: Rect, cx: &mut EventCx) {
 }
 
 /// What a library confirmation sheet acts on once accepted.
+#[derive(Clone)]
 pub(super) enum ConfirmRequest {
+    /// Waiting for the worker's count before this becomes `Item`.
+    CountItem(Target),
+    /// Waiting for the worker's count before this becomes `Selection`.
+    CountSelection(Vec<Target>),
     Item(Target),
     Selection(Vec<Target>),
     /// Mark every book beneath a folder finished (true) or unfinished.
@@ -220,7 +225,7 @@ pub(crate) struct ConfirmDelete<T> {
     pub(super) text: Rect,
     pub(crate) cancel: Button,
     pub(crate) delete: Button,
-    /// Delete was chosen; the deletion runs after this frame is shown.
+    /// A count or confirmed operation is running; the sheet ignores touches.
     pub(super) working: bool,
 }
 impl<T> ConfirmDelete<T> {
@@ -267,11 +272,31 @@ impl<T> ConfirmDelete<T> {
     }
 }
 impl ConfirmDelete<ConfirmRequest> {
+    pub(super) fn start_counting(&mut self) {
+        self.message = match &self.target {
+            ConfirmRequest::CountItem(_) => "Counting folder contents…".into(),
+            ConfirmRequest::CountSelection(_) => "Counting selected items…".into(),
+            _ => unreachable!("only a new folder or selection delete counts first"),
+        };
+        self.cancel.enabled = false;
+        self.delete.enabled = false;
+        self.working = true;
+    }
+    pub(super) fn finish_counting(&mut self, target: ConfirmRequest, message: String) {
+        self.target = target;
+        self.message = message;
+        self.cancel.enabled = true;
+        self.delete.enabled = true;
+        self.working = false;
+    }
     pub(super) fn start_working(&mut self) {
         self.message = match &self.target {
             ConfirmRequest::Selection(targets) => format!("Deleting {}…", counted(targets.len(), "item")),
             ConfirmRequest::Item(_) => "Deleting…".into(),
             ConfirmRequest::Mark(name, ..) => format!("Marking “{name}”…"),
+            ConfirmRequest::CountItem(_) | ConfirmRequest::CountSelection(_) => {
+                unreachable!("a counting sheet has no enabled accept button")
+            }
         };
         self.cancel.enabled = false;
         self.delete.enabled = false;

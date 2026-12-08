@@ -161,6 +161,16 @@ fn wait_marking(books: &mut Books, cx: &mut EventCx) {
     }
 }
 
+/// Passes on library replies until the recursive count or delete is applied.
+fn wait_deleting(books: &mut Books, cx: &mut EventCx) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !books.pending_deletes.is_empty() {
+        assert!(std::time::Instant::now() < deadline, "delete worker never replied");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        books.on_background(cx);
+    }
+}
+
 /// The off-thread warm-up's result (5 s at most).
 fn wait_warm(books: &mut Books) -> crate::library::worker::WarmResult {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);

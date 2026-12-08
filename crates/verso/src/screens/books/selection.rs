@@ -249,7 +249,7 @@ impl Books {
             .filter(|item| self.selection.as_ref().is_some_and(|s| s.items.contains(item)))
             .collect()
     }
-    fn delete_items(&self, targets: &[Target]) -> Vec<files::DeleteItem> {
+    pub(super) fn delete_items(&self, targets: &[Target]) -> Vec<files::DeleteItem> {
         targets
             .iter()
             .filter_map(|target| match target {
@@ -264,36 +264,24 @@ impl Books {
         if targets.is_empty() {
             return;
         }
-        let has_folders = targets.iter().any(|t| matches!(t, Target::Folder(_)));
-        match files::selection_contents(&self.delete_items(&targets), &self.store.settings().text_files()) {
-            Ok(contents) => {
-                let message = selection_delete_message(&contents, has_folders);
-                self.overlay = Some(Overlay::Confirm(ConfirmDelete::new(
-                    cx.theme,
-                    self.screen,
-                    ConfirmRequest::Selection(targets),
-                    "Delete selection?",
-                    message,
-                )));
-            }
-            Err(e) => cx.toast(format!("{e:#}"), None),
-        }
+        let mut confirm = ConfirmDelete::new(
+            cx.theme,
+            self.screen,
+            ConfirmRequest::CountSelection(targets),
+            "Delete selection?",
+            String::new(),
+        );
+        confirm.start_counting();
+        self.overlay = Some(Overlay::Confirm(confirm));
     }
-    pub(super) fn delete_selection(&mut self, targets: Vec<Target>, cx: &mut EventCx) {
+    pub(super) fn delete_selection(&mut self, targets: Vec<Target>) {
         // Selection already excludes these; roots can't change during a confirmation.
         if targets.iter().any(|t| matches!(t, Target::Folder(p) if self.folder_protected(p))) {
             return;
         }
-        let started = std::time::Instant::now();
-        let items = self.delete_items(&targets);
-        let result = files::delete_selection(&items, &self.index, &self.store);
-        log::info!(
-            "selection delete: {} items, {} failed, {} sidecar errors in {:?}",
-            items.len(),
-            result.errors.len(),
-            result.sidecar_errors.len(),
-            started.elapsed()
-        );
+        self.request_delete(DeleteOperation::Selection(self.delete_items(&targets)));
+    }
+    pub(super) fn apply_selection_delete(&mut self, item_count: usize, result: files::BatchDeletion, cx: &mut EventCx) {
         self.selection = None;
         for id in &result.removed_books {
             self.forget_deleted(id);
@@ -321,8 +309,7 @@ impl Books {
         } else {
             // Rescan also settles empty subfolders left by partial remove_dir_all.
             self.library.rescan();
-            let mut report =
-                format!("Deleted {} of {}:\n\n{}", result.deleted, items.len(), result.errors.join("\n\n"));
+            let mut report = format!("Deleted {} of {}:\n\n{}", result.deleted, item_count, result.errors.join("\n\n"));
             if sidecars > 0 {
                 report.push_str("\n\nDeleted, but their KOReader data stayed behind:\n\n");
                 report.push_str(&result.sidecar_errors.join("\n\n"));

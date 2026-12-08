@@ -1,5 +1,6 @@
 //! Book, folder and group menus, marking finished, naming folders, and
 //! deleting books and folders.
+use super::selection::selection_delete_message;
 use super::*;
 
 impl Books {
@@ -480,71 +481,133 @@ impl Books {
         if self.folder_protected(&path) {
             return;
         }
-        match files::count_contents(&path, &self.store.settings().text_files()) {
-            Ok(contents) => {
-                let message = folder_delete_message(&collections::name(&path), &contents);
-                self.overlay = Some(Overlay::Confirm(ConfirmDelete::new(
-                    cx.theme,
-                    self.screen,
-                    ConfirmRequest::Item(Target::Folder(path)),
-                    "Delete folder?",
-                    message,
-                )));
+        let mut confirm = ConfirmDelete::new(
+            cx.theme,
+            self.screen,
+            ConfirmRequest::CountItem(Target::Folder(path)),
+            "Delete folder?",
+            String::new(),
+        );
+        confirm.start_counting();
+        self.overlay = Some(Overlay::Confirm(confirm));
+    }
+    pub(super) fn request_delete(&mut self, operation: DeleteOperation) {
+        self.delete_seq = self.delete_seq.wrapping_add(1);
+        self.pending_deletes.push_back(self.delete_seq);
+        self.library.delete_files(DeleteRequest { seq: self.delete_seq, operation });
+    }
+    pub(super) fn count_delete_target(&mut self, request: ConfirmRequest) {
+        let text_files = self.store.settings().text_files();
+        let operation = match request {
+            ConfirmRequest::CountItem(Target::Folder(path)) => DeleteOperation::CountFolder { path, text_files },
+            ConfirmRequest::CountSelection(targets) => {
+                DeleteOperation::CountSelection { items: self.delete_items(&targets), text_files }
             }
-            Err(e) => cx.toast(format!("{e:#}"), None),
+            _ => unreachable!("only a new folder or selection delete counts first"),
+        };
+        self.request_delete(operation);
+    }
+    /// Applies one ordered worker reply. A stale or duplicate reply changes nothing.
+    pub(super) fn apply_delete(&mut self, result: DeleteResult, cx: &mut EventCx) {
+        if self.pending_deletes.front() != Some(&result.seq()) {
+            return;
         }
+        self.pending_deletes.pop_front();
+        match result {
+            DeleteResult::Contents { result, .. } => self.apply_delete_contents(result, cx),
+            DeleteResult::Folder { path, parent_empty, deletion, .. } => {
+                self.apply_folder_delete(path, parent_empty, deletion, cx)
+            }
+            DeleteResult::Selection { item_count, result, .. } => self.apply_selection_delete(item_count, result, cx),
+        }
+    }
+    fn apply_delete_contents(&mut self, result: anyhow::Result<files::Contents>, cx: &mut EventCx) {
+        let request = match &self.overlay {
+            Some(Overlay::Confirm(confirm))
+                if confirm.working
+                    && matches!(confirm.target, ConfirmRequest::CountItem(_) | ConfirmRequest::CountSelection(_)) =>
+            {
+                confirm.target.clone()
+            }
+            _ => return,
+        };
+        let contents = match result {
+            Ok(contents) => contents,
+            Err(e) => {
+                self.overlay = None;
+                cx.redraw();
+                cx.toast(format!("{e:#}"), None);
+                return;
+            }
+        };
+        let (request, message) = match request {
+            ConfirmRequest::CountItem(Target::Folder(path)) => {
+                let message = folder_delete_message(&collections::name(&path), &contents);
+                (ConfirmRequest::Item(Target::Folder(path)), message)
+            }
+            ConfirmRequest::CountSelection(targets) => {
+                let has_folders = targets.iter().any(|t| matches!(t, Target::Folder(_)));
+                let message = selection_delete_message(&contents, has_folders);
+                (ConfirmRequest::Selection(targets), message)
+            }
+            _ => unreachable!("only folders and selections have their contents counted"),
+        };
+        let Some(Overlay::Confirm(confirm)) = &mut self.overlay else { return };
+        confirm.finish_counting(request, message);
+        cx.redraw();
     }
     pub(super) fn delete_target(&mut self, request: ConfirmRequest, cx: &mut EventCx) {
         let target = match request {
             ConfirmRequest::Item(target) => target,
             ConfirmRequest::Selection(targets) => {
-                self.delete_selection(targets, cx);
+                self.delete_selection(targets);
                 return;
             }
             ConfirmRequest::Mark(name, ids, finished) => {
                 self.mark_books(&name, &ids, finished);
                 return;
             }
+            ConfirmRequest::CountItem(_) | ConfirmRequest::CountSelection(_) => return,
         };
         match target {
             Target::Book(id) => self.delete(&id, cx),
             Target::Group(..) => {}
             Target::Folder(path) => {
-                if self.folder_protected(&path) {
-                    return;
+                if !self.folder_protected(&path) {
+                    self.request_delete(DeleteOperation::Folder(path));
                 }
-                let deletion = files::delete_folder(&path, &self.index, &self.store);
-                for (id, _) in &deletion.books {
-                    self.forget_deleted(id);
+            }
+        }
+    }
+    fn apply_folder_delete(&mut self, path: PathBuf, parent_empty: bool, deletion: files::Deletion, cx: &mut EventCx) {
+        for (id, _) in &deletion.books {
+            self.forget_deleted(id);
+        }
+        match deletion.error {
+            None => {
+                let mut changes = self.library.remove_paths(vec![path.clone()]);
+                if parent_empty && let Some(parent) = path.parent() {
+                    changes.extend(self.library.add_empty_folder(parent.to_owned()));
                 }
-                match deletion.error {
-                    None => {
-                        let mut changes = self.library.remove_paths(vec![path.clone()]);
-                        if let Some(parent) = path.parent().filter(|p| files::is_empty(p)) {
-                            changes.extend(self.library.add_empty_folder(parent.to_owned()));
-                        }
-                        self.apply_changes(changes, cx);
-                        cx.toast(format!("Deleted “{}”", collections::name(&path)), None);
-                    }
-                    Some(e) => {
-                        // remove_dir_all can stop partway. Drop the books already
-                        // gone now; the rescan settles subfolders and the rest.
-                        let removed = deletion.books.len();
-                        if removed > 0 {
-                            let changes =
-                                self.library.remove_paths(deletion.books.into_iter().map(|(_, p)| p).collect());
-                            self.apply_changes(changes, cx);
-                        }
-                        self.library.rescan();
-                        cx.toast(
-                            match removed {
-                                0 => format!("{e:#}"),
-                                n => format!("{e:#}. {} removed before it stopped.", counted(n, "book")),
-                            },
-                            None,
-                        );
-                    }
+                self.apply_changes(changes, cx);
+                cx.toast(format!("Deleted “{}”", collections::name(&path)), None);
+            }
+            Some(e) => {
+                // remove_dir_all can stop partway. Drop the books already
+                // gone now; the rescan settles subfolders and the rest.
+                let removed = deletion.books.len();
+                if removed > 0 {
+                    let changes = self.library.remove_paths(deletion.books.into_iter().map(|(_, p)| p).collect());
+                    self.apply_changes(changes, cx);
                 }
+                self.library.rescan();
+                cx.toast(
+                    match removed {
+                        0 => format!("{e:#}"),
+                        n => format!("{e:#}. {} removed before it stopped.", counted(n, "book")),
+                    },
+                    None,
+                );
             }
         }
     }

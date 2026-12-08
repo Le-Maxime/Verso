@@ -1,6 +1,6 @@
 //! The types the library worker shares with the UI and between its threads:
 //! `Status`, `Snapshot`, `LISTED_STATES`, the warm-up `WarmRequest`, `WarmTile`
-//! and `WarmResult`, and finished-state batch requests; the locked `Shared`
+//! and `WarmResult`, finished-state batches and delete requests; the locked `Shared`
 //! state in `SyncState`; the worker thread's `Channel` to it, with `push_error`
 //! and `working_time` for its status and log.
 use super::*;
@@ -113,6 +113,35 @@ pub struct MarkFinishedResult {
     pub error: Option<anyhow::Error>,
 }
 
+/// Recursive folder counts and confirmed deletes to run off the UI thread.
+#[derive(Clone, Debug)]
+pub enum DeleteOperation {
+    CountFolder { path: PathBuf, text_files: TextFiles },
+    CountSelection { items: Vec<crate::library::files::DeleteItem>, text_files: TextFiles },
+    Folder(PathBuf),
+    Selection(Vec<crate::library::files::DeleteItem>),
+}
+
+#[derive(Clone, Debug)]
+pub struct DeleteRequest {
+    pub seq: u64,
+    pub operation: DeleteOperation,
+}
+
+/// The completed count or filesystem changes of a [`DeleteRequest`].
+pub enum DeleteResult {
+    Contents { seq: u64, result: Result<crate::library::files::Contents> },
+    Folder { seq: u64, path: PathBuf, parent_empty: bool, deletion: crate::library::files::Deletion },
+    Selection { seq: u64, item_count: usize, result: crate::library::files::BatchDeletion },
+}
+impl DeleteResult {
+    pub fn seq(&self) -> u64 {
+        match self {
+            Self::Contents { seq, .. } | Self::Folder { seq, .. } | Self::Selection { seq, .. } => *seq,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Shared {
     pub(super) stop: bool,
@@ -165,6 +194,9 @@ pub(super) struct Shared {
     /// lets the UI reject a stale or duplicate reply.
     pub(super) mark_finished_requests: VecDeque<MarkFinishedRequest>,
     pub(super) mark_finished_results: VecDeque<MarkFinishedResult>,
+    /// Recursive counts and confirmed deletes, with their replies, in request order.
+    pub(super) delete_requests: VecDeque<DeleteRequest>,
+    pub(super) delete_results: VecDeque<DeleteResult>,
     /// The sleep settings changed: prepare sleep pictures without a scan.
     pub(super) sleep_requested: bool,
     /// The latest sleep pictures pass.
@@ -226,24 +258,33 @@ impl Channel {
     pub(super) fn stopped(&self) -> bool {
         self.lock().stop
     }
-    /// Scan reads block while a book is open; true on shutdown, queued edits,
-    /// or changed library folders or text-file rules.
+    /// Scan reads block while a book is open; true on shutdown, queued edits or
+    /// deletes, or changed library folders or text-file rules.
     pub(super) fn yield_point(&self) -> bool {
         let mut state = self.lock();
         while state.paused
             && !state.stop
             && state.changes.is_empty()
+            && state.delete_requests.is_empty()
             && state.roots.is_none()
             && state.text_files.is_none()
         {
             state = self.wait(state);
         }
-        if !state.changes.is_empty() || state.roots.is_some() || state.text_files.is_some() {
+        if !state.changes.is_empty()
+            || !state.delete_requests.is_empty()
+            || state.roots.is_some()
+            || state.text_files.is_some()
+        {
             // A scan was interrupted before completing; run it again after the
-            // queued changes or new folder/text-file settings are applied.
+            // queued changes, delete or new folder/text-file settings are applied.
             state.requested = true;
         }
-        state.stop || !state.changes.is_empty() || state.roots.is_some() || state.text_files.is_some()
+        state.stop
+            || !state.changes.is_empty()
+            || !state.delete_requests.is_empty()
+            || state.roots.is_some()
+            || state.text_files.is_some()
     }
     /// Fingerprint reads also yield while cover work is paused (Wi-Fi transfer)
     /// and never escalate a non-scanning edit into a full scan pass.
@@ -253,6 +294,7 @@ impl Channel {
             && !state.stop
             && !state.requested
             && state.changes.is_empty()
+            && state.delete_requests.is_empty()
             && state.stretch_covers.is_none()
         {
             state = self.wait(state);
@@ -260,7 +302,11 @@ impl Channel {
         if state.changes.iter().any(|(_, _, rescan)| *rescan) {
             state.requested = true;
         }
-        state.stop || state.requested || !state.changes.is_empty() || state.stretch_covers.is_some()
+        state.stop
+            || state.requested
+            || !state.changes.is_empty()
+            || !state.delete_requests.is_empty()
+            || state.stretch_covers.is_some()
     }
     /// Cover and identity work stop for a new scan request or queued edits.
     pub(super) fn interrupted(&self) -> bool {
@@ -322,6 +368,18 @@ impl Channel {
         let mut state = self.lock();
         let wake = state.mark_finished_results.is_empty();
         state.mark_finished_results.push_back(result);
+        drop(state);
+        if wake {
+            self.waker.wake();
+        }
+    }
+    pub(super) fn take_delete_request(&self) -> Option<DeleteRequest> {
+        self.lock().delete_requests.pop_front()
+    }
+    pub(super) fn delete_finished(&self, result: DeleteResult) {
+        let mut state = self.lock();
+        let wake = state.delete_results.is_empty();
+        state.delete_results.push_back(result);
         drop(state);
         if wake {
             self.waker.wake();
