@@ -15,9 +15,6 @@ pub const LINE_MM: f32 = 0.5;
 /// Margin range, in millimetres.
 pub const MIN_MARGIN_MM: u32 = 2;
 pub const MAX_MARGIN_MM: u32 = 20;
-/// In landscape the text column is at most this many ems wide (about 70
-/// characters), centred; the side margin is then only a minimum.
-const LANDSCAPE_COLUMN_EM: f32 = 30.0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -260,13 +257,8 @@ impl PageLayout {
     /// The text margins and bars on a `width` × `height` screen. The text
     /// column and the bars share their side margins; vertically a margin is
     /// split evenly around its bar.
-    pub fn geometry(&self, width: i32, height: i32, dpi: f32, font_px: i32) -> PageGeometry {
-        let mm = |v: f32| (v * dpi / 25.4).round() as i32;
-        let mut side = mm(self.margins.sides as f32);
-        if width > height {
-            let column = (font_px as f32 * LANDSCAPE_COLUMN_EM) as i32;
-            side = side.max((width - column) / 2);
-        }
+    pub fn geometry(&self, width: i32, height: i32, dpi: f32) -> PageGeometry {
+        let side = (self.margins.sides as f32 * dpi / 25.4).round() as i32;
         self.build_geometry(width, height, dpi, side, self.margins.top, self.margins.bottom)
     }
 
@@ -331,7 +323,7 @@ mod tests {
         let mut layout = PageLayout::default();
         layout.top.on = true;
         layout.margins = Margins { sides: 4, top: 10, bottom: 2 };
-        let g = layout.geometry(1272, 1696, 300.0, 42);
+        let g = layout.geometry(1272, 1696, 300.0);
         let mm = |v: f32| (v * 300.0 / 25.4).round() as i32;
         let column = 1272 - 2 * mm(4.0);
         assert_eq!(g.top_bar, Some(Rect::new(mm(4.0), mm(5.0), column, mm(8.0) - mm(5.0))));
@@ -344,34 +336,29 @@ mod tests {
         assert_eq!(g.bottom, mm(6.2));
         // Without chapter marks the strip is just the line.
         layout.chapter_marks = false;
-        let g = layout.geometry(1272, 1696, 300.0, 42);
+        let g = layout.geometry(1272, 1696, 300.0);
         assert_eq!(g.progress_line.map(|r| (r.y, r.bottom())), Some((1696 - mm(4.5), 1696 - mm(4.0))));
         assert_eq!(g.bottom, mm(5.5));
         layout.chapter_marks = true;
         // With its bar off, the line keeps a strip of its own, split by the margin like a bar.
         layout.bottom.on = false;
-        let g = layout.geometry(1272, 1696, 300.0, 42);
+        let g = layout.geometry(1272, 1696, 300.0);
         assert_eq!((g.bottom, g.bottom_bar), (mm(3.2), None));
         let strip = Rect::new(mm(4.0), 1696 - mm(2.2), 1272 - 2 * mm(4.0), mm(2.2) - mm(1.0));
         assert_eq!(g.progress_line, Some(strip));
         layout.progress = ProgressLine::Off;
-        let g = layout.geometry(1272, 1696, 300.0, 42);
+        let g = layout.geometry(1272, 1696, 300.0);
         assert_eq!((g.bottom, g.bottom_bar, g.progress_line), (mm(2.0), None, None));
     }
 
     #[test]
-    fn landscape_keeps_a_readable_column() {
-        let layout = PageLayout::default();
-        // 10 pt (42 px): a 1260 px column, centred; bars span the same column.
-        let g = layout.geometry(1696, 1272, 300.0, 42);
-        assert_eq!(g.side, 218);
-        assert_eq!(g.bottom_bar.map(|r| (r.x, r.w)), Some((218, 1696 - 436)));
-        // Large type already makes short lines: the margin wins.
-        assert_eq!(layout.geometry(1696, 1272, 300.0, 100).side, 35);
-        // A wide side margin is still the minimum.
-        let mut wide = layout.clone();
-        wide.margins.sides = 20;
-        assert_eq!(wide.geometry(1696, 1272, 300.0, 42).side, 236);
+    fn landscape_keeps_the_chosen_side_margin() {
+        // The setting is the whole margin in landscape too, with no column cap.
+        let mut layout = PageLayout::default();
+        layout.margins.sides = 2;
+        let g = layout.geometry(1648, 1236, 300.0);
+        assert_eq!(g.side, 24);
+        assert_eq!(g.bottom_bar.map(|r| (r.x, r.w)), Some((24, 1648 - 48)));
     }
 
     #[test]

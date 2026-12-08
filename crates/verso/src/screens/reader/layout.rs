@@ -92,7 +92,6 @@ pub(crate) struct LayoutView {
     screen: Rect,
     /// Where the view draws: below the top bar, or setup's page body.
     frame: Rect,
-    font_px: i32,
     /// Distance between text lines on the page, in pixels.
     line_pitch: f32,
     justify: bool,
@@ -310,7 +309,6 @@ impl LayoutView {
             layout: layout.clone(),
             screen,
             frame,
-            font_px,
             line_pitch: font_px as f32 * 1.2 * spacing,
             justify: typography.alignment != Alignment::Left,
             fixed_page,
@@ -427,7 +425,7 @@ impl LayoutView {
         if self.fixed_page {
             return self.layout.fixed_geometry(self.screen.w, self.screen.h, dpi);
         }
-        let mut g = self.layout.geometry(self.screen.w, self.screen.h, dpi, self.font_px);
+        let mut g = self.layout.geometry(self.screen.w, self.screen.h, dpi);
         let m = &self.layout.margins;
         // What leaves each half of a margin: outside the bar, and by the text.
         let [top, bottom] = [m.top, m.bottom].map(|mm| {

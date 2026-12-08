@@ -257,8 +257,7 @@ impl Reader {
         if self.pdf.is_some() {
             self.settings.page_layout.fixed_geometry(self.screen.w, self.screen.h, dpi)
         } else {
-            let font_px = self.settings.typography.font_px(dpi);
-            self.settings.page_layout.geometry(self.screen.w, self.screen.h, dpi, font_px)
+            self.settings.page_layout.geometry(self.screen.w, self.screen.h, dpi)
         }
     }
     /// Where the bookmark mark hangs, for the current margins.

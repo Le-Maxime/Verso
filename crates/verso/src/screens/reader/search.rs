@@ -1076,7 +1076,7 @@ mod tests {
             current: Some(9),
             ..Session::default()
         };
-        let band = crate::page_layout::PageLayout::default().geometry(600, 800, t.dpi, 21).bottom_bar.unwrap();
+        let band = crate::page_layout::PageLayout::default().geometry(600, 800, t.dpi).bottom_bar.unwrap();
         let edge = Rect::new(0, 800 - t.mm(1.0), 600, t.mm(1.0));
         for (bottom_bar, inside) in [(Some(band), band), (None, edge)] {
             let mut canvas = Canvas::new(600, 800);

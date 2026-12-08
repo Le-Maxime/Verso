@@ -460,7 +460,7 @@ impl CreDocument {
         let px = t.font_px(dpi as f32);
         let mut layout = layout.clone();
         layout.normalize();
-        let g = layout.geometry(self.width as i32, self.height as i32, dpi as f32, px);
+        let g = layout.geometry(self.width as i32, self.height as i32, dpi as f32);
         let settings = sys::VersoCreTypography {
             face: face.as_ptr(),
             px,

@@ -554,8 +554,9 @@ books reopen instantly.
     bar, or on its own when the bar is off. The bars sit close to the screen
     edge, so they take little room from the text.
   - **Margins:** Side (default 3 mm), Top (default 2 mm) and Bottom (default
-    2 mm), each from 2 to 20 mm. **Reset** brings back the defaults. In
-    landscape, the text column is centred. PDFs and comics ignore text margins,
+    2 mm), each from 2 to 20 mm. **Reset** brings back the defaults. The side
+    margin is the same in portrait and landscape, so in landscape a wider side
+    margin gives shorter lines. PDFs and comics ignore text margins,
     leaving space only for enabled bars and the progress line.
 - **Page numbers** (**Settings → Reading → Page numbers**) chooses whether
   Contents, the Reader Menu, the Notes list, Search results and the Back pill

@@ -77,7 +77,7 @@ pub fn key(
     let mut p = page.clone();
     p.normalize();
     let px = t.font_px(dpi as f32);
-    let g = p.geometry(layout.width as i32, layout.height as i32, dpi as f32, px);
+    let g = p.geometry(layout.width as i32, layout.height as i32, dpi as f32);
     let text = format!(
         "{}|{font_hash:08x}|{}x{}@{dpi}|{:?}|{:?}|{}|{}|{px}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{}|{},{},{}|{language}",
         env!("CARGO_PKG_VERSION"),

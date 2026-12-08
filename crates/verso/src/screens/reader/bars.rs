@@ -171,7 +171,7 @@ mod tests {
             battery: Some(crate::platform::Battery { percent: 50, charging: false }),
             ..BarData::default()
         };
-        let geometry = layout.geometry(600, 800, t.dpi, 21);
+        let geometry = layout.geometry(600, 800, t.dpi);
         let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
         draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]), layout, &geometry, &data, rtl);
         (canvas.gray_data().to_vec(), geometry)
@@ -222,7 +222,7 @@ mod tests {
         layout.bottom.slots = [None, None, Some(BarItem::Battery)];
         layout.progress = ProgressLine::Off;
         let data = BarData { pages: 20, battery, ..BarData::default() };
-        let geometry = layout.geometry(w as i32, h as i32, t.dpi, 42);
+        let geometry = layout.geometry(w as i32, h as i32, t.dpi);
         let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
         draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]), &layout, &geometry, &data, false);
         (canvas.gray_data().to_vec(), geometry.bottom_bar.unwrap())
@@ -258,7 +258,7 @@ mod tests {
         layout.progress = ProgressLine::Off;
         let short = render(&layout, "One").0;
         let long = render(&layout, &"A very long chapter title ".repeat(8)).0;
-        let g = layout.geometry(600, 800, 150.0, 21);
+        let g = layout.geometry(600, 800, 150.0);
         let bar = g.bottom_bar.unwrap();
         // The percent is untouched; the title is cut short rather than overflowing it.
         let percent = TextRenderer::new().width("25%", Theme::for_dpi(150).caption).ceil() as i32;
