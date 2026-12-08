@@ -201,8 +201,11 @@ impl StyledPagination {
     }
 
     /// Gives a complete one-page pagination a new `height` that its page
-    /// still fits, keeping the page: breaking it at that height gives the
-    /// same page. False, leaving it unchanged, otherwise.
+    /// still fits, keeping the page. False, leaving it unchanged, otherwise.
+    /// Breaking afresh at that height can differ: a heading's room for the
+    /// text after it counts gaps that collapse (trailing ones, or several in
+    /// a row), so a heading near the end could move to a page of its own.
+    /// The kept page is the better layout.
     pub fn refit_one_page(&mut self, height: i32) -> bool {
         let fits = self.complete && matches!(self.pages.as_slice(), [page] if page.height <= height as f32);
         if fits {
