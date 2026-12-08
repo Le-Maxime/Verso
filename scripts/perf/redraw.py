@@ -299,6 +299,8 @@ def main():
                         help='Copy STATE/dictionary-cache (e.g. a dictionary.py cold state) into the run state')
     parser.add_argument('--dark-mode', action='store_true', help='Enable Settings::dark_mode')
     parser.add_argument('--page-animation', action='store_true', help='Enable Settings::page_animation')
+    parser.add_argument('--rtl', action='store_true',
+                        help='Page forward on the left and seek from the right (for RTL books)')
     parser.add_argument('--env', action='append', default=[], metavar='KEY=VALUE',
                         help='Extra environment variable exported by the wrapper')
     args = parser.parse_args()
@@ -396,14 +398,15 @@ def main():
             x, y = panel_point(args.orientation, x, y)
             return f'{probe} {x} {y} {label}'
         center = (848, 550) if landscape else (636, 848)
-        forward = (1500, 600) if landscape else (1100, 1000)
+        forward = ((196, 600) if landscape else (172, 1000)) if args.rtl else ((1500, 600) if landscape else (1100, 1000))
+        seek_x = (1256 if landscape else 934) if args.rtl else (440 if landscape else 338)
         # Prime axes: evdev can omit unchanged ABS values between sessions.
         # Verso launches on Home; tap the bottom Library card before opening the first book.
         home = tap(848 if landscape else 338, 1135 if landscape else 1559, 'library') + '; sleep 2; '
         remote(f'{tap(1, 1, "prime")}; sleep 2; {home}{tap(200, 550, "open")}; sleep 5')
         wait_for(f'grep -q "page .* rendered in" {APP}/verso.log', 120)
         remote(f'{tap(*center, "seek_menu")}; sleep 1; '
-               f'{tap(440 if landscape else 338, 1046 if landscape else 1458, "seek")}; sleep 2; '
+               f'{tap(seek_x, 1046 if landscape else 1458, "seek")}; sleep 2; '
                f'{tap(*center, "seek_close")}; sleep 2')
         def position():
             records = json.loads(remote(f'cat {state}/books/*.json'))
