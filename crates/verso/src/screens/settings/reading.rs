@@ -239,7 +239,7 @@ impl Page for TapZonesPage {
                 Row::switch("corner", "Tap the top-right corner to bookmark", s.bookmark_corner)
                     .keywords(&["remove bookmark"]),
                 Row::switch("rtl_page_turns", "Flip page turns for RTL books", s.rtl_page_turns)
-                    .note("Taps, swipes and page animation reverse in Arabic, Hebrew and other right-to-left books.")
+                    .note("In Arabic, Hebrew and other right-to-left books, taps, swipes, the page animation, the progress bar and the menu slider run right to left.")
                     .keywords(&["rtl", "arabic", "hebrew", "right-to-left", "direction"]),
             ]),
         ]

@@ -33,8 +33,8 @@ pub enum Zone {
 /// The side of the top-right square that toggles the page bookmark.
 pub const BOOKMARK_CORNER_MM: f32 = 12.0;
 /// The square in the top-right corner of `screen`, `size` pixels a side,
-/// that toggles the page bookmark. It comes out of the forward (or, for the
-/// left hand, the back) zone.
+/// that toggles the page bookmark. It comes out of whichever page-turn zone
+/// covers that corner, and stays top-right in right-to-left books.
 pub fn bookmark_corner(screen: Rect, size: i32) -> Rect {
     Rect::new(screen.right() - size, screen.y, size, size)
 }
@@ -47,6 +47,8 @@ pub fn bookmark_mark(screen: Rect, side: i32, mm: impl Fn(f32) -> i32) -> Rect {
     Rect::new(x, screen.y, w, h)
 }
 /// Where taps turn pages. Every layout keeps the centre box for the menu.
+/// The sides below are for left-to-right books; `back` mirrors them for
+/// right-to-left ones.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TapZones {
