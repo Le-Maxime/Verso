@@ -273,8 +273,21 @@ fn spelling_checked(layout: Layout, rel: &[String]) -> usize {
     checked.min(rel.len())
 }
 
+/// Whether `name` in `dir` reaches an entry that `dir` (as `list` reads
+/// it) doesn't list under that spelling, ASCII case aside: a FAT short name
+/// or a name with trailing dots. See `Files::alias`.
+pub(super) fn unlisted_alias(list: fn(&Path) -> io::Result<Vec<String>>, dir: &Path, name: &str) -> io::Result<bool> {
+    if list(dir)?.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+        return Ok(false);
+    }
+    match fs::symlink_metadata(dir.join(name)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        _ => Ok(true),
+    }
+}
+
 /// The names a folder lists.
-fn list_names(dir: &Path) -> io::Result<Vec<String>> {
+pub(super) fn list_names(dir: &Path) -> io::Result<Vec<String>> {
     fs::read_dir(dir)?.map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned())).collect()
 }
 
@@ -396,17 +409,10 @@ impl Files {
     /// `extensions`); exFAT also folds case beyond ASCII. A name that is
     /// neither listed nor there is a new one.
     fn alias(&self, dir: &Path, name: &str) -> Result<bool, Response> {
-        let names = (self.list)(dir).map_err(|e| {
+        unlisted_alias(self.list, dir, name).map_err(|e| {
             log::warn!("web app: listing {}: {e}", dir.display());
             err(500, "Couldn't read that.")
-        })?;
-        if names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
-            return Ok(false);
-        }
-        match fs::symlink_metadata(dir.join(name)) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-            _ => Ok(true),
-        }
+        })
     }
 
     /// Refuses a path (`rel` under `base`) whose class-deciding parts

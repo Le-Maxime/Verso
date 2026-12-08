@@ -138,7 +138,7 @@ impl Books {
             return Err(err(400, "Missing file name."));
         };
         let roots = self.store.library_folders();
-        let dest_dir = match validate_destination(&folder_param, &roots) {
+        let dest_dir = match validate_destination(&folder_param, &roots, super::files::list_names) {
             Ok(dir) => dir,
             Err((status, msg)) => return Err(err(status, &msg)),
         };
@@ -230,7 +230,7 @@ impl Books {
             Err(response) => return response,
         };
         let roots = self.store.library_folders();
-        let parent = match validate_destination(&input.parent, &roots) {
+        let parent = match validate_destination(&input.parent, &roots, super::files::list_names) {
             Ok(dir) => dir,
             Err((status, msg)) => return err(status, &msg),
         };
@@ -654,7 +654,16 @@ fn finish_book_part(part: &mut PartFile, dir: &Path, name: &str) -> io::Result<P
 /// Validates that `folder` is an existing directory inside one of the
 /// configured library roots, with no `..`, symlink escapes, dotfiles or `.sdr`
 /// segments. Returns the normalized path under the configured root.
-pub(crate) fn validate_destination(folder: &str, roots: &[PathBuf]) -> Result<PathBuf, (u16, String)> {
+///
+/// The hidden check goes by name, so every folder under the root must be
+/// spelled as its parent lists it (`list`, `files::list_names` outside
+/// tests): on FAT, `ADDS~1` reaches `.adds` and `canonicalize` keeps the
+/// short name.
+pub(crate) fn validate_destination(
+    folder: &str,
+    roots: &[PathBuf],
+    list: fn(&Path) -> io::Result<Vec<String>>,
+) -> Result<PathBuf, (u16, String)> {
     let folder = folder.trim();
     if folder.is_empty() || folder.contains('\0') {
         return Err((400, "Choose a destination folder.".into()));
@@ -680,10 +689,32 @@ pub(crate) fn validate_destination(folder: &str, roots: &[PathBuf]) -> Result<Pa
         }
         // Also check the lexical components under the root so a hidden symlink
         // pointing at a visible folder is refused too.
-        if let Ok(raw_rel) = collections::normalize(raw).strip_prefix(root)
-            && has_hidden_or_sidecar(raw_rel)
-        {
+        let raw_rel = collections::normalize(raw).strip_prefix(root).ok().map(Path::to_path_buf);
+        if raw_rel.as_deref().is_some_and(has_hidden_or_sidecar) {
             return Err((403, "That folder isn't part of the library.".into()));
+        }
+        let unlisted = |base: &Path, rel: &Path| -> io::Result<bool> {
+            let mut dir = base.to_path_buf();
+            for c in rel.components() {
+                let name = c.as_os_str().to_string_lossy();
+                if super::files::unlisted_alias(list, &dir, &name)? {
+                    return Ok(true);
+                }
+                dir.push(c);
+            }
+            Ok(false)
+        };
+        let spelled = unlisted(&canon_root, rel).and_then(|canon_alias| match &raw_rel {
+            Some(raw_rel) if !canon_alias => unlisted(root, raw_rel),
+            _ => Ok(canon_alias),
+        });
+        match spelled {
+            Ok(false) => {}
+            Ok(true) => {
+                log::info!("web app: refusing a destination not spelled as listed: {}", raw.display());
+                return Err((400, "Use the folder's name as the library lists it.".into()));
+            }
+            Err(_) => return Err((400, "Couldn't open that folder.".into())),
         }
         return Ok(collections::normalize(&root.join(rel)));
     }
