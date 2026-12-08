@@ -196,22 +196,30 @@ int vm_page_size(vm_ctx *c, vm_doc *d, int page, float *width, float *height) {
 
 /* ---- Rendering ---- */
 
-/* A device that only notes whether anything draws an image or a shading. */
+/* A device that only notes whether anything draws an image or a shading,
+ * and stops the run at the first one through its cookie. */
 typedef struct {
     fz_device super;
     int found;
+    fz_cookie *cookie;
 } image_finder;
+
+static void found(fz_device *dev) {
+    image_finder *finder = (image_finder *)dev;
+    finder->found = 1;
+    finder->cookie->abort = 1;
+}
 
 static void found_image(fz_context *ctx, fz_device *dev, fz_image *img, fz_matrix ctm, float alpha,
                         fz_color_params params) {
     (void)ctx, (void)img, (void)ctm, (void)alpha, (void)params;
-    ((image_finder *)dev)->found = 1;
+    found(dev);
 }
 
 static void found_shade(fz_context *ctx, fz_device *dev, fz_shade *shade, fz_matrix ctm, float alpha,
                         fz_color_params params) {
     (void)ctx, (void)shade, (void)ctm, (void)alpha, (void)params;
-    ((image_finder *)dev)->found = 1;
+    found(dev);
 }
 
 /* Makes d->list the display list of page. Throws. */
@@ -220,6 +228,7 @@ static void load_list(fz_context *ctx, vm_doc *d, int page) {
     fz_display_list *list = NULL;
     fz_device *dev = NULL;
     image_finder *finder = NULL;
+    fz_cookie cookie = { 0 };
     fz_rect bounds;
 
     if (d->list && d->list_page == page)
@@ -242,7 +251,9 @@ static void load_list(fz_context *ctx, vm_doc *d, int page) {
         finder = fz_new_derived_device(ctx, image_finder);
         finder->super.fill_image = found_image;
         finder->super.fill_shade = found_shade;
-        fz_run_display_list(ctx, list, &finder->super, fz_identity, fz_infinite_rect, NULL);
+        finder->cookie = &cookie;
+        /* Ends at the first image: has_images is all it tells. */
+        fz_run_display_list(ctx, list, &finder->super, fz_identity, fz_infinite_rect, &cookie);
         fz_close_device(ctx, &finder->super);
     }
     fz_always(ctx) {
@@ -465,36 +476,41 @@ int vm_metadata(vm_ctx *c, vm_doc *d, const char *key, char *buf, int size) {
     return n;
 }
 
+/* Copies t's text, flattened as vm_page_text says, into a malloc'ed *text.
+ * Throws. */
+static void flatten_text(fz_context *ctx, fz_stext_page *t, char **text, size_t *len) {
+    fz_buffer *buf = fz_new_buffer_from_stext_page(ctx, t);
+    fz_try(ctx) {
+        unsigned char *data;
+        size_t n = fz_buffer_storage(ctx, buf, &data);
+        char *copy = malloc(n ? n : 1);
+        if (!copy)
+            fz_throw(ctx, FZ_ERROR_SYSTEM, "out of memory");
+        memcpy(copy, data, n);
+        *text = copy;
+        *len = n;
+    }
+    fz_always(ctx)
+        fz_drop_buffer(ctx, buf);
+    fz_catch(ctx)
+        fz_rethrow(ctx);
+}
+
 int vm_page_text(vm_ctx *c, vm_doc *d, int page, char **text, size_t *len) {
     fz_context *ctx = c->fz;
     fz_stext_page *t = NULL;
-    fz_buffer *buf = NULL;
-    unsigned char *data;
-    size_t n;
 
     *text = NULL;
     *len = 0;
     fz_var(t);
-    fz_var(buf);
     fz_try(ctx) {
         t = fz_new_stext_page_from_page_number(ctx, d->doc, page, NULL);
-        buf = fz_new_buffer_from_stext_page(ctx, t);
+        flatten_text(ctx, t, text, len);
     }
     fz_always(ctx)
         fz_drop_stext_page(ctx, t);
-    fz_catch(ctx) {
-        fz_drop_buffer(ctx, buf);
+    fz_catch(ctx)
         return fail(c);
-    }
-    n = fz_buffer_storage(ctx, buf, &data);
-    *text = malloc(n ? n : 1);
-    if (!*text) {
-        fz_drop_buffer(ctx, buf);
-        return fail_with(c, VM_ERROR, "out of memory");
-    }
-    memcpy(*text, data, n);
-    *len = n;
-    fz_drop_buffer(ctx, buf);
     return VM_OK;
 }
 
@@ -561,12 +577,19 @@ void vm_free(void *p) {
 }
 
 int vm_search(vm_ctx *c, vm_doc *d, int page, const char *needle, float *quads, int *marks, int max,
-              int *count) {
+              int *count, char **text, size_t *len) {
     fz_context *ctx = c->fz;
+    /* As fz_search_page_number builds it. */
+    fz_stext_options opts = { FZ_STEXT_DEHYPHENATE };
+    fz_stext_page *t = NULL;
     int *starts = marks;
     int n = 0;
 
     *count = 0;
+    if (text) {
+        *text = NULL;
+        *len = 0;
+    }
     if (max <= 0)
         return VM_OK;
     if (!starts) {
@@ -574,17 +597,23 @@ int vm_search(vm_ctx *c, vm_doc *d, int page, const char *needle, float *quads, 
         if (!starts)
             return fail_with(c, VM_ERROR, "out of memory");
     }
-    fz_try(ctx)
-        n = fz_search_page_number(ctx, d->doc, page, needle, starts, (fz_quad *)quads, max);
-    fz_catch(ctx) {
+    fz_var(t);
+    fz_var(n);
+    fz_try(ctx) {
+        t = fz_new_stext_page_from_page_number(ctx, d->doc, page, &opts);
+        n = fz_search_stext_page(ctx, t, needle, starts, (fz_quad *)quads, max);
+        if (n > 0 && text)
+            flatten_text(ctx, t, text, len);
+    }
+    fz_always(ctx) {
+        fz_drop_stext_page(ctx, t);
         if (!marks)
             free(starts);
-        return fail(c);
     }
+    fz_catch(ctx)
+        return fail(c);
     /* MuPDF already numbers each quad with its hit (0, 0, 1, …), so a hit
      * broken across lines keeps one number. */
-    if (!marks)
-        free(starts);
     *count = n;
     return VM_OK;
 }

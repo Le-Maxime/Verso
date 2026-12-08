@@ -149,3 +149,47 @@ fn a_pdf_view_change_is_saved_and_lays_out_again_at_the_same_page_with_full() {
     assert_eq!(r.store.book("book").pdf, Some(page_view), "saved through the position FIFO");
     remove_store("pdf-view-change");
 }
+
+#[test]
+fn a_pdf_contrast_change_draws_the_page_again_with_full_without_a_layout() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("pdf-contrast-change");
+    let width = PdfView { view: pdf::View::Width, ..PdfView::default() };
+    let page = |contrast| {
+        let mut page = (*test_page(1, 2)).clone();
+        (page.part, page.parts, page.position, page.contrast) = (1, 3, pdf::position(2, 1), contrast);
+        Arc::new(page)
+    };
+    test_cx(&theme, |cx| {
+        let opened = Reply::Opened {
+            generation: 1,
+            metadata: Default::default(),
+            toc: vec![],
+            page_map: Default::default(),
+            pages: 5,
+            current: 2,
+            part: 1,
+            lost: false,
+            pdf: Some(width.clone()),
+        };
+        r.receive(opened, cx);
+        r.receive(Reply::Page(page(0)), cx);
+    });
+    let _ = commands.try_iter().count();
+    // A view change lays out again (above); contrast alone doesn't.
+    let darker = PdfView { contrast: 2, ..width };
+    r.pdf_changed(darker.clone());
+    assert!(r.layout_at.is_none() && !r.laying_out, "no layout");
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(
+        matches!(sent.as_slice(), [Command::Contrast(2), Command::Page { generation: 1, number: 2, part: 1, .. }]),
+        "{} commands",
+        sent.len()
+    );
+    let (forced, _) = refreshes(&theme, |cx| r.receive(Reply::Page(page(2)), cx));
+    assert_eq!(r.shown.as_ref().map(|p| p.contrast), Some(2));
+    assert_eq!(forced.iter().map(|u| u.mode).collect::<Vec<_>>(), [RefreshMode::Full], "still flashes");
+    r.persistence.flush().unwrap();
+    assert_eq!(r.store.book("book").pdf, Some(darker));
+    remove_store("pdf-contrast-change");
+}

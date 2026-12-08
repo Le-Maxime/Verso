@@ -83,5 +83,7 @@ unsafe extern "C" {
         marks: *mut c_int,
         max: c_int,
         count: *mut c_int,
+        text: *mut *mut c_char,
+        len: *mut usize,
     ) -> c_int;
 }

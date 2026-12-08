@@ -258,6 +258,20 @@ pub fn viewport(width: u32, height: u32, dpi: u32, layout: &PageLayout) -> Rect 
     Rect::new(0, top, w, h - top - bottom)
 }
 
+/// Fills `out` (rows of `stride` bytes) with white, except the `w` × `h`
+/// bytes from byte `x` of row `y`.
+fn fill_around(out: &mut [u8], stride: usize, (x, y): (usize, usize), (w, h): (usize, usize)) {
+    let (above, rest) = out.split_at_mut((y * stride).min(out.len()));
+    above.fill(255);
+    for row in rest.chunks_mut(stride).take(h) {
+        let (start, end) = (x.min(row.len()), (x + w).min(row.len()));
+        row[..start].fill(255);
+        row[end..].fill(255);
+    }
+    let below = ((y + h) * stride).min(out.len());
+    out[below..].fill(255);
+}
+
 /// The ink box of a `w` × `h` gray picture, or None when it has no ink.
 fn content_box(px: &[u8], w: usize, h: usize) -> Option<CropBox> {
     let mut rows = vec![0u32; h];
@@ -608,18 +622,18 @@ impl Pdf {
     fn page_text(&self, page: usize) -> Result<String> {
         let (mut text, mut len) = (std::ptr::null_mut(), 0usize);
         self.check(unsafe { sys::vm_page_text(self.ctx, self.doc, c_int::try_from(page)?, &mut text, &mut len) })?;
-        // SAFETY: on success `text` holds `len` bytes, freed with vm_free.
-        let s = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(text as *const u8, len) }).into_owned();
-        unsafe { sys::vm_free(text.cast()) };
-        Ok(s)
+        Ok(take_text(text, len))
     }
 
     /// The hits of `needle` on the page, each as its rectangles in points
-    /// (`[x0, y0, x1, y1]`, one per line it spans).
-    fn search(&self, page: usize, needle: &CStr) -> Result<Vec<Vec<[f32; 4]>>> {
+    /// (`[x0, y0, x1, y1]`, one per line it spans), and the page's text
+    /// when there are any (from the same pass, so hyphenated line ends are
+    /// joined as the search joins them).
+    fn search(&self, page: usize, needle: &CStr) -> Result<(Vec<Vec<[f32; 4]>>, String)> {
         let mut quads = vec![0f32; SEARCH_PAGE_QUADS * 8];
         let mut marks = vec![0 as c_int; SEARCH_PAGE_QUADS];
         let mut count = 0;
+        let (mut text, mut len) = (std::ptr::null_mut(), 0usize);
         let code = unsafe {
             sys::vm_search(
                 self.ctx,
@@ -630,9 +644,12 @@ impl Pdf {
                 marks.as_mut_ptr(),
                 SEARCH_PAGE_QUADS as c_int,
                 &mut count,
+                &mut text,
+                &mut len,
             )
         };
         self.check(code)?;
+        let text = take_text(text, len);
         let mut hits: Vec<Vec<[f32; 4]>> = Vec::new();
         for (q, &mark) in quads.as_chunks::<8>().0.iter().zip(&marks).take(count.max(0) as usize) {
             let xs = [q[0], q[2], q[4], q[6]];
@@ -648,8 +665,19 @@ impl Pdf {
                 None => hits.push(vec![rect]),
             }
         }
-        Ok(hits)
+        Ok((hits, text))
     }
+}
+
+/// The text a `vm_` call returned (`len` bytes, or null), freed.
+fn take_text(text: *mut c_char, len: usize) -> String {
+    if text.is_null() {
+        return String::new();
+    }
+    // SAFETY: a non-null `text` holds `len` bytes, malloc'ed by the shim.
+    let s = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(text as *const u8, len) }).into_owned();
+    unsafe { sys::vm_free(text.cast()) };
+    s
 }
 
 impl Drop for Pdf {
@@ -939,12 +967,13 @@ impl PdfDocument {
     fn draw_part(&mut self, out: &mut [u8], stride: usize, n: usize, dark: bool) -> Result<()> {
         let (screen_w, screen_h) = (self.screen.0 as usize, self.screen.1 as usize);
         ensure!(stride >= screen_w * n && out.len() >= stride * screen_h, "page buffer too small");
-        out.fill(255);
         let (index, _) = self.part();
         let part = self.parts(self.page)?[index];
         let (x, y) = (self.viewport.x + part.at.x, self.viewport.y + part.at.y);
         ensure!(x >= 0 && y >= 0, "part outside the screen");
         let offset = y as usize * stride + x as usize * n;
+        // MuPDF clears the part itself.
+        fill_around(out, stride, (x as usize * n, y as usize), (part.src.w as usize * n, part.src.h as usize));
         let images = self.pdf.render(self.page, part.scale, part.src, n, out, offset, stride)?;
         self.images.insert(self.page, images);
         let flip = if dark && self.comic { 0xff } else { 0 };
@@ -980,15 +1009,14 @@ impl PdfDocument {
     }
 
     fn search_page(&mut self, page: usize, needle: &CStr, query: &str) -> Result<Vec<SearchHit>> {
-        let boxes = self.pdf.search(page, needle)?;
+        let (boxes, text) = self.pdf.search(page, needle)?;
         if boxes.is_empty() {
             return Ok(Vec::new());
         }
         // Context comes from the page's text: its hits, in the same order.
-        let text = self.pdf.page_text(page).unwrap_or_default();
         let mut found = find_caseless(&text, query);
-        // Where the two disagree (a hyphenated line end, say), pairing by
-        // index would give later hits another hit's words: show none.
+        // Where the two disagree (MuPDF's caseless match isn't ours), pairing
+        // by index would give later hits another hit's words: show none.
         if found.len() != boxes.len() {
             found.clear();
         }
@@ -1359,15 +1387,29 @@ mod tests {
         d.draw(&mut gray, w, false).unwrap();
         let ink = |px: &[u8]| px.iter().map(|&v| 255 - v as u64).sum::<u64>();
         assert!(ink(&gray) > 0, "the page has text");
-        let rows = |y: Range| gray[y.start * w..y.end * w].iter().all(|&v| v == 255);
-        type Range = std::ops::Range<usize>;
-        assert!(rows(0..viewport.y as usize), "nothing above the viewport");
-        assert!(rows(viewport.bottom() as usize..h), "nothing below it");
+        // Around the part, the buffer is white whatever it held, in either
+        // format (opaque in RGBA).
+        let white_around = |d: &mut PdfDocument, px: &[u8], n: usize| {
+            let part = d.parts(d.page).unwrap()[d.part().0];
+            let drawn = Rect { x: d.viewport.x + part.at.x, y: d.viewport.y + part.at.y, ..part.src };
+            assert!(drawn.y >= viewport.y && drawn.bottom() <= viewport.bottom());
+            px.chunks_exact(n)
+                .enumerate()
+                .all(|(i, p)| drawn.contains(Point::new((i % w) as i32, (i / w) as i32)) || p.iter().all(|&v| v == 255))
+        };
+        assert!(white_around(&mut d, &gray, 1));
+        let mut page = open("text.pdf", View::Page, (w as u32, h as u32));
+        let mut sides = vec![0u8; w * h];
+        page.draw(&mut sides, w, false).unwrap();
+        let part = page.parts(0).unwrap()[0];
+        assert!(part.src.w < w as i32, "Page view leaves room at the sides");
+        assert!(white_around(&mut page, &sides, 1));
         assert!(!d.page_info().unwrap().has_images);
         assert!(gray.iter().any(|v| v % 17 != 0), "text keeps its smoothing grays");
 
         let mut rgba = vec![0u8; w * h * 4];
         d.draw_rgba(&mut rgba, w * 4, false).unwrap();
+        assert!(white_around(&mut d, &rgba, 4));
         for (g, px) in gray.iter().zip(rgba.as_chunks::<4>().0) {
             assert!(px[3] == 255 && px[0] == px[1] && px[1] == px[2] && px[0].abs_diff(*g) <= 2);
         }

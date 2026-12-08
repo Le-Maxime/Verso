@@ -83,9 +83,12 @@ void vm_free(void *p);
  * each: upper-left, upper-right, lower-left, lower-right x,y in page points)
  * and, in marks, the number of the hit each quad belongs to (a hit across
  * lines has several quads; marks may be NULL). *count gets the number of
- * quads stored. */
+ * quads stored. When there are any and text isn't NULL, the page's text from
+ * the same pass goes in *text and *len as vm_page_text gives it, except that
+ * a word hyphenated across lines is joined without its hyphen, as the search
+ * sees it (else *text is NULL). */
 int vm_search(vm_ctx *ctx, vm_doc *doc, int page, const char *needle, float *quads, int *marks, int max,
-              int *count);
+              int *count, char **text, size_t *len);
 
 /* Reads the entry called name from the ZIP or TAR archive at path (UTF-8),
  * matching its name without regard to case, into a malloc'ed buffer in *data

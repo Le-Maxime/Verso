@@ -2,7 +2,7 @@
 //! `text`, `page_view`, `saved_pdf_view`, `pdf_changed`, `leave_layout`,
 //! `apply_layout`; saving and applying text settings: `save_text_settings`,
 //! `changed`, `text_changed`, `contrast_changed`, `apply_contrast`,
-//! `contrast`, `relayout`, `flush_text_settings`, `sync_settings`.
+//! `send_contrast`, `contrast`, `relayout`, `flush_text_settings`, `sync_settings`.
 use super::*;
 
 impl Reader {
@@ -55,12 +55,20 @@ impl Reader {
         self.saved_pdf = view;
     }
     /// The Page view sheet changed the PDF's view, crop or contrast: saved,
-    /// and the PDF laid out again at the same page, redrawn with `Full`.
+    /// and the PDF laid out again at the same page, redrawn with `Full`. A
+    /// contrast-only change keeps the layout: the page is drawn again, also
+    /// with `Full` (`display`).
     pub(super) fn pdf_changed(&mut self, view: PdfView) {
+        let contrast_only =
+            self.pdf.as_ref().is_some_and(|old| *old == PdfView { contrast: old.contrast, ..view.clone() });
         self.saved_pdf = Some(view.clone());
         self.persistence.save_pdf_view(view.clone());
         self.pdf = Some(view);
-        self.relayout();
+        if contrast_only {
+            self.send_contrast();
+        } else {
+            self.relayout();
+        }
     }
     /// Closes the Page layout screen, if open, and applies what it changed:
     /// one re-layout when margins or bars moved the text, otherwise only a
@@ -117,10 +125,14 @@ impl Reader {
         self.apply_contrast();
     }
     fn apply_contrast(&mut self) {
-        // A PDF keeps its own contrast, in its view.
+        // A PDF keeps its own contrast, in its view (`pdf_changed`).
         if self.pdf.is_some() {
             return;
         }
+        self.send_contrast();
+    }
+    /// Pages are drawn at `contrast()` from now on, the one shown again.
+    fn send_contrast(&mut self) {
         self.worker.send(Command::Contrast(self.contrast()));
         // Every page cached or on its way has the old contrast.
         self.cache.reset(self.cache.generation);
