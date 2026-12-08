@@ -1,6 +1,13 @@
 //! Hidden sections (marked non-linear notes and manual Contents exclusions)
 //! and the main-text counts derived from them: main offsets and progress on
 //! the text side, main page numbers on the page side.
+//!
+//! The reader builds one [`Hidden`] from both kinds
+//! (`Reader::rebuild_hidden`). Marked sections come from crengine, as text
+//! ranges in `TextMap` and a flow per page, and count only while the book's
+//! switch is on. Manual ones are resolved here from Contents entries and
+//! always count. The document layer stays raw: pages, offsets and
+//! `Page.progress` are converted where they are shown or saved.
 
 use super::TextMap;
 use crate::document::TocEntry;

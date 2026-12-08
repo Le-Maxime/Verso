@@ -490,6 +490,42 @@ a remote may disconnect for a moment when Wi-Fi turns off.
   Tapping forward once more opens the **Finished** sheet, with **Undo**, **Next**
   (the next book in the folder, if there is one) and **Home**.
 
+### Leaving notes out of progress
+
+Footnotes and endnotes often sit at the end of a chapter or of the book. They
+count as ordinary pages, so the book looks longer than what you have left to
+read. Verso can leave them out.
+
+- **The switch:** open **Contents** and turn on **Leave notes out of progress**.
+  It is remembered for that book.
+- **The default:** **Settings → Reading → Pages → Leave notes out of progress**
+  sets the switch for books where you never changed it. It is off at first.
+  Home shows a book's new percentage after you next open it.
+- **Which books have the switch:** Verso finds only notes that the book marks as
+  notes. These are the marked footnotes and side sections of an EPUB, the notes
+  at the end of an FB2 book, and Markdown footnotes. Books without such marks
+  have no switch.
+- **Leaving out anything else:** long-press an entry in **Contents** and tap
+  **Leave out of progress**. This leaves out everything up to the next entry at
+  the same level or higher, so a part takes its chapters with it. The entry
+  turns gray. Long-press it again and tap **Count in progress** to undo. This
+  works whether the switch is on or off. PDFs and comics don't have it.
+- **What changes:** the percentage, the progress line, the time left, and the
+  page numbers and totals count only the rest of the book. The book is marked
+  **Finished** when you reach the last page that counts. A page that also has
+  some counted text still counts.
+- **What stays the same:** page numbers on highlights and in exports still count
+  every page. So do publisher's page numbers and the *Book page* bar item.
+  Reading notes still adds to your reading stats.
+- **Page numbers in brackets:** a left-out page shows its place among the
+  left-out pages around it. For example, `[3 / 12]` is the third of 12 pages.
+  In **Contents** and search results it shows as `[3]`.
+- **Turning pages:** you can still turn through left-out pages. To jump over
+  them, turn on **Settings → Reading → Pages → Skip hidden sections when turning
+  pages** (off by default). Links, **Contents** and **Go to note** still take you
+  there. From there, you turn through that section and then return to the pages
+  that count.
+
 ---
 
 ## 4. Typography and page layout
