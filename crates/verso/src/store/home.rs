@@ -62,7 +62,7 @@ impl Store {
         text_files: crate::library::format::TextFiles,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(Summary, bool)> {
-        self.rebuild_home_summary_with_ids(index, counts, roots, text_files, self.saved_book_ids(), cancelled)
+        self.rebuild_home_summary_with_ids(index, counts, roots, text_files, None, cancelled)
     }
 
     fn rebuild_home_summary_with_ids(
@@ -71,11 +71,12 @@ impl Store {
         counts: (usize, usize, usize),
         roots: &[std::path::PathBuf],
         text_files: crate::library::format::TextFiles,
-        saved: BookStateIds,
+        saved: Option<BookStateIds>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(Summary, bool)> {
         let started = std::time::Instant::now();
         let _guard = SUMMARY_WRITE.lock().unwrap();
+        let saved = saved.unwrap_or_else(|| self.saved_book_ids());
         let stopped = std::cell::Cell::new(false);
         let mut opened = Vec::new();
         let mut summary = Summary::select(index.books.iter().map_while(|book| {
@@ -549,18 +550,17 @@ mod tests {
         )?;
         let roots = store.library_folders();
         let text_files = store.settings().text_files();
-        let (with_set, _) = store.rebuild_home_summary_with_ids(
+        let (with_set, _) =
+            store.rebuild_home_summary_with_ids(&index, (1, 0, 6), &roots, text_files, None, &|| false)?;
+        let opened_with_set = store.opened();
+        let (without_set, _) = store.rebuild_home_summary_with_ids(
             &index,
             (1, 0, 6),
             &roots,
             text_files,
-            store.saved_book_ids(),
+            Some(BookStateIds(None)),
             &|| false,
         )?;
-        let opened_with_set = store.opened();
-        let (without_set, _) =
-            store
-                .rebuild_home_summary_with_ids(&index, (1, 0, 6), &roots, text_files, BookStateIds(None), &|| false)?;
         let opened_without_set = store.opened();
         assert_eq!(with_set, without_set);
         assert_eq!(opened_with_set, opened_without_set);

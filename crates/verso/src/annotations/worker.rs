@@ -106,6 +106,9 @@ impl Worker {
                     }
                 }
                 let loaded = (|| -> Result<_> {
+                    if stopping.load(Ordering::Relaxed) {
+                        return Ok(None);
+                    }
                     let fingerprint = match cached_fingerprint(&b) {
                         Some(fp) => fp,
                         None => match hash_file(&b.path, &stopping)? {
