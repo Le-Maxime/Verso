@@ -93,6 +93,33 @@ pub struct BookState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pdf: Option<crate::document::pdf::PdfView>,
 }
+/// Snapshot of the ids that have a `books/<id>.json` state file.
+/// When the directory listing fails (`None`), every id is treated as possibly
+/// present so callers fall back to per-book reads.
+#[derive(Clone, Debug)]
+pub struct BookStateIds(Option<std::collections::HashSet<String>>);
+
+impl BookStateIds {
+    /// Whether `id` may have a saved reading state on disk.
+    pub fn contains(&self, id: &str) -> bool {
+        self.0.as_ref().is_none_or(|ids| ids.contains(id))
+    }
+    /// Reads `id`'s state, returning the default without touching disk when
+    /// the listing proved no state file exists.
+    pub fn book(&self, store: &Store, id: &str) -> BookState {
+        if self.contains(id) { store.book(id) } else { BookState::default() }
+    }
+    /// The listed ids, or `None` when the directory listing failed.
+    pub fn into_set(self) -> Option<std::collections::HashSet<String>> {
+        self.0
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static BOOK_EDIT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Clone)]
 pub struct Store {
     root: PathBuf,
@@ -420,6 +447,8 @@ impl Store {
     }
     /// A book's state to change and save again (see `read_to_edit`).
     pub(crate) fn book_to_edit(&self, id: &str) -> Result<BookState> {
+        #[cfg(test)]
+        BOOK_EDIT_READS.with(|n| n.set(n.get() + 1));
         Ok(self.book_state_to_edit(id)?.unwrap_or_default())
     }
     /// Like `book_to_edit`, but None when the book has no record.
@@ -479,7 +508,11 @@ impl Store {
         let mut error = None;
         let now = crate::update::unix_now();
         let lock = self.lock_books();
+        let saved = (!finished).then(|| self.saved_book_ids());
         for id in ids {
+            if saved.as_ref().is_some_and(|saved| !saved.contains(id)) {
+                continue;
+            }
             let mut state = match self.book_to_edit(id) {
                 Ok(state) => state,
                 Err(e) => {
@@ -592,6 +625,11 @@ impl Store {
             }
         }
         Some(ids)
+    }
+    /// One directory listing of `books/*.json`, falling back to per-book reads
+    /// when listing fails.
+    pub fn saved_book_ids(&self) -> BookStateIds {
+        BookStateIds(self.book_state_ids())
     }
     /// Removes a deleted book's reading state. A missing record is fine. Its
     /// statistics stay, named, under `stats/`.
@@ -1329,6 +1367,22 @@ mod tests {
         assert_eq!((written, err.is_none()), (2, true));
         assert_eq!((store.book("m1").position.0.as_str(), store.book("m2").position.0.as_str()), ("/m1", "/m2"));
         assert!(tmp_files().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn unfinishing_skips_books_with_no_state() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        store.save_book("saved", &BookState { finished: true, ..Default::default() })?;
+        let ids: Vec<String> = ["missing-1", "saved", "missing-2", "missing-3"].map(str::to_owned).into();
+        let before = BOOK_EDIT_READS.with(std::cell::Cell::get);
+        let (changed, err) = store.set_finished(&ids, false, &|_| None);
+        assert!(err.is_none());
+        assert_eq!(BOOK_EDIT_READS.with(std::cell::Cell::get) - before, 1, "only saved book read");
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].0, "saved");
+        assert!(!changed[0].1.finished);
         Ok(())
     }
 }

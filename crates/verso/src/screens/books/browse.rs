@@ -289,6 +289,8 @@ impl Books {
     pub(super) fn open_group_menu(&mut self, i: usize, anchor: Point, t: &Theme) {
         let Some(tile) = self.tile(i) else { return };
         let ids = self.tile_ids(tile);
+        let target = Target::Group(tile.group.clone(), tile.series.clone());
+        self.ensure_states(&ids);
         let all_finished = !ids.is_empty() && ids.iter().all(|id| self.is_finished(id));
         let items = vec![
             (Some(Icon::Folder), "Open".into()),
@@ -301,7 +303,6 @@ impl Books {
         ];
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
         let menu = PopupMenu::open(items, anchor, area, t);
-        let target = Target::Group(tile.group.clone(), tile.series.clone());
         self.overlay = Some(Overlay::Menu(target, menu));
         self.grid.on_gesture(&Gesture::Cancel(anchor));
     }
@@ -312,8 +313,9 @@ impl Books {
             0 => self.open_group(Some(group), series, cx),
             1 => {
                 let ids = self.tile_ids(tile);
-                let finished = !ids.iter().all(|id| self.is_finished(id));
                 let name = tile.name.clone();
+                self.ensure_states(&ids);
+                let finished = !ids.iter().all(|id| self.is_finished(id));
                 self.ask_mark_books(name, ids, finished, false, cx);
             }
             2 => {

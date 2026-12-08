@@ -211,11 +211,25 @@ fn undone(dates: &[String], day: &str) -> Option<usize> {
     dates.iter().rposition(|d| d == day).or_else(|| dates.iter().rposition(near))
 }
 
-fn name(record: &mut BookRecord, title: &Title) {
-    if !title.title.is_empty() {
-        record.title.clone_from(&title.title);
-        record.authors.clone_from(&title.authors);
+fn name(record: &mut BookRecord, title: &Title) -> bool {
+    if title.title.is_empty() || (record.title == title.title && record.authors == title.authors) {
+        return false;
     }
+    record.title.clone_from(&title.title);
+    record.authors.clone_from(&title.authors);
+    true
+}
+
+fn name_book(record: &mut BookRecord, book: &crate::library::Book) -> bool {
+    if !book.metadata.title.is_empty() {
+        if record.title == book.metadata.title && record.authors == book.metadata.authors {
+            return false;
+        }
+        record.title.clone_from(&book.metadata.title);
+        record.authors.clone_from(&book.metadata.authors);
+        return true;
+    }
+    name(record, &Title::of(book))
 }
 
 /// Library worker, after each pass: names the recorded books as the library
@@ -228,10 +242,15 @@ pub fn sync_books(
     index: &crate::library::LibraryIndex,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<()> {
-    let root = store.root();
-    let mut finished = Vec::new();
-    if !read_books(&root).seeded {
+    let path = dir(&store.root()).join("books.json");
+    let mut guard = lock();
+    let mut books: Books = read_to_edit(&path)?.unwrap_or_default();
+    let mut changed = false;
+    if !books.seeded {
+        // Keep book_state_ids / per-book I/O outside the stats lock.
+        drop(guard);
         let Some(ids) = store.book_state_ids() else { return Ok(()) };
+        let mut finished = Vec::new();
         for id in ids {
             if cancelled() {
                 return Ok(());
@@ -241,9 +260,8 @@ pub fn sync_books(
                 finished.push((id, Day::finished_at(state.status_at, crate::clock::utc_offset)));
             }
         }
-    }
-    let titles: HashMap<&str, &crate::library::Book> = index.books.iter().map(|b| (b.id.as_str(), b)).collect();
-    update_books(&root, |books| {
+        guard = lock();
+        books = read_to_edit(&path)?.unwrap_or_default();
         if !books.seeded {
             for (id, day) in finished {
                 // A finished record came from a change since: it knows
@@ -262,13 +280,26 @@ pub fn sync_books(
                 }
             }
             books.seeded = true;
+            changed = true;
         }
+    }
+    if books.version != VERSION {
+        books.version = VERSION;
+        changed = true;
+    }
+    if !books.books.is_empty() && !index.books.is_empty() {
+        let titles: HashMap<&str, &crate::library::Book> = index.books.iter().map(|b| (b.id.as_str(), b)).collect();
         for (id, record) in &mut books.books {
             if let Some(book) = titles.get(id.as_str()) {
-                name(record, &Title::of(book));
+                changed |= name_book(record, book);
             }
         }
-    })
+    }
+    if changed {
+        crate::store::atomic(&path, &books)?;
+    }
+    drop(guard);
+    Ok(())
 }
 
 /// Where a sitting was written and what it last added to the book's totals.
@@ -430,7 +461,9 @@ impl Recorder {
             return Ok(());
         }
         if let Some(title) = self.title.as_ref().filter(|_| !self.named) {
-            update_books(&self.root, |books| name(books.books.entry(self.book_id.clone()).or_default(), title))?;
+            update_books(&self.root, |books| {
+                name(books.books.entry(self.book_id.clone()).or_default(), title);
+            })?;
             self.named = true;
         }
         let now = (self.now)();

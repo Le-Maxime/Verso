@@ -426,14 +426,25 @@ pub(super) fn load_states(
     states_loaded: &mut bool,
     books: &[Book],
 ) -> (usize, bool) {
+    load_states_for_ids(store, states, states_loaded, books.iter().map(|b| b.id.as_str()))
+}
+
+/// Like [`load_states`], for an arbitrary list of book ids (e.g. a folder or
+/// group menu). Reuses the directory listing once `states_loaded` is true.
+pub(super) fn load_states_for_ids<'a>(
+    store: &Store,
+    states: &mut HashMap<String, BookState>,
+    states_loaded: &mut bool,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> (usize, bool) {
     if *states_loaded {
         return (0, false);
     }
-    let mut missing: Vec<_> = books.iter().map(|b| b.id.as_str()).filter(|id| !states.contains_key(*id)).collect();
+    let mut missing: Vec<_> = ids.into_iter().filter(|id| !states.contains_key(*id)).collect();
     missing.sort_unstable();
     missing.dedup();
     if missing.len() > LISTED_STATES
-        && let Some(saved) = store.book_state_ids()
+        && let Some(saved) = store.saved_book_ids().into_set()
     {
         let mut reads = 0;
         for id in saved {

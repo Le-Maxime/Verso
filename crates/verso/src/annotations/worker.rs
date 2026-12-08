@@ -6,7 +6,7 @@ use crate::{koreader, library::Book, platform::Waker};
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     thread::JoinHandle,
@@ -41,6 +41,38 @@ pub struct Worker {
     join: Option<JoinHandle<()>>,
     pub book: Book,
     import_id: Arc<AtomicU64>,
+    stop: Arc<AtomicBool>,
+}
+/// Reuses the library index's fingerprint when present and the file's stamp
+/// still matches it on disk.
+fn cached_fingerprint(book: &Book) -> Option<String> {
+    if book.fingerprint.is_empty() {
+        return None;
+    }
+    let meta = std::fs::metadata(&book.path).ok()?;
+    let stamp = crate::library::worker::stamp(&meta).ok()?;
+    (stamp == book.stamp).then(|| book.fingerprint.clone())
+}
+/// Hashes `path` in 64 KiB chunks, returning `Ok(None)` if `stop` is set.
+fn hash_file(path: &std::path::Path, stop: &AtomicBool) -> Result<Option<String>> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    if stop.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+    Ok(Some(format!("{:x}", hash.finalize())))
 }
 impl Worker {
     /// Starts the book's I/O thread. A KOReader `check` runs first, before
@@ -51,6 +83,8 @@ impl Worker {
         let mut b = book.clone();
         let import_id = Arc::new(AtomicU64::new(0));
         let current = import_id.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = stop.clone();
         let join = std::thread::Builder::new()
             .name("verso-annotations".into())
             .spawn(move || {
@@ -60,40 +94,43 @@ impl Worker {
                 };
                 if let Some(check) = check {
                     let started = std::time::Instant::now();
-                    let result = koreader::check(&check.path, &check.state, &|| false).map_err(|e| format!("{e:#}"));
+                    let result = koreader::check(&check.path, &check.state, &|| stopping.load(Ordering::Relaxed))
+                        .map_err(|e| format!("{e:#}"));
                     log::info!(
                         "koreader check: found={:?} elapsed_us={}",
                         result.as_ref().map(|r| r.as_ref().map(|(found, _)| *found)),
                         started.elapsed().as_micros()
                     );
-                    send(Reply::Koreader(result));
+                    if !stopping.load(Ordering::Relaxed) {
+                        send(Reply::Koreader(result));
+                    }
                 }
                 let loaded = (|| -> Result<_> {
-                    use std::io::Read;
-                    let mut file = std::fs::File::open(&b.path)?;
-                    let mut hash = Sha256::new();
-                    let mut buffer = [0; 64 * 1024];
-                    loop {
-                        let n = file.read(&mut buffer)?;
-                        if n == 0 {
-                            break;
-                        }
-                        hash.update(&buffer[..n]);
-                    }
+                    let fingerprint = match cached_fingerprint(&b) {
+                        Some(fp) => fp,
+                        None => match hash_file(&b.path, &stopping)? {
+                            Some(fp) => fp,
+                            None => return Ok(None),
+                        },
+                    };
                     let (collection, known) = Collection::load_with_bytes(&store, &b.annotation_id)?;
-                    Ok(((collection, format!("{:x}", hash.finalize())), known))
+                    Ok(Some(((collection, fingerprint), known)))
                 })()
                 .map_err(|e| format!("{e:#}"));
                 // The record files validated so far: commits check only new ones.
-                // A failed load leaves none, and the first commit reads them all.
-                let (loaded, mut known) = match loaded {
-                    Ok((loaded, known)) => (Ok(loaded), Some(known)),
-                    Err(e) => (Err(e), None),
+                // A failed or stopped load leaves none, and the first commit reads them all.
+                let mut known = match loaded {
+                    Ok(Some((loaded, known))) => {
+                        b.fingerprint = loaded.1.clone();
+                        send(Reply::Loaded(Ok(loaded)));
+                        Some(known)
+                    }
+                    Ok(None) => None,
+                    Err(e) => {
+                        send(Reply::Loaded(Err(e)));
+                        None
+                    }
                 };
-                if let Ok((_, fingerprint)) = &loaded {
-                    b.fingerprint = fingerprint.clone();
-                }
-                send(Reply::Loaded(loaded));
                 let mut commit = |c: &Collection| match &mut known {
                     Some(known) => c.commit_known(&store, &b.annotation_id, known),
                     None => c.commit(&store, &b.annotation_id),
@@ -135,7 +172,7 @@ impl Worker {
                 }
             })
             .expect("start annotation writer");
-        Self { tx, rx, join: Some(join), book, import_id }
+        Self { tx, rx, join: Some(join), book, import_id, stop }
     }
     pub fn cancel_preview(&self) {
         self.import_id.fetch_add(1, Ordering::Relaxed);
@@ -158,6 +195,7 @@ impl Worker {
 }
 impl Drop for Worker {
     fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
         // Nothing is left to show it to: the last retry of a failed save.
         if let Err(e) = self.flush() {
             log::error!("saving highlights on close: {e:#}");
@@ -209,6 +247,76 @@ mod tests {
         assert_eq!(Collection::load(&store, "book")?.records.len(), 1);
         drop(worker);
         std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn matching_stamp_reuses_fingerprint_and_changed_or_empty_rehashes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let path = dir.path().join("book.epub");
+        std::fs::write(&path, b"book content bytes")?;
+        let real_stamp = crate::library::worker::stamp(&std::fs::metadata(&path)?)?;
+        let real_fp = crate::library::worker::fingerprint_for_test(&path)?;
+
+        let load_fp = |book: Book| -> Result<String> {
+            let worker = Worker::new(store.clone(), book, Waker::new(|| {}), None);
+            worker.flush()?;
+            let fp = worker
+                .drain()
+                .find_map(|r| match r {
+                    Reply::Loaded(Ok((_, fp))) => Some(fp),
+                    _ => None,
+                })
+                .expect("Loaded(Ok)");
+            Ok(fp)
+        };
+
+        let mut base = crate::library::selection_tests::book(1);
+        base.annotation_id = "book".into();
+        base.path = path;
+        base.stamp = real_stamp;
+
+        // Matching stamp + non-empty fingerprint: reused without hashing.
+        let mut cached = base.clone();
+        cached.fingerprint = "cached-fingerprint".into();
+        assert_eq!(load_fp(cached)?, "cached-fingerprint");
+
+        // Changed stamp: rehashes the file.
+        let mut stale = base.clone();
+        stale.fingerprint = "stale-fingerprint".into();
+        stale.stamp.size += 1;
+        assert_eq!(load_fp(stale)?, real_fp);
+
+        // Empty fingerprint (e.g. before fingerprinting ran): rehashes the file.
+        let mut empty = base;
+        empty.fingerprint.clear();
+        assert_eq!(load_fp(empty)?, real_fp);
+        Ok(())
+    }
+
+    #[test]
+    fn dropping_worker_mid_hash_stops_promptly_without_partial_fingerprint() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let mut book = crate::library::selection_tests::book(1);
+        book.annotation_id = "book".into();
+        book.path = PathBuf::from("/dev/zero");
+        book.fingerprint.clear();
+
+        // Stopping mid-hash must not emit Loaded(Ok) with a partial fingerprint.
+        let worker = Worker::new(store.clone(), book.clone(), Waker::new(|| {}), None);
+        worker.stop.store(true, Ordering::Relaxed);
+        worker.flush()?;
+        let replies: Vec<_> = worker.drain().collect();
+        assert!(!replies.iter().any(|r| matches!(r, Reply::Loaded(Ok(_)))), "stopped hash must not send Loaded(Ok)");
+        drop(worker);
+
+        // Dropping directly while hashing an infinite stream returns promptly.
+        let started = std::time::Instant::now();
+        let worker = Worker::new(store, book, Waker::new(|| {}), None);
+        drop(worker);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
         Ok(())
     }
 }

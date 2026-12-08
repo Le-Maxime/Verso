@@ -77,6 +77,16 @@ impl Books {
             Err(e) => cx.toast(format!("Couldn't read the synopsis: {e:#}"), None),
         }
     }
+    /// Ensures the reading states of `ids` are cached, using the directory
+    /// listing above `LISTED_STATES` and reusing it once `states_loaded`.
+    pub(super) fn ensure_states(&mut self, ids: &[String]) {
+        super::opening::load_states_for_ids(
+            &self.store,
+            &mut self.states,
+            &mut self.states_loaded,
+            ids.iter().map(String::as_str),
+        );
+    }
     /// Whether a book is finished, from the loaded states, or the saved one
     /// before they are all loaded.
     pub(super) fn is_finished(&self, id: &str) -> bool {
@@ -249,6 +259,7 @@ impl Books {
         folder: bool,
         cx: &mut EventCx,
     ) {
+        self.ensure_states(&ids);
         let count = counted(ids.iter().filter(|id| self.is_finished(id) != finished).count(), "book");
         let place = if folder { format!("“{name}” and its subfolders") } else { format!("“{name}”") };
         let (title, message, action, icon) = if finished {
@@ -309,6 +320,7 @@ impl Books {
     }
     pub(super) fn open_folder_menu(&mut self, path: PathBuf, anchor: Point, t: &Theme) {
         let ids = self.folder_book_ids(&path);
+        self.ensure_states(&ids);
         let all_finished = !ids.is_empty() && ids.iter().all(|id| self.is_finished(id));
         let items = vec![
             (Some(Icon::Folder), "Open".into()),

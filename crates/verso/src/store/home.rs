@@ -1,7 +1,7 @@
 //! Derived Home writes follow authoritative book writes and serialize with
 //! background rebuilds. No reading position is ever copied out of this cache.
 //! The opened order for folder previews (`opened.json`) follows the same rules.
-use super::{BookState, Store, atomic_bytes, read};
+use super::{BookState, BookStateIds, Store, atomic_bytes, read};
 use crate::library::{
     Book, LibraryIndex,
     home::{Entry, Summary},
@@ -16,6 +16,11 @@ static SUMMARY_WRITE: Mutex<()> = Mutex::new(());
 const MAX_BYTES: u64 = 64 * 1024;
 /// 1,000 entries of the longest generated ids take about 70 KiB.
 const MAX_OPENED_BYTES: u64 = 256 * 1024;
+
+#[cfg(test)]
+thread_local! {
+    static OPENED_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 impl Store {
     /// Only reads the small summary file. Does not load the index, per-book
@@ -57,6 +62,18 @@ impl Store {
         text_files: crate::library::format::TextFiles,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(Summary, bool)> {
+        self.rebuild_home_summary_with_ids(index, counts, roots, text_files, self.saved_book_ids(), cancelled)
+    }
+
+    fn rebuild_home_summary_with_ids(
+        &self,
+        index: &LibraryIndex,
+        counts: (usize, usize, usize),
+        roots: &[std::path::PathBuf],
+        text_files: crate::library::format::TextFiles,
+        saved: BookStateIds,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(Summary, bool)> {
         let started = std::time::Instant::now();
         let _guard = SUMMARY_WRITE.lock().unwrap();
         let stopped = std::cell::Cell::new(false);
@@ -64,7 +81,7 @@ impl Store {
         let mut summary = Summary::select(index.books.iter().map_while(|book| {
             stopped.set(cancelled());
             (!stopped.get()).then(|| {
-                let state = self.book(&book.id);
+                let state = saved.book(self, &book.id);
                 opened.push((book.id.clone(), state.last_opened));
                 Entry::new(book, &state)
             })
@@ -146,6 +163,8 @@ impl Store {
     /// A failed write removes the file, so the next launch rebuilds it;
     /// previews fall back to title order meanwhile.
     fn write_opened(&self, opened: &Opened) {
+        #[cfg(test)]
+        OPENED_WRITES.with(|n| n.set(n.get() + 1));
         let path = self.root.join("opened.json");
         let result = serde_json::to_vec(opened).map_err(anyhow::Error::from).and_then(|bytes| {
             ensure!(bytes.len() as u64 <= MAX_OPENED_BYTES, "opened order exceeds display-cache limit");
@@ -162,23 +181,37 @@ impl Store {
         };
     }
 
-    /// Moves a book that was just read to the front of the opened order.
-    /// Saves of the book already in front, page turns, read no file.
-    fn update_opened_after_save(&self, id: &str, state: &BookState) {
-        if state.last_opened == 0 || self.opened_leader.lock().unwrap().as_deref() == Some(id) {
-            return;
+    /// Moves books that were just read into the opened order, reading and
+    /// writing `opened.json` at most once per batch. Saves of the book already
+    /// in front, page turns, read no file.
+    fn update_opened_after_saves<'a>(&self, saved: impl IntoIterator<Item = (&'a str, &'a BookState)>) {
+        let mut opened: Option<Opened> = None;
+        let mut changed = false;
+        let leader = self.opened_leader.lock().unwrap().clone();
+        for (id, state) in saved {
+            if state.last_opened == 0 {
+                continue;
+            }
+            if opened.is_none() && leader.as_deref() == Some(id) {
+                continue;
+            }
+            let opened = opened.get_or_insert_with(|| self.opened().unwrap_or_default());
+            if opened.record(id, state.last_opened) {
+                changed = true;
+            }
         }
-        let mut opened = self.opened().unwrap_or_default();
-        if opened.record(id, state.last_opened) {
-            self.write_opened(&opened);
-        } else {
-            *self.opened_leader.lock().unwrap() = opened.leader().map(str::to_owned);
+        if let Some(opened) = opened {
+            if changed {
+                self.write_opened(&opened);
+            } else {
+                *self.opened_leader.lock().unwrap() = opened.leader().map(str::to_owned);
+            }
         }
     }
 
     pub(super) fn update_home_after_save(&self, id: &str, state: &BookState) -> Result<()> {
         let _guard = SUMMARY_WRITE.lock().unwrap();
-        self.update_opened_after_save(id, state);
+        self.update_opened_after_saves([(id, state)]);
         let selected = self.selected_home.lock().unwrap();
         self.update_home_locked([(id, state)], selected.as_ref().filter(|book| book.id == id))
     }
@@ -190,9 +223,7 @@ impl Store {
             return Ok(());
         }
         let _guard = SUMMARY_WRITE.lock().unwrap();
-        for (id, state) in saved {
-            self.update_opened_after_save(id, state);
-        }
+        self.update_opened_after_saves(saved.iter().map(|(id, state)| (id.as_str(), state)));
         self.update_home_locked(saved.iter().map(|(id, state)| (id.as_str(), state)), None)
     }
 
@@ -494,6 +525,65 @@ mod tests {
         assert!(legacy.library_counts_stale(&["/books".into()], text_files));
         assert!(!Summary { complete: false, ..legacy }.library_counts_stale(&["/books".into()], text_files));
         std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn home_summary_matches_with_and_without_state_id_set() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let index = LibraryIndex { books: (0..6).map(book).collect(), ..Default::default() };
+        store.save_book(
+            "1",
+            &BookState { position: Position("p1".into()), progress: 2500, last_opened: 100, ..Default::default() },
+        )?;
+        store.save_book(
+            "3",
+            &BookState {
+                position: Position("p3".into()),
+                progress: 10000,
+                last_opened: 50,
+                finished: true,
+                ..Default::default()
+            },
+        )?;
+        let roots = store.library_folders();
+        let text_files = store.settings().text_files();
+        let (with_set, _) = store.rebuild_home_summary_with_ids(
+            &index,
+            (1, 0, 6),
+            &roots,
+            text_files,
+            store.saved_book_ids(),
+            &|| false,
+        )?;
+        let opened_with_set = store.opened();
+        let (without_set, _) =
+            store
+                .rebuild_home_summary_with_ids(&index, (1, 0, 6), &roots, text_files, BookStateIds(None), &|| false)?;
+        let opened_without_set = store.opened();
+        assert_eq!(with_set, without_set);
+        assert_eq!(opened_with_set, opened_without_set);
+        Ok(())
+    }
+
+    #[test]
+    fn batch_saves_write_opened_order_once() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let opened_at = |at| BookState { position: Position("p".into()), last_opened: at, ..Default::default() };
+        let saved: Vec<_> = (1..=5).map(|i| (i.to_string(), opened_at(i * 10))).collect();
+        let before = OPENED_WRITES.with(std::cell::Cell::get);
+        store.update_shown_after_saves(&saved)?;
+        assert_eq!(OPENED_WRITES.with(std::cell::Cell::get) - before, 1);
+        let order: Vec<_> = store.opened().unwrap().books.into_iter().map(|(id, _)| id).collect();
+        assert_eq!(order, ["5", "4", "3", "2", "1"]);
+        // Mid-batch leader change: 5 is leader, 4 overtakes it, then 5 overtakes 4 again.
+        let before = OPENED_WRITES.with(std::cell::Cell::get);
+        store.update_shown_after_saves(&[("4".into(), opened_at(100)), ("5".into(), opened_at(200))])?;
+        assert_eq!(OPENED_WRITES.with(std::cell::Cell::get) - before, 1);
+        let order: Vec<_> = store.opened().unwrap().books.into_iter().map(|(id, _)| id).collect();
+        assert_eq!(order, ["5", "4", "3", "2", "1"]);
         Ok(())
     }
 }

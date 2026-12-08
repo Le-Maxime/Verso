@@ -516,6 +516,7 @@ impl Books {
                         }
                         MenuEvent::Chosen(3) => {
                             let ids = self.folder_book_ids(&path);
+                            self.ensure_states(&ids);
                             let finished = !ids.iter().all(|id| self.is_finished(id));
                             self.ask_mark_folder(path, finished, cx);
                         }
