@@ -115,7 +115,6 @@ fn layouts_coalesce_without_discarding_navigation() {
         position: Position::default(),
         pdf: None,
         preview,
-        book_pages: false,
         shaping: None,
         language: None,
     };
@@ -134,19 +133,6 @@ fn layouts_coalesce_without_discarding_navigation() {
         assert!(pending.is_empty());
         assert!(matches!(rx.try_recv(), Ok(Command::Close)));
     }
-    // A page map request waits for no layout: one of an older layout, or
-    // with a newer one queued, is skipped.
-    let mut dropped = Vec::new();
-    let map = |generation| Command::PageMap { generation };
-    assert!(matches!(
-        schedule(map(3), &rx, &mut pending, false, 3, None, &mut dropped),
-        Some(Command::PageMap { generation: 3 })
-    ));
-    assert!(schedule(map(2), &rx, &mut pending, false, 3, None, &mut dropped).is_none());
-    tx.send(layout(4, false)).unwrap();
-    assert!(schedule(map(3), &rx, &mut pending, false, 3, None, &mut dropped).is_none());
-    assert!(matches!(pending.pop_front(), Some(Command::Layout { generation: 4, .. })));
-    assert!(pending.is_empty() && dropped.is_empty());
 
     // Stale-polarity page commands are skipped while matching-polarity ones proceed.
     let stub = Worker::stub();
@@ -182,7 +168,6 @@ fn prefetches_yield_to_turns_and_to_commands_behind_them() {
         position: Position::default(),
         pdf: None,
         preview: false,
-        book_pages: false,
         shaping: None,
         language: None,
     };
@@ -224,7 +209,7 @@ fn prefetches_yield_to_turns_and_to_commands_behind_them() {
     // A promoted Position drops the prefetches of its layout it overtook
     // (its page moves the reader); in partial layout it still gets the full
     // layout first.
-    let partial = Partial { typography: Typography::default(), page: PageLayout::default(), book_pages: false };
+    let partial = Partial { typography: Typography::default(), page: PageLayout::default() };
     let old = Command::Page { generation: 4, number: 2, part: 0, dark: false, prefetch: true };
     for c in [page(4, true), old, Command::Position { generation: 5, position: Position::default(), jump: 1 }] {
         tx.send(c).unwrap();

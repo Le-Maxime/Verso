@@ -2206,21 +2206,18 @@ int verso_cre_toc_entry(VersoCreDoc *doc, int index, int field, char *buf, int l
         return item->getLevel();
     })
 }
-int verso_cre_pagemap_count(VersoCreDoc *doc, int synthetic_chars, int *out_is_doc_provided) {
+int verso_cre_pagemap_count(VersoCreDoc *doc) {
     GUARD(-1, {
         ldomDocument *dom = doc->view->getDocument();
         if (!dom) return 0;
         LVPageMap *pm = dom->getPageMap();
-        if (!pm->isDocumentProvided() && pm->getChildCount() == 0) {
-            // Without synthetic_chars, only a map the book or cache has:
-            // getPageMap() below would mark the cache stale for nothing.
-            if (synthetic_chars <= 0) return 0;
-            dom->buildSyntheticPageMap(synthetic_chars);
-        }
+        // Only the publisher's map. A cache written by an older Verso may
+        // hold a synthetic one, which isn't document-provided: ignored. And
+        // the view's getPageMap() below would resolve it and mark the cache
+        // stale for nothing.
+        if (!pm->isDocumentProvided() || pm->getChildCount() == 0) return 0;
         pm = doc->view->getPageMap();
-        if (!pm) return 0;
-        if (out_is_doc_provided) *out_is_doc_provided = pm->isDocumentProvided() ? 1 : 0;
-        return pm->getChildCount();
+        return pm ? pm->getChildCount() : 0;
     })
 }
 int verso_cre_pagemap_entry(VersoCreDoc *doc, int index, int field, char *buf, int len) {

@@ -416,7 +416,6 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
         TocEntry { title: "Chapter 1".into(), level: 1, page: 7, position: Position("ch1".into()) },
     ];
     r.page_map = PageMap {
-        publisher: true,
         entries: vec![
             crate::document::PageMapEntry { page: 7, label: "12".into() },
             crate::document::PageMapEntry { page: 20, label: "340".into() },
@@ -476,20 +475,6 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     test_cx(&theme, |cx| r.on_return(cx));
     let Overlay::Highlights(view) = &r.overlay else { unreachable!() };
     assert_eq!(view.row_subs(), vec![Some("Chapter 1 · p. 8 (book 12)")]);
-    // Book pages turned on while the map waits for reading to pause: it
-    // is asked for at once.
-    r.map_wanted = Some(r.cache.generation);
-    r.map_at = Some(Instant::now() + Duration::from_secs(60));
-    while commands.try_recv().is_ok() {}
-    settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
-    r.store.save_settings(&settings)?;
-    test_cx(&theme, |cx| r.on_return(cx));
-    let generation = r.cache.generation;
-    assert!(commands.try_iter().any(|c| matches!(c, Command::PageMap { generation: g } if g == generation)));
-    assert!(r.map_at.is_none());
-    settings.page_numbers = Some(crate::page_layout::PageNumbers::Screen);
-    r.store.save_settings(&settings)?;
-    test_cx(&theme, |cx| r.on_return(cx));
     // A relayout's Reply::Opened refreshes an open Highlights list so stale
     // page numbers switch to "Locating…" while annotations re-resolve.
     let mut opened_redraw = false;

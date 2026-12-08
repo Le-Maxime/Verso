@@ -30,7 +30,7 @@ pub struct BarData<'a> {
     pub speed: Option<f32>,
     /// `speed` is a typical one, not yet the reader's: time left shows "~".
     pub speed_estimated: bool,
-    /// Stable book page map (publisher or synthetic), when available.
+    /// The publisher's page map, when the book has one.
     pub page_map: Option<&'a PageMap>,
     pub clock: Option<LocalTime>,
     pub battery: Option<Battery>,
@@ -269,8 +269,7 @@ mod tests {
     #[test]
     fn stale_pages_hide_page_numbers_and_counts_only() {
         use crate::document::PageMapEntry;
-        let (toc, map) =
-            (toc(), PageMap { publisher: true, entries: vec![PageMapEntry { label: "12".into(), page: 7 }] });
+        let (toc, map) = (toc(), PageMap { entries: vec![PageMapEntry { label: "12".into(), page: 7 }] });
         let d = BarData {
             page_map: Some(&map),
             clock: Some(LocalTime { hour: 14, minute: 41 }),
@@ -302,7 +301,6 @@ mod tests {
         use crate::document::PageMapEntry;
         let toc = toc();
         let map = PageMap {
-            publisher: true,
             entries: vec![
                 PageMapEntry { label: "iv".into(), page: 2 },
                 PageMapEntry { label: "12".into(), page: 7 },

@@ -1,6 +1,7 @@
 //! Manual baseline for huge books (GitHub #40), ignored by default. Opens the
 //! book in `VERSO_HUGE` in a fresh cache (`VERSO_HUGE_CACHE`, default
-//! `/tmp/verso-huge-cache`), then prints open, `toc()`, `page_map()` and render
+//! `/tmp/verso-huge-cache`; `VERSO_HUGE_KEEP=1` reopens from the cache left
+//! there), then prints open, `toc()`, `page_map()` and render
 //! times, the `.cr3` size and RSS, and again after six font-size changes:
 //! `scripts/gen-huge-fb2.py /tmp/huge.fb2`, then
 //! `VERSO_HUGE=/tmp/huge.fb2 cargo test --release -p verso huge_baseline -- --ignored --nocapture`.
@@ -49,7 +50,9 @@ fn huge_baseline() {
     let _ = log::set_logger(&L).map(|()| log::set_max_level(log::LevelFilter::Debug));
     let Ok(book) = std::env::var("VERSO_HUGE") else { return };
     let cache = std::path::PathBuf::from(std::env::var("VERSO_HUGE_CACHE").unwrap_or("/tmp/verso-huge-cache".into()));
-    let _ = std::fs::remove_dir_all(&cache);
+    if std::env::var_os("VERSO_HUGE_KEEP").is_none() {
+        let _ = std::fs::remove_dir_all(&cache);
+    }
     let paths = Paths { cache: Some(cache.clone()), ..Paths::for_device() };
     let engine = CreEngine::new(paths, 300).expect("engine");
     let layout = Layout {
@@ -95,13 +98,12 @@ fn huge_baseline() {
         doc.draw(&mut buf, 1072, false).unwrap();
         let next = a.elapsed();
         println!(
-            "STEP {label}: pages={} toc={:?} ({} entries) page_map={:?} ({} entries, publisher={}) first_render={:?} mid_render={:?} next_render={:?} rss={}MB cache=[{}]",
+            "STEP {label}: pages={} toc={:?} ({} entries) page_map={:?} ({} entries) first_render={:?} mid_render={:?} next_render={:?} rss={}MB cache=[{}]",
             doc.page_count(),
             toc_t,
             toc.len(),
             pm_t,
             pm.entries.len(),
-            pm.publisher,
             first,
             mid,
             next,

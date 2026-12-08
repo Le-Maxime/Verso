@@ -472,10 +472,9 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
     assert_eq!(rows[0].label, "Quote h0");
     assert_eq!(rows[1].label, "Quote b0…", "a bookmark shows its opening words");
     assert_eq!(rows[1].sub.as_deref(), Some("Chapter · p. 5"));
-    // Screen mode: publisher page map appends `(book <label>)`; synthetic map does not.
+    // Screen mode: a page map appends `(book <label>)`.
     // Book mode: shows the first book label (`p. 12`), or omits it before the first marker.
     let pub_map = PageMap {
-        publisher: true,
         entries: vec![
             crate::document::PageMapEntry { label: "12".into(), page: 4 },
             crate::document::PageMapEntry { label: "13".into(), page: 4 },
@@ -503,13 +502,6 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
     let mut canvas = Canvas::new(1072, 1448);
     bare_view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &no_chapter, pub_book);
     assert!(!bare_view.detail_pages[0].starts_with('\n'), "no blank leading line: {:?}", bare_view.detail_pages[0]);
-    let synth_map = PageMap { publisher: false, ..pub_map };
-    let synth_screen = PageNumbering { map: &synth_map, mode: PageNumbers::Screen };
-    let synth_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, synth_screen, None, None, &[], false);
-    assert_eq!(synth_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 5"));
-    let synth_book = PageNumbering { map: &synth_map, mode: PageNumbers::Book };
-    let synth_book_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, synth_book, None, None, &[], false);
-    assert_eq!(synth_book_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 12"));
     // The filter, from its segments' taps.
     let tap = |view: &mut View, segment: usize| {
         let r = view.filter.rect();

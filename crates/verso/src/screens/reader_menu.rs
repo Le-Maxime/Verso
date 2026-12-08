@@ -736,7 +736,6 @@ mod tests {
         assert_eq!(progress_label(screen, 111, 438, None, false), "112 / 438");
 
         let map = PageMap {
-            publisher: true,
             entries: vec![
                 PageMapEntry { page: 2, label: "iv".into() },
                 PageMapEntry { page: 7, label: "12".into() },

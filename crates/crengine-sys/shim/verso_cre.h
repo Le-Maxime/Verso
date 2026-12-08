@@ -280,10 +280,9 @@ enum {
     VERSO_CRE_TOC_LEVEL = 3,
 };
 int verso_cre_toc_entry(VersoCreDoc *doc, int index, int field, char *buf, int len);
-/* Entries in the page map: the publisher's, else a synthetic one of
- * `synthetic_chars` per page, built when the document (or its cache) has
- * none; with `synthetic_chars` 0, 0 rather than building one. */
-int verso_cre_pagemap_count(VersoCreDoc *doc, int synthetic_chars, int *out_is_doc_provided);
+/* Entries in the publisher's page map (EPUB page-list, NCX pageList); 0
+ * when the book has none. Never builds a synthetic map. */
+int verso_cre_pagemap_count(VersoCreDoc *doc);
 enum {
     VERSO_CRE_PAGEMAP_LABEL = 0,
     VERSO_CRE_PAGEMAP_PAGE = 1,

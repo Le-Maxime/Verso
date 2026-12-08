@@ -12,9 +12,7 @@ pub(super) fn format_page_status(screen_page: usize, numbering: PageNumbering<'_
     match numbering.mode {
         PageNumbers::Book => numbering.point_label(screen_page).map(|l| format!("p. {l}")).unwrap_or_default(),
         PageNumbers::Screen => {
-            if numbering.map.publisher
-                && let Some(label) = numbering.map.format_page(screen_page)
-            {
+            if let Some(label) = numbering.map.format_page(screen_page) {
                 format!("p. {} (book {})", screen_page + 1, label)
             } else {
                 format!("p. {}", screen_page + 1)

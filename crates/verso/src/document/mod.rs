@@ -392,12 +392,11 @@ pub struct PageMapEntry {
     pub page: usize,
 }
 
-/// Stable book page numbers: either from the publisher (EPUB page-list /
-/// pageMap / NCX pageList) or synthetic (~1024 chars per page), sorted by
-/// screen page.
+/// The publisher's page numbers (EPUB page-list / pageMap / NCX pageList),
+/// sorted by screen page. Empty when the book has none: everything that
+/// would show book pages shows screen pages then.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PageMap {
-    pub publisher: bool,
     pub entries: Vec<PageMapEntry>,
 }
 
@@ -598,14 +597,8 @@ pub trait Document {
     /// text length. None when the book has no text.
     fn text_offsets(&mut self, positions: &[Position]) -> Option<(Vec<Option<u64>>, u64)>;
     fn toc(&mut self) -> Result<Vec<TocEntry>>;
-    /// The page map: the publisher's, else a synthetic one (built when
-    /// the book has none, which can take seconds).
+    /// The publisher's page map; empty when the book has none.
     fn page_map(&mut self) -> PageMap {
-        PageMap::default()
-    }
-    /// The page map only if the book or its cache already has one; never
-    /// builds a synthetic one.
-    fn kept_page_map(&mut self) -> PageMap {
         PageMap::default()
     }
     fn metadata(&mut self) -> Metadata;

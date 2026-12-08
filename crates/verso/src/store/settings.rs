@@ -265,11 +265,6 @@ impl Settings {
     pub fn page_numbers(&self) -> PageNumbers {
         self.page_numbers.unwrap_or(PageNumbers::Screen)
     }
-    /// Whether the page labels or a bar show book pages, so the reader
-    /// needs the page map with the first page.
-    pub fn shows_book_pages(&self) -> bool {
-        self.page_numbers() == PageNumbers::Book || self.page_layout.shows(BarItem::BookPage)
-    }
     /// Which `.txt` files the library lists.
     pub fn text_files(&self) -> TextFiles {
         TextFiles { show: self.text_files, min_kb: self.text_files_min_kb }

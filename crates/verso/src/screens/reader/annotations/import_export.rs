@@ -23,7 +23,7 @@ impl State {
         for i in self.ordered() {
             if let Some(r) = self.collection.records.get(i) {
                 let p = pages.get(i).copied().flatten();
-                let book_page = p.filter(|_| page_map.publisher).and_then(|p| page_map.format_page(p));
+                let book_page = p.and_then(|p| page_map.format_page(p));
                 records.push(r.clone());
                 resolved_pages.push(p);
                 book_pages.push(book_page);

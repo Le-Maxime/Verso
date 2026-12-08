@@ -96,7 +96,6 @@ fn effective_shaping_promotes_only_scripts_that_need_contextual_shaping() {
 #[test]
 fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
     let map = PageMap {
-        publisher: true,
         entries: vec![
             PageMapEntry { label: "iv".into(), page: 2 },
             PageMapEntry { label: "1".into(), page: 4 },
@@ -129,7 +128,6 @@ fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
     assert_eq!(map.format_bar(8).as_deref(), Some("13 / 340"));
     // Non-numeric final label omits "/ total".
     let alpha_end = PageMap {
-        publisher: true,
         entries: vec![PageMapEntry { label: "1".into(), page: 0 }, PageMapEntry { label: "Index".into(), page: 5 }],
     };
     assert_eq!(alpha_end.total_label(), None);
@@ -140,6 +138,7 @@ fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
     assert_eq!(map.point_label(PageNumbers::Screen, 0).as_deref(), Some("1"));
     assert_eq!(map.position_label(PageNumbers::Screen, 7, 25).as_deref(), Some("8 / 25"));
     assert_eq!(map.position_label(PageNumbers::Screen, 0, 0), None);
+    // No publisher map means screen pages, in Book mode too.
     let empty = PageMap::default();
     assert_eq!(empty.point_label(PageNumbers::Book, 7).as_deref(), Some("8"));
     assert_eq!(empty.position_label(PageNumbers::Book, 7, 25).as_deref(), Some("8 / 25"));
@@ -156,7 +155,6 @@ fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
     // collapses whitespace, drops control chars, cuts labels over 12 chars with
     // "…", and ignores overly long numeric totals.
     let messy = PageMap {
-        publisher: true,
         entries: vec![
             PageMapEntry { label: "Page\n  12".into(), page: 0 },
             PageMapEntry { label: "p.\t13".into(), page: 0 },
@@ -173,7 +171,6 @@ fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
     assert_eq!(messy.point_label(PageNumbers::Book, 3).as_deref(), Some("14 15"));
     assert_eq!(messy.point_label(PageNumbers::Book, 4), None);
     let huge_total = PageMap {
-        publisher: true,
         entries: vec![
             PageMapEntry { label: "1".into(), page: 0 },
             PageMapEntry { label: "9999999999999".into(), page: 1 },
@@ -186,7 +183,6 @@ fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
     let huge_ws = format!("{}42", " \t\x01\n".repeat(100_000));
     let non_ascii_boundary = format!("a{}", "é".repeat(200));
     let bounded = PageMap {
-        publisher: true,
         entries: vec![
             PageMapEntry { label: huge_ws.clone(), page: 0 },
             PageMapEntry { label: non_ascii_boundary.clone(), page: 1 },

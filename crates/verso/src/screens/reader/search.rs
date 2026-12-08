@@ -1223,7 +1223,6 @@ mod tests {
         use crate::document::{PageMap, PageMapEntry};
         use crate::page_layout::PageNumbers;
         let map = PageMap {
-            publisher: true,
             entries: vec![PageMapEntry { label: "12".into(), page: 3 }, PageMapEntry { label: "13".into(), page: 3 }],
         };
         let screen = PageNumbering { map: &map, mode: PageNumbers::Screen };

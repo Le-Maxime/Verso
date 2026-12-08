@@ -131,12 +131,6 @@ impl Reader {
                 }
                 self.toc = toc;
                 self.bars.ticks = None;
-                // None yet (a PDF has none to build): asked for once reading
-                // pauses. Empty although built first: the book has none.
-                let unbuilt = page_map.is_empty() && pdf.is_none();
-                self.map_none |= unbuilt && self.map_first;
-                self.map_wanted = (unbuilt && !self.map_none).then_some(generation);
-                self.map_at = None;
                 self.page_map = page_map;
                 self.pages = pages.max(1);
                 self.pdf = pdf;
@@ -184,14 +178,6 @@ impl Reader {
                 };
                 let time_left = uses(&layout.top) || uses(&layout.bottom);
                 if self.shown.is_some() && (time_left || layout.progress != crate::page_layout::ProgressLine::Off) {
-                    cx.redraw();
-                }
-            }
-            Reply::PageMap { generation, map } if generation == self.cache.generation => {
-                self.map_none = map.is_empty();
-                self.page_map = map;
-                // Book pages turned on since the layout was asked for.
-                if self.shown.is_some() && self.settings.shows_book_pages() {
                     cx.redraw();
                 }
             }
@@ -450,11 +436,6 @@ impl Reader {
             None => cx.redraw(),
         }
         self.prefetch();
-        // Building a synthetic map can take seconds with every command
-        // queued behind it waiting: asked for once reading pauses (`on_tick`).
-        if self.map_wanted == Some(page.generation) && self.map_at.is_none() {
-            self.map_at = Some(cx.now + MAP_IDLE);
-        }
         if let Overlay::Menu(menu) = &mut self.overlay {
             menu.progress.value = page.number as f32;
             menu.progress.max = self.pages.saturating_sub(1) as f32;
@@ -499,7 +480,6 @@ impl Reader {
         if !preview {
             self.language.pending_shaping_relayout = false;
         }
-        self.map_first = self.settings.shows_book_pages() && !self.map_none;
         self.worker.send(Command::Layout {
             generation: self.cache.generation,
             typography: self.settings.typography.clone(),
@@ -507,7 +487,6 @@ impl Reader {
             position: self.anchor.clone(),
             pdf: self.pdf.clone(),
             preview,
-            book_pages: self.map_first,
             shaping: Some(self.effective_shaping()),
             language: Some(self.book_language()),
         });
@@ -529,25 +508,6 @@ impl Reader {
         self.cache.reset(self.cache.generation + 1);
         self.layout = LayoutState::Finalizing { pending_step: None };
         self.send_layout(false);
-    }
-    /// Asks for the wanted page map now, if this layout still wants one.
-    pub(super) fn send_page_map(&mut self) {
-        self.map_at = None;
-        if let Some(generation) = self.map_wanted.take_if(|g| *g == self.cache.generation) {
-            self.worker.send(Command::PageMap { generation });
-        }
-    }
-    /// Book pages turned on while the map is wanted: it shows, so ask now.
-    pub(super) fn book_pages_changed(&mut self) {
-        if self.settings.shows_book_pages() {
-            self.send_page_map();
-        }
-    }
-    /// A key or touch: reading goes on, so the page map waits.
-    pub(super) fn postpone_page_map(&mut self, now: Instant) {
-        if self.map_at.is_some() {
-            self.map_at = Some(now + MAP_IDLE);
-        }
     }
     fn prefetch(&mut self) {
         self.cache.retain_neighbours((self.target, self.target_part));

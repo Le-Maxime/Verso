@@ -546,9 +546,9 @@ books reopen instantly.
     chapter title, page / total and percent) each have three slots: left,
     centre and right. Tap any slot to choose what goes there (such as chapter
     or book title, pages or time left, percent, clock or battery) or *Nothing*.
-    *Book page* shows the publisher's page numbers when the EPUB has them, and
-    otherwise steady pages of about 1,024 characters that don't change with
-    your font settings. The bar items stay independent of **Page numbers**, so
+    *Book page* shows the publisher's page numbers, which don't change with
+    your font settings. Only some EPUBs have them. In a book without them,
+    *Book page* shows screen pages instead. The bar items stay independent of **Page numbers**, so
     you can still show screen pages, book pages, or both in the bars. Time
     left starts from a typical reading speed and is marked with *~* until
     Verso has timed a few pages of your reading. After that, it uses your own
@@ -565,8 +565,8 @@ books reopen instantly.
 - **Page numbers** (**Settings → Reading → Page numbers**) chooses whether
   Contents, the Reader Menu, the Notes list, Search results and the Back pill
   show *Screen pages* (default) or *Book pages*. *Book pages* uses the
-  publisher's page numbers when the book has them, and otherwise steady pages
-  of about 1,024 characters. Front matter before the first numbered page leaves
+  publisher's page numbers when the book has them. A book without them shows
+  screen pages instead. Front matter before the first numbered page leaves
   the page number blank rather than mixing in screen pages. PDFs and comics
   always show screen pages.
 - **Full page refresh** (**Settings → Display → Full page refresh**) sets how

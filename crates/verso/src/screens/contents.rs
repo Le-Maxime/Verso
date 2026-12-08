@@ -357,7 +357,6 @@ mod tests {
         // the first marker); the header uses the bar's range + total form, and is
         // hidden while pages are stale while rows keep their labels.
         let map = PageMap {
-            publisher: true,
             entries: vec![
                 PageMapEntry { page: 2, label: "iv".into() },
                 PageMapEntry { page: 7, label: "12".into() },

@@ -1,6 +1,6 @@
 //! Layout checks for the book test: the position across relayouts, partial
-//! layout and the book thread's preview protocol, alignment, and synthetic and
-//! publisher page maps.
+//! layout and the book thread's preview protocol, alignment, and page maps
+//! (the publisher's only).
 
 use super::*;
 
@@ -55,8 +55,7 @@ pub(super) fn position_checks(engine: &CreEngine, layout: &Layout, book: &std::p
 
 /// The book thread previews text settings in partial layout and ends it
 /// with one full layout; books that can't lay out in part get full ones. Only
-/// opens and full layouts reply with `Opened`, and only they (when book pages
-/// show) or `Command::PageMap` with a page map. A PDF keeps its contents
+/// opens and full layouts reply with `Opened`. A PDF keeps its contents
 /// across a relayout.
 pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &Layout) {
     use thread::{Command, Reply, Worker};
@@ -69,7 +68,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         Worker::with_engine(engine, paths, 300, crate::gfx::ColorMode::Gray8, crate::platform::Waker::new(|| {}));
     worker.start();
     // Replies up to the first that `last` accepts (Fonts and TextMap left
-    // out; a page map nobody asked for fails the checks below).
+    // out).
     let until = |last: &dyn Fn(&Reply) -> bool| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let mut got = Vec::new();
@@ -93,7 +92,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     let page = PageLayout::default();
     let base = Typography { size_pt: 12.0, ..Typography::default() };
     let bigger = Typography { size_pt: 16.0, ..base.clone() };
-    let open = |generation, path: &std::path::Path, typography: &Typography, position: Position, book_pages| {
+    let open = |generation, path: &std::path::Path, typography: &Typography, position: Position| {
         worker.send(Command::Open {
             generation,
             path: path.to_owned(),
@@ -104,7 +103,6 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
             position,
             progress: 0,
             pdf: None,
-            book_pages,
         });
     };
     let relayout = |generation, typography: &Typography, position: &Position, preview| {
@@ -115,7 +113,6 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
             position: position.clone(),
             pdf: None,
             preview,
-            book_pages: false,
             shaping: None,
             language: None,
         });
@@ -129,17 +126,8 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         other => panic!("{} replies, not Opened and Page", other.len()),
     };
 
-    // Without a map in the book, and with no book pages showing, the map
-    // is built when asked for.
-    open(1, &book, &base, Position::default(), false);
-    let replies = until(&is_page);
-    assert!(matches!(&replies[0], Reply::Opened { page_map, .. } if page_map.is_empty()));
-    let ((pages, ..), _) = full(replies);
-    worker.send(Command::PageMap { generation: 1 });
-    match until(&|r| matches!(r, Reply::PageMap { .. })).as_slice() {
-        [Reply::PageMap { generation: 1, map }] => assert!(!map.is_empty()),
-        other => panic!("{} replies, not one page map", other.len()),
-    }
+    open(1, &book, &base, Position::default());
+    let ((pages, ..), _) = full(until(&is_page));
     worker.send(Command::Page { generation: 1, number: pages / 2, part: 0, dark: false, prefetch: false });
     let middle = match until(&is_page).as_slice() {
         [Reply::Page(p)] => p.clone(),
@@ -147,7 +135,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     };
     let anchor = middle.position.clone();
     // Other commands about the layout reply only for themselves: no
-    // `Opened`, no page map.
+    // `Opened`.
     worker.send(Command::Contrast(base.contrast));
     let request = thread::LocateRequest { generation: 1, id: 1 };
     worker.send(Command::Locate { request, position: anchor.clone() });
@@ -171,9 +159,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         }
     }
     relayout(4, &bigger, &anchor, false);
-    let replies = until(&is_page);
-    assert!(matches!(&replies[0], Reply::Opened { page_map, .. } if !page_map.is_empty()), "the map built rides along");
-    let (finished, final_page) = full(replies);
+    let (finished, final_page) = full(until(&is_page));
     assert_eq!(final_page.generation, 4);
     assert!(final_page.pixels == preview.unwrap().pixels, "the last preview was the final page");
 
@@ -187,15 +173,13 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     assert!(matches!(turned, Some(Reply::Page(p)) if p.generation == 5));
 
     // A clean full layout at the final size agrees with the finished one.
-    open(6, &book, &bigger, anchor.clone(), true);
-    let replies = until(&is_page);
-    assert!(matches!(&replies[0], Reply::Opened { page_map, .. } if !page_map.is_empty()), "book pages show");
-    let (clean, clean_page) = full(replies);
+    open(6, &book, &bigger, anchor.clone());
+    let (clean, clean_page) = full(until(&is_page));
     assert_eq!(finished, clean);
     assert!(final_page.pixels == clean_page.pixels);
 
     // A single-section book previews with full layouts.
-    open(7, &single, &base, Position::default(), false);
+    open(7, &single, &base, Position::default());
     until(&is_page);
     relayout(8, &bigger, &Position::default(), true);
     let (_, p) = full(until(&is_page));
@@ -203,7 +187,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
 
     // A PDF relayout in another view keeps its contents.
     let pdf = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/text.pdf");
-    open(9, &pdf, &base, Position::default(), false);
+    open(9, &pdf, &base, Position::default());
     let ((.., contents), _) = full(until(&is_page));
     worker.send(Command::Layout {
         generation: 10,
@@ -212,7 +196,6 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         position: Position::default(),
         pdf: Some(pdf::PdfView { view: pdf::View::Width, ..pdf::PdfView::default() }),
         preview: false,
-        book_pages: false,
         shaping: None,
         language: None,
     });
@@ -330,23 +313,18 @@ pub(super) fn partial_layout_checks(engine: &CreEngine, layout: &Layout) {
     }
 }
 
-/// Synthetic page map fallback for EPUB and TXT without a page-list, and the
-/// `page-list.epub` fixture's EPUB 3 publisher page-list with unnumbered front
-/// matter before the first marker.
+/// EPUB and TXT without a page-list have no page map (no synthetic one), and
+/// the `page-list.epub` fixture's EPUB 3 publisher page-list has unnumbered
+/// front matter before the first marker.
 pub(super) fn page_map_checks(engine: &CreEngine, layout: &Layout, book: &std::path::Path) {
     let fixtures = book.parent().unwrap();
     for path in [book, &fixtures.join("prose.txt")] {
         let mut doc = engine.open(path, layout, None).unwrap();
-        let synthetic = doc.page_map();
-        assert!(!synthetic.publisher, "{} has no publisher page-list", path.display());
-        assert!(!synthetic.is_empty(), "{} gets a synthetic page map", path.display());
-        assert!(synthetic.entries.windows(2).all(|w| w[0].page <= w[1].page), "entries are monotonic");
-        assert!(synthetic.entries.iter().all(|e| !e.label.is_empty()));
+        assert!(doc.page_map().is_empty(), "{} has no publisher page-list", path.display());
     }
 
     let mut doc = engine.open(&fixtures.join("page-list.epub"), layout, None).unwrap();
     let pub_map = doc.page_map();
-    assert!(pub_map.publisher, "page-list.epub must be reported as publisher-provided");
     let labels: Vec<&str> = pub_map.entries.iter().map(|e| e.label.as_str()).collect();
     assert_eq!(labels, vec!["iv", "v", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]);
     assert_eq!(pub_map.labels_on(0), None, "title page precedes the first marker");

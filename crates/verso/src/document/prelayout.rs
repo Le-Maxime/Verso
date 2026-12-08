@@ -385,9 +385,9 @@ pub fn run_child() -> Result<()> {
                     log::warn!("prelayout: saving {}: {e:#}", path.display());
                 }
                 let save_ms = saving.elapsed().as_millis();
-                // The cache keeps the contents with their page numbers and a
-                // synthetic page map, so the reader's first open needn't work
-                // them out (a long book's map takes seconds).
+                // The cache keeps the contents and the publisher's page map
+                // with their page numbers, so the reader's first open needn't
+                // work them out.
                 let extras = Instant::now();
                 let contents = doc.toc().map(|toc| toc.len()).unwrap_or_else(|e| {
                     log::warn!("prelayout: contents of {}: {e:#}", path.display());

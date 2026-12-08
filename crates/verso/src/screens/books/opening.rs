@@ -161,7 +161,6 @@ impl Books {
             position: saved.position,
             progress: saved.progress,
             pdf: saved.pdf,
-            book_pages: settings.shows_book_pages(),
         });
     }
     fn complete_index(&self) -> Option<&LibraryIndex> {

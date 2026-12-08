@@ -51,7 +51,6 @@ pub(crate) fn sample_toc() -> Vec<TocEntry> {
 fn sample_page_map() -> &'static PageMap {
     static MAP: OnceLock<PageMap> = OnceLock::new();
     MAP.get_or_init(|| PageMap {
-        publisher: true,
         entries: vec![
             PageMapEntry { label: "1".into(), page: 0 },
             PageMapEntry { label: "10".into(), page: 11 },

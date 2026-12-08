@@ -76,21 +76,9 @@ pub struct Reader {
     pub fonts: Vec<FontFace>,
     metadata: Metadata,
     toc: Vec<TocEntry>,
+    /// The publisher's page numbers; empty when the book has none, and then
+    /// book pages show as screen pages.
     page_map: PageMap,
-    /// The layout whose `Reply::Opened` came without a page map: asked for
-    /// with `Command::PageMap` once reading pauses (`map_at`), or at once
-    /// when book pages are turned on.
-    map_wanted: Option<u64>,
-    /// When to ask for `map_wanted`: `MAP_IDLE` after its first page is on
-    /// screen, pushed back by every key and touch. Building a synthetic map
-    /// can take seconds, and the book thread does nothing else meanwhile.
-    map_at: Option<Instant>,
-    /// The book's map came out empty (a picture book, say): not asked for or
-    /// built again while it is open.
-    map_none: bool,
-    /// The layout in flight builds the map before `Reply::Opened` (its
-    /// `book_pages`), so an empty one there is the book having none.
-    map_first: bool,
     pages: usize,
     target: usize,
     /// The part of `target` to show: 0 for books; `LAST_PART` for a PDF
@@ -344,8 +332,6 @@ const LONGEST_WORD: usize = 120;
 const DICTIONARY_PREPARE_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
 /// Delay before showing `"Opening book…"` so cached books land directly on
 /// their first page without an intermediate white screen.
-/// How long reading pauses (no key or touch) before the page map is built.
-const MAP_IDLE: std::time::Duration = std::time::Duration::from_secs(3);
 const OPENING_NOTICE_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 /// How long text sheet changes wait to be saved: each save is a synced
 /// write (up to most of a second on the Kindle), and steppers repeat.
@@ -397,7 +383,6 @@ impl Reader {
         let mut refresh = Refresh::new(settings.page_flash);
         refresh.set_dark(settings.dark_page_flash, settings.dark_chapter_flash);
         let now = Instant::now();
-        let map_first = settings.shows_book_pages();
         Self {
             settings_seen: store.settings_saves(),
             screen,
@@ -411,10 +396,6 @@ impl Reader {
             metadata: Metadata::default(),
             toc: Vec::new(),
             page_map: PageMap::default(),
-            map_wanted: None,
-            map_at: None,
-            map_none: false,
-            map_first,
             pages: 0,
             target: 0,
             target_part: 0,
