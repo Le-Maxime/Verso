@@ -55,7 +55,8 @@ impl TextField {
         let start = scroll_start(cx.text, &self.value, self.cursor, t.body, budget);
         cx.line(&self.value[start..], t.body, inner, HAlign::Left);
         if self.focused {
-            let x = inner.x + cx.text.width(&self.value[start..self.cursor], t.body).ceil() as i32;
+            let caret = cx.text.line_caret_x(&self.value[start..], self.cursor - start, t.body, inner.w as f32);
+            let x = inner.x + caret.ceil() as i32;
             cx.fill(
                 Rect::new(x.min(inner.right() - t.hairline), inner.y + t.mm(2.0), t.hairline, inner.h - t.mm(4.0)),
                 INK,
@@ -129,6 +130,30 @@ pub(crate) fn edit(value: &mut String, cursor: &mut usize, input: &TextInput) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gfx::{Canvas, IconRenderer};
+    use crate::ui::theme::Theme;
+
+    fn drawn_caret_x(f: &mut TextField, text: &mut TextRenderer, t: &Theme) -> i32 {
+        let w = (f.rect.right() + 20) as u32;
+        let h = (f.rect.bottom() + 20) as u32;
+        let mut icons = IconRenderer::default();
+        let mut unfocused = Canvas::new(w, h);
+        f.focused = false;
+        f.draw(&mut DrawCx::new(&mut unfocused, text, &mut icons, t, &mut Vec::new()));
+        let mut focused = Canvas::new(w, h);
+        f.focused = true;
+        f.draw(&mut DrawCx::new(&mut focused, text, &mut icons, t, &mut Vec::new()));
+
+        let mut u_gray = vec![0u8; (w * h) as usize];
+        let mut f_gray = vec![0u8; (w * h) as usize];
+        unfocused.copy_gray(unfocused.bounds(), &mut u_gray, w as usize, false);
+        focused.copy_gray(focused.bounds(), &mut f_gray, w as usize, false);
+        let y = (f.rect.y + f.rect.h / 2) as usize;
+        (0..w as usize)
+            .find(|&x| u_gray[y * w as usize + x] != f_gray[y * w as usize + x])
+            .expect("focused TextField should draw a caret") as i32
+    }
+
     #[test]
     fn edits_whole_graphemes_and_inserts_at_cursor() {
         let mut f = TextField::default();
@@ -166,5 +191,75 @@ mod tests {
                 assert_eq!(scroll_start(&mut text, value, cursor, style, budget), old, "{budget} {cursor}");
             }
         }
+    }
+
+    #[test]
+    fn rtl_caret_position_and_scroll_start_on_overflow() {
+        let t = Theme::for_dpi(300);
+        let mut text = TextRenderer::new();
+
+        // Pure RTL fitting inside the field.
+        let mut f = TextField::default();
+        f.place(Rect::new(10, 10, 420, 70));
+        let inner = f.rect.inset_xy(t.mm(2.0), 0);
+        f.edit(&TextInput::Insert("ألف باء".into()));
+        let x_end = drawn_caret_x(&mut f, &mut text, &t);
+        assert!(
+            x_end >= inner.x && x_end <= inner.x + 1,
+            "RTL logical end should place caret at left edge: {x_end} vs {}",
+            inner.x
+        );
+
+        f.edit(&TextInput::Home);
+        let x_home = drawn_caret_x(&mut f, &mut text, &t);
+        assert!(x_home > inner.x + 20, "RTL logical start should sit at right edge: {x_home}");
+
+        for _ in 0..4 {
+            f.edit(&TextInput::Right);
+        }
+        let x_mid = drawn_caret_x(&mut f, &mut text, &t);
+        assert!(x_mid > x_end && x_mid < x_home, "mid caret {x_mid} should sit between {x_end} and {x_home}");
+
+        // Mixed RTL/LTR: logical Right moves left in RTL and right in LTR.
+        let mut mixed = TextField::default();
+        mixed.place(Rect::new(10, 10, 500, 70));
+        mixed.edit(&TextInput::Insert("ألف hello باء".into()));
+        mixed.edit(&TextInput::Home);
+        let rtl_0 = drawn_caret_x(&mut mixed, &mut text, &t);
+        mixed.edit(&TextInput::Right);
+        let rtl_1 = drawn_caret_x(&mut mixed, &mut text, &t);
+        assert!(rtl_1 < rtl_0, "advancing in RTL should move caret left: {rtl_0} -> {rtl_1}");
+
+        // Move to 'h' in "hello" (4 bytes + 1 space = 5 graphemes from start).
+        for _ in 0..4 {
+            mixed.edit(&TextInput::Right);
+        }
+        let ltr_0 = drawn_caret_x(&mut mixed, &mut text, &t);
+        mixed.edit(&TextInput::Right);
+        mixed.edit(&TextInput::Right);
+        let ltr_2 = drawn_caret_x(&mut mixed, &mut text, &t);
+        assert!(ltr_2 > ltr_0, "advancing in embedded LTR should move caret right: {ltr_0} -> {ltr_2}");
+
+        // Overflowing RTL: scroll_start keeps cursor visible and caret stays inside inner.
+        let mut over = TextField::default();
+        over.place(Rect::new(10, 10, 220, 70));
+        let inner = over.rect.inset_xy(t.mm(2.0), 0);
+        let budget = (inner.w - t.mm(2.0)).max(1) as f32;
+        over.edit(&TextInput::Insert("ألف باء تاء ثاء جيم حاء خاء دال".into()));
+        assert!(scroll_start(&mut text, over.value(), over.cursor, t.body, budget) > 0);
+        let x_over_end = drawn_caret_x(&mut over, &mut text, &t);
+        assert!(x_over_end >= inner.x && x_over_end <= inner.x + 1, "overflow end caret {x_over_end} vs {}", inner.x);
+
+        over.edit(&TextInput::Home);
+        assert_eq!(scroll_start(&mut text, over.value(), over.cursor, t.body, budget), 0);
+        let x_over_home = drawn_caret_x(&mut over, &mut text, &t);
+        assert!(x_over_home > inner.x + 20 && x_over_home < inner.right(), "home caret {x_over_home} out of {inner:?}");
+
+        for _ in 0..16 {
+            over.edit(&TextInput::Right);
+        }
+        assert!(scroll_start(&mut text, over.value(), over.cursor, t.body, budget) > 0);
+        let x_over_mid = drawn_caret_x(&mut over, &mut text, &t);
+        assert!(x_over_mid >= inner.x && x_over_mid < inner.right(), "mid caret {x_over_mid} out of {inner:?}");
     }
 }

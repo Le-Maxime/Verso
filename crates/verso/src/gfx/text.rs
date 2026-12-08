@@ -622,6 +622,60 @@ impl TextRenderer {
         }
     }
 
+    /// Visual x-offset from the left edge of `text` (drawn left-aligned in
+    /// `max_width` via `line`) for the logical byte offset `cursor`.
+    pub fn line_caret_x(&mut self, text: &str, cursor: usize, style: TextStyle, max_width: f32) -> f32 {
+        if text.is_empty() {
+            return 0.0;
+        }
+        let key = if !text.contains(['\n', '\r']) {
+            let key = self.ensure_layout(text, style, None, 0, HAlign::Left);
+            let lines = self.layouts[&key].lines;
+            if lines.count == 1 && !lines.rtl && max_width - lines.width >= 0.0 { Some(key) } else { None }
+        } else {
+            None
+        };
+        let key = key.unwrap_or_else(|| {
+            let width = Some(max_width);
+            let unlimited = self.find(text, &Params::new(style, width, 0, HAlign::Left));
+            match unlimited {
+                Some(key) if self.layouts[&key].lines.count <= 1 => key,
+                _ => self.ensure_layout(text, style, width, 1, HAlign::Left),
+            }
+        });
+        let Some(run) = self.layouts[&key].buffer.layout_runs().next() else {
+            return 0.0;
+        };
+        let pos = run.cursor_position(&cosmic_text::Cursor::new(run.line_i, cursor)).unwrap_or(if run.rtl {
+            0.0
+        } else {
+            run.line_w
+        });
+        (pos - wrapped_space(&run, HAlign::Left)).max(0.0)
+    }
+
+    /// Visual x-offset from the left edge of row `row` (of `text` wrapped at
+    /// `width` via `draw_wrapped`) for the logical byte offset `cursor`.
+    pub fn wrapped_caret_x(&mut self, text: &str, style: TextStyle, width: i32, row: usize, cursor: usize) -> f32 {
+        let key = self.ensure_layout(text, style, Some(width.max(1) as f32), 0, HAlign::Left);
+        let offsets = paragraph_offsets(text);
+        let Some((_, start, run)) = wrapped_rows(&self.layouts[&key].buffer, &offsets).find(|(r, _, _)| *r == row)
+        else {
+            return 0.0;
+        };
+        if !run.rtl && !run.glyphs.iter().any(|g| g.level.is_rtl()) {
+            let shown = shown_start_at(text, start, row).min(cursor);
+            return self.width(&text[shown..cursor], style);
+        }
+        let local_cursor = cursor.saturating_sub(offsets[run.line_i]);
+        let pos = run.cursor_position(&cosmic_text::Cursor::new(run.line_i, local_cursor)).unwrap_or(if run.rtl {
+            0.0
+        } else {
+            run.line_w
+        });
+        (pos - wrapped_space(&run, HAlign::Left)).max(0.0)
+    }
+
     /// Draws one line of text in `rect`, cut short with "…" if it's too wide,
     /// and centred vertically on its capital letters.
     ///
@@ -930,16 +984,22 @@ fn wrapped_rows<'a>(
     })
 }
 
+/// Where row `row` starting at `start` shows its first character: a wrapped
+/// (not hard-broken) row doesn't show the spaces it broke at.
+fn shown_start_at(text: &str, start: usize, row: usize) -> usize {
+    if row > 0 && !text[..start].ends_with('\n') {
+        start + text[start..].len() - text[start..].trim_start_matches(' ').len()
+    } else {
+        start
+    }
+}
+
 /// Where row `row` of `starts` (from `line_starts`) shows its first
 /// character: a wrapped (not hard-broken) row doesn't show the spaces it
 /// broke at.
+#[cfg(test)]
 pub fn shown_start(text: &str, starts: &[usize], row: usize) -> usize {
-    let s = starts[row];
-    if row > 0 && !text[..s].ends_with('\n') {
-        s + text[s..].len() - text[s..].trim_start_matches(' ').len()
-    } else {
-        s
-    }
+    shown_start_at(text, starts[row], row)
 }
 
 /// Use the same hard-line splitter as `Buffer::set_text`, so run indices and

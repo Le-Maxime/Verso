@@ -14,8 +14,9 @@ pub use canvas::{BLUE, Canvas, ColorMode, GREEN, ORANGE, PINK, Tint, YELLOW, hig
 pub use canvas::{save_gray_png, save_rgba_png};
 pub use dither::{dither_picture, dither_row};
 pub use icons::{Icon, IconRenderer};
+#[cfg(test)]
+pub use text::shown_start;
 pub use text::styled::{SpanStyle, StyledBlock, StyledPagination, StyledParagraph, StyledSpan, StyledWordHit};
 pub use text::{
     Family, HAlign, TextRenderer, TextStyle, Weight, is_rtl_script, is_traditional_chinese, script_for_language,
-    shown_start,
 };
