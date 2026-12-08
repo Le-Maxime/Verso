@@ -484,8 +484,7 @@ impl Reader {
             && self.selection.selected.is_none()
             && !self.selection.extending
             && self.search_bar.is_none()
-            && !self.laying_out
-            && self.layout_at.is_none()
+            && !self.layout.busy()
             && self.shown.as_ref().is_some_and(|p| (p.generation, p.number) == card.here)
     }
     /// Closes the card: *Go there* jumps, with the way back offered;

@@ -1,7 +1,7 @@
 //! Saving as the reader goes and when it stops: positions reach the
 //! position writer only after they are on screen (`after_present`), and
 //! sleep, close and quit share one teardown (`stop_pending`, `save_all`).
-use super::{Overlay, Reader};
+use super::{LayoutState, Overlay, Reader};
 use crate::document::thread::Command;
 use crate::stats::tracker::{Moment, PageMark};
 use crate::store::position::Presented;
@@ -86,7 +86,9 @@ impl Reader {
     pub(super) fn stop_pending(&mut self) {
         self.batching = false;
         self.pending_turn = false;
-        self.pending_step = None;
+        if let LayoutState::Finalizing { pending_step } = &mut self.layout {
+            *pending_step = None;
+        }
         self.extension = None;
         self.annotations.cancel_import();
         self.selection.sleep();

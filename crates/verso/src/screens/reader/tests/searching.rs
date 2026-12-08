@@ -42,7 +42,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
         })
     };
     r.pages = 10;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(page(2));
     r.target = 2;
     r.cache.insert(page(2), (2, 0));

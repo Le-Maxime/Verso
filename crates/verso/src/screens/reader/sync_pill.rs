@@ -38,8 +38,7 @@ impl Reader {
         let pill = &self.sync.pill;
         if pill.as_ref().is_some_and(|p| p.remote == *remote && p.generation == generation)
             || (self.sync.lookup.as_ref()).is_some_and(|(r, l)| *l == *remote && r.generation == generation)
-            || self.laying_out
-            || self.layout_at.is_some()
+            || self.layout.busy()
             || self.pages == 0
             || self.shown.is_none()
         {
@@ -107,8 +106,7 @@ impl Reader {
             && !self.selection.extending
             && self.selection.selected.is_none()
             && self.search_bar.is_none()
-            && !self.laying_out
-            && self.layout_at.is_none()
+            && !self.layout.busy()
             && pill.generation == self.cache.generation
             && !self.card_visible()
             && self.shown.as_ref().is_some_and(|p| {

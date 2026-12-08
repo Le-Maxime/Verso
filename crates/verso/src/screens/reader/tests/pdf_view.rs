@@ -119,7 +119,7 @@ fn a_pdf_view_change_is_saved_and_lays_out_again_at_the_same_page_with_full() {
     tap_at(&mut r, &theme, segment);
     let page_view = PdfView { view: pdf::View::Page, ..width };
     assert_eq!(r.pdf, Some(page_view.clone()));
-    r.layout_at = Some(Instant::now());
+    r.layout.debounce(Instant::now());
     test_cx(&theme, |cx| {
         r.on_tick(cx);
     });
@@ -179,7 +179,7 @@ fn a_pdf_contrast_change_draws_the_page_again_with_full_without_a_layout() {
     // A view change lays out again (above); contrast alone doesn't.
     let darker = PdfView { contrast: 2, ..width };
     r.pdf_changed(darker.clone());
-    assert!(r.layout_at.is_none() && !r.laying_out, "no layout");
+    assert!(r.layout.due().is_none() && !r.layout.running(), "no layout");
     let sent: Vec<_> = commands.try_iter().collect();
     assert!(
         matches!(sent.as_slice(), [Command::Contrast(2), Command::Page { generation: 1, number: 2, part: 1, .. }]),

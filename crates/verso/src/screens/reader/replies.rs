@@ -56,7 +56,7 @@ impl Reader {
                         cx.redraw();
                     }
                     // Not on screen yet: keep it for when its page arrives.
-                    Ok(Some(found)) if request.generation == self.cache.generation && !self.laying_out => {
+                    Ok(Some(found)) if request.generation == self.cache.generation && !self.layout.running() => {
                         self.highlight_found = Some((request, found.range.start, found.rects));
                     }
                     Ok(_) => {}
@@ -245,7 +245,7 @@ impl Reader {
                     self.request_target();
                 } else if !self.pending_turn
                     && self.jump == 0
-                    && !self.laying_out
+                    && !self.layout.running()
                     && self.shown.as_ref().is_some_and(|p| p.generation == generation && self.is_target(p))
                 {
                     self.prefetch();
@@ -267,7 +267,7 @@ impl Reader {
                     self.report_error(message, cx);
                 }
             }
-            Reply::Preview(page) if page.generation == self.cache.generation && self.trying => {
+            Reply::Preview(page) if page.generation == self.cache.generation && self.layout.trying() => {
                 self.show_preview(page, cx);
             }
             Reply::Error { generation, message } if generation == 0 || generation == self.cache.generation => {
@@ -279,9 +279,7 @@ impl Reader {
                 self.annotations.resolving = false;
                 self.opening_notice_at = None;
                 self.opening_dots.stop();
-                self.laying_out = false;
-                self.layout_at = None;
-                self.layout_landed();
+                self.layout = LayoutState::Idle { trying: self.layout.trying() };
                 self.pending_position = None;
                 self.jump = 0;
                 self.jump_destination = None;
@@ -305,12 +303,15 @@ impl Reader {
         }
     }
     pub(super) fn display(&mut self, page: Arc<Page>, cx: &mut EventCx) {
-        let layout_changed = self.laying_out;
+        let layout_changed = self.layout.running();
         // The full layout after closing the Text sheet: usually the same
         // pixels as the preview on screen, which then stays without a flash.
-        let finalized = layout_changed && self.finalizing;
+        let finalized = matches!(self.layout, LayoutState::Finalizing { .. });
         let unchanged = finalized && self.shown.as_ref().is_some_and(|shown| same_pixels(shown, &page));
-        let queued = if finalized { self.pending_step.take() } else { None };
+        let queued = match &mut self.layout {
+            LayoutState::Finalizing { pending_step } => pending_step.take(),
+            _ => None,
+        };
         let different = self
             .shown
             .as_ref()
@@ -349,14 +350,12 @@ impl Reader {
             }
             return;
         }
-        self.laying_out = false;
         self.opening_notice_at = None;
         self.opening_dots.stop();
         if layout_changed {
             // The latest layout asked for, in full.
-            self.trying = false;
+            self.layout.landed(true);
             self.bars.pages_stale = false;
-            self.layout_landed();
         }
         let turn = match self.shown.as_deref() {
             Some(p) if std::mem::take(&mut self.bars.stepping) && !layout_changed => {
@@ -397,7 +396,7 @@ impl Reader {
             page.generation == r.generation
                 && page.number == r.page
                 && (self.pdf.is_none() || pdf::parse_position(at).is_some_and(|(_, part)| part == page.part))
-        }) && self.layout_at.is_none()
+        }) && self.layout.due().is_none()
         {
             self.show_hit(request, rects);
         }
@@ -470,19 +469,11 @@ impl Reader {
     /// anchor. It is no place to save or read ahead from: the full layout
     /// that follows closing the sheet is.
     fn show_preview(&mut self, page: Arc<Page>, cx: &mut EventCx) {
-        self.laying_out = false;
-        self.layout_landed();
+        self.layout.landed(false);
         self.bars.pages_stale = true;
         self.error = None;
         self.shown = Some(page);
         cx.refresh(self.screen, RefreshMode::Ui);
-    }
-    /// The layout under way has replied: no "Laying out…" is due for it.
-    fn layout_landed(&mut self) {
-        self.finalizing = false;
-        self.pending_step = None;
-        self.notice_at = None;
-        self.notice_shown = false;
     }
     /// The Text sheet or Font list is open: text settings are being tried.
     pub(super) fn trying_text(&self) -> bool {
@@ -490,20 +481,15 @@ impl Reader {
     }
     /// Whether `draw` shows "Laying out…".
     pub(super) fn layout_notice(&self) -> bool {
-        if self.finalizing {
-            self.pending_step.is_some()
-        } else if self.trying_text() {
-            self.notice_shown
-        } else {
-            self.laying_out || self.layout_at.is_some()
+        match self.layout {
+            LayoutState::Finalizing { pending_step } => pending_step.is_some(),
+            _ if self.trying_text() => self.layout.notice() == Notice::Shown,
+            _ => self.layout.busy(),
         }
     }
-    /// Sends the layout for the current settings at the anchor.
+    /// Sends the layout for the current settings at the anchor; the caller
+    /// sets `layout`.
     pub(super) fn send_layout(&mut self, preview: bool) {
-        self.layout_at = None;
-        self.laying_out = true;
-        self.finalizing = false;
-        self.pending_step = None;
         self.worker.send(Command::Layout {
             generation: self.cache.generation,
             typography: self.settings.typography.clone(),
@@ -523,14 +509,13 @@ impl Reader {
     /// settings were tried, the book is laid out in full at once, silently.
     pub(super) fn close_text(&mut self) {
         self.overlay = Overlay::None;
-        if !self.trying && self.layout_at.is_none() {
+        if !self.layout.trying() && self.layout.due().is_none() {
             return;
         }
-        self.trying = false;
         // Previews of the old generation that land late are dropped.
         self.cache.reset(self.cache.generation + 1);
+        self.layout = LayoutState::Finalizing { pending_step: None };
         self.send_layout(false);
-        self.finalizing = true;
     }
     fn prefetch(&mut self) {
         self.cache.retain_neighbours((self.target, self.target_part));

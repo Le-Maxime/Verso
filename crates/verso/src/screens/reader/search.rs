@@ -926,7 +926,7 @@ impl Reader {
         let Some(shown) = self.shown.clone() else { return };
         // During a relayout the page numbers are about to change: queue the
         // hit's stable text position, like any other jump.
-        let relayout = self.laying_out || self.layout_at.is_some();
+        let relayout = self.layout.busy();
         if !relayout && self.search.stale(self.cache.generation) {
             return;
         }
@@ -969,7 +969,7 @@ impl Reader {
     /// The highlight of a search hit for `request` fits the displayed page
     /// in the current layout (and, in a PDF, the part `at` names).
     pub(super) fn hit_shown(&self, request: SelectionRequest, at: &Position) -> bool {
-        if self.laying_out || self.layout_at.is_some() {
+        if self.layout.busy() {
             return false;
         }
         self.shown.as_ref().is_some_and(|p| {
@@ -998,7 +998,7 @@ impl Reader {
         // its text position. After a sleep interruption the hits are still
         // valid: step through them, then restart the search so it streams the
         // rest. Closing the bar or returning never restarts it.
-        let restart = matches!(event, BarEvent::Previous | BarEvent::Next) && self.layout_at.is_none();
+        let restart = matches!(event, BarEvent::Previous | BarEvent::Next) && self.layout.due().is_none();
         let stale = self.search.stale(self.cache.generation);
         if restart && stale {
             self.search.refresh(self.cache.generation, &self.worker);

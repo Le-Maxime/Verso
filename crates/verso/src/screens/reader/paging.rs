@@ -10,9 +10,9 @@ impl Reader {
     /// A page turn: one part or page back, or forward, or past the last
     /// page, which opens the end-of-book sheet.
     pub(super) fn step(&mut self, step: isize, cx: &mut EventCx) {
-        if self.finalizing {
+        if let LayoutState::Finalizing { pending_step } = &mut self.layout {
             // Pages are known once the layout lands; "Laying out…" shows until then.
-            if self.pending_step.replace(step.signum()).is_none() {
+            if pending_step.replace(step.signum()).is_none() {
                 cx.redraw();
             }
             return;
@@ -25,8 +25,7 @@ impl Reader {
     }
     /// The last page is on screen, laid out, with no turn under way.
     fn at_end(&self) -> bool {
-        !self.laying_out
-            && self.layout_at.is_none()
+        !self.layout.busy()
             && !self.pending_turn
             && self.pages > 0
             && self.target + 1 == self.pages
@@ -104,7 +103,7 @@ impl Reader {
     }
     /// `go_to` a part of a PDF page (`LAST_PART` for its last).
     fn go_to_part(&mut self, page: usize, part: usize, stepping: bool, cx: &mut EventCx) {
-        if self.laying_out || self.layout_at.is_some() || self.pages == 0 {
+        if self.layout.busy() || self.pages == 0 {
             return;
         }
         let page = page.min(self.pages - 1);
@@ -132,7 +131,7 @@ impl Reader {
         if !std::mem::take(&mut self.pending_turn) && self.batching {
             return;
         }
-        if self.laying_out || self.layout_at.is_some() || self.pages == 0 {
+        if self.layout.busy() || self.pages == 0 {
             return;
         }
         if self.shown.as_ref().is_some_and(|p| self.is_target(p) && p.dark == self.dark) {
@@ -149,7 +148,7 @@ impl Reader {
     /// `page` is the position's page in the current layout, when known.
     pub(super) fn jump_position(&mut self, page: Option<usize>, position: Position, cx: &mut EventCx) -> bool {
         self.pending_turn = false;
-        if self.laying_out || self.layout_at.is_some() {
+        if self.layout.busy() {
             // Page numbers will change. Keep only the stable text destination;
             // the latest choice wins after the new layout's first page arrives.
             self.pending_position = Some(position);
@@ -201,7 +200,7 @@ impl Reader {
     /// text within `slop` pixels on the displayed page. False when there is
     /// none, so the tap turns the page as usual.
     pub(super) fn follow_link(&mut self, p: crate::geom::Point, slop: i32) -> bool {
-        if self.laying_out || self.layout_at.is_some() {
+        if self.layout.busy() {
             return false;
         }
         let Some(page) = self.shown.as_ref().filter(|page| page.generation == self.cache.generation) else {
@@ -253,7 +252,7 @@ impl Reader {
     /// are inline icons and letters, which a hold selects like text. False
     /// when there is none.
     pub(super) fn hold_image(&mut self, p: crate::geom::Point, t: &Theme) -> bool {
-        if self.laying_out || self.layout_at.is_some() {
+        if self.layout.busy() {
             return false;
         }
         let Some(page) = self.shown.as_ref().filter(|page| page.generation == self.cache.generation) else {
@@ -306,8 +305,7 @@ impl Reader {
             && !self.selection.extending
             && self.selection.selected.is_none()
             && self.search_bar.is_none()
-            && !self.laying_out
-            && self.layout_at.is_none()
+            && !self.layout.busy()
             && self.back.as_ref().is_some_and(|o| {
                 self.shown.as_ref().is_some_and(|p| p.generation != o.generation || p.number != o.page)
             })

@@ -10,7 +10,7 @@ fn bars_take_the_clock_and_battery_only_on_reader_redraws() {
     let theme = Theme::for_dpi(150);
     let (mut r, _commands) = test_reader("live-bars");
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(test_page(1, 3));
     let (mut canvas, mut text, mut icons) = (Canvas::new(600, 800), TextRenderer::new(), IconRenderer::default());
     let mut draw = |r: &mut Reader, percent| {
@@ -92,7 +92,7 @@ fn grayscale_pages_restore_after_menus_usb_and_wake_with_or_without_bars() {
         reader.shown = Some(page(0));
         reader.cache.insert(page(1), (0, 0));
         reader.pages = 3;
-        reader.laying_out = false;
+        reader.layout = LayoutState::Idle { trying: false };
         let mut app = App::new(&info, Theme::for_dpi(150), Box::new(reader));
         app.refresh_all(RefreshMode::Page);
         assert_eq!(app.frame(), vec![Update { rect: screen, mode: RefreshMode::Page }]);
@@ -398,9 +398,9 @@ fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
     let (mut r, _) = test_reader("reader-ticks");
     r.opening_notice_at = None;
     r.shown = Some(test_page(1, 0));
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     let now = Instant::now();
-    r.layout_at = Some(now);
+    r.layout.debounce(now);
     let mut toast = None;
     let mut forced = Vec::new();
     let mut needs_redraw = false;
@@ -416,7 +416,7 @@ fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
         dark: false,
     };
     r.on_tick(&mut cx);
-    assert!(r.laying_out && r.layout_at.is_none());
+    assert!(r.layout.running() && r.layout.due().is_none());
     assert!(!needs_redraw, "debounced layout_at sends command without a redundant redraw");
     // Held TextSheet stepper repeats and redraws.
     r.text(&theme);
@@ -464,7 +464,7 @@ fn contrast_draws_the_page_again_in_the_same_layout() {
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("contrast-redraw");
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.target = 3;
     r.shown = Some(test_page(1, 3));
     r.cache.insert(test_page(1, 4), (3, 0));
@@ -478,7 +478,7 @@ fn contrast_draws_the_page_again_in_the_same_layout() {
         r.on_gesture(Gesture::Tap(more), cx);
     });
     assert_eq!(r.settings.typography.contrast, Typography::CONTRAST.step);
-    assert!(r.layout_at.is_none() && !r.laying_out, "no layout");
+    assert!(r.layout.due().is_none() && !r.layout.running(), "no layout");
     assert_eq!(r.cache.generation, 1);
     assert!(r.cache.get(4, 0).is_none(), "pages drawn at the old contrast are dropped");
     let sent: Vec<_> = commands.try_iter().collect();
@@ -498,7 +498,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("dark-switch");
     r.pages = 10;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.target = 3;
     let mut light_p3 = (*test_page(1, 3)).clone();
     light_p3.pixels = vec![0x10; 600 * 800].into();
@@ -638,7 +638,7 @@ fn plain_page_turns_ask_for_a_swipe_in_their_direction() {
     let theme = Theme::for_dpi(150);
     let (mut r, _commands) = test_reader("swipe");
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.refresh.set_every(4);
     place(&mut r, 5);
     let start = Instant::now();

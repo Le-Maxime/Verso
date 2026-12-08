@@ -112,13 +112,17 @@ impl Reader {
             }
             _ => None,
         };
-        // The bookmark corner comes before links and highlights under it.
-        if let Some(p) = page_tap
-            && !self.selection.extending
-            && self.extension.is_none()
+        // The bookmark corner comes before links and highlights under it. A
+        // tap right after a turn bookmarks the page it turned to.
+        if let Gesture::Tap(p) = g
+            && matches!(self.overlay, Overlay::None)
+            && self.selection.selected.is_none()
             && reader::tap_zone(self.screen, p, self.settings.tap_zones, self.bookmark_corner(cx.theme))
                 == Zone::Bookmark
         {
+            if self.pending_turn {
+                self.commit_turn(cx);
+            }
             self.toggle_bookmark(false, false, cx);
             return Action::None;
         }
@@ -351,7 +355,7 @@ impl Reader {
                     return Action::None;
                 }
                 let before = menu.visual_state();
-                let event = menu.on_gesture(&g, !self.laying_out && self.layout_at.is_none());
+                let event = menu.on_gesture(&g, !self.layout.busy());
                 if event.is_some() || menu.visual_state() != before {
                     cx.redraw();
                 }
@@ -596,14 +600,8 @@ impl Reader {
                     Gesture::Tap(p) => {
                         match reader::tap_zone(self.screen, p, self.settings.tap_zones, self.bookmark_corner(cx.theme))
                         {
-                            // A tap right after a turn bookmarks the page it turned to.
-                            Zone::Bookmark => {
-                                if self.pending_turn {
-                                    self.commit_turn(cx);
-                                }
-                                self.toggle_bookmark(false, false, cx);
-                                return Action::None;
-                            }
+                            // Taken before links and highlights, above.
+                            Zone::Bookmark => return Action::None,
                             Zone::Menu => {
                                 if self.pending_turn {
                                     self.commit_turn(cx);

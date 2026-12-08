@@ -11,7 +11,7 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
     let store = r.store.clone();
     r.reading_speed(None, None);
     r.pages = 40;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     let start = Instant::now();
     let mut clock = start;
     // Taps 30 s apart unless said otherwise; each turn reads 600 characters.
@@ -75,7 +75,7 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
     assert_eq!(other.bars.speed.value(), Some(20.0));
     assert_eq!(other.bars.speed.samples, crate::reader::speed::ESTABLISHED);
     other.pages = 40;
-    other.laying_out = false;
+    other.layout = LayoutState::Idle { trying: false };
     at(clock, &theme, |cx| other.receive(Reply::Page(text_page(0)), cx));
     other.cache.insert(text_page(1), (0, 0));
     at(clock + Duration::from_secs(30), &theme, |cx| {
@@ -96,7 +96,7 @@ fn only_the_bare_page_is_timed_and_closing_writes_the_sitting() -> anyhow::Resul
     let (mut r, _commands) = test_reader("reading-stats");
     let store = r.store.clone();
     r.pages = 40;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     let start = Instant::now();
     let unix = crate::update::unix_now();
     let moment = |secs: u64| Moment { mono: start + Duration::from_secs(secs), unix: unix + secs };
@@ -301,7 +301,7 @@ fn end_reader(name: &str, pages: usize, at: usize, saved: BookState) -> (Reader,
     r.rereading = saved.finished && saved.rereading;
     r.did_not_finish = saved.did_not_finish && !saved.finished;
     r.pages = pages;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.target = at;
     r.shown = Some(test_page(1, at));
     (r, commands)
@@ -355,14 +355,14 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
     });
     not_marked(&mut r, "a jump the book thread finds");
     // A layout change that lands on the last page.
-    r.laying_out = true;
+    r.layout = LayoutState::Running { trying: false, notice: Notice::Hidden };
     r.target = 4;
     test_cx(&theme, |cx| r.receive(Reply::Page(test_page(1, 4)), cx));
     not_marked(&mut r, "a layout change");
     // Opening at the saved position on the last page.
     let (mut opened, _opened_commands) = end_reader("end-jumps-open", 5, 0, BookState::default());
     opened.shown = None;
-    opened.laying_out = true;
+    opened.layout = LayoutState::Running { trying: false, notice: Notice::Hidden };
     test_cx(&theme, |cx| {
         opened.receive(
             Reply::Opened {

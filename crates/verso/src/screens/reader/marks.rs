@@ -198,7 +198,7 @@ impl Reader {
     /// The displayed page, when its bookmark can be toggled: laid out in the
     /// current layout.
     fn bookmark_page(&self) -> Option<usize> {
-        let laid_out = !self.laying_out && self.layout_at.is_none();
+        let laid_out = !self.layout.busy();
         self.shown.as_ref().filter(|p| laid_out && p.generation == self.cache.generation).map(|p| p.number)
     }
     /// The displayed page shows the bookmark mark.

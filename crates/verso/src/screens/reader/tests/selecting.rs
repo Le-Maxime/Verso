@@ -13,7 +13,7 @@ fn extension_bar_never_takes_a_selection_handle_or_a_drag_through_its_strip() {
     let theme = Theme::for_dpi(150);
     r.pages = 10;
     r.target = 2;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(test_page(1, 2));
     // The last line ends 12 mm above the bottom, so its end handle sits inside the 13 mm bar.
     let line = Rect::new(100, r.screen.h - theme.mm(12.0) - 30, 200, 30);
@@ -57,7 +57,7 @@ fn the_dictionary_card_acts_on_the_book_selection_and_yields_handles_beside_it()
     let (mut r, commands) = test_reader("lookup-actions");
     r.pages = 10;
     r.target = 2;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(test_page(1, 2));
     let word = Rect::new(100, 100, 120, 30);
     let open_at = |r: &mut Reader, word: Rect| {
@@ -184,7 +184,7 @@ fn a_long_press_stays_offline_and_sleeping_or_closing_drops_online_lookups() {
     r.store = r.store.clone().with_online(service.clone());
     r.pages = 10;
     r.target = 2;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(test_page(1, 2));
     let word = Selection {
         range: TextRange { start: Position("a".into()), end: Position("b".into()) },
@@ -256,7 +256,7 @@ fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
     let (mut r, commands) = test_reader("passage-bar");
     r.pages = 10;
     r.target = 2;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(test_page(1, 2));
     let lines = [Rect::new(60, 200, 480, 30), Rect::new(60, 230, 200, 30)];
     let open = |r: &mut Reader| {
@@ -373,7 +373,7 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
     let theme = Theme::for_dpi(150);
     r.pages = 10;
     r.target = 2;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(test_page(1, 2));
     r.search_bar = Some(SearchBar::new(&theme, r.screen));
     r.search.query = "search".into();
@@ -607,7 +607,7 @@ fn selection_composes_on_canvas_and_dismissal_or_sleep_restores_cached_pixels() 
         r.shown = Some(page.clone());
         r.cache.insert(page.clone(), (0, 0));
         r.pages = 3;
-        r.laying_out = false;
+        r.layout = LayoutState::Idle { trying: false };
         r.selection.selected = Some(Selection {
             range: TextRange { start: Position("a".into()), end: Position("b".into()) },
             text: "selected".into(),

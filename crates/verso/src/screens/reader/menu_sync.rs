@@ -138,12 +138,12 @@ impl Reader {
         self.cache.reset(self.cache.generation);
         // A page asked for now would end the preview with a full layout: the
         // page is previewed again instead.
-        if self.trying {
+        if self.layout.trying() {
             self.relayout();
             return;
         }
         // A layout under way draws its first page again when it arrives.
-        if !self.laying_out && self.layout_at.is_none() && self.pages > 0 {
+        if !self.layout.busy() && self.pages > 0 {
             self.request_target();
         }
     }
@@ -172,7 +172,7 @@ impl Reader {
         // A short debounce makes several quick taps one layout.
         self.annotations.invalidate_import("Text layout changed. Preview the import again.");
         self.cache.reset(self.cache.generation + 1);
-        self.layout_at = Some(Instant::now() + Duration::from_millis(180));
+        self.layout.debounce(Instant::now() + Duration::from_millis(180));
     }
     pub(super) fn flush_text_settings(&mut self) -> anyhow::Result<()> {
         self.settings_save_at = None;

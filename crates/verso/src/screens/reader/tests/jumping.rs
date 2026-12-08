@@ -11,7 +11,7 @@ fn jumps_offer_one_tap_back_until_the_next_page_turn() {
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("jump-back");
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     let entry = |title: &str, page: usize| TocEntry {
         title: title.into(),
         level: 1,
@@ -106,7 +106,7 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("footnotes");
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     let mut page = (*test_page(1, 3)).clone();
     page.links = vec![(4, Rect::new(200, 300, 10, 12)), (7, Rect::new(100, 500, 200, 20))];
     let linked = Arc::new(page);
@@ -192,7 +192,7 @@ fn holding_a_picture_opens_the_viewer_before_text_selection() {
     let theme = Theme::for_dpi(150); // 8 mm is 47 px
     let (mut r, commands) = test_reader("image-viewer");
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.target = 3;
     let mut page = (*test_page(1, 3)).clone();
     let (picture, icon, strip) =
@@ -289,7 +289,7 @@ fn holding_a_picture_opens_the_viewer_before_text_selection() {
 fn dropped_prefetches_are_asked_for_again_when_needed() {
     let (mut r, commands) = test_reader("prefetch-dropped");
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.target = 5;
     r.shown = Some(test_page(1, 5));
     r.cache.insert(test_page(1, 5), (5, 0));
@@ -320,7 +320,7 @@ fn dropped_prefetches_are_asked_for_again_when_needed() {
 fn failed_page_requests_retry_without_releasing_other_inflight_pages() {
     let (mut r, commands) = test_reader("page-retry");
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.target = 5;
     r.shown = Some(test_page(1, 5));
     r.cache.insert(test_page(1, 5), (5, 0));
@@ -359,9 +359,9 @@ fn repagination_keeps_the_latest_stable_destination_and_disables_old_page_number
     let (mut r, commands) = test_reader("pending-navigation");
     let theme = Theme::for_dpi(150);
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(test_page(1, 0));
-    r.layout_at = Some(Instant::now() + Duration::from_secs(1));
+    r.layout.debounce(Instant::now() + Duration::from_secs(1));
     r.cache.reset(2);
     test_cx(&theme, |cx| {
         assert!(r.jump_position(Some(9), Position("chapter".into()), cx));
@@ -379,7 +379,7 @@ fn repagination_keeps_the_latest_stable_destination_and_disables_old_page_number
         }
         cx.now += Duration::from_secs(2);
         r.on_tick(cx);
-        assert!(r.laying_out);
+        assert!(r.layout.running());
         assert!(matches!(commands.try_recv(), Ok(Command::Layout { generation: 2, .. })));
         // A passage chosen during layout supersedes the earlier chapter.
         assert!(r.jump_position(None, Position("passage".into()), cx));
@@ -420,7 +420,7 @@ fn repagination_keeps_the_latest_stable_destination_and_disables_old_page_number
 #[test]
 fn search_started_during_layout_debounce_is_reissued_after_layout() {
     let (mut r, commands) = test_reader("debounced-search");
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.search.start("chapter", 1, &r.worker);
     assert!(matches!(commands.try_recv(), Ok(Command::Search { request, .. }) if request.generation == 1));
     r.changed();
@@ -442,7 +442,7 @@ fn search_started_during_layout_debounce_is_reissued_after_layout() {
 #[test]
 fn in_flight_jump_survives_repagination() {
     let (mut r, commands) = test_reader("jump-layout-race");
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.pages = 20;
     r.shown = Some(test_page(1, 0));
     test_cx(&Theme::for_dpi(150), |cx| {
@@ -494,7 +494,7 @@ fn contents_opened_before_repagination_uses_positions_after_it_finishes() {
     let old_toc = vec![TocEntry { title: "Chapter".into(), level: 1, page: 1, position: Position("chapter".into()) }];
     let numbering = r.page_numbering();
     r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &old_toc, numbering, 0, r.pages, false)));
-    r.laying_out = false; // The new layout has finished since opening Contents.
+    r.layout = LayoutState::Idle { trying: false }; // The new layout has finished since opening Contents.
     let p = crate::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
     test_cx(&theme, |cx| {
         r.on_gesture(Gesture::Down(p), cx);

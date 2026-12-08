@@ -7,7 +7,7 @@ fn queued_turns_in_one_batch_skip_intermediate_pages() {
     let (mut r, commands) = test_reader("batch-skip");
     let theme = Theme::for_dpi(150);
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.target = 5;
     r.shown = Some(test_page(1, 5));
     r.cache.insert(test_page(1, 5), (5, 0));
@@ -100,7 +100,7 @@ fn page_buttons_turn_pages_in_plain_reading_and_page_open_lists() {
     let (mut r, commands) = test_reader("page-buttons");
     let theme = Theme::for_dpi(150);
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.target = 5;
     r.shown = Some(test_page(1, 5));
     r.cache.insert(test_page(1, 5), (5, 0));
@@ -158,7 +158,7 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("bookmarks");
     r.pages = 10;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.target = 3;
     r.shown = Some(test_page(1, 3));
     r.cache.insert(test_page(1, 3), (3, 0));
@@ -268,6 +268,18 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
     test_cx(&theme, |cx| tap(&mut r, corner, cx));
     assert_eq!(r.target, 4);
     assert!(opening(&commands).is_none());
+    // A corner tap right after a turn in the same batch bookmarks the page
+    // it turned to.
+    r.settings.bookmark_corner = true;
+    r.cache.insert(test_page(1, 5), (4, 0));
+    test_cx(&theme, |cx| {
+        r.begin_batch();
+        tap(&mut r, Point::new(500, 400), cx);
+        tap(&mut r, corner, cx);
+        r.finish_batch(cx);
+    });
+    assert_eq!(r.shown.as_ref().map(|p| p.number), Some(5));
+    assert_eq!(opening(&commands).map(|request| request.page), Some(5));
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
 }
 
@@ -276,7 +288,7 @@ fn menu_opens_quick_settings_and_the_drawer_only_in_plain_reading() {
     let theme = Theme::for_dpi(150);
     let (mut r, _) = test_reader("menu-quick-settings");
     r.pages = 10;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.metadata.title = "Ender's Game".into();
     assert!(r.allows_top_drawer(), "plain reading");
     assert_eq!(r.top_drawer_book(), Some(TopDrawerBook { title: "Ender's Game".into(), searchable: true }));
@@ -330,7 +342,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     settings.page_animation = true;
     settings.page_layout.top.on = true;
     r.store.save_settings(&settings)?;
-    r.layout_at = None;
+    r.layout = LayoutState::Idle { trying: false };
     test_cx(&theme, |cx| r.on_background(cx));
     assert_eq!(r.settings.tap_zones, crate::reader::TapZones::Halves);
     assert_eq!(r.settings.page_flash, 3);
@@ -338,30 +350,30 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     // Setup/Settings turned a bar on and changed text size: both apply and trigger a relayout.
     assert!(r.settings.page_layout.top.on);
     assert_eq!(r.settings.typography.size_pt, 20.0);
-    assert!(r.layout_at.is_some());
+    assert!(r.layout.due().is_some());
     // A layout-affecting typography change on its own triggers a relayout.
-    r.layout_at = None;
+    r.layout = LayoutState::Idle { trying: false };
     settings.typography.size_pt = 22.0;
     r.store.save_settings(&settings)?;
     test_cx(&theme, |cx| r.on_background(cx));
     assert_eq!(r.settings.typography.size_pt, 22.0);
-    assert!(r.layout_at.is_some());
+    assert!(r.layout.due().is_some());
     // A contrast-only change updates contrast and requests the current page without relayout.
     r.pages = 10;
-    r.laying_out = false;
-    r.layout_at = None;
+    r.layout = LayoutState::Idle { trying: false };
+    r.layout = LayoutState::Idle { trying: false };
     while commands.try_recv().is_ok() {}
     settings.typography.contrast = 4;
     r.store.save_settings(&settings)?;
     test_cx(&theme, |cx| r.on_background(cx));
     assert_eq!(r.settings.typography.contrast, 4);
-    assert!(r.layout_at.is_none());
+    assert!(r.layout.due().is_none());
     let sent: Vec<_> = commands.try_iter().collect();
     assert!(sent.iter().any(|c| matches!(c, Command::Contrast(4))));
     assert!(sent.iter().any(|c| matches!(c, Command::Page { .. })));
     // Pending reader-side text/layout saves keep external typography and page_layout edits out.
     r.settings_save_pending = true;
-    r.layout_at = None;
+    r.layout = LayoutState::Idle { trying: false };
     settings.typography.size_pt = 26.0;
     settings.typography.contrast = 1;
     settings.page_layout.top.on = false;
@@ -370,12 +382,12 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert_eq!(r.settings.typography.size_pt, 22.0);
     assert_eq!(r.settings.typography.contrast, 4);
     assert!(r.settings.page_layout.top.on);
-    assert!(r.layout_at.is_none());
+    assert!(r.layout.due().is_none());
     assert!(commands.try_recv().is_err());
     r.settings_save_pending = false;
     // On a PDF, external typography and margin-only layout saves update stored settings without relayout.
     r.pdf = Some(PdfView::default());
-    r.layout_at = None;
+    r.layout = LayoutState::Idle { trying: false };
     settings.typography.size_pt = 24.0;
     settings.typography.contrast = 2;
     settings.page_layout = r.settings.page_layout.clone();
@@ -385,18 +397,18 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert_eq!(r.settings.typography.size_pt, 24.0);
     assert_eq!(r.settings.typography.contrast, 2);
     assert_eq!(r.settings.page_layout.margins.top, 16);
-    assert!(r.layout_at.is_none());
+    assert!(r.layout.due().is_none());
     assert!(commands.try_recv().is_err());
     settings.typography.contrast = 3;
     r.store.save_settings(&settings)?;
     test_cx(&theme, |cx| r.on_background(cx));
     assert_eq!(r.settings.typography.contrast, 3);
-    assert!(r.layout_at.is_none());
+    assert!(r.layout.due().is_none());
     assert!(commands.try_recv().is_err());
     r.pdf = None;
     // Returning from Settings syncs newly saved typography, page_layout and page_numbers
     // immediately, rebuilds an open Contents overlay, and redraws.
-    r.layout_at = None;
+    r.layout = LayoutState::Idle { trying: false };
     r.pages = 25;
     r.target = 7;
     r.toc = vec![
@@ -437,7 +449,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     let Overlay::Contents(contents) = &r.overlay else { unreachable!() };
     assert_eq!(contents.position(), "p. 12 / 340");
     assert_eq!(contents.row_values(), vec![None, Some("12")]);
-    assert!(r.layout_at.is_some());
+    assert!(r.layout.due().is_some());
     // Changing Page numbers also refreshes an open Highlights overlay on return.
     r.annotations.ready = true;
     r.annotations.collection.add(crate::annotations::Annotation {
@@ -513,7 +525,7 @@ fn menu_ignores_noop_outside_down_but_redraws_on_press_drag_and_close() {
     let theme = Theme::for_dpi(150);
     let (mut r, _) = test_reader("menu-noop");
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(test_page(1, 5));
     r.target = 5;
     let run = |r: &mut Reader, g: Gesture| {
@@ -560,7 +572,7 @@ fn menu_ignores_noop_outside_down_but_redraws_on_press_drag_and_close() {
 fn auto_rotate_waits_for_plain_reading() {
     let (mut r, _) = test_reader("auto-turn");
     assert!(!r.can_auto_turn(), "the book is still being laid out");
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     assert!(r.can_auto_turn());
     // An overlay would close, and a note being typed would be lost.
     r.text(&Theme::for_dpi(150));

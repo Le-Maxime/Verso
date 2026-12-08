@@ -96,7 +96,7 @@ impl Reader {
     }
     /// The page text can be selected on; PDFs have no selection (or lookup).
     pub(super) fn selection_context(&self) -> Option<SelectionRequest> {
-        if self.laying_out || self.layout_at.is_some() || self.pdf.is_some() {
+        if self.layout.busy() || self.pdf.is_some() {
             return None;
         }
         self.shown.as_ref().filter(|p| p.generation == self.cache.generation).map(|p| SelectionRequest {

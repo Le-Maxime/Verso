@@ -10,7 +10,7 @@ fn text_settings_errors_survive_rendering_and_retry_without_overwriting_other_se
     let root = r.store.dictionary_preferences().parent().unwrap().to_owned();
     let path = root.join("settings.json");
     std::fs::create_dir_all(&path)?; // Atomic file replacement must fail.
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.settings.typography.size_pt += 2.0;
     r.changed();
     assert!(r.settings_save_pending);
@@ -95,7 +95,7 @@ fn leaving_page_layout_relays_out_once_only_when_the_text_moves() {
     let (mut r, commands) = test_reader("page-layout-leave");
     let _ = std::fs::remove_file(settings_path(&r));
     let theme = Theme::for_dpi(150);
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.pages = 20;
     r.shown = Some(test_page(1, 3));
     // No changes: nothing to lay out or save.
@@ -113,7 +113,7 @@ fn leaving_page_layout_relays_out_once_only_when_the_text_moves() {
     leave_layout_screen(&mut r, &theme);
     assert!(layouts(&commands).is_empty(), "slot picks keep the layout");
     assert_eq!(r.cache.generation, 1);
-    assert!(r.layout_at.is_none() && !r.settings_save_pending);
+    assert!(r.layout.due().is_none() && !r.settings_save_pending);
     let saved = r.store.settings().page_layout;
     assert_eq!(saved.bottom.slots[1], Some(crate::page_layout::BarItem::Battery));
     assert_eq!(saved, r.settings.page_layout);
@@ -144,7 +144,7 @@ fn page_layout_save_failures_stay_pending_and_retry() -> anyhow::Result<()> {
     let theme = Theme::for_dpi(150);
     let path = settings_path(&r);
     std::fs::create_dir_all(&path)?; // Atomic file replacement must fail.
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(test_page(1, 3));
     r.save_pending = true;
     r.after_present();
@@ -165,7 +165,7 @@ fn page_layout_save_failures_stay_pending_and_retry() -> anyhow::Result<()> {
     let saved = r.store.settings().page_layout;
     assert_eq!(saved.top.slots[1], Some(crate::page_layout::BarItem::Author));
     assert_eq!(saved.margins.bottom, 12);
-    assert!(r.layout_at.is_some(), "the margin change lays out once, after wake");
+    assert!(r.layout.due().is_some(), "the margin change lays out once, after wake");
     // So does closing the book.
     open_layout(&mut r, &theme);
     edit_layout(&mut r, |l| l.margins.bottom = 14);
@@ -233,7 +233,7 @@ fn text_sheet_reader(name: &str, theme: &Theme) -> (Reader, std::sync::mpsc::Rec
     remove_store(name);
     let (mut r, commands) = test_reader(name);
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.opening_notice_at = None;
     place(&mut r, 5);
     r.anchor = Position("page-5".into());
@@ -331,7 +331,7 @@ fn closing_the_text_sheet_lays_out_in_full_at_once_and_quietly() {
     // Without changes, closing sends nothing.
     let (mut r, commands) = text_sheet_reader("text-close", &theme);
     tap_sheet(&mut r, &theme, |s| s.close_rect());
-    assert!(matches!(r.overlay, Overlay::None) && !r.finalizing);
+    assert!(matches!(r.overlay, Overlay::None) && !matches!(r.layout, LayoutState::Finalizing { .. }));
     assert!(commands.try_recv().is_err());
     let images = |mut page: Page| {
         page.images = true;
@@ -355,10 +355,13 @@ fn closing_the_text_sheet_lays_out_in_full_at_once_and_quietly() {
         assert!(matches!(r.overlay, Overlay::None));
         assert!(matches!(commands.try_recv(), Ok(Command::Layout { generation: g, preview: false, position, .. })
             if g == generation + 3 && position.0 == "page-5"));
-        assert!(r.finalizing && !r.layout_notice(), "the full layout runs quietly");
+        assert!(
+            matches!(r.layout, LayoutState::Finalizing { .. }) && !r.layout_notice(),
+            "the full layout runs quietly"
+        );
         // A page turn waits for it, with "Laying out…".
         tap_at(&mut r, &theme, crate::geom::Point::new(550, 400));
-        assert_eq!(r.pending_step, Some(1));
+        assert_eq!(r.layout.pending_step(), Some(1));
         assert!(r.layout_notice());
         assert!(commands.try_recv().is_err());
         let opened = Reply::Opened {
@@ -378,9 +381,9 @@ fn closing_the_text_sheet_lays_out_in_full_at_once_and_quietly() {
         });
         let expected: Vec<_> = mode.map(|mode| crate::platform::Update { rect: r.screen, mode }).into_iter().collect();
         assert_eq!(forced, expected, "case {k}");
-        assert!(redraw && !r.finalizing && !r.bars.pages_stale);
+        assert!(redraw && !matches!(r.layout, LayoutState::Finalizing { .. }) && !r.bars.pages_stale);
         // The queued turn goes on to the next page of the new layout.
-        assert_eq!((r.pages, r.target, r.pending_step), (30, 6, None));
+        assert_eq!((r.pages, r.target, r.layout.pending_step()), (30, 6, None));
         assert!(commands.try_iter().any(|c| matches!(c, Command::Page { generation: g, number: 6, .. }
             if g == generation + 3)));
         refreshes(&theme, |cx| r.receive(Reply::Page(test_page(generation + 3, 6)), cx));
@@ -397,10 +400,10 @@ fn sleep_over_the_text_sheet_lays_out_tried_settings_without_waiting() {
     let (mut r, commands) = text_sheet_reader("text-sleep", &theme);
     // A step still in its debounce.
     tap_sheet(&mut r, &theme, |s| s.stepper_parts("Size").2);
-    assert!(r.layout_at.is_some());
+    assert!(r.layout.due().is_some());
     r.on_sleep();
     assert!(matches!(r.overlay, Overlay::None));
-    assert!(r.layout_at.is_none() && r.finalizing);
+    assert!(r.layout.due().is_none() && matches!(r.layout, LayoutState::Finalizing { .. }));
     assert!(commands.try_iter().any(|c| matches!(c, Command::Layout { preview: false, .. })));
     remove_store("text-sleep");
 }

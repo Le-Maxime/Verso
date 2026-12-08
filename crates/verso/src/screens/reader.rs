@@ -93,25 +93,11 @@ pub struct Reader {
     shown: Option<Arc<Page>>,
     refresh: Refresh,
     overlay: Overlay,
-    layout_at: Option<Instant>,
-    laying_out: bool,
+    layout: LayoutState,
     /// Where layouts keep the reader's place: the page shown last, except
     /// that it stays put while text settings are tried, so steps back and
     /// forth don't drift.
     anchor: Position,
-    /// Text settings were tried in the Text sheet or Font list since the
-    /// last full layout: closing them lays the book out in full.
-    trying: bool,
-    /// The full layout after closing the Text sheet is under way, without
-    /// "Laying out…" unless a page turn waits for it.
-    finalizing: bool,
-    /// A page turn (1 or -1) asked for while `finalizing`, made once the
-    /// layout lands.
-    pending_step: Option<isize>,
-    /// When "Laying out…" may show over the Text sheet, if the layout is
-    /// still under way; quick previews never show it.
-    notice_at: Option<Instant>,
-    notice_shown: bool,
     turn_pending: bool,
     /// The way the pending turn goes, for its animation; `None` for a jump.
     turn_direction: Option<TurnDirection>,
@@ -249,6 +235,91 @@ struct BarState {
     /// layout lands, so the bars hide the items built on them.
     pages_stale: bool,
 }
+/// Where the book's layout stands. The open starts one; new text or page
+/// settings start another, and its first page ends it. While one is under
+/// way or due (`busy`), page numbers are about to change, so turns, jumps
+/// and lookups wait. `trying`: text settings were previewed in the Text
+/// sheet or Font list since the last full layout, so closing them lays the
+/// book out in full.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum LayoutState {
+    /// Laid out; nothing under way or due.
+    Idle { trying: bool },
+    /// Settings changed: the layout goes out at `at`, so quick changes make
+    /// one. `running`: the layout before it hasn't replied yet.
+    Debouncing { at: Instant, running: bool, trying: bool, notice: Notice },
+    /// A layout is under way: the book opening, a relayout, or a preview of
+    /// tried text settings.
+    Running { trying: bool, notice: Notice },
+    /// The full layout after closing the Text sheet, under way without
+    /// "Laying out…" unless a page turn (1 or -1) waits for it, made once
+    /// the layout lands.
+    Finalizing { pending_step: Option<isize> },
+}
+/// "Laying out…" over the Text sheet, for a preview still under way at
+/// `LAYOUT_NOTICE_DELAY`; quick previews never show it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Notice {
+    Hidden,
+    At(Instant),
+    Shown,
+}
+impl LayoutState {
+    /// A layout's reply is awaited.
+    fn running(&self) -> bool {
+        matches!(self, Self::Running { .. } | Self::Finalizing { .. } | Self::Debouncing { running: true, .. })
+    }
+    /// When the debounced layout goes out.
+    fn due(&self) -> Option<Instant> {
+        match self {
+            Self::Debouncing { at, .. } => Some(*at),
+            _ => None,
+        }
+    }
+    /// A layout is under way or due.
+    fn busy(&self) -> bool {
+        !matches!(self, Self::Idle { .. })
+    }
+    fn trying(&self) -> bool {
+        match self {
+            Self::Idle { trying } | Self::Debouncing { trying, .. } | Self::Running { trying, .. } => *trying,
+            Self::Finalizing { .. } => false,
+        }
+    }
+    fn notice(&self) -> Notice {
+        match self {
+            Self::Debouncing { notice, .. } | Self::Running { notice, .. } => *notice,
+            _ => Notice::Hidden,
+        }
+    }
+    #[cfg(test)]
+    fn pending_step(&self) -> Option<isize> {
+        match self {
+            Self::Finalizing { pending_step } => *pending_step,
+            _ => None,
+        }
+    }
+    /// New settings: the layout goes out at `at`. One under way is stale
+    /// (its pages belong to the old generation), so a turn waiting for a
+    /// finalizing layout goes with it.
+    fn debounce(&mut self, at: Instant) {
+        *self = match *self {
+            Self::Idle { trying } => Self::Debouncing { at, running: false, trying, notice: Notice::Hidden },
+            Self::Debouncing { running, trying, notice, .. } => Self::Debouncing { at, running, trying, notice },
+            Self::Running { trying, notice } => Self::Debouncing { at, running: true, trying, notice },
+            Self::Finalizing { .. } => Self::Debouncing { at, running: true, trying: false, notice: Notice::Hidden },
+        };
+    }
+    /// The layout under way replied: no "Laying out…" is due for it, nor a
+    /// turn waiting. `full`: the latest layout in full, not a preview.
+    fn landed(&mut self, full: bool) {
+        let trying = self.trying() && !full;
+        *self = match *self {
+            Self::Debouncing { at, .. } => Self::Debouncing { at, running: false, trying, notice: Notice::Hidden },
+            _ => Self::Idle { trying },
+        };
+    }
+}
 /// Highlight requests share the selection reply; this bit keeps their IDs apart.
 const HIGHLIGHT_ID: u64 = 1 << 63;
 /// A longer selection isn't taken for one word: without spaces it is more
@@ -333,14 +404,8 @@ impl Reader {
             shown: None,
             refresh,
             overlay: Overlay::None,
-            layout_at: None,
-            laying_out: true,
+            layout: LayoutState::Running { trying: false, notice: Notice::Hidden },
             anchor,
-            trying: false,
-            finalizing: false,
-            pending_step: None,
-            notice_at: None,
-            notice_shown: false,
             turn_pending: false,
             turn_direction: None,
             batching: false,

@@ -17,7 +17,7 @@ impl Screen for Reader {
         if self.shown.is_none() {
             cx.redraw();
         }
-        if !self.laying_out && self.layout_at.is_none() && self.pages > 0 {
+        if !self.layout.busy() && self.pages > 0 {
             self.request_target();
         }
     }
@@ -26,7 +26,7 @@ impl Screen for Reader {
     /// while the book is laid out either, so turning back and forth doesn't
     /// stack relayouts.
     fn can_auto_turn(&self) -> bool {
-        !self.laying_out
+        !self.layout.running()
             && matches!(self.overlay, Overlay::None)
             && self.selection.selected.is_none()
             && !self.selection.extending
@@ -193,7 +193,7 @@ impl Screen for Reader {
             cx.hint(mark, RefreshMode::Fast);
         }
         if let Some(bar) = &mut self.extension {
-            bar.draw(cx, self.target, self.pages, self.selection.busy() || self.laying_out);
+            bar.draw(cx, self.target, self.pages, self.selection.busy() || self.layout.running());
         }
         // After the bar, so a handle over its buttons stays visible.
         if matching_page {
@@ -233,7 +233,7 @@ impl Screen for Reader {
                 let percent = (self.shown.as_ref())
                     .filter(|p| p.number == page)
                     .map(|p| reader::bars::book_percent(p.number, self.pages, p.progress));
-                let laid_out = !self.laying_out && self.layout_at.is_none();
+                let laid_out = !self.layout.busy();
                 let on = self.shown.as_ref().is_some_and(|p| self.annotations.bookmarked(p.number));
                 menu.set_bookmark(on, laid_out && !self.annotations.checking());
                 let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
@@ -356,8 +356,7 @@ impl Screen for Reader {
             || self.image_pending.is_some()
             || self.jump != 0
             || self.selection.busy()
-            || self.laying_out
-            || self.layout_at.is_some()
+            || self.layout.busy()
             || self.shown.as_ref().is_some_and(|p| !self.is_target(p) || p.dark != self.dark)
     }
     fn deadline(&self) -> Option<Instant> {
@@ -370,8 +369,11 @@ impl Screen for Reader {
         let opening_dots =
             (self.shown.is_none() && self.error.is_none()).then(|| self.opening_dots.deadline()).flatten();
         [
-            self.layout_at,
-            self.notice_at,
+            self.layout.due(),
+            match self.layout.notice() {
+                Notice::At(at) => Some(at),
+                _ => None,
+            },
             step,
             self.opening_notice_at,
             opening_dots,
@@ -435,23 +437,21 @@ impl Screen for Reader {
             self.language.detect_at = None;
             self.start_language_detection();
         }
-        if self.layout_at.is_some_and(|t| cx.now >= t) {
+        if self.layout.due().is_some_and(|t| cx.now >= t) {
             // Over the Text sheet, a preview: partial where the book allows.
             let preview = self.trying_text();
-            if preview {
-                self.trying = true;
-                if !self.notice_shown {
-                    self.notice_at.get_or_insert(cx.now + LAYOUT_NOTICE_DELAY);
-                }
-            }
+            let (trying, notice) = match self.layout.notice() {
+                Notice::Hidden if preview => (true, Notice::At(cx.now + LAYOUT_NOTICE_DELAY)),
+                notice => (preview || self.layout.trying(), notice),
+            };
+            self.layout = LayoutState::Running { trying, notice };
             self.send_layout(preview);
         }
-        if self.notice_at.is_some_and(|t| cx.now >= t) {
-            self.notice_at = None;
-            if self.laying_out || self.layout_at.is_some() {
-                self.notice_shown = true;
-                cx.redraw();
-            }
+        if let LayoutState::Debouncing { notice, .. } | LayoutState::Running { notice, .. } = &mut self.layout
+            && matches!(notice, Notice::At(t) if cx.now >= *t)
+        {
+            *notice = Notice::Shown;
+            cx.redraw();
         }
         Action::None
     }
