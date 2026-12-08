@@ -600,16 +600,6 @@ impl TextRenderer {
         let line_h = style.line_height() as i32;
         let row_rect = |row: usize| Rect::new(rect.x, rect.y + (row - rows.start) as i32 * line_h, rect.w, line_h);
         let key = self.ensure_layout(text, style, Some(width.max(1) as f32), 0, HAlign::Left);
-        if self.layouts[&key].lines.rtl {
-            // Bidi orders each row as its own paragraph when drawn alone.
-            let starts = self.line_starts(text, style, width);
-            for row in rows.start..rows.end.min(starts.len()) {
-                let end = starts.get(row + 1).copied().unwrap_or(text.len());
-                let start = shown_start(text, &starts, row).min(end);
-                self.line(canvas, text[start..end].trim_end(), style, row_rect(row), HAlign::Left);
-            }
-            return;
-        }
         let offsets = paragraph_offsets(text);
         let cap = style.family.cap_height() * style.size;
         let Self { fonts, glyphs, layouts, .. } = self;
@@ -964,20 +954,33 @@ fn paragraph_offsets(text: &str) -> Vec<usize> {
     offsets
 }
 
-/// How far to shift a wrapped line left so it doesn't start with a space.
+/// How far to shift a wrapped line left so it doesn't start with a space
+/// (or right, for RTL runs whose wrapped space sits on the right).
 /// With a line limit, cosmic-text lays out the last line again for the "…"
 /// and keeps the space it wrapped at.
 fn wrapped_space(run: &cosmic_text::LayoutRun, align: HAlign) -> f32 {
-    let continues = run.glyphs.first().is_some_and(|g| g.start > 0);
+    let continues = !run.glyphs.is_empty() && run.glyphs.iter().all(|g| g.start > 0);
     if !continues {
         return 0.0;
     }
-    let space: f32 =
-        run.glyphs.iter().take_while(|g| run.text[g.start..g.end].chars().all(char::is_whitespace)).map(|g| g.w).sum();
-    match align {
-        HAlign::Left => space,
-        HAlign::Center => space / 2.0,
-        HAlign::Right => 0.0,
+    let space: f32 = run
+        .glyphs
+        .iter()
+        .take_while(|g| g.start < g.end && run.text[g.start..g.end].chars().all(char::is_whitespace))
+        .map(|g| g.w)
+        .sum();
+    if run.rtl {
+        match align {
+            HAlign::Left => 0.0,
+            HAlign::Center => -space / 2.0,
+            HAlign::Right => -space,
+        }
+    } else {
+        match align {
+            HAlign::Left => space,
+            HAlign::Center => space / 2.0,
+            HAlign::Right => 0.0,
+        }
     }
 }
 
@@ -1335,5 +1338,84 @@ mod tests {
                 "{script:?} ({sample}) used {families:?}, expected one of {expected:?}"
             );
         }
+    }
+
+    #[test]
+    fn wrapped_rtl_preserves_paragraph_bidi_direction() {
+        let mut t = TextRenderer::new();
+        let text = "كتاب عنوانه: Hello world!";
+        let width = 260;
+        let starts = t.line_starts(text, STYLE, width);
+        assert_eq!(starts.len(), 2, "expected 2 wrapped rows: {starts:?}");
+
+        let line_h = STYLE.line_height() as i32;
+        let mut wrapped = Canvas::new(width as u32, line_h as u32);
+        t.draw_wrapped(&mut wrapped, text, STYLE, width, 1..2, Rect::new(0, 0, width, line_h));
+
+        let row_text = text[shown_start(text, &starts, 1)..].trim_end();
+        let mut rtl_para = Canvas::new(width as u32, line_h as u32);
+        t.line(&mut rtl_para, &format!("\u{200F}{row_text}"), STYLE, Rect::new(0, 0, width, line_h), HAlign::Left);
+        let mut ltr_para = Canvas::new(width as u32, line_h as u32);
+        t.line(&mut ltr_para, row_text, STYLE, Rect::new(0, 0, width, line_h), HAlign::Left);
+
+        assert_eq!(ink(&wrapped), ink(&rtl_para), "wrapped row lost RTL paragraph direction");
+        assert_ne!(ink(&wrapped), ink(&ltr_para), "wrapped row was re-shaped as LTR");
+    }
+
+    #[test]
+    fn wrapped_space_shifts_rtl_runs_for_all_alignments() {
+        let mut t = TextRenderer::new();
+        let text = "ألف باء تاء ثاء جيم حاء";
+        let width = 200.0;
+        let buffer = t.shape(text, STYLE, Some(width), 2, HAlign::Right);
+        let runs: Vec<_> = buffer.layout_runs().collect();
+        assert_eq!(runs.len(), 2);
+        let last = &runs[1];
+        assert!(last.rtl);
+
+        let left = wrapped_space(last, HAlign::Left);
+        let center = wrapped_space(last, HAlign::Center);
+        let right = wrapped_space(last, HAlign::Right);
+        assert_eq!(left, 0.0);
+        assert!(right < -5.0, "expected negative shift for RTL right alignment, got {right}");
+        assert!((center - right / 2.0).abs() < 1e-3, "center {center} vs half right {right}");
+
+        let line_h = STYLE.line_height() as i32;
+        let rect = Rect::new(0, 0, width as i32, line_h * 2);
+        let mut c = Canvas::new(width as u32, (line_h * 2) as u32);
+        t.draw_lines(&mut c, text, STYLE, rect, HAlign::Right, 2);
+        let gray = ink(&c);
+        let rightmost = |y0: usize, y1: usize| {
+            (0..width as usize).rfind(|&x| (y0..y1).any(|y| gray[y * width as usize + x] < 128)).unwrap()
+        };
+        let r0 = rightmost(0, line_h as usize);
+        let r1 = rightmost(line_h as usize, (line_h * 2) as usize);
+        assert!((r0 as i32 - r1 as i32).abs() <= 2, "line 2 right edge {r1} drifted from line 1 {r0}");
+    }
+
+    #[test]
+    fn single_line_rtl_ellipsizes_on_the_left() {
+        let mut t = TextRenderer::new();
+        let text = "ألف باء تاء ثاء جيم حاء خاء دال";
+        let rect = Rect::new(0, 0, 200, 100);
+        for align in [HAlign::Left, HAlign::Right] {
+            let mut c = Canvas::new(400, 100);
+            t.line(&mut c, text, STYLE, rect, align);
+            let gray = ink(&c);
+            let inked_cols: Vec<usize> = (0..400).filter(|&x| (0..100).any(|y| gray[y * 400 + x] < 128)).collect();
+            assert!(!inked_cols.is_empty());
+            assert!(*inked_cols.last().unwrap() < 200, "RTL line spilled out of rect ({align:?})");
+            assert!(*inked_cols.last().unwrap() > 150, "RTL line should fill most of width ({align:?})");
+        }
+
+        let buffer = t.shape(text, STYLE, Some(rect.w as f32), 1, HAlign::Right);
+        let runs: Vec<_> = buffer.layout_runs().collect();
+        assert_eq!(runs.len(), 1);
+        let run = &runs[0];
+        assert!(run.rtl);
+        let first = run.glyphs.first().unwrap();
+        let last = run.glyphs.last().unwrap();
+        assert_eq!(last.start, last.end, "ellipsis should sit at the visual left (end of RTL glyphs)");
+        assert!(first.x > last.x, "logical start ({}) should sit right of ellipsis ({})", first.x, last.x);
     }
 }
