@@ -201,6 +201,34 @@ fn detected_rtl_language_relayouts_in_full_and_defers_while_trying_text() {
 }
 
 #[test]
+fn an_untagged_books_shaping_follows_its_library_title() {
+    use crate::document::TextShaping;
+    let theme = Theme::for_dpi(150);
+    let (mut r, _commands) = test_reader("shaping-title");
+    let mut book = crate::library::selection_tests::book(1);
+    book.metadata.language.clear();
+    book.metadata.title = "رحلة ابن بطوطة".into();
+    r.annotations(book, &BookState::default());
+    assert_eq!(r.effective_shaping(), TextShaping::Full);
+    // The engine names it in Latin: the shaping opening chose stays.
+    let opened = Reply::Opened {
+        generation: 1,
+        metadata: Metadata { title: "Rihla".into(), ..Metadata::default() },
+        toc: vec![],
+        page_map: Default::default(),
+        pages: 3,
+        current: 0,
+        part: 0,
+        lost: false,
+        pdf: None,
+    };
+    test_cx(&theme, |cx| r.receive(opened, cx));
+    assert_eq!(r.metadata.title, "Rihla");
+    assert_eq!(r.effective_shaping(), TextShaping::Full);
+    remove_store("shaping-title");
+}
+
+#[test]
 fn rtl_direction_precedence_and_live_updates() {
     use crate::library::PageProgression;
     let theme = Theme::for_dpi(150);

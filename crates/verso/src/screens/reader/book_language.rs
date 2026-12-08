@@ -14,6 +14,9 @@ use std::time::Instant;
 pub(super) struct BookLanguage {
     /// The EPUB language tag from the library metadata.
     pub tag: String,
+    /// The library's title, which decides the script of an untagged book
+    /// as on opening and in pre-layout (the engine's title can differ).
+    pub title: String,
     /// The language detected from the book's text, saved or just detected.
     pub detected: Option<DetectedLanguage>,
     /// When to detect the language in the background: with the dictionary
@@ -105,7 +108,7 @@ impl Reader {
     }
     /// The book's effective shaping (`Light` → `Full` for RTL/complex scripts).
     pub(super) fn effective_shaping(&self) -> crate::document::TextShaping {
-        crate::document::effective_shaping(self.settings.text_shaping, &self.book_language(), &self.metadata.title)
+        crate::document::effective_shaping(self.settings.text_shaping, &self.book_language(), &self.language.title)
     }
     /// Relayouts in `Full` once language detection promoted shaping, no
     /// layout is under way and no text settings are being tried. It goes
