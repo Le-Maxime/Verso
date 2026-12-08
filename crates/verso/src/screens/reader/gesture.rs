@@ -392,7 +392,8 @@ impl Reader {
                                 &self.settings.page_layout,
                                 &self.settings.typography,
                             )
-                        };
+                        }
+                        .with_rtl(self.is_rtl());
                         self.overlay = Overlay::Layout(Box::new(view));
                     }
                     Some(MenuEvent::QuickSettings) => {

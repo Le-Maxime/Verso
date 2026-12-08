@@ -112,22 +112,26 @@ impl SelectionState {
         let first = selection.rects.first()?;
         let last = selection.rects.last()?;
         let shown = |line: &Rect| cover.is_none_or(|c| !c.contains(line.center()));
+        let (start_rtl, end_rtl) = endpoint_directions(&selection.text);
+        let (start_x, start_target_x) =
+            if start_rtl { (first.right(), first.right() - 1) } else { (first.x, first.x + 1) };
+        let (end_x, end_target_x) = if end_rtl { (last.x, last.x + 1) } else { (last.right(), last.right() - 1) };
         Some([
             (
                 if selection.start_visible && shown(first) {
-                    Point::new(first.x, first.y - radius)
+                    Point::new(start_x, first.y - radius)
                 } else {
                     Point::new(-10000, -10000)
                 },
-                Point::new(first.x + 1, first.center().y),
+                Point::new(start_target_x, first.center().y),
             ),
             (
                 if selection.end_visible && shown(last) {
-                    Point::new(last.right(), last.bottom() + radius)
+                    Point::new(end_x, last.bottom() + radius)
                 } else {
                     Point::new(-10000, -10000)
                 },
-                Point::new(last.right() - 1, last.center().y),
+                Point::new(end_target_x, last.center().y),
             ),
         ])
     }
@@ -282,6 +286,42 @@ impl SelectionState {
         }
         self.finish(request, worker);
     }
+}
+
+fn is_rtl_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x0590..=0x05FF   // Hebrew
+        | 0x0600..=0x06FF // Arabic
+        | 0x0700..=0x074F // Syriac
+        | 0x0750..=0x077F // Arabic Supplement
+        | 0x0780..=0x07BF // Thaana
+        | 0x07C0..=0x07FF // NKo
+        | 0x0870..=0x089F // Arabic Extended-B
+        | 0x08A0..=0x08FF // Arabic Extended-A
+        | 0xFB1D..=0xFB4F // Hebrew Presentation Forms
+        | 0xFB50..=0xFDFF // Arabic Presentation Forms-A
+        | 0xFE70..=0xFEFF // Arabic Presentation Forms-B
+    )
+}
+
+fn char_dir(c: char) -> Option<bool> {
+    if is_rtl_char(c) || c == '\u{200F}' {
+        Some(true)
+    } else if c.is_alphabetic() || c == '\u{200E}' {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Direction (`true` = RTL) of the selection's start and end endpoints,
+/// checked independently so mixed RTL/LTR selections place each handle on its
+/// logical edge.
+fn endpoint_directions(text: &str) -> (bool, bool) {
+    let start_rtl = text.chars().find_map(char_dir).unwrap_or(false);
+    let end_rtl = text.chars().rev().find_map(char_dir).unwrap_or(false);
+    (start_rtl, end_rtl)
 }
 
 #[cfg(test)]
@@ -492,5 +532,30 @@ mod tests {
             state.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), None);
             assert!(hints.is_empty(), "releasing should stop hinting Fast refresh");
         });
+    }
+
+    #[test]
+    fn handles_place_center_and_target_by_endpoint_direction() {
+        let r = 6;
+        let first = Rect::new(100, 100, 120, 30);
+        let last = Rect::new(80, 140, 140, 30);
+        let ltr_start = (Point::new(first.x, first.y - r), Point::new(first.x + 1, first.center().y));
+        let rtl_start = (Point::new(first.right(), first.y - r), Point::new(first.right() - 1, first.center().y));
+        let ltr_end = (Point::new(last.right(), last.bottom() + r), Point::new(last.right() - 1, last.center().y));
+        let rtl_end = (Point::new(last.x, last.bottom() + r), Point::new(last.x + 1, last.center().y));
+
+        for (text, expected) in [
+            ("hello world", [ltr_start, ltr_end]),
+            ("مرحبا بالعالم", [rtl_start, rtl_end]),
+            ("«مرحبا» 123.", [rtl_start, rtl_end]),
+            ("مرحبا world", [rtl_start, ltr_end]),
+            ("hello عالم", [ltr_start, rtl_end]),
+        ] {
+            let state = SelectionState {
+                selected: Some(Selection { rects: vec![first, last], ..selected(text) }),
+                ..Default::default()
+            };
+            assert_eq!(state.handles(r, None), Some(expected), "{text}");
+        }
     }
 }

@@ -296,3 +296,30 @@ fn rtl_swipes_end_sheet_and_wipe_direction() {
 
     remove_store("rtl-swipes");
 }
+
+#[test]
+fn on_background_redraws_when_rtl_page_turns_changes() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, _) = test_reader("rtl-redraw");
+    r.language.tag = "ar".into();
+    assert!(r.is_rtl());
+    r.store.update_settings(|s| s.rtl_page_turns = false).unwrap();
+
+    let mut redraw = false;
+    let screen = r.screen;
+    r.on_background(&mut EventCx {
+        theme: &theme,
+        screen,
+        now: Instant::now(),
+        toast: &mut None,
+        forced: &mut Vec::new(),
+        needs_redraw: &mut redraw,
+        swipe: &mut None,
+        battery: None,
+        dark: false,
+    });
+    assert!(!r.is_rtl());
+    assert!(redraw, "changing rtl_page_turns in sync_settings must request a redraw");
+
+    remove_store("rtl-redraw");
+}

@@ -123,6 +123,7 @@ impl Reader {
         let before = self.book_language();
         let before_shaping = self.effective_shaping();
         self.language.detected = Some(detected);
+        self.sync_overlay_rtl();
         // The warm-up (or a lookup) already ran with the tag:
         // warm the detected language's word forms instead.
         if self.book_language() != before && self.dictionary_prepare_at.is_none() && self.dictionary.is_some() {

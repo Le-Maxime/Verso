@@ -82,6 +82,7 @@ pub struct ReaderMenu {
     pub progress: Slider,
     prev: IconButton,
     next: IconButton,
+    rtl: bool,
     kind: BookKind,
     narrow: bool,
     nav_pill: Rect,
@@ -101,7 +102,7 @@ pub struct ReaderMenu {
     ignoring: bool,
 }
 impl ReaderMenu {
-    pub fn new(t: &Theme, screen: Rect, title: &str, page: usize, pages: usize, kind: BookKind) -> Self {
+    pub fn new(t: &Theme, screen: Rect, title: &str, page: usize, pages: usize, kind: BookKind, rtl: bool) -> Self {
         let m = t.margin;
         let wide = screen.w > screen.h;
         let top_panel = screen.split_top(t.mm(14.8)).0;
@@ -138,7 +139,7 @@ impl ReaderMenu {
         let buttons_y = screen.bottom() - t.mm(if wide { 3.7 } else { 4.5 }) - t.button_h;
         // The scrubber sits midway between the info line and the buttons.
         let scrub_y = (info.bottom() + buttons_y) / 2 - t.mm(3.0);
-        let mut progress = Slider::new(0.0, pages.saturating_sub(1) as f32, 1.0, page as f32);
+        let mut progress = Slider::new(0.0, pages.saturating_sub(1) as f32, 1.0, page as f32).with_rtl(rtl);
         progress.place(Rect::new(m + t.target, scrub_y, screen.w - 2 * m - 2 * t.target, t.mm(6.0)), t);
         let chevron_y = progress.rect().center().y - t.target / 2;
         let mut prev = IconButton::new(Icon::ChevronLeft);
@@ -174,6 +175,7 @@ impl ReaderMenu {
             progress,
             prev,
             next,
+            rtl,
             kind,
             narrow,
             nav_pill,
@@ -191,6 +193,11 @@ impl ReaderMenu {
             ignoring: false,
         }
     }
+    pub fn set_rtl(&mut self, rtl: bool) {
+        self.rtl = rtl;
+        self.progress.rtl = rtl;
+    }
+
     /// The touch panel can lose a finger in the middle of the swipe, and a
     /// second swipe can land before the menu shows. Either would reach the
     /// controls under it, so touches count only after a moment.
@@ -466,10 +473,10 @@ impl ReaderMenu {
             return Some(MenuEvent::Layout);
         }
         if self.prev.on_gesture(g) {
-            return Some(MenuEvent::Chapter(-1));
+            return Some(MenuEvent::Chapter(if self.rtl { 1 } else { -1 }));
         }
         if self.next.on_gesture(g) {
-            return Some(MenuEvent::Chapter(1));
+            return Some(MenuEvent::Chapter(if self.rtl { -1 } else { 1 }));
         }
         if pages_ready && let Some(SliderEvent::Released(v)) = self.progress.on_gesture(g) {
             return Some(MenuEvent::Page(v as usize));
@@ -536,7 +543,8 @@ fn progress_label(
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::Parts;
-    let m = ReaderMenu::new(t, screen, "A long book title that will not fit the top bar", 10, 100, BookKind::Text);
+    let m =
+        ReaderMenu::new(t, screen, "A long book title that will not fit the top bar", 10, 100, BookKind::Text, false);
     let mut buttons = vec![m.prev.rect(), m.progress.bounds(), m.next.rect()];
     buttons.extend(m.button_rects());
     let top = [m.bookmark.rect(), m.search.as_ref().unwrap().rect(), m.light.rect(), m.battery];
@@ -578,7 +586,7 @@ mod tests {
         for (w, h, dpi, expect_narrow) in screens {
             let t = Theme::for_dpi(dpi);
             let screen = Rect::new(0, 0, w, h);
-            let menu = ReaderMenu::new(&t, screen, "Book", 10, 100, BookKind::Text);
+            let menu = ReaderMenu::new(&t, screen, "Book", 10, 100, BookKind::Text, false);
             assert_eq!(menu.is_narrow(), expect_narrow, "{w}x{h}@{dpi}");
             let buttons = menu.button_rects();
             let [contents, notes, text_r, layout] = buttons[..] else { panic!("four buttons") };
@@ -639,7 +647,7 @@ mod tests {
     fn panel_and_top_bar_geometry_hold_in_both_orientations() {
         let t = Theme::for_dpi(300);
         for (screen, mm) in [(Rect::new(0, 0, 1272, 1696), 36.5), (Rect::new(0, 0, 1696, 1272), 35.0)] {
-            let menu = ReaderMenu::new(&t, screen, "Book", 10, 100, BookKind::Text);
+            let menu = ReaderMenu::new(&t, screen, "Book", 10, 100, BookKind::Text, false);
             let panel = menu.panel();
             assert_eq!(panel.h, t.mm(mm), "{screen:?}");
             assert_eq!(panel.bottom(), screen.bottom());
@@ -668,7 +676,7 @@ mod tests {
     fn top_bar_and_buttons_emit_their_events() {
         let t = Theme::for_dpi(300);
         let screen = Rect::new(0, 0, 1272, 1696);
-        let mut menu = ReaderMenu::new(&t, screen, "Book", 10, 100, BookKind::Text);
+        let mut menu = ReaderMenu::new(&t, screen, "Book", 10, 100, BookKind::Text, false);
         let (light, battery, search) =
             (menu.light_rect().center(), menu.battery_rect().center(), menu.search_rect().unwrap().center());
         assert!(matches!(tap(&mut menu, light), Some(MenuEvent::QuickSettings)));
@@ -705,7 +713,7 @@ mod tests {
         assert!(matches!(tap(&mut menu, Point::new(636, 800)), Some(MenuEvent::Close)));
 
         // A comic has no search and no Contents: Notes takes the first place.
-        let mut comic = ReaderMenu::new(&t, screen, "Comic", 10, 100, BookKind::Comic);
+        let mut comic = ReaderMenu::new(&t, screen, "Comic", 10, 100, BookKind::Comic, false);
         assert!(comic.search_rect().is_none());
         let [notes, page_view, layout] = comic.button_rects()[..] else { panic!("three buttons") };
         assert_eq!(notes.x, contents.x);
@@ -746,5 +754,24 @@ mod tests {
         // While pages are stale, the label is hidden in both modes.
         assert_eq!(progress_label(book, 7, 25, Some(26), true), "");
         assert_eq!(progress_label(screen, 111, 438, Some(26), true), "");
+    }
+
+    #[test]
+    fn rtl_flips_progress_slider_and_chapter_chevrons() {
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1272, 1696);
+        let mut menu = ReaderMenu::new(&t, screen, "كتاب", 10, 100, BookKind::Text, true);
+        assert!(menu.progress.rtl);
+        let tap = |m: &mut ReaderMenu, p: Point| {
+            m.on_gesture(&Gesture::Down(p), true);
+            m.on_gesture(&Gesture::Tap(p), true)
+        };
+        let prev_center = menu.prev.rect().center();
+        let next_center = menu.next.rect().center();
+        assert!(matches!(tap(&mut menu, prev_center), Some(MenuEvent::Chapter(1))));
+        assert!(matches!(tap(&mut menu, next_center), Some(MenuEvent::Chapter(-1))));
+        let slider = menu.progress.rect();
+        let left_quarter = Point::new(slider.x + slider.w / 4, slider.center().y);
+        assert!(matches!(tap(&mut menu, left_quarter), Some(MenuEvent::Page(p)) if p > 50));
     }
 }

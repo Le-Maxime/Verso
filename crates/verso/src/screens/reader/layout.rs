@@ -99,6 +99,8 @@ pub(crate) struct LayoutView {
     /// True when opened from a PDF or comic: hides the Margins section and
     /// sketches fixed-page bar geometry.
     fixed_page: bool,
+    /// True when the open book's reading direction is right-to-left.
+    rtl: bool,
     /// None when embedded.
     top_bar: Option<TopBar>,
     /// The sketch: the top and bottom of the page, `half` tall each, with
@@ -165,6 +167,16 @@ impl LayoutView {
             bar.show_battery = true;
         }
         self
+    }
+
+    /// Sketches the progress line right-to-left for RTL books.
+    pub fn with_rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
+    }
+
+    pub fn set_rtl(&mut self, rtl: bool) {
+        self.rtl = rtl;
     }
 
     /// The editor inside `frame` (already clear of the screen's margins),
@@ -302,6 +314,7 @@ impl LayoutView {
             line_pitch: font_px as f32 * 1.2 * spacing,
             justify: typography.alignment != Alignment::Left,
             fixed_page,
+            rtl: false,
             top_bar,
             sketch,
             half,
@@ -731,7 +744,7 @@ impl LayoutView {
         if let Some(rect) = g.progress_line {
             let rect = self.map(rect);
             let at_bottom = self.layout.progress == ProgressLine::Bottom;
-            bars::progress(cx, rect, at_bottom, self.layout.chapter_marks, data, &style);
+            bars::progress(cx, rect, at_bottom, self.layout.chapter_marks, self.rtl, data, &style);
         }
         for (k, rect) in self.sketch_bars(t.dpi) {
             let bar = if k == 0 { &self.layout.top } else { &self.layout.bottom };

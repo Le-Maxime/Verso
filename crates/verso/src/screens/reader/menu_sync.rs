@@ -28,7 +28,16 @@ impl Reader {
             self.target,
             self.pages,
             self.kind(),
+            self.is_rtl(),
         )));
+    }
+    pub(super) fn sync_overlay_rtl(&mut self) {
+        let rtl = self.is_rtl();
+        match &mut self.overlay {
+            Overlay::Menu(menu) => menu.set_rtl(rtl),
+            Overlay::Layout(view) => view.set_rtl(rtl),
+            _ => {}
+        }
     }
     /// A book of text, a PDF or a comic (a PDF opened from a comic file).
     pub(super) fn kind(&self) -> BookKind {
@@ -206,6 +215,7 @@ impl Reader {
         self.settings.tap_zones = saved.tap_zones;
         self.settings.bookmark_corner = saved.bookmark_corner;
         self.settings.rtl_page_turns = saved.rtl_page_turns;
+        self.sync_overlay_rtl();
         let page_numbers_changed = self.settings.page_numbers() != saved.page_numbers();
         self.settings.page_numbers = saved.page_numbers;
         if page_numbers_changed {
