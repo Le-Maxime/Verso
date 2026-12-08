@@ -29,7 +29,7 @@ use super::Canvas;
 use crate::geom::Rect;
 
 mod scripts;
-pub use scripts::{is_traditional_chinese, script_for_language};
+pub use scripts::{is_rtl_script, is_traditional_chinese, script_for_language};
 pub mod styled;
 
 const INTER_REGULAR: &[u8] = include_bytes!("../../../../assets/fonts/Inter-Regular.ttf");

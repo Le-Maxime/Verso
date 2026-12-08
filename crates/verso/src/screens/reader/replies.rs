@@ -438,7 +438,7 @@ impl Reader {
                 && self.store.has_page_animation()
                 && let Some(dir) = self.turn_direction
             {
-                cx.swipe(dir);
+                cx.swipe(if self.is_rtl() { dir.invert() } else { dir });
             }
             Some(mode)
         } else {

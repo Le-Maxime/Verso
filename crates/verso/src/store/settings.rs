@@ -34,6 +34,9 @@ pub struct Settings {
     /// A tap in the top-right corner of a page toggles its bookmark.
     /// Settings → Reading.
     pub bookmark_corner: bool,
+    /// Flip page-turn taps, swipes and wipe animation for RTL books.
+    /// Settings → Reading → Tap zones.
+    pub rtl_page_turns: bool,
     /// The device's page-turn buttons the other way round; remotes have their
     /// own mapping. Settings → Reading, on devices with buttons.
     pub swap_page_buttons: bool,
@@ -191,6 +194,7 @@ impl Default for Settings {
             page_flash: DEFAULT_PAGE_FLASH,
             tap_zones: TapZones::Standard,
             bookmark_corner: true,
+            rtl_page_turns: true,
             swap_page_buttons: false,
             orientation: Orientation::Portrait,
             auto_rotate: AutoRotate::Off,
@@ -870,17 +874,24 @@ mod tests {
     #[test]
     fn reader_settings_default_and_round_trip() -> Result<()> {
         let mut settings: Settings = serde_json::from_str(r#"{"footer":true}"#)?;
-        assert_eq!((settings.page_flash, settings.tap_zones, settings.bookmark_corner), (0, TapZones::Standard, true));
+        assert_eq!(
+            (settings.page_flash, settings.tap_zones, settings.bookmark_corner, settings.rtl_page_turns),
+            (0, TapZones::Standard, true, true)
+        );
         assert_eq!((settings.home_recent_books, settings.home_reading_stats), (true, true));
         settings.page_flash = 6;
         settings.tap_zones = TapZones::Mirrored;
         settings.bookmark_corner = false;
+        settings.rtl_page_turns = false;
         settings.home_recent_books = false;
         settings.home_reading_stats = false;
         let json = serde_json::to_string(&settings)?;
         assert!(json.contains(r#""tap_zones":"mirrored""#), "{json}");
         let restored: Settings = serde_json::from_str(&json)?;
-        assert_eq!((restored.page_flash, restored.tap_zones, restored.bookmark_corner), (6, TapZones::Mirrored, false));
+        assert_eq!(
+            (restored.page_flash, restored.tap_zones, restored.bookmark_corner, restored.rtl_page_turns),
+            (6, TapZones::Mirrored, false, false)
+        );
         assert_eq!((restored.home_recent_books, restored.home_reading_stats), (false, false));
         // The daily goal starts off, round-trips and stays within 8 hours.
         assert_eq!(restored.daily_reading_goal_mins, 0);

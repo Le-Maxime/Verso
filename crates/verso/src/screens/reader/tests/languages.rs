@@ -167,3 +167,132 @@ fn detected_rtl_language_relayouts_in_full_and_defers_while_trying_text() {
         let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("verso-{name}-{}", std::process::id())));
     }
 }
+
+#[test]
+fn rtl_direction_precedence_and_live_updates() {
+    use crate::library::PageProgression;
+    let theme = Theme::for_dpi(150);
+    let (mut r, _) = test_reader("rtl-precedence");
+
+    // Explicit LTR metadata overrides an RTL language.
+    r.language.tag = "ar".into();
+    r.page_progression = Some(PageProgression::Ltr);
+    assert!(!r.is_rtl());
+
+    // Explicit RTL metadata applies even with an LTR language.
+    r.language.tag = "en".into();
+    r.page_progression = Some(PageProgression::Rtl);
+    assert!(r.is_rtl());
+
+    // Absent metadata falls back to resolved book language.
+    r.page_progression = None;
+    for (tag, expected) in [("ar", true), ("he", true), ("fa", true), ("en", false), ("", false)] {
+        r.language.tag = tag.into();
+        assert_eq!(r.is_rtl(), expected, "{tag}");
+    }
+
+    // Disabling rtl_page_turns via sync_settings turns it off live.
+    r.language.tag = "ar".into();
+    assert!(r.is_rtl());
+    let mut saved = r.settings.clone();
+    saved.rtl_page_turns = false;
+    r.sync_settings(&saved);
+    assert!(!r.is_rtl());
+    saved.rtl_page_turns = true;
+    r.sync_settings(&saved);
+    assert!(r.is_rtl());
+
+    // Live update from background language detection on an untagged Arabic EPUB.
+    let dir = tempfile::tempdir().unwrap();
+    let arabic = "في قديم الزمان كانت هناك مدينة كبيرة يزورها المسافرون من كل مكان لقراءة الكتب والمخطوطات القديمة. ";
+    let epub_path = dir.path().join("arabic-live.epub");
+    crate::library::epub::tests::fixture(
+        &epub_path,
+        r#"<package><metadata/><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>"#,
+        &[("OPS/a.xhtml", format!("<html><body><p>{}</p></body></html>", arabic.repeat(4)).as_bytes())],
+    )
+    .unwrap();
+    r.language.tag.clear();
+    r.layout = LayoutState::Idle { trying: false };
+    r.book_path = Some(epub_path);
+    assert!(!r.is_rtl());
+    r.start_language_detection();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while r.language.running() {
+        assert!(Instant::now() < deadline, "detection didn't finish");
+        std::thread::sleep(Duration::from_millis(2));
+        test_cx(&theme, |cx| r.on_background(cx));
+    }
+    assert!(r.is_rtl());
+
+    remove_store("rtl-precedence");
+}
+
+#[test]
+fn rtl_swipes_end_sheet_and_wipe_direction() {
+    use crate::geom::Point;
+    use crate::library::PageProgression;
+    use crate::platform::TurnDirection;
+    use crate::ui::gesture::{Direction, Gesture};
+
+    let theme = Theme::for_dpi(150);
+    let (mut r, _) = test_reader("rtl-swipes");
+    r.store = r.store.clone().with_page_animation(true);
+    r.settings.page_animation = true;
+    r.page_progression = Some(PageProgression::Rtl);
+    r.pages = 5;
+    r.layout = LayoutState::Idle { trying: false };
+    place(&mut r, 0);
+
+    let send = |r: &mut Reader, g: Gesture| -> Option<TurnDirection> {
+        let mut swipe = None;
+        let mut forced = Vec::new();
+        let screen = r.screen;
+        r.on_gesture(
+            g,
+            &mut EventCx {
+                theme: &theme,
+                screen,
+                now: Instant::now() + Duration::from_secs(1),
+                toast: &mut None,
+                forced: &mut forced,
+                needs_redraw: &mut false,
+                swipe: &mut swipe,
+                battery: None,
+                dark: false,
+            },
+        );
+        swipe
+    };
+
+    // Right swipe advances and wipes in the opposite direction.
+    r.cache.insert(test_page(1, 1), (0, 0));
+    let swipe =
+        send(&mut r, Gesture::Swipe { dir: Direction::Right, from: Point::new(100, 400), to: Point::new(500, 400) });
+    assert_eq!(r.target, 1);
+    assert_eq!(swipe, Some(TurnDirection::Back));
+
+    // Left swipe goes back and wipes the other way.
+    r.cache.insert(test_page(1, 0), (1, 0));
+    let swipe =
+        send(&mut r, Gesture::Swipe { dir: Direction::Left, from: Point::new(500, 400), to: Point::new(100, 400) });
+    assert_eq!(r.target, 0);
+    assert_eq!(swipe, Some(TurnDirection::Forward));
+
+    // Left tap advances in RTL Standard tap zones.
+    r.cache.insert(test_page(1, 1), (0, 0));
+    send(&mut r, Gesture::Tap(Point::new(100, 400)));
+    assert_eq!(r.target, 1);
+
+    // End sheet opens past the last page and dismisses on Left swipe, not Right.
+    place(&mut r, 4);
+    send(&mut r, Gesture::Tap(Point::new(100, 400)));
+    assert!(matches!(r.overlay, Overlay::End(_)));
+    send(&mut r, Gesture::Swipe { dir: Direction::Right, from: Point::new(100, 400), to: Point::new(500, 400) });
+    assert!(matches!(r.overlay, Overlay::End(_)), "right swipe does not dismiss RTL end sheet");
+    r.cache.insert(test_page(1, 3), (4, 0));
+    send(&mut r, Gesture::Swipe { dir: Direction::Left, from: Point::new(500, 400), to: Point::new(100, 400) });
+    assert!(matches!(r.overlay, Overlay::None) && r.target == 3, "left swipe closes RTL end sheet and steps back");
+
+    remove_store("rtl-swipes");
+}

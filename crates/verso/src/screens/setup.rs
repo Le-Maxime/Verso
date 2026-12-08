@@ -565,7 +565,7 @@ impl SetupScreen {
         if let Some(PressEvent::Tap) = self.sketch_press.on_gesture(g, self.sketch) {
             let inner = self.sketch.inset(cx.theme.border);
             let zones = TapZones::ALL[self.zones.selected];
-            self.tried = Some(tap_zone(inner, g.pos(), zones, self.corner_px(cx.theme)));
+            self.tried = Some(tap_zone(inner, g.pos(), zones, self.corner_px(cx.theme), false));
             self.sketch_fast = true;
         }
     }

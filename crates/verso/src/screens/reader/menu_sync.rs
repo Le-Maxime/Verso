@@ -205,6 +205,7 @@ impl Reader {
         self.settings_seen = self.store.settings_saves();
         self.settings.tap_zones = saved.tap_zones;
         self.settings.bookmark_corner = saved.bookmark_corner;
+        self.settings.rtl_page_turns = saved.rtl_page_turns;
         let page_numbers_changed = self.settings.page_numbers() != saved.page_numbers();
         self.settings.page_numbers = saved.page_numbers;
         if page_numbers_changed {

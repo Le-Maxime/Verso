@@ -32,6 +32,15 @@ pub mod worker;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Reading direction declared by the book (e.g. EPUB
+/// `<spine page-progression-direction>`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageProgression {
+    Ltr,
+    Rtl,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stamp {
     pub size: u64,
@@ -74,13 +83,17 @@ pub struct Metadata {
     /// The book's length in text characters; 0 when unknown (and in records
     /// older than metadata version 4).
     pub length: u32,
+    /// Reading direction from `<spine page-progression-direction>`; `None` when
+    /// absent or in records older than metadata version 6.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_progression: Option<PageProgression>,
     /// The `read_metadata` version that produced this record. The scan
     /// re-reads older records in the background while they stay shown.
     pub version: u32,
 }
 impl Metadata {
     /// Bumped when `read_metadata` learns a field or changes parsing.
-    pub const VERSION: u32 = 5;
+    pub const VERSION: u32 = 6;
 
     /// `Mistborn · Book 3`, `Mistborn` without a number, `None` without a series.
     pub fn series_label(&self) -> Option<String> {
@@ -550,7 +563,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!((m.title.as_str(), m.authors.as_str()), ("T", "Brandon Sanderson"));
-        assert!(m.creators.is_empty() && m.subjects.is_empty() && m.title_sort.is_empty());
+        assert!(
+            m.creators.is_empty() && m.subjects.is_empty() && m.title_sort.is_empty() && m.page_progression.is_none()
+        );
         assert!(m.version < Metadata::VERSION);
     }
 

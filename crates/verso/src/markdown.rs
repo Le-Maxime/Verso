@@ -416,6 +416,7 @@ fn extract_metadata(book_path: Option<&Path>, input: &str) -> Metadata {
         creators,
         subjects,
         length: text_length(body),
+        page_progression: None,
         version: Metadata::VERSION,
     }
 }

@@ -16,5 +16,6 @@ pub use dither::{dither_picture, dither_row};
 pub use icons::{Icon, IconRenderer};
 pub use text::styled::{SpanStyle, StyledBlock, StyledPagination, StyledParagraph, StyledSpan, StyledWordHit};
 pub use text::{
-    Family, HAlign, TextRenderer, TextStyle, Weight, is_traditional_chinese, script_for_language, shown_start,
+    Family, HAlign, TextRenderer, TextStyle, Weight, is_rtl_script, is_traditional_chinese, script_for_language,
+    shown_start,
 };

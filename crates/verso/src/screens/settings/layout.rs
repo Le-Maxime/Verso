@@ -280,7 +280,7 @@ pub(in crate::screens) fn draw_zones(
     let t = cx.theme;
     // Zones inside the outline, so the shading keeps its rounded corners.
     let inner = page.inset(t.border);
-    let back = zones.back(inner);
+    let back = zones.back(inner, false);
     let menu = TapZones::menu(page);
     let ink = |zone: Zone| if tried == Some(zone) { PAPER } else { INK };
     let page_fill = if tried == Some(Zone::Forward) { INK_FILL } else { PAPER };

@@ -287,6 +287,10 @@ fn summaries_follow_the_settings() {
     draw(&mut list, &t, screen);
     assert_eq!(list.summary(0), "Literata 10 pt · Halves tap zones · KOReader check");
     assert_eq!(PageId::TapZones.summary(&store), "Halves");
+    let rtl_switch = zones.control("rtl_page_turns");
+    tap(&mut zones, &t, screen, rtl_switch);
+    assert!(!store.settings().rtl_page_turns);
+    assert_eq!(PageId::TapZones.summary(&store), "Halves · RTL off");
     assert_eq!(PageId::Text.summary(&store), "Literata · 10 pt");
     // The highlight's colour only where colours show.
     let colour = store.clone().with_color(crate::gfx::ColorMode::Color32);
