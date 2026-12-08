@@ -160,19 +160,19 @@ fn a_pdf_contrast_change_draws_the_page_again_with_full_without_a_layout() {
         (page.part, page.parts, page.position, page.contrast) = (1, 3, pdf::position(2, 1), contrast);
         Arc::new(page)
     };
+    let opened = |generation, view: &PdfView| Reply::Opened {
+        generation,
+        metadata: Default::default(),
+        toc: vec![],
+        page_map: Default::default(),
+        pages: 5,
+        current: 2,
+        part: 1,
+        lost: false,
+        pdf: Some(view.clone()),
+    };
     test_cx(&theme, |cx| {
-        let opened = Reply::Opened {
-            generation: 1,
-            metadata: Default::default(),
-            toc: vec![],
-            page_map: Default::default(),
-            pages: 5,
-            current: 2,
-            part: 1,
-            lost: false,
-            pdf: Some(width.clone()),
-        };
-        r.receive(opened, cx);
+        r.receive(opened(1, &width), cx);
         r.receive(Reply::Page(page(0)), cx);
     });
     let _ = commands.try_iter().count();
@@ -190,6 +190,20 @@ fn a_pdf_contrast_change_draws_the_page_again_with_full_without_a_layout() {
     assert_eq!(r.shown.as_ref().map(|p| p.contrast), Some(2));
     assert_eq!(forced.iter().map(|u| u.mode).collect::<Vec<_>>(), [RefreshMode::Full], "still flashes");
     r.persistence.flush().unwrap();
-    assert_eq!(r.store.book("book").pdf, Some(darker));
+    assert_eq!(r.store.book("book").pdf, Some(darker.clone()));
+    // While a layout is under way, contrast lays out again: that layout's
+    // Opened carries the view it was sent with, which would undo it.
+    let uncropped = PdfView { crop: false, ..darker };
+    r.pdf_changed(uncropped.clone());
+    r.layout.debounce(Instant::now());
+    test_cx(&theme, |cx| {
+        r.on_tick(cx);
+    });
+    assert!(matches!(commands.try_iter().last(), Some(Command::Layout { generation: 2, .. })));
+    let lighter = PdfView { contrast: 1, ..uncropped.clone() };
+    r.pdf_changed(lighter.clone());
+    test_cx(&theme, |cx| r.receive(opened(2, &uncropped), cx));
+    assert_eq!((r.contrast(), r.pdf.as_ref()), (1, Some(&lighter)));
+    assert!(!commands.try_iter().any(|c| matches!(c, Command::Contrast(_))));
     remove_store("pdf-contrast-change");
 }

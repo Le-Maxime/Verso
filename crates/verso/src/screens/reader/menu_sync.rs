@@ -57,14 +57,16 @@ impl Reader {
     /// The Page view sheet changed the PDF's view, crop or contrast: saved,
     /// and the PDF laid out again at the same page, redrawn with `Full`. A
     /// contrast-only change keeps the layout: the page is drawn again, also
-    /// with `Full` (`display`).
+    /// with `Full` (`display`). While a layout is due or under way, it lays
+    /// out again too: that layout's `Opened` would bring back the view it
+    /// was sent with, contrast and all.
     pub(super) fn pdf_changed(&mut self, view: PdfView) {
         let contrast_only =
             self.pdf.as_ref().is_some_and(|old| *old == PdfView { contrast: old.contrast, ..view.clone() });
         self.saved_pdf = Some(view.clone());
         self.persistence.save_pdf_view(view.clone());
         self.pdf = Some(view);
-        if contrast_only {
+        if contrast_only && !self.layout.busy() {
             self.send_contrast();
         } else {
             self.relayout();
