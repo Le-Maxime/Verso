@@ -27,7 +27,8 @@ pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 /// Reads a file about to be rewritten. Unlike `read`, only a missing file
 /// is None: one that can't be read is an error, so a passing I/O failure
 /// never turns a whole history into the default. A file that doesn't parse
-/// is set aside as `<name>.bad` (it's lost either way) and read as missing.
+/// is set aside as `<name>.bad` (it's lost either way) and read as missing;
+/// in a frozen data folder it stays where it is.
 pub(crate) fn read_to_edit<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
@@ -36,6 +37,7 @@ pub(crate) fn read_to_edit<T: serde::de::DeserializeOwned>(path: &Path) -> Resul
     };
     match serde_json::from_slice(&bytes) {
         Ok(value) => Ok(Some(value)),
+        Err(_) if frozen(path) => Ok(None),
         Err(e) => {
             let mut bad = path.as_os_str().to_owned();
             bad.push(".bad");
