@@ -924,7 +924,7 @@ impl TopDrawer {
     pub fn auto_rotate_choice(&self, mode: AutoRotate) -> Option<Rect> {
         let i = AutoRotate::ALL.iter().position(|&m| m == mode)?;
         let (modes, _) = self.rotation.auto.as_ref().filter(|_| self.rotation_open)?;
-        modes.segments().get(i).copied()
+        modes.segments().nth(i)
     }
 
     /// The visible panel.

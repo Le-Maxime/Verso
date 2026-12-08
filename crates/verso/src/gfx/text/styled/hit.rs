@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use cosmic_text::LayoutRun;
-use unicode_segmentation::UnicodeSegmentation;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use super::*;
 
@@ -233,34 +233,44 @@ fn token_at(paragraph: &StyledParagraph, at: usize) -> Option<(Range<usize>, boo
 
 /// The word around byte `at` of `text`: grapheme clusters starting with a
 /// letter or digit, joined by single apostrophes or hyphens between them.
+/// Walks out from `at` cluster by cluster, so a tap in a long paragraph
+/// segments only the word and its neighbours: text cut at a cluster
+/// boundary segments the same on either side as the whole does.
 fn word_at(text: &str, at: usize) -> Option<Range<usize>> {
-    let clusters: Vec<_> = text.grapheme_indices(true).collect();
-    let i = clusters.iter().rposition(|&(start, _)| start <= at)?;
-    if !is_word(clusters[i].1) {
+    let mut at = at.min(text.len().checked_sub(1)?);
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    let mut cursor = GraphemeCursor::new(at, text.len(), true);
+    let start = if cursor.is_boundary(text, 0).ok()? { at } else { cursor.prev_boundary(text, 0).ok()?? };
+    let mut after = text[start..].grapheme_indices(true).map(|(i, c)| (start + i, c));
+    let (_, cluster) = after.next()?;
+    if !is_word(cluster) {
         return None;
     }
-    let word = |j: usize| is_word(clusters[j].1);
-    let joiner = |j: usize| is_joiner(clusters[j].1);
-    let (mut first, mut last) = (i, i);
+    let (mut first, mut end) = (start, start + cluster.len());
+    let mut before = text[..start].grapheme_indices(true).rev();
     loop {
-        if first > 0 && word(first - 1) {
-            first -= 1;
-        } else if first > 1 && joiner(first - 1) && word(first - 2) {
-            first -= 2;
-        } else {
-            break;
+        match before.next() {
+            Some((i, c)) if is_word(c) => first = i,
+            Some((_, c)) if is_joiner(c) => match before.next() {
+                Some((i, w)) if is_word(w) => first = i,
+                _ => break,
+            },
+            _ => break,
         }
     }
     loop {
-        if last + 1 < clusters.len() && word(last + 1) {
-            last += 1;
-        } else if last + 2 < clusters.len() && joiner(last + 1) && word(last + 2) {
-            last += 2;
-        } else {
-            break;
+        match after.next() {
+            Some((i, c)) if is_word(c) => end = i + c.len(),
+            Some((_, c)) if is_joiner(c) => match after.next() {
+                Some((i, w)) if is_word(w) => end = i + w.len(),
+                _ => break,
+            },
+            _ => break,
         }
     }
-    Some(clusters[first].0..clusters[last].0 + clusters[last].1.len())
+    Some(first..end)
 }
 
 #[cfg(test)]

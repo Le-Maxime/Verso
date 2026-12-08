@@ -273,7 +273,7 @@ impl Gallery {
         match self.grid.on_gesture(g) {
             Some(GridEvent::Tapped(i)) => cx.toast(format!("Open {}", BOOKS[i].0), Some(Icon::BookOpen)),
             Some(GridEvent::LongPressed(i)) => {
-                if let Some((_, r)) = self.grid.cells().into_iter().find(|(j, _)| *j == i) {
+                if let Some(r) = self.grid.cell_rect(i) {
                     self.open_menu(r.center(), cx.theme);
                 }
             }

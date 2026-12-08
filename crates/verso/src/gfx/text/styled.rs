@@ -542,6 +542,7 @@ impl TextRenderer {
             // Only the paragraph's own first line has the bullet, not a piece's
             // or a page's that continues it.
             let mut bullet = paragraph.bullet && piece.source_bytes.start == 0 && part.lines.start == 0;
+            let underlined = paragraph.spans.iter().any(|s| s.style.contains(SpanStyle::UNDERLINE));
             for run in buffer.layout_runs().skip(part.lines.start).take(part.lines.len()) {
                 let offset = rect.y as f32 + part.y - *top.get_or_insert(run.line_top);
                 let x = rect.x as f32 + paragraph.indent;
@@ -562,6 +563,9 @@ impl TextRenderer {
                     let phys = glyph.physical((x, offset + run.line_y), 1.0);
                     let gray = (glyph.metadata >> 8) as u8;
                     draw_glyph(&mut self.glyphs, &mut self.fonts, canvas, phys, gray, clip);
+                }
+                if !underlined {
+                    continue;
                 }
                 let underline_y = (offset + run.line_y + paragraph.base.size * 0.08).round() as i32;
                 // Keep even an unusually thick requested hairline in its line.

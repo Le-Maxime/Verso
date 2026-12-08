@@ -56,13 +56,27 @@ impl Grid {
 
     /// The cells on `page`: (item index, rect).
     pub fn cells_for_page(&self, page: usize) -> Vec<(usize, Rect)> {
-        let slots = self.rect.grid(self.cols, self.rows, self.gap_x, self.gap_y);
-        self.paging().range(page).zip(slots).collect()
+        self.page_cells(page).collect()
     }
 
     /// The cells on the current page: (item index, rect).
     pub fn cells(&self) -> Vec<(usize, Rect)> {
         self.cells_for_page(self.page)
+    }
+
+    fn page_cells(&self, page: usize) -> impl Iterator<Item = (usize, Rect)> + '_ {
+        let range = self.paging().range(page);
+        range.clone().map(move |i| (i, self.slot(i - range.start)))
+    }
+
+    fn slot(&self, slot: usize) -> Rect {
+        self.rect.grid_cell(self.cols, self.rows, self.gap_x, self.gap_y, slot)
+    }
+
+    /// Item `i`'s cell, if it is on the current page.
+    pub fn cell_rect(&self, i: usize) -> Option<Rect> {
+        let range = self.paging().range(self.page);
+        range.contains(&i).then(|| self.slot(i - range.start))
     }
 
     /// The uniform base cell size `(width, height)`, ignoring 1 px remainder
@@ -75,7 +89,7 @@ impl Grid {
     }
 
     fn cell_at(&self, p: Point) -> Option<usize> {
-        self.cells().into_iter().find(|(_, r)| r.contains(p)).map(|(i, _)| i)
+        self.page_cells(self.page).find(|(_, r)| r.contains(p)).map(|(i, _)| i)
     }
 
     /// The item a finger is on, if any (draw it pressed).
@@ -88,7 +102,7 @@ impl Grid {
             self.pressed = self.cell_at(p);
         }
         let i = self.pressed?;
-        let area = self.cells().into_iter().find(|(j, _)| *j == i).map(|(_, r)| r).unwrap_or_default();
+        let area = self.cell_rect(i).unwrap_or_default();
         let event = match self.press.on_gesture(g, area) {
             Some(PressEvent::Tap) => Some(GridEvent::Tapped(i)),
             Some(PressEvent::LongPress) => Some(GridEvent::LongPressed(i)),
@@ -103,7 +117,7 @@ impl Grid {
     /// Calls `cell(cx, index, rect, pressed)` for each cell on the page.
     pub fn draw(&self, cx: &mut DrawCx, mut cell: impl FnMut(&mut DrawCx, usize, Rect, bool)) {
         let pressed = self.pressed();
-        for (i, r) in self.cells() {
+        for (i, r) in self.page_cells(self.page) {
             cell(cx, i, r, pressed == Some(i));
         }
     }
@@ -128,5 +142,22 @@ mod tests {
         let empty = Point::new(350, 150);
         g.on_gesture(&Gesture::Down(empty));
         assert_eq!(g.on_gesture(&Gesture::Tap(empty)), None);
+    }
+
+    #[test]
+    fn cell_rect_equals_cells() {
+        // Uneven sizes and gaps, so leftover pixels go to the first cells.
+        let mut g = Grid::new(11, 3, 2);
+        g.place(Rect::new(7, 9, 403, 211), 5, 3);
+        for page in 0..2 {
+            g.page = page;
+            let cells = g.cells();
+            for (i, r) in &cells {
+                assert_eq!(g.cell_rect(*i), Some(*r), "item {i}");
+            }
+            let on_page = |i: &usize| cells.iter().any(|(j, _)| j == i);
+            assert!((0..12).filter(|i| !on_page(i)).all(|i| g.cell_rect(i).is_none()), "page {page}");
+        }
+        assert_eq!(g.cells_for_page(0).iter().map(|(_, r)| *r).collect::<Vec<_>>(), g.rect.grid(3, 2, 5, 3));
     }
 }

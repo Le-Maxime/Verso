@@ -86,7 +86,10 @@ enum Shift {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum KeyAction {
-    Letter(String),
+    /// Types the letter, or its capital while Shift is on.
+    Letter(char),
+    /// Types the character as it is: digits, punctuation, Space.
+    Char(char),
     Input(TextInput),
     Backspace,
     Language,
@@ -103,16 +106,28 @@ enum KeyStyle {
     Primary,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 enum KeyFace {
-    Text(String),
+    Text(&'static str),
+    /// A character key's character (`Key::char`); a letter shows its
+    /// capital while Shift is on.
+    Char,
     Icon(Icon),
+}
+
+/// The capital Shift gives `ch`: only a one-character capital, so ß stays ß
+/// rather than turning into "SS".
+fn shifted(ch: char) -> char {
+    let mut upper = ch.to_uppercase();
+    match (upper.next(), upper.next()) {
+        (Some(capital), None) => capital,
+        _ => ch,
+    }
 }
 
 struct Key {
     face: KeyFace,
     style: KeyStyle,
-    caps_bar: bool,
     rect: Rect,
     hit: Rect,
     press: Press,
@@ -121,14 +136,29 @@ struct Key {
 
 impl Key {
     fn new(face: KeyFace, style: KeyStyle, action: KeyAction, rect: Rect, gap: i32) -> Self {
-        Self { face, style, caps_bar: false, rect, hit: rect.inset(-gap / 2), press: Press::default(), action }
+        Self { face, style, rect, hit: rect.inset(-gap / 2), press: Press::default(), action }
     }
 
-    fn draw(&self, cx: &mut DrawCx) {
+    /// The character a character key shows and types.
+    fn char(&self, shift: Shift) -> Option<char> {
+        match self.action {
+            KeyAction::Letter(ch) if shift != Shift::Off => Some(shifted(ch)),
+            KeyAction::Letter(ch) | KeyAction::Char(ch) => Some(ch),
+            _ => None,
+        }
+    }
+
+    fn draw(&self, cx: &mut DrawCx, shift: Shift) {
         let t = cx.theme;
         let (r, radius, border) = (self.rect, t.radius, t.border as f32);
         let pressed = self.press.is_down();
-        let dark = matches!(self.style, KeyStyle::Active | KeyStyle::Primary);
+        // Shift shows its state; letters show their case at draw time, so
+        // Shift taps don't lay the keys out again.
+        let (style, caps_bar) = match self.action {
+            KeyAction::Shift if shift != Shift::Off => (KeyStyle::Active, shift == Shift::Locked),
+            _ => (self.style, false),
+        };
+        let dark = matches!(style, KeyStyle::Active | KeyStyle::Primary);
         let fg = if pressed {
             cx.hint(r, RefreshMode::Fast);
             if dark {
@@ -139,7 +169,7 @@ impl Key {
                 PAPER
             }
         } else {
-            match self.style {
+            match style {
                 KeyStyle::Letter => {
                     cx.canvas.stroke_rounded_rect(r, radius, border, INK);
                     INK
@@ -159,31 +189,31 @@ impl Key {
                 }
             }
         };
-        match &self.face {
+        let mut buf = [0; 4];
+        let label = match self.face {
             KeyFace::Icon(icon) => {
                 let size = t.pt(10.5) as i32;
-                cx.icon(*icon, r, size, fg);
+                cx.icon(icon, r, size, fg);
+                return;
             }
-            KeyFace::Text(label) => {
-                let style = match self.style {
-                    KeyStyle::Letter => TextStyle::new(t.pt(10.5), Weight::Regular, Family::Sans).gray(fg),
-                    KeyStyle::Function | KeyStyle::Active => {
-                        TextStyle::new(t.pt(9.5), Weight::Regular, Family::Sans).gray(fg)
-                    }
-                    KeyStyle::Primary => t.button.gray(fg),
-                    KeyStyle::Space => t.small.gray(fg),
-                };
-                if self.caps_bar {
-                    let bar_h = t.border + 1;
-                    let text_rect = Rect::new(r.x, r.y - bar_h, r.w, r.h);
-                    cx.line(label, style, text_rect.inset_xy(t.mm(0.8), 0), HAlign::Center);
-                    let bar_w = (style.size * 0.8).round() as i32;
-                    let bar_y = r.center().y + (style.size * 0.52).round() as i32;
-                    cx.canvas.fill_rect(Rect::new(r.center().x - bar_w / 2, bar_y, bar_w, bar_h), fg);
-                } else {
-                    cx.line(label, style, r.inset_xy(t.mm(0.8), 0), HAlign::Center);
-                }
-            }
+            KeyFace::Text(label) => label,
+            KeyFace::Char => self.char(shift).unwrap_or_default().encode_utf8(&mut buf),
+        };
+        let text = match style {
+            KeyStyle::Letter => TextStyle::new(t.pt(10.5), Weight::Regular, Family::Sans).gray(fg),
+            KeyStyle::Function | KeyStyle::Active => TextStyle::new(t.pt(9.5), Weight::Regular, Family::Sans).gray(fg),
+            KeyStyle::Primary => t.button.gray(fg),
+            KeyStyle::Space => t.small.gray(fg),
+        };
+        if caps_bar {
+            let bar_h = t.border + 1;
+            let text_rect = Rect::new(r.x, r.y - bar_h, r.w, r.h);
+            cx.line(label, text, text_rect.inset_xy(t.mm(0.8), 0), HAlign::Center);
+            let bar_w = (text.size * 0.8).round() as i32;
+            let bar_y = r.center().y + (text.size * 0.52).round() as i32;
+            cx.canvas.fill_rect(Rect::new(r.center().x - bar_w / 2, bar_y, bar_w, bar_h), fg);
+        } else {
+            cx.line(label, text, r.inset_xy(t.mm(0.8), 0), HAlign::Center);
         }
     }
 }
@@ -267,7 +297,7 @@ impl Keyboard {
                 w_span,
                 key_h,
                 gap,
-                KeyFace::Text("⌫".into()),
+                KeyFace::Text("⌫"),
                 KeyStyle::Function,
                 KeyAction::Backspace,
             );
@@ -278,7 +308,6 @@ impl Keyboard {
             y += key_h + gap;
             self.add_chars(row2, row2_offset, total_half, y, x0, w_span, key_h, gap, true);
             y += key_h + gap;
-            let shift_style = if self.shift == Shift::Off { KeyStyle::Function } else { KeyStyle::Active };
             self.add_key(
                 0,
                 side_span,
@@ -288,13 +317,10 @@ impl Keyboard {
                 w_span,
                 key_h,
                 gap,
-                KeyFace::Text("⇧".into()),
-                shift_style,
+                KeyFace::Text("⇧"),
+                KeyStyle::Function,
                 KeyAction::Shift,
             );
-            if self.shift == Shift::Locked {
-                self.keys.last_mut().expect("shift key just added").caps_bar = true;
-            }
             self.add_chars(row3, side_span, total_half, y, x0, w_span, key_h, gap, true);
             self.add_key(
                 total_half - side_span,
@@ -305,7 +331,7 @@ impl Keyboard {
                 w_span,
                 key_h,
                 gap,
-                KeyFace::Text("⌫".into()),
+                KeyFace::Text("⌫"),
                 KeyStyle::Function,
                 KeyAction::Backspace,
             );
@@ -318,22 +344,16 @@ impl Keyboard {
         let sym_label = if self.symbols { "ABC" } else { "123" };
         let lang_label = self.layout().name();
         let submit_label = if self.submit.is_empty() { "Search" } else { self.submit };
-        let mut bottom = vec![(0, 3, KeyFace::Text(sym_label.into()), KeyStyle::Function, KeyAction::Symbols)];
+        let mut bottom = vec![(0, 3, KeyFace::Text(sym_label), KeyStyle::Function, KeyAction::Symbols)];
         if self.has_globe() {
             bottom.push((3, 5, KeyFace::Icon(Icon::Globe), KeyStyle::Function, KeyAction::Language));
         }
         let space_start = if self.has_globe() { 5 } else { 3 };
         bottom.extend([
-            (
-                space_start,
-                13,
-                KeyFace::Text(lang_label.into()),
-                KeyStyle::Space,
-                KeyAction::Input(TextInput::Insert(" ".into())),
-            ),
-            (13, 15, KeyFace::Text("←".into()), KeyStyle::Function, KeyAction::Input(TextInput::Left)),
-            (15, 17, KeyFace::Text("→".into()), KeyStyle::Function, KeyAction::Input(TextInput::Right)),
-            (17, 20, KeyFace::Text(submit_label.into()), KeyStyle::Primary, KeyAction::Input(TextInput::Submit)),
+            (space_start, 13, KeyFace::Text(lang_label), KeyStyle::Space, KeyAction::Char(' ')),
+            (13, 15, KeyFace::Text("←"), KeyStyle::Function, KeyAction::Input(TextInput::Left)),
+            (15, 17, KeyFace::Text("→"), KeyStyle::Function, KeyAction::Input(TextInput::Right)),
+            (17, 20, KeyFace::Text(submit_label), KeyStyle::Primary, KeyAction::Input(TextInput::Submit)),
         ]);
         for (u0, u1, face, style, action) in bottom {
             self.add_key(u0, u1, 20, y, x0, w_span, key_h, gap, face, style, action);
@@ -353,31 +373,10 @@ impl Keyboard {
         gap: i32,
         is_letter: bool,
     ) {
-        let upper = is_letter && self.shift != Shift::Off;
         for (i, ch) in chars.chars().enumerate() {
-            // A letter without a one-letter capital stays as it is: Shift
-            // would turn ß into "SS".
-            let capital = ch.to_uppercase().collect::<String>();
-            let label = if upper && capital.chars().count() == 1 { capital } else { ch.to_string() };
-            let action = if is_letter {
-                KeyAction::Letter(label.clone())
-            } else {
-                KeyAction::Input(TextInput::Insert(label.clone()))
-            };
+            let action = if is_letter { KeyAction::Letter(ch) } else { KeyAction::Char(ch) };
             let u0 = u_start + i as i32 * 2;
-            self.add_key(
-                u0,
-                u0 + 2,
-                total_half,
-                y,
-                x0,
-                w_span,
-                key_h,
-                gap,
-                KeyFace::Text(label),
-                KeyStyle::Letter,
-                action,
-            );
+            self.add_key(u0, u0 + 2, total_half, y, x0, w_span, key_h, gap, KeyFace::Char, KeyStyle::Letter, action);
         }
     }
 
@@ -452,10 +451,10 @@ impl Keyboard {
         let mut fired = None;
         for key in &mut self.keys {
             if let Some(ev) = key.press.on_gesture(g, key.hit) {
-                fired = Some((ev, key.action.clone()));
+                fired = Some((ev, key.action.clone(), key.char(self.shift)));
             }
         }
-        let (ev, action) = fired?;
+        let (ev, action, ch) = fired?;
         match action {
             KeyAction::Backspace => match ev {
                 PressEvent::Tap => {
@@ -469,13 +468,12 @@ impl Keyboard {
                 PressEvent::LongPressEnd => None,
             },
             _ if matches!(ev, PressEvent::LongPress) => None,
-            KeyAction::Letter(ch) => {
+            KeyAction::Letter(_) | KeyAction::Char(_) => {
                 self.shift_at = None;
-                if self.shift == Shift::Once {
+                if self.shift == Shift::Once && matches!(action, KeyAction::Letter(_)) {
                     self.shift = Shift::Off;
-                    self.place(self.screen, t);
                 }
-                Some(TextInput::Insert(ch))
+                ch.map(|ch| TextInput::Insert(ch.into()))
             }
             KeyAction::Input(input) => {
                 self.shift_at = None;
@@ -508,7 +506,6 @@ impl Keyboard {
                         self.shift_at = None;
                     }
                 }
-                self.place(self.screen, t);
                 None
             }
             KeyAction::Symbols => {
@@ -528,7 +525,7 @@ impl Keyboard {
         cx.fill(self.rect, PAPER);
         cx.hline(self.rect.y, self.rect.x, self.rect.right(), cx.theme.hairline, LINE);
         for key in &self.keys {
-            key.draw(cx);
+            key.draw(cx, self.shift);
         }
     }
 }
@@ -549,8 +546,17 @@ mod tests {
         k.on_gesture_at(&Gesture::Tap(p), t, now)
     }
 
+    /// The label a key shows now.
+    fn shown(k: &Keyboard, key: &Key) -> Option<String> {
+        match key.face {
+            KeyFace::Text(s) => Some(s.into()),
+            KeyFace::Char => key.char(k.shift).map(String::from),
+            KeyFace::Icon(_) => None,
+        }
+    }
+
     fn tap_label(k: &mut Keyboard, label: &str, t: &Theme, now: Instant) -> Option<TextInput> {
-        let p = key_center(k, |key| matches!(&key.face, KeyFace::Text(s) if s == label));
+        let p = key_center(k, |key| shown(k, key).as_deref() == Some(label));
         tap_at(k, p, t, now)
     }
 
@@ -623,7 +629,6 @@ mod tests {
         tap_label(&mut k, "⇧", &t, t0);
         tap_label(&mut k, "⇧", &t, t0 + Duration::from_millis(200));
         assert_eq!(k.shift, Shift::Locked);
-        assert!(k.keys.iter().any(|key| key.action == KeyAction::Shift && key.caps_bar));
         assert_eq!(tap_label(&mut k, "A", &t, t0 + Duration::from_millis(300)), Some(TextInput::Insert("A".into())));
         assert_eq!(k.shift, Shift::Locked);
         assert_eq!(tap_label(&mut k, "B", &t, t0 + Duration::from_millis(400)), Some(TextInput::Insert("B".into())));
@@ -646,6 +651,25 @@ mod tests {
         assert_eq!(k.shift, Shift::Off);
         assert!(k.symbols);
         assert_eq!(tap_label(&mut k, "⌫", &t, t0 + Duration::from_millis(300)), Some(TextInput::Backspace));
+    }
+
+    #[test]
+    fn shift_gives_one_character_capitals_only() {
+        let t = Theme::for_dpi(300);
+        let t0 = Instant::now();
+        let mut k = Keyboard::new(&[KeyboardLayout::De]);
+        k.place(Rect::new(0, 0, 1272, 1696), &t);
+        tap_label(&mut k, "⇧", &t, t0);
+        let labels = |k: &Keyboard| k.keys.iter().filter_map(|key| shown(k, key)).collect::<Vec<_>>();
+        assert!(labels(&k).contains(&"Ü".to_owned()));
+        // ß has no one-character capital ("SS"), so it stays ß, and still
+        // uses up the one shifted letter.
+        assert_eq!(tap_label(&mut k, "ß", &t, t0), Some(TextInput::Insert("ß".into())));
+        assert_eq!(k.shift, Shift::Off);
+        assert_eq!(tap_label(&mut k, "ü", &t, t0), Some(TextInput::Insert("ü".into())));
+        tap_label(&mut k, "⇧", &t, t0);
+        assert_eq!(tap_label(&mut k, "Ü", &t, t0), Some(TextInput::Insert("Ü".into())));
+        assert!(labels(&k).contains(&"ü".to_owned()), "lowercase again after one letter");
     }
 
     #[test]
@@ -708,10 +732,7 @@ mod tests {
                 for (i, key) in k.keys.iter().enumerate() {
                     assert_eq!(key.rect.h, t.target, "{w}x{h}: 9 mm key height");
                     assert!(key.rect.w >= t.mm(6.5), "{w}x{h} {language:?}: width {} < 6.5 mm", key.rect.w);
-                    assert!(
-                        !matches!(&key.face, KeyFace::Text(s) if s == "Clear" || s == "Hide"),
-                        "Clear and Hide are removed"
-                    );
+                    assert!(!matches!(key.face, KeyFace::Text("Clear" | "Hide")), "Clear and Hide are removed");
                     for other in &k.keys[i + 1..] {
                         assert!(key.rect.intersect(&other.rect).is_none());
                         assert!(key.hit.intersect(&other.hit).is_none());
@@ -719,16 +740,8 @@ mod tests {
                 }
                 if !symbols {
                     for ch in alphabet(language).chars() {
-                        let has = |key: &Key| matches!(&key.face, KeyFace::Text(s) if *s == ch.to_string());
+                        let has = |key: &Key| key.action == KeyAction::Letter(ch);
                         assert!(k.keys.iter().any(has), "{language:?} lacks {ch}");
-                    }
-                    // Shifted, every letter key still types one letter.
-                    k.shift = Shift::Once;
-                    k.place(Rect::new(0, 0, w, h), &t);
-                    for key in &k.keys {
-                        if let KeyAction::Letter(s) = &key.action {
-                            assert_eq!(s.chars().count(), 1, "{language:?}: Shift turns a key into {s:?}");
-                        }
                     }
                 }
             }
@@ -741,7 +754,7 @@ mod tests {
         let mut k = Keyboard::default();
         k.place(Rect::new(0, 0, 1272, 1696), &t);
 
-        let q = key_center(&k, |key| matches!(&key.face, KeyFace::Text(s) if s == "q"));
+        let q = key_center(&k, |key| key.action == KeyAction::Letter('q'));
         let outside = Point::new(500, 100);
 
         // Press a key, then drag outside the keyboard rect: the press clears and is consumed.

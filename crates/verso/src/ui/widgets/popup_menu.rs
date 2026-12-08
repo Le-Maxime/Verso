@@ -158,19 +158,18 @@ impl PopupMenu {
 
     /// Where each item is, for routing taps (and tests).
     pub fn item_rects(&self, theme: &Theme) -> Vec<Rect> {
-        let top = self.rect.y + theme.mm(1.0);
-        let columns = self.columns();
-        let width = (self.rect.w - 2 * theme.border) / columns as i32;
-        (0..self.items.len())
-            .map(|k| {
-                Rect::new(
-                    self.rect.x + theme.border + (k / self.rows) as i32 * width,
-                    top + (k % self.rows) as i32 * self.row_h,
-                    width,
-                    self.row_h,
-                )
-            })
-            .collect()
+        (0..self.items.len()).map(|k| self.item_rect(k, theme)).collect()
+    }
+
+    /// Where item `k` is.
+    fn item_rect(&self, k: usize, theme: &Theme) -> Rect {
+        let width = (self.rect.w - 2 * theme.border) / self.columns() as i32;
+        Rect::new(
+            self.rect.x + theme.border + (k / self.rows) as i32 * width,
+            self.rect.y + theme.mm(1.0) + (k % self.rows) as i32 * self.row_h,
+            width,
+            self.row_h,
+        )
     }
 
     /// The segmented control's rect, if the menu has a choice.
@@ -179,10 +178,9 @@ impl PopupMenu {
     }
 
     pub fn on_gesture(&mut self, g: &Gesture, theme: &Theme) -> Option<MenuEvent> {
-        let rects = self.item_rects(theme);
         if let Gesture::Down(p) = *g {
             self.outside = !self.rect.contains(p);
-            self.pressed = rects.iter().position(|r| r.contains(p));
+            self.pressed = (0..self.items.len()).find(|&k| self.item_rect(k, theme).contains(p));
             if let Some(choice) = &mut self.choice {
                 choice.touched = choice.rect.contains(p);
             }
@@ -202,7 +200,7 @@ impl PopupMenu {
             }
             return None;
         }
-        let event = match self.press.on_gesture(g, rects[i]) {
+        let event = match self.press.on_gesture(g, self.item_rect(i, theme)) {
             Some(PressEvent::Tap | PressEvent::LongPressEnd) => Some(MenuEvent::Chosen(i)),
             _ => None,
         };
@@ -218,7 +216,8 @@ impl PopupMenu {
         cx.canvas.fill_rounded_rect(r.moved(t.mm(1.0), t.mm(1.0)), t.radius_sheet, cx.shadow_gray());
         cx.canvas.fill_rounded_rect(r, t.radius_sheet, PAPER);
         cx.canvas.stroke_rounded_rect(r, t.radius_sheet, t.border as f32, INK);
-        for (k, (item, ir)) in self.items.iter().zip(self.item_rects(t)).enumerate() {
+        for (k, item) in self.items.iter().enumerate() {
+            let ir = self.item_rect(k, t);
             let fg = if !self.enabled[k] {
                 crate::ui::theme::INK3
             } else if self.pressed == Some(k) && self.press.is_down() {

@@ -65,40 +65,46 @@ impl Rect {
     /// `n` equal columns with `gap` between them. Leftover pixels go to the
     /// first columns, so the columns exactly fill the width.
     pub fn columns(&self, n: usize, gap: i32) -> Vec<Rect> {
-        spans(self.x, self.w, n, gap).into_iter().map(|(x, w)| Rect::new(x, self.y, w, self.h)).collect()
+        (0..n).map(|i| self.column(n, gap, i)).collect()
+    }
+
+    /// Column `i` of [`columns`](Self::columns), without the others.
+    pub fn column(&self, n: usize, gap: i32, i: usize) -> Rect {
+        let (x, w) = span(self.x, self.w, n, gap, i);
+        Rect::new(x, self.y, w, self.h)
     }
 
     /// `n` equal rows with `gap` between them.
     pub fn rows(&self, n: usize, gap: i32) -> Vec<Rect> {
-        spans(self.y, self.h, n, gap).into_iter().map(|(y, h)| Rect::new(self.x, y, self.w, h)).collect()
+        (0..n)
+            .map(|i| {
+                let (y, h) = span(self.y, self.h, n, gap, i);
+                Rect::new(self.x, y, self.w, h)
+            })
+            .collect()
     }
 
     /// A `cols` × `rows` grid of cells, row by row.
+    #[cfg(test)]
     pub fn grid(&self, cols: usize, rows: usize, gap_x: i32, gap_y: i32) -> Vec<Rect> {
-        let xs = spans(self.x, self.w, cols, gap_x);
-        spans(self.y, self.h, rows, gap_y)
-            .into_iter()
-            .flat_map(|(y, h)| xs.iter().map(move |&(x, w)| Rect::new(x, y, w, h)))
-            .collect()
+        (0..cols * rows).map(|i| self.grid_cell(cols, rows, gap_x, gap_y, i)).collect()
+    }
+
+    /// Cell `i` of [`grid`](Self::grid), without the others.
+    pub fn grid_cell(&self, cols: usize, rows: usize, gap_x: i32, gap_y: i32, i: usize) -> Rect {
+        let (x, w) = span(self.x, self.w, cols, gap_x, i % cols.max(1));
+        let (y, h) = span(self.y, self.h, rows, gap_y, i / cols.max(1));
+        Rect::new(x, y, w, h)
     }
 }
 
-fn spans(start: i32, len: i32, n: usize, gap: i32) -> Vec<(i32, i32)> {
-    if n == 0 {
-        return Vec::new();
-    }
-    let n_i = n as i32;
-    let free = (len - gap * (n_i - 1)).max(0);
-    let (base, extra) = (free / n_i, free % n_i);
-    let mut pos = start;
-    (0..n_i)
-        .map(|i| {
-            let size = base + i32::from(i < extra);
-            let span = (pos, size);
-            pos += size + gap;
-            span
-        })
-        .collect()
+/// Span `i` of `n` equal spans with `gap` between them, filling `len`
+/// from `start`: (position, size). Leftover pixels go to the first spans.
+fn span(start: i32, len: i32, n: usize, gap: i32, i: usize) -> (i32, i32) {
+    let (n, i) = (n.max(1) as i32, i as i32);
+    let free = (len - gap * (n - 1)).max(0);
+    let (base, extra) = (free / n, free % n);
+    (start + i * (base + gap) + i.min(extra), base + i32::from(i < extra))
 }
 
 /// Splitting a list of `items` into pages of `per_page`.
