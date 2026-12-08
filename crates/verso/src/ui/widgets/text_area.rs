@@ -6,7 +6,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::text_field;
 use crate::geom::Rect;
-use crate::gfx::{HAlign, shown_start};
+use crate::gfx::HAlign;
 use crate::platform::TextInput;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2};
@@ -103,11 +103,7 @@ impl TextArea {
         let rows = self.scroll..starts.len().min(self.scroll + visible);
         cx.text.draw_wrapped(cx.canvas, &self.value, style, width, rows, inner);
         if self.focused {
-            // Measured alone, as the cursor was before rows were drawn from
-            // one layout: the wrapped glyphs' advances include kerning with
-            // the next character, which would move it by a pixel or two.
-            let start = shown_start(&self.value, &starts, line).min(self.cursor);
-            let x = inner.x + cx.text.width(&self.value[start..self.cursor], style).ceil() as i32;
+            let x = inner.x + cx.text.wrapped_caret_x(&self.value, style, width, line, self.cursor).ceil() as i32;
             let y = inner.y + (line - self.scroll) as i32 * line_h;
             cx.fill(Rect::new(x.min(inner.right() - t.hairline), y + line_h / 8, t.hairline, line_h - line_h / 4), INK);
         }
@@ -117,7 +113,7 @@ impl TextArea {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    use crate::gfx::{Canvas, IconRenderer, TextRenderer, shown_start};
     use crate::ui::theme::Theme;
     #[test]
     fn edits_graphemes_respects_the_limit_and_wraps_long_text() {
@@ -203,5 +199,86 @@ mod tests {
             }
         }
         assert!(checked > 50 && a.scroll == 0, "the cursor walked back to the top");
+    }
+
+    fn drawn_caret_pos(a: &mut TextArea, text: &mut TextRenderer, t: &Theme) -> (i32, i32) {
+        let w = (a.rect.right() + 20) as u32;
+        let h = (a.rect.bottom() + 20) as u32;
+        let mut icons = IconRenderer::default();
+        let mut unfocused = Canvas::new(w, h);
+        a.focused = false;
+        a.draw(&mut DrawCx::new(&mut unfocused, text, &mut icons, t, &mut Vec::new()));
+        let mut focused = Canvas::new(w, h);
+        a.focused = true;
+        a.draw(&mut DrawCx::new(&mut focused, text, &mut icons, t, &mut Vec::new()));
+
+        let mut u_gray = vec![0u8; (w * h) as usize];
+        let mut f_gray = vec![0u8; (w * h) as usize];
+        unfocused.copy_gray(unfocused.bounds(), &mut u_gray, w as usize, false);
+        focused.copy_gray(focused.bounds(), &mut f_gray, w as usize, false);
+        for y in 0..h as usize {
+            for x in 0..w as usize {
+                if u_gray[y * w as usize + x] != f_gray[y * w as usize + x] {
+                    return (x as i32, y as i32);
+                }
+            }
+        }
+        panic!("focused TextArea should draw a caret");
+    }
+
+    #[test]
+    fn wrapped_rtl_caret_placement() {
+        let t = Theme::for_dpi(300);
+        let mut text = TextRenderer::new();
+        let line_h = t.body.line_height() as i32;
+
+        let mut a = TextArea::new("Note", 500);
+        a.place(Rect::new(10, 10, 240, line_h * 2 + t.mm(4.0) + 10));
+        let inner = a.rect.inset(t.mm(2.0));
+        let width = inner.w - t.mm(1.0);
+        let value = "ألف باء تاء ثاء جيم حاء خاء دال";
+        a.set_value(value);
+        let starts = text.line_starts(value, t.body, width);
+        assert!(starts.len() >= 3, "expected at least 3 wrapped RTL rows: {starts:?}");
+
+        // End of wrapped RTL text: scrolled to bottom, caret at left edge.
+        let (x_end, y_end) = drawn_caret_pos(&mut a, &mut text, &t);
+        assert!(a.scroll > 0, "cursor at end should scroll wrapped RTL TextArea");
+        assert!(x_end >= inner.x && x_end <= inner.x + 1, "RTL end caret {x_end} vs {}", inner.x);
+        assert!(y_end >= inner.y + line_h, "caret should sit on second visible row: {y_end}");
+
+        // Home: row 0, caret at right edge of row 0.
+        a.edit(&TextInput::Home);
+        let (x_home, y_home) = drawn_caret_pos(&mut a, &mut text, &t);
+        assert_eq!(a.scroll, 0);
+        assert!(x_home > inner.x + 20, "row 0 start should be on right: {x_home}");
+        assert!(y_home < inner.y + line_h, "row 0 caret y: {y_home}");
+
+        // Advancing within row 0 moves caret left on row 0.
+        a.edit(&TextInput::Right);
+        let (x_r1, y_r1) = drawn_caret_pos(&mut a, &mut text, &t);
+        assert!(x_r1 < x_home, "advancing in row 0 should move caret left: {x_home} -> {x_r1}");
+        assert_eq!(y_r1, y_home);
+
+        // Moving to the start of row 1 jumps down one line and back to the right edge.
+        a.cursor = starts[1];
+        let (x_row1, y_row1) = drawn_caret_pos(&mut a, &mut text, &t);
+        assert_eq!(y_row1, y_home + line_h);
+        assert!(x_row1 > inner.x + 20, "row 1 start should sit on right edge: {x_row1}");
+
+        // Mixed RTL/LTR wrapped row: embedded LTR moves caret right.
+        let mut mixed = TextArea::new("Note", 500);
+        mixed.place(Rect::new(10, 10, 260, 300));
+        let m_inner = mixed.rect.inset(t.mm(2.0));
+        let m_val = "كتاب عنوانه: Hello world! نهاية";
+        mixed.set_value(m_val);
+        let (mx_end, _) = drawn_caret_pos(&mut mixed, &mut text, &t);
+        assert!(mx_end >= m_inner.x && mx_end <= m_inner.x + 1, "mixed end caret {mx_end} vs {}", m_inner.x);
+        mixed.cursor = m_val.find("Hello").unwrap();
+        let (mx_h, my_h) = drawn_caret_pos(&mut mixed, &mut text, &t);
+        mixed.cursor += 4; // after "Hell"
+        let (mx_o, my_o) = drawn_caret_pos(&mut mixed, &mut text, &t);
+        assert_eq!(my_h, my_o);
+        assert!(mx_o > mx_h, "advancing in wrapped embedded LTR should move caret right: {mx_h} -> {mx_o}");
     }
 }

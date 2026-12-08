@@ -64,20 +64,25 @@ pub(super) fn library_grid(
 /// `Brandon Sanderson · Mistborn · Book 3`.
 fn byline(book: &Book) -> String {
     let m = &book.metadata;
-    let mut line = m.authors.trim().to_owned();
+    let authors = m.authors.trim();
     let series = m.series.trim();
-    if !series.is_empty() {
-        if !line.is_empty() {
-            line.push_str(" · ");
-        }
-        line.push_str(series);
-        let number = library::series_number(&m.series_index);
-        if !number.is_empty() {
-            line.push_str(" · Book ");
-            line.push_str(&number);
-        }
+    if series.is_empty() {
+        return authors.to_owned();
     }
-    line
+    let mut parts: Vec<String> = Vec::with_capacity(3);
+    if !authors.is_empty() {
+        parts.push(crate::gfx::isolate_bidi(authors).into_owned());
+    }
+    let number = library::series_number(&m.series_index);
+    if !number.is_empty() || !parts.is_empty() {
+        parts.push(crate::gfx::isolate_bidi(series).into_owned());
+    } else {
+        parts.push(series.to_owned());
+    }
+    if !number.is_empty() {
+        parts.push(format!("Book {number}"));
+    }
+    parts.join(" · ")
 }
 
 /// The strip a book row keeps clear at its right for the widest status, so
@@ -262,5 +267,11 @@ mod tests {
         book.metadata.series.clear();
         book.metadata.series_index = "3".into();
         assert_eq!(byline(&book), "");
+        (book.metadata.authors, book.metadata.series, book.metadata.series_index) =
+            ("نجيب محفوظ".into(), "الثلاثية".into(), "1".into());
+        assert_eq!(byline(&book), "\u{2068}نجيب محفوظ\u{2069} · \u{2068}الثلاثية\u{2069} · Book 1");
+        book.metadata.authors.clear();
+        book.metadata.series_index.clear();
+        assert_eq!(byline(&book), "الثلاثية");
     }
 }

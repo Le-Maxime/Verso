@@ -438,7 +438,7 @@ impl Reader {
                 && self.store.has_page_animation()
                 && let Some(dir) = self.turn_direction
             {
-                cx.swipe(dir);
+                cx.swipe(if self.is_rtl() { dir.invert() } else { dir });
             }
             Some(mode)
         } else {
@@ -469,6 +469,7 @@ impl Reader {
         if let Some(step) = queued {
             self.step(step, cx);
         }
+        self.maybe_shaping_relayout();
     }
     /// A preview of tried text settings, in partial layout at the pinned
     /// anchor. It is no place to save or read ahead from: the full layout
@@ -495,6 +496,9 @@ impl Reader {
     /// Sends the layout for the current settings at the anchor; the caller
     /// sets `layout`.
     pub(super) fn send_layout(&mut self, preview: bool) {
+        if !preview {
+            self.language.pending_shaping_relayout = false;
+        }
         self.map_first = self.settings.shows_book_pages() && !self.map_none;
         self.worker.send(Command::Layout {
             generation: self.cache.generation,
@@ -504,6 +508,8 @@ impl Reader {
             pdf: self.pdf.clone(),
             preview,
             book_pages: self.map_first,
+            shaping: Some(self.effective_shaping()),
+            language: Some(self.book_language()),
         });
         // Hit pages belong to a layout: re-run the query for the new one. A
         // search would end a preview with a full layout, so it waits for one.
@@ -515,9 +521,10 @@ impl Reader {
     /// settings were tried, the book is laid out in full at once, silently.
     pub(super) fn close_text(&mut self) {
         self.overlay = Overlay::None;
-        if !self.layout.trying() && self.layout.due().is_none() {
+        if !self.layout.trying() && self.layout.due().is_none() && !self.language.pending_shaping_relayout {
             return;
         }
+        self.language.pending_shaping_relayout = false;
         // Previews of the old generation that land late are dropped.
         self.cache.reset(self.cache.generation + 1);
         self.layout = LayoutState::Finalizing { pending_step: None };

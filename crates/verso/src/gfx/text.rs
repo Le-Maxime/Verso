@@ -13,6 +13,7 @@
 //! capitals match Inter's and widgets keep their geometry. Changing the font
 //! clears the layout, sample and glyph caches.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -29,7 +30,7 @@ use super::Canvas;
 use crate::geom::Rect;
 
 mod scripts;
-pub use scripts::{is_traditional_chinese, script_for_language};
+pub use scripts::{is_rtl_script, is_traditional_chinese, script_for_language};
 pub mod styled;
 
 const INTER_REGULAR: &[u8] = include_bytes!("../../../../assets/fonts/Inter-Regular.ttf");
@@ -600,16 +601,6 @@ impl TextRenderer {
         let line_h = style.line_height() as i32;
         let row_rect = |row: usize| Rect::new(rect.x, rect.y + (row - rows.start) as i32 * line_h, rect.w, line_h);
         let key = self.ensure_layout(text, style, Some(width.max(1) as f32), 0, HAlign::Left);
-        if self.layouts[&key].lines.rtl {
-            // Bidi orders each row as its own paragraph when drawn alone.
-            let starts = self.line_starts(text, style, width);
-            for row in rows.start..rows.end.min(starts.len()) {
-                let end = starts.get(row + 1).copied().unwrap_or(text.len());
-                let start = shown_start(text, &starts, row).min(end);
-                self.line(canvas, text[start..end].trim_end(), style, row_rect(row), HAlign::Left);
-            }
-            return;
-        }
         let offsets = paragraph_offsets(text);
         let cap = style.family.cap_height() * style.size;
         let Self { fonts, glyphs, layouts, .. } = self;
@@ -630,6 +621,64 @@ impl TextRenderer {
                 draw_glyph(glyphs, fonts, canvas, phys, style.gray, rect);
             }
         }
+    }
+
+    /// Visual x-offset from the left edge of `text` (drawn left-aligned in
+    /// `max_width` via `line`) for the logical byte offset `cursor`.
+    pub fn line_caret_x(&mut self, text: &str, cursor: usize, style: TextStyle, max_width: f32) -> f32 {
+        if text.is_empty() {
+            return 0.0;
+        }
+        if !may_reorder(text) {
+            // Pure left-to-right text, as `wrapped_caret_x` measures it.
+            return self.width(&text[..cursor], style);
+        }
+        let key = if !text.contains(['\n', '\r']) {
+            let key = self.ensure_layout(text, style, None, 0, HAlign::Left);
+            let lines = self.layouts[&key].lines;
+            if lines.count == 1 && !lines.rtl && max_width - lines.width >= 0.0 { Some(key) } else { None }
+        } else {
+            None
+        };
+        let key = key.unwrap_or_else(|| {
+            let width = Some(max_width);
+            let unlimited = self.find(text, &Params::new(style, width, 0, HAlign::Left));
+            match unlimited {
+                Some(key) if self.layouts[&key].lines.count <= 1 => key,
+                _ => self.ensure_layout(text, style, width, 1, HAlign::Left),
+            }
+        });
+        let Some(run) = self.layouts[&key].buffer.layout_runs().next() else {
+            return 0.0;
+        };
+        let pos = run.cursor_position(&cosmic_text::Cursor::new(run.line_i, cursor)).unwrap_or(if run.rtl {
+            0.0
+        } else {
+            run.line_w
+        });
+        (pos - wrapped_space(&run, HAlign::Left)).max(0.0)
+    }
+
+    /// Visual x-offset from the left edge of row `row` (of `text` wrapped at
+    /// `width` via `draw_wrapped`) for the logical byte offset `cursor`.
+    pub fn wrapped_caret_x(&mut self, text: &str, style: TextStyle, width: i32, row: usize, cursor: usize) -> f32 {
+        let key = self.ensure_layout(text, style, Some(width.max(1) as f32), 0, HAlign::Left);
+        let offsets = paragraph_offsets(text);
+        let Some((_, start, run)) = wrapped_rows(&self.layouts[&key].buffer, &offsets).find(|(r, _, _)| *r == row)
+        else {
+            return 0.0;
+        };
+        if !run.rtl && !run.glyphs.iter().any(|g| g.level.is_rtl()) {
+            let shown = shown_start_at(text, start, row).min(cursor);
+            return self.width(&text[shown..cursor], style);
+        }
+        let local_cursor = cursor.saturating_sub(offsets[run.line_i]);
+        let pos = run.cursor_position(&cosmic_text::Cursor::new(run.line_i, local_cursor)).unwrap_or(if run.rtl {
+            0.0
+        } else {
+            run.line_w
+        });
+        (pos - wrapped_space(&run, HAlign::Left)).max(0.0)
     }
 
     /// Draws one line of text in `rect`, cut short with "…" if it's too wide,
@@ -940,16 +989,79 @@ fn wrapped_rows<'a>(
     })
 }
 
+/// Where row `row` starting at `start` shows its first character: a wrapped
+/// (not hard-broken) row doesn't show the spaces it broke at.
+fn shown_start_at(text: &str, start: usize, row: usize) -> usize {
+    if row > 0 && !text[..start].ends_with('\n') {
+        start + text[start..].len() - text[start..].trim_start_matches(' ').len()
+    } else {
+        start
+    }
+}
+
+/// Whether `c` has a strong right-to-left bidi class (R or AL): Hebrew and
+/// Arabic letters and the other right-to-left scripts, but not the weak
+/// characters used inside them (Arabic-Indic digits, Arabic commas and
+/// separators, combining marks), which take the direction around them.
+pub fn is_rtl_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x05BE | 0x05C0 | 0x05C3 | 0x05C6 | 0x05D0..=0x05FF // Hebrew
+        | 0x0608 | 0x060B | 0x060D | 0x061B..=0x064A // Arabic
+        | 0x066D..=0x066F | 0x0671..=0x06D5 | 0x06E5..=0x06E6 | 0x06EE..=0x06EF
+        | 0x06FA..=0x0710 | 0x0712..=0x072F // Arabic and Syriac
+        | 0x074D..=0x07A5 | 0x07B1 // Arabic Supplement, Thaana
+        | 0x07C0..=0x07EA | 0x07F4..=0x07F5 | 0x07FA | 0x07FE..=0x0815 // NKo, Samaritan
+        | 0x081A | 0x0824 | 0x0828 | 0x0830..=0x083E
+        | 0x0840..=0x0858 | 0x085E // Mandaic
+        | 0x0860..=0x086A // Syriac Supplement
+        | 0x0870..=0x088E | 0x08A0..=0x08C9 // Arabic Extended-B and -A
+        | 0xFB1D | 0xFB1F..=0xFB28 | 0xFB2A..=0xFD3D // Hebrew and Arabic Presentation Forms-A
+        | 0xFD40..=0xFDCE | 0xFDF0..=0xFDFC
+        | 0xFE70..=0xFEFC // Arabic Presentation Forms-B
+        | 0x10800..=0x10CFF // Right-to-left scripts of the supplementary plane:
+        | 0x10D00..=0x10D23 | 0x10D40..=0x10E5F // Hanifi Rohingya, Garay,
+        | 0x10E80..=0x10EA9 | 0x10EAD | 0x10EB0..=0x10EB1 // Yezidi,
+        | 0x10EC0..=0x10EFB | 0x10F00..=0x10F45 // Arabic Extended-C, Sogdian,
+        | 0x10F51..=0x10FFF // Old Uyghur and others
+        | 0x1E800..=0x1E8CF | 0x1E8D7..=0x1E943 | 0x1E94B..=0x1E95F // Mende Kikakui, Adlam
+        | 0x1EC70..=0x1ED4F | 0x1EE00..=0x1EEEF // Siyaq numbers, Arabic Mathematical Alphabetic Symbols
+    )
+}
+
+/// Whether a paragraph made of `text` is right-to-left: its first strong
+/// character (skipping digits, punctuation and spaces) is.
+pub fn starts_rtl(text: &str) -> bool {
+    for c in text.chars() {
+        if is_rtl_char(c) {
+            return true;
+        }
+        if c.is_alphabetic() {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether the bidi algorithm could lay `text` out other than left to right:
+/// it has strong right-to-left characters or an explicit right-to-left mark.
+fn may_reorder(text: &str) -> bool {
+    text.chars().any(|c| is_rtl_char(c) || matches!(c, '\u{200F}' | '\u{202B}' | '\u{202E}' | '\u{2067}' | '\u{2068}'))
+}
+
+/// Wraps `text` in Unicode First Strong Isolate (`FSI` / `PDI`) when it
+/// contains strong RTL characters, so joined LTR metadata stays in logical
+/// order. Pure-LTR strings are returned borrowed and byte-identical.
+pub fn isolate_bidi(text: &str) -> Cow<'_, str> {
+    if text.chars().any(is_rtl_char) { Cow::Owned(format!("\u{2068}{text}\u{2069}")) } else { Cow::Borrowed(text) }
+}
+
 /// Where row `row` of `starts` (from `line_starts`) shows its first
 /// character: a wrapped (not hard-broken) row doesn't show the spaces it
 /// broke at.
+#[cfg(test)]
 pub fn shown_start(text: &str, starts: &[usize], row: usize) -> usize {
-    let s = starts[row];
-    if row > 0 && !text[..s].ends_with('\n') {
-        s + text[s..].len() - text[s..].trim_start_matches(' ').len()
-    } else {
-        s
-    }
+    shown_start_at(text, starts[row], row)
 }
 
 /// Use the same hard-line splitter as `Buffer::set_text`, so run indices and
@@ -964,20 +1076,33 @@ fn paragraph_offsets(text: &str) -> Vec<usize> {
     offsets
 }
 
-/// How far to shift a wrapped line left so it doesn't start with a space.
+/// How far to shift a wrapped line left so it doesn't start with a space
+/// (or right, for RTL runs whose wrapped space sits on the right).
 /// With a line limit, cosmic-text lays out the last line again for the "…"
 /// and keeps the space it wrapped at.
 fn wrapped_space(run: &cosmic_text::LayoutRun, align: HAlign) -> f32 {
-    let continues = run.glyphs.first().is_some_and(|g| g.start > 0);
+    let continues = !run.glyphs.is_empty() && run.glyphs.iter().all(|g| g.start > 0);
     if !continues {
         return 0.0;
     }
-    let space: f32 =
-        run.glyphs.iter().take_while(|g| run.text[g.start..g.end].chars().all(char::is_whitespace)).map(|g| g.w).sum();
-    match align {
-        HAlign::Left => space,
-        HAlign::Center => space / 2.0,
-        HAlign::Right => 0.0,
+    let space: f32 = run
+        .glyphs
+        .iter()
+        .take_while(|g| g.start < g.end && run.text[g.start..g.end].chars().all(char::is_whitespace))
+        .map(|g| g.w)
+        .sum();
+    if run.rtl {
+        match align {
+            HAlign::Left => 0.0,
+            HAlign::Center => -space / 2.0,
+            HAlign::Right => -space,
+        }
+    } else {
+        match align {
+            HAlign::Left => space,
+            HAlign::Center => space / 2.0,
+            HAlign::Right => 0.0,
+        }
     }
 }
 
@@ -1335,5 +1460,174 @@ mod tests {
                 "{script:?} ({sample}) used {families:?}, expected one of {expected:?}"
             );
         }
+    }
+
+    #[test]
+    fn wrapped_rtl_preserves_paragraph_bidi_direction() {
+        let mut t = TextRenderer::new();
+        let text = "كتاب عنوانه: Hello world!";
+        let width = 260;
+        let starts = t.line_starts(text, STYLE, width);
+        assert_eq!(starts.len(), 2, "expected 2 wrapped rows: {starts:?}");
+
+        let line_h = STYLE.line_height() as i32;
+        let mut wrapped = Canvas::new(width as u32, line_h as u32);
+        t.draw_wrapped(&mut wrapped, text, STYLE, width, 1..2, Rect::new(0, 0, width, line_h));
+
+        let row_text = text[shown_start(text, &starts, 1)..].trim_end();
+        let mut rtl_para = Canvas::new(width as u32, line_h as u32);
+        t.line(&mut rtl_para, &format!("\u{200F}{row_text}"), STYLE, Rect::new(0, 0, width, line_h), HAlign::Left);
+        let mut ltr_para = Canvas::new(width as u32, line_h as u32);
+        t.line(&mut ltr_para, row_text, STYLE, Rect::new(0, 0, width, line_h), HAlign::Left);
+
+        assert_eq!(ink(&wrapped), ink(&rtl_para), "wrapped row lost RTL paragraph direction");
+        assert_ne!(ink(&wrapped), ink(&ltr_para), "wrapped row was re-shaped as LTR");
+    }
+
+    #[test]
+    fn wrapped_space_shifts_rtl_runs_for_all_alignments() {
+        let mut t = TextRenderer::new();
+        let text = "ألف باء تاء ثاء جيم حاء";
+        let width = 200.0;
+        let buffer = t.shape(text, STYLE, Some(width), 2, HAlign::Right);
+        let runs: Vec<_> = buffer.layout_runs().collect();
+        assert_eq!(runs.len(), 2);
+        let last = &runs[1];
+        assert!(last.rtl);
+
+        let left = wrapped_space(last, HAlign::Left);
+        let center = wrapped_space(last, HAlign::Center);
+        let right = wrapped_space(last, HAlign::Right);
+        assert_eq!(left, 0.0);
+        assert!(right < -5.0, "expected negative shift for RTL right alignment, got {right}");
+        assert!((center - right / 2.0).abs() < 1e-3, "center {center} vs half right {right}");
+
+        let line_h = STYLE.line_height() as i32;
+        let rect = Rect::new(0, 0, width as i32, line_h * 2);
+        let mut c = Canvas::new(width as u32, (line_h * 2) as u32);
+        t.draw_lines(&mut c, text, STYLE, rect, HAlign::Right, 2);
+        let gray = ink(&c);
+        let rightmost = |y0: usize, y1: usize| {
+            (0..width as usize).rfind(|&x| (y0..y1).any(|y| gray[y * width as usize + x] < 128)).unwrap()
+        };
+        let r0 = rightmost(0, line_h as usize);
+        let r1 = rightmost(line_h as usize, (line_h * 2) as usize);
+        assert!((r0 as i32 - r1 as i32).abs() <= 2, "line 2 right edge {r1} drifted from line 1 {r0}");
+    }
+
+    #[test]
+    fn single_line_rtl_ellipsizes_on_the_left() {
+        let mut t = TextRenderer::new();
+        let text = "ألف باء تاء ثاء جيم حاء خاء دال";
+        let rect = Rect::new(0, 0, 200, 100);
+        for align in [HAlign::Left, HAlign::Right] {
+            let mut c = Canvas::new(400, 100);
+            t.line(&mut c, text, STYLE, rect, align);
+            let gray = ink(&c);
+            let inked_cols: Vec<usize> = (0..400).filter(|&x| (0..100).any(|y| gray[y * 400 + x] < 128)).collect();
+            assert!(!inked_cols.is_empty());
+            assert!(*inked_cols.last().unwrap() < 200, "RTL line spilled out of rect ({align:?})");
+            assert!(*inked_cols.last().unwrap() > 150, "RTL line should fill most of width ({align:?})");
+
+            // The "…" is on the left of what is drawn: the first few columns hold
+            // only its dots, within the rows a lone "…" inks.
+            let mut lone = Canvas::new(40, 100);
+            t.line(&mut lone, "…", STYLE, Rect::new(0, 0, 40, 100), HAlign::Left);
+            let lone_gray = ink(&lone);
+            let lone_rows: Vec<usize> = (0..100).filter(|&y| (0..40).any(|x| lone_gray[y * 40 + x] < 128)).collect();
+            let lone_cols: Vec<usize> = (0..40).filter(|&x| (0..100).any(|y| lone_gray[y * 40 + x] < 128)).collect();
+            let (top, bottom) = (*lone_rows.first().unwrap(), *lone_rows.last().unwrap());
+            let dots_w = lone_cols.last().unwrap() - lone_cols.first().unwrap() + 1;
+            let left = inked_cols[0];
+            for y in (0..100).filter(|y| !(top..=bottom).contains(y)) {
+                assert!(
+                    (left..left + dots_w).all(|x| gray[y * 400 + x] >= 128),
+                    "the left end of the line should be the ellipsis alone ({align:?}, row {y})"
+                );
+            }
+        }
+
+        let buffer = t.shape(text, STYLE, Some(rect.w as f32), 1, HAlign::Right);
+        let runs: Vec<_> = buffer.layout_runs().collect();
+        assert_eq!(runs.len(), 1);
+        let run = &runs[0];
+        assert!(run.rtl);
+        let first = run.glyphs.first().unwrap();
+        let last = run.glyphs.last().unwrap();
+        assert_eq!(last.start, last.end, "ellipsis should sit at the visual left (end of RTL glyphs)");
+        assert!(first.x > last.x, "logical start ({}) should sit right of ellipsis ({})", first.x, last.x);
+    }
+
+    #[test]
+    fn strong_rtl_characters_cover_the_right_to_left_blocks_but_not_weak_ones() {
+        for c in [
+            'א',
+            'ب',
+            'ܐ',
+            'ޅ',
+            'ߊ',
+            'ࠀ',
+            'ࡀ',
+            'ࡠ',
+            'ࢠ',
+            'ﭐ',
+            'ﻻ',
+            '\u{10800}',
+            '\u{10D00}',
+            '\u{10EC4}',
+            '\u{1E800}',
+            '\u{1E900}',
+            '\u{1EE00}',
+        ] {
+            assert!(is_rtl_char(c), "{c:?} is strong right-to-left");
+        }
+        for c in [
+            'a',
+            '1',
+            ' ',
+            '·',
+            '٠',
+            '٣',
+            '۰',
+            '۹',
+            '،',
+            '٫',
+            '٬',
+            '٪',
+            '\u{05B0}',
+            '\u{064B}',
+            '\u{10D30}',
+            '\u{1EEF0}',
+        ] {
+            assert!(!is_rtl_char(c), "{c:?} is not strong right-to-left");
+        }
+        assert!(starts_rtl("12 ألف Hello") && !starts_rtl("12 Hello ألف") && !starts_rtl("٣٤ · 5"));
+    }
+
+    #[test]
+    fn isolate_bidi_wraps_only_rtl_segments() {
+        assert!(matches!(isolate_bidi("Mistborn · Book 3"), Cow::Borrowed("Mistborn · Book 3")));
+        assert!(matches!(isolate_bidi("1234 — 56%"), Cow::Borrowed("1234 — 56%")));
+        assert_eq!(isolate_bidi("نجيب محفوظ"), "\u{2068}نجيب محفوظ\u{2069}");
+        assert_eq!(isolate_bidi("ספר שלום"), "\u{2068}ספר שלום\u{2069}");
+        assert_eq!(isolate_bidi("كتاب Alpha"), "\u{2068}كتاب Alpha\u{2069}");
+
+        let mut t = TextRenderer::new();
+        let joined = format!("{} · {} · Book 1", isolate_bidi("نجيب محفوظ"), isolate_bidi("الثلاثية"));
+        let buffer = t.shape(&joined, STYLE, None, 1, HAlign::Left);
+        let run = buffer.layout_runs().next().unwrap();
+        assert!(!run.rtl, "isolated RTL segments should keep outer LTR paragraph direction");
+        let first_sep = joined.find(" · ").unwrap();
+        let second_sep = joined.rfind(" · ").unwrap();
+        let first_x = run.glyphs.iter().filter(|g| g.end <= first_sep).map(|g| g.x).fold(f32::NEG_INFINITY, f32::max);
+        let second_x = run
+            .glyphs
+            .iter()
+            .filter(|g| g.start > first_sep && g.end <= second_sep)
+            .map(|g| g.x)
+            .fold(f32::INFINITY, f32::min);
+        let third_x = run.glyphs.iter().filter(|g| g.start > second_sep).map(|g| g.x).fold(f32::INFINITY, f32::min);
+        assert!(first_x < second_x, "first segment ({first_x}) should sit left of second ({second_x})");
+        assert!(second_x < third_x, "second segment ({second_x}) should sit left of Book 1 ({third_x})");
     }
 }

@@ -176,6 +176,11 @@ pub fn script_for_language(tag: &str) -> Option<Script> {
     Some(script)
 }
 
+/// Whether `script` is written right-to-left.
+pub fn is_rtl_script(script: Script) -> bool {
+    matches!(script, Script::Arabic | Script::Hebrew | Script::Syriac | Script::Thaana)
+}
+
 /// Folders searched for on-demand interface script fonts.
 pub fn default_dirs() -> Vec<PathBuf> {
     if let Some(dirs) = std::env::var_os("VERSO_FONT_DIRS") {

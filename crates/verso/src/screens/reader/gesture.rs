@@ -117,7 +117,7 @@ impl Reader {
         if let Gesture::Tap(p) = g
             && matches!(self.overlay, Overlay::None)
             && self.selection.selected.is_none()
-            && reader::tap_zone(self.screen, p, self.settings.tap_zones, self.bookmark_corner(cx.theme))
+            && reader::tap_zone(self.screen, p, self.settings.tap_zones, self.bookmark_corner(cx.theme), self.is_rtl())
                 == Zone::Bookmark
         {
             if self.pending_turn {
@@ -202,6 +202,7 @@ impl Reader {
             self.selection_released(cx);
             return Action::None;
         }
+        let rtl = self.is_rtl();
         match &mut self.overlay {
             Overlay::Lookup(lookup) => {
                 if let Some(event) = lookup.on_gesture(&g, cx) {
@@ -391,7 +392,8 @@ impl Reader {
                                 &self.settings.page_layout,
                                 &self.settings.typography,
                             )
-                        };
+                        }
+                        .with_rtl(self.is_rtl());
                         self.overlay = Overlay::Layout(Box::new(view));
                     }
                     Some(MenuEvent::QuickSettings) => {
@@ -548,7 +550,10 @@ impl Reader {
             }
             Overlay::End(sheet) => {
                 // A backward page turn closes it and turns back.
-                if let Gesture::Swipe { dir: Direction::Right, .. } = g {
+                let back_dir = if rtl { Direction::Left } else { Direction::Right };
+                if let Gesture::Swipe { dir, .. } = g
+                    && dir == back_dir
+                {
                     self.overlay = Overlay::None;
                     cx.redraw();
                     self.step(-1, cx);
@@ -599,8 +604,13 @@ impl Reader {
             Overlay::None => {
                 let step = match g {
                     Gesture::Tap(p) => {
-                        match reader::tap_zone(self.screen, p, self.settings.tap_zones, self.bookmark_corner(cx.theme))
-                        {
+                        match reader::tap_zone(
+                            self.screen,
+                            p,
+                            self.settings.tap_zones,
+                            self.bookmark_corner(cx.theme),
+                            rtl,
+                        ) {
                             // Taken before links and highlights, above.
                             Zone::Bookmark => return Action::None,
                             Zone::Menu => {
@@ -615,8 +625,20 @@ impl Reader {
                             Zone::Forward => 1,
                         }
                     }
-                    Gesture::Swipe { dir: Direction::Left, .. } => 1,
-                    Gesture::Swipe { dir: Direction::Right, .. } => -1,
+                    Gesture::Swipe { dir: Direction::Left, .. } => {
+                        if rtl {
+                            -1
+                        } else {
+                            1
+                        }
+                    }
+                    Gesture::Swipe { dir: Direction::Right, .. } => {
+                        if rtl {
+                            1
+                        } else {
+                            -1
+                        }
+                    }
                     // The top edge belongs to the Top Drawer (`App`).
                     Gesture::Swipe { dir: Direction::Up, from, .. }
                         if self.screen.contains(from) && from.y >= self.screen.bottom() - self.screen.h / 10 =>

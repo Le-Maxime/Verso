@@ -116,7 +116,7 @@ impl Reader {
     }
     pub(super) fn pill_label(&self) -> String {
         let Some(pill) = &self.sync.pill else { return String::new() };
-        format!("{}: p. {} · Go there", offer::device_name(&pill.remote), pill.page + 1)
+        format!("{}: p. {} · Go there", crate::gfx::isolate_bidi(offer::device_name(&pill.remote)), pill.page + 1)
     }
     /// Draws the pill above `bottom`, and remembers the page under it.
     pub(super) fn draw_pill(&mut self, cx: &mut DrawCx, bottom: i32) {

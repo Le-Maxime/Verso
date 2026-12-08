@@ -37,6 +37,8 @@ pub struct Slider {
     pub value: f32,
     /// Draw a tick at every step.
     pub ticks: bool,
+    /// Fill from the right edge and map values right-to-left.
+    pub rtl: bool,
     rect: Rect,
     hit: Rect,
     knob_r: i32,
@@ -45,11 +47,27 @@ pub struct Slider {
 
 impl Slider {
     pub fn new(min: f32, max: f32, step: f32, value: f32) -> Self {
-        Self { min, max, step, value, ticks: false, rect: Rect::default(), hit: Rect::default(), knob_r: 0, drag: None }
+        Self {
+            min,
+            max,
+            step,
+            value,
+            ticks: false,
+            rtl: false,
+            rect: Rect::default(),
+            hit: Rect::default(),
+            knob_r: 0,
+            drag: None,
+        }
     }
 
     pub fn with_ticks(mut self) -> Self {
         self.ticks = true;
+        self
+    }
+
+    pub fn with_rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
         self
     }
 
@@ -81,6 +99,7 @@ impl Slider {
     fn value_at(&self, x: i32) -> f32 {
         let (x0, x1) = self.track();
         let frac = ((x - x0) as f32 / (x1 - x0).max(1) as f32).clamp(0.0, 1.0);
+        let frac = if self.rtl { 1.0 - frac } else { frac };
         let raw = self.min + frac * (self.max - self.min);
         if self.step > 0.0 {
             (self.min + ((raw - self.min) / self.step).round() * self.step).clamp(self.min, self.max)
@@ -144,11 +163,13 @@ impl Slider {
             let track_h = t.hairline + 2;
             cx.canvas.fill_rounded_rect(Rect::new(x0, cy - track_h / 2, x1 - x0, track_h), 2.0, LINE);
         }
-        let kx = x0 + ((x1 - x0) as f32 * self.frac()).round() as i32;
+        let visual_frac = if self.rtl { 1.0 - self.frac() } else { self.frac() };
+        let kx = x0 + ((x1 - x0) as f32 * visual_frac).round() as i32;
         let filled_h = t.mm(1.0);
-        if kx > x0 {
+        let (fill_x, fill_w) = if self.rtl { (kx, x1 - kx) } else { (x0, kx - x0) };
+        if fill_w > 0 {
             cx.canvas.fill_rounded_rect(
-                Rect::new(x0, cy - filled_h / 2, kx - x0, filled_h),
+                Rect::new(fill_x, cy - filled_h / 2, fill_w, filled_h),
                 filled_h as f32 / 2.0,
                 INK,
             );
@@ -156,7 +177,7 @@ impl Slider {
         if self.ticks && self.step > 0.0 {
             let n = ((self.max - self.min) / self.step).round() as i32;
             for i in 1..n {
-                let tx = x0 + (x1 - x0) * i / n;
+                let tx = if self.rtl { x1 - (x1 - x0) * i / n } else { x0 + (x1 - x0) * i / n };
                 let (w, gray) = if dragging { (t.hairline.max(1), INK) } else { (3, INK3) };
                 cx.fill(Rect::new(tx - w / 2, cy + t.mm(1.6), w, t.mm(1.0)), gray);
             }
@@ -255,5 +276,24 @@ mod tests {
         assert_eq!(s.on_gesture(&Gesture::Down(Point::new(600, 400))), None);
         assert_eq!(s.on_gesture(&Gesture::Tap(Point::new(600, 400))), None);
         assert_eq!(s.value, 8.0);
+    }
+
+    #[test]
+    fn rtl_maps_values_and_draws_fill_from_right() {
+        let theme = Theme::for_dpi(300);
+        let mut s = Slider::new(0.0, 24.0, 1.0, 6.0).with_rtl(true);
+        // Track runs from x = 126 to 1074 (948 px).
+        s.place(Rect::new(100, 100, 1000, 60), &theme);
+        // Right end is min (0), left end is max (24), 3/4 from left is 6.
+        assert_eq!(s.on_gesture(&Gesture::Down(Point::new(1074, 130))), Some(SliderEvent::Moved(0.0)));
+        assert_eq!(s.on_gesture(&Gesture::Move(Point::new(126, 130))), Some(SliderEvent::Moved(24.0)));
+        assert_eq!(s.on_gesture(&Gesture::Tap(Point::new(837, 130))), Some(SliderEvent::Released(6.0)));
+        let (mut canvas, mut text, mut icons) =
+            (crate::gfx::Canvas::new(1200, 300), crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default());
+        s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut vec![]));
+        let at = |x: usize| canvas.gray_data()[130 * 1200 + x];
+        // Value 6/24 fills the right quarter (x = 837..1074), leaving the left unfilled.
+        assert_eq!(at(950), INK);
+        assert_eq!(at(400), LINE);
     }
 }

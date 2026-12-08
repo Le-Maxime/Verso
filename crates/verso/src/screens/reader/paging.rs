@@ -322,7 +322,7 @@ impl Reader {
         let mut label = format!("Back to p. {page}");
         if let Some(i) = reader::chapter(&self.toc, origin.page) {
             label.push_str(" · ");
-            label.push_str(&self.toc[i].title);
+            label.push_str(&crate::gfx::isolate_bidi(&self.toc[i].title));
         }
         label
     }

@@ -307,6 +307,16 @@ pub fn read_metadata(path: &Path) -> Result<Metadata> {
         }
     }
     result.length = spine_length(&mut zip, &package_path, &package, LENGTH_LIMIT);
+    if let Some(spine) = package.find("spine") {
+        let dir = spine.attr("page-progression-direction").trim();
+        result.page_progression = if dir.eq_ignore_ascii_case("rtl") {
+            Some(super::PageProgression::Rtl)
+        } else if dir.eq_ignore_ascii_case("ltr") {
+            Some(super::PageProgression::Ltr)
+        } else {
+            None
+        };
+    }
     Ok(result)
 }
 
@@ -933,6 +943,24 @@ pub(crate) mod tests {
         // A package without metadata has been read, not left unknown.
         fixture(&path, "<package/>", &[])?;
         assert_eq!(read(&path)?.synopsis, Some(false));
+        std::fs::remove_file(path)?;
+        Ok(())
+    }
+    #[test]
+    fn spine_page_progression_direction() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("verso-page-prog-{}.epub", std::process::id()));
+        for (spine, expected) in [
+            (r#"<spine page-progression-direction="rtl"/>"#, Some(super::super::PageProgression::Rtl)),
+            (r#"<spine page-progression-direction="ltr"/>"#, Some(super::super::PageProgression::Ltr)),
+            (r#"<spine page-progression-direction=" RTL "/>"#, Some(super::super::PageProgression::Rtl)),
+            (r#"<spine page-progression-direction=" Ltr "/>"#, Some(super::super::PageProgression::Ltr)),
+            (r#"<spine page-progression-direction="default"/>"#, None),
+            (r#"<spine/>"#, None),
+        ] {
+            let opf = format!(r#"<package><metadata/><manifest/>{spine}</package>"#);
+            fixture(&path, &opf, &[])?;
+            assert_eq!(read(&path)?.page_progression, expected, "{spine}");
+        }
         std::fs::remove_file(path)?;
         Ok(())
     }

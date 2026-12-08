@@ -111,6 +111,8 @@ fn layout_row(layout: KeyboardLayout) -> RowId {
         KeyboardLayout::Sv => "sv",
         KeyboardLayout::Ru => "ru",
         KeyboardLayout::Uk => "uk",
+        KeyboardLayout::Ar => "ar",
+        KeyboardLayout::He => "he",
     }
 }
 
@@ -134,7 +136,9 @@ impl Page for KeyboardLayoutsPage {
             "keyboard_note",
             "With more than one on, the globe key on the keyboard switches between them.",
         ));
-        vec![Section::new(rows)]
+        let mid = rows.len().div_ceil(2);
+        let second = rows.split_off(mid);
+        vec![Section::new(rows), Section::new(second)]
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {

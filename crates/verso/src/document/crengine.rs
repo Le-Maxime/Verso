@@ -278,6 +278,11 @@ impl CreEngine {
         }
     }
 
+    pub(crate) fn set_fallback_language(&self, doc: &mut CreDocument, language: &str) {
+        let declared = doc.metadata().language;
+        self.apply_fallback(if declared.is_empty() { language } else { &declared });
+    }
+
     /// The hash of every registered font, part of each cached layout's key.
     pub fn font_hash(&self) -> u32 {
         unsafe { sys::verso_cre_font_list_hash() }
@@ -370,7 +375,8 @@ impl CreEngine {
             let html_len = c_int::try_from(rendered.xhtml.len()).context("Markdown XHTML too large")?;
             let c_dir = cstr(base_dir)?;
             let c_name = CString::new(file_name.as_encoded_bytes())?;
-            let c_lang = CString::new(rendered.language.as_str())?;
+            let c_lang =
+                CString::new(if rendered.language.is_empty() { language } else { rendered.language.as_str() })?;
             unsafe {
                 sys::verso_cre_load_html(
                     raw,
@@ -388,8 +394,7 @@ impl CreEngine {
         if loaded != 0 {
             bail!("could not open {}", path.display());
         }
-        let declared = doc.metadata().language;
-        self.apply_fallback(if declared.is_empty() { language } else { &declared });
+        self.set_fallback_language(&mut doc, language);
         doc.stats.load_ms = t.elapsed().as_millis() as u32;
         let (t, parsed_cpu) = (Instant::now(), crate::perf::thread_cpu());
         unsafe { sys::verso_cre_render(raw) };
@@ -510,6 +515,19 @@ impl CreDocument {
 
     /// Applies text settings in partial mode: the next draw lays out the
     /// section it shows, at the anchor.
+    pub fn set_shaping(&mut self, shaping: TextShaping) {
+        unsafe {
+            sys::verso_cre_set_shaping(
+                self.raw,
+                match shaping {
+                    TextShaping::FreeType => 1,
+                    TextShaping::Light => 2,
+                    TextShaping::Full => 3,
+                },
+            );
+        }
+    }
+
     pub fn set_typography_partial(&mut self, t: &Typography, dpi: u32, layout: &PageLayout) -> Result<()> {
         let (wall, cpu) = (Instant::now(), crate::perf::thread_cpu());
         let rc =
@@ -578,6 +596,10 @@ impl Document for CreDocument {
         let string =
             |field| read_string(|buf, len| unsafe { sys::verso_cre_selection_text(self.raw, field, buf, len) });
         let rects = self.selection_rects()?;
+        let endpoints = unsafe {
+            sys::verso_cre_selection_text(self.raw, sys::VERSO_CRE_SELECTION_ENDPOINTS, std::ptr::null_mut(), 0)
+        }
+        .max(0);
         Ok(Some(Selection {
             range: TextRange {
                 start: Position(string(sys::VERSO_CRE_SELECTION_START)?),
@@ -588,14 +610,10 @@ impl Document for CreDocument {
                 sys::verso_cre_selection_text(self.raw, sys::VERSO_CRE_SELECTION_PAGE, std::ptr::null_mut(), 0)
             }
             .max(0) as usize,
-            start_visible: unsafe {
-                sys::verso_cre_selection_text(self.raw, sys::VERSO_CRE_SELECTION_VISIBLE, std::ptr::null_mut(), 0)
-            } & 1
-                != 0,
-            end_visible: unsafe {
-                sys::verso_cre_selection_text(self.raw, sys::VERSO_CRE_SELECTION_VISIBLE, std::ptr::null_mut(), 0)
-            } & 2
-                != 0,
+            start_visible: endpoints & 1 != 0,
+            end_visible: endpoints & 2 != 0,
+            start_rtl: endpoints & 4 != 0,
+            end_rtl: endpoints & 8 != 0,
             rects,
         }))
     }

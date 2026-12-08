@@ -328,7 +328,7 @@ impl Row<'_> {
         y += main_h + t.mm(0.45);
         let mut parts: Vec<String> = Vec::new();
         if !b.authors.is_empty() {
-            parts.push(b.authors.clone());
+            parts.push(crate::gfx::isolate_bidi(&b.authors).into_owned());
         }
         if b.totals.secs > 0 {
             parts.push(pages(b.totals.pages));
@@ -436,7 +436,7 @@ impl BookSheet {
         let Some(book) = history.book(&self.id) else { return };
         let mut sub: Vec<String> = Vec::new();
         if !book.authors.is_empty() {
-            sub.push(book.authors.clone());
+            sub.push(crate::gfx::isolate_bidi(&book.authors).into_owned());
         }
         if self.removed {
             sub.push("Removed from library".into());

@@ -34,6 +34,9 @@ pub struct Settings {
     /// A tap in the top-right corner of a page toggles its bookmark.
     /// Settings → Reading.
     pub bookmark_corner: bool,
+    /// Flip page-turn taps, swipes and wipe animation for RTL books.
+    /// Settings → Reading → Tap zones.
+    pub rtl_page_turns: bool,
     /// The device's page-turn buttons the other way round; remotes have their
     /// own mapping. Settings → Reading, on devices with buttons.
     pub swap_page_buttons: bool,
@@ -205,6 +208,7 @@ impl Default for Settings {
             page_flash: DEFAULT_PAGE_FLASH,
             tap_zones: TapZones::Standard,
             bookmark_corner: true,
+            rtl_page_turns: true,
             swap_page_buttons: false,
             orientation: Orientation::Portrait,
             auto_rotate: AutoRotate::Off,
@@ -694,15 +698,19 @@ mod tests {
     }
     #[test]
     fn keyboard_layouts_default_to_english_and_read_forgivingly() -> Result<()> {
-        use KeyboardLayout::{Da, En, Ru};
+        use KeyboardLayout::{Ar, Da, En, He, Ru};
         let read = |json: &str| serde_json::from_str::<Settings>(json);
         assert_eq!(read("{}")?.keyboard_layouts, [En], "existing users too");
         assert_eq!(serde_json::to_value(Settings::default())?["keyboard_layouts"], serde_json::json!(["en"]));
         // Unknown codes and repeats go, the keyboard's order is kept, and
         // the rest of the file still reads.
-        let s = read(r#"{"keyboard_layouts":["da","fr","en","da"],"page_flash":3}"#)?;
-        assert_eq!((s.keyboard_layouts.as_slice(), s.page_flash), ([En, Da].as_slice(), 3));
+        let s = read(r#"{"keyboard_layouts":["he","da","fr","ar","en","da"],"page_flash":3}"#)?;
+        assert_eq!((s.keyboard_layouts.as_slice(), s.page_flash), ([En, Da, Ar, He].as_slice(), 3));
         assert_eq!(read(r#"{"keyboard_layouts":["ru"]}"#)?.keyboard_layouts, [Ru]);
+        assert_eq!(read(r#"{"keyboard_layouts":["ar"]}"#)?.keyboard_layouts, [Ar]);
+        assert_eq!(read(r#"{"keyboard_layouts":["he"]}"#)?.keyboard_layouts, [He]);
+        let custom = Settings { keyboard_layouts: vec![Ar, He], ..Default::default() };
+        assert_eq!(serde_json::to_value(custom)?["keyboard_layouts"], serde_json::json!(["ar", "he"]));
         for nothing in ["[]", r#"["fr","xx"]"#, r#""ru""#, "null", "7"] {
             let s = read(&format!(r#"{{"keyboard_layouts":{nothing},"page_flash":3,"developer":true}}"#))?;
             assert_eq!(
@@ -885,17 +893,24 @@ mod tests {
     #[test]
     fn reader_settings_default_and_round_trip() -> Result<()> {
         let mut settings: Settings = serde_json::from_str(r#"{"footer":true}"#)?;
-        assert_eq!((settings.page_flash, settings.tap_zones, settings.bookmark_corner), (0, TapZones::Standard, true));
+        assert_eq!(
+            (settings.page_flash, settings.tap_zones, settings.bookmark_corner, settings.rtl_page_turns),
+            (0, TapZones::Standard, true, true)
+        );
         assert_eq!((settings.home_recent_books, settings.home_reading_stats), (true, true));
         settings.page_flash = 6;
         settings.tap_zones = TapZones::Mirrored;
         settings.bookmark_corner = false;
+        settings.rtl_page_turns = false;
         settings.home_recent_books = false;
         settings.home_reading_stats = false;
         let json = serde_json::to_string(&settings)?;
         assert!(json.contains(r#""tap_zones":"mirrored""#), "{json}");
         let restored: Settings = serde_json::from_str(&json)?;
-        assert_eq!((restored.page_flash, restored.tap_zones, restored.bookmark_corner), (6, TapZones::Mirrored, false));
+        assert_eq!(
+            (restored.page_flash, restored.tap_zones, restored.bookmark_corner, restored.rtl_page_turns),
+            (6, TapZones::Mirrored, false, false)
+        );
         assert_eq!((restored.home_recent_books, restored.home_reading_stats), (false, false));
         // The daily goal starts off, round-trips and stays within 8 hours.
         assert_eq!(restored.daily_reading_goal_mins, 0);

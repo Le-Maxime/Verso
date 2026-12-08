@@ -306,7 +306,7 @@ impl Card {
         t: &Theme,
         area: Rect,
     ) -> Self {
-        let title = format!("{}: p. {} · {percent}%", source.device(), page + 1);
+        let title = format!("{}: p. {} · {percent}%", crate::gfx::isolate_bidi(source.device()), page + 1);
         let side = if page > here.1 { "ahead of this page" } else { "behind this page" };
         let age = now.zip(LocalDateTime::at(source.at())).map(|(now, at)| at.ago(now));
         let detail = match age {

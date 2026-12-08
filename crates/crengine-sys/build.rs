@@ -24,6 +24,7 @@ const LINK_ORDER: &[&str] = &[
     "verso_z",
     "verso_unibreak",
     "verso_utf8proc",
+    "verso_fribidi",
 ];
 
 fn main() {
@@ -98,6 +99,7 @@ fn main() {
         ctx.zlib(&mut link_order);
         ctx.libunibreak(&mut link_order);
         ctx.utf8proc(&mut link_order);
+        ctx.fribidi(&mut link_order);
         assert_eq!(link_order, &LINK_ORDER[2..]);
         if let Some(ref entry) = deps_cache {
             save_cached_libs(entry, &out, &LINK_ORDER[2..]);
@@ -289,8 +291,18 @@ impl Fnv128 {
     }
 }
 
-const LIBS: &[&str] =
-    &["crengine", "freetype", "harfbuzz", "libjpeg-turbo", "libpng", "libunibreak", "utf8proc", "xxhash", "zlib"];
+const LIBS: &[&str] = &[
+    "crengine",
+    "freetype",
+    "fribidi",
+    "harfbuzz",
+    "libjpeg-turbo",
+    "libpng",
+    "libunibreak",
+    "utf8proc",
+    "xxhash",
+    "zlib",
+];
 
 struct Ctx {
     tp: PathBuf,
@@ -490,11 +502,47 @@ impl Ctx {
         link.push("verso_utf8proc");
     }
 
+    fn fribidi(&self, link: &mut Vec<&'static str>) {
+        let names = [
+            "fribidi.c",
+            "fribidi-arabic.c",
+            "fribidi-bidi.c",
+            "fribidi-bidi-types.c",
+            "fribidi-char-sets.c",
+            "fribidi-char-sets-cap-rtl.c",
+            "fribidi-char-sets-cp1255.c",
+            "fribidi-char-sets-cp1256.c",
+            "fribidi-char-sets-iso8859-6.c",
+            "fribidi-char-sets-iso8859-8.c",
+            "fribidi-char-sets-utf8.c",
+            "fribidi-deprecated.c",
+            "fribidi-joining.c",
+            "fribidi-joining-types.c",
+            "fribidi-mirroring.c",
+            "fribidi-brackets.c",
+            "fribidi-run.c",
+            "fribidi-shape.c",
+        ];
+        self.c()
+            .files(self.files("fribidi/lib", &names))
+            // config/fribidi holds the tables meson would generate: gen.tab's
+            // gen-*-tab (compression 2) and gen-unicode-version run with the host
+            // cc on the submodule's gen.tab/unidata. Regenerate when bumping it.
+            .include(self.config.join("fribidi"))
+            .include(self.p("fribidi/lib"))
+            .define("HAVE_CONFIG_H", None)
+            .define("FRIBIDI_LIB_STATIC", None)
+            .compile("verso_fribidi");
+        link.push("verso_fribidi");
+    }
+
     fn crengine_cpp(&self, cre: &Path) -> cc::Build {
         let mut b = self.cpp();
         b.include(&self.config) // crsetup.h
             .include(cre.join("crengine/include"))
             .include(self.p("freetype/include"))
+            .include(self.config.join("fribidi"))
+            .include(self.p("fribidi/lib"))
             .include(self.p("harfbuzz/src"))
             .include(self.p("libunibreak/src"))
             .include(self.p("utf8proc"))
@@ -506,6 +554,7 @@ impl Ctx {
             .include(self.p("libjpeg-turbo/src"))
             .include(self.lunasvg.join("include"))
             .include(self.lunasvg.join("xtended"))
+            .define("FRIBIDI_LIB_STATIC", None)
             .define("UTF8PROC_STATIC", None)
             .define("XXH_INLINE_ALL", None) // xxhash is header-only this way
             .flag_if_supported("-ftabstop=4")
@@ -1127,7 +1176,8 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
         "                    if ( !res )\n                    {\n                        fprintf( stderr, \"cannot fill fragment %d .. %d\\n\", fillStart, fillEnd );\n                        delete[] flags;\n                        return LVERR_FAIL;\n                    }",
     ),
     // Verso's Alignment setting (0 = book, 1 = left, 2 = justify) overrides
-    // body text alignment without clobbering center/right headers or images
+    // body text alignment (justify in renderBlockElementEnhanced, below)
+    // without clobbering center/right headers or images
     // wrapped in <p>. Stored in _docFlags so crengine's render context and
     // .cr3 cache automatically track it.
     (
@@ -1153,7 +1203,7 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
     (
         "crengine/src/lvrend.cpp",
         "    UPDATE_STYLE_FIELD( text_align, css_ta_inherit );\n    UPDATE_STYLE_FIELD( text_align_last, css_ta_inherit );",
-        "    UPDATE_STYLE_FIELD( text_align, css_ta_inherit );\n    UPDATE_STYLE_FIELD( text_align_last, css_ta_inherit );\n    if ( doc->getDocFlag(DOC_FLAG_VERSO_ALIGN_LEFT) ) {\n        if ( pstyle->text_align == css_ta_justify )\n            pstyle->text_align = css_ta_start;\n        if ( pstyle->text_align_last == css_ta_justify )\n            pstyle->text_align_last = css_ta_auto;\n    } else if ( doc->getDocFlag(DOC_FLAG_VERSO_ALIGN_JUSTIFY) ) {\n        if ( (nodeElementId == el_p || nodeElementId == el_li)\n             && pstyle->white_space != css_ws_pre && pstyle->white_space != css_ws_pre_wrap\n             && (pstyle->text_align == css_ta_start || pstyle->text_align == css_ta_left\n                 || pstyle->text_align == css_ta_html_align_left) )\n            pstyle->text_align = css_ta_justify;\n    }",
+        "    UPDATE_STYLE_FIELD( text_align, css_ta_inherit );\n    UPDATE_STYLE_FIELD( text_align_last, css_ta_inherit );\n    if ( doc->getDocFlag(DOC_FLAG_VERSO_ALIGN_LEFT) ) {\n        if ( pstyle->text_align == css_ta_justify )\n            pstyle->text_align = css_ta_start;\n        if ( pstyle->text_align_last == css_ta_justify )\n            pstyle->text_align_last = css_ta_auto;\n    }",
     ),
     // Dark mode: preserve hue and flip luma (255 - Y) for non-grayscale
     // colors so dark publisher blacks (#231f20) flip to light and colors keep
@@ -1200,6 +1250,31 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
         "crengine/src/lvtextfm.cpp",
         "        m_allow_strut_confining = has_non_space && m_pbuffer->strut_height > 0;",
         "        m_allow_strut_confining = has_non_space && m_pbuffer->strut_height > 0;\n        if ( !m_indent_first_line_done && m_has_images && !m_has_inline_boxes && !has_non_space ) {\n            m_indent_current = 0;\n        }",
+    ),
+    // Bump formatting version so pre-FriBidi .cr3 caches invalidate cleanly.
+    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x0037"),
+    // DOC_FLAG_VERSO_ALIGN_JUSTIFY justifies start-side paragraphs. It lives here,
+    // where the paragraph's direction is resolved, because left and right are the
+    // start side only in LTR and RTL respectively: end-aligned signatures and
+    // epigraphs stay put in either direction.
+    (
+        "crengine/src/lvrend.cpp",
+        "    bool is_rtl = direction == REND_DIRECTION_RTL; // shortcut for followup tests\n\n    // See if lang= attribute",
+        r#"    bool is_rtl = direction == REND_DIRECTION_RTL; // shortcut for followup tests
+    if ( enode->getDocument()->getDocFlag(DOC_FLAG_VERSO_ALIGN_JUSTIFY)
+         && (nodeElementId == el_p || nodeElementId == el_li)
+         && style->white_space != css_ws_pre && style->white_space != css_ws_pre_wrap
+         && ( style->text_align == css_ta_start
+              || (!is_rtl && (style->text_align == css_ta_left || style->text_align == css_ta_html_align_left))
+              || (is_rtl && (style->text_align == css_ta_right || style->text_align == css_ta_html_align_right)) ) ) {
+        css_style_ref_t newstyle(new css_style_rec_t);
+        copystyle(style, newstyle);
+        newstyle->text_align = css_ta_justify;
+        enode->setStyle(newstyle);
+        style = enode->getStyle();
+    }
+
+    // See if lang= attribute"#,
     ),
 ];
 

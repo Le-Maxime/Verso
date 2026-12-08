@@ -90,7 +90,7 @@ runs:
       run: |
         KEY="$({
           git submodule status -- \
-            third_party/FBInk third_party/crengine third_party/freetype \
+            third_party/FBInk third_party/crengine third_party/freetype third_party/fribidi \
             third_party/harfbuzz third_party/hunspell third_party/libjpeg-turbo \
             third_party/libpng third_party/libunibreak third_party/libwebp third_party/mupdf third_party/utf8proc \
             third_party/xxhash third_party/zlib

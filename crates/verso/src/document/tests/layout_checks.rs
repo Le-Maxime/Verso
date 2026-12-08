@@ -116,6 +116,8 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
             pdf: None,
             preview,
             book_pages: false,
+            shaping: None,
+            language: None,
         });
     };
     // (pages, current page, TOC pages) of an Opened, and its page.
@@ -211,6 +213,8 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         pdf: Some(pdf::PdfView { view: pdf::View::Width, ..pdf::PdfView::default() }),
         preview: false,
         book_pages: false,
+        shaping: None,
+        language: None,
     });
     assert_eq!(full(until(&is_page)).0.2, contents);
 }

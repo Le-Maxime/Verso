@@ -28,7 +28,16 @@ impl Reader {
             self.target,
             self.pages,
             self.kind(),
+            self.is_rtl(),
         )));
+    }
+    pub(super) fn sync_overlay_rtl(&mut self) {
+        let rtl = self.is_rtl();
+        match &mut self.overlay {
+            Overlay::Menu(menu) => menu.set_rtl(rtl),
+            Overlay::Layout(view) => view.set_rtl(rtl),
+            _ => {}
+        }
     }
     /// A book of text, a PDF or a comic (a PDF opened from a comic file).
     pub(super) fn kind(&self) -> BookKind {
@@ -158,7 +167,7 @@ impl Reader {
         }
     }
     /// Lays the book out again (debounced) for new text settings.
-    fn relayout(&mut self) {
+    pub(super) fn relayout(&mut self) {
         self.offer_answer(offer::Answer::Stay, None);
         let dropped = self.offer.abandon();
         self.offer_dropped(dropped);
@@ -205,6 +214,8 @@ impl Reader {
         self.settings_seen = self.store.settings_saves();
         self.settings.tap_zones = saved.tap_zones;
         self.settings.bookmark_corner = saved.bookmark_corner;
+        self.settings.rtl_page_turns = saved.rtl_page_turns;
+        self.sync_overlay_rtl();
         let page_numbers_changed = self.settings.page_numbers() != saved.page_numbers();
         self.settings.page_numbers = saved.page_numbers;
         if page_numbers_changed {
@@ -245,6 +256,13 @@ impl Reader {
                     } else {
                         needs_relayout = true;
                     }
+                }
+            }
+            if saved.text_shaping != self.settings.text_shaping {
+                let before = self.effective_shaping();
+                self.settings.text_shaping = saved.text_shaping;
+                if self.pdf.is_none() && self.effective_shaping() != before {
+                    needs_relayout = true;
                 }
             }
             if needs_relayout {

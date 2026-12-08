@@ -176,6 +176,7 @@ $TP/FBInk/LICENSE GPL-3.0.txt
 $TP/crengine/cr3gui/COPYING GPL-2.0.txt
 $TP/freetype/LICENSE.TXT FreeType-LICENSE.txt
 $TP/freetype/docs/FTL.TXT FreeType-FTL.txt
+$TP/fribidi/COPYING FriBidi-LGPL-2.1.txt
 crates/crengine-sys/lunasvg/LICENSE LunaSVG-LICENSE.txt
 crates/crengine-sys/lunasvg/3rdparty/plutovg/FTL.TXT plutovg-FTL.txt
 $TP/harfbuzz/COPYING HarfBuzz-COPYING.txt

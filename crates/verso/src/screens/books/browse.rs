@@ -435,11 +435,15 @@ pub(super) fn fit_breadcrumb(
     style: TextStyle,
     width: i32,
 ) -> String {
-    let joined = parts.join(" › ");
-    let [first, .., last] = parts else { return joined };
+    if parts.len() <= 1 {
+        return parts.first().cloned().unwrap_or_default();
+    }
+    let isolated: Vec<String> = parts.iter().map(|p| crate::gfx::isolate_bidi(p).into_owned()).collect();
+    let joined = isolated.join(" › ");
+    let [first, .., last] = isolated.as_slice() else { return joined };
     if text.width(&joined, style) <= width as f32 {
         return joined;
     }
     let middle = format!("{first} › … › {last}");
-    if parts.len() > 2 && text.width(&middle, style) <= width as f32 { middle } else { last.clone() }
+    if parts.len() > 2 && text.width(&middle, style) <= width as f32 { middle } else { parts.last().unwrap().clone() }
 }

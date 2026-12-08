@@ -7,6 +7,7 @@ mod bookmark_checks;
 mod draw_checks;
 mod format_checks;
 mod layout_checks;
+mod rtl_checks;
 mod search_checks;
 
 use bookmark_checks::{bookmark_checks, textless_bookmark_checks};
@@ -15,7 +16,81 @@ use format_checks::{fb2_txt_checks, markdown_checks, missing_mimetype_checks, to
 use layout_checks::{
     alignment_checks, page_map_checks, partial_layout_checks, position_checks, preview_protocol_checks,
 };
+use rtl_checks::rtl_checks;
 use search_checks::{footnote_checks, search_checks, selection_checks};
+
+#[test]
+fn effective_shaping_promotes_only_scripts_that_need_contextual_shaping() {
+    let promote = [
+        ("ar", ""),
+        ("ar-EG", ""),
+        ("ara", ""),
+        ("fa", ""),
+        ("ur", ""),
+        ("he", ""),
+        ("iw", ""),
+        ("heb", ""),
+        ("yi", ""),
+        ("ps", ""),
+        ("pus", ""),
+        ("ckb", ""),
+        ("ku-Arab", ""),
+        ("sd", ""),
+        ("snd", ""),
+        ("syr", ""),
+        ("dv", ""),
+        ("div", ""),
+        ("hi", ""),
+        ("bn", ""),
+        ("th", ""),
+        ("ta", ""),
+        ("km", ""),
+        ("lo", ""),
+        ("lao", ""),
+        ("my", ""),
+        ("bo", ""),
+        ("bod", ""),
+        ("tib", ""),
+        ("sa", ""),
+        ("san", ""),
+        ("si", ""),
+        ("ml", ""),
+        ("mn-Mong", ""),
+        ("", "رحلة ابن بطوطة"),
+        ("und", "שלום עולם"),
+        ("", "नमस्ते"),
+        ("", "ภาษาไทย"),
+    ];
+    for (lang, title) in promote {
+        assert_eq!(effective_shaping(TextShaping::Light, lang, title), TextShaping::Full, "{lang:?} {title:?}");
+        assert_eq!(effective_shaping(TextShaping::Full, lang, title), TextShaping::Full);
+        assert_eq!(effective_shaping(TextShaping::FreeType, lang, title), TextShaping::FreeType);
+    }
+    let keep_light = [
+        ("en", ""),
+        ("fr-CA", ""),
+        ("ru", ""),
+        ("el", ""),
+        ("ku", ""),
+        ("sr-Latn", ""),
+        ("zh-Hant", ""),
+        ("ja", ""),
+        ("ko", ""),
+        ("hy", ""),
+        ("ka", ""),
+        ("am", ""),
+        ("mn", ""),
+        ("", "Plain ASCII Title"),
+        ("und", "Ελληνικά"),
+        ("", "東京物語"),
+        ("", "Հայերեն"),
+    ];
+    for (lang, title) in keep_light {
+        assert_eq!(effective_shaping(TextShaping::Light, lang, title), TextShaping::Light, "{lang:?} {title:?}");
+        assert_eq!(effective_shaping(TextShaping::Full, lang, title), TextShaping::Full);
+        assert_eq!(effective_shaping(TextShaping::FreeType, lang, title), TextShaping::FreeType);
+    }
+}
 
 #[test]
 fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
@@ -301,6 +376,7 @@ fn opens_draws_and_relays_out_a_book() {
     bookmark_checks(&engine, &layout, &book);
     textless_bookmark_checks(&engine, &layout);
     alignment_checks(&engine, &layout);
+    rtl_checks(&engine, &layout, &cache_dir);
     position_checks(&engine, &layout, &book);
     page_map_checks(&engine, &layout, &book);
     markdown_checks(&engine, &layout, &cache_dir).unwrap();

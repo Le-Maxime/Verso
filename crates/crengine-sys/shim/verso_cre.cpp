@@ -20,6 +20,16 @@
 #include "textlang.h"
 #include "fb2def.h"
 #include "lvrend.h"
+#include "utf8proc.h"
+
+// How a query treats combining marks. Alphabets go one way: a query typed
+// without marks ignores the book's ("cafe" finds "café", unpointed Arabic and
+// Hebrew find vocalized words), while a query that types a mark wants that
+// spelling ("año" doesn't find "ano"). In abugidas (Indic scripts, Thai, Lao,
+// Tibetan, Myanmar, Khmer) the marks are vowels, tone marks and viramas, so
+// they always count, but a word may go on past one ("किताब" finds "किताबें").
+// Kana voicing marks make another syllable (か, が), so kana match exactly.
+enum class SearchMarks { Ignore, Exact, Prefix };
 
 struct VersoCreDoc {
     LVDocView *view;
@@ -52,6 +62,8 @@ struct VersoCreDoc {
     ldomXPointerEx search_cursor, search_end;
     int search_page = 0, search_found = 0, search_status = 1;
     bool search_word_start = true;
+    SearchMarks search_marks = SearchMarks::Ignore;
+    bool search_pattern_ends_with_mark = false;
     std::vector<Hit> search_hits;
     // Internal links on the last page listed, and the last link resolved.
     std::vector<VersoCreRect> link_rects;
@@ -90,6 +102,68 @@ static const lUInt32 SEARCH_FLAGS = LDOM_FIND_TEXT_MATCH_ACROSS_TEXT_NODES
     | LDOM_FIND_TEXT_COLLAPSE_CONSECUTIVE_SPACES | LDOM_FIND_TEXT_NORMALIZE_COMPATIBILITY
     | LDOM_FIND_TEXT_IGNORE_FORMAT_CONTROL_CHARS | LDOM_FIND_TEXT_FOLD_SPACES
     | LDOM_FIND_TEXT_FOLD_APOSTROPHES | LDOM_FIND_TEXT_FOLD_HYPHENS;
+
+static bool combining_mark(lChar32 c) {
+    utf8proc_category_t cat = utf8proc_category((utf8proc_int32_t)c);
+    return cat == UTF8PROC_CATEGORY_MN || cat == UTF8PROC_CATEGORY_MC || cat == UTF8PROC_CATEGORY_ME;
+}
+
+// The decomposition crengine matches against (SEARCH_FLAGS normalizes
+// compatibility forms); returns its length, or 0 when `c` stays itself.
+static int decompose(lChar32 c, utf8proc_int32_t (&out)[18]) {
+    int boundclass = 0;
+    utf8proc_ssize_t n = utf8proc_decompose_char((utf8proc_int32_t)c, out, 18,
+        (utf8proc_option_t)(UTF8PROC_DECOMPOSE | UTF8PROC_COMPAT), &boundclass);
+    return n > 0 && n <= 18 ? (int)n : 0;
+}
+
+static bool decomposes_to_trailing_mark(lChar32 c) {
+    utf8proc_int32_t out[18];
+    int n = decompose(c, out);
+    return n ? combining_mark(out[n - 1]) : combining_mark(c);
+}
+
+static bool has_mark(lChar32 c) {
+    utf8proc_int32_t out[18];
+    int n = decompose(c, out);
+    if (!n) return combining_mark(c);
+    for (int i = 0; i < n; ++i)
+        if (combining_mark(out[i])) return true;
+    return false;
+}
+
+static bool abugida(lChar32 c) {
+    return (c >= 0x0900 && c <= 0x0DFF) // Devanagari to Sinhala
+        || (c >= 0x0E00 && c <= 0x0FFF) // Thai, Lao, Tibetan
+        || (c >= 0x1000 && c <= 0x109F) // Myanmar
+        || (c >= 0x1780 && c <= 0x17FF) // Khmer
+        || (c >= 0xA8E0 && c <= 0xA8FF) // Devanagari Extended
+        || (c >= 0xA9E0 && c <= 0xA9FF) || (c >= 0xAA60 && c <= 0xAA7F); // Myanmar Extended
+}
+
+static bool kana(lChar32 c) {
+    return (c >= 0x3040 && c <= 0x30FF) || (c >= 0xFF65 && c <= 0xFF9F);
+}
+
+static SearchMarks query_marks(const lString32 &pattern) {
+    bool exact = false;
+    for (int i = 0; i < pattern.length(); ++i) {
+        lChar32 c = pattern[i];
+        if (abugida(c)) return SearchMarks::Prefix;
+        exact = exact || kana(c) || has_mark(c);
+    }
+    return exact ? SearchMarks::Exact : SearchMarks::Ignore;
+}
+
+// crengine matches decomposed text, so an exact "résume" still matches the
+// letters of "résumé" and stops before the accent. Such a hit splits a letter
+// from its marks and isn't the word typed.
+static bool hit_splits_marks(const ldomXPointerEx &end, bool pattern_ends_with_mark) {
+    lString32 text = end.getNode()->getText();
+    int offset = end.getOffset();
+    if (offset < text.length() && combining_mark(text[offset])) return true;
+    return !pattern_ends_with_mark && offset > 0 && decomposes_to_trailing_mark(text[offset - 1]);
+}
 static const int SEARCH_PAGES_PER_CHUNK = 4;
 static const int SEARCH_CHUNK_RANGES = 1 << 20; // per chunk, before word-start filtering
 static const int SEARCH_MAX_HITS = 500;
@@ -241,7 +315,7 @@ static void collect_offsets(VersoCreDoc *doc) {
 static bool word_char(ldomXPointerEx p) {
     if (p.isNull() || !p.isText() || !p.isVisible()) return false;
     lChar32 c = p.getChar();
-    if (lGetCharProps(c) & (CH_PROP_ALPHA | CH_PROP_MODIFIER | CH_PROP_DIGIT | CH_PROP_HYPHEN))
+    if (c == 0x200C || (lGetCharProps(c) & (CH_PROP_ALPHA | CH_PROP_MODIFIER | CH_PROP_DIGIT | CH_PROP_HYPHEN)))
         return true;
     if (c != '\'' && c != 0x2019) return false;
     ldomXPointerEx before = p, after = p;
@@ -924,6 +998,8 @@ int verso_cre_search_start(VersoCreDoc *doc, const char *query) {
         if (!doc->search_cursor.isText() && !doc->search_cursor.nextVisibleText()) return 0;
         doc->search_pattern = pattern;
         doc->search_word_start = letter_or_digit(pattern[0]);
+        doc->search_marks = query_marks(pattern);
+        doc->search_pattern_ends_with_mark = decomposes_to_trailing_mark(pattern.lastChar());
         doc->search_status = 0;
         return 0;
     })
@@ -952,7 +1028,7 @@ int verso_cre_search_step(VersoCreDoc *doc, int max_ms) {
             ldomXRange range(doc->search_cursor, end);
             ldomXRangeList found;
             range.findText(doc->search_pattern, true, false, found, SEARCH_CHUNK_RANGES, 0, -1, false, false,
-                           SEARCH_FLAGS);
+                           SEARCH_FLAGS | (doc->search_marks == SearchMarks::Ignore ? LDOM_FIND_TEXT_IGNORE_DIACRITICS : 0));
             for (int i = 0; i < found.length(); ++i) {
                 if (doc->search_found == SEARCH_MAX_HITS) {
                     doc->search_status = 2;
@@ -963,6 +1039,8 @@ int verso_cre_search_step(VersoCreDoc *doc, int max_ms) {
                 ldomXPointerEx b = r->getEnd();
                 if (!a.isText() || !b.isText()) continue;
                 if (doc->search_word_start && !starts_word(a)) continue;
+                if (doc->search_marks == SearchMarks::Exact && hit_splits_marks(b, doc->search_pattern_ends_with_mark))
+                    continue;
                 VersoCreDoc::Hit hit;
                 hit.start = a.toString();
                 hit.end = b.toString();
@@ -1033,6 +1111,12 @@ static void page_geometry(VersoCreDoc *doc, ldomXRange range, ldomXRange &visibl
     }
     if (segments) doc->selection_range = range;
 }
+// Whether the character at `p` sits in a run laid out right to left.
+static bool laid_out_rtl(const ldomXPointer &p) {
+    lvRect rect;
+    int flags = RECT_CTX_NONE;
+    return p.getRect(rect, false, false, &flags) && (flags & RECT_CTX_IS_RTL);
+}
 int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
                      const char *start, const char *end) {
     GUARD(-1, {
@@ -1068,6 +1152,13 @@ int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
         doc->selection_visible = 0;
         if (range.getStart().compare(visible->getStart()) >= 0 && range.getStart().compare(visible->getEnd()) < 0) doc->selection_visible |= 1;
         if (range.getEnd().compare(visible->getStart()) > 0 && range.getEnd().compare(visible->getEnd()) <= 0) doc->selection_visible |= 2;
+        // Each handle sits on its endpoint's logical edge, which depends on the
+        // direction its character was laid out in, not on the selection's text.
+        if (laid_out_rtl(range.getStart())) doc->selection_visible |= 4;
+        ldomXPointerEx last(range.getEnd());
+        if (last.getOffset() > 0) last.setOffset(last.getOffset() - 1);
+        else if (last.prevVisibleText()) last.setOffset(std::max(0, last.getNode()->getText().length() - 1));
+        if (laid_out_rtl(last)) doc->selection_visible |= 8;
         // Only paint geometry is clipped. Full endpoints/text always survive.
         page_geometry(doc, range, *visible, mode == 3);
         return 1;
@@ -1078,7 +1169,7 @@ int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len) {
         if (field == VERSO_CRE_SELECTION_START) return copy_utf8(doc->selection_start, buf, len);
         if (field == VERSO_CRE_SELECTION_END) return copy_utf8(doc->selection_end, buf, len);
         if (field == VERSO_CRE_SELECTION_TEXT) return copy_utf8(doc->selection_text, buf, len);
-        if (field == VERSO_CRE_SELECTION_VISIBLE) return doc->selection_visible;
+        if (field == VERSO_CRE_SELECTION_ENDPOINTS) return doc->selection_visible;
         if (field == VERSO_CRE_SELECTION_PAGE) return doc->selection_page;
         return -1;
     })

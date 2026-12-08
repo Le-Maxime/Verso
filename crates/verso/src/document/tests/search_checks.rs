@@ -28,6 +28,15 @@ pub(super) fn search_checks(engine: &CreEngine, layout: &Layout) {
     for (query, count) in [
         ("lovelace", 1),
         ("Café", 2),
+        ("Cafe", 2),
+        ("resume", 2),
+        ("résumé", 1),
+        ("résume", 0),
+        ("елка", 1),
+        ("ёлка", 1),
+        ("किताब", 1),
+        ("कताब", 0),
+        ("かき", 1),
         ("don't", 2),
         ("new york", 2),
         ("привет", 3),
@@ -132,6 +141,7 @@ pub(super) fn selection_checks(engine: &CreEngine, layout: &Layout) {
     let extended =
         doc.select(0, &SelectionQuery::Extend { anchor: hello.range.clone(), focus: *russian_point }).unwrap().unwrap();
     assert!(extended.text.is_empty(), "drag requests only geometry");
+    assert!(!extended.start_rtl && !extended.end_rtl, "LTR endpoints");
     let extended = doc.select(0, &SelectionQuery::Range(extended.range)).unwrap().unwrap();
     assert!(extended.text.starts_with("Hello") && extended.text.ends_with("Привет"), "{:?}", extended.text);
     assert!(extended.rects.len() > 1);

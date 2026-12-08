@@ -162,9 +162,15 @@ impl Screen for Books {
             let label = match &search.scope {
                 Scope::All => counted(self.books.len(), "result"),
                 Scope::Collection(folder) => {
-                    format!("{} · {}", counted(self.books.len(), "result"), collections::name(folder))
+                    format!(
+                        "{} · {}",
+                        counted(self.books.len(), "result"),
+                        crate::gfx::isolate_bidi(&collections::name(folder))
+                    )
                 }
-                Scope::Group(name, _) => format!("{} · {name}", counted(self.books.len(), "result")),
+                Scope::Group(name, _) => {
+                    format!("{} · {}", counted(self.books.len(), "result"), crate::gfx::isolate_bidi(name))
+                }
             };
             cx.line(&label, t.heading, self.header, HAlign::Left);
             if self.show_sort() {

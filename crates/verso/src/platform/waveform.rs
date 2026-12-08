@@ -381,6 +381,16 @@ pub enum TurnDirection {
     Back,
 }
 
+impl TurnDirection {
+    /// Opposite wipe direction, for RTL books.
+    pub fn invert(self) -> Self {
+        match self {
+            TurnDirection::Forward => TurnDirection::Back,
+            TurnDirection::Back => TurnDirection::Forward,
+        }
+    }
+}
+
 /// The way a swipe sweeps across the panel (`MTK_SWIPE_DIR_*`), in panel
 /// coordinates.
 #[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]

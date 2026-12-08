@@ -66,8 +66,11 @@ impl DictionaryPicker {
     /// Shows `rows` (matches or sets, as `sets` says), keeping the page
     /// when it still exists. `set_name` is the set the matches are from.
     pub fn set_rows(&mut self, rows: Vec<Row>, set_name: &str) {
-        self.set.label =
-            if self.sets { "Choose a set for this book".into() } else { format!("Set: {set_name} · Change") };
+        self.set.label = if self.sets {
+            "Choose a set for this book".into()
+        } else {
+            format!("Set: {} · Change", crate::gfx::isolate_bidi(set_name))
+        };
         self.list.rows = rows;
         self.pager.set(self.list.page, self.list.paging().pages());
         self.list.page = self.pager.page;

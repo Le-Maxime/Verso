@@ -530,10 +530,11 @@ impl Books {
         let changes = self.library.change_paths(deletion.changes);
         self.forget_deleted(&book.id);
         self.apply_changes(changes, cx);
+        let title = crate::gfx::isolate_bidi(&book.metadata.title);
         cx.toast(
             match deletion.sidecar_error {
-                None => format!("Deleted “{}”", book.metadata.title),
-                Some(_) => format!("Deleted “{}”, but couldn't remove its KOReader data", book.metadata.title),
+                None => format!("Deleted “{title}”"),
+                Some(_) => format!("Deleted “{title}”, but couldn't remove its KOReader data"),
             },
             None,
         );

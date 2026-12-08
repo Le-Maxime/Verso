@@ -36,7 +36,7 @@ fn zones_index(zones: TapZones) -> usize {
 }
 
 pub(super) fn tap_zones_summary(s: &Settings) -> String {
-    ZONE_NAMES[zones_index(s.tap_zones)].into()
+    join(&[Some(ZONE_NAMES[zones_index(s.tap_zones)].into()), (!s.rtl_page_turns).then(|| "RTL off".into())])
 }
 
 pub(super) fn page_numbers_summary(s: &Settings) -> String {
@@ -238,6 +238,9 @@ impl Page for TapZonesPage {
             Section::new(vec![
                 Row::switch("corner", "Tap the top-right corner to bookmark", s.bookmark_corner)
                     .keywords(&["remove bookmark"]),
+                Row::switch("rtl_page_turns", "Flip page turns for RTL books", s.rtl_page_turns)
+                    .note("In Arabic, Hebrew and other right-to-left books, taps, swipes, the page animation, the progress bar and the menu slider run right to left.")
+                    .keywords(&["rtl", "arabic", "hebrew", "right-to-left", "direction"]),
             ]),
         ]
     }
@@ -246,6 +249,9 @@ impl Page for TapZonesPage {
         match (id, event) {
             ("zones", RowEvent::Choose(i)) => save(&self.store, cx, "tap zones", |s| s.tap_zones = TapZones::ALL[i]),
             ("corner", RowEvent::Switch(on)) => save(&self.store, cx, "the corner tap", |s| s.bookmark_corner = on),
+            ("rtl_page_turns", RowEvent::Switch(on)) => {
+                save(&self.store, cx, "RTL page turns", |s| s.rtl_page_turns = on)
+            }
             _ => false,
         };
         Action::None

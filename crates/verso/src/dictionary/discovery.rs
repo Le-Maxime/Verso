@@ -74,7 +74,11 @@ impl Dictionary {
     /// Where it was found, e.g. `KOReader · en/wordnet.ifo`.
     pub fn location(&self, sources: &[Source]) -> String {
         let source = sources.get(self.source).map_or_else(String::new, Source::label);
-        format!("{source} · {}", self.relative.display())
+        format!(
+            "{} · {}",
+            crate::gfx::isolate_bidi(&source),
+            crate::gfx::isolate_bidi(&self.relative.display().to_string())
+        )
     }
 }
 impl Catalog {

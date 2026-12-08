@@ -85,6 +85,52 @@ impl TextShaping {
     pub const ALL: [TextShaping; 3] = [TextShaping::Full, TextShaping::Light, TextShaping::FreeType];
 }
 
+/// Effective shaping for a book: promotes `Light` to `Full` when the book's
+/// language (or title when untagged) uses a script that needs contextual
+/// shaping (joining, reordering, stacking: Arabic, Hebrew, Indic, Thai and
+/// their kin), leaving explicit `Full` and `FreeType` choices unchanged.
+/// Scripts that `Light` sets well (Latin, CJK, Hangul, Armenian, Ethiopic…)
+/// stay `Light`, so their cached layouts stay valid and they lay out faster.
+pub fn effective_shaping(setting: TextShaping, language: &str, title: &str) -> TextShaping {
+    use unicode_script::{Script, UnicodeScript};
+    if setting != TextShaping::Light {
+        return setting;
+    }
+    let needs_full = |s: Script| {
+        matches!(
+            s,
+            Script::Arabic
+                | Script::Hebrew
+                | Script::Syriac
+                | Script::Thaana
+                | Script::Nko
+                | Script::Mongolian
+                | Script::Devanagari
+                | Script::Bengali
+                | Script::Gurmukhi
+                | Script::Gujarati
+                | Script::Oriya
+                | Script::Tamil
+                | Script::Telugu
+                | Script::Kannada
+                | Script::Malayalam
+                | Script::Sinhala
+                | Script::Thai
+                | Script::Lao
+                | Script::Khmer
+                | Script::Myanmar
+                | Script::Tibetan
+        )
+    };
+    if let Some(script) = crate::gfx::script_for_language(language) {
+        if needs_full(script) { TextShaping::Full } else { TextShaping::Light }
+    } else if title.chars().any(|c| needs_full(c.script())) {
+        TextShaping::Full
+    } else {
+        TextShaping::Light
+    }
+}
+
 /// An open book, laid out into pages for one screen size and typography.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -249,6 +295,10 @@ pub struct Selection {
     pub start_page: usize,
     pub start_visible: bool,
     pub end_visible: bool,
+    /// Whether the character at the start, and the last one before the end,
+    /// were laid out right to left: each handle sits on its endpoint's logical edge.
+    pub start_rtl: bool,
+    pub end_rtl: bool,
 }
 
 /// The text under a highlight rectangle, for placing underlines and

@@ -14,6 +14,9 @@ use std::time::Instant;
 pub(super) struct BookLanguage {
     /// The EPUB language tag from the library metadata.
     pub tag: String,
+    /// The library's title, which decides the script of an untagged book
+    /// as on opening and in pre-layout (the engine's title can differ).
+    pub title: String,
     /// The language detected from the book's text, saved or just detected.
     pub detected: Option<DetectedLanguage>,
     /// When to detect the language in the background: with the dictionary
@@ -21,6 +24,9 @@ pub(super) struct BookLanguage {
     pub detect_at: Option<Instant>,
     /// The running detection's result.
     running: Option<Receiver<anyhow::Result<DetectedLanguage>>>,
+    /// Detected language needs a `Full`-shaping relayout once any active
+    /// layout or text-settings preview finishes.
+    pub pending_shaping_relayout: bool,
 }
 
 impl BookLanguage {
@@ -100,16 +106,35 @@ impl Reader {
         let Some(path) = self.book_path.clone() else { return };
         self.language.start(path, self.worker.waker());
     }
+    /// The book's effective shaping (`Light` → `Full` for RTL/complex scripts).
+    pub(super) fn effective_shaping(&self) -> crate::document::TextShaping {
+        crate::document::effective_shaping(self.settings.text_shaping, &self.book_language(), &self.language.title)
+    }
+    /// Relayouts in `Full` once language detection promoted shaping, no
+    /// layout is under way and no text settings are being tried. It goes
+    /// through `relayout` like a settings change (a jump in flight becomes
+    /// the pending position); the full `send_layout` clears the flag.
+    pub(super) fn maybe_shaping_relayout(&mut self) {
+        if self.language.pending_shaping_relayout && !self.trying_text() && !self.layout.busy() {
+            self.relayout();
+        }
+    }
     pub(super) fn receive_language(&mut self) {
         let Some(detected) = self.language.receive() else { return };
         self.persistence.save_language(detected.clone());
         let before = self.book_language();
+        let before_shaping = self.effective_shaping();
         self.language.detected = Some(detected);
+        self.sync_overlay_rtl();
         // The warm-up (or a lookup) already ran with the tag:
         // warm the detected language's word forms instead.
         if self.book_language() != before && self.dictionary_prepare_at.is_none() && self.dictionary.is_some() {
             let selection = self.dictionary_selection(&self.store.book(&self.id));
             self.dictionary_service().prepare(selection);
+        }
+        if self.pdf.is_none() && self.effective_shaping() != before_shaping {
+            self.language.pending_shaping_relayout = true;
+            self.maybe_shaping_relayout();
         }
     }
 }

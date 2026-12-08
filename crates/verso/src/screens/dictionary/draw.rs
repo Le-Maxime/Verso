@@ -10,7 +10,7 @@ impl Lookup {
     pub(super) fn title(&self, d: &Dictionary) -> String {
         if self.catalog.iter().filter(|o| o.name == d.name).count() > 1 {
             let source = self.sources.get(d.source).map_or_else(String::new, Source::label);
-            format!("{} · {source}", d.name)
+            format!("{} · {}", crate::gfx::isolate_bidi(&d.name), crate::gfx::isolate_bidi(&source))
         } else {
             d.name.clone()
         }

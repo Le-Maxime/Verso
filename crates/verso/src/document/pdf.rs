@@ -1081,6 +1081,8 @@ impl Document for PdfDocument {
             start_page: page,
             start_visible: true,
             end_visible: true,
+            start_rtl: false,
+            end_rtl: false,
         }))
     }
 

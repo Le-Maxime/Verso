@@ -239,7 +239,8 @@ matter: `di tim` finds *Đi tìm*, and `елка` finds *Ёлка*.
 
 The touch keyboard types in **English** by default. Verso also has **Deutsch**,
 **Dansk**, **Norsk**, **Svenska / Suomi** (one layout for Swedish and Finnish),
-**Русский** and **Українська** layouts. Turn the ones you want on in
+**Русский**, **Українська**, **العربية** (Arabic) and **עברית** (Hebrew)
+layouts. Turn the ones you want on in
 **Settings → Display → Interface → Keyboard layouts**. The globe key then
 switches between the layouts you turned on. The keyboard has Shift
 (double-tap it for Caps Lock), `123` and `ABC` to switch to symbols and back,
@@ -340,6 +341,14 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
 - **Swipes:** swipe left for the next page and right for the previous one.
   Swipe up from the bottom edge for the **Reader Menu**, and down from the top
   edge for the **Top Drawer**.
+- **Right-to-left books:** books in Arabic, Hebrew, Persian, Urdu and other
+  right-to-left languages turn pages the other way. The tap zones swap sides,
+  so the left side of the screen goes forward. Swiping right goes to the next
+  page. The progress bar and the slider in the **Reader Menu** fill from the
+  right. Verso uses the direction the book declares, and otherwise the book's
+  language. To keep left-to-right page turns for every book, turn off **Settings
+  → Reading → Tap zones → Flip page turns for RTL books**. Page-turn buttons
+  and remotes always go forward and back as labelled.
 - **Page-turn buttons:** on an Oasis, the top button turns to the next page and
   the bottom one goes back (in landscape, the right button is next and the left
   one is back). If you turn the screen to hold the Oasis in your other hand,
@@ -454,7 +463,10 @@ a remote may disconnect for a moment when Wi-Fi turns off.
   `▾` to open or fold a section, and tap a title to go there.
 - **Search in book:** matches appear as they're found, each with its chapter,
   page (following **Page numbers**) and surrounding text. Tap a match to jump
-  to it and step between results from the bar at the bottom. Tap `⌄` (**Fold**)
+  to it and step between results from the bar at the bottom. A search typed
+  without accents or vowel marks also finds words written with them, so
+  "cafe" finds "café". A search with accents finds only that spelling. In Thai
+  and the Indian scripts, vowel signs always count. Tap `⌄` (**Fold**)
   or swipe down to tuck the bar away so the whole page shows. The page's bottom
   bar then shows your search and `‹ 10 of 200 ›`, so you can keep stepping
   through matches. Tap **Show bar** or swipe up from the bottom edge to bring
@@ -557,7 +569,9 @@ books reopen instantly.
   **Display** in section 11.
 - **Text shaping** (**Settings → Advanced**) takes effect the next time you
   open a book:
-  - *Light* (default): even letter spacing, without ligatures.
+  - *Light* (default): even letter spacing, without ligatures. Books in
+    Arabic, Hebrew, Indic, Thai and similar scripts are shaped with *Full*
+    anyway, because they can't be read without it.
   - *Full*: ligatures (such as “fi”) and scripts such as Arabic and Indic, with
     slightly slower layout.
   - *FreeType*: the fastest layout, with simpler spacing and hyphenation.
@@ -1048,8 +1062,8 @@ read through the text file before sharing it publicly.
 - **PDFs and comics:** PDFs don't support text selection, highlights or
   dictionary lookup. Comics and manga read left to right only; there's no
   right-to-left mode.
-- **Arabic and Indic scripts** need **Settings → Advanced → Text shaping →
-  Full** to be shaped correctly. The default, *Light*, skips complex-script
-  shaping.
+- **Right-to-left text files:** an Arabic or Hebrew `.txt` book must be saved
+  as UTF-8 or UTF-16. Older Arabic and Hebrew encodings aren't recognised in
+  text files.
 - **Wi-Fi transfer** uses plain HTTP on your local network and is protected
   only by the pairing code, so use it only on networks you trust.

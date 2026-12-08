@@ -24,6 +24,8 @@ fn extension_bar_never_takes_a_selection_handle_or_a_drag_through_its_strip() {
         start_page: 2,
         start_visible: true,
         end_visible: true,
+        start_rtl: false,
+        end_rtl: false,
     });
     r.selection.extend();
     r.extension = Some(annotations::ExtendBar::new(&theme, r.screen));
@@ -70,6 +72,8 @@ fn the_dictionary_card_acts_on_the_book_selection_and_yields_handles_beside_it()
             start_page: 2,
             start_visible: true,
             end_visible: true,
+            start_rtl: false,
+            end_rtl: false,
         });
         test_cx(&theme, |cx| r.lookup("word", Tab::Dictionary, cx));
         let Overlay::Lookup(lookup) = &r.overlay else { panic!("no lookup") };
@@ -193,6 +197,8 @@ fn a_long_press_stays_offline_and_sleeping_or_closing_drops_online_lookups() {
         start_page: 2,
         start_visible: true,
         end_visible: true,
+        start_rtl: false,
+        end_rtl: false,
     };
     let long = Selection { text: "字".repeat(LONGEST_WORD + 1), ..word.clone() };
     let settings = Settings { translate_language: Some("de".into()), ..r.store.settings() };
@@ -268,6 +274,8 @@ fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
             start_page: 2,
             start_visible: true,
             end_visible: true,
+            start_rtl: false,
+            end_rtl: false,
         });
         test_cx(&theme, |cx| r.open_passage_actions(cx));
         let Overlay::SelectionActions(bar) = &r.overlay else { panic!("no passage bar") };
@@ -384,6 +392,8 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
         start_page: 2,
         start_visible: true,
         end_visible: true,
+        start_rtl: false,
+        end_rtl: false,
     });
     r.selection.extend();
     r.extension = Some(annotations::ExtendBar::new(&theme, r.screen));
@@ -615,6 +625,8 @@ fn selection_composes_on_canvas_and_dismissal_or_sleep_restores_cached_pixels() 
             start_page: 0,
             start_visible: true,
             end_visible: true,
+            start_rtl: false,
+            end_rtl: false,
         });
         let info =
             DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
@@ -674,6 +686,8 @@ fn a_style_picked_in_the_details_is_saved_remembered_and_used_by_the_next_highli
         start_page: 0,
         start_visible: true,
         end_visible: true,
+        start_rtl: false,
+        end_rtl: false,
     });
     let next = r.draft(r.store.settings().highlight).unwrap();
     assert_eq!((next.style, next.color), (Style::Underline, Color::Yellow));

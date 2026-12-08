@@ -136,6 +136,8 @@ pub struct Reader {
     selection: SelectionState,
     dictionary: Option<Rc<crate::dictionary::worker::Worker>>,
     language: BookLanguage,
+    /// Reading direction declared by the book's metadata (`page-progression-direction`).
+    page_progression: Option<crate::library::PageProgression>,
     /// The book file, for language detection and the next book in its folder.
     book_path: Option<std::path::PathBuf>,
     /// When to open the dictionaries' indexes in the background: a moment
@@ -439,6 +441,7 @@ impl Reader {
             selection: SelectionState::default(),
             dictionary: None,
             language: BookLanguage::default(),
+            page_progression: None,
             book_path: None,
             dictionary_prepare_at: None,
             search: Session::default(),
@@ -488,6 +491,8 @@ impl Reader {
     /// on, the KOReader check against `saved`, the state this open loaded.
     pub fn annotations(&mut self, mut book: crate::library::Book, saved: &crate::store::BookState) {
         self.language.tag = book.metadata.language.clone();
+        self.page_progression = book.metadata.page_progression;
+        self.language.title = book.metadata.title.clone();
         self.book_path = Some(book.path.clone());
         if book.annotation_id.is_empty() {
             book.annotation_id = book.id.clone();
@@ -518,6 +523,17 @@ impl Reader {
     }
     pub fn generation(&self) -> u64 {
         self.cache.generation
+    }
+    /// Whether this book reads right-to-left (tap zones, swipes, wipe animation).
+    pub(super) fn is_rtl(&self) -> bool {
+        if !self.settings.rtl_page_turns {
+            return false;
+        }
+        match self.page_progression {
+            Some(crate::library::PageProgression::Rtl) => true,
+            Some(crate::library::PageProgression::Ltr) => false,
+            None => crate::gfx::script_for_language(&self.book_language()).is_some_and(crate::gfx::is_rtl_script),
+        }
     }
     /// The interface font changed and this reader was kept through the
     /// rebuild: its sheets and menus were placed in the old font, so they

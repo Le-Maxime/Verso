@@ -51,8 +51,9 @@ pub struct Job {
 }
 
 impl Job {
+    /// The run's settings; each book's own key adds its shaping and language.
     pub fn key(&self) -> String {
-        key(&self.layout, &self.typography, &self.page, self.dpi, self.font_hash)
+        key(&self.layout, &self.typography, &self.page, self.dpi, self.font_hash, "")
     }
 }
 
@@ -60,8 +61,17 @@ impl Job {
 /// at another key is laid out again when opened. Contrast and hanging
 /// punctuation only redraw, so they aren't part of it. The font hash is:
 /// adding or removing a font file (a font pack) changes crengine's cache key
-/// for every book, though no setting changed.
-pub fn key(layout: &Layout, typography: &Typography, page: &PageLayout, dpi: u32, font_hash: u32) -> String {
+/// for every book, though no setting changed. So is `language`, the one the
+/// book is opened with: crengine's main language for a book that declares
+/// none, whose hyphenation settings are in its cache key.
+pub fn key(
+    layout: &Layout,
+    typography: &Typography,
+    page: &PageLayout,
+    dpi: u32,
+    font_hash: u32,
+    language: &str,
+) -> String {
     let mut t = typography.clone();
     t.normalize();
     let mut p = page.clone();
@@ -69,7 +79,7 @@ pub fn key(layout: &Layout, typography: &Typography, page: &PageLayout, dpi: u32
     let px = t.font_px(dpi as f32);
     let g = p.geometry(layout.width as i32, layout.height as i32, dpi as f32, px);
     let text = format!(
-        "{}|{font_hash:08x}|{}x{}@{dpi}|{:?}|{:?}|{}|{}|{px}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{}|{},{},{}",
+        "{}|{font_hash:08x}|{}x{}@{dpi}|{:?}|{:?}|{}|{}|{px}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{}|{},{},{}|{language}",
         env!("CARGO_PKG_VERSION"),
         layout.width,
         layout.height,
@@ -97,22 +107,29 @@ pub fn key(layout: &Layout, typography: &Typography, page: &PageLayout, dpi: u32
     format!("{hash:016x}")
 }
 
-/// One book laid out (or failed) at the record's key.
+/// One book laid out (or failed) at `key`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub path: PathBuf,
     pub stamp: Stamp,
+    /// Layout key for this book (effective shaping included). Empty only in
+    /// older `prepared.json` files where `Record::key` applied to all entries.
+    #[serde(default)]
+    pub key: String,
     /// The engine couldn't lay it out (or the process died on it): not retried
     /// at this key.
     #[serde(default)]
     pub failed: bool,
 }
 
-/// The books known to be laid out in crengine's cache at one key, newest
-/// first. Only the book thread writes it; the child reads it. A cache
-/// eviction it doesn't see only means a book isn't prepared again.
+/// The books known to be laid out in crengine's cache, newest first.
+/// Only the book thread writes it; the child reads it. A cache eviction it
+/// doesn't see only means a book isn't prepared again.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
+    /// Legacy single-key field from older `prepared.json` files; migrated to
+    /// per-entry `key` on the next write.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub key: String,
     pub books: Vec<Entry>,
 }
@@ -131,19 +148,28 @@ impl Record {
         std::fs::rename(&tmp, path)?;
         Ok(())
     }
+    fn entry_key<'a>(&'a self, entry: &'a Entry) -> &'a str {
+        if entry.key.is_empty() { &self.key } else { &entry.key }
+    }
     /// Whether `path` at `stamp` was laid out (or failed) at `key`.
     pub fn has(&self, key: &str, path: &Path, stamp: &Stamp) -> bool {
-        self.key == key && self.books.iter().any(|e| e.path == path && e.stamp == *stamp)
+        self.books.iter().any(|e| e.path == path && e.stamp == *stamp && self.entry_key(e) == key)
     }
-    /// `path` is now laid out at `key` in the cache. Each cache file holds one
-    /// layout, so another key starts the record over. Returns whether it changed.
+    /// `path` is now laid out at `key` in the cache, keeping entries for other
+    /// books at their own keys (e.g. LTR books at `Light` alongside RTL books
+    /// at `Full`). Returns whether it changed.
     pub fn note(&mut self, key: &str, path: &Path, stamp: Stamp, failed: bool) -> bool {
-        let entry = Entry { path: path.to_owned(), stamp, failed };
-        if self.key == key && self.books.first() == Some(&entry) {
-            return false;
+        if !self.key.is_empty() {
+            let legacy = std::mem::take(&mut self.key);
+            for e in &mut self.books {
+                if e.key.is_empty() {
+                    e.key = legacy.clone();
+                }
+            }
         }
-        if self.key != key {
-            *self = Self { key: key.to_owned(), books: Vec::new() };
+        let entry = Entry { path: path.to_owned(), stamp, key: key.to_owned(), failed };
+        if self.books.first() == Some(&entry) {
+            return false;
         }
         self.books.retain(|e| e.path != path);
         self.books.insert(0, entry);
@@ -152,20 +178,7 @@ impl Record {
     }
 }
 
-/// The books worth laying out now, most likely to be opened first: the book
-/// to resume, the next book in the folder of the book read last (once it is
-/// half read or finished), the other Home books, pinned ones never opened,
-/// then the newest unopened books. Skips books the record has at `key`, books with errors, PDFs and
-/// comics (nothing to lay out) and books too small for crengine to cache.
-/// `opened` holds the ids with reading state (None: unknown, so no unopened books).
-/// Each with its library language, which the reader opens it with too.
-pub fn candidates(
-    home: &Summary,
-    index: &LibraryIndex,
-    opened: Option<&HashSet<String>>,
-    record: &Record,
-    key: &str,
-) -> Vec<(PathBuf, Stamp, String)> {
+fn pick_books<'a>(home: &Summary, index: &'a LibraryIndex, opened: Option<&HashSet<String>>) -> Vec<&'a Book> {
     let usable = |b: &&Book| {
         b.available
             && b.error.is_none()
@@ -202,12 +215,68 @@ pub fn candidates(
     }
 
     let mut seen = HashSet::new();
-    picks
+    picks.into_iter().filter(|b| seen.insert(&b.path)).filter(|b| b.stamp.size >= MIN_CACHED_SIZE).collect()
+}
+
+/// The books worth laying out now, most likely to be opened first: the book
+/// to resume, the next book in the folder of the book read last (once it is
+/// half read or finished), the other Home books, pinned ones never opened,
+/// then the newest unopened books. Skips books the record has at `key`, books with errors, PDFs and
+/// comics (nothing to lay out) and books too small for crengine to cache.
+/// `opened` holds the ids with reading state (None: unknown, so no unopened books).
+/// Each with its library language, which the reader opens it with too.
+#[cfg(test)]
+pub fn candidates(
+    home: &Summary,
+    index: &LibraryIndex,
+    opened: Option<&HashSet<String>>,
+    record: &Record,
+    key: &str,
+) -> Vec<(PathBuf, Stamp, String)> {
+    pick_books(home, index, opened)
         .into_iter()
-        .filter(|b| seen.insert(&b.path))
-        .filter(|b| b.stamp.size >= MIN_CACHED_SIZE && !record.has(key, &b.path, &b.stamp))
+        .filter(|b| !record.has(key, &b.path, &b.stamp))
         .take(MAX_BOOKS)
         .map(|b| (b.path.clone(), b.stamp.clone(), b.metadata.language.clone()))
+        .collect()
+}
+
+/// One book chosen for pre-layout with its resolved language and effective layout.
+pub struct Candidate {
+    pub path: PathBuf,
+    pub stamp: Stamp,
+    pub language: String,
+    pub layout: Layout,
+    pub key: String,
+}
+
+/// Like `candidates`, resolving each book's language and effective shaping
+/// (`Light` → `Full` for RTL/complex scripts) so its cache key matches `Books::open_book`.
+pub fn candidates_for_job(
+    home: &Summary,
+    index: &LibraryIndex,
+    opened: Option<&HashSet<String>>,
+    record: &Record,
+    job: &Job,
+    saved_language: impl Fn(&str) -> Option<crate::library::language::DetectedLanguage>,
+) -> Vec<Candidate> {
+    pick_books(home, index, opened)
+        .into_iter()
+        .filter_map(|b| {
+            let saved = saved_language(&b.id);
+            let language = crate::library::language::resolve(&b.metadata.language, saved.as_ref());
+            let shaping = super::effective_shaping(job.layout.shaping, &language, &b.metadata.title);
+            let layout = Layout { shaping, ..job.layout.clone() };
+            let book_key = key(&layout, &job.typography, &job.page, job.dpi, job.font_hash, &language);
+            (!record.has(&book_key, &b.path, &b.stamp)).then(|| Candidate {
+                path: b.path.clone(),
+                stamp: b.stamp.clone(),
+                language,
+                layout,
+                key: book_key,
+            })
+        })
+        .take(MAX_BOOKS)
         .collect()
 }
 
@@ -242,6 +311,8 @@ pub enum Report {
     /// About to lay out `path`: if the process dies now, this book is why.
     Started {
         path: PathBuf,
+        #[serde(default)]
+        key: String,
     },
     Prepared {
         key: String,
@@ -276,15 +347,15 @@ pub fn run_child() -> Result<()> {
     let job: Job = serde_json::from_reader(std::io::stdin().lock()).context("reading the job")?;
     let paths = Paths::for_device();
     let cache = paths.cache.clone().context("no book cache")?;
-    let key = job.key();
+    let job_key = job.key();
     let record = Record::load(&Record::path(&cache));
     let store = crate::store::Store::new();
     let home = store.home_summary().unwrap_or_default();
     let index = store.library();
     let opened = store.book_state_ids();
-    let books = candidates(&home, &index, opened.as_ref(), &record, &key);
+    let books = candidates_for_job(&home, &index, opened.as_ref(), &record, &job, |id| store.book(id).language);
     log::info!(
-        "prelayout: {} book(s) to lay out at {key}, chosen from {} in {:?}",
+        "prelayout: {} book(s) to lay out at {job_key}, chosen from {} in {:?}",
         books.len(),
         index.books.len(),
         started.elapsed()
@@ -300,11 +371,11 @@ pub fn run_child() -> Result<()> {
     };
     send(&Report::Engine)?;
     let engine = CreEngine::new(paths, job.dpi)?;
-    for (path, stamp, language) in books {
+    for Candidate { path, stamp, language, layout, key } in books {
         // The stamp of the file laid out, in case it changed since the scan.
         let stamp = stamp_of(&path).unwrap_or(stamp);
-        send(&Report::Started { path: path.clone() })?;
-        match engine.open_with_language(&path, &language, &job.layout, Some((&job.typography, &job.page))) {
+        send(&Report::Started { path: path.clone(), key: key.clone() })?;
+        match engine.open_with_language(&path, &language, &layout, Some((&job.typography, &job.page))) {
             Ok(mut doc) => {
                 let (stats, pages) = (doc.stats, doc.page_count());
                 // Saved before the extras, so a run stopped during them (a
@@ -387,7 +458,7 @@ struct Running {
     child: Child,
     reader: Option<JoinHandle<()>>,
     /// Started and not yet reported done.
-    current: Option<PathBuf>,
+    current: Option<(PathBuf, String)>,
     started: Instant,
 }
 
@@ -399,6 +470,9 @@ pub struct Runner {
     record_unsaved: bool,
     running: Option<Running>,
     runs: u64,
+    /// When each book's entry was last written, as the `runs` count then:
+    /// an entry written at or after a run's number is newer than that run.
+    noted: std::collections::HashMap<PathBuf, u64>,
     /// A child may have changed the cache index since the engine read it.
     /// Set by the reader thread (see `read_reports`).
     cache_stale: Arc<AtomicBool>,
@@ -417,6 +491,7 @@ impl Runner {
             record_unsaved: false,
             running: None,
             runs: 0,
+            noted: Default::default(),
             cache_stale: Arc::default(),
         }
     }
@@ -439,15 +514,19 @@ impl Runner {
     }
 
     fn note(&mut self, key: &str, path: &Path, stamp: Stamp, failed: bool) {
-        if self.record_path.is_some() && self.record().note(key, path, stamp, failed) {
+        if self.record_path.is_none() {
+            return;
+        }
+        self.noted.insert(path.to_owned(), self.runs);
+        if self.record().note(key, path, stamp, failed) {
             self.record_unsaved = true;
         }
     }
 
-    /// Whether the record holds books at settings other than `key`: a late
-    /// report at `key` would start it over and drop them.
-    fn moved_on(&mut self, key: &str) -> bool {
-        self.record_path.is_some() && !self.record().key.is_empty() && self.record().key != key
+    /// The book's entry was written since `run` started (an open, a
+    /// relayout or a later run), so that run's late report is older.
+    fn superseded(&self, run: u64, path: &Path) -> bool {
+        self.noted.get(path).is_some_and(|&at| at >= run)
     }
 
     /// The app laid `path` out at `key` (an open or a settings change).
@@ -510,7 +589,7 @@ impl Runner {
             r.run,
             r.started.elapsed(),
             killing.elapsed(),
-            r.current.map(|p| format!(", during {}", p.display())).unwrap_or_default()
+            r.current.map(|(p, _)| format!(", during {}", p.display())).unwrap_or_default()
         );
     }
 
@@ -540,17 +619,19 @@ impl Runner {
                 let current = self.running.as_mut().filter(|r| r.run == run);
                 match report {
                     Report::Engine => {}
-                    Report::Started { path } => {
+                    Report::Started { path, key } => {
                         if let Some(r) = current {
-                            r.current = Some(path);
+                            r.current = Some((path, key));
                         }
                     }
                     // Valid even from a run since stopped (the book is in the
-                    // cache), unless the record moved on to other settings.
+                    // cache), unless the book's entry was written since that
+                    // run started. Older entries (at a previous version's key,
+                    // say) are replaced.
                     Report::Prepared { key, path, stamp, .. } => {
                         if let Some(r) = current {
                             r.current = None;
-                        } else if self.moved_on(&key) {
+                        } else if self.superseded(run, &path) {
                             return;
                         }
                         self.note(&key, &path, stamp, false);
@@ -558,7 +639,7 @@ impl Runner {
                     Report::Failed { key, path, stamp, .. } => {
                         if let Some(r) = current {
                             r.current = None;
-                        } else if self.moved_on(&key) {
+                        } else if self.superseded(run, &path) {
                             return;
                         }
                         self.note(&key, &path, stamp, true);
@@ -577,10 +658,11 @@ impl Runner {
                 let ok = status.as_ref().is_ok_and(|s| s.success());
                 log::info!("prelayout: run {run} ended after {:?}: {status:?}", r.started.elapsed());
                 // It died on this book (a crash, say): don't try it again.
-                if !ok && let Some(path) = r.current.take() {
+                if !ok && let Some((path, book_key)) = r.current.take() {
                     log::warn!("prelayout: giving up on {}", path.display());
                     if let Some(stamp) = stamp_of(&path) {
-                        self.note(&r.key, &path, stamp, true);
+                        let k = if book_key.is_empty() { &r.key } else { &book_key };
+                        self.note(k, &path, stamp, true);
                     }
                 }
                 self.save_record();
@@ -788,7 +870,7 @@ mod tests {
     }
 
     #[test]
-    fn record_starts_over_at_other_settings_and_stays_bounded() {
+    fn record_keeps_per_book_keys_and_stays_bounded() {
         let mut record = Record::default();
         let stamp = Stamp { size: 1, ..Default::default() };
         assert!(record.note("a", Path::new("/x.epub"), stamp.clone(), false));
@@ -796,7 +878,12 @@ mod tests {
         assert!(record.has("a", Path::new("/x.epub"), &stamp));
         assert!(!record.has("b", Path::new("/x.epub"), &stamp));
         assert!(record.note("b", Path::new("/y.epub"), stamp.clone(), true));
-        assert_eq!(record.books.len(), 1, "a layout at other settings replaces the old ones");
+        assert_eq!(record.books.len(), 2, "a layout at another book's key keeps earlier entries");
+        assert!(record.has("a", Path::new("/x.epub"), &stamp));
+        assert!(record.has("b", Path::new("/y.epub"), &stamp));
+        assert!(record.note("b", Path::new("/x.epub"), stamp.clone(), false));
+        assert!(!record.has("a", Path::new("/x.epub"), &stamp));
+        assert!(record.has("b", Path::new("/x.epub"), &stamp));
         for i in 0..100 {
             record.note("b", Path::new(&format!("/{i}.epub")), stamp.clone(), false);
         }
@@ -814,30 +901,40 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_runs_late_report_keeps_books_at_newer_settings() {
+    fn a_stopped_runs_late_report_yields_only_to_newer_entries() {
         let dir = tempfile::tempdir().unwrap();
         let book = dir.path().join("book.epub");
         std::fs::write(&book, b"book").unwrap();
         let stamp = stamp_of(&book).unwrap();
-        let mut runner = Runner::new(Some(dir.path()));
-        runner.laid_out("new", &book);
-        let late = |path: &str| Report::Prepared {
-            key: "old".into(),
-            path: path.into(),
+        let late = |key: &str| Report::Prepared {
+            key: key.into(),
+            path: book.clone(),
             stamp: stamp.clone(),
             parse_ms: 0,
             layout_ms: 0,
             close_ms: 0,
             pages: 1,
         };
-        runner.on_event(Event::Report { run: 1, report: late("/other.epub") });
+        // Run 1 started, then stopped by an open that laid the book out at
+        // newer settings: its late report is dropped.
+        let mut runner = Runner::new(Some(dir.path()));
+        runner.runs = 1;
+        runner.laid_out("new", &book);
+        runner.on_event(Event::Report { run: 1, report: late("run") });
         assert!(runner.record().has("new", &book, &stamp));
+        // An entry from before the run (a previous version's key, say) is
+        // older: the run's finished work is kept.
+        let mut runner = Runner::new(Some(dir.path()));
+        runner.laid_out("previous", &book);
+        runner.runs = 1;
+        runner.on_event(Event::Report { run: 1, report: late("run") });
+        assert!(runner.record().has("run", &book, &stamp));
     }
 
     #[test]
     fn only_a_run_with_books_makes_the_cache_index_stale() {
         let line = |report: &Report| serde_json::to_string(report).unwrap() + "\n";
-        let started = line(&Report::Started { path: "/a.epub".into() });
+        let started = line(&Report::Started { path: "/a.epub".into(), key: "k".into() });
         // The engine's start writes the index before the first book.
         let engine = line(&Report::Engine);
         // A run with nothing to do ends without reports; an Engine or Started
@@ -861,8 +958,8 @@ mod tests {
             hanging_punctuation: true,
         };
         let (t, p) = (Typography::default(), PageLayout::default());
-        let k = key(&layout, &t, &p, 300, 7);
-        assert_eq!(k, key(&layout, &t, &p, 300, 7));
+        let k = key(&layout, &t, &p, 300, 7, "en");
+        assert_eq!(k, key(&layout, &t, &p, 300, 7, "en"));
         for changed in [
             Typography { size_pt: 11.0, ..t.clone() },
             Typography { weight: 450, ..t.clone() },
@@ -876,16 +973,18 @@ mod tests {
             Typography { book_styles: false, ..t.clone() },
             Typography { book_margins: false, ..t.clone() },
         ] {
-            assert_ne!(k, key(&layout, &changed, &p, 300, 7), "{changed:?}");
+            assert_ne!(k, key(&layout, &changed, &p, 300, 7, "en"), "{changed:?}");
         }
         // These only redraw.
-        assert_eq!(k, key(&layout, &Typography { contrast: 4, ..t.clone() }, &p, 300, 7));
-        assert_eq!(k, key(&Layout { hanging_punctuation: false, ..layout.clone() }, &t, &p, 300, 7));
-        assert_ne!(k, key(&Layout { width: 1696, height: 1272, ..layout.clone() }, &t, &p, 300, 7));
-        assert_ne!(k, key(&Layout { shaping: TextShaping::Full, ..layout.clone() }, &t, &p, 300, 7));
-        assert_ne!(k, key(&layout, &t, &p, 300, 8), "a font file added or removed");
+        assert_eq!(k, key(&layout, &Typography { contrast: 4, ..t.clone() }, &p, 300, 7, "en"));
+        assert_eq!(k, key(&Layout { hanging_punctuation: false, ..layout.clone() }, &t, &p, 300, 7, "en"));
+        assert_ne!(k, key(&Layout { width: 1696, height: 1272, ..layout.clone() }, &t, &p, 300, 7, "en"));
+        assert_ne!(k, key(&Layout { shaping: TextShaping::Full, ..layout.clone() }, &t, &p, 300, 7, "en"));
+        assert_ne!(k, key(&layout, &t, &p, 300, 8, "en"), "a font file added or removed");
+        assert_ne!(k, key(&layout, &t, &p, 300, 7, "ar"), "a detected language crengine hyphenates in");
+        let job_key = key(&layout, &t, &p, 300, 7, "");
         let job = Job { layout, typography: t, page: p, dpi: 300, font_hash: 7 };
-        assert_eq!(job.key(), k);
+        assert_eq!(job.key(), job_key);
         let json = serde_json::to_string(&job).unwrap();
         assert_eq!(serde_json::from_str::<Job>(&json).unwrap(), job);
     }
@@ -904,5 +1003,45 @@ mod tests {
         let line = serde_json::to_string(&report).unwrap();
         assert!(!line.contains('\n'));
         assert_eq!(serde_json::from_str::<Report>(&line).unwrap(), report);
+    }
+
+    #[test]
+    fn candidates_for_job_promotes_rtl_without_wiping_ltr_record() {
+        use crate::library::language::{DETECTOR_VERSION, DetectedLanguage};
+        let mut ltr = at(1, "/ltr.epub");
+        ltr.metadata.language = "en".into();
+        let mut rtl = at(2, "/rtl.epub");
+        rtl.metadata.language = String::new();
+        rtl.metadata.title = "Untitled".into();
+        let summary = home(&[(&ltr, 30, 0, false), (&rtl, 20, 0, false)]);
+        let job = Job {
+            layout: Layout {
+                width: 1272,
+                height: 1696,
+                margins: [83; 4],
+                font_size: 42,
+                shaping: TextShaping::Light,
+                hanging_punctuation: true,
+            },
+            typography: Typography::default(),
+            page: PageLayout::default(),
+            dpi: 300,
+            font_hash: 7,
+        };
+        let saved = |id: &str| {
+            (id == "2").then(|| DetectedLanguage { code: "ar".into(), reliable: true, version: DETECTOR_VERSION })
+        };
+        let mut record = Record::default();
+        let picks = candidates_for_job(&summary, &index(vec![ltr.clone(), rtl.clone()]), None, &record, &job, saved);
+        assert_eq!(picks.len(), 2);
+        assert_eq!(picks[0].layout.shaping, TextShaping::Light);
+        assert_eq!(picks[1].layout.shaping, TextShaping::Full);
+        assert_eq!(picks[1].language, "ar");
+        // Noting the RTL book at its Full key keeps the LTR book at its Light key.
+        record.note(&picks[0].key, &picks[0].path, picks[0].stamp.clone(), false);
+        record.note(&picks[1].key, &picks[1].path, picks[1].stamp.clone(), false);
+        assert!(record.has(&picks[0].key, &ltr.path, &ltr.stamp));
+        assert!(record.has(&picks[1].key, &rtl.path, &rtl.stamp));
+        assert!(candidates_for_job(&summary, &index(vec![ltr, rtl]), None, &record, &job, saved).is_empty());
     }
 }

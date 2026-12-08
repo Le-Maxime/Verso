@@ -165,7 +165,7 @@ impl Screen for Reader {
                     self.pages,
                     &self.bars,
                 );
-                bars::draw(cx, layout, &geometry, &data);
+                bars::draw(cx, layout, &geometry, &data, self.is_rtl());
                 log::debug!("bars drawn in {} us", started.elapsed().as_micros());
             }
         } else if let Some(error) = &self.error {
@@ -481,7 +481,11 @@ impl Screen for Reader {
             // Settings (perhaps opened over this book) saved: apply what the
             // reader reads from them on its own.
             let saved = self.store.settings();
+            let before_rtl = self.is_rtl();
             self.sync_settings(&saved);
+            if self.is_rtl() != before_rtl {
+                cx.redraw();
+            }
         }
         if let Overlay::Lookup(lookup) = &mut self.overlay {
             lookup.receive(cx);
@@ -497,7 +501,11 @@ impl Screen for Reader {
         if let Some(result) = self.annotations.koreader.take() {
             self.koreader_checked(result, cx);
         }
+        let before_rtl = self.is_rtl();
         self.receive_language();
+        if self.is_rtl() != before_rtl {
+            cx.redraw();
+        }
         self.receive_sync(cx);
         let had_error = self.save_error.is_some();
         for result in self.persistence.drain() {
