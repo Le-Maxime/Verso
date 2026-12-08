@@ -19,5 +19,5 @@ pub use text::shown_start;
 pub use text::styled::{SpanStyle, StyledBlock, StyledPagination, StyledParagraph, StyledSpan, StyledWordHit};
 pub use text::{
     Family, HAlign, TextRenderer, TextStyle, Weight, is_rtl_char, is_rtl_script, is_traditional_chinese, isolate_bidi,
-    script_for_language,
+    script_for_language, starts_rtl,
 };

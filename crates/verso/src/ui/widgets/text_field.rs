@@ -1,8 +1,10 @@
 //! A single-line field. Cursor positions always lie on grapheme boundaries.
+use std::borrow::Cow;
+
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use crate::geom::Rect;
-use crate::gfx::{HAlign, TextRenderer, TextStyle};
+use crate::gfx::{HAlign, TextRenderer, TextStyle, starts_rtl};
 use crate::platform::TextInput;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2};
@@ -53,9 +55,10 @@ impl TextField {
         }
         let budget = (inner.w - t.mm(2.0)).max(1) as f32;
         let start = scroll_start(cx.text, &self.value, self.cursor, t.body, budget);
-        cx.line(&self.value[start..], t.body, inner, HAlign::Left);
+        let (shown, lead) = visible(&self.value, start);
+        cx.line(&shown, t.body, inner, HAlign::Left);
         if self.focused {
-            let caret = cx.text.line_caret_x(&self.value[start..], self.cursor - start, t.body, inner.w as f32);
+            let caret = cx.text.line_caret_x(&shown, self.cursor - start + lead, t.body, inner.w as f32);
             let x = inner.x + caret.ceil() as i32;
             cx.fill(
                 Rect::new(x.min(inner.right() - t.hairline), inner.y + t.mm(2.0), t.hairline, inner.h - t.mm(4.0)),
@@ -76,6 +79,20 @@ fn scroll_start(text: &mut TextRenderer, value: &str, cursor: usize, style: Text
     let starts: Vec<usize> = value[..cursor].grapheme_indices(true).map(|(i, _)| i).collect();
     let first_fit = starts.partition_point(|&i| text.width(&value[i..cursor], style) > budget);
     starts.get(first_fit).copied().unwrap_or(cursor)
+}
+
+/// The text shown from `start`, and the byte length of what was put before
+/// it. A scrolled field keeps the direction of the whole value, set by its
+/// first strong character, even when the visible part starts with a letter of
+/// the other direction: a left or right mark in front carries it.
+fn visible(value: &str, start: usize) -> (Cow<'_, str>, usize) {
+    let tail = &value[start..];
+    let rtl = starts_rtl(value);
+    if start == 0 || rtl == starts_rtl(tail) {
+        return (Cow::Borrowed(tail), 0);
+    }
+    let mark = if rtl { '\u{200F}' } else { '\u{200E}' };
+    (Cow::Owned(format!("{mark}{tail}")), mark.len_utf8())
 }
 
 /// The grapheme boundary at or after `at`.
@@ -261,5 +278,14 @@ mod tests {
         assert!(scroll_start(&mut text, over.value(), over.cursor, t.body, budget) > 0);
         let x_over_mid = drawn_caret_x(&mut over, &mut text, &t);
         assert!(x_over_mid >= inner.x && x_over_mid < inner.right(), "mid caret {x_over_mid} out of {inner:?}");
+
+        // A left-to-right value keeps its direction once the visible part starts
+        // with Arabic: its Latin tail stays at the right.
+        let mut ltr = TextField::default();
+        ltr.place(Rect::new(10, 10, 220, 70));
+        ltr.edit(&TextInput::Insert("Harry Potter ألف باء تاء ثاء جيم حاء خاء abc".into()));
+        assert!(scroll_start(&mut text, ltr.value(), ltr.cursor, t.body, budget) > 0);
+        let x_tail = drawn_caret_x(&mut ltr, &mut text, &t);
+        assert!(x_tail > inner.x + inner.w / 2, "end of an LTR value should sit at the right: {x_tail}");
     }
 }
