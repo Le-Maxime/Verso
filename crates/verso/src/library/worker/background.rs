@@ -19,6 +19,9 @@ impl Background {
             self.channel.lock().current = Some(Arc::new(self.index.clone()));
             self.channel.notify_applied();
         }
+        // First: a book opened early pauses the passes that prepare pictures,
+        // and sleeping in it should still show the cached ones.
+        self.sleep_pictures(false);
         // Before the Home rebuild: Home already loads thumbnails from their
         // shards, so legacy flat ones should move there as soon as possible.
         self.startup_listing = Some(covers::sweep(&self.store));
@@ -167,7 +170,7 @@ impl Background {
                 self.set_status(false, false, &errors);
                 self.last_errors = errors;
             } else if run_sleep {
-                self.sleep_pictures();
+                self.sleep_pictures(true);
             } else if let Some(request) = self.channel.take_warm_request() {
                 self.warm(request);
             }
@@ -306,6 +309,11 @@ impl Background {
             self.covers_needed = false;
         }
 
+        // Before identities: those aren't displayed, and new pictures are few.
+        if !interrupted {
+            self.sleep_pictures(true);
+        }
+
         let (identity_started, waited) = (Instant::now(), self.channel.waited.get());
         // Fingerprinting new additions is deferred until metadata and covers are
         // visible. Only possible moves need it before identity assignment. Identity
@@ -340,9 +348,6 @@ impl Background {
         if let Err(e) = crate::stats::store::sync_books(&self.store, &self.index, &|| channel.stopped()) {
             log::warn!("naming books in the statistics: {e:#}");
         }
-        // Last: the library comes first, and pictures new since the last
-        // pass are rare.
-        self.sleep_pictures();
         true
     }
 
@@ -380,12 +385,25 @@ impl Background {
         }
     }
 
-    /// Prepares new sleep pictures and publishes the ready list.
-    fn sleep_pictures(&mut self) {
+    /// Prepares new sleep pictures and publishes the ready list, also before
+    /// each decode: an open book pauses this pass, and sleep while reading
+    /// needs the pictures already cached. Without `prepare` it only
+    /// publishes the cached ones, as at startup.
+    fn sleep_pictures(&mut self, prepare: bool) {
         let (started, waited, prepared) = (Instant::now(), self.channel.waited.get(), self.sleep.prepared);
         let channel = &self.channel;
-        match self.sleep.pass(&self.store, &|| channel.interrupted()) {
+        let cached = std::cell::Cell::new(0);
+        let interrupted = |ready: &sleep::Pictures| {
+            cached.set(ready.ready.len());
+            channel.sleep_pictures(ready.clone());
+            !prepare || channel.interrupted()
+        };
+        match self.sleep.pass(&self.store, &interrupted) {
             sleep::Outcome::Off => {}
+            sleep::Outcome::Interrupted if !prepare => {
+                log::info!("sleep pictures: {} cached at startup", cached.get());
+                self.sleep_needed = true;
+            }
             sleep::Outcome::Interrupted => self.sleep_needed = !self.channel.stopped(),
             sleep::Outcome::Done(pictures) => {
                 let took = working_time(started, self.channel.waited.get() - waited);

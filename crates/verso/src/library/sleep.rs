@@ -178,8 +178,10 @@ pub struct Sleep {
 
 impl Sleep {
     /// Lists the folder, prepares new pictures and prunes unused entries.
-    /// `interrupted` is asked before each picture is decoded.
-    pub fn pass(&mut self, store: &Store, interrupted: &dyn Fn() -> bool) -> Outcome {
+    /// `interrupted` is asked before each picture is decoded, with every
+    /// picture ready so far (all the cached ones and those this pass made), so
+    /// the caller can publish them before it waits behind an open book.
+    pub fn pass(&mut self, store: &Store, interrupted: &dyn Fn(&Pictures) -> bool) -> Outcome {
         let settings = store.settings();
         let (width, height) = store.panel();
         if settings.sleep_show == SleepShow::BookCover || width == 0 || height == 0 {
@@ -198,46 +200,68 @@ impl Sleep {
                 prune_candidates.push((name, entry.path()));
             }
         }
-        let mut pictures = Pictures::default();
         let mut keep = HashSet::new();
-        for (name, path, stamp) in list(&store.sleep_dir()) {
-            let key = key(&name, &stamp, target);
-            let file = format!("{key}.png");
-            let out = cache.join(&file);
-            let exists = cached_pngs.contains(&file);
-            keep.insert(file);
-            if exists {
-                pictures.ready.push(Ready { name, path: out });
+        let mut entries: Vec<Entry> = list(&store.sleep_dir())
+            .into_iter()
+            .map(|(name, source, stamp)| {
+                let key = key(&name, &stamp, target);
+                let file = format!("{key}.png");
+                let ready = cached_pngs.contains(&file);
+                let out = cache.join(&file);
+                keep.insert(file);
+                Entry { name, source, key, out, ready }
+            })
+            .collect();
+        let mut skipped = 0;
+        for i in 0..entries.len() {
+            let entry = &entries[i];
+            if entry.ready {
                 continue;
             }
-            if self.failed.contains(&key) {
-                pictures.skipped += 1;
+            if self.failed.contains(&entry.key) {
+                skipped += 1;
                 continue;
             }
-            if interrupted() {
+            if interrupted(&ready(&entries, skipped)) {
                 return Outcome::Interrupted;
             }
-            let image = match prepare(&path, target) {
+            let entry = &mut entries[i];
+            let name = &entry.name;
+            let image = match prepare(&entry.source, target) {
                 Ok(image) => image,
                 Err(e) => {
                     log::warn!("sleep picture {name:?} skipped: {e:#}");
-                    self.failed.insert(key);
-                    pictures.skipped += 1;
+                    self.failed.insert(entry.key.clone());
+                    skipped += 1;
                     continue;
                 }
             };
-            if let Err(e) = image.write_png(&out) {
+            if let Err(e) = image.write_png(&entry.out) {
                 // Not the picture's fault: tried again next pass.
                 log::warn!("saving sleep picture {name:?}: {e:#}");
-                pictures.skipped += 1;
+                skipped += 1;
                 continue;
             }
             self.prepared += 1;
-            pictures.ready.push(Ready { name, path: out });
+            entry.ready = true;
         }
         prune(prune_candidates, &keep);
-        Outcome::Done(pictures)
+        Outcome::Done(ready(&entries, skipped))
     }
+}
+
+/// One file in the folder and its cache entry.
+struct Entry {
+    name: String,
+    source: PathBuf,
+    key: String,
+    out: PathBuf,
+    ready: bool,
+}
+
+fn ready(entries: &[Entry], skipped: usize) -> Pictures {
+    let ready = entries.iter().filter(|e| e.ready).map(|e| Ready { name: e.name.clone(), path: e.out.clone() });
+    Pictures { ready: ready.collect(), skipped }
 }
 
 /// The folder's files, top level only and without dotfiles, in natural
@@ -623,7 +647,7 @@ mod tests {
         picture(&store, "10.png", 20, 20);
         picture(&store, "2.png", 20, 20);
         let mut sleep = Sleep::default();
-        let first = done(sleep.pass(&store, &|| false));
+        let first = done(sleep.pass(&store, &|_| false));
         let names: Vec<_> = first.ready.iter().map(|r| r.name.as_str()).collect();
         assert_eq!((names, first.skipped, sleep.prepared), (vec!["2.png", "10.png"], 0, 2));
         assert_eq!(image::open(&first.ready[0].path).unwrap().dimensions(), (W, H));
@@ -631,12 +655,12 @@ mod tests {
         assert_eq!(before.len(), 2);
 
         // Nothing changed: nothing decoded, nothing removed.
-        let again = done(sleep.pass(&store, &|| false));
+        let again = done(sleep.pass(&store, &|_| false));
         assert_eq!((again, sleep.prepared, cached(&store)), (first.clone(), 2, before.clone()));
 
         // A changed picture.
         picture(&store, "2.png", 24, 20);
-        done(sleep.pass(&store, &|| false));
+        done(sleep.pass(&store, &|_| false));
         let after = cached(&store);
         assert_eq!((sleep.prepared, after.len()), (3, 2));
         assert!(after.contains(&before[0]) != after.contains(&before[1]), "one old entry went: {after:?}");
@@ -646,7 +670,7 @@ mod tests {
         for store in [store.clone(), store.clone().with_color(ColorMode::Color32)] {
             let before = cached(&store);
             let prepared = sleep.prepared;
-            done(sleep.pass(&store, &|| false));
+            done(sleep.pass(&store, &|_| false));
             let after = cached(&store);
             assert_eq!((sleep.prepared - prepared, after.len()), (2, 2));
             assert!(after.iter().all(|k| !before.contains(k)), "{before:?} {after:?}");
@@ -668,12 +692,12 @@ mod tests {
         std::fs::create_dir(folder.join("nested")).unwrap();
         picture(&store, "nested/inside.png", 10, 10);
         let mut sleep = Sleep::default();
-        let pictures = done(sleep.pass(&store, &|| false));
+        let pictures = done(sleep.pass(&store, &|_| false));
         assert_eq!(pictures.ready.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["good.jpg"]);
         assert_eq!((pictures.skipped, sleep.prepared), (3, 1));
         // Failures aren't tried again this session, but still count.
         let failed = sleep.failed.len();
-        assert_eq!(done(sleep.pass(&store, &|| false)).skipped, 3);
+        assert_eq!(done(sleep.pass(&store, &|_| false)).skipped, 3);
         assert_eq!(sleep.failed.len(), failed);
     }
 
@@ -691,17 +715,45 @@ mod tests {
         let store = store(dir.path(), SleepShow::Pictures);
         picture(&store, "a.png", 10, 10);
         let mut sleep = Sleep::default();
-        done(sleep.pass(&store, &|| false));
+        done(sleep.pass(&store, &|_| false));
         let before = cached(&store);
         store.update_settings(|s| s.sleep_show = SleepShow::BookCover).unwrap();
         picture(&store, "b.png", 10, 10);
         std::fs::remove_file(store.sleep_dir().join("a.png")).unwrap();
-        assert_eq!(sleep.pass(&store, &|| false), Outcome::Off);
+        assert_eq!(sleep.pass(&store, &|_| false), Outcome::Off);
         assert_eq!((sleep.prepared, cached(&store)), (1, before));
         // An interrupted pass prunes nothing either.
         store.update_settings(|s| s.sleep_show = SleepShow::Pictures).unwrap();
-        assert_eq!(sleep.pass(&store, &|| true), Outcome::Interrupted);
+        assert_eq!(sleep.pass(&store, &|_| true), Outcome::Interrupted);
         assert_eq!(cached(&store).len(), 1);
+    }
+
+    #[test]
+    fn every_cached_picture_is_offered_before_each_decode() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path(), SleepShow::Pictures);
+        picture(&store, "a.png", 10, 10);
+        picture(&store, "c.png", 10, 10);
+        let mut sleep = Sleep::default();
+        done(sleep.pass(&store, &|_| false));
+        picture(&store, "b.png", 10, 10);
+        picture(&store, "d.png", 10, 10);
+        // A book opens before the first decode: the caller already holds
+        // every cached picture, also those after the new one.
+        let offered = std::cell::RefCell::new(Vec::new());
+        let names = |p: &Pictures| p.ready.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+        let stop_at = |n: usize| {
+            let offered = &offered;
+            move |p: &Pictures| {
+                offered.borrow_mut().push(names(p));
+                offered.borrow().len() > n
+            }
+        };
+        assert_eq!(sleep.pass(&store, &stop_at(0)), Outcome::Interrupted);
+        assert_eq!(offered.take(), [["a.png", "c.png"]]);
+        // Interrupted after one decode: that picture counts.
+        assert_eq!(sleep.pass(&store, &stop_at(1)), Outcome::Interrupted);
+        assert_eq!(offered.take()[1], ["a.png", "b.png", "c.png"]);
     }
 
     fn ready(names: &[&str]) -> Vec<Ready> {
@@ -741,7 +793,7 @@ mod tests {
         for name in ["b10.png", "B2.png", "a.png"] {
             picture(&store, name, 10, 10);
         }
-        let list = done(Sleep::default().pass(&store, &|| false)).ready;
+        let list = done(Sleep::default().pass(&store, &|_| false)).ready;
         let mut chooser = Chooser::default();
         let mut next = |last| chooser.next(&list, SleepOrder::InOrder, last).unwrap().name.clone();
         assert_eq!(next(None), "a.png");
