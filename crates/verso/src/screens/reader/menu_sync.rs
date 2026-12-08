@@ -247,6 +247,13 @@ impl Reader {
                     }
                 }
             }
+            if saved.text_shaping != self.settings.text_shaping {
+                let before = self.effective_shaping();
+                self.settings.text_shaping = saved.text_shaping;
+                if self.pdf.is_none() && self.effective_shaping() != before {
+                    needs_relayout = true;
+                }
+            }
             if needs_relayout {
                 self.relayout();
             } else if contrast_only {

@@ -21,6 +21,9 @@ pub(super) struct BookLanguage {
     pub detect_at: Option<Instant>,
     /// The running detection's result.
     running: Option<Receiver<anyhow::Result<DetectedLanguage>>>,
+    /// Detected language needs a `Full`-shaping relayout once any active
+    /// layout or text-settings preview finishes.
+    pub pending_shaping_relayout: bool,
 }
 
 impl BookLanguage {
@@ -100,16 +103,35 @@ impl Reader {
         let Some(path) = self.book_path.clone() else { return };
         self.language.start(path, self.worker.waker());
     }
+    /// The book's effective shaping (`Light` → `Full` for RTL/complex scripts).
+    pub(super) fn effective_shaping(&self) -> crate::document::TextShaping {
+        crate::document::effective_shaping(self.settings.text_shaping, &self.book_language(), &self.metadata.title)
+    }
+    /// Relayouts in `Full` if language detection promoted shaping while
+    /// idle and not trying text settings.
+    pub(super) fn maybe_shaping_relayout(&mut self) {
+        if self.language.pending_shaping_relayout && !self.trying_text() && !self.layout.busy() {
+            self.language.pending_shaping_relayout = false;
+            self.cache.reset(self.cache.generation + 1);
+            self.layout = LayoutState::Running { trying: false, notice: Notice::Hidden };
+            self.send_layout(false);
+        }
+    }
     pub(super) fn receive_language(&mut self) {
         let Some(detected) = self.language.receive() else { return };
         self.persistence.save_language(detected.clone());
         let before = self.book_language();
+        let before_shaping = self.effective_shaping();
         self.language.detected = Some(detected);
         // The warm-up (or a lookup) already ran with the tag:
         // warm the detected language's word forms instead.
         if self.book_language() != before && self.dictionary_prepare_at.is_none() && self.dictionary.is_some() {
             let selection = self.dictionary_selection(&self.store.book(&self.id));
             self.dictionary_service().prepare(selection);
+        }
+        if self.pdf.is_none() && self.effective_shaping() != before_shaping {
+            self.language.pending_shaping_relayout = true;
+            self.maybe_shaping_relayout();
         }
     }
 }

@@ -20,6 +20,67 @@ use rtl_checks::rtl_checks;
 use search_checks::{footnote_checks, search_checks, selection_checks};
 
 #[test]
+fn effective_shaping_promotes_rtl_and_complex_scripts() {
+    let promote = [
+        ("ar", ""),
+        ("ar-EG", ""),
+        ("ara", ""),
+        ("fa", ""),
+        ("ur", ""),
+        ("he", ""),
+        ("iw", ""),
+        ("heb", ""),
+        ("yi", ""),
+        ("ps", ""),
+        ("pus", ""),
+        ("ckb", ""),
+        ("ku-Arab", ""),
+        ("sd", ""),
+        ("snd", ""),
+        ("syr", ""),
+        ("dv", ""),
+        ("div", ""),
+        ("hi", ""),
+        ("bn", ""),
+        ("th", ""),
+        ("ta", ""),
+        ("km", ""),
+        ("lo", ""),
+        ("lao", ""),
+        ("my", ""),
+        ("bo", ""),
+        ("bod", ""),
+        ("tib", ""),
+        ("sa", ""),
+        ("san", ""),
+        ("zh-Hant", ""),
+        ("", "رحلة ابن بطوطة"),
+        ("und", "שלום עולם"),
+        ("", "नमस्ते"),
+    ];
+    for (lang, title) in promote {
+        assert_eq!(effective_shaping(TextShaping::Light, lang, title), TextShaping::Full, "{lang:?} {title:?}");
+        assert_eq!(effective_shaping(TextShaping::Full, lang, title), TextShaping::Full);
+        assert_eq!(effective_shaping(TextShaping::FreeType, lang, title), TextShaping::FreeType);
+    }
+    let keep_light = [
+        ("en", ""),
+        ("fr-CA", ""),
+        ("ru", ""),
+        ("el", ""),
+        ("ku", ""),
+        ("sr-Latn", ""),
+        ("", "Plain ASCII Title"),
+        ("und", "Ελληνικά"),
+    ];
+    for (lang, title) in keep_light {
+        assert_eq!(effective_shaping(TextShaping::Light, lang, title), TextShaping::Light, "{lang:?} {title:?}");
+        assert_eq!(effective_shaping(TextShaping::Full, lang, title), TextShaping::Full);
+        assert_eq!(effective_shaping(TextShaping::FreeType, lang, title), TextShaping::FreeType);
+    }
+}
+
+#[test]
 fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
     let map = PageMap {
         publisher: true,

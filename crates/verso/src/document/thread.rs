@@ -35,7 +35,7 @@ use super::pdf::{self, PdfDocument, PdfView};
 use super::prelayout::{self, Job, Runner};
 use super::{
     CreDocument, CreEngine, Document, FontFace, Layout, Link, Metadata, Opening, PageMap, Paths, Position, SearchBatch,
-    SearchStatus, Selection, SelectionQuery, TextLine, TocEntry, Typography, ViewerImage,
+    SearchStatus, Selection, SelectionQuery, TextLine, TextShaping, TocEntry, Typography, ViewerImage,
 };
 use crate::annotations::{Annotation, Color as MarkColor, Kind, Style};
 use crate::geom::Rect;
@@ -155,6 +155,10 @@ pub enum Command {
         preview: bool,
         /// As in `Command::Open`.
         book_pages: bool,
+        /// Updated effective shaping (e.g. `Full` after language detection).
+        shaping: Option<TextShaping>,
+        /// Updated resolved book language for fallback font selection.
+        language: Option<String>,
     },
     Page {
         generation: u64,
@@ -811,10 +815,10 @@ impl EngineLoop {
                 let lost = self.open(path, &language, layout, &typography, &page, &position, progress, pdf)?;
                 self.finish_open_or_layout(true, lost)?;
             }
-            Command::Layout { generation, typography, page, position, pdf, preview, book_pages } => {
+            Command::Layout { generation, typography, page, position, pdf, preview, book_pages, shaping, language } => {
                 self.generation = generation;
                 self.map_first = book_pages;
-                if self.layout(typography, page, &position, pdf, preview, book_pages)? {
+                if self.layout(typography, page, &position, pdf, preview, book_pages, shaping, language.as_deref())? {
                     self.finish_open_or_layout(false, false)?;
                 }
             }
@@ -978,6 +982,7 @@ impl EngineLoop {
     }
     /// Lays the open book out again; false for a preview in partial layout,
     /// which replies with `Reply::Preview` alone.
+    #[allow(clippy::too_many_arguments)]
     fn layout(
         &mut self,
         typography: Typography,
@@ -986,8 +991,18 @@ impl EngineLoop {
         pdf: Option<PdfView>,
         preview: bool,
         book_pages: bool,
+        shaping: Option<TextShaping>,
+        language: Option<&str>,
     ) -> Result<bool> {
         let Some(d) = &mut self.doc else { return Ok(true) };
+        if let Some(c) = d.cre() {
+            if let Some(shaping) = shaping {
+                c.set_shaping(shaping);
+            }
+            if let Some(language) = language {
+                self.engine.set_fallback_language(c, language);
+            }
+        }
         // A preview in partial layout: no contents (reading them would save
         // the partial layout in the cache file) and no pre-layout record.
         let previewed = match d.cre().filter(|_| preview) {
@@ -1048,7 +1063,10 @@ impl EngineLoop {
             }
             d.doc().set_typography(&typography, self.dpi, &page)?;
         }
-        if let Some((path, layout)) = &self.open_book {
+        if let Some((path, layout)) = &mut self.open_book {
+            if let Some(shaping) = shaping {
+                layout.shaping = shaping;
+            }
             self.prelayout.laid_out(&prelayout::key(layout, &typography, &page, self.dpi, self.font_hash), path);
         }
         Ok(true)
@@ -1177,6 +1195,8 @@ fn schedule(
                 pdf: None,
                 preview: false,
                 book_pages: *book_pages,
+                shaping: None,
+                language: None,
             })
         }
         _ => Some(c),

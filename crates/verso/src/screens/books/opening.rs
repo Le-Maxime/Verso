@@ -118,8 +118,10 @@ impl Books {
         self.clear_thumbnails();
         let settings = self.store.settings();
         self.worker.set_dark(settings.dark_mode);
-        let (layout, typography, page) = self.open_settings(&settings, t);
+        let (mut layout, typography, page) = self.open_settings(&settings, t);
         let saved = self.store.book(&id);
+        let language = crate::library::language::resolve(&book.metadata.language, saved.language.as_ref());
+        layout.shaping = crate::document::effective_shaping(layout.shaping, &language, &book.metadata.title);
         self.generation += 1;
         self.reader = Some(Reader::new(
             self.screen,
@@ -150,7 +152,7 @@ impl Books {
         self.worker.send(Command::Open {
             generation: self.generation,
             path,
-            language: book.metadata.language.clone(),
+            language,
             layout,
             typography,
             page,

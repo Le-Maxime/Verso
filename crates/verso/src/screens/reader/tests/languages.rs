@@ -108,3 +108,62 @@ fn online_lookups_use_the_saved_languages() {
     assert_eq!(languages(&r).1, Some("en"));
     assert!(matches!(&r.overlay, Overlay::Lookup(_)));
 }
+
+#[test]
+fn detected_rtl_language_relayouts_in_full_and_defers_while_trying_text() {
+    use crate::document::TextShaping;
+    let theme = Theme::for_dpi(150);
+    let dir = tempfile::tempdir().unwrap();
+    let arabic = "في قديم الزمان كانت هناك مدينة كبيرة يزورها المسافرون من كل مكان لقراءة الكتب والمخطوطات القديمة. ";
+    let epub_path = dir.path().join("arabic.epub");
+    crate::library::epub::tests::fixture(
+        &epub_path,
+        r#"<package><metadata/><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>"#,
+        &[("OPS/a.xhtml", format!("<html><body><p>{}</p></body></html>", arabic.repeat(4)).as_bytes())],
+    )
+    .unwrap();
+
+    let wait = |r: &mut Reader| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while r.language.running() {
+            assert!(Instant::now() < deadline, "detection didn't finish");
+            std::thread::sleep(Duration::from_millis(2));
+            test_cx(&theme, |cx| r.on_background(cx));
+        }
+    };
+
+    // 1. Untagged Arabic book opened in Light relayouts in Full as soon as detection finishes.
+    let (mut r, commands) = test_reader("rtl-relayout-idle");
+    r.layout = LayoutState::Idle { trying: false };
+    r.book_path = Some(epub_path.clone());
+    r.start_language_detection();
+    wait(&mut r);
+    assert_eq!(r.book_language(), "ar");
+    let layout = commands.try_iter().find_map(|c| match c {
+        Command::Layout { shaping, language, preview: false, .. } => Some((shaping, language)),
+        _ => None,
+    });
+    assert_eq!(layout, Some((Some(TextShaping::Full), Some("ar".into()))));
+
+    // 2. While trying text settings, the Full relayout is deferred until close_text().
+    let (mut r, commands) = test_reader("rtl-relayout-trying");
+    r.layout = LayoutState::Idle { trying: false };
+    r.book_path = Some(epub_path);
+    r.overlay =
+        Overlay::Text(Box::new(crate::screens::text_sheet::TextSheet::new(&theme, r.screen, &r.settings.typography)));
+    assert!(r.trying_text());
+    r.start_language_detection();
+    wait(&mut r);
+    assert!(commands.try_iter().all(|c| !matches!(c, Command::Layout { .. })), "deferred while trying_text()");
+    assert!(r.language.pending_shaping_relayout);
+    r.close_text();
+    let layout = commands.try_iter().find_map(|c| match c {
+        Command::Layout { shaping, language, preview: false, .. } => Some((shaping, language)),
+        _ => None,
+    });
+    assert_eq!(layout, Some((Some(TextShaping::Full), Some("ar".into()))));
+
+    for name in ["rtl-relayout-idle", "rtl-relayout-trying"] {
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("verso-{name}-{}", std::process::id())));
+    }
+}

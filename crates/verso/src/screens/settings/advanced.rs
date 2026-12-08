@@ -16,7 +16,7 @@ fn shaping_note(shaping: TextShaping) -> &'static str {
             "HarfBuzz with ligatures such as “fi” and “Th”, and full support for scripts like Arabic or Hindi. The slowest to lay out a book."
         }
         TextShaping::Light => {
-            "HarfBuzz with kerning but no ligatures. Lines break as with Full, and books lay out 10–30% faster. The default."
+            "HarfBuzz with kerning but no ligatures; books lay out 10–30% faster, while Arabic, Hebrew and other complex scripts use Full automatically. The default."
         }
         TextShaping::FreeType => {
             "The simplest shaping. Books lay out about three times faster, but without ligatures, and spacing and hyphenation can look rougher."

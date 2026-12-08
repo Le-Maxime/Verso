@@ -160,7 +160,15 @@ pub fn normalize_language(tag: &str) -> String {
     let tag = tag.trim().split(['-', '_']).next().unwrap_or("").to_ascii_lowercase();
     match LANGUAGES.iter().find(|l| l.aliases.contains(&tag.as_str())) {
         Some(language) => language.code.into(),
-        None => tag,
+        None => match tag.as_str() {
+            "pus" => "ps".into(),
+            "snd" => "sd".into(),
+            "div" => "dv".into(),
+            "bod" | "tib" => "bo".into(),
+            "lao" => "lo".into(),
+            "san" => "sa".into(),
+            _ => tag,
+        },
     }
 }
 

@@ -345,7 +345,7 @@ pub fn render_file(path: &Path) -> Result<Rendered> {
 }
 
 /// Converts Markdown text (with optional YAML frontmatter) into deterministic
-/// XHTML wrapped in `<!DOCTYPE html><html lang="…">...</html>`.
+/// XHTML wrapped in `<!DOCTYPE html><html ...>...</html>`.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn to_xhtml(input: &str, fallback_title: &str) -> Rendered {
     to_xhtml_in_dir(input, fallback_title, None)
@@ -354,13 +354,17 @@ pub fn to_xhtml(input: &str, fallback_title: &str) -> Rendered {
 fn to_xhtml_in_dir(input: &str, fallback_title: &str, base_dir: Option<&Path>) -> Rendered {
     let (fm, body) = split_frontmatter(input);
     let title = resolve_title(&fm, body, fallback_title);
-    let language = fm.scalar("lang").or_else(|| fm.scalar("language")).unwrap_or("en").to_owned();
+    let language = fm.scalar("lang").or_else(|| fm.scalar("language")).unwrap_or_default().to_owned();
     let body_html = render_body(body, base_dir);
 
     let mut xhtml = String::with_capacity(body_html.len() + 256);
-    xhtml.push_str("<!DOCTYPE html><html lang=\"");
-    escape_attr(&mut xhtml, &language);
-    xhtml.push_str("\"><head><meta charset=\"utf-8\"/><title>");
+    xhtml.push_str("<!DOCTYPE html><html");
+    if !language.is_empty() {
+        xhtml.push_str(" lang=\"");
+        escape_attr(&mut xhtml, &language);
+        xhtml.push('"');
+    }
+    xhtml.push_str("><head><meta charset=\"utf-8\"/><title>");
     escape_text(&mut xhtml, &title);
     xhtml.push_str("</title></head><body>\n");
     xhtml.push_str(&body_html);
@@ -1426,6 +1430,11 @@ Body
         assert!(!rendered.xhtml.contains("<span"));
         assert!(rendered.xhtml.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
         assert!(rendered.xhtml.contains("&lt;span onclick=\"x\"&gt;tag&lt;/span&gt; &amp; ampersand."));
+
+        // Untagged Markdown does not force lang="en", so Arabic/Hebrew books can auto-detect.
+        let arabic = to_xhtml("مرحبا بالعالم\n", "Arabic");
+        assert!(arabic.language.is_empty());
+        assert!(arabic.xhtml.starts_with("<!DOCTYPE html><html><head>"));
 
         // Sample text strips frontmatter, markup, and code blocks cleanly.
         let sample = sample_text(&fixture_path("rich.md"), 256)?;

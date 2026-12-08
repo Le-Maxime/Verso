@@ -488,6 +488,7 @@ impl Reader {
     /// on, the KOReader check against `saved`, the state this open loaded.
     pub fn annotations(&mut self, mut book: crate::library::Book, saved: &crate::store::BookState) {
         self.language.tag = book.metadata.language.clone();
+        self.metadata.title = book.metadata.title.clone();
         self.book_path = Some(book.path.clone());
         if book.annotation_id.is_empty() {
             book.annotation_id = book.id.clone();

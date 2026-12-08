@@ -85,6 +85,29 @@ impl TextShaping {
     pub const ALL: [TextShaping; 3] = [TextShaping::Full, TextShaping::Light, TextShaping::FreeType];
 }
 
+/// Effective shaping for a book: promotes `Light` to `Full` when the book's
+/// language (or title when untagged) uses a script beyond Latin, Cyrillic and
+/// Greek, leaving explicit `Full` and `FreeType` choices unchanged.
+pub fn effective_shaping(setting: TextShaping, language: &str, title: &str) -> TextShaping {
+    use unicode_script::{Script, UnicodeScript};
+    if setting != TextShaping::Light {
+        return setting;
+    }
+    let needs_full = |s: Script| {
+        !matches!(
+            s,
+            Script::Common | Script::Inherited | Script::Unknown | Script::Latin | Script::Cyrillic | Script::Greek
+        )
+    };
+    if let Some(script) = crate::gfx::script_for_language(language) {
+        if needs_full(script) { TextShaping::Full } else { TextShaping::Light }
+    } else if title.chars().any(|c| needs_full(c.script())) {
+        TextShaping::Full
+    } else {
+        TextShaping::Light
+    }
+}
+
 /// An open book, laid out into pages for one screen size and typography.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]

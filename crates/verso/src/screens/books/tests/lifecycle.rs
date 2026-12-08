@@ -920,3 +920,29 @@ fn finding_notices_animate_dots_after_five_seconds_and_stop_when_done() -> anyho
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn reopening_untagged_rtl_book_uses_saved_language_for_full_shaping() -> anyhow::Result<()> {
+    use crate::document::TextShaping;
+    use crate::library::language::{DETECTOR_VERSION, DetectedLanguage};
+    let (store, root) = collection_fixture("reopen-untagged-rtl")?;
+    let mut b = book(1);
+    b.metadata.language.clear();
+    b.metadata.title = "Untitled".into();
+    let (recording, commands) = Worker::recording_stub();
+    let writer = crate::store::position::Writer::new(store.clone(), b.id.clone(), recording.waker());
+    writer.save_language(DetectedLanguage { code: "ar".into(), reliable: true, version: DETECTOR_VERSION });
+    writer.flush()?;
+    let t = Theme::for_dpi(300);
+    let portrait = Rect::new(0, 0, 1272, 1696);
+    let mut books = browsing_books(&t, portrait, Rc::new(recording), store);
+    books.open_book(b, &t);
+    let open = commands.try_iter().find_map(|c| match c {
+        Command::Open { layout, language, .. } => Some((layout.shaping, language)),
+        _ => None,
+    });
+    assert_eq!(open, Some((TextShaping::Full, "ar".into())));
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
