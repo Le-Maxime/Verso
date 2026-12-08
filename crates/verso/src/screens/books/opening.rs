@@ -153,6 +153,7 @@ impl Books {
         self.fill_reader_next_book();
         self.reader.as_mut().unwrap().saved_pdf_view(saved.pdf.clone());
         self.reader.as_mut().unwrap().hide_notes(saved.hide_notes);
+        self.reader.as_mut().unwrap().hidden_sections(saved.hidden_sections.clone());
         self.worker.send(Command::Open {
             generation: self.generation,
             path,

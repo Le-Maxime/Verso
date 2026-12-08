@@ -100,6 +100,11 @@ pub struct BookState {
     /// that differs from it; feeds `known_progress` on reopen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_progress: Option<u32>,
+    /// Positions of the Contents entries left out of progress, at most one
+    /// per entry. Ones that no longer resolve are ignored, and dropped at
+    /// the next position save.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_sections: Vec<String>,
 }
 /// Snapshot of the ids that have a `books/<id>.json` state file.
 /// When the directory listing fails (`None`), every id is treated as possibly
@@ -980,6 +985,9 @@ impl BookState {
         self.page = p.page;
         self.progress = p.progress;
         self.raw_progress = p.raw_progress.filter(|&raw| raw != p.progress);
+        if let Some(sections) = &p.hidden_sections {
+            self.hidden_sections = sections.clone();
+        }
         self.last_opened = p.at;
         if p.speed.is_some() {
             self.reading_speed = p.speed;
@@ -1110,8 +1118,12 @@ mod tests {
     fn old_book_state_reads_as_raw_progress_and_writes_nothing_new() -> Result<()> {
         let old: BookState = serde_json::from_str(r#"{"position":"/body/p[1]","page":3,"progress":4200}"#)?;
         assert_eq!((old.hide_notes, old.raw_progress, old.raw_progress()), (None, None, 4200));
+        assert!(old.hidden_sections.is_empty());
         let json = serde_json::to_string(&old)?;
-        assert!(!json.contains("hide_notes") && !json.contains("raw_progress"), "{json}");
+        assert!(
+            !json.contains("hide_notes") && !json.contains("raw_progress") && !json.contains("hidden_sections"),
+            "{json}"
+        );
 
         // Equal raw_progress is omitted; differing raw_progress is saved and read back.
         let mut state = old;
@@ -1121,6 +1133,7 @@ mod tests {
                 page: 4,
                 progress: 4200,
                 raw_progress: Some(4200),
+                hidden_sections: None,
                 speed: None,
                 at: 10,
             },
@@ -1135,15 +1148,17 @@ mod tests {
                 page: 4,
                 progress: 5000,
                 raw_progress: Some(4000),
+                hidden_sections: None,
                 speed: None,
                 at: 11,
             },
             false,
         );
         state.hide_notes = Some(true);
+        state.hidden_sections = vec!["/body/DocFragment[9]".into()];
         let round_trip: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;
         assert_eq!((round_trip.progress, round_trip.raw_progress, round_trip.raw_progress()), (5000, Some(4000), 4000));
-        assert_eq!(round_trip.hide_notes, Some(true));
+        assert_eq!((round_trip.hide_notes, round_trip.hidden_sections), (Some(true), state.hidden_sections));
         Ok(())
     }
     #[test]

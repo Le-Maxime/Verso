@@ -21,11 +21,15 @@ impl Reader {
             page: page.number,
             progress,
             raw_progress: (page.progress != progress).then_some(page.progress),
+            hidden_sections: self.sections_pruned.then(|| self.hidden_sections.clone()),
             speed: (self.bars.speed.samples > 0).then_some(self.bars.speed),
             at: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
         };
         match self.persistence.save(position) {
-            Ok(()) => self.save_pending = false,
+            Ok(()) => {
+                self.save_pending = false;
+                self.sections_pruned = false;
+            }
             Err(e) => {
                 self.save_error = Some(format!("{e:#}"));
                 self.worker.waker().wake();

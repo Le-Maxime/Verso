@@ -2,6 +2,8 @@
 //! and the main-text counts derived from them: main offsets and progress on
 //! the text side, main page numbers on the page side.
 
+use super::TextMap;
+use crate::document::TocEntry;
 use std::ops::Range;
 
 /// Merged, sorted, non-overlapping `[start, end)` spans with prefix sums of
@@ -240,6 +242,47 @@ impl Hidden {
     }
 }
 
+/// Left-out Contents entries resolved against the book's Contents, text map
+/// and layout: their text ranges and page runs, for `Hidden::new` and
+/// `Hidden::with_pages`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Manual {
+    pub ranges: Vec<(u64, u64)>,
+    pub pages: Vec<Range<usize>>,
+    /// The stored positions that resolve, in order, without duplicates.
+    pub kept: Vec<String>,
+}
+
+/// Resolves `left_out`, the positions of left-out Contents entries, in a
+/// layout of `page_count` pages. An entry runs to the next entry at the same
+/// or a higher level, or to the book's end, so leaving out a parent covers
+/// its children. Its first page stays main when an earlier entry starts on
+/// it too (main text is on that page); the next entry's page is main.
+/// A position with no Contents entry, or (once `text` is known) no text
+/// offset, doesn't resolve and is left out of `kept`.
+pub fn manual_sections(left_out: &[String], toc: &[TocEntry], text: Option<&TextMap>, page_count: usize) -> Manual {
+    let mut manual = Manual::default();
+    for position in left_out {
+        if position.is_empty() || manual.kept.contains(position) {
+            continue;
+        }
+        let Some(i) = toc.iter().position(|e| &e.position.0 == position) else { continue };
+        let entry = &toc[i];
+        let after = || toc[i + 1..].iter().filter(|e| e.level <= entry.level);
+        if let Some(text) = text {
+            let Some(&start) = text.starts.get(position) else { continue };
+            let end = after().find_map(|e| text.starts.get(&e.position.0).copied()).unwrap_or(text.length);
+            manual.ranges.push((start, end.min(text.length)));
+        }
+        let shared = toc[..i].iter().any(|e| e.page == entry.page);
+        let first = entry.page + usize::from(shared);
+        let end = after().next().map_or(page_count, |e| e.page);
+        manual.pages.push(first..end);
+        manual.kept.push(position.clone());
+    }
+    manual
+}
+
 /// The runs of pages in a non-linear flow (`flows[page] > 0`), for
 /// `Hidden::with_pages`.
 pub fn marked_pages(flows: &[u16]) -> Vec<Range<usize>> {
@@ -310,6 +353,72 @@ mod tests {
         assert_eq!(hidden.main_progress(300, 1_000), 2_500);
         assert_eq!(hidden.main_progress(450, 1_000), 3_750);
         assert_eq!(hidden.main_progress(1_000, 1_000), 10_000);
+    }
+
+    #[test]
+    fn a_left_out_entry_runs_to_the_next_at_its_level_or_higher() {
+        let toc: Vec<TocEntry> = [
+            ("one", 1, 0, Some(0)),
+            ("one.a", 2, 2, Some(1_000)),
+            ("one.a.i", 3, 3, Some(1_500)),
+            ("one.a.ii", 3, 4, Some(2_200)),
+            ("one.b", 2, 5, Some(3_000)),
+            ("two", 1, 6, Some(4_000)),
+            ("two.a", 2, 6, Some(4_100)),
+            ("lost", 3, 8, None),
+        ]
+        .iter()
+        .map(|&(title, level, page, _)| TocEntry {
+            title: title.into(),
+            level,
+            page,
+            position: crate::document::Position(title.into()),
+        })
+        .collect();
+        let text = TextMap {
+            length: 6_000,
+            starts: [
+                ("one", 0),
+                ("one.a", 1_000),
+                ("one.a.i", 1_500),
+                ("one.a.ii", 2_200),
+                ("one.b", 3_000),
+                ("two", 4_000),
+                ("two.a", 4_100),
+            ]
+            .into_iter()
+            .map(|(p, o)| (p.to_owned(), o))
+            .collect(),
+            ..Default::default()
+        };
+        let resolve = |left_out: &[&str], text| {
+            let left_out: Vec<String> = left_out.iter().map(|&p| p.to_owned()).collect();
+            manual_sections(&left_out, &toc, text, 9)
+        };
+        let one = |range: (u64, u64), pages: Range<usize>| (vec![range], vec![pages]);
+        for (entry, expected) in [
+            // A level-3 entry ends at the next level-3 one, the last at the
+            // level-2 one after it.
+            ("one.a.i", one((1_500, 2_200), 3..4)),
+            ("one.a.ii", one((2_200, 3_000), 4..5)),
+            // A parent covers its children.
+            ("one.a", one((1_000, 3_000), 2..5)),
+            // The last chapter runs to the end; a section starting on a page
+            // its chapter starts too leaves that page main.
+            ("two", one((4_000, 6_000), 6..9)),
+            ("two.a", one((4_100, 6_000), 7..9)),
+        ] {
+            let manual = resolve(&[entry], Some(&text));
+            assert_eq!((manual.ranges, manual.pages), expected, "{entry}");
+        }
+        // Duplicates resolve once; an entry gone from the Contents, or with
+        // no text offset, doesn't resolve.
+        let manual = resolve(&["gone", "one.a.i", "lost", "one.a.i"], Some(&text));
+        assert_eq!((manual.kept, manual.ranges.len()), (vec!["one.a.i".to_owned()], 1));
+        // Before the text map, entries resolve by the Contents alone.
+        let manual = resolve(&["gone", "lost"], None);
+        assert_eq!((manual.kept, manual.ranges), (vec!["lost".to_owned()], vec![]));
+        assert_eq!(manual.pages.as_slice(), std::slice::from_ref(&(8..9)));
     }
 
     #[test]

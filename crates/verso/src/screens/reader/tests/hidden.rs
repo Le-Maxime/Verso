@@ -460,3 +460,94 @@ fn contents_the_way_back_and_the_koreader_card_show_main_page_numbers() {
     drop(r);
     remove_store(name);
 }
+
+/// A laid-out book of ten pages, chapters on pages 0 and 4 and an appendix
+/// on page 8 (text offsets 0, 4 000 and 8 000 of 10 000), on page 4, with
+/// `saved`'s left-out sections.
+fn sections_reader(name: &str, saved: BookState) -> Reader {
+    remove_store(name);
+    let mut r = open_reader(name, with_bars(false, false));
+    r.store.save_book("book", &saved).unwrap();
+    r.hidden_sections(saved.hidden_sections);
+    let entry = |title: &str, page| TocEntry { title: title.into(), level: 1, page, position: Position(title.into()) };
+    let t = Theme::for_dpi(150);
+    test_cx(&t, |cx| {
+        r.receive(
+            Reply::Opened {
+                generation: 1,
+                metadata: Metadata::default(),
+                toc: vec![entry("one", 0), entry("two", 4), entry("appendix", 8)],
+                page_map: Default::default(),
+                pages: 10,
+                current: 4,
+                part: 0,
+                pdf: None,
+                lost: false,
+                flows: Vec::new(),
+            },
+            cx,
+        );
+    });
+    r.layout = LayoutState::Idle { trying: false };
+    r.target = 4;
+    r.shown = Some(page_at(4, 4_000, Some(4_000)));
+    let starts = [("one", 0), ("two", 4_000), ("appendix", 8_000)];
+    let map = TextMap {
+        length: 10_000,
+        starts: starts.into_iter().map(|(p, o)| (p.into(), o)).collect(),
+        ..Default::default()
+    };
+    test_cx(&t, |cx| r.receive(Reply::TextMap { generation: 1, map: Arc::new(map) }, cx));
+    r
+}
+
+/// Percentage, page total and characters left in the book on page 4.
+fn counts(r: &Reader) -> (u32, String, Option<u64>) {
+    let d = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
+    (d.percent(), r.bars.hidden.label(4, 10), d.chars_left(false))
+}
+
+#[test]
+fn a_left_out_chapter_is_out_of_the_counts_until_counted_in_again() {
+    let name = "hidden-sections";
+    let mut r = sections_reader(name, BookState::default());
+    let generation = r.cache.generation;
+    let appendix = Position("appendix".into());
+    assert_eq!(counts(&r), (40, "5 / 10".into(), Some(6_000)));
+
+    assert!(r.set_section_hidden(&appendix, true));
+    assert_eq!(counts(&r), (50, "5 / 8".into(), Some(4_000)));
+    assert!(r.save_pending && r.cache.generation == generation, "recounted with no relayout");
+    // Leaving it out again stores nothing new; an unknown entry isn't stored.
+    assert!(!r.set_section_hidden(&appendix, true) && !r.set_section_hidden(&Position("gone".into()), true));
+    r.after_present();
+    r.flush_position().unwrap();
+    let saved = r.store.book("book");
+    assert_eq!(
+        (saved.hidden_sections, saved.progress, saved.raw_progress),
+        (vec!["appendix".into()], 5_000, Some(4_000))
+    );
+
+    assert!(r.set_section_hidden(&appendix, false));
+    assert_eq!(counts(&r), (40, "5 / 10".into(), Some(6_000)));
+    r.after_present();
+    r.flush_position().unwrap();
+    let saved = r.store.book("book");
+    assert_eq!((saved.hidden_sections, saved.progress, saved.raw_progress), (vec![], 4_000, None));
+    drop(r);
+    remove_store(name);
+}
+
+#[test]
+fn a_left_out_entry_that_no_longer_resolves_is_ignored_and_dropped_at_the_next_save() {
+    let name = "hidden-sections-gone";
+    let saved = BookState { hidden_sections: vec!["gone".into(), "appendix".into()], ..Default::default() };
+    let mut r = sections_reader(name, saved);
+    assert_eq!(counts(&r), (50, "5 / 8".into(), Some(4_000)));
+    assert_eq!(r.store.book("book").hidden_sections, ["gone", "appendix"], "no write of its own");
+    r.after_present();
+    r.flush_position().unwrap();
+    assert_eq!(r.store.book("book").hidden_sections, ["appendix"]);
+    drop(r);
+    remove_store(name);
+}

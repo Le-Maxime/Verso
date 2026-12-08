@@ -20,6 +20,9 @@ pub struct Presented {
     pub progress: u32,
     /// Raw text progress when `progress` holds main progress that differs from it.
     pub raw_progress: Option<u32>,
+    /// The book's left-out Contents entries, when ones that no longer
+    /// resolve were dropped: they go with the next position save.
+    pub hidden_sections: Option<Vec<String>>,
     /// The book's reading speed, when it has samples.
     pub speed: Option<ReadingSpeed>,
     pub at: u64,
@@ -62,6 +65,9 @@ enum Command {
     /// Whether marked non-linear notes are left out of progress for this book,
     /// in order with positions.
     HideNotes(bool),
+    /// The positions of the Contents entries left out of progress, in order
+    /// with positions.
+    HiddenSections(Vec<String>),
     Flush(mpsc::Sender<Result<()>>),
     Stop,
 }
@@ -93,6 +99,9 @@ trait Backend: Send + 'static {
         Ok(())
     }
     fn hide_notes(&mut self, _hide: bool) -> Result<()> {
+        Ok(())
+    }
+    fn hidden_sections(&mut self, _sections: &[String]) -> Result<()> {
         Ok(())
     }
 }
@@ -219,6 +228,11 @@ impl Backend for StoreBackend {
         state.hide_notes = Some(hide);
         self.write(state, generation, lock)
     }
+    fn hidden_sections(&mut self, sections: &[String]) -> Result<()> {
+        let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
+        state.hidden_sections = sections.to_vec();
+        self.write(state, generation, lock)
+    }
     fn status(&mut self, status: Status) -> Result<()> {
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         let old = state.clone();
@@ -296,7 +310,15 @@ fn retry(backend: &mut impl Backend, failed: &mut Option<Presented>, failed_stat
 fn coalesce(mut c: Command, rx: &mpsc::Receiver<Command>, pending: &mut Option<Command>) -> Command {
     while matches!(c, Command::Save(_)) {
         match rx.try_recv() {
-            Ok(next @ Command::Save(_)) => c = next,
+            // A dropped save's pruned Contents list goes with the one kept.
+            Ok(Command::Save(mut next)) => {
+                if let Command::Save(dropped) = &mut c
+                    && next.hidden_sections.is_none()
+                {
+                    next.hidden_sections = dropped.hidden_sections.take();
+                }
+                c = Command::Save(next);
+            }
             Ok(next) => {
                 *pending = Some(next);
                 break;
@@ -430,6 +452,12 @@ impl Writer {
                                 log::warn!("saving the hide-notes switch: {e:#}");
                             }
                         }
+                        // Best effort: without it the book opens with its previous sections.
+                        Command::HiddenSections(sections) => {
+                            if let Err(e) = backend.hidden_sections(&sections) {
+                                log::warn!("saving the sections left out of progress: {e:#}");
+                            }
+                        }
                         Command::Stop => {
                             write_stats(&mut backend, &mut failed_stats, Vec::new());
                             if let Err(e) = retry(&mut backend, &mut failed, &mut failed_status) {
@@ -485,9 +513,12 @@ impl Writer {
         let _ = self.tx.send(Command::PdfView(view));
     }
     /// Queues the book's leave-notes-out-of-progress switch; nothing waits for it.
-    #[allow(dead_code)] // Called from the Contents switch in Phase 3.
     pub fn save_hide_notes(&self, hide: bool) {
         let _ = self.tx.send(Command::HideNotes(hide));
+    }
+    /// Queues the book's left-out Contents entries; nothing waits for them.
+    pub fn save_hidden_sections(&self, sections: Vec<String>) {
+        let _ = self.tx.send(Command::HiddenSections(sections));
     }
     pub fn drain(&self) -> impl Iterator<Item = Result<()>> + '_ {
         self.results.try_iter()
@@ -518,6 +549,7 @@ mod tests {
             page,
             progress: 1234,
             raw_progress: None,
+            hidden_sections: None,
             speed: None,
             at: 42,
         }
@@ -723,6 +755,18 @@ mod tests {
             (saved.page, saved.hide_notes, saved.progress, saved.raw_progress),
             (2, Some(true), 5000, Some(4000))
         );
+
+        // The left-out sections too, and a pruned list riding on a save that
+        // a later save replaces before it is written.
+        writer.save_hidden_sections(vec!["a".into(), "b".into()]);
+        writer.save(presented(3))?;
+        writer.flush()?;
+        assert_eq!((store.book("book").page, store.book("book").hidden_sections), (3, vec!["a".into(), "b".into()]));
+        let (tx, commands) = mpsc::channel();
+        tx.send(Command::Save(presented(5))).unwrap();
+        let first = Presented { hidden_sections: Some(vec!["a".into()]), ..presented(4) };
+        let Command::Save(kept) = coalesce(Command::Save(first), &commands, &mut None) else { panic!("a save") };
+        assert_eq!((kept.page, kept.hidden_sections), (5, Some(vec!["a".into()])));
         Ok(())
     }
     #[test]
@@ -893,6 +937,7 @@ mod tests {
             page,
             progress,
             raw_progress: None,
+            hidden_sections: None,
             speed: None,
             at,
         };

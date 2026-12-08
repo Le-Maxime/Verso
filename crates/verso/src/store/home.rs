@@ -461,6 +461,7 @@ mod tests {
             page: 7,
             progress: 3456,
             raw_progress: None,
+            hidden_sections: None,
             speed: None,
             at: 99,
         })?;
