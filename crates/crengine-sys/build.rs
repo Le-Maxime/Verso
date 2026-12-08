@@ -525,6 +525,9 @@ impl Ctx {
         ];
         self.c()
             .files(self.files("fribidi/lib", &names))
+            // config/fribidi holds the tables meson would generate: gen.tab's
+            // gen-*-tab (compression 2) and gen-unicode-version run with the host
+            // cc on the submodule's gen.tab/unidata. Regenerate when bumping it.
             .include(self.config.join("fribidi"))
             .include(self.p("fribidi/lib"))
             .define("HAVE_CONFIG_H", None)

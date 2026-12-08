@@ -19,7 +19,7 @@ app in `verso/licenses/`, and the others next to the files they cover.
 | plutovg's rasterizer and stroker, taken from FreeType | `crates/crengine-sys/lunasvg/3rdparty/plutovg/FTL.TXT` | FreeType License |
 | KOReader's LunaSVG extensions (`xtended/`, `extended.patch`), from koreader-base | `crates/crengine-sys/lunasvg/` | AGPL-3.0 |
 | FreeType | `third_party/freetype` | FreeType License or GPL-2.0 |
-| FriBidi | `third_party/fribidi` | LGPL-2.1-or-later |
+| FriBidi, and the Unicode tables built from its data files in `crates/crengine-sys/config/fribidi/` | `third_party/fribidi` | LGPL-2.1-or-later |
 | HarfBuzz | `third_party/harfbuzz` | "Old MIT" |
 | libunibreak | `third_party/libunibreak` | zlib-style license |
 | zlib | `third_party/zlib` | zlib License |
