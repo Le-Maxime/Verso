@@ -77,15 +77,22 @@ impl Books {
             Err(e) => cx.toast(format!("Couldn't read the synopsis: {e:#}"), None),
         }
     }
-    /// Ensures the reading states of `ids` are cached, using the directory
-    /// listing above `LISTED_STATES` and reusing it once `states_loaded`.
+    /// Ensures the reading states of `ids` are cached, reading just those
+    /// records so a menu is correct immediately. Many missing states also ask
+    /// the worker for a warm-up; a menu never lists the whole library here.
     pub(super) fn ensure_states(&mut self, ids: &[String]) {
-        super::opening::load_states(
-            &self.store,
-            &mut self.states,
-            &mut self.states_loaded,
-            ids.iter().map(String::as_str),
-        );
+        if self.states_loaded {
+            return;
+        }
+        let mut missing: Vec<_> = ids.iter().map(String::as_str).filter(|id| !self.states.contains_key(*id)).collect();
+        missing.sort_unstable();
+        missing.dedup();
+        if missing.len() > LISTED_STATES {
+            self.request_states(missing.len());
+        }
+        for id in missing {
+            self.states.insert(id.to_owned(), self.store.book(id));
+        }
     }
     /// Whether a book is finished, from the loaded states, or the saved one
     /// before they are all loaded.

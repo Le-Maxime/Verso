@@ -617,6 +617,86 @@ fn status_text_names_new_progress_finished_and_rereading() {
 }
 
 #[test]
+fn folder_menus_read_per_id_before_the_state_warmup() -> anyhow::Result<()> {
+    let (store, root) = warm_fixture("menu-states", 40)?;
+    let index = store.library();
+    let ids_in = |folder: &std::path::Path| {
+        index.books.iter().filter(|b| b.path.starts_with(folder)).map(|b| b.id.clone()).collect::<Vec<_>>()
+    };
+    let folder = PathBuf::from("/books/F0");
+    let small_folder = PathBuf::from("/books/F1");
+    let large = ids_in(&folder);
+    let small = ids_in(&small_folder);
+    assert!(large.len() > LISTED_STATES && small.len() <= LISTED_STATES);
+    for id in &large {
+        store.save_book(id, &BookState { finished: true, ..Default::default() })?;
+    }
+    store.save_book("4", &BookState { finished: true, ..Default::default() })?;
+    // A saved record outside both folders reveals a whole-library listing.
+    store.save_book("8", &BookState { finished: true, ..Default::default() })?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+    let label = |books: &Books| books.menu().unwrap().items[3].1.clone();
+    assert!(books.states.is_empty());
+
+    let warm_seq = books.warm_seq;
+    books.open_folder_menu(small_folder, Point::new(200, 600), &t);
+    assert_eq!(label(&books), "Mark all finished");
+    assert_eq!(books.warm_seq, warm_seq);
+    assert!(books.states_seq.is_none() && !books.states_loaded);
+    assert_eq!(books.states.len(), small.len());
+    assert!(small.iter().all(|id| books.states.contains_key(id)));
+    assert!(!books.states.contains_key("8"));
+
+    books.overlay = None;
+    books.open_folder_menu(folder.clone(), Point::new(200, 600), &t);
+    assert_eq!(label(&books), "Mark all unfinished", "the menu uses the folder's records immediately");
+    assert!(books.warm_seq > warm_seq);
+    assert_eq!(books.states_seq, Some(books.warm_seq));
+    assert!(!books.states_loaded, "the worker, not this menu, completes the library cache");
+    assert!(large.iter().all(|id| books.states.get(id).is_some_and(|state| state.finished)));
+    assert!(!books.states.contains_key("8"), "a large folder must not read records outside it");
+    assert_eq!(books.states.len(), small.len() + large.len());
+
+    // The requested worker reply fills the rest without displacing the states
+    // read for the menu, whose action was already correct.
+    let loaded: HashMap<_, _> = store
+        .saved_book_ids()
+        .into_set()
+        .unwrap()
+        .into_iter()
+        .map(|id| {
+            let state = store.book(&id);
+            (id, state)
+        })
+        .collect();
+    let reads = loaded.len();
+    books.apply_warm(
+        WarmResult {
+            seq: books.warm_seq,
+            page: 0,
+            total_items: 0,
+            tiles: Vec::new(),
+            states: Some(loaded),
+            states_complete: true,
+            opened_ranks: None,
+            reads,
+            listed: true,
+            elapsed: std::time::Duration::ZERO,
+        },
+        &t,
+    );
+    assert!(books.states_loaded && books.states.contains_key("8"));
+    assert_eq!(label(&books), "Mark all unfinished");
+    books.open_folder_menu(folder, Point::new(200, 600), &t);
+    assert_eq!(label(&books), "Mark all unfinished");
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("mark-finished")?;
     let t = Theme::for_dpi(300);
