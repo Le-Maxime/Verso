@@ -431,7 +431,7 @@ impl App {
             self.commit_dark_switch(dark);
         }
         self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
-        self.close_drawer();
+        self.drop_drawer();
         for s in &mut self.stack {
             if let Err(e) = s.on_quit() {
                 log::error!("before turning the screen: {e:#}");
@@ -1044,7 +1044,7 @@ impl App {
     pub fn on_sleep(&mut self) {
         // Cancel captures before dropping raw touch state, including overlays.
         self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
-        self.close_drawer();
+        self.drop_drawer();
         if let Some((dark, _)) = self.dark_pending.take() {
             self.canvas.set_dark(dark);
         }

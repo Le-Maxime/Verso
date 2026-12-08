@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::App;
-use crate::platform::{RefreshMode, SleepRefusal, Waker, wifi};
+use crate::platform::{RefreshMode, SleepRefusal, Update, Waker, wifi};
 use crate::screens::TopDrawerBookAction;
 use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
 use crate::store::{AutoRotate, Store};
@@ -140,7 +140,20 @@ impl App {
         self.needs_redraw = true;
     }
 
+    /// Closes the drawer back to the screen below and flashes the area it
+    /// covered: the normal `Ui` pass leaves its ghost there, worst after
+    /// `Fast` slider drags (#38).
     pub(super) fn close_drawer(&mut self) {
+        if let Some(drawer) = self.drawer.take() {
+            self.forced.push(Update { rect: drawer.rect(), mode: RefreshMode::Full });
+            self.needs_redraw = true;
+        }
+        self.keep_light();
+    }
+
+    /// Closes the drawer without its flash, for a new screen, a full-screen
+    /// refresh or sleep that repaints the whole screen anyway.
+    pub(super) fn drop_drawer(&mut self) {
         if self.drawer.take().is_some() {
             self.needs_redraw = true;
         }
@@ -215,7 +228,7 @@ impl App {
                 self.sync_drawer();
             }
             DrawerEvent::DarkMode(dark) => {
-                self.close_drawer();
+                self.drop_drawer();
                 let Some(services) = &self.services else { return };
                 if let Err(e) = services.store.update_settings(|s| s.dark_mode = dark) {
                     log::error!("saving dark mode: {e:#}");
@@ -249,7 +262,7 @@ impl App {
                 }
             }
             DrawerEvent::Orientation(orientation) => {
-                self.close_drawer();
+                self.drop_drawer();
                 // ▲ in the rotation panel: the way it already is, which
                 // only locks it when auto-rotate is on.
                 if orientation == self.orientation && !self.auto_rotate.is_on() {
@@ -277,11 +290,11 @@ impl App {
                 }
             }
             DrawerEvent::Refresh => {
-                self.close_drawer();
+                self.drop_drawer();
                 self.refresh_all(RefreshMode::Full);
             }
             DrawerEvent::Sleep => {
-                self.close_drawer();
+                self.drop_drawer();
                 if self.services.as_ref().is_some_and(|s| s.store.updates().keeping_awake()) {
                     // powerd would ignore the request.
                     self.on_sleep_refused(SleepRefusal::KeptAwake);
@@ -290,7 +303,7 @@ impl App {
                 }
             }
             DrawerEvent::Exit => {
-                self.close_drawer();
+                self.drop_drawer();
                 self.request_exit();
             }
             DrawerEvent::Report => {
@@ -307,16 +320,16 @@ impl App {
                 self.sync_now();
             }
             DrawerEvent::Settings => {
-                self.close_drawer();
+                self.drop_drawer();
                 self.open_settings(None);
             }
             DrawerEvent::About => {
-                self.close_drawer();
+                self.drop_drawer();
                 // Straight over the open book, so the figures reflect it.
                 self.open_settings(Some(crate::screens::settings::PageId::About));
             }
             DrawerEvent::Transfer => {
-                self.close_drawer();
+                self.drop_drawer();
                 let Some(services) = &self.services else { return };
                 let (store, waker) = (services.store.clone(), services.waker.clone());
                 let screen = Box::new(crate::screens::transfer::TransferScreen::new(&self.theme, bounds, store, waker));
@@ -512,7 +525,11 @@ pub(super) mod tests {
         tap(&mut d.app, Point::new(300, 780));
         assert!(d.app.drawer.is_none());
         assert_eq!(d.taps.get(), 0);
-        assert!(!d.app.frame().is_empty(), "closing redraws the screen below");
+        assert_eq!(
+            d.app.frame(),
+            vec![Update { rect: panel, mode: RefreshMode::Full }],
+            "closing flashes only the drawer's area"
+        );
         tap(&mut d.app, Point::new(300, 780));
         assert_eq!(d.taps.get(), 1);
         // Swipe up on the drawer closes it too.

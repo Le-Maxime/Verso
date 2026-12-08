@@ -112,7 +112,6 @@ impl TopDrawer {
     }
 
     /// The visible panel.
-    #[cfg(test)]
     pub fn rect(&self) -> Rect {
         self.layout.panel
     }
