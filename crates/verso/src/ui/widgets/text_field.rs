@@ -230,7 +230,7 @@ mod tests {
         let rtl_1 = drawn_caret_x(&mut mixed, &mut text, &t);
         assert!(rtl_1 < rtl_0, "advancing in RTL should move caret left: {rtl_0} -> {rtl_1}");
 
-        // Move to 'h' in "hello" (4 bytes + 1 space = 5 graphemes from start).
+        // The cursor is now just after the 'h' of "hello" (5 graphemes from the start).
         for _ in 0..4 {
             mixed.edit(&TextInput::Right);
         }

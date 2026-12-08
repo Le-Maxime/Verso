@@ -1528,6 +1528,23 @@ mod tests {
             .map(|g| g.x)
             .fold(f32::INFINITY, f32::min);
         let third_x = run.glyphs.iter().filter(|g| g.start > second_sep).map(|g| g.x).fold(f32::INFINITY, f32::min);
+
+            // The "…" is on the left of what is drawn: the first few columns hold
+            // only its dots, within the rows a lone "…" inks.
+            let mut lone = Canvas::new(40, 100);
+            t.line(&mut lone, "…", STYLE, Rect::new(0, 0, 40, 100), HAlign::Left);
+            let lone_gray = ink(&lone);
+            let lone_rows: Vec<usize> = (0..100).filter(|&y| (0..40).any(|x| lone_gray[y * 40 + x] < 128)).collect();
+            let lone_cols: Vec<usize> = (0..40).filter(|&x| (0..100).any(|y| lone_gray[y * 40 + x] < 128)).collect();
+            let (top, bottom) = (*lone_rows.first().unwrap(), *lone_rows.last().unwrap());
+            let dots_w = lone_cols.last().unwrap() - lone_cols.first().unwrap() + 1;
+            let left = inked_cols[0];
+            for y in (0..100).filter(|y| !(top..=bottom).contains(y)) {
+                assert!(
+                    (left..left + dots_w).all(|x| gray[y * 400 + x] >= 128),
+                    "the left end of the line should be the ellipsis alone ({align:?}, row {y})"
+                );
+            }
         assert!(first_x < second_x, "first segment ({first_x}) should sit left of second ({second_x})");
         assert!(second_x < third_x, "second segment ({second_x}) should sit left of Book 1 ({third_x})");
     }
