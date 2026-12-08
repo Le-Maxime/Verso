@@ -496,6 +496,9 @@ impl Reader {
     /// Sends the layout for the current settings at the anchor; the caller
     /// sets `layout`.
     pub(super) fn send_layout(&mut self, preview: bool) {
+        if !preview {
+            self.language.pending_shaping_relayout = false;
+        }
         self.map_first = self.settings.shows_book_pages() && !self.map_none;
         self.worker.send(Command::Layout {
             generation: self.cache.generation,
