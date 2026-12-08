@@ -10,6 +10,8 @@ impl Reader {
         PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() }
     }
     pub(super) fn open_contents(&mut self, theme: &Theme) {
+        let hide_notes =
+            self.bars.text.as_ref().is_some_and(|t| t.has_non_linear_flows).then(|| self.effective_hide_notes());
         self.overlay = Overlay::Contents(Box::new(Contents::new(
             theme,
             self.screen,
@@ -18,6 +20,7 @@ impl Reader {
             self.target,
             self.pages,
             self.bars.pages_stale,
+            hide_notes,
         )));
     }
     pub(super) fn menu(&mut self, cx: &EventCx) {
@@ -280,6 +283,19 @@ impl Reader {
             self.settings.dark_page_flash = saved.dark_page_flash;
             self.settings.dark_chapter_flash = saved.dark_chapter_flash;
             self.refresh.set_dark(saved.dark_page_flash, saved.dark_chapter_flash);
+        }
+        if saved.hide_notes != self.settings.hide_notes {
+            self.settings.hide_notes = saved.hide_notes;
+            if self.hide_notes.is_none() {
+                self.rebuild_hidden();
+                if self.bars.text.as_ref().is_some_and(|t| !t.marked_hidden.is_empty()) {
+                    self.save_pending = true;
+                }
+                let on = self.effective_hide_notes();
+                if let Overlay::Contents(contents) = &mut self.overlay {
+                    contents.set_hide_notes(on);
+                }
+            }
         }
         self.book_pages_changed();
     }

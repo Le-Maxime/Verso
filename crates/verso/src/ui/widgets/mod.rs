@@ -30,7 +30,7 @@ pub use sheet::Sheet;
 pub use slider::{Slider, SliderEvent};
 pub use stepper::{SideLabel, Step, Stepper};
 pub use toast::Toast;
-pub use toggle::Toggle;
+pub use toggle::{Toggle, ToggleCell};
 pub use top_bar::TopBar;
 
 pub use keyboard::{Keyboard, KeyboardLayout, fix_keyboard_layouts};

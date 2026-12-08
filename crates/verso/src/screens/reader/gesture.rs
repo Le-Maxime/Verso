@@ -598,6 +598,9 @@ impl Reader {
                         self.overlay = Overlay::None;
                         self.jump_away(None, position, cx);
                     }
+                    Some(ContentsEvent::HideNotes(on)) => {
+                        self.set_hide_notes(on);
+                    }
                     None => {}
                 }
             }

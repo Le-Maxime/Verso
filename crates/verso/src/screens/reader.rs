@@ -516,6 +516,14 @@ impl Reader {
         self.hide_notes = hide;
         self.rebuild_hidden();
     }
+    /// Toggles the book's own leave-notes-out-of-progress switch, persisting it,
+    /// recounting main progress at once, and queueing a position save.
+    pub(super) fn set_hide_notes(&mut self, hide: bool) {
+        self.hide_notes = Some(hide);
+        self.persistence.save_hide_notes(hide);
+        self.rebuild_hidden();
+        self.save_pending = true;
+    }
     /// Whether marked non-linear notes are currently left out of progress:
     /// the book's own value, else the Settings default.
     pub(super) fn effective_hide_notes(&self) -> bool {

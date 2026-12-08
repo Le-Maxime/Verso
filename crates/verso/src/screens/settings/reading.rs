@@ -49,6 +49,7 @@ pub(super) fn summary(s: &Settings) -> String {
         Some(format!("{} tap zones", ZONE_NAMES[zones_index(s.tap_zones)])),
         s.bookmark_corner.then(|| "bookmark corner".into()),
         s.koreader_progress.then(|| "KOReader check".into()),
+        s.hide_notes.then(|| "notes out of progress".into()),
         s.progress_sync.on.then(|| "progress sync".into()),
     ])
 }
@@ -71,19 +72,34 @@ impl Page for ReadingPage {
     fn sections(&self) -> Vec<Section> {
         let store = &self.env.store;
         let s = store.settings();
-        let mut switches = Vec::new();
+        let mut rest = vec![
+            Row::link("highlights", PageId::Highlights.title())
+                .value(PageId::Highlights.summary(store))
+                .opens(PageId::Highlights),
+            Row::link("progress_sync", PageId::ProgressSync.title())
+                .value(PageId::ProgressSync.summary(store))
+                .keywords(&["bookorbit", "server", "position"])
+                .opens(PageId::ProgressSync),
+        ];
         if store.has_page_buttons() {
-            switches.push(
+            rest.push(
                 Row::switch("swap", "Swap page buttons", s.swap_page_buttons)
                     .note("Each button turns the other way.")
                     .keywords(&["reverse", "keys"]),
             );
         }
-        switches.push(
+        rest.push(
             Row::switch("koreader", "Check KOReader progress", s.koreader_progress)
                 .note("When you open a book, offer KOReader’s newer position.")
                 .keywords(&["sync", "position"]),
         );
+        rest.push(Row::switch("hide_notes", "Leave notes out of progress", s.hide_notes).keywords(&[
+            "footnotes",
+            "endnotes",
+            "hidden",
+            "non-linear",
+            "pages",
+        ]));
         vec![
             Section::new(vec![
                 Row::link("text", PageId::Text.title()).value(PageId::Text.summary(store)).opens(PageId::Text),
@@ -93,20 +109,11 @@ impl Page for ReadingPage {
                 Row::link("page_numbers", PageId::PageNumbers.title())
                     .value(PageId::PageNumbers.summary(store))
                     .opens(PageId::PageNumbers),
-            ]),
-            Section::new(vec![
                 Row::link("tap_zones", PageId::TapZones.title())
                     .value(PageId::TapZones.summary(store))
                     .opens(PageId::TapZones),
-                Row::link("highlights", PageId::Highlights.title())
-                    .value(PageId::Highlights.summary(store))
-                    .opens(PageId::Highlights),
-                Row::link("progress_sync", PageId::ProgressSync.title())
-                    .value(PageId::ProgressSync.summary(store))
-                    .keywords(&["bookorbit", "server", "position"])
-                    .opens(PageId::ProgressSync),
             ]),
-            Section::new(switches),
+            Section::new(rest),
         ]
     }
 
@@ -131,6 +138,7 @@ impl Page for ReadingPage {
             }
             ("swap", RowEvent::Switch(on)) => save(store, cx, "the page buttons", |s| s.swap_page_buttons = on),
             ("koreader", RowEvent::Switch(on)) => save(store, cx, "KOReader progress", |s| s.koreader_progress = on),
+            ("hide_notes", RowEvent::Switch(on)) => save(store, cx, "notes out of progress", |s| s.hide_notes = on),
             _ => false,
         };
         Action::None
@@ -376,6 +384,9 @@ mod tests {
         let swap = page.control("swap");
         tap(&mut page, &t, screen, swap);
         assert!(store.settings().swap_page_buttons);
+        let hide_notes = page.control("hide_notes");
+        tap(&mut page, &t, screen, hide_notes);
+        assert!(store.settings().hide_notes);
 
         let mut zones = SettingsPage::new(&t, screen, store.clone(), TapZonesPage::new(screen, store.clone()));
         draw(&mut zones, &t, screen);

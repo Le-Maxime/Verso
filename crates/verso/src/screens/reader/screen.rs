@@ -482,8 +482,9 @@ impl Screen for Reader {
             // reader reads from them on its own.
             let saved = self.store.settings();
             let before_rtl = self.is_rtl();
+            let before_hide = self.effective_hide_notes();
             self.sync_settings(&saved);
-            if self.is_rtl() != before_rtl {
+            if self.is_rtl() != before_rtl || self.effective_hide_notes() != before_hide {
                 cx.redraw();
             }
         }

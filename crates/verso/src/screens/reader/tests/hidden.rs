@@ -148,3 +148,131 @@ fn reopen_fast_path_first_page_is_not_converted_twice() {
     drop(r);
     remove_store(name);
 }
+
+#[test]
+fn contents_toggle_appears_only_with_marked_notes() {
+    let name = "hidden-contents-visibility";
+    remove_store(name);
+    let mut r = open_reader(name, with_bars(false, true));
+    let t = Theme::for_dpi(300);
+
+    // Without marked non-linear flows, Contents has no toggle.
+    test_cx(&t, |cx| {
+        r.receive(
+            Reply::TextMap { generation: 1, map: Arc::new(TextMap { length: 10_000, ..Default::default() }) },
+            cx,
+        );
+    });
+    r.open_contents(&t);
+    match &r.overlay {
+        Overlay::Contents(c) => assert!(!c.has_hide_notes()),
+        _ => panic!("expected Contents overlay"),
+    }
+
+    // With marked non-linear flows, Contents shows the toggle.
+    test_cx(&t, |cx| {
+        r.receive(Reply::TextMap { generation: 1, map: notes_text_map() }, cx);
+    });
+    r.open_contents(&t);
+    match &r.overlay {
+        Overlay::Contents(c) => assert!(c.has_hide_notes()),
+        _ => panic!("expected Contents overlay"),
+    }
+    drop(r);
+    remove_store(name);
+}
+
+#[test]
+fn toggling_in_contents_changes_percentage_and_saves_per_book_value() {
+    let name = "hidden-contents-toggle";
+    remove_store(name);
+    let mut r = open_reader(name, with_bars(false, true));
+    let t = Theme::for_dpi(300);
+    r.target = 4;
+    r.shown = Some(page_at(4, 4_000, Some(4_000)));
+    test_cx(&t, |cx| {
+        r.receive(Reply::TextMap { generation: 1, map: notes_text_map() }, cx);
+    });
+    assert_eq!(
+        bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars).percent(),
+        40
+    );
+
+    // Toggling on in Contents recounts immediately and marks save_pending.
+    r.open_contents(&t);
+    let toggle_pos = match &r.overlay {
+        Overlay::Contents(c) => c.hide_notes_rect().expect("toggle rect").center(),
+        _ => panic!("expected Contents overlay"),
+    };
+    r.save_pending = false;
+    test_cx(&t, |cx| {
+        r.on_gesture(Gesture::Down(toggle_pos), cx);
+        r.on_gesture(Gesture::Tap(toggle_pos), cx);
+    });
+    assert!(r.save_pending);
+    let d = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
+    assert_eq!((d.progress, d.percent()), (5_000, 50));
+
+    r.after_present();
+    r.flush_position().unwrap();
+    let saved = r.store.book("book");
+    assert_eq!((saved.hide_notes, saved.progress, saved.raw_progress), (Some(true), 5_000, Some(4_000)));
+
+    // Toggling off restores raw progress and saves Some(false).
+    test_cx(&t, |cx| {
+        r.on_gesture(Gesture::Down(toggle_pos), cx);
+        r.on_gesture(Gesture::Tap(toggle_pos), cx);
+    });
+    let d = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
+    assert_eq!((d.progress, d.percent()), (4_000, 40));
+    r.after_present();
+    r.flush_position().unwrap();
+    let saved = r.store.book("book");
+    assert_eq!(saved.hide_notes, Some(false));
+    drop(r);
+    remove_store(name);
+}
+
+#[test]
+fn open_book_without_own_value_follows_settings_default() {
+    let name = "hidden-settings-follow";
+    remove_store(name);
+    let mut r = open_reader(name, with_bars(false, true));
+    let t = Theme::for_dpi(300);
+    r.hide_notes(None);
+    r.target = 4;
+    r.shown = Some(page_at(4, 4_000, Some(4_000)));
+    test_cx(&t, |cx| {
+        r.receive(Reply::TextMap { generation: 1, map: notes_text_map() }, cx);
+    });
+    assert_eq!(
+        bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars).percent(),
+        40
+    );
+
+    // Settings default turns on -> open book without own value follows it.
+    let mut saved = r.settings.clone();
+    saved.hide_notes = true;
+    r.save_pending = false;
+    r.sync_settings(&saved);
+    assert!(r.effective_hide_notes());
+    assert!(r.save_pending);
+    assert_eq!(
+        bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars).percent(),
+        50
+    );
+
+    // Once the book has its own value, Settings changes no longer override it.
+    r.set_hide_notes(false);
+    saved.hide_notes = false;
+    r.sync_settings(&saved);
+    saved.hide_notes = true;
+    r.sync_settings(&saved);
+    assert!(!r.effective_hide_notes());
+    assert_eq!(
+        bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars).percent(),
+        40
+    );
+    drop(r);
+    remove_store(name);
+}

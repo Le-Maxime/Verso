@@ -135,9 +135,9 @@ fn page_buttons_turn_pages_in_plain_reading_and_page_open_lists() {
         .map(|i| TocEntry { title: format!("Chapter {i}"), level: 1, page: i / 5, position: Position(format!("{i}")) })
         .collect();
     let numbering = r.page_numbering();
-    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &toc, numbering, 0, r.pages, false)));
+    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &toc, numbering, 0, r.pages, false, None)));
     let contents_page = |r: &Reader| match &r.overlay {
-        Overlay::Contents(contents) => contents.visual_state().1.0,
+        Overlay::Contents(contents) => contents.visual_state().2.0,
         _ => panic!("Contents closed"),
     };
     test_cx(&theme, |cx| {

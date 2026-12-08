@@ -171,6 +171,12 @@ impl Reader {
                 self.bars.text = Some(map);
                 self.bars.ticks = None;
                 self.rebuild_hidden();
+                if matches!(self.overlay, Overlay::Contents(_))
+                    && self.bars.text.as_ref().is_some_and(|t| t.has_non_linear_flows)
+                {
+                    self.open_contents(cx.theme);
+                    cx.redraw();
+                }
                 let has_hidden = !self.bars.hidden.is_empty();
                 if has_hidden {
                     self.save_pending = true;

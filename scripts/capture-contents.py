@@ -57,6 +57,15 @@ def main():
     book_state = sim.state(OUT / 'state' / 'pw6-book-pages', fixture_dir, settings={'page_numbers': 'book'})
     sim.run(OUT / 'pw6-book-pages.png', opened, book_state, fixture_dir, device='pw6')
 
+    # Contents with the "Leave notes out of progress" toggle (book with marked notes).
+    notes_dir = OUT / 'notes-books'
+    notes_dir.mkdir(parents=True, exist_ok=True)
+    notes_fixture = Path(__file__).resolve().parent.parent / 'crates/verso/tests/fixtures/footnotes.epub'
+    shutil.copyfile(notes_fixture, notes_dir / notes_fixture.name)
+    opened_notes = [*s.open_book(), *s.tap(s.w / 2, s.h / 2), *s.menu_button(0)]
+    notes_state = sim.state(OUT / 'state' / 'pw6-notes-toggle', notes_dir)
+    sim.run(OUT / 'pw6-notes-toggle.png', opened_notes, notes_state, notes_dir, device='pw6')
+
 
 if __name__ == '__main__':
     main()
