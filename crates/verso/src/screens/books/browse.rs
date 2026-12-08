@@ -435,6 +435,9 @@ pub(super) fn fit_breadcrumb(
     style: TextStyle,
     width: i32,
 ) -> String {
+    if parts.len() <= 1 {
+        return parts.first().cloned().unwrap_or_default();
+    }
     let isolated: Vec<String> = parts.iter().map(|p| crate::gfx::isolate_bidi(p).into_owned()).collect();
     let joined = isolated.join(" › ");
     let [first, .., last] = isolated.as_slice() else { return joined };

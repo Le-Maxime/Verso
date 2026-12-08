@@ -470,11 +470,7 @@ impl Screen for Reader {
     fn on_return(&mut self, cx: &mut EventCx) {
         if self.store.settings_saves() != self.settings_seen {
             let saved = self.store.settings();
-            let before_rtl = self.is_rtl();
             self.sync_settings(&saved);
-            if self.is_rtl() != before_rtl {
-                cx.redraw();
-            }
             cx.redraw();
         }
         // A pull *Sync now* asked for while Settings was on top.
