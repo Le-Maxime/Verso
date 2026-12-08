@@ -197,6 +197,7 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
             part: 0,
             pdf: None,
             lost: false,
+            flows: vec![],
         },
         &mut cx,
     );
@@ -331,6 +332,7 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
         part: 0,
         pdf: None,
         lost: false,
+        flows: vec![],
     };
     r.receive(opened(2), &mut cx);
     assert!(r.map_wanted.is_none());

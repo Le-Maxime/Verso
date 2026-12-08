@@ -118,7 +118,7 @@ impl Reader {
                     cx.redraw();
                 }
             }
-            Reply::Opened { generation, metadata, toc, page_map, pages, current, part, lost, pdf }
+            Reply::Opened { generation, metadata, toc, page_map, pages, current, part, lost, pdf, flows }
                 if generation == self.cache.generation =>
             {
                 self.metadata = metadata;
@@ -139,6 +139,8 @@ impl Reader {
                 self.map_at = None;
                 self.page_map = page_map;
                 self.pages = pages.max(1);
+                self.bars.flows = flows;
+                self.rebuild_hidden();
                 self.pdf = pdf;
                 // The crop computed on first open, or a view the book thread
                 // corrected: saved in order with positions.

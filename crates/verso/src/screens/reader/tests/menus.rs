@@ -504,6 +504,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
             part: 0,
             lost: false,
             pdf: None,
+            flows: vec![],
         },
         &mut EventCx {
             theme: &theme,

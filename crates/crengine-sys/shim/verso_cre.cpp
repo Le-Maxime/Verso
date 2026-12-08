@@ -2037,6 +2037,17 @@ int verso_cre_hidden_ranges(VersoCreDoc *doc, VersoCreRange *out, int capacity) 
         return n;
     })
 }
+int verso_cre_page_flows(VersoCreDoc *doc, uint16_t *out, int capacity) {
+    GUARD(-1, {
+        LVRendPageList *pages = doc->view->getPageList();
+        int n = pages->length();
+        if (out && capacity > 0) {
+            int count = std::min(n, capacity);
+            for (int i = 0; i < count; ++i) out[i] = (*pages)[i]->flow;
+        }
+        return n;
+    })
+}
 int verso_cre_has_non_linear_flows(VersoCreDoc *doc) {
     GUARD(0, {
         return doc->view->hasNonLinearFlows() ? 1 : 0;

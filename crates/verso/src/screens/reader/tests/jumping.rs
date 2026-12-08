@@ -394,6 +394,7 @@ fn repagination_keeps_the_latest_stable_destination_and_disables_old_page_number
                 part: 0,
                 pdf: None,
                 lost: false,
+                flows: vec![],
             },
             cx,
         );
@@ -470,6 +471,7 @@ fn in_flight_jump_survives_repagination() {
                 part: 0,
                 pdf: None,
                 lost: false,
+                flows: vec![],
             },
             cx,
         );
@@ -530,6 +532,7 @@ fn contents_opened_while_book_is_opening_populates_when_opened_arrives() {
                 part: 0,
                 pdf: None,
                 lost: false,
+                flows: vec![],
             },
             cx,
         );

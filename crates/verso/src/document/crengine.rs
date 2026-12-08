@@ -768,6 +768,20 @@ impl Document for CreDocument {
         buf.into_iter().map(|r| (r.start, r.end)).collect()
     }
 
+    fn page_flows(&mut self) -> Vec<u16> {
+        let n = unsafe { sys::verso_cre_page_flows(self.raw, std::ptr::null_mut(), 0) };
+        if n <= 0 {
+            return Vec::new();
+        }
+        let mut flows = vec![0u16; n as usize];
+        let got = unsafe { sys::verso_cre_page_flows(self.raw, flows.as_mut_ptr(), n) }.clamp(0, n) as usize;
+        flows.truncate(got);
+        if flows.iter().all(|&f| f == 0) {
+            flows.clear();
+        }
+        flows
+    }
+
     fn has_non_linear_flows(&mut self) -> bool {
         unsafe { sys::verso_cre_has_non_linear_flows(self.raw) != 0 }
     }

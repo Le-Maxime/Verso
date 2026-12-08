@@ -106,6 +106,9 @@ pub(super) fn hidden_ranges_checks(engine: &CreEngine, layout: &Layout) {
     assert_eq!(hidden_chars, expected_hidden as u64);
     assert_eq!(length - hidden_chars, expected_main as u64, "inline hint and table block stay in main text");
     assert_eq!(ranges[2].1, length, "linear=no spine item reaches book end");
+    let flows = doc.page_flows();
+    assert_eq!(flows.len(), doc.page_count(), "one flow per page: {flows:?}");
+    assert!(flows[0] == 0 && flows[flows.len() - 1] > 0, "the linear=no item ends the book: {flows:?}");
     drop(doc);
 
     // 2. FB2 notes body (`body[NonLinear]` rule).
@@ -130,6 +133,7 @@ pub(super) fn hidden_ranges_checks(engine: &CreEngine, layout: &Layout) {
     let mut plain = engine.open(&fixtures.join("reader.epub"), layout, None).unwrap();
     assert!(!plain.has_non_linear_flows(), "reader.epub has no non-linear flows");
     assert!(plain.hidden_ranges().is_empty(), "reader.epub has no hidden ranges");
+    assert!(plain.page_flows().is_empty(), "every page of reader.epub is main text");
     drop(plain);
 
     // 5. PDF returns none.
@@ -144,4 +148,5 @@ pub(super) fn hidden_ranges_checks(engine: &CreEngine, layout: &Layout) {
     .unwrap();
     assert!(!pdf.has_non_linear_flows());
     assert!(pdf.hidden_ranges().is_empty());
+    assert!(pdf.page_flows().is_empty());
 }

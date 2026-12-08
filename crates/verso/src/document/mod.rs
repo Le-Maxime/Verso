@@ -603,6 +603,12 @@ pub trait Document {
     fn hidden_ranges(&mut self) -> Vec<(u64, u64)> {
         Vec::new()
     }
+    /// Each page's flow in the current layout (0 main text, above 0 a
+    /// non-linear flow). Empty when every page is main text or the format
+    /// has no flows (e.g. PDF).
+    fn page_flows(&mut self) -> Vec<u16> {
+        Vec::new()
+    }
     /// Whether the engine recorded any non-linear flows for this document.
     fn has_non_linear_flows(&mut self) -> bool {
         false

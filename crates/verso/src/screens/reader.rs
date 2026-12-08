@@ -229,8 +229,12 @@ struct BarState {
     /// The generation the book was opened with; its text map carries it.
     opened: u64,
     text: Option<Arc<TextMap>>,
-    /// Active hidden character ranges for main progress, ticks and time left.
+    /// Active hidden character ranges for main progress, ticks and time left,
+    /// and hidden pages for main page numbers.
     hidden: reader::hidden::Hidden,
+    /// Each page's flow in the current layout (`Reply::Opened`); empty when
+    /// every page is main text.
+    flows: Vec<u16>,
     /// The progress line's chapter ticks, worked out at a draw from the
     /// contents, page count and `text`; None again when one of those changes.
     ticks: Option<Vec<f32>>,
@@ -529,15 +533,19 @@ impl Reader {
     pub(super) fn effective_hide_notes(&self) -> bool {
         self.hide_notes.unwrap_or(self.settings.hide_notes)
     }
-    /// Recomputes `bars.hidden` from the active switch and text map, clearing
-    /// cached chapter ticks when the ranges change.
+    /// Recomputes `bars.hidden` from the active switch, text map and page
+    /// flows, clearing cached chapter ticks when it changes.
     pub(super) fn rebuild_hidden(&mut self) {
+        use reader::hidden::{Hidden, marked_pages};
         let hidden = if self.effective_hide_notes() {
-            self.bars.text.as_deref().map_or_else(reader::hidden::Hidden::default, |t| {
-                reader::hidden::Hidden::new(t.marked_hidden.iter().copied())
-            })
+            let text = self
+                .bars
+                .text
+                .as_deref()
+                .map_or_else(Hidden::default, |t| Hidden::new(t.marked_hidden.iter().copied()));
+            text.with_pages(self.pages, marked_pages(&self.bars.flows))
         } else {
-            reader::hidden::Hidden::default()
+            Hidden::default()
         };
         if self.bars.hidden != hidden {
             self.bars.hidden = hidden;

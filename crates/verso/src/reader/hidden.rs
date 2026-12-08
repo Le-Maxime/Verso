@@ -1,24 +1,21 @@
 //! Hidden sections (marked non-linear notes and manual Contents exclusions)
-//! and the main-text counts derived from them.
+//! and the main-text counts derived from them: main offsets and progress on
+//! the text side, main page numbers on the page side.
 
-/// Merged, sorted, non-overlapping hidden character ranges `[start, end)` in
-/// raw book offsets.
-///
-/// Main offset, main length and main progress derive from these ranges so
-/// marked and manual sections share one model.
+use std::ops::Range;
+
+/// Merged, sorted, non-overlapping `[start, end)` spans with prefix sums of
+/// their lengths, for mapping a raw value onto what is left outside them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Hidden {
-    ranges: Vec<(u64, u64)>,
-    /// Prefix sums of hidden character counts before each range: `prefix[i]`
-    /// is the total hidden characters in `ranges[..i]`.
+struct Spans {
+    spans: Vec<(u64, u64)>,
+    /// `prefix[i]` is the total length of `spans[..i]`.
     prefix: Vec<u64>,
 }
 
-impl Hidden {
-    /// Builds a `Hidden` model from arbitrary `[start, end)` raw character
-    /// ranges, dropping empty ones and merging overlapping or adjacent ranges.
-    pub fn new(ranges: impl IntoIterator<Item = (u64, u64)>) -> Self {
-        let mut raw: Vec<(u64, u64)> = ranges.into_iter().filter(|&(s, e)| s < e).collect();
+impl Spans {
+    fn new(spans: impl IntoIterator<Item = (u64, u64)>) -> Self {
+        let mut raw: Vec<(u64, u64)> = spans.into_iter().filter(|&(s, e)| s < e).collect();
         raw.sort_unstable();
         let mut merged: Vec<(u64, u64)> = Vec::with_capacity(raw.len());
         for (start, end) in raw {
@@ -37,27 +34,91 @@ impl Hidden {
             acc = acc.saturating_add(end - start);
             prefix.push(acc);
         }
-        Self { ranges: merged, prefix }
+        Self { spans: merged, prefix }
     }
 
+    fn is_empty(&self) -> bool {
+        self.spans.is_empty()
+    }
+
+    /// The span holding `raw`, by index.
+    fn holding(&self, raw: u64) -> Option<usize> {
+        let idx = self.spans.partition_point(|&(start, _)| start <= raw);
+        (idx > 0 && raw < self.spans[idx - 1].1).then(|| idx - 1)
+    }
+
+    /// `raw` minus the span lengths before it; inside a span, its start's
+    /// value.
+    fn outside(&self, raw: u64) -> u64 {
+        let idx = self.spans.partition_point(|&(start, _)| start <= raw);
+        if idx == 0 {
+            return raw;
+        }
+        let (start, end) = self.spans[idx - 1];
+        if raw < end { start - self.prefix[idx - 1] } else { raw - self.prefix[idx] }
+    }
+}
+
+/// Where a page stands in the main-text numbering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageNumber {
+    /// A main page: its 1-based main page number.
+    Main(usize),
+    /// A hidden page: its 1-based place within its run of consecutive hidden
+    /// pages, and the run's length, shown as `[index / run]`.
+    Hidden { index: usize, run: usize },
+}
+
+/// Hidden character ranges (raw book offsets) and hidden pages (raw 0-based
+/// page indexes of the current layout).
+///
+/// Main offset, main length and main progress derive from the ranges; main
+/// page numbers, the main total and the last main page from the pages. Marked
+/// and manual sections share one model.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Hidden {
+    ranges: Spans,
+    pages: Spans,
+    /// Pages in the layout the hidden pages belong to.
+    page_count: usize,
+}
+
+impl Hidden {
+    /// Builds a `Hidden` model from arbitrary `[start, end)` raw character
+    /// ranges, dropping empty ones and merging overlapping or adjacent ranges.
+    /// No pages are hidden.
+    pub fn new(ranges: impl IntoIterator<Item = (u64, u64)>) -> Self {
+        Self { ranges: Spans::new(ranges), ..Self::default() }
+    }
+
+    /// Hides runs of pages (raw 0-based `start..end`, clipped to
+    /// `page_count`) in a layout of `page_count` pages: the marked ones from
+    /// `marked_pages` and each manual section's. A manual section runs from
+    /// its entry's page (the next one when main text starts that page) to the
+    /// page before the next entry's. When every page would be hidden, none is.
+    pub fn with_pages(mut self, page_count: usize, runs: impl IntoIterator<Item = Range<usize>>) -> Self {
+        let end = page_count as u64;
+        let pages = Spans::new(runs.into_iter().map(|r| ((r.start as u64).min(end), (r.end as u64).min(end))));
+        let all = pages.prefix.last().is_some_and(|&n| n >= end);
+        self.pages = if all { Spans::default() } else { pages };
+        self.page_count = page_count;
+        self
+    }
+
+    /// No hidden text: progress is the raw progress.
     pub fn is_empty(&self) -> bool {
         self.ranges.is_empty()
     }
 
     #[cfg(test)]
     pub fn ranges(&self) -> &[(u64, u64)] {
-        &self.ranges
+        &self.ranges.spans
     }
 
     /// Raw character offset mapped onto the main text: raw minus hidden
     /// characters before it, or the range's start when inside a hidden range.
     pub fn main_offset(&self, raw: u64) -> u64 {
-        let idx = self.ranges.partition_point(|&(start, _)| start <= raw);
-        if idx == 0 {
-            return raw;
-        }
-        let (start, end) = self.ranges[idx - 1];
-        if raw < end { start - self.prefix[idx - 1] } else { raw - self.prefix[idx] }
+        self.ranges.outside(raw)
     }
 
     /// Main-text character length: `raw_length` minus hidden characters within
@@ -75,6 +136,49 @@ impl Hidden {
         let main_off = self.main_offset(raw_offset.min(raw_length));
         ((u128::from(main_off) * 10_000) / u128::from(main_len)).min(10_000) as u32
     }
+
+    /// The number `page` (raw, 0-based) shows: its main page number, or its
+    /// place in its run of hidden pages.
+    #[cfg_attr(not(test), allow(dead_code))] // The bars and menu use it next (Phase 4).
+    pub fn page_number(&self, page: usize) -> PageNumber {
+        let raw = page as u64;
+        match self.pages.holding(raw) {
+            Some(i) => {
+                let (start, end) = self.pages.spans[i];
+                PageNumber::Hidden { index: (raw - start) as usize + 1, run: (end - start) as usize }
+            }
+            None => PageNumber::Main(self.pages.outside(raw) as usize + 1),
+        }
+    }
+
+    /// Main pages in the layout: `page_count` less the hidden ones.
+    #[cfg_attr(not(test), allow(dead_code))] // The bars and menu use it next (Phase 4).
+    pub fn main_total(&self, page_count: usize) -> usize {
+        self.pages.outside(page_count as u64) as usize
+    }
+
+    /// The last main page (raw, 0-based) of a layout of `page_count` pages.
+    #[cfg_attr(not(test), allow(dead_code))] // "Finished" and 100% use it next (Phase 4).
+    pub fn last_main_page(&self, page_count: usize) -> usize {
+        let last = page_count.saturating_sub(1) as u64;
+        match self.pages.holding(last) {
+            Some(i) => self.pages.spans[i].0.saturating_sub(1) as usize,
+            None => last as usize,
+        }
+    }
+}
+
+/// The runs of pages in a non-linear flow (`flows[page] > 0`), for
+/// `Hidden::with_pages`.
+pub fn marked_pages(flows: &[u16]) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for (page, _) in flows.iter().enumerate().filter(|(_, f)| **f > 0) {
+        match runs.last_mut() {
+            Some(run) if run.end == page => run.end = page + 1,
+            _ => runs.push(page..page + 1),
+        }
+    }
+    runs
 }
 
 #[cfg(test)]
@@ -134,5 +238,43 @@ mod tests {
         assert_eq!(hidden.main_progress(300, 1_000), 2_500);
         assert_eq!(hidden.main_progress(450, 1_000), 3_750);
         assert_eq!(hidden.main_progress(1_000, 1_000), 10_000);
+    }
+
+    #[test]
+    fn main_numbering_and_runs_with_hidden_pages_at_the_start_middle_and_end() {
+        use PageNumber::{Hidden as H, Main};
+        // Twelve pages: marked flows on 0–1, 5–6 and 10–11, and a manual
+        // section over 6–7 that merges with the middle run.
+        let flows = [1, 1, 0, 0, 0, 2, 2, 0, 0, 0, 1, 1];
+        let marked = marked_pages(&flows);
+        assert_eq!(marked, [0..2, 5..7, 10..12]);
+        let hidden = Hidden::default().with_pages(12, marked.into_iter().chain(std::iter::once(6..8)));
+        let numbers: Vec<_> = (0..12).map(|p| hidden.page_number(p)).collect();
+        assert_eq!(
+            numbers,
+            [
+                H { index: 1, run: 2 },
+                H { index: 2, run: 2 },
+                Main(1),
+                Main(2),
+                Main(3),
+                H { index: 1, run: 3 },
+                H { index: 2, run: 3 },
+                H { index: 3, run: 3 },
+                Main(4),
+                Main(5),
+                H { index: 1, run: 2 },
+                H { index: 2, run: 2 },
+            ]
+        );
+        assert_eq!(hidden.main_total(12), 5);
+        assert_eq!(hidden.last_main_page(12), 9);
+
+        // Nothing hidden: raw numbers. Everything hidden: nothing is.
+        for hidden in [Hidden::default().with_pages(4, []), Hidden::default().with_pages(4, std::iter::once(0..9))] {
+            assert_eq!(hidden.page_number(3), Main(4));
+            assert_eq!(hidden.main_total(4), 4);
+            assert_eq!(hidden.last_main_page(4), 3);
+        }
     }
 }

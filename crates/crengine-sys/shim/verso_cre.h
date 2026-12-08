@@ -252,6 +252,11 @@ typedef struct VersoCreRange { uint64_t start, end; } VersoCreRange;
  * Returns the full count; copies at most `capacity` entries when `out` is
  * non-NULL. */
 int verso_cre_hidden_ranges(VersoCreDoc *doc, VersoCreRange *out, int capacity);
+/* Each page's flow in the current layout: 0 for the main text, above 0 for a
+ * non-linear one (crengine takes a page's flow from its first non-footnote
+ * line). Returns the page count; copies at most `capacity` when `out` is
+ * non-NULL. -1 on error. */
+int verso_cre_page_flows(VersoCreDoc *doc, uint16_t *out, int capacity);
 /* 1 if crengine recorded any non-linear flows for this book, 0 otherwise. */
 int verso_cre_has_non_linear_flows(VersoCreDoc *doc);
 /* Applies text settings; after loading, lays the book out again (when they

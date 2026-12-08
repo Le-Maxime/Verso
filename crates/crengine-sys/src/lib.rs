@@ -247,6 +247,7 @@ unsafe extern "C" {
     pub fn verso_cre_text_offset(doc: *mut VersoCreDoc, position: *const c_char) -> std::os::raw::c_longlong;
     pub fn verso_cre_text_length(doc: *mut VersoCreDoc) -> std::os::raw::c_longlong;
     pub fn verso_cre_hidden_ranges(doc: *mut VersoCreDoc, out: *mut VersoCreRange, capacity: c_int) -> c_int;
+    pub fn verso_cre_page_flows(doc: *mut VersoCreDoc, out: *mut u16, capacity: c_int) -> c_int;
     pub fn verso_cre_has_non_linear_flows(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_typography(doc: *mut VersoCreDoc, t: *const VersoCreTypography) -> c_int;
     pub fn verso_cre_partial_begin(doc: *mut VersoCreDoc, position: *const c_char) -> c_int;

@@ -58,6 +58,7 @@ fn pdf_turns_step_through_parts_then_pages_in_each_view_forward_and_back() {
                     part: 0,
                     lost: false,
                     pdf: Some(view.clone()),
+                    flows: vec![],
                 };
                 r.receive(opened, &mut cx);
                 r.receive(Reply::Page(Arc::new(Page { parts: parts[0], ..(*test_page(1, 0)).clone() })), &mut cx);
@@ -98,6 +99,7 @@ fn a_pdf_view_change_is_saved_and_lays_out_again_at_the_same_page_with_full() {
         part,
         lost: false,
         pdf: Some(view.clone()),
+        flows: vec![],
     };
     let page = |generation, part, parts| {
         let mut page = (*test_page(generation, 2)).clone();
@@ -170,6 +172,7 @@ fn a_pdf_contrast_change_draws_the_page_again_with_full_without_a_layout() {
         part: 1,
         lost: false,
         pdf: Some(view.clone()),
+        flows: vec![],
     };
     test_cx(&theme, |cx| {
         r.receive(opened(1, &width), cx);
