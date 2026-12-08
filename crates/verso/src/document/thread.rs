@@ -924,7 +924,7 @@ impl EngineLoop {
             }
             let mut d = self.engine.open_with_language(&path, language, &layout, Some((typography, page)))?;
             let key = prelayout::key(&layout, typography, page, self.dpi, self.font_hash, language);
-            self.prelayout.laid_out(&key, &path);
+            self.prelayout.laid_out(&key, &path, d.stats.layout_ms);
             self.open_book = Some((path, layout, language.to_owned()));
             self.fallback_language = language.to_owned();
             d.remember_progress(position.clone(), progress);
@@ -1002,6 +1002,7 @@ impl EngineLoop {
             }
             return Ok(false);
         }
+        let layout_started = Instant::now();
         if let Some(c) = d.cre().filter(|c| c.is_partial()) {
             // Moves the anchor; the full layout returns to it.
             if !position.0.is_empty()
@@ -1026,12 +1027,13 @@ impl EngineLoop {
             }
             d.doc().set_typography(&typography, self.dpi, &page)?;
         }
+        let layout_ms = layout_started.elapsed().as_millis() as u32;
         if let Some((path, layout, opened_in)) = &mut self.open_book {
             if let Some(shaping) = shaping {
                 layout.shaping = shaping;
             }
             let key = prelayout::key(layout, &typography, &page, self.dpi, self.font_hash, opened_in);
-            self.prelayout.laid_out(&key, path);
+            self.prelayout.laid_out(&key, path, layout_ms);
         }
         Ok(true)
     }

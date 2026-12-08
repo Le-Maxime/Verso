@@ -151,6 +151,12 @@ int verso_cre_hyphenate(const char *lang, const char *word, char *buf, int len);
  * (Verso's background pre-layout) changed it. Call with no document open
  * that was opened before the other process ran. Returns 0 on success. */
 int verso_cre_cache_reload(void);
+/* Switches the active document cache directory and size limit. Returns 0 on
+ * success. */
+int verso_cre_cache_init(const char *cache_dir, int cache_max_bytes);
+/* When non-zero, keeps MRU index 0 pinned in the cache index: reserve() never
+ * evicts it and other books enter at index 1 instead. Used by pre-layout. */
+void verso_cre_cache_keep_top(int keep);
 /* Writes the open document's layout and anything else unsaved to its cache
  * file now, as closing it would; closing still saves what changes after.
  * Returns 0 on success (or when crengine doesn't cache the file). */

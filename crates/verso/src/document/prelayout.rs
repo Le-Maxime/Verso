@@ -36,6 +36,9 @@ const RECORD_BOOKS: usize = 64;
 /// crengine never caches a file smaller than this (`LVDocView::swapToCache`
 /// hard-codes it); such books open in well under 0.1 s anyway.
 const MIN_CACHED_SIZE: u64 = 30_000;
+/// Layouts at least this slow (device scale) mark the book `slow`, so
+/// prelayout skips it in later runs even across settings changes and updates.
+pub const SLOW_LAYOUT_MS: u32 = 20_000;
 
 /// Everything the child needs to lay books out exactly as the reader opens
 /// them (`Books::open_settings`), so the cached layout is reused.
@@ -120,6 +123,10 @@ pub struct Entry {
     /// at this key.
     #[serde(default)]
     pub failed: bool,
+    /// Its layout exceeded [`SLOW_LAYOUT_MS`]: skipped in later pre-layout runs
+    /// across settings changes and app updates until the file changes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub slow: bool,
 }
 
 /// The books known to be laid out in crengine's cache, newest first.
@@ -155,10 +162,21 @@ impl Record {
     pub fn has(&self, key: &str, path: &Path, stamp: &Stamp) -> bool {
         self.books.iter().any(|e| e.path == path && e.stamp == *stamp && self.entry_key(e) == key)
     }
+    /// Whether `path` at `stamp` was marked slow at any key.
+    pub fn is_slow(&self, path: &Path, stamp: &Stamp) -> bool {
+        self.books.iter().any(|e| e.path == path && e.stamp == *stamp && e.slow)
+    }
+    /// Whether pre-layout should skip `path` at `stamp` for `key` (already
+    /// prepared/failed at `key`, or marked slow at any key).
+    pub fn skips(&self, key: &str, path: &Path, stamp: &Stamp) -> bool {
+        self.has(key, path, stamp) || self.is_slow(path, stamp)
+    }
     /// `path` is now laid out at `key` in the cache, keeping entries for other
     /// books at their own keys (e.g. LTR books at `Light` alongside RTL books
-    /// at `Full`). Returns whether it changed.
-    pub fn note(&mut self, key: &str, path: &Path, stamp: Stamp, failed: bool) -> bool {
+    /// at `Full`). Preserves `slow` for the same `(path, stamp)` so a fast
+    /// cached reopen doesn't forget that laying the book out from scratch is
+    /// slow. Returns whether it changed.
+    pub fn note(&mut self, key: &str, path: &Path, stamp: Stamp, failed: bool, slow: bool) -> bool {
         if !self.key.is_empty() {
             let legacy = std::mem::take(&mut self.key);
             for e in &mut self.books {
@@ -167,7 +185,8 @@ impl Record {
                 }
             }
         }
-        let entry = Entry { path: path.to_owned(), stamp, key: key.to_owned(), failed };
+        let slow = slow || self.is_slow(path, &stamp);
+        let entry = Entry { path: path.to_owned(), stamp, key: key.to_owned(), failed, slow };
         if self.books.first() == Some(&entry) {
             return false;
         }
@@ -235,7 +254,7 @@ pub fn candidates(
 ) -> Vec<(PathBuf, Stamp, String)> {
     pick_books(home, index, opened)
         .into_iter()
-        .filter(|b| !record.has(key, &b.path, &b.stamp))
+        .filter(|b| !record.skips(key, &b.path, &b.stamp))
         .take(MAX_BOOKS)
         .map(|b| (b.path.clone(), b.stamp.clone(), b.metadata.language.clone()))
         .collect()
@@ -268,7 +287,7 @@ pub fn candidates_for_job(
             let shaping = super::effective_shaping(job.layout.shaping, &language, &b.metadata.title);
             let layout = Layout { shaping, ..job.layout.clone() };
             let book_key = key(&layout, &job.typography, &job.page, job.dpi, job.font_hash, &language);
-            (!record.has(&book_key, &b.path, &b.stamp)).then(|| Candidate {
+            (!record.skips(&book_key, &b.path, &b.stamp)).then(|| Candidate {
                 path: b.path.clone(),
                 stamp: b.stamp.clone(),
                 language,
@@ -371,6 +390,7 @@ pub fn run_child() -> Result<()> {
     };
     send(&Report::Engine)?;
     let engine = CreEngine::new(paths, job.dpi)?;
+    engine.keep_cache_top(true);
     for Candidate { path, stamp, language, layout, key } in books {
         // The stamp of the file laid out, in case it changed since the scan.
         let stamp = stamp_of(&path).unwrap_or(stamp);
@@ -513,12 +533,12 @@ impl Runner {
         }
     }
 
-    fn note(&mut self, key: &str, path: &Path, stamp: Stamp, failed: bool) {
+    fn note(&mut self, key: &str, path: &Path, stamp: Stamp, failed: bool, slow: bool) {
         if self.record_path.is_none() {
             return;
         }
         self.noted.insert(path.to_owned(), self.runs);
-        if self.record().note(key, path, stamp, failed) {
+        if self.record().note(key, path, stamp, failed, slow) {
             self.record_unsaved = true;
         }
     }
@@ -530,9 +550,9 @@ impl Runner {
     }
 
     /// The app laid `path` out at `key` (an open or a settings change).
-    pub fn laid_out(&mut self, key: &str, path: &Path) {
+    pub fn laid_out(&mut self, key: &str, path: &Path, layout_ms: u32) {
         if let Some(stamp) = stamp_of(path) {
-            self.note(key, path, stamp, false);
+            self.note(key, path, stamp, false, layout_ms >= SLOW_LAYOUT_MS);
         }
     }
 
@@ -628,13 +648,13 @@ impl Runner {
                     // cache), unless the book's entry was written since that
                     // run started. Older entries (at a previous version's key,
                     // say) are replaced.
-                    Report::Prepared { key, path, stamp, .. } => {
+                    Report::Prepared { key, path, stamp, layout_ms, .. } => {
                         if let Some(r) = current {
                             r.current = None;
                         } else if self.superseded(run, &path) {
                             return;
                         }
-                        self.note(&key, &path, stamp, false);
+                        self.note(&key, &path, stamp, false, layout_ms >= SLOW_LAYOUT_MS);
                     }
                     Report::Failed { key, path, stamp, .. } => {
                         if let Some(r) = current {
@@ -642,7 +662,7 @@ impl Runner {
                         } else if self.superseded(run, &path) {
                             return;
                         }
-                        self.note(&key, &path, stamp, true);
+                        self.note(&key, &path, stamp, true, false);
                     }
                 }
             }
@@ -662,7 +682,7 @@ impl Runner {
                     log::warn!("prelayout: giving up on {}", path.display());
                     if let Some(stamp) = stamp_of(&path) {
                         let k = if book_key.is_empty() { &r.key } else { &book_key };
-                        self.note(k, &path, stamp, true);
+                        self.note(k, &path, stamp, true, false);
                     }
                 }
                 self.save_record();
@@ -841,7 +861,7 @@ mod tests {
 
         let summary = home(&[(&books[0], 30, 5000, false)]);
         let mut record = Record::default();
-        record.note("k", Path::new("/s/01.epub"), books[0].stamp.clone(), false);
+        record.note("k", Path::new("/s/01.epub"), books[0].stamp.clone(), false, false);
         let picks = candidates(&summary, &index(books.clone()), Some(&opened), &record, "k");
         assert_eq!(paths(&picks), ["/s/02.epub"], "the resumed book is laid out already");
         let picks = candidates(&summary, &index(books.clone()), Some(&opened), &record, "other");
@@ -873,19 +893,19 @@ mod tests {
     fn record_keeps_per_book_keys_and_stays_bounded() {
         let mut record = Record::default();
         let stamp = Stamp { size: 1, ..Default::default() };
-        assert!(record.note("a", Path::new("/x.epub"), stamp.clone(), false));
-        assert!(!record.note("a", Path::new("/x.epub"), stamp.clone(), false), "unchanged");
+        assert!(record.note("a", Path::new("/x.epub"), stamp.clone(), false, false));
+        assert!(!record.note("a", Path::new("/x.epub"), stamp.clone(), false, false), "unchanged");
         assert!(record.has("a", Path::new("/x.epub"), &stamp));
         assert!(!record.has("b", Path::new("/x.epub"), &stamp));
-        assert!(record.note("b", Path::new("/y.epub"), stamp.clone(), true));
+        assert!(record.note("b", Path::new("/y.epub"), stamp.clone(), true, false));
         assert_eq!(record.books.len(), 2, "a layout at another book's key keeps earlier entries");
         assert!(record.has("a", Path::new("/x.epub"), &stamp));
         assert!(record.has("b", Path::new("/y.epub"), &stamp));
-        assert!(record.note("b", Path::new("/x.epub"), stamp.clone(), false));
+        assert!(record.note("b", Path::new("/x.epub"), stamp.clone(), false, false));
         assert!(!record.has("a", Path::new("/x.epub"), &stamp));
         assert!(record.has("b", Path::new("/x.epub"), &stamp));
         for i in 0..100 {
-            record.note("b", Path::new(&format!("/{i}.epub")), stamp.clone(), false);
+            record.note("b", Path::new(&format!("/{i}.epub")), stamp.clone(), false, false);
         }
         assert_eq!(record.books.len(), RECORD_BOOKS);
         assert_eq!(record.books[0].path, Path::new("/99.epub"));
@@ -919,13 +939,13 @@ mod tests {
         // newer settings: its late report is dropped.
         let mut runner = Runner::new(Some(dir.path()));
         runner.runs = 1;
-        runner.laid_out("new", &book);
+        runner.laid_out("new", &book, 0);
         runner.on_event(Event::Report { run: 1, report: late("run") });
         assert!(runner.record().has("new", &book, &stamp));
         // An entry from before the run (a previous version's key, say) is
         // older: the run's finished work is kept.
         let mut runner = Runner::new(Some(dir.path()));
-        runner.laid_out("previous", &book);
+        runner.laid_out("previous", &book, 0);
         runner.runs = 1;
         runner.on_event(Event::Report { run: 1, report: late("run") });
         assert!(runner.record().has("run", &book, &stamp));
@@ -1038,10 +1058,54 @@ mod tests {
         assert_eq!(picks[1].layout.shaping, TextShaping::Full);
         assert_eq!(picks[1].language, "ar");
         // Noting the RTL book at its Full key keeps the LTR book at its Light key.
-        record.note(&picks[0].key, &picks[0].path, picks[0].stamp.clone(), false);
-        record.note(&picks[1].key, &picks[1].path, picks[1].stamp.clone(), false);
+        record.note(&picks[0].key, &picks[0].path, picks[0].stamp.clone(), false, false);
+        record.note(&picks[1].key, &picks[1].path, picks[1].stamp.clone(), false, false);
         assert!(record.has(&picks[0].key, &ltr.path, &ltr.stamp));
         assert!(record.has(&picks[1].key, &rtl.path, &rtl.stamp));
         assert!(candidates_for_job(&summary, &index(vec![ltr, rtl]), None, &record, &job, saved).is_empty());
+    }
+
+    #[test]
+    fn slow_books_are_skipped_across_keys_reopens_and_legacy_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let slow_path = dir.path().join("huge.fb2");
+        let fast_path = dir.path().join("short.epub");
+        std::fs::write(&slow_path, vec![b'a'; MIN_CACHED_SIZE as usize]).unwrap();
+        std::fs::write(&fast_path, vec![b'b'; MIN_CACHED_SIZE as usize]).unwrap();
+        let slow_stamp = stamp_of(&slow_path).unwrap();
+        let fast_stamp = stamp_of(&fast_path).unwrap();
+        let mut slow_book = at(1, slow_path.to_str().unwrap());
+        slow_book.stamp = slow_stamp.clone();
+        let mut fast_book = at(2, fast_path.to_str().unwrap());
+        fast_book.stamp = fast_stamp.clone();
+        let summary = home(&[(&slow_book, 30, 0, false), (&fast_book, 20, 0, false)]);
+
+        let mut runner = Runner::new(Some(dir.path()));
+        runner.laid_out("v0.3.0-k1", &slow_path, SLOW_LAYOUT_MS);
+        // A fast cached reopen at the same stamp must not clear the slow flag.
+        runner.laid_out("v0.3.0-k1", &slow_path, 5);
+        runner.laid_out("v0.3.0-k1", &fast_path, SLOW_LAYOUT_MS - 1);
+        runner.save_record();
+
+        let reloaded = Record::load(&Record::path(dir.path()));
+        assert!(reloaded.is_slow(&slow_path, &slow_stamp));
+        assert!(!reloaded.is_slow(&fast_path, &fast_stamp));
+
+        // After a settings change or app update (different key), the slow book
+        // stays skipped while the fast book is laid out again.
+        let picks = candidates(&summary, &index(vec![slow_book.clone(), fast_book.clone()]), None, &reloaded, "v0.3.1");
+        assert_eq!(paths(&picks), [fast_path.to_str().unwrap()]);
+
+        // Changing the file itself clears the match so the new file is tried.
+        slow_book.stamp.size += 1;
+        let picks = candidates(&summary, &index(vec![slow_book, fast_book]), None, &reloaded, "v0.3.1");
+        assert_eq!(paths(&picks), [slow_path.to_str().unwrap(), fast_path.to_str().unwrap()]);
+
+        // Legacy prepared.json entries without `slow` load cleanly as not slow.
+        let legacy = serde_json::json!({
+            "books": [{ "path": fast_path, "stamp": fast_stamp, "key": "old", "failed": false }]
+        });
+        let parsed: Record = serde_json::from_value(legacy).unwrap();
+        assert!(!parsed.is_slow(&fast_path, &fast_stamp));
     }
 }

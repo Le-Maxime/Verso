@@ -1506,6 +1506,7 @@ int verso_cre_init(const char *hyph_dir, const char *cache_dir, int cache_max_by
         // Hyphenate with the patterns of each book's (and each element's) language.
         TextLangMan::setEmbeddedLangsEnabled(true);
         TextLangMan::setHyphenationEnabled(true);
+        ldomDocCache::setKeepTop(false);
         if (cache_dir && cache_max_bytes > 0) {
             cache_dir_saved = Utf8ToUnicode(cache_dir);
             cache_max_saved = (lvsize_t)cache_max_bytes;
@@ -1546,6 +1547,18 @@ int verso_cre_cache_reload(void) {
         // entries whose files are gone and deletes cache files it doesn't list.
         return ldomDocCache::init(cache_dir_saved, cache_max_saved) ? 0 : -1;
     })
+}
+int verso_cre_cache_init(const char *cache_dir, int cache_max_bytes) {
+    GUARD(-1, {
+        if (!cache_dir || cache_max_bytes <= 0)
+            return -1;
+        cache_dir_saved = Utf8ToUnicode(cache_dir);
+        cache_max_saved = (lvsize_t)cache_max_bytes;
+        return ldomDocCache::init(cache_dir_saved, cache_max_saved) ? 0 : -1;
+    })
+}
+void verso_cre_cache_keep_top(int keep) {
+    ldomDocCache::setKeepTop(keep != 0);
 }
 int verso_cre_save_cache(VersoCreDoc *doc) {
     // Creates the cache file if layout didn't, then writes everything

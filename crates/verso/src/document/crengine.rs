@@ -28,8 +28,21 @@ fn screen_rect(r: &sys::VersoCreRect) -> Rect {
 
 /// crengine's gamma table without correction; `Typography::contrast` steps from it.
 const GAMMA_NONE: c_int = 15;
-/// Upper limit for crengine's on-disk document cache.
-const CACHE_MAX_BYTES: c_int = 64 << 20;
+/// Target ceiling for crengine's on-disk document cache (256 MiB), capped at
+/// a quarter of free space on the cache filesystem.
+const CACHE_MAX_BYTES: u64 = 256 << 20;
+/// Fallback cache limit when free space on the cache filesystem can't be read.
+const CACHE_FALLBACK_BYTES: c_int = 64 << 20;
+/// Never let the cache claim more than this fraction of free space.
+const CACHE_FREE_DIVISOR: u64 = 4;
+
+/// Picks crengine's cache limit from the filesystem's free space: up to
+/// [`CACHE_MAX_BYTES`], capped at a quarter of free space (and `c_int::MAX`).
+pub(crate) fn cache_limit_for(free_bytes: Option<u64>) -> c_int {
+    let Some(free) = free_bytes else { return CACHE_FALLBACK_BYTES };
+    let cap = CACHE_MAX_BYTES.min(free / CACHE_FREE_DIVISOR).min(c_int::MAX as u64);
+    cap as c_int
+}
 /// The font list's file in crengine's cache folder, which crengine leaves
 /// alone (it only removes `.cr3` files it doesn't list).
 const FONT_LIST: &str = "fonts.list";
@@ -230,6 +243,14 @@ pub(crate) fn fallback_faces_for(available: &HashSet<String>, language: &str) ->
 
 impl CreEngine {
     pub fn new(paths: Paths, dpi: u32) -> Result<Self> {
+        let free = paths.cache.as_deref().and_then(|dir| {
+            let _ = std::fs::create_dir_all(dir);
+            crate::update::download::free_space(dir).ok()
+        });
+        Self::with_cache_limit(paths, dpi, cache_limit_for(free))
+    }
+
+    pub(crate) fn with_cache_limit(paths: Paths, dpi: u32, cache_max_bytes: c_int) -> Result<Self> {
         let started = Instant::now();
         let hyph = cstr(&paths.engine_data.join("hyph"))?;
         let cache = match &paths.cache {
@@ -241,7 +262,7 @@ impl CreEngine {
         };
         let cache_ptr = cache.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
         unsafe { sys::verso_cre_set_logger(log_message) };
-        if unsafe { sys::verso_cre_init(hyph.as_ptr(), cache_ptr, CACHE_MAX_BYTES) } != 0 {
+        if unsafe { sys::verso_cre_init(hyph.as_ptr(), cache_ptr, cache_max_bytes) } != 0 {
             bail!("crengine failed to start");
         }
         let fonts_started = Instant::now();
@@ -255,10 +276,12 @@ impl CreEngine {
         let engine = Self { paths, dpi, faces, available_faces, fallback: RefCell::new(String::new()) };
         engine.apply_fallback("");
         log::info!(
-            "crengine ready: {fonts} fonts registered ({listed} from the font list) in {:?}, total {:?}, font hash {:08x}",
+            "crengine ready: {fonts} fonts registered ({listed} from the font list) in {:?}, total {:?}, \
+             font hash {:08x}, cache limit {} MiB",
             fonts_started.elapsed(),
             started.elapsed(),
-            unsafe { sys::verso_cre_font_list_hash() }
+            unsafe { sys::verso_cre_font_list_hash() },
+            cache_max_bytes >> 20
         );
         Ok(engine)
     }
@@ -290,6 +313,20 @@ impl CreEngine {
         if self.paths.cache.is_some() {
             anyhow::ensure!(unsafe { sys::verso_cre_cache_reload() } == 0, "couldn't reload the book cache index");
         }
+        Ok(())
+    }
+
+    /// Keeps MRU index 0 pinned in crengine's cache index so background
+    /// pre-layout never evicts or displaces the reader's last-opened book.
+    pub fn keep_cache_top(&self, keep: bool) {
+        unsafe { sys::verso_cre_cache_keep_top(keep as c_int) };
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_cache_for_test(&self, dir: &Path, max_bytes: c_int) -> Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let c = cstr(dir)?;
+        anyhow::ensure!(unsafe { sys::verso_cre_cache_init(c.as_ptr(), max_bytes) } == 0, "couldn't switch book cache");
         Ok(())
     }
 

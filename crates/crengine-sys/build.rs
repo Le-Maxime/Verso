@@ -698,6 +698,34 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
         "        lUInt32 newCRC = buf.getCRC();",
         "        lUInt32 newCRC = lStr_crc32( 0, buf.buf(), buf.pos() - 4 );",
     ),
+    // Background pre-layout must not evict or displace MRU index 0 (the reader's
+    // open or last-read book): keep index 0 pinned while keep-top mode is on,
+    // inserting/moving other books at index 1 instead.
+    (
+        "crengine/include/lvtinydom.h",
+        "    /// returns true if cache is enabled (successfully initialized)\n    static bool enabled();",
+        "    /// returns true if cache is enabled (successfully initialized)\n    static bool enabled();\n    /// Verso: keep MRU index 0 pinned (used by background pre-layout).\n    static void setKeepTop( bool keep );",
+    ),
+    (
+        "crengine/src/lvtinydom.cpp",
+        "static const char * doccache_magic = \"CoolReader3 Document Cache Directory Index\\nV1.01\\n\";",
+        "static const char * doccache_magic = \"CoolReader3 Document Cache Directory Index\\nV1.01\\n\";\nstatic bool _cacheKeepTop = false;",
+    ),
+    (
+        "crengine/src/lvtinydom.cpp",
+        "                if ( (i>0 || allocSize>0) && dirsize+_files[i]->size > _maxSize ) {",
+        "                if ( (i>0 || (allocSize>0 && !_cacheKeepTop)) && dirsize+_files[i]->size > _maxSize ) {",
+    ),
+    (
+        "crengine/src/lvtinydom.cpp",
+        "    bool moveFileToTop( lString32 filename, lUInt32 size )\n    {\n        int index = findFileIndex( filename );\n        if ( index<0 ) {\n            FileItem * item = new FileItem();\n            item->filename = filename;\n            item->size = size;\n            _files.insert( 0, item );\n        } else {\n            _files.move( 0, index );\n            _files[0]->size = size;\n        }\n        return writeIndex();\n    }",
+        "    bool moveFileToTop( lString32 filename, lUInt32 size )\n    {\n        int target = (_cacheKeepTop && _files.length() > 0 && _files[0]->filename != filename) ? 1 : 0;\n        int index = findFileIndex( filename );\n        if ( index<0 ) {\n            FileItem * item = new FileItem();\n            item->filename = filename;\n            item->size = size;\n            _files.insert( target, item );\n        } else {\n            if ( index != target )\n                _files.move( target, index );\n            _files[target]->size = size;\n        }\n        return writeIndex();\n    }",
+    ),
+    (
+        "crengine/src/lvtinydom.cpp",
+        "bool ldomDocCache::enabled()\n{\n    return _cacheInstance!=NULL;\n}",
+        "bool ldomDocCache::enabled()\n{\n    return _cacheInstance!=NULL;\n}\n\nvoid ldomDocCache::setKeepTop( bool keep )\n{\n    _cacheKeepTop = keep;\n}",
+    ),
     // crengine writes the index from a copy taken before the write. When the
     // index has grown, the write moves it into a free block, and the saved
     // copy still lists that block as free: a later layout puts data there and

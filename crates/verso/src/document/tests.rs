@@ -380,8 +380,81 @@ fn opens_draws_and_relays_out_a_book() {
     fb2_txt_checks(&engine, &layout, &cache_dir).unwrap();
     toc_checks(&engine, &layout).unwrap();
     partial_layout_checks(&engine, &layout);
+    cache_eviction_checks(&engine, &cache_dir, &layout);
     // crengine is one per process: the book thread takes this one.
     preview_protocol_checks(engine, worker_paths, &layout);
+}
+
+/// With a tiny cache limit, background prelayout (`keep_cache_top`) leaves the
+/// reader's MRU index 0 `.cr3` intact across other books and `reload_cache()`'s
+/// `reserve(0)`, whereas a normal open displaces and evicts it.
+fn cache_eviction_checks(engine: &CreEngine, original_cache: &std::path::Path, layout: &Layout) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let cr3_names = |dir: &std::path::Path| -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|e| {
+                let p = e.path();
+                (p.extension().and_then(|s| s.to_str()) == Some("cr3"))
+                    .then(|| p.file_name().unwrap().to_string_lossy().into_owned())
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let book_a = dir.path().join("reader_book.epub");
+    let book_b = dir.path().join("other_one.epub");
+    let book_c = dir.path().join("other_two.epub");
+    for (p, seed) in [(&book_a, 1usize), (&book_b, 2), (&book_c, 3)] {
+        let sections: Vec<String> = (0..8).map(|i| chapter(seed * 10 + i, 20)).collect();
+        write_sections_epub(p, &sections);
+    }
+
+    engine.set_cache_for_test(&cache, 1024).unwrap();
+    let mut doc = engine.open(&book_a, layout, None).unwrap();
+    doc.save_cache().unwrap();
+    drop(doc);
+    let after_a = cr3_names(&cache);
+    assert_eq!(after_a.len(), 1, "book_a should be cached: {after_a:?}");
+    let a_cr3 = after_a[0].clone();
+
+    // Prelayout saves other books with MRU index 0 pinned.
+    engine.keep_cache_top(true);
+    for p in [&book_b, &book_c] {
+        let mut doc = engine.open(p, layout, None).unwrap();
+        doc.save_cache().unwrap();
+    }
+    assert!(cr3_names(&cache).contains(&a_cr3), "prelayout must keep MRU index 0");
+
+    // Reader's before_open reloads the cache index (reserve(0)): index 0 survives.
+    engine.keep_cache_top(false);
+    engine.reload_cache().unwrap();
+    assert_eq!(cr3_names(&cache), vec![a_cr3.clone()], "reload_cache reserve(0) keeps MRU index 0 and evicts others");
+
+    // Without keep_cache_top, opening another book displaces index 0 and evicts book_a.
+    let mut doc = engine.open(&book_b, layout, None).unwrap();
+    doc.save_cache().unwrap();
+    drop(doc);
+    engine.reload_cache().unwrap();
+    let final_cr3 = cr3_names(&cache);
+    assert_eq!(final_cr3.len(), 1);
+    assert_ne!(final_cr3[0], a_cr3, "tiny cache limit should evict displaced book_a");
+
+    // Restore the test suite's cache before preview_protocol_checks.
+    engine.set_cache_for_test(original_cache, 64 << 20).unwrap();
+}
+
+#[test]
+fn cache_limit_caps_at_256_mib_and_quarter_of_free_space() {
+    use super::crengine::cache_limit_for;
+    assert_eq!(cache_limit_for(Some(4 << 30)), 256 << 20);
+    assert_eq!(cache_limit_for(Some(1 << 30)), 256 << 20);
+    assert_eq!(cache_limit_for(Some(512 << 20)), 128 << 20);
+    assert_eq!(cache_limit_for(Some(100 << 20)), 25 << 20);
+    assert_eq!(cache_limit_for(Some(0)), 0);
+    assert_eq!(cache_limit_for(None), 64 << 20);
 }
 
 /// A generated EPUB with one spine section per entry of `sections`.
