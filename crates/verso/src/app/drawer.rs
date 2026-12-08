@@ -85,7 +85,9 @@ impl App {
             None => crate::screens::settings::open_list(&self.theme, bounds, &env),
             Some(id) => id.open(&self.theme, bounds, &env),
         };
+        self.cover_top();
         self.stack.push(screen);
+        self.needs_redraw = true;
     }
 
     /// Opens the Top Drawer over the top screen, unless a prompt is up.
@@ -1186,5 +1188,30 @@ pub(super) mod tests {
         d.app.on_gesture(Gesture::Cancel(p));
         assert!(d.app.needs_redraw);
         assert!(d.app.frame().iter().any(|u| u.mode == RefreshMode::Ui));
+    }
+
+    #[test]
+    fn open_settings_covers_underneath_and_marks_redraw() {
+        struct Covered(Rc<Cell<bool>>);
+        impl Screen for Covered {
+            fn draw(&mut self, cx: &mut DrawCx) {
+                cx.canvas.fill(0xff);
+            }
+            fn on_gesture(&mut self, g: Gesture, _: &mut EventCx) -> Action {
+                if matches!(g, Gesture::Tap(_)) { Action::OpenSettings(None) } else { Action::None }
+            }
+            fn set_covered(&mut self, covered: bool) {
+                self.0.set(covered);
+            }
+        }
+        let covered = Rc::new(Cell::new(false));
+        let mut d = drawer_app(true, false);
+        d.app.push_screen(Box::new(Covered(covered.clone())));
+        d.app.frame();
+        assert!(!d.app.needs_redraw && !covered.get());
+        d.app.on_gesture(Gesture::Tap(Point::new(300, 400)));
+        assert!(covered.get(), "opening Settings covers the screen underneath");
+        assert!(d.app.needs_redraw, "opening Settings schedules a redraw");
+        assert_eq!(d.app.stack.len(), 3);
     }
 }
