@@ -463,7 +463,7 @@ impl LayoutView {
         let mut items = vec![(None, "Nothing".to_owned())];
         items.extend(BarItem::ALL.iter().map(|&item| {
             let label = match data.text(item) {
-                Some(text) => format!("{} — {}{}", item.label(), text.head, text.tail),
+                Some(text) => format!("{} — {}{}", item.label(), crate::gfx::isolate_bidi(&text.head), text.tail),
                 None => item.label().to_owned(),
             };
             (None, label)
@@ -972,6 +972,18 @@ mod tests {
                 assert!(r.intersect(&view.bars[0].rect()).is_none());
             }
         }
+    }
+
+    #[test]
+    fn the_picker_isolates_an_rtl_chapter_title_from_the_pages_left_after_it() {
+        let toc =
+            vec![TocEntry { title: "الفصل الأول".into(), level: 1, page: 2, position: Position::default() }];
+        let data = data(&toc);
+        let (t, mut view) = views().into_iter().next().unwrap();
+        let (_, _, centre) = view.slot_rects(t.dpi).into_iter().find(|s| (s.0, s.1) == (1, 1)).unwrap();
+        tap(&mut view, centre.center(), &t, &data);
+        let picker = view.picker.as_ref().expect("a tap opens the picker");
+        assert!(picker.menu.items[2].1.ends_with("— \u{2068}الفصل الأول\u{2069} · 15 pages left"));
     }
 
     #[test]

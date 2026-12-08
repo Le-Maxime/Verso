@@ -348,7 +348,11 @@ impl DictionaryFolders {
         if !found.is_empty() {
             text += "\n\nDictionaries:";
             for d in found {
-                text += &format!("\n• {} ({})", d.name, d.relative.display());
+                text += &format!(
+                    "\n• {} ({})",
+                    crate::gfx::isolate_bidi(&d.name),
+                    crate::gfx::isolate_bidi(&d.relative.display().to_string())
+                );
             }
         }
         text
