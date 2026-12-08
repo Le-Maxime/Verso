@@ -256,7 +256,8 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         tap(&mut books, delete, cx);
         assert!(books.has_pending_work() && new.exists(), "a folder tree deletes after its progress frame");
         books.run_pending_work(cx);
-        assert!(!books.has_pending_work() && new.exists());
+        // The worker may already be deleting, so the folder can be gone here.
+        assert!(!books.has_pending_work());
         assert!(books.confirm().is_some_and(|c| c.working), "progress sheet stays open while deleting");
         books.run_pending_work(cx);
         assert_eq!(books.pending_deletes.len(), 1, "a confirmed delete dispatches only once");

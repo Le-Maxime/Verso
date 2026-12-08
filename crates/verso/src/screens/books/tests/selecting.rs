@@ -277,7 +277,8 @@ fn mixed_selection_delete_confirms_once_and_batches_updates() -> anyhow::Result<
         tap(&mut books, cancel, cx);
         assert!(books.confirm().is_some(), "the sheet ignores touches while deleting");
         books.run_pending_work(cx);
-        assert!(!books.has_pending_work() && folder.exists());
+        // The worker may already be deleting, so the folder can be gone here.
+        assert!(!books.has_pending_work() && books.pending_deletes.len() == 1, "a confirmed delete dispatches once");
         assert!(books.confirm().is_some_and(|c| c.working), "progress sheet stays open while deleting");
         tap(&mut books, cancel, cx);
         assert!(books.confirm().is_some(), "the sheet keeps ignoring touches while deleting");
