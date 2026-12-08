@@ -51,8 +51,9 @@ pub struct Job {
 }
 
 impl Job {
+    /// The run's settings; each book's own key adds its shaping and language.
     pub fn key(&self) -> String {
-        key(&self.layout, &self.typography, &self.page, self.dpi, self.font_hash)
+        key(&self.layout, &self.typography, &self.page, self.dpi, self.font_hash, "")
     }
 }
 
@@ -60,8 +61,17 @@ impl Job {
 /// at another key is laid out again when opened. Contrast and hanging
 /// punctuation only redraw, so they aren't part of it. The font hash is:
 /// adding or removing a font file (a font pack) changes crengine's cache key
-/// for every book, though no setting changed.
-pub fn key(layout: &Layout, typography: &Typography, page: &PageLayout, dpi: u32, font_hash: u32) -> String {
+/// for every book, though no setting changed. So is `language`, the one the
+/// book is opened with: crengine's main language for a book that declares
+/// none, whose hyphenation settings are in its cache key.
+pub fn key(
+    layout: &Layout,
+    typography: &Typography,
+    page: &PageLayout,
+    dpi: u32,
+    font_hash: u32,
+    language: &str,
+) -> String {
     let mut t = typography.clone();
     t.normalize();
     let mut p = page.clone();
@@ -69,7 +79,7 @@ pub fn key(layout: &Layout, typography: &Typography, page: &PageLayout, dpi: u32
     let px = t.font_px(dpi as f32);
     let g = p.geometry(layout.width as i32, layout.height as i32, dpi as f32, px);
     let text = format!(
-        "{}|{font_hash:08x}|{}x{}@{dpi}|{:?}|{:?}|{}|{}|{px}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{}|{},{},{}",
+        "{}|{font_hash:08x}|{}x{}@{dpi}|{:?}|{:?}|{}|{}|{px}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{}|{},{},{}|{language}",
         env!("CARGO_PKG_VERSION"),
         layout.width,
         layout.height,
@@ -257,7 +267,7 @@ pub fn candidates_for_job(
             let language = crate::library::language::resolve(&b.metadata.language, saved.as_ref());
             let shaping = super::effective_shaping(job.layout.shaping, &language, &b.metadata.title);
             let layout = Layout { shaping, ..job.layout.clone() };
-            let book_key = key(&layout, &job.typography, &job.page, job.dpi, job.font_hash);
+            let book_key = key(&layout, &job.typography, &job.page, job.dpi, job.font_hash, &language);
             (!record.has(&book_key, &b.path, &b.stamp)).then(|| Candidate {
                 path: b.path.clone(),
                 stamp: b.stamp.clone(),
@@ -926,8 +936,8 @@ mod tests {
             hanging_punctuation: true,
         };
         let (t, p) = (Typography::default(), PageLayout::default());
-        let k = key(&layout, &t, &p, 300, 7);
-        assert_eq!(k, key(&layout, &t, &p, 300, 7));
+        let k = key(&layout, &t, &p, 300, 7, "en");
+        assert_eq!(k, key(&layout, &t, &p, 300, 7, "en"));
         for changed in [
             Typography { size_pt: 11.0, ..t.clone() },
             Typography { weight: 450, ..t.clone() },
@@ -941,16 +951,18 @@ mod tests {
             Typography { book_styles: false, ..t.clone() },
             Typography { book_margins: false, ..t.clone() },
         ] {
-            assert_ne!(k, key(&layout, &changed, &p, 300, 7), "{changed:?}");
+            assert_ne!(k, key(&layout, &changed, &p, 300, 7, "en"), "{changed:?}");
         }
         // These only redraw.
-        assert_eq!(k, key(&layout, &Typography { contrast: 4, ..t.clone() }, &p, 300, 7));
-        assert_eq!(k, key(&Layout { hanging_punctuation: false, ..layout.clone() }, &t, &p, 300, 7));
-        assert_ne!(k, key(&Layout { width: 1696, height: 1272, ..layout.clone() }, &t, &p, 300, 7));
-        assert_ne!(k, key(&Layout { shaping: TextShaping::Full, ..layout.clone() }, &t, &p, 300, 7));
-        assert_ne!(k, key(&layout, &t, &p, 300, 8), "a font file added or removed");
+        assert_eq!(k, key(&layout, &Typography { contrast: 4, ..t.clone() }, &p, 300, 7, "en"));
+        assert_eq!(k, key(&Layout { hanging_punctuation: false, ..layout.clone() }, &t, &p, 300, 7, "en"));
+        assert_ne!(k, key(&Layout { width: 1696, height: 1272, ..layout.clone() }, &t, &p, 300, 7, "en"));
+        assert_ne!(k, key(&Layout { shaping: TextShaping::Full, ..layout.clone() }, &t, &p, 300, 7, "en"));
+        assert_ne!(k, key(&layout, &t, &p, 300, 8, "en"), "a font file added or removed");
+        assert_ne!(k, key(&layout, &t, &p, 300, 7, "ar"), "a detected language crengine hyphenates in");
+        let job_key = key(&layout, &t, &p, 300, 7, "");
         let job = Job { layout, typography: t, page: p, dpi: 300, font_hash: 7 };
-        assert_eq!(job.key(), k);
+        assert_eq!(job.key(), job_key);
         let json = serde_json::to_string(&job).unwrap();
         assert_eq!(serde_json::from_str::<Job>(&json).unwrap(), job);
     }

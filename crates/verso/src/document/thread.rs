@@ -488,8 +488,10 @@ struct EngineLoop {
     color: ColorMode,
     doc: Option<Book>,
     pool: Option<Arc<PixelPool>>,
-    /// The open book's file and page size, for the pre-layout record.
-    open_book: Option<(PathBuf, Layout)>,
+    /// The open book's file, page size and the language it was opened with
+    /// (crengine's main language until it is opened again), for the
+    /// pre-layout record.
+    open_book: Option<(PathBuf, Layout, String)>,
     generation: u64,
     dimensions: (u32, u32),
     /// Commands taken from the queue ahead of their turn.
@@ -964,8 +966,9 @@ impl EngineLoop {
                 crate::library::epub::refuse_drm(&path)?;
             }
             let mut d = self.engine.open_with_language(&path, language, &layout, Some((typography, page)))?;
-            self.prelayout.laid_out(&prelayout::key(&layout, typography, page, self.dpi, self.font_hash), &path);
-            self.open_book = Some((path, layout));
+            let key = prelayout::key(&layout, typography, page, self.dpi, self.font_hash, language);
+            self.prelayout.laid_out(&key, &path);
+            self.open_book = Some((path, layout, language.to_owned()));
             d.remember_progress(position.clone(), progress);
             Book::Cre(d)
         };
@@ -1063,11 +1066,12 @@ impl EngineLoop {
             }
             d.doc().set_typography(&typography, self.dpi, &page)?;
         }
-        if let Some((path, layout)) = &mut self.open_book {
+        if let Some((path, layout, opened_in)) = &mut self.open_book {
             if let Some(shaping) = shaping {
                 layout.shaping = shaping;
             }
-            self.prelayout.laid_out(&prelayout::key(layout, &typography, &page, self.dpi, self.font_hash), path);
+            let key = prelayout::key(layout, &typography, &page, self.dpi, self.font_hash, opened_in);
+            self.prelayout.laid_out(&key, path);
         }
         Ok(true)
     }
