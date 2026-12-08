@@ -302,7 +302,11 @@ impl Reader {
             self.settings.dark_chapter_flash = saved.dark_chapter_flash;
             self.refresh.set_dark(saved.dark_page_flash, saved.dark_chapter_flash);
         }
-        self.settings.skip_hidden = saved.skip_hidden;
+        if self.settings.skip_hidden != saved.skip_hidden {
+            self.settings.skip_hidden = saved.skip_hidden;
+            // The next turns land elsewhere: render those pages ahead.
+            self.prefetch_settled();
+        }
         if saved.hide_notes != self.settings.hide_notes {
             self.settings.hide_notes = saved.hide_notes;
             if self.hide_notes.is_none() {

@@ -403,8 +403,12 @@ impl Reader {
                     }
                     Some(MenuEvent::Page(index)) => {
                         let origin = self.back.take().or_else(|| self.here());
-                        // The slider runs over main pages.
-                        self.go_to(self.bars.hidden.main_page(index, self.pages), false, cx);
+                        // The slider runs over main pages; at the page on
+                        // screen's place it stands for that page (as drawn).
+                        let hidden = &self.bars.hidden;
+                        let here = (self.shown.as_ref()).filter(|p| hidden.main_index(p.number, self.pages) == index);
+                        let page = here.map_or_else(|| hidden.main_page(index, self.pages), |p| p.number);
+                        self.go_to(page, false, cx);
                         self.back = origin;
                     }
                     Some(MenuEvent::Chapter(delta)) => {

@@ -454,6 +454,11 @@ impl Writer {
                         }
                         // Best effort: without it the book opens with its previous sections.
                         Command::HiddenSections(sections) => {
+                            // A failed save's pruned list is older: its retry
+                            // must not write it over this one.
+                            if let Some(p) = &mut failed {
+                                p.hidden_sections = None;
+                            }
                             if let Err(e) = backend.hidden_sections(&sections) {
                                 log::warn!("saving the sections left out of progress: {e:#}");
                             }
@@ -767,6 +772,35 @@ mod tests {
         let first = Presented { hidden_sections: Some(vec!["a".into()]), ..presented(4) };
         let Command::Save(kept) = coalesce(Command::Save(first), &commands, &mut None) else { panic!("a save") };
         assert_eq!((kept.page, kept.hidden_sections), (5, Some(vec!["a".into()])));
+
+        // A failed save's pruned list, retried at Flush, doesn't overwrite a
+        // list the reader saved after it.
+        struct Flaky {
+            fails: usize,
+            sections: Arc<Mutex<Vec<String>>>,
+        }
+        impl Backend for Flaky {
+            fn save(&mut self, p: &Presented) -> Result<()> {
+                if self.fails > 0 {
+                    self.fails -= 1;
+                    anyhow::bail!("disk full");
+                }
+                if let Some(sections) = &p.hidden_sections {
+                    *self.sections.lock().unwrap() = sections.clone();
+                }
+                Ok(())
+            }
+            fn hidden_sections(&mut self, sections: &[String]) -> Result<()> {
+                *self.sections.lock().unwrap() = sections.to_vec();
+                Ok(())
+            }
+        }
+        let sections = Arc::new(Mutex::new(Vec::new()));
+        let writer = Writer::start_backend(Waker::new(|| {}), Flaky { fails: 1, sections: sections.clone() });
+        writer.save(Presented { hidden_sections: Some(vec!["a".into()]), ..presented(1) })?;
+        writer.save_hidden_sections(vec!["a".into(), "b".into()]);
+        writer.flush()?;
+        assert_eq!(*sections.lock().unwrap(), ["a", "b"]);
         Ok(())
     }
     #[test]

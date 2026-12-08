@@ -602,13 +602,7 @@ impl Reader {
             self.bars.hidden = hidden;
             self.bars.ticks = None;
             // Skipping turns land elsewhere now.
-            if !self.pending_turn
-                && self.jump == 0
-                && !self.layout.running()
-                && self.shown.as_ref().is_some_and(|p| p.generation == self.cache.generation && self.is_target(p))
-            {
-                self.prefetch();
-            }
+            self.prefetch_settled();
             if let Overlay::Contents(contents) = &mut self.overlay {
                 let numbering = PageNumbering {
                     map: &self.page_map,
@@ -617,6 +611,17 @@ impl Reader {
                 };
                 contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
             }
+        }
+    }
+    /// Asks again for the pages the next turns land on, once the target is on
+    /// screen with no turn, jump or layout under way (else they ask anyway).
+    pub(super) fn prefetch_settled(&mut self) {
+        if !self.pending_turn
+            && self.jump == 0
+            && !self.layout.running()
+            && self.shown.as_ref().is_some_and(|p| p.generation == self.cache.generation && self.is_target(p))
+        {
+            self.prefetch();
         }
     }
     /// Starts the book's I/O thread: annotations and, when the setting is

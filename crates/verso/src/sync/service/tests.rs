@@ -900,6 +900,10 @@ fn opened_books_filters_real_store_entries() -> anyhow::Result<()> {
     assert_eq!(ids, ["epub-zero", "pdf-open", "cbz-open", "cbt-open"]);
     assert_eq!(got[0].local, Local { position: Position("/body/p[1]".into()), progress: 0, at: 100 });
     assert_eq!(got[1].path, dir.path().join("doc.pdf"), "first entry wins on duplicate ID");
+    // With notes left out of progress, the whole text's percentage goes out.
+    let main = BookState { progress: 5000, raw_progress: Some(4000), ..store.book("epub-zero") };
+    store.save_book("epub-zero", &main)?;
+    assert_eq!(opened_books(&store).expect("non-empty library")[0].local.progress, 4000);
     Ok(())
 }
 

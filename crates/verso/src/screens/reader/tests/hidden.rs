@@ -367,11 +367,13 @@ fn skipping_turns_jump_over_hidden_runs_and_render_the_landing_page_ahead() {
     drop(r);
 
     let mut r = notes_reader(name, BookState::default());
-    r.settings.skip_hidden = true;
-    // On page 0, page 3 is rendered ahead, and kept when it arrives: the
-    // forward turn over pages 1–2 shows it at once.
+    // Turned on in Settings over the open book, on page 0: page 3 is
+    // rendered ahead, and kept when it arrives, so the forward turn over
+    // pages 1–2 shows it at once.
     place(&mut r, 0);
-    r.prefetch();
+    let mut saved = r.settings.clone();
+    saved.skip_hidden = true;
+    r.sync_settings(&saved);
     assert!(!r.cache.request(3, 0) && r.cache.request(1, 0), "the landing page is the one rendered ahead");
     tap_forward(&mut r, &t, Some(3));
     assert_eq!((r.shown.as_ref().unwrap().number, r.neighbour(true)), (3, Some((4, 0))));
@@ -404,8 +406,10 @@ fn the_slider_runs_over_main_pages_and_lands_on_that_main_page() {
     let Overlay::Menu(menu) = &r.overlay else { panic!("expected the menu") };
     assert_eq!((menu.progress.value, menu.progress.max), (1.0, 3.0));
     let slider = menu.progress.rect();
-    // Main index 2 is page 4; the end of the slider is the last main page, 5.
-    for (x, page) in [(slider.x + slider.w * 2 / 3, 4), (slider.right() - 4, 5)] {
+    // Main index 1, where the page on screen sits, stays on it, as its label
+    // says; main index 2 is page 4; the end of the slider is the last main
+    // page, 5.
+    for (x, page) in [(slider.x + slider.w / 3, 2), (slider.x + slider.w * 2 / 3, 4), (slider.right() - 4, 5)] {
         tap_at(&mut r, &t, crate::geom::Point::new(x, slider.center().y));
         assert_eq!(r.target, page);
     }

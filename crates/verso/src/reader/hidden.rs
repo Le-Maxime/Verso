@@ -274,9 +274,13 @@ pub fn manual_sections(left_out: &[String], toc: &[TocEntry], text: Option<&Text
             let end = after().find_map(|e| text.starts.get(&e.position.0).copied()).unwrap_or(text.length);
             manual.ranges.push((start, end.min(text.length)));
         }
-        let shared = toc[..i].iter().any(|e| e.page == entry.page);
+        // An entry with no node (empty position) sits on page 0 whatever
+        // its place: it neither shares a page nor ends a section, as its
+        // missing text offset already doesn't on the text side.
+        let resolved = |e: &&TocEntry| !e.position.0.is_empty();
+        let shared = toc[..i].iter().filter(resolved).any(|e| e.page == entry.page);
         let first = entry.page + usize::from(shared);
-        let end = after().next().map_or(page_count, |e| e.page);
+        let end = after().find(resolved).map_or(page_count, |e| e.page);
         manual.pages.push(first..end);
         manual.kept.push(position.clone());
     }
@@ -366,6 +370,8 @@ mod tests {
             ("two", 1, 6, Some(4_000)),
             ("two.a", 2, 6, Some(4_100)),
             ("lost", 3, 8, None),
+            // No node: page 0, no text offset.
+            ("", 1, 0, None),
         ]
         .iter()
         .map(|&(title, level, page, _)| TocEntry {
