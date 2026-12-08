@@ -660,12 +660,14 @@ impl Canvas {
         let band_width = area.w as usize;
         let height = area.h as usize;
         let size = band_width * height * 4;
-        // Seeded straight from the canvas rows, without zeroing first.
+        // Sized up front, then seeded from the canvas rows.
         self.shape_rgba.clear();
-        self.shape_rgba.reserve_exact(size);
-        for row in 0..height {
+        self.shape_rgba.resize(size, 255);
+        for (row, dst) in self.shape_rgba.chunks_exact_mut(band_width * 4).enumerate() {
             let offset = (area.y as usize + row) * self.width as usize + area.x as usize;
-            self.shape_rgba.extend(gray[offset..offset + band_width].iter().flat_map(|&g| [g, g, g, 255]));
+            for (px, &g) in dst.as_chunks_mut::<4>().0.iter_mut().zip(&gray[offset..offset + band_width]) {
+                *px = [g, g, g, 255];
+            }
         }
         let pixels = &mut self.shape_rgba[..];
         let mut surface = PixmapMut::from_bytes(pixels, band_width as u32, height as u32).unwrap();

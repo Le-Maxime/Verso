@@ -510,6 +510,13 @@ fn save(store: &Store, cx: &mut EventCx, what: &str, change: impl FnOnce(&mut Se
     }
 }
 
+/// When a label saying how long ago `at` was (Unix seconds, as is `now`)
+/// can next change: at the next whole minute since `at`. A page showing
+/// one ticks then, as its rows are built again only after a call into it.
+fn relabel_due(at: u64, now: u64) -> std::time::Instant {
+    std::time::Instant::now() + std::time::Duration::from_secs(60 - now.saturating_sub(at) % 60)
+}
+
 /// `parts` that are there, as one line: "Standard tap zones · bookmark
 /// corner", starting with a capital.
 fn join(parts: &[Option<String>]) -> String {

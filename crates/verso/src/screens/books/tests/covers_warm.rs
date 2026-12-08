@@ -396,7 +396,10 @@ fn failed_home_cover_shows_title_requests_one_repair_and_retries_after_reply() -
     assert!(books.thumbnails.requests.is_empty() && books.thumbnails.failed.len() == 2, "no reload loop");
     image::GrayImage::from_pixel(288, 432, image::Luma([136]))
         .save(crate::library::covers::in_shard(store.cover_path("1")))?;
-    books.thumbnails.repaired(&["1".into()]);
+    books.library.post_repaired(vec!["1".into()]);
+    books.neighbours_due = false;
+    with_cx(&t, screen, |cx| books.on_background(cx));
+    assert!(books.neighbours_due, "repaired neighbours are prefetched again");
     draw(&mut books);
     assert_eq!(books.thumbnails.images.len(), 3);
     assert_eq!(books.thumbnails.failed.len(), 1);

@@ -193,9 +193,18 @@ fn test_connection_and_sync_now_answer_on_the_page() {
     assert_eq!(sync.fake.requests(), ["check", "GET a.epub"]);
     assert!(matches!(&sync.service.take_pulls()[..], [Reply::Pulled { generation: 3, .. }]));
     assert_eq!(note(&page, "actions").as_deref(), Some("Synced just now."));
+    // "just now" moves on with the clock: the page ticks within a minute and redraws.
+    let due = page.deadline().expect("the page ticks while it shows when it synced");
+    assert!(due <= Instant::now() + std::time::Duration::from_secs(60));
+    let mut redraw = false;
+    with_cx(&t, screen, &mut redraw, |cx| {
+        page.on_tick(cx);
+    });
+    assert!(redraw);
     store.update_settings(|s| s.progress_sync.username = "other".into()).unwrap();
     let idle = "Sends positions not sent yet and checks the open book.";
     assert_eq!(note(&page, "actions").as_deref(), Some(idle), "another login's result isn't shown");
+    assert_eq!(page.deadline(), None, "no time shown, no tick");
 }
 
 /// A 401's note shows while either direction is Automatic: that one waits

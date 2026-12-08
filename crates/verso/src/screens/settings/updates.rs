@@ -23,7 +23,7 @@ use verso_update::check::{CHECK_EVERY, Offer};
 
 use super::layout::CONTROL_MM;
 use super::model::{Page, Row, RowEvent, RowId, Section};
-use super::{Env, PageId, join, save};
+use super::{Env, PageId, join, relabel_due, save};
 
 /// The version line's height.
 const VERSION_MM: f32 = 6.0;
@@ -368,6 +368,18 @@ impl Page for UpdatesPage {
     /// Back from updating or Downloads.
     fn on_return(&mut self, _cx: &mut EventCx) {
         self.refresh();
+    }
+
+    /// "Checked today at 14:02" becomes "yesterday" at midnight: a whole
+    /// minute of the clock.
+    fn deadline(&self) -> Option<Instant> {
+        let state = &self.status.state;
+        state.checked.or(state.attempted).map(|_| relabel_due(0, update::unix_now()))
+    }
+
+    fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        cx.redraw();
+        Action::None
     }
 
     fn has_pending_work(&self) -> bool {

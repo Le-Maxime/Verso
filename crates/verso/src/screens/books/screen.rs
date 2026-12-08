@@ -618,6 +618,8 @@ impl Screen for Books {
         if !repaired.is_empty() {
             // Pixels change in place; no item moves beneath a touch or overlay.
             self.thumbnails.repaired(&repaired);
+            // A repaired neighbour is decoded off the UI thread, not at the page turn.
+            self.neighbours_due = true;
             if self.reader.is_none() {
                 cx.redraw();
             }

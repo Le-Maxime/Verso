@@ -463,6 +463,11 @@ impl Worker {
         }
         self.inner.shared.wake.notify_all();
     }
+    /// Marks `ids` repaired for the UI, as a cover pass does.
+    #[cfg(test)]
+    pub fn post_repaired(&self, ids: Vec<String>) {
+        self.state().repaired.extend(ids);
+    }
     /// Ids of repaired thumbnails; their visible load can be retried once.
     pub fn take_repaired(&self) -> Vec<String> {
         std::mem::take(&mut self.state().repaired)

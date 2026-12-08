@@ -63,8 +63,8 @@ impl Fallback for InterFirst {
 /// full it becomes the older one, and texts still drawn move back from it,
 /// so a full cache never makes a frame shape everything again.
 const CACHE_LIMIT: usize = 512;
-/// Rasterized glyphs kept (`draw_glyph`): a few screens of mixed sizes
-/// and scripts, a few megabytes at most.
+/// Rasterized glyphs kept between frames (`trim_glyphs`): a few screens
+/// of mixed sizes and scripts, a few megabytes at most.
 const GLYPH_CACHE_LIMIT: usize = 2048;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -394,6 +394,17 @@ impl TextRenderer {
         self.glyphs.image_cache.clear();
         self.ui_font_changes = self.ui_font_changes.wrapping_add(1);
         font.is_none() || self.families.ui.is_some()
+    }
+
+    /// Drops the rasterized glyphs, all together, once they pass
+    /// `GLYPH_CACHE_LIMIT`: cosmic-text never evicts, and rasterizing again
+    /// is cheap next to a long session's worth of glyphs. Called before a
+    /// frame draws, never during one, so a frame that needs more glyphs than
+    /// the limit (CJK, many sizes) still reuses its own.
+    pub fn trim_glyphs(&mut self) {
+        if self.glyphs.image_cache.len() > GLYPH_CACHE_LIMIT {
+            self.glyphs.image_cache.clear();
+        }
     }
 
     /// Changes with each interface font `set_ui_font` switches to, so a
@@ -885,9 +896,7 @@ impl TextRenderer {
 }
 
 /// Blends one glyph at its pen position, clipped to `clip`. Colour glyphs
-/// (emoji) use their alpha as coverage. The rasterized glyphs are kept until
-/// `GLYPH_CACHE_LIMIT`, then dropped together: cosmic-text never evicts, and
-/// rasterizing again is cheap next to a long session's worth of glyphs.
+/// (emoji) use their alpha as coverage.
 fn draw_glyph(
     glyphs: &mut SwashCache,
     fonts: &mut FontSystem,
@@ -896,10 +905,6 @@ fn draw_glyph(
     gray: u8,
     clip: Rect,
 ) {
-    let cache = &mut glyphs.image_cache;
-    if cache.len() >= GLYPH_CACHE_LIMIT && !cache.contains_key(&phys.cache_key) {
-        cache.clear();
-    }
     let Some(image) = glyphs.get_image(fonts, phys.cache_key) else { return };
     let p = image.placement;
     let (x, y) = (phys.x + p.left, phys.y - p.top);
@@ -1265,15 +1270,19 @@ mod tests {
         let mut t = TextRenderer::new();
         let mut c = Canvas::new(1600, 60);
         let text = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-        let (mut cleared, mut last) = (false, 0);
-        for size in 10..50 {
-            t.line(&mut c, text, STYLE.size(size as f32), Rect::new(0, 0, 1600, 60), HAlign::Left);
-            let len = t.glyphs.image_cache.len();
-            assert!(len <= GLYPH_CACHE_LIMIT, "{len} glyphs at {size} px");
-            cleared |= len < last;
-            last = len;
-        }
-        assert!(cleared, "never reached the bound");
+        let mut frame = |t: &mut TextRenderer, sizes: std::ops::Range<i32>| {
+            t.trim_glyphs();
+            for size in sizes {
+                t.line(&mut c, text, STYLE.size(size as f32), Rect::new(0, 0, 1600, 60), HAlign::Left);
+            }
+            t.glyphs.image_cache.len()
+        };
+        let small = frame(&mut t, 10..12);
+        assert_eq!(frame(&mut t, 10..12), small, "a frame under the bound keeps the glyphs for the next");
+        // A frame past the bound keeps all of its own glyphs; the next starts afresh.
+        let big = frame(&mut t, 10..50);
+        assert!(big > GLYPH_CACHE_LIMIT, "only {big} glyphs");
+        assert_eq!(frame(&mut t, 10..12), small);
     }
 
     #[test]

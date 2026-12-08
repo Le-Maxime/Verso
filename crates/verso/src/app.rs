@@ -643,6 +643,7 @@ impl App {
         }
         self.kept_dirty = keeps && overlays;
         let mut hints = Vec::new();
+        self.text.trim_glyphs();
         {
             let mut cx = DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, &self.theme, &mut hints);
             cx.battery = self.battery;

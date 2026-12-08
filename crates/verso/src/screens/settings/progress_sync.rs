@@ -6,6 +6,9 @@
 //! never starts the service. The server page (the preset, the address, the
 //! login and *Test connection*) is in `server.rs`; the options page is in
 //! `options.rs`.
+use std::cell::Cell;
+use std::time::Instant;
+
 use crate::clock::LocalDateTime;
 use crate::geom::Rect;
 use crate::screens::{Action, EventCx};
@@ -18,7 +21,7 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind};
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
-use super::{Env, PageId, save};
+use super::{Env, PageId, relabel_due, save};
 
 mod options;
 mod server;
@@ -81,8 +84,7 @@ fn unix_now() -> u64 {
 /// The last request's outcome, under *Sync now*.
 /// Another login's or server's result isn't shown: it says nothing about this one.
 fn status_note(status: Option<&Status>, sync: &Config, now: u64) -> String {
-    let automatic = sync.checks_automatically() || sync.sends_automatically();
-    if automatic && status.is_some_and(|s| s.stopped_for(sync)) {
+    if status.is_some_and(|s| waits_for_login(s, sync)) {
         return "Wrong username or password. Automatic sync waits until you change the login.".into();
     }
     match status.and_then(|s| s.last_for(sync)) {
@@ -93,6 +95,12 @@ fn status_note(status: Option<&Status>, sync: &Config, now: u64) -> String {
         Some((at, Err(e))) => format!("{e}. Tried {}.", ago(*at, now)),
         None => "Sends positions not sent yet and checks the open book.".into(),
     }
+}
+
+/// Automatic sync stopped at a 401 for this login: the note says so
+/// instead of when it last tried.
+fn waits_for_login(status: &Status, sync: &Config) -> bool {
+    (sync.checks_automatically() || sync.sends_automatically()) && status.stopped_for(sync)
 }
 
 /// What a page asked `verso-sync` and is waiting for: one kind of question
@@ -130,12 +138,14 @@ pub(super) struct ProgressSyncPage {
     /// *Sync now*, until its answer comes.
     asking: Asking,
     sync_now: Button,
+    /// When the request whose "… ago" the rows last showed was made.
+    shown_at: Cell<Option<u64>>,
 }
 
 impl ProgressSyncPage {
     pub(super) fn new(env: Env) -> Self {
         let asking = Asking::new(&env, Ask::SyncNow);
-        Self { env, asking, sync_now: Button::new("Sync now", ButtonKind::Primary) }
+        Self { env, asking, sync_now: Button::new("Sync now", ButtonKind::Primary), shown_at: Cell::new(None) }
     }
 
     /// The login is complete and nothing is on its way.
@@ -170,11 +180,12 @@ impl Page for ProgressSyncPage {
         let options = Row::link("options", PageId::ProgressSyncOptions.title())
             .value(options_summary(&s))
             .opens(PageId::ProgressSyncOptions);
-        let note = if self.asking.id.is_some() {
-            "Syncing…".to_owned()
-        } else {
-            let status = self.env.store.sync_started().map(|service| service.status());
-            status_note(status.as_ref(), sync, unix_now())
+        let status = self.asking.id.is_none().then(|| self.env.store.sync_started().map(|service| service.status()));
+        let shown = status.as_ref().and_then(Option::as_ref).filter(|s| !waits_for_login(s, sync));
+        self.shown_at.set(shown.and_then(|s| s.last_for(sync)).map(|(at, _)| *at));
+        let note = match status {
+            None => "Syncing…".to_owned(),
+            Some(status) => status_note(status.as_ref(), sync, unix_now()),
         };
         let actions = Row::custom("actions", "Sync now").keywords(&["check", "send"]).note(note);
         vec![Section::new(vec![sync_row, check_row, send_row]), Section::new(vec![server, options, actions])]
@@ -233,6 +244,16 @@ impl Page for ProgressSyncPage {
             Err(e) => cx.toast(e.to_string(), None),
         }
         cx.redraw();
+    }
+
+    /// "Synced 5 min ago" moves on with the clock.
+    fn deadline(&self) -> Option<Instant> {
+        self.shown_at.get().map(|at| relabel_due(at, unix_now()))
+    }
+
+    fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        cx.redraw();
+        Action::None
     }
 
     fn busy(&self) -> bool {
