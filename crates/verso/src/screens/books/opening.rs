@@ -65,6 +65,7 @@ impl Books {
             reader.interface_changed();
             self.reader = Some(reader);
             self.reader_path = Some(path);
+            self.fill_reader_next_book();
             return;
         }
         // A book opened from search or another page isn't displayed now.
@@ -75,7 +76,15 @@ impl Books {
             .or_else(|| self.pending.as_ref().and_then(|snapshot| find(&snapshot.index)))
             .or_else(|| find(&self.store.library()));
         match book {
-            Some(book) => self.open_book(book, t),
+            Some(book) => {
+                self.open_book(book, t);
+                if self.complete_index().is_none()
+                    && let Some(next) = &state.next_book
+                    && let Some(reader) = &mut self.reader
+                {
+                    reader.next_book(Some(next.clone()));
+                }
+            }
             None => log::warn!("book {id} to reopen is gone"),
         }
     }
@@ -138,17 +147,9 @@ impl Books {
         self.reader.as_mut().unwrap().annotations(annotation_book, &saved);
         self.reader.as_mut().unwrap().reading_speed(saved.reading_speed, self.store.reading_speed());
         self.reader.as_mut().unwrap().detected_language(saved.language);
-        // The end-of-book sheet's Next, from an index already in memory: the
-        // reader would otherwise read the library on the UI thread.
-        let index = if self.browsing_ready {
-            Some(&self.index)
-        } else {
-            self.pending.as_ref().filter(|s| !s.partial).map(|s| &s.index)
-        };
-        if let Some(index) = index {
-            let next = crate::document::prelayout::next_in_folder(index, &path).cloned();
-            self.reader.as_mut().unwrap().next_book(next);
-        }
+        // The end-of-book sheet's Next, from an index already in memory; if no
+        // complete snapshot has arrived yet, `receive` fills it when one does.
+        self.fill_reader_next_book();
         self.reader.as_mut().unwrap().saved_pdf_view(saved.pdf.clone());
         self.worker.send(Command::Open {
             generation: self.generation,
@@ -162,6 +163,22 @@ impl Books {
             pdf: saved.pdf,
             book_pages: settings.shows_book_pages(),
         });
+    }
+    fn complete_index(&self) -> Option<&LibraryIndex> {
+        if self.browsing_ready {
+            Some(&self.index)
+        } else {
+            self.pending.as_ref().filter(|s| !s.partial).map(|s| &s.index)
+        }
+    }
+    pub(super) fn fill_reader_next_book(&mut self) {
+        let (Some(path), Some(index)) = (self.reader_path.as_deref(), self.complete_index()) else {
+            return;
+        };
+        let next = crate::document::prelayout::next_in_folder(index, path).cloned();
+        if let Some(reader) = &mut self.reader {
+            reader.next_book(next);
+        }
     }
     /// What a book opens with. Background pre-layout uses the same, so the
     /// layout it caches is the one the reader asks for.

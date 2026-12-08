@@ -90,6 +90,8 @@ pub enum Action {
 pub struct RelayoutState {
     /// The open book's id.
     pub open_book: Option<String>,
+    /// The open book's next-in-folder book, preserved across relayout.
+    pub next_book: Option<crate::library::Book>,
     /// Library (its saved folder and page) rather than Home.
     pub library_open: bool,
     /// The settings screens open over the other screens, bottom first.

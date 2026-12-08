@@ -181,6 +181,12 @@ impl Books {
         if snapshot.cached && self.browsing_ready {
             return;
         }
+        if !snapshot.partial
+            && let (Some(reader), Some(path)) = (&mut self.reader, &self.reader_path)
+        {
+            let next = crate::document::prelayout::next_in_folder(&snapshot.index, path).cloned();
+            reader.next_book(next);
+        }
         self.pending = Some(snapshot);
         self.apply_pending(cx);
     }

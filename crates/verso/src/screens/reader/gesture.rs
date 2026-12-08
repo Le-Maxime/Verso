@@ -575,7 +575,7 @@ impl Reader {
                     }
                     Some(EndEvent::Home) => return self.leave_book(Leave::Home, cx),
                     Some(EndEvent::Next) => {
-                        let leave = self.next_book.clone().flatten().map_or(Leave::Home, |b| Leave::Next(Box::new(b)));
+                        let leave = self.next_book.clone().map_or(Leave::Home, |b| Leave::Next(Box::new(b)));
                         return self.leave_book(leave, cx);
                     }
                     None => {}

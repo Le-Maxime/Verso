@@ -65,11 +65,15 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
         books.navigate(Some(nested.clone()), cx);
         books.open(id.clone(), cx);
     });
+    let expected_next =
+        crate::document::prelayout::next_in_folder(&books.index, books.reader_path.as_deref().unwrap()).cloned();
+    assert!(expected_next.is_some());
     let state = snapshot(&[&books]);
     assert_eq!(
         state,
         RelayoutState {
             open_book: Some(id.clone()),
+            next_book: expected_next,
             library_open: true,
             settings: Vec::new(),
             in_stats: None,
@@ -947,6 +951,61 @@ fn reopening_untagged_rtl_book_uses_saved_language_for_full_shaping() -> anyhow:
     });
     assert_eq!(open, Some((TextShaping::Full, "ar".into())));
     drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn complete_snapshot_fills_open_reader_next_book_and_relayout_keeps_it() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("next-book-snapshot")?;
+    let index = store.library();
+    let folder = PathBuf::from("/books/Fiction/Nested");
+    let first = index
+        .books
+        .iter()
+        .filter(|b| b.path.parent() == Some(folder.as_path()))
+        .min_by(|a, b| a.path.cmp(&b.path))
+        .unwrap()
+        .clone();
+    let expected_next = crate::document::prelayout::next_in_folder(&index, &first.path).cloned().unwrap();
+
+    let t = Theme::for_dpi(300);
+    let portrait = Rect::new(0, 0, 1272, 1696);
+    let landscape = Rect::new(0, 0, 1696, 1272);
+    let worker = Rc::new(Worker::stub());
+
+    // Open from Home before any snapshot arrives: next_book starts empty.
+    let mut books = Books::with_library(&t, portrait, worker.clone(), store.clone(), Some(LibraryWorker::stub()));
+    assert!(books.is_home() && !books.browsing_ready && books.pending.is_none());
+    books.open_book(first.clone(), &t);
+    assert_eq!(books.reader.as_ref().unwrap().cached_next_book(), None);
+
+    // A partial scan checkpoint does not fill next_book.
+    with_cx(&t, portrait, |cx| {
+        books.receive(Snapshot { index: index.clone(), partial: true, revision: 1, ..Default::default() }, cx);
+    });
+    assert_eq!(books.reader.as_ref().unwrap().cached_next_book(), None);
+
+    // A complete snapshot fills next_book even while the reader is open.
+    with_cx(&t, portrait, |cx| {
+        books.receive(Snapshot { index, partial: false, revision: 2, ..Default::default() }, cx);
+    });
+    assert_eq!(books.reader.as_ref().unwrap().cached_next_book(), Some(&expected_next));
+
+    // Rotating the screen from Home (without browsing_ready) preserves next_book
+    // on the reopened reader via RelayoutState.
+    let mut state = RelayoutState::default();
+    books.relayout_state(&mut state);
+    assert_eq!(state.next_book.as_ref(), Some(&expected_next));
+    books.on_quit()?;
+    drop(books);
+
+    let mut rebuilt = Books::with_library(&t, landscape, worker, store, Some(LibraryWorker::stub()));
+    rebuilt.reopen_after_relayout(&state, &t, None);
+    assert!(rebuilt.is_home() && !rebuilt.browsing_ready);
+    assert_eq!(rebuilt.reader.as_ref().unwrap().cached_next_book(), Some(&expected_next));
+
+    drop(rebuilt);
     std::fs::remove_dir_all(root)?;
     Ok(())
 }

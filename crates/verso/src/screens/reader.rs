@@ -192,9 +192,10 @@ pub struct Reader {
     /// A forward page turn was made this session: only the first one can
     /// start a re-read or resume a did-not-finish book.
     turned_forward: bool,
-    /// The next book in the folder, for the end-of-book sheet; looked up
-    /// the first time the sheet opens.
-    next_book: Option<Option<crate::library::Book>>,
+    /// The next book in the folder, for the end-of-book sheet; filled by
+    /// `Books` from an in-memory library index when opened or when a complete
+    /// snapshot arrives.
+    next_book: Option<crate::library::Book>,
     /// What to show once the book closes (`take_leave`).
     leave: Leave,
     /// Reading time for the statistics, written at barriers and checkpoints.
@@ -512,10 +513,13 @@ impl Reader {
         self.annotations.service =
             Some(crate::annotations::worker::Worker::new(self.store.clone(), book, self.worker.waker(), check));
     }
-    /// The book after this one in its folder, for the end-of-book sheet;
-    /// without it, the sheet looks in the saved library.
+    /// The book after this one in its folder, for the end-of-book sheet.
     pub fn next_book(&mut self, next: Option<crate::library::Book>) {
-        self.next_book = Some(next);
+        self.next_book = next;
+    }
+    /// The next book currently known for the end-of-book sheet, if any.
+    pub fn cached_next_book(&self) -> Option<&crate::library::Book> {
+        self.next_book.as_ref()
     }
     /// Why the book didn't open (a broken file, a password-protected PDF).
     pub fn open_error(&self) -> Option<&str> {

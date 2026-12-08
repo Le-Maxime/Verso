@@ -112,6 +112,7 @@ impl Screen for Books {
     }
     fn relayout_state(&self, state: &mut RelayoutState) {
         state.open_book = self.open_book_id().map(str::to_owned);
+        state.next_book = self.reader.as_ref().and_then(Reader::cached_next_book).cloned();
         state.library_open = self.is_in_library();
         state.book_generation = self.reader.as_ref().map_or(self.generation, Reader::generation);
     }

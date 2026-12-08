@@ -435,10 +435,17 @@ fn a_tap_past_the_last_page_opens_the_sheet_with_undo_next_and_home() {
         sheet.buttons()
     };
 
+    // Without a snapshot-provided next_book, opening the sheet does not parse
+    // `library.json` on the UI thread.
+    let (undo, _, next) = open(&mut r);
+    assert!(next.is_none() && r.next_book.is_none(), "never reads library.json on the UI thread");
+    tap_at(&mut r, &theme, undo.center());
+    r.next_book(crate::document::prelayout::next_in_folder(&index, &folder.join("Book 2.epub")).cloned());
+
     // Reached by a jump, so not yet marked: the tap past marks it.
     let (undo, _, next) = open(&mut r);
     assert!(next.is_some(), "the folder has a next book");
-    assert_eq!(r.next_book.clone().flatten().map(|b| b.metadata.title), Some("The Book 10".into()));
+    assert_eq!(r.next_book.as_ref().map(|b| b.metadata.title.as_str()), Some("The Book 10"));
     let marked = saved_state(&mut r);
     assert!(marked.finished && marked.status_at > 0);
     // Undo unmarks it and closes the sheet.
