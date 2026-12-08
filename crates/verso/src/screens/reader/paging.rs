@@ -23,12 +23,13 @@ impl Reader {
             self.go_to_part(page, part, true, cx);
         }
     }
-    /// The last page is on screen, laid out, with no turn under way.
+    /// The last page a turn reaches (the last main page when skipping
+    /// hidden sections from it) is on screen, laid out, with no turn under way.
     fn at_end(&self) -> bool {
         !self.layout.busy()
             && !self.pending_turn
             && self.pages > 0
-            && self.target + 1 == self.pages
+            && self.turn_page(true).is_none()
             && self
                 .shown
                 .as_ref()

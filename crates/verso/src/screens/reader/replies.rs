@@ -576,7 +576,9 @@ impl Reader {
             self.map_at = Some(now + MAP_IDLE);
         }
     }
-    fn prefetch(&mut self) {
+    pub(super) fn prefetch(&mut self) {
+        // Skipping turns land beyond the next page: keep what they render.
+        self.cache.ahead = [self.neighbour(true), self.neighbour(false)];
         self.cache.retain_neighbours((self.target, self.target_part));
         // Forward first: it is the common direction.
         for (number, part) in [self.neighbour(true), self.neighbour(false)].into_iter().flatten() {
@@ -593,21 +595,26 @@ impl Reader {
     }
     /// The page and part one turn forward or back from the target: the
     /// next part of a PDF page, else the next page (onto its last part going
-    /// back). A page whose parts aren't known yet turns as a whole.
+    /// back), over hidden sections with `skip_hidden`. A page whose parts
+    /// aren't known yet turns as a whole.
     pub(super) fn neighbour(&self, forward: bool) -> Option<(usize, usize)> {
         let (page, part) = (self.target, self.cache.resolve(self.target, self.target_part));
         let parts = self.cache.parts(page);
         if forward {
             match parts {
                 Some(parts) if part + 1 < parts => Some((page, part + 1)),
-                _ => (page + 1 < self.pages).then_some((page + 1, 0)),
+                _ => self.turn_page(true).map(|p| (p, 0)),
             }
         } else if part > 0 && part != LAST_PART {
             Some((page, part - 1))
         } else {
             let last = if self.pdf.is_some() { LAST_PART } else { 0 };
-            page.checked_sub(1).map(|p| (p, last))
+            self.turn_page(false).map(|p| (p, last))
         }
+    }
+    /// The page a turn from the target's page lands on, if any.
+    pub(super) fn turn_page(&self, forward: bool) -> Option<usize> {
+        self.bars.hidden.turn(self.target, forward, self.pages, self.settings.skip_hidden)
     }
     /// Whether `p` is the page and part the reader wants on screen.
     pub(super) fn is_target(&self, p: &Page) -> bool {

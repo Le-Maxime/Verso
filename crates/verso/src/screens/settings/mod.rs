@@ -73,7 +73,7 @@ pub enum PageId {
     KeyboardLayouts,
     Text,
     PageLayout,
-    PageNumbers,
+    Pages,
     TapZones,
     Highlights,
     TextFiles,
@@ -119,7 +119,7 @@ impl PageId {
         Self::KeyboardLayouts,
         Self::Text,
         Self::PageLayout,
-        Self::PageNumbers,
+        Self::Pages,
         Self::TapZones,
         Self::Highlights,
         Self::TextFiles,
@@ -158,7 +158,7 @@ impl PageId {
             Self::KeyboardLayouts => "Keyboard layouts",
             Self::Text => "Text",
             Self::PageLayout => "Page layout",
-            Self::PageNumbers => "Page numbers",
+            Self::Pages => "Pages",
             Self::TapZones => "Tap zones",
             Self::Highlights => "Highlights",
             Self::TextFiles => "Text files",
@@ -184,7 +184,7 @@ impl PageId {
     /// Its picture on the list (and in search results).
     pub fn icon(self) -> Icon {
         match self {
-            Self::Reading | Self::PageNumbers | Self::TapZones => Icon::BookOpen,
+            Self::Reading | Self::Pages | Self::TapZones => Icon::BookOpen,
             Self::Text | Self::InterfaceFont => Icon::TextSize,
             Self::PageLayout => Icon::Layout,
             Self::Display => Icon::Sun,
@@ -216,12 +216,9 @@ impl PageId {
                 Some(Self::Library)
             }
             Self::SyncServer | Self::ProgressSyncOptions => Some(Self::ProgressSync),
-            Self::Text
-            | Self::PageLayout
-            | Self::PageNumbers
-            | Self::TapZones
-            | Self::Highlights
-            | Self::ProgressSync => Some(Self::Reading),
+            Self::Text | Self::PageLayout | Self::Pages | Self::TapZones | Self::Highlights | Self::ProgressSync => {
+                Some(Self::Reading)
+            }
             _ => None,
         }
     }
@@ -281,7 +278,9 @@ impl PageId {
                 "chapter marks",
                 "status bar",
             ],
-            Self::PageNumbers => &["book page", "publisher", "real pages", "numbering"],
+            Self::Pages => {
+                &["page numbers", "book page", "publisher", "real pages", "numbering", "footnotes", "endnotes", "notes"]
+            }
             Self::TapZones => &[
                 "touch",
                 "turn pages",
@@ -330,7 +329,7 @@ impl PageId {
             Self::KeyboardLayouts => "keyboard-layouts",
             Self::Text => "text",
             Self::PageLayout => "page-layout",
-            Self::PageNumbers => "page-numbers",
+            Self::Pages => "pages",
             Self::TapZones => "tap-zones",
             Self::Highlights => "highlights",
             Self::TextFiles => "text-files",
@@ -369,7 +368,7 @@ impl PageId {
             Self::KeyboardLayouts => interface::keyboard_summary(&s),
             Self::Text => text::summary(&s),
             Self::PageLayout => page_layout::summary(&s),
-            Self::PageNumbers => reading::page_numbers_summary(&s),
+            Self::Pages => reading::pages_summary(&s),
             Self::TapZones => reading::tap_zones_summary(&s),
             Self::Highlights => reading::highlights_summary(&s, reading::colour_screen(store)),
             Self::TextFiles => text_files::summary(&s),
@@ -419,7 +418,7 @@ impl PageId {
             Self::KeyboardLayouts => page!(interface::KeyboardLayoutsPage::new(store)),
             Self::Text => Box::new(text::TextScreen::new(t, screen, env.clone())),
             Self::PageLayout => Box::new(page_layout::PageLayoutScreen::new(t, screen, store)),
-            Self::PageNumbers => page!(reading::PageNumbersPage::new(store)),
+            Self::Pages => page!(reading::PagesPage::new(store)),
             Self::TapZones => page!(reading::TapZonesPage::new(screen, store)),
             Self::Highlights => page!(reading::HighlightsPage::new(store)),
             Self::TextFiles => page!(text_files::TextFilesPage::new(t, screen, store)),
@@ -453,7 +452,7 @@ impl PageId {
             Self::Covers => library::CoversPage::new(store).sections(),
             Self::ProgressBars => library::ProgressBarsPage::new(store).sections(),
             Self::KeyboardLayouts => interface::KeyboardLayoutsPage::new(store).sections(),
-            Self::PageNumbers => reading::PageNumbersPage::new(store).sections(),
+            Self::Pages => reading::PagesPage::new(store).sections(),
             Self::TapZones => reading::TapZonesPage::new(screen, store).sections(),
             Self::Highlights => reading::HighlightsPage::new(store).sections(),
             Self::TextFiles => text_files::TextFilesPage::new(t, screen, store).sections(),

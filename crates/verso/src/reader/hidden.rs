@@ -201,6 +201,26 @@ impl Hidden {
         raw as usize
     }
 
+    /// The page a turn from `page` (raw) lands on in a layout of
+    /// `page_count` pages, or None past either end. With `skip`, a turn from
+    /// a main page jumps over a run of hidden pages onto the main page beyond
+    /// it (None when there is none that way). A turn from a hidden page moves
+    /// within its run and out of it onto the main page next to it: runs are
+    /// merged, so it can't land in another hidden section.
+    pub fn turn(&self, page: usize, forward: bool, page_count: usize, skip: bool) -> Option<usize> {
+        let next = if forward { Some(page + 1).filter(|&p| p < page_count) } else { page.checked_sub(1) }?;
+        if !skip || self.pages.holding(page as u64).is_some() {
+            return Some(next);
+        }
+        match self.pages.holding(next as u64) {
+            None => Some(next),
+            Some(i) => {
+                let (start, end) = self.pages.spans[i];
+                if forward { Some(end as usize).filter(|&p| p < page_count) } else { (start as usize).checked_sub(1) }
+            }
+        }
+    }
+
     /// The number a point on `page` shows (a Contents entry, a search hit,
     /// the way back): its main page number, or `"[{index}]"` on a hidden page.
     pub fn point_label(&self, page: usize) -> String {
@@ -329,6 +349,16 @@ mod tests {
         assert_eq!(pages, [2, 3, 4, 8, 9, 9]);
         assert_eq!((hidden.label(3, 12), hidden.label(6, 12)), ("2 / 5".into(), "[2 / 3]".into()));
         assert_eq!((hidden.point_label(3), hidden.point_label(6)), ("2".into(), "[2]".into()));
+
+        // Turns: walking every page, or skipping from main pages over the
+        // runs; from a hidden page they walk its run and step out of it.
+        let walk = |forward| (0..12).map(|p| hidden.turn(p, forward, 12, false)).collect::<Vec<_>>();
+        let skip = |forward| (0..12).map(|p| hidden.turn(p, forward, 12, true)).collect::<Vec<_>>();
+        let (s, n) = (Some, None);
+        assert_eq!(walk(true), [s(1), s(2), s(3), s(4), s(5), s(6), s(7), s(8), s(9), s(10), s(11), n]);
+        assert_eq!(walk(false), [n, s(0), s(1), s(2), s(3), s(4), s(5), s(6), s(7), s(8), s(9), s(10)]);
+        assert_eq!(skip(true), [s(1), s(2), s(3), s(4), s(8), s(6), s(7), s(8), s(9), n, s(11), n]);
+        assert_eq!(skip(false), [n, s(0), n, s(2), s(3), s(4), s(5), s(6), s(4), s(8), s(9), s(10)]);
 
         // Nothing hidden: raw numbers. Everything hidden: nothing is.
         for hidden in [Hidden::default().with_pages(4, []), Hidden::default().with_pages(4, std::iter::once(0..9))] {

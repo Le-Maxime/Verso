@@ -299,6 +299,7 @@ impl Reader {
             self.settings.dark_chapter_flash = saved.dark_chapter_flash;
             self.refresh.set_dark(saved.dark_page_flash, saved.dark_chapter_flash);
         }
+        self.settings.skip_hidden = saved.skip_hidden;
         if saved.hide_notes != self.settings.hide_notes {
             self.settings.hide_notes = saved.hide_notes;
             if self.hide_notes.is_none() {

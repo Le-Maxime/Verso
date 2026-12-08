@@ -356,6 +356,44 @@ fn the_last_main_page_reads_100_and_finishes_and_later_notes_neither_reread_nor_
 }
 
 #[test]
+fn skipping_turns_jump_over_hidden_runs_and_render_the_landing_page_ahead() {
+    let t = Theme::for_dpi(150);
+    let name = "hidden-skip";
+    // Off, turns walk into the notes.
+    let mut r = notes_reader(name, BookState::default());
+    place(&mut r, 0);
+    tap_forward(&mut r, &t, Some(1));
+    assert_eq!(r.shown.as_ref().unwrap().number, 1);
+    drop(r);
+
+    let mut r = notes_reader(name, BookState::default());
+    r.settings.skip_hidden = true;
+    // On page 0, page 3 is rendered ahead, and kept when it arrives: the
+    // forward turn over pages 1–2 shows it at once.
+    place(&mut r, 0);
+    r.prefetch();
+    assert!(!r.cache.request(3, 0) && r.cache.request(1, 0), "the landing page is the one rendered ahead");
+    tap_forward(&mut r, &t, Some(3));
+    assert_eq!((r.shown.as_ref().unwrap().number, r.neighbour(true)), (3, Some((4, 0))));
+    // Back from 3 lands on 0; back from 0 does nothing.
+    place(&mut r, 3);
+    assert_eq!(r.neighbour(false), Some((0, 0)));
+    place(&mut r, 0);
+    assert_eq!(r.neighbour(false), None);
+    // Inside the notes, turns walk them and step out onto the next main page.
+    place(&mut r, 1);
+    tap_forward(&mut r, &t, Some(2));
+    tap_forward(&mut r, &t, Some(3));
+    assert_eq!(r.shown.as_ref().unwrap().number, 3);
+    // After the last main page, the end sheet opens.
+    place(&mut r, 5);
+    tap_forward(&mut r, &t, None);
+    assert!(matches!(r.overlay, Overlay::End(_)) && r.finished);
+    drop(r);
+    remove_store(name);
+}
+
+#[test]
 fn the_slider_runs_over_main_pages_and_lands_on_that_main_page() {
     let t = Theme::for_dpi(150);
     let name = "hidden-slider";

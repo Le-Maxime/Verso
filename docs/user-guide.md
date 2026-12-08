@@ -377,7 +377,7 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   When off, SSH keeps running after you exit.
 - **Back pill:** after you jump somewhere (from Contents, Notes, the chapter
   arrows, the slider or a link), a `← Back to p. N` pill takes you back in one
-  tap. It follows **Settings → Reading → Page numbers** and goes away once you
+  tap. It follows **Settings → Reading → Pages** and goes away once you
   turn pages again.
 
 ### Top Drawer
@@ -461,7 +461,7 @@ a remote may disconnect for a moment when Wi-Fi turns off.
 - **Contents:** the table of contents is indented by level and spread over
   pages. It opens at the entry you're reading, which is marked with a bar, and
   shows your current page. Entry numbers and your current page follow
-  **Settings → Reading → Page numbers**. A table longer than two pages opens
+  **Settings → Reading → Pages**. A table longer than two pages opens
   folded to the top level, except around the entry you're reading. Tap `▸` or
   `▾` to open or fold a section, and tap a title to go there.
 - **Search in book:** matches appear as they're found, each with its chapter,
@@ -562,7 +562,7 @@ books reopen instantly.
     margin is the same in portrait and landscape, so in landscape a wider side
     margin gives shorter lines. PDFs and comics ignore text margins,
     leaving space only for enabled bars and the progress line.
-- **Page numbers** (**Settings → Reading → Page numbers**) chooses whether
+- **Page numbers** (**Settings → Reading → Pages**) chooses whether
   Contents, the Reader Menu, the Notes list, Search results and the Back pill
   show *Screen pages* (default) or *Book pages*. *Book pages* uses the
   publisher's page numbers when the book has them, and otherwise steady pages

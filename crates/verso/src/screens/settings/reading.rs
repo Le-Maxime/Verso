@@ -39,8 +39,12 @@ pub(super) fn tap_zones_summary(s: &Settings) -> String {
     join(&[Some(ZONE_NAMES[zones_index(s.tap_zones)].into()), (!s.rtl_page_turns).then(|| "RTL off".into())])
 }
 
-pub(super) fn page_numbers_summary(s: &Settings) -> String {
-    PAGE_NUMBER_NAMES[page_numbers_index(s.page_numbers())].into()
+pub(super) fn pages_summary(s: &Settings) -> String {
+    join(&[
+        Some(PAGE_NUMBER_NAMES[page_numbers_index(s.page_numbers())].into()),
+        s.hide_notes.then(|| "notes out of progress".into()),
+        s.skip_hidden.then(|| "notes skipped".into()),
+    ])
 }
 
 pub(super) fn summary(s: &Settings) -> String {
@@ -49,7 +53,6 @@ pub(super) fn summary(s: &Settings) -> String {
         Some(format!("{} tap zones", ZONE_NAMES[zones_index(s.tap_zones)])),
         s.bookmark_corner.then(|| "bookmark corner".into()),
         s.koreader_progress.then(|| "KOReader check".into()),
-        s.hide_notes.then(|| "notes out of progress".into()),
         s.progress_sync.on.then(|| "progress sync".into()),
     ])
 }
@@ -93,22 +96,13 @@ impl Page for ReadingPage {
                 .note("When you open a book, offer KOReader’s newer position.")
                 .keywords(&["sync", "position"]),
         );
-        rest.push(Row::switch("hide_notes", "Leave notes out of progress", s.hide_notes).keywords(&[
-            "footnotes",
-            "endnotes",
-            "hidden",
-            "non-linear",
-            "pages",
-        ]));
         vec![
             Section::new(vec![
                 Row::link("text", PageId::Text.title()).value(PageId::Text.summary(store)).opens(PageId::Text),
                 Row::link("page_layout", PageId::PageLayout.title())
                     .value(PageId::PageLayout.summary(store))
                     .opens(PageId::PageLayout),
-                Row::link("page_numbers", PageId::PageNumbers.title())
-                    .value(PageId::PageNumbers.summary(store))
-                    .opens(PageId::PageNumbers),
+                Row::link("pages", PageId::Pages.title()).value(PageId::Pages.summary(store)).opens(PageId::Pages),
                 Row::link("tap_zones", PageId::TapZones.title())
                     .value(PageId::TapZones.summary(store))
                     .opens(PageId::TapZones),
@@ -124,8 +118,8 @@ impl Page for ReadingPage {
             ("page_layout", RowEvent::Tap) => {
                 return Action::Push(PageId::PageLayout.open(cx.theme, cx.screen, &self.env));
             }
-            ("page_numbers", RowEvent::Tap) => {
-                return Action::Push(PageId::PageNumbers.open(cx.theme, cx.screen, &self.env));
+            ("pages", RowEvent::Tap) => {
+                return Action::Push(PageId::Pages.open(cx.theme, cx.screen, &self.env));
             }
             ("tap_zones", RowEvent::Tap) => {
                 return Action::Push(PageId::TapZones.open(cx.theme, cx.screen, &self.env));
@@ -138,50 +132,70 @@ impl Page for ReadingPage {
             }
             ("swap", RowEvent::Switch(on)) => save(store, cx, "the page buttons", |s| s.swap_page_buttons = on),
             ("koreader", RowEvent::Switch(on)) => save(store, cx, "KOReader progress", |s| s.koreader_progress = on),
-            ("hide_notes", RowEvent::Switch(on)) => save(store, cx, "notes out of progress", |s| s.hide_notes = on),
             _ => false,
         };
         Action::None
     }
 }
 
-/// Settings → Reading → Page numbers: Screen pages or Book pages.
-pub(super) struct PageNumbersPage {
+/// Settings → Reading → Pages: Screen pages or Book pages, and the notes
+/// left out of progress (the default for books without their own choice)
+/// and skipped by page turns.
+pub(super) struct PagesPage {
     store: Store,
 }
 
-impl PageNumbersPage {
+impl PagesPage {
     pub(super) fn new(store: Store) -> Self {
         Self { store }
     }
 }
 
-impl Page for PageNumbersPage {
+impl Page for PagesPage {
     fn id(&self) -> PageId {
-        PageId::PageNumbers
+        PageId::Pages
     }
 
     fn sections(&self) -> Vec<Section> {
         let s = self.store.settings();
-        vec![Section::new(vec![
-            Row::choice(
-                "page_numbers",
-                "Page numbers",
-                PAGE_NUMBER_NAMES.to_vec(),
-                Some(page_numbers_index(s.page_numbers())),
-            )
-            .note(
-                "Used in Contents, the Reader Menu, and the lists of highlights and search results. \
+        vec![
+            Section::new(vec![
+                Row::choice(
+                    "page_numbers",
+                    "Page numbers",
+                    PAGE_NUMBER_NAMES.to_vec(),
+                    Some(page_numbers_index(s.page_numbers())),
+                )
+                .note(
+                    "Used in Contents, the Reader Menu, and the lists of highlights and search results. \
                  Book pages are the publisher’s when the book has them.",
-            )
-            .keywords(&["book page", "publisher", "real pages", "numbering"]),
-        ])]
+                )
+                .keywords(&["book page", "publisher", "real pages", "numbering"]),
+            ]),
+            Section::new(vec![
+                Row::switch("hide_notes", "Leave notes out of progress", s.hide_notes)
+                    .note("For books whose notes are marked up; Contents sets it for one book.")
+                    .keywords(&["footnotes", "endnotes", "hidden", "non-linear", "percentage"]),
+                Row::switch("skip_hidden", "Skip hidden sections when turning pages", s.skip_hidden)
+                    .note("Turns from the main text jump over notes left out of progress.")
+                    .keywords(&["footnotes", "endnotes", "notes", "non-linear", "page turns"]),
+            ]),
+        ]
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
-        if let ("page_numbers", RowEvent::Choose(i)) = (id, event) {
-            save(&self.store, cx, "page numbers", |s| s.page_numbers = Some(PageNumbers::ALL[i]));
-        }
+        match (id, event) {
+            ("page_numbers", RowEvent::Choose(i)) => {
+                save(&self.store, cx, "page numbers", |s| s.page_numbers = Some(PageNumbers::ALL[i]))
+            }
+            ("hide_notes", RowEvent::Switch(on)) => {
+                save(&self.store, cx, "notes out of progress", |s| s.hide_notes = on)
+            }
+            ("skip_hidden", RowEvent::Switch(on)) => {
+                save(&self.store, cx, "skipping hidden sections", |s| s.skip_hidden = on)
+            }
+            _ => false,
+        };
         Action::None
     }
 }
@@ -373,20 +387,23 @@ mod tests {
             assert_eq!(store.settings().koreader_progress, on);
             draw(&mut page, &t, screen);
         }
-        let mut numbers = SettingsPage::new(&t, screen, store.clone(), PageNumbersPage::new(store.clone()));
+        let mut numbers = SettingsPage::new(&t, screen, store.clone(), PagesPage::new(store.clone()));
         draw(&mut numbers, &t, screen);
         let book = numbers.control("page_numbers").columns(2, 0)[1];
         tap(&mut numbers, &t, screen, book);
         assert_eq!(store.settings().page_numbers(), PageNumbers::Book);
+        for id in ["hide_notes", "skip_hidden"] {
+            let switch = numbers.control(id);
+            tap(&mut numbers, &t, screen, switch);
+        }
+        assert!(store.settings().hide_notes && store.settings().skip_hidden);
+        assert_eq!(pages_summary(&store.settings()), "Book pages · notes out of progress · notes skipped");
         let buttons = store.clone().with_page_buttons(true);
         let mut page = SettingsPage::new(&t, screen, buttons.clone(), ReadingPage::new(env(&buttons)));
         draw(&mut page, &t, screen);
         let swap = page.control("swap");
         tap(&mut page, &t, screen, swap);
         assert!(store.settings().swap_page_buttons);
-        let hide_notes = page.control("hide_notes");
-        tap(&mut page, &t, screen, hide_notes);
-        assert!(store.settings().hide_notes);
 
         let mut zones = SettingsPage::new(&t, screen, store.clone(), TapZonesPage::new(screen, store.clone()));
         draw(&mut zones, &t, screen);
