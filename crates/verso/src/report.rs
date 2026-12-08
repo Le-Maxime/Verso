@@ -545,6 +545,24 @@ mod tests {
         assert!(leg_text.contains("Kindle model: Kindle Paperwhite 2 (2013) (code 17, id=0x17)"), "{leg_text}");
         assert!(leg_text.contains("Kindle firmware: Kindle 5.18.5.0.1\n"), "{leg_text}");
         assert!(!leg_text.contains("987654321012"), "legacy serial digits leaked:\n{leg_text}");
+
+        // A Kobo: model from the version file's last three characters, no Kindle lines, no serial.
+        let kobo_version = root.join("kobo-version");
+        fs::write(&kobo_version, "N4181234567890,4.9.77,4.46.23852,4.9.77,4.9.77,00000000-0000-0000-0000-000000000391")
+            .unwrap();
+        let kobo_out = Command::new("sh")
+            .arg(&collector)
+            .arg("--identity")
+            .env("VERSO_KOBO_VERSION_FILE", &kobo_version)
+            .env("VERSO_USID_FILE", &usid)
+            .output()
+            .unwrap();
+        let kobo_text = String::from_utf8_lossy(&kobo_out.stdout);
+        assert!(
+            kobo_text.contains("Kobo model: Kobo Clara BW (2024) (id 391)\nKobo firmware: 4.46.23852\n"),
+            "{kobo_text}"
+        );
+        assert!(!kobo_text.contains("Kindle") && !kobo_text.contains("1234567890"), "{kobo_text}");
         fs::write(&pv, "Kindle 5.18.2.1.1 (4358970010)\n").unwrap();
 
         // Crash report embeds Installed version + Device identity even with no session header.
