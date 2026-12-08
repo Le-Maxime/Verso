@@ -98,6 +98,7 @@ impl Reader {
         } else {
             self.save_text_settings();
         }
+        self.book_pages_changed();
     }
     /// Text settings and the page layout are saved together; a failure stays
     /// pending, shows a message and is retried on the next change, sleep and exit.
@@ -263,5 +264,6 @@ impl Reader {
             self.settings.dark_chapter_flash = saved.dark_chapter_flash;
             self.refresh.set_dark(saved.dark_page_flash, saved.dark_chapter_flash);
         }
+        self.book_pages_changed();
     }
 }

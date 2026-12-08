@@ -10,7 +10,7 @@
 //! or relayout sends `Reply::Opened` and the first page. `Opened` carries the
 //! page map when the book has one (a publisher's, or one kept in the cache) or
 //! book pages show (`book_pages`, built first); otherwise the reader asks for
-//! it with `Command::PageMap` after its first prefetches. Search and
+//! it with `Command::PageMap` once reading pauses. Search and
 //! annotation resolution run in bounded slices so user turns stay responsive. Checked annotations survive a
 //! relayout (crengine keeps them as DOM positions): pages keep painting them,
 //! and resolving the same records again only finds their new pages.
@@ -263,7 +263,8 @@ pub enum Reply {
         generation: u64,
         map: Arc<crate::reader::TextMap>,
     },
-    /// The page map `Command::PageMap` asked for; not sent when empty.
+    /// The page map `Command::PageMap` asked for; empty when the book has
+    /// none to build.
     PageMap {
         generation: u64,
         map: PageMap,
@@ -721,10 +722,9 @@ impl EngineLoop {
                 if g == self.generation
                     && let Some(d) = &mut self.doc
                 {
+                    // Sent even when empty: the reader then stops asking.
                     let map = timed_page_map(d);
-                    if !map.is_empty() {
-                        self.out.send(Reply::PageMap { generation: g, map });
-                    }
+                    self.out.send(Reply::PageMap { generation: g, map });
                 }
             }
             Command::Contrast(contrast) => {

@@ -290,6 +290,7 @@ impl Screen for Reader {
     /// zone, and page an open list or card as a swipe on it would; over a
     /// selection or other overlays they do nothing.
     fn on_key(&mut self, key: KeyAction, cx: &mut EventCx) -> Action {
+        self.postpone_page_map(cx.now);
         if self.card_visible() {
             self.offer_answer(offer::Answer::Stay, Some(cx));
         }
@@ -323,6 +324,7 @@ impl Screen for Reader {
         Action::None
     }
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+        self.postpone_page_map(cx.now);
         let action = self.gesture(g, cx);
         // Menus, selection and lookups interrupt reading: the page shown
         // now isn't timed for reading speed.
@@ -378,6 +380,7 @@ impl Screen for Reader {
             self.opening_notice_at,
             opening_dots,
             self.dictionary_prepare_at,
+            self.map_at,
             self.language.detect_at,
             self.settings_save_at,
         ]
@@ -432,6 +435,9 @@ impl Screen for Reader {
             self.dictionary_prepare_at = None;
             let selection = self.dictionary_selection(&self.store.book(&self.id));
             self.dictionary_service().prepare(selection);
+        }
+        if self.map_at.is_some_and(|t| cx.now >= t) {
+            self.send_page_map();
         }
         if self.language.detect_at.is_some_and(|t| cx.now >= t) {
             self.language.detect_at = None;

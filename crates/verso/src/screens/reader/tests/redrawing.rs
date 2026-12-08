@@ -193,9 +193,21 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
     assert!(*cx.needs_redraw);
     *cx.needs_redraw = false;
     cx.forced.clear();
-    // Opened without a page map: it is asked for behind the first page's prefetches.
+    // Opened without a page map: it is asked for once reading pauses, not
+    // behind the first page, and a touch puts it off.
     let sent: Vec<_> = commands.try_iter().collect();
-    assert!(matches!(sent.as_slice(), [Command::Page { prefetch: true, .. }, Command::PageMap { generation: 1 }]));
+    assert!(matches!(sent.as_slice(), [Command::Page { prefetch: true, .. }]));
+    let asked = r.map_at.expect("the map waits for a pause");
+    cx.now = asked - Duration::from_millis(1);
+    r.on_gesture(Gesture::Down(Point::new(636, 800)), &mut cx);
+    cx.now = asked;
+    r.on_tick(&mut cx);
+    assert!(commands.try_recv().is_err(), "put off by the touch");
+    cx.now = r.map_at.unwrap();
+    r.on_tick(&mut cx);
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(matches!(sent.as_slice(), [Command::PageMap { generation: 1 }]));
+    assert!(r.map_at.is_none());
     // The map is kept, with no redraw while no book pages show; a redraw
     // once they do (turned on since the layout was asked for).
     let map = PageMap { publisher: false, entries: vec![crate::document::PageMapEntry { label: "1".into(), page: 0 }] };
@@ -293,6 +305,26 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
         r.on_gesture(g, &mut cx);
         assert!(*cx.needs_redraw, "slider must update before release");
     }
+    // An empty map (a picture book) is remembered: a relayout neither asks
+    // for it nor builds it first, even with book pages showing.
+    r.receive(Reply::PageMap { generation: 1, map: PageMap::default() }, &mut cx);
+    r.cache.reset(2);
+    let opened = |generation| Reply::Opened {
+        generation,
+        metadata: Metadata::default(),
+        toc: Vec::new(),
+        page_map: Default::default(),
+        pages: 10,
+        current: 0,
+        part: 0,
+        pdf: None,
+        lost: false,
+    };
+    r.receive(opened(2), &mut cx);
+    assert!(r.map_wanted.is_none());
+    r.settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
+    r.send_layout(false);
+    assert!(commands.try_iter().any(|c| matches!(c, Command::Layout { book_pages: false, .. })));
 }
 
 #[test]
