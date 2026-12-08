@@ -20,7 +20,7 @@ use rtl_checks::rtl_checks;
 use search_checks::{footnote_checks, search_checks, selection_checks};
 
 #[test]
-fn effective_shaping_promotes_rtl_and_complex_scripts() {
+fn effective_shaping_promotes_only_scripts_that_need_contextual_shaping() {
     let promote = [
         ("ar", ""),
         ("ar-EG", ""),
@@ -53,10 +53,13 @@ fn effective_shaping_promotes_rtl_and_complex_scripts() {
         ("tib", ""),
         ("sa", ""),
         ("san", ""),
-        ("zh-Hant", ""),
+        ("si", ""),
+        ("ml", ""),
+        ("mn-Mong", ""),
         ("", "رحلة ابن بطوطة"),
         ("und", "שלום עולם"),
         ("", "नमस्ते"),
+        ("", "ภาษาไทย"),
     ];
     for (lang, title) in promote {
         assert_eq!(effective_shaping(TextShaping::Light, lang, title), TextShaping::Full, "{lang:?} {title:?}");
@@ -70,8 +73,17 @@ fn effective_shaping_promotes_rtl_and_complex_scripts() {
         ("el", ""),
         ("ku", ""),
         ("sr-Latn", ""),
+        ("zh-Hant", ""),
+        ("ja", ""),
+        ("ko", ""),
+        ("hy", ""),
+        ("ka", ""),
+        ("am", ""),
+        ("mn", ""),
         ("", "Plain ASCII Title"),
         ("und", "Ελληνικά"),
+        ("", "東京物語"),
+        ("", "Հայերեն"),
     ];
     for (lang, title) in keep_light {
         assert_eq!(effective_shaping(TextShaping::Light, lang, title), TextShaping::Light, "{lang:?} {title:?}");

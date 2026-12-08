@@ -86,17 +86,40 @@ impl TextShaping {
 }
 
 /// Effective shaping for a book: promotes `Light` to `Full` when the book's
-/// language (or title when untagged) uses a script beyond Latin, Cyrillic and
-/// Greek, leaving explicit `Full` and `FreeType` choices unchanged.
+/// language (or title when untagged) uses a script that needs contextual
+/// shaping (joining, reordering, stacking: Arabic, Hebrew, Indic, Thai and
+/// their kin), leaving explicit `Full` and `FreeType` choices unchanged.
+/// Scripts that `Light` sets well (Latin, CJK, Hangul, Armenian, Ethiopic…)
+/// stay `Light`, so their cached layouts stay valid and they lay out faster.
 pub fn effective_shaping(setting: TextShaping, language: &str, title: &str) -> TextShaping {
     use unicode_script::{Script, UnicodeScript};
     if setting != TextShaping::Light {
         return setting;
     }
     let needs_full = |s: Script| {
-        !matches!(
+        matches!(
             s,
-            Script::Common | Script::Inherited | Script::Unknown | Script::Latin | Script::Cyrillic | Script::Greek
+            Script::Arabic
+                | Script::Hebrew
+                | Script::Syriac
+                | Script::Thaana
+                | Script::Nko
+                | Script::Mongolian
+                | Script::Devanagari
+                | Script::Bengali
+                | Script::Gurmukhi
+                | Script::Gujarati
+                | Script::Oriya
+                | Script::Tamil
+                | Script::Telugu
+                | Script::Kannada
+                | Script::Malayalam
+                | Script::Sinhala
+                | Script::Thai
+                | Script::Lao
+                | Script::Khmer
+                | Script::Myanmar
+                | Script::Tibetan
         )
     };
     if let Some(script) = crate::gfx::script_for_language(language) {
