@@ -15,6 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -565,15 +566,58 @@ impl TextRenderer {
     pub fn line_starts(&mut self, text: &str, style: TextStyle, width: i32) -> Vec<usize> {
         let offsets = paragraph_offsets(text);
         let buffer = self.layout(text, style, Some(width.max(1) as f32), 0, HAlign::Left);
-        let mut starts: Vec<usize> = buffer
-            .layout_runs()
-            .map(|run| offsets[run.line_i] + run.glyphs.iter().map(|g| g.start).min().unwrap_or(0))
-            .collect();
-        starts.dedup();
-        if starts.first() != Some(&0) {
-            starts.insert(0, 0);
-        }
+        let mut starts = vec![0];
+        starts.extend(wrapped_rows(buffer, &offsets).map(|(_, start, _)| start).filter(|&s| s > 0));
         starts
+    }
+
+    /// Draws rows `rows` of `text` wrapped at `width` (the rows
+    /// `line_starts` finds), one per `style.line_height()` from the top of
+    /// `rect`. Each row is placed and clipped as `line` draws its text
+    /// alone (without the space it wrapped at or trailing spaces), but from
+    /// the one wrapped layout, so the text is shaped once.
+    pub fn draw_wrapped(
+        &mut self,
+        canvas: &mut Canvas,
+        text: &str,
+        style: TextStyle,
+        width: i32,
+        rows: Range<usize>,
+        rect: Rect,
+    ) {
+        let line_h = style.line_height() as i32;
+        let row_rect = |row: usize| Rect::new(rect.x, rect.y + (row - rows.start) as i32 * line_h, rect.w, line_h);
+        let key = self.ensure_layout(text, style, Some(width.max(1) as f32), 0, HAlign::Left);
+        if self.layouts[&key].lines.rtl {
+            // Bidi orders each row as its own paragraph when drawn alone.
+            let starts = self.line_starts(text, style, width);
+            for row in rows.start..rows.end.min(starts.len()) {
+                let end = starts.get(row + 1).copied().unwrap_or(text.len());
+                let start = shown_start(text, &starts, row).min(end);
+                self.line(canvas, text[start..end].trim_end(), style, row_rect(row), HAlign::Left);
+            }
+            return;
+        }
+        let offsets = paragraph_offsets(text);
+        let cap = style.family.cap_height() * style.size;
+        let Self { fonts, glyphs, layouts, .. } = self;
+        for (row, _, run) in wrapped_rows(&layouts[&key].buffer, &offsets) {
+            if row < rows.start {
+                continue;
+            }
+            if row >= rows.end {
+                break;
+            }
+            let rect = row_rect(row);
+            // `line`'s vertical centring of a one-line layout, whose top is 0.
+            let line_y = run.line_y - run.line_top;
+            let top = (rect.y as f32 + rect.h as f32 / 2.0 - (line_y - cap + line_y) / 2.0).round();
+            let x = rect.x as f32 - wrapped_space(&run, HAlign::Left);
+            for glyph in run.glyphs {
+                let phys = glyph.physical((x, top + line_y), 1.0);
+                draw_glyph(glyphs, fonts, canvas, phys, style.gray, rect);
+            }
+        }
     }
 
     /// Draws one line of text in `rect`, cut short with "…" if it's too wide,
@@ -865,6 +909,42 @@ fn draw_glyph(
         SwashContent::Mask => canvas.blend_mask(x, y, p.width, p.height, &image.data, gray, clip),
         SwashContent::Color => canvas.blend_rgba_alpha(x, y, p.width, p.height, &image.data, gray, clip),
         SwashContent::SubpixelMask => {}
+    }
+}
+
+/// The rows of a wrapped layout: row index, byte offset where it starts in
+/// `text` (`offsets` from `paragraph_offsets`), and its run. A run that starts
+/// where the one before it did is skipped, and row 0 starts at 0 even if its
+/// run doesn't.
+fn wrapped_rows<'a>(
+    buffer: &'a Buffer,
+    offsets: &'a [usize],
+) -> impl Iterator<Item = (usize, usize, cosmic_text::LayoutRun<'a>)> + 'a {
+    let mut last = None;
+    let mut row = 0;
+    buffer.layout_runs().filter_map(move |run| {
+        let start = offsets[run.line_i] + run.glyphs.iter().map(|g| g.start).min().unwrap_or(0);
+        if last == Some(start) {
+            return None;
+        }
+        if last.is_none() && start > 0 {
+            row = 1;
+        }
+        last = Some(start);
+        row += 1;
+        Some((row - 1, start, run))
+    })
+}
+
+/// Where row `row` of `starts` (from `line_starts`) shows its first
+/// character: a wrapped (not hard-broken) row doesn't show the spaces it
+/// broke at.
+pub fn shown_start(text: &str, starts: &[usize], row: usize) -> usize {
+    let s = starts[row];
+    if row > 0 && !text[..s].ends_with('\n') {
+        s + text[s..].len() - text[s..].trim_start_matches(' ').len()
+    } else {
+        s
     }
 }
 

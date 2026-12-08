@@ -1,8 +1,8 @@
 //! A single-line field. Cursor positions always lie on grapheme boundaries.
-use unicode_segmentation::UnicodeSegmentation;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use crate::geom::Rect;
-use crate::gfx::HAlign;
+use crate::gfx::{HAlign, TextRenderer, TextStyle};
 use crate::platform::TextInput;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2};
@@ -52,11 +52,7 @@ impl TextField {
             return;
         }
         let budget = (inner.w - t.mm(2.0)).max(1) as f32;
-        // The earliest grapheme start whose text up to the cursor fits (widths
-        // only grow going back), found by bisection instead of shaping each.
-        let starts: Vec<usize> = self.value[..self.cursor].grapheme_indices(true).map(|(i, _)| i).collect();
-        let first_fit = starts.partition_point(|&i| cx.text.width(&self.value[i..self.cursor], t.body) > budget);
-        let start = starts.get(first_fit).copied().unwrap_or(self.cursor);
+        let start = scroll_start(cx.text, &self.value, self.cursor, t.body, budget);
         cx.line(&self.value[start..], t.body, inner, HAlign::Left);
         if self.focused {
             let x = inner.x + cx.text.width(&self.value[start..self.cursor], t.body).ceil() as i32;
@@ -68,11 +64,34 @@ impl TextField {
     }
 }
 
+/// Where the field's shown text starts: the earliest grapheme start whose
+/// text up to the cursor fits in `budget` (widths only grow going back),
+/// found by bisection instead of shaping each. Text that fits whole is
+/// measured once.
+fn scroll_start(text: &mut TextRenderer, value: &str, cursor: usize, style: TextStyle, budget: f32) -> usize {
+    if text.width(&value[..cursor], style) <= budget {
+        return 0;
+    }
+    let starts: Vec<usize> = value[..cursor].grapheme_indices(true).map(|(i, _)| i).collect();
+    let first_fit = starts.partition_point(|&i| text.width(&value[i..cursor], style) > budget);
+    starts.get(first_fit).copied().unwrap_or(cursor)
+}
+
+/// The grapheme boundary at or after `at`.
+fn snap(value: &str, at: usize) -> usize {
+    let mut c = GraphemeCursor::new(at, value.len(), true);
+    if c.is_boundary(value, 0).unwrap_or(true) {
+        return at;
+    }
+    c.next_boundary(value, 0).ok().flatten().unwrap_or(value.len())
+}
+
 /// Applies one edit to `value` at `cursor` (a byte offset kept on grapheme
 /// boundaries). Inserted control characters are dropped. Returns true only
 /// when the text changed. Shared by the single-line field and the text area.
 pub(crate) fn edit(value: &mut String, cursor: &mut usize, input: &TextInput) -> bool {
-    let old = value.clone();
+    // Edits only insert or delete, so the length tells whether one changed it.
+    let len = value.len();
     let previous =
         |value: &str, cursor: usize| value[..cursor].grapheme_indices(true).next_back().map_or(0, |(i, _)| i);
     let next = |value: &str, cursor: usize| value[cursor..].graphemes(true).next().map_or(cursor, |g| cursor + g.len());
@@ -82,7 +101,7 @@ pub(crate) fn edit(value: &mut String, cursor: &mut usize, input: &TextInput) ->
             value.insert_str(*cursor, &text);
             *cursor += text.len();
             // An inserted combining mark/ZWJ may merge with adjacent text.
-            *cursor = value.grapheme_indices(true).map(|(i, _)| i).find(|&i| i >= *cursor).unwrap_or(value.len());
+            *cursor = snap(value, *cursor);
         }
         TextInput::Backspace => {
             let start = previous(value, *cursor);
@@ -103,8 +122,8 @@ pub(crate) fn edit(value: &mut String, cursor: &mut usize, input: &TextInput) ->
         }
         TextInput::Submit | TextInput::Dismiss => {}
     }
-    *cursor = value.grapheme_indices(true).map(|(i, _)| i).find(|&i| i >= *cursor).unwrap_or(value.len());
-    old != *value
+    *cursor = snap(value, *cursor);
+    value.len() != len
 }
 
 #[cfg(test)]
@@ -132,5 +151,20 @@ mod tests {
         f.edit(&TextInput::Insert("\u{301}".into()));
         f.edit(&TextInput::Backspace);
         assert!(f.value().is_empty());
+    }
+
+    #[test]
+    fn scroll_start_is_the_bisection_over_every_grapheme() {
+        let style = crate::ui::theme::Theme::for_dpi(300).body;
+        let mut text = TextRenderer::new();
+        let value = "Short then much longer text, Яé 👩‍👩‍👧‍👦 and more words to scroll past";
+        for budget in [40.0, 300.0, 5000.0] {
+            for (cursor, _) in value.grapheme_indices(true).chain([(value.len(), "")]) {
+                let starts: Vec<usize> = value[..cursor].grapheme_indices(true).map(|(i, _)| i).collect();
+                let first_fit = starts.partition_point(|&i| text.width(&value[i..cursor], style) > budget);
+                let old = starts.get(first_fit).copied().unwrap_or(cursor);
+                assert_eq!(scroll_start(&mut text, value, cursor, style, budget), old, "{budget} {cursor}");
+            }
+        }
     }
 }

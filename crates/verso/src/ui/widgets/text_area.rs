@@ -6,7 +6,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::text_field;
 use crate::geom::Rect;
-use crate::gfx::HAlign;
+use crate::gfx::{HAlign, shown_start};
 use crate::platform::TextInput;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2};
@@ -90,7 +90,8 @@ impl TextArea {
             return;
         }
         // Leave room at the right edge for the cursor.
-        let starts = cx.text.line_starts(&self.value, style, inner.w - t.mm(1.0));
+        let width = inner.w - t.mm(1.0);
+        let starts = cx.text.line_starts(&self.value, style, width);
         let line = starts.partition_point(|&s| s <= self.cursor).saturating_sub(1);
         let visible = (inner.h / line_h).max(1) as usize;
         if line < self.scroll {
@@ -99,24 +100,13 @@ impl TextArea {
             self.scroll = line + 1 - visible;
         }
         self.scroll = self.scroll.min(starts.len() - 1);
-        // A wrapped (not hard-broken) line doesn't show the space it broke at.
-        let shown_start = |k: usize| {
-            let s = starts[k];
-            if k > 0 && !self.value[..s].ends_with('\n') {
-                s + self.value[s..].len() - self.value[s..].trim_start_matches(' ').len()
-            } else {
-                s
-            }
-        };
-        for k in self.scroll..starts.len().min(self.scroll + visible) {
-            let end = starts.get(k + 1).copied().unwrap_or(self.value.len());
-            let start = shown_start(k).min(end);
-            let text = self.value[start..end].trim_end();
-            let y = inner.y + (k - self.scroll) as i32 * line_h;
-            cx.line(text, style, Rect::new(inner.x, y, inner.w, line_h), HAlign::Left);
-        }
+        let rows = self.scroll..starts.len().min(self.scroll + visible);
+        cx.text.draw_wrapped(cx.canvas, &self.value, style, width, rows, inner);
         if self.focused {
-            let start = shown_start(line).min(self.cursor);
+            // Measured alone, as the cursor was before rows were drawn from
+            // one layout: the wrapped glyphs' advances include kerning with
+            // the next character, which would move it by a pixel or two.
+            let start = shown_start(&self.value, &starts, line).min(self.cursor);
             let x = inner.x + cx.text.width(&self.value[start..self.cursor], style).ceil() as i32;
             let y = inner.y + (line - self.scroll) as i32 * line_h;
             cx.fill(Rect::new(x.min(inner.right() - t.hairline), y + line_h / 8, t.hairline, line_h - line_h / 4), INK);
@@ -163,5 +153,55 @@ mod tests {
         a.edit(&TextInput::Home);
         a.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         assert_eq!(a.scroll, 0);
+    }
+
+    /// The draw as it was: each row shaped and drawn on its own.
+    fn draw_rows_alone(a: &TextArea, cx: &mut DrawCx) {
+        let t = cx.theme;
+        cx.canvas.stroke_rounded_rect(a.rect, t.radius, t.border as f32, INK);
+        let inner = a.rect.inset(t.mm(2.0));
+        let (style, line_h) = (t.body, t.body.line_height() as i32);
+        let starts = cx.text.line_starts(&a.value, style, inner.w - t.mm(1.0));
+        let line = starts.partition_point(|&s| s <= a.cursor).saturating_sub(1);
+        let visible = (inner.h / line_h).max(1) as usize;
+        for k in a.scroll..starts.len().min(a.scroll + visible) {
+            let end = starts.get(k + 1).copied().unwrap_or(a.value.len());
+            let start = shown_start(&a.value, &starts, k).min(end);
+            let y = inner.y + (k - a.scroll) as i32 * line_h;
+            cx.line(a.value[start..end].trim_end(), style, Rect::new(inner.x, y, inner.w, line_h), HAlign::Left);
+        }
+        let start = shown_start(&a.value, &starts, line).min(a.cursor);
+        let x = inner.x + cx.text.width(&a.value[start..a.cursor], style).ceil() as i32;
+        let y = inner.y + (line - a.scroll) as i32 * line_h;
+        cx.fill(Rect::new(x.min(inner.right() - t.hairline), y + line_h / 8, t.hairline, line_h - line_h / 4), INK);
+    }
+
+    #[test]
+    fn rows_from_one_layout_and_the_cursor_x_are_unchanged() {
+        let t = Theme::for_dpi(300);
+        let mut text = TextRenderer::new();
+        let mut icons = IconRenderer::default();
+        let note = "To Tomorrow AV office, \"Lyrics\" — Ёлка gjpqy ÅÉ fi.\nA hard break,\n\nthen   spaces   wrapped. "
+            .repeat(6);
+        let mut a = TextArea::new("Note", 4000);
+        a.set_value(&note);
+        a.focused = true;
+        a.place(Rect::new(10, 20, 700, 420));
+        let mut checked = 0;
+        loop {
+            let mut drawn = Canvas::new(720, 460);
+            a.draw(&mut DrawCx::new(&mut drawn, &mut text, &mut icons, &t, &mut Vec::new()));
+            let mut alone = Canvas::new(720, 460);
+            draw_rows_alone(&a, &mut DrawCx::new(&mut alone, &mut text, &mut icons, &t, &mut Vec::new()));
+            assert!(drawn.raw() == alone.raw(), "cursor at {} (scroll {})", a.cursor, a.scroll);
+            checked += 1;
+            if a.cursor == 0 {
+                break;
+            }
+            for _ in 0..7 {
+                a.edit(&TextInput::Left);
+            }
+        }
+        assert!(checked > 50 && a.scroll == 0, "the cursor walked back to the top");
     }
 }
