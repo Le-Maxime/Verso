@@ -463,8 +463,10 @@ a remote may disconnect for a moment when Wi-Fi turns off.
   `▾` to open or fold a section, and tap a title to go there.
 - **Search in book:** matches appear as they're found, each with its chapter,
   page (following **Page numbers**) and surrounding text. Tap a match to jump
-  to it and step between results from the bar at the bottom. A search in
-  Arabic or Hebrew without vowel marks also finds words written with them. Tap `⌄` (**Fold**)
+  to it and step between results from the bar at the bottom. A search typed
+  without accents or vowel marks also finds words written with them, so
+  "cafe" finds "café". A search with accents finds only that spelling. In Thai
+  and the Indian scripts, vowel signs always count. Tap `⌄` (**Fold**)
   or swipe down to tuck the bar away so the whole page shows. The page's bottom
   bar then shows your search and `‹ 10 of 200 ›`, so you can keep stepping
   through matches. Tap **Show bar** or swipe up from the bottom edge to bring

@@ -12,7 +12,8 @@ oversized inputs in temporary directories.
 
 search.epub is original text with a name recurring in 200 paragraphs over two
 chapters, plus inline markup, case, Unicode canonical/compatibility forms,
-apostrophes, spaces, Cyrillic, a soft hyphen and regular-expression characters.
+apostrophes, spaces, Cyrillic, accents, Devanagari vowel signs, kana voicing
+marks, a soft hyphen and regular-expression characters.
 Regenerate with `python3 scripts/gen-search-fixture.py`. Licensed with Verso.
 
 footnotes.epub is original text with one link of each kind the footnote rules

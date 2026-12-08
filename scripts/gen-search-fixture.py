@@ -27,6 +27,10 @@ variants = (
     "<p>Literal a.b and axb.</p>\n"  # a.b: not a regular expression
     "<p>The o\ufb03ce and the office.</p>\n"  # office: compatibility ligature
     "<p>Moving and living near Vin\u2019s vine<em>yard</em>.</p>\n"  # vin: word starts only
+    "<p>Her résumé said she would resume work.</p>\n"  # resume: accents one way
+    '<p lang="ru">Ёлка у дороги.</p>\n'  # елка: ё without its mark
+    '<p lang="hi">किसान ने किताबें पढ़ीं।</p>\n'  # किताब: Devanagari vowel signs count
+    '<p lang="ja">かぎ と かき。</p>\n'  # かき: kana voicing marks count
 )
 
 with ZipFile(out, "w", ZIP_STORED) as epub:
