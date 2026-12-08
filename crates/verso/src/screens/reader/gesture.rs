@@ -590,7 +590,7 @@ impl Reader {
             }
             Overlay::Contents(contents) => {
                 let before = contents.visual_state();
-                let event = contents.on_gesture(&g);
+                let event = contents.on_gesture(&g, cx.theme);
                 if event.is_some() || contents.visual_state() != before {
                     cx.redraw();
                 }
@@ -602,6 +602,13 @@ impl Reader {
                     }
                     Some(ContentsEvent::HideNotes(on)) => {
                         self.set_hide_notes(on);
+                    }
+                    Some(ContentsEvent::LeaveOut(position, hide)) => {
+                        if self.set_section_hidden(&position, hide)
+                            && let Overlay::Contents(contents) = &mut self.overlay
+                        {
+                            contents.set_left_out(&position, hide);
+                        }
                     }
                     None => {}
                 }

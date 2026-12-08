@@ -18,6 +18,8 @@ impl Reader {
     pub(super) fn open_contents(&mut self, theme: &Theme) {
         let hide_notes =
             self.bars.text.as_ref().is_some_and(|t| t.has_non_linear_flows).then(|| self.effective_hide_notes());
+        // PDFs have no text offsets to leave an entry out by.
+        let left_out = self.pdf.is_none().then(|| self.toc.iter().map(|e| self.section_hidden(&e.position)).collect());
         self.overlay = Overlay::Contents(Box::new(Contents::new(
             theme,
             self.screen,
@@ -27,6 +29,7 @@ impl Reader {
             self.pages,
             self.bars.pages_stale,
             hide_notes,
+            left_out,
         )));
     }
     pub(super) fn menu(&mut self, cx: &EventCx) {

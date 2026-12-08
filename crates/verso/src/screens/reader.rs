@@ -547,7 +547,6 @@ impl Reader {
         self.rebuild_hidden();
     }
     /// Whether the Contents entry at `position` is left out of progress.
-    #[cfg_attr(not(test), allow(dead_code))] // The Contents marks call it in part 2.
     pub(super) fn section_hidden(&self, position: &Position) -> bool {
         self.hidden_sections.contains(&position.0)
     }
@@ -555,7 +554,6 @@ impl Reader {
     /// counts it in again: saves the book's list, recounts at once with no
     /// relayout, and queues a position save. False when nothing changed: it
     /// already was, or no Contents entry has that position.
-    #[cfg_attr(not(test), allow(dead_code))] // The Contents menu calls it in part 2.
     pub(super) fn set_section_hidden(&mut self, position: &Position, hide: bool) -> bool {
         let listed = self.section_hidden(position);
         if listed == hide || (hide && (position.0.is_empty() || !self.toc.iter().any(|e| &e.position == position))) {

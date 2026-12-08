@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Contents with folding sections: a long three-level table opened inside a
 part (folded to the top level, the current part unfolded and marked), another
-part unfolded with its ▸, and the same on a 6" screen.
+part unfolded with its ▸, and the same on a 6" screen; a part left out of
+progress (dimmed) with its long-press menu open.
 
 Run cargo build first. Outputs go to gitignored screenshots/contents/.
 
@@ -45,6 +46,12 @@ def main():
         # Part 1's chapters fill the first page: the second page starts with Part 2's.
         sim.run(OUT / f'{device}-unfold.png', [*opened, *s.tap(s.mm(5), row(1))], state('unfold'), library,
                 device=device)
+        if device == 'pw6':
+            # Leave Part 3 out (the menu's one item sits just under the finger),
+            # then long-press it again: dimmed, with Count in progress offered.
+            x, y = s.w / 2, row(2)
+            left_out = [*opened, *s.long_press(x, y), *s.tap(x, y + s.mm(9)), *s.long_press(x, y)]
+            sim.run(OUT / f'{device}-left-out.png', left_out, state('left-out'), library, device=device)
 
     # Book pages on the publisher page-list fixture (portrait).
     fixture_dir = OUT / 'page-list-books'

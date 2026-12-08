@@ -551,3 +551,56 @@ fn a_left_out_entry_that_no_longer_resolves_is_ignored_and_dropped_at_the_next_s
     drop(r);
     remove_store(name);
 }
+
+fn open_contents(r: &Reader) -> &crate::screens::contents::Contents {
+    match &r.overlay {
+        Overlay::Contents(c) => c,
+        _ => panic!("Contents closed"),
+    }
+}
+
+/// Long-presses the Contents entry `title` and chooses the menu's one item,
+/// which must read `item`.
+fn choose_on_entry(r: &mut Reader, t: &Theme, title: &str, item: &str) {
+    let p = open_contents(r).entry_rect(title).expect("on this page").center();
+    test_cx(t, |cx| {
+        for g in [Gesture::Down(p), Gesture::LongPress(p), Gesture::End(p)] {
+            r.on_gesture(g, cx);
+        }
+    });
+    let items = open_contents(r).popup_items(t);
+    let [(label, rect)] = &items[..] else { panic!("one item, not {items:?}") };
+    assert_eq!(label, item);
+    tap_at(r, t, rect.center());
+    assert!(!open_contents(r).has_popup());
+}
+
+#[test]
+fn the_contents_menu_leaves_an_entry_out_and_counts_it_in_again_except_in_pdfs() {
+    let name = "hidden-sections-menu";
+    let t = Theme::for_dpi(150);
+    let mut r = sections_reader(name, BookState::default());
+    r.open_contents(&t);
+    choose_on_entry(&mut r, &t, "appendix", "Leave out of progress");
+    assert_eq!(counts(&r), (50, "5 / 8".into(), Some(4_000)));
+    assert!(open_contents(&r).dimmed("appendix") && !open_contents(&r).dimmed("two"));
+    // Reopened, the mark comes from the book's list.
+    r.open_contents(&t);
+    assert!(open_contents(&r).dimmed("appendix"));
+    choose_on_entry(&mut r, &t, "appendix", "Count in progress");
+    assert_eq!(counts(&r), (40, "5 / 10".into(), Some(6_000)));
+    assert!(!open_contents(&r).dimmed("appendix"));
+
+    // A PDF's Contents offers no menu.
+    r.pdf = Some(Default::default());
+    r.open_contents(&t);
+    let p = open_contents(&r).entry_rect("appendix").unwrap().center();
+    test_cx(&t, |cx| {
+        for g in [Gesture::Down(p), Gesture::LongPress(p), Gesture::End(p)] {
+            r.on_gesture(g, cx);
+        }
+    });
+    assert!(!open_contents(&r).has_popup());
+    drop(r);
+    remove_store(name);
+}

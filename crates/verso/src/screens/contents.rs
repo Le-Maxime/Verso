@@ -5,6 +5,8 @@
 //! wraps the whole book); a shorter one opens unfolded. Folding isn't saved.
 //! Each level indents one disclosure slot; top-level rows of a nested table
 //! are SemiBold, and the current entry (or its folded section) is marked.
+//! In crengine books a long press on an entry offers to leave it out of
+//! progress, or to count it in again; left-out entries are dimmed.
 
 use crate::document::{PageNumbering, Position, TocEntry};
 use crate::geom::Rect;
@@ -12,7 +14,7 @@ use crate::gfx::HAlign;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, LINE, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{List, ListEvent, Pager, Row, ToggleCell, TopBar};
+use crate::ui::widgets::{List, ListEvent, MenuEvent, Pager, PopupMenu, Row, ToggleCell, TopBar};
 
 /// Nesting deeper than this draws at this depth: deep tables would push
 /// titles off the screen.
@@ -22,8 +24,12 @@ pub enum ContentsEvent {
     Close,
     Position(Position),
     HideNotes(bool),
+    /// Leave the entry at this position out of progress (true) or count it
+    /// in again (false).
+    LeaveOut(Position, bool),
 }
 pub struct Contents {
+    screen: Rect,
     top: TopBar,
     hide_notes: Option<ToggleCell>,
     divider: Rect,
@@ -48,10 +54,16 @@ pub struct Contents {
     loading: bool,
     /// Bumped by each fold or unfold, so the reader sees a visual change.
     folds: usize,
+    /// Per entry: left out of progress. None where entries can't be left
+    /// out (PDF), which also means no long-press menu.
+    left_out: Option<Vec<bool>>,
+    /// The long-press menu and the entry it is for.
+    popup: Option<(usize, PopupMenu)>,
 }
 impl Contents {
     /// `current` is the reader's page and `pages` the book's count (0 while
     /// it is still opening, when an empty table shows "Loading contents…").
+    /// `left_out` is per entry, or None where entries can't be left out.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         t: &Theme,
@@ -62,6 +74,7 @@ impl Contents {
         pages: usize,
         pages_stale: bool,
         hide_notes: Option<bool>,
+        left_out: Option<Vec<bool>>,
     ) -> Self {
         let mut top = TopBar::new("Contents", true);
         top.place(screen, t);
@@ -107,6 +120,7 @@ impl Contents {
         let labels = toc.iter().map(|e| numbering.point_label(e.page)).collect();
         let position = format_position(numbering, current, pages, pages_stale);
         let mut contents = Self {
+            screen,
             top,
             hide_notes: hide_cell,
             divider,
@@ -122,6 +136,8 @@ impl Contents {
             position,
             loading: pages == 0,
             folds: 0,
+            left_out,
+            popup: None,
         };
         contents.rebuild();
         let marked = contents.marked().and_then(|m| contents.shown.iter().position(|&i| i == m));
@@ -143,6 +159,44 @@ impl Contents {
         if let Some(cell) = &mut self.hide_notes {
             cell.toggle.on = on;
         }
+    }
+
+    /// Marks the entries at `position` as left out of progress or not.
+    pub fn set_left_out(&mut self, position: &Position, on: bool) {
+        let Some(left_out) = &mut self.left_out else { return };
+        for (flag, e) in left_out.iter_mut().zip(&self.entries) {
+            if &e.position == position {
+                *flag = on;
+            }
+        }
+        self.rebuild();
+    }
+
+    #[cfg(test)]
+    pub fn has_popup(&self) -> bool {
+        self.popup.is_some()
+    }
+
+    /// The long-press menu's items and where they are.
+    #[cfg(test)]
+    pub fn popup_items(&self, t: &Theme) -> Vec<(String, Rect)> {
+        let Some((_, menu)) = &self.popup else { return Vec::new() };
+        menu.items.iter().map(|(_, label)| label.clone()).zip(menu.item_rects(t)).collect()
+    }
+
+    /// Where the entry titled `title` is in the list, if it shows on this page.
+    #[cfg(test)]
+    pub fn entry_rect(&self, title: &str) -> Option<Rect> {
+        let row = self.shown.iter().position(|&i| self.entries[i].title == title)?;
+        let range = self.list.paging().range(self.list.page);
+        range.contains(&row).then(|| self.list.row_rect(row - range.start))
+    }
+
+    /// Whether the entry titled `title` shows as left out.
+    #[cfg(test)]
+    pub fn dimmed(&self, title: &str) -> bool {
+        let row = self.shown.iter().position(|&i| self.entries[i].title == title);
+        row.is_some_and(|row| self.list.rows[row].dim)
     }
 
     #[cfg(test)]
@@ -223,6 +277,9 @@ impl Contents {
                 if Some(i) == marked {
                     row = row.mark();
                 }
+                if self.left_out.as_ref().is_some_and(|l| l[i]) {
+                    row = row.dim();
+                }
                 row
             })
             .collect();
@@ -253,27 +310,58 @@ impl Contents {
                 HAlign::Left,
             );
         }
+        if let Some((_, menu)) = &self.popup {
+            menu.draw(cx);
+        }
     }
     #[allow(clippy::type_complexity)]
     pub fn visual_state(
         &self,
-    ) -> (bool, Option<bool>, (usize, usize, bool, bool, bool), (usize, Option<usize>, bool), usize) {
+    ) -> (
+        bool,
+        Option<bool>,
+        (usize, usize, bool, bool, bool),
+        (usize, Option<usize>, bool),
+        usize,
+        Option<(usize, Option<usize>)>,
+    ) {
         (
             self.top.is_pressed(),
             self.hide_notes.as_ref().map(|c| c.toggle.on),
             self.pager.visual_state(),
             self.list.visual_state(),
             self.folds,
+            self.popup.as_ref().map(|(i, menu)| (*i, menu.is_pressed())),
         )
     }
 
     pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
+        if self.popup.is_some() {
+            return false;
+        }
         let Some(page) = self.pager.on_key(key) else { return false };
         self.list.page = page;
         true
     }
 
-    pub fn on_gesture(&mut self, g: &Gesture) -> Option<ContentsEvent> {
+    pub fn on_gesture(&mut self, g: &Gesture, t: &Theme) -> Option<ContentsEvent> {
+        if let Some((i, menu)) = &mut self.popup {
+            let i = *i;
+            // The long press that opened the menu ends on the row.
+            if g.ends_touch() {
+                self.list.on_gesture(g);
+            }
+            match menu.on_gesture(g, t) {
+                Some(MenuEvent::Chosen(_)) => {
+                    self.popup = None;
+                    let hide = !self.left_out.as_ref().is_some_and(|l| l[i]);
+                    return Some(ContentsEvent::LeaveOut(self.entries[i].position.clone(), hide));
+                }
+                Some(MenuEvent::Dismissed) => self.popup = None,
+                Some(MenuEvent::Switched(_)) | None => {}
+            }
+            return None;
+        }
         if self.top.on_gesture(g) {
             return Some(ContentsEvent::Close);
         }
@@ -290,6 +378,13 @@ impl Contents {
         match self.list.on_gesture(g) {
             Some(ListEvent::Tapped(row)) => {
                 return Some(ContentsEvent::Position(self.entries[self.shown[row]].position.clone()));
+            }
+            Some(ListEvent::LongPressed(row)) => {
+                if let (Some(left_out), Gesture::LongPress(p)) = (&self.left_out, g) {
+                    let i = self.shown[row];
+                    let label = if left_out[i] { "Count in progress" } else { "Leave out of progress" };
+                    self.popup = Some((i, PopupMenu::open(vec![(None, label.into())], *p, self.screen, t)));
+                }
             }
             Some(ListEvent::Lead(row)) => {
                 // Only rows after the tapped one move, so it stays on this page.
@@ -344,8 +439,8 @@ mod tests {
     }
 
     fn tap(c: &mut Contents, p: Point) -> Option<ContentsEvent> {
-        c.on_gesture(&Gesture::Down(p));
-        c.on_gesture(&Gesture::Tap(p))
+        c.on_gesture(&Gesture::Down(p), &Theme::for_dpi(300));
+        c.on_gesture(&Gesture::Tap(p), &Theme::for_dpi(300))
     }
 
     fn titles(c: &Contents) -> Vec<&str> {
@@ -367,7 +462,7 @@ mod tests {
         let empty = PageMap::default();
         let screen_num =
             PageNumbering { map: &empty, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
-        let mut c = Contents::new(&theme, screen, &toc, screen_num, 54, 200, false, None);
+        let mut c = Contents::new(&theme, screen, &toc, screen_num, 54, 200, false, None, None);
         assert_eq!(c.position, "p. 55 / 200");
         // The root opens by itself, and only the current part shows its chapters.
         let mut expected = vec!["Book".to_string()];
@@ -405,7 +500,7 @@ mod tests {
         assert!(matches!(jump, Some(ContentsEvent::Position(Position(p))) if p == "Part 6"));
 
         // A table that fits on two pages opens unfolded.
-        let c = Contents::new(&theme, screen, &toc[..5], screen_num, 0, 200, false, None);
+        let c = Contents::new(&theme, screen, &toc[..5], screen_num, 0, 200, false, None, None);
         assert_eq!(c.shown.len(), 5);
 
         // Book pages: entries use the first label on their screen page (blank before
@@ -423,16 +518,16 @@ mod tests {
         let short_toc = vec![entry("Cover", 1, 0), entry("Preface", 1, 2), entry("Chapter 1", 1, 7)];
         let book_num =
             PageNumbering { map: &map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
-        let c = Contents::new(&theme, screen, &short_toc, book_num, 7, 25, false, None);
+        let c = Contents::new(&theme, screen, &short_toc, book_num, 7, 25, false, None, None);
         assert_eq!(c.position(), "p. 12–13 / 340");
         assert_eq!(c.row_values(), vec![None, Some("iv"), Some("12")]);
-        let front = Contents::new(&theme, screen, &short_toc, book_num, 0, 25, false, None);
+        let front = Contents::new(&theme, screen, &short_toc, book_num, 0, 25, false, None, None);
         assert_eq!(front.position(), "");
         assert!(!front.loading);
-        let roman = Contents::new(&theme, screen, &short_toc, book_num, 2, 25, false, None);
+        let roman = Contents::new(&theme, screen, &short_toc, book_num, 2, 25, false, None, None);
         assert_eq!(roman.position(), "p. iv");
         // While pages are stale, the header is hidden in both modes; rows keep theirs.
-        let stale_book = Contents::new(&theme, screen, &short_toc, book_num, 7, 25, true, None);
+        let stale_book = Contents::new(&theme, screen, &short_toc, book_num, 7, 25, true, None, None);
         assert_eq!(stale_book.position(), "");
         assert_eq!(stale_book.row_values(), vec![None, Some("iv"), Some("12")]);
         let stale_screen = Contents::new(
@@ -443,6 +538,7 @@ mod tests {
             7,
             25,
             true,
+            None,
             None,
         );
         assert_eq!(stale_screen.position(), "");
