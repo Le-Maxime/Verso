@@ -183,11 +183,10 @@ pub fn default_dirs() -> Vec<PathBuf> {
     }
     let device = crate::platform::storage::paths();
     let mut dirs = Vec::new();
-    if let Some(packs) = &device.font_packs {
-        let scripts = packs.join("scripts");
-        if scripts.is_dir() {
-            dirs.push(scripts);
-        }
+    if let Some(scripts) = &device.script_fonts
+        && scripts.is_dir()
+    {
+        dirs.push(scripts.clone());
     }
     for dir in &device.font_dirs {
         if dir.is_dir() && !dirs.contains(dir) {
@@ -312,6 +311,10 @@ mod tests {
             ("lo", Some(Script::Lao)),
             ("km", Some(Script::Khmer)),
             ("my", Some(Script::Myanmar)),
+            ("hy", Some(Script::Armenian)),
+            ("ka", Some(Script::Georgian)),
+            ("am", Some(Script::Ethiopic)),
+            ("ti", Some(Script::Ethiopic)),
             ("bo", Some(Script::Tibetan)),
             ("zh-Hant-TW", Some(Script::Han)),
             ("cmn", Some(Script::Han)),

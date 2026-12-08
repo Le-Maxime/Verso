@@ -7,8 +7,9 @@
 //! Display → Interface → Interface font) it fills the screen under the page's top bar.
 //!
 //! The menus list every font Verso and the user installed, but only the
-//! Kindle's own fonts named in `KINDLE_FONTS` (`menu_fonts`): its script
-//! fonts only over a book in that script, and the chosen font always.
+//! Kindle's own fonts named in `KINDLE_FONTS` and the Scripts download's
+//! named in `SCRIPTS_FONTS` (`menu_fonts`): script fonts only over a book in
+//! that script, and the chosen font always.
 //! Every font still registers with crengine; this only shortens the list.
 use crate::document::{Alignment, FontFace, Paragraphs, Steps, Typography};
 use crate::geom::{Point, Rect};
@@ -673,7 +674,7 @@ enum Mode {
     Page { top: i32 },
 }
 
-/// Which books list a Kindle font.
+/// Which books list a Kindle or Scripts download font.
 #[derive(Clone, Copy)]
 enum Listed {
     Always,
@@ -721,16 +722,46 @@ const KINDLE_FONTS: &[(&str, Listed)] = &[
     ("STSongTC", Listed::Traditional),
 ];
 
+/// The Scripts download's fonts (`fonts-scripts`, `DevicePaths::script_fonts`)
+/// the menus list. Verso ships the pack, so this names every family in it;
+/// an unknown one is a stray file and stays out like an unknown Kindle font.
+const SCRIPTS_FONTS: &[(&str, Listed)] = &[
+    ("Noto Serif Armenian", Listed::Script(Script::Armenian)),
+    ("Noto Serif Ethiopic", Listed::Script(Script::Ethiopic)),
+    ("Noto Serif Georgian", Listed::Script(Script::Georgian)),
+    ("Noto Serif Gurmukhi", Listed::Script(Script::Gurmukhi)),
+    ("Noto Serif Khmer", Listed::Script(Script::Khmer)),
+    ("Noto Serif Oriya", Listed::Script(Script::Oriya)),
+    ("Noto Serif Sinhala", Listed::Script(Script::Sinhala)),
+    ("Noto Serif Thai", Listed::Script(Script::Thai)),
+    ("Padauk", Listed::Script(Script::Myanmar)),
+];
+
+/// The folders whose fonts the menus list only by a table: the Kindle's own
+/// and the Scripts download's, where the device has them.
+fn listing_folders() -> Vec<(&'static Path, &'static [(&'static str, Listed)])> {
+    let paths = crate::platform::storage::paths();
+    [(paths.system_fonts.as_deref(), KINDLE_FONTS), (paths.script_fonts.as_deref(), SCRIPTS_FONTS)]
+        .into_iter()
+        .filter_map(|(dir, table)| Some((dir?, table)))
+        .collect()
+}
+
 /// The fonts a menu lists, sorted by name, one row per family: every font
-/// outside `system` (bundled, font packs, the user's own), the Kindle fonts
-/// `KINDLE_FONTS` lists for a book in `language` (empty: no book), and
-/// `current` whatever the rules say, so a chosen font stays visible.
-fn menu_fonts(fonts: &[FontFace], system: Option<&Path>, language: &str, current: &str) -> Vec<FontFace> {
+/// outside the `folders` (bundled, other font packs, the user's own), the
+/// fonts in a folder its table lists for a book in `language` (empty: no
+/// book), and `current` whatever the rules say, so a chosen font stays visible.
+fn menu_fonts(
+    fonts: &[FontFace],
+    folders: &[(&Path, &[(&str, Listed)])],
+    language: &str,
+    current: &str,
+) -> Vec<FontFace> {
     use crate::gfx::{is_traditional_chinese, script_for_language};
     let script = script_for_language(language);
     let chinese = |traditional| script == Some(Script::Han) && is_traditional_chinese(language) == traditional;
-    let listed = |name: &str| {
-        KINDLE_FONTS.iter().find(|(n, _)| *n == name).is_some_and(|&(_, listed)| match listed {
+    let listed = |table: &[(&str, Listed)], name: &str| {
+        table.iter().find(|(n, _)| *n == name).is_some_and(|&(_, listed)| match listed {
             Listed::Always => true,
             Listed::Script(s) => script == Some(s),
             Listed::Simplified => chinese(false),
@@ -740,8 +771,11 @@ fn menu_fonts(fonts: &[FontFace], system: Option<&Path>, language: &str, current
     let mut fonts: Vec<_> = fonts
         .iter()
         .filter(|f| {
-            let kindle = f.file.as_deref().zip(system).is_some_and(|(file, dir)| file.starts_with(dir));
-            !kindle || f.name == current || listed(&f.name)
+            let file = f.file.as_deref();
+            match folders.iter().find(|(dir, _)| file.is_some_and(|file| file.starts_with(dir))) {
+                Some((_, table)) => f.name == current || listed(table, &f.name),
+                None => true,
+            }
         })
         .cloned()
         .collect();
@@ -860,8 +894,7 @@ impl FontList {
         let back_w = t.mm(28.0).min(close_rect.x - m - t.mm(2.0));
         let back_rect = Rect::new(m, head_y, back_w, head_h);
 
-        let system = crate::platform::storage::paths().system_fonts.as_deref();
-        let mut fonts = menu_fonts(fonts, system, language, current);
+        let mut fonts = menu_fonts(fonts, &listing_folders(), language, current);
         // An installed Inter is the default row already.
         fonts.retain(|f| !(first == FirstFont::Inter && f.name.eq_ignore_ascii_case(INTER)));
         match first {
@@ -1397,7 +1430,10 @@ mod tests {
 
     #[test]
     fn menus_list_known_kindle_fonts_by_book_script_and_the_chosen_font() {
-        let system = Path::new("/usr/java/lib/fonts");
+        let folders = [
+            (Path::new("/usr/java/lib/fonts"), KINDLE_FONTS),
+            (Path::new("/mnt/us/verso/fonts/scripts"), SCRIPTS_FONTS),
+        ];
         let face = |name: &str, dir: &str| FontFace { name: name.into(), file: Some(Path::new(dir).join("f.ttf")) };
         let kindle = |name: &str| face(name, "/usr/java/lib/fonts");
         let fonts = [
@@ -1411,26 +1447,31 @@ mod tests {
             kindle("TBMincho"),
             face("Literata", "/mnt/us/verso/fonts"),
             face("Amazon Ember", "/mnt/us/fonts"),
+            face("Charis", "/mnt/us/verso/fonts/serif"),
             face("Noto Serif Thai", "/mnt/us/verso/fonts/scripts"),
+            face("Padauk", "/mnt/us/verso/fonts/scripts"),
         ];
         let names = |language: &str, current: &str| {
-            let listed = menu_fonts(&fonts, Some(system), language, current);
+            let listed = menu_fonts(&fonts, &folders, language, current);
             listed.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(", ")
         };
-        let common = "Amazon Ember, Bookerly, Literata, Noto Serif Thai";
+        let common = "Amazon Ember, Bookerly, Charis, Literata";
         for (language, current, expected) in [
             ("", "Bookerly", common),
             ("en-US", "Bookerly", common),
-            ("fa", "Bookerly", "Amazon Ember, Bookerly, Literata, Noto Naskh Arabic, Noto Serif Thai"),
-            ("zh", "Bookerly", "Amazon Ember, Bookerly, Literata, Noto Serif Thai, STBShusong"),
-            ("zh-TW", "Bookerly", "Amazon Ember, Bookerly, Literata, Noto Serif Thai, STSongTC"),
-            ("ja", "Bookerly", "Amazon Ember, Bookerly, Literata, Noto Serif Thai, TBMincho"),
-            ("", "Ankle Biter", "Amazon Ember, Ankle Biter, Bookerly, Literata, Noto Serif Thai"),
+            ("fa", "Bookerly", "Amazon Ember, Bookerly, Charis, Literata, Noto Naskh Arabic"),
+            ("zh", "Bookerly", "Amazon Ember, Bookerly, Charis, Literata, STBShusong"),
+            ("zh-TW", "Bookerly", "Amazon Ember, Bookerly, Charis, Literata, STSongTC"),
+            ("ja", "Bookerly", "Amazon Ember, Bookerly, Charis, Literata, TBMincho"),
+            ("th", "Bookerly", "Amazon Ember, Bookerly, Charis, Literata, Noto Serif Thai"),
+            ("my", "Bookerly", "Amazon Ember, Bookerly, Charis, Literata, Padauk"),
+            ("", "Ankle Biter", "Amazon Ember, Ankle Biter, Bookerly, Charis, Literata"),
+            ("hy", "Noto Serif Thai", "Amazon Ember, Bookerly, Charis, Literata, Noto Serif Thai"),
         ] {
             assert_eq!(names(language, current), expected, "{language} {current}");
         }
-        // Without a system folder (or a file) nothing is the Kindle's.
-        assert_eq!(menu_fonts(&fonts, None, "", "").len(), 10);
+        // Without the folders (or a file) every font is listed.
+        assert_eq!(menu_fonts(&fonts, &[], "", "").len(), 12);
     }
 
     #[test]

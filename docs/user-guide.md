@@ -492,9 +492,10 @@ books reopen instantly.
   - **Text tab:**
     - **Font:** the bundled **Literata** (default), the Kindle's reading fonts,
       font packs from [Downloads](#downloads), and `.ttf` or `.otf` files you
-      put in `/mnt/us/fonts/`. The Kindle's fonts for other scripts (Arabic,
-      Hebrew, Indian scripts, Chinese, Japanese and Korean) appear only while a
-      book in that language is open. The Kindle's other fonts are left out of
+      put in `/mnt/us/fonts/`. Fonts for other scripts appear only while a
+      book in that language is open. These are the Kindle's fonts for Arabic,
+      Hebrew, Indian scripts, Chinese, Japanese and Korean, and the fonts from
+      the **Scripts** download. The Kindle's other fonts are left out of
       the list. To use one of them anyway, copy its file into `/mnt/us/fonts/`.
       **Publisher font** appears when the book has its own fonts.
     - **Size:** 6 to 48 pt. Above 24 pt, each tap changes the size by 2 pt.
