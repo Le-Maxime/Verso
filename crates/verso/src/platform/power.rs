@@ -104,7 +104,7 @@ pub enum Link {
 /// When to read again after a cable event. The files lag behind powerd:
 /// `charging` arrives about 0.2 s before the battery's status leaves
 /// `Discharging` (measured, PW6), so a single read keeps the old icon until
-/// the next minute poll. The later reads are for slower models.
+/// the next battery poll. The later reads are for slower models.
 const RECHECKS: [Duration; 3] = [Duration::from_millis(500), Duration::from_millis(1500), Duration::from_secs(3)];
 
 /// The computer connection as reported to the app, and the reads still to do.
@@ -118,7 +118,7 @@ pub struct Cable {
     rising: Option<Instant>,
     due: VecDeque<Instant>,
     /// powerd's answer for this plug-in, until the next read that's due. The
-    /// minute poll reuses it: asking takes about 29 ms on the UI thread.
+    /// battery poll reuses it: asking takes about 29 ms on the UI thread.
     powerd: Option<bool>,
     /// Whether a host configured the gadget, on firmware that says so
     /// (`use_hal`); `None` asks powerd instead.
@@ -208,6 +208,38 @@ impl Cable {
         self.usb = Some(usb);
         self.rising = None;
         usb
+    }
+}
+
+/// How long the battery goes unread without a powerd event. powerd sends
+/// `battLevelChanged` (in `EVENTS`) for each level change, so the poll is
+/// only a backstop for a missed one.
+const BATTERY_POLL: Duration = Duration::from_secs(300);
+
+/// When the backstop battery read is due: `BATTERY_POLL` after the last
+/// battery event, wake or poll.
+pub struct BatteryPoll {
+    due: Instant,
+}
+impl BatteryPoll {
+    pub fn new(now: Instant) -> Self {
+        Self { due: now + BATTERY_POLL }
+    }
+    pub fn due(&self) -> Instant {
+        self.due
+    }
+    /// The battery was just read for an event or a wake: the next poll waits
+    /// a full period.
+    pub fn reset(&mut self, now: Instant) {
+        self.due = now + BATTERY_POLL;
+    }
+    /// Whether the poll is due; a due poll starts the next period.
+    pub fn take_due(&mut self, now: Instant) -> bool {
+        let due = now >= self.due;
+        if due {
+            self.reset(now);
+        }
+        due
     }
 }
 
@@ -370,6 +402,20 @@ mod tests {
         assert_eq!(PowerFiles::find(&root.join("missing"), &udc), None);
         std::fs::remove_dir_all(&root).unwrap();
     }
+    #[test]
+    fn the_battery_poll_waits_a_full_period_after_a_battery_event() {
+        let t0 = Instant::now();
+        let at = |s| t0 + Duration::from_secs(s);
+        let mut poll = BatteryPoll::new(t0);
+        assert!(!poll.take_due(at(299)));
+        poll.reset(at(200));
+        assert!(!poll.take_due(at(300)), "an event restarts the period");
+        assert_eq!(poll.due(), at(500));
+        assert!(poll.take_due(at(900)), "an overdue poll counts once");
+        assert!(!poll.take_due(at(1100)));
+        assert!(poll.take_due(at(1200)));
+    }
+
     #[test]
     fn a_cable_is_read_again_and_a_computer_must_last() {
         let t0 = Instant::now();

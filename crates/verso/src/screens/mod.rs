@@ -137,6 +137,12 @@ pub trait Screen {
         false
     }
 
+    /// True while a drawing shows the current battery reading, so a battery
+    /// change redraws. The Top Drawer shows it on its own.
+    fn shows_live_battery(&self) -> bool {
+        true
+    }
+
     /// True in the states where a swipe down from the top edge opens the Top
     /// Drawer (no sheet, menu, keyboard or selection open). The app then
     /// cancels the touch this screen saw start.

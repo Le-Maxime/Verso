@@ -90,7 +90,7 @@ pub struct Kindle {
     _hal: Option<Listener>,
     hal_rx: std::sync::mpsc::Receiver<Option<Hal>>,
     frontlight_rx: Option<std::sync::mpsc::Receiver<Option<Frontlight>>>,
-    battery_due: Instant,
+    battery_poll: super::power::BatteryPoll,
     sleeping: bool,
     status: Option<(Instant, Option<super::power::Status>)>,
     /// Battery and cable from sysfs; powerd (`lipc`) when missing.
@@ -363,7 +363,7 @@ impl Kindle {
             _hal: hal,
             hal_rx,
             frontlight_rx,
-            battery_due: Instant::now() + Duration::from_secs(60),
+            battery_poll: super::power::BatteryPoll::new(Instant::now()),
             sleeping: false,
             status: None,
             power_files,
@@ -374,7 +374,7 @@ impl Kindle {
     fn system_status(&mut self) -> Option<super::power::Status> {
         // The fallback when sysfs is missing. Battery and USB queries share
         // one snapshot: power events, USB and wake replace it at once, the
-        // once-a-minute poll only every 5 minutes, since each read starts a
+        // battery poll only after 5 minutes, since each read starts a
         // process (~29 ms) on the UI thread.
         if let Some((at, status)) = self.status
             && at.elapsed() < Duration::from_secs(5 * 60)
@@ -389,6 +389,7 @@ impl Kindle {
     fn system_event(&mut self, event: Event) -> Event {
         if matches!(event, Event::PowerChanged | Event::Usb(_) | Event::Wake) {
             self.status = None;
+            self.battery_poll.reset(Instant::now());
         }
         if event == Event::Wake {
             self.cable.forget();
@@ -542,7 +543,7 @@ impl Platform for Kindle {
         self.queue.clear();
         self.sleeping = false;
         self.sync_motion();
-        self.battery_due = Instant::now() + Duration::from_secs(60);
+        self.battery_poll.reset(Instant::now());
         Ok(())
     }
     fn waker(&self) -> Waker {
@@ -691,8 +692,7 @@ impl Platform for Kindle {
             if let Some(e) = self.queue.pop_front() {
                 return Ok(Some(e));
             }
-            if !self.sleeping && Instant::now() >= self.battery_due {
-                self.battery_due = Instant::now() + Duration::from_secs(60);
+            if !self.sleeping && self.battery_poll.take_due(Instant::now()) {
                 // Unlike real power events, the poll keeps the powerd snapshot.
                 return Ok(Some(Event::PowerChanged));
             }
@@ -706,7 +706,7 @@ impl Platform for Kindle {
             let poll_deadline = if self.sleeping {
                 deadline
             } else {
-                [deadline, Some(self.battery_due), self.cable.next_due()].into_iter().flatten().min()
+                [deadline, Some(self.battery_poll.due()), self.cable.next_due()].into_iter().flatten().min()
             };
             let wait_ms = match poll_deadline {
                 None => -1,

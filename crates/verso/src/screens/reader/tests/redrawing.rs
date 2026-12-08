@@ -28,9 +28,11 @@ fn bars_take_the_clock_and_battery_only_on_reader_redraws() {
     // Closing an overlay, a new page and wake take fresh values.
     r.overlay = Overlay::Text(Box::new(TextSheet::new(&theme, r.screen, &r.settings.typography)));
     draw(&mut r, 78);
+    assert!(!r.shows_live_battery(), "so a battery change doesn't redraw under a sheet");
     r.overlay = Overlay::None;
     draw(&mut r, 77);
     assert_eq!(r.bars.battery.map(|b| b.percent), Some(77));
+    assert!(!r.shows_live_battery(), "nor while reading bare");
     r.cache.insert(test_page(1, 4), (3, 0));
     test_cx(&theme, |cx| r.go(4, cx));
     draw(&mut r, 76);
@@ -38,6 +40,16 @@ fn bars_take_the_clock_and_battery_only_on_reader_redraws() {
     r.on_sleep();
     draw(&mut r, 75);
     assert_eq!(r.bars.battery.map(|b| b.percent), Some(75));
+    // The Reader Menu and the Layout overlay show it live.
+    test_cx(&theme, |cx| r.menu(cx));
+    assert!(r.shows_live_battery(), "the Reader Menu");
+    let Overlay::Menu(menu) = &r.overlay else { unreachable!() };
+    let layout = menu.button_rects()[3].center();
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(layout), cx);
+        r.on_gesture(Gesture::Tap(layout), cx);
+    });
+    assert!(matches!(r.overlay, Overlay::Layout(_)) && r.shows_live_battery(), "the Layout overlay");
 }
 
 #[test]

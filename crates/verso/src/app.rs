@@ -1129,10 +1129,15 @@ impl App {
         }
     }
 
+    /// Keeps the reading for the next frame, and redraws only when something
+    /// on screen shows it: a frame that changes nothing still copies the
+    /// diff baseline.
     pub fn set_battery(&mut self, battery: Option<Battery>) {
         if self.battery != battery {
             self.battery = battery;
-            self.needs_redraw = true;
+            if self.drawer.is_some() || self.stack.last().is_none_or(|s| s.shows_live_battery()) {
+                self.needs_redraw = true;
+            }
         }
     }
 

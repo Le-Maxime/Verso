@@ -1109,6 +1109,42 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_battery_change_redraws_only_a_screen_or_drawer_that_shows_it() {
+        /// Like the Reader with no overlay: its bars keep their reading.
+        struct Bare;
+        impl Screen for Bare {
+            fn draw(&mut self, _: &mut DrawCx) {}
+            fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
+                Action::None
+            }
+            fn allows_top_drawer(&self) -> bool {
+                true
+            }
+            fn shows_live_battery(&self) -> bool {
+                false
+            }
+        }
+        let battery = |percent| Some(crate::platform::Battery { percent, charging: false });
+        // The Library header and the other screens show it by default.
+        let mut d = drawer_app(true, true);
+        d.app.set_battery(battery(80));
+        assert!(d.app.needs_redraw);
+        d.app.frame();
+        d.app.set_battery(battery(80));
+        assert!(!d.app.needs_redraw, "an unchanged reading");
+        d.app.push_screen(Box::new(Bare));
+        d.app.frame();
+        d.app.set_battery(battery(79));
+        assert!(!d.app.needs_redraw);
+        assert_eq!(d.app.battery, battery(79), "kept for the next frame");
+        swipe(&mut d.app, Point::new(300, 5), Point::new(300, 500));
+        assert!(d.app.drawer.is_some());
+        d.app.frame();
+        d.app.set_battery(battery(78));
+        assert!(d.app.needs_redraw, "the Top Drawer shows it");
+    }
+
+    #[test]
     fn drawer_ignores_noop_gestures_but_keeps_press_and_cancel_feedback() {
         use top_drawer::Tile;
         let mut d = drawer_app(true, true);

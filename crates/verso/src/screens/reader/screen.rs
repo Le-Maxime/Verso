@@ -47,6 +47,12 @@ impl Screen for Reader {
         self.waiting_for_open()
     }
 
+    /// The bars keep the reading of the reader's last own redraw (see
+    /// `draw`); only the Reader Menu and the Layout overlay show it live.
+    fn shows_live_battery(&self) -> bool {
+        matches!(self.overlay, Overlay::Menu(_) | Overlay::Layout(_))
+    }
+
     /// Plain reading (no selection, highlight extension or search bar) and
     /// the Reader Menu, which the drawer replaces.
     fn allows_top_drawer(&self) -> bool {
