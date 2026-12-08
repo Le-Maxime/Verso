@@ -4,9 +4,9 @@
 //! remotes) and an `eventfd` `Waker` shared with background workers, the remote
 //! threads (`verso-remotes`, `verso-remote-port`), the `lipc-wait-event`
 //! listeners for `powerd` (thread `verso-power`) and `hal`'s USB events
-//! (`verso-hal`, see `power`), and the one-shot
-//! startup frontlight thread (`verso-frontlight`) and Top Drawer sleep thread
-//! (`verso-sleep`). The motion sensor's
+//! (`verso-hal`, see `power`), the lazy frontlight writer (`verso-light`, see
+//! `kindle_light`), the one-shot startup frontlight reader (`verso-frontlight`)
+//! and Top Drawer sleep thread (`verso-sleep`). The motion sensor's
 //! `verso-motion` thread (`motion.rs`) runs only while auto-rotate is on
 //! and the Kindle is awake, and sends turns through the same waker. Opening the touchscreen
 //! takes ~80 ms in the kernel, so `verso-input-init` does it while the first
@@ -30,6 +30,7 @@ use super::eink::event_loop::{
     drain_wake, fd_waker, install_signal_handlers, new_wake_fd, poll_fds, take_quit, wait_ms,
 };
 use super::eink::input::{self, KeySource, Remote, TouchInput};
+use super::kindle_light::FrontlightWriter;
 use super::kindle_profiles::{self, Lights};
 use super::power::{Hal, Link};
 use super::remote::{self, Gate};
@@ -45,9 +46,8 @@ pub struct Kindle {
     model: DeviceModel,
     /// The model's lights and their range.
     lights: Lights,
-    /// The light last set through powerd, so a slider move sends only the
-    /// channel that changed. Dropped on a failure and a wake.
-    light_sent: Option<Frontlight>,
+    /// Coalescing `verso-light` writer, started on the first `set_frontlight`.
+    light_writer: Option<FrontlightWriter>,
     /// The profile's facts for the session header.
     profile_line: String,
     display: Display,
@@ -324,7 +324,7 @@ impl Kindle {
             info,
             model,
             lights,
-            light_sent: None,
+            light_writer: None,
             profile_line,
             display,
             inputs: None,
@@ -543,7 +543,9 @@ impl Platform for Kindle {
         self.sleeping = false;
         self.sync_motion();
         self.battery_poll.reset(Instant::now());
-        self.light_sent = None;
+        if let Some(writer) = &self.light_writer {
+            writer.reset();
+        }
         Ok(())
     }
     fn waker(&self) -> Waker {
@@ -582,15 +584,13 @@ impl Platform for Kindle {
         self.take_frontlight()
     }
     fn set_frontlight(&mut self, value: Frontlight) -> Result<()> {
-        let value = self.lights.clamp(value);
-        let (brightness, warmth) = Lights::changes(self.light_sent.take(), value);
-        if let Some(brightness) = brightness {
-            set_property("flIntensity", brightness)?;
-        }
-        if let Some(warmth) = warmth {
-            set_property("currentAmberLevel", warmth)?;
-        }
-        self.light_sent = Some(value);
+        let writer = match &self.light_writer {
+            Some(writer) => writer,
+            None => self.light_writer.insert(
+                FrontlightWriter::start(self.lights, set_property).context("couldn't start frontlight writer")?,
+            ),
+        };
+        writer.set(value);
         Ok(())
     }
 

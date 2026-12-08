@@ -34,6 +34,9 @@ mod kaleido;
 mod kindle;
 #[cfg(any(feature = "kindle", test))]
 #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+mod kindle_light;
+#[cfg(any(feature = "kindle", test))]
+#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
 mod kindle_profiles;
 #[cfg(feature = "kobo")]
 mod kobo;
