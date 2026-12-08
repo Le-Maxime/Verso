@@ -24,11 +24,14 @@ pub enum KeyboardLayout {
     Sv,
     Ru,
     Uk,
+    Ar,
+    He,
 }
 
 impl KeyboardLayout {
     /// Every layout, in the order the Globe key cycles them.
-    pub const ALL: [KeyboardLayout; 7] = [Self::En, Self::De, Self::Da, Self::No, Self::Sv, Self::Ru, Self::Uk];
+    pub const ALL: [KeyboardLayout; 9] =
+        [Self::En, Self::De, Self::Da, Self::No, Self::Sv, Self::Ru, Self::Uk, Self::Ar, Self::He];
 
     /// Its name on the Space key and in Settings.
     pub fn name(self) -> &'static str {
@@ -40,6 +43,8 @@ impl KeyboardLayout {
             Self::Sv => "Svenska / Suomi",
             Self::Ru => "Русский",
             Self::Uk => "Українська",
+            Self::Ar => "العربية",
+            Self::He => "עברית",
         }
     }
 
@@ -50,6 +55,8 @@ impl KeyboardLayout {
             Self::Ru => (24, "йцукенгшщзхъ", "фывапролджэё", 0, "ячсмитьбю", 3),
             // Ґ sits right of Є, where ISO keyboards have it.
             Self::Uk => (24, "йцукенгшщзхї", "фівапролджєґ", 0, "ячсмитьбю", 3),
+            Self::Ar => (24, "ضصثقفغعهخحجد", "شسيبلاتنمكطذ", 0, "ئءؤرىةوزظ", 3),
+            Self::He => (24, "קראטוןםפ", "שדגכעיחלךף", 2, "זסבהנמצתץ", 3),
             Self::De => (22, "qwertzuiopü", "asdfghjklöä", 0, "yxcvbnmß", 3),
             Self::Da => (22, "qwertyuiopå", "asdfghjklæø", 0, "zxcvbnm", 4),
             Self::No => (22, "qwertyuiopå", "asdfghjkløæ", 0, "zxcvbnm", 4),
@@ -115,13 +122,28 @@ enum KeyFace {
     Icon(Icon),
 }
 
-/// The capital Shift gives `ch`: only a one-character capital, so ß stays ß
-/// rather than turning into "SS".
+/// The character Shift gives `ch`: a one-character capital (so ß stays ß
+/// rather than turning into "SS"), or an Arabic hamza/tashkeel alternate.
 fn shifted(ch: char) -> char {
-    let mut upper = ch.to_uppercase();
-    match (upper.next(), upper.next()) {
-        (Some(capital), None) => capital,
-        _ => ch,
+    match ch {
+        'ا' => 'أ',
+        'غ' => 'إ',
+        'ى' => 'آ',
+        'ض' => '\u{064E}', // fatha
+        'ص' => '\u{064B}', // fathatan
+        'ث' => '\u{064F}', // damma
+        'ق' => '\u{064C}', // dammatan
+        'ش' => '\u{0650}', // kasra
+        'س' => '\u{064D}', // kasratan
+        'ذ' => '\u{0651}', // shadda
+        'ء' => '\u{0652}', // sukun
+        _ => {
+            let mut upper = ch.to_uppercase();
+            match (upper.next(), upper.next()) {
+                (Some(capital), None) => capital,
+                _ => ch,
+            }
+        }
     }
 }
 
@@ -304,7 +326,8 @@ impl Keyboard {
             y += key_h + gap;
         } else {
             let (total_half, row1, row2, row2_offset, row3, side_span) = self.layout().rows();
-            self.add_chars(row1, 0, total_half, y, x0, w_span, key_h, gap, true);
+            let row1_offset = (total_half - row1.chars().count() as i32 * 2) / 2;
+            self.add_chars(row1, row1_offset, total_half, y, x0, w_span, key_h, gap, true);
             y += key_h + gap;
             self.add_chars(row2, row2_offset, total_half, y, x0, w_span, key_h, gap, true);
             y += key_h + gap;
@@ -704,6 +727,8 @@ mod tests {
             KeyboardLayout::Sv => latin() + "åäö",
             KeyboardLayout::Ru => ('а'..='я').chain(['ё']).collect(),
             KeyboardLayout::Uk => "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя".into(),
+            KeyboardLayout::Ar => "ابتثجحخدذرزسشصضطظعغفقكلمنهويءئؤىة".into(),
+            KeyboardLayout::He => ('א'..='ת').collect(),
         };
         let alone = KeyboardLayout::ALL.map(|l| [l]);
         let sets: Vec<&[KeyboardLayout]> =
@@ -775,5 +800,56 @@ mod tests {
         assert_eq!(k.on_gesture_inside(&Gesture::Move(q), &t), None);
         assert_eq!(k.on_gesture_inside(&Gesture::End(q), &t), None);
         assert!(!k.keys.iter().any(|key| key.press.is_down()));
+    }
+
+    #[test]
+    fn arabic_and_hebrew_typing_shifted_alternates_and_globe_cycling() {
+        let t = Theme::for_dpi(300);
+        let t0 = Instant::now();
+        use KeyboardLayout::{Ar, En, He};
+
+        assert_eq!(fix_keyboard_layouts([He, Ar, En, Ar]), [En, Ar, He]);
+
+        let mut k = Keyboard::new(&[He, En, Ar]);
+        k.place(Rect::new(0, 0, 1272, 1696), &t);
+
+        // Starts in English, then Globe cycles En -> Ar -> He -> En.
+        assert_eq!(k.layout(), En);
+        tap_globe(&mut k, &t, t0);
+        assert_eq!(k.layout(), Ar);
+        assert_eq!(tap_label(&mut k, "العربية", &t, t0), Some(TextInput::Insert(" ".into())));
+        assert_eq!(tap_label(&mut k, "ش", &t, t0), Some(TextInput::Insert("ش".into())));
+        assert_eq!(tap_label(&mut k, "ا", &t, t0), Some(TextInput::Insert("ا".into())));
+
+        // Shift once gives Arabic hamza/tashkeel alternates, then resets.
+        tap_label(&mut k, "⇧", &t, t0);
+        assert_eq!(k.shift, Shift::Once);
+        assert_eq!(tap_label(&mut k, "أ", &t, t0), Some(TextInput::Insert("أ".into())));
+        assert_eq!(k.shift, Shift::Off);
+        assert_eq!(tap_label(&mut k, "ا", &t, t0), Some(TextInput::Insert("ا".into())));
+
+        // Shift locked lets multiple tashkeel/hamza alternates be typed.
+        tap_label(&mut k, "⇧", &t, t0);
+        tap_label(&mut k, "⇧", &t, t0 + Duration::from_millis(100));
+        assert_eq!(k.shift, Shift::Locked);
+        assert_eq!(
+            tap_label(&mut k, "\u{064E}", &t, t0 + Duration::from_millis(200)),
+            Some(TextInput::Insert("\u{064E}".into()))
+        );
+        assert_eq!(tap_label(&mut k, "إ", &t, t0 + Duration::from_millis(300)), Some(TextInput::Insert("إ".into())));
+        assert_eq!(tap_label(&mut k, "آ", &t, t0 + Duration::from_millis(400)), Some(TextInput::Insert("آ".into())));
+        assert_eq!(k.shift, Shift::Locked);
+
+        // Globe cycles to Hebrew and resets Shift.
+        tap_globe(&mut k, &t, t0 + Duration::from_millis(500));
+        assert_eq!(k.layout(), He);
+        assert_eq!(k.shift, Shift::Off);
+        assert_eq!(tap_label(&mut k, "עברית", &t, t0), Some(TextInput::Insert(" ".into())));
+        assert_eq!(tap_label(&mut k, "ש", &t, t0), Some(TextInput::Insert("ש".into())));
+        assert_eq!(tap_label(&mut k, "ם", &t, t0), Some(TextInput::Insert("ם".into())));
+
+        // Globe wraps back to English.
+        tap_globe(&mut k, &t, t0);
+        assert_eq!(k.layout(), En);
     }
 }

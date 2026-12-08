@@ -683,15 +683,19 @@ mod tests {
     }
     #[test]
     fn keyboard_layouts_default_to_english_and_read_forgivingly() -> Result<()> {
-        use KeyboardLayout::{Da, En, Ru};
+        use KeyboardLayout::{Ar, Da, En, He, Ru};
         let read = |json: &str| serde_json::from_str::<Settings>(json);
         assert_eq!(read("{}")?.keyboard_layouts, [En], "existing users too");
         assert_eq!(serde_json::to_value(Settings::default())?["keyboard_layouts"], serde_json::json!(["en"]));
         // Unknown codes and repeats go, the keyboard's order is kept, and
         // the rest of the file still reads.
-        let s = read(r#"{"keyboard_layouts":["da","fr","en","da"],"page_flash":3}"#)?;
-        assert_eq!((s.keyboard_layouts.as_slice(), s.page_flash), ([En, Da].as_slice(), 3));
+        let s = read(r#"{"keyboard_layouts":["he","da","fr","ar","en","da"],"page_flash":3}"#)?;
+        assert_eq!((s.keyboard_layouts.as_slice(), s.page_flash), ([En, Da, Ar, He].as_slice(), 3));
         assert_eq!(read(r#"{"keyboard_layouts":["ru"]}"#)?.keyboard_layouts, [Ru]);
+        assert_eq!(read(r#"{"keyboard_layouts":["ar"]}"#)?.keyboard_layouts, [Ar]);
+        assert_eq!(read(r#"{"keyboard_layouts":["he"]}"#)?.keyboard_layouts, [He]);
+        let custom = Settings { keyboard_layouts: vec![Ar, He], ..Default::default() };
+        assert_eq!(serde_json::to_value(custom)?["keyboard_layouts"], serde_json::json!(["ar", "he"]));
         for nothing in ["[]", r#"["fr","xx"]"#, r#""ru""#, "null", "7"] {
             let s = read(&format!(r#"{{"keyboard_layouts":{nothing},"page_flash":3,"developer":true}}"#))?;
             assert_eq!(
