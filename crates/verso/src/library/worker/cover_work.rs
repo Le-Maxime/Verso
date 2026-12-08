@@ -198,6 +198,9 @@ impl Background {
             && !state.stop
             && !state.requested
             && state.changes.is_empty()
+            && state.mark_finished_requests.is_empty()
+            && state.delete_requests.is_empty()
+            && state.sleep_cover_request.is_none()
             && state.stretch_covers.is_none()
         {
             state = self.channel.wait(state);
@@ -210,7 +213,13 @@ impl Background {
             }
             return Next::Interrupted;
         }
-        if state.stop || state.requested || state.stretch_covers.is_some() {
+        if state.stop
+            || state.requested
+            || !state.mark_finished_requests.is_empty()
+            || !state.delete_requests.is_empty()
+            || state.sleep_cover_request.is_some()
+            || state.stretch_covers.is_some()
+        {
             return Next::Interrupted;
         }
         if !state.repairs.is_empty() {

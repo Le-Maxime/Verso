@@ -247,7 +247,9 @@ impl Books {
         self.reload_home();
         self.library.refresh_home();
         self.apply_pending(cx);
-        self.refresh(cx.theme);
+        if self.reader.is_none() && !self.overlay_open() {
+            self.refresh(cx.theme);
+        }
     }
     /// Ids of the available books in `folder` and its subfolders.
     pub(super) fn folder_book_ids(&self, folder: &std::path::Path) -> Vec<String> {
@@ -326,6 +328,10 @@ impl Books {
             return;
         }
         self.pending_marks.pop_front();
+        let closed = self
+            .overlay
+            .take_if(|o| matches!(o, Overlay::Confirm(c) if c.working && matches!(c.target, ConfirmRequest::Mark(..))))
+            .is_some();
         let MarkFinishedResult { name, finished, changed, error, .. } = result;
         let count = changed.len();
         for (id, state) in changed {
@@ -333,6 +339,9 @@ impl Books {
         }
         if count > 0 {
             self.state_changed(cx);
+        }
+        if closed {
+            cx.redraw();
         }
         let word = if finished { "finished" } else { "unfinished" };
         cx.toast(
@@ -560,7 +569,7 @@ impl Books {
         let target = match request {
             ConfirmRequest::Item(target) => target,
             ConfirmRequest::Selection(targets) => {
-                self.delete_selection(targets);
+                self.delete_selection(targets, cx);
                 return;
             }
             ConfirmRequest::Mark(name, ids, finished) => {
@@ -570,16 +579,31 @@ impl Books {
             ConfirmRequest::CountItem(_) | ConfirmRequest::CountSelection(_) => return,
         };
         match target {
-            Target::Book(id) => self.delete(&id, cx),
-            Target::Group(..) => {}
+            Target::Book(id) => {
+                self.overlay = None;
+                self.delete(&id, cx);
+            }
+            Target::Group(..) => {
+                if self.overlay.take().is_some() {
+                    cx.redraw();
+                }
+            }
             Target::Folder(path) => {
                 if !self.folder_protected(&path) {
                     self.request_delete(DeleteOperation::Folder(path));
+                } else if self.overlay.take().is_some() {
+                    cx.redraw();
                 }
             }
         }
     }
     fn apply_folder_delete(&mut self, path: PathBuf, parent_empty: bool, deletion: files::Deletion, cx: &mut EventCx) {
+        let closed = self
+            .overlay
+            .take_if(|o| {
+                matches!(o, Overlay::Confirm(c) if c.working && matches!(c.target, ConfirmRequest::Item(Target::Folder(_))))
+            })
+            .is_some();
         for (id, _) in &deletion.books {
             self.forget_deleted(id);
         }
@@ -599,6 +623,8 @@ impl Books {
                 if removed > 0 {
                     let changes = self.library.remove_paths(deletion.books.into_iter().map(|(_, p)| p).collect());
                     self.apply_changes(changes, cx);
+                } else if closed {
+                    cx.redraw();
                 }
                 self.library.rescan();
                 cx.toast(

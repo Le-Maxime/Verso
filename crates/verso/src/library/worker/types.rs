@@ -276,6 +276,7 @@ impl Channel {
         while state.paused
             && !state.stop
             && state.changes.is_empty()
+            && state.mark_finished_requests.is_empty()
             && state.delete_requests.is_empty()
             && state.sleep_cover_request.is_none()
             && state.roots.is_none()
@@ -284,6 +285,7 @@ impl Channel {
             state = self.wait(state);
         }
         if !state.changes.is_empty()
+            || !state.mark_finished_requests.is_empty()
             || !state.delete_requests.is_empty()
             || state.sleep_cover_request.is_some()
             || state.roots.is_some()
@@ -295,6 +297,7 @@ impl Channel {
         }
         state.stop
             || !state.changes.is_empty()
+            || !state.mark_finished_requests.is_empty()
             || !state.delete_requests.is_empty()
             || state.sleep_cover_request.is_some()
             || state.roots.is_some()
@@ -308,6 +311,7 @@ impl Channel {
             && !state.stop
             && !state.requested
             && state.changes.is_empty()
+            && state.mark_finished_requests.is_empty()
             && state.delete_requests.is_empty()
             && state.sleep_cover_request.is_none()
             && state.stretch_covers.is_none()
@@ -320,6 +324,7 @@ impl Channel {
         state.stop
             || state.requested
             || !state.changes.is_empty()
+            || !state.mark_finished_requests.is_empty()
             || !state.delete_requests.is_empty()
             || state.sleep_cover_request.is_some()
             || state.stretch_covers.is_some()

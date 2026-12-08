@@ -274,14 +274,20 @@ impl Books {
         confirm.start_counting();
         self.overlay = Some(Overlay::Confirm(confirm));
     }
-    pub(super) fn delete_selection(&mut self, targets: Vec<Target>) {
+    pub(super) fn delete_selection(&mut self, targets: Vec<Target>, cx: &mut EventCx) {
         // Selection already excludes these; roots can't change during a confirmation.
         if targets.iter().any(|t| matches!(t, Target::Folder(p) if self.folder_protected(p))) {
+            if self.overlay.take().is_some() {
+                cx.redraw();
+            }
             return;
         }
         self.request_delete(DeleteOperation::Selection(self.delete_items(&targets)));
     }
     pub(super) fn apply_selection_delete(&mut self, item_count: usize, result: files::BatchDeletion, cx: &mut EventCx) {
+        self.overlay.take_if(
+            |o| matches!(o, Overlay::Confirm(c) if c.working && matches!(c.target, ConfirmRequest::Selection(_))),
+        );
         self.selection = None;
         for id in &result.removed_books {
             self.forget_deleted(id);

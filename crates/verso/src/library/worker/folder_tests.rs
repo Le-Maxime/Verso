@@ -366,6 +366,20 @@ fn warm_loads_opened_ranks_in_recently_read_when_page_one_is_all_subfolders() ->
     });
     let states = wait_warm(&worker).states.expect("states loaded");
     assert!(states.contains_key(&direct_id), "a book outside the remembered folder");
+
+    // A state-only request (`per_page == 0`) from Folders loads every book's
+    // state too, even when the current folder has few or no direct books.
+    worker.warm(WarmRequest {
+        seq: 4,
+        navigation: Navigation { folder: Some(library.join("F0")), browse: Browse::Folders, ..Default::default() },
+        per_page: 0,
+        folder_preview: FolderPreview::Icon,
+        need_states: true,
+        known_ranks: None,
+        sort: Sort::Title,
+    });
+    let states = wait_warm(&worker).states.expect("states loaded");
+    assert!(states.contains_key(&direct_id), "state-only folder warm loads books outside the current folder");
     Ok(())
 }
 

@@ -17,9 +17,10 @@ impl Background {
             return;
         }
         let collections = hierarchy(&mut self.collections, &self.index, &self.roots);
-        if request.navigation.browse != Browse::Folders {
-            // Only Folders is warmed; a view of groups asks for the states of
-            // every book (Status groups need them all), and prepares no page.
+        if request.navigation.browse != Browse::Folders || request.per_page == 0 {
+            // Only Folders prepares a page; group views and state-only
+            // requests (`per_page == 0`) ask for every book's reading state
+            // (Status groups and large folder menus need them all) and no page.
             let members = groups::members(&collections);
             let Some((loaded, complete, reads, listed)) =
                 load_warm_states(&self.store, &self.index.books, &members, &cancelled)

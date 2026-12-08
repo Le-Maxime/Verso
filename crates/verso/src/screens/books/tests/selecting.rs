@@ -278,6 +278,9 @@ fn mixed_selection_delete_confirms_once_and_batches_updates() -> anyhow::Result<
         assert!(books.confirm().is_some(), "the sheet ignores touches while deleting");
         books.run_pending_work(cx);
         assert!(!books.has_pending_work() && folder.exists());
+        assert!(books.confirm().is_some_and(|c| c.working), "progress sheet stays open while deleting");
+        tap(&mut books, cancel, cx);
+        assert!(books.confirm().is_some(), "the sheet keeps ignoring touches while deleting");
         wait_deleting(&mut books, cx);
         assert!(books.selection.is_none() && books.confirm().is_none());
         assert!(!folder.exists() && !library.join("loose.epub").exists());
@@ -297,7 +300,7 @@ fn mixed_selection_delete_confirms_once_and_batches_updates() -> anyhow::Result<
         books.collections = Arc::new(Collections::from_index(&books.index, &books.roots));
         books.refresh(&t);
         books.start_selection(Target::Book("2".into()), cx);
-        books.delete_selection(vec![Target::Book("2".into())]);
+        books.delete_selection(vec![Target::Book("2".into())], cx);
         wait_deleting(&mut books, cx);
         assert!(books.details().unwrap().content.starts_with("Deleted 0 of 1:"));
         assert!(books.index.books.iter().any(|b| b.id == "2"));

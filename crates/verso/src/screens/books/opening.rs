@@ -323,6 +323,9 @@ impl Books {
                 self.states_loaded = true;
             }
         }
+        if !warm.states_complete && self.states_seq == Some(warm.seq) {
+            self.states_seq = None;
+        }
         if let Some(ranks) = warm.opened_ranks.take()
             && !self.opened_touched
             && !self.previews.has_order()

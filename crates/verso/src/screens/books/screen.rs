@@ -493,27 +493,23 @@ impl Screen for Books {
     fn has_pending_work(&self) -> bool {
         self.reader.is_none()
             && self.pending_deletes.is_empty()
+            && self.pending_marks.is_empty()
             && matches!(&self.overlay, Some(Overlay::Confirm(c)) if c.working)
     }
     fn run_pending_work(&mut self, cx: &mut EventCx) -> Action {
-        if !self.pending_deletes.is_empty() {
+        if !self.pending_deletes.is_empty() || !self.pending_marks.is_empty() {
             return Action::None;
         }
-        let counting = match &self.overlay {
-            Some(Overlay::Confirm(confirm))
-                if confirm.working
-                    && matches!(confirm.target, ConfirmRequest::CountItem(_) | ConfirmRequest::CountSelection(_)) =>
-            {
-                Some(confirm.target.clone())
-            }
-            _ => None,
+        let Some(Overlay::Confirm(confirm)) = &self.overlay else {
+            return Action::None;
         };
-        if let Some(request) = counting {
-            self.count_delete_target(request);
-        } else if let Some(Overlay::Confirm(confirm)) =
-            self.overlay.take_if(|o| matches!(o, Overlay::Confirm(c) if c.working))
-        {
-            self.delete_target(confirm.target, cx);
+        if !confirm.working {
+            return Action::None;
+        }
+        let request = confirm.target.clone();
+        match request {
+            ConfirmRequest::CountItem(_) | ConfirmRequest::CountSelection(_) => self.count_delete_target(request),
+            _ => self.delete_target(request, cx),
         }
         Action::None
     }
@@ -586,6 +582,12 @@ impl Screen for Books {
     fn on_return(&mut self, cx: &mut EventCx) {
         self.reload_bulk_states(cx);
         self.reload_stats_card();
+        while let Some(result) = self.library.take_mark_finished() {
+            self.apply_mark_finished(result, cx);
+        }
+        while let Some(result) = self.library.take_delete() {
+            self.apply_delete(result, cx);
+        }
         let Some(reader) = &mut self.reader else { return };
         if self.reader_path.as_ref().is_none_or(|path| path.exists()) {
             reader.on_return(cx);

@@ -257,9 +257,11 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         assert!(books.has_pending_work() && new.exists(), "a folder tree deletes after its progress frame");
         books.run_pending_work(cx);
         assert!(!books.has_pending_work() && new.exists());
+        assert!(books.confirm().is_some_and(|c| c.working), "progress sheet stays open while deleting");
         books.run_pending_work(cx);
         assert_eq!(books.pending_deletes.len(), 1, "a confirmed delete dispatches only once");
         wait_deleting(&mut books, cx);
+        assert!(books.confirm().is_none());
         assert!(!new.exists());
         assert_eq!(books.navigation.folder, Some(library.clone()));
         assert!(books.folders.contains(&old));
@@ -649,7 +651,8 @@ fn folder_menus_read_per_id_before_the_state_warmup() -> anyhow::Result<()> {
     store.save_book("8", &BookState { finished: true, ..Default::default() })?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+    let mut books = browsing_books_live(&t, screen, Rc::new(Worker::stub()), store.clone());
+    wait_while(&mut books, &t, screen, |b| b.scanning);
     let label = |books: &Books| books.menu().unwrap().items[3].1.clone();
     assert!(books.states.is_empty());
 
@@ -672,38 +675,35 @@ fn folder_menus_read_per_id_before_the_state_warmup() -> anyhow::Result<()> {
     assert!(!books.states.contains_key("8"), "a large folder must not read records outside it");
     assert_eq!(books.states.len(), small.len() + large.len());
 
-    // The requested worker reply fills the rest without displacing the states
-    // read for the menu, whose action was already correct.
-    let loaded: HashMap<_, _> = store
-        .saved_book_ids()
-        .into_set()
-        .unwrap()
-        .into_iter()
-        .map(|id| {
-            let state = store.book(&id);
-            (id, state)
-        })
-        .collect();
-    let reads = loaded.len();
+    // The live worker handles the state-only request even though the current
+    // folder (/books) has no direct books, completing the library cache.
+    let warm = wait_warm(&mut books);
+    assert!(warm.states_complete);
+    books.apply_warm(warm, &t);
+    assert!(books.states_loaded && books.states.contains_key("8"));
+    assert_eq!(label(&books), "Mark all unfinished");
+    books.open_folder_menu(folder, Point::new(200, 600), &t);
+    assert_eq!(label(&books), "Mark all unfinished");
+
+    // An incomplete state reply must clear `states_seq` so later requests aren't wedged.
+    books.states_loaded = false;
+    books.states_seq = Some(books.warm_seq);
     books.apply_warm(
         WarmResult {
             seq: books.warm_seq,
             page: 0,
             total_items: 0,
             tiles: Vec::new(),
-            states: Some(loaded),
-            states_complete: true,
+            states: Some(HashMap::new()),
+            states_complete: false,
             opened_ranks: None,
-            reads,
-            listed: true,
+            reads: 0,
+            listed: false,
             elapsed: std::time::Duration::ZERO,
         },
         &t,
     );
-    assert!(books.states_loaded && books.states.contains_key("8"));
-    assert_eq!(label(&books), "Mark all unfinished");
-    books.open_folder_menu(folder, Point::new(200, 600), &t);
-    assert_eq!(label(&books), "Mark all unfinished");
+    assert!(books.states_seq.is_none());
     drop(books);
     std::fs::remove_dir_all(root)?;
     Ok(())
@@ -736,16 +736,23 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         books.overlay = None;
         // Marking the folder finishes every book in it and its subfolders, and nothing else.
         books.ask_mark_folder("/books/Fiction".into(), true, cx);
-        assert!(books.confirm().is_some());
-        let Some(Overlay::Confirm(confirm)) = books.overlay.take() else { panic!("the confirmation is open") };
-        let request = confirm.target;
+        let confirm = books.confirm().expect("the confirmation is open");
+        let accept = confirm.delete.rect().center();
+        let cancel = confirm.cancel.rect().center();
+        tap(&mut books, accept, cx);
+        assert!(books.has_pending_work() && books.confirm().unwrap().working);
         cx.toast.take();
         let reads = crate::store::book_edit_reads();
-        books.delete_target(request, cx);
+        books.run_pending_work(cx);
+        assert!(!books.has_pending_work());
         assert!(!books.pending_marks.is_empty(), "the confirmed batch is pending its worker reply");
+        assert!(books.confirm().is_some_and(|c| c.working), "progress sheet stays open while marking");
+        tap(&mut books, cancel, cx);
+        assert!(books.confirm().is_some(), "the sheet ignores touches while marking");
         assert!(cx.toast.is_none(), "dispatch does not report completion early");
         assert_eq!(crate::store::book_edit_reads(), reads, "dispatch performs no record reads on the UI thread");
         wait_marking(&mut books, cx);
+        assert!(books.confirm().is_none(), "the progress sheet closes once the reply lands");
         assert_eq!(cx.toast.as_ref().map(|t| t.text.as_str()), Some("Marked 19 books in “Fiction” finished"));
         assert!(books.folder_book_ids("/books/Fiction".as_ref()).iter().all(|id| store.book(id).finished));
         assert!(!store.book("20").finished, "a book outside the folder is untouched");
