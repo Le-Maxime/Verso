@@ -77,6 +77,9 @@ pub struct Reader {
     metadata: Metadata,
     toc: Vec<TocEntry>,
     page_map: PageMap,
+    /// The layout whose `Reply::Opened` came without a page map: asked for
+    /// with `Command::PageMap` after the first page's prefetches.
+    map_wanted: Option<u64>,
     pages: usize,
     target: usize,
     /// The part of `target` to show: 0 for books; `LAST_PART` for a PDF
@@ -317,6 +320,7 @@ impl Reader {
             metadata: Metadata::default(),
             toc: Vec::new(),
             page_map: PageMap::default(),
+            map_wanted: None,
             pages: 0,
             target: 0,
             target_part: 0,

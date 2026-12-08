@@ -131,9 +131,10 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
     use crate::geom::Point;
     let theme = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
+    let (worker, commands) = Worker::recording_stub();
     let mut r = Reader::new(
         screen,
-        Rc::new(Worker::stub()),
+        Rc::new(worker),
         Store::at(std::env::temp_dir().join("verso-redraw-test-unused")),
         "book".into(),
         1,
@@ -192,11 +193,20 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
     assert!(*cx.needs_redraw);
     *cx.needs_redraw = false;
     cx.forced.clear();
-    // A page map after the first page is kept, with no redraw while no book pages show.
+    // Opened without a page map: it is asked for behind the first page's prefetches.
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(matches!(sent.as_slice(), [Command::Page { prefetch: true, .. }, Command::PageMap { generation: 1 }]));
+    // The map is kept, with no redraw while no book pages show; a redraw
+    // once they do (turned on since the layout was asked for).
     let map = PageMap { publisher: false, entries: vec![crate::document::PageMapEntry { label: "1".into(), page: 0 }] };
     r.receive(Reply::PageMap { generation: 1, map: map.clone() }, &mut cx);
     assert_eq!(r.page_map, map);
     assert!(!*cx.needs_redraw);
+    r.settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
+    r.receive(Reply::PageMap { generation: 1, map: map.clone() }, &mut cx);
+    assert!(*cx.needs_redraw);
+    r.settings.page_numbers = None;
+    *cx.needs_redraw = false;
     for reply in [page(1, 0), page(1, 1), page(0, 2)] {
         r.receive(reply, &mut cx);
         assert!(!*cx.needs_redraw);

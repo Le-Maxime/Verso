@@ -237,6 +237,8 @@ fn stamp_of(path: &Path) -> Option<Stamp> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Report {
+    /// About to start crengine, which writes its cache index as it starts.
+    Engine,
     /// About to lay out `path`: if the process dies now, this book is why.
     Started {
         path: PathBuf,
@@ -290,13 +292,14 @@ pub fn run_child() -> Result<()> {
     if books.is_empty() {
         return Ok(());
     }
-    let engine = CreEngine::new(paths, job.dpi)?;
     let mut send = |report: &Report| -> Result<()> {
         serde_json::to_writer(&mut out, report)?;
         out.write_all(b"\n")?;
         out.flush()?;
         Ok(())
     };
+    send(&Report::Engine)?;
+    let engine = CreEngine::new(paths, job.dpi)?;
     for (path, stamp, language) in books {
         // The stamp of the file laid out, in case it changed since the scan.
         let stamp = stamp_of(&path).unwrap_or(stamp);
@@ -304,6 +307,13 @@ pub fn run_child() -> Result<()> {
         match engine.open_with_language(&path, &language, &job.layout, Some((&job.typography, &job.page))) {
             Ok(mut doc) => {
                 let (stats, pages) = (doc.stats, doc.page_count());
+                // Saved before the extras, so a run stopped during them (a
+                // book opening) keeps the layout; closing saves them too.
+                let saving = Instant::now();
+                if let Err(e) = doc.save_cache() {
+                    log::warn!("prelayout: saving {}: {e:#}", path.display());
+                }
+                let save_ms = saving.elapsed().as_millis();
                 // The cache keeps the contents with their page numbers and a
                 // synthetic page map, so the reader's first open needn't work
                 // them out (a long book's map takes seconds).
@@ -315,12 +325,12 @@ pub fn run_child() -> Result<()> {
                 let map = doc.page_map().entries.len();
                 let extras_ms = extras.elapsed().as_millis();
                 let closing = Instant::now();
-                // Closing writes the layout to the cache.
+                // Closing writes the contents and the map to the cache.
                 drop(doc);
                 let close_ms = closing.elapsed().as_millis() as u32;
                 log::info!(
-                    "prelayout: {} laid out: parse {} ms, layout {} ms, {contents} contents entries and \
-                     {map} map pages {extras_ms} ms, close {close_ms} ms, {pages} pages",
+                    "prelayout: {} laid out: parse {} ms, layout {} ms, save {save_ms} ms, {contents} contents \
+                     entries and {map} map pages {extras_ms} ms, close {close_ms} ms, {pages} pages",
                     path.display(),
                     stats.load_ms,
                     stats.layout_ms
@@ -351,15 +361,16 @@ pub enum Event {
     Ended { run: u64 },
 }
 
-/// The reader thread: passes each report on, then `Ended`. A `Started`
-/// sets `stale` before it is passed on: the child writes to the cache only
-/// after one, and the book thread may open a book before it handles it.
+/// The reader thread: passes each report on, then `Ended`. An `Engine` or
+/// `Started` sets `stale` before it is passed on: the child writes to the
+/// cache only after one, and the book thread may open a book before it
+/// handles it.
 fn read_reports(reports: impl BufRead, run: u64, stale: &AtomicBool, events: impl Fn(Event)) {
     for line in reports.lines() {
         let Ok(line) = line else { break };
         match serde_json::from_str(&line) {
             Ok(report) => {
-                if matches!(report, Report::Started { .. }) {
+                if matches!(report, Report::Engine | Report::Started { .. }) {
                     stale.store(true, Ordering::Release);
                 }
                 events(Event::Report { run, report });
@@ -528,6 +539,7 @@ impl Runner {
             Event::Report { run, report } => {
                 let current = self.running.as_mut().filter(|r| r.run == run);
                 match report {
+                    Report::Engine => {}
                     Report::Started { path } => {
                         if let Some(r) = current {
                             r.current = Some(path);
@@ -823,11 +835,14 @@ mod tests {
     }
 
     #[test]
-    fn only_a_started_book_makes_the_cache_index_stale() {
-        let started = serde_json::to_string(&Report::Started { path: "/a.epub".into() }).unwrap() + "\n";
-        // A run with nothing to do ends without reports; a Started the book
-        // thread hasn't handled yet still counts.
-        for (reports, stale) in [("", false), (started.as_str(), true)] {
+    fn only_a_run_with_books_makes_the_cache_index_stale() {
+        let line = |report: &Report| serde_json::to_string(report).unwrap() + "\n";
+        let started = line(&Report::Started { path: "/a.epub".into() });
+        // The engine's start writes the index before the first book.
+        let engine = line(&Report::Engine);
+        // A run with nothing to do ends without reports; an Engine or Started
+        // the book thread hasn't handled yet still counts.
+        for (reports, stale) in [("", false), (started.as_str(), true), (engine.as_str(), true)] {
             let mut runner = Runner::new(None);
             read_reports(reports.as_bytes(), 1, &runner.cache_stale, |_| {});
             assert_eq!(runner.cache_changed(), stale, "{reports:?}");

@@ -132,6 +132,19 @@ fn layouts_coalesce_without_discarding_navigation() {
         assert!(pending.is_empty());
         assert!(matches!(rx.try_recv(), Ok(Command::Close)));
     }
+    // A page map request waits for no layout: one of an older layout, or
+    // with a newer one queued, is skipped.
+    let mut dropped = Vec::new();
+    let map = |generation| Command::PageMap { generation };
+    assert!(matches!(
+        schedule(map(3), &rx, &mut pending, false, 3, None, &mut dropped),
+        Some(Command::PageMap { generation: 3 })
+    ));
+    assert!(schedule(map(2), &rx, &mut pending, false, 3, None, &mut dropped).is_none());
+    tx.send(layout(4, false)).unwrap();
+    assert!(schedule(map(3), &rx, &mut pending, false, 3, None, &mut dropped).is_none());
+    assert!(matches!(pending.pop_front(), Some(Command::Layout { generation: 4, .. })));
+    assert!(pending.is_empty() && dropped.is_empty());
 
     // Stale-polarity page commands are skipped while matching-polarity ones proceed.
     let stub = Worker::stub();
@@ -171,19 +184,23 @@ fn prefetches_yield_to_turns_and_to_commands_behind_them() {
     };
     let (tx, rx) = mpsc::channel();
     let pending = RefCell::new(VecDeque::new());
+    // What runs next, and the prefetches dropped on the way.
     let next = |first: Command, partial: Option<&(Typography, PageLayout, bool)>| {
         let mut pending = pending.borrow_mut();
         let first = pending.pop_front().unwrap_or(first);
-        schedule(first, &rx, &mut pending, false, 5, partial)
+        let mut dropped = Vec::new();
+        let run = schedule(first, &rx, &mut pending, false, 5, partial, &mut dropped);
+        (run, dropped)
     };
+    let run = |first: Command| next(first, None).0;
     // A turn queued behind stale prefetches runs first; a later prefetch stays.
     for c in [page(4, true), page(9, false), page(10, true)] {
         tx.send(c).unwrap();
     }
-    assert!(matches!(next(page(6, true), None), Scheduled::Dropped { generation: 5, number: 6, part: 0 }));
-    assert!(matches!(next(page(0, true), None), Scheduled::Dropped { number: 4, .. }));
-    assert!(matches!(next(page(0, true), None), Scheduled::Run(Command::Page { number: 9, .. })));
-    assert!(matches!(next(page(0, true), None), Scheduled::Run(Command::Page { number: 10, .. })));
+    assert!(matches!(next(page(6, true), None), (None, d) if d == [(5, 6, 0)]));
+    assert!(matches!(next(page(0, true), None), (None, d) if d == [(5, 4, 0)]));
+    assert!(matches!(run(page(0, true)), Some(Command::Page { number: 9, .. })));
+    assert!(matches!(run(page(0, true)), Some(Command::Page { number: 10, .. })));
     // Close, and a layout (the latest of those in a row), go before queued
     // prefetches, which then follow in order.
     for (behind, expected) in [(vec![Command::Close], 0), (vec![layout(6), layout(7)], 7)] {
@@ -191,24 +208,30 @@ fn prefetches_yield_to_turns_and_to_commands_behind_them() {
         for c in behind {
             tx.send(c).unwrap();
         }
-        match next(page(6, true), None) {
-            Scheduled::Run(Command::Close) => assert_eq!(expected, 0),
-            Scheduled::Run(Command::Layout { generation, .. }) => assert_eq!(generation, expected),
+        match run(page(6, true)) {
+            Some(Command::Close) => assert_eq!(expected, 0),
+            Some(Command::Layout { generation, .. }) => assert_eq!(generation, expected),
             _ => panic!("the command behind the prefetches goes first"),
         }
-        assert!(matches!(next(page(0, true), None), Scheduled::Run(Command::Page { number: 6, .. })));
-        assert!(matches!(next(page(0, true), None), Scheduled::Run(Command::Page { number: 4, .. })));
+        assert!(matches!(run(page(0, true)), Some(Command::Page { number: 6, .. })));
+        assert!(matches!(run(page(0, true)), Some(Command::Page { number: 4, .. })));
         assert!(pending.borrow().is_empty());
     }
-    // In partial layout, a promoted Position still gets the full layout first.
+    // A promoted Position drops the prefetches of its layout it overtook
+    // (its page moves the reader); in partial layout it still gets the full
+    // layout first.
     let partial = (Typography::default(), PageLayout::default(), false);
-    tx.send(Command::Position { generation: 5, position: Position::default(), jump: 1 }).unwrap();
+    let old = Command::Page { generation: 4, number: 2, part: 0, dark: false, prefetch: true };
+    for c in [page(4, true), old, Command::Position { generation: 5, position: Position::default(), jump: 1 }] {
+        tx.send(c).unwrap();
+    }
     assert!(matches!(
         next(page(6, true), Some(&partial)),
-        Scheduled::Run(Command::Layout { generation: 5, preview: false, .. })
+        (Some(Command::Layout { generation: 5, preview: false, .. }), d) if d == [(5, 6, 0), (5, 4, 0)]
     ));
-    assert!(matches!(next(page(0, true), None), Scheduled::Run(Command::Position { jump: 1, .. })));
-    assert!(matches!(next(page(0, true), None), Scheduled::Run(Command::Page { number: 6, .. })));
+    assert!(matches!(run(page(0, true)), Some(Command::Position { jump: 1, .. })));
+    assert!(matches!(run(page(0, true)), Some(Command::Page { generation: 4, number: 2, .. })));
+    assert!(pending.borrow().is_empty());
 }
 #[test]
 fn pdf_pages_render_by_part() {

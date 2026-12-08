@@ -130,6 +130,9 @@ impl Reader {
                     self.metadata.title = file_title(path);
                 }
                 self.toc = toc;
+                // None yet (a PDF has none to build): asked for once the first
+                // page and its neighbours are on their way.
+                self.map_wanted = (page_map.is_empty() && pdf.is_none()).then_some(generation);
                 self.page_map = page_map;
                 self.pages = pages.max(1);
                 self.pdf = pdf;
@@ -231,12 +234,19 @@ impl Reader {
                     });
                 }
             }
-            // Dropped for a newer turn: the next prefetch asks again, and
-            // the target (turned back to) is asked for now.
+            // Dropped for a newer turn or a jump: the target (turned back
+            // to) is asked for now, and a neighbour of the page on screen
+            // too; otherwise the next prefetch asks again.
             Reply::PrefetchDropped { generation, number, part } if generation == self.cache.generation => {
                 self.cache.dropped(number, part);
                 if number == self.target && !self.pending_turn {
                     self.request_target();
+                } else if !self.pending_turn
+                    && self.jump == 0
+                    && !self.laying_out
+                    && self.shown.as_ref().is_some_and(|p| p.generation == generation && self.is_target(p))
+                {
+                    self.prefetch();
                 }
             }
             Reply::PageFailed { generation, number, message } if generation == self.cache.generation => {
@@ -431,6 +441,10 @@ impl Reader {
             None => cx.redraw(),
         }
         self.prefetch();
+        // Behind the prefetches: building a synthetic map can take seconds.
+        if let Some(generation) = self.map_wanted.take_if(|g| *g == page.generation) {
+            self.worker.send(Command::PageMap { generation });
+        }
         if let Overlay::Menu(menu) = &mut self.overlay {
             menu.progress.value = page.number as f32;
             menu.progress.max = self.pages.saturating_sub(1) as f32;

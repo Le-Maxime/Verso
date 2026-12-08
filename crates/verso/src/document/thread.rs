@@ -7,9 +7,11 @@
 //! calls `malloc_trim(0)` so glibc returns freed arenas to the OS. Before any
 //! book open, `prelayout.before_open` kills any idle pre-layout child and
 //! reloads crengine's cache index if a run started laying out a book. An open
-//! or relayout sends `Reply::Opened`, the first page, then (unless book pages
-//! show, `book_pages`) the page map in `Reply::PageMap`. Search and annotation resolution run in
-//! bounded slices so user turns stay responsive. Checked annotations survive a
+//! or relayout sends `Reply::Opened` and the first page. `Opened` carries the
+//! page map when the book has one (a publisher's, or one kept in the cache) or
+//! book pages show (`book_pages`, built first); otherwise the reader asks for
+//! it with `Command::PageMap` after its first prefetches. Search and
+//! annotation resolution run in bounded slices so user turns stay responsive. Checked annotations survive a
 //! relayout (crengine keeps them as DOM positions): pages keep painting them,
 //! and resolving the same records again only finds their new pages.
 //! Text previews (`Command::Layout` with `preview`) use crengine's partial
@@ -17,7 +19,7 @@
 //! command for that layout gets that full layout first. A prefetched page
 //! yields to a turn queued behind it (dropped; the reader asks again) and
 //! to a `Close`, `Layout`, `Contrast` or `Position` waiting behind the
-//! prefetches (see `schedule`).
+//! prefetches (see `schedule`); a `Position` drops the prefetches it overtook.
 //!
 //! This file holds `Worker`, `Command`, `Reply` and the command loop;
 //! `pool.rs` the page buffer pool, `paint.rs` pages, highlight bands and
@@ -130,9 +132,10 @@ pub enum Command {
         progress: u32,
         /// How a PDF is shown (the defaults when None); ignored for books.
         pdf: Option<PdfView>,
-        /// The bars or page labels show book pages: the page map comes in
-        /// `Reply::Opened`. Otherwise it follows the first page in
-        /// `Reply::PageMap` (building a synthetic map can take seconds).
+        /// The bars or page labels show book pages: the page map is built
+        /// for `Reply::Opened`. Otherwise `Opened` carries only a map the
+        /// book already has, and the reader asks for the rest with
+        /// `Command::PageMap` (building a synthetic map can take seconds).
         book_pages: bool,
     },
     /// Lays the book out again at `position` (its current place when
@@ -160,8 +163,15 @@ pub enum Command {
         dark: bool,
         /// A neighbour drawn ahead of a turn. It yields to a turn queued
         /// behind it (dropped, with `Reply::PrefetchDropped`) and to
-        /// `Close`, `Layout`, `Contrast` and `Position` (they go first).
+        /// `Close`, `Layout`, `Contrast` and `Position` (they go first;
+        /// a `Position` drops it).
         prefetch: bool,
+    },
+    /// Builds the page map of this layout (a synthetic one when the book has
+    /// none) and replies with `Reply::PageMap`. Skipped when a newer layout
+    /// or open is queued.
+    PageMap {
+        generation: u64,
     },
     /// Draws the following pages at this `Typography::contrast`, in the
     /// same layout and generation.
@@ -233,7 +243,8 @@ pub enum Reply {
         generation: u64,
         metadata: Metadata,
         toc: Vec<TocEntry>,
-        /// Empty when it follows in `Reply::PageMap` (see `Command::Open`).
+        /// Empty when the book has none yet and book pages don't show: the
+        /// reader asks with `Command::PageMap` (see `Command::Open`).
         page_map: PageMap,
         pages: usize,
         current: usize,
@@ -251,8 +262,7 @@ pub enum Reply {
         generation: u64,
         map: Arc<crate::reader::TextMap>,
     },
-    /// The page map for the layout `Reply::Opened` left it out of, after
-    /// the first page (and the `TextMap`); not sent when empty.
+    /// The page map `Command::PageMap` asked for; not sent when empty.
     PageMap {
         generation: u64,
         map: PageMap,
@@ -267,8 +277,8 @@ pub enum Reply {
         number: usize,
         message: String,
     },
-    /// A prefetch dropped for a turn queued behind it: not drawn, so the
-    /// reader can ask for it again.
+    /// A prefetch dropped for a turn or a `Position` queued behind it: not
+    /// drawn, so the reader can ask for it again.
     PrefetchDropped {
         generation: u64,
         number: usize,
@@ -521,14 +531,13 @@ impl Worker {
                         },
                     };
                     let dark = worker_dark.load(Ordering::Acquire);
-                    let command = match schedule(command, &commands, &mut pending, dark, generation, partial.as_ref()) {
-                        Scheduled::Run(command) => command,
-                        Scheduled::Skip => continue,
-                        Scheduled::Dropped { generation, number, part } => {
-                            send(Reply::PrefetchDropped { generation, number, part });
-                            continue;
-                        }
-                    };
+                    let mut dropped = Vec::new();
+                    let scheduled =
+                        schedule(command, &commands, &mut pending, dark, generation, partial.as_ref(), &mut dropped);
+                    for (generation, number, part) in dropped {
+                        send(Reply::PrefetchDropped { generation, number, part });
+                    }
+                    let Some(command) = scheduled else { continue };
                     if matches!(command, Command::Shutdown) {
                         break;
                     }
@@ -608,6 +617,17 @@ impl Worker {
                                     match d.doc().search_start(&query) {
                                         Ok(()) => search = Some((request, Instant::now(), Instant::now(), 0)),
                                         Err(e) => send(Reply::Search { request, result: Err(format!("{e:#}")) }),
+                                    }
+                                }
+                                return Ok(());
+                            }
+                            Command::PageMap { generation: g } => {
+                                if g == generation
+                                    && let Some(d) = &mut doc
+                                {
+                                    let map = timed_page_map(d);
+                                    if !map.is_empty() {
+                                        send(Reply::PageMap { generation: g, map });
                                     }
                                 }
                                 return Ok(());
@@ -906,8 +926,9 @@ impl Worker {
                             let toc_took = started.elapsed();
                             log::info!("toc() {toc_took:?} ({} entries)", toc.len());
                             // A synthetic map walks the whole text when the cache
-                            // has none: before the first page only if it shows.
-                            let page_map = if map_first { timed_page_map(d) } else { PageMap::default() };
+                            // has none: built before the first page only if it
+                            // shows, else when the reader asks (`Command::PageMap`).
+                            let page_map = if map_first { timed_page_map(d) } else { d.doc().kept_page_map() };
                             let chapters: Vec<_> =
                                 toc.iter().filter(|e| e.level <= 2).map(|e| e.position.clone()).collect();
                             send(Reply::Opened { generation, metadata, toc, page_map, pages, current, part, lost, pdf });
@@ -935,12 +956,6 @@ impl Worker {
                                     log::info!("chapter offsets in {:?}", started.elapsed());
                                     let map = Arc::new(crate::reader::TextMap { length, starts });
                                     send(Reply::TextMap { generation, map });
-                                }
-                            }
-                            if !map_first {
-                                let map = timed_page_map(d);
-                                if !map.is_empty() {
-                                    send(Reply::PageMap { generation, map });
                                 }
                             }
                         }
@@ -1022,26 +1037,15 @@ impl Drop for Worker {
         }
     }
 }
-/// What the command loop does with the next command.
-// Returned once per command and matched at once: boxing would only add an allocation.
-#[allow(clippy::large_enum_variant)]
-enum Scheduled {
-    Run(Command),
-    /// A page of the other polarity.
-    Skip,
-    /// A stale prefetch, not drawn.
-    Dropped {
-        generation: u64,
-        number: usize,
-        part: usize,
-    },
-}
 /// Picks what runs next, given the command taken off the queue (`pending`,
-/// then `rx`): skips intermediate layouts and stale-polarity pages; a
-/// prefetch yields to a newer turn (dropped) and to a `Close`, `Layout`,
-/// `Contrast` or `Position` right behind the queued prefetches (it goes
-/// first). Partial layout serves only previews: any other command about
-/// this layout first gets the full layout a closing preview would.
+/// then `rx`), or None: skips intermediate layouts, stale-polarity pages and
+/// page maps of an old layout; a prefetch yields to a newer turn (dropped,
+/// added to `dropped`) and to a `Close`, `Layout`, `Contrast` or
+/// `Position` right behind the queued prefetches (it goes first; a
+/// `Position` drops the prefetches of this layout it overtook, as its page
+/// moves the reader elsewhere). Partial layout serves only previews: any
+/// other command about this layout first gets the full layout a closing
+/// preview would.
 fn schedule(
     c: Command,
     rx: &mpsc::Receiver<Command>,
@@ -1049,17 +1053,26 @@ fn schedule(
     dark: bool,
     generation: u64,
     partial: Option<&(Typography, PageLayout, bool)>,
-) -> Scheduled {
-    let Some(mut c) = coalesce(c, rx, pending, dark) else {
-        return Scheduled::Skip;
-    };
+    dropped: &mut Vec<(u64, usize, usize)>,
+) -> Option<Command> {
+    let mut c = coalesce(c, rx, pending, dark)?;
+    if let Command::PageMap { generation: g } = c {
+        pending.extend(rx.try_iter());
+        let relayout = |p: &Command| {
+            matches!(p, Command::Open { .. } | Command::Layout { .. } | Command::Close | Command::Prelayout { .. })
+        };
+        if g != generation || pending.iter().any(relayout) {
+            return None;
+        }
+    }
     if let Command::Page { generation: g, number, part, prefetch: true, .. } = c
         && g == generation
     {
         pending.extend(rx.try_iter());
         let turn = |p: &Command| matches!(p, Command::Page { generation, prefetch: false, dark: d, .. } if *generation == g && *d == dark);
         if pending.iter().any(turn) {
-            return Scheduled::Dropped { generation: g, number, part };
+            dropped.push((g, number, part));
+            return None;
         }
         let yields_to = pending.iter().position(|p| !matches!(p, Command::Page { prefetch: true, .. })).filter(|&i| {
             matches!(
@@ -1072,15 +1085,24 @@ fn schedule(
             let mut rest = pending.split_off(i);
             let first = rest.pop_front().expect("found at i");
             let first = coalesce(first, rx, &mut rest, dark).expect("only pages are skipped");
-            pending.append(&mut rest);
             pending.push_front(c);
+            if matches!(first, Command::Position { .. }) {
+                pending.retain(|p| match *p {
+                    Command::Page { generation, number, part, prefetch: true, .. } if generation == g => {
+                        dropped.push((generation, number, part));
+                        false
+                    }
+                    _ => true,
+                });
+            }
+            pending.append(&mut rest);
             c = first;
         }
     }
     match partial {
         Some((typography, page, book_pages)) if needs_full_layout(&c, generation) => {
             pending.push_front(c);
-            Scheduled::Run(Command::Layout {
+            Some(Command::Layout {
                 generation,
                 typography: typography.clone(),
                 page: page.clone(),
@@ -1090,7 +1112,7 @@ fn schedule(
                 book_pages: *book_pages,
             })
         }
-        _ => Scheduled::Run(c),
+        _ => Some(c),
     }
 }
 fn timed_page_map(d: &mut Book) -> PageMap {
@@ -1138,7 +1160,8 @@ fn needs_full_layout(c: &Command, generation: u64) -> bool {
     let g = match c {
         Command::Resolve { generation, .. }
         | Command::Page { generation, .. }
-        | Command::Position { generation, .. } => *generation,
+        | Command::Position { generation, .. }
+        | Command::PageMap { generation } => *generation,
         Command::Opening(r) => r.generation,
         Command::Select { request, .. } => request.generation,
         Command::Link(r) => r.generation,

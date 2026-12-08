@@ -756,31 +756,11 @@ impl Document for CreDocument {
     }
 
     fn page_map(&mut self) -> PageMap {
-        let mut is_doc_provided: c_int = 0;
-        let n = unsafe { sys::verso_cre_pagemap_count(self.raw, SYNTHETIC_PAGE_CHARS, &mut is_doc_provided) };
-        if n <= 0 {
-            return PageMap::default();
-        }
-        let mut entries = Vec::with_capacity(n as usize);
-        for i in 0..n {
-            let page = unsafe {
-                sys::verso_cre_pagemap_entry(self.raw, i, sys::VERSO_CRE_PAGEMAP_PAGE, std::ptr::null_mut(), 0)
-            };
-            if page < 0 {
-                continue;
-            }
-            let Ok(raw) = read_string(|buf, len| unsafe {
-                sys::verso_cre_pagemap_entry(self.raw, i, sys::VERSO_CRE_PAGEMAP_LABEL, buf, len)
-            }) else {
-                continue;
-            };
-            let label = super::clean_label(&raw);
-            if label.is_empty() {
-                continue;
-            }
-            entries.push(PageMapEntry { label, page: page as usize });
-        }
-        PageMap { publisher: is_doc_provided != 0, entries }
+        self.read_page_map(SYNTHETIC_PAGE_CHARS)
+    }
+
+    fn kept_page_map(&mut self) -> PageMap {
+        self.read_page_map(0)
     }
 
     fn metadata(&mut self) -> Metadata {
@@ -859,6 +839,42 @@ fn cstr(path: &Path) -> Result<CString> {
 }
 
 impl CreDocument {
+    /// The page map; `synthetic_chars` 0 reads only one the book or the
+    /// cache has, without building a synthetic one (empty when there is none).
+    fn read_page_map(&mut self, synthetic_chars: c_int) -> PageMap {
+        let mut is_doc_provided: c_int = 0;
+        let n = unsafe { sys::verso_cre_pagemap_count(self.raw, synthetic_chars, &mut is_doc_provided) };
+        if n <= 0 {
+            return PageMap::default();
+        }
+        let mut entries = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            let page = unsafe {
+                sys::verso_cre_pagemap_entry(self.raw, i, sys::VERSO_CRE_PAGEMAP_PAGE, std::ptr::null_mut(), 0)
+            };
+            if page < 0 {
+                continue;
+            }
+            let Ok(raw) = read_string(|buf, len| unsafe {
+                sys::verso_cre_pagemap_entry(self.raw, i, sys::VERSO_CRE_PAGEMAP_LABEL, buf, len)
+            }) else {
+                continue;
+            };
+            let label = super::clean_label(&raw);
+            if label.is_empty() {
+                continue;
+            }
+            entries.push(PageMapEntry { label, page: page as usize });
+        }
+        PageMap { publisher: is_doc_provided != 0, entries }
+    }
+
+    /// Writes the layout to the cache file now (closing saves later changes
+    /// too), so a process killed after this keeps the layout.
+    pub fn save_cache(&mut self) -> Result<()> {
+        anyhow::ensure!(unsafe { sys::verso_cre_save_cache(self.raw) } == 0, "couldn't save the book cache");
+        Ok(())
+    }
     /// `progress` was computed for `position` in this book; reuse it there.
     /// The progress at the top of the current page (0–10000), counting the
     /// book's text if it hasn't been yet.

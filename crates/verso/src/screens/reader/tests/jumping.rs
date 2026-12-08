@@ -295,15 +295,20 @@ fn dropped_prefetches_are_asked_for_again_when_needed() {
     r.cache.insert(test_page(1, 5), (5, 0));
     assert!(r.cache.request(4, 0) && r.cache.request(6, 0));
     test_cx(&Theme::for_dpi(150), |cx| {
-        // Not wanted now: nothing is sent.
+        // A neighbour of the page on screen: prefetched again at once.
         r.receive(Reply::PrefetchDropped { generation: 1, number: 4, part: 0 }, cx);
-        assert!(commands.try_iter().next().is_none());
+        assert!(matches!(commands.try_recv(), Ok(Command::Page { number: 4, prefetch: true, .. })));
+        assert!(commands.try_recv().is_err());
         // Turned to while on its way: it is asked for at once, as a turn.
         r.go(6, cx);
         assert!(commands.try_iter().next().is_none(), "page 6 is on its way");
         r.receive(Reply::PrefetchDropped { generation: 1, number: 6, part: 0 }, cx);
         assert!(matches!(commands.try_recv(), Ok(Command::Page { number: 6, prefetch: false, .. })));
         r.receive(Reply::Page(test_page(1, 6)), cx);
+        commands.try_iter().for_each(drop);
+        // No longer a neighbour: nothing is sent.
+        r.receive(Reply::PrefetchDropped { generation: 1, number: 4, part: 0 }, cx);
+        assert!(commands.try_recv().is_err());
         // Back on page 5, its dropped neighbour is prefetched again.
         r.go(5, cx);
         assert!(commands.try_iter().any(|c| matches!(c, Command::Page { number: 4, prefetch: true, .. })));

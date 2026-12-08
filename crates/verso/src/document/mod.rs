@@ -532,7 +532,14 @@ pub trait Document {
     /// text length. None when the book has no text.
     fn text_offsets(&mut self, positions: &[Position]) -> Option<(Vec<Option<u64>>, u64)>;
     fn toc(&mut self) -> Result<Vec<TocEntry>>;
+    /// The page map: the publisher's, else a synthetic one (built when
+    /// the book has none, which can take seconds).
     fn page_map(&mut self) -> PageMap {
+        PageMap::default()
+    }
+    /// The page map only if the book or its cache already has one; never
+    /// builds a synthetic one.
+    fn kept_page_map(&mut self) -> PageMap {
         PageMap::default()
     }
     fn metadata(&mut self) -> Metadata;

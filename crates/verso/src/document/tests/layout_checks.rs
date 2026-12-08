@@ -58,7 +58,8 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     let worker =
         Worker::with_engine(engine, paths, 300, crate::gfx::ColorMode::Gray8, crate::platform::Waker::new(|| {}));
     worker.start();
-    // Replies up to the first that `last` accepts (Fonts left out).
+    // Replies up to the first that `last` accepts (Fonts and TextMap left
+    // out; a page map nobody asked for fails the checks below).
     let until = |last: &dyn Fn(&Reply) -> bool| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let mut got = Vec::new();
@@ -70,7 +71,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
                         got.push(reply);
                         return got;
                     }
-                    Reply::Fonts(_) | Reply::TextMap { .. } | Reply::PageMap { .. } => {}
+                    Reply::Fonts(_) | Reply::TextMap { .. } => {}
                     reply => got.push(reply),
                 }
             }
@@ -116,11 +117,13 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         other => panic!("{} replies, not Opened and Page", other.len()),
     };
 
-    // The page map follows the first page unless book pages show.
+    // Without a map in the book, and with no book pages showing, the map
+    // is built when asked for.
     open(1, &book, &base, Position::default(), false);
     let replies = until(&is_page);
     assert!(matches!(&replies[0], Reply::Opened { page_map, .. } if page_map.is_empty()));
     let ((pages, ..), _) = full(replies);
+    worker.send(Command::PageMap { generation: 1 });
     match until(&|r| matches!(r, Reply::PageMap { .. })).as_slice() {
         [Reply::PageMap { generation: 1, map }] => assert!(!map.is_empty()),
         other => panic!("{} replies, not one page map", other.len()),
@@ -146,7 +149,9 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         }
     }
     relayout(4, &bigger, &anchor, false);
-    let (finished, final_page) = full(until(&is_page));
+    let replies = until(&is_page);
+    assert!(matches!(&replies[0], Reply::Opened { page_map, .. } if !page_map.is_empty()), "the map built rides along");
+    let (finished, final_page) = full(replies);
     assert_eq!(final_page.generation, 4);
     assert!(final_page.pixels == preview.unwrap().pixels, "the last preview was the final page");
 

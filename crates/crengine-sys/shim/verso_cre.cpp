@@ -1456,6 +1456,11 @@ int verso_cre_cache_reload(void) {
         return ldomDocCache::init(cache_dir_saved, cache_max_saved) ? 0 : -1;
     })
 }
+int verso_cre_save_cache(VersoCreDoc *doc) {
+    // Creates the cache file if layout didn't, then writes everything
+    // unsaved; a file crengine doesn't cache (too small) is left alone.
+    GUARD(-1, { return doc->view->updateCache() == CR_ERROR ? -1 : 0; })
+}
 
 int verso_cre_register_font(const char *path) {
     mono_face_known = false;
@@ -2108,7 +2113,10 @@ int verso_cre_pagemap_count(VersoCreDoc *doc, int synthetic_chars, int *out_is_d
         ldomDocument *dom = doc->view->getDocument();
         if (!dom) return 0;
         LVPageMap *pm = dom->getPageMap();
-        if (!pm->isDocumentProvided() && pm->getChildCount() == 0 && synthetic_chars > 0) {
+        if (!pm->isDocumentProvided() && pm->getChildCount() == 0) {
+            // Without synthetic_chars, only a map the book or cache has:
+            // getPageMap() below would mark the cache stale for nothing.
+            if (synthetic_chars <= 0) return 0;
             dom->buildSyntheticPageMap(synthetic_chars);
         }
         pm = doc->view->getPageMap();
