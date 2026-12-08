@@ -156,12 +156,67 @@ struct Params {
     align: HAlign,
 }
 
+impl Params {
+    fn new(style: TextStyle, width: Option<f32>, max_lines: usize, align: HAlign) -> Self {
+        Self {
+            size: style.size.to_bits(),
+            weight: style.weight,
+            family: style.family,
+            tracking: style.tracking.to_bits(),
+            width: width.map(|w| w.to_bits()),
+            max_lines,
+            align,
+        }
+    }
+
+    /// The cache key of `text` laid out with these.
+    fn key(&self, text: &str) -> u64 {
+        let mut hasher = std::hash::DefaultHasher::new();
+        (text, self).hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
 /// A shaped text, stored under the hash of its text and `Params` so that
 /// looking it up copies nothing.
 struct Layout {
     text: String,
     params: Params,
     buffer: Buffer,
+    lines: Lines,
+}
+
+/// What drawing and measuring read from a layout, gathered once when it is
+/// shaped.
+#[derive(Clone, Copy, Default)]
+struct Lines {
+    count: usize,
+    /// The widest line.
+    width: f32,
+    /// The bottom of the last line.
+    height: f32,
+    /// The baselines of the first and last lines.
+    first_y: f32,
+    last_y: f32,
+    /// Some line runs right to left.
+    rtl: bool,
+}
+
+impl Lines {
+    fn of(buffer: &Buffer) -> Self {
+        let mut lines = Self::default();
+        for run in buffer.layout_runs() {
+            if lines.count == 0 {
+                lines.first_y = run.line_y;
+            }
+            lines.count += 1;
+            lines.width = lines.width.max(run.line_w);
+            lines.height = lines.height.max(run.line_top + run.line_height);
+            lines.last_y = run.line_y;
+            lines.rtl |= run.rtl;
+        }
+        lines
+    }
 }
 
 /// The interface font that replaces Inter for `Family::Sans`.
@@ -392,8 +447,9 @@ impl TextRenderer {
     /// Size of the laid-out text: the widest line, and lines × line height.
     /// Lines wrap at `max_width`, if given.
     pub fn measure(&mut self, text: &str, style: TextStyle, max_width: Option<f32>) -> (f32, f32) {
-        let buffer = self.layout(text, style, max_width, 0, HAlign::Left);
-        buffer.layout_runs().fold((0.0, 0.0), |(w, h), run| (w.max(run.line_w), h.max(run.line_top + run.line_height)))
+        let key = self.ensure_layout(text, style, max_width, 0, HAlign::Left);
+        let lines = self.layouts[&key].lines;
+        (lines.width, lines.height)
     }
 
     /// Width of one line of text.
@@ -470,7 +526,29 @@ impl TextRenderer {
 
     /// Draws one line of text in `rect`, cut short with "…" if it's too wide,
     /// and centred vertically on its capital letters.
+    ///
+    /// A line that fits is drawn from the layout `width` uses, moved into
+    /// place, so measuring a text and drawing it, or drawing it in boxes of
+    /// different widths, shapes it once. Cosmic-text aligns a line by the
+    /// same offset, so the glyphs land where its own alignment puts them.
     pub fn line(&mut self, canvas: &mut Canvas, text: &str, style: TextStyle, rect: Rect, align: HAlign) {
+        if rect.is_empty() || text.is_empty() {
+            return;
+        }
+        if !text.contains(['\n', '\r']) {
+            let key = self.ensure_layout(text, style, None, 0, HAlign::Left);
+            let lines = self.layouts[&key].lines;
+            let room = rect.w as f32 - lines.width;
+            if lines.count == 1 && !lines.rtl && room >= 0.0 {
+                let dx = match align {
+                    HAlign::Left => 0.0,
+                    HAlign::Center => room / 2.0,
+                    HAlign::Right => room,
+                };
+                self.paint(canvas, key, style, rect, HAlign::Left, dx);
+                return;
+            }
+        }
         self.draw_lines(canvas, text, style, rect, align, 1);
     }
 
@@ -494,8 +572,15 @@ impl TextRenderer {
         if rect.is_empty() || text.is_empty() {
             return;
         }
-        let key = self.ensure_layout(text, style, Some(rect.w as f32), max_lines, align);
-        self.paint(canvas, key, style, rect, align);
+        let width = Some(rect.w as f32);
+        // A layout without a line limit that is already cached, from
+        // `measure` or an earlier draw, is the same layout when it fits.
+        let unlimited = self.find(text, &Params::new(style, width, 0, align));
+        let key = match unlimited {
+            Some(key) if max_lines > 0 && self.layouts[&key].lines.count <= max_lines => key,
+            _ => self.ensure_layout(text, style, width, max_lines, align),
+        };
+        self.paint(canvas, key, style, rect, align, 0.0);
     }
 
     /// Draws sample book paragraphs top-aligned inside `rect`, clipped strictly
@@ -577,24 +662,25 @@ impl TextRenderer {
             return;
         }
         let key = self.ensure_layout(text, style, None, 0, HAlign::Left);
-        self.paint(canvas, key, style, rect, HAlign::Left);
+        self.paint(canvas, key, style, rect, HAlign::Left, 0.0);
     }
 
-    fn paint(&mut self, canvas: &mut Canvas, key: u64, style: TextStyle, rect: Rect, align: HAlign) {
+    /// Draws a layout in `rect`, `dx` to the right of its left edge.
+    fn paint(&mut self, canvas: &mut Canvas, key: u64, style: TextStyle, rect: Rect, align: HAlign, dx: f32) {
         let Self { fonts, glyphs, layouts, .. } = self;
-        let buffer = &layouts[&key].buffer;
+        let Layout { buffer, lines, .. } = &layouts[&key];
+        if lines.count == 0 {
+            return;
+        }
 
         // Centre the block from the top of the first line's capitals to the
         // last baseline.
-        let mut runs = buffer.layout_runs().peekable();
-        let Some(first) = runs.peek().map(|r| r.line_y) else { return };
-        let last = buffer.layout_runs().last().map_or(first, |r| r.line_y);
         let cap = style.family.cap_height() * style.size;
-        let top = rect.y as f32 + rect.h as f32 / 2.0 - (first - cap + last) / 2.0;
+        let top = rect.y as f32 + rect.h as f32 / 2.0 - (lines.first_y - cap + lines.last_y) / 2.0;
         let top = top.round();
 
-        for run in runs {
-            let x = rect.x as f32 - wrapped_space(&run, align);
+        for run in buffer.layout_runs() {
+            let x = rect.x as f32 + dx - wrapped_space(&run, align);
             for glyph in run.glyphs {
                 let phys = glyph.physical((x, top + run.line_y), 1.0);
                 let Some(image) = glyphs.get_image(fonts, phys.cache_key) else { continue };
@@ -638,33 +724,33 @@ impl TextRenderer {
         max_lines: usize,
         align: HAlign,
     ) -> u64 {
-        let params = Params {
-            size: style.size.to_bits(),
-            weight: style.weight,
-            family: style.family,
-            tracking: style.tracking.to_bits(),
-            width: width.map(|w| w.to_bits()),
-            max_lines,
-            align,
-        };
-        let mut hasher = std::hash::DefaultHasher::new();
-        (text, &params).hash(&mut hasher);
-        let key = hasher.finish();
-        // A colliding hash replaces the other layout: rare, and still right.
-        let same = |l: &Layout| l.text == text && l.params == params;
-        if !self.layouts.get(&key).is_some_and(same) {
-            let layout = match self.older.remove(&key) {
-                Some(layout) if same(&layout) => layout,
-                _ => {
-                    let buffer = self.shape(text, style, width, max_lines, align);
-                    Layout { text: text.to_owned(), params, buffer }
-                }
-            };
-            if self.layouts.len() >= CACHE_LIMIT / 2 {
-                self.older = std::mem::take(&mut self.layouts);
-            }
-            self.layouts.insert(key, layout);
+        let params = Params::new(style, width, max_lines, align);
+        if let Some(key) = self.find(text, &params) {
+            return key;
         }
+        let buffer = self.shape(text, style, width, max_lines, align);
+        let lines = Lines::of(&buffer);
+        self.insert(params.key(text), Layout { text: text.to_owned(), params, buffer, lines })
+    }
+
+    /// The key of `text` laid out with `params` if it is cached, moved
+    /// into the newer generation.
+    fn find(&mut self, text: &str, params: &Params) -> Option<u64> {
+        let key = params.key(text);
+        // A colliding hash replaces the other layout: rare, and still right.
+        let same = |l: &Layout| l.text == text && l.params == *params;
+        if self.layouts.get(&key).is_some_and(same) {
+            return Some(key);
+        }
+        let layout = self.older.remove(&key).filter(same)?;
+        Some(self.insert(key, layout))
+    }
+
+    fn insert(&mut self, key: u64, layout: Layout) -> u64 {
+        if self.layouts.len() >= CACHE_LIMIT / 2 {
+            self.older = std::mem::take(&mut self.layouts);
+        }
+        self.layouts.insert(key, layout);
         key
     }
 
@@ -953,6 +1039,44 @@ mod tests {
         assert!(!inked_cols.is_empty());
         assert!(*inked_cols.last().unwrap() < 200, "text spilled out of its rect");
         assert!(*inked_cols.last().unwrap() > 150, "text should fill most of the width");
+    }
+
+    /// The limited layout cosmic-text aligns itself, painted as before.
+    fn own_layout(t: &mut TextRenderer, text: &str, rect: Rect, align: HAlign, max_lines: usize) -> Vec<u8> {
+        let mut c = Canvas::new(400, rect.bottom() as u32);
+        let key = t.ensure_layout(text, STYLE, Some(rect.w as f32), max_lines, align);
+        t.paint(&mut c, key, STYLE, rect, align, 0.0);
+        ink(&c)
+    }
+
+    #[test]
+    fn a_line_measured_then_drawn_is_shaped_once_where_cosmic_would_align_it() {
+        let mut t = TextRenderer::new();
+        for text in ["On", "Verso", "Reading settings", "Æ ŋ ɪ"] {
+            for align in [HAlign::Left, HAlign::Center, HAlign::Right] {
+                t.layouts.clear();
+                t.older.clear();
+                // An odd width leaves half a pixel when centred.
+                let rect = Rect::new(3, 5, t.width(text, STYLE).ceil() as i32 + 37, 60);
+                let mut c = Canvas::new(400, rect.bottom() as u32);
+                t.line(&mut c, text, STYLE, rect, align);
+                assert_eq!(t.layouts.len(), 1, "{text:?} {align:?} shaped again");
+                assert!(ink(&c) == own_layout(&mut t, text, rect, align, 1), "{text:?} {align:?} moved");
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_measured_then_drawn_in_its_width_is_shaped_once() {
+        let mut t = TextRenderer::new();
+        let text = "Wrapped onto a few lines";
+        let rect = Rect::new(0, 0, 300, 200);
+        let (_, height) = t.measure(text, STYLE, Some(rect.w as f32));
+        assert!(height > STYLE.line_height() && height < rect.h as f32, "{height}");
+        let mut c = Canvas::new(400, 200);
+        t.draw(&mut c, text, STYLE, rect, HAlign::Left);
+        assert_eq!(t.layouts.len(), 1);
+        assert!(ink(&c) == own_layout(&mut t, text, rect, HAlign::Left, 4));
     }
 
     #[test]
