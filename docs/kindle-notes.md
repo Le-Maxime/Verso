@@ -199,6 +199,8 @@ rather than stopping it:
   sleep, wake, charging and battery events (suspend stages are only logged, as
   is every event from `goingToScreenSaver` until 30 s after
   `outOfScreenSaver`); a second listener takes `com.lab126.hal` USB events.
+  `lipc-send-event` can't fake powerd's events (powerd owns the name), so a
+  battery check needs a real 1% change; a sleep often gives one, re-read on wake.
 - **Software power button (measured, PW6):** `lipc-set-prop com.lab126.powerd
   powerButton 1` sleeps or wakes as the button does, with the same events; the
   Sleep tile uses it.
@@ -207,9 +209,12 @@ rather than stopping it:
   banner. A short wake is verified **(measured)**; overnight hibernation is
   **(to verify)**.
 - **Frontlight:** through `lipc` (`flIntensity`, `currentAmberLevel`, 0..=24
-  **(measured)**), not sysfs, so Verso doesn't fight `powerd`.
+  **(measured)**), not sysfs, so Verso doesn't fight `powerd`. The PW6 has
+  no auto-brightness: `flAuto` reads 0 and a set to 1 reverts **(measured)**.
 - **Keep-awake gotcha (measured):** `preventScreenSaver=1` (update downloads,
-  guarded by `update/awake`) makes `powerd` ignore the power button. Wi-Fi
+  guarded by `update/awake`, and `scripts/kindle-awake.sh on`) makes `powerd`
+  ignore the power button. Wi-Fi drops while the Kindle is suspended, so SSH
+  can't wake it after a sleep test: the user presses the button. Wi-Fi
   transfer calls `touchScreenSaverTimeout 1` every 60 s instead, keeping the
   power button and magnetic cover working.
 - **Battery and USB (measured):** reads `/sys/class/power_supply/` (<1 ms vs
