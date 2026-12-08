@@ -12,13 +12,30 @@
 //!   KOReader's `isChargingHW` is `status ~= "Discharging"` (matching the
 //!   NTX `_Is_USB_plugged` ioctl), and older kernels report a full battery
 //!   on a cable as `Not charging` (its `isChargedHW`), so that counts.
+//! - **Charger:** every `power_supply` folder whose `type` is `Mains` or
+//!   `USB` and that has an `online` file (`bd71827_ac` on a Clara BW);
+//!   `online` 1 in any of them is plugged in. Found by type rather than by
+//!   name because the names differ by PMIC; KOReader isn't vendored here, so
+//!   whether it reads these files is unchecked.
 //! - **Cable:** a kernel uevent for `/devices/platform/usb_plug` (add or
 //!   remove) is a cable carrying power, `/devices/platform/usb_host` a
 //!   computer (koreader-base `input/input-kobo.h`). Only a computer opens
 //!   the USB prompt.
+//! - **Plugged, for the MediaTek suspend rule** ([`plugged`]), is read from
+//!   the hardware at each recheck, in this order: a battery status that
+//!   means plugged, then a charger `online` 1, then a cable uevent younger
+//!   than [`UEVENT_GRACE`] (sysfs can lag the event, and a suspend while
+//!   plugged hangs the kernel). Past that, if either file could be read,
+//!   it's unplugged: a remembered uevent once kept a Clara BW awake all
+//!   night after its remove never came. Only when neither file can be read
+//!   (no battery or charger folder, no `status`) does the last uevent decide.
 
 use super::Battery;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// How long a cable uevent counts as plugged before sysfs agrees.
+pub const UEVENT_GRACE: Duration = Duration::from_secs(10);
 
 /// The battery folder's names under `/sys/class/power_supply`, newest first.
 pub const BATTERY_DIRS: [&str; 3] = ["battery", "bd71827_bat", "mc13892_bat"];
@@ -48,13 +65,55 @@ impl BatteryFiles {
     }
     /// Whether a cable is plugged in, charging or not.
     pub fn plugged(&self) -> bool {
-        matches!(self.read("status").as_deref(), Some("Charging" | "Full" | "Not charging"))
+        self.plugged_status() == Some(true)
+    }
+    /// [`Self::plugged`], or `None` when the status can't be read.
+    fn plugged_status(&self) -> Option<bool> {
+        self.read("status").map(|s| matches!(s.as_str(), "Charging" | "Full" | "Not charging"))
     }
     /// The folder and its files, for the log.
     pub fn describe(&self) -> String {
         let name = self.dir.file_name().map_or_else(Default::default, |n| n.to_string_lossy());
         let read = |file| self.read(file).unwrap_or_else(|| "?".to_owned());
         format!("{name} {}% {}", read("capacity"), read("status"))
+    }
+}
+
+/// The charger supplies: the `Mains` and `USB` folders with an `online`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ChargerFiles {
+    dirs: Vec<PathBuf>,
+}
+impl ChargerFiles {
+    /// Every charger folder under `root`, by name; `None` when there's none.
+    pub fn find(root: &Path) -> Option<Self> {
+        let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
+            .ok()?
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|dir| {
+                let kind = std::fs::read_to_string(dir.join("type")).unwrap_or_default();
+                matches!(kind.trim(), "Mains" | "USB") && dir.join("online").exists()
+            })
+            .collect();
+        dirs.sort();
+        (!dirs.is_empty()).then_some(Self { dirs })
+    }
+    fn online_of(dir: &Path) -> Option<bool> {
+        Some(std::fs::read_to_string(dir.join("online")).ok()?.trim() == "1")
+    }
+    /// Whether any charger is online; `None` when no `online` can be read.
+    pub fn online(&self) -> Option<bool> {
+        self.dirs.iter().filter_map(|dir| Self::online_of(dir)).reduce(|a, b| a || b)
+    }
+    /// The folders and their `online`, for the log.
+    pub fn describe(&self) -> String {
+        let one = |dir: &PathBuf| {
+            let name = dir.file_name().map_or_else(Default::default, |n| n.to_string_lossy());
+            let online = Self::online_of(dir).map_or("?", |on| if on { "1" } else { "0" });
+            format!("{name} online {online}")
+        };
+        self.dirs.iter().map(one).collect::<Vec<_>>().join(", ")
     }
 }
 
@@ -136,14 +195,16 @@ pub fn unmatched_power_uevent(msg: &[u8]) -> Option<String> {
 #[derive(Debug, Default)]
 pub struct Cable {
     power: bool,
+    /// When `power` last went on, for [`UEVENT_GRACE`].
+    power_at: Option<Instant>,
     computer: Option<bool>,
 }
 impl Cable {
     /// Notes an event; `Some(connected)` when it is about a computer.
-    pub fn note(&mut self, event: CableEvent) -> Option<bool> {
+    pub fn note(&mut self, event: CableEvent, now: Instant) -> Option<bool> {
         match event {
             CableEvent::Power(on) => {
-                self.power = on;
+                self.set_power(on, now);
                 if !on {
                     // Without power there's no computer either, even if its
                     // own remove went missing.
@@ -153,10 +214,18 @@ impl Cable {
             }
             CableEvent::Computer(on) => {
                 self.computer = Some(on);
-                self.power |= on;
+                // A computer's remove is the cable's too, even if the
+                // `usb_plug` remove never comes.
+                if on || self.power {
+                    self.set_power(on, now);
+                }
                 Some(on)
             }
         }
+    }
+    fn set_power(&mut self, on: bool, now: Instant) {
+        self.power = on;
+        self.power_at = on.then_some(now);
     }
     /// Events were lost (the socket overran): only the battery is trusted.
     pub fn forget(&mut self) {
@@ -169,12 +238,59 @@ impl Cable {
     pub fn plugged(&self) -> bool {
         self.power
     }
+    /// Plugged by an event younger than [`UEVENT_GRACE`].
+    fn fresh(&self, now: Instant) -> bool {
+        self.power_at.is_some_and(|at| now.saturating_duration_since(at) < UEVENT_GRACE)
+    }
 }
 
-/// Whether to keep from suspending on MediaTek: either the battery or the
-/// last uevent says a cable is in.
-pub fn plugged(battery: Option<&BatteryFiles>, cable: &Cable) -> bool {
-    battery.is_some_and(BatteryFiles::plugged) || cable.plugged()
+/// What decided [`plugged`], for the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PluggedBy {
+    /// The battery's `status` says plugged.
+    BatteryStatus,
+    /// Unplugged: neither file says plugged and no uevent is recent.
+    Sysfs,
+    /// A charger's `online` 1 while the battery said otherwise.
+    ChargerOnline,
+    /// A cable uevent younger than [`UEVENT_GRACE`].
+    RecentUevent,
+    /// Neither file could be read: the last uevent.
+    Uevent,
+}
+impl std::fmt::Display for PluggedBy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::BatteryStatus => "battery status",
+            Self::Sysfs => "battery status and charger online",
+            Self::ChargerOnline => "charger online",
+            Self::RecentUevent => "recent cable event",
+            Self::Uevent => "cable event, no sysfs",
+        })
+    }
+}
+
+/// Whether to keep from suspending on MediaTek, and what decided it; the
+/// order is in the module comment.
+pub fn plugged(
+    battery: Option<&BatteryFiles>,
+    charger: Option<&ChargerFiles>,
+    cable: &Cable,
+    now: Instant,
+) -> (bool, PluggedBy) {
+    let status = battery.and_then(BatteryFiles::plugged_status);
+    let online = charger.and_then(ChargerFiles::online);
+    if status == Some(true) {
+        (true, PluggedBy::BatteryStatus)
+    } else if online == Some(true) {
+        (true, PluggedBy::ChargerOnline)
+    } else if cable.fresh(now) {
+        (true, PluggedBy::RecentUevent)
+    } else if status.is_some() || online.is_some() {
+        (false, PluggedBy::Sysfs)
+    } else {
+        (cable.plugged(), PluggedBy::Uevent)
+    }
 }
 
 #[cfg(test)]
@@ -246,23 +362,23 @@ mod tests {
             assert_eq!(parse_uevent(&other), None, "{}", String::from_utf8_lossy(&other));
         }
 
+        let now = Instant::now();
         let mut cable = Cable::default();
         assert_eq!((cable.computer(), cable.plugged()), (None, false));
         // A charger: power only.
-        assert_eq!(cable.note(CableEvent::Power(true)), None);
+        assert_eq!(cable.note(CableEvent::Power(true), now), None);
         assert_eq!((cable.computer(), cable.plugged()), (None, true));
-        assert_eq!(cable.note(CableEvent::Power(false)), None);
+        assert_eq!(cable.note(CableEvent::Power(false), now), None);
         assert!(!cable.plugged());
         // A computer, whose own remove goes missing.
-        cable.note(CableEvent::Power(true));
-        assert_eq!(cable.note(CableEvent::Computer(true)), Some(true));
-        cable.note(CableEvent::Power(false));
+        cable.note(CableEvent::Power(true), now);
+        assert_eq!(cable.note(CableEvent::Computer(true), now), Some(true));
+        cable.note(CableEvent::Power(false), now);
         assert_eq!((cable.computer(), cable.plugged()), (Some(false), false));
-        // The MediaTek rule listens to either source.
-        cable.note(CableEvent::Computer(true));
-        assert!(plugged(None, &cable));
-        cable.forget();
-        assert!(!plugged(None, &cable));
+        // A computer whose `usb_plug` remove goes missing: its own clears power.
+        cable.note(CableEvent::Computer(true), now);
+        assert_eq!(cable.note(CableEvent::Computer(false), now), Some(false));
+        assert!(!cable.plugged());
 
         // Unmatched USB/power uevents are reported for diagnostics; matched or
         // unrelated ones are ignored.
@@ -272,5 +388,39 @@ mod tests {
             unmatched_power_uevent(&msg("add", "/devices/platform/usb_plug/extcon")),
             Some("add /devices/platform/usb_plug/extcon (subsystem=platform)".to_owned())
         );
+    }
+    #[test]
+    fn sysfs_decides_plugged_over_a_remembered_uevent() {
+        let root = std::env::temp_dir().join(format!("verso-kobo-charger-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        supply(&root, "bd71827_bat", "86", "Discharging");
+        let ac = root.join("bd71827_ac");
+        std::fs::create_dir_all(&ac).unwrap();
+        std::fs::write(ac.join("type"), "Mains\n").unwrap();
+        std::fs::write(ac.join("online"), "0\n").unwrap();
+        // A battery's folder is no charger.
+        std::fs::write(root.join("bd71827_bat/type"), "Battery\n").unwrap();
+        let battery = BatteryFiles::find(&root).unwrap();
+        let charger = ChargerFiles::find(&root).unwrap();
+        assert_eq!(charger.describe(), "bd71827_ac online 0");
+        let (b, c) = (Some(&battery), Some(&charger));
+        let now = Instant::now();
+        let later = now + UEVENT_GRACE;
+
+        // The Clara BW: an add whose remove never came. Fresh, it holds
+        // while sysfs catches up; past the grace, sysfs says unplugged.
+        let mut cable = Cable::default();
+        cable.note(CableEvent::Power(true), now);
+        assert_eq!(plugged(b, c, &cable, now), (true, PluggedBy::RecentUevent));
+        assert_eq!(plugged(b, c, &cable, later), (false, PluggedBy::Sysfs));
+        // Without any sysfs file, the last uevent is all there is.
+        assert_eq!(plugged(None, None, &cable, later), (true, PluggedBy::Uevent));
+        // A real cable: the charger online, or the battery charging.
+        std::fs::write(ac.join("online"), "1\n").unwrap();
+        assert_eq!(plugged(b, c, &Cable::default(), later), (true, PluggedBy::ChargerOnline));
+        std::fs::write(ac.join("online"), "0\n").unwrap();
+        std::fs::write(root.join("bd71827_bat/status"), "Charging\n").unwrap();
+        assert_eq!(plugged(b, c, &Cable::default(), later), (true, PluggedBy::BatteryStatus));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

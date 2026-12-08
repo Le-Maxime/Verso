@@ -21,11 +21,13 @@
 //! Touches and page buttons are dropped while asleep.
 //!
 //! Battery and cable (`kobo_power.rs`): the battery's sysfs files, read
-//! when the app asks and polled every minute while awake, and the kernel's
-//! uevents for the cable on a netlink socket in the same poll. A computer
+//! when the app asks and polled every minute while awake, the charger's
+//! `online` for the MediaTek rule, and the kernel's uevents for the cable
+//! on a netlink socket in the same poll. A computer
 //! gives `Event::Usb`, power alone `Event::PowerChanged`, and the battery
 //! is read again 2 s after either (its status lags, unchecked how much). A
-//! cable event while asleep also goes to the MediaTek rule.
+//! cable event while asleep also rechecks the MediaTek rule early; the
+//! rule itself reads sysfs first (`kobo_power::plugged`).
 //!
 //! The light (`kobo_light.rs`, `light.rs`) starts at Nickel's level until
 //! main sets the one Verso kept in its settings. It ramps off when a sleep
@@ -54,7 +56,7 @@ use super::eink::event_loop::{
 };
 use super::eink::input::{self, KeySource, SystemKey, TouchInput};
 use super::kobo_light;
-use super::kobo_power::{self, BatteryFiles};
+use super::kobo_power::{self, BatteryFiles, ChargerFiles};
 use super::kobo_sleep::{Action, Sleeper, Timeouts};
 use super::remote::Gate;
 use super::touch::Mapping;
@@ -111,6 +113,7 @@ pub struct Kobo {
     /// rechecks log only a change.
     plugged_logged: bool,
     battery: Option<BatteryFiles>,
+    charger: Option<ChargerFiles>,
     cable: kobo_power::Cable,
     /// `None` when the socket couldn't be opened or failed: no cable events.
     uevents: Option<uevent::Uevents>,
@@ -239,6 +242,11 @@ impl Kobo {
             Some(files) => log::info!("power: {}", files.describe()),
             None => log::warn!("power: no battery folder in {POWER_SUPPLY}"),
         }
+        let charger = ChargerFiles::find(std::path::Path::new(POWER_SUPPLY));
+        log::info!(
+            "charger: {}",
+            charger.as_ref().map_or_else(|| "no Mains or USB supply".to_owned(), ChargerFiles::describe)
+        );
         let uevents = uevent::Uevents::open().inspect_err(|e| log::warn!("uevent socket: {e}; no cable events")).ok();
         Ok(Self {
             info,
@@ -262,6 +270,7 @@ impl Kobo {
             slept_at: None,
             plugged_logged: false,
             battery,
+            charger,
             cable: kobo_power::Cable::default(),
             uevents,
             battery_due: Instant::now() + BATTERY_POLL,
@@ -432,20 +441,22 @@ impl Kobo {
         Ok(())
     }
 
-    fn plugged(&self) -> bool {
-        kobo_power::plugged(self.battery.as_ref(), &self.cable)
+    fn charger_desc(&self) -> String {
+        self.charger.as_ref().map_or_else(|| "no charger".to_owned(), ChargerFiles::describe)
     }
 
-    /// [`Self::plugged`] for the sleep machine. On MediaTek, while asleep,
-    /// it logs a change and what decided it.
+    /// Whether a cable is in, for the sleep machine (`kobo_power::plugged`).
+    /// On MediaTek, while asleep, it logs a change and what decided it.
     fn read_plugged(&mut self) -> bool {
-        let plugged = self.plugged();
+        let (plugged, by) =
+            kobo_power::plugged(self.battery.as_ref(), self.charger.as_ref(), &self.cable, Instant::now());
         if self.mtk && !self.sleeper.awake() && plugged != self.plugged_logged {
             let cable = if self.cable.plugged() { "in" } else { "out" };
+            let details = format!("by {by}; {}, {}, cable event: {cable}", self.battery_desc(), self.charger_desc());
             if plugged {
-                log::info!("plugged in ({}, cable event: {cable}): not suspending on MediaTek", self.battery_desc());
+                log::info!("plugged in ({details}): not suspending on MediaTek");
             } else {
-                log::info!("unplugged ({}): suspending", self.battery_desc());
+                log::info!("unplugged ({details}): suspending");
             }
             self.plugged_logged = plugged;
         }
@@ -473,7 +484,7 @@ impl Kobo {
         for event in &events {
             let battery = self.battery.as_ref().map_or_else(|| "no battery".to_owned(), BatteryFiles::describe);
             log::info!("power: {event:?}, {battery}");
-            let event = match self.cable.note(*event) {
+            let event = match self.cable.note(*event, now) {
                 Some(connected) => Event::Usb(connected),
                 None => Event::PowerChanged,
             };
@@ -587,8 +598,9 @@ impl Platform for Kobo {
             format!("keys, gyro, power and cover: {}", if keys.is_empty() { "none".into() } else { keys.join("; ") }),
             format!("sleep: {:?}", self.sleeper.timeouts()),
             format!(
-                "power: {}, cable events: {}",
+                "power: {}, {}, cable events: {}",
                 self.battery.as_ref().map_or_else(|| "no battery folder".to_owned(), BatteryFiles::describe),
+                self.charger_desc(),
                 if self.uevents.is_some() { "uevent socket" } else { "none" },
             ),
         ]
