@@ -35,6 +35,10 @@ struct VersoCreDoc {
     LVDocView *view;
     lString8 css;
     std::vector<LVTocItem *> toc;
+    // Contents entries whose pages verso_cre_toc_resolve still works out,
+    // the root last (its page count marks the pages valid), and the next one.
+    std::vector<LVTocItem *> toc_pending;
+    size_t toc_next = 0;
     // Text offsets: (text node data index, characters before it), sorted by
     // index for binary search (see collect_offsets).
     std::vector<std::pair<int, uint32_t>> offsets;
@@ -2094,6 +2098,7 @@ static void apply_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
 // DOM text, which no layout changes.
 static void forget_layout(VersoCreDoc *doc) {
     doc->toc.clear();
+    doc->toc_pending.clear();
     doc->search_hits.clear(); doc->search_status = 1;
 }
 int verso_cre_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
@@ -2203,6 +2208,33 @@ int verso_cre_toc_count(VersoCreDoc *doc) {
     GUARD(-1, {
         doc->toc.clear(); collect_toc(doc->view->getToc(), doc->toc);
         return (int)doc->toc.size();
+    })
+}
+int verso_cre_toc_resolve(VersoCreDoc *doc, int restart, int count) {
+    GUARD(-1, {
+        ldomDocument *dom = doc->view->getDocument();
+        if (!dom) return 1;
+        LVTocItem *root = dom->getToc();
+        if (restart) doc->toc_pending.clear();
+        // getToc()'s own test: loaded from the cache with pages for this
+        // layout, or worked out since.
+        if (dom->isTocFromCacheValid() && root->hasValidPageNumbers(doc->view->getVisiblePageNumberCount())) {
+            doc->toc_pending.clear();
+            return 1;
+        }
+        if (doc->toc_pending.empty()) {
+            collect_toc(root, doc->toc_pending);
+            doc->toc_pending.push_back(root);
+            doc->toc_next = 0;
+        }
+        size_t end = std::min(doc->toc_pending.size(), doc->toc_next + (size_t)std::max(count, 1));
+        for (; doc->toc_next < end; ++doc->toc_next) doc->view->updatePageNumber(doc->toc_pending[doc->toc_next]);
+        if (doc->toc_next < doc->toc_pending.size()) return 0;
+        doc->toc_pending.clear();
+        // As getToc() does: the cache saves the pages, and they count as valid.
+        dom->setCacheFileStale(true);
+        dom->setTocFromCacheValid();
+        return 1;
     })
 }
 int verso_cre_toc_entry(VersoCreDoc *doc, int index, int field, char *buf, int len) {

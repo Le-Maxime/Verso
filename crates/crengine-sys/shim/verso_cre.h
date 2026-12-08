@@ -279,6 +279,11 @@ int verso_cre_gamma(int gamma_index);
  * verso_cre_toc_entry reads entry index's fields. An entry whose target the
  * book lacks has an empty position and page 0. */
 int verso_cre_toc_count(VersoCreDoc *doc);
+/* Works out the contents' pages for the current layout, up to `count`
+ * entries per call (`restart` after a layout starts over). Returns 1 when
+ * every entry has its page, so verso_cre_toc_count doesn't work them out
+ * again, 0 when entries are left, -1 on error. */
+int verso_cre_toc_resolve(VersoCreDoc *doc, int restart, int count);
 enum {
     VERSO_CRE_TOC_NAME = 0,
     VERSO_CRE_TOC_POSITION = 1,

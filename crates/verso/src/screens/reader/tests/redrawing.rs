@@ -188,6 +188,7 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
     };
     r.receive(
         Reply::Opened {
+            contents_pending: false,
             generation: 1,
             metadata: Metadata::default(),
             toc: Vec::new(),

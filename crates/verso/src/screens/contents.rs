@@ -43,6 +43,9 @@ pub struct Contents {
     position: String,
     /// True while the book hasn't finished opening (`pages == 0`).
     loading: bool,
+    /// True while the book thread still works out the contents' pages (a
+    /// huge book, just opened or laid out again).
+    pending: bool,
     /// Bumped by each fold or unfold, so the reader sees a visual change.
     folds: usize,
 }
@@ -105,6 +108,7 @@ impl Contents {
             current: current_entry,
             position,
             loading: pages == 0,
+            pending: false,
             folds: 0,
         };
         contents.rebuild();
@@ -112,6 +116,12 @@ impl Contents {
         contents.list.page = contents.list.paging().clamp(marked.unwrap_or(0) / per);
         contents.pager.set(contents.list.page, contents.list.paging().pages());
         contents
+    }
+
+    /// Shows "Loading contents…" while the table is empty and its pages are
+    /// still being worked out.
+    pub fn set_pending(&mut self, pending: bool) {
+        self.pending = pending;
     }
 
     /// Rebuilds the entry labels and position label for updated page-number
@@ -206,12 +216,16 @@ impl Contents {
         cx.line(&self.position, t.small.gray(INK2), Rect::new(pad, bar.y, bar.x - pad, bar.h), HAlign::Left);
         if self.entries.is_empty() {
             cx.line(
-                if self.loading { "Loading contents…" } else { "This book has no table of contents" },
+                if self.loading || self.pending { "Loading contents…" } else { "This book has no table of contents" },
                 t.body,
                 Rect::new(t.margin, t.top_bar, cx.canvas.width() as i32 - 2 * t.margin, t.row),
                 HAlign::Left,
             );
         }
+    }
+    #[cfg(test)]
+    pub fn shows_loading(&self) -> bool {
+        self.entries.is_empty() && (self.loading || self.pending)
     }
     #[allow(clippy::type_complexity)]
     pub fn visual_state(&self) -> (bool, (usize, usize, bool, bool, bool), (usize, Option<usize>, bool), usize) {

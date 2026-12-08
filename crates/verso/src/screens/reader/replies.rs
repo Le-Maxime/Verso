@@ -118,9 +118,18 @@ impl Reader {
                     cx.redraw();
                 }
             }
-            Reply::Opened { generation, metadata, toc, page_map, pages, current, part, lost, pdf }
-                if generation == self.cache.generation =>
-            {
+            Reply::Opened {
+                generation,
+                metadata,
+                toc,
+                page_map,
+                pages,
+                current,
+                part,
+                lost,
+                pdf,
+                contents_pending,
+            } if generation == self.cache.generation => {
                 self.metadata = metadata;
                 // Untitled books (common for PDFs) show their file name, as
                 // in the library, rather than the bars' "Book".
@@ -130,6 +139,7 @@ impl Reader {
                     self.metadata.title = file_title(path);
                 }
                 self.toc = toc;
+                self.contents_pending = contents_pending;
                 self.bars.ticks = None;
                 self.page_map = page_map;
                 self.pages = pages.max(1);
@@ -160,6 +170,17 @@ impl Reader {
                 } else if matches!(self.overlay, Overlay::Menu(_)) {
                     cx.redraw();
                 }
+            }
+            Reply::Contents { generation, toc } if generation == self.cache.generation => {
+                // The bars' chapter items and marks, the Contents list and
+                // chapter names now have it; the redraw shows what changed.
+                self.toc = toc;
+                self.contents_pending = false;
+                self.bars.ticks = None;
+                if matches!(self.overlay, Overlay::Contents(_)) {
+                    self.open_contents(cx.theme);
+                }
+                cx.redraw();
             }
             Reply::TextMap { generation, map } if generation == self.bars.opened => {
                 self.bars.text = Some(map);

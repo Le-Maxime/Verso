@@ -248,6 +248,7 @@ unsafe extern "C" {
     pub fn verso_cre_partial_finish(doc: *mut VersoCreDoc, t: *const VersoCreTypography) -> c_int;
     pub fn verso_cre_gamma(gamma_index: c_int) -> c_int;
     pub fn verso_cre_toc_count(doc: *mut VersoCreDoc) -> c_int;
+    pub fn verso_cre_toc_resolve(doc: *mut VersoCreDoc, restart: c_int, count: c_int) -> c_int;
     pub fn verso_cre_toc_entry(
         doc: *mut VersoCreDoc,
         index: c_int,

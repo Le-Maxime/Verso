@@ -384,6 +384,7 @@ fn repagination_keeps_the_latest_stable_destination_and_disables_old_page_number
         assert!(r.jump_position(None, Position("passage".into()), cx));
         r.receive(
             Reply::Opened {
+                contents_pending: false,
                 generation: 2,
                 metadata: Metadata::default(),
                 toc: vec![],
@@ -460,6 +461,7 @@ fn in_flight_jump_survives_repagination() {
         assert!(matches!(commands.try_recv(), Ok(Command::Layout { generation: 2, .. })));
         r.receive(
             Reply::Opened {
+                contents_pending: false,
                 generation: 2,
                 metadata: Metadata::default(),
                 toc: vec![],
@@ -507,21 +509,24 @@ fn contents_opened_before_repagination_uses_positions_after_it_finishes() {
 }
 
 #[test]
-fn contents_opened_while_book_is_opening_populates_when_opened_arrives() {
+fn contents_opened_while_book_is_opening_populates_when_contents_arrive() {
     let (mut r, commands) = test_reader("early-contents");
     let theme = Theme::for_dpi(150);
     // Initial open hasn't finished yet: pages is 0 and toc is empty.
     assert_eq!(r.pages, 0);
     r.bars.pages_stale = true;
     r.open_contents(&theme);
+    let Overlay::Contents(contents) = &r.overlay else { panic!("Contents closed") };
+    assert!(contents.shows_loading());
     let toc = vec![TocEntry { title: "Chapter 1".into(), level: 1, page: 2, position: Position("ch1".into()) }];
     let p = crate::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
     test_cx(&theme, |cx| {
         r.receive(
             Reply::Opened {
+                contents_pending: true,
                 generation: r.cache.generation,
                 metadata: Metadata::default(),
-                toc,
+                toc: Vec::new(),
                 page_map: Default::default(),
                 pages: 10,
                 current: 0,
@@ -531,6 +536,11 @@ fn contents_opened_while_book_is_opening_populates_when_opened_arrives() {
             },
             cx,
         );
+        // A huge book: the contents' pages follow the first page.
+        let Overlay::Contents(contents) = &r.overlay else { panic!("Contents closed") };
+        assert!(contents.shows_loading(), "pages known, contents still loading");
+        r.receive(Reply::Contents { generation: r.cache.generation, toc }, cx);
+        assert!(!r.contents_pending);
         // Pages are still stale until the first page of the new layout arrives.
         let Overlay::Contents(contents) = &r.overlay else { panic!("Contents closed") };
         assert_eq!(contents.position(), "");

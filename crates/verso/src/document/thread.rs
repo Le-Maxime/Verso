@@ -9,7 +9,11 @@
 //! reloads crengine's cache index if a run started laying out a book. An open
 //! or relayout sends `Reply::Opened` and the first page. `Opened` carries the
 //! publisher's page map, empty when the book has none: Verso never builds a
-//! synthetic one (on a huge book it takes minutes on the Kindle). Search and
+//! synthetic one (on a huge book it takes minutes on the Kindle). Contents
+//! whose pages take longer than `CONTENTS_BEFORE_PAGE` to work out (a huge
+//! book's take seconds on the Kindle) are left out of `Opened`
+//! (`contents_pending`) and follow the first page in slices as
+//! `Reply::Contents`, then the open's text map. Search and
 //! annotation resolution run in bounded slices so user turns stay responsive. Checked annotations survive a
 //! relayout (crengine keeps them as DOM positions): pages keep painting them,
 //! and resolving the same records again only finds their new pages.
@@ -64,6 +68,10 @@ use std::time::{Duration, Instant};
 
 /// Engine time per search step before the queue is checked again.
 const SEARCH_SLICE: Duration = Duration::from_millis(60);
+/// How long the contents' pages may hold the first page of an open or
+/// relayout; the rest are worked out after it, in `CONTENTS_SLICE`s.
+const CONTENTS_BEFORE_PAGE: Duration = Duration::from_millis(200);
+const CONTENTS_SLICE: Duration = Duration::from_millis(30);
 /// About how many characters of a page's opening words a page bookmark keeps.
 pub const OPENING_CHARS: usize = 80;
 /// Hitless progress replies are sent at most this often.
@@ -71,6 +79,13 @@ const SEARCH_PROGRESS: Duration = Duration::from_millis(300);
 /// In `Command::Page`, the last part of the page, whatever its part count.
 pub const LAST_PART: usize = usize::MAX;
 
+/// Contents whose pages are still being worked out after the first page.
+struct ContentsTask {
+    started: Instant,
+    generation: u64,
+    /// The open's text map waits for the contents' positions.
+    text_map: bool,
+}
 struct Resolution {
     started: Instant,
     generation: u64,
@@ -245,6 +260,15 @@ pub enum Reply {
         lost: bool,
         /// A PDF's view, with its crop computed if it had none; None for books.
         pdf: Option<PdfView>,
+        /// `toc` is empty because its pages take long (a huge book):
+        /// `Reply::Contents` brings them after the first page.
+        contents_pending: bool,
+    },
+    /// The contents an `Opened` with `contents_pending` left out, once their
+    /// pages are worked out (empty if that failed).
+    Contents {
+        generation: u64,
+        toc: Vec<TocEntry>,
     },
     /// Sent once per open, after the first page: the book's text length and
     /// the text offsets of chapter starts, by position.
@@ -357,6 +381,8 @@ impl Worker {
                     checked_fingerprint: String::new(),
                     search: None,
                     contents: Vec::new(),
+                    contents_task: None,
+                    text_map_owed: false,
                 }
                 .run();
             })
@@ -489,6 +515,9 @@ struct EngineLoop {
     /// The open book's contents: a PDF's page numbers don't change with its
     /// view, so its relayouts reuse them.
     contents: Vec<TocEntry>,
+    contents_task: Option<ContentsTask>,
+    /// A layout overtook the open's contents task: its text map is still owed.
+    text_map_owed: bool,
 }
 impl EngineLoop {
     fn run(mut self) {
@@ -517,7 +546,10 @@ impl EngineLoop {
             ) {
                 self.search = None;
                 self.resolution = None;
+                let task = self.contents_task.take();
+                self.text_map_owed |= task.is_some_and(|t| t.text_map);
                 if !matches!(command, Command::Layout { .. }) {
+                    self.text_map_owed = false;
                     // The book closes: its partial layout was never saved,
                     // and a PDF relayout must not reuse its contents.
                     self.partial = None;
@@ -544,19 +576,45 @@ impl EngineLoop {
             if let Some(command) = self.pending.pop_front() {
                 return Some(command);
             }
-            if self.search.is_none() && self.resolution.is_none() {
+            if self.search.is_none() && self.resolution.is_none() && self.contents_task.is_none() {
                 return self.commands.recv().ok();
             }
             match self.commands.try_recv() {
                 Ok(command) => return Some(command),
                 Err(mpsc::TryRecvError::Disconnected) => return None,
                 Err(mpsc::TryRecvError::Empty) => {
-                    if !self.step_resolution() {
+                    if !self.step_resolution() && !self.step_contents() {
                         self.step_search();
                     }
                 }
             }
         }
+    }
+    /// Works out contents pages for `CONTENTS_SLICE`; replies with them
+    /// (then the open's text map) once all are known. False when there are
+    /// none to work out.
+    fn step_contents(&mut self) -> bool {
+        let (Some(task), Some(d)) = (&self.contents_task, self.doc.as_mut()) else { return false };
+        let generation = task.generation;
+        let toc = match d.doc().resolve_toc(false, CONTENTS_SLICE).and_then(|done| match done {
+            true => d.doc().toc().map(Some),
+            false => Ok(None),
+        }) {
+            Ok(None) => return true,
+            Ok(Some(toc)) => toc,
+            Err(e) => {
+                log::warn!("contents: {e:#}");
+                Vec::new()
+            }
+        };
+        let task = self.contents_task.take().expect("stepped above");
+        log::info!("contents after the first page: {:?} ({} entries)", task.started.elapsed(), toc.len());
+        self.contents = toc.clone();
+        self.out.send(Reply::Contents { generation, toc });
+        if task.text_map {
+            send_text_map(d, &self.out, generation, &self.contents);
+        }
+        true
     }
     /// Checks annotations for about 12 ms; replies once all are checked.
     /// False when there is no check to step in a crengine book.
@@ -1048,17 +1106,36 @@ impl EngineLoop {
         let metadata = d.doc().metadata();
         log::info!("book language {:?}", metadata.language);
         let started = Instant::now();
+        let text_map = opened || std::mem::take(&mut self.text_map_owed);
+        let mut contents_pending = false;
         if opened || matches!(d, Book::Cre(_)) {
-            self.contents = d.doc().toc()?;
+            // A huge book's contents pages take seconds on the Kindle: past
+            // a short wait they follow the first page (`step_contents`).
+            if d.doc().resolve_toc(true, CONTENTS_BEFORE_PAGE)? {
+                self.contents = d.doc().toc()?;
+            } else {
+                self.contents.clear();
+                contents_pending = true;
+            }
         }
         let toc = self.contents.clone();
         let toc_took = started.elapsed();
-        log::info!("toc() {toc_took:?} ({} entries)", toc.len());
+        log::info!("toc() {toc_took:?} ({} entries, pending {contents_pending})", toc.len());
         let started = Instant::now();
         let page_map = d.doc().page_map();
         log::info!("page_map() {:?} ({} entries)", started.elapsed(), page_map.entries.len());
-        let chapters: Vec<_> = toc.iter().map(|e| e.position.clone()).collect();
-        self.out.send(Reply::Opened { generation, metadata, toc, page_map, pages, current, part, lost, pdf });
+        self.out.send(Reply::Opened {
+            generation,
+            metadata,
+            toc,
+            page_map,
+            pages,
+            current,
+            part,
+            lost,
+            pdf,
+            contents_pending,
+        });
         let dark = self.dark.load(Ordering::Acquire);
         let at = Some((current, part));
         let page = render(
@@ -1073,18 +1150,24 @@ impl EngineLoop {
             dark,
         )?;
         self.out.send(Reply::Page(page));
-        // Text offsets don't depend on the layout: once per open, after the
-        // first page is on its way.
-        if opened {
-            let started = Instant::now();
-            if let Some((offsets, length)) = d.doc().text_offsets(&chapters) {
-                let starts = chapters.into_iter().zip(offsets).filter_map(|(p, o)| Some((p.0, o?))).collect();
-                log::info!("chapter offsets in {:?}", started.elapsed());
-                let map = Arc::new(crate::reader::TextMap { length, starts });
-                self.out.send(Reply::TextMap { generation, map });
-            }
+        if contents_pending {
+            self.contents_task = Some(ContentsTask { started, generation, text_map });
+        } else if text_map {
+            send_text_map(d, &self.out, generation, &self.contents);
         }
         Ok(())
+    }
+}
+/// Text offsets don't depend on the layout: sent once per open, after the
+/// first page is on its way and the contents are known.
+fn send_text_map(d: &mut Book, out: &Replies, generation: u64, contents: &[TocEntry]) {
+    let started = Instant::now();
+    let chapters: Vec<_> = contents.iter().map(|e| e.position.clone()).collect();
+    if let Some((offsets, length)) = d.doc().text_offsets(&chapters) {
+        let starts = chapters.into_iter().zip(offsets).filter_map(|(p, o)| Some((p.0, o?))).collect();
+        log::info!("chapter offsets in {:?}", started.elapsed());
+        let map = Arc::new(crate::reader::TextMap { length, starts });
+        out.send(Reply::TextMap { generation, map });
     }
 }
 /// Picks what runs next, given the command taken off the queue (`pending`,

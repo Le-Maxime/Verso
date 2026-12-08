@@ -206,6 +206,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
     };
     r.receive(
         Reply::Opened {
+            contents_pending: false,
             generation: 1,
             metadata: Metadata::default(),
             toc: Vec::new(),
@@ -373,6 +374,7 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
     test_cx(&theme, |cx| {
         opened.receive(
             Reply::Opened {
+                contents_pending: false,
                 generation: 1,
                 metadata: Metadata::default(),
                 toc: Vec::new(),
@@ -663,6 +665,7 @@ fn an_untitled_book_is_named_by_its_file() {
     let (mut r, _) = test_reader("untitled");
     r.book_path = Some("/books/Field Notes.pdf".into());
     let opened = |title: &str| Reply::Opened {
+        contents_pending: false,
         generation: 1,
         metadata: Metadata { title: title.into(), ..Metadata::default() },
         toc: vec![],

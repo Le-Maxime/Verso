@@ -597,6 +597,11 @@ pub trait Document {
     /// text length. None when the book has no text.
     fn text_offsets(&mut self, positions: &[Position]) -> Option<(Vec<Option<u64>>, u64)>;
     fn toc(&mut self) -> Result<Vec<TocEntry>>;
+    /// Works out the contents' pages for about `budget` (`restart` after a
+    /// layout); true once `toc()` reads them without more work.
+    fn resolve_toc(&mut self, _restart: bool, _budget: std::time::Duration) -> Result<bool> {
+        Ok(true)
+    }
     /// The publisher's page map; empty when the book has none.
     fn page_map(&mut self) -> PageMap {
         PageMap::default()

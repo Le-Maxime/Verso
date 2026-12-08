@@ -480,6 +480,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     let mut opened_redraw = false;
     r.receive(
         Reply::Opened {
+            contents_pending: false,
             generation: r.cache.generation,
             metadata: Metadata::default(),
             toc: vec![],

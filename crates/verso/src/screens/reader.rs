@@ -76,6 +76,9 @@ pub struct Reader {
     pub fonts: Vec<FontFace>,
     metadata: Metadata,
     toc: Vec<TocEntry>,
+    /// `toc` is empty while the book thread works out its pages after the
+    /// first page (`Reply::Contents` brings it).
+    contents_pending: bool,
     /// The publisher's page numbers; empty when the book has none, and then
     /// book pages show as screen pages.
     page_map: PageMap,
@@ -395,6 +398,7 @@ impl Reader {
             fonts,
             metadata: Metadata::default(),
             toc: Vec::new(),
+            contents_pending: false,
             page_map: PageMap::default(),
             pages: 0,
             target: 0,

@@ -247,6 +247,7 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
         dark: false,
     };
     let opened = Reply::Opened {
+        contents_pending: false,
         generation: 1,
         metadata: Default::default(),
         toc: vec![],

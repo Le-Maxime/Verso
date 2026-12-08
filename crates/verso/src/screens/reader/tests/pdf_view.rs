@@ -49,6 +49,7 @@ fn pdf_turns_step_through_parts_then_pages_in_each_view_forward_and_back() {
             };
             if x == 0 {
                 let opened = Reply::Opened {
+                    contents_pending: false,
                     generation: 1,
                     metadata: Default::default(),
                     toc: vec![chapter.clone()],
@@ -89,6 +90,7 @@ fn a_pdf_view_change_is_saved_and_lays_out_again_at_the_same_page_with_full() {
     let width = PdfView { view: pdf::View::Width, ..PdfView::default() };
     r.saved_pdf_view(Some(width.clone()));
     let opened = |generation, part, view: &PdfView| Reply::Opened {
+        contents_pending: false,
         generation,
         metadata: Default::default(),
         toc: vec![],
@@ -161,6 +163,7 @@ fn a_pdf_contrast_change_draws_the_page_again_with_full_without_a_layout() {
         Arc::new(page)
     };
     let opened = |generation, view: &PdfView| Reply::Opened {
+        contents_pending: false,
         generation,
         metadata: Default::default(),
         toc: vec![],

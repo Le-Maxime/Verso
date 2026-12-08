@@ -27,6 +27,7 @@ fn opened_reader(name: &str, theme: &Theme, koreader: bool) -> (Reader, std::syn
     test_cx(theme, |cx| {
         r.receive(
             Reply::Opened {
+                contents_pending: false,
                 generation: 1,
                 metadata: Metadata::default(),
                 toc: vec![],
@@ -217,6 +218,7 @@ fn positions_without_a_card_are_recorded() {
     test_cx(&theme, |cx| {
         r.receive(
             Reply::Opened {
+                contents_pending: false,
                 generation: 1,
                 metadata: Metadata::default(),
                 toc: vec![],
@@ -238,6 +240,7 @@ fn positions_without_a_card_are_recorded() {
 fn an_imported_position_not_in_the_book_says_so() {
     let theme = Theme::for_dpi(150);
     let opened = |lost| Reply::Opened {
+        contents_pending: false,
         generation: 1,
         metadata: Metadata::default(),
         toc: vec![],

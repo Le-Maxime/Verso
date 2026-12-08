@@ -463,7 +463,10 @@ a remote may disconnect for a moment when Wi-Fi turns off.
   shows your current page. Entry numbers and your current page follow
   **Settings → Reading → Page numbers**. A table longer than two pages opens
   folded to the top level, except around the entry you're reading. Tap `▸` or
-  `▾` to open or fold a section, and tap a title to go there.
+  `▾` to open or fold a section, and tap a title to go there. In a very large
+  book, the contents can arrive a few seconds after the first page, when the
+  book opens or after you change the text. Until then, Contents shows
+  "Loading contents…" and the bars show no chapter.
 - **Search in book:** matches appear as they're found, each with its chapter,
   page (following **Page numbers**) and surrounding text. Tap a match to jump
   to it and step between results from the bar at the bottom. A search typed

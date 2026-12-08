@@ -10,7 +10,7 @@ impl Reader {
         PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() }
     }
     pub(super) fn open_contents(&mut self, theme: &Theme) {
-        self.overlay = Overlay::Contents(Box::new(Contents::new(
+        let mut contents = Contents::new(
             theme,
             self.screen,
             &self.toc,
@@ -18,7 +18,9 @@ impl Reader {
             self.target,
             self.pages,
             self.bars.pages_stale,
-        )));
+        );
+        contents.set_pending(self.contents_pending);
+        self.overlay = Overlay::Contents(Box::new(contents));
     }
     pub(super) fn menu(&mut self, cx: &EventCx) {
         self.overlay = Overlay::Menu(Box::new(ReaderMenu::new(

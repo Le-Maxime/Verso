@@ -782,6 +782,24 @@ impl Document for CreDocument {
         Some((offsets, length))
     }
 
+    fn resolve_toc(&mut self, restart: bool, budget: std::time::Duration) -> Result<bool> {
+        // Entries per call: on a huge book the Kindle took 2–6 ms each.
+        const STEP: c_int = 8;
+        let started = Instant::now();
+        let mut restart = restart;
+        loop {
+            let r = unsafe { sys::verso_cre_toc_resolve(self.raw, c_int::from(restart), STEP) };
+            anyhow::ensure!(r >= 0, "couldn't work out the contents' pages");
+            if r == 1 {
+                return Ok(true);
+            }
+            restart = false;
+            if started.elapsed() >= budget {
+                return Ok(false);
+            }
+        }
+    }
+
     fn toc(&mut self) -> Result<Vec<TocEntry>> {
         let n = unsafe { sys::verso_cre_toc_count(self.raw) };
         anyhow::ensure!(n >= 0, "couldn't read contents");
