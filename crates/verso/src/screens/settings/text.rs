@@ -156,7 +156,9 @@ impl Screen for TextScreen {
         self.top.draw(cx);
         let (note_rect, sample_rect) = self.preview_rects(t);
         cx.line("Applies to all books", t.small.gray(INK2), note_rect, HAlign::Left);
-        if !sample_rect.is_empty() {
+        // Held sideways the font list covers the sample.
+        let covered = self.font_list.as_ref().and_then(FontList::panel).is_some_and(|p| p.contains_rect(&sample_rect));
+        if !sample_rect.is_empty() && !covered {
             let size = self.typography.font_px(t.dpi) as f32;
             let family = self.preview_family(cx.text);
             let weight = if self.typography.weight >= 500 { Weight::SemiBold } else { Weight::Regular };

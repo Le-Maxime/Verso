@@ -51,10 +51,19 @@ pub(super) struct Placed {
     pub(super) note: Rect,
 }
 
+#[derive(Debug, PartialEq)]
 pub(super) struct PageLayout {
     pub(super) labels: Vec<(&'static str, Rect)>,
     /// Every row of every section, in order.
     pub(super) rows: Vec<Placed>,
+}
+
+impl Placed {
+    /// Moved by `(dx, dy)`; the parts the row doesn't have stay empty.
+    fn moved(self, dx: i32, dy: i32) -> Self {
+        let m = |r: Rect| if r == Rect::default() { r } else { Rect { x: r.x + dx, y: r.y + dy, ..r } };
+        Self { rect: m(self.rect), label: m(self.label), control: m(self.control), note: m(self.note) }
+    }
 }
 
 /// Places a page's `sections` in `area`: top to bottom, or in two columns
@@ -75,18 +84,36 @@ pub(super) fn page(
     }
     let w = (area.w - t.mm(COLUMN_GAP_MM)) / 2;
     let (left, right) = (Rect { w, ..area }, Rect { x: area.right() - w, w, ..area });
-    let heights: Vec<i32> = sections
+    // Each section is measured once, from the top of the left column, then
+    // moved into place: both columns are `w` wide, so only where it goes
+    // depends on the split.
+    let laid: Vec<(PageLayout, i32)> = sections
         .iter()
-        .map(|s| place_section(t, text, s, (left.x, 0, w), custom, &mut PageLayout { labels: vec![], rows: vec![] }))
+        .map(|s| {
+            let mut one = PageLayout { labels: vec![], rows: vec![] };
+            let h = place_section(t, text, s, (left.x, 0, w), custom, &mut one);
+            (one, h)
+        })
         .collect();
+    let heights: Vec<i32> = laid.iter().map(|&(_, h)| h).collect();
     let gap = t.mm(SECTION_GAP_MM);
     let run = |hs: &[i32]| hs.iter().sum::<i32>() + gap * (hs.len() as i32 - 1).max(0);
     // The fewest on the left that keeps the taller column lowest; a single
     // section stays on the left.
     let split =
         (1..sections.len()).min_by_key(|&k| run(&heights[..k]).max(run(&heights[k..]))).unwrap_or(sections.len());
-    place_sections(t, text, &sections[..split], left, custom, &mut out);
-    place_sections(t, text, &sections[split..], right, custom, &mut out);
+    let (mut column, mut y) = (left, left.y);
+    for (i, (section, h)) in laid.into_iter().enumerate() {
+        if i == split {
+            (column, y) = (right, right.y);
+        } else if i > 0 {
+            y += gap;
+        }
+        let dx = column.x - left.x;
+        out.labels.extend(section.labels.into_iter().map(|(label, r)| (label, Rect { x: r.x + dx, y: r.y + y, ..r })));
+        out.rows.extend(section.rows.into_iter().map(|p| p.moved(dx, y)));
+        y += h;
+    }
     out
 }
 
@@ -335,6 +362,44 @@ mod tests {
         assert!(beside.note.right() < beside.control.x && beside.control.right() == area.right());
         assert_eq!(across.control.w, area.w);
         assert_eq!(custom.control.h, t.mm(10.0));
+    }
+
+    /// Measuring each section once and moving it gives what placing each
+    /// column's sections in it does.
+    #[test]
+    fn landscape_moves_sections_measured_once() {
+        let (t, mut text) = (Theme::for_dpi(167), TextRenderer::new());
+        let long = "A note long enough to wrap over several lines in a column of a landscape page.";
+        let sections = [
+            Section::labelled(
+                "First",
+                vec![
+                    Row::choice("choice", "Choice", vec!["One", "Two"], Some(0)).note("Short.").variants([long]),
+                    Row::switch("switch", "A switch label long enough to wrap beside its toggle", true).note(long),
+                ],
+            ),
+            Section::new(vec![Row::button("beside", "Button", ButtonKind::Secondary).note(long)]),
+            Section::labelled("Third", vec![Row::link("a", "Link"), Row::link("b", "Link"), Row::text("n", long)]),
+            Section::new(vec![Row::button("across", "Button", ButtonKind::Secondary), Row::custom("c", "")]),
+        ];
+        let area = Rect::new(33, 118, 734, 449);
+        let layout = lay(&t, &mut text, &sections, area, true);
+        let w = (area.w - t.mm(COLUMN_GAP_MM)) / 2;
+        let (left, right) = (Rect { w, ..area }, Rect { x: area.right() - w, w, ..area });
+        let firsts: Vec<usize> = sections
+            .iter()
+            .scan(0, |n, s| {
+                *n += s.rows.len();
+                Some(*n - s.rows.len())
+            })
+            .collect();
+        let k = firsts.iter().filter(|&&first| layout.rows[first].rect.x == left.x).count();
+        assert!(k > 0 && k < sections.len(), "both columns used");
+        let mut placed = PageLayout { labels: vec![], rows: vec![] };
+        let mut custom = |_, _, _: &mut TextRenderer| t.mm(10.0);
+        place_sections(&t, &mut text, &sections[..k], left, &mut custom, &mut placed);
+        place_sections(&t, &mut text, &sections[k..], right, &mut custom, &mut placed);
+        assert_eq!(layout, placed);
     }
 
     #[test]

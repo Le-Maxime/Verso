@@ -219,6 +219,10 @@ impl Page for SyncServerPage {
         self.test.draw(cx);
     }
 
+    fn custom_pressed(&self) -> u32 {
+        u32::from(self.test.is_pressed())
+    }
+
     fn custom_gesture(&mut self, id: RowId, rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
         if id == "login" {
             self.show_login(rect, cx.theme);

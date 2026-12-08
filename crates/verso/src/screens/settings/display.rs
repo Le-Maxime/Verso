@@ -173,6 +173,10 @@ impl Page for DisplayPage {
     }
 
     /// An arrow locks the screen that way, ▲ too while auto-rotate is on.
+    fn custom_pressed(&self) -> u32 {
+        self.rotation.pressed().map_or(0, |edge| edge as u32 + 1)
+    }
+
     fn custom_gesture(&mut self, _id: RowId, _rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
         let store = &self.env.store;
         let auto = store.has_accelerometer() && store.settings().auto_rotate.is_on();

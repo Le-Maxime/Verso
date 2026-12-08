@@ -1,6 +1,7 @@
 //! Settings pages as data. A page is sections of rows, built from the stored
-//! settings and the page's own state on every draw, so a change made
-//! elsewhere (the Top Drawer, a failed save) shows without syncing code.
+//! settings and the page's own state after every save and every call into
+//! the page, so a change made elsewhere (the Top Drawer, a failed save)
+//! shows without syncing code.
 //! `SettingsPage` (screen.rs) lays the rows out, keeps their widgets by
 //! `RowId` and hands touches back to the page as row events.
 use std::time::Instant;
@@ -239,7 +240,9 @@ pub(super) enum RowEvent {
 
 /// A settings page: what it shows and what its rows do. A page owns its
 /// state and builds its rows without side effects, from the `Store` and
-/// that state only. The hooks with defaults are for the few pages that
+/// that state only. Rows are built again after a settings save or a call
+/// into the page, so state that changes another way (a worker's) must
+/// reach the page through `on_background`. The hooks with defaults are for the few pages that
 /// need them.
 pub(super) trait Page {
     fn id(&self) -> PageId;
@@ -260,6 +263,12 @@ pub(super) trait Page {
     /// A touch on the page goes to each custom row where it was last drawn.
     fn custom_gesture(&mut self, _id: RowId, _rect: Rect, _g: &Gesture, _cx: &mut EventCx) -> Action {
         Action::None
+    }
+
+    /// What the custom rows draw pressed, as any value that changes with
+    /// it: a touch that changes nothing on the page doesn't redraw it.
+    fn custom_pressed(&self) -> u32 {
+        0
     }
 
     /// A dialog over the page, drawn last and touched first, while open.

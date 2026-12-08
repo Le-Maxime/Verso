@@ -68,6 +68,34 @@ impl SettingsList {
         }
     }
 
+    /// What the back arrow, 🔍 and the rows show pressed.
+    fn pressed(&self) -> (bool, bool, Option<(usize, usize)>) {
+        let row = self
+            .columns
+            .iter()
+            .enumerate()
+            .find_map(|(c, list)| (0..list.rows.len()).find(|&k| list.is_pressed(k)).map(|k| (c, k)));
+        (self.top.is_pressed(), self.search.is_pressed(), row)
+    }
+
+    /// A touch to the top bar, 🔍 and the rows: the page it opens, or Back.
+    fn route(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
+        if self.top.on_gesture(g) {
+            return Action::Pop;
+        }
+        if self.search.on_gesture(g) {
+            return Action::Push(Box::new(SettingsSearch::new(cx.theme, cx.screen, self.env.clone(), "")));
+        }
+        let per = self.per_column();
+        for (c, list) in self.columns.iter_mut().enumerate() {
+            if let Some(ListEvent::Tapped(k)) = list.on_gesture(g) {
+                let id = PageId::CATEGORIES[c * per + k];
+                return Action::Push(id.open(cx.theme, cx.screen, &self.env));
+            }
+        }
+        Action::None
+    }
+
     fn per_column(&self) -> usize {
         ROWS.div_ceil(self.columns.len().max(1))
     }
@@ -140,22 +168,14 @@ impl Screen for SettingsList {
         }
     }
 
+    /// Redraws only for a press shown or lifted, or a page opening.
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
-        cx.redraw();
-        if self.top.on_gesture(&g) {
-            return Action::Pop;
+        let before = self.pressed();
+        let action = self.route(&g, cx);
+        if !matches!(action, Action::None) || self.pressed() != before {
+            cx.redraw();
         }
-        if self.search.on_gesture(&g) {
-            return Action::Push(Box::new(SettingsSearch::new(cx.theme, cx.screen, self.env.clone(), "")));
-        }
-        let per = self.per_column();
-        for (c, list) in self.columns.iter_mut().enumerate() {
-            if let Some(ListEvent::Tapped(k)) = list.on_gesture(&g) {
-                let id = PageId::CATEGORIES[c * per + k];
-                return Action::Push(id.open(cx.theme, cx.screen, &self.env));
-            }
-        }
-        Action::None
+        action
     }
 
     /// A summary or the update dot changed: a setting saved elsewhere, a

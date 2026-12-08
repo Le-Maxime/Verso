@@ -56,8 +56,10 @@ come from `platform::storage::paths()` and the device's name in text from
 `/mnt/us` or add `cfg(feature = "kindle")` above `platform/`.
 
 Settings pages are data (`screens/settings/`): sections of rows built from the
-stored settings on every draw, which search also indexes, so a new setting is
-one row rather than drawing and touch code.
+stored settings and the page's state, which search also indexes, so a new
+setting is one row rather than drawing and touch code. `SettingsPage` builds
+them again only after a save or a call into the page (a touch on a row, a
+key, a worker's news, a tick), not on every draw.
 
 ### Event loop (`crates/verso/src/main.rs`)
 

@@ -1,8 +1,10 @@
 //! `SettingsPage`: a settings page as a screen on the app stack. It draws
 //! the top bar (back, title, battery), builds and lays out the page's rows
-//! on every draw (`layout::page`), keeps their widgets by `RowId` so that
-//! pressed states survive the rebuild, and hands touches back to the page
-//! as row events. It turns with the screen when nothing would be lost
+//! (`layout::page`), keeps their widgets by `RowId` so that pressed states
+//! survive a rebuild, and hands touches back to the page as row events.
+//! The rows are built and laid out again only when something they show may
+//! have changed (`Laid`), and a touch redraws only when it changed
+//! something: a press, the page or the search mark. It turns with the screen when nothing would be lost
 //! (no overlay, nothing pending), and notes its page for the rebuild.
 //! Opened from a search result, it marks the row found with a bar in the
 //! margin until the next touch.
@@ -38,6 +40,32 @@ pub(super) struct SettingsPage<P: Page> {
     /// The row a search result opened the page at, marked until the next
     /// touch.
     pub(super) mark: Option<RowId>,
+    /// The rows as last built and laid out.
+    laid: Option<Laid>,
+    /// Something reached the page (a touch, a key, a worker's news) since
+    /// `laid` was built, so its own state may have changed.
+    stale: bool,
+}
+
+/// A page's rows and their layout, kept between draws so that a press,
+/// which only inverts a control, doesn't build the rows and measure every
+/// note again. Built again when the page is `stale` or `key` changed.
+/// Turning the screen builds a new `SettingsPage` (`relayout_state`).
+struct Laid {
+    key: LaidKey,
+    sections: Vec<Section>,
+    layout: PageLayout,
+}
+
+/// What a layout depends on besides the page's own state.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LaidKey {
+    /// `Store::settings_saves`: the rows show the stored settings.
+    saves: u64,
+    /// `TextRenderer::ui_font_changes`: the interface font measures the text.
+    font: u32,
+    /// The theme, which `Theme::for_dpi` makes from the dpi alone.
+    dpi: u32,
 }
 
 enum Widget {
@@ -62,6 +90,8 @@ impl<P: Page> SettingsPage<P> {
             widgets: HashMap::new(),
             placed: Vec::new(),
             mark: None,
+            laid: None,
+            stale: true,
         }
     }
 
@@ -72,6 +102,52 @@ impl<P: Page> SettingsPage<P> {
         let mut custom = |id, w, text: &mut TextRenderer| page.custom_height(id, w, t, text);
         let layout = layout::page(t, text, &sections, self.content, self.two_columns, &mut custom);
         (sections, layout)
+    }
+
+    /// What shows pressed: the back arrow, a row's button or link, and the
+    /// custom rows' controls (`Page::custom_pressed`).
+    fn pressed(&self) -> (bool, Option<RowId>, u32) {
+        let row = self.placed.iter().map(|(id, _)| *id).find(|id| self.widgets.get(id).is_some_and(Widget::pressed));
+        (self.top.is_pressed(), row, self.page.custom_pressed())
+    }
+
+    /// Hands a touch to the top bar and the rows: what it asks for, and
+    /// whether it reached the page (a row event, or a custom row's action).
+    fn route(&mut self, g: &Gesture, cx: &mut EventCx) -> (Action, bool) {
+        if self.top.on_gesture(g) {
+            return (Action::Pop, false);
+        }
+        for i in 0..self.placed.len() {
+            let (id, placed) = self.placed[i];
+            let event = match self.widgets.get_mut(id) {
+                Some(Widget::Choice(s)) => s.on_gesture(g).map(RowEvent::Choose),
+                Some(Widget::Switch(toggle)) => toggle.on_gesture(g).map(RowEvent::Switch),
+                Some(Widget::Button(button)) => button.on_gesture(g).then_some(RowEvent::Tap),
+                Some(Widget::Link(link)) => {
+                    matches!(link.on_gesture(g), Some(ListEvent::Tapped(_))).then_some(RowEvent::Tap)
+                }
+                None if placed.control.h == 0 => None,
+                None => match self.page.custom_gesture(id, placed.control, g, cx) {
+                    Action::None => None,
+                    action => return (action, true),
+                },
+            };
+            if let Some(event) = event {
+                return (self.page.on_row(id, event, cx), true);
+            }
+        }
+        (Action::None, false)
+    }
+}
+
+impl Widget {
+    /// Whether it draws a press now; choices and switches draw none.
+    fn pressed(&self) -> bool {
+        match self {
+            Widget::Button(button) => button.is_pressed(),
+            Widget::Link(link) => link.is_pressed(0),
+            Widget::Choice(_) | Widget::Switch(_) => false,
+        }
     }
 }
 
@@ -156,6 +232,7 @@ impl<P: Page> Screen for SettingsPage<P> {
 
     fn on_return(&mut self, cx: &mut EventCx) {
         self.page.on_return(cx);
+        self.stale = true;
         cx.redraw();
     }
 
@@ -179,13 +256,24 @@ impl<P: Page> Screen for SettingsPage<P> {
         self.top.title = if fits { id.title() } else { id.short_title() }.into();
         self.top.draw(cx);
         self.settings_seen = self.store.settings_saves();
-        let (sections, layout) = self.layout(t, cx.text);
-        for (label, rect) in &layout.labels {
+        let key = LaidKey { saves: self.settings_seen, font: cx.text.ui_font_changes(), dpi: t.dpi.to_bits() };
+        if self.stale || self.laid.as_ref().is_none_or(|laid| laid.key != key) {
+            let (sections, layout) = self.layout(t, cx.text);
+            self.placed.clear();
+            for (row, placed) in sections.iter().flat_map(|s| &s.rows).zip(&layout.rows) {
+                self.placed.push((row.id, *placed));
+                if let Some(widget) = update(self.widgets.remove(row.id), row, placed, t) {
+                    self.widgets.insert(row.id, widget);
+                }
+            }
+            self.laid = Some(Laid { key, sections, layout });
+            self.stale = false;
+        }
+        let Some(laid) = &self.laid else { unreachable!("laid out above") };
+        for (label, rect) in &laid.layout.labels {
             cx.section_label(label, *rect);
         }
-        self.placed.clear();
-        for (row, placed) in sections.iter().flat_map(|s| &s.rows).zip(&layout.rows) {
-            self.placed.push((row.id, *placed));
+        for (row, placed) in laid.sections.iter().flat_map(|s| &s.rows).zip(&laid.layout.rows) {
             match row.kind {
                 Kind::Choice { .. } => cx.section_label(&row.label, placed.label),
                 // On two lines when it needs them.
@@ -196,14 +284,12 @@ impl<P: Page> Screen for SettingsPage<P> {
                 Kind::Button { .. } | Kind::Link { .. } | Kind::Note => {}
                 Kind::Custom => self.page.draw_custom(row.id, placed.control, cx),
             }
-            if let Some(widget) = update(self.widgets.remove(row.id), row, placed, t) {
-                match &widget {
-                    Widget::Choice(s) => s.draw(cx),
-                    Widget::Switch(toggle) => toggle.draw(cx),
-                    Widget::Button(button) => button.draw(cx),
-                    Widget::Link(link) => link.draw(cx),
-                }
-                self.widgets.insert(row.id, widget);
+            match self.widgets.get(row.id) {
+                Some(Widget::Choice(s)) => s.draw(cx),
+                Some(Widget::Switch(toggle)) => toggle.draw(cx),
+                Some(Widget::Button(button)) => button.draw(cx),
+                Some(Widget::Link(link)) => link.draw(cx),
+                None => {}
             }
             if let Some(note) = &row.note {
                 cx.paragraph(note, t.small.gray(INK2), placed.note, HAlign::Left);
@@ -221,48 +307,46 @@ impl<P: Page> Screen for SettingsPage<P> {
     fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
         if self.page.has_overlay() {
             self.page.overlay_key(key, cx);
+            self.stale = true;
         }
         Action::None
     }
 
+    /// Redraws only for a change: a press shown or lifted, the page's state
+    /// or settings, or the search mark going. An overlay draws its own
+    /// presses and keys without saying, so its touches always redraw.
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
-        cx.redraw();
-        self.mark = None;
+        let marked = self.mark.take().is_some();
         if self.page.has_overlay() {
+            self.stale = true;
+            cx.redraw();
             return self.page.overlay_gesture(&g, cx);
         }
-        if self.top.on_gesture(&g) {
-            return Action::Pop;
+        let before = self.pressed();
+        let (action, reached) = self.route(&g, cx);
+        let after = self.pressed();
+        // A custom row's press may start work its rows show (Sync now).
+        let page_changed = reached
+            || after.2 != before.2
+            || self.page.has_overlay()
+            || self.store.settings_saves() != self.settings_seen;
+        self.stale |= page_changed;
+        if page_changed || marked || after != before || !matches!(action, Action::None) {
+            cx.redraw();
         }
-        for i in 0..self.placed.len() {
-            let (id, placed) = self.placed[i];
-            let event = match self.widgets.get_mut(id) {
-                Some(Widget::Choice(s)) => s.on_gesture(&g).map(RowEvent::Choose),
-                Some(Widget::Switch(toggle)) => toggle.on_gesture(&g).map(RowEvent::Switch),
-                Some(Widget::Button(button)) => button.on_gesture(&g).then_some(RowEvent::Tap),
-                Some(Widget::Link(link)) => {
-                    matches!(link.on_gesture(&g), Some(ListEvent::Tapped(_))).then_some(RowEvent::Tap)
-                }
-                None if placed.control.h == 0 => None,
-                None => match self.page.custom_gesture(id, placed.control, &g, cx) {
-                    Action::None => None,
-                    action => return action,
-                },
-            };
-            if let Some(event) = event {
-                return self.page.on_row(id, event, cx);
-            }
-        }
-        Action::None
+        action
     }
 
     fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
-        self.page.on_text_input(input, cx)
+        let used = self.page.on_text_input(input, cx);
+        self.stale |= used;
+        used
     }
 
     /// Settings saved elsewhere (the Top Drawer, Wi-Fi transfer) show at once.
     fn on_background(&mut self, cx: &mut EventCx) {
         self.page.on_background(cx);
+        self.stale = true;
         if self.store.settings_saves() != self.settings_seen {
             cx.redraw();
         }
@@ -273,10 +357,12 @@ impl<P: Page> Screen for SettingsPage<P> {
     }
 
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        self.stale = true;
         self.page.on_tick(cx)
     }
 
     fn on_sleep(&mut self) {
+        self.stale = true;
         self.page.on_sleep();
     }
 
@@ -285,6 +371,7 @@ impl<P: Page> Screen for SettingsPage<P> {
     }
 
     fn run_pending_work(&mut self, cx: &mut EventCx) -> Action {
+        self.stale = true;
         self.page.run_pending_work(cx)
     }
 
@@ -293,6 +380,7 @@ impl<P: Page> Screen for SettingsPage<P> {
     }
 
     fn exit_refused(&mut self) {
+        self.stale = true;
         self.page.exit_refused();
     }
 }
@@ -389,6 +477,87 @@ pub(super) mod tests {
         s.on_gesture(Gesture::Down(rect.center()), &mut cx);
         let action = s.on_gesture(Gesture::Tap(rect.center()), &mut cx);
         (action, toast.map(|t| t.text))
+    }
+
+    /// A touch: whether it asked for a redraw.
+    fn redraws(s: &mut dyn Screen, t: &Theme, screen: Rect, g: Gesture) -> bool {
+        let mut redraw = false;
+        with_cx(t, screen, &mut redraw, |cx| {
+            s.on_gesture(g, cx);
+        });
+        redraw
+    }
+
+    /// A press and its release redraw, and so does the search mark going;
+    /// touches that change nothing don't.
+    #[test]
+    fn only_touches_that_change_something_redraw() {
+        use super::super::{help::HelpPage, library::LibraryPage};
+        use crate::geom::Point;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+        let mut help = SettingsPage::new(&t, screen, store.clone(), HelpPage::new(env(&store)));
+        help.mark = Some("report");
+        let marked = draw(&mut help, &t, screen);
+        let blank = Point::new(screen.w / 2, screen.bottom() - t.mm(10.0));
+        assert!(redraws(&mut help, &t, screen, Gesture::Down(blank)), "the mark goes");
+        let plain = draw(&mut help, &t, screen);
+        assert_ne!(marked.gray_data(), plain.gray_data());
+        assert!(!redraws(&mut help, &t, screen, Gesture::Tap(blank)));
+
+        // A button: pressed, the press lost on moving, and nothing more.
+        let setup = help.control("setup").center();
+        assert!(redraws(&mut help, &t, screen, Gesture::Down(setup)));
+        assert_ne!(draw(&mut help, &t, screen).gray_data(), plain.gray_data(), "drawn pressed");
+        assert!(redraws(&mut help, &t, screen, Gesture::Move(setup)));
+        assert_eq!(draw(&mut help, &t, screen).gray_data(), plain.gray_data(), "drawn released");
+        assert!(!redraws(&mut help, &t, screen, Gesture::Move(setup)));
+        assert!(!redraws(&mut help, &t, screen, Gesture::Cancel(setup)));
+
+        // A link row: pressed, then lifted elsewhere.
+        let mut library = SettingsPage::new(&t, screen, store.clone(), LibraryPage::new(env(&store)));
+        let plain = draw(&mut library, &t, screen);
+        let folders = library.control("folders").center();
+        assert!(redraws(&mut library, &t, screen, Gesture::Down(folders)));
+        assert_ne!(draw(&mut library, &t, screen).gray_data(), plain.gray_data(), "drawn pressed");
+        assert!(redraws(&mut library, &t, screen, Gesture::Cancel(folders)));
+        assert_eq!(draw(&mut library, &t, screen).gray_data(), plain.gray_data(), "drawn released");
+    }
+
+    /// The rows kept between draws are built again for a save made
+    /// elsewhere, and a page rebuilt after a turn lays itself out anew.
+    #[test]
+    fn rows_are_built_again_after_a_save_and_a_turn() {
+        use super::super::advanced::AdvancedPage;
+        use super::super::{PageId, rebuild};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let (t, tall, wide) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696), Rect::new(0, 0, 1696, 1272));
+        let mut page = SettingsPage::new(&t, tall, store.clone(), AdvancedPage::new(store.clone()));
+        let confirm = |page: &SettingsPage<AdvancedPage>| match page.widgets.get("confirm_exit") {
+            Some(Widget::Switch(toggle)) => toggle.on,
+            _ => panic!("a switch"),
+        };
+        draw(&mut page, &t, tall);
+        assert!(!confirm(&page) && !page.placed.iter().any(|(id, _)| *id == "developer"));
+        store.update_settings(|s| (s.confirm_exit, s.developer) = (true, true)).unwrap();
+        draw(&mut page, &t, tall);
+        assert!(confirm(&page) && page.placed.iter().any(|(id, _)| *id == "developer"));
+
+        // Turned, the page comes back laid out sideways: a tap where the
+        // switch is now reaches it.
+        let mut state = RelayoutState::default();
+        page.relayout_state(&mut state);
+        assert_eq!(state.settings, [SettingsScreen::Page(PageId::Advanced)]);
+        let mut turned = rebuild(&state.settings, &t, wide, &env(&store)).pop().unwrap();
+        draw(turned.as_mut(), &t, wide);
+        let mut sideways = SettingsPage::new(&t, wide, store.clone(), AdvancedPage::new(store.clone()));
+        draw(&mut sideways, &t, wide);
+        let switch = sideways.control("confirm_exit");
+        assert_ne!(switch, page.control("confirm_exit"));
+        tap(turned.as_mut(), &t, wide, switch);
+        assert!(!store.settings().confirm_exit);
     }
 
     impl<P: Page> SettingsPage<P> {

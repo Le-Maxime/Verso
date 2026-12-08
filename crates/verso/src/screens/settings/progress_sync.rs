@@ -190,6 +190,10 @@ impl Page for ProgressSyncPage {
         self.sync_now.draw(cx);
     }
 
+    fn custom_pressed(&self) -> u32 {
+        u32::from(self.sync_now.is_pressed())
+    }
+
     fn custom_gesture(&mut self, _id: RowId, rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
         self.sync_now.place(rect, cx.theme);
         self.sync_now.enabled = self.can_sync();

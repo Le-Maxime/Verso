@@ -1,8 +1,8 @@
 //! Settings: a list of eight categories (`list`), each a page of its own,
 //! with deeper pages under some (Text, Page layout, Page numbers, Tap zones, Highlights,
 //! Progress sync, Interface, Dark mode, Sleep screen, Top Drawer, Interface font, Keyboard layouts,
-//! Translate, Library folders, Home, Progress bars, Text files). A page is data (`model`): sections of rows rebuilt from
-//! the stored settings on every draw, laid out (`layout`) and shown by
+//! Translate, Library folders, Home, Progress bars, Text files). A page is data (`model`): sections of rows built from
+//! the stored settings, laid out (`layout`) and shown by
 //! `SettingsPage` (`screen`). Every page is an ordinary screen on the app
 //! stack, so Back and links from elsewhere work like the rest of the app,
 //! and each page keeps only the state it shows. 🔍 on the list opens

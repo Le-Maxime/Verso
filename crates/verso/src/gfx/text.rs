@@ -11,7 +11,7 @@
 //! kept as the fallback for missing glyphs. Sans text is shaped at the nominal
 //! size times 0.727 over the font's cap height (clamped to 0.8-1.25), so
 //! capitals match Inter's and widgets keep their geometry. Changing the font
-//! clears the layout and glyph caches.
+//! clears the layout, sample and glyph caches.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -288,6 +288,23 @@ pub struct TextRenderer {
     layouts: HashMap<u64, Layout>,
     /// The generation before `layouts` (`CACHE_LIMIT`).
     older: HashMap<u64, Layout>,
+    /// The paragraphs `draw_sample` shaped last.
+    sample: Option<Sample>,
+    /// Times the interface font changed, for screens that keep measurements.
+    ui_font_changes: u32,
+}
+
+/// `draw_sample`'s paragraphs shaped, one buffer each, and what for: the
+/// Text settings preview draws the same sample on every press.
+struct Sample {
+    paragraphs: Vec<String>,
+    /// The style without its gray, which shaping doesn't use.
+    style: TextStyle,
+    line_height: f32,
+    indent: bool,
+    justify: bool,
+    width: i32,
+    buffers: Vec<Buffer>,
 }
 
 impl TextRenderer {
@@ -322,6 +339,8 @@ impl TextRenderer {
             glyphs: SwashCache::new(),
             layouts: HashMap::new(),
             older: HashMap::new(),
+            sample: None,
+            ui_font_changes: 0,
         }
     }
 
@@ -370,8 +389,16 @@ impl TextRenderer {
         self.fonts.db_mut().set_sans_serif_family(sans);
         self.layouts.clear();
         self.older.clear();
+        self.sample = None;
         self.glyphs.image_cache.clear();
+        self.ui_font_changes = self.ui_font_changes.wrapping_add(1);
         font.is_none() || self.families.ui.is_some()
+    }
+
+    /// Changes with each interface font `set_ui_font` switches to, so a
+    /// screen that keeps measured text knows to measure it again.
+    pub fn ui_font_changes(&self) -> u32 {
+        self.ui_font_changes
     }
 
     fn load_ui_font(&mut self, name: &str, file: &Path) -> Option<UiFace> {
@@ -607,28 +634,34 @@ impl TextRenderer {
             return;
         }
         let line_height = line_height.max(1.0);
-        let weight = self.families.weight(style.family, style.weight == Weight::SemiBold);
-        for &para in paragraphs {
-            self.ensure_scripts(para);
+        let shaped = Sample {
+            paragraphs: Vec::new(),
+            style: style.gray(0),
+            line_height,
+            indent,
+            justify,
+            width: rect.w,
+            buffers: Vec::new(),
+        };
+        let same = |s: &Sample| {
+            (s.style, s.line_height, s.indent, s.justify, s.width)
+                == (shaped.style, shaped.line_height, shaped.indent, shaped.justify, shaped.width)
+                && s.paragraphs.iter().map(String::as_str).eq(paragraphs.iter().copied())
+        };
+        if !self.sample.as_ref().is_some_and(same) {
+            self.sample = Some(self.shape_sample(paragraphs, shaped));
         }
-        let attrs = Attrs::new().family(CtFamily::Name(self.families.name(style.family))).weight(weight);
-        let size = self.families.size(&style);
-        let align = if justify { Align::Justified } else { Align::Left };
+        let Self { fonts, glyphs, sample, .. } = self;
+        let Some(sample) = sample else { return };
         let mut y = rect.y as f32;
         let mut drew_any = false;
-        for (i, &para) in paragraphs.iter().enumerate() {
+        for (i, buffer) in sample.buffers.iter().enumerate() {
             if i > 0 {
                 y += para_gap;
             }
             if y >= rect.bottom() as f32 {
                 break;
             }
-            let text: std::borrow::Cow<'_, str> = if indent { format!("    {para}").into() } else { para.into() };
-            let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, line_height));
-            buffer.set_size(Some(rect.w as f32), None);
-            buffer.set_text(&text, &attrs, Shaping::Advanced, Some(align));
-            buffer.shape_until_scroll(&mut self.fonts, false);
-            let Self { fonts, glyphs, .. } = self;
             let mut para_bottom = 0.0_f32;
             for run in buffer.layout_runs() {
                 let run_bottom = y + run.line_top + run.line_height;
@@ -644,6 +677,29 @@ impl TextRenderer {
             }
             y += para_bottom;
         }
+    }
+
+    /// `paragraphs` shaped for `draw_sample` as `sample` says.
+    fn shape_sample(&mut self, paragraphs: &[&str], mut sample: Sample) -> Sample {
+        for &para in paragraphs {
+            self.ensure_scripts(para);
+        }
+        let style = sample.style;
+        let weight = self.families.weight(style.family, style.weight == Weight::SemiBold);
+        let attrs = Attrs::new().family(CtFamily::Name(self.families.name(style.family))).weight(weight);
+        let size = self.families.size(&style);
+        let align = if sample.justify { Align::Justified } else { Align::Left };
+        for &para in paragraphs {
+            let text: std::borrow::Cow<'_, str> =
+                if sample.indent { format!("    {para}").into() } else { para.into() };
+            let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, sample.line_height));
+            buffer.set_size(Some(sample.width as f32), None);
+            buffer.set_text(&text, &attrs, Shaping::Advanced, Some(align));
+            buffer.shape_until_scroll(&mut self.fonts, false);
+            sample.paragraphs.push(para.to_owned());
+            sample.buffers.push(buffer);
+        }
+        sample
     }
 
     /// Draws one line laid out without a width limit, from the left of

@@ -729,6 +729,12 @@ impl FontList {
         Self::build(t, screen, fonts, first, current, more, Mode::Page { top })
     }
 
+    /// The panel it draws over the screen, opaque throughout; None for
+    /// the list alone (`page`), which draws none.
+    pub fn panel(&self) -> Option<Rect> {
+        (!matches!(self.mode, Mode::Page { .. })).then(|| self.sheet.rect())
+    }
+
     /// Notes that `verso-book` is still registering fonts, so an empty list
     /// shows "Loading fonts…" instead of looking empty.
     pub fn with_loading(mut self, loading: bool) -> Self {
