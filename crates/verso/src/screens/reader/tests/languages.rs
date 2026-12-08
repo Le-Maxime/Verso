@@ -7,7 +7,7 @@ use super::*;
 fn the_detected_language_is_saved_and_used_for_lookups() {
     use crate::library::language::{DETECTOR_VERSION, DetectedLanguage};
     let theme = Theme::for_dpi(150);
-    let (mut r, _commands) = test_reader("language-detection");
+    let (mut r, commands) = test_reader("language-detection");
     let dir = tempfile::tempdir().unwrap();
     let wait = |r: &mut Reader| {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -27,10 +27,14 @@ fn the_detected_language_is_saved_and_used_for_lookups() {
     .unwrap();
     r.language.tag = "en".into();
     r.book_path = Some(path.clone());
+    r.layout = LayoutState::Idle { trying: false };
     assert_eq!(r.book_language(), "en");
     r.start_language_detection();
     wait(&mut r);
     assert_eq!(r.book_language(), "de");
+    // A Latin language keeps `Light` shaping: no relayout.
+    assert!(!r.layout.busy() && !r.language.pending_shaping_relayout);
+    assert!(commands.try_iter().all(|c| !matches!(c, Command::Layout { .. })));
     r.persistence.flush().unwrap();
     let saved = r.store.book("book").language.unwrap();
     assert_eq!(saved, DetectedLanguage { code: "de".into(), reliable: true, version: DETECTOR_VERSION });
@@ -132,20 +136,48 @@ fn detected_rtl_language_relayouts_in_full_and_defers_while_trying_text() {
         }
     };
 
-    // 1. Untagged Arabic book opened in Light relayouts in Full as soon as detection finishes.
+    let full_layout = |r: &mut Reader, commands: &std::sync::mpsc::Receiver<Command>| {
+        at(Instant::now() + Duration::from_secs(1), &theme, |cx| {
+            r.on_tick(cx);
+        });
+        commands.try_iter().find_map(|c| match c {
+            Command::Layout { shaping, language, preview: false, .. } => Some((shaping, language)),
+            _ => None,
+        })
+    };
+
+    // 1. Untagged Arabic book opened in Light relayouts in Full as soon as
+    // detection finishes, like a settings change: a jump in flight is kept
+    // for the new layout instead of waiting on a reply that gets dropped.
     let (mut r, commands) = test_reader("rtl-relayout-idle");
     r.layout = LayoutState::Idle { trying: false };
+    r.pages = 5;
     r.book_path = Some(epub_path.clone());
+    let destination = Position("chapter-3".into());
+    test_cx(&theme, |cx| {
+        r.jump_position(None, destination.clone(), cx);
+    });
+    assert_ne!(r.jump, 0);
     r.start_language_detection();
     wait(&mut r);
     assert_eq!(r.book_language(), "ar");
-    let layout = commands.try_iter().find_map(|c| match c {
-        Command::Layout { shaping, language, preview: false, .. } => Some((shaping, language)),
-        _ => None,
-    });
-    assert_eq!(layout, Some((Some(TextShaping::Full), Some("ar".into()))));
+    assert_eq!((r.jump, r.pending_position.as_ref()), (0, Some(&destination)));
+    assert_eq!(full_layout(&mut r, &commands), Some((Some(TextShaping::Full), Some("ar".into()))));
+    assert!(!r.language.pending_shaping_relayout);
 
-    // 2. While trying text settings, the Full relayout is deferred until close_text().
+    // 2. While a layout is under way, the Full relayout waits for it to land.
+    let (mut r, commands) = test_reader("rtl-relayout-running");
+    r.book_path = Some(epub_path.clone());
+    assert!(matches!(r.layout, LayoutState::Running { .. }));
+    r.start_language_detection();
+    wait(&mut r);
+    assert!(commands.try_iter().all(|c| !matches!(c, Command::Layout { .. })), "deferred while laying out");
+    assert!(r.language.pending_shaping_relayout);
+    let generation = r.cache.generation;
+    test_cx(&theme, |cx| r.display(test_page(generation, 0), cx));
+    assert_eq!(full_layout(&mut r, &commands), Some((Some(TextShaping::Full), Some("ar".into()))));
+
+    // 3. While trying text settings, the Full relayout is deferred until close_text().
     let (mut r, commands) = test_reader("rtl-relayout-trying");
     r.layout = LayoutState::Idle { trying: false };
     r.book_path = Some(epub_path);
@@ -163,7 +195,7 @@ fn detected_rtl_language_relayouts_in_full_and_defers_while_trying_text() {
     });
     assert_eq!(layout, Some((Some(TextShaping::Full), Some("ar".into()))));
 
-    for name in ["rtl-relayout-idle", "rtl-relayout-trying"] {
+    for name in ["rtl-relayout-idle", "rtl-relayout-running", "rtl-relayout-trying"] {
         let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("verso-{name}-{}", std::process::id())));
     }
 }
@@ -216,6 +248,8 @@ fn rtl_direction_precedence_and_live_updates() {
     r.layout = LayoutState::Idle { trying: false };
     r.book_path = Some(epub_path);
     assert!(!r.is_rtl());
+    // An open menu flips with it.
+    test_cx(&theme, |cx| r.menu(cx));
     r.start_language_detection();
     let deadline = Instant::now() + Duration::from_secs(5);
     while r.language.running() {
@@ -224,6 +258,8 @@ fn rtl_direction_precedence_and_live_updates() {
         test_cx(&theme, |cx| r.on_background(cx));
     }
     assert!(r.is_rtl());
+    let Overlay::Menu(menu) = &r.overlay else { panic!("no menu") };
+    assert!(menu.progress.rtl);
 
     remove_store("rtl-precedence");
 }

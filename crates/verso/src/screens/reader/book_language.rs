@@ -107,14 +107,13 @@ impl Reader {
     pub(super) fn effective_shaping(&self) -> crate::document::TextShaping {
         crate::document::effective_shaping(self.settings.text_shaping, &self.book_language(), &self.metadata.title)
     }
-    /// Relayouts in `Full` if language detection promoted shaping while
-    /// idle and not trying text settings.
+    /// Relayouts in `Full` once language detection promoted shaping, no
+    /// layout is under way and no text settings are being tried. It goes
+    /// through `relayout` like a settings change (a jump in flight becomes
+    /// the pending position); the full `send_layout` clears the flag.
     pub(super) fn maybe_shaping_relayout(&mut self) {
         if self.language.pending_shaping_relayout && !self.trying_text() && !self.layout.busy() {
-            self.language.pending_shaping_relayout = false;
-            self.cache.reset(self.cache.generation + 1);
-            self.layout = LayoutState::Running { trying: false, notice: Notice::Hidden };
-            self.send_layout(false);
+            self.relayout();
         }
     }
     pub(super) fn receive_language(&mut self) {

@@ -167,7 +167,7 @@ impl Reader {
         }
     }
     /// Lays the book out again (debounced) for new text settings.
-    fn relayout(&mut self) {
+    pub(super) fn relayout(&mut self) {
         self.offer_answer(offer::Answer::Stay, None);
         let dropped = self.offer.abandon();
         self.offer_dropped(dropped);
