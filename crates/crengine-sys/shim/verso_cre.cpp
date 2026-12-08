@@ -20,6 +20,7 @@
 #include "textlang.h"
 #include "fb2def.h"
 #include "lvrend.h"
+#include "utf8proc.h"
 
 struct VersoCreDoc {
     LVDocView *view;
@@ -52,6 +53,8 @@ struct VersoCreDoc {
     ldomXPointerEx search_cursor, search_end;
     int search_page = 0, search_found = 0, search_status = 1;
     bool search_word_start = true;
+    lUInt32 search_flags = 0;
+    bool search_pattern_ends_with_mark = false;
     std::vector<Hit> search_hits;
     // Internal links on the last page listed, and the last link resolved.
     std::vector<VersoCreRect> link_rects;
@@ -89,8 +92,48 @@ struct VersoCreDoc {
 static const lUInt32 SEARCH_FLAGS = LDOM_FIND_TEXT_MATCH_ACROSS_TEXT_NODES
     | LDOM_FIND_TEXT_COLLAPSE_CONSECUTIVE_SPACES | LDOM_FIND_TEXT_NORMALIZE_COMPATIBILITY
     | LDOM_FIND_TEXT_IGNORE_FORMAT_CONTROL_CHARS | LDOM_FIND_TEXT_FOLD_SPACES
-    | LDOM_FIND_TEXT_FOLD_APOSTROPHES | LDOM_FIND_TEXT_FOLD_HYPHENS
-    | LDOM_FIND_TEXT_IGNORE_DIACRITICS;
+    | LDOM_FIND_TEXT_FOLD_APOSTROPHES | LDOM_FIND_TEXT_FOLD_HYPHENS;
+
+// Arabic and Hebrew are typed without the vowel points vocalized books print,
+// so an unpointed query in those scripts ignores combining marks. Elsewhere
+// marks change the letter (Spanish ñ, Vietnamese tones, Devanagari vowel
+// signs), and a query that types its own marks wants them matched.
+static bool combining_mark(lChar32 c) {
+    utf8proc_category_t cat = utf8proc_category((utf8proc_int32_t)c);
+    return cat == UTF8PROC_CATEGORY_MN || cat == UTF8PROC_CATEGORY_MC || cat == UTF8PROC_CATEGORY_ME;
+}
+
+static bool decomposes_to_trailing_mark(lChar32 c) {
+    utf8proc_int32_t out[18];
+    int boundclass = 0;
+    utf8proc_ssize_t n = utf8proc_decompose_char((utf8proc_int32_t)c, out, 18,
+        (utf8proc_option_t)(UTF8PROC_DECOMPOSE | UTF8PROC_COMPAT), &boundclass);
+    return n > 0 && n <= 18 ? combining_mark(out[n - 1]) : combining_mark(c);
+}
+
+// crengine matches decomposed text, so without IGNORE_DIACRITICS "cafe" still
+// matches the letters of "café" and stops before the accent. Such a hit splits
+// a letter from its marks and isn't the word typed.
+static bool hit_splits_marks(const ldomXPointerEx &end, bool pattern_ends_with_mark) {
+    lString32 text = end.getNode()->getText();
+    int offset = end.getOffset();
+    if (offset < text.length() && combining_mark(text[offset])) return true;
+    return !pattern_ends_with_mark && offset > 0 && decomposes_to_trailing_mark(text[offset - 1]);
+}
+
+static bool search_ignores_diacritics(const lString32 &pattern) {
+    bool arabic_or_hebrew = false;
+    for (int i = 0; i < pattern.length(); ++i) {
+        lChar32 c = pattern[i];
+        utf8proc_category_t cat = utf8proc_category((utf8proc_int32_t)c);
+        if (combining_mark(c)) return false;
+        bool in_script = (c >= 0x0590 && c <= 0x06FF) || (c >= 0x0750 && c <= 0x077F)
+            || (c >= 0x0870 && c <= 0x08FF) || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFF);
+        if (in_script && cat == UTF8PROC_CATEGORY_LO)
+            arabic_or_hebrew = true;
+    }
+    return arabic_or_hebrew;
+}
 static const int SEARCH_PAGES_PER_CHUNK = 4;
 static const int SEARCH_CHUNK_RANGES = 1 << 20; // per chunk, before word-start filtering
 static const int SEARCH_MAX_HITS = 500;
@@ -925,6 +968,8 @@ int verso_cre_search_start(VersoCreDoc *doc, const char *query) {
         if (!doc->search_cursor.isText() && !doc->search_cursor.nextVisibleText()) return 0;
         doc->search_pattern = pattern;
         doc->search_word_start = letter_or_digit(pattern[0]);
+        doc->search_flags = SEARCH_FLAGS | (search_ignores_diacritics(pattern) ? LDOM_FIND_TEXT_IGNORE_DIACRITICS : 0);
+        doc->search_pattern_ends_with_mark = decomposes_to_trailing_mark(pattern.lastChar());
         doc->search_status = 0;
         return 0;
     })
@@ -953,7 +998,7 @@ int verso_cre_search_step(VersoCreDoc *doc, int max_ms) {
             ldomXRange range(doc->search_cursor, end);
             ldomXRangeList found;
             range.findText(doc->search_pattern, true, false, found, SEARCH_CHUNK_RANGES, 0, -1, false, false,
-                           SEARCH_FLAGS);
+                           doc->search_flags);
             for (int i = 0; i < found.length(); ++i) {
                 if (doc->search_found == SEARCH_MAX_HITS) {
                     doc->search_status = 2;
@@ -964,6 +1009,9 @@ int verso_cre_search_step(VersoCreDoc *doc, int max_ms) {
                 ldomXPointerEx b = r->getEnd();
                 if (!a.isText() || !b.isText()) continue;
                 if (doc->search_word_start && !starts_word(a)) continue;
+                if (!(doc->search_flags & LDOM_FIND_TEXT_IGNORE_DIACRITICS)
+                    && hit_splits_marks(b, doc->search_pattern_ends_with_mark))
+                    continue;
                 VersoCreDoc::Hit hit;
                 hit.start = a.toString();
                 hit.end = b.toString();

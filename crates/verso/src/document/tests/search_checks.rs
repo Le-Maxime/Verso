@@ -28,6 +28,7 @@ pub(super) fn search_checks(engine: &CreEngine, layout: &Layout) {
     for (query, count) in [
         ("lovelace", 1),
         ("Café", 2),
+        ("Cafe", 0),
         ("don't", 2),
         ("new york", 2),
         ("привет", 3),
