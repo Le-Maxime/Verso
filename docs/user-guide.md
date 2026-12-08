@@ -1019,12 +1019,16 @@ shows no firmware version there yet.
 - **Device:** the model, the firmware version, the Verso version with its
   build, and the uptime since the Kindle last restarted (on older Kindles
   that is time awake, as their clock stops while asleep).
-- **Resources:** memory available of total, Verso's own memory, storage free
-  of total, how busy the processor is, how much of it Verso is using, and the
-  load average. Where the kernel is too old to report available memory (the
-  Paperwhite 2, Basic 1 and Voyage), Verso works the figure out itself and
-  marks it *(est.)*. Auto-refresh re-reads the memory, processor and load
-  figures; storage is read when the page opens and when you tap **Refresh**.
+- **Resources:** **RAM free / total** is the memory still available to
+  apps, then all the memory the Kindle has. **Verso RAM used** is how much
+  of it Verso itself holds. **Storage free / total** is the space left for
+  your books and files, then the size of that storage. The processor rows
+  show how busy it is and how much of it Verso is using, and **Load** shows
+  the load average. Where the kernel is too old to report available memory
+  (the Paperwhite 2, Basic 1 and Voyage), Verso works out the free figure
+  itself and marks it *(est.)*. Auto-refresh re-reads the memory, processor
+  and load figures; storage is read when the page opens and when you tap
+  **Refresh**.
 - **Auto-refresh:** *Off* or *3s*. It starts Off every time the page opens,
   and again if you turn the screen. Verso does not remember it, because
   re-reading costs battery and a little screen wear, and the readings then

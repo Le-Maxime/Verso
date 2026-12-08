@@ -30,6 +30,9 @@ use std::time::{Duration, Instant};
 const LINE_MM: f32 = 4.2;
 /// The gap under a section's label, before its first line.
 const LABEL_MM: f32 = 5.0;
+/// The least space between a label and its value. Touching text reads as
+/// one word; the narrow-column test checks against this same gap.
+const GAP_MM: f32 = 2.0;
 /// The gap inside Resources between the three figures that say what is held
 /// (memory, Verso's memory, storage) and the three that say what is running
 /// (both processor figures and the load average).
@@ -173,13 +176,16 @@ impl AboutPage {
     }
 
     /// The longest readings any supported Kindle can produce, for the fit
-    /// tests: a 2 GB device whose kernel has no `MemAvailable` (so the
+    /// tests: a 512 MB device whose kernel has no `MemAvailable` (so the
     /// `(est.)` suffix is on), a five-part firmware string and a 32 GB card.
+    /// The estimate only happens on kernels older than 3.14, and every Kindle
+    /// on one has 512 MB or less, so "511 / 512 MB (est.)" is longer than any
+    /// memory line a device shows; a 2 GB device always reads "2047 / 2048 MB".
     #[cfg(test)]
     pub(super) fn with_longest_readings(mut self) -> Self {
         use crate::platform::sysinfo::Memory;
         self.snap = Snapshot {
-            memory: Some(Memory { total_kib: 2_097_152, available_kib: 1_048_576, estimated: true }),
+            memory: Some(Memory { total_kib: 524_288, available_kib: 523_264, estimated: true }),
             rss_kib: Some(1_048_576),
             uptime_secs: Some(950_400),
             firmware: Some("5.16.2.1.1 (379151 038)".into()),
@@ -220,7 +226,8 @@ impl AboutPage {
     /// The resources block: what it is using now.
     fn resource_lines(&self) -> Vec<(&'static str, String)> {
         // "142 / 256 MB (est.)", not "142 MB of 256 MB": the pair has to fit a
-        // 50.8 mm column beside its label on a 6" landscape screen.
+        // 50.8 mm column beside its label on a 6" landscape screen. The label
+        // says which figure is which, as a bare pair reads as used of total.
         let memory = self.snap.memory.map_or(NONE.into(), |m| {
             let estimated = if m.estimated { " (est.)" } else { "" };
             format!("{} / {} MB{estimated}", m.available_kib / 1024, m.total_kib / 1024)
@@ -240,9 +247,9 @@ impl AboutPage {
         let load =
             self.snap.load.map_or(NONE.into(), |[one, five, fifteen]| format!("{one:.2}  {five:.2}  {fifteen:.2}"));
         vec![
-            ("Memory", memory),
-            ("Verso memory", rss),
-            ("Storage", storage),
+            ("RAM free / total", memory),
+            ("Verso RAM used", rss),
+            ("Storage free / total", storage),
             ("System CPU", system_cpu),
             ("Verso CPU", verso_cpu),
             ("Load", load),
@@ -374,10 +381,10 @@ impl Page for AboutPage {
             // The label is still capped at half, so it can never crowd the
             // reading out entirely.
             let label_room = (cx.text.width(label, t.body).ceil() as i32).min(line.w / 2);
-            let room = (line.w - label_room - t.mm(3.0)).max(0);
+            let room = (line.w - label_room - t.mm(GAP_MM)).max(0);
             let value_w = (cx.text.width(&value, value_style).ceil() as i32).min(room);
             cx.line(&value, value_style, Rect::new(line.x + line.w - value_w, line.y, value_w, line.h), HAlign::Right);
-            let label_w = (line.w - value_w - t.mm(3.0)).max(0);
+            let label_w = (line.w - value_w - t.mm(GAP_MM)).max(0);
             cx.line(label, t.body, Rect::new(line.x, line.y, label_w, line.h), HAlign::Left);
         }
     }
@@ -590,9 +597,8 @@ mod tests {
         let t = Theme::for_dpi(167);
         let mut text = crate::gfx::TextRenderer::new();
         let column = t.mm(50.8);
-        // A readable gap, not merely "no overlap": touching text reads as one
-        // word, which is how this first went wrong.
-        let gap = t.mm(2.0);
+        // The gap draw_custom leaves, so a pass here means nothing is elided.
+        let gap = t.mm(GAP_MM);
         for id in ["device", "resources"] {
             for (label, value) in page.lines(id) {
                 let label_w = text.width(label, t.body).ceil() as i32;
@@ -603,6 +609,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The held rows name their pair's order in the label, since a bare
+    /// "free / total" reads as used of total; the (est.) marker stays on the
+    /// value, and a storage pair shares the unit its total calls for.
+    #[test]
+    fn the_held_rows_say_which_figure_is_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let page = AboutPage::new(env(&dir)).with_longest_readings();
+        let lines = page.lines("resources");
+        let held: Vec<_> = lines.iter().take(RESOURCE_GROUP_SPLIT).map(|(l, v)| (*l, v.as_str())).collect();
+        assert_eq!(
+            held,
+            [
+                ("RAM free / total", "511 / 512 MB (est.)"),
+                ("Verso RAM used", "1024 MB"),
+                ("Storage free / total", "28.4 / 32.0 GB"),
+            ]
+        );
+        assert_eq!(free_of_total(512 << 20, 900 << 20), "512 / 900 MB", "a small card stays in MB");
     }
 
     /// Settings search builds every page and calls `sections()` on the UI
@@ -730,9 +756,9 @@ mod tests {
         assert_eq!(page.page.deadline(), None, "Off asks for nothing");
     }
 
-    /// The note under Auto-refresh says what the chosen option does. It was
-    /// once fixed to the Off text, so the warning that 3s readings include
-    /// the cost of taking them never reached the reader.
+    /// The note under Auto-refresh says what the chosen option does, so the
+    /// warning that 3s readings include the cost of taking them reaches the
+    /// reader.
     #[test]
     fn the_auto_refresh_note_follows_the_chosen_interval() {
         let dir = tempfile::tempdir().unwrap();
