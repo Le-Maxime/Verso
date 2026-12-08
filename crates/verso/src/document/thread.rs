@@ -367,6 +367,7 @@ impl Worker {
                     doc: None,
                     pool: None,
                     open_book: None,
+                    fallback_language: String::new(),
                     generation: 0,
                     dimensions: (0, 0),
                     pending: first.into_iter().collect(),
@@ -492,6 +493,10 @@ struct EngineLoop {
     /// (crengine's main language until it is opened again), for the
     /// pre-layout record.
     open_book: Option<(PathBuf, Layout, String)>,
+    /// The language the open book's fallback faces were chosen for: reading
+    /// the book's own metadata again on every layout (each preview step)
+    /// costs its title, authors and embedded fonts.
+    fallback_language: String,
     generation: u64,
     dimensions: (u32, u32),
     /// Commands taken from the queue ahead of their turn.
@@ -969,6 +974,7 @@ impl EngineLoop {
             let key = prelayout::key(&layout, typography, page, self.dpi, self.font_hash, language);
             self.prelayout.laid_out(&key, &path);
             self.open_book = Some((path, layout, language.to_owned()));
+            self.fallback_language = language.to_owned();
             d.remember_progress(position.clone(), progress);
             Book::Cre(d)
         };
@@ -1002,8 +1008,11 @@ impl EngineLoop {
             if let Some(shaping) = shaping {
                 c.set_shaping(shaping);
             }
-            if let Some(language) = language {
+            if let Some(language) = language
+                && language != self.fallback_language
+            {
                 self.engine.set_fallback_language(c, language);
+                self.fallback_language = language.to_owned();
             }
         }
         // A preview in partial layout: no contents (reading them would save
