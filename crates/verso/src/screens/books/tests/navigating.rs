@@ -226,7 +226,7 @@ fn sort_save_avoids_prelayout_flushes_for_settings_and_toasts_on_error() -> anyh
         assert_eq!(store.settings().library_sort, Sort::Author);
         let settings_btn = books.settings_action.rect().center();
         books.on_gesture(Gesture::Down(settings_btn), cx);
-        assert!(matches!(books.on_gesture(Gesture::Tap(settings_btn), cx), Action::Push(_)));
+        assert!(matches!(books.on_gesture(Gesture::Tap(settings_btn), cx), Action::OpenSettings(None)));
         assert_eq!(store.settings().library_sort, Sort::Series);
         books.on_background(cx);
         assert!(!books.prelayout_due);

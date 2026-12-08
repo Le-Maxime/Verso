@@ -97,7 +97,12 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     let mut books = browsing_books(&t, portrait, worker.clone(), store.clone());
     with_cx(&t, portrait, |cx| books.open(id.clone(), cx));
     use crate::screens::settings::{Env, PageId, SettingsScreen};
-    let env = Env { store: store.clone(), waker: worker.waker(), open_book: Some(id.clone()) };
+    let net = std::sync::Arc::new(crate::screens::top_drawer::DrawerWorker::new(
+        std::sync::Arc::new(crate::screens::top_drawer::DeviceNet),
+        store.wifi(),
+        worker.waker(),
+    ));
+    let env = Env { store: store.clone(), waker: worker.waker(), net: net.clone(), open_book: Some(id.clone()) };
     let list = crate::screens::settings::open_list(&t, portrait, &env);
     let (display, dark) = (PageId::Display.open(&t, portrait, &env), PageId::DarkMode.open(&t, portrait, &env));
     // Setup run again over Settings keeps its page.
@@ -111,7 +116,7 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     books.on_quit()?;
     drop((books, list, display, dark, setup));
     let books = Books::with_library(&t, landscape, worker.clone(), store.clone(), Some(LibraryWorker::stub()));
-    let stack = relayout_stack_from(books, &state, &t, store.clone(), worker.waker(), None);
+    let stack = relayout_stack_from(books, &state, &t, store.clone(), worker.waker(), net.clone(), None);
     assert_eq!(stack.len(), 5);
     let after = snapshot(&stack.iter().map(|s| s.as_ref()).collect::<Vec<_>>());
     assert_eq!(after, RelayoutState { book_generation: state.book_generation + 1, ..state });
@@ -132,7 +137,7 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     drop((books, list, display, font));
     let _ = commands.try_iter().count();
     let books = Books::with_library(&t, portrait, recording.clone(), store.clone(), Some(LibraryWorker::stub()));
-    let stack = relayout_stack_from(books, &state, &t, store.clone(), recording.waker(), kept);
+    let stack = relayout_stack_from(books, &state, &t, store.clone(), recording.waker(), net, kept);
     let after = snapshot(&stack.iter().map(|s| s.as_ref()).collect::<Vec<_>>());
     assert_eq!(after, state, "the same pages and book, in the same generation");
     assert_eq!(after.settings.last(), Some(&SettingsScreen::Page(PageId::InterfaceFont)));
@@ -775,10 +780,13 @@ fn a_missing_library_folder_offers_choose_folders_until_it_returns() -> anyhow::
     assert!(choose.y > books.grid.rect().y, "Choose folders sits under the message");
     with_cx(&t, screen, |cx| {
         books.on_gesture(Gesture::Down(choose.center()), cx);
-        let Action::Push(pushed) = books.on_gesture(Gesture::Tap(choose.center()), cx) else {
-            panic!("Choose folders opens Settings")
-        };
-        assert_eq!(pushed.name(), "Library");
+        assert!(
+            matches!(
+                books.on_gesture(Gesture::Tap(choose.center()), cx),
+                Action::OpenSettings(Some(crate::screens::settings::PageId::Library))
+            ),
+            "Choose folders opens Settings"
+        );
     });
     // A wake's pass, posted here so the UI sees both ends: its start clears
     // the errors and its end reports the folder again, which isn't news.

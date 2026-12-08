@@ -427,7 +427,13 @@ pub(super) mod tests {
     }
 
     pub(in crate::screens::settings) fn env(store: &Store) -> super::super::Env {
-        super::super::Env { store: store.clone(), waker: crate::platform::Waker::new(|| {}), open_book: None }
+        let waker = crate::platform::Waker::new(|| {});
+        let net = std::sync::Arc::new(crate::screens::top_drawer::DrawerWorker::new(
+            std::sync::Arc::new(crate::screens::top_drawer::DeviceNet),
+            store.wifi(),
+            waker.clone(),
+        ));
+        super::super::Env { store: store.clone(), waker, net, open_book: None }
     }
 
     /// Hands `s` the workers' news until it's no longer busy, as the main

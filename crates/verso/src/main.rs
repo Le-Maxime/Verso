@@ -212,10 +212,11 @@ fn start_screens(
     rect: geom::Rect,
     worker: std::rc::Rc<document::thread::Worker>,
     store: store::Store,
+    net: std::sync::Arc<screens::top_drawer::DrawerWorker>,
 ) -> Result<Vec<Box<dyn Screen>>> {
     let name = name.unwrap_or("home");
     if let Some(stack) = screens::settings::simulator_stack(name) {
-        let env = screens::settings::Env { store, waker: worker.waker(), open_book: None };
+        let env = screens::settings::Env { store, waker: worker.waker(), net, open_book: None };
         return Ok(screens::settings::rebuild(&stack, theme, rect, &env));
     }
     Ok(vec![match name {
@@ -237,24 +238,26 @@ fn start_screens(
 
 /// The screens after turning the display or changing the interface font,
 /// showing what they showed before.
+#[allow(clippy::too_many_arguments)]
 fn relayout_screens(
     name: Option<&str>,
     theme: &ui::theme::Theme,
     rect: geom::Rect,
     worker: std::rc::Rc<document::thread::Worker>,
     store: store::Store,
+    net: std::sync::Arc<screens::top_drawer::DrawerWorker>,
     state: &screens::RelayoutState,
     kept: Option<screens::books::KeptReader>,
 ) -> Vec<Box<dyn Screen>> {
     match name.unwrap_or("home") {
         "home" | "library" | "books" | "reader" => {
-            screens::books::relayout_stack(state, theme, rect, worker, store, kept)
+            screens::books::relayout_stack(state, theme, rect, worker, store, net, kept)
         }
         settings if !state.settings.is_empty() && screens::settings::simulator_stack(settings).is_some() => {
-            let env = screens::settings::Env { store, waker: worker.waker(), open_book: None };
+            let env = screens::settings::Env { store, waker: worker.waker(), net, open_book: None };
             screens::settings::rebuild(&state.settings, theme, rect, &env)
         }
-        _ => start_screens(name, theme, rect, worker, store).expect("checked at startup"),
+        _ => start_screens(name, theme, rect, worker, store, net).expect("checked at startup"),
     }
 }
 
@@ -381,20 +384,24 @@ fn run() -> Result<i32> {
     if let Some(state) = &reopen {
         log::info!("reopening after the passcode: book {:?}, library {}", state.open_book, state.library_open);
     }
+    let services = app::Services::device(store.clone(), platform.waker());
+    let net = services.drawer_worker();
     #[cfg(feature = "desktop")]
     let mut screens: Vec<Box<dyn Screen>> = if let Some(path) = opts.book.clone() {
         let mut books = screens::books::Books::with_store(&theme, bounds, worker.clone(), store.clone());
         books.open_path(path, &theme)?;
         vec![Box::new(books)]
     } else if let Some(state) = &reopen {
-        screens::books::relayout_stack(state, &theme, bounds, worker.clone(), store.clone(), None)
+        screens::books::relayout_stack(state, &theme, bounds, worker.clone(), store.clone(), net.clone(), None)
     } else {
-        start_screens(opts.screen.as_deref(), &theme, bounds, worker.clone(), store.clone())?
+        start_screens(opts.screen.as_deref(), &theme, bounds, worker.clone(), store.clone(), net.clone())?
     };
     #[cfg(not(feature = "desktop"))]
     let mut screens = match &reopen {
-        Some(state) => screens::books::relayout_stack(state, &theme, bounds, worker.clone(), store.clone(), None),
-        None => start_screens(opts.screen.as_deref(), &theme, bounds, worker.clone(), store.clone())?,
+        Some(state) => {
+            screens::books::relayout_stack(state, &theme, bounds, worker.clone(), store.clone(), net.clone(), None)
+        }
+        None => start_screens(opts.screen.as_deref(), &theme, bounds, worker.clone(), store.clone(), net.clone())?,
     };
     let screen_us = t_screen.elapsed().as_micros();
     let t_app = Instant::now();
@@ -407,7 +414,8 @@ fn run() -> Result<i32> {
     app.set_orientation(orientation);
     app.set_auto_rotate(auto_rotate);
     app.set_dark(settings.dark_mode);
-    app.set_services(app::Services::device(store.clone(), platform.waker()));
+    app.set_services(services);
+    app.set_net(net.clone());
     app.set_ui_font(settings.ui_font.as_ref());
     // After a rollback, the restored version says why with its first frame.
     if let Some(rollback) = store.updates().rollback() {
@@ -596,7 +604,7 @@ fn run() -> Result<i32> {
             store.set_orientation_shown(orientation);
             let name = opts.screen.as_deref();
             app.relayout(&info, orientation, |theme, rect| {
-                relayout_screens(name, theme, rect, worker.clone(), store.clone(), &state, None)
+                relayout_screens(name, theme, rect, worker.clone(), store.clone(), net.clone(), &state, None)
             });
             continue;
         }
@@ -605,7 +613,7 @@ fn run() -> Result<i32> {
             gestures.reset();
             let name = opts.screen.as_deref();
             app.rebuild(|theme, rect, kept| {
-                relayout_screens(name, theme, rect, worker.clone(), store.clone(), &state, kept)
+                relayout_screens(name, theme, rect, worker.clone(), store.clone(), net.clone(), &state, kept)
             });
             continue;
         }

@@ -127,9 +127,10 @@ pub struct App {
     /// The quick-settings drawer while it's open, over the top screen and
     /// under the prompts and toasts.
     drawer: Option<TopDrawer>,
-    /// Switches Wi-Fi and SSH for the drawer; made when it first opens and
-    /// kept, so a switch finishes (and its result is kept) after it closes.
-    net: Option<DrawerWorker>,
+    /// Switches Wi-Fi, Bluetooth and SSH for the Top Drawer and Settings →
+    /// Wi-Fi & transfer; made on first use and kept, so a switch finishes
+    /// (and its result is kept) after either screen closes.
+    net: Option<std::sync::Arc<DrawerWorker>>,
     /// `NetState::finished` when the claimed SSH name was last checked.
     net_seen: u64,
     /// The drawer's Sleep tile, for the platform (`take_sleep_request`).
@@ -896,7 +897,7 @@ impl App {
         self.dark_pending.is_some()
             || self.report.is_some()
             || self.stack.last().is_some_and(|s| s.busy())
-            || self.net.as_ref().is_some_and(DrawerWorker::busy)
+            || self.net.as_ref().is_some_and(|n| n.busy())
     }
 
     pub fn has_pending_work(&self) -> bool {
@@ -1274,6 +1275,7 @@ impl App {
                 self.ui_font_request = Some(font);
             }
             Action::OpenTopDrawer => self.open_drawer(),
+            Action::OpenSettings(page) => self.open_settings(page),
         }
         self.finish_dark_wait_if_ready();
     }

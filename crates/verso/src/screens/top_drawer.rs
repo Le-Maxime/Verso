@@ -37,9 +37,73 @@ use crate::ui::widgets::{IconButton, RotationPicker, Segmented, Slider, rotation
 
 /// While the server runs and Wi-Fi is on but the SSH address or name isn't
 /// there yet (Wi-Fi still connecting), the status is read again this often,
-/// for this long. Like Settings.
-const SSH_RECHECK: Duration = Duration::from_secs(2);
-const SSH_RECHECK_FOR: Duration = Duration::from_secs(90);
+/// for this long. Shared by the Top Drawer and Settings → Wi-Fi & transfer.
+pub const SSH_RECHECK: Duration = Duration::from_secs(2);
+pub const SSH_RECHECK_FOR: Duration = Duration::from_secs(90);
+
+/// State machine for re-reading an incomplete SSH status (running with Wi-Fi
+/// on, no switch pending, and missing address or hostname), plus a one-shot
+/// re-read after sleep.
+#[derive(Clone, Debug)]
+pub struct SshRecheck {
+    read_at: Instant,
+    until: Instant,
+    on_wake: bool,
+}
+
+impl SshRecheck {
+    pub fn new(now: Instant) -> Self {
+        Self { read_at: now, until: now + SSH_RECHECK_FOR, on_wake: false }
+    }
+
+    /// Starts a fresh recheck window from `now` (after opening, a switch, or
+    /// Wi-Fi changing).
+    pub fn reset(&mut self, now: Instant) {
+        self.read_at = now;
+        self.until = now + SSH_RECHECK_FOR;
+    }
+
+    /// Marks that the device slept, so the next tick re-reads immediately
+    /// and starts a fresh window.
+    pub fn on_sleep(&mut self) {
+        self.on_wake = true;
+    }
+
+    /// True while SSH is running with Wi-Fi on, no switch is pending, and
+    /// either the address or hostname is still missing.
+    pub fn incomplete(net: &NetState) -> bool {
+        net.ssh.running
+            && net.ssh_pending.is_none()
+            && net.wifi == Some(true)
+            && (net.ssh.address.is_none() || net.ssh.hostname.is_none())
+    }
+
+    /// Still re-reading an incomplete status (within the recheck window).
+    pub fn active(&self, net: &NetState) -> bool {
+        Self::incomplete(net) && self.read_at < self.until
+    }
+
+    /// When the next re-read is due, if any.
+    pub fn due(&self, net: &NetState) -> Option<Instant> {
+        if self.on_wake {
+            return Some(self.read_at);
+        }
+        self.active(net).then(|| (self.read_at + SSH_RECHECK).min(self.until))
+    }
+
+    /// If a re-read is due at `now`, advances the state and returns true.
+    pub fn take_due(&mut self, now: Instant, net: &NetState) -> bool {
+        if std::mem::take(&mut self.on_wake) {
+            self.reset(now);
+            return true;
+        }
+        if self.due(net).is_some_and(|d| now >= d) {
+            self.read_at = now;
+            return true;
+        }
+        false
+    }
+}
 /// A landscape row of tiles narrower than this wraps into two balanced rows.
 const MIN_ROW_TILE_MM: f32 = 17.0;
 /// Sub-labels on an "on" (black) tile.
@@ -489,19 +553,23 @@ struct Shared {
     errors: Vec<&'static str>,
 }
 
+struct WorkerThread {
+    tx: mpsc::Sender<Job>,
+    join: JoinHandle<()>,
+}
+
 /// Reads Bluetooth and switches SSH on one background thread, one job at a
-/// time, so quick taps or closing the drawer mid-switch can't race. Wi-Fi
-/// switches go to the keeper, after stopping SSH on this thread where that
-/// comes first. Lives in the app, not the drawer, so a switch carries on
-/// (and its result is kept) after the drawer closes. The thread starts with
-/// the first job.
+/// time, so quick taps or closing the drawer or Wi-Fi page mid-switch can't
+/// race. Wi-Fi switches go to the keeper, after stopping SSH on this thread
+/// where that comes first. Owned by the app (shared by the Top Drawer and
+/// Settings → Wi-Fi & transfer), so a switch carries on and its result is kept
+/// after either screen closes. The thread starts with the first job.
 pub struct DrawerWorker {
     ops: Arc<dyn NetOps>,
     wifi: Arc<wifi::Keeper>,
     shared: Arc<Mutex<Shared>>,
     waker: Waker,
-    tx: Option<mpsc::Sender<Job>>,
-    join: Option<JoinHandle<()>>,
+    worker: Mutex<Option<WorkerThread>>,
 }
 
 impl DrawerWorker {
@@ -521,7 +589,7 @@ impl DrawerWorker {
             finished: 0,
         };
         let shared = Arc::new(Mutex::new(Shared { state, errors: Vec::new() }));
-        Self { ops, wifi, shared, waker, tx: None, join: None }
+        Self { ops, wifi, shared, waker, worker: Mutex::new(None) }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
@@ -570,7 +638,7 @@ impl DrawerWorker {
     }
 
     /// Reads Wi-Fi and Bluetooth in the background, unless a reading or switch is coming.
-    pub fn probe(&mut self) {
+    pub fn probe(&self) {
         self.wifi.refresh();
         {
             let mut shared = self.lock();
@@ -586,7 +654,7 @@ impl DrawerWorker {
     /// Turns Wi-Fi on or off in the background (stopping SSH first when
     /// turning it off with Automatic mode off). False if a Wi-Fi switch is
     /// already running.
-    pub fn set_wifi(&mut self, on: bool) -> bool {
+    pub fn set_wifi(&self, on: bool) -> bool {
         if self.state().wifi_pending.is_some() {
             return false;
         }
@@ -603,7 +671,7 @@ impl DrawerWorker {
     /// which already shows as off, it can be turned back on: the thread sends
     /// that once the firmware is off. False if another switch is running.
     /// Nobody joins the thread, so quitting before then leaves Bluetooth off.
-    pub fn set_bluetooth(&mut self, on: bool) -> bool {
+    pub fn set_bluetooth(&self, on: bool) -> bool {
         {
             let mut shared = self.lock();
             let pending = &mut shared.state.bluetooth_pending;
@@ -632,7 +700,7 @@ impl DrawerWorker {
 
     /// Starts (as `hostname`) or stops the SSH server in the background.
     /// False if an SSH switch is already running.
-    pub fn set_ssh(&mut self, on: bool, hostname: String) -> bool {
+    pub fn set_ssh(&self, on: bool, hostname: String) -> bool {
         {
             let mut shared = self.lock();
             if shared.state.ssh_pending.is_some() {
@@ -644,8 +712,9 @@ impl DrawerWorker {
         true
     }
 
-    fn send(&mut self, job: Job) {
-        if self.tx.is_none() {
+    fn send(&self, job: Job) {
+        let mut guard = self.worker.lock_unpoisoned();
+        if guard.is_none() {
             let (tx, rx) = mpsc::channel();
             let (ops, wifi, shared, waker) =
                 (self.ops.clone(), self.wifi.clone(), self.shared.clone(), self.waker.clone());
@@ -653,10 +722,7 @@ impl DrawerWorker {
                 .name("verso-net".into())
                 .spawn(move || run_jobs(&*ops, &wifi, &shared, &waker, rx));
             match spawned {
-                Ok(join) => {
-                    self.tx = Some(tx);
-                    self.join = Some(join);
-                }
+                Ok(join) => *guard = Some(WorkerThread { tx, join }),
                 Err(e) => {
                     log::error!("starting the SSH thread: {e:#}");
                     let mut shared = self.lock();
@@ -667,8 +733,8 @@ impl DrawerWorker {
                 }
             }
         }
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(job);
+        if let Some(worker) = guard.as_ref() {
+            let _ = worker.tx.send(job);
         }
     }
 }
@@ -677,9 +743,9 @@ impl Drop for DrawerWorker {
     /// Lets a switch in progress finish (a few seconds at most), so SSH is
     /// never left half-switched when Verso exits.
     fn drop(&mut self) {
-        self.tx = None;
-        if let Some(join) = self.join.take() {
-            let _ = join.join();
+        if let Some(worker) = self.worker.get_mut().unwrap_or_else(|e| e.into_inner()).take() {
+            drop(worker.tx);
+            let _ = worker.join.join();
         }
     }
 }
@@ -814,8 +880,7 @@ pub struct TopDrawer {
     clock_due: Instant,
     /// The current touch started below the drawer.
     outside: bool,
-    ssh_read_at: Instant,
-    ssh_recheck_until: Instant,
+    ssh_recheck: SshRecheck,
 }
 
 impl TopDrawer {
@@ -856,8 +921,7 @@ impl TopDrawer {
             clock: None,
             clock_due: now,
             outside: false,
-            ssh_read_at: now,
-            ssh_recheck_until: now + SSH_RECHECK_FOR,
+            ssh_recheck: SshRecheck::new(now),
         };
         drawer.read_clock(now);
         if let Some(light) = light {
@@ -1064,22 +1128,8 @@ impl TopDrawer {
         }
         if finished {
             // A switch just finished: Wi-Fi may still be connecting.
-            self.ssh_read_at = now;
-            self.ssh_recheck_until = now + SSH_RECHECK_FOR;
+            self.ssh_recheck.reset(now);
         }
-    }
-
-    fn ssh_incomplete(&self) -> bool {
-        let s = &self.net;
-        s.ssh.running
-            && s.ssh_pending.is_none()
-            && s.wifi == Some(true)
-            && (s.ssh.address.is_none() || s.ssh.hostname.is_none())
-    }
-
-    fn ssh_recheck_due(&self) -> Option<Instant> {
-        (self.ssh_incomplete() && self.ssh_read_at < self.ssh_recheck_until)
-            .then(|| (self.ssh_read_at + SSH_RECHECK).min(self.ssh_recheck_until))
     }
 
     fn read_clock(&mut self, now: Instant) {
@@ -1090,7 +1140,7 @@ impl TopDrawer {
 
     /// The next minute (for the clock), or the next SSH re-read.
     pub fn deadline(&self) -> Option<Instant> {
-        Some(self.ssh_recheck_due().map_or(self.clock_due, |d| d.min(self.clock_due)))
+        Some(self.ssh_recheck.due(&self.net).map_or(self.clock_due, |d| d.min(self.clock_due)))
     }
 
     /// Updates the clock and re-reads an incomplete SSH status when due.
@@ -1102,8 +1152,7 @@ impl TopDrawer {
             self.read_clock(now);
             changed |= self.clock != before;
         }
-        if self.ssh_recheck_due().is_some_and(|d| now >= d) {
-            self.ssh_read_at = now;
+        if self.ssh_recheck.take_due(now, &self.net) {
             let ssh = worker.read_ssh();
             if ssh != self.net.ssh {
                 self.net.ssh = ssh;

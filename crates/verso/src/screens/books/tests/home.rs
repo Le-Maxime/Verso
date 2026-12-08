@@ -252,22 +252,21 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
     });
     // No books: both ways to get some. Choose folders opens Settings'
     // Library page alone, so Back comes back here.
-    for (button, opens) in [(books.home_view.transfer.rect(), None), (books.home_view.folders.rect(), Some("Library"))]
-    {
-        assert!(button.y > t.top_bar && button.bottom() < books.home_view.notice_rect.y);
-        with_cx(&t, screen, |cx| {
-            books.on_gesture(Gesture::Down(button.center()), cx);
-            let Action::Push(mut pushed) = books.on_gesture(Gesture::Tap(button.center()), cx) else {
-                panic!("{button:?} opens a screen")
-            };
-            if let Some(name) = opens {
-                assert_eq!(pushed.name(), name);
-                let back = Point::new(t.margin + t.target / 2 - t.mm(2.0), t.top_bar / 2);
-                pushed.on_gesture(Gesture::Down(back), cx);
-                assert!(matches!(pushed.on_gesture(Gesture::Tap(back), cx), Action::Pop));
-            }
-        });
-    }
+    let transfer = books.home_view.transfer.rect();
+    assert!(transfer.y > t.top_bar && transfer.bottom() < books.home_view.notice_rect.y);
+    with_cx(&t, screen, |cx| {
+        books.on_gesture(Gesture::Down(transfer.center()), cx);
+        assert!(matches!(books.on_gesture(Gesture::Tap(transfer.center()), cx), Action::Push(_)));
+    });
+    let folders = books.home_view.folders.rect();
+    assert!(folders.y > t.top_bar && folders.bottom() < books.home_view.notice_rect.y);
+    with_cx(&t, screen, |cx| {
+        books.on_gesture(Gesture::Down(folders.center()), cx);
+        assert!(matches!(
+            books.on_gesture(Gesture::Tap(folders.center()), cx),
+            Action::OpenSettings(Some(crate::screens::settings::PageId::Library))
+        ));
+    });
 
     // The shelf: two rows while nothing was opened, one under the first
     // book opened, gone with the second.

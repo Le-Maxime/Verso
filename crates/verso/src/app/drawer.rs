@@ -7,8 +7,8 @@ use std::time::Instant;
 
 use super::App;
 use crate::platform::{RefreshMode, SleepRefusal, Waker, wifi};
+use crate::screens::TopDrawerBookAction;
 use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
-use crate::screens::{Screen, TopDrawerBookAction};
 use crate::store::{AutoRotate, Store};
 use crate::sync::service::{Ask, Asker};
 use crate::ui::gesture::{Direction, Gesture};
@@ -33,8 +33,8 @@ impl Services {
         Self { store, waker, net: Arc::new(top_drawer::DeviceNet), wifi }
     }
 
-    fn drawer_worker(&self) -> DrawerWorker {
-        DrawerWorker::new(self.net.clone(), self.wifi.clone(), self.waker.clone())
+    pub fn drawer_worker(&self) -> Arc<DrawerWorker> {
+        Arc::new(DrawerWorker::new(self.net.clone(), self.wifi.clone(), self.waker.clone()))
     }
 }
 
@@ -58,11 +58,34 @@ impl App {
         false
     }
 
+    /// Attaches a pre-built network/SSH worker (shared with screens created
+    /// before `App` at startup).
+    pub fn set_net(&mut self, net: Arc<DrawerWorker>) {
+        self.net = Some(net);
+    }
+
     /// Reads Wi-Fi and Bluetooth ahead of the first Top Drawer, so it opens
     /// with the tiles this device has.
     pub fn probe_net(&mut self) {
         let Some(services) = &self.services else { return };
         self.net.get_or_insert_with(|| services.drawer_worker()).probe();
+    }
+
+    /// Opens Settings (the list when `None`, or a specific page) with the
+    /// app's shared network/SSH worker.
+    pub(super) fn open_settings(&mut self, page: Option<crate::screens::settings::PageId>) {
+        let Some(services) = &self.services else { return };
+        let (store, waker) = (services.store.clone(), services.waker.clone());
+        let net = self.net.get_or_insert_with(|| services.drawer_worker()).clone();
+        // The KOReader import leaves out a book open under Settings.
+        let open_book = self.relayout_state().open_book;
+        let env = crate::screens::settings::Env { store, waker, net, open_book };
+        let bounds = self.canvas.bounds();
+        let screen = match page {
+            None => crate::screens::settings::open_list(&self.theme, bounds, &env),
+            Some(id) => id.open(&self.theme, bounds, &env),
+        };
+        self.stack.push(screen);
     }
 
     /// Opens the Top Drawer over the top screen, unless a prompt is up.
@@ -263,18 +286,15 @@ impl App {
                 self.close_drawer();
                 self.sync_now();
             }
-            DrawerEvent::Transfer | DrawerEvent::Settings => {
+            DrawerEvent::Settings => {
+                self.close_drawer();
+                self.open_settings(None);
+            }
+            DrawerEvent::Transfer => {
                 self.close_drawer();
                 let Some(services) = &self.services else { return };
                 let (store, waker) = (services.store.clone(), services.waker.clone());
-                let screen: Box<dyn Screen> = if event == DrawerEvent::Settings {
-                    // The KOReader import leaves out a book open under Settings.
-                    let open_book = self.relayout_state().open_book;
-                    let env = crate::screens::settings::Env { store, waker, open_book };
-                    crate::screens::settings::open_list(&self.theme, bounds, &env)
-                } else {
-                    Box::new(crate::screens::transfer::TransferScreen::new(&self.theme, bounds, store, waker))
-                };
+                let screen = Box::new(crate::screens::transfer::TransferScreen::new(&self.theme, bounds, store, waker));
                 self.stack.push(screen);
             }
         }
@@ -437,7 +457,7 @@ pub(super) mod tests {
     }
     fn settle(app: &mut App) {
         let started = Instant::now();
-        while app.net.as_ref().is_some_and(DrawerWorker::busy) {
+        while app.net.as_ref().is_some_and(|n| n.busy()) {
             assert!(started.elapsed() < Duration::from_secs(10), "worker finishes");
             std::thread::sleep(Duration::from_millis(5));
         }

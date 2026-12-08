@@ -451,11 +451,12 @@ pub fn relayout_stack(
     screen: Rect,
     worker: Rc<Worker>,
     store: Store,
+    net: std::sync::Arc<crate::screens::top_drawer::DrawerWorker>,
     kept: Option<KeptReader>,
 ) -> Vec<Box<dyn Screen>> {
     let waker = worker.waker();
     let books = Books::with_store(t, screen, worker, store.clone());
-    relayout_stack_from(books, state, t, store, waker, kept)
+    relayout_stack_from(books, state, t, store, waker, net, kept)
 }
 /// [`relayout_stack`] with `Books` made by the caller (tests stub its library worker).
 pub(super) fn relayout_stack_from(
@@ -464,6 +465,7 @@ pub(super) fn relayout_stack_from(
     t: &Theme,
     store: Store,
     waker: crate::platform::Waker,
+    net: std::sync::Arc<crate::screens::top_drawer::DrawerWorker>,
     kept: Option<KeptReader>,
 ) -> Vec<Box<dyn Screen>> {
     let screen = books.screen;
@@ -474,7 +476,8 @@ pub(super) fn relayout_stack_from(
     if let Some(stats) = &state.in_stats {
         screens.push(Box::new(crate::screens::stats::StatsScreen::resume(t, screen, store.clone(), stats)));
     }
-    let env = crate::screens::settings::Env { store: store.clone(), waker: waker.clone(), open_book: open.clone() };
+    let env =
+        crate::screens::settings::Env { store: store.clone(), waker: waker.clone(), net, open_book: open.clone() };
     screens.extend(crate::screens::settings::rebuild(&state.settings, t, screen, &env));
     if let Some(setup) = &state.setup {
         let setup = crate::screens::setup::SetupScreen::resume(t, screen, store, waker, setup);

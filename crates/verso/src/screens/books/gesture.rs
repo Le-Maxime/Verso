@@ -32,15 +32,6 @@ impl Books {
         }
     }
 
-    /// What the settings screens opened from here need.
-    fn settings_env(&self) -> crate::screens::settings::Env {
-        crate::screens::settings::Env {
-            store: self.store.clone(),
-            waker: self.worker.waker(),
-            open_book: self.open_book_id().map(str::to_owned),
-        }
-    }
-
     fn normal_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
         if self.allows_top_drawer() && self.battery_press.on_gesture(g, self.battery_rect) == Some(PressEvent::Tap) {
             return Action::OpenTopDrawer;
@@ -50,7 +41,7 @@ impl Books {
         }
         if self.selection.is_none() && self.settings_action.on_gesture(g) {
             self.flush_navigation();
-            return Action::Push(crate::screens::settings::open_list(cx.theme, self.screen, &self.settings_env()));
+            return Action::OpenSettings(None);
         }
         if self.selection.is_none() && self.transfer_action.on_gesture(g) {
             self.flush_navigation();
@@ -156,8 +147,7 @@ impl Books {
         }
         if self.home_view.folders.on_gesture(g) {
             self.flush_navigation();
-            let library = crate::screens::settings::PageId::Library;
-            return Action::Push(library.open(cx.theme, self.screen, &self.settings_env()));
+            return Action::OpenSettings(Some(crate::screens::settings::PageId::Library));
         }
         if self.show_browse() && self.browse_press.on_gesture(g, self.browse_rect) == Some(PressEvent::Tap) {
             self.open_browse_menu(cx.theme);

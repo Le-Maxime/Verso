@@ -6,7 +6,7 @@ mod keeper;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use keeper::{CONNECT_WAIT, Hold, Keeper, Radio, State, Status, Wait};
+pub use keeper::{CONNECT_WAIT, Hold, Keeper, Radio, State, Wait};
 
 use crate::lock::MutexExt;
 use anyhow::Result;

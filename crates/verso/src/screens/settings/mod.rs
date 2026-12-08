@@ -442,6 +442,9 @@ pub struct Env {
     /// For the workers of the screens it opens (dictionaries, Wi-Fi
     /// transfer, the update check).
     pub waker: Waker,
+    /// Shared Wi-Fi / Bluetooth / SSH worker owned by the app (shared with
+    /// the Top Drawer).
+    pub net: std::sync::Arc<crate::screens::top_drawer::DrawerWorker>,
     /// The book open under Settings, which the KOReader import leaves out
     /// and setup is told about.
     pub open_book: Option<String>,

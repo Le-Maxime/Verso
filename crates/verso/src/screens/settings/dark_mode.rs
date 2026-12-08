@@ -196,7 +196,6 @@ mod tests {
     use super::super::screen::tests::{draw, tap};
     use super::*;
     use crate::geom::Rect;
-    use crate::platform::Waker;
     use crate::ui::theme::Theme;
 
     /// The preset the page shows (None: Custom) and its note.
@@ -212,7 +211,7 @@ mod tests {
         let store = Store::at(dir.path().join("data")).with_eclipse_waveforms(true);
         let (t, screen) = (Theme::for_dpi(167), Rect::new(0, 0, 800, 600));
         // Every summary fits Interface's row in narrow landscape, beside its label.
-        let env = super::super::Env { store: store.clone(), waker: Waker::new(|| {}), open_book: None };
+        let env = super::super::screen::tests::env(&store);
         let mut interface = SettingsPage::new(&t, screen, store.clone(), InterfacePage::new(env));
         draw(&mut interface, &t, screen);
         let row = interface.control("dark_mode");

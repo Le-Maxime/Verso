@@ -2,11 +2,18 @@
 //! Verso (`webpki-roots`) rather than the firmware's. Updates, online
 //! lookup and progress sync share it. Calls block, so they belong on worker threads, and can't
 //! be aborted: timeouts bound them.
+use std::collections::HashMap;
 use std::fmt;
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
+
+use ureq::unversioned::resolver::DefaultResolver;
+use ureq::unversioned::transport::{ConnectionDetails, Connector, DefaultConnector, Transport};
+
+use crate::lock::MutexExt;
 
 /// What requests say unless a client is told otherwise: the app and its
 /// version, and nothing else.
@@ -17,10 +24,50 @@ pub fn user_agent() -> String {
 /// GitHub sends release downloads through one or two redirects.
 const MAX_REDIRECTS: u32 = 5;
 
-/// A configured HTTP client: one per check, download or lookup. Responses may
-/// arrive compressed (gzip), except saved files.
+/// One connector shared by every pooled agent, so `RustlsConnector`'s cached
+/// `rustls::ClientConfig` (root certificates and TLS session cache) is built
+/// once and reused across updates, downloads, sync and online lookups.
+static CONNECTOR: LazyLock<Arc<DefaultConnector>> = LazyLock::new(|| Arc::new(DefaultConnector::default()));
+
+/// One pooled `ureq::Agent` per `(https_only, user_agent)` variant. Per-request
+/// timeouts are applied on each request without bypassing the agent's pool.
+static AGENTS: LazyLock<Mutex<HashMap<(bool, String), ureq::Agent>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+#[derive(Debug)]
+struct SharedConnector(Arc<DefaultConnector>);
+
+impl Connector<()> for SharedConnector {
+    type Out = Box<dyn Transport>;
+
+    fn connect(&self, details: &ConnectionDetails, chained: Option<()>) -> Result<Option<Self::Out>, ureq::Error> {
+        // Every `Client` uses the default `TlsConfig`, even when a request
+        // overrides timeouts or `http_status_as_error`. Clearing `request_level`
+        // lets `RustlsConnector` initialize and reuse its cached `ClientConfig`
+        // instead of rebuilding it on every request-configured HTTPS call.
+        let details = ConnectionDetails {
+            uri: details.uri,
+            addrs: details.addrs.clone(),
+            config: details.config,
+            request_level: false,
+            resolver: details.resolver,
+            now: details.now,
+            timeout: details.timeout,
+            current_time: details.current_time.clone(),
+            run_connector: details.run_connector.clone(),
+            register_shutdown: details.register_shutdown.clone(),
+        };
+        self.0.connect(&details, chained)
+    }
+}
+
+/// A configured HTTP client backed by a pooled `ureq::Agent` per
+/// `(https_only, user_agent)` variant. Responses may arrive compressed (gzip),
+/// except saved files.
 pub struct Client {
     agent: ureq::Agent,
+    connect: Duration,
+    total: Option<Duration>,
+    idle: Option<Duration>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,16 +150,29 @@ impl Client {
         https_only: bool,
         user_agent: &str,
     ) -> Self {
-        let agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(connect))
-            .timeout_global(total)
-            .timeout_per_read(idle)
-            .max_redirects(MAX_REDIRECTS)
-            .https_only(https_only)
-            .user_agent(user_agent)
+        let mut agents = AGENTS.lock_unpoisoned();
+        let agent = agents
+            .entry((https_only, user_agent.to_owned()))
+            .or_insert_with(|| {
+                let config = ureq::Agent::config_builder()
+                    .max_redirects(MAX_REDIRECTS)
+                    .https_only(https_only)
+                    .user_agent(user_agent)
+                    .build();
+                ureq::Agent::with_parts(config, SharedConnector(CONNECTOR.clone()), DefaultResolver::default())
+            })
+            .clone();
+        Self { agent, connect, total, idle }
+    }
+
+    fn configure<B>(&self, request: ureq::RequestBuilder<B>, status_as_error: bool) -> ureq::RequestBuilder<B> {
+        request
+            .config()
+            .timeout_connect(Some(self.connect))
+            .timeout_global(self.total)
+            .timeout_per_read(self.idle)
+            .http_status_as_error(status_as_error)
             .build()
-            .into();
-        Self { agent }
     }
 
     /// Downloads `url` into the file at `path`, which should end up `size`
@@ -136,11 +196,14 @@ impl Client {
             return Ok(());
         }
         // Sizes and ranges are the file's own, never a compressed copy's.
-        let mut request = self.agent.get(url).header("Accept-Encoding", "identity");
-        if have > 0 {
-            request = request.header("Range", format!("bytes={have}-"));
-        }
-        let mut response = match request.call() {
+        let response = call_get_with_retry(|| {
+            let mut request = self.configure(self.agent.get(url), true).header("Accept-Encoding", "identity");
+            if have > 0 {
+                request = request.header("Range", format!("bytes={have}-"));
+            }
+            request.call()
+        });
+        let mut response = match response {
             // The part we have is no longer valid (the file changed): start over.
             Err(ureq::Error::StatusCode(416)) if have > 0 => {
                 std::fs::remove_file(path).map_err(SaveError::Io)?;
@@ -201,7 +264,9 @@ impl Client {
 
     /// `get` with query parameters, which it percent-encodes.
     pub fn get_query(&self, url: &str, query: &[(&str, &str)], limit: u64) -> Result<Vec<u8>, FetchError> {
-        read(self.agent.get(url).query_pairs(query.iter().copied()).call(), limit)
+        let response =
+            call_get_with_retry(|| self.configure(self.agent.get(url), true).query_pairs(query.iter().copied()).call());
+        read(response, limit)
     }
 
     /// Posts `form` (URL-encoded) and downloads the answer like `get`. For
@@ -218,7 +283,7 @@ impl Client {
         form: &[(&str, &str)],
         limit: u64,
     ) -> Result<Vec<u8>, FetchError> {
-        let mut request = self.agent.post(url);
+        let mut request = self.configure(self.agent.post(url), true);
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
@@ -228,20 +293,50 @@ impl Client {
     /// GETs `url` with extra request headers and returns the answer
     /// whatever its status. Bodies longer than `limit` are refused.
     pub fn get_answer(&self, url: &str, headers: &[(&str, &str)], limit: u64) -> Result<Answer, FetchError> {
-        let mut request = self.agent.get(url).config().http_status_as_error(false).build();
-        for (name, value) in headers {
-            request = request.header(*name, *value);
-        }
-        answer(request.call(), limit)
+        let response = call_get_with_retry(|| {
+            let mut request = self.configure(self.agent.get(url), false);
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            request.call()
+        });
+        answer(response, limit)
     }
 
     /// PUTs `json` to `url`, otherwise like `get_answer`.
     pub fn put_json(&self, url: &str, headers: &[(&str, &str)], json: &[u8], limit: u64) -> Result<Answer, FetchError> {
-        let mut request = self.agent.put(url).config().http_status_as_error(false).build();
+        let mut request = self.configure(self.agent.put(url), false);
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
         answer(request.header("Content-Type", "application/json").send(json), limit)
+    }
+}
+
+/// Retries a GET once when the connection fails before any response arrives
+/// (e.g. a pooled socket left stale by Wi-Fi off or a sleep).
+fn call_get_with_retry(
+    mut call: impl FnMut() -> Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    match call() {
+        Err(e) if is_retryable_connection_error(&e) => call(),
+        other => other,
+    }
+}
+
+fn is_retryable_connection_error(error: &ureq::Error) -> bool {
+    use ureq::Error as E;
+    match error {
+        E::ConnectionFailed => true,
+        E::Io(e) if !wraps(e, E::Rustls) => matches!(
+            e.kind(),
+            ErrorKind::ConnectionReset
+                | ErrorKind::ConnectionAborted
+                | ErrorKind::BrokenPipe
+                | ErrorKind::UnexpectedEof
+                | ErrorKind::NotConnected
+        ),
+        _ => false,
     }
 }
 
@@ -717,5 +812,60 @@ pub(crate) mod tests {
         let strict = Client::new(Duration::from_millis(500), Duration::from_secs(1), true);
         assert!(matches!(strict.get(&server.url("/latest.json"), 100), Err(FetchError::Insecure(_))));
         assert!(server.paths().is_empty());
+    }
+
+    #[test]
+    fn retries_get_once_on_connection_error_before_response_and_never_retries_post() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        // Drops the first `drop_count` connections without sending any response,
+        // then answers 200 OK.
+        let spawn = |drop_count: usize| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let seen = Arc::new(AtomicUsize::new(0));
+            let seen_bg = seen.clone();
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { break };
+                    let n = seen_bg.fetch_add(1, Ordering::SeqCst);
+                    // Read the request headers so the client finishes sending before EOF.
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    let mut content_len = 0usize;
+                    while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                        if let Some((k, v)) = line.split_once(':')
+                            && k.eq_ignore_ascii_case("content-length")
+                        {
+                            content_len = v.trim().parse().unwrap_or(0);
+                        }
+                        line.clear();
+                    }
+                    let mut body = vec![0; content_len];
+                    let _ = reader.read_exact(&mut body);
+                    if n < drop_count {
+                        // Drop without sending any response (EOF before response).
+                        continue;
+                    }
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+                }
+            });
+            (base, seen)
+        };
+
+        // GET: 1 dropped connection -> retried once and succeeds.
+        let (base, seen) = spawn(1);
+        assert_eq!(client(2000).get(&format!("{base}/ok"), 100).unwrap(), b"ok");
+        assert_eq!(seen.load(Ordering::SeqCst), 2, "GET retried once");
+
+        // GET: 2 dropped connections -> retried only once, then returns an error.
+        let (base, seen) = spawn(2);
+        assert!(client(2000).get(&format!("{base}/fail"), 100).is_err());
+        assert_eq!(seen.load(Ordering::SeqCst), 2, "GET retries at most once");
+
+        // POST: 1 dropped connection -> never retried.
+        let (base, seen) = spawn(1);
+        assert!(client(2000).post_form(&format!("{base}/post"), &[("a", "1")], 100).is_err());
+        assert_eq!(seen.load(Ordering::SeqCst), 1, "POST is not retried");
     }
 }

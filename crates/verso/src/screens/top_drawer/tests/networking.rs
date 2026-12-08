@@ -12,22 +12,21 @@ fn incomplete_ssh_status_is_reread_for_a_while() {
     state.ssh.hostname = None;
     let (t, mut d) = drawer(state);
     let now = Instant::now();
-    d.ssh_read_at = now;
-    d.ssh_recheck_until = now + SSH_RECHECK_FOR;
-    let due = d.ssh_recheck_due().expect("rechecking");
+    d.ssh_recheck = SshRecheck::new(now);
+    let due = d.ssh_recheck.due(&d.net).expect("rechecking");
     assert!(due <= now + SSH_RECHECK);
     assert!(d.deadline().unwrap() <= due);
     assert!(d.on_tick(due, &worker), "the address arrived");
     assert_eq!(d.net().ssh.hostname.as_deref(), Some("verso-2"));
-    assert!(d.ssh_recheck_due().is_none(), "complete: no more re-reads");
+    assert!(d.ssh_recheck.due(&d.net).is_none(), "complete: no more re-reads");
     // Past the window it stops re-reading, until a switch finishes.
     d.net.ssh.address = None;
-    d.ssh_read_at = d.ssh_recheck_until;
-    assert!(d.ssh_recheck_due().is_none());
+    d.ssh_recheck.read_at = d.ssh_recheck.until;
+    assert!(d.ssh_recheck.due(&d.net).is_none());
     let mut finished = d.net.clone();
     finished.finished += 1;
     d.set_net(&t, finished, now);
-    assert!(d.ssh_recheck_due().is_some());
+    assert!(d.ssh_recheck.due(&d.net).is_some());
 }
 
 /// A waker that counts and lets the test wait for the next wake.
@@ -72,7 +71,7 @@ fn worker(ops: &Arc<FakeNet>, waker: Waker) -> DrawerWorker {
 fn worker_probes_then_turns_wifi_off_after_stopping_ssh() {
     let ops = Arc::new(FakeNet::new(true, true));
     let (waker, wakes, rx) = waker();
-    let mut worker = worker(&ops, waker);
+    let worker = worker(&ops, waker);
     let state = worker.state();
     assert_eq!((state.wifi, state.ssh.running), (None, true), "SSH is read at once, Wi-Fi in the background");
     worker.probe();
@@ -102,7 +101,7 @@ fn worker_leaves_wifi_on_when_ssh_wont_stop_and_reports_failures() {
     let ops = Arc::new(FakeNet::new(true, true));
     ops.fail_stop.store(true, Ordering::SeqCst);
     let (waker, _, _rx) = waker();
-    let mut worker = worker(&ops, waker);
+    let worker = worker(&ops, waker);
     worker.probe();
     settle(&worker);
     worker.set_wifi(false);
@@ -124,7 +123,7 @@ fn worker_leaves_wifi_on_when_ssh_wont_stop_and_reports_failures() {
 fn worker_runs_switches_in_order_and_keeps_them_pending_until_done() {
     let ops = Arc::new(FakeNet::new(true, false));
     let (waker, _, _rx) = waker();
-    let mut worker = worker(&ops, waker);
+    let worker = worker(&ops, waker);
     worker.probe();
     settle(&worker);
     let gate = ops.gated();
@@ -155,7 +154,7 @@ fn a_running_ssh_server_holds_wifi_in_automatic_mode() {
     let ops = Arc::new(FakeNet::new(false, false));
     let keeper = Arc::new(wifi::Keeper::new(ops.clone(), true));
     let (waker, _, _rx) = waker();
-    let mut worker = DrawerWorker::new(ops.clone(), keeper.clone(), waker);
+    let worker = DrawerWorker::new(ops.clone(), keeper.clone(), waker);
     // The first reading first: before it, the hold's switch isn't pending yet.
     worker.probe();
     settle(&worker);
@@ -189,7 +188,7 @@ fn automatic_wifi_tile_shows_auto_and_taps_take_or_drop_the_manual_hold() {
     let ops = Arc::new(FakeNet::new(false, false));
     let keeper = Arc::new(wifi::Keeper::new(ops.clone(), true));
     let (waker, _, _rx) = waker();
-    let mut worker = DrawerWorker::new(ops.clone(), keeper.clone(), waker);
+    let worker = DrawerWorker::new(ops.clone(), keeper.clone(), waker);
     worker.probe();
     settle(&worker);
     let (t, mut d) = drawer(worker.state());
@@ -237,7 +236,7 @@ fn bluetooth_switches_without_holding_up_wifi() {
     let ops = Arc::new(FakeNet::new(true, false));
     *ops.bluetooth.lock().unwrap() = Some(false);
     let (waker, _, _rx) = waker();
-    let mut worker = worker(&ops, waker);
+    let worker = worker(&ops, waker);
     worker.probe();
     settle(&worker);
     assert_eq!(worker.state().bluetooth, Some(false));

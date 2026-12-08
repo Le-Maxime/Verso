@@ -74,6 +74,8 @@ pub enum Action {
     AutoRotate(crate::store::AutoRotate),
     /// Open the Top Drawer (quick settings) over this screen.
     OpenTopDrawer,
+    /// Open Settings (the list when `None`, or a specific page).
+    OpenSettings(Option<settings::PageId>),
     /// The interface font was saved: draw the interface in it (`None`:
     /// Inter). The app saves like on exit and rebuilds its screens as they
     /// were, keeping the open book's reader.

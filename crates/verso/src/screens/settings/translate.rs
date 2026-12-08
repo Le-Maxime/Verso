@@ -215,7 +215,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
         let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
-        let env = super::super::Env { store: store.clone(), waker: Waker::new(|| {}), open_book: None };
+        let env = super::super::screen::tests::env(&store);
         let mut lookup = SettingsPage::new(&t, screen, store.clone(), LookupPage::new(env));
         draw(&mut lookup, &t, screen);
         let row = lookup.control("translate");
