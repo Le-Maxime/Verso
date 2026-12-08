@@ -18,6 +18,8 @@ pub struct Presented {
     pub position: Position,
     pub page: usize,
     pub progress: u32,
+    /// Raw text progress when `progress` holds main progress that differs from it.
+    pub raw_progress: Option<u32>,
     /// The book's reading speed, when it has samples.
     pub speed: Option<ReadingSpeed>,
     pub at: u64,
@@ -57,6 +59,9 @@ enum Command {
     Title(Title),
     /// A PDF's view, crop and contrast, in order with positions.
     PdfView(PdfView),
+    /// Whether marked non-linear notes are left out of progress for this book,
+    /// in order with positions.
+    HideNotes(bool),
     Flush(mpsc::Sender<Result<()>>),
     Stop,
 }
@@ -85,6 +90,9 @@ trait Backend: Send + 'static {
     /// Nothing is queued: deferred, derived writes may run.
     fn idle(&mut self) {}
     fn pdf_view(&mut self, _view: &PdfView) -> Result<()> {
+        Ok(())
+    }
+    fn hide_notes(&mut self, _hide: bool) -> Result<()> {
         Ok(())
     }
 }
@@ -204,6 +212,11 @@ impl Backend for StoreBackend {
     fn pdf_view(&mut self, view: &PdfView) -> Result<()> {
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         state.pdf = Some(view.clone());
+        self.write(state, generation, lock)
+    }
+    fn hide_notes(&mut self, hide: bool) -> Result<()> {
+        let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
+        state.hide_notes = Some(hide);
         self.write(state, generation, lock)
     }
     fn status(&mut self, status: Status) -> Result<()> {
@@ -411,6 +424,12 @@ impl Writer {
                                 log::warn!("saving the PDF view: {e:#}");
                             }
                         }
+                        // Best effort: without it the book opens with its previous switch value.
+                        Command::HideNotes(hide) => {
+                            if let Err(e) = backend.hide_notes(hide) {
+                                log::warn!("saving the hide-notes switch: {e:#}");
+                            }
+                        }
                         Command::Stop => {
                             write_stats(&mut backend, &mut failed_stats, Vec::new());
                             if let Err(e) = retry(&mut backend, &mut failed, &mut failed_status) {
@@ -465,6 +484,11 @@ impl Writer {
     pub fn save_pdf_view(&self, view: PdfView) {
         let _ = self.tx.send(Command::PdfView(view));
     }
+    /// Queues the book's leave-notes-out-of-progress switch; nothing waits for it.
+    #[allow(dead_code)] // Called from the Contents switch in Phase 3.
+    pub fn save_hide_notes(&self, hide: bool) {
+        let _ = self.tx.send(Command::HideNotes(hide));
+    }
     pub fn drain(&self) -> impl Iterator<Item = Result<()>> + '_ {
         self.results.try_iter()
     }
@@ -489,7 +513,14 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
     fn presented(page: usize) -> Presented {
-        Presented { position: Position(format!("page-{page}")), page, progress: 1234, speed: None, at: 42 }
+        Presented {
+            position: Position(format!("page-{page}")),
+            page,
+            progress: 1234,
+            raw_progress: None,
+            speed: None,
+            at: 42,
+        }
     }
     #[test]
     fn slow_writes_leave_submission_free_and_barrier_waits_for_every_save_in_order() {
@@ -635,6 +666,64 @@ mod tests {
         let writer = waiter.join().unwrap();
         assert_eq!(*events.lock().unwrap(), vec!["save:1", "save:4", "lang:de", "save:6", "flush_home"]);
         drop(writer);
+    }
+    #[test]
+    fn hide_notes_switch_keeps_its_order_between_page_saves() -> Result<()> {
+        let (entered, started) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let events = Arc::new(Mutex::new(Vec::<String>::new()));
+        struct Probe {
+            entered: mpsc::Sender<usize>,
+            gate: mpsc::Receiver<()>,
+            events: Arc<Mutex<Vec<String>>>,
+        }
+        impl Backend for Probe {
+            fn save(&mut self, p: &Presented) -> Result<()> {
+                let _ = self.entered.send(p.page);
+                self.gate.recv().unwrap();
+                self.events.lock().unwrap().push(format!("save:{}", p.page));
+                Ok(())
+            }
+            fn hide_notes(&mut self, hide: bool) -> Result<()> {
+                self.events.lock().unwrap().push(format!("hide_notes:{hide}"));
+                Ok(())
+            }
+        }
+        let writer = Writer::start_backend(Waker::new(|| {}), Probe { entered, gate, events: events.clone() });
+        writer.save(presented(1))?;
+        assert_eq!(started.recv().unwrap(), 1);
+        writer.save(presented(2))?;
+        writer.save(presented(3))?;
+        writer.save_hide_notes(true);
+        writer.save(presented(4))?;
+        writer.save(presented(5))?;
+        let waiter = std::thread::spawn(move || {
+            writer.flush().unwrap();
+            writer
+        });
+        release.send(()).unwrap();
+        assert_eq!(started.recv().unwrap(), 3);
+        release.send(()).unwrap();
+        assert_eq!(started.recv().unwrap(), 5);
+        release.send(()).unwrap();
+        let writer = waiter.join().unwrap();
+        assert_eq!(*events.lock().unwrap(), vec!["save:1", "save:3", "hide_notes:true", "save:5"]);
+        drop(writer);
+
+        // Through StoreBackend, the switch and raw_progress survive a following page save.
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let writer = Writer::new(store.clone(), "book".into(), Waker::new(|| {}));
+        writer.save(presented(1))?;
+        writer.save_hide_notes(true);
+        writer.save(Presented { progress: 5000, raw_progress: Some(4000), ..presented(2) })?;
+        writer.flush()?;
+        let saved = store.book("book");
+        assert_eq!(
+            (saved.page, saved.hide_notes, saved.progress, saved.raw_progress),
+            (2, Some(true), 5000, Some(4000))
+        );
+        Ok(())
     }
     #[test]
     fn routine_ok_saves_do_not_wake_ui_while_error_and_recovery_do() {
@@ -803,6 +892,7 @@ mod tests {
             position: Position(format!("page-{page}")),
             page,
             progress,
+            raw_progress: None,
             speed: None,
             at,
         };

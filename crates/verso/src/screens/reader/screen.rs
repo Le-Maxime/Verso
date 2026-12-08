@@ -238,7 +238,7 @@ impl Screen for Reader {
                 // The same percentage as the bars and Home, for the page on screen.
                 let percent = (self.shown.as_ref())
                     .filter(|p| p.number == page)
-                    .map(|p| reader::bars::book_percent(p.number, self.pages, p.progress));
+                    .map(|p| reader::bars::book_percent(p.number, self.pages, self.bars.progress(p)));
                 let laid_out = !self.layout.busy();
                 let on = self.shown.as_ref().is_some_and(|p| self.annotations.bookmarked(p.number));
                 menu.set_bookmark(on, laid_out && !self.annotations.checking());

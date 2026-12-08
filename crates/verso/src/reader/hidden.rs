@@ -1,8 +1,6 @@
 //! Hidden sections (marked non-linear notes and manual Contents exclusions)
 //! and the main-text counts derived from them.
 
-#![allow(dead_code)] // Wired into the reader screen in Phase 2.
-
 /// Merged, sorted, non-overlapping hidden character ranges `[start, end)` in
 /// raw book offsets.
 ///
@@ -46,6 +44,7 @@ impl Hidden {
         self.ranges.is_empty()
     }
 
+    #[cfg(test)]
     pub fn ranges(&self) -> &[(u64, u64)] {
         &self.ranges
     }

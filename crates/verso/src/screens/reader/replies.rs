@@ -170,7 +170,13 @@ impl Reader {
             Reply::TextMap { generation, map } if generation == self.bars.opened => {
                 self.bars.text = Some(map);
                 self.bars.ticks = None;
-                // Time left and ticks can now show; the first page is often up already.
+                self.rebuild_hidden();
+                let has_hidden = !self.bars.hidden.is_empty();
+                if has_hidden {
+                    self.save_pending = true;
+                }
+                // Time left, ticks and (with hidden ranges) percentage can now show;
+                // the first page is often up already.
                 let layout = &self.settings.page_layout;
                 let uses = |bar: &crate::page_layout::Bar| {
                     bar.on
@@ -179,11 +185,14 @@ impl Reader {
                                 i,
                                 crate::page_layout::BarItem::TimeLeftChapter
                                     | crate::page_layout::BarItem::TimeLeftBook
-                            )
+                            ) || (has_hidden && *i == crate::page_layout::BarItem::Percent)
                         })
                 };
-                let time_left = uses(&layout.top) || uses(&layout.bottom);
-                if self.shown.is_some() && (time_left || layout.progress != crate::page_layout::ProgressLine::Off) {
+                let bars_need = uses(&layout.top)
+                    || uses(&layout.bottom)
+                    || layout.progress != crate::page_layout::ProgressLine::Off
+                    || (has_hidden && matches!(self.overlay, Overlay::Menu(_)));
+                if self.shown.is_some() && bars_need {
                     cx.redraw();
                 }
             }

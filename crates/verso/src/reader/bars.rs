@@ -1,6 +1,7 @@
 //! What the reader's top and bottom bars show, and how three items share a
 //! bar's width. Drawing lives in `screens::reader::bars`.
 use super::TextMap;
+use super::hidden::Hidden;
 use super::speed::format_duration;
 use crate::clock::LocalTime;
 use crate::document::{PageMap, TocEntry};
@@ -23,6 +24,8 @@ pub struct BarData<'a> {
     pub offset: Option<u64>,
     /// Chapter starts in the text; None until the book thread sends them.
     pub text: Option<&'a TextMap>,
+    /// Active hidden ranges for main-text progress, ticks and time left.
+    pub hidden: Option<&'a Hidden>,
     /// `chapter_starts` as the reader keeps it between draws; None works
     /// them out.
     pub ticks: Option<&'a [f32]>,
@@ -132,15 +135,22 @@ impl BarData<'_> {
     /// (`chapter`) or of the book. The chapter is the one the bar names.
     pub fn chars_left(&self, chapter: bool) -> Option<u64> {
         let text = self.text?;
-        let here = self.offset.unwrap_or(text.length * self.progress.min(10_000) as u64 / 10_000);
+        let hidden = self.hidden.filter(|h| !h.is_empty());
+        let main_len = hidden.map_or(text.length, |h| h.main_length(text.length));
+        let map = |raw: u64| hidden.map_or(raw, |h| h.main_offset(raw));
+        let here = match self.offset {
+            Some(raw) => map(raw),
+            // `self.progress` is already main progress.
+            None => (u128::from(main_len) * u128::from(self.progress.min(10_000)) / 10_000) as u64,
+        };
         let end = if chapter {
             self.toc
                 .iter()
                 .filter(|c| c.page > self.page)
                 .find_map(|c| text.starts.get(&c.position.0).copied())
-                .unwrap_or(text.length)
+                .map_or(main_len, map)
         } else {
-            text.length
+            main_len
         };
         Some(end.saturating_sub(here))
     }
@@ -156,13 +166,20 @@ impl BarData<'_> {
     /// first page gets no tick.
     pub fn chapter_starts(&self) -> Vec<f32> {
         if let Some(text) = self.text.filter(|t| t.length > 0) {
+            let hidden = self.hidden.filter(|h| !h.is_empty());
+            let main_len = hidden.map_or(text.length, |h| h.main_length(text.length));
+            if main_len == 0 {
+                return Vec::new();
+            }
+            let map = |raw: u64| hidden.map_or(raw, |h| h.main_offset(raw));
             let mut starts: Vec<f32> = self
                 .toc
                 .iter()
                 .filter(|c| c.page > 0)
                 .filter_map(|c| text.starts.get(&c.position.0))
-                .filter(|&&o| o > 0 && o < text.length)
-                .map(|&o| o as f32 / text.length as f32)
+                .map(|&o| map(o))
+                .filter(|&o| o > 0 && o < main_len)
+                .map(|o| o as f32 / main_len as f32)
                 .collect();
             starts.dedup();
             return starts;
@@ -437,6 +454,31 @@ mod tests {
         let mut shifted = text_map();
         shifted.starts.insert("two".into(), 9_000);
         assert_eq!(BarData { text: Some(&shifted), ..data(&toc, 0) }.chapter_starts(), vec![0.1, 0.2, 0.45, 0.75]);
+    }
+
+    #[test]
+    fn hidden_ranges_adjust_chars_left_and_chapter_ticks() {
+        let (toc, map) = (toc_with_positions(), text_map());
+        // Hide 500 chars inside chapter One (3000..3500) and all of Three (15000..20000).
+        // Main length = 20_000 - 5_500 = 14_500.
+        let hidden = Hidden::new([(3_000, 3_500), (15_000, 20_000)]);
+        let d = BarData {
+            offset: Some(2_500),
+            text: Some(&map),
+            hidden: Some(&hidden),
+            progress: hidden.main_progress(2_500, map.length),
+            ..data(&toc, 3)
+        };
+        // Next chapter Detail starts at raw 4_000 -> main 3_500; 3_500 - 2_500 = 1_000.
+        assert_eq!(d.chars_left(true), Some(1_000));
+        // Book ends at main 14_500; 14_500 - 2_500 = 12_000.
+        assert_eq!(d.chars_left(false), Some(12_000));
+        // Without a page offset, main progress estimates the same main position.
+        let estimated = BarData { offset: None, ..d };
+        assert_eq!(estimated.chars_left(false), Some(12_001));
+        // Ticks map to main offsets over 14_500; Three (main 14_500 == main_len) gets no tick.
+        let expected = vec![2_000.0 / 14_500.0, 3_500.0 / 14_500.0, 9_500.0 / 14_500.0];
+        assert_eq!(d.chapter_starts(), expected);
     }
 
     #[test]

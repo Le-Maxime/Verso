@@ -97,6 +97,9 @@ pub struct Settings {
     pub untested_seen: Vec<String>,
     /// When a book opens, offer KOReader's newer position. Settings → Reading.
     pub koreader_progress: bool,
+    /// Leave marked non-linear notes out of progress for books without their
+    /// own choice. Settings → Reading.
+    pub hide_notes: bool,
     /// The lookup card's size in portrait as ⤢ last left it: it opens
     /// expanded until collapsed.
     pub dictionary_expanded: bool,
@@ -231,6 +234,7 @@ impl Default for Settings {
             home_reading_stats: true,
             untested_seen: Vec::new(),
             koreader_progress: true,
+            hide_notes: false,
             dictionary_expanded: true,
             dictionary_at_bottom: true,
             translate_language: None,

@@ -146,11 +146,13 @@ impl Books {
         self.reader_path = Some(path.clone());
         self.reader.as_mut().unwrap().annotations(annotation_book, &saved);
         self.reader.as_mut().unwrap().reading_speed(saved.reading_speed, self.store.reading_speed());
+        let raw_progress = saved.raw_progress();
         self.reader.as_mut().unwrap().detected_language(saved.language);
         // The end-of-book sheet's Next, from an index already in memory; if no
         // complete snapshot has arrived yet, `receive` fills it when one does.
         self.fill_reader_next_book();
         self.reader.as_mut().unwrap().saved_pdf_view(saved.pdf.clone());
+        self.reader.as_mut().unwrap().hide_notes(saved.hide_notes);
         self.worker.send(Command::Open {
             generation: self.generation,
             path,
@@ -159,7 +161,7 @@ impl Books {
             typography,
             page,
             position: saved.position,
-            progress: saved.progress,
+            progress: raw_progress,
             pdf: saved.pdf,
             book_pages: settings.shows_book_pages(),
         });

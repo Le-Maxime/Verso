@@ -100,6 +100,9 @@ pub struct Reader {
     pdf: Option<PdfView>,
     /// The PDF view in `books/<id>.json`, or queued for it.
     saved_pdf: Option<PdfView>,
+    /// This book's own leave-notes-out-of-progress switch; `None` follows
+    /// `settings.hide_notes`.
+    hide_notes: Option<bool>,
     cache: PageCache,
     shown: Option<Arc<Page>>,
     refresh: Refresh,
@@ -226,6 +229,8 @@ struct BarState {
     /// The generation the book was opened with; its text map carries it.
     opened: u64,
     text: Option<Arc<TextMap>>,
+    /// Active hidden character ranges for main progress, ticks and time left.
+    hidden: reader::hidden::Hidden,
     /// The progress line's chapter ticks, worked out at a draw from the
     /// contents, page count and `text`; None again when one of those changes.
     ticks: Option<Vec<f32>>,
@@ -248,6 +253,22 @@ struct BarState {
     /// page numbers and contents are the layout's before, until the full
     /// layout lands, so the bars hide the items built on them.
     pages_stale: bool,
+}
+impl BarState {
+    /// Main progress for `page` in basis points (`0..=10_000`), or its raw
+    /// progress while no hidden ranges apply.
+    pub(super) fn progress(&self, page: &Page) -> u32 {
+        if self.hidden.is_empty() {
+            return page.progress;
+        }
+        let Some(text) = self.text.as_deref().filter(|t| t.length > 0) else {
+            return page.progress;
+        };
+        let raw_offset = page
+            .offset
+            .unwrap_or_else(|| (u128::from(text.length) * u128::from(page.progress.min(10_000)) / 10_000) as u64);
+        self.hidden.main_progress(raw_offset, text.length)
+    }
 }
 /// Where the book's layout stands. The open starts one; new text or page
 /// settings start another, and its first page ends it. While one is under
@@ -420,6 +441,7 @@ impl Reader {
             target_part: 0,
             pdf: None,
             saved_pdf: None,
+            hide_notes: None,
             cache,
             shown: None,
             refresh,
@@ -487,6 +509,32 @@ impl Reader {
     pub fn reading_speed(&mut self, book: Option<ReadingSpeed>, global: Option<ReadingSpeed>) {
         self.bars.speed = ReadingSpeed::start(book, global);
         self.bars.global_speed = global.filter(ReadingSpeed::valid).unwrap_or_default();
+    }
+    /// The book's saved leave-notes-out-of-progress choice (`None` follows
+    /// `Settings::hide_notes`).
+    pub fn hide_notes(&mut self, hide: Option<bool>) {
+        self.hide_notes = hide;
+        self.rebuild_hidden();
+    }
+    /// Whether marked non-linear notes are currently left out of progress:
+    /// the book's own value, else the Settings default.
+    pub(super) fn effective_hide_notes(&self) -> bool {
+        self.hide_notes.unwrap_or(self.settings.hide_notes)
+    }
+    /// Recomputes `bars.hidden` from the active switch and text map, clearing
+    /// cached chapter ticks when the ranges change.
+    pub(super) fn rebuild_hidden(&mut self) {
+        let hidden = if self.effective_hide_notes() {
+            self.bars.text.as_deref().map_or_else(reader::hidden::Hidden::default, |t| {
+                reader::hidden::Hidden::new(t.marked_hidden.iter().copied())
+            })
+        } else {
+            reader::hidden::Hidden::default()
+        };
+        if self.bars.hidden != hidden {
+            self.bars.hidden = hidden;
+            self.bars.ticks = None;
+        }
     }
     /// Starts the book's I/O thread: annotations and, when the setting is
     /// on, the KOReader check against `saved`, the state this open loaded.

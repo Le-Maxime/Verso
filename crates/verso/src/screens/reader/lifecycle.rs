@@ -15,10 +15,12 @@ impl Reader {
         let Some(page) = &self.shown else {
             return;
         };
+        let progress = self.bars.progress(page);
         let position = Presented {
             position: page.position.clone(),
             page: page.number,
-            progress: page.progress,
+            progress,
+            raw_progress: (page.progress != progress).then_some(page.progress),
             speed: (self.bars.speed.samples > 0).then_some(self.bars.speed),
             at: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
         };
