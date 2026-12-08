@@ -34,6 +34,7 @@ pub(super) fn bar_data<'a>(
         progress: page.map_or(0, |p| p.progress),
         offset: page.and_then(|p| p.offset),
         text: bars.text.as_deref(),
+        ticks: bars.ticks.as_deref(),
         speed: bars.speed.value(),
         page_map: Some(page_map),
         clock: bars.clock,

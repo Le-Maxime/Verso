@@ -311,12 +311,20 @@ pub fn crop(scaled: CoverImage, w: u32, h: u32) -> CoverImage {
 /// shrinking), in fixed point: within a level of it and several times faster.
 pub fn resize(image: &CoverImage, w: u32, h: u32) -> CoverImage {
     let (iw, ih) = image.dimensions();
+    resize_part(image, Rect::new(0, 0, iw as i32, ih as i32), w, h)
+}
+/// `resize` of the `part` of `image` (inside it), read in place.
+pub fn resize_part(image: &CoverImage, part: Rect, w: u32, h: u32) -> CoverImage {
+    let (x, y, pw, ph) = (part.x as usize, part.y as usize, part.w as u32, part.h as u32);
+    let iw = image.width() as usize;
     match image {
         CoverImage::Gray(img) => {
-            CoverImage::Gray(GrayImage::from_raw(w, h, resample::<1>(img.as_raw(), iw, ih, w, h)).expect("sized"))
+            let src = &img.as_raw()[y * iw + x..];
+            CoverImage::Gray(GrayImage::from_raw(w, h, resample::<1>(src, iw, pw, ph, w, h)).expect("sized"))
         }
         CoverImage::Rgb(img) => {
-            CoverImage::Rgb(RgbImage::from_raw(w, h, resample::<3>(img.as_raw(), iw, ih, w, h)).expect("sized"))
+            let src = &img.as_raw()[(y * iw + x) * 3..];
+            CoverImage::Rgb(RgbImage::from_raw(w, h, resample::<3>(src, iw * 3, pw, ph, w, h)).expect("sized"))
         }
     }
 }
@@ -344,13 +352,15 @@ fn taps(from: u32, to: u32) -> Vec<(usize, Vec<i32>)> {
         })
         .collect()
 }
-/// Resamples `C`-channel 8-bit pixels: across each row into 16 bits (8
+/// Resamples `C`-channel 8-bit pixels, `sw × sh` from the start of `src`
+/// with rows `src_stride` bytes apart: across each row into 16 bits (8
 /// fractional), then down. Taps are non-negative, so sums stay in range.
-fn resample<const C: usize>(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
+fn resample<const C: usize>(src: &[u8], src_stride: usize, sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
     let (across, down) = (taps(sw, dw), taps(sh, dh));
     let stride = dw as usize * C;
     let mut rows = vec![0u16; sh as usize * stride];
-    for (row, out) in src.chunks_exact(sw as usize * C).zip(rows.chunks_exact_mut(stride)) {
+    let lines = (0..sh as usize).map(|r| &src[r * src_stride..][..sw as usize * C]);
+    for (row, out) in lines.zip(rows.chunks_exact_mut(stride)) {
         for ((start, weights), px) in across.iter().zip(out.as_chunks_mut::<C>().0) {
             let mut sum = [0i32; C];
             for (s, &w) in row[start * C..].as_chunks::<C>().0.iter().zip(weights) {
@@ -380,7 +390,7 @@ fn resample<const C: usize>(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> V
 }
 /// `resample` for RGBA pixels, which only sleep pictures have.
 pub(super) fn resample_rgba(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
-    resample::<4>(src, sw, sh, dw, dh)
+    resample::<4>(src, sw as usize * 4, sw, sh, dw, dh)
 }
 /// The small thumbnail: half of each side, each pixel the rounded mean of
 /// the 2 × 2 it covers.
@@ -1251,6 +1261,16 @@ mod tests {
                 let worst = ours.iter().zip(theirs).map(|(a, b)| a.abs_diff(*b)).max();
                 assert!(worst <= Some(1), "{w}×{h}: off by {worst:?}");
             }
+        }
+        // A part read in place resizes exactly as its copy does.
+        let part = Rect::new(37, 51, 101, 77);
+        let (x, y, w, h) = (37, 51, 101, 77);
+        for image in [CoverImage::Gray(gray.clone()), CoverImage::Rgb(rgb.clone())] {
+            let copy = match &image {
+                CoverImage::Gray(i) => CoverImage::Gray(image::imageops::crop_imm(i, x, y, w, h).to_image()),
+                CoverImage::Rgb(i) => CoverImage::Rgb(image::imageops::crop_imm(i, x, y, w, h).to_image()),
+            };
+            assert!(resize_part(&image, part, 60, 90) == resize(&copy, 60, 90));
         }
         // The small thumbnail is the exact 2 × 2 mean.
         let CoverImage::Gray(small) = shrink(&CoverImage::Gray(gray.clone())) else { unreachable!() };

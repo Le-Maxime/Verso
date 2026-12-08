@@ -130,6 +130,7 @@ impl Reader {
                     self.metadata.title = file_title(path);
                 }
                 self.toc = toc;
+                self.bars.ticks = None;
                 // None yet (a PDF has none to build): asked for once the first
                 // page and its neighbours are on their way.
                 self.map_wanted = (page_map.is_empty() && pdf.is_none()).then_some(generation);
@@ -165,6 +166,7 @@ impl Reader {
             }
             Reply::TextMap { generation, map } if generation == self.bars.opened => {
                 self.bars.text = Some(map);
+                self.bars.ticks = None;
                 // Time left and ticks can now show; the first page is often up already.
                 let layout = &self.settings.page_layout;
                 let uses = |bar: &crate::page_layout::Bar| {

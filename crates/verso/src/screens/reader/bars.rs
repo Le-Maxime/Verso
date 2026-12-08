@@ -113,8 +113,16 @@ pub(super) fn progress(cx: &mut DrawCx, rect: Rect, on_top_edge: bool, marks: bo
     let filled = (rect.w as f32 * data.fraction()).round() as i32;
     cx.fill(Rect::new(rect.x, y, filled, thickness), INK2);
     let tick_y = if on_top_edge { rect.y } else { rect.bottom() - tick };
-    let starts = if marks { data.chapter_starts() } else { Vec::new() };
-    for start in starts {
+    let computed;
+    let starts = match data.ticks {
+        _ if !marks => &[][..],
+        Some(ticks) => ticks,
+        None => {
+            computed = data.chapter_starts();
+            &computed[..]
+        }
+    };
+    for &start in starts {
         let x = rect.x + (rect.w as f32 * start).round() as i32;
         cx.fill(Rect::new(x - style.tick_w / 2, tick_y, style.tick_w, tick), INK2);
     }

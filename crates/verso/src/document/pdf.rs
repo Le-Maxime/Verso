@@ -272,6 +272,27 @@ fn fill_around(out: &mut [u8], stride: usize, (x, y): (usize, usize), (w, h): (u
     out[below..].fill(255);
 }
 
+/// Maps the colour channels of `n`-byte pixels (gray, or RGB before a
+/// fourth byte) through `table`.
+fn apply_table(line: &mut [u8], n: usize, table: &[u8; 256]) {
+    if n == 1 {
+        line.iter_mut().for_each(|v| *v = table[*v as usize]);
+        return;
+    }
+    for px in line.chunks_exact_mut(n) {
+        for v in &mut px[..3] {
+            *v = table[*v as usize];
+        }
+    }
+}
+
+/// Inverts the first three bytes of each 4-byte pixel, leaving the fourth.
+fn flip_rgb(line: &mut [u8]) {
+    for px in line.as_chunks_mut::<4>().0 {
+        *px = (u32::from_le_bytes(*px) ^ 0x00ff_ffff).to_le_bytes();
+    }
+}
+
 /// The ink box of a `w` × `h` gray picture, or None when it has no ink.
 fn content_box(px: &[u8], w: usize, h: usize) -> Option<CropBox> {
     let mut rows = vec![0u32; h];
@@ -995,14 +1016,11 @@ impl PdfDocument {
                 if flip != 0 {
                     line.iter_mut().for_each(|v| *v ^= flip);
                 }
-            } else if n == 1 {
-                line.iter_mut().for_each(|v| *v = table[*v as usize]);
+            } else if n == 4 && self.gamma.is_none() {
+                // Only the dark comic's flip: the table's result, a word at a time.
+                flip_rgb(line);
             } else {
-                for px in line.chunks_exact_mut(n) {
-                    for v in &mut px[..3] {
-                        *v = table[*v as usize];
-                    }
-                }
+                apply_table(line, n, &table);
             }
         }
         Ok(())
@@ -1610,5 +1628,15 @@ mod tests {
         assert_eq!(opening_words("  one\ntwo  three ", 9), "one two");
         assert_eq!(snippet("alpha beta gamma", 10, true), "gamma");
         assert_eq!(snippet("alpha beta gamma", 12, false), "alpha beta");
+    }
+
+    #[test]
+    fn dark_comic_flip_equals_the_table() {
+        let table: [u8; 256] = std::array::from_fn(|v| v as u8 ^ 0xff);
+        let line: Vec<u8> = (0..64u32).map(|i| (i * 37 + 11) as u8).collect();
+        let (mut fast, mut slow) = (line.clone(), line);
+        flip_rgb(&mut fast);
+        apply_table(&mut slow, 4, &table);
+        assert_eq!(fast, slow);
     }
 }

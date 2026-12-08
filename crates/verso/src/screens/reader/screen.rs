@@ -125,6 +125,8 @@ impl Screen for Reader {
             view.draw(cx, &data);
             return;
         }
+        // Once per draw: the bars, the bookmark mark and the folded search bar.
+        let geometry = self.page_geometry(t.dpi);
         if let Some(page) = &self.shown {
             if page.dark == self.dark {
                 match page.color {
@@ -135,7 +137,19 @@ impl Screen for Reader {
             let layout = &self.settings.page_layout;
             if layout.top.on || layout.bottom.on || layout.progress != crate::page_layout::ProgressLine::Off {
                 let started = Instant::now();
-                let geometry = self.page_geometry(t.dpi);
+                if layout.chapter_marks && self.bars.ticks.is_none() {
+                    let ticks = bar_data(
+                        &self.toc,
+                        &self.metadata,
+                        &self.page_map,
+                        Some(page),
+                        self.target,
+                        self.pages,
+                        &self.bars,
+                    )
+                    .chapter_starts();
+                    self.bars.ticks = Some(ticks);
+                }
                 let data = bar_data(
                     &self.toc,
                     &self.metadata,
@@ -171,7 +185,7 @@ impl Screen for Reader {
             }
         }
         // Looked up at draw time, so toggling never renders the page again.
-        let mark = self.mark_rect(t);
+        let mark = self.mark_in(t, &geometry);
         if self.page_bookmarked() {
             cx.icons.draw(cx.canvas, Icon::BookmarkRibbon, mark, INK);
         }
@@ -190,12 +204,10 @@ impl Screen for Reader {
         // nothing to fold onto.
         if !self.selection.extending
             && self.search_bar.as_ref().is_some_and(|bar| !bar.folded() || self.shown.is_some())
+            && let Some(bar) = &mut self.search_bar
         {
-            let bottom_bar = self.page_geometry(t.dpi).bottom_bar;
-            if let Some(bar) = &mut self.search_bar {
-                bar.place_folded(bottom_bar);
-                bar.draw(cx, &self.search);
-            }
+            bar.place_folded(geometry.bottom_bar);
+            bar.draw(cx, &self.search);
         }
         self.back_rect = Rect::default();
         if self.back_visible() {
@@ -378,12 +390,12 @@ impl Screen for Reader {
         if let Overlay::Lookup(lookup) = &mut self.overlay { lookup.on_idle(text) } else { false }
     }
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
-        let typography = self.settings.typography.clone();
-        if let Overlay::Text(s) = &mut self.overlay
-            && s.on_tick(cx.now, &mut self.settings.typography)
-        {
-            self.text_changed(&typography);
-            cx.redraw();
+        if let Overlay::Text(s) = &mut self.overlay {
+            let typography = self.settings.typography.clone();
+            if s.on_tick(cx.now, &mut self.settings.typography) {
+                self.text_changed(&typography);
+                cx.redraw();
+            }
         }
         if let Overlay::PageView(s) = &mut self.overlay
             && let Some(mut view) = self.pdf.clone()

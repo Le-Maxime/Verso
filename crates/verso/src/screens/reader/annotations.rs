@@ -131,15 +131,15 @@ impl State {
     /// The saved indices of the page bookmarks on `page` in the current
     /// layout. Empty while a resolution runs: pages are known only after it.
     pub fn bookmarks_on(&self, page: usize) -> Vec<usize> {
-        if self.resolving || self.resolved.len() != self.collection.records.len() {
-            return vec![];
-        }
+        self.bookmark_indices(page).collect()
+    }
+    fn bookmark_indices(&self, page: usize) -> impl Iterator<Item = usize> + '_ {
+        let known = !self.resolving && self.resolved.len() == self.collection.records.len();
         self.resolved
             .iter()
-            .filter(|e| e.page == Some(page))
+            .filter(move |e| known && e.page == Some(page))
             .map(|e| e.index)
             .filter(|&i| self.collection.records.get(i).is_some_and(|a| a.kind == Kind::Bookmark))
-            .collect()
     }
     /// Whether a page rendered under `revision` paints the current records'
     /// highlights. Never while a resolution runs: their numbers may change.
@@ -155,7 +155,7 @@ impl State {
     }
     /// Whether `page` shows the bookmark mark.
     pub fn bookmarked(&self, page: usize) -> bool {
-        !self.bookmarks_on(page).is_empty()
+        self.bookmark_indices(page).next().is_some()
     }
     /// The saved entries are still loading or being checked for this layout
     /// (the bookmark button is dimmed meanwhile).

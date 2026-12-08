@@ -212,18 +212,8 @@ impl Picture {
     fn render(&self, view: View) -> CoverImage {
         let (w, h) = (view.dest.w as u32, view.dest.h as u32);
         let (w, h) = if view.rotated { (h, w) } else { (w, h) };
-        let c = view.crop;
-        let whole = c == Rect::new(0, 0, self.image.width() as i32, self.image.height() as i32);
-        let scaled = if whole {
-            covers::resize(&self.image, w, h)
-        } else {
-            let (x, y, cw, ch) = (c.x as u32, c.y as u32, c.w as u32, c.h as u32);
-            let part = match &self.image {
-                CoverImage::Gray(i) => CoverImage::Gray(image::imageops::crop_imm(i, x, y, cw, ch).to_image()),
-                CoverImage::Rgb(i) => CoverImage::Rgb(image::imageops::crop_imm(i, x, y, cw, ch).to_image()),
-            };
-            covers::resize(&part, w, h)
-        };
+        // Read in place: no copy of the crop.
+        let scaled = covers::resize_part(&self.image, view.crop, w, h);
         if view.rotated { scaled.rotate90() } else { scaled }
     }
 }

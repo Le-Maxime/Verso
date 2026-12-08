@@ -226,6 +226,9 @@ struct BarState {
     /// The generation the book was opened with; its text map carries it.
     opened: u64,
     text: Option<Arc<TextMap>>,
+    /// The progress line's chapter ticks, worked out at a draw from the
+    /// contents, page count and `text`; None again when one of those changes.
+    ticks: Option<Vec<f32>>,
     speed: ReadingSpeed,
     /// The global reading speed across books, updated alongside `speed` so a
     /// freshly seeded book never overwrites the global history with 5 samples.

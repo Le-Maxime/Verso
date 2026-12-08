@@ -23,6 +23,9 @@ pub struct BarData<'a> {
     pub offset: Option<u64>,
     /// Chapter starts in the text; None until the book thread sends them.
     pub text: Option<&'a TextMap>,
+    /// `chapter_starts` as the reader keeps it between draws; None works
+    /// them out.
+    pub ticks: Option<&'a [f32]>,
     /// Reading speed in characters per second, once it is known.
     pub speed: Option<f32>,
     /// Stable book page map (publisher or synthetic), when available.
@@ -58,7 +61,7 @@ impl BarData<'_> {
     /// first chapter it is the book itself up to that chapter.
     fn chapter(&self) -> (&str, usize, usize) {
         let current = super::chapter(self.toc, self.page).map(|i| &self.toc[i]);
-        let end = self.toc.iter().find(|c| c.level <= 2 && c.page > self.page).map_or(self.pages, |c| c.page);
+        let end = super::next_chapter(self.toc, self.page).map_or(self.pages, |i| self.toc[i].page);
         match current {
             Some(c) => (c.title.as_str(), c.page, end),
             None => (self.book_title(), 0, end),
@@ -67,9 +70,8 @@ impl BarData<'_> {
     fn book_title(&self) -> &str {
         if self.title.trim().is_empty() { "Book" } else { self.title }
     }
-    /// Pages after this one in the chapter.
-    fn pages_left(&self) -> String {
-        let (_, _, end) = self.chapter();
+    /// Pages after this one in a chapter that ends before page `end`.
+    fn pages_left(&self, end: usize) -> String {
         let left = end.saturating_sub(self.page + 1);
         format!("{left} {} left", if left == 1 { "page" } else { "pages" })
     }
@@ -95,13 +97,12 @@ impl BarData<'_> {
         Some(match item {
             BarItem::ChapterTitle => ItemText::title(self.chapter().0),
             BarItem::ChapterPagesLeft => {
-                ItemText {
-                    head: self.chapter().0.to_owned(), tail: format!(" · {}", self.pages_left()), battery: None
-                }
+                let (title, _, end) = self.chapter();
+                ItemText { head: title.to_owned(), tail: format!(" · {}", self.pages_left(end)), battery: None }
             }
             BarItem::BookTitle => ItemText::title(self.book_title()),
             BarItem::Author => ItemText::title(self.author.trim()),
-            BarItem::PagesLeft => ItemText::short(self.pages_left()),
+            BarItem::PagesLeft => ItemText::short(self.pages_left(self.chapter().2)),
             BarItem::PageInChapter => {
                 let (_, start, end) = self.chapter();
                 let count = end.saturating_sub(start).max(1);

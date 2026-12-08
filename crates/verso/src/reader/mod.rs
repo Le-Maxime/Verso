@@ -86,8 +86,17 @@ pub fn tap_zone(screen: Rect, p: Point, zones: TapZones, corner: Option<i32>) ->
         Zone::Forward
     }
 }
+/// The chapter around `page`: the last level 1 or 2 contents entry that
+/// starts on or before it. Contents run in page order, so a binary search
+/// finds where the page falls and a short walk back finds the chapter.
 pub fn chapter(toc: &[TocEntry], page: usize) -> Option<usize> {
-    toc.iter().enumerate().rev().find(|(_, c)| c.level <= 2 && c.page <= page).map(|(i, _)| i)
+    let after = toc.partition_point(|c| c.page <= page);
+    toc[..after].iter().rposition(|c| c.level <= 2 && c.page <= page)
+}
+/// The first level 1 or 2 contents entry that starts after `page`.
+pub fn next_chapter(toc: &[TocEntry], page: usize) -> Option<usize> {
+    let after = toc.partition_point(|c| c.page <= page);
+    toc[after..].iter().position(|c| c.level <= 2 && c.page > page).map(|i| after + i)
 }
 /// Pages kept around the one on screen, keyed by (page, part): a PDF page
 /// shows in parts, a book page is its own part 0. A part asked for as
@@ -255,6 +264,26 @@ impl Refresh {
 mod tests {
     use super::*;
     use crate::document::Position;
+    #[test]
+    fn chapter_lookup_equals_the_linear_scan() {
+        // Levels 1 to 3, several entries on one page, gaps between pages.
+        let pages = [0, 0, 2, 2, 2, 5, 9, 9, 10, 14, 14, 20];
+        let levels = [3, 1, 2, 3, 1, 3, 2, 3, 3, 1, 2, 3];
+        let toc: Vec<TocEntry> = pages
+            .iter()
+            .zip(levels)
+            .map(|(&page, level)| TocEntry { title: String::new(), level, page, position: Position::default() })
+            .collect();
+        for len in 0..=toc.len() {
+            let toc = &toc[..len];
+            for page in 0..23 {
+                let linear = toc.iter().rposition(|c| c.level <= 2 && c.page <= page);
+                assert_eq!(chapter(toc, page), linear, "{len} entries, page {page}");
+                let next = toc.iter().position(|c| c.level <= 2 && c.page > page);
+                assert_eq!(next_chapter(toc, page), next, "{len} entries, page {page}");
+            }
+        }
+    }
     #[test]
     fn periodic_flash_waits_during_rapid_turns_but_images_and_chapters_do_not() {
         let start = Instant::now();

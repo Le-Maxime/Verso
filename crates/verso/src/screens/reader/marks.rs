@@ -262,9 +262,13 @@ impl Reader {
         }
     }
     /// Where the bookmark mark hangs, for the current margins.
+    #[cfg(test)]
     pub(super) fn mark_rect(&self, t: &Theme) -> Rect {
-        let side = self.page_geometry(t.dpi).side;
-        reader::bookmark_mark(self.screen, side, |mm| t.mm(mm))
+        self.mark_in(t, &self.page_geometry(t.dpi))
+    }
+    /// Where the bookmark mark hangs in `geometry`.
+    pub(super) fn mark_in(&self, t: &Theme, geometry: &crate::page_layout::PageGeometry) -> Rect {
+        reader::bookmark_mark(self.screen, geometry.side, |mm| t.mm(mm))
     }
     /// The bookmark corner's side in pixels, when the corner tap is on.
     pub(super) fn bookmark_corner(&self, t: &Theme) -> Option<i32> {
