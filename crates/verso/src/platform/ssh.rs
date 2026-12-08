@@ -59,6 +59,32 @@ pub fn advertise(hostname: &str) {
     imp::advertise(hostname)
 }
 
+/// Copies `src` to `dst` through `atomic_bytes` so a power cut cannot leave
+/// a torn destination file.
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+fn copy_atomic(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
+    let bytes = std::fs::read(src)?;
+    crate::store::atomic_bytes(dst, &bytes)
+}
+
+/// Takes over KOReader's keys on the first start, writing via `atomic_bytes`
+/// so a power cut cannot leave a torn key file that later starts never replace.
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+fn import_koreader_keys(keys: &std::path::Path, host_key: &std::path::Path, koreader: &std::path::Path) -> Result<()> {
+    use anyhow::Context;
+
+    if !keys.exists() {
+        copy_atomic(&koreader.join("authorized_keys"), keys).context("copying KOReader's SSH keys")?;
+        log::info!("SSH: copied KOReader's authorized_keys to {}", keys.display());
+    }
+    let koreader_host_key = koreader.join("dropbear_ed25519_host_key");
+    if !host_key.exists() && koreader_host_key.exists() {
+        copy_atomic(&koreader_host_key, host_key).context("copying KOReader's host key")?;
+        log::info!("SSH: copied KOReader's host key");
+    }
+    Ok(())
+}
+
 /// The address other devices on the network reach us at: Wi-Fi's, also on
 /// a network without a gateway. None when there is no network (e.g. Wi-Fi off).
 #[cfg(any(feature = "kindle", feature = "kobo"))]
@@ -262,15 +288,7 @@ mod imp {
         fs::create_dir_all(ssh_dir()).context("creating verso/ssh")?;
         let (keys, host_key) = (keys(), host_key());
         let koreader = koreader_ssh().unwrap_or_default();
-        if !keys.exists() {
-            fs::copy(koreader.join("authorized_keys"), &keys).context("copying KOReader's SSH keys")?;
-            log::info!("SSH: copied KOReader's authorized_keys to {}", keys.display());
-        }
-        let koreader_host_key = koreader.join("dropbear_ed25519_host_key");
-        if !host_key.exists() && koreader_host_key.exists() {
-            fs::copy(&koreader_host_key, &host_key).context("copying KOReader's host key")?;
-            log::info!("SSH: copied KOReader's host key");
-        }
+        super::import_koreader_keys(&keys, &host_key, &koreader)?;
         let _ = fs::remove_dir_all(RUN_DIR);
         fs::DirBuilder::new().mode(0o700).create(RUN_DIR).context("creating the SSH run folder")?;
         let run_keys = Path::new(RUN_DIR).join("authorized_keys");
@@ -361,4 +379,56 @@ mod imp {
     }
 
     pub fn advertise(_hostname: &str) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::import_koreader_keys;
+    use std::fs;
+
+    #[test]
+    fn import_koreader_keys_writes_atomically_and_preserves_existing() {
+        let dir = tempfile::tempdir().unwrap();
+        let koreader = dir.path().join("koreader");
+        let verso = dir.path().join("verso");
+        fs::create_dir_all(&koreader).unwrap();
+
+        let src_keys = b"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest user@host\n";
+        let src_host = b"\x00\x00\x00\x0bssh-ed25519\x01\x02\x03\x04";
+        fs::write(koreader.join("authorized_keys"), src_keys).unwrap();
+        fs::write(koreader.join("dropbear_ed25519_host_key"), src_host).unwrap();
+
+        let dst_keys = verso.join("authorized_keys");
+        let dst_host = verso.join("dropbear_ed25519_host_key");
+        import_koreader_keys(&dst_keys, &dst_host, &koreader).unwrap();
+
+        assert_eq!(fs::read(&dst_keys).unwrap(), src_keys);
+        assert_eq!(fs::read(&dst_host).unwrap(), src_host);
+        assert!(!verso.join("authorized_keys.tmp").exists());
+        assert!(!verso.join("dropbear_ed25519_host_key.tmp").exists());
+
+        // Existing Verso keys are never overwritten on later starts.
+        fs::write(&dst_keys, b"verso-key\n").unwrap();
+        fs::write(&dst_host, b"verso-host").unwrap();
+        import_koreader_keys(&dst_keys, &dst_host, &koreader).unwrap();
+        assert_eq!(fs::read(&dst_keys).unwrap(), b"verso-key\n");
+        assert_eq!(fs::read(&dst_host).unwrap(), b"verso-host");
+
+        // Missing KOReader host key is optional; missing authorized_keys errors without leaving a file.
+        let verso2 = dir.path().join("verso2");
+        fs::remove_file(koreader.join("dropbear_ed25519_host_key")).unwrap();
+        let dst_keys2 = verso2.join("authorized_keys");
+        let dst_host2 = verso2.join("dropbear_ed25519_host_key");
+        import_koreader_keys(&dst_keys2, &dst_host2, &koreader).unwrap();
+        assert_eq!(fs::read(&dst_keys2).unwrap(), src_keys);
+        assert!(!dst_host2.exists());
+
+        let verso3 = dir.path().join("verso3");
+        fs::remove_file(koreader.join("authorized_keys")).unwrap();
+        let dst_keys3 = verso3.join("authorized_keys");
+        let dst_host3 = verso3.join("dropbear_ed25519_host_key");
+        assert!(import_koreader_keys(&dst_keys3, &dst_host3, &koreader).is_err());
+        assert!(!dst_keys3.exists());
+        assert!(!verso3.join("authorized_keys.tmp").exists());
+    }
 }
