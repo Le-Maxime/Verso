@@ -94,7 +94,7 @@ impl Page for SleepPage {
         ]
     }
 
-    /// Saves the choice and asks the library worker to prepare pictures for it.
+    /// Saves the choice and asks the library worker to prepare its cover or pictures.
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         let change = |s: &mut Settings| match (id, event) {
             ("cover_fill", RowEvent::Switch(on)) => s.sleep_cover_fit = if on { SleepFit::Fill } else { SleepFit::Fit },
@@ -107,12 +107,14 @@ impl Page for SleepPage {
             },
             _ => {}
         };
-        // Covers are drawn at sleep: only pictures are prepared ahead.
         if super::save(&self.store, cx, "sleep screen", change)
-            && id != "cover_fill"
             && let Some(worker) = self.store.running_library_worker()
         {
-            worker.prepare_sleep_pictures();
+            if id == "cover_fill" {
+                worker.prepare_last_sleep_cover();
+            } else {
+                worker.prepare_sleep_pictures();
+            }
         }
         Action::None
     }

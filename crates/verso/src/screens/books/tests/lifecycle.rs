@@ -507,12 +507,14 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
     let (store, root) = collection_fixture("sleep-cover")?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library3.epub");
     let b = &mut books.index.books[0];
     b.path = path.clone();
     b.metadata = library::epub::read(&path)?;
     let id = b.id.clone();
+    covers::prepare_sleep(b, &store, 600, 800, false)?;
+    b.path = root.join("source-book-removed.epub");
     books.set_book_state(id, BookState { last_opened: 10, ..Default::default() });
     books.home_view.continue_id = None;
     let cover = |books: &mut Books| matches!(books.sleep_art(600, 800), Some(SleepArt::Cover(_)));
@@ -522,6 +524,7 @@ fn sleep_art_follows_the_last_book_when_search_or_collections_hide_continue() ->
     // Without a cover that decodes, the title and authors.
     let b = &mut books.index.books[0];
     (b.metadata.cover, b.path) = (None, root.join("gone.epub"));
+    b.stamp.size += 1;
     let (title, authors) = (b.metadata.title.clone(), b.metadata.authors.clone());
     assert!(
         matches!(books.sleep_art(600, 800), Some(SleepArt::Title { title: t, authors: a }) if t == title && a == authors)
@@ -546,6 +549,7 @@ fn sleep_shows_pictures_by_setting_and_falls_back_to_the_cover() -> anyhow::Resu
     b.path = path.clone();
     b.metadata = library::epub::read(&path)?;
     let book = b.clone();
+    covers::prepare_sleep(&book, &store, 600, 800, false)?;
     books.set_book_state(book.id.clone(), BookState { last_opened: 10, ..Default::default() });
     books.home_view.continue_id = None;
     // Prepared pictures: uniform grays, one that doesn't decode.

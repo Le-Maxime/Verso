@@ -36,7 +36,7 @@ pub(crate) use scan::stamp;
 #[cfg(test)]
 pub(crate) use scan::{fingerprint_for_test, scan};
 pub(crate) use types::LISTED_STATES;
-use types::{Channel, Shared, SyncState};
+use types::{Channel, Shared, SleepCoverRequest, SyncState};
 pub use types::{
     DeleteOperation, DeleteRequest, DeleteResult, MarkFinishedRequest, MarkFinishedResult, Snapshot, Status,
     WarmRequest, WarmResult, WarmTile,
@@ -406,6 +406,19 @@ impl Worker {
     /// changed.
     pub fn prepare_sleep_pictures(&self) {
         self.state().sleep_requested = true;
+        self.inner.shared.wake.notify_all();
+    }
+    /// Prepares an opening book's sleep cover off the UI thread. This one-shot
+    /// request runs while scans and ordinary cover work are paused for reading.
+    pub fn prepare_sleep_cover(&self, book: Book) {
+        self.request_sleep_cover(SleepCoverRequest::Book(Box::new(book)));
+    }
+    /// Prepares the last-read book's cover at launch or after its fit changes.
+    pub fn prepare_last_sleep_cover(&self) {
+        self.request_sleep_cover(SleepCoverRequest::LastRead);
+    }
+    fn request_sleep_cover(&self, request: SleepCoverRequest) {
+        self.state().sleep_cover_request = Some(request);
         self.inner.shared.wake.notify_all();
     }
     /// The ready sleep pictures and the skipped count, from the latest pass:

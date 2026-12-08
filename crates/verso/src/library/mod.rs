@@ -4,8 +4,8 @@
 //! `pdf` reads a PDF's through MuPDF, `comic` a comic's `ComicInfo.xml`;
 //! `worker` scans configured roots incrementally by `(size, mtime)`, generates
 //! cover and tile thumbnails (`covers`), builds the folder hierarchy
-//! (`collections`) and metadata groups (`groups`, `genres`), prepares sleep pictures (`sleep`) and runs off-thread
-//! Home/Library warm-up (`home`, `previews`). Each book keeps a stable `id` (preserved across moves), an
+//! (`collections`) and metadata groups (`groups`, `genres`), prepares sleep pictures (`sleep`) and book sleep
+//! covers (`covers`) and runs off-thread Home/Library warm-up (`home`, `previews`). Each book keeps a stable `id` (preserved across moves), an
 //! `annotation_id` (content-based), and `legacy_id` for state lookup; `search`
 //! filters cached metadata in memory and `sort` orders books.
 

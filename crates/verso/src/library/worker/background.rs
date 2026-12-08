@@ -1,6 +1,6 @@
 //! The worker thread's loop: `Background::run` waits for requests and runs
 //! `pass` (scan, covers, identities), finished-state batches, recursive counts
-//! and deletes, `sleep_pictures`, queued `change_paths`, and publishing
+//! and deletes, sleep pictures and one-shot sleep covers, queued `change_paths`, and publishing
 //! (`changed`, `publish`, `save`, `set_status`) and Home (`rebuild_home`, `refresh_home_metadata`).
 //! `hierarchy` and `groups` build the cached Collections hierarchy and groups
 //! each publication ships.
@@ -53,11 +53,16 @@ impl Background {
                 self.delete_files(request);
                 continue;
             }
+            if let Some(request) = self.channel.take_sleep_cover_request() {
+                self.sleep_cover(request);
+                continue;
+            }
             let (retry, rescans, scan, home, hero, run_covers, repairs, run_sleep) = {
                 let mut state = self.channel.lock();
                 while !state.stop
                     && state.mark_finished_requests.is_empty()
                     && state.delete_requests.is_empty()
+                    && state.sleep_cover_request.is_none()
                     && !state.requested
                     && !state.home_requested
                     && state.changes.is_empty()
@@ -339,6 +344,40 @@ impl Background {
         // pass are rare.
         self.sleep_pictures();
         true
+    }
+
+    /// Renders one open or last-read book's sleep cover. Unlike the ordinary
+    /// cover pass, this bounded one-shot runs while a reader pauses the library.
+    fn sleep_cover(&self, request: SleepCoverRequest) {
+        let book = match request {
+            SleepCoverRequest::Book(book) => Some(*book),
+            SleepCoverRequest::LastRead => {
+                // A fit change over an opening reader can arrive before its
+                // first position save reaches Home. Prefer its staged book.
+                let opening = self.channel.lock().paused.then(|| self.store.selected_home_book()).flatten();
+                opening.or_else(|| {
+                    self.store
+                        .home_summary()
+                        .and_then(|summary| {
+                            summary
+                                .books
+                                .into_iter()
+                                .filter(|entry| entry.book.available && entry.status.last_opened > 0)
+                                .max_by_key(|entry| entry.status.last_opened)
+                        })
+                        .map(|entry| entry.book)
+                })
+            }
+        };
+        let Some(book) = book else { return };
+        let (width, height) = self.store.panel();
+        if width == 0 || height == 0 {
+            return;
+        }
+        let fill = self.store.settings().sleep_cover_fit == crate::store::SleepFit::Fill;
+        if let Err(e) = covers::prepare_sleep(&book, &self.store, width, height, fill) {
+            log::debug!("preparing sleep cover for {}: {e:#}", book.path.display());
+        }
     }
 
     /// Prepares new sleep pictures and publishes the ready list.

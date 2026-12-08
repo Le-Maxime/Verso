@@ -467,6 +467,43 @@ fn passes_publish_sleep_pictures_and_a_settings_change_asks_for_one() -> Result<
 }
 
 #[test]
+fn sleep_covers_prepare_while_reading_pauses_the_library() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let books = dir.path().join("books");
+    std::fs::create_dir_all(&books)?;
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library3.epub"), books.join("book.epub"))?;
+    let index = scan(&books, &LibraryIndex::default(), false, &|| false, |_| {}).unwrap().index;
+    let book = index.books[0].clone();
+    let store = Store::at(dir.path().join("data")).with_panel((60, 80));
+    store.save_library(&index)?;
+    store.save_book(&book.id, &BookState { last_opened: 10, ..Default::default() })?;
+    store.rebuild_home_summary(&index)?;
+    let worker = Worker::new(store.clone(), vec![books], Waker::new(|| {}));
+    worker.pause(true);
+    worker.prepare_sleep_cover(book.clone());
+    let fit = covers::sleep_path(&store, &covers::key(&book, store.color_mode(), false), 60, 80, false);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !fit.exists() {
+        assert!(Instant::now() < deadline, "paused worker never prepared the opening book's cover");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(worker.paused());
+    assert!(covers::load_sleep(&fit, 60, 80, store.color_mode()).is_ok());
+    assert!(!covers::prepare_sleep(&book, &store, 60, 80, false)?, "a valid cache is not rendered again");
+
+    // Launch and the cover-fit setting use the last-read Home entry.
+    store.update_settings(|settings| settings.sleep_cover_fit = crate::store::SleepFit::Fill)?;
+    worker.prepare_last_sleep_cover();
+    let fill = covers::sleep_path(&store, &covers::key(&book, store.color_mode(), false), 60, 80, true);
+    while !fill.exists() {
+        assert!(Instant::now() < deadline, "paused worker never prepared the last-read book's cover");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(covers::load_sleep(&fill, 60, 80, store.color_mode()).is_ok());
+    Ok(())
+}
+
+#[test]
 fn checkpoints_can_resume_and_worker_stops_without_consuming_results() -> Result<()> {
     let root = std::env::temp_dir().join(format!("verso-scan-worker-{}", std::process::id()));
     std::fs::create_dir_all(&root)?;

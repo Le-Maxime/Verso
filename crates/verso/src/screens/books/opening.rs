@@ -114,6 +114,7 @@ impl Books {
         self.save_navigation();
         self.warm_seq = self.warm_seq.wrapping_add(1);
         self.warm_touched.insert(id.clone());
+        self.library.prepare_sleep_cover(book.clone());
         self.library.pause(true);
         self.clear_thumbnails();
         let settings = self.store.settings();

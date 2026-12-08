@@ -43,6 +43,11 @@ impl Store {
         self.selected_home.lock().unwrap().replace(book.clone());
     }
 
+    /// The book staged by an opening reader, before its first position save.
+    pub(crate) fn selected_home_book(&self) -> Option<Book> {
+        self.selected_home.lock().unwrap().clone()
+    }
+
     /// Only reads the small opened-order file; None when missing or invalid.
     pub fn opened(&self) -> Option<Opened> {
         let path = self.root.join("opened.json");

@@ -1,5 +1,7 @@
 //! Fixed-size cover cache (8-bit grayscale in `Gray8`, 24-bit RGB in `Color32`).
-//! All source decoding happens on the library thread.
+//! All source decoding happens on the library thread. Sleep covers are also
+//! prepared there at the panel size into `cache/sleep/covers/`; sleep only
+//! decodes that small PNG.
 use super::format::BookFormat;
 use super::{Book, Cover, LibraryIndex, Stamp, epub, fb2};
 use crate::geom::Rect;
@@ -10,7 +12,7 @@ use image::metadata::Orientation;
 use image::{DynamicImage, GrayImage, ImageDecoder, ImageReader, RgbImage, RgbaImage};
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const WIDTH: u32 = 288;
 pub const HEIGHT: u32 = 432;
@@ -678,7 +680,7 @@ impl Frame {
 
 /// The cover at `width` x `height`: fitted and centred on a `background`
 /// gray, or filling it and cropped centred when `fill` is true.
-pub fn sleep_cover(
+fn sleep_cover(
     book: &Book,
     width: u32,
     height: u32,
@@ -687,6 +689,85 @@ pub fn sleep_cover(
     fill: bool,
 ) -> Result<CoverImage> {
     render_cover(book, width, height, background, color, if fill { Frame::Fill } else { Frame::Fit })
+}
+
+/// The prepared sleep cover for a thumbnail `key`, panel size and framing.
+pub fn sleep_path(store: &Store, key: &str, width: u32, height: u32, fill: bool) -> PathBuf {
+    let fit = if fill { "fill" } else { "fit" };
+    store.sleep_cache_dir().join("covers").join(format!("{key}-{width}x{height}-{fit}.png"))
+}
+
+/// Reads a prepared sleep cover. Source books are never opened here.
+pub fn load_sleep(path: &Path, width: u32, height: u32, color: ColorMode) -> Result<CoverImage> {
+    Ok(super::sleep::load(path, width, height, color)?.image)
+}
+
+/// Checks the PNG header without decoding pixels; `write_png` is atomic.
+fn has_prepared_sleep(path: &Path, width: u32, height: u32) -> bool {
+    let Ok(file) = std::fs::File::open(path) else { return false };
+    ImageReader::with_format(std::io::BufReader::new(file), image::ImageFormat::Png)
+        .into_dimensions()
+        .is_ok_and(|dims| dims == (width, height))
+}
+
+/// Prepares a book's sleep cover on the library worker. The key is computed
+/// before the metadata fallback, matching what the screen's index holds.
+/// An existing PNG at the panel size is reused; a missing or invalid one is
+/// replaced. Returns whether a new PNG was rendered and written.
+pub fn prepare_sleep(book: &Book, store: &Store, width: u32, height: u32, fill: bool) -> Result<bool> {
+    ensure!(width > 0 && height > 0, "sleep cover has no panel size");
+    let color = store.color_mode();
+    let key = key(book, color, false);
+    let path = sleep_path(store, &key, width, height, fill);
+    if has_prepared_sleep(&path, width, height) {
+        prune_sleep(&path);
+        return Ok(false);
+    }
+    let mut source = book.clone();
+    if source.metadata.cover.is_none()
+        && let Ok(metadata) = super::read_metadata(&source.path)
+    {
+        source.metadata = metadata;
+    }
+    let image = sleep_cover(&source, width, height, 0, color, fill)?;
+    write_png(&path, &image)?;
+    prune_sleep(&path);
+    Ok(true)
+}
+
+/// Only a few opened books need a screen-sized sleep cover. Keep the one just
+/// prepared and the three most recently prepared others, including the other fit.
+fn prune_sleep(kept: &Path) {
+    const KEEP: usize = 4;
+    let Some(dir) = kept.parent() else { return };
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
+        let path = entry.path();
+        if path == kept {
+            continue;
+        }
+        if path.extension().is_some_and(|ext| ext == "tmp") {
+            if let Err(e) = std::fs::remove_file(&path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                log::warn!("removing an interrupted sleep cover {}: {e}", path.display());
+            }
+            continue;
+        }
+        let modified = entry.metadata().and_then(|m| m.modified()).ok();
+        files.push((modified, path));
+    }
+    files.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+    for (_, path) in files.into_iter().skip(KEEP - 1) {
+        if let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("removing an old sleep cover {}: {e}", path.display());
+        }
+    }
 }
 
 /// Renders the book's cover into `width` x `height` on `background` gray,

@@ -66,19 +66,16 @@ impl Books {
             };
             self.index.books.iter().filter(|b| b.available && opened(b) > 0).max_by_key(|b| opened(b))?
         };
-        let mut book = book.clone();
-        if book.metadata.cover.is_none()
-            && let Ok(metadata) = library::read_metadata(&book.path)
-        {
-            book.metadata = metadata;
-        }
+        let color = self.store.color_mode();
         let fill = self.store.settings().sleep_cover_fit == crate::store::SleepFit::Fill;
-        match covers::sleep_cover(&book, width, height, 0, self.store.color_mode(), fill) {
+        let key = covers::key(book, color, false);
+        let path = covers::sleep_path(&self.store, &key, width, height, fill);
+        match covers::load_sleep(&path, width, height, color) {
             Ok(image) => Some(SleepArt::Cover(image)),
             Err(e) => {
-                log::debug!("sleep cover unavailable: {e:#}");
-                let title = crate::screens::reader::book_title(&book);
-                Some(SleepArt::Title { title, authors: book.metadata.authors })
+                log::debug!("prepared sleep cover unavailable: {e:#}");
+                let title = crate::screens::reader::book_title(book);
+                Some(SleepArt::Title { title, authors: book.metadata.authors.clone() })
             }
         }
     }

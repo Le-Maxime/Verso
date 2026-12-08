@@ -142,6 +142,14 @@ impl DeleteResult {
     }
 }
 
+/// One screen-sized book cover to prepare. Only the latest request is kept:
+/// sleep shows the open or last-read book, not a backlog of earlier opens.
+#[derive(Clone, Debug)]
+pub(super) enum SleepCoverRequest {
+    Book(Box<Book>),
+    LastRead,
+}
+
 #[derive(Default)]
 pub(super) struct Shared {
     pub(super) stop: bool,
@@ -199,6 +207,9 @@ pub(super) struct Shared {
     pub(super) delete_results: VecDeque<DeleteResult>,
     /// The sleep settings changed: prepare sleep pictures without a scan.
     pub(super) sleep_requested: bool,
+    /// The open or last-read book whose sleep cover should be prepared. This
+    /// one-shot request runs while ordinary library work is paused for reading.
+    pub(super) sleep_cover_request: Option<SleepCoverRequest>,
     /// The latest sleep pictures pass.
     pub(super) sleep_pictures: Arc<sleep::Pictures>,
     /// High-res hero cover requested for Home's Continue reading card: `(book_id, w, h)`.
@@ -259,13 +270,14 @@ impl Channel {
         self.lock().stop
     }
     /// Scan reads block while a book is open; true on shutdown, queued edits or
-    /// deletes, or changed library folders or text-file rules.
+    /// deletes, a sleep cover to prepare, or changed library folders or rules.
     pub(super) fn yield_point(&self) -> bool {
         let mut state = self.lock();
         while state.paused
             && !state.stop
             && state.changes.is_empty()
             && state.delete_requests.is_empty()
+            && state.sleep_cover_request.is_none()
             && state.roots.is_none()
             && state.text_files.is_none()
         {
@@ -273,16 +285,18 @@ impl Channel {
         }
         if !state.changes.is_empty()
             || !state.delete_requests.is_empty()
+            || state.sleep_cover_request.is_some()
             || state.roots.is_some()
             || state.text_files.is_some()
         {
             // A scan was interrupted before completing; run it again after the
-            // queued changes, delete or new folder/text-file settings are applied.
+            // queued work or new folder/text-file settings are applied.
             state.requested = true;
         }
         state.stop
             || !state.changes.is_empty()
             || !state.delete_requests.is_empty()
+            || state.sleep_cover_request.is_some()
             || state.roots.is_some()
             || state.text_files.is_some()
     }
@@ -295,6 +309,7 @@ impl Channel {
             && !state.requested
             && state.changes.is_empty()
             && state.delete_requests.is_empty()
+            && state.sleep_cover_request.is_none()
             && state.stretch_covers.is_none()
         {
             state = self.wait(state);
@@ -306,6 +321,7 @@ impl Channel {
             || state.requested
             || !state.changes.is_empty()
             || !state.delete_requests.is_empty()
+            || state.sleep_cover_request.is_some()
             || state.stretch_covers.is_some()
     }
     /// Cover and identity work stop for a new scan request or queued edits.
@@ -384,6 +400,9 @@ impl Channel {
         if wake {
             self.waker.wake();
         }
+    }
+    pub(super) fn take_sleep_cover_request(&self) -> Option<SleepCoverRequest> {
+        self.lock().sleep_cover_request.take()
     }
     pub(super) fn sleep_pictures(&self, pictures: sleep::Pictures) {
         let mut state = self.lock();

@@ -548,6 +548,7 @@ impl Books {
         log::debug!(
             "startup stage: books init nav_us={nav_us} worker_us={worker_us} updates_us={updates_us} crash_us={crash_us} refresh_us={refresh_us} prefetch_us={prefetch_us}"
         );
+        s.library.prepare_last_sleep_cover();
         s
     }
     fn is_home(&self) -> bool {
