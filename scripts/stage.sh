@@ -61,7 +61,8 @@ for path in sys.argv[1:]:
         sys.exit(f"stage.sh: {path}: unexpected PT_INTERP (must be static)")
     if "DYNAMIC" in phdrs:
         sys.exit(f"stage.sh: {path}: unexpected PT_DYNAMIC (must be static)")
-    if "ARM_EXIDX" not in phdrs:
+    # binutils spells this phdr "ARM_EXIDX" in some versions and "EXIDX" in others (2.42).
+    if not {"ARM_EXIDX", "EXIDX"} & phdrs:
         sys.exit(f"stage.sh: {path}: missing PT_ARM_EXIDX program header")
 
     if not re.search(r"^\s*Tag_CPU_arch:\s*v7\b", out, re.MULTILINE):
