@@ -400,9 +400,10 @@ impl Reader {
                         self.overlay = Overlay::None;
                         return Action::OpenTopDrawer;
                     }
-                    Some(MenuEvent::Page(page)) => {
+                    Some(MenuEvent::Page(index)) => {
                         let origin = self.back.take().or_else(|| self.here());
-                        self.go_to(page, false, cx);
+                        // The slider runs over main pages.
+                        self.go_to(self.bars.hidden.main_page(index, self.pages), false, cx);
                         self.back = origin;
                     }
                     Some(MenuEvent::Chapter(delta)) => {

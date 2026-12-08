@@ -35,12 +35,13 @@ impl Reader {
                 .is_some_and(|p| p.generation == self.cache.generation && self.is_target(p) && p.part + 1 >= p.parts)
     }
     /// A forward page turn showed `page`. Onto the last part of the last
-    /// page it marks the book finished (like `at_end`); the session's first
-    /// one elsewhere in a finished book starts a re-read, and in a did-not-finish
-    /// book resumes it. Jumps never come here.
+    /// main page, or a hidden page after it, it marks the book finished; the
+    /// session's first one elsewhere in a finished book starts a re-read, and
+    /// in a did-not-finish book resumes it. Jumps never come here.
     pub(super) fn turned_forward_onto(&mut self, page: &Page) {
         let first = !std::mem::replace(&mut self.turned_forward, true);
-        if page.number + 1 >= self.pages && page.part + 1 >= page.parts {
+        let last = self.bars.hidden.last_main_page(self.pages);
+        if page.number > last || page.number == last && page.part + 1 >= page.parts {
             self.mark_finished();
         } else if first && self.finished && !self.rereading {
             self.rereading = true;

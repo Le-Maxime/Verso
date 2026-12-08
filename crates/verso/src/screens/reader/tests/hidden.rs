@@ -1,5 +1,6 @@
 //! Main progress with hidden non-linear ranges: effective switch precedence,
 //! delayed `TextMap` redraw + correction save, and reopen fast-path handling.
+//! Main pages: finishing on the last main page and the slider over main pages.
 use super::*;
 use crate::screens::reader::draw::bar_data;
 
@@ -273,6 +274,102 @@ fn open_book_without_own_value_follows_settings_default() {
         bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars).percent(),
         40
     );
+    drop(r);
+    remove_store(name);
+}
+
+/// A laid-out book of eight pages whose pages 1–2 and 6–7 are notes, with
+/// the switch on: main pages 0, 3, 4 and 5. Its label loads from `saved`.
+fn notes_reader(name: &str, saved: BookState) -> Reader {
+    remove_store(name);
+    let mut r = open_reader(name, with_bars(false, false));
+    r.store.save_book("book", &saved).unwrap();
+    r.finished = saved.finished;
+    r.rereading = saved.finished && saved.rereading;
+    r.hide_notes(Some(true));
+    test_cx(&Theme::for_dpi(150), |cx| {
+        r.receive(
+            Reply::Opened {
+                generation: 1,
+                metadata: Metadata::default(),
+                toc: Vec::new(),
+                page_map: Default::default(),
+                pages: 8,
+                current: 0,
+                part: 0,
+                pdf: None,
+                lost: false,
+                flows: vec![0, 1, 1, 0, 0, 0, 1, 1],
+            },
+            cx,
+        );
+    });
+    r.layout = LayoutState::Idle { trying: false };
+    r
+}
+
+/// A forward tap, with page `next` (if any) ready to show.
+fn tap_forward(r: &mut Reader, theme: &Theme, next: Option<usize>) {
+    if let Some(next) = next {
+        r.cache.insert(test_page(1, next), (r.target, 0));
+    }
+    tap_at(r, theme, crate::geom::Point::new(550, 400));
+    r.after_present();
+}
+
+fn saved_label(r: &mut Reader) -> BookState {
+    r.persistence.flush().unwrap();
+    r.store.book("book")
+}
+
+#[test]
+fn the_last_main_page_reads_100_and_finishes_and_later_notes_neither_reread_nor_end() {
+    let t = Theme::for_dpi(150);
+    let name = "hidden-finish";
+    let mut r = notes_reader(name, BookState::default());
+    place(&mut r, 4);
+    tap_forward(&mut r, &t, Some(5));
+    let d = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
+    assert_eq!((d.page, d.percent(), d.fraction()), (5, 100, 1.0));
+    assert!(r.finished && saved_label(&mut r).finished, "the last main page marks the book finished");
+    // On into the notes after it: no end sheet.
+    tap_forward(&mut r, &t, Some(6));
+    assert_eq!(r.shown.as_ref().unwrap().number, 6);
+    assert!(matches!(r.overlay, Overlay::None));
+    drop(r);
+
+    // A finished book, in the notes after the last main page: a forward
+    // turn starts no re-read; past the real last page the end sheet opens.
+    let finished = BookState { finished: true, status_at: 100, ..Default::default() };
+    let mut r = notes_reader(name, finished);
+    place(&mut r, 6);
+    tap_forward(&mut r, &t, Some(7));
+    assert_eq!(r.shown.as_ref().unwrap().number, 7);
+    assert!(matches!(r.overlay, Overlay::None));
+    let state = saved_label(&mut r);
+    assert!(!r.rereading && state.finished && !state.rereading && state.status_at == 100);
+    tap_forward(&mut r, &t, None);
+    assert!(matches!(r.overlay, Overlay::End(_)));
+    drop(r);
+    remove_store(name);
+}
+
+#[test]
+fn the_slider_runs_over_main_pages_and_lands_on_that_main_page() {
+    let t = Theme::for_dpi(150);
+    let name = "hidden-slider";
+    let mut r = notes_reader(name, BookState::default());
+    // On a hidden page, the slider sits at the main page after it.
+    place(&mut r, 2);
+    test_cx(&t, |cx| r.menu(cx));
+    let Overlay::Menu(menu) = &r.overlay else { panic!("expected the menu") };
+    assert_eq!((menu.progress.value, menu.progress.max), (1.0, 3.0));
+    let slider = menu.progress.rect();
+    // Main index 2 is page 4; the end of the slider is the last main page, 5.
+    for (x, page) in [(slider.x + slider.w * 2 / 3, 4), (slider.right() - 4, 5)] {
+        tap_at(&mut r, &t, crate::geom::Point::new(x, slider.center().y));
+        assert_eq!(r.target, page);
+    }
     drop(r);
     remove_store(name);
 }

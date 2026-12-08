@@ -28,8 +28,8 @@ impl Reader {
             cx.theme,
             self.screen,
             &self.metadata.title,
-            self.target,
-            self.pages,
+            self.bars.hidden.main_index(self.target, self.pages),
+            self.bars.hidden.main_total(self.pages),
             self.kind(),
             self.is_rtl(),
         )));

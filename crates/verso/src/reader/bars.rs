@@ -1,7 +1,7 @@
 //! What the reader's top and bottom bars show, and how three items share a
 //! bar's width. Drawing lives in `screens::reader::bars`.
 use super::TextMap;
-use super::hidden::Hidden;
+use super::hidden::{Hidden, PageNumber};
 use super::speed::format_duration;
 use crate::clock::LocalTime;
 use crate::document::{PageMap, TocEntry};
@@ -24,7 +24,8 @@ pub struct BarData<'a> {
     pub offset: Option<u64>,
     /// Chapter starts in the text; None until the book thread sends them.
     pub text: Option<&'a TextMap>,
-    /// Active hidden ranges for main-text progress, ticks and time left.
+    /// Active hidden ranges for main-text progress, ticks and time left,
+    /// and hidden pages for main page numbers and counts.
     pub hidden: Option<&'a Hidden>,
     /// `chapter_starts` as the reader keeps it between draws; None works
     /// them out.
@@ -75,19 +76,29 @@ impl BarData<'_> {
     fn book_title(&self) -> &str {
         if self.title.trim().is_empty() { "Book" } else { self.title }
     }
-    /// Pages after this one in a chapter that ends before page `end`.
+    /// The hidden pages and ranges; none when the reader gave none.
+    fn hidden(&self) -> &Hidden {
+        static NONE: Hidden = Hidden::NONE;
+        self.hidden.unwrap_or(&NONE)
+    }
+    /// The last main page: the one that reads 100% and fills the line.
+    fn last_main(&self) -> usize {
+        self.hidden().last_main_page(self.pages)
+    }
+    /// Main pages after this one in a chapter that ends before page `end`.
     fn pages_left(&self, end: usize) -> String {
-        let left = end.saturating_sub(self.page + 1);
+        let h = self.hidden();
+        let left = h.main_before(end).saturating_sub(h.main_before(self.page + 1));
         format!("{left} {} left", if left == 1 { "page" } else { "pages" })
     }
-    /// The book percentage; the last page always reads 100%.
+    /// The book percentage; the last main page always reads 100%.
     pub fn percent(&self) -> u32 {
-        book_percent(self.page, self.pages, self.progress)
+        book_percent(self.page, self.last_main(), self.progress)
     }
 
     /// The book progress as a fraction, for the progress line.
     pub fn fraction(&self) -> f32 {
-        if self.page + 1 >= self.pages { 1.0 } else { self.progress.min(10_000) as f32 / 10_000.0 }
+        if self.page >= self.last_main() { 1.0 } else { self.progress.min(10_000) as f32 / 10_000.0 }
     }
 
     /// The text for `item`, or None for items that show nothing yet.
@@ -108,13 +119,18 @@ impl BarData<'_> {
             BarItem::BookTitle => ItemText::title(self.book_title()),
             BarItem::Author => ItemText::title(self.author.trim()),
             BarItem::PagesLeft => ItemText::short(self.pages_left(self.chapter().2)),
-            BarItem::PageInChapter => {
-                let (_, start, end) = self.chapter();
-                let count = end.saturating_sub(start).max(1);
-                ItemText::short(format!("{} / {count}", (self.page - start.min(self.page) + 1).min(count)))
-            }
+            BarItem::PageInChapter => match self.hidden().page_number(self.page) {
+                PageNumber::Main(_) => {
+                    let (_, start, end) = self.chapter();
+                    let h = self.hidden();
+                    let count = h.main_before(end).saturating_sub(h.main_before(start)).max(1);
+                    let here = h.main_before(self.page) - h.main_before(start.min(self.page));
+                    ItemText::short(format!("{} / {count}", (here + 1).min(count)))
+                }
+                PageNumber::Hidden { index, run } => ItemText::short(format!("[{index} / {run}]")),
+            },
             BarItem::Percent => ItemText::short(format!("{}%", self.percent())),
-            BarItem::PageTotal => ItemText::short(format!("{} / {}", self.page + 1, self.pages.max(1))),
+            BarItem::PageTotal => ItemText::short(self.hidden().label(self.page, self.pages)),
             BarItem::BookPage => match self.page_map.filter(|m| !m.is_empty()) {
                 Some(map) => ItemText::short(map.format_bar(self.page)?),
                 None => return self.text(BarItem::PageTotal),
@@ -232,10 +248,10 @@ pub fn fit(slots: [Option<Need>; 3], width: i32, gap: i32) -> [i32; 3] {
 }
 
 /// The book percentage of zero-based `page` at `progress` (basis points
-/// of the text); the last page always reads 100%. The bars, the Reader Menu
-/// and Home show this same number.
-pub fn book_percent(page: usize, pages: usize, progress: u32) -> u32 {
-    if page + 1 >= pages { 100 } else { (progress / 100).min(100) }
+/// of the main text); from `last_main`, the last main page, on it always
+/// reads 100%. The bars, the Reader Menu and Home show this same number.
+pub fn book_percent(page: usize, last_main: usize, progress: u32) -> u32 {
+    if page >= last_main { 100 } else { (progress / 100).min(100) }
 }
 
 #[cfg(test)]
@@ -281,6 +297,34 @@ mod tests {
         assert_eq!(text(&d, BarItem::ChapterPagesLeft), "Three · 0 pages left");
         assert_eq!(text(&d, BarItem::Percent), "100%");
         assert_eq!(text(&d, BarItem::PageInChapter), "5 / 5");
+    }
+
+    #[test]
+    fn hidden_pages_count_main_pages_and_show_their_place_in_brackets() {
+        use crate::reader::hidden::Hidden;
+        // Notes on pages 12–14 (the end of Two) and 18–19 (the book's end):
+        // 15 main pages, the last one page 17.
+        let toc = toc();
+        let hidden = Hidden::default().with_pages(20, [12..15, 18..20]);
+        let at = |page| BarData { hidden: Some(&hidden), ..data(&toc, page) };
+        let items = |page| {
+            let d = at(page);
+            [BarItem::PageTotal, BarItem::BookPage, BarItem::PageInChapter, BarItem::PagesLeft, BarItem::Percent]
+                .map(|item| text(&d, item))
+        };
+        // Main pages count main pages only.
+        assert_eq!(items(7), ["8 / 15", "8 / 15", "4 / 6", "2 pages left", "37%"]);
+        assert_eq!(items(11), ["12 / 15", "12 / 15", "2 / 2", "0 pages left", "37%"]);
+        assert_eq!(items(16), ["14 / 15", "14 / 15", "2 / 3", "1 page left", "37%"]);
+        assert_eq!(text(&at(11), BarItem::ChapterPagesLeft), "Two · 0 pages left");
+        // A hidden page shows its place in its run and the main text's
+        // percentage before it.
+        assert_eq!(items(13), ["[2 / 3]", "[2 / 3]", "[2 / 3]", "0 pages left", "37%"]);
+        assert_eq!(text(&at(13), BarItem::ChapterPagesLeft), "Two · 0 pages left");
+        // The last main page and the notes after it read 100% and fill the line.
+        assert_eq!(items(17), ["15 / 15", "15 / 15", "3 / 3", "0 pages left", "100%"]);
+        assert_eq!(items(19), ["[2 / 2]", "[2 / 2]", "[2 / 2]", "0 pages left", "100%"]);
+        assert_eq!((at(16).fraction(), at(17).fraction(), at(18).fraction()), (0.3712, 1.0, 1.0));
     }
 
     #[test]

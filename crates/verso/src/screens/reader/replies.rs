@@ -473,8 +473,9 @@ impl Reader {
             self.map_at = Some(cx.now + MAP_IDLE);
         }
         if let Overlay::Menu(menu) = &mut self.overlay {
-            menu.progress.value = page.number as f32;
-            menu.progress.max = self.pages.saturating_sub(1) as f32;
+            // The slider runs over main pages.
+            menu.progress.value = self.bars.hidden.main_index(page.number, self.pages) as f32;
+            menu.progress.max = self.bars.hidden.main_total(self.pages).saturating_sub(1) as f32;
         }
         if layout_changed && let Overlay::Contents(contents) = &mut self.overlay {
             let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };

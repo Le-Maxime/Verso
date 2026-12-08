@@ -233,12 +233,17 @@ impl Screen for Reader {
         match &mut self.overlay {
             Overlay::None => {}
             Overlay::Menu(menu) => {
-                let page = menu.progress.value as usize;
+                // The slider runs over main pages; at the page on screen's
+                // place (a hidden page sits at the main page after it), it
+                // stands for that page.
+                let hidden = &self.bars.hidden;
+                let index = menu.progress.value as usize;
+                let here = (self.shown.as_ref()).filter(|p| hidden.main_index(p.number, self.pages) == index);
+                let page = here.map_or_else(|| hidden.main_page(index, self.pages), |p| p.number);
                 let title = reader::chapter(&self.toc, page).map(|i| self.toc[i].title.as_str()).unwrap_or("Book");
                 // The same percentage as the bars and Home, for the page on screen.
-                let percent = (self.shown.as_ref())
-                    .filter(|p| p.number == page)
-                    .map(|p| reader::bars::book_percent(p.number, self.pages, self.bars.progress(p)));
+                let last_main = hidden.last_main_page(self.pages);
+                let percent = here.map(|p| reader::bars::book_percent(p.number, last_main, self.bars.progress(p)));
                 let laid_out = !self.layout.busy();
                 let on = self.shown.as_ref().is_some_and(|p| self.annotations.bookmarked(p.number));
                 menu.set_bookmark(on, laid_out && !self.annotations.checking());
@@ -247,7 +252,9 @@ impl Screen for Reader {
                     cx,
                     &MenuBook {
                         chapter: title,
+                        page,
                         pages: self.pages,
+                        hidden,
                         percent,
                         pages_ready: laid_out,
                         pages_stale: self.bars.pages_stale,

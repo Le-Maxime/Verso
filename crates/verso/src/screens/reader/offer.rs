@@ -446,7 +446,7 @@ impl Reader {
             offer::Located::Record(source) => self.offer_record(source),
             offer::Located::Offer { source, page, page_progress, by_progress, here } => {
                 let t = cx.theme;
-                let percent = reader::bars::book_percent(page, self.pages, page_progress);
+                let percent = reader::bars::book_percent(page, self.pages.saturating_sub(1), page_progress);
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .ok()

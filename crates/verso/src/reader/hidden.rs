@@ -14,6 +14,8 @@ struct Spans {
 }
 
 impl Spans {
+    const NONE: Self = Self { spans: Vec::new(), prefix: Vec::new() };
+
     fn new(spans: impl IntoIterator<Item = (u64, u64)>) -> Self {
         let mut raw: Vec<(u64, u64)> = spans.into_iter().filter(|&(s, e)| s < e).collect();
         raw.sort_unstable();
@@ -105,6 +107,9 @@ impl Hidden {
         self
     }
 
+    /// Nothing hidden, as a constant for a `static`.
+    pub const NONE: Self = Self { ranges: Spans::NONE, pages: Spans::NONE, page_count: 0 };
+
     /// No hidden text: progress is the raw progress.
     pub fn is_empty(&self) -> bool {
         self.ranges.is_empty()
@@ -139,7 +144,6 @@ impl Hidden {
 
     /// The number `page` (raw, 0-based) shows: its main page number, or its
     /// place in its run of hidden pages.
-    #[cfg_attr(not(test), allow(dead_code))] // The bars and menu use it next (Phase 4).
     pub fn page_number(&self, page: usize) -> PageNumber {
         let raw = page as u64;
         match self.pages.holding(raw) {
@@ -152,18 +156,51 @@ impl Hidden {
     }
 
     /// Main pages in the layout: `page_count` less the hidden ones.
-    #[cfg_attr(not(test), allow(dead_code))] // The bars and menu use it next (Phase 4).
     pub fn main_total(&self, page_count: usize) -> usize {
         self.pages.outside(page_count as u64) as usize
     }
 
     /// The last main page (raw, 0-based) of a layout of `page_count` pages.
-    #[cfg_attr(not(test), allow(dead_code))] // "Finished" and 100% use it next (Phase 4).
     pub fn last_main_page(&self, page_count: usize) -> usize {
         let last = page_count.saturating_sub(1) as u64;
         match self.pages.holding(last) {
             Some(i) => self.pages.spans[i].0.saturating_sub(1) as usize,
             None => last as usize,
+        }
+    }
+
+    /// Main pages before `page` (raw, 0-based): a main page's 0-based main
+    /// index, or for a hidden page the index of the main page after it.
+    pub fn main_before(&self, page: usize) -> usize {
+        self.pages.outside(page as u64) as usize
+    }
+
+    /// The 0-based main index that stands for `page` on a scale of main
+    /// pages (the Reader Menu's slider): `main_before`, kept within the
+    /// main pages, so hidden pages after the last main page sit on it.
+    pub fn main_index(&self, page: usize, page_count: usize) -> usize {
+        self.main_before(page).min(self.main_total(page_count).saturating_sub(1))
+    }
+
+    /// The raw page of the `index`-th main page (0-based, kept within the
+    /// main pages of a layout of `page_count` pages).
+    pub fn main_page(&self, index: usize, page_count: usize) -> usize {
+        let mut raw = index.min(self.main_total(page_count).saturating_sub(1)) as u64;
+        for &(start, end) in &self.pages.spans {
+            if start > raw {
+                break;
+            }
+            raw += end - start;
+        }
+        raw as usize
+    }
+
+    /// The page number `page` shows among `page_count` pages:
+    /// `"{main} / {main total}"`, or `"[{index} / {run}]"` on a hidden page.
+    pub fn label(&self, page: usize, page_count: usize) -> String {
+        match self.page_number(page) {
+            PageNumber::Main(n) => format!("{n} / {}", self.main_total(page_count).max(1)),
+            PageNumber::Hidden { index, run } => format!("[{index} / {run}]"),
         }
     }
 }
@@ -269,6 +306,13 @@ mod tests {
         );
         assert_eq!(hidden.main_total(12), 5);
         assert_eq!(hidden.last_main_page(12), 9);
+        // The slider's scale: a hidden page sits at the main page after it
+        // (the last one after the end), and each index finds its main page.
+        let index: Vec<_> = (0..12).map(|p| hidden.main_index(p, 12)).collect();
+        assert_eq!(index, [0, 0, 0, 1, 2, 3, 3, 3, 3, 4, 4, 4]);
+        let pages: Vec<_> = (0..6).map(|i| hidden.main_page(i, 12)).collect();
+        assert_eq!(pages, [2, 3, 4, 8, 9, 9]);
+        assert_eq!((hidden.label(3, 12), hidden.label(6, 12)), ("2 / 5".into(), "[2 / 3]".into()));
 
         // Nothing hidden: raw numbers. Everything hidden: nothing is.
         for hidden in [Hidden::default().with_pages(4, []), Hidden::default().with_pages(4, std::iter::once(0..9))] {

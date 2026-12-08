@@ -35,7 +35,7 @@ pub(super) fn bar_data<'a>(
         progress: page.map_or(0, |p| bars.progress(p)),
         offset: page.and_then(|p| p.offset),
         text: bars.text.as_deref(),
-        hidden: (!bars.hidden.is_empty()).then_some(&bars.hidden),
+        hidden: Some(&bars.hidden),
         ticks: bars.ticks.as_deref(),
         // The book's own speed, else the one carried over from other books
         // (a book with a few samples of its own has started from neither),

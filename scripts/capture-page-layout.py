@@ -10,6 +10,8 @@ reports an 82% battery, so time left and the battery show values.
 The stale scenes try a bigger size in the Text sheet of a multi-section
 book, which previews in partial layout: the bars hide page numbers and
 counts until the full layout after closing.
+The notes scene leaves a chapter's EPUB3 footnotes section out of progress:
+a page inside it shows its place in brackets and the main text's percentage.
 """
 import sys
 
@@ -123,11 +125,35 @@ def main():
         capture('portrait-stale-before', 'portrait', stale_layout, text, stale_books)
         capture('portrait-stale', 'portrait', stale_layout, [*text, *s['screen'].text_sheet_size(), '--settle'],
                 stale_books)
+    # Portrait: a page in a hidden notes section (the third of eight).
+    notes_layout = {'top': bar(False), 'bottom': bar(True, 'page_in_chapter', 'percent', 'page_total'),
+                    'progress': 'bottom'}
+    notes_books = notes_book()
+    if not only or any(o in 'portrait-notes-hidden' for o in only):
+        steps = [*s['open'], *[step for _ in range(6) for step in ('--swipe', '1000,700,300,700')]]
+        capture('portrait-notes-hidden', 'portrait', notes_layout, steps, notes_books, hide_notes=True)
     print(OUT)
 
 
-def capture(name, orientation, page_layout, steps, books, *, device=None):
-    settings = {'orientation': orientation, **({'page_layout': page_layout} if page_layout else {})}
+def notes_book():
+    """Two chapters; the first ends in a few pages of EPUB3 footnotes."""
+    folder = OUT / 'notes-books'
+    para = '<p>' + 'The lamps along the quay came on one by one as the tide turned. ' * 16 + '</p>'
+    notes = ''.join(f'<p>{n}. A note on the crossing, the harbour master and the long winter of the strike. '
+                    f'{"The ledger gives the tides for each morning watch. " * 6}</p>' for n in range(1, 25))
+    chapters = [
+        f'<h1 id="c">Chapter 1</h1>{para * 4}'
+        f'<section xmlns:epub="http://www.idpf.org/2007/ops" epub:type="footnotes"><h2>Notes</h2>{notes}</section>',
+        f'<h1 id="c">Chapter 2</h1>{para * 12}',
+    ]
+    toc = [(1, 'Chapter 1', 'text.xhtml#c'), (1, 'Chapter 2', 'text1.xhtml#c')]
+    sim.epub(folder / 'notes.epub', 'The Harbour Notes', 'A. Verso', body=chapters, toc=toc)
+    return folder
+
+
+def capture(name, orientation, page_layout, steps, books, *, device=None, hide_notes=False):
+    settings = {'orientation': orientation, **({'page_layout': page_layout} if page_layout else {}),
+                **({'hide_notes': True} if hide_notes else {})}
     # A reading speed carried over from earlier books, so time left shows.
     state = sim.state(OUT / 'state' / name, books, settings,
                       {'reading-speed.json': {'chars_per_sec': 20.0, 'samples': 30}})
