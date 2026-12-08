@@ -135,6 +135,24 @@ fn lookups_skip_catalog_only_checks() {
 }
 
 #[test]
+fn catalog_edits_skip_the_preparation_check_for_open_indexes() {
+    let f = Fixture::new();
+    install(&f.join("dictionaries/a.ifo"), "A", "word");
+    install(&f.join("dictionaries/b.ifo"), "B", "word");
+    f.catalog();
+    edit(&f.worker, Edit::Disabled { set: DEFAULT.into(), dictionary: "b.ifo".into(), disabled: true });
+    // Builds and opens only a.ifo's index; b.ifo's is built by hand.
+    f.lookup("word");
+    crate::dictionary::Backend::open(&f.join("dictionaries/b.ifo"), &f.store.dictionary_cache(), &|| true).unwrap();
+    // Without its cache file a.ifo would count as unprepared if it were checked.
+    for cache in fs::read_dir(f.store.dictionary_cache()).unwrap() {
+        fs::remove_file(cache.unwrap().path()).unwrap();
+    }
+    let reply = edit(&f.worker, Edit::Disabled { set: DEFAULT.into(), dictionary: "b.ifo".into(), disabled: false });
+    assert_eq!(reply.unprepared, ["b.ifo"]);
+}
+
+#[test]
 fn forget_survives_its_screen_closing_during_discovery() {
     let f = Fixture::new();
     install(&f.join("dictionaries/a.ifo"), "A", "word");

@@ -10,6 +10,8 @@ use std::{
 
 /// Decompressed blocks kept for nearby definitions.
 const CACHED: usize = 8;
+/// The longest gzip file name or comment read, with its NUL.
+const MAX_HEADER_STRING: usize = 65536;
 
 pub struct Definitions {
     file: File,
@@ -58,18 +60,26 @@ impl Definitions {
             pos += 4 + size;
         }
         // Optional gzip filename and comment are NUL terminated and bounded.
+        // Read in chunks, then back to just past the NUL.
         for flag in [8, 16] {
             if header[3] & flag != 0 {
-                let mut terminated = false;
-                for _ in 0..65536 {
-                    let mut byte = [0];
-                    file.read_exact(&mut byte)?;
-                    if byte[0] == 0 {
-                        terminated = true;
+                let mut chunk = [0; 512];
+                let mut seen = 0;
+                loop {
+                    ensure!(seen < MAX_HEADER_STRING, "Oversized gzip header");
+                    let want = chunk.len().min(MAX_HEADER_STRING - seen);
+                    let n = match file.read(&mut chunk[..want]) {
+                        Ok(0) => return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into()),
+                        Ok(n) => n,
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(e) => return Err(e.into()),
+                    };
+                    if let Some(end) = chunk[..n].iter().position(|&b| b == 0) {
+                        file.seek(SeekFrom::Current(end as i64 + 1 - n as i64))?;
                         break;
                     }
+                    seen += n;
                 }
-                ensure!(terminated, "Oversized gzip header");
             }
         }
         if header[3] & 2 != 0 {

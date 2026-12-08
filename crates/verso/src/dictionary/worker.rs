@@ -694,14 +694,17 @@ impl Inner {
     }
 
     /// A catalog reply: everything management shows, including the per-file
-    /// preparation check that lookups never need.
+    /// preparation check that lookups never need. An open index is prepared,
+    /// so only the others are hashed.
     fn catalog_reply(&mut self, id: u64) -> Reply {
         let cache = self.store.dictionary_cache();
         let unprepared = self
             .catalog
             .dictionaries
             .iter()
-            .filter(|d| d.error.is_none() && !verso_dict::Index::prepared(&d.path, &cache))
+            .filter(|d| {
+                d.error.is_none() && !self.probes.contains_key(&d.id) && !verso_dict::Index::prepared(&d.path, &cache)
+            })
             .map(|d| d.id.clone())
             .collect();
         let missing = self

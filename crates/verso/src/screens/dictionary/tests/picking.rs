@@ -126,7 +126,7 @@ fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts()
 }
 
 #[test]
-fn a_late_first_result_cannot_replace_a_new_picker_choice_or_show_diagnostics_beside_text() {
+fn a_gone_choice_falls_back_and_a_late_first_result_cannot_replace_a_new_one_or_show_diagnostics_beside_text() {
     let (root, store) = fixture();
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
@@ -135,6 +135,15 @@ fn a_late_first_result_cannot_replace_a_new_picker_choice_or_show_diagnostics_be
         Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
     wait(&mut lookup, &t, screen);
     let old = reply(&lookup);
+    // A chosen dictionary the final reply no longer has (Back after a
+    // rescan) gives way to the worker's choice and its definition.
+    let first = (lookup.selected.clone(), lookup.state.clone());
+    lookup.selected = Some("gone.ifo".into());
+    lookup.state = State::NoResult;
+    lookup.pending = false;
+    worker.result_for_test(old.clone());
+    cx(&t, screen, |cx| lookup.receive(cx));
+    assert_eq!((lookup.selected.clone(), lookup.state.clone()), first);
     // Model the two publications with an intervening user choice.
     lookup.selected = Some("01.ifo".into());
     lookup.pending = true;

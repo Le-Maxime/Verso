@@ -240,7 +240,11 @@ impl Lookup {
             if (self.selected.is_none() || self.selected == reply.selected || gone)
                 && let Some(state) = reply.state
             {
-                let changed = self.selected != reply.selected || self.state != state || self.pending;
+                // Within a request a dictionary's definition is rendered
+                // once, so a later reply for the shown one carries the same
+                // state: it isn't compared deeply.
+                let shown = self.selected == reply.selected && matches!(&self.state, State::Definition { .. });
+                let changed = self.pending || self.selected != reply.selected || !shown && self.state != state;
                 self.pending = !self.complete && !matches!(&state, State::Definition { .. });
                 self.selected = reply.selected;
                 self.state = state;
@@ -419,7 +423,7 @@ impl Lookup {
     }
     pub(super) fn open_picker(&mut self, t: &Theme) {
         self.picker = Some(DictionaryPicker::new());
-        self.refresh_picker(t);
+        // Placed first: the rows' pages depend on the list's height.
         self.place(t);
         self.refresh_picker(t);
     }

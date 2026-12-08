@@ -40,14 +40,19 @@ impl PagedText {
     }
 
     /// `area` holds the text and, if it needs more than one page, the pager
-    /// along its bottom. A new area lays the text out again.
+    /// along its bottom. A new area lays the text out again, unless only its
+    /// height changed and the text's one page still fits: a sheet shrinking
+    /// to its text doesn't shape it twice.
     pub fn place(&mut self, area: Rect, t: &Theme) {
         let pager = Rect::new(area.x, area.bottom() - t.target, area.w, t.target);
         self.pager.place(pager, t);
         self.paged = Rect { h: (pager.y - t.mm(3.0) - area.y).max(1), ..area };
         if area != self.area {
-            (self.pages, self.error) = (None, None);
-            self.pager.set(0, 1);
+            let kept = area.w == self.area.w && self.pages.as_mut().is_some_and(|p| p.refit_one_page(area.h));
+            if !kept {
+                (self.pages, self.error) = (None, None);
+                self.pager.set(0, 1);
+            }
         }
         self.area = area;
         // Until laid out, assume pages: the smaller of the two.
@@ -141,5 +146,41 @@ impl PagedText {
             cx.text.draw(cx.canvas, error, t.body, self.body, HAlign::Left);
         }
         self.pager.draw(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{gfx::Canvas, screens::dictionary::styled_blocks};
+
+    #[test]
+    fn only_a_one_page_text_that_still_fits_keeps_its_layout_on_a_height_change() {
+        let t = Theme::for_dpi(300);
+        let mut renderer = TextRenderer::new();
+        let text = |words: usize| {
+            let blocks = styled_blocks(&crate::dictionary::html_blocks(&"word ".repeat(words)), &t).collect();
+            PagedText::new(blocks, "note")
+        };
+        let area = Rect::new(0, 0, 900, 1200);
+        let mut short = text(5);
+        short.place(area, &t);
+        short.lay_out(&mut renderer);
+        let needed = short.one_page_height().unwrap();
+        // Shrunk to its text and moved down, as a bottom sheet does.
+        let fitted = Rect::new(0, 800, 900, needed);
+        short.place(fitted, &t);
+        assert!(short.laid_out(), "a one-page text isn't shaped again");
+        assert_eq!(short.body(), fitted);
+        let mut canvas = Canvas::new(900, 1200);
+        renderer.draw_styled_page(&mut canvas, short.pages.as_mut().unwrap(), 0, fitted, fitted, 1).unwrap();
+        short.place(Rect { h: needed / 2, ..fitted }, &t);
+        assert!(!short.laid_out(), "a page that no longer fits is laid out again");
+        let mut long = text(3000);
+        long.place(area, &t);
+        long.lay_out(&mut renderer);
+        assert!(long.pager.pages > 1);
+        long.place(Rect { h: area.h + 10, ..area }, &t);
+        assert!(!long.laid_out(), "a text on several pages is laid out again");
     }
 }

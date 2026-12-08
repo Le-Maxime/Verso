@@ -200,6 +200,17 @@ impl StyledPagination {
         (self.width, self.height)
     }
 
+    /// Gives a complete one-page pagination a new `height` that its page
+    /// still fits, keeping the page: breaking it at that height gives the
+    /// same page. False, leaving it unchanged, otherwise.
+    pub fn refit_one_page(&mut self, height: i32) -> bool {
+        let fits = self.complete && matches!(self.pages.as_slice(), [page] if page.height <= height as f32);
+        if fits {
+            self.height = height;
+        }
+        fits
+    }
+
     /// Break the pieces laid out so far into pages of a new `height`,
     /// without shaping anything again (the width, and so every line, stays
     /// the same). Pagination then continues where it was. For screens that

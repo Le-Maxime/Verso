@@ -549,6 +549,26 @@ fn random_access_crosses_chunks_and_cache_stays_bounded() -> Result<()> {
     fs::write(&path, zip)?;
     let mut source = Definitions::open(&path, true)?;
     assert_eq!(source.read(0, 10)?, data[..10]);
+    // A file name over several read chunks and a comment, each NUL
+    // terminated after the extra field, are skipped; an unterminated one
+    // is refused at 64 KiB.
+    let plain = dictzip(&data[..5000], 4096)?;
+    let fields = 12 + u16::from_le_bytes([plain[10], plain[11]]) as usize;
+    let named = |name: &[u8], comment: &[u8]| {
+        let mut zip = plain[..fields].to_vec();
+        zip[3] |= 8 | 16;
+        zip.extend_from_slice(name);
+        zip.extend_from_slice(comment);
+        zip.extend_from_slice(&plain[fields..]);
+        zip
+    };
+    let mut name = vec![b'n'; 1500];
+    name.push(0);
+    fs::write(&path, named(&name, b"comment\0"))?;
+    let mut source = Definitions::open(&path, true)?;
+    assert_eq!((source.len, source.read(0, 5000)?), (5000, data[..5000].to_vec()));
+    fs::write(&path, named(&[b'n'; 65536], b"\0"))?;
+    assert!(Definitions::open(&path, true).is_err());
     Ok(())
 }
 #[test]

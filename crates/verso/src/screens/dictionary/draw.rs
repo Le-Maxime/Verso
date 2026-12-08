@@ -69,9 +69,9 @@ impl Lookup {
         parts.join(" · ")
     }
     /// Finds the pressed word on the page drawn last, and looks it up if the
-    /// finger already lifted.
-    fn resolve_word(&mut self, cx: &mut DrawCx) {
-        let Some(press) = &mut self.word_press else { return };
+    /// finger already lifted; true when it looked one up.
+    fn resolve_word(&mut self, cx: &mut DrawCx) -> bool {
+        let Some(press) = &mut self.word_press else { return false };
         if press.hit.is_none() {
             press.hit = Some(self.pages.as_mut().and_then(|pages| {
                 cx.text.hit_test_styled_page(pages, self.pager.page, self.body, press.at, cx.theme.mm(2.0))
@@ -82,8 +82,10 @@ impl Lookup {
             self.word_press = None;
             if let Some(hit) = hit {
                 self.look_up_word(hit.query);
+                return true;
             }
         }
+        false
     }
     /// The query (or "Look up word" while typing), then ⤢ and ×. Deeper in
     /// a chain: ← first, and the previous word beside the query.
@@ -281,15 +283,18 @@ impl Lookup {
         let t = cx.theme;
         self.place(t);
         // On the page the finger touched, before a reply replaces it.
-        self.resolve_word(cx);
-        self.place(t);
+        if self.resolve_word(cx) {
+            self.place(t);
+        }
         self.sheet.draw(cx);
         // Drawing the cached book page takes long enough that a warm lookup
         // may finish while the sheet chrome is drawn. Consume it before
         // laying out content so the first update can contain the definition.
-        self.take_reply(t, true);
-        // The reply may change which rows show.
-        self.place(t);
+        // The reply, or a request it repeated, may change which rows show.
+        let request = self.request;
+        if self.take_reply(t, true) || self.request != request {
+            self.place(t);
+        }
         let status = self.status();
         log::debug!("dictionary status draw: {status}, set {}", self.active_set);
         self.draw_header(cx);
