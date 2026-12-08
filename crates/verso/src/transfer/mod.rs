@@ -324,8 +324,9 @@ impl Session {
             (self.device.clone(), self.shared.clone(), self.waker.clone(), self.label.clone());
         let data = self.store.root();
         let thread = std::thread::Builder::new().name("transfer".into()).spawn(move || {
-            // Off the UI thread: a scan of Verso's data folder.
+            // Off the UI thread: scans of Verso's data folder.
             books::sweep_scratch(&data);
+            dictionaries::sweep_staging(&data);
             run(&device, &shared, &waker, &label);
             // Given back here, not by `stop` on the UI thread: stopping the
             // server joins its connections, and the firewall and responder

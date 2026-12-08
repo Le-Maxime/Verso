@@ -126,7 +126,8 @@ impl Books {
             && let Some(PressEvent::Tap) = self.home_view.stats_card_press.on_gesture(g, self.home_view.stats_card)
         {
             self.flush_navigation();
-            let stats = crate::screens::stats::StatsScreen::new(cx.theme, self.screen, self.store.clone());
+            let stats =
+                crate::screens::stats::StatsScreen::new(cx.theme, self.screen, self.store.clone(), self.worker.waker());
             return Action::Push(Box::new(stats));
         }
         let message = if self.is_home() && self.selection.is_none() { self.home_message() } else { None };

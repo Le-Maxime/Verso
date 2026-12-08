@@ -148,6 +148,17 @@ pub struct Dictionaries {
     limits: Limits,
 }
 
+/// Where batches and archives are staged, under Verso's data folder.
+fn staging_root(data: &Path) -> PathBuf {
+    data.join("dictionary-staging")
+}
+
+/// Removes the staging a crash left in `data` (Verso's data folder). Run
+/// on the transfer thread as the server starts, before any upload.
+pub(super) fn sweep_staging(data: &Path) {
+    let _ = fs::remove_dir_all(staging_root(data));
+}
+
 impl Dictionaries {
     pub fn new(store: Store, space: Space, activity: Arc<dyn ActivitySink>, changed: Arc<AtomicBool>) -> Self {
         Self::with_limits(store, space, activity, changed, Limits::default())
@@ -160,9 +171,7 @@ impl Dictionaries {
         changed: Arc<AtomicBool>,
         limits: Limits,
     ) -> Self {
-        let staging_root = store.root().join("dictionary-staging");
-        // Clean up any abandoned staging directories from a prior crash.
-        let _ = fs::remove_dir_all(&staging_root);
+        let staging_root = staging_root(&store.root());
         Self {
             store,
             space,

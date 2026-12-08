@@ -19,7 +19,7 @@ pub mod whats_new;
 
 use crate::lock::MutexExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -351,7 +351,6 @@ struct Inner {
     /// A thread waits for Wi-Fi after a wake, until then.
     wake_until: Option<Instant>,
     problem: Option<CheckError>,
-    revision: u64,
     /// Counts changes of `state` handed to `save`, to write them in order.
     saves: u64,
 }
@@ -425,8 +424,12 @@ pub struct Updates {
     /// whether the last one to go turns keep-awake back off.
     awake_holders: Mutex<(usize, bool)>,
     inner: Mutex<Inner>,
-    /// The last of `Inner::saves` written to `state.json`.
-    written: Mutex<u64>,
+    /// Changes whenever `status()` would: bumped under `inner`'s lock
+    /// after each change, read without it.
+    revision: AtomicU64,
+    /// The last of `Inner::saves` written to `state.json`; shared with the
+    /// threads `save_later` starts.
+    written: Arc<Mutex<u64>>,
 }
 
 impl Updates {
@@ -445,13 +448,13 @@ impl Updates {
             checking: false,
             wake_until: None,
             problem: None,
-            revision: 0,
             saves: 0,
         };
         let (cancel, awake) = (AtomicBool::new(false), AtomicBool::new(false));
-        let (inner, written) = (Mutex::new(inner), Mutex::new(0));
-        let awake_holders = Mutex::new((0, false));
-        Self { paths, source, app, timeouts: Timeouts::default(), device, cancel, awake, awake_holders, inner, written }
+        let (inner, written) = (Mutex::new(inner), Arc::new(Mutex::new(0)));
+        let (awake_holders, revision) = (Mutex::new((0, false)), AtomicU64::new(0));
+        let timeouts = Timeouts::default();
+        Self { paths, source, app, timeouts, device, cancel, awake, awake_holders, inner, revision, written }
     }
 
     /// Locks the shared state, reading the files on first use.
@@ -475,7 +478,7 @@ impl Updates {
             problem: inner.problem.clone(),
             download: inner.download.clone(),
             cancelling: inner.downloading && self.cancel.load(Ordering::Relaxed),
-            revision: inner.revision,
+            revision: self.revision(),
         }
     }
 
@@ -515,7 +518,13 @@ impl Updates {
 
     /// Changes whenever `status()` would; cheap enough to poll per frame.
     pub fn revision(&self) -> u64 {
-        self.inner.lock_unpoisoned().revision
+        self.revision.load(Ordering::Acquire)
+    }
+
+    /// Marks a change to what `status()` returns; called with `inner`
+    /// still locked, after the change, so a new revision finds it.
+    fn bump(&self) {
+        self.revision.fetch_add(1, Ordering::Release);
     }
 
     /// "Check for updates" in Settings: checks now, in the background.
@@ -627,7 +636,7 @@ impl Updates {
             inner.problem = None;
             // Shown at once, before the worker has even started.
             inner.checking = true;
-            inner.revision += 1;
+            self.bump();
         }
         !std::mem::replace(&mut inner.running, true)
     }
@@ -643,7 +652,7 @@ impl Updates {
             log::error!("starting the update check: {e}");
             let mut inner = self.inner.lock_unpoisoned();
             (inner.running, inner.manual, inner.checking) = (false, false, false);
-            inner.revision += 1;
+            self.bump();
         }
     }
 
@@ -659,7 +668,7 @@ impl Updates {
             let mut inner = self.lock();
             if !inner.manual && !inner.auto_due(now) {
                 inner.running = false;
-                inner.revision += 1;
+                self.bump();
                 log::debug!("update check: not due");
                 return false;
             }
@@ -687,7 +696,7 @@ impl Updates {
             if !manual {
                 let mut inner = self.inner.lock_unpoisoned();
                 inner.checking = true;
-                inner.revision += 1;
+                self.bump();
             }
             let manifest = fetch_release(&self.source, self.timeouts, &|| false)?;
             let inner = self.lock();
@@ -727,7 +736,7 @@ impl Updates {
             }
         };
         (inner.running, inner.manual, inner.checking) = (false, false, false);
-        inner.revision += 1;
+        self.bump();
         if save {
             self.save(inner);
         }
@@ -781,18 +790,27 @@ impl Updates {
     /// Saves `inner.state` once the lock is let go, so `status` and
     /// `revision`, which the UI thread reads every frame, never wait for a
     /// sync. Saves stay in order: one that finds a newer state written skips.
-    fn save(&self, mut inner: MutexGuard<'_, Inner>) {
+    fn save(&self, inner: MutexGuard<'_, Inner>) {
+        let (state, number) = Self::numbered(inner);
+        write_state(&self.written, &self.paths.state(), &state, number);
+    }
+
+    /// `save` on a thread of its own, for taps on the UI thread. Its number
+    /// is taken here, so it still lands in order with the saves around it.
+    fn save_later(&self, inner: MutexGuard<'_, Inner>) {
+        let (state, number) = Self::numbered(inner);
+        let (written, path, copy) = (self.written.clone(), self.paths.state(), state.clone());
+        let thread = std::thread::Builder::new().name("verso-update-save".into());
+        if let Err(e) = thread.spawn(move || write_state(&written, &path, &copy, number)) {
+            log::warn!("saving the update check on its own thread: {e}");
+            write_state(&self.written, &self.paths.state(), &state, number);
+        }
+    }
+
+    /// Numbers a change of `state` and lets the lock go.
+    fn numbered(mut inner: MutexGuard<'_, Inner>) -> (State, u64) {
         inner.saves += 1;
-        let (state, number) = (inner.state.clone(), inner.saves);
-        drop(inner);
-        let mut written = self.written.lock_unpoisoned();
-        if *written >= number {
-            return;
-        }
-        if let Err(e) = crate::store::atomic(&self.paths.state(), &state) {
-            log::error!("saving the update check: {e:#}");
-        }
-        *written = number;
+        (inner.state.clone(), inner.saves)
     }
 
     /// A check is running (scripted screenshots wait for it).
@@ -807,16 +825,16 @@ impl Updates {
         let now = (self.device.clock)();
         let mut inner = self.lock();
         inner.state.postpone(now);
-        inner.revision += 1;
-        self.save(inner);
+        self.bump();
+        self.save_later(inner);
     }
 
     /// "Skip this version": hides Home's notice until a newer version.
     pub fn skip(&self, version: &Version) {
         let mut inner = self.lock();
         inner.state.skip(version);
-        inner.revision += 1;
-        self.save(inner);
+        self.bump();
+        self.save_later(inner);
     }
 
     /// "Update", or Install or Remove in Settings → Updates & downloads →
@@ -832,7 +850,7 @@ impl Updates {
             (inner.running, inner.downloading) = (true, true);
             inner.problem = None;
             inner.download = Some(DownloadState::Working(Step::Preparing));
-            inner.revision += 1;
+            self.bump();
         }
         self.cancel.store(false, Ordering::Relaxed);
         let (this, waker) = (self.clone(), waker.clone());
@@ -845,7 +863,7 @@ impl Updates {
             let mut inner = self.inner.lock_unpoisoned();
             (inner.running, inner.downloading) = (false, false);
             inner.download = Some(DownloadState::Failed(DownloadError::Storage(e.to_string())));
-            inner.revision += 1;
+            self.bump();
         }
         true
     }
@@ -853,10 +871,10 @@ impl Updates {
     /// Cancel on the progress screen. The download stops at its next step,
     /// at most [`IDLE_TIMEOUT`] later while waiting on the network.
     pub fn cancel_download(&self) {
-        let mut inner = self.inner.lock_unpoisoned();
+        let inner = self.inner.lock_unpoisoned();
         if inner.downloading {
             self.cancel.store(true, Ordering::Relaxed);
-            inner.revision += 1;
+            self.bump();
         }
     }
 
@@ -878,7 +896,7 @@ impl Updates {
             let mut inner = self.inner.lock_unpoisoned();
             if inner.download.as_ref() != Some(&DownloadState::Working(step.clone())) {
                 inner.download = Some(DownloadState::Working(step));
-                inner.revision += 1;
+                self.bump();
                 drop(inner);
                 waker.wake();
             }
@@ -900,7 +918,7 @@ impl Updates {
         });
         (inner.running, inner.downloading) = (false, false);
         self.cancel.store(false, Ordering::Relaxed);
-        inner.revision += 1;
+        self.bump();
     }
 
     fn download_release(
@@ -1012,7 +1030,7 @@ impl Updates {
         if let Ok(outcome) = &outcome {
             let current = installed.as_ref().map_or(&self.app, |i| &i.version).clone();
             inner.state.record_success(manifest, outcome.clone(), &current, (self.device.clock)());
-            inner.revision += 1;
+            self.bump();
             self.save(inner);
         }
         (outcome, installed)
@@ -1200,9 +1218,22 @@ impl Updates {
         }
         log::info!("the launcher went back from Verso {version} ({:?}); skipping that version", rollback.reason);
         inner.state.skip(&version);
-        inner.revision += 1;
+        self.bump();
         self.save(inner);
     }
+}
+
+/// Writes save `number` of `state.json` unless a later one is already
+/// written: saves on other threads may finish first.
+fn write_state(written: &Mutex<u64>, path: &Path, state: &State, number: u64) {
+    let mut written = written.lock_unpoisoned();
+    if *written >= number {
+        return;
+    }
+    if let Err(e) = crate::store::atomic(path, state) {
+        log::error!("saving the update check: {e:#}");
+    }
+    *written = number;
 }
 
 /// The modules to offer: Install in Downloads (not Installed or "Update

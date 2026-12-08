@@ -16,12 +16,11 @@ use crate::gfx::{HAlign, Icon, Weight};
 use crate::platform::RefreshMode;
 use crate::stats::Day;
 use crate::stats::aggregate::{BookLine, Filter, History};
-use crate::store::Store;
+use crate::store::BookStateIds;
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Pager, PagerEvent, Segmented, Sheet};
-use std::collections::HashMap;
 
 const FILTERS: [Filter; 2] = [Filter::All, Filter::Finished];
 
@@ -37,10 +36,9 @@ pub struct BooksTab {
     pub(super) filters: Segmented,
     pub(super) pager: Pager,
     pub(super) sheet: Option<BookSheet>,
-    store: Store,
-    /// Whether a listed book still has its reading state, checked as its
-    /// page shows: a book deleted in Verso has none.
-    kept: HashMap<String, bool>,
+    /// The ids with a reading state, read with the history: a book deleted
+    /// in Verso has none.
+    kept: BookStateIds,
     /// The listed book a touch started on.
     pressed: Option<usize>,
     press: Press,
@@ -50,14 +48,13 @@ pub struct BooksTab {
 }
 
 impl BooksTab {
-    pub fn new(store: Store) -> Self {
+    pub fn new(kept: BookStateIds) -> Self {
         Self {
             filter: Filter::All,
             filters: Segmented::texts(&["All", "Finished"], 0),
             pager: Pager::new(1),
             sheet: None,
-            store,
-            kept: HashMap::new(),
+            kept,
             pressed: None,
             press: Press::default(),
             l: Layout::default(),
@@ -121,8 +118,8 @@ impl BooksTab {
 
     /// After the files were read again: books may have been deleted or
     /// imported meanwhile. Keeps the page and the sheet open.
-    pub fn reload(&mut self, history: &History) {
-        self.kept.clear();
+    pub fn reload(&mut self, history: &History, kept: BookStateIds) {
+        self.kept = kept;
         self.show_first(self.first_shown(), history);
         if let Some(id) = self.sheet.as_ref().map(|s| s.id.clone()) {
             match history.book(&id) {
@@ -135,8 +132,8 @@ impl BooksTab {
         }
     }
 
-    pub(super) fn is_kept(&mut self, id: &str) -> bool {
-        *self.kept.entry(id.to_owned()).or_insert_with(|| self.store.has_book_state(id))
+    pub(super) fn is_kept(&self, id: &str) -> bool {
+        self.kept.contains(id)
     }
 
     /// The rows of the page shown, by index in the list.

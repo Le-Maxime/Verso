@@ -474,7 +474,13 @@ pub(super) fn relayout_stack_from(
     let open = books.open_book_id().map(str::to_owned);
     let mut screens: Vec<Box<dyn Screen>> = vec![Box::new(books)];
     if let Some(stats) = &state.in_stats {
-        screens.push(Box::new(crate::screens::stats::StatsScreen::resume(t, screen, store.clone(), stats)));
+        screens.push(Box::new(crate::screens::stats::StatsScreen::resume(
+            t,
+            screen,
+            store.clone(),
+            waker.clone(),
+            stats,
+        )));
     }
     let env =
         crate::screens::settings::Env { store: store.clone(), waker: waker.clone(), net, open_book: open.clone() };

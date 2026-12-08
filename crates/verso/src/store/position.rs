@@ -835,13 +835,13 @@ mod tests {
         writer.save(turn(3, 3000, 102))?;
         writer.save_language(DetectedLanguage { code: "fr".into(), reliable: true, version: 1 });
         writer.flush()?;
-        assert!(!store.has_book_state(&book.id));
+        assert!(!store.book_path(&book.id).exists());
         // Also when the delete comes before the session's first save.
         let writer = Writer::new(store.clone(), "other".into(), Waker::new(|| {}));
         store.remove_book("other")?;
         writer.save(turn(1, 1000, 103))?;
         writer.flush()?;
-        assert!(!store.has_book_state("other"));
+        assert!(!store.book_path("other").exists());
         Ok(())
     }
 }

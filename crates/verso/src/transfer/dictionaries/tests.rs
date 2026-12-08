@@ -545,9 +545,7 @@ fn abandoned_batches_are_deleted_on_cancel_stop_and_at_the_next_start() {
     let leftover = env.store.root().join("dictionary-staging/batch-b7");
     fs::create_dir_all(&leftover).unwrap();
     fs::write(leftover.join("x.ifo"), b"x").unwrap();
-    let free: FreeSpace = Arc::new(|_| Ok(PLENTY));
-    let _fresh =
-        Dictionaries::new(env.store.clone(), Space::new(free), env.activity.clone(), Arc::new(AtomicBool::new(false)));
+    super::sweep_staging(&env.store.root());
     assert!(!staging.exists());
 }
 

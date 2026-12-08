@@ -6,12 +6,12 @@
 //!
 //! Everything is read once, when the screen opens, the day changes under
 //! it, or a screen opened over it (Settings, Wi-Fi transfer) closes
-//! (`stats::aggregate::History`), on a short-lived thread that `on_tick`
-//! polls: opening shows the tabs over an empty body until it arrives, and a
-//! reload keeps showing the old figures until the new ones replace them.
-//! Switching tabs, periods, months or pages, or picking a goal, reads
-//! nothing from disk but the existence of the listed books' reading states
-//! (`books::BooksTab`). Each change redraws the
+//! (`stats::aggregate::History`), with the ids that still have a reading
+//! state, on a short-lived thread that wakes the UI when it is done
+//! (`on_background` takes it in): opening shows the tabs over an empty body
+//! until it arrives, and a reload keeps showing the old figures until the
+//! new ones replace them. Switching tabs, periods, months or pages, or
+//! picking a goal, reads nothing from disk. Each change redraws the
 //! whole scene and `FrameDiff` refreshes only what changed, with `Ui`;
 //! nothing here forces a refresh. A goal picked is saved to
 //! `Settings::daily_reading_goal_mins` at once, or when a held stepper side
@@ -24,11 +24,12 @@ mod overview;
 
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, TextStyle, Weight};
+use crate::platform::Waker;
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::stats::Day;
 use crate::stats::aggregate::{Entry, Filter, History, Period, Span, mins};
 use crate::stats::store::Books;
-use crate::store::Store;
+use crate::store::{BookStateIds, Store};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, INK3, LINE, Theme};
 use crate::ui::widget::DrawCx;
@@ -37,7 +38,7 @@ use books::BooksTab;
 use calendar::Calendar;
 use overview::Overview;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -70,12 +71,13 @@ pub struct Resume {
     pub book: Option<String>,
 }
 
-/// How often a load in flight is looked at.
-const POLL: Duration = Duration::from_millis(25);
+/// What a read brings: the history, and the ids that have a reading state
+/// (a book deleted in Verso has none).
+type Loaded = (History, BookStateIds);
 
 /// The history being read on its own thread.
 struct Loading {
-    rx: Receiver<History>,
+    rx: Receiver<Loaded>,
     /// The day it was asked for; None while the clock isn't set.
     today: Option<Day>,
     /// The opening read: there is nothing to show before it, and the
@@ -83,11 +85,12 @@ struct Loading {
     opening: bool,
     /// What the opening read puts back, after a turn of the display.
     restore: Option<Resume>,
-    poll_at: Instant,
 }
 
 pub struct StatsScreen {
     store: Store,
+    /// Called by the reading thread once its history is sent.
+    waker: Waker,
     history: History,
     loading: Option<Loading>,
     /// The day the history was loaded on; None while the clock isn't set.
@@ -103,23 +106,24 @@ pub struct StatsScreen {
 }
 
 impl StatsScreen {
-    pub fn new(t: &Theme, screen: Rect, store: Store) -> Self {
-        Self::open(t, screen, store, None)
+    pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
+        Self::open(t, screen, store, waker, None)
     }
 
     /// As it was before the display turned.
-    pub fn resume(t: &Theme, screen: Rect, store: Store, resume: &Resume) -> Self {
-        Self::open(t, screen, store, Some(resume.clone()))
+    pub fn resume(t: &Theme, screen: Rect, store: Store, waker: Waker, resume: &Resume) -> Self {
+        Self::open(t, screen, store, waker, Some(resume.clone()))
     }
 
     /// Laid out over no history at all, which is being read.
-    fn open(t: &Theme, screen: Rect, store: Store, restore: Option<Resume>) -> Self {
+    fn open(t: &Theme, screen: Rect, store: Store, waker: Waker, restore: Option<Resume>) -> Self {
         let today = Day::today();
-        let mut s = Self::with_history(t, screen, store, History::new(Vec::new(), Books::default(), today), today);
+        let empty = (History::new(Vec::new(), Books::default(), today), BookStateIds::default());
+        let mut s = Self::with_history(t, screen, store, waker, empty, today);
         s.start_loading(today, true, restore.clone());
         if s.loading.is_none() {
             // No thread to read in: read here, once.
-            s = Self::load(t, screen, s.store.clone(), today);
+            s = Self::load(t, screen, s.store.clone(), s.waker.clone(), today);
             if let Some(resume) = &restore {
                 s.restore(t, resume);
             }
@@ -149,16 +153,18 @@ impl StatsScreen {
     /// there is none.
     fn start_loading(&mut self, today: Option<Day>, opening: bool, restore: Option<Resume>) {
         let (tx, rx) = mpsc::channel();
-        let root = self.store.root();
+        let (store, waker) = (self.store.clone(), self.waker.clone());
         let started = Instant::now();
         let spawned = std::thread::Builder::new().name("verso-stats".into()).spawn(move || {
-            let history = History::load(&root, today);
+            let loaded = read(&store, today);
             log::debug!("reading stats loaded in {:?}", started.elapsed());
             // The screen may be gone, or have asked again.
-            let _ = tx.send(history);
+            if tx.send(loaded).is_ok() {
+                waker.wake();
+            }
         });
         match spawned {
-            Ok(_) => self.loading = Some(Loading { rx, today, opening, restore, poll_at: started + POLL }),
+            Ok(_) => self.loading = Some(Loading { rx, today, opening, restore }),
             Err(e) => log::error!("reading stats: {e}"),
         }
     }
@@ -172,16 +178,17 @@ impl StatsScreen {
             false => loading.rx.try_recv(),
         };
         match received {
-            Ok(history) => {
+            Ok(loaded) => {
                 let Some(loading) = self.loading.take() else { return false };
                 if loading.opening {
-                    let fresh = Self::with_history(t, screen, self.store.clone(), history, loading.today);
+                    let (store, waker) = (self.store.clone(), self.waker.clone());
+                    let fresh = Self::with_history(t, screen, store, waker, loaded, loading.today);
                     *self = fresh;
                     if let Some(resume) = &loading.restore {
                         self.restore(t, resume);
                     }
                 } else {
-                    self.reloaded(history, loading.today);
+                    self.reloaded(loaded, loading.today);
                 }
                 true
             }
@@ -195,15 +202,17 @@ impl StatsScreen {
         }
     }
 
-    fn with_history(t: &Theme, screen: Rect, store: Store, history: History, today: Option<Day>) -> Self {
+    fn with_history(t: &Theme, screen: Rect, store: Store, waker: Waker, loaded: Loaded, today: Option<Day>) -> Self {
+        let (history, kept) = loaded;
         let settings = store.settings();
         let goal = settings.daily_reading_goal_mins;
         let group_by_book = settings.stats_group_by_book;
         let mut s = Self {
             overview: Overview::new(t, history.period(Span::Week), goal),
             calendar: Calendar::new(history.period(Span::Month), group_by_book),
-            books: BooksTab::new(store.clone()),
+            books: BooksTab::new(kept),
             store,
+            waker,
             history,
             loading: None,
             today,
@@ -218,9 +227,9 @@ impl StatsScreen {
     }
 
     /// Read in on the spot: the opening read without a thread, and tests.
-    fn load(t: &Theme, screen: Rect, store: Store, today: Option<Day>) -> Self {
-        let history = History::load(&store.root(), today);
-        Self::with_history(t, screen, store, history, today)
+    fn load(t: &Theme, screen: Rect, store: Store, waker: Waker, today: Option<Day>) -> Self {
+        let loaded = read(&store, today);
+        Self::with_history(t, screen, store, waker, loaded, today)
     }
 
     /// Still waiting for the first read: nothing to show yet.
@@ -256,7 +265,7 @@ impl StatsScreen {
 
     /// The files read again, keeping what each tab shows; after midnight,
     /// back to the current periods: "today" moved.
-    fn reloaded(&mut self, history: History, today: Option<Day>) {
+    fn reloaded(&mut self, (history, kept): Loaded, today: Option<Day>) {
         self.history = history;
         let settings = self.store.settings();
         self.overview.goal = settings.daily_reading_goal_mins;
@@ -267,7 +276,7 @@ impl StatsScreen {
             self.calendar.show(self.history.period(Span::Month), None);
             self.books.set_filter(self.books.filter, &self.history);
         }
-        self.books.reload(&self.history);
+        self.books.reload(&self.history, kept);
     }
 
     fn save_goal(&mut self, goal: u32, cx: &mut EventCx) {
@@ -383,22 +392,21 @@ impl Screen for StatsScreen {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        let poll = self.loading.as_ref().map(|l| l.poll_at);
-        poll.into_iter().chain(self.overview.deadline()).min()
+        self.overview.deadline()
     }
 
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
         if self.overview.on_tick(cx.now) {
             cx.redraw();
         }
+        Action::None
+    }
+
+    /// The reading thread woke the UI: its history may be here.
+    fn on_background(&mut self, cx: &mut EventCx) {
         if self.poll(cx.theme, cx.screen, false) {
             cx.redraw();
-        } else if let Some(loading) = &mut self.loading
-            && cx.now >= loading.poll_at
-        {
-            loading.poll_at = cx.now + POLL;
         }
-        Action::None
     }
 
     fn busy(&self) -> bool {
@@ -414,9 +422,16 @@ impl Screen for StatsScreen {
     /// Settings (a KOReader import, the goal) or Wi-Fi transfer (a book
     /// deleted) may have changed what it shows.
     fn on_return(&mut self, cx: &mut EventCx) {
+        // A read that finished under the screen on top woke only that one.
+        self.poll(cx.theme, cx.screen, false);
         self.reload();
         cx.redraw();
     }
+}
+
+/// The history and the ids with a reading state, from disk.
+fn read(store: &Store, today: Option<Day>) -> Loaded {
+    (History::load(&store.root(), today), store.saved_book_ids())
 }
 
 /// A 6" screen in either orientation: tighter spacing and type.

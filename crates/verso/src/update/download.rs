@@ -349,7 +349,8 @@ pub(crate) fn forget_other_downloads(dir: &Path, keep: &[PathBuf]) {
 /// Checks a downloaded archive's size and hash against the manifest.
 fn check_archive(path: &Path, c: &Component) -> Result<(), DownloadError> {
     use sha2::{Digest, Sha256};
-    let mut file = fs::File::open(path).map_err(storage)?;
+    // 64 KiB reads: `io::copy` alone reads 8 KiB at a time.
+    let mut file = io::BufReader::with_capacity(64 * 1024, fs::File::open(path).map_err(storage)?);
     let mut hasher = Sha256::new();
     let size = io::copy(&mut file, &mut hasher).map_err(storage)?;
     let hash: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();

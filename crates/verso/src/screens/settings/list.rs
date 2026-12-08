@@ -25,6 +25,22 @@ pub(super) struct SettingsList {
     columns: Vec<List>,
     /// The summaries and the update dot as last drawn.
     shown: (Vec<String>, bool),
+    /// What `shown` was made from (`inputs`), as last drawn.
+    inputs_seen: Option<Inputs>,
+}
+
+/// Everything the summaries and the dot are read from, beyond what never
+/// changes on a device: a change to any of them changes this. Cheap to
+/// read on every wake, unlike the summaries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Inputs {
+    settings: u64,
+    /// The orientation shown (Display, without auto-rotate).
+    orientation: crate::platform::Orientation,
+    /// Wi-Fi on or off (Wi-Fi).
+    wifi: Option<bool>,
+    /// An update check or download (Updates, the dot).
+    updates: u64,
 }
 
 impl SettingsList {
@@ -37,7 +53,7 @@ impl SettingsList {
         let x = screen.right() - t.margin - t.target / 2 + t.mm(2.0);
         search.place_at(Point::new(x, top.rect().center().y), t);
         top.trailing = screen.right() - search.rect().x + t.mm(32.0);
-        let mut this = Self { top, search, env, columns: Vec::new(), shown: (Vec::new(), false) };
+        let mut this = Self { top, search, env, columns: Vec::new(), shown: (Vec::new(), false), inputs_seen: None };
         this.place(t, screen);
         this
     }
@@ -100,6 +116,16 @@ impl SettingsList {
         ROWS.div_ceil(self.columns.len().max(1))
     }
 
+    fn inputs(&self) -> Inputs {
+        let store = &self.env.store;
+        Inputs {
+            settings: store.settings_saves(),
+            orientation: store.orientation(),
+            wifi: store.wifi().status().enabled(),
+            updates: store.updates().revision(),
+        }
+    }
+
     /// The summaries and the dot as they are now.
     fn current(&self) -> (Vec<String>, bool) {
         let store = &self.env.store;
@@ -155,6 +181,9 @@ impl Screen for SettingsList {
         self.search.draw(cx);
         let bar = self.top.rect().inset_xy(t.margin, 0);
         cx.battery(Rect { w: self.search.rect().x - t.mm(1.0) - bar.x, ..bar });
+        // Read before the summaries: a change between the two only costs
+        // another look on the next wake.
+        self.inputs_seen = Some(self.inputs());
         self.shown = self.current();
         let per = self.per_column();
         let (summaries, dot) = &self.shown;
@@ -181,8 +210,14 @@ impl Screen for SettingsList {
     /// A summary or the update dot changed: a setting saved elsewhere, a
     /// finished update check, Wi-Fi turning on.
     fn on_background(&mut self, cx: &mut EventCx) {
+        let inputs = self.inputs();
+        if self.inputs_seen == Some(inputs) {
+            return;
+        }
         if self.current() != self.shown {
             cx.redraw();
+        } else {
+            self.inputs_seen = Some(inputs);
         }
     }
 }

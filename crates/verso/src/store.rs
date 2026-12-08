@@ -96,7 +96,7 @@ pub struct BookState {
 /// Snapshot of the ids that have a `books/<id>.json` state file.
 /// When the directory listing fails (`None`), every id is treated as possibly
 /// present so callers fall back to per-book reads.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct BookStateIds(Option<std::collections::HashSet<String>>);
 
 impl BookStateIds {
@@ -650,11 +650,6 @@ impl Store {
     /// Whether `id`'s record was removed after `book_saves` read `since`.
     pub(crate) fn book_removed_since(&self, id: &str, since: u64) -> bool {
         self.removed_books.lock_unpoisoned().get(id).is_some_and(|&at| at > since)
-    }
-    /// Whether the book has a reading state; deleting a book in Verso
-    /// removes it (`remove_book`).
-    pub fn has_book_state(&self, id: &str) -> bool {
-        self.book_path(id).exists()
     }
     pub fn library(&self) -> LibraryIndex {
         let started = std::time::Instant::now();

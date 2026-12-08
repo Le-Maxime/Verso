@@ -10,6 +10,11 @@ use crate::ui::theme::PAPER;
 
 const PORTRAIT: Rect = Rect::new(0, 0, 1272, 1696);
 
+/// A waker for screens whose reads the test takes in itself.
+fn no_wake() -> Waker {
+    Waker::new(|| {})
+}
+
 fn day(text: &str) -> Day {
     Day::parse(text).unwrap()
 }
@@ -33,7 +38,7 @@ fn screen_of(
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().to_path_buf());
     write_files(&store, sessions, records);
-    let s = StatsScreen::load(t, screen, store, Some(day("2026-12-01")));
+    let s = StatsScreen::load(t, screen, store, no_wake(), Some(day("2026-12-01")));
     (dir, s)
 }
 
@@ -80,7 +85,7 @@ fn write_files(store: &Store, sessions: &[(&str, &str, u64)], records: &[(&str, 
 /// read or written in its folder.
 pub(super) fn sample(t: &Theme, screen: Rect) -> StatsScreen {
     let store = Store::at(std::env::temp_dir().join("verso-stats-fit-never-written"));
-    StatsScreen::load(t, screen, store, Some(day("2026-12-01")))
+    StatsScreen::load(t, screen, store, no_wake(), Some(day("2026-12-01")))
 }
 
 fn tap(s: &mut StatsScreen, at: impl FnOnce(&StatsScreen) -> Point, t: &Theme, screen: Rect) -> Action {
@@ -225,7 +230,8 @@ fn a_goal_picked_inline_is_saved_and_shows_at_once() {
     tap(&mut s, |s| s.overview.l.done.center(), &t, PORTRAIT);
     assert!(!s.overview.picker);
     // A new screen opens with the saved goal.
-    let reopened = StatsScreen::load(&t, PORTRAIT, Store::at(dir.path().to_path_buf()), Some(day("2026-12-01")));
+    let reopened =
+        StatsScreen::load(&t, PORTRAIT, Store::at(dir.path().to_path_buf()), no_wake(), Some(day("2026-12-01")));
     assert_eq!(reopened.overview.goal, 60);
 }
 
@@ -256,7 +262,7 @@ fn turning_the_display_keeps_what_each_tab_shows() {
     assert_eq!((resume.month, resume.day, resume.book.as_deref()), (june, Some(day("2025-06-15")), Some("a")));
     assert!(s.can_auto_turn());
     let landscape = Rect::new(0, 0, 1696, 1272);
-    let mut turned = StatsScreen::resume(&t, landscape, Store::at(dir.path().to_path_buf()), &resume);
+    let mut turned = StatsScreen::resume(&t, landscape, Store::at(dir.path().to_path_buf()), no_wake(), &resume);
     assert!(turned.opening() && turned.busy(), "the tabs show over an empty body until the files are read");
     assert!(turned.poll(&t, landscape, true));
     let mut again = RelayoutState::default();
@@ -396,6 +402,10 @@ fn returning_over_the_screen_reads_the_files_again() {
     s.store.update_settings(|x| x.daily_reading_goal_mins = 30).unwrap();
     write_files(&s.store, &[("a", "2026-11-30", 40), ("a", "2026-12-01", 20)], &records);
     s.store.remove_book("a").unwrap();
+    let (woke_tx, woke) = std::sync::mpsc::channel();
+    s.waker = Waker::new(move || {
+        let _ = woke_tx.send(());
+    });
     let mut cx_needs = false;
     let mut cx = EventCx {
         theme: &t,
@@ -411,7 +421,9 @@ fn returning_over_the_screen_reads_the_files_again() {
     s.on_return(&mut cx);
     assert!(s.busy(), "read on a thread of its own");
     assert_eq!(s.history.book("a").unwrap().totals.secs, 1200, "the old figures stay until it arrives");
-    assert!(s.poll(&t, PORTRAIT, true));
+    woke.recv_timeout(std::time::Duration::from_secs(10)).expect("the thread wakes the UI when done");
+    s.on_background(&mut cx);
+    assert!(!s.busy());
     assert_eq!((s.history.book("a").unwrap().totals.secs, s.overview.goal), (3600, 30));
     assert_eq!((s.tab, s.books.sheet.as_ref().map(|b| b.id.as_str())), (Tab::Books, Some("a")), "what it showed stays");
     assert!(!s.books.is_kept("a"), "the book deleted shows as Removed");
@@ -468,7 +480,7 @@ fn group_by_book_toggle_persists_and_merges_day_rows() {
     assert!(s.calendar.sheet.as_ref().unwrap().sheet.rect().h < unmerged_h);
     // Reopening the screen remembers the preference and works in landscape too.
     let landscape = Rect::new(0, 0, PORTRAIT.h, PORTRAIT.w);
-    let mut s2 = StatsScreen::load(&t, landscape, s.store.clone(), Some(day("2026-12-01")));
+    let mut s2 = StatsScreen::load(&t, landscape, s.store.clone(), no_wake(), Some(day("2026-12-01")));
     assert!(s2.calendar.group_by_book);
     tap(&mut s2, |s| segment(s.tabs.rect(), 3, 1), &t, landscape);
     tap(&mut s2, |s| s.calendar.group_toggle.rect().center(), &t, landscape);
