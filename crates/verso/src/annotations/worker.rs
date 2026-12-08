@@ -189,6 +189,11 @@ impl Worker {
     pub fn drain(&self) -> impl Iterator<Item = Reply> + '_ {
         self.rx.try_iter()
     }
+    /// Stops the book's fingerprint hash (and with it the load) for a reader
+    /// that is closing, so the `flush` that follows doesn't wait behind it.
+    pub fn stop_loading(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
     pub fn flush(&self) -> Result<()> {
         self.cancel_preview();
         let (tx, rx) = mpsc::channel();
@@ -309,7 +314,7 @@ mod tests {
 
         // Stopping mid-hash must not emit Loaded(Ok) with a partial fingerprint.
         let worker = Worker::new(store.clone(), book.clone(), Waker::new(|| {}), None);
-        worker.stop.store(true, Ordering::Relaxed);
+        worker.stop_loading();
         worker.flush()?;
         let replies: Vec<_> = worker.drain().collect();
         assert!(!replies.iter().any(|r| matches!(r, Reply::Loaded(Ok(_)))), "stopped hash must not send Loaded(Ok)");

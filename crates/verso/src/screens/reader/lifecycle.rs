@@ -122,6 +122,8 @@ impl Reader {
     }
     pub fn close(&mut self) -> anyhow::Result<()> {
         self.stop_pending();
+        // Close can't wait behind the hash of a large book that isn't in the index.
+        self.annotations.stop_loading();
         // Flush `sync_seen` to `books/<id>.json` before `sync_closed` may send
         // a `Job::Flush` that reads it on `verso-sync`.
         let saved = self.save_all_and_dictionary();

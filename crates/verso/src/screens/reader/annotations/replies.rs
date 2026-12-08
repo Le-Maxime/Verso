@@ -10,6 +10,12 @@ impl State {
             w.send(worker::Command::Save(self.collection.clone()));
         }
     }
+    /// A closing reader needn't finish hashing the book; see `Worker::stop_loading`.
+    pub fn stop_loading(&self) {
+        if let Some(w) = &self.service {
+            w.stop_loading();
+        }
+    }
     pub fn flush(&self) -> anyhow::Result<()> {
         if let Some(w) = &self.service {
             w.flush()?;
