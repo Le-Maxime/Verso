@@ -51,6 +51,13 @@ pub enum Kind {
     Remote,
 }
 
+/// Whether a device `classify` sees without `probe_buttons` can be
+/// anything to us, from its name and bus alone: sysfs has both, so other
+/// devices (sensors, the power key) needn't be opened to find out.
+pub fn may_classify(name: &str, bus: u16) -> bool {
+    name == CLICK || name == MAPPER || matches!(bus, BUS_USB | BUS_BLUETOOTH)
+}
+
 /// What an input device is to us. `has`: its key capabilities. Both virtual
 /// keyboards claim nearly every key, so names and buses decide before keys.
 pub fn classify(name: &str, bus: u16, has: impl Fn(u16) -> bool, probe_buttons: bool) -> Option<Kind> {
@@ -237,6 +244,13 @@ mod tests {
         }
         assert_eq!(classify("gpiokey", 0x19, only(109), true), Some(Kind::Buttons));
         assert_eq!(classify("gpiokey", 0x19, only(109), false), None, "not on touch-only models");
+        // Name and bus rule out the rest before a device is opened.
+        for (name, bus) in [("kindle-input-pt", 0x06), ("kindle-button-mapper", 0x03), ("AB Shutter3", 0x05)] {
+            assert!(may_classify(name, bus), "{name}");
+        }
+        for (name, bus) in [("bma2x2", 0x18), ("gpiokey", 0x19), ("kindle-button-mapper-pointer", 0)] {
+            assert!(!may_classify(name, bus), "{name}");
+        }
     }
 
     #[test]

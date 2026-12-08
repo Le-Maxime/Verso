@@ -289,7 +289,7 @@ fn run(interrupt: &Device, value: &Path, stop: &OwnedFd, turns: &Turns) {
             match read(&mut file, &mut buf) {
                 Ok(codes) => {
                     for code in codes {
-                        for line in follower.code(code, read_xyz(value), Instant::now()) {
+                        for line in follower.code(code, || read_xyz(value), Instant::now()) {
                             log::info!("{line}");
                         }
                     }

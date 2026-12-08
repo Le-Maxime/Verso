@@ -547,8 +547,15 @@ impl DrawerWorker {
 
     /// A reading or switch is on its way.
     pub fn busy(&self) -> bool {
-        let s = self.state();
-        s.probing || s.wifi_pending.is_some() || s.bluetooth_pending.is_some() || s.ssh_pending.is_some()
+        // As `state()` has it, without cloning the state every loop turn.
+        let wifi = self.wifi.status();
+        let shared = self.lock();
+        let s = &shared.state;
+        s.probing
+            || (wifi.state.is_none() && wifi.reading)
+            || s.wifi_pending.or(wifi.pending).is_some()
+            || s.bluetooth_pending.is_some()
+            || s.ssh_pending.is_some()
     }
 
     /// Reads the SSH status now, on this thread (cheap: no subprocess).

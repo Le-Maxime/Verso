@@ -9,6 +9,7 @@
 //! Scribe 2, 0.2.3; a Voyage). Nothing tells Verso when, so for a few seconds the
 //! framebuffer is checked often and drawn again if it was overwritten.
 
+use std::fmt;
 use std::time::{Duration, Instant};
 
 use crate::geom::Rect;
@@ -93,19 +94,19 @@ impl FrameWatch {
 
     /// Whether to look now if the guarded frame was overwritten: what to
     /// call it in the log.
-    pub fn take_guard_due(&mut self, now: Instant) -> Option<String> {
+    pub fn take_guard_due(&mut self, now: Instant) -> Option<Check> {
         let shown = self.shown?;
         self.guard_due.take_if(|due| now >= *due)?;
         let next = now + GUARD_EVERY;
         self.guard_due = (next <= shown + GUARD_FOR).then_some(next);
-        Some(format!("frame check {:.1} s after the {} frame", (now - shown).as_secs_f32(), self.after))
+        Some(Check { after: now - shown, frame: self.after })
     }
 
     /// When the timed check is due, once: what to call the frame in the log.
-    pub fn take_due(&mut self, now: Instant) -> Option<String> {
+    pub fn take_due(&mut self, now: Instant) -> Option<Check> {
         let shown = self.shown?;
         self.check_due.take_if(|due| now >= *due)?;
-        Some(format!("frame check {:.1} s after the {} frame", (now - shown).as_secs_f32(), self.after))
+        Some(Check { after: now - shown, frame: self.after })
     }
 
     /// Follows the touches; what to call the first one in the log.
@@ -136,6 +137,20 @@ impl FrameWatch {
     }
 }
 
+/// A check that is due, as the log names it. Formatted only when logged:
+/// the guard looks every 0.1 s and almost always finds the frame intact.
+#[derive(Debug, PartialEq)]
+pub struct Check {
+    after: Duration,
+    frame: &'static str,
+}
+
+impl fmt::Display for Check {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "frame check {:.1} s after the {} frame", self.after.as_secs_f32(), self.frame)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,7 +169,8 @@ mod tests {
         watch.presented(&[update(10, 10)], at(1000));
         assert_eq!(watch.deadline(), Some(at(200)), "the launch guard looks first");
         assert_eq!(watch.take_due(at(2000)), None);
-        assert_eq!(watch.take_due(at(2100)).as_deref(), Some("frame check 2.0 s after the launch frame"));
+        let due = watch.take_due(at(2100)).map(|c| c.to_string());
+        assert_eq!(due.as_deref(), Some("frame check 2.0 s after the launch frame"));
         assert_eq!(watch.take_due(at(2200)), None);
 
         let first = watch.touch(TouchPhase::Down, at(3600));

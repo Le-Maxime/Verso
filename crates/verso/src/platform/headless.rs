@@ -149,6 +149,9 @@ impl Platform for Headless {
     fn battery(&mut self) -> Option<super::Battery> {
         sim_battery()
     }
+    fn tracks_busy(&self) -> bool {
+        true
+    }
     fn set_busy(&mut self, busy: bool) {
         self.busy = busy;
     }

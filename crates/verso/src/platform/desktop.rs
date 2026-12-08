@@ -501,7 +501,7 @@ impl Sim {
         self.held = self.held.with_top(super::Edge::Left);
         log::info!("simulated device turned: held {:?}", self.held);
         if let Some(follower) = &mut self.follower {
-            for line in follower.code(motion::code_for(self.held), Some(UPRIGHT), Instant::now()) {
+            for line in follower.code(motion::code_for(self.held), || Some(UPRIGHT), Instant::now()) {
                 log::info!("{line}");
             }
         }

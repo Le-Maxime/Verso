@@ -88,7 +88,6 @@ struct Contact {
     id: i32,
     start: Point,
     start_time: Instant,
-    last: Point,
     /// Moved further than `slop` at some point.
     wandered: bool,
 }
@@ -117,8 +116,7 @@ impl GestureDetector {
                 if self.contact.is_some() || self.held.is_some() {
                     return None; // a second finger
                 }
-                self.contact =
-                    Some(Contact { id: t.id, start: t.pos, start_time: t.time, last: t.pos, wandered: false });
+                self.contact = Some(Contact { id: t.id, start: t.pos, start_time: t.time, wandered: false });
                 Some(Gesture::Down(t.pos))
             }
             TouchPhase::Move => {
@@ -126,7 +124,6 @@ impl GestureDetector {
                     return Some(Gesture::Move(t.pos));
                 }
                 let c = self.contact.as_mut().filter(|c| c.id == t.id)?;
-                c.last = t.pos;
                 if c.start.distance(t.pos) > self.cfg.slop {
                     c.wandered = true;
                 }

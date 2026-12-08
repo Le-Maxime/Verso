@@ -312,11 +312,37 @@ pub fn watch(held: &[&str], mut found: impl FnMut(KeySource)) {
         }
         // A new device isn't ready at once: udev sets its permissions, and
         // Bluetooth devices get their address (which `mapper_binds` needs) late.
-        for delay in [500, 2000] {
+        for (i, delay) in [500, 2000].into_iter().enumerate() {
             std::thread::sleep(Duration::from_millis(delay));
+            if i == 0 {
+                // These scans cover what arrived meanwhile; later events start
+                // another round.
+                drain(&notify, &mut events);
+            }
             scan(&mut seen, &mut found);
         }
     }
+}
+
+/// Reads the inotify events waiting, without blocking.
+fn drain(notify: &File, buf: &mut [u8]) {
+    let mut pfd = libc::pollfd { fd: notify.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    // SAFETY: one initialized pollfd backed by a live descriptor; the buffer
+    // is as long as passed.
+    while unsafe { libc::poll(&mut pfd, 1, 0) } > 0 && pfd.revents & libc::POLLIN != 0 {
+        if unsafe { libc::read(pfd.fd, buf.as_mut_ptr().cast(), buf.len()) } <= 0 {
+            break;
+        }
+    }
+}
+
+/// A device's name and bus from sysfs, to skip opening one that can't be a
+/// remote; `None` if sysfs doesn't say.
+fn sysfs_name_bus(path: &Path) -> Option<(String, u16)> {
+    let device = Path::new("/sys/class/input").join(path.file_name()?).join("device");
+    let name = std::fs::read_to_string(device.join("name")).ok()?;
+    let bus = std::fs::read_to_string(device.join("id/bustype")).ok()?;
+    Some((name.trim_end().to_owned(), u16::from_str_radix(bus.trim(), 16).ok()?))
 }
 
 fn scan(seen: &mut HashMap<PathBuf, (u64, u64)>, found: &mut impl FnMut(KeySource)) {
@@ -328,6 +354,13 @@ fn scan(seen: &mut HashMap<PathBuf, (u64, u64)>, found: &mut impl FnMut(KeySourc
     for path in paths {
         let Some(id) = identity(&path) else { continue };
         if seen.get(&path) == Some(&id) {
+            continue;
+        }
+        if let Some((name, bus)) = sysfs_name_bus(&path)
+            && !remote::may_classify(&name, bus)
+        {
+            seen.insert(path.clone(), id);
+            log::info!("input device {}: {name}", path.display());
             continue;
         }
         let file = match open_device(&path) {

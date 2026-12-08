@@ -81,6 +81,9 @@ pub struct Kindle {
     opening: Option<std::thread::JoinHandle<Result<Inputs>>>,
     queue: VecDeque<Event>,
     wake_fd: std::sync::Arc<std::os::fd::OwnedFd>,
+    /// `poll`'s list, kept to reuse its allocation: the touchscreen, `wake_fd`,
+    /// then the key devices.
+    pfds: Vec<libc::pollfd>,
     power: Listener,
     power_rx: std::sync::mpsc::Receiver<Event>,
     /// Into `power_rx`: what `request_sleep`'s thread found.
@@ -112,10 +115,12 @@ struct Inputs {
 }
 
 impl Inputs {
-    /// Takes in what the remote threads sent. Presses while `asleep` are
-    /// dropped.
-    fn take_remotes(&mut self, queue: &mut VecDeque<Event>, asleep: bool) {
+    /// Takes in what the remote threads sent, and says whether there was
+    /// anything. Presses while `asleep` are dropped.
+    fn take_remotes(&mut self, queue: &mut VecDeque<Event>, asleep: bool) -> bool {
+        let mut took = false;
         while let Ok(remote) = self.remotes.try_recv() {
+            took = true;
             match remote {
                 Remote::Found(source) => self.keys.push(source),
                 Remote::Page(action) => {
@@ -127,6 +132,7 @@ impl Inputs {
                 }
             }
         }
+        took
     }
 
     /// Reads the key devices whose poll flags are set. Losing one isn't worth
@@ -357,6 +363,7 @@ impl Kindle {
             opening: Some(opening),
             queue: VecDeque::new(),
             wake_fd,
+            pfds: Vec::new(),
             power,
             power_rx,
             sleep_tx,
@@ -444,6 +451,27 @@ impl Kindle {
 
     fn inputs_mut(&mut self) -> &mut Inputs {
         self.inputs.as_mut().expect("finish_startup opens the inputs first")
+    }
+
+    /// What the threads that wake `poll` through `wake_fd` sent, except the
+    /// workers, which send nothing: `Some(None)` when something was read
+    /// but there is nothing to deliver (a hal event that changes nothing, a
+    /// remote connecting).
+    fn take_sent(&mut self) -> Option<Option<Event>> {
+        if let Some(light) = self.take_frontlight() {
+            return Some(Some(Event::Frontlight(light)));
+        }
+        if let Ok(e) = self.power_rx.try_recv() {
+            return Some(Some(self.system_event(e)));
+        }
+        if let Some(turn) = self.motion_watcher.as_ref().and_then(|w| w.turns.try_recv().ok()) {
+            return Some(Some(Event::Turned(turn)));
+        }
+        if let Ok(e) = self.hal_rx.try_recv() {
+            return Some(self.hal_event(e));
+        }
+        let inputs = self.inputs.as_mut().expect("finish_startup opened the inputs");
+        inputs.take_remotes(&mut self.queue, self.sleeping).then(|| self.queue.pop_front())
     }
 
     fn take_frontlight(&mut self) -> Option<Option<Frontlight>> {
@@ -672,23 +700,11 @@ impl Platform for Kindle {
             if QUIT.swap(false, Ordering::Relaxed) {
                 return Ok(Some(Event::Quit));
             }
-            if let Some(light) = self.take_frontlight() {
-                return Ok(Some(Event::Frontlight(light)));
+            match self.take_sent() {
+                Some(Some(e)) => return Ok(Some(e)),
+                Some(None) => continue,
+                None => {}
             }
-            if let Ok(e) = self.power_rx.try_recv() {
-                return Ok(Some(self.system_event(e)));
-            }
-            if let Some(turn) = self.motion_watcher.as_ref().and_then(|w| w.turns.try_recv().ok()) {
-                return Ok(Some(Event::Turned(turn)));
-            }
-            if let Ok(e) = self.hal_rx.try_recv() {
-                match self.hal_event(e) {
-                    Some(e) => return Ok(Some(e)),
-                    None => continue,
-                }
-            }
-            let inputs = self.inputs.as_mut().expect("finish_startup opened the inputs");
-            inputs.take_remotes(&mut self.queue, self.sleeping);
             if let Some(e) = self.queue.pop_front() {
                 return Ok(Some(e));
             }
@@ -717,11 +733,14 @@ impl Platform for Kindle {
             };
             use std::os::fd::AsRawFd;
             let inputs = self.inputs.as_mut().expect("finish_startup opened the inputs");
-            let mut pfds: Vec<_> = [inputs.touch.fd(), self.wake_fd.as_raw_fd()]
-                .into_iter()
-                .chain(inputs.keys.iter().map(KeySource::fd))
-                .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 })
-                .collect();
+            let pfds = &mut self.pfds;
+            pfds.clear();
+            pfds.extend(
+                [inputs.touch.fd(), self.wake_fd.as_raw_fd()]
+                    .into_iter()
+                    .chain(inputs.keys.iter().map(KeySource::fd))
+                    .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }),
+            );
             // SAFETY: initialized pollfds backed by live file descriptors.
             let rc = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, wait_ms) };
             if rc < 0 {
@@ -737,24 +756,27 @@ impl Platform for Kindle {
                     unsafe {
                         libc::read(self.wake_fd.as_raw_fd(), (&mut value as *mut u64).cast(), 8);
                     }
-                    if let Some(light) = self.take_frontlight() {
-                        if value > 1 {
-                            self.queue.push_back(Event::Background);
-                        }
-                        return Ok(Some(Event::Frontlight(light)));
-                    }
-                    let event = self.power_rx.try_recv().unwrap_or(Event::Background);
-                    if value > 1 && !matches!(event, Event::Background) {
+                    // What the waking thread sent, so a hal, motion or
+                    // remote wakeup is one event, not `Background` first.
+                    let sent = self.take_sent();
+                    let (event, background) = super::after_wake(value, sent);
+                    if background {
                         self.queue.push_back(Event::Background);
                     }
-                    return Ok(Some(self.system_event(event)));
+                    match event {
+                        Some(e) => return Ok(Some(e)),
+                        None => continue,
+                    }
                 }
-                let pfd = &pfds[0];
+                let pfd = &self.pfds[0];
                 if pfd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
                     bail!("the touchscreen stopped working (poll flags {:#x})", pfd.revents);
                 }
-                inputs.touch.read(&mut self.queue)?;
-                inputs.read_keys(&pfds[2..], self.display.orientation, &mut self.queue, self.sleeping);
+                let inputs = self.inputs.as_mut().expect("finish_startup opened the inputs");
+                if pfd.revents & libc::POLLIN != 0 {
+                    inputs.touch.read(&mut self.queue)?;
+                }
+                inputs.read_keys(&self.pfds[2..], self.display.orientation, &mut self.queue, self.sleeping);
                 if self.sleeping {
                     // Read only to drain the devices: touches and presses
                     // while asleep would arm gesture timers for nothing.

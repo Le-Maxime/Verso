@@ -557,16 +557,22 @@ fn run() -> Result<i32> {
             log::info!("{line}");
         }
         // The canvas is as last presented until the next `app.frame()`.
-        if let Some(what) = watch.take_guard_due(Instant::now())
-            && let Some(check) = platform.check_frame(app.canvas())
-            && check.changed > 0
-        {
-            log::info!("{what}: {check}; drawing it again");
-            app.refresh_all(RefreshMode::Ui);
-            continue;
+        // When the guard and the timed check fall due together, one look
+        // serves both.
+        let now = Instant::now();
+        let mut guard_check = None;
+        if let Some(what) = watch.take_guard_due(now) {
+            guard_check = platform.check_frame(app.canvas());
+            if let Some(check) = guard_check
+                && check.changed > 0
+            {
+                log::info!("{what}: {check}; drawing it again");
+                app.refresh_all(RefreshMode::Ui);
+                continue;
+            }
         }
-        if let Some(what) = watch.take_due(Instant::now())
-            && let Some(check) = platform.check_frame(app.canvas())
+        if let Some(what) = watch.take_due(now)
+            && let Some(check) = guard_check.or_else(|| platform.check_frame(app.canvas()))
         {
             log::info!("{what}: {check}");
         }
@@ -609,7 +615,9 @@ fn run() -> Result<i32> {
             continue;
         }
 
-        platform.set_busy(app.busy());
+        if platform.tracks_busy() {
+            platform.set_busy(app.busy());
+        }
         let deadline = [gestures.next_deadline(), app.deadline(), watch.deadline()].into_iter().flatten().min();
         let mut timeout = deadline.map(|d| d.saturating_duration_since(Instant::now()));
         // Handle everything that's already waiting before drawing, so a fast

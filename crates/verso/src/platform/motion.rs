@@ -157,17 +157,20 @@ impl Follower {
         (to, line(code, xyz, if to.is_some() { "applied at once" } else { "kept" }))
     }
 
-    /// A code from the chip, with x y z read now. Logs what it ended: a
-    /// turn still waiting, or this code if it changes nothing.
-    pub fn code(&mut self, code: i32, xyz: Option<[i32; 3]>, now: Instant) -> Vec<String> {
+    /// A code from the chip, with x y z read now (an I2C read, so only for
+    /// a log line). Logs what it ended: a turn still waiting, or this code
+    /// if it changes nothing.
+    pub fn code(&mut self, code: i32, xyz: impl FnOnce() -> Option<[i32; 3]>, now: Instant) -> Vec<String> {
+        let xyz = std::cell::LazyCell::new(xyz);
+        let xyz = || *xyz;
         let mut lines = Vec::new();
         if let Some((old, _, _)) = self.pending.take() {
-            lines.push(line(old, xyz, "superseded"));
+            lines.push(line(old, xyz(), "superseded"));
         }
         match orientation_for(code) {
             Some(to) if Some(to) != self.shown => self.pending = Some((code, to, now)),
-            Some(_) => lines.push(line(code, xyz, "kept: shown already")),
-            None => lines.push(line(code, xyz, "kept")),
+            Some(_) => lines.push(line(code, xyz(), "kept: shown already")),
+            None => lines.push(line(code, xyz(), "kept")),
         }
         lines
     }
@@ -252,28 +255,29 @@ mod tests {
         let (flat, upright) = (Some([97, -4, 1018]), Some([1010, 12, -40]));
         let mut f = Follower::default();
         assert_eq!(f.start(15, upright).0, Some(Portrait));
-        // A turn superseded before the second is up isn't applied.
-        assert!(f.code(17, upright, at(0)).is_empty());
+        // A turn superseded before the second is up isn't applied. Starting
+        // to wait logs nothing, so x y z isn't read.
+        assert!(f.code(17, || unreachable!("read for no log line"), at(0)).is_empty());
         assert_eq!(f.settle(upright, at(999)), (None, None));
-        let lines = f.code(16, upright, at(500));
+        let lines = f.code(16, || upright, at(500));
         assert!(lines[0].ends_with("superseded"), "{lines:?}");
         assert_eq!(f.settle(upright, at(1000)).0, None, "the second restarted");
         assert_eq!(f.settle(upright, at(1500)).0, Some(PortraitFlipped));
         // Back where it is: nothing waits.
-        assert!(f.code(17, upright, at(2000)).is_empty());
-        assert_eq!(f.code(16, upright, at(2100)).len(), 2, "superseded, then kept");
+        assert!(f.code(17, || upright, at(2000)).is_empty());
+        assert_eq!(f.code(16, || upright, at(2100)).len(), 2, "superseded, then kept");
         assert_eq!(f.due(), None);
         // Face down keeps the current one.
-        assert_eq!(f.code(19, upright, at(3000)).len(), 1);
+        assert_eq!(f.code(19, || upright, at(3000)).len(), 1);
         assert_eq!(f.due(), None);
         // Laid down: the chip's last turn is dropped.
-        f.code(17, upright, at(4000));
+        f.code(17, || upright, at(4000));
         let (turn, line) = f.settle(flat, at(5000));
         assert_eq!((turn, line.unwrap().ends_with("dropped: flat")), (None, true));
-        f.code(17, upright, at(6000));
+        f.code(17, || upright, at(6000));
         assert_eq!(f.settle(upright, at(7000)).0, Some(Landscape));
         // Without a reading, the turn is applied.
-        f.code(15, None, at(8000));
+        f.code(15, || None, at(8000));
         assert_eq!(f.settle(None, at(9000)).0, Some(Portrait));
     }
 }

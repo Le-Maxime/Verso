@@ -302,6 +302,21 @@ pub enum Event {
     SleepRefused(SleepRefusal),
 }
 
+/// What a wakeup of a backend's shared waker delivers. `wakes`: how many
+/// wakeups its counter held. `sent`: what the threads that also send
+/// something had (`Some(None)`: something read, nothing to deliver). Worker
+/// threads send nothing, so a wakeup nothing explains is theirs:
+/// `Background`. With several wakeups a worker's may be among them, so a
+/// `Background` follows (the bool) what was sent.
+#[cfg(any(feature = "kindle", test))]
+#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+pub fn after_wake(wakes: u64, sent: Option<Option<Event>>) -> (Option<Event>, bool) {
+    match sent {
+        None => (Some(Event::Background), false),
+        Some(event) => (event, wakes > 1),
+    }
+}
+
 /// Why the device didn't go to sleep when asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SleepRefusal {
@@ -418,6 +433,10 @@ pub struct Battery {
 
 pub trait Platform {
     fn waker(&self) -> Waker;
+    /// Whether `set_busy` is wanted: `App::busy` takes locks.
+    fn tracks_busy(&self) -> bool {
+        false
+    }
     fn set_busy(&mut self, _busy: bool) {}
     fn battery(&mut self) -> Option<Battery> {
         None
@@ -633,6 +652,19 @@ mod tests {
             assert_eq!(KeyAction::from_evdev(code, PageButtons::Named, Portrait), None);
         }
         assert_eq!((PageNext.step(), PagePrev.step()), (1, -1));
+    }
+
+    #[test]
+    fn a_wakeup_is_one_event_and_a_workers_is_background() {
+        // A worker's: the fallback `Background`.
+        assert_eq!(after_wake(1, None), (Some(Event::Background), false));
+        // A hal, motion or remote thread's: what it sent, or nothing.
+        let turned = Some(Event::Turned(Orientation::Landscape));
+        assert_eq!(after_wake(1, Some(turned.clone())), (turned.clone(), false));
+        assert_eq!(after_wake(1, Some(None)), (None, false));
+        // With a worker's among them, `Background` follows.
+        assert_eq!(after_wake(2, Some(turned.clone())), (turned, true));
+        assert_eq!(after_wake(2, Some(None)), (None, true));
     }
 
     #[test]
