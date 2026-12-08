@@ -108,6 +108,9 @@ fn kobo(onboard: &Path) -> DevicePaths {
         // Kobo's own folder for sideloaded fonts.
         font_dirs: vec![verso.join("fonts"), onboard.join("fonts")],
         font_packs: Some(verso.join("fonts")),
+        // No system font folder in `font_dirs` on the Kobo.
+        system_fonts: None,
+        script_fonts: Some(verso.join("fonts/scripts")),
         koreader: Some(adds.join("koreader")),
         temp: "/tmp".into(),
         sleep: verso.join("sleep"),

@@ -82,6 +82,9 @@ pub struct Kobo {
     profile_line: String,
     display: Display,
     wake_fd: std::sync::Arc<std::os::fd::OwnedFd>,
+    /// `poll`'s list, kept to reuse its allocation: the touchscreen,
+    /// `wake_fd`, the key devices, then uevents.
+    pfds: Vec<libc::pollfd>,
     touch: TouchInput,
     /// The devices with page buttons or the gyro (usually one, the NTX
     /// device); one that fails is dropped.
@@ -240,6 +243,7 @@ impl Kobo {
             profile_line,
             display,
             wake_fd,
+            pfds: Vec::new(),
             touch,
             keys,
             gate: Gate::default(),
@@ -660,19 +664,23 @@ impl Platform for Kobo {
                 return Ok(Some(Event::PowerChanged));
             }
             let wake = self.wake_fd.as_raw_fd();
-            let mut fds: Vec<_> = [self.touch.fd(), wake]
+            let fds = [self.touch.fd(), wake]
                 .into_iter()
                 .chain(self.keys.iter().map(KeySource::fd))
-                .chain(self.uevents.as_ref().map(uevent::Uevents::fd))
-                .collect();
+                .chain(self.uevents.as_ref().map(uevent::Uevents::fd));
             let battery_due = awake.then_some(self.battery_due);
             let wait = [deadline, sleep_due, battery_due, light_due].into_iter().flatten().min();
-            let Some((rc, pfds)) = poll_fds(&mut fds, wait_ms(wait))? else {
+            // Out of `self` while `read_input` borrows it; put back to reuse
+            // its allocation (an error ends the session anyway).
+            let mut pfds = std::mem::take(&mut self.pfds);
+            let Some(rc) = poll_fds(&mut pfds, fds, wait_ms(wait))? else {
+                self.pfds = pfds;
                 continue; // a signal; QUIT is checked at the top
             };
             if rc > 0 {
                 if pfds[1].revents & libc::POLLIN != 0 {
                     drain_wake(wake);
+                    self.pfds = pfds;
                     return Ok(Some(Event::Background));
                 }
                 if pfds[0].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
@@ -683,6 +691,7 @@ impl Platform for Kobo {
                 }
                 self.read_input(&pfds)?;
             }
+            self.pfds = pfds;
             if self.queue.is_empty() && deadline.is_some_and(|d| Instant::now() >= d) {
                 return Ok(None);
             }

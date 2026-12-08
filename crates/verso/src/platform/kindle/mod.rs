@@ -705,9 +705,8 @@ impl Platform for Kindle {
             let wait = wait_ms(poll_deadline);
             use std::os::fd::AsRawFd;
             let inputs = self.inputs.as_mut().expect("finish_startup opened the inputs");
-            let fds = [inputs.touch.fd(), self.wake_fd.as_raw_fd()]
-                .into_iter()
-                .chain(inputs.keys.iter().map(KeySource::fd));
+            let fds =
+                [inputs.touch.fd(), self.wake_fd.as_raw_fd()].into_iter().chain(inputs.keys.iter().map(KeySource::fd));
             let Some(rc) = poll_fds(&mut self.pfds, fds, wait)? else {
                 continue; // a signal; QUIT is checked at the top
             };
