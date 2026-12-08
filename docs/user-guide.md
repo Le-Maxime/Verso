@@ -494,7 +494,7 @@ books reopen instantly.
       packs from [Downloads](#downloads), and `.ttf` or `.otf` files you put in
       `/mnt/us/fonts/`. **Publisher font** appears when the book has its own
       fonts.
-    - **Size:** 6 to 24 pt.
+    - **Size:** 6 to 48 pt. Above 24 pt, each tap changes the size by 2 pt.
     - **Weight:** 300 to 700, where 400 is regular. A font that doesn't have
       the chosen weight is drawn thicker or thinner.
     - **Line spacing:** 90 to 200%.

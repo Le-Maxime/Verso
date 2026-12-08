@@ -172,27 +172,40 @@ pub struct Steps {
     pub min: i32,
     pub max: i32,
     pub step: i32,
+    /// From this value up, steps of `coarse_step` instead.
+    pub coarse_from: i32,
+    pub coarse_step: i32,
 }
 impl Steps {
+    pub const fn new(min: i32, max: i32, step: i32) -> Self {
+        Self { min, max, step, coarse_from: max, coarse_step: step }
+    }
+    /// Steps of `step` from `from` up.
+    pub const fn coarse(self, from: i32, step: i32) -> Self {
+        Self { coarse_from: from, coarse_step: step, ..self }
+    }
     pub fn clamp(self, v: i32) -> i32 {
         v.clamp(self.min, self.max)
     }
     /// One step up (`more`) or down, within the range.
     pub fn next(self, v: i32, more: bool) -> i32 {
-        self.clamp(v + if more { self.step } else { -self.step })
+        let coarse = if more { v >= self.coarse_from } else { v > self.coarse_from };
+        let step = if coarse { self.coarse_step } else { self.step };
+        self.clamp(v + if more { step } else { -step })
     }
 }
 
 impl Typography {
-    pub const SIZE: Steps = Steps { min: 6, max: 24, step: 1 };
-    pub const WEIGHT: Steps = Steps { min: 300, max: 700, step: 25 };
+    /// Points: 1 pt steps up to 24, then 2 pt steps for large print.
+    pub const SIZE: Steps = Steps::new(6, 48, 1).coarse(24, 2);
+    pub const WEIGHT: Steps = Steps::new(300, 700, 25);
     /// Gamma 0.8 to 2.0 (crengine's table index 10 to 31).
-    pub const CONTRAST: Steps = Steps { min: -5, max: 16, step: 1 };
-    pub const LINE_SPACING: Steps = Steps { min: 90, max: 200, step: 5 };
-    pub const WORD_SPACING: Steps = Steps { min: 50, max: 200, step: 10 };
+    pub const CONTRAST: Steps = Steps::new(-5, 16, 1);
+    pub const LINE_SPACING: Steps = Steps::new(90, 200, 5);
+    pub const WORD_SPACING: Steps = Steps::new(50, 200, 10);
 
     pub fn normalize(&mut self) {
-        self.size_pt = if self.size_pt.is_finite() { self.size_pt.clamp(6.0, 24.0) } else { 10.0 };
+        self.size_pt = self.clamped_size();
         self.weight = Self::WEIGHT.clamp(self.weight);
         self.contrast = Self::CONTRAST.clamp(self.contrast);
         self.line_spacing = Self::LINE_SPACING.clamp(self.line_spacing);
@@ -200,8 +213,11 @@ impl Typography {
     }
     /// The engine's font size in pixels.
     pub fn font_px(&self, dpi: f32) -> i32 {
-        let size = if self.size_pt.is_finite() { self.size_pt.clamp(6.0, 24.0) } else { 10.0 };
-        (size * dpi / 72.0).round() as i32
+        (self.clamped_size() * dpi / 72.0).round() as i32
+    }
+    fn clamped_size(&self) -> f32 {
+        let (min, max) = (Self::SIZE.min as f32, Self::SIZE.max as f32);
+        if self.size_pt.is_finite() { self.size_pt.clamp(min, max) } else { 10.0 }
     }
 }
 

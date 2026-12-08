@@ -17,6 +17,7 @@ fn shows(doc: &mut CreDocument, offset: u64) {
 
 /// The reading position survives a rotation and a font-size change, and
 /// `page_info`'s bookmark (kept from `go_to_page`) follows each relayout.
+/// Sizes past crengine's default 72 px cap still lay out larger.
 pub(super) fn position_checks(engine: &CreEngine, layout: &Layout, book: &std::path::Path) {
     let (w, h) = (layout.width as usize, layout.height as usize);
     let draw = |d: &mut CreDocument, w: usize, h: usize| d.draw(&mut vec![255u8; w * h], w, false).unwrap();
@@ -43,6 +44,13 @@ pub(super) fn position_checks(engine: &CreEngine, layout: &Layout, book: &std::p
     doc.go_to_page(5);
     doc.set_typography(&Typography { size_pt: 19.2, ..Typography::default() }, 150, &PageLayout::default()).unwrap();
     shows(&mut doc, offset);
+
+    let mut pages = |size_pt| {
+        doc.set_typography(&Typography { size_pt, ..Typography::default() }, 150, &PageLayout::default()).unwrap();
+        doc.page_count()
+    };
+    let (px75, px100) = (pages(36.0), pages(48.0));
+    assert!(px100 > px75, "48 pt at 150 dpi lays out larger than 36 pt: {px100} vs {px75} pages");
 }
 
 /// The book thread previews text settings in partial layout and ends it

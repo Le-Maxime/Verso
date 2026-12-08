@@ -1529,6 +1529,9 @@ VersoCreDoc *verso_cre_new(int width, int height, int dpi) {
         LVDocView *v = new LVDocView(-1, true);
         v->setViewMode(DVM_PAGES, 1);
         v->setPageHeaderInfo(0); // no crengine status bar; Verso draws its own
+        // crengine clamps font sizes to 72 px by default: 17 pt at 300 dpi.
+        // Typography::SIZE bounds the size; this only keeps crengine out of it.
+        v->setMaxFontSize(512);
         CRPropRef props = LVCreatePropsContainer();
         props->setInt(PROP_RENDER_DPI, dpi);      // CSS units scale with the screen
         // PROP_RENDER_DPI already scales CSS and native image sizes to screen DPI.

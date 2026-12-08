@@ -395,3 +395,11 @@ fn write_ncx_epub(path: &std::path::Path, sections: &[String], ncx: &str) {
     }
     out.finish().unwrap();
 }
+
+#[test]
+fn size_steps_by_two_above_24_pt() {
+    let s = Typography::SIZE;
+    let up: Vec<_> = std::iter::successors(Some(22), |&v| Some(s.next(v, true)).filter(|&n| n != v)).collect();
+    assert_eq!(up, [22, 23, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48]);
+    assert_eq!((s.next(26, false), s.next(24, false), s.next(6, false)), (24, 23, 6));
+}

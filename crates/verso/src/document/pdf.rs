@@ -158,7 +158,7 @@ impl Default for PdfView {
 
 impl PdfView {
     /// Gamma 1.25^-3 (lighter) to 1.25^5 (darker).
-    pub const CONTRAST: Steps = Steps { min: -3, max: 5, step: 1 };
+    pub const CONTRAST: Steps = Steps::new(-3, 5, 1);
 }
 
 /// The error of a PDF that needs a password, which Verso can't ask for.
