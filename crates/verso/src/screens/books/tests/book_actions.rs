@@ -542,8 +542,9 @@ fn status_waits_for_states_then_follows_marking_finished() -> anyhow::Result<()>
     with_cx(&t, screen, |cx| {
         books.open_group(Some("reading".into()), None, cx);
         assert_eq!(books.books.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["0"]);
-        // Marked finished, the book moves and its emptied group goes.
-        books.mark_books("Reading", &["0".into()], true, cx);
+        // Marked finished off-thread, the book moves and its emptied group goes.
+        books.mark_books("Reading", &["0".into()], true);
+        wait_marking(&mut books, cx);
     });
     assert!(books.is_top_level());
     assert_eq!(shown(&books), [("Unread".into(), 34), ("Finished".into(), 2)]);
@@ -701,7 +702,8 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("mark-finished")?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+    let mut books = browsing_books_live(&t, screen, Rc::new(Worker::stub()), store.clone());
+    wait_while(&mut books, &t, screen, |b| b.scanning);
     let nested = std::path::PathBuf::from("/books/Fiction/Nested");
     let ids = books.folder_book_ids(&nested);
     assert_eq!(ids.len(), 20);
@@ -725,7 +727,14 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         assert!(books.confirm().is_some());
         let Some(Overlay::Confirm(confirm)) = books.overlay.take() else { panic!("the confirmation is open") };
         let request = confirm.target;
+        cx.toast.take();
+        let reads = crate::store::book_edit_reads();
         books.delete_target(request, cx);
+        assert!(!books.pending_marks.is_empty(), "the confirmed batch is pending its worker reply");
+        assert!(cx.toast.is_none(), "dispatch does not report completion early");
+        assert_eq!(crate::store::book_edit_reads(), reads, "dispatch performs no record reads on the UI thread");
+        wait_marking(&mut books, cx);
+        assert_eq!(cx.toast.as_ref().map(|t| t.text.as_str()), Some("Marked 19 books in “Fiction” finished"));
         assert!(books.folder_book_ids("/books/Fiction".as_ref()).iter().all(|id| store.book(id).finished));
         assert!(!store.book("20").finished, "a book outside the folder is untouched");
         assert!(ids.iter().all(|id| store.book(id).status_at > 0), "Mark all finished dates every book");
@@ -747,8 +756,24 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         books.open_folder_menu(nested.clone(), Point::new(200, 600), &t);
         assert_eq!(label(&books), "Mark all finished");
         books.overlay = None;
-        books.mark_books("Nested", &ids, false, cx);
+        books.mark_books("Nested", &ids, false);
+        wait_marking(&mut books, cx);
+        assert_eq!(cx.toast.as_ref().map(|t| t.text.as_str()), Some("Marked 19 books in “Nested” unfinished"));
         assert!(ids.iter().all(|id| !store.book(id).finished));
+
+        // A record that can't be read stops the batch, but the earlier durable
+        // change is still absorbed and the existing partial-error toast shown.
+        let blocked = store.root().join("books").join(format!("{}.json", ids[1]));
+        std::fs::remove_file(&blocked).unwrap();
+        std::fs::create_dir(&blocked).unwrap();
+        books.mark_books("Nested", &ids, true);
+        wait_marking(&mut books, cx);
+        let toast = cx.toast.as_ref().map(|t| t.text.as_str()).unwrap();
+        assert!(toast.starts_with("Couldn't save book status: "), "{toast}");
+        assert!(toast.ends_with(". 1 book marked."), "{toast}");
+        assert!(store.book(&ids[0]).finished && books.is_finished(&ids[0]));
+        assert!(ids[2..].iter().all(|id| !store.book(id).finished));
+        assert!(!books.is_finished(&ids[1]), "the failed record keeps its last UI state");
     });
     drop(books);
     std::fs::remove_dir_all(root)?;

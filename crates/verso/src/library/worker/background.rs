@@ -1,8 +1,9 @@
 //! The worker thread's loop: `Background::run` waits for requests and runs
-//! `pass` (scan, covers, identities), `sleep_pictures`, queued `change_paths`,
-//! and publishing (`changed`, `publish`, `save`, `set_status`) and Home
-//! (`rebuild_home`, `refresh_home_metadata`). `hierarchy` and `groups` build
-//! the cached Collections hierarchy and groups each publication ships.
+//! `pass` (scan, covers, identities), finished-state batches, `sleep_pictures`,
+//! queued `change_paths`, and publishing (`changed`, `publish`, `save`,
+//! `set_status`) and Home (`rebuild_home`, `refresh_home_metadata`).
+//! `hierarchy` and `groups` build the cached Collections hierarchy and groups
+//! each publication ships.
 use super::cover_work::{cover_key, stale_cover_keys};
 use super::scan::scan_roots;
 use super::types::{push_error, working_time};
@@ -29,9 +30,16 @@ impl Background {
         }
         self.tile_sizes = covers::tile_sizes(&self.store);
         loop {
+            // State writes are useful even while scanning is paused behind an
+            // open book, and must not wait behind an idle worker.
+            if let Some(request) = self.channel.take_mark_finished_request() {
+                self.mark_finished(request);
+                continue;
+            }
             let (retry, rescans, scan, home, hero, run_covers, repairs, run_sleep) = {
                 let mut state = self.channel.lock();
                 while !state.stop
+                    && state.mark_finished_requests.is_empty()
                     && !state.requested
                     && !state.home_requested
                     && state.changes.is_empty()
@@ -151,6 +159,13 @@ impl Background {
         self.save(&mut errors, "library");
         errors.iter().for_each(|e| log::warn!("{e}"));
         self.channel.notify_applied();
+    }
+
+    /// Reads and writes the whole batch here; the UI only absorbs its reply.
+    fn mark_finished(&self, request: MarkFinishedRequest) {
+        let MarkFinishedRequest { seq, name, ids, finished, titles } = request;
+        let (changed, error) = self.store.set_finished(&ids, finished, &|id| titles.get(id).cloned());
+        self.channel.mark_finished(MarkFinishedResult { seq, name, finished, changed, error });
     }
 
     /// One scan, cover and identity pass. Returns false on shutdown.

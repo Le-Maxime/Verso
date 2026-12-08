@@ -120,6 +120,12 @@ thread_local! {
     static BOOK_EDIT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Reads on the current thread, so UI dispatch tests don't count worker I/O.
+#[cfg(test)]
+pub(crate) fn book_edit_reads() -> usize {
+    BOOK_EDIT_READS.with(std::cell::Cell::get)
+}
+
 #[derive(Clone)]
 pub struct Store {
     root: PathBuf,

@@ -485,7 +485,10 @@ impl Screen for Books {
     /// Scripted screenshots also wait for a running update check or search debounce.
     fn busy(&self) -> bool {
         self.reader.as_ref().map_or(
-            self.working || self.updates.checking() || self.search.as_ref().is_some_and(|s| s.debounce_at.is_some()),
+            self.working
+                || !self.pending_marks.is_empty()
+                || self.updates.checking()
+                || self.search.as_ref().is_some_and(|s| s.debounce_at.is_some()),
             Screen::busy,
         )
     }
@@ -610,6 +613,9 @@ impl Screen for Books {
             } else {
                 self.pending_opened = true;
             }
+        }
+        while let Some(result) = self.library.take_mark_finished() {
+            self.apply_mark_finished(result, cx);
         }
         if let Some(warm) = self.library.take_warm() {
             let waiting = self.status_waiting();

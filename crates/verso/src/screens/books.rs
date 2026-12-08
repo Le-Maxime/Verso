@@ -24,7 +24,10 @@ use crate::library::{
     search::{self, Scope, SearchCache},
     sleep,
     sort::{self, Ranks, Sort},
-    worker::{LISTED_STATES, Snapshot, WarmRequest, WarmResult, WarmTile, Worker as LibraryWorker},
+    worker::{
+        LISTED_STATES, MarkFinishedRequest, MarkFinishedResult, Snapshot, WarmRequest, WarmResult, WarmTile,
+        Worker as LibraryWorker,
+    },
 };
 use crate::page_layout::PageLayout;
 use crate::platform::{RefreshMode, TextInput};
@@ -46,7 +49,7 @@ use crate::ui::widgets::{
     PopupMenu, Segmented, Sheet, Slider, SliderEvent, TextField,
 };
 use crate::update::Job;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -330,6 +333,10 @@ pub struct Books {
     warm_due: bool,
     /// Bumped for each warm-up request and on actions that invalidate it.
     warm_seq: u64,
+    /// Sequence for finished-state batches, and the requests awaiting replies.
+    /// Replies arrive in this order; stale or duplicate ones are ignored.
+    mark_seq: u64,
+    pending_marks: VecDeque<u64>,
     /// Book ids whose reading state changed or was deleted since the last warm
     /// request, so off-thread reads never overwrite newer writes.
     warm_touched: HashSet<String>,
@@ -516,6 +523,8 @@ impl Books {
             last_input: std::time::Instant::now(),
             warm_due: true,
             warm_seq: 0,
+            mark_seq: 0,
+            pending_marks: VecDeque::new(),
             warm_touched: HashSet::new(),
             opened_touched: false,
         };

@@ -1,8 +1,8 @@
 //! The types the library worker shares with the UI and between its threads:
 //! `Status`, `Snapshot`, `LISTED_STATES`, the warm-up `WarmRequest`, `WarmTile`
-//! and `WarmResult`; the locked `Shared` state in `SyncState`; the worker
-//! thread's `Channel` to it, with `push_error` and `working_time` for its
-//! status and log.
+//! and `WarmResult`, and finished-state batch requests; the locked `Shared`
+//! state in `SyncState`; the worker thread's `Channel` to it, with `push_error`
+//! and `working_time` for its status and log.
 use super::*;
 
 /// Scan and cover progress plus errors. Carries no index and is delivered even
@@ -93,6 +93,26 @@ pub struct WarmResult {
     pub elapsed: Duration,
 }
 
+/// A finished-state batch to read and write off the UI thread. Statistics
+/// titles are resolved from the screen's index before dispatch.
+#[derive(Clone, Debug)]
+pub struct MarkFinishedRequest {
+    pub seq: u64,
+    pub name: String,
+    pub ids: Vec<String>,
+    pub finished: bool,
+    pub titles: HashMap<String, crate::stats::Title>,
+}
+
+/// The durable changes and partial error of a [`MarkFinishedRequest`].
+pub struct MarkFinishedResult {
+    pub seq: u64,
+    pub name: String,
+    pub finished: bool,
+    pub changed: Vec<(String, BookState)>,
+    pub error: Option<anyhow::Error>,
+}
+
 #[derive(Default)]
 pub(super) struct Shared {
     pub(super) stop: bool,
@@ -140,6 +160,11 @@ pub(super) struct Shared {
     /// Pending Home warm-up request and its completed result.
     pub(super) warm_request: Option<WarmRequest>,
     pub(super) warm_result: Option<WarmResult>,
+    /// Finished-state batches and their completed replies, in request order.
+    /// Unlike warm-up reads, writes are never coalesced. Each request's `seq`
+    /// lets the UI reject a stale or duplicate reply.
+    pub(super) mark_finished_requests: VecDeque<MarkFinishedRequest>,
+    pub(super) mark_finished_results: VecDeque<MarkFinishedResult>,
     /// The sleep settings changed: prepare sleep pictures without a scan.
     pub(super) sleep_requested: bool,
     /// The latest sleep pictures pass.
@@ -287,6 +312,18 @@ impl Channel {
     }
     pub(super) fn warm(&self, result: WarmResult) {
         if self.lock().warm_result.replace(result).is_none() {
+            self.waker.wake();
+        }
+    }
+    pub(super) fn take_mark_finished_request(&self) -> Option<MarkFinishedRequest> {
+        self.lock().mark_finished_requests.pop_front()
+    }
+    pub(super) fn mark_finished(&self, result: MarkFinishedResult) {
+        let mut state = self.lock();
+        let wake = state.mark_finished_results.is_empty();
+        state.mark_finished_results.push_back(result);
+        drop(state);
+        if wake {
             self.waker.wake();
         }
     }

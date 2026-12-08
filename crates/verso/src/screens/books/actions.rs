@@ -294,12 +294,38 @@ impl Books {
             icon,
         )));
     }
-    pub(super) fn mark_books(&mut self, name: &str, ids: &[String], finished: bool, cx: &mut EventCx) {
+    /// Dispatches the whole batch to the library worker. Only titles are
+    /// resolved here; all directory and record I/O belongs to the worker.
+    pub(super) fn mark_books(&mut self, name: &str, ids: &[String], finished: bool) {
         // A folder's subfolders and a group's books aren't all shown: name
         // them from the index for the reading statistics.
         let indexed: HashMap<&str, &Book> = self.index.books.iter().map(|b| (b.id.as_str(), b)).collect();
-        let title = |id: &str| self.book(id).or_else(|| indexed.get(id).copied()).map(crate::stats::Title::of);
-        let (changed, error) = self.store.set_finished(ids, finished, &title);
+        let titles = ids
+            .iter()
+            .filter_map(|id| {
+                self.book(id)
+                    .or_else(|| indexed.get(id.as_str()).copied())
+                    .map(|book| (id.clone(), crate::stats::Title::of(book)))
+            })
+            .collect();
+        self.mark_seq = self.mark_seq.wrapping_add(1);
+        self.pending_marks.push_back(self.mark_seq);
+        self.library.mark_finished(MarkFinishedRequest {
+            seq: self.mark_seq,
+            name: name.to_owned(),
+            ids: ids.to_vec(),
+            finished,
+            titles,
+        });
+    }
+    /// Applies a finished-state worker reply on the UI thread, including the
+    /// states written before a partial failure.
+    pub(super) fn apply_mark_finished(&mut self, result: MarkFinishedResult, cx: &mut EventCx) {
+        if self.pending_marks.front() != Some(&result.seq) {
+            return;
+        }
+        self.pending_marks.pop_front();
+        let MarkFinishedResult { name, finished, changed, error, .. } = result;
         let count = changed.len();
         for (id, state) in changed {
             self.set_book_state(id, state);
@@ -476,7 +502,7 @@ impl Books {
                 return;
             }
             ConfirmRequest::Mark(name, ids, finished) => {
-                self.mark_books(&name, &ids, finished, cx);
+                self.mark_books(&name, &ids, finished);
                 return;
             }
         };

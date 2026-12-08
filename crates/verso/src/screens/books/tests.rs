@@ -151,6 +151,16 @@ fn wait_while(books: &mut Books, t: &Theme, screen: Rect, busy: impl Fn(&Books) 
     toasts
 }
 
+/// Passes on library replies until the finished-state batch is applied.
+fn wait_marking(books: &mut Books, cx: &mut EventCx) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !books.pending_marks.is_empty() {
+        assert!(std::time::Instant::now() < deadline, "finished-state worker never replied");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        books.on_background(cx);
+    }
+}
+
 /// The off-thread warm-up's result (5 s at most).
 fn wait_warm(books: &mut Books) -> crate::library::worker::WarmResult {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);

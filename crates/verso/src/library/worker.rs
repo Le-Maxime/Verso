@@ -18,7 +18,7 @@ use crate::platform::Waker;
 use crate::store::{BookState, FolderPreview, Store, book_id_with_size};
 use anyhow::Result;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -37,7 +37,7 @@ pub(crate) use scan::stamp;
 pub(crate) use scan::{fingerprint_for_test, scan};
 pub(crate) use types::LISTED_STATES;
 use types::{Channel, Shared, SyncState};
-pub use types::{Snapshot, Status, WarmRequest, WarmResult, WarmTile};
+pub use types::{MarkFinishedRequest, MarkFinishedResult, Snapshot, Status, WarmRequest, WarmResult, WarmTile};
 
 const REPAIR_LIMIT: usize = 32;
 /// A page of book covers plus a page of folder previews (8 tiles × 4) and
@@ -417,6 +417,16 @@ impl Worker {
     /// The finished Home warm-up, if any.
     pub fn take_warm(&self) -> Option<WarmResult> {
         self.state().warm_result.take()
+    }
+    /// Queues a finished-state batch off the UI thread. Unlike warm-up reads,
+    /// batches aren't coalesced: every confirmed write runs and replies in order.
+    pub fn mark_finished(&self, request: MarkFinishedRequest) {
+        self.state().mark_finished_requests.push_back(request);
+        self.inner.shared.wake.notify_all();
+    }
+    /// The oldest finished-state batch reply not yet applied by the UI.
+    pub fn take_mark_finished(&self) -> Option<MarkFinishedResult> {
+        self.state().mark_finished_results.pop_front()
     }
     pub fn change_paths(&self, changes: Vec<PathChange>) -> Vec<(u64, PathChange)> {
         let mut state = self.state();
