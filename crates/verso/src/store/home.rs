@@ -1,6 +1,8 @@
 //! Derived Home writes follow authoritative book writes and serialize with
-//! background rebuilds. No reading position is ever copied out of this cache.
-//! The opened order for folder previews (`opened.json`) follows the same rules.
+//! background rebuild persistence. Rebuilds read records outside the write lock
+//! and retry if a concurrent write could make those reads stale. No reading
+//! position is ever copied out of this cache. The opened order for folder
+//! previews (`opened.json`) follows the same rules.
 use super::{BookState, BookStateIds, Store, atomic_bytes, read};
 use crate::library::{
     Book, LibraryIndex,
@@ -12,7 +14,9 @@ use std::sync::Mutex;
 
 // There is one app process and one ordered position writer. This also covers
 // independent Store handles for the same root and prevents .tmp-file collisions.
-static SUMMARY_WRITE: Mutex<()> = Mutex::new(());
+// The value changes on every cache mutation, under the lock, so a rebuild can
+// detect writes that landed while it read records without holding the lock.
+static SUMMARY_WRITE: Mutex<u64> = Mutex::new(0);
 const MAX_BYTES: u64 = 64 * 1024;
 /// 1,000 entries of the longest generated ids take about 70 KiB.
 const MAX_OPENED_BYTES: u64 = 256 * 1024;
@@ -75,39 +79,54 @@ impl Store {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(Summary, bool)> {
         let started = std::time::Instant::now();
-        let _guard = SUMMARY_WRITE.lock().unwrap();
-        let saved = saved.unwrap_or_else(|| self.saved_book_ids());
-        let stopped = std::cell::Cell::new(false);
-        let mut opened = Vec::new();
-        let mut summary = Summary::select(index.books.iter().map_while(|book| {
-            stopped.set(cancelled());
-            (!stopped.get()).then(|| {
-                let state = saved.book(self, &book.id);
-                opened.push((book.id.clone(), state.last_opened));
-                Entry::new(book, &state)
-            })
-        }));
-        if stopped.get() || cancelled() {
-            self.invalidate_home_locked();
-            anyhow::bail!("Home rebuild cancelled");
+        loop {
+            // A save writes its authoritative record before taking this lock. If
+            // its cache update has landed, the revision change makes us retry. If
+            // it is still waiting, we persist first and its update lands after us.
+            let revision = *SUMMARY_WRITE.lock().unwrap();
+            // Refresh the listing on a retry: a concurrent first save may have
+            // created a record that the previous pass did not know to read.
+            let saved = saved.clone().unwrap_or_else(|| self.saved_book_ids());
+            let stopped = std::cell::Cell::new(false);
+            let mut opened = Vec::new();
+            let mut summary = Summary::select(index.books.iter().map_while(|book| {
+                stopped.set(cancelled());
+                (!stopped.get()).then(|| {
+                    let state = saved.book(self, &book.id);
+                    opened.push((book.id.clone(), state.last_opened));
+                    Entry::new(book, &state)
+                })
+            }));
+            if stopped.get() || cancelled() {
+                let mut guard = SUMMARY_WRITE.lock().unwrap();
+                *guard += 1;
+                self.invalidate_home_locked();
+                anyhow::bail!("Home rebuild cancelled");
+            }
+            summary.complete = true;
+            summary.set_library_counts(counts);
+            summary.library_scope = Some(crate::library::home::LibraryScope::new(roots, text_files));
+            let mut guard = SUMMARY_WRITE.lock().unwrap();
+            if *guard != revision {
+                continue;
+            }
+            if let Err(error) = self.persist_home(&summary, self.home_summary().as_ref()) {
+                *guard += 1;
+                self.invalidate_home_locked();
+                return Err(error);
+            }
+            let mut opened = Opened::select(opened);
+            opened.complete = true;
+            let opened_changed = self.persist_opened(&opened);
+            *guard += 1;
+            log::info!(
+                "startup stage: Home rebuild books={} opened={} elapsed_us={}",
+                index.books.len(),
+                opened.books.len(),
+                started.elapsed().as_micros()
+            );
+            return Ok((summary, opened_changed));
         }
-        summary.complete = true;
-        summary.set_library_counts(counts);
-        summary.library_scope = Some(crate::library::home::LibraryScope::new(roots, text_files));
-        if let Err(error) = self.persist_home(&summary, self.home_summary().as_ref()) {
-            self.invalidate_home_locked();
-            return Err(error);
-        }
-        let mut opened = Opened::select(opened);
-        opened.complete = true;
-        let opened_changed = self.persist_opened(&opened);
-        log::info!(
-            "startup stage: Home rebuild books={} opened={} elapsed_us={}",
-            index.books.len(),
-            opened.books.len(),
-            started.elapsed().as_micros()
-        );
-        Ok((summary, opened_changed))
     }
 
     fn invalidate_home_locked(&self) {
@@ -126,7 +145,8 @@ impl Store {
     /// Confirmed cover/metadata changes need only update the bounded selection.
     /// Availability/identity changes use a full background rebuild instead.
     pub fn refresh_home_metadata(&self, index: &LibraryIndex) -> Result<Option<Summary>> {
-        let _guard = SUMMARY_WRITE.lock().unwrap();
+        let mut guard = SUMMARY_WRITE.lock().unwrap();
+        *guard += 1;
         let Some(original) = self.home_summary() else { return Ok(None) };
         if !original.complete {
             return Ok(None);
@@ -211,7 +231,8 @@ impl Store {
     }
 
     pub(super) fn update_home_after_save(&self, id: &str, state: &BookState) -> Result<()> {
-        let _guard = SUMMARY_WRITE.lock().unwrap();
+        let mut guard = SUMMARY_WRITE.lock().unwrap();
+        *guard += 1;
         self.update_opened_after_saves([(id, state)]);
         let selected = self.selected_home.lock().unwrap();
         self.update_home_locked([(id, state)], selected.as_ref().filter(|book| book.id == id))
@@ -223,7 +244,8 @@ impl Store {
         if saved.is_empty() {
             return Ok(());
         }
-        let _guard = SUMMARY_WRITE.lock().unwrap();
+        let mut guard = SUMMARY_WRITE.lock().unwrap();
+        *guard += 1;
         self.update_opened_after_saves(saved.iter().map(|(id, state)| (id.as_str(), state)));
         self.update_home_locked(saved.iter().map(|(id, state)| (id.as_str(), state)), None)
     }
@@ -463,6 +485,75 @@ mod tests {
         assert_eq!(resume_after(true)?, "0");
         drop(writer);
         std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_reads_do_not_block_or_overwrite_a_concurrent_save() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let index = LibraryIndex { books: (0..2).map(book).collect(), ..Default::default() };
+        store.save_book("1", &BookState { position: Position("old".into()), last_opened: 20, ..Default::default() })?;
+        store.rebuild_home_summary(&index)?;
+        assert_eq!(store.opened().unwrap().books, [("1".into(), 20)]);
+
+        // Pause after book 0's absent state was read, before book 1 is read.
+        // The first save of book 0 must finish while that read pass is paused.
+        let rebuilding = Store::at(dir.path().to_path_buf());
+        let rebuild_index = index.clone();
+        let (reading_tx, reading_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        let rebuild = std::thread::spawn(move || {
+            let calls = std::cell::Cell::new(0);
+            rebuilding.rebuild_home_summary_until(
+                &rebuild_index,
+                (0, 0, 2),
+                &[],
+                crate::library::format::TextFiles::default(),
+                &|| {
+                    calls.set(calls.get() + 1);
+                    if calls.get() == 2 {
+                        reading_tx.send(()).unwrap();
+                        resume_rx.recv().unwrap();
+                    }
+                    false
+                },
+            )
+        });
+        reading_rx.recv_timeout(std::time::Duration::from_secs(10))?;
+
+        let saving = Store::at(dir.path().to_path_buf());
+        saving.select_home_book(&index.books[0]);
+        let state =
+            BookState { position: Position("new".into()), progress: 4321, last_opened: 30, ..Default::default() };
+        let (saved_tx, saved_rx) = std::sync::mpsc::channel();
+        let save = std::thread::spawn(move || {
+            let result = saving.save_book("0", &state);
+            saved_tx.send(()).unwrap();
+            result
+        });
+        let saved_before_resume = saved_rx.recv_timeout(std::time::Duration::from_secs(10)).is_ok();
+
+        // Always release and join before asserting, including when testing a
+        // blocking implementation, so a regression cannot leave threads stuck.
+        resume_tx.send(()).unwrap();
+        let saved = save.join().unwrap();
+        let rebuilt = rebuild.join().unwrap();
+        assert!(saved_before_resume, "the UI save waited for the rebuild's record reads");
+        saved?;
+        rebuilt?;
+
+        // The retry must refresh both the id listing and the states. Otherwise
+        // this rebuild would overwrite the save with book 0's old absent state.
+        let summary = store.home_summary().unwrap();
+        let resumed = summary.resume().unwrap();
+        assert_eq!(resumed.book.id, "0");
+        assert_eq!((resumed.status.progress, resumed.status.last_opened), (4321, 30));
+        assert_eq!(store.book("0").position, Position("new".into()));
+        assert!(summary.complete);
+        let opened = store.opened().unwrap();
+        assert!(opened.complete);
+        assert_eq!(opened.books, [("0".into(), 30), ("1".into(), 20)]);
         Ok(())
     }
 
