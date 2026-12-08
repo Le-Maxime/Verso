@@ -279,12 +279,12 @@ impl Page for UpdatesPage {
         }
     }
 
-    /// The download checks again anyway, so the card offers the update
-    /// rather than checking.
     fn custom_pressed(&self) -> u32 {
         u32::from(self.card_press.is_down()) | u32::from(self.update.is_pressed()) << 1
     }
 
+    /// The download checks again anyway, so the card offers the update
+    /// rather than checking.
     fn custom_gesture(&mut self, id: RowId, rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
         if id == "version" {
             if self.version_press.on_gesture(g, rect) == Some(PressEvent::Tap) {

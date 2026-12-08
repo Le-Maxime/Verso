@@ -884,8 +884,6 @@ impl TextRenderer {
     }
 }
 
-/// Use the same hard-line splitter as `Buffer::set_text`, so run indices and
-/// byte offsets agree for CR, LF, CRLF, and LFCR.
 /// Blends one glyph at its pen position, clipped to `clip`. Colour glyphs
 /// (emoji) use their alpha as coverage. The rasterized glyphs are kept until
 /// `GLYPH_CACHE_LIMIT`, then dropped together: cosmic-text never evicts, and
@@ -948,6 +946,8 @@ pub fn shown_start(text: &str, starts: &[usize], row: usize) -> usize {
     }
 }
 
+/// Use the same hard-line splitter as `Buffer::set_text`, so run indices and
+/// byte offsets agree for CR, LF, CRLF, and LFCR.
 fn paragraph_offsets(text: &str) -> Vec<usize> {
     let mut offsets: Vec<_> = LineIter::new(text).map(|(range, _)| range.start).collect();
     // Buffer::set_text adds a final empty line after a trailing hard break,

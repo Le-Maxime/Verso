@@ -462,6 +462,22 @@ fn blend_mask_is_clipped() {
 }
 
 #[test]
+fn colour_glyphs_blend_their_alpha_like_a_mask() {
+    // A 5x3 RGBA glyph whose colour channels differ from its alpha, placed
+    // partly off a clipped canvas.
+    let rgba: Vec<u8> = (0..15u8).flat_map(|i| [200, 10, 90, i * 17]).collect();
+    let alpha: Vec<u8> = rgba.as_chunks::<4>().0.iter().map(|px| px[3]).collect();
+    for mode in [ColorMode::Gray8, ColorMode::Color32] {
+        let (mut from_rgba, mut from_mask) = (Canvas::with_mode(6, 4, mode), Canvas::with_mode(6, 4, mode));
+        let clip = Rect::new(0, 0, 5, 4);
+        from_rgba.blend_rgba_alpha(-1, 1, 5, 3, &rgba, 40, clip);
+        from_mask.blend_mask(-1, 1, 5, 3, &alpha, 40, clip);
+        assert!(from_rgba.raw() == from_mask.raw(), "{mode:?}");
+        assert!(from_rgba.raw() != Canvas::with_mode(6, 4, mode).raw(), "{mode:?}: something was drawn");
+    }
+}
+
+#[test]
 fn color_values_and_luma() {
     assert_eq!(Color::gray(77), Color::rgb(77, 77, 77));
     assert_eq!(Color::gray(200).to_luma(), 200);
