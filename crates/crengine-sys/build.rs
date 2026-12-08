@@ -1251,8 +1251,27 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
         "        m_allow_strut_confining = has_non_space && m_pbuffer->strut_height > 0;",
         "        m_allow_strut_confining = has_non_space && m_pbuffer->strut_height > 0;\n        if ( !m_indent_first_line_done && m_has_images && !m_has_inline_boxes && !has_non_space ) {\n            m_indent_current = 0;\n        }",
     ),
-    // Bump formatting version so pre-FriBidi .cr3 caches invalidate cleanly.
-    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x0037"),
+    // Bump the formatting version when a fix changes layout, so cached .cr3
+    // layouts invalidate cleanly (0x0037: FriBidi; 0x0038: no indent on
+    // centered paragraphs).
+    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x0038"),
+    // A first-line indent on a centered or end-aligned paragraph only pushes
+    // it off its axis: chapter numbers and scene breaks drift right when a
+    // book or the Paragraphs setting indents every <p>. Hanging and negative
+    // indents stay.
+    (
+        "crengine/src/lvrend.cpp",
+        "            indent = lengthToPx(enode, style->text_indent, width);\n            if ( STYLE_HAS_CR_HINT(style, CJK_TAILORED) && indent != 0 ) {",
+        r#"            indent = lengthToPx(enode, style->text_indent, width);
+            if ( indent > 0 && !(style->text_indent.value & 0x00000001)
+                 && ( style->text_align == css_ta_center || style->text_align == css_ta_html_align_center
+                      || style->text_align == css_ta_end
+                      || (!is_rtl && (style->text_align == css_ta_right || style->text_align == css_ta_html_align_right))
+                      || (is_rtl && (style->text_align == css_ta_left || style->text_align == css_ta_html_align_left)) ) ) {
+                indent = 0;
+            }
+            if ( STYLE_HAS_CR_HINT(style, CJK_TAILORED) && indent != 0 ) {"#,
+    ),
     // DOC_FLAG_VERSO_ALIGN_JUSTIFY justifies start-side paragraphs. It lives here,
     // where the paragraph's direction is resolved, because left and right are the
     // start side only in LTR and RTL respectively: end-aligned signatures and

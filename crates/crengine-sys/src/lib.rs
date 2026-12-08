@@ -783,6 +783,108 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Only a paragraph that follows another gets the Paragraphs indent, and
+    /// no indent (the setting's or the book's) moves a centered or
+    /// right-aligned line. Each paragraph starts with a swatch to measure.
+    #[test]
+    fn paragraph_indent_skips_first_and_centered_paragraphs() {
+        let _guard = CRE_LOCK.lock().unwrap();
+        init_cre();
+
+        let dir = std::env::temp_dir().join(format!("verso-cre-para-indent-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let colors: [[u8; 3]; 6] =
+            [[220, 40, 40], [40, 180, 40], [40, 80, 220], [200, 150, 20], [150, 40, 200], [20, 170, 170]];
+        for (i, rgb) in colors.iter().enumerate() {
+            std::fs::write(dir.join(format!("s{i}.png")), valid_rgb_png(16, 16, *rgb)).unwrap();
+        }
+        // s0: first paragraph; s1: one after it; s2/s3: centered, the book's
+        // indent on s3 only; s4/s5: right-aligned, likewise.
+        let html = concat!(
+            r#"<?xml version="1.0" encoding="utf-8"?>"#,
+            r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><style>"#,
+            r#"html, body { margin: 0; padding: 0; background: #ffffff; } p { text-indent: 0; margin: 0; }"#,
+            r#".c { text-align: center; } .r { text-align: right; } .i { text-indent: 3em; }"#,
+            r#"</style></head><body>"#,
+            r#"<h2>Title</h2>"#,
+            r#"<p><img src="s0.png"/> one</p>"#,
+            r#"<p><img src="s1.png"/> two</p>"#,
+            r#"<p class="c"><img src="s2.png"/> mid</p>"#,
+            r#"<p class="c i"><img src="s3.png"/> mid</p>"#,
+            r#"<p class="r"><img src="s4.png"/> end</p>"#,
+            r#"<p class="r i"><img src="s5.png"/> end</p>"#,
+            r#"</body></html>"#,
+        );
+        let css =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/crengine/cr3gui/data/epub.css");
+        let ccss = CString::new(css.to_str().unwrap()).unwrap();
+        let cdir = CString::new(dir.to_str().unwrap()).unwrap();
+        let cname = CString::new("para.xhtml").unwrap();
+        let clang = CString::new("en").unwrap();
+        let cface = CString::new("serif").unwrap();
+
+        let left_x = |buf: &[u8], w: i32, h: i32, target: [u8; 3]| -> i32 {
+            (0..h)
+                .flat_map(|y| (0..w).map(move |x| (x, y)))
+                .find(|&(x, y)| {
+                    let i = ((y * w + x) * 4) as usize;
+                    (0..3).all(|c| (buf[i + c] as i32 - target[c] as i32).abs() <= 4)
+                })
+                .map(|(x, _)| x)
+                .unwrap_or_else(|| panic!("missing swatch {target:?}"))
+        };
+
+        unsafe {
+            let (w, h, margin) = (300, 600, 20);
+            let doc = verso_cre_new(w, h, 96);
+            assert!(!doc.is_null());
+            assert_eq!(verso_cre_set_stylesheet_file(doc, ccss.as_ptr()), 0);
+            assert_eq!(
+                verso_cre_load_html(
+                    doc,
+                    html.as_ptr().cast(),
+                    html.len() as c_int,
+                    cdir.as_ptr(),
+                    cname.as_ptr(),
+                    clang.as_ptr()
+                ),
+                0
+            );
+            // Book, Indent, Spaced, Both.
+            for paragraphs in 0..4 {
+                let typo = VersoCreTypography {
+                    face: cface.as_ptr(),
+                    px: 20,
+                    line_spacing: 120,
+                    margin,
+                    top: 10,
+                    bottom: 10,
+                    alignment: 0,
+                    publisher: 1,
+                    weight: 400,
+                    gamma_index: 15,
+                    word_spacing: 100,
+                    paragraphs,
+                    hyphenate: 0,
+                    book_styles: 1,
+                    book_margins: 1,
+                };
+                assert_eq!(verso_cre_typography(doc, &typo), 0);
+                let mut rgba = vec![0u8; (w * h * 4) as usize];
+                assert_eq!(verso_cre_draw_rgba(doc, rgba.as_mut_ptr(), w, h, w * 4, 0), 0);
+                let x: Vec<i32> = colors.iter().map(|c| left_x(&rgba, w, h, *c)).collect();
+
+                assert_eq!(x[0], margin, "first paragraph stays flush (paragraphs={paragraphs})");
+                let indents = paragraphs == 1 || paragraphs == 3;
+                assert_eq!(x[1] > margin, indents, "a following paragraph is indented (paragraphs={paragraphs})");
+                assert_eq!(x[3], x[2], "centered line ignores the indent (paragraphs={paragraphs})");
+                assert_eq!(x[5], x[4], "right-aligned line ignores the indent (paragraphs={paragraphs})");
+            }
+            verso_cre_free(doc);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn every_font_in_scripts_pack_registers_and_fallback_updates_font_hash() {
         let _guard = CRE_LOCK.lock().unwrap();

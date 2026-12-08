@@ -524,6 +524,10 @@ books reopen instantly.
   - **Format tab:** **Word spacing** (50 to 200%), **Alignment** (the book's
     own, *Left* or *Justify*) and **Paragraphs** (the book's own, *Indent*,
     *Spaced* or *Both*). Hold `−` or `+` beside a number to keep changing it.
+    *Indent* and *Both* indent a paragraph only when it follows another one,
+    as printed books do. The first paragraph after a heading stays flush.
+    Centered and right-aligned lines are never indented, so chapter numbers and
+    scene breaks stay in place.
   - **Book margins** (on the Format tab, on by default): many books add page
     margins of their own on top of Verso's. Turn this off to remove them, so
     that only the margins you set in **Layout** apply. Margins the book puts on

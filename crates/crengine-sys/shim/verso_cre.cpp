@@ -2063,12 +2063,16 @@ static void apply_typography(VersoCreDoc *doc, const VersoCreTypography *t) {
         css << "\n* { font-family: '" << escaped << "' !important; }\n";
         css << "code, pre, kbd, samp, tt { font-family: monospace !important; }\n";
     }
+    // Indent only a paragraph that follows another, as printed books do: the
+    // first one after a heading, a picture or a break stays flush.
     if (t->paragraphs == 1)
-        css << "\np { text-indent: 1.2em !important; margin-top: 0 !important; margin-bottom: 0 !important; }";
+        css << "\np { text-indent: 0 !important; margin-top: 0 !important; margin-bottom: 0 !important; }"
+               "\np + p { text-indent: 1.2em !important; }";
     else if (t->paragraphs == 2)
         css << "\np { text-indent: 0 !important; margin-top: 0 !important; margin-bottom: 0.6em !important; }";
     else if (t->paragraphs == 3)
-        css << "\np { text-indent: 1.2em !important; margin-top: 0 !important; margin-bottom: 0.6em !important; }";
+        css << "\np { text-indent: 0 !important; margin-top: 0 !important; margin-bottom: 0.6em !important; }"
+               "\np + p { text-indent: 1.2em !important; }";
     if (!t->book_margins)
         css << "\nbody { margin: 0 !important; padding: 0 !important; }";
     v->setStyleSheet(css, false);
