@@ -8,8 +8,13 @@ pub(crate) mod tests;
 
 pub use keeper::{CONNECT_WAIT, Hold, Keeper, Radio, State, Status, Wait};
 
+use crate::lock::MutexExt;
 use anyhow::Result;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
+/// The simulator's switch, for its pretend SSH address.
+#[cfg(not(feature = "kindle"))]
 pub fn enabled() -> Result<bool> {
     imp::enabled()
 }
@@ -36,7 +41,9 @@ impl Radio for DeviceRadio {
         false
     }
     fn set_wifi(&self, on: bool) -> Result<()> {
-        imp::set_enabled(on)
+        let result = imp::set_enabled(on);
+        ENABLE.forget();
+        result
     }
     fn restore_bluetooth(&self, asked: &dyn Fn()) {
         #[cfg(feature = "kindle")]
@@ -139,13 +146,66 @@ pub fn address() -> Option<std::net::Ipv4Addr> {
     verso_mdns::interface_address(imp::INTERFACE).map(|a| a.addr)
 }
 
-/// Reads the link without changing anything. One `lipc` call and an
-/// address lookup on the Kindle, so call it off the UI thread.
+/// Reads the link without changing anything: an address lookup, and on the
+/// Kindle a `lipc` call when `wifid enable` is due (`ENABLE_EVERY`), so call
+/// it off the UI thread.
 pub fn link() -> Result<Link> {
-    if !enabled()? {
+    link_with(&ENABLE, Instant::now(), imp::enabled, imp::has_route)
+}
+
+fn link_with(
+    enable: &EnableCache,
+    now: Instant,
+    read: impl FnOnce() -> Result<bool>,
+    has_route: impl FnOnce() -> bool,
+) -> Result<Link> {
+    if !enable.get(now, read)? {
         return Ok(Link::Off);
     }
-    Ok(if imp::has_route() { Link::Connected } else { Link::Connecting })
+    Ok(if has_route() { Link::Connected } else { Link::Connecting })
+}
+
+/// How long a reading of `wifid enable` is kept. Reading it forks
+/// `lipc-get-prop` (about 29 ms of CPU on the PW6), and the keeper reads the
+/// link every 500 ms while it waits for a network; the address it reads in
+/// process each time. Switches go through `set_wifi`, which forgets the value,
+/// as does a wake.
+const ENABLE_EVERY: Duration = Duration::from_secs(10);
+
+static ENABLE: EnableCache = EnableCache::new();
+
+/// The last reading of `wifid enable`, and when it was taken.
+struct EnableCache(Mutex<Option<(Instant, bool)>>);
+
+impl EnableCache {
+    const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    /// The reading kept, or a new one from `read` once it's `ENABLE_EVERY`
+    /// old. A failed reading isn't kept.
+    fn get(&self, now: Instant, read: impl FnOnce() -> Result<bool>) -> Result<bool> {
+        if let Some((at, on)) = *self.0.lock_unpoisoned()
+            && now.saturating_duration_since(at) < ENABLE_EVERY
+        {
+            return Ok(on);
+        }
+        // Read without the lock: a wake forgets on the UI thread.
+        let on = read()?;
+        *self.0.lock_unpoisoned() = Some((now, on));
+        Ok(on)
+    }
+
+    fn forget(&self) {
+        *self.0.lock_unpoisoned() = None;
+    }
+}
+
+/// After a wake: Wi-Fi may have changed while the Kindle slept, so the next
+/// link reading asks `wifid` again.
+#[cfg(feature = "kindle")]
+pub fn forget_enable() {
+    ENABLE.forget();
 }
 
 #[cfg(feature = "kindle")]

@@ -392,6 +392,7 @@ impl Kindle {
         }
         if event == Event::Wake {
             self.cable.forget();
+            crate::platform::wifi::forget_enable();
         }
         if let Event::Usb(connected) = event {
             self.cable.recheck(Instant::now());

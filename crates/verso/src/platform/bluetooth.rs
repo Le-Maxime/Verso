@@ -41,7 +41,17 @@ mod imp {
     /// `btfd` queues switches: one sent right after turning on waits for its
     /// reconnect attempt, about 20 s with nothing paired (measured).
     const SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
-    const SETTLE_POLL: Duration = Duration::from_millis(250);
+
+    /// How long to wait before reading `BTstate` again (a `lipc-get-prop`
+    /// fork), `waited` into a wait: quick at first, where airplane mode takes
+    /// Bluetooth down (about a second), slower through `btfd`'s long switches.
+    fn settle_poll(waited: Duration) -> Duration {
+        Duration::from_millis(match waited.as_secs() {
+            0..2 => 250,
+            2..10 => 500,
+            _ => 1000,
+        })
+    }
 
     /// A switch off is waiting for `btfd`.
     static TURNING_OFF: AtomicBool = AtomicBool::new(false);
@@ -65,9 +75,9 @@ mod imp {
         // (measured). Until then it reads as on, and a switch on sent that
         // early is lost: Bluetooth ends up off. So wait for it to read off;
         // if it never does, ask anyway.
-        let deadline = Instant::now() + SETTLE_TIMEOUT;
-        while enabled() == Some(true) && Instant::now() < deadline {
-            std::thread::sleep(SETTLE_POLL);
+        let start = Instant::now();
+        while enabled() == Some(true) && start.elapsed() < SETTLE_TIMEOUT {
+            std::thread::sleep(settle_poll(start.elapsed()));
         }
         TURNING_OFF.store(false, Ordering::Relaxed);
         switch(true, asked)
@@ -87,10 +97,10 @@ mod imp {
             Command::new("lipc-set-prop").args([SERVICE, "BTenable", value]).output().context("switching Bluetooth")?;
         ensure!(output.status.success(), "couldn't set {SERVICE} BTenable");
         asked();
-        let deadline = Instant::now() + SETTLE_TIMEOUT;
+        let start = Instant::now();
         while enabled() != Some(on) {
-            ensure!(Instant::now() < deadline, "Bluetooth didn't switch within {SETTLE_TIMEOUT:?}");
-            std::thread::sleep(SETTLE_POLL);
+            ensure!(start.elapsed() < SETTLE_TIMEOUT, "Bluetooth didn't switch within {SETTLE_TIMEOUT:?}");
+            std::thread::sleep(settle_poll(start.elapsed()));
         }
         Ok(())
     }

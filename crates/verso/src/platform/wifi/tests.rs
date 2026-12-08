@@ -388,6 +388,33 @@ fn the_launch_state_is_noted_before_the_first_automatic_switch_and_forgotten_wit
 }
 
 #[test]
+fn wifid_enable_is_read_at_most_every_ten_seconds_until_forgotten() {
+    let t = Instant::now();
+    let cache = EnableCache::new();
+    let reads = AtomicUsize::new(0);
+    let link = |now| {
+        let read = || {
+            reads.fetch_add(1, Ordering::Relaxed);
+            Ok(true)
+        };
+        link_with(&cache, now, read, || false).unwrap()
+    };
+    // The keeper polls a connecting link every 500 ms for 25 s.
+    for poll in 0..50 {
+        assert_eq!(link(t + Duration::from_millis(500) * poll), Link::Connecting);
+    }
+    assert_eq!(reads.load(Ordering::Relaxed), 3, "at 0, 10 and 20 s");
+    // `set_wifi` and a wake forget it: the next reading asks again.
+    cache.forget();
+    link(t + Duration::from_secs(25));
+    assert_eq!(reads.load(Ordering::Relaxed), 4);
+    // A failed reading isn't kept.
+    let cache = EnableCache::new();
+    assert!(link_with(&cache, t, || anyhow::bail!("lipc"), || true).is_err());
+    assert_eq!(link_with(&cache, t, || Ok(false), || true).unwrap(), Link::Off);
+}
+
+#[test]
 fn describes_the_link_without_naming_the_network_or_access_point() {
     let status = "bssid=AA:BB:CC:DD:EE:FF\nfreq=5180\nssid=Corner Cafe\nid=0\nmode=station\nwpa_state=COMPLETED\nip_address=10.1.2.3\n";
     let signal = "RSSI=-61\nLINKSPEED=72\nNOISE=9999\nFREQUENCY=5180\n";
