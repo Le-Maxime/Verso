@@ -69,6 +69,9 @@ pub struct Kindle {
     model: DeviceModel,
     /// The model's lights and their range.
     lights: Lights,
+    /// The light last set through powerd, so a slider move sends only the
+    /// channel that changed. Dropped on a failure and a wake.
+    light_sent: Option<Frontlight>,
     /// The profile's facts for the session header.
     profile_line: String,
     display: Display,
@@ -354,6 +357,7 @@ impl Kindle {
             info,
             model,
             lights,
+            light_sent: None,
             profile_line,
             display,
             inputs: None,
@@ -572,6 +576,7 @@ impl Platform for Kindle {
         self.sleeping = false;
         self.sync_motion();
         self.battery_poll.reset(Instant::now());
+        self.light_sent = None;
         Ok(())
     }
     fn waker(&self) -> Waker {
@@ -611,10 +616,14 @@ impl Platform for Kindle {
     }
     fn set_frontlight(&mut self, value: Frontlight) -> Result<()> {
         let value = self.lights.clamp(value);
-        set_property("flIntensity", value.brightness)?;
-        if let Some(warmth) = value.warmth {
+        let (brightness, warmth) = Lights::changes(self.light_sent.take(), value);
+        if let Some(brightness) = brightness {
+            set_property("flIntensity", brightness)?;
+        }
+        if let Some(warmth) = warmth {
             set_property("currentAmberLevel", warmth)?;
         }
+        self.light_sent = Some(value);
         Ok(())
     }
 

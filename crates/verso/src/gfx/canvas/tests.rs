@@ -699,16 +699,18 @@ fn oriented_rgba_copy_matches_pixel_rule_across_bands_for_gray_and_rgba() {
             let (pw, ph) = o.screen_size(w as u32, h as u32);
             let (pw, ph) = (pw as usize, ph as usize);
             let stride = pw + pad;
-            for invert in [false, true] {
+            for (invert, swap_rb) in [(false, false), (true, false), (false, true), (true, true)] {
                 let flip = if invert { 0xff } else { 0 };
                 for rect in rects {
-                    let what = format!("({w}x{h}, pad={pad}) {o:?} invert={invert} {rect:?}");
+                    let what = format!("({w}x{h}, pad={pad}) {o:?} invert={invert} swap_rb={swap_rb} {rect:?}");
                     let expected_changed = panel_rect(o, w, h, rect);
                     let mut out_rgba = vec![9u8; ph * stride * 4];
-                    let changed = color.copy_rgba_oriented(rect, o, &mut out_rgba, stride, &mut scratch, invert, false);
+                    let changed =
+                        color.copy_rgba_oriented(rect, o, &mut out_rgba, stride, &mut scratch, invert, swap_rb);
                     assert_eq!(changed, expected_changed, "{what}");
                     let mut out_gray = vec![9u8; ph * stride * 4];
-                    let changed = gray.copy_rgba_oriented(rect, o, &mut out_gray, stride, &mut scratch, invert, false);
+                    let changed =
+                        gray.copy_rgba_oriented(rect, o, &mut out_gray, stride, &mut scratch, invert, swap_rb);
                     assert_eq!(changed, expected_changed, "{what}");
 
                     let mut want_rgba = vec![9u8; ph * stride * 4];
@@ -720,7 +722,8 @@ fn oriented_rgba_copy_matches_pixel_rule_across_bands_for_gray_and_rgba() {
                             }
                             let at = panel_index(o, w, h, stride, x, y) * 4;
                             let s = &rgba_pixels[(y * w + x) * 4..];
-                            want_rgba[at..at + 4].copy_from_slice(&[s[0] ^ flip, s[1] ^ flip, s[2] ^ flip, 255]);
+                            let (r, b) = if swap_rb { (s[2], s[0]) } else { (s[0], s[2]) };
+                            want_rgba[at..at + 4].copy_from_slice(&[r ^ flip, s[1] ^ flip, b ^ flip, 255]);
                             let g = gray_pixels[y * w + x] ^ flip;
                             want_gray[at..at + 4].copy_from_slice(&[g, g, g, 255]);
                         }

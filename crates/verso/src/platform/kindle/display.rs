@@ -189,6 +189,9 @@ impl Display {
             cfg.is_quiet = true;
             // Don't let FBInk shift view_vert_origin to centre its bitmap text rows.
             cfg.no_viewport = true;
+            // A color panel's refreshes use the default CFA post-process; set
+            // once, since nothing changes it.
+            cfg.cfa_mode = fb::CFA_MODE_INDEX_E_CFA_DEFAULT;
             if fb::fbink_init(fd, &cfg) < 0 {
                 fb::fbink_close(fd);
                 bail!("FBInk failed to initialise");
@@ -606,9 +609,6 @@ impl Display {
             let copying = std::time::Instant::now();
             let Some(r) = self.writer.write(canvas, u.rect, self.orientation, pixels) else { continue };
             log::debug!("copied {}x{} ({:?}) in {:?}", r.w, r.h, self.orientation, copying.elapsed());
-            if self.session.has_color_panel {
-                self.cfg.cfa_mode = fb::CFA_MODE_INDEX_E_CFA_DEFAULT;
-            }
             let plan = plan_refresh(u.mode, dark, self.caps(), rendering, self.dark_refresh);
             self.cfg.wfm_mode = plan.waveform.to_fbink();
             self.cfg.is_flashing = plan.is_flashing;

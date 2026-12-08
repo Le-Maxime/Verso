@@ -878,6 +878,24 @@ impl Canvas {
         );
     }
 
+    /// The pixels of `rect` (inside the canvas) as a canvas of their own,
+    /// dark like this one.
+    #[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))] // the Kindle's frame check
+    pub fn crop(&self, rect: Rect) -> Canvas {
+        let bpp = self.bytes_per_pixel();
+        let stride = self.width as usize * bpp;
+        let (x0, x1) = (rect.x as usize * bpp, rect.right() as usize * bpp);
+        let mut out = Vec::with_capacity(rect.w as usize * rect.h as usize * bpp);
+        for row in self.raw().chunks_exact(stride).skip(rect.y as usize).take(rect.h as usize) {
+            out.extend_from_slice(&row[x0..x1]);
+        }
+        let pixels = match self.pixels {
+            Pixels::Gray(_) => Pixels::Gray(out),
+            Pixels::Rgba(_) => Pixels::Rgba(out),
+        };
+        Canvas { width: rect.w as u32, height: rect.h as u32, pixels, dark: self.dark, shape_rgba: Vec::new() }
+    }
+
     /// Copies `rect` as stored (gray or RGBA) into a buffer laid out like
     /// this canvas, for keeping a copy of a frame. Never flips for dark mode.
     pub fn copy_raw(&self, rect: Rect, dst: &mut [u8]) {
@@ -996,8 +1014,8 @@ impl Canvas {
     /// transposes. Clockwise (`Landscape`) it is panel row `cw - 1 - x`
     /// holding the column top to bottom; counter-clockwise (`ccw`) it is
     /// panel row `x` holding it bottom to top, so each finished band line
-    /// is reversed (and inverted) in cached RAM before it's copied into
-    /// `dst`. `r` lies inside the canvas.
+    /// is reversed in cached RAM, then copied into `dst` (inverted on the
+    /// way). `r` lies inside the canvas.
     #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
     fn copy_gray_turned(
         &self,
@@ -1039,9 +1057,10 @@ impl Canvas {
                     line.reverse();
                 }
                 if invert {
-                    invert_in_place(line);
+                    copy_inverted(&mut dst[row..row + h], line);
+                } else {
+                    dst[row..row + h].copy_from_slice(line);
                 }
-                dst[row..row + h].copy_from_slice(line);
             }
         }
     }
@@ -1077,10 +1096,9 @@ impl Canvas {
                         if ccw {
                             line.reverse();
                         }
-                        if invert {
-                            invert_in_place(line);
-                        }
+                        let flip = if invert { 0xff } else { 0 };
                         for (px, &g) in dst[row * 4..(row + h) * 4].as_chunks_mut::<4>().0.iter_mut().zip(&*line) {
+                            let g = g ^ flip;
                             *px = [g, g, g, 255];
                         }
                     }
@@ -1089,8 +1107,7 @@ impl Canvas {
             Pixels::Rgba(rgba) => {
                 const BAND: usize = 16;
                 let band = RotateScratch::band(&mut scratch.rgba, BAND * h);
-                let rgb = u32::from_ne_bytes([0xff, 0xff, 0xff, 0]);
-                let alpha = u32::from_ne_bytes([0, 0, 0, 0xff]);
+                let flip = if invert { 0xff } else { 0 };
                 for bx in (x0..x1).step_by(BAND) {
                     let bw = (bx + BAND).min(x1) - bx;
                     transpose_rgba_band(rgba, cw, ch, bx, bw, y0, y1, band);
@@ -1100,20 +1117,15 @@ impl Canvas {
                         if ccw {
                             line.reverse();
                         }
-                        if invert {
-                            for px in line.iter_mut() {
-                                *px = (*px ^ rgb) | alpha;
-                            }
-                        }
-                        if swap_rb {
-                            for px in line.iter_mut() {
-                                let [r, g, b, a] = px.to_ne_bytes();
-                                *px = u32::from_ne_bytes([b, g, r, a]);
-                            }
-                        }
                         // SAFETY: `line` is `h` initialized `u32`s, `h * 4` bytes.
                         let bytes = unsafe { std::slice::from_raw_parts(line.as_ptr().cast::<u8>(), h * 4) };
-                        dst[row * 4..(row + h) * 4].copy_from_slice(bytes);
+                        let out = &mut dst[row * 4..(row + h) * 4];
+                        if invert || swap_rb {
+                            // One pass from cached RAM, writing `dst` once.
+                            panel_rgba(out.as_chunks_mut::<4>().0, bytes.as_chunks::<4>().0.iter(), flip, swap_rb);
+                        } else {
+                            out.copy_from_slice(bytes);
+                        }
                     }
                 }
             }
@@ -1359,19 +1371,6 @@ fn copy_inverted(dst: &mut [u8], src: &[u8]) {
     }
     for (out, &inp) in dst_tail.iter_mut().zip(src_tail) {
         *out = inp ^ 0xff;
-    }
-}
-
-/// Flips every byte of `buf` in place (used on a cached `RotateScratch` band).
-fn invert_in_place(buf: &mut [u8]) {
-    let (chunks, tail) = buf.as_chunks_mut::<16>();
-    for chunk in chunks {
-        for v in chunk {
-            *v ^= 0xff;
-        }
-    }
-    for v in tail {
-        *v ^= 0xff;
     }
 }
 

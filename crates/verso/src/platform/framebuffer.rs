@@ -120,12 +120,23 @@ impl Writer {
     /// `layout.required_len()` long. Returns the changed panel rectangle in
     /// framebuffer coordinates (viewport origin added), ready to refresh.
     pub fn write(&mut self, canvas: &Canvas, rect: Rect, orientation: Orientation, fb: &mut [u8]) -> Option<Rect> {
-        let l = self.layout;
+        Self::write_in(self.layout, &mut self.scratch, canvas, rect, orientation, fb)
+    }
+
+    /// `write` into a framebuffer laid out as `l`.
+    fn write_in(
+        l: Layout,
+        scratch: &mut RotateScratch,
+        canvas: &Canvas,
+        rect: Rect,
+        orientation: Orientation,
+        fb: &mut [u8],
+    ) -> Option<Rect> {
         let flip = canvas.is_dark() ^ l.inverted;
         let r = match l.format {
             Format::Gray8 => {
                 let dst = &mut fb[l.offset()..];
-                canvas.copy_gray_oriented(rect, orientation, dst, l.stride, &mut self.scratch, flip)?
+                canvas.copy_gray_oriented(rect, orientation, dst, l.stride, scratch, flip)?
             }
             Format::Rgba32 | Format::Bgra32 => {
                 // Rows of whole pixels: FBInk's 32-bit line length is
@@ -133,7 +144,7 @@ impl Writer {
                 debug_assert_eq!(l.stride % 4, 0, "a 32-bit row isn't whole pixels");
                 let dst = &mut fb[l.offset()..];
                 let swap_rb = l.format == Format::Bgra32;
-                canvas.copy_rgba_oriented(rect, orientation, dst, l.stride / 4, &mut self.scratch, flip, swap_rb)?
+                canvas.copy_rgba_oriented(rect, orientation, dst, l.stride / 4, scratch, flip, swap_rb)?
             }
         };
         Some(Rect::new(r.x + l.origin.0 as i32, r.y + l.origin.1 as i32, r.w, r.h))
@@ -143,18 +154,26 @@ impl Writer {
     /// for `canvas`.
     pub fn check(&mut self, canvas: &Canvas, orientation: Orientation, fb: &[u8]) -> FrameCheck {
         let l = self.layout;
-        // Zeroed memory is only mapped where the strips are written.
-        let mut expected = vec![0u8; l.required_len().unwrap_or(0)];
+        // Each strip is written as a one-row panel: the canvas pixels it
+        // shows, cropped, held in the same orientation.
+        let row_bytes = l.width as usize * l.format.bytes();
+        let one_row = Layout { stride: row_bytes, origin: (0, 0), height: 1, ..l };
+        let mut expected = vec![0u8; row_bytes];
         let mut check = FrameCheck { strips: 0, changed: 0, rows: (0, 0) };
         let (cw, ch) = (canvas.width() as i32, canvas.height() as i32);
         for i in 0..CHECK_STRIPS.min(l.height) {
             let row = ((2 * i + 1) * l.height / (2 * CHECK_STRIPS.min(l.height))) as i32;
             let rect = orientation.panel_to_canvas(Rect::new(0, row, l.width as i32, 1), cw, ch);
-            let Some(r) = self.write(canvas, rect, orientation, &mut expected) else { continue };
-            let start = r.y as usize * l.stride + r.x as usize * l.format.bytes();
-            let bytes = start..start + r.w as usize * l.format.bytes();
+            if rect.intersect(&canvas.bounds()) != Some(rect) {
+                continue;
+            }
+            let part = canvas.crop(rect);
+            if Self::write_in(one_row, &mut self.scratch, &part, part.bounds(), orientation, &mut expected).is_none() {
+                continue;
+            }
+            let start = (l.origin.1 as usize + row as usize) * l.stride + l.origin.0 as usize * l.format.bytes();
             check.strips += 1;
-            if fb[bytes.clone()] != expected[bytes] {
+            if fb[start..start + row_bytes] != expected[..] {
                 check.rows = (if check.changed == 0 { row } else { check.rows.0 }, row);
                 check.changed += 1;
             }

@@ -140,10 +140,13 @@ impl App {
                 self.close_drawer();
                 self.with_screen(|screen, cx| screen.on_top_drawer_book(TopDrawerBookAction::Search, cx));
             }
-            DrawerEvent::Light(light) => {
+            // The slider reports its value again on release: only a change
+            // reaches powerd.
+            DrawerEvent::Light(light) if self.frontlight != Some(light) => {
                 self.frontlight = Some(light);
                 self.light_request = Some(light);
             }
+            DrawerEvent::Light(_) => {}
             DrawerEvent::Wifi(on) => {
                 if let Some(net) = &mut self.net {
                     net.set_wifi(on);
@@ -512,6 +515,7 @@ pub(super) mod tests {
         assert!(light.brightness > 9 && light.warmth == Some(4), "{light:?}");
         assert_eq!(d.app.frontlight, Some(light));
         d.app.on_gesture(Gesture::Tap(p));
+        assert_eq!(d.app.light_request(), None, "the same level on release isn't sent again");
         d.app.on_sleep();
         assert!(d.app.drawer.is_none());
         d.app.on_wake();

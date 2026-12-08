@@ -413,10 +413,25 @@ impl Sim {
         let color = self.color;
         let shown = Self::shown(&self.panel, self.width, self.height, color && self.kaleido);
 
+        // Without a frontlight, the paper looks like a dimly lit one.
+        let (dim, warm) = self
+            .light
+            .map_or((0.85, 0.0), |l| (0.75 + l.brightness as f32 / 96.0, l.warmth.unwrap_or(0) as f32 / 24.0));
+        let (dim_g, dim_b) = (dim * (1.0 - warm * 0.06), dim * (1.0 - warm * 0.18));
+
         let mut buf = surface.buffer_mut().map_err(|e| anyhow!("softbuffer: {e}"))?;
-        buf.fill(LETTERBOX);
+        // Only the letterbox: every panel pixel is written below.
+        buf[..oy * ww].fill(LETTERBOX);
+        buf[(oy + dh) * ww..].fill(LETTERBOX);
+        for row in buf[oy * ww..(oy + dh) * ww].chunks_exact_mut(ww) {
+            row[..ox].fill(LETTERBOX);
+            row[ox + dw..].fill(LETTERBOX);
+        }
         for (dy, &(y0, y1)) in ys.iter().enumerate() {
             let out = &mut buf[(oy + dy) * ww + ox..(oy + dy) * ww + ox + dw];
+            // The flashes this row of panel pixels crosses, latest first.
+            let flashes: Vec<&Update> =
+                self.flashes.iter().rev().filter(|u| (u.rect.y..u.rect.bottom()).contains(&(y0 as i32))).collect();
             for (dx, &(x0, x1)) in xs.iter().enumerate() {
                 let n = ((y1 - y0) * (x1 - x0)) as u32;
                 let (mut r, mut gr, mut b) = if color {
@@ -440,7 +455,7 @@ impl Sim {
                     (g, g, g)
                 };
                 let p = Point::new(x0 as i32, y0 as i32);
-                if let Some(u) = self.flashes.iter().rev().find(|u| u.rect.contains(p)) {
+                if let Some(u) = flashes.iter().find(|u| u.rect.contains(p)) {
                     let (tr, tg, tb) = tint(u.mode);
                     r = (r * 6 + tr * 4) / 10;
                     gr = (gr * 6 + tg * 4) / 10;
@@ -449,13 +464,9 @@ impl Sim {
                 if self.asleep {
                     (r, gr, b) = (r / 4, gr / 4, b / 3 + 20);
                 }
-                // Without a frontlight, the paper looks like a dimly lit one.
-                let (dim, warm) = self
-                    .light
-                    .map_or((0.85, 0.0), |l| (0.75 + l.brightness as f32 / 96.0, l.warmth.unwrap_or(0) as f32 / 24.0));
                 r = (r as f32 * dim) as u32;
-                gr = (gr as f32 * dim * (1.0 - warm * 0.06)) as u32;
-                b = (b as f32 * dim * (1.0 - warm * 0.18)) as u32;
+                gr = (gr as f32 * dim_g) as u32;
+                b = (b as f32 * dim_b) as u32;
                 out[dx] = (r << 16) | (gr << 8) | b;
             }
         }

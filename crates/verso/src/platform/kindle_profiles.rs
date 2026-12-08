@@ -227,6 +227,15 @@ impl Lights {
         }
     }
 
+    /// The brightness and warmth of `next` (clamped) that differ from
+    /// `sent`, the light last sent (`None` when unknown: both). Each one
+    /// sent is a `lipc-set-prop` fork.
+    pub fn changes(sent: Option<Frontlight>, next: Frontlight) -> (Option<u8>, Option<u8>) {
+        let brightness = Some(next.brightness).filter(|&b| sent.is_none_or(|s| s.brightness != b));
+        let warmth = next.warmth.filter(|&w| sent.is_none_or(|s| s.warmth != Some(w)));
+        (brightness, warmth)
+    }
+
     /// "white + warm, 0..=24 / 0..=24", for the session header.
     pub fn describe(&self) -> String {
         let r = self.range;
@@ -332,5 +341,15 @@ mod tests {
             white.clamp(Frontlight { brightness: 5, warmth: Some(8) }),
             Frontlight { brightness: 5, warmth: None }
         );
+    }
+
+    #[test]
+    fn only_the_changed_light_channel_is_sent() {
+        let light = |brightness, warmth| Frontlight { brightness, warmth };
+        assert_eq!(Lights::changes(None, light(9, Some(4))), (Some(9), Some(4)), "nothing sent yet: both");
+        assert_eq!(Lights::changes(Some(light(9, Some(4))), light(9, Some(4))), (None, None));
+        assert_eq!(Lights::changes(Some(light(9, Some(4))), light(9, Some(6))), (None, Some(6)), "warmth only");
+        assert_eq!(Lights::changes(Some(light(9, Some(4))), light(12, Some(4))), (Some(12), None));
+        assert_eq!(Lights::changes(Some(light(9, None)), light(12, None)), (Some(12), None), "no warm LEDs");
     }
 }
