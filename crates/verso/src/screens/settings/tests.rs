@@ -81,6 +81,8 @@ fn every_page_fits_every_screen() {
             errors.extend(fit(&t, screen, &store, updates));
         }
         errors.extend(fit(&t, screen, &store, help::HelpPage::new(env.clone())));
+        // Its fullest state: the longest readings any supported Kindle gives.
+        errors.extend(fit(&t, screen, &store, about::AboutPage::new(env.clone()).with_longest_readings()));
         errors.extend(fit(&t, screen, &store, advanced::AdvancedPage::new(store.clone())));
         // Progress sync, its Server page and Sync options with every row: an
         // http address shows its warning; both checks off shows its note;
@@ -217,6 +219,8 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut interface, "keyboard", PageId::KeyboardLayouts, &t, screen);
     let mut lookup = SettingsPage::new(&t, screen, store.clone(), lookup::LookupPage::new(env.clone()));
     opens(&mut lookup, "translate", PageId::Translate, &t, screen);
+    let mut help = SettingsPage::new(&t, screen, store.clone(), help::HelpPage::new(env.clone()));
+    opens(&mut help, "about", PageId::About, &t, screen);
     let mut library = SettingsPage::new(&t, screen, store.clone(), library::LibraryPage::new(env.clone()));
     opens(&mut library, "folders", PageId::LibraryFolders, &t, screen);
     opens(&mut library, "home", PageId::Home, &t, screen);
@@ -244,6 +248,9 @@ fn settings_screens_turn_with_the_screen() {
     let env = env(&store);
     let mut stack = vec![SettingsScreen::List, SettingsScreen::Search("sleep".into())];
     stack.extend(PageId::ALL.map(SettingsScreen::Page));
+    // The Top Drawer's focused view has no PageId of its own: it has to come
+    // back as itself rather than as the full About page.
+    stack.push(SettingsScreen::SystemInfo);
     let screens = rebuild(&stack, &t, screen, &env);
     let mut state = crate::screens::RelayoutState::default();
     for s in &screens {
@@ -260,6 +267,7 @@ fn settings_screens_turn_with_the_screen() {
     assert_eq!(simulator_stack("settings/tap-zones"), Some(stack_of(&[PageId::Reading, PageId::TapZones])));
     assert_eq!(simulator_stack("settings"), Some(vec![SettingsScreen::List]));
     assert_eq!(simulator_stack("settings/search"), Some(vec![SettingsScreen::List, SettingsScreen::Search("".into())]));
+    assert_eq!(simulator_stack("settings/system-info"), Some(vec![SettingsScreen::List, SettingsScreen::SystemInfo]));
     assert_eq!(simulator_stack("settings/nowhere"), None);
 }
 

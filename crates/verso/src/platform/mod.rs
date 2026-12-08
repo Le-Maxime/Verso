@@ -71,9 +71,6 @@ mod remote;
 mod sim_device;
 pub mod ssh;
 pub mod storage;
-// Phase 2's About page is the only consumer; until it lands the readers are
-// exercised by their tests alone. Remove with that commit.
-#[allow(dead_code)]
 pub mod sysinfo;
 #[cfg(any(feature = "kindle", feature = "kobo", test))]
 #[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]

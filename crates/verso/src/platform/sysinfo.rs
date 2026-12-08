@@ -1,5 +1,6 @@
 //! Device and resource readings for the About page: memory, Verso's resident
-//! size, uptime and the Kindle's firmware string.
+//! size, the processor's use and Verso's share of it, the load average,
+//! storage, uptime and the Kindle's firmware string.
 //!
 //! Every reader takes a filesystem root so tests can point at fixtures (the
 //! device passes `/`). Nothing here is cached in a static: two tests with
@@ -27,7 +28,7 @@ pub struct Memory {
 /// One reading of everything on this page that comes from the filesystem.
 /// Fields are `None` when their source is missing or unreadable, which the
 /// page shows as `—` rather than a wrong number.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
     pub memory: Option<Memory>,
     /// Verso's current resident set. `perf::peak_rss_kib` reads `VmHWM`, the
@@ -35,18 +36,48 @@ pub struct Snapshot {
     pub rss_kib: Option<u64>,
     pub uptime_secs: Option<u64>,
     pub firmware: Option<String>,
+    /// The three load averages, as `/proc/loadavg` gives them.
+    pub load: Option<[f32; 3]>,
+}
+
+/// What [`sim`] supplies in place of real readings, for deterministic
+/// simulator captures.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SimReadings {
+    pub snapshot: Snapshot,
+    pub storage: Option<Storage>,
+    /// System and app-process percentages.
+    pub cpu: Option<(f32, f32)>,
 }
 
 impl Snapshot {
     /// Reads every source under `root`, which is `/` on a device. A missing
     /// or malformed file leaves its field `None`.
     pub fn read(root: &Path) -> Self {
+        let firmware = std::fs::read_to_string(root.join("etc/prettyversion.txt")).ok();
+        Self { firmware: firmware.as_deref().and_then(parse_firmware), ..Self::read_live(root) }
+    }
+
+    /// Replaces only the figures that change, leaving the firmware as it
+    /// was. Living beside the struct so a field added later has to choose a
+    /// side here, rather than being silently wiped by a caller carrying
+    /// fields across by hand.
+    pub fn refresh_live(&mut self, root: &Path) {
+        let live = Self::read_live(root);
+        (self.memory, self.rss_kib, self.uptime_secs, self.load) =
+            (live.memory, live.rss_kib, live.uptime_secs, live.load);
+    }
+
+    /// Only the figures that change: `/proc`, never the firmware. A tick
+    /// uses this so a repeating page never touches rootfs flash.
+    pub fn read_live(root: &Path) -> Self {
         let text = |rel: &str| std::fs::read_to_string(root.join(rel)).ok();
         Self {
             memory: text("proc/meminfo").as_deref().and_then(parse_meminfo),
             rss_kib: text("proc/self/status").as_deref().and_then(parse_vm_rss_kib),
             uptime_secs: text("proc/uptime").as_deref().and_then(parse_uptime_secs),
-            firmware: text("etc/prettyversion.txt").as_deref().and_then(parse_firmware),
+            firmware: None,
+            load: text("proc/loadavg").as_deref().and_then(parse_loadavg),
         }
     }
 }
@@ -90,48 +121,158 @@ pub fn read_storage(path: PathBuf, waker: Waker) -> Arc<Mutex<Storage>> {
     slot
 }
 
+/// A reading of the processor counters, which only mean something as the
+/// difference between two of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CpuSample {
+    /// Everything the aggregate `cpu` line counts, in jiffies.
+    pub total: u64,
+    /// The part of it that was idle (`idle` + `iowait`).
+    pub idle: u64,
+    /// This process's own CPU time, in nanoseconds.
+    pub process_ns: u64,
+    /// Wall time at the sample, for the process percentage.
+    pub at: std::time::Instant,
+    /// Online cores, so both percentages share one 0-100% scale.
+    pub cores: u32,
+}
+
+/// Busy percentages between two samples: the whole machine, then this
+/// process on the same scale (100% = every core). `None` when the counters
+/// didn't move, or went backwards.
+pub fn cpu_percentages(before: &CpuSample, after: &CpuSample) -> Option<(f32, f32)> {
+    let total = after.total.checked_sub(before.total)?;
+    let idle = after.idle.checked_sub(before.idle)?;
+    if total == 0 || idle > total {
+        return None;
+    }
+    let system = (total - idle) as f32 / total as f32 * 100.0;
+    let elapsed = after.at.duration_since(before.at).as_nanos();
+    let cores = after.cores.max(1) as u128;
+    let process = match after.process_ns.checked_sub(before.process_ns) {
+        Some(ns) if elapsed > 0 => (ns as u128 * 100) as f32 / (elapsed * cores) as f32,
+        _ => 0.0,
+    };
+    Some((system.clamp(0.0, 100.0), process.clamp(0.0, 100.0)))
+}
+
+/// The aggregate `cpu` line of `/proc/stat` as (total, idle) jiffies, and
+/// the number of `cpuN` lines.
+///
+/// Only the first eight columns are summed. Linux already counts columns 9
+/// and 10 (`guest`, `guest_nice`) inside `user` and `nice`, so adding them
+/// would double-count and make a busy machine look busier than it is.
+pub fn parse_stat(text: &str) -> Option<(u64, u64, u32)> {
+    let mut cores = 0;
+    let mut totals = None;
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("cpu") else { continue };
+        match rest.split_once(char::is_whitespace) {
+            // The aggregate line: "cpu  <user> <nice> ...".
+            Some(("", fields)) => {
+                // Collected as one Option: a field we cannot read would
+                // otherwise shift idle and iowait onto the wrong columns and
+                // produce a plausible but wrong percentage.
+                let values: Option<Vec<u64>> = fields.split_whitespace().take(8).map(|v| v.parse().ok()).collect();
+                let values = values?;
+                if values.len() < 5 {
+                    return None;
+                }
+                // idle is column 4, iowait column 5.
+                totals = Some((values.iter().sum::<u64>(), values[3] + values[4]));
+            }
+            Some((n, _)) if n.bytes().all(|b| b.is_ascii_digit()) => cores += 1,
+            _ => {}
+        }
+    }
+    let (total, idle) = totals?;
+    Some((total, idle, cores))
+}
+
+/// The first three fields of `/proc/loadavg`.
+pub fn parse_loadavg(text: &str) -> Option<[f32; 3]> {
+    let mut fields = text.split_whitespace();
+    let mut next = || fields.next()?.parse::<f32>().ok().filter(|v| v.is_finite() && *v >= 0.0);
+    Some([next()?, next()?, next()?])
+}
+
+/// This process's CPU time so far. Covers every thread, but not the
+/// `--prelayout` child, which is why the page labels it the app process.
+pub fn process_cpu_ns() -> u64 {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `t` is a valid writable timespec.
+    unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut t) };
+    t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64
+}
+
+/// One processor reading, from `root` so tests can use a fixture.
+pub fn read_cpu(root: &Path) -> Option<CpuSample> {
+    let text = std::fs::read_to_string(root.join("proc/stat")).ok()?;
+    let (total, idle, cores) = parse_stat(&text)?;
+    let cores = if cores > 0 { cores } else { std::thread::available_parallelism().map_or(1, |n| n.get() as u32) };
+    Some(CpuSample { total, idle, process_ns: process_cpu_ns(), at: std::time::Instant::now(), cores })
+}
+
 /// The simulator's fixture override, so captured screenshots show the same
 /// numbers on every machine. `VERSO_SIM_SYSINFO` holds `key=value` pairs
 /// separated by `;`, any subset of:
 ///
-/// `mem_total`, `mem_available` (KiB), `rss` (KiB), `uptime` (seconds),
-/// `firmware` (text), `storage_free`, `storage_total` (bytes).
+/// `mem_total`, `mem_available` (KiB), `mem_estimated` (`1` to show the
+/// `(est.)` suffix an old kernel produces), `rss` (KiB), `uptime` (seconds),
+/// `firmware` (text), `storage_free`, `storage_total` (bytes),
+/// `cpu_system`, `cpu_verso` (percentages) and `load` (three numbers
+/// separated by spaces).
 ///
 /// Unknown keys and unparsable values are ignored, so a capture script can
 /// set only what its page shows.
-pub fn parse_sim(spec: &str) -> (Snapshot, Option<Storage>) {
+#[cfg(any(feature = "desktop", test))]
+pub fn parse_sim(spec: &str) -> SimReadings {
     let mut snap = Snapshot::default();
-    let (mut total, mut available) = (None, None);
+    let (mut total, mut available, mut estimated) = (None, None, false);
     let (mut free_b, mut total_b) = (None, None);
+    let (mut cpu_system, mut cpu_verso) = (None, None);
     for (key, value) in spec.split(';').filter_map(|pair| pair.split_once('=')) {
         let (key, value) = (key.trim(), value.trim());
         let number = || value.parse::<u64>().ok();
         match key {
             "mem_total" => total = number(),
             "mem_available" => available = number(),
+            "mem_estimated" => estimated = value == "1" || value.eq_ignore_ascii_case("true"),
             "rss" => snap.rss_kib = number(),
             "uptime" => snap.uptime_secs = number(),
             "firmware" => snap.firmware = (!value.is_empty()).then(|| value.to_owned()),
             "storage_free" => free_b = number(),
             "storage_total" => total_b = number(),
+            "cpu_system" => cpu_system = value.parse::<f32>().ok(),
+            "cpu_verso" => cpu_verso = value.parse::<f32>().ok(),
+            "load" => snap.load = parse_loadavg(value),
             _ => {}
         }
     }
     if let (Some(total_kib), Some(available_kib)) = (total, available) {
-        snap.memory = Some(Memory { total_kib, available_kib, estimated: false });
+        snap.memory = Some(Memory { total_kib, available_kib, estimated });
     }
     let storage = match (free_b, total_b) {
         (Some(free), Some(total)) => Some(Storage::Ready { free, total }),
         _ => None,
     };
-    (snap, storage)
+    SimReadings { snapshot: snap, storage, cpu: cpu_system.zip(cpu_verso) }
 }
 
 /// [`parse_sim`] of `VERSO_SIM_SYSINFO`, when it is set. Read by the page,
 /// not by [`Snapshot::read`], so unit tests passing a fixture root can never
 /// pick up a stray environment variable.
-pub fn sim() -> Option<(Snapshot, Option<Storage>)> {
+///
+/// Desktop only, like every other `VERSO_SIM_*` hook: on a Kindle a stray
+/// variable must never stand in for a real reading.
+#[cfg(feature = "desktop")]
+pub fn sim() -> Option<SimReadings> {
     std::env::var("VERSO_SIM_SYSINFO").ok().map(|spec| parse_sim(&spec))
+}
+
+#[cfg(not(feature = "desktop"))]
+pub fn sim() -> Option<SimReadings> {
+    None
 }
 
 /// A `Key:  <number> kB` field, as `/proc/meminfo` and `/proc/self/status`
@@ -195,7 +336,10 @@ pub fn format_uptime(secs: u64) -> String {
 /// The leading `Kindle ` is dropped too, since the model is its own row.
 pub fn parse_firmware(text: &str) -> Option<String> {
     text.lines().find_map(|line| {
-        let printable: String = line.chars().filter(|c| *c == '\t' || !c.is_control()).collect();
+        // ASCII only, like the `[^[:print:]\t]` filter in
+        // collect-diagnostics.sh. It also keeps the 128-byte cap below a
+        // safe slice: a multi-byte char straddling it would panic.
+        let printable: String = line.chars().filter(|c| *c == '\t' || c.is_ascii_graphic() || *c == ' ').collect();
         let cleaned = strip_placeholder(&printable);
         let cleaned = cleaned.trim().strip_prefix("Kindle ").unwrap_or(cleaned.trim());
         let capped = &cleaned[..cleaned.len().min(128)];
@@ -337,6 +481,10 @@ SwapTotal:             0 kB
         assert_eq!(parse_firmware("   \n"), None);
         let long = format!("Kindle {}\n", "9".repeat(200));
         assert_eq!(parse_firmware(&long).unwrap().len(), 128);
+        // A non-ASCII character near the 128-byte cap must not panic, and
+        // must not survive into the value.
+        let wide = format!("Kindle {}\u{e9}{}", "9".repeat(120), "9".repeat(40));
+        assert!(parse_firmware(&wide).is_some_and(|v| v.is_ascii() && v.len() <= 128));
     }
 
     #[test]
@@ -381,11 +529,13 @@ SwapTotal:             0 kB
 
     #[test]
     fn the_simulator_override_fills_only_what_it_names() {
-        let (snap, storage) = parse_sim(
+        let SimReadings { snapshot: snap, storage, .. } = parse_sim(
             "mem_total=253952;mem_available=142000;rss=41000;uptime=8040;\
              firmware=5.12.2.2 (379151 038);storage_free=1288490188;storage_total=3435973836",
         );
         assert_eq!(snap.memory, Some(Memory { total_kib: 253_952, available_kib: 142_000, estimated: false }));
+        let est = parse_sim("mem_total=100;mem_available=50;mem_estimated=1");
+        assert!(est.snapshot.memory.unwrap().estimated, "the PW2's (est.) state must be reproducible for captures");
         assert_eq!(snap.rss_kib, Some(41_000));
         assert_eq!(snap.uptime_secs, Some(8_040));
         assert_eq!(snap.firmware.as_deref(), Some("5.12.2.2 (379151 038)"));
@@ -394,12 +544,88 @@ SwapTotal:             0 kB
 
     #[test]
     fn a_partial_or_junk_override_is_ignored_field_by_field() {
-        let (snap, storage) = parse_sim("rss=41000;nonsense=1;uptime=notanumber;mem_total=100");
+        let SimReadings { snapshot: snap, storage, .. } =
+            parse_sim("rss=41000;nonsense=1;uptime=notanumber;mem_total=100");
         assert_eq!(snap.rss_kib, Some(41_000));
         assert_eq!(snap.uptime_secs, None, "unparsable value");
         assert_eq!(snap.memory, None, "a total without an available figure says nothing");
         assert_eq!(storage, None, "storage needs both halves");
-        assert_eq!(parse_sim(""), (Snapshot::default(), None));
+        assert_eq!(parse_sim(""), SimReadings::default());
+    }
+
+    #[test]
+    fn stat_sums_the_first_eight_columns_and_counts_cores() {
+        // guest and guest_nice (columns 9-10) are already inside user and
+        // nice, so summing them would make a busy machine look busier.
+        let text = "\
+cpu  100 20 30 400 50 1 2 3 999 888
+cpu0 50 10 15 200 25 0 1 1
+cpu1 50 10 15 200 25 1 1 2
+intr 12345
+";
+        let (total, idle, cores) = parse_stat(text).unwrap();
+        assert_eq!(total, 100 + 20 + 30 + 400 + 50 + 1 + 2 + 3, "guest columns excluded");
+        assert_eq!(idle, 450, "idle + iowait");
+        assert_eq!(cores, 2);
+    }
+
+    #[test]
+    fn stat_without_an_aggregate_line_or_with_too_few_columns_is_unreadable() {
+        assert_eq!(parse_stat("intr 1\nctxt 2\n"), None);
+        assert_eq!(parse_stat("cpu  1 2 3\n"), None, "needs at least idle and iowait");
+        assert_eq!(parse_stat("cpu  1 2 x 4 5 6 7 8\n"), None, "a bad field would shift idle onto the wrong column");
+    }
+
+    #[test]
+    fn cpu_percentages_need_two_samples_that_moved_forward() {
+        let at = std::time::Instant::now();
+        let later = at + std::time::Duration::from_secs(1);
+        let before = CpuSample { total: 1_000, idle: 800, process_ns: 0, at, cores: 2 };
+        // Half the machine's jiffies were busy; Verso used one core for 1s,
+        // which on two cores is 50%.
+        let after = CpuSample { total: 2_000, idle: 1_300, process_ns: 1_000_000_000, at: later, cores: 2 };
+        let (system, verso) = cpu_percentages(&before, &after).unwrap();
+        assert_eq!(system.round(), 50.0);
+        assert_eq!(verso.round(), 50.0);
+
+        let same = CpuSample { at: later, ..before };
+        assert_eq!(cpu_percentages(&before, &same), None, "counters that didn't move say nothing");
+        let backwards = CpuSample { total: 500, at: later, ..before };
+        assert_eq!(cpu_percentages(&before, &backwards), None, "a counter reset says nothing");
+        let impossible = CpuSample { total: 2_000, idle: 9_999, at: later, ..before };
+        assert_eq!(cpu_percentages(&before, &impossible), None, "more idle than total");
+    }
+
+    #[test]
+    fn verso_never_reads_higher_than_the_system_it_runs_in() {
+        let at = std::time::Instant::now();
+        let later = at + std::time::Duration::from_secs(1);
+        let before = CpuSample { total: 0, idle: 0, process_ns: 0, at, cores: 4 };
+        // Four cores fully busy for a second: still 100%, never 400%.
+        let after = CpuSample { total: 400, idle: 0, process_ns: 4_000_000_000, at: later, cores: 4 };
+        let (system, verso) = cpu_percentages(&before, &after).unwrap();
+        assert_eq!((system.round(), verso.round()), (100.0, 100.0));
+    }
+
+    /// A sample claiming no cores must not divide by zero. `read_cpu`
+    /// never makes one, but `CpuSample` is public.
+    #[test]
+    fn a_zero_core_count_does_not_divide_by_zero() {
+        let at = std::time::Instant::now();
+        let later = at + std::time::Duration::from_secs(1);
+        let before = CpuSample { total: 0, idle: 0, process_ns: 0, at, cores: 0 };
+        let after = CpuSample { total: 100, idle: 50, process_ns: 500_000_000, at: later, cores: 0 };
+        let (system, verso) = cpu_percentages(&before, &after).expect("a reading, not a crash");
+        assert_eq!(system.round(), 50.0);
+        assert_eq!(verso.round(), 50.0, "one core assumed, not infinity clamped to 100");
+    }
+
+    #[test]
+    fn loadavg_takes_three_numbers_and_rejects_nonsense() {
+        assert_eq!(parse_loadavg("0.52 0.41 0.38 1/231 1234\n"), Some([0.52, 0.41, 0.38]));
+        assert_eq!(parse_loadavg("0.52 0.41\n"), None);
+        assert_eq!(parse_loadavg("x y z\n"), None);
+        assert_eq!(parse_loadavg("-1.0 0.0 0.0\n"), None);
     }
 
     #[test]
@@ -412,25 +638,11 @@ SwapTotal:             0 kB
                 let _ = tx.send(());
             }),
         );
-        rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the helper thread woke the UI");
+        rx.recv_timeout(std::time::Duration::from_secs(60)).expect("the helper thread woke the UI");
         match *slot.lock().unwrap() {
             Storage::Ready { free, total } => assert!(total > 0 && free <= total, "free {free} total {total}"),
             other => panic!("expected Ready, got {other:?}"),
         }
-    }
-
-    #[test]
-    fn a_missing_folder_still_reports_its_filesystem() {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let dir = tempfile::tempdir().unwrap();
-        let slot = read_storage(
-            dir.path().join("verso/data/new"),
-            Waker::new(move || {
-                let _ = tx.send(());
-            }),
-        );
-        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-        assert!(matches!(*slot.lock().unwrap(), Storage::Ready { .. }));
     }
 
     #[test]

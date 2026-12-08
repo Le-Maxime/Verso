@@ -21,7 +21,6 @@ use crate::ui::theme::{INK, INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, List, ListEvent, Segment, Segmented, Toggle, TopBar, list};
 
-use super::SettingsScreen;
 use super::layout::{self, PageLayout, Placed};
 use super::model::{Face, Kind, Opt, Page, Row, RowEvent, RowId, Section};
 
@@ -77,7 +76,7 @@ enum Widget {
 
 impl<P: Page> SettingsPage<P> {
     pub(super) fn new(t: &Theme, screen: Rect, store: Store, page: P) -> Self {
-        let mut top = TopBar::new(page.id().title(), true);
+        let mut top = TopBar::new(page.title(), true);
         top.show_battery = true;
         top.place(screen, t);
         Self {
@@ -227,7 +226,7 @@ fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme) -> Opti
 
 impl<P: Page> Screen for SettingsPage<P> {
     fn name(&self) -> &'static str {
-        self.page.id().title()
+        self.page.title()
     }
 
     fn on_return(&mut self, cx: &mut EventCx) {
@@ -237,7 +236,7 @@ impl<P: Page> Screen for SettingsPage<P> {
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {
-        state.settings.push(SettingsScreen::Page(self.page.id()));
+        state.settings.push(self.page.relayout());
     }
 
     /// The page comes back as it is (`relayout_state`), but an overlay,
@@ -250,10 +249,10 @@ impl<P: Page> Screen for SettingsPage<P> {
         let t = cx.theme;
         // A long title gives way to its short one where it doesn't fit
         // beside the battery.
-        let id = self.page.id();
         let room = self.top.rect().w - 2 * t.margin - t.target + t.mm(1.0) - t.mm(32.0);
-        let fits = cx.text.width(id.title(), t.title) <= room as f32;
-        self.top.title = if fits { id.title() } else { id.short_title() }.into();
+        let (title, short) = (self.page.title(), self.page.short_title());
+        let fits = cx.text.width(title, t.title) <= room as f32;
+        self.top.title = if fits { title } else { short }.into();
         self.top.draw(cx);
         self.settings_seen = self.store.settings_saves();
         let key = LaidKey { saves: self.settings_seen, font: cx.text.ui_font_changes(), dpi: t.dpi.to_bits() };
@@ -366,6 +365,18 @@ impl<P: Page> Screen for SettingsPage<P> {
         self.page.on_sleep();
     }
 
+    fn after_present(&mut self) {
+        self.page.after_present();
+    }
+
+    fn on_wake(&mut self, now: Instant) {
+        self.page.on_wake(now);
+    }
+
+    fn set_covered(&mut self, covered: bool) {
+        self.page.set_covered(covered);
+    }
+
     fn has_pending_work(&self) -> bool {
         self.page.has_pending_work()
     }
@@ -387,6 +398,7 @@ impl<P: Page> Screen for SettingsPage<P> {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use super::super::SettingsScreen;
     use super::*;
     use crate::ui::fit::text_h;
 
@@ -590,7 +602,7 @@ pub(super) mod tests {
         pub(in crate::screens::settings) fn fit_errors(&self, t: &Theme, screen: Rect) -> Vec<String> {
             let mut text = TextRenderer::new();
             let (sections, layout) = self.layout(t, &mut text);
-            let name = self.page.id().title();
+            let name = self.page.title();
             let mut errors = Vec::new();
             let mut fail = |what: String| errors.push(format!("{name} at {}x{}: {what}", screen.w, screen.h));
             let margins = screen.inset(t.margin);

@@ -303,6 +303,7 @@ fn tile_labels_fit_across_devices() {
             "Now",
             "To Kindle",
             "Problems",
+            "RAM & CPU",
         ] {
             let w = text.width(sub, sub_style);
             assert!(w <= inner, "{name} sub {sub:?} width {w} > inner {inner} (tile {min_tile_w}px)");

@@ -102,6 +102,7 @@ impl TopDrawer {
             Tile::Sleep => Some(DrawerEvent::Sleep),
             Tile::Exit => Some(DrawerEvent::Exit),
             Tile::Report => Some(DrawerEvent::Report),
+            Tile::SystemInfo => Some(DrawerEvent::SystemInfo),
             Tile::PageAnimation => {
                 let on = !self.page_animation?;
                 self.page_animation = Some(on);

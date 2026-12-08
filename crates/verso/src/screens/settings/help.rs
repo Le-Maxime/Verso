@@ -49,6 +49,11 @@ impl Page for HelpPage {
                     .note("A text file with the version, settings and recent log, for a bug report. Book names are left out.")
                     .enabled(!creating),
             ]),
+            Section::new(vec![
+                Row::link("about", PageId::About.title())
+                    .value(PageId::About.summary(&self.env.store))
+                    .opens(PageId::About),
+            ]),
         ]
     }
 
@@ -60,6 +65,7 @@ impl Page for HelpPage {
                 return Action::Push(Box::new(setup.with_open_book(self.env.open_book.clone())));
             }
             ("report", RowEvent::Tap) if self.report.is_none() => self.start_report(),
+            ("about", RowEvent::Tap) => return Action::Push(PageId::About.open(cx.theme, cx.screen, &self.env)),
             _ => {}
         }
         Action::None

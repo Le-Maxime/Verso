@@ -411,6 +411,9 @@ Reader Menu.
     Reading → Swap page buttons** on or off.
   - **Sync**, while progress sync isn't Off. It works like **Sync now** in
     **Settings → Reading → Progress sync**, and a message shows the result.
+  - **System**, which opens [System info](#about-this-kindle) over the screen
+    you are on: memory, storage and processor use, without the device
+    details. Back returns you to it.
 
 Choose and order the tiles in **Settings → Display → Interface → Top Drawer**. Tap a tile's
 number to turn it off, ▲ or ▼ to move it, or a tile under **More tiles** to add
@@ -962,6 +965,8 @@ everything into eight pages, each showing a summary of its current settings:
 & transfer**, **Updates & downloads** (marked with a dot when an update is
 available), **Help** and **Advanced**.
 
+Help has [About this Kindle](#about-this-kindle).
+
 **Search** (`🔍`, top right) finds a setting by its name or by a related word:
 *night* finds Dark mode. Tap a result to open its page with the row marked, and
 tap Back to return to the results.
@@ -1003,6 +1008,31 @@ Files tab, and adds a **Developer** page to Advanced with **Keep awake**. Keep
 awake stops idle sleep, the power button and the sleep cover from putting the
 Kindle to sleep, until the Kindle restarts or you turn Keep awake or developer
 mode off.
+
+### About this Kindle
+
+**Settings → Help → About this Kindle** shows what the Kindle is and what it
+is using now, so a problem report can carry real numbers.
+
+- **Device:** the model, the firmware version, the Verso version with its
+  build, and the uptime since the Kindle last restarted (on older Kindles
+  that is time awake, as their clock stops while asleep).
+- **Resources:** memory available of total, Verso's own memory, storage free
+  of total, how busy the processor is, how much of it Verso is using, and the
+  load average. Where the kernel is too old to report available memory (the
+  Paperwhite 2, Basic 1 and Voyage), Verso works the figure out itself and
+  marks it *(est.)*. Auto-refresh re-reads the memory, processor and load
+  figures; storage is read when the page opens and when you tap **Refresh**.
+- **Auto-refresh:** *Off* or *3s*. It starts Off every time the page opens,
+  and again if you turn the screen. Verso does not remember it, because
+  re-reading costs battery and a little screen wear, and the readings then
+  include the cost of taking them. **Refresh** re-reads once.
+
+The page shows no serial number, network details or account information, so
+it is safe to photograph for a [problem report](#problem-reports).
+
+The optional **System** tile in the [Top Drawer](#top-drawer) opens the same
+readings without the device details, over an open book.
 
 ### Sleep screen
 

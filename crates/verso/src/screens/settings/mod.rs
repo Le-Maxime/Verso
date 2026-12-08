@@ -1,7 +1,7 @@
 //! Settings: a list of eight categories (`list`), each a page of its own,
 //! with deeper pages under some (Text, Page layout, Page numbers, Tap zones, Highlights,
 //! Progress sync, Interface, Dark mode, Sleep screen, Top Drawer, Interface font, Keyboard layouts,
-//! Translate, Library folders, Home, Progress bars, Text files). A page is data (`model`): sections of rows built from
+//! Translate, Library folders, Home, Progress bars, Text files, About this Kindle). A page is data (`model`): sections of rows built from
 //! the stored settings, laid out (`layout`) and shown by
 //! `SettingsPage` (`screen`). Every page is an ordinary screen on the app
 //! stack, so Back and links from elsewhere work like the rest of the app,
@@ -11,7 +11,9 @@
 //!
 //! After the screen turns, the settings screens come back as they were:
 //! each notes itself in `RelayoutState::settings` and `rebuild` makes them
-//! again. Settings always opens on the list and never remembers a page.
+//! again. Settings opens on the list and never remembers a page, except
+//! that the Top Drawer's System tile opens About's focused view directly.
+mod about;
 mod advanced;
 mod dark_mode;
 mod display;
@@ -80,6 +82,7 @@ pub enum PageId {
     ProgressSync,
     SyncServer,
     ProgressSyncOptions,
+    About,
 }
 
 impl PageId {
@@ -96,7 +99,7 @@ impl PageId {
     ];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 28] = [
+    pub const ALL: [PageId; 29] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -125,10 +128,12 @@ impl PageId {
         Self::ProgressSync,
         Self::SyncServer,
         Self::ProgressSyncOptions,
+        Self::About,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::About => "About this Kindle",
             Self::Reading => "Reading",
             Self::Display => "Display",
             Self::Library => "Library",
@@ -166,6 +171,7 @@ impl PageId {
         match self {
             Self::Lookup => "Dictionaries",
             Self::Updates => "Updates",
+            Self::About => "About",
             other => other.title(),
         }
     }
@@ -190,6 +196,7 @@ impl PageId {
             Self::Translate => Icon::Globe,
             Self::TopDrawer | Self::Interface | Self::KeyboardLayouts => Icon::Menu,
             Self::Highlights => Icon::Highlighter,
+            Self::About => Icon::Info,
         }
     }
 
@@ -199,6 +206,7 @@ impl PageId {
             Self::SleepScreen | Self::Interface => Some(Self::Display),
             Self::DarkMode | Self::TopDrawer | Self::InterfaceFont | Self::KeyboardLayouts => Some(Self::Interface),
             Self::Translate => Some(Self::Lookup),
+            Self::About => Some(Self::Help),
             Self::LibraryFolders | Self::Home | Self::Covers | Self::ProgressBars | Self::TextFiles => {
                 Some(Self::Library)
             }
@@ -287,6 +295,10 @@ impl PageId {
             Self::ProgressSync => &["sync", "bookorbit", "koreader", "server", "kosync", "position"],
             Self::SyncServer => &["sync", "bookorbit", "koreader", "kosync", "address", "login", "password"],
             Self::ProgressSyncOptions => &["sync", "open", "wake", "interval", "wi-fi", "battery"],
+            Self::About => &[
+                "device", "system", "model", "memory", "ram", "storage", "cpu", "firmware", "uptime", "monitor",
+                "version",
+            ],
             Self::Reading | Self::Advanced => &[],
         }
     }
@@ -322,6 +334,7 @@ impl PageId {
             Self::ProgressSync => "progress-sync",
             Self::SyncServer => "sync-server",
             Self::ProgressSyncOptions => "sync-options",
+            Self::About => "about",
         }
     }
 
@@ -336,7 +349,8 @@ impl PageId {
             Self::Lookup => format!("Translate: {}", translate::translate_summary(&s)),
             Self::Wifi => wifi::summary(&s, store),
             Self::Updates => updates::summary(&s, store),
-            Self::Help => "Setup and problem reports".into(),
+            Self::Help => "Setup, problem reports and About".into(),
+            Self::About => "Model, memory, storage and CPU".into(),
             Self::Advanced => advanced::summary(&s),
             Self::DarkMode if !s.dark_mode => "Off".into(),
             Self::DarkMode => dark_mode::dark_summary(&s, store.has_eclipse_waveforms()).into(),
@@ -380,6 +394,7 @@ impl PageId {
         }
         let store = env.store.clone();
         match self {
+            Self::About => page!(about::AboutPage::new(env.clone()).opened()),
             Self::Reading => page!(reading::ReadingPage::new(env.clone())),
             Self::Display => page!(display::DisplayPage::new(env.clone())),
             Self::Library => page!(library::LibraryPage::new(env.clone())),
@@ -417,6 +432,7 @@ impl PageId {
     fn sections(self, t: &Theme, screen: Rect, env: &Env) -> Vec<Section> {
         let store = env.store.clone();
         match self {
+            Self::About => about::AboutPage::new(env.clone()).sections(),
             Self::Reading => reading::ReadingPage::new(env.clone()).sections(),
             Self::Display => display::DisplayPage::new(env.clone()).sections(),
             Self::Library => library::LibraryPage::new(env.clone()).sections(),
@@ -465,6 +481,10 @@ pub struct Env {
 pub enum SettingsScreen {
     List,
     Page(PageId),
+    /// About's focused mode, opened from the Top Drawer over a book. Its
+    /// own variant so turning the screen rebuilds the focused view rather
+    /// than the full About page.
+    SystemInfo,
     /// Search, with what was typed.
     Search(String),
 }
@@ -474,6 +494,13 @@ pub fn open_list(t: &Theme, screen: Rect, env: &Env) -> Box<dyn Screen> {
     Box::new(list::SettingsList::new(t, screen, env.clone()))
 }
 
+/// About's focused mode: the live figures and their controls, without the
+/// Device block, straight over whatever is open.
+pub fn open_system_info(t: &Theme, screen: Rect, env: &Env) -> Box<dyn Screen> {
+    let page = about::AboutPage::new(env.clone()).system_info().opened();
+    Box::new(screen::SettingsPage::new(t, screen, env.store.clone(), page))
+}
+
 /// The settings screens as they were before the screen turned.
 pub fn rebuild(stack: &[SettingsScreen], t: &Theme, screen: Rect, env: &Env) -> Vec<Box<dyn Screen>> {
     stack
@@ -481,6 +508,7 @@ pub fn rebuild(stack: &[SettingsScreen], t: &Theme, screen: Rect, env: &Env) -> 
         .map(|shown| match shown {
             SettingsScreen::List => open_list(t, screen, env),
             SettingsScreen::Page(id) => id.open(t, screen, env),
+            SettingsScreen::SystemInfo => open_system_info(t, screen, env),
             SettingsScreen::Search(query) => Box::new(search::SettingsSearch::new(t, screen, env.clone(), query)),
         })
         .collect()
@@ -494,6 +522,8 @@ pub fn simulator_stack(name: &str) -> Option<Vec<SettingsScreen>> {
     match name.strip_prefix("settings") {
         Some("") => {}
         Some("/search") => stack.push(SettingsScreen::Search(String::new())),
+        // The Top Drawer's focused view, which has no PageId of its own.
+        Some("/system-info") => stack.push(SettingsScreen::SystemInfo),
         Some(slug) => {
             let slug = slug.strip_prefix('/')?;
             let id = PageId::ALL.into_iter().find(|id| id.slug() == slug)?;
@@ -507,7 +537,7 @@ pub fn simulator_stack(name: &str) -> Option<Vec<SettingsScreen>> {
 /// The names `simulator_stack` knows, for its error.
 pub fn simulator_names() -> String {
     let pages: Vec<_> = PageId::ALL.iter().map(|id| id.slug()).collect();
-    format!("settings, settings/{{{},search}}", pages.join(","))
+    format!("settings, settings/{{{},search,system-info}}", pages.join(","))
 }
 
 /// Saves a change to the settings. A failure is logged and shown in a

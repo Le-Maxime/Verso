@@ -30,7 +30,7 @@ pub fn shown_tiles(saved: &[Tile], support: TileSupport) -> Vec<Tile> {
 
 impl Tile {
     /// Every tile, in the order the Top Drawer editor lists those not shown.
-    pub const ALL: [Tile; 14] = [
+    pub const ALL: [Tile; 15] = [
         Tile::Wifi,
         Tile::Bluetooth,
         Tile::Ssh,
@@ -44,6 +44,7 @@ impl Tile {
         Tile::Sleep,
         Tile::Exit,
         Tile::Report,
+        Tile::SystemInfo,
         Tile::Settings,
     ];
 
@@ -64,6 +65,7 @@ impl Tile {
             Tile::PageAnimation => "Page turn animation",
             Tile::SwapPageButtons => "Swap page buttons",
             Tile::Sync => "Progress sync",
+            Tile::SystemInfo => "System info",
         }
     }
 
@@ -84,6 +86,7 @@ impl Tile {
             Tile::PageAnimation => Icon::BookOpen,
             Tile::SwapPageButtons => Icon::Sort,
             Tile::Sync => Icon::Sync,
+            Tile::SystemInfo => Icon::Info,
         }
     }
 }

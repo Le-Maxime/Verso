@@ -80,6 +80,7 @@ pub enum Tile {
     PageAnimation,
     SwapPageButtons,
     Sync,
+    SystemInfo,
 }
 
 /// The tiles only some Kindles can show: Bluetooth once a reading finds
@@ -148,6 +149,8 @@ pub enum DrawerEvent {
     Exit,
     /// Save a problem report.
     Report,
+    /// Open About's focused System info view over whatever is showing.
+    SystemInfo,
 }
 
 /// Where everything in the drawer goes, from the screen size alone.

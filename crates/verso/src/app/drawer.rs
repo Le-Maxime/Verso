@@ -310,6 +310,17 @@ impl App {
                 self.close_drawer();
                 self.open_settings(None);
             }
+            DrawerEvent::SystemInfo => {
+                self.close_drawer();
+                let Some(services) = &self.services else { return };
+                let (store, waker) = (services.store.clone(), services.waker.clone());
+                let net = self.net.get_or_insert_with(|| services.drawer_worker()).clone();
+                let open_book = self.relayout_state().open_book;
+                let env = crate::screens::settings::Env { store, waker, net, open_book };
+                // Straight over the open book, so the figures reflect it.
+                self.cover_top();
+                self.stack.push(crate::screens::settings::open_system_info(&self.theme, bounds, &env));
+            }
             DrawerEvent::Transfer => {
                 self.close_drawer();
                 let Some(services) = &self.services else { return };
@@ -863,8 +874,17 @@ pub(super) mod tests {
         let mut app = App::new(&info, Theme::for_dpi(150), Box::new(lower));
         let dir = tempfile::tempdir().unwrap();
         let ops = Arc::new(top_drawer::tests::FakeNet::new(false, false));
+        let store = Store::at(dir.path().to_path_buf());
+        // The drawer reads its tiles as it opens, so the opt-in System tile
+        // has to be chosen before the swipe below.
+        store
+            .save_settings(&crate::store::Settings {
+                drawer_tiles: vec![top_drawer::Tile::SystemInfo, top_drawer::Tile::Settings],
+                ..store.settings()
+            })
+            .unwrap();
         app.set_services(Services {
-            store: Store::at(dir.path().to_path_buf()),
+            store: store.clone(),
             waker: Waker::new(|| {}),
             net: ops.clone(),
             wifi: ops.keeper(),
@@ -881,6 +901,26 @@ pub(super) mod tests {
         // Frames drawn under the drawer say so.
         app.after_present();
         assert_eq!(under.get(), Some(true));
+        // The System tile goes straight over the screen below rather than
+        // replacing it: the drawer closes, the screen underneath hears it is
+        // covered, and what opens is the focused view, not the full About
+        // page (whose rows `about.rs` pins).
+        under.set(None);
+        let p = tile(&app, top_drawer::Tile::SystemInfo);
+        tap(&mut app, p);
+        assert!(app.drawer.is_none(), "the System tile closes the drawer");
+        assert_eq!((app.stack.len(), under.get()), (2, Some(true)), "over the covered screen");
+        assert_eq!(app.stack.last().unwrap().name(), "System info");
+        assert_eq!(app.relayout_state().settings, [crate::screens::settings::SettingsScreen::SystemInfo]);
+        // And Back from it returns to that screen, with nothing in between.
+        let back = {
+            let t = &app.theme;
+            Point::new(t.margin + t.target / 2 - t.mm(2.0), t.top_bar / 2)
+        };
+        tap(&mut app, back);
+        assert_eq!((app.stack.len(), returns.get()), (1, 2));
+        app.after_present();
+        assert_eq!(under.get(), Some(false), "which is showing again");
     }
 
     #[test]

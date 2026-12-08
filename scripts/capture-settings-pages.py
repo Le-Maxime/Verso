@@ -11,7 +11,8 @@ options. Search (`--screen settings/search`): typing on pw6 with
 one keyboard layout (no Globe key) and with two, the keyboard down, a result
 opened with its row marked, and typing on a 6" Basic in landscape.
 
-Run `cargo build` first. Output and disposable state stay under
+About this Kindle with fixed readings, in portrait and in two columns on a
+6" Basic in landscape, and the Top Drawer's focused System info view. Run `cargo build` first. Output and disposable state stay under
 screenshots/settings-pages.
 """
 import sim
@@ -19,7 +20,15 @@ import sim
 OUT = sim.out_dir('settings-pages', clean=True)
 
 PAGES = ['reading', 'display', 'library', 'dictionaries', 'wifi', 'updates', 'help', 'advanced',
-         'dark-mode', 'sleep-screen', 'translate', 'library-folders', 'home', 'top-drawer', 'keyboard-layouts', 'progress-sync', 'interface']
+         'dark-mode', 'sleep-screen', 'translate', 'library-folders', 'home', 'top-drawer', 'keyboard-layouts', 'progress-sync', 'interface', 'about']
+# About's readings, fixed so captures match on any machine: a 256 MB Kindle
+# on a kernel with no MemAvailable (hence the `(est.)` suffix), the longest
+# firmware shape a Kindle reports, and a 3.2 GB card. The value goes in
+# already cleaned, so no capture exercises parse_firmware itself.
+ABOUT = {'VERSO_SIM_SYSINFO': 'mem_total=254828;mem_available=68920;mem_estimated=1;rss=22052;'
+                              'uptime=147657;firmware=5.12.2.2 (379151 038);'
+                              'storage_free=1932735283;storage_total=3435973836;'
+                              'cpu_system=8;cpu_verso=3;load=0.24 1.04 0.92'}
 # A new install's tiles; files without the key keep the old eight.
 NEW_DRAWER = {'drawer_tiles': ['wifi', 'bluetooth', 'dark_mode', 'orientation', 'refresh', 'transfer', 'settings']}
 # The Top Drawer editor at the limit: 8 shown with Bluetooth.
@@ -45,19 +54,22 @@ def result_center(device, index):
     return w // 2, sim.mm(13.0, dpi) + sim.mm(2.0, dpi) + index * sim.mm(15.0, dpi) + sim.mm(15.0, dpi) // 2
 
 
-def capture(name, page=None, device='pw6', orientation='portrait', settings=None, steps=()):
+def capture(name, page=None, device='pw6', orientation='portrait', settings=None, steps=(), env=None):
     """`page` (None: the list) with `settings`, then `steps`."""
     folders = FOLDERS if page == 'library-folders' else TWO_FOLDERS
     data = sim.state(OUT / 'state' / name, folders,
                      {'orientation': orientation, 'developer': True, **(settings or {})})
     screen = 'settings' if page is None else f'settings/{page}'
-    sim.run(OUT / f'{name}.png', steps, data, device=device, screen=screen, quiet=False)
+    sim.run(OUT / f'{name}.png', steps, data, device=device, screen=screen, quiet=False, env=env)
 
 
 if __name__ == '__main__':
     capture('list')
     for page in PAGES:
-        capture(page, page, settings=NEW_DRAWER if page == 'top-drawer' else None)
+        capture(page, page, settings=NEW_DRAWER if page == 'top-drawer' else None,
+                env=ABOUT if page == 'about' else None)
+    capture('about-basic-167-landscape', 'about', 'basic-167', 'landscape', env=ABOUT)
+    capture('about-system-info', 'system-info', env=ABOUT)
     capture('list-basic-167-landscape', None, 'basic-167', 'landscape')
     capture('reading-basic-167-landscape', 'reading', 'basic-167', 'landscape')
     capture('dark-mode-landscape', 'dark-mode', orientation='landscape')

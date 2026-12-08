@@ -395,9 +395,6 @@ pub fn free_space(path: &Path) -> io::Result<u64> {
 /// which is less than the unused total because of the reserved blocks.
 /// Walks up to the nearest existing ancestor, so a folder Verso has not
 /// created yet still reports its filesystem rather than failing.
-// Phase 2's About page is the shipping consumer; until then only tests
-// call this. Remove with that commit.
-#[allow(dead_code)]
 pub fn storage_space(path: &Path) -> io::Result<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
     let mut probe = path;

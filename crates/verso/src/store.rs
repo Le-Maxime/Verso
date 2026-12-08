@@ -298,8 +298,6 @@ impl Store {
     }
     /// The model as a value field, or `None` when the backend didn't say
     /// (see `platform::sysinfo::display_model_name`).
-    // Read by Phase 2's About page; remove the allow with that commit.
-    #[allow(dead_code)]
     pub fn model_name(&self) -> Option<String> {
         crate::platform::sysinfo::display_model_name(&self.model_name)
     }

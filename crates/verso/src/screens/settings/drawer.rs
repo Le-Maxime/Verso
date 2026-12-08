@@ -48,6 +48,7 @@ fn note(tile: Tile) -> String {
         Tile::PageAnimation => "Switch the animation on or off",
         Tile::SwapPageButtons => "Each button turns the other way",
         Tile::Sync => "Sync your reading position now",
+        Tile::SystemInfo => "Memory, storage and CPU",
     };
     note.into()
 }
@@ -512,7 +513,11 @@ mod tests {
         let toast = tap(&mut s, r);
         assert_eq!(toast.as_deref(), Some(FULL));
         assert_eq!((s.tiles.saved.clone(), summary(&store)), (before, "8 tiles".into()));
-        // Reset.
+        // Reset, on the last page: the list no longer fits one.
+        let pages = s.pages.len();
+        s.pager.set(pages - 1, pages);
+        s.place(&t);
+        draw(&mut s, &t, PW);
         assert!(s.reset_here && s.reset.enabled);
         let r = s.reset.rect();
         tap(&mut s, r);
@@ -552,8 +557,9 @@ mod tests {
     }
 
     /// Every line is on one page, inside the content and above the pager
-    /// where there is one; a Paperwhite upright needs one page even with
-    /// Bluetooth and 8 shown.
+    /// where there is one. A Paperwhite upright needs two pages with
+    /// Bluetooth and 8 shown: adding the System tile put the list one line
+    /// past what a single page holds.
     #[test]
     fn the_page_fits_or_pages_on_every_screen() {
         let dir = tempfile::tempdir().unwrap();
@@ -566,7 +572,7 @@ mod tests {
             let pages = s.pages.clone();
             assert_eq!(pages.iter().map(|p| p.len()).sum::<usize>(), s.lines.len(), "{w}x{h}");
             if (w, h) == (1272, 1696) {
-                assert_eq!(pages.len(), 1);
+                assert_eq!(pages.len(), 2);
             }
             let bottom = if pages.len() > 1 { s.pager.rect().y } else { s.content.bottom() };
             for page in 0..pages.len() {

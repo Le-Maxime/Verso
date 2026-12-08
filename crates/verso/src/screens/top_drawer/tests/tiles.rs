@@ -181,7 +181,7 @@ fn orientation_tile_opens_the_rotation_panel_whose_arrows_turn_the_screen() {
 
 #[test]
 fn tiles_ask_for_their_actions_and_pending_tiles_ignore_taps() {
-    let (_, mut d) = drawer(net(Some(false), false));
+    let (t, mut d) = drawer(net(Some(false), false));
     assert_eq!(tap_tile(&mut d, Tile::Wifi), Some(DrawerEvent::Wifi(true)));
     assert_eq!(tap_tile(&mut d, Tile::Ssh), Some(DrawerEvent::Ssh(true)));
     assert_eq!(tap_tile(&mut d, Tile::DarkMode), Some(DrawerEvent::DarkMode(true)));
@@ -210,6 +210,10 @@ fn tiles_ask_for_their_actions_and_pending_tiles_ignore_taps() {
     d.on_gesture(&Gesture::Down(p));
     d.on_gesture(&Gesture::Move(Point::new(p.x + 200, p.y)));
     assert_eq!(d.on_gesture(&Gesture::Cancel(Point::new(p.x + 200, p.y))), None);
+    // System is opt-in, so it is tapped only once it has been chosen.
+    d.chosen = vec![Tile::SystemInfo, Tile::Settings];
+    d.place(&t);
+    assert_eq!(tap_tile(&mut d, Tile::SystemInfo), Some(DrawerEvent::SystemInfo));
 }
 
 #[test]
