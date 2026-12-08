@@ -105,9 +105,15 @@ pub(super) fn rtl_checks(engine: &CreEngine, layout: &Layout, cache_dir: &std::p
     };
 
     // Book: inherited dir="rtl" right-aligned paragraph is ragged on the left;
-    // justified RTL paragraph reaches the left margin; LTR right-aligned epigraph is ragged on the left.
+    // justified RTL paragraph reaches the left margin; LTR right-aligned epigraph is ragged on the left;
+    // a one-line left-aligned RTL signature sits on the left (its end side).
     let rtl_right_book = line_min_x(&mut full_doc, "بدايةيمين");
     let rtl_just_book = line_min_x(&mut full_doc, "بدايةضبط");
+    let rtl_left_book = line_min_x(&mut full_doc, "توقيعيسار");
+    assert!(
+        (rtl_left_book - rtl_just_book).abs() <= 4,
+        "Book: RTL left-aligned signature ({rtl_left_book}) should reach the left margin ({rtl_just_book})"
+    );
     let epi_book = line_min_x(&mut full_doc, "EpigraphStart");
     assert!(
         rtl_right_book > rtl_just_book + 20,
@@ -116,7 +122,7 @@ pub(super) fn rtl_checks(engine: &CreEngine, layout: &Layout, cache_dir: &std::p
     assert!(epi_book > rtl_just_book + 20, "Book: LTR epigraph ({epi_book}) should be right-aligned");
 
     // Justify: DOC_FLAG_VERSO_ALIGN_JUSTIFY justifies inherited <html dir="rtl"> right-aligned
-    // paragraphs without affecting LTR right-aligned epigraphs.
+    // paragraphs without moving end-aligned ones: LTR right-aligned epigraphs, RTL left-aligned signatures.
     full_doc
         .set_typography(&Typography { alignment: Alignment::Justify, ..base.clone() }, 300, &PageLayout::default())
         .unwrap();
@@ -129,6 +135,11 @@ pub(super) fn rtl_checks(engine: &CreEngine, layout: &Layout, cache_dir: &std::p
     assert!(
         (epi_just - epi_book).abs() <= 4,
         "Justify: LTR epigraph must stay right-aligned ({epi_just} vs {epi_book})"
+    );
+    let rtl_left_just = line_min_x(&mut full_doc, "توقيعيسار");
+    assert!(
+        (rtl_left_just - rtl_left_book).abs() <= 4,
+        "Justify: RTL left-aligned signature must stay on the left ({rtl_left_just} vs {rtl_left_book})"
     );
 
     // Left: DOC_FLAG_VERSO_ALIGN_LEFT maps justify to start (right-aligned in RTL).

@@ -1176,7 +1176,8 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
         "                    if ( !res )\n                    {\n                        fprintf( stderr, \"cannot fill fragment %d .. %d\\n\", fillStart, fillEnd );\n                        delete[] flags;\n                        return LVERR_FAIL;\n                    }",
     ),
     // Verso's Alignment setting (0 = book, 1 = left, 2 = justify) overrides
-    // body text alignment without clobbering center/right headers or images
+    // body text alignment (justify in renderBlockElementEnhanced, below)
+    // without clobbering center/right headers or images
     // wrapped in <p>. Stored in _docFlags so crengine's render context and
     // .cr3 cache automatically track it.
     (
@@ -1202,7 +1203,7 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
     (
         "crengine/src/lvrend.cpp",
         "    UPDATE_STYLE_FIELD( text_align, css_ta_inherit );\n    UPDATE_STYLE_FIELD( text_align_last, css_ta_inherit );",
-        "    UPDATE_STYLE_FIELD( text_align, css_ta_inherit );\n    UPDATE_STYLE_FIELD( text_align_last, css_ta_inherit );\n    if ( doc->getDocFlag(DOC_FLAG_VERSO_ALIGN_LEFT) ) {\n        if ( pstyle->text_align == css_ta_justify )\n            pstyle->text_align = css_ta_start;\n        if ( pstyle->text_align_last == css_ta_justify )\n            pstyle->text_align_last = css_ta_auto;\n    } else if ( doc->getDocFlag(DOC_FLAG_VERSO_ALIGN_JUSTIFY) ) {\n        if ( (nodeElementId == el_p || nodeElementId == el_li)\n             && pstyle->white_space != css_ws_pre && pstyle->white_space != css_ws_pre_wrap\n             && (pstyle->text_align == css_ta_start || pstyle->text_align == css_ta_left\n                 || pstyle->text_align == css_ta_html_align_left) )\n            pstyle->text_align = css_ta_justify;\n    }",
+        "    UPDATE_STYLE_FIELD( text_align, css_ta_inherit );\n    UPDATE_STYLE_FIELD( text_align_last, css_ta_inherit );\n    if ( doc->getDocFlag(DOC_FLAG_VERSO_ALIGN_LEFT) ) {\n        if ( pstyle->text_align == css_ta_justify )\n            pstyle->text_align = css_ta_start;\n        if ( pstyle->text_align_last == css_ta_justify )\n            pstyle->text_align_last = css_ta_auto;\n    }",
     ),
     // Dark mode: preserve hue and flip luma (255 - Y) for non-grayscale
     // colors so dark publisher blacks (#231f20) flip to light and colors keep
@@ -1252,16 +1253,20 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
     ),
     // Bump formatting version so pre-FriBidi .cr3 caches invalidate cleanly.
     ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x0037"),
-    // Extend DOC_FLAG_VERSO_ALIGN_JUSTIFY to RTL right-aligned paragraphs where
-    // resolved is_rtl is known, leaving LTR right-aligned epigraphs untouched.
+    // DOC_FLAG_VERSO_ALIGN_JUSTIFY justifies start-side paragraphs. It lives here,
+    // where the paragraph's direction is resolved, because left and right are the
+    // start side only in LTR and RTL respectively: end-aligned signatures and
+    // epigraphs stay put in either direction.
     (
         "crengine/src/lvrend.cpp",
         "    bool is_rtl = direction == REND_DIRECTION_RTL; // shortcut for followup tests\n\n    // See if lang= attribute",
         r#"    bool is_rtl = direction == REND_DIRECTION_RTL; // shortcut for followup tests
-    if ( is_rtl && enode->getDocument()->getDocFlag(DOC_FLAG_VERSO_ALIGN_JUSTIFY)
+    if ( enode->getDocument()->getDocFlag(DOC_FLAG_VERSO_ALIGN_JUSTIFY)
          && (nodeElementId == el_p || nodeElementId == el_li)
          && style->white_space != css_ws_pre && style->white_space != css_ws_pre_wrap
-         && (style->text_align == css_ta_right || style->text_align == css_ta_html_align_right) ) {
+         && ( style->text_align == css_ta_start
+              || (!is_rtl && (style->text_align == css_ta_left || style->text_align == css_ta_html_align_left))
+              || (is_rtl && (style->text_align == css_ta_right || style->text_align == css_ta_html_align_right)) ) ) {
         css_style_ref_t newstyle(new css_style_rec_t);
         copystyle(style, newstyle);
         newstyle->text_align = css_ta_justify;

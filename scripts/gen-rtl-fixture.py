@@ -14,6 +14,7 @@ ch1_body = """\
 <p lang="fa">من می\u200cخواهم کتاب بخوانم.</p>
 <p class="right">بدايةيمين كلمة أولى ثانية ثالثة مستحيلانتجتمعفيسطرواحدأبدا تكملة السطر الثاني.</p>
 <p class="just">بدايةضبط كلمة أولى ثانية ثالثة مستحيلانتجتمعفيسطرواحدأبدا تكملة السطر الثاني.</p>
+<p class="left">توقيعيسار المؤلف</p>
 <p dir="ltr" class="right">EpigraphStart alpha beta 123456789012345678901234567890 words follow on the next line.</p>
 """
 
@@ -24,6 +25,7 @@ ch1 = f"""<?xml version="1.0" encoding="utf-8"?>
 <style>
 .right {{ text-align: right; text-indent: 0; }}
 .just {{ text-align: justify; text-indent: 0; }}
+.left {{ text-align: left; text-indent: 0; }}
 </style>
 </head>
 <body>
