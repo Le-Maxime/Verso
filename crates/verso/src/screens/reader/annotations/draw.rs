@@ -66,10 +66,11 @@ impl View {
                     if self.detail_pages.is_empty() {
                         let page =
                             state.pages().get(index).copied().flatten().map(|p| format_page_status(p, numbering));
-                        let place: Vec<&str> = [Some(a.chapter.trim()), page.as_deref()]
+                        let place: Vec<String> = [Some(a.chapter.trim()), page.as_deref()]
                             .into_iter()
                             .flatten()
                             .filter(|s| !s.is_empty())
+                            .map(|s| crate::gfx::isolate_bidi(s).into_owned())
                             .collect();
                         let mut header = place.join(" · ");
                         if !header.is_empty() {
@@ -80,7 +81,9 @@ impl View {
                             crate::annotations::created_local(&a.created),
                             match a.kind {
                                 Kind::Highlight => a.quotation.clone(),
-                                Kind::Bookmark => format!("Bookmark · {}", bookmark_label(&a.quotation)),
+                                Kind::Bookmark => {
+                                    format!("Bookmark · {}", crate::gfx::isolate_bidi(&bookmark_label(&a.quotation)))
+                                }
                             },
                             a.note.as_ref().map(|_| "\n\nNote\n").unwrap_or(""),
                             a.note.as_deref().unwrap_or("")

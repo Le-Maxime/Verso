@@ -532,7 +532,7 @@ fn progress_label(
         return String::new();
     }
     match (numbering.position_label(page, pages), percent) {
-        (Some(pos), Some(percent)) => format!("{pos} · {percent}%"),
+        (Some(pos), Some(percent)) => format!("{} · {percent}%", crate::gfx::isolate_bidi(&pos)),
         (Some(pos), None) => pos,
         (None, Some(percent)) => format!("{percent}%"),
         (None, None) => String::new(),

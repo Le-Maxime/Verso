@@ -288,25 +288,8 @@ impl SelectionState {
     }
 }
 
-fn is_rtl_char(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x0590..=0x05FF   // Hebrew
-        | 0x0600..=0x06FF // Arabic
-        | 0x0700..=0x074F // Syriac
-        | 0x0750..=0x077F // Arabic Supplement
-        | 0x0780..=0x07BF // Thaana
-        | 0x07C0..=0x07FF // NKo
-        | 0x0870..=0x089F // Arabic Extended-B
-        | 0x08A0..=0x08FF // Arabic Extended-A
-        | 0xFB1D..=0xFB4F // Hebrew Presentation Forms
-        | 0xFB50..=0xFDFF // Arabic Presentation Forms-A
-        | 0xFE70..=0xFEFF // Arabic Presentation Forms-B
-    )
-}
-
 fn char_dir(c: char) -> Option<bool> {
-    if is_rtl_char(c) || c == '\u{200F}' {
+    if crate::gfx::is_rtl_char(c) || c == '\u{200F}' {
         Some(true)
     } else if c.is_alphabetic() || c == '\u{200E}' {
         Some(false)

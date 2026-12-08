@@ -13,6 +13,7 @@
 //! capitals match Inter's and widgets keep their geometry. Changing the font
 //! clears the layout, sample and glyph caches.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -994,6 +995,31 @@ fn shown_start_at(text: &str, start: usize, row: usize) -> usize {
     }
 }
 
+/// Whether `c` is a strong right-to-left script character.
+pub fn is_rtl_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x0590..=0x05FF   // Hebrew
+        | 0x0600..=0x06FF // Arabic
+        | 0x0700..=0x074F // Syriac
+        | 0x0750..=0x077F // Arabic Supplement
+        | 0x0780..=0x07BF // Thaana
+        | 0x07C0..=0x07FF // NKo
+        | 0x0870..=0x089F // Arabic Extended-B
+        | 0x08A0..=0x08FF // Arabic Extended-A
+        | 0xFB1D..=0xFB4F // Hebrew Presentation Forms
+        | 0xFB50..=0xFDFF // Arabic Presentation Forms-A
+        | 0xFE70..=0xFEFF // Arabic Presentation Forms-B
+    )
+}
+
+/// Wraps `text` in Unicode First Strong Isolate (`FSI` / `PDI`) when it
+/// contains strong RTL characters, so joined LTR metadata stays in logical
+/// order. Pure-LTR strings are returned borrowed and byte-identical.
+pub fn isolate_bidi(text: &str) -> Cow<'_, str> {
+    if text.chars().any(is_rtl_char) { Cow::Owned(format!("\u{2068}{text}\u{2069}")) } else { Cow::Borrowed(text) }
+}
+
 /// Where row `row` of `starts` (from `line_starts`) shows its first
 /// character: a wrapped (not hard-broken) row doesn't show the spaces it
 /// broke at.
@@ -1477,5 +1503,32 @@ mod tests {
         let last = run.glyphs.last().unwrap();
         assert_eq!(last.start, last.end, "ellipsis should sit at the visual left (end of RTL glyphs)");
         assert!(first.x > last.x, "logical start ({}) should sit right of ellipsis ({})", first.x, last.x);
+    }
+
+    #[test]
+    fn isolate_bidi_wraps_only_rtl_segments() {
+        assert!(matches!(isolate_bidi("Mistborn · Book 3"), Cow::Borrowed("Mistborn · Book 3")));
+        assert!(matches!(isolate_bidi("1234 — 56%"), Cow::Borrowed("1234 — 56%")));
+        assert_eq!(isolate_bidi("نجيب محفوظ"), "\u{2068}نجيب محفوظ\u{2069}");
+        assert_eq!(isolate_bidi("ספר שלום"), "\u{2068}ספר שלום\u{2069}");
+        assert_eq!(isolate_bidi("كتاب Alpha"), "\u{2068}كتاب Alpha\u{2069}");
+
+        let mut t = TextRenderer::new();
+        let joined = format!("{} · {} · Book 1", isolate_bidi("نجيب محفوظ"), isolate_bidi("الثلاثية"));
+        let buffer = t.shape(&joined, STYLE, None, 1, HAlign::Left);
+        let run = buffer.layout_runs().next().unwrap();
+        assert!(!run.rtl, "isolated RTL segments should keep outer LTR paragraph direction");
+        let first_sep = joined.find(" · ").unwrap();
+        let second_sep = joined.rfind(" · ").unwrap();
+        let first_x = run.glyphs.iter().filter(|g| g.end <= first_sep).map(|g| g.x).fold(f32::NEG_INFINITY, f32::max);
+        let second_x = run
+            .glyphs
+            .iter()
+            .filter(|g| g.start > first_sep && g.end <= second_sep)
+            .map(|g| g.x)
+            .fold(f32::INFINITY, f32::min);
+        let third_x = run.glyphs.iter().filter(|g| g.start > second_sep).map(|g| g.x).fold(f32::INFINITY, f32::min);
+        assert!(first_x < second_x, "first segment ({first_x}) should sit left of second ({second_x})");
+        assert!(second_x < third_x, "second segment ({second_x}) should sit left of Book 1 ({third_x})");
     }
 }

@@ -393,7 +393,7 @@ fn return_label(origin: &Origin, generation: u64, numbering: PageNumbering<'_>) 
 
 fn result_context(chapter: &str, page: usize, stale: bool, numbering: PageNumbering<'_>) -> String {
     if !stale && let Some(label) = numbering.point_label(page) {
-        format!("{chapter} · page {label}")
+        format!("{} · page {label}", crate::gfx::isolate_bidi(chapter))
     } else {
         chapter.to_owned()
     }
@@ -519,25 +519,9 @@ enum TokenDir {
     Neutral,
 }
 
-fn is_rtl_char(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x0590..=0x05FF   // Hebrew
-        | 0x0600..=0x06FF // Arabic
-        | 0x0700..=0x074F // Syriac
-        | 0x0750..=0x077F // Arabic Supplement
-        | 0x0780..=0x07BF // Thaana
-        | 0x07C0..=0x07FF // NKo
-        | 0x08A0..=0x08FF // Arabic Extended-A
-        | 0xFB1D..=0xFB4F // Hebrew Presentation Forms
-        | 0xFB50..=0xFDFF // Arabic Presentation Forms-A
-        | 0xFE70..=0xFEFF // Arabic Presentation Forms-B
-    )
-}
-
 fn token_dir(text: &str) -> TokenDir {
     for c in text.chars() {
-        if is_rtl_char(c) {
+        if crate::gfx::is_rtl_char(c) {
             return TokenDir::Rtl;
         }
         if c.is_alphabetic() {
@@ -1246,6 +1230,8 @@ mod tests {
         let book = PageNumbering { map: &map, mode: PageNumbers::Book };
         assert_eq!(result_context("Chapter 1", 3, false, screen), "Chapter 1 · page 4");
         assert_eq!(result_context("Chapter 1", 3, false, book), "Chapter 1 · page 12");
+        assert_eq!(result_context("الفصل الأول", 3, false, screen), "\u{2068}الفصل الأول\u{2069} · page 4");
+        assert_eq!(result_context("الفصل الأول", 3, true, book), "الفصل الأول");
         assert_eq!(result_context("Cover", 0, false, book), "Cover");
         assert_eq!(result_context("Chapter 1", 3, true, book), "Chapter 1");
         let origin = Origin { position: Position("p".into()), page: 3, generation: 2 };

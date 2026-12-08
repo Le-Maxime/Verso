@@ -250,9 +250,13 @@ impl View {
                         // Keep a long chapter title from hiding the note.
                         chapter = format!("{}…", chapter.chars().take(24).collect::<String>().trim_end());
                     }
-                    let mut sub: Vec<String> = [chapter, status].into_iter().filter(|s| !s.is_empty()).collect();
+                    let mut sub: Vec<String> = [chapter, status]
+                        .into_iter()
+                        .filter(|s| !s.is_empty())
+                        .map(|s| crate::gfx::isolate_bidi(&s).into_owned())
+                        .collect();
                     if let Some(note) = a.note.as_deref() {
-                        sub.push(format!("Note: {}", one_line(note)));
+                        sub.push(format!("Note: {}", crate::gfx::isolate_bidi(&one_line(note))));
                     }
                     let (icon, label) = match a.kind {
                         Kind::Highlight => (style_icon(a.style), one_line(&a.quotation)),
