@@ -4,9 +4,7 @@
 use crate::document::PageNumbering;
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextRenderer, TextStyle, Weight};
-use crate::page_layout::PageNumbers;
 use crate::platform::RefreshMode;
-use crate::reader::hidden::Hidden;
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
@@ -64,8 +62,6 @@ pub struct MenuBook<'a> {
     /// The raw page the slider stands for (it runs over main pages).
     pub page: usize,
     pub pages: usize,
-    /// Hidden pages, for main page numbers.
-    pub hidden: &'a Hidden,
     pub percent: Option<u32>,
     pub pages_ready: bool,
     pub pages_stale: bool,
@@ -291,8 +287,7 @@ impl ReaderMenu {
         cx.canvas.fill_rounded_rect(h, h.h as f32 / 2.0, LINE);
         cx.fill(self.panel, PAPER);
         cx.hline(self.panel.y, 0, self.panel.right(), t.border, INK);
-        let progress =
-            progress_label(book.numbering, book.hidden, book.page, book.pages, book.percent, book.pages_stale);
+        let progress = progress_label(book.numbering, book.page, book.pages, book.percent, book.pages_stale);
         let reserve = if progress.is_empty() { 0 } else { cx.text.width(&progress, t.small).ceil() as i32 + t.mm(2.0) };
         cx.line(book.chapter, t.body, Rect { w: (self.info.w - reserve).max(0), ..self.info }, HAlign::Left);
         cx.line(&progress, t.small.gray(INK2), self.info, HAlign::Right);
@@ -526,11 +521,9 @@ fn draw_icon_label(
 
 /// `"{pos} · {percent}%"` for the zero-based `page`, just `"{pos}"` while
 /// its percentage isn't known, just `"{percent}%"` when no page label
-/// applies, or empty while pages are stale. Screen pages count main pages
-/// only (`hidden`).
+/// applies, or empty while pages are stale.
 fn progress_label(
     numbering: PageNumbering<'_>,
-    hidden: &Hidden,
     page: usize,
     pages: usize,
     percent: Option<u32>,
@@ -539,12 +532,7 @@ fn progress_label(
     if pages_stale {
         return String::new();
     }
-    let screen = numbering.mode == PageNumbers::Screen || numbering.map.is_empty();
-    let position = match numbering.position_label(page, pages) {
-        Some(_) if screen => Some(hidden.label(page, pages)),
-        label => label,
-    };
-    match (position, percent) {
+    match (numbering.position_label(page, pages), percent) {
         (Some(pos), Some(percent)) => format!("{} · {percent}%", crate::gfx::isolate_bidi(&pos)),
         (Some(pos), None) => pos,
         (None, Some(percent)) => format!("{percent}%"),
@@ -739,17 +727,15 @@ mod tests {
     #[test]
     fn progress_label_shows_page_count_and_the_book_percent_once_known() {
         use crate::document::{PageMap, PageMapEntry};
+        use crate::page_layout::PageNumbers;
         let empty = PageMap::default();
-        let screen = PageNumbering { map: &empty, mode: PageNumbers::Screen };
-        assert_eq!(progress_label(screen, &Hidden::NONE, 111, 438, Some(26), false), "112 / 438 · 26%");
-        assert_eq!(progress_label(screen, &Hidden::NONE, 0, 438, Some(0), false), "1 / 438 · 0%");
-        assert_eq!(progress_label(screen, &Hidden::NONE, 437, 438, Some(100), false), "438 / 438 · 100%");
-        assert_eq!(progress_label(screen, &Hidden::NONE, 0, 0, Some(100), false), "100%");
-        assert_eq!(progress_label(screen, &Hidden::NONE, 111, 438, None, false), "112 / 438");
-        // Hidden pages: main numbers, and a hidden page's place in its run.
-        let hidden = Hidden::default().with_pages(438, std::iter::once(100..110));
-        assert_eq!(progress_label(screen, &hidden, 111, 438, Some(26), false), "102 / 428 · 26%");
-        assert_eq!(progress_label(screen, &hidden, 105, 438, Some(23), false), "[6 / 10] · 23%");
+        let screen =
+            PageNumbering { map: &empty, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+        assert_eq!(progress_label(screen, 111, 438, Some(26), false), "112 / 438 · 26%");
+        assert_eq!(progress_label(screen, 0, 438, Some(0), false), "1 / 438 · 0%");
+        assert_eq!(progress_label(screen, 437, 438, Some(100), false), "438 / 438 · 100%");
+        assert_eq!(progress_label(screen, 0, 0, Some(100), false), "100%");
+        assert_eq!(progress_label(screen, 111, 438, None, false), "112 / 438");
 
         let map = PageMap {
             publisher: true,
@@ -760,16 +746,16 @@ mod tests {
                 PageMapEntry { page: 20, label: "340".into() },
             ],
         };
-        let book = PageNumbering { map: &map, mode: PageNumbers::Book };
-        assert_eq!(progress_label(book, &Hidden::NONE, 7, 25, Some(26), false), "12–13 / 340 · 26%");
-        assert_eq!(progress_label(book, &Hidden::NONE, 7, 25, None, false), "12–13 / 340");
-        assert_eq!(progress_label(book, &Hidden::NONE, 2, 25, Some(5), false), "iv · 5%");
+        let book = PageNumbering { map: &map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
+        assert_eq!(progress_label(book, 7, 25, Some(26), false), "12–13 / 340 · 26%");
+        assert_eq!(progress_label(book, 7, 25, None, false), "12–13 / 340");
+        assert_eq!(progress_label(book, 2, 25, Some(5), false), "iv · 5%");
         // Before the first marker: no book label, so just the percentage (or empty while scrubbing).
-        assert_eq!(progress_label(book, &Hidden::NONE, 0, 25, Some(2), false), "2%");
-        assert_eq!(progress_label(book, &Hidden::NONE, 0, 25, None, false), "");
+        assert_eq!(progress_label(book, 0, 25, Some(2), false), "2%");
+        assert_eq!(progress_label(book, 0, 25, None, false), "");
         // While pages are stale, the label is hidden in both modes.
-        assert_eq!(progress_label(book, &Hidden::NONE, 7, 25, Some(26), true), "");
-        assert_eq!(progress_label(screen, &Hidden::NONE, 111, 438, Some(26), true), "");
+        assert_eq!(progress_label(book, 7, 25, Some(26), true), "");
+        assert_eq!(progress_label(screen, 111, 438, Some(26), true), "");
     }
 
     #[test]

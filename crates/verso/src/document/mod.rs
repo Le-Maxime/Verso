@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 
 use crate::page_layout::{PageLayout, PageNumbers};
+use crate::reader::hidden::Hidden;
 
 pub use crengine::{CreDocument, CreEngine};
 
@@ -492,14 +493,33 @@ impl PageMap {
 pub struct PageNumbering<'a> {
     pub map: &'a PageMap,
     pub mode: PageNumbers,
+    /// Hidden pages: screen page numbers count main pages only, and a hidden
+    /// page shows its place in its run. `Hidden::none()` for raw numbers
+    /// (highlights and exports).
+    pub hidden: &'a Hidden,
 }
 
 impl PageNumbering<'_> {
+    /// Screen pages: `Screen` mode, or a book without a page map.
+    fn screen(self) -> bool {
+        self.mode == PageNumbers::Screen || self.map.is_empty()
+    }
+
+    /// `PageMap::point_label`, with main screen page numbers (`"[i]"` on a
+    /// hidden page).
     pub fn point_label(self, screen_page: usize) -> Option<String> {
+        if self.screen() {
+            return Some(self.hidden.point_label(screen_page));
+        }
         self.map.point_label(self.mode, screen_page)
     }
 
+    /// `PageMap::position_label`, with main screen page numbers and total
+    /// (`"[i / n]"` on a hidden page).
     pub fn position_label(self, screen_page: usize, screen_pages: usize) -> Option<String> {
+        if self.screen() && screen_pages > 0 {
+            return Some(self.hidden.label(screen_page.min(screen_pages - 1), screen_pages));
+        }
         self.map.position_label(self.mode, screen_page, screen_pages)
     }
 }

@@ -35,6 +35,7 @@ use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::page_layout::PageLayout;
 use crate::platform::{KeyAction, RefreshMode, TurnDirection};
+use crate::reader::hidden::Hidden;
 use crate::reader::speed::{ReadingSpeed, Sampler, Turn};
 use crate::reader::{self, PageCache, Refresh, TextMap, Zone};
 use crate::screens::books::ConfirmDelete;
@@ -262,15 +263,19 @@ impl BarState {
     /// Main progress for `page` in basis points (`0..=10_000`), or its raw
     /// progress while no hidden ranges apply.
     pub(super) fn progress(&self, page: &Page) -> u32 {
+        self.main_progress(page.progress, page.offset)
+    }
+    /// Main progress at a raw `progress` (basis points), or at the raw
+    /// character `offset` when known.
+    pub(super) fn main_progress(&self, progress: u32, offset: Option<u64>) -> u32 {
         if self.hidden.is_empty() {
-            return page.progress;
+            return progress;
         }
         let Some(text) = self.text.as_deref().filter(|t| t.length > 0) else {
-            return page.progress;
+            return progress;
         };
-        let raw_offset = page
-            .offset
-            .unwrap_or_else(|| (u128::from(text.length) * u128::from(page.progress.min(10_000)) / 10_000) as u64);
+        let raw_offset =
+            offset.unwrap_or_else(|| (u128::from(text.length) * u128::from(progress.min(10_000)) / 10_000) as u64);
         self.hidden.main_progress(raw_offset, text.length)
     }
 }
@@ -534,9 +539,10 @@ impl Reader {
         self.hide_notes.unwrap_or(self.settings.hide_notes)
     }
     /// Recomputes `bars.hidden` from the active switch, text map and page
-    /// flows, clearing cached chapter ticks when it changes.
+    /// flows, clearing cached chapter ticks and renumbering an open Contents
+    /// when it changes.
     pub(super) fn rebuild_hidden(&mut self) {
-        use reader::hidden::{Hidden, marked_pages};
+        use reader::hidden::marked_pages;
         let hidden = if self.effective_hide_notes() {
             let text = self
                 .bars
@@ -550,6 +556,14 @@ impl Reader {
         if self.bars.hidden != hidden {
             self.bars.hidden = hidden;
             self.bars.ticks = None;
+            if let Overlay::Contents(contents) = &mut self.overlay {
+                let numbering = PageNumbering {
+                    map: &self.page_map,
+                    mode: self.settings.page_numbers(),
+                    hidden: &self.bars.hidden,
+                };
+                contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
+            }
         }
     }
     /// Starts the book's I/O thread: annotations and, when the setting is

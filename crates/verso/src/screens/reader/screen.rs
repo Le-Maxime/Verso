@@ -247,14 +247,17 @@ impl Screen for Reader {
                 let laid_out = !self.layout.busy();
                 let on = self.shown.as_ref().is_some_and(|p| self.annotations.bookmarked(p.number));
                 menu.set_bookmark(on, laid_out && !self.annotations.checking());
-                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                let numbering = PageNumbering {
+                    map: &self.page_map,
+                    mode: self.settings.page_numbers(),
+                    hidden: &self.bars.hidden,
+                };
                 menu.draw(
                     cx,
                     &MenuBook {
                         chapter: title,
                         page,
                         pages: self.pages,
-                        hidden,
                         percent,
                         pages_ready: laid_out,
                         pages_stale: self.bars.pages_stale,
@@ -270,11 +273,16 @@ impl Screen for Reader {
             Overlay::Lookup(lookup) => lookup.draw(cx),
             Overlay::SelectionActions(actions) => actions.draw(cx),
             Overlay::Search(view) => {
-                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                let numbering = PageNumbering {
+                    map: &self.page_map,
+                    mode: self.settings.page_numbers(),
+                    hidden: &self.bars.hidden,
+                };
                 view.draw(cx, &self.search, &self.toc, self.cache.generation, numbering);
             }
             Overlay::Highlights(view) => {
-                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                let numbering =
+                    PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: Hidden::none() };
                 view.draw(cx, &self.annotations, numbering);
             }
             Overlay::Footnote(note) => note.draw(cx),
@@ -501,7 +509,8 @@ impl Screen for Reader {
         let bookmarked = self.page_bookmarked();
         if self.annotations.drain(self.cache.generation, &self.worker, cx) {
             if let Overlay::Highlights(view) = &mut self.overlay {
-                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                let numbering =
+                    PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: Hidden::none() };
                 view.refresh_keep(&self.annotations, numbering);
             }
             self.redraw_for_annotations(bookmarked, cx);

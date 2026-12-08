@@ -42,7 +42,11 @@ impl Reader {
                         self.prefetch();
                     }
                     if let Overlay::Highlights(view) = &mut self.overlay {
-                        let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                        let numbering = PageNumbering {
+                            map: &self.page_map,
+                            mode: self.settings.page_numbers(),
+                            hidden: Hidden::none(),
+                        };
                         view.refresh_keep(&self.annotations, numbering);
                     }
                     self.redraw_for_annotations(bookmarked, cx);
@@ -162,7 +166,11 @@ impl Reader {
                     self.open_contents(cx.theme);
                     cx.redraw();
                 } else if let Overlay::Highlights(view) = &mut self.overlay {
-                    let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                    let numbering = PageNumbering {
+                        map: &self.page_map,
+                        mode: self.settings.page_numbers(),
+                        hidden: Hidden::none(),
+                    };
                     view.refresh_keep(&self.annotations, numbering);
                     cx.redraw();
                 } else if matches!(self.overlay, Overlay::Menu(_)) {
@@ -478,7 +486,8 @@ impl Reader {
             menu.progress.max = self.bars.hidden.main_total(self.pages).saturating_sub(1) as f32;
         }
         if layout_changed && let Overlay::Contents(contents) = &mut self.overlay {
-            let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+            let numbering =
+                PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: &self.bars.hidden };
             contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
         }
         if layout_changed && let Some(position) = self.pending_position.take() {

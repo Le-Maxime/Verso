@@ -13,7 +13,7 @@ impl Reader {
             cx.theme,
             self.screen,
             &self.annotations,
-            self.page_numbering(),
+            self.notes_numbering(),
             ids,
             here,
             &self.store.settings().keyboard_layouts,
@@ -112,7 +112,11 @@ impl Reader {
                     // A removed bookmark's mark goes when the list closes,
                     // which draws the page again.
                     if let Overlay::Highlights(view) = &mut self.overlay {
-                        let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                        let numbering = PageNumbering {
+                            map: &self.page_map,
+                            mode: self.settings.page_numbers(),
+                            hidden: Hidden::none(),
+                        };
                         view.after_remove(&self.annotations, numbering, cx.theme);
                     }
                 }
@@ -140,7 +144,11 @@ impl Reader {
                     }
                     annotations::NoteTarget::Existing(i) => self.annotations.set_note(i, note).map(|_| {
                         if let Overlay::Highlights(view) = &mut self.overlay {
-                            let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                            let numbering = PageNumbering {
+                                map: &self.page_map,
+                                mode: self.settings.page_numbers(),
+                                hidden: Hidden::none(),
+                            };
                             view.refresh_keep(&self.annotations, numbering);
                             view.close_note(cx.theme);
                         }
@@ -153,7 +161,11 @@ impl Reader {
             Event::DeleteNote(i) => match self.annotations.set_note(i, None) {
                 Ok(_) => {
                     if let Overlay::Highlights(view) = &mut self.overlay {
-                        let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                        let numbering = PageNumbering {
+                            map: &self.page_map,
+                            mode: self.settings.page_numbers(),
+                            hidden: Hidden::none(),
+                        };
                         view.refresh_keep(&self.annotations, numbering);
                         view.detail(i);
                     }
@@ -181,7 +193,11 @@ impl Reader {
                             cx.toast("Couldn’t remember the highlight style", None);
                         }
                         if let Overlay::Highlights(view) = &mut self.overlay {
-                            let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                            let numbering = PageNumbering {
+                                map: &self.page_map,
+                                mode: self.settings.page_numbers(),
+                                hidden: Hidden::none(),
+                            };
                             view.refresh_keep(&self.annotations, numbering);
                         }
                     }

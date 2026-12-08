@@ -156,6 +156,10 @@ impl Contents {
     }
 
     #[cfg(test)]
+    pub fn labels(&self) -> &[Option<String>] {
+        &self.labels
+    }
+    #[cfg(test)]
     pub fn position(&self) -> &str {
         &self.position
     }
@@ -361,7 +365,8 @@ mod tests {
             }
         }
         let empty = PageMap::default();
-        let screen_num = PageNumbering { map: &empty, mode: PageNumbers::Screen };
+        let screen_num =
+            PageNumbering { map: &empty, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
         let mut c = Contents::new(&theme, screen, &toc, screen_num, 54, 200, false, None);
         assert_eq!(c.position, "p. 55 / 200");
         // The root opens by itself, and only the current part shows its chapters.
@@ -416,7 +421,8 @@ mod tests {
             ],
         };
         let short_toc = vec![entry("Cover", 1, 0), entry("Preface", 1, 2), entry("Chapter 1", 1, 7)];
-        let book_num = PageNumbering { map: &map, mode: PageNumbers::Book };
+        let book_num =
+            PageNumbering { map: &map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
         let c = Contents::new(&theme, screen, &short_toc, book_num, 7, 25, false, None);
         assert_eq!(c.position(), "p. 12–13 / 340");
         assert_eq!(c.row_values(), vec![None, Some("iv"), Some("12")]);
@@ -433,7 +439,7 @@ mod tests {
             &theme,
             screen,
             &short_toc,
-            PageNumbering { map: &map, mode: PageNumbers::Screen },
+            PageNumbering { map: &map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() },
             7,
             25,
             true,

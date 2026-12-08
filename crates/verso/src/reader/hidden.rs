@@ -110,6 +110,12 @@ impl Hidden {
     /// Nothing hidden, as a constant for a `static`.
     pub const NONE: Self = Self { ranges: Spans::NONE, pages: Spans::NONE, page_count: 0 };
 
+    /// Nothing hidden, borrowed for as long as needed: raw numbers.
+    pub fn none() -> &'static Self {
+        static NONE: Hidden = Hidden::NONE;
+        &NONE
+    }
+
     /// No hidden text: progress is the raw progress.
     pub fn is_empty(&self) -> bool {
         self.ranges.is_empty()
@@ -193,6 +199,15 @@ impl Hidden {
             raw += end - start;
         }
         raw as usize
+    }
+
+    /// The number a point on `page` shows (a Contents entry, a search hit,
+    /// the way back): its main page number, or `"[{index}]"` on a hidden page.
+    pub fn point_label(&self, page: usize) -> String {
+        match self.page_number(page) {
+            PageNumber::Main(n) => n.to_string(),
+            PageNumber::Hidden { index, .. } => format!("[{index}]"),
+        }
     }
 
     /// The page number `page` shows among `page_count` pages:
@@ -313,6 +328,7 @@ mod tests {
         let pages: Vec<_> = (0..6).map(|i| hidden.main_page(i, 12)).collect();
         assert_eq!(pages, [2, 3, 4, 8, 9, 9]);
         assert_eq!((hidden.label(3, 12), hidden.label(6, 12)), ("2 / 5".into(), "[2 / 3]".into()));
+        assert_eq!((hidden.point_label(3), hidden.point_label(6)), ("2".into(), "[2]".into()));
 
         // Nothing hidden: raw numbers. Everything hidden: nothing is.
         for hidden in [Hidden::default().with_pages(4, []), Hidden::default().with_pages(4, std::iter::once(0..9))] {

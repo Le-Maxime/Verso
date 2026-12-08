@@ -406,7 +406,8 @@ fn the_note_editor_saves_on_submit_hides_its_keyboard_and_fits_short_screens() {
     let mut icons = IconRenderer::default();
     let t = Theme::for_dpi(300);
     let empty_map = PageMap::default();
-    let empty = PageNumbering { map: &empty_map, mode: PageNumbers::Screen };
+    let empty =
+        PageNumbering { map: &empty_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
     for (w, h) in [(1072, 1448), (1448, 1072), (1272, 1696), (1696, 1272)] {
         let screen = Rect::new(0, 0, w, h);
         let mut view = View::new(&t, screen, &state, empty, None, None, &[], false);
@@ -446,7 +447,8 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
     let state = with_bookmarks();
     let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
     let empty_map = PageMap::default();
-    let empty = PageNumbering { map: &empty_map, mode: PageNumbers::Screen };
+    let empty =
+        PageNumbering { map: &empty_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
     // 6" screens in both orientations, and the 300 dpi presets.
     for (w, h, dpi) in [(600, 800, 167), (800, 600, 167), (1072, 1448, 300), (1696, 1272, 300)] {
         let t = Theme::for_dpi(dpi);
@@ -481,11 +483,13 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
             crate::document::PageMapEntry { label: "13".into(), page: 4 },
         ],
     };
-    let pub_screen = PageNumbering { map: &pub_map, mode: PageNumbers::Screen };
+    let pub_screen =
+        PageNumbering { map: &pub_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
     let pub_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, pub_screen, None, None, &[], false);
     assert_eq!(pub_view.list.rows[0].sub.as_deref(), Some("Chapter · p. 3"), "before first marker");
     assert_eq!(pub_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 5 (book 12–13)"));
-    let pub_book = PageNumbering { map: &pub_map, mode: PageNumbers::Book };
+    let pub_book =
+        PageNumbering { map: &pub_map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
     let mut book_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, pub_book, None, None, &[], false);
     assert_eq!(book_view.list.rows[0].sub.as_deref(), Some("Chapter"), "before first marker in book mode");
     assert_eq!(book_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 12"));
@@ -504,10 +508,12 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
     bare_view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &no_chapter, pub_book);
     assert!(!bare_view.detail_pages[0].starts_with('\n'), "no blank leading line: {:?}", bare_view.detail_pages[0]);
     let synth_map = PageMap { publisher: false, ..pub_map };
-    let synth_screen = PageNumbering { map: &synth_map, mode: PageNumbers::Screen };
+    let synth_screen =
+        PageNumbering { map: &synth_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
     let synth_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, synth_screen, None, None, &[], false);
     assert_eq!(synth_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 5"));
-    let synth_book = PageNumbering { map: &synth_map, mode: PageNumbers::Book };
+    let synth_book =
+        PageNumbering { map: &synth_map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
     let synth_book_view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, synth_book, None, None, &[], false);
     assert_eq!(synth_book_view.list.rows[1].sub.as_deref(), Some("Chapter · p. 12"));
     // The filter, from its segments' taps.
@@ -541,7 +547,8 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
 fn tap_segment(view: &mut View, row: Rect, k: usize, n: usize, state: &State) -> Option<Event> {
     let t = Theme::for_dpi(300);
     let empty_map = PageMap::default();
-    let empty = PageNumbering { map: &empty_map, mode: PageNumbers::Screen };
+    let empty =
+        PageNumbering { map: &empty_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
     let p = crate::geom::Point::new(row.x + row.w * (2 * k as i32 + 1) / (2 * n as i32), row.center().y);
     view.gesture(&Gesture::Down(p), state, empty, &t);
     view.gesture(&Gesture::Tap(p), state, empty, &t)
@@ -573,7 +580,8 @@ fn the_details_sheet_picks_a_style_and_on_colour_screens_a_colour_but_not_for_bo
     let state = with_bookmarks();
     let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
     let empty_map = PageMap::default();
-    let empty = PageNumbering { map: &empty_map, mode: PageNumbers::Screen };
+    let empty =
+        PageNumbering { map: &empty_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
     for (w, h, dpi, color) in [
         (600, 800, 167, false),
         (800, 600, 167, false),
@@ -636,7 +644,8 @@ fn colour_chips_list_one_colours_highlights_in_reading_order() {
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1264, 1680);
     let empty_map = PageMap::default();
-    let empty = PageNumbering { map: &empty_map, mode: PageNumbers::Screen };
+    let empty =
+        PageNumbering { map: &empty_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
     let gray = View::new(&t, screen, &state, empty, None, None, &[], false);
     assert!(gray.chips.is_none() && gray.colors.is_none(), "gray screens pick and filter no colour");
     assert!(gray.list.rows.iter().all(|r| r.swatch.is_none()));
@@ -687,7 +696,8 @@ fn full_list_opened_while_loading_populates_when_loaded_while_subset_stays_narro
     let screen = Rect::new(0, 0, 1072, 1448);
     let mut state = State::default();
     let empty_map = PageMap::default();
-    let empty = PageNumbering { map: &empty_map, mode: PageNumbers::Screen };
+    let empty =
+        PageNumbering { map: &empty_map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
     let mut full = View::new(&t, screen, &state, empty, None, None, &[], false);
     assert!(full.ids.is_empty(), "empty while loading");
 

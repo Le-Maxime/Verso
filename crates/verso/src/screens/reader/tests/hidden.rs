@@ -1,6 +1,7 @@
 //! Main progress with hidden non-linear ranges: effective switch precedence,
 //! delayed `TextMap` redraw + correction save, and reopen fast-path handling.
-//! Main pages: finishing on the last main page and the slider over main pages.
+//! Main pages: finishing on the last main page, the slider over main pages,
+//! and the page numbers in Contents, the way back and the KOReader card.
 use super::*;
 use crate::screens::reader::draw::bar_data;
 
@@ -370,6 +371,54 @@ fn the_slider_runs_over_main_pages_and_lands_on_that_main_page() {
         tap_at(&mut r, &t, crate::geom::Point::new(x, slider.center().y));
         assert_eq!(r.target, page);
     }
+    drop(r);
+    remove_store(name);
+}
+
+#[test]
+fn contents_the_way_back_and_the_koreader_card_show_main_page_numbers() {
+    let t = Theme::for_dpi(150);
+    let name = "hidden-labels";
+    let mut r = notes_reader(name, BookState::default());
+    r.bars.text = Some(notes_text_map());
+    r.rebuild_hidden();
+    let entry = |title: &str, page| TocEntry { title: title.into(), level: 1, page, position: Position(title.into()) };
+    r.toc = vec![entry("One", 0), entry("Notes", 1), entry("Two", 3)];
+    place(&mut r, 4);
+    r.open_contents(&t);
+    let contents = |r: &Reader| match &r.overlay {
+        Overlay::Contents(c) => (c.labels().to_vec(), c.position().to_owned()),
+        _ => panic!("Contents closed"),
+    };
+    let label = |s: &str| Some(s.to_owned());
+    assert_eq!(contents(&r), (vec![label("1"), label("[1]"), label("2")], "p. 3 / 4".into()));
+    // Counting the notes again renumbers the open Contents.
+    r.set_hide_notes(false);
+    assert_eq!(contents(&r), (vec![label("1"), label("2"), label("4")], "p. 5 / 8".into()));
+    r.set_hide_notes(true);
+    r.overlay = Overlay::None;
+
+    // The way back, to a main page and to a note page; highlights keep raw numbers.
+    for (page, back) in [(3, "Back to p. 2 · Two"), (2, "Back to p. [2] · Notes")] {
+        r.back = Some(Origin { position: Position::default(), page, generation: 1 });
+        assert_eq!(r.back_label(), back);
+    }
+    assert_eq!(r.notes_numbering().point_label(3).as_deref(), Some("4"));
+
+    // KOReader at 60% of the book: page 4, the third main page, and 75% of
+    // the main text.
+    place(&mut r, 0);
+    r.offer = offer::Check::new(&BookState::default(), true);
+    r.offer.shown(1, 0);
+    let progress = crate::koreader::Progress {
+        position: Position::default(),
+        percent: 0.6,
+        status: crate::koreader::Status::Reading,
+        modified: 100,
+        status_day: None,
+    };
+    test_cx(&t, |cx| r.koreader_checked(Ok(Some((crate::koreader::OnOpen::Offer, progress))), cx));
+    assert_eq!(r.offer.card().expect("the card is up").title, "KOReader: p. 3 · 75%");
     drop(r);
     remove_store(name);
 }

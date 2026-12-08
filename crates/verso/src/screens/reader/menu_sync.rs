@@ -6,8 +6,14 @@
 use super::*;
 
 impl Reader {
+    /// Page numbers as the reader shows them: main pages when notes are
+    /// left out of progress.
     pub(super) fn page_numbering(&self) -> PageNumbering<'_> {
-        PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() }
+        PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: &self.bars.hidden }
+    }
+    /// Page numbers for highlights and notes, which keep raw numbers.
+    pub(super) fn notes_numbering(&self) -> PageNumbering<'_> {
+        PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: Hidden::none() }
     }
     pub(super) fn open_contents(&mut self, theme: &Theme) {
         let hide_notes =
@@ -221,12 +227,21 @@ impl Reader {
         let page_numbers_changed = self.settings.page_numbers() != saved.page_numbers();
         self.settings.page_numbers = saved.page_numbers;
         if page_numbers_changed {
-            let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
             match &mut self.overlay {
                 Overlay::Contents(contents) => {
+                    let numbering = PageNumbering {
+                        map: &self.page_map,
+                        mode: self.settings.page_numbers(),
+                        hidden: &self.bars.hidden,
+                    };
                     contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
                 }
                 Overlay::Highlights(view) => {
+                    let numbering = PageNumbering {
+                        map: &self.page_map,
+                        mode: self.settings.page_numbers(),
+                        hidden: Hidden::none(),
+                    };
                     view.refresh_keep(&self.annotations, numbering);
                 }
                 _ => {}

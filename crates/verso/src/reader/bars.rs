@@ -78,8 +78,7 @@ impl BarData<'_> {
     }
     /// The hidden pages and ranges; none when the reader gave none.
     fn hidden(&self) -> &Hidden {
-        static NONE: Hidden = Hidden::NONE;
-        self.hidden.unwrap_or(&NONE)
+        self.hidden.unwrap_or(Hidden::none())
     }
     /// The last main page: the one that reads 100% and fills the line.
     fn last_main(&self) -> usize {

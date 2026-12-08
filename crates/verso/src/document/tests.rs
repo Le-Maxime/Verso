@@ -153,6 +153,21 @@ fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
     assert_eq!(map.position_label(PageNumbers::Book, 2, 25).as_deref(), Some("iv"));
     assert_eq!(map.position_label(PageNumbers::Book, 7, 25).as_deref(), Some("12–13 / 340"));
     assert_eq!(alpha_end.position_label(PageNumbers::Book, 0, 10).as_deref(), Some("1"));
+    // With notes left out, screen pages count main pages, and a hidden page
+    // shows its place in its run; publisher labels stay the book's.
+    let hidden = Hidden::default().with_pages(25, std::iter::once(3..6));
+    let screen = PageNumbering { map: &map, mode: PageNumbers::Screen, hidden: &hidden };
+    assert_eq!(
+        (screen.point_label(7).as_deref(), screen.position_label(7, 25).as_deref()),
+        (Some("5"), Some("5 / 22"))
+    );
+    assert_eq!(
+        (screen.point_label(4).as_deref(), screen.position_label(4, 25).as_deref()),
+        (Some("[2]"), Some("[2 / 3]"))
+    );
+    let book = PageNumbering { mode: PageNumbers::Book, ..screen };
+    assert_eq!(book.point_label(7).as_deref(), Some("12"));
+    assert_eq!(PageNumbering { map: &empty, ..book }.point_label(4).as_deref(), Some("[2]"));
     // Label cleaning: trims "Page " / "p. " prefixes (including newlines/tabs),
     // collapses whitespace, drops control chars, cuts labels over 12 chars with
     // "…", and ignores overly long numeric totals.
