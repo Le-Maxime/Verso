@@ -1,7 +1,7 @@
 //! Settings: a list of eight categories (`list`), each a page of its own,
 //! with deeper pages under some (Text, Page layout, Page numbers, Tap zones, Highlights,
 //! Progress sync, Interface, Dark mode, Sleep screen, Top Drawer, Interface font, Keyboard layouts,
-//! Translate, Library folders, Home, Progress bars, Text files, About this Kindle). A page is data (`model`): sections of rows built from
+//! Translate, Library folders, Home, Progress bars, Text files, About this Kindle, titled for the device). A page is data (`model`): sections of rows built from
 //! the stored settings, laid out (`layout`) and shown by
 //! `SettingsPage` (`screen`). Every page is an ordinary screen on the app
 //! stack, so Back and links from elsewhere work like the rest of the app,
@@ -133,7 +133,12 @@ impl PageId {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::About => "About this Kindle",
+            // A &'static str, so one arm per name rather than a format!.
+            Self::About => match crate::platform::device_name() {
+                "Kobo" => "About this Kobo",
+                "Tolino" => "About this Tolino",
+                _ => "About this Kindle",
+            },
             Self::Reading => "Reading",
             Self::Display => "Display",
             Self::Library => "Library",

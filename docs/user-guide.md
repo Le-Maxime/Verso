@@ -1012,7 +1012,9 @@ mode off.
 ### About this Kindle
 
 **Settings → Help → About this Kindle** shows what the Kindle is and what it
-is using now, so a problem report can carry real numbers.
+is using now, so a problem report can carry real numbers. On a Kobo or a
+Tolino, the page is called **About this Kobo** or **About this Tolino**. It
+shows no firmware version there yet.
 
 - **Device:** the model, the firmware version, the Verso version with its
   build, and the uptime since the Kindle last restarted (on older Kindles

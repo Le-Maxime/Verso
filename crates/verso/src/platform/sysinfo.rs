@@ -1,6 +1,7 @@
 //! Device and resource readings for the About page: memory, Verso's resident
 //! size, the processor's use and Verso's share of it, the load average,
-//! storage, uptime and the Kindle's firmware string.
+//! storage, uptime and the Kindle's firmware string (a Kobo has no
+//! `/etc/prettyversion.txt`, so its firmware reads as missing).
 //!
 //! Every reader takes a filesystem root so tests can point at fixtures (the
 //! device passes `/`). Nothing here is cached in a static: two tests with
@@ -351,9 +352,9 @@ pub fn parse_firmware(text: &str) -> Option<String> {
 /// field rather than the prose the untested-model notice wants. The backend
 /// writes one of three shapes:
 ///
-/// - a known profile, `"Kindle Paperwhite 2 (2013)"` — the leading `Kindle `
-///   goes, since the row is already labelled Model;
-/// - an unrecognised one, `"this Kindle (id 0x0f01)"`;
+/// - a known profile, `"Kindle Paperwhite 2 (2013)"` or `"Kobo Clara BW (2024)"`
+///   — the leading brand goes, since the page title already names it;
+/// - an unrecognised one, `"this Kindle (id 0x0f01)"` or `"this Tolino (id 699)"`;
 /// - the simulator, `"the simulated pw6"`.
 ///
 /// `None` when the backend didn't say, which the page shows as `—`.
@@ -362,13 +363,15 @@ pub fn display_model_name(name: &str) -> Option<String> {
     if name.is_empty() {
         return None;
     }
-    if let Some(rest) = name.strip_prefix("this Kindle ") {
+    // "this {device} (…)", whatever the device: keep only the bracket.
+    if let Some((_, rest)) = name.strip_prefix("this ").and_then(|n| n.split_once(' ')) {
         return Some(format!("Unknown {rest}"));
     }
     if let Some(rest) = name.strip_prefix("the simulated ") {
         return Some(format!("Simulated {rest}"));
     }
-    Some(name.strip_prefix("Kindle ").unwrap_or(name).to_owned())
+    let brandless = ["Kindle ", "Kobo ", "Tolino "].iter().find_map(|brand| name.strip_prefix(brand));
+    Some(brandless.unwrap_or(name).to_owned())
 }
 
 /// Removes every `(~~…~~)` group, and the spaces or tabs before it. The
@@ -496,10 +499,14 @@ SwapTotal:             0 kB
     #[test]
     fn model_names_read_as_values_not_prose() {
         // The three shapes the backends produce (kindle_profiles::model,
-        // sim_device::model).
+        // kobo_profiles::model, sim_device::model).
         assert_eq!(display_model_name("Kindle Paperwhite 2 (2013)").as_deref(), Some("Paperwhite 2 (2013)"));
         assert_eq!(display_model_name("this Kindle (id 0x0f01)").as_deref(), Some("Unknown (id 0x0f01)"));
         assert_eq!(display_model_name("this Kindle (Kindle Scribe)").as_deref(), Some("Unknown (Kindle Scribe)"));
+        assert_eq!(display_model_name("Kobo Clara BW (2024)").as_deref(), Some("Clara BW (2024)"));
+        assert_eq!(display_model_name("Tolino Vision Color (2024)").as_deref(), Some("Vision Color (2024)"));
+        assert_eq!(display_model_name("this Kobo (Clara 3)").as_deref(), Some("Unknown (Clara 3)"));
+        assert_eq!(display_model_name("this Tolino (id 699)").as_deref(), Some("Unknown (id 699)"));
         assert_eq!(display_model_name("the simulated pw6").as_deref(), Some("Simulated pw6"));
         assert_eq!(display_model_name(""), None, "the backend didn't say");
         assert_eq!(display_model_name("   "), None);

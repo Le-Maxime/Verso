@@ -1,4 +1,5 @@
-//! **About this Kindle**: what the device is, and what it is using right
+//! **About this Kindle** (or Kobo, Tolino: the title follows
+//! `platform::device_name()`): what the device is, and what it is using right
 //! now. Reached from Settings → Help.
 //!
 //! The readings are page state, taken in [`AboutPage::opened`], on Refresh
@@ -201,7 +202,7 @@ impl AboutPage {
         self.storage.as_ref().map(|s| *s.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
-    /// The device block: what this Kindle is. None of it changes while the
+    /// The device block: what this device is. None of it changes while the
     /// page is open, so a tick never redraws it.
     fn device_lines(&self) -> Vec<(&'static str, String)> {
         let version = {
@@ -781,7 +782,7 @@ mod tests {
         assert_eq!(ids(&full), ["device", "resources", "interval", "refresh"]);
         assert_eq!(ids(&focused), ["resources", "interval", "refresh"], "no device block");
 
-        assert_eq!(full.title(), "About this Kindle");
+        assert_eq!(full.title(), format!("About this {}", crate::platform::device_name()));
         assert_eq!(focused.title(), "System info");
         assert_eq!(focused.short_title(), "System");
     }
