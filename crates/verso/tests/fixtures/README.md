@@ -64,3 +64,8 @@ nested sections, a notes body and a base64 PNG cover; tale.fbz is the same
 zipped. prose.txt is UTF-8 English and russian.txt is windows-1251 Russian.
 The unzipped files are over 30 KB, the smallest crengine caches. Regenerate with
 `python3 scripts/gen-fb2-txt-fixtures.py`. Licensed with Verso.
+
+rtl.epub is an original Arabic, Hebrew, Persian, and mixed RTL/English EPUB
+with `<html dir="rtl">`, vocalized Arabic and Hebrew, Persian ZWNJ compounds,
+an LTR epigraph, and enough text to trigger `.cr3` caching. Regenerate with
+`python3 scripts/gen-rtl-fixture.py`. Licensed with Verso.

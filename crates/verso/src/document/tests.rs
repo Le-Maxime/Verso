@@ -7,6 +7,7 @@ mod bookmark_checks;
 mod draw_checks;
 mod format_checks;
 mod layout_checks;
+mod rtl_checks;
 mod search_checks;
 
 use bookmark_checks::{bookmark_checks, textless_bookmark_checks};
@@ -15,6 +16,7 @@ use format_checks::{fb2_txt_checks, markdown_checks, missing_mimetype_checks, to
 use layout_checks::{
     alignment_checks, page_map_checks, partial_layout_checks, position_checks, preview_protocol_checks,
 };
+use rtl_checks::rtl_checks;
 use search_checks::{footnote_checks, search_checks, selection_checks};
 
 #[test]
@@ -301,6 +303,7 @@ fn opens_draws_and_relays_out_a_book() {
     bookmark_checks(&engine, &layout, &book);
     textless_bookmark_checks(&engine, &layout);
     alignment_checks(&engine, &layout);
+    rtl_checks(&engine, &layout, &cache_dir);
     position_checks(&engine, &layout, &book);
     page_map_checks(&engine, &layout, &book);
     markdown_checks(&engine, &layout, &cache_dir).unwrap();

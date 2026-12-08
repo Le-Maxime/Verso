@@ -57,3 +57,7 @@
 	path = third_party/libwebp
 	url = https://chromium.googlesource.com/webm/libwebp
 	shallow = true
+[submodule "third_party/fribidi"]
+	path = third_party/fribidi
+	url = https://github.com/fribidi/fribidi.git
+	shallow = true

@@ -34,7 +34,7 @@ if not comp["required"] or comp["install"] != "verso/licenses":
     sys.exit(f"licenses component: required={comp['required']} install={comp['install']!r}")
 files = {f["path"] for f in comp["files"]}
 want = {
-    "GPL-2.0.txt", "GPL-3.0.txt", "FreeType-FTL.txt", "plutovg-FTL.txt", "LunaSVG-LICENSE.txt",
+    "GPL-2.0.txt", "GPL-3.0.txt", "FreeType-FTL.txt", "FriBidi-LGPL-2.1.txt", "plutovg-FTL.txt", "LunaSVG-LICENSE.txt",
     "Inter-LICENSE.txt", "NotoSans-LICENSE.txt", "MuPDF-URW-OFL.txt", "WordNet-LICENSE.txt",
     "Lucide-LICENSE.txt",
 }

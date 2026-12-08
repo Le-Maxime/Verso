@@ -71,7 +71,7 @@
 #define ALLOW_KERNING                        1
 #define USE_FONTCONFIG                       0
 #define USE_FREETYPE                         1
-#define USE_FRIBIDI                          0
+#define USE_FRIBIDI                          1
 #define USE_HARFBUZZ                         1
 #define USE_LIBUNIBREAK                      1
 #define USE_UTF8PROC                         1

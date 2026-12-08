@@ -89,7 +89,8 @@ struct VersoCreDoc {
 static const lUInt32 SEARCH_FLAGS = LDOM_FIND_TEXT_MATCH_ACROSS_TEXT_NODES
     | LDOM_FIND_TEXT_COLLAPSE_CONSECUTIVE_SPACES | LDOM_FIND_TEXT_NORMALIZE_COMPATIBILITY
     | LDOM_FIND_TEXT_IGNORE_FORMAT_CONTROL_CHARS | LDOM_FIND_TEXT_FOLD_SPACES
-    | LDOM_FIND_TEXT_FOLD_APOSTROPHES | LDOM_FIND_TEXT_FOLD_HYPHENS;
+    | LDOM_FIND_TEXT_FOLD_APOSTROPHES | LDOM_FIND_TEXT_FOLD_HYPHENS
+    | LDOM_FIND_TEXT_IGNORE_DIACRITICS;
 static const int SEARCH_PAGES_PER_CHUNK = 4;
 static const int SEARCH_CHUNK_RANGES = 1 << 20; // per chunk, before word-start filtering
 static const int SEARCH_MAX_HITS = 500;
@@ -241,7 +242,7 @@ static void collect_offsets(VersoCreDoc *doc) {
 static bool word_char(ldomXPointerEx p) {
     if (p.isNull() || !p.isText() || !p.isVisible()) return false;
     lChar32 c = p.getChar();
-    if (lGetCharProps(c) & (CH_PROP_ALPHA | CH_PROP_MODIFIER | CH_PROP_DIGIT | CH_PROP_HYPHEN))
+    if (c == 0x200C || (lGetCharProps(c) & (CH_PROP_ALPHA | CH_PROP_MODIFIER | CH_PROP_DIGIT | CH_PROP_HYPHEN)))
         return true;
     if (c != '\'' && c != 0x2019) return false;
     ldomXPointerEx before = p, after = p;
