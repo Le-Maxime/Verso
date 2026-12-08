@@ -6,6 +6,7 @@ use super::*;
 mod bookmark_checks;
 mod draw_checks;
 mod format_checks;
+mod huge_baseline;
 mod layout_checks;
 mod rtl_checks;
 mod search_checks;
