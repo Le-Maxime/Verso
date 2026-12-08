@@ -433,6 +433,7 @@ impl Reader {
                             &self.fonts,
                             if self.metadata.publisher_fonts { FirstFont::Publisher } else { FirstFont::None },
                             &self.settings.typography.font,
+                            &self.book_language(),
                             MoreFonts::new(&self.store.updates().offers()),
                         )))
                     }

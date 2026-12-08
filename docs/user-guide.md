@@ -490,10 +490,13 @@ books reopen instantly.
   sheet, Verso finishes laying out the whole book in the background and the
   numbers come back. Turning a page before it finishes waits for it.
   - **Text tab:**
-    - **Font:** the bundled **Literata** (default), the Kindle's own fonts, font
-      packs from [Downloads](#downloads), and `.ttf` or `.otf` files you put in
-      `/mnt/us/fonts/`. **Publisher font** appears when the book has its own
-      fonts.
+    - **Font:** the bundled **Literata** (default), the Kindle's reading fonts,
+      font packs from [Downloads](#downloads), and `.ttf` or `.otf` files you
+      put in `/mnt/us/fonts/`. The Kindle's fonts for other scripts (Arabic,
+      Hebrew, Indian scripts, Chinese, Japanese and Korean) appear only while a
+      book in that language is open. The Kindle's other fonts are left out of
+      the list. To use one of them anyway, copy its file into `/mnt/us/fonts/`.
+      **Publisher font** appears when the book has its own fonts.
     - **Size:** 6 to 48 pt. Above 24 pt, each tap changes the size by 2 pt.
     - **Weight:** 300 to 700, where 400 is regular. A font that doesn't have
       the chosen weight is drawn thicker or thinner.
@@ -965,7 +968,7 @@ Two pages are worth a note:
     flash*.
 - **Interface font** (in Display → Interface) replaces Inter, the font of
   buttons, labels, rows and the keyboard, with any font you can pick for
-  reading, including the Kindle's own. Titles and the dictionary stay in
+  reading, including the Kindle's reading fonts. Titles and the dictionary stay in
   Literata. The whole interface redraws at once, with one full refresh, and
   an open book keeps its page. Verso scales the font so its capitals are as
   tall as Inter's, so nothing moves. Letters the font lacks still draw, from

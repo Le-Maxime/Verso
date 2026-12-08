@@ -5,6 +5,11 @@
 //! adds `← Font` (back to `TextSheet`) alongside `×` (close to the book) and
 //! highlights the active font with an outlined pill; as a page (Settings →
 //! Display → Interface → Interface font) it fills the screen under the page's top bar.
+//!
+//! The menus list every font Verso and the user installed, but only the
+//! Kindle's own fonts named in `KINDLE_FONTS` (`menu_fonts`): its script
+//! fonts only over a book in that script, and the chosen font always.
+//! Every font still registers with crengine; this only shortens the list.
 use crate::document::{Alignment, FontFace, Paragraphs, Steps, Typography};
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon};
@@ -15,7 +20,9 @@ use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::list::two_lines;
 use crate::ui::widgets::{IconButton, List, ListEvent, Pager, Row, Segmented, Sheet, SideLabel, Step, Stepper, Toggle};
 use crate::update::file_size;
+use std::path::Path;
 use std::time::Instant;
+use unicode_script::Script;
 use verso_update::check::Module;
 
 pub enum TextEvent {
@@ -666,6 +673,83 @@ enum Mode {
     Page { top: i32 },
 }
 
+/// Which books list a Kindle font.
+#[derive(Clone, Copy)]
+enum Listed {
+    Always,
+    /// Books written in this script.
+    Script(Script),
+    /// Chinese books in simplified or in traditional characters.
+    Simplified,
+    Traditional,
+}
+
+/// The Kindle's own fonts (`/usr/java/lib/fonts`) the menus list, by the
+/// family names crengine reports. An allowlist: newer firmware adds display
+/// and novelty fonts ("Ankle Biter", "Salty Dish") nobody reads a book in, and
+/// the folder also holds interface, symbol and fallback fonts (Amazon Ember,
+/// Helvetica Neue LT … Kindle, Kindle Symbol, Code2000, the bold file of
+/// STBShusong registering as its own family), so an unknown one stays out.
+const KINDLE_FONTS: &[(&str, Listed)] = &[
+    ("Amazon Ember Bold", Listed::Always),
+    ("Baskerville", Listed::Always),
+    ("Bookerly", Listed::Always),
+    ("Bookerly Display", Listed::Always),
+    ("Futura", Listed::Always),
+    ("Futura Medium", Listed::Always),
+    ("OpenDyslexic", Listed::Always),
+    ("PMN Caecilia LT", Listed::Always),
+    ("Palatino", Listed::Always),
+    ("Diwan Muna", Listed::Script(Script::Arabic)),
+    ("Noto Naskh Arabic", Listed::Script(Script::Arabic)),
+    ("Sakkal Kitab", Listed::Script(Script::Arabic)),
+    ("Noto Sans Hebrew", Listed::Script(Script::Hebrew)),
+    ("Noto Sans Bengali", Listed::Script(Script::Bengali)),
+    ("Noto Sans Devanagari", Listed::Script(Script::Devanagari)),
+    ("Noto Sans Gujarati", Listed::Script(Script::Gujarati)),
+    ("Noto Sans Kannada", Listed::Script(Script::Kannada)),
+    ("Noto Sans Malayalam", Listed::Script(Script::Malayalam)),
+    ("Noto Sans Tamil", Listed::Script(Script::Tamil)),
+    ("Noto Sans Telugu", Listed::Script(Script::Telugu)),
+    ("TBGothic", Listed::Script(Script::Hiragana)),
+    ("TBMincho", Listed::Script(Script::Hiragana)),
+    ("NotoSansKR", Listed::Script(Script::Hangul)),
+    ("NotoSerifKR", Listed::Script(Script::Hangul)),
+    ("STBShusong", Listed::Simplified),
+    ("STHeiti", Listed::Simplified),
+    ("STHeitiTC", Listed::Traditional),
+    ("STSongTC", Listed::Traditional),
+];
+
+/// The fonts a menu lists, sorted by name, one row per family: every font
+/// outside `system` (bundled, font packs, the user's own), the Kindle fonts
+/// `KINDLE_FONTS` lists for a book in `language` (empty: no book), and
+/// `current` whatever the rules say, so a chosen font stays visible.
+fn menu_fonts(fonts: &[FontFace], system: Option<&Path>, language: &str, current: &str) -> Vec<FontFace> {
+    use crate::gfx::{is_traditional_chinese, script_for_language};
+    let script = script_for_language(language);
+    let chinese = |traditional| script == Some(Script::Han) && is_traditional_chinese(language) == traditional;
+    let listed = |name: &str| {
+        KINDLE_FONTS.iter().find(|(n, _)| *n == name).is_some_and(|&(_, listed)| match listed {
+            Listed::Always => true,
+            Listed::Script(s) => script == Some(s),
+            Listed::Simplified => chinese(false),
+            Listed::Traditional => chinese(true),
+        })
+    };
+    let mut fonts: Vec<_> = fonts
+        .iter()
+        .filter(|f| {
+            let kindle = f.file.as_deref().zip(system).is_some_and(|(file, dir)| file.starts_with(dir));
+            !kindle || f.name == current || listed(&f.name)
+        })
+        .cloned()
+        .collect();
+    fonts.sort_by(|a, b| a.name.cmp(&b.name));
+    fonts.dedup_by(|a, b| a.name == b.name);
+    fonts
+}
+
 pub struct FontList {
     sheet: Sheet,
     mode: Mode,
@@ -691,15 +775,17 @@ pub enum FontEvent {
     More,
 }
 impl FontList {
+    /// Over the book in `language`, which picks the Kindle script fonts listed.
     pub fn new(
         t: &Theme,
         screen: Rect,
         fonts: &[FontFace],
         first: FirstFont,
         current: &str,
+        language: &str,
         more: Option<MoreFonts>,
     ) -> Self {
-        Self::build(t, screen, fonts, first, current, more, Mode::Sheet)
+        Self::build(t, screen, fonts, first, current, language, more, Mode::Sheet)
     }
 
     /// Embedded in Settings → Reading → Text: no `×` button, and tapping above
@@ -712,7 +798,7 @@ impl FontList {
         current: &str,
         more: Option<MoreFonts>,
     ) -> Self {
-        Self::build(t, screen, fonts, first, current, more, Mode::Embedded)
+        Self::build(t, screen, fonts, first, current, "", more, Mode::Embedded)
     }
 
     /// The list alone, from `top` to the bottom of the screen, for a page
@@ -726,7 +812,7 @@ impl FontList {
         current: &str,
         more: Option<MoreFonts>,
     ) -> Self {
-        Self::build(t, screen, fonts, first, current, more, Mode::Page { top })
+        Self::build(t, screen, fonts, first, current, "", more, Mode::Page { top })
     }
 
     /// The panel it draws over the screen, opaque throughout; None for
@@ -748,12 +834,14 @@ impl FontList {
         self.loading && self.fonts.len() <= usize::from(self.fonts.first().is_some_and(|f| f.file.is_none()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build(
         t: &Theme,
         screen: Rect,
         fonts: &[FontFace],
         first: FirstFont,
         current: &str,
+        language: &str,
         more: Option<MoreFonts>,
         mode: Mode,
     ) -> Self {
@@ -772,35 +860,10 @@ impl FontList {
         let back_w = t.mm(28.0).min(close_rect.x - m - t.mm(2.0));
         let back_rect = Rect::new(m, head_y, back_w, head_h);
 
-        let mut fonts: Vec<_> = fonts
-            .iter()
-            .filter(|f| {
-                let lower = f.name.to_ascii_lowercase();
-                // Short tags match whole words ("Chanson" is not "hans").
-                let word = |w: &str| lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|x| x == w);
-                !["ui", "hans", "hant"].iter().any(|w| word(w))
-                    && ![
-                        "symbol",
-                        "emoji",
-                        "cjk",
-                        "chinese",
-                        "japanese",
-                        "korean",
-                        "heisei",
-                        "code2000",
-                        "droid sans fallback",
-                        "kindle",
-                        "amazon ember",
-                    ]
-                    .iter()
-                    .any(|n| lower.contains(n))
-                    // An installed Inter is the default row already.
-                    && !(first == FirstFont::Inter && f.name.eq_ignore_ascii_case(INTER))
-            })
-            .cloned()
-            .collect();
-        fonts.sort_by(|a, b| a.name.cmp(&b.name));
-        fonts.dedup_by(|a, b| a.name == b.name);
+        let system = crate::platform::storage::paths().system_fonts.as_deref();
+        let mut fonts = menu_fonts(fonts, system, language, current);
+        // An installed Inter is the default row already.
+        fonts.retain(|f| !(first == FirstFont::Inter && f.name.eq_ignore_ascii_case(INTER)));
         match first {
             FirstFont::None => {}
             FirstFont::Publisher => fonts.insert(0, FontFace { name: "Publisher font".into(), file: None }),
@@ -1019,7 +1082,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
         module("fonts-serif", "Charis, Source Serif 4 and EB Garamond"),
         module("fonts-sans", "Atkinson Hyperlegible"),
     ]);
-    let list = FontList::new(t, screen, &fonts, FirstFont::Publisher, "Font 20", more);
+    let list = FontList::new(t, screen, &fonts, FirstFont::Publisher, "Font 20", "", more);
     // More fonts… ends the last page, two lines in a row.
     let per = (list.area.h / t.row).max(1) as usize;
     let more = list.text_rect(t, (list.list.rows.len() - 1) % per);
@@ -1134,7 +1197,7 @@ mod tests {
                 );
             }
             let fonts: Vec<_> = (0..12).map(|i| FontFace { name: format!("Font {i:02}"), file: None }).collect();
-            let mut list = FontList::new(&t, screen, &fonts, FirstFont::Publisher, "Font 01", None);
+            let mut list = FontList::new(&t, screen, &fonts, FirstFont::Publisher, "Font 01", "", None);
             list.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         }
     }
@@ -1321,7 +1384,8 @@ mod tests {
             MoreFonts::new(&[module("fonts-serif", "Charis and EB Garamond"), words, module("fonts-sans", "Atkinson")]);
         let more = more.unwrap();
         assert_eq!((more.faces.join(", "), more.download.as_str()), ("Charis, EB Garamond, Atkinson".into(), "5.1 MB"));
-        let mut list = FontList::new(&t, Rect::new(0, 0, 1272, 1696), &fonts, FirstFont::None, "Font 00", Some(more));
+        let mut list =
+            FontList::new(&t, Rect::new(0, 0, 1272, 1696), &fonts, FirstFont::None, "Font 00", "", Some(more));
         let pages = list.list.paging().pages();
         list.pager.page = pages - 1;
         list.list.page = pages - 1;
@@ -1329,6 +1393,44 @@ mod tests {
         let p = list.list.row_rect(fonts.len() % per).center();
         list.on_gesture(&Gesture::Down(p));
         assert!(matches!(list.on_gesture(&Gesture::Tap(p)), Some(FontEvent::More)));
+    }
+
+    #[test]
+    fn menus_list_known_kindle_fonts_by_book_script_and_the_chosen_font() {
+        let system = Path::new("/usr/java/lib/fonts");
+        let face = |name: &str, dir: &str| FontFace { name: name.into(), file: Some(Path::new(dir).join("f.ttf")) };
+        let kindle = |name: &str| face(name, "/usr/java/lib/fonts");
+        let fonts = [
+            kindle("Bookerly"),
+            kindle("Amazon Ember"),
+            kindle("Ankle Biter"),
+            kindle("STBShusong-Bold"),
+            kindle("Noto Naskh Arabic"),
+            kindle("STBShusong"),
+            kindle("STSongTC"),
+            kindle("TBMincho"),
+            face("Literata", "/mnt/us/verso/fonts"),
+            face("Amazon Ember", "/mnt/us/fonts"),
+            face("Noto Serif Thai", "/mnt/us/verso/fonts/scripts"),
+        ];
+        let names = |language: &str, current: &str| {
+            let listed = menu_fonts(&fonts, Some(system), language, current);
+            listed.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(", ")
+        };
+        let common = "Amazon Ember, Bookerly, Literata, Noto Serif Thai";
+        for (language, current, expected) in [
+            ("", "Bookerly", common),
+            ("en-US", "Bookerly", common),
+            ("fa", "Bookerly", "Amazon Ember, Bookerly, Literata, Noto Naskh Arabic, Noto Serif Thai"),
+            ("zh", "Bookerly", "Amazon Ember, Bookerly, Literata, Noto Serif Thai, STBShusong"),
+            ("zh-TW", "Bookerly", "Amazon Ember, Bookerly, Literata, Noto Serif Thai, STSongTC"),
+            ("ja", "Bookerly", "Amazon Ember, Bookerly, Literata, Noto Serif Thai, TBMincho"),
+            ("", "Ankle Biter", "Amazon Ember, Ankle Biter, Bookerly, Literata, Noto Serif Thai"),
+        ] {
+            assert_eq!(names(language, current), expected, "{language} {current}");
+        }
+        // Without a system folder (or a file) nothing is the Kindle's.
+        assert_eq!(menu_fonts(&fonts, None, "", "").len(), 10);
     }
 
     #[test]
@@ -1340,7 +1442,7 @@ mod tests {
             FontFace { name: "Literata".into(), file: None },
             FontFace { name: "Source Serif 4".into(), file: None },
         ];
-        let mut list = FontList::new(&t, screen, &fonts, FirstFont::None, "Literata", None);
+        let mut list = FontList::new(&t, screen, &fonts, FirstFont::None, "Literata", "", None);
         let tap_list = |list: &mut FontList, p: Point| {
             list.on_gesture(&Gesture::Down(p));
             list.on_gesture(&Gesture::Tap(p))

@@ -43,6 +43,9 @@ pub struct DevicePaths {
     /// subfolders of the user's `/mnt/us/fonts` would register fonts nobody
     /// set up and lay every book out again.
     pub font_packs: Option<PathBuf>,
+    /// The device's own font folder in `font_dirs`: the font menus list
+    /// only the fonts from it they know (`screens::text_sheet`).
+    pub system_fonts: Option<PathBuf>,
     /// KOReader's folder, where it would be installed; None where there is
     /// no KOReader to import from (the simulator).
     pub koreader: Option<PathBuf>,
@@ -75,6 +78,7 @@ fn device() -> DevicePaths {
         cache: us.join("verso/cache"),
         font_dirs: vec![us.join("verso/fonts"), "/usr/java/lib/fonts".into(), us.join("fonts")],
         font_packs: Some(us.join("verso/fonts")),
+        system_fonts: Some("/usr/java/lib/fonts".into()),
         koreader: Some(us.join("koreader")),
         temp: "/tmp".into(),
         sleep: us.join("verso/sleep"),
@@ -114,6 +118,8 @@ fn device() -> DevicePaths {
             "/usr/share/fonts/liberation-mono-fonts".into(),
         ],
         font_packs: None,
+        // Stand-ins for the Kindle's script fonts, under the same names.
+        system_fonts: Some(repo.join("assets/fonts/sim-scripts")),
         koreader: None,
         temp: std::env::temp_dir().join("verso-simulator"),
         // Inside Verso's own folders, not loose in the XDG data folder.

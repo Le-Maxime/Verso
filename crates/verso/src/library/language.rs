@@ -47,11 +47,16 @@ impl DetectedLanguage {
     }
 }
 
-/// The book language lookups use, by the trust order: a reliable detection,
-/// then the tagged language. (A dictionary set chosen for the book beats both;
-/// the script default comes after both. The dictionary sets apply those two.)
+/// The book's language, by the trust order: a reliable detection, then the
+/// tagged language. A tag that agrees with the detection wins, since its
+/// subtags say more (`zh-Hant`, `ku-Arab`). (A dictionary set chosen for
+/// the book beats both; the script default comes after both. The dictionary
+/// sets apply those two.)
 pub fn resolve(tag: &str, detected: Option<&DetectedLanguage>) -> String {
-    detected.and_then(DetectedLanguage::trusted).map_or_else(|| tag.to_owned(), str::to_owned)
+    match detected.and_then(DetectedLanguage::trusted) {
+        Some(code) if normalize_language(tag) != code => code.to_owned(),
+        _ => tag.to_owned(),
+    }
 }
 
 /// The book's language for Book details: `German (detected; tagged English)`
@@ -507,6 +512,8 @@ pub(crate) mod tests {
         assert_eq!(resolve("en", Some(&detected("de", true, DETECTOR_VERSION))), "de");
         assert_eq!(resolve("", Some(&detected("de", true, DETECTOR_VERSION))), "de");
         assert_eq!(resolve("en", Some(&detected("de", false, DETECTOR_VERSION))), "en");
+        // A tag that agrees keeps its subtags.
+        assert_eq!(resolve("zh-Hant", Some(&detected("zh", true, DETECTOR_VERSION))), "zh-Hant");
         // A result from an older detector is ignored and detected again.
         let old = detected("de", true, DETECTOR_VERSION - 1);
         assert_eq!(resolve("en", Some(&old)), "en");
