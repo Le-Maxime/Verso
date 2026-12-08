@@ -526,8 +526,10 @@ books reopen instantly.
     *Book page* shows the publisher's page numbers when the EPUB has them, and
     otherwise steady pages of about 1,024 characters that don't change with
     your font settings. The bar items stay independent of **Page numbers**, so
-    you can still show screen pages, book pages, or both in the bars. Time-left
-    estimates learn how fast you read.
+    you can still show screen pages, book pages, or both in the bars. Time
+    left starts from a typical reading speed and is marked with *~* until
+    Verso has timed a few pages of your reading. After that, it uses your own
+    speed, and carries it over to the next books you open.
   - **Progress line:** *Off*, *Top* or *Bottom* (default), with optional
     **Chapter marks**. It runs in a thin strip between the text and that edge's
     bar, or on its own when the bar is off. The bars sit close to the screen

@@ -11,6 +11,9 @@ pub const MAX_SAMPLE: Duration = Duration::from_secs(5 * 60);
 pub const MAX_CHARS_PER_SEC: f32 = 80.0;
 /// Samples before an average is trusted. A seed counts as this many.
 pub const ESTABLISHED: u32 = 5;
+/// A typical adult's silent reading speed, about 1,000 characters a minute
+/// (200-230 words), for estimates until the reader's own speed is known.
+pub const TYPICAL_CHARS_PER_SEC: f32 = 17.0;
 /// Weight of a new sample once the average has ten or more.
 const ALPHA: f32 = 0.1;
 

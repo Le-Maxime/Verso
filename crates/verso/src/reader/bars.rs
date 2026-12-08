@@ -26,8 +26,10 @@ pub struct BarData<'a> {
     /// `chapter_starts` as the reader keeps it between draws; None works
     /// them out.
     pub ticks: Option<&'a [f32]>,
-    /// Reading speed in characters per second, once it is known.
+    /// Reading speed in characters per second; None hides time left.
     pub speed: Option<f32>,
+    /// `speed` is a typical one, not yet the reader's: time left shows "~".
+    pub speed_estimated: bool,
     /// Stable book page map (publisher or synthetic), when available.
     pub page_map: Option<&'a PageMap>,
     pub clock: Option<LocalTime>,
@@ -144,7 +146,9 @@ impl BarData<'_> {
     }
     fn time_left(&self, chapter: bool) -> Option<String> {
         let speed = self.speed.filter(|s| *s > 0.0)?;
-        Some(format_duration(self.chars_left(chapter)? as f32 / speed))
+        let left = format_duration(self.chars_left(chapter)? as f32 / speed);
+        // "< 1 min" is already approximate.
+        Some(if self.speed_estimated && !left.starts_with('<') { format!("~{left}") } else { left })
     }
 
     /// Where chapters start along the book, as fractions 0..1 for the
@@ -405,6 +409,11 @@ mod tests {
         assert_eq!(text(&slow, BarItem::TimeLeftBook), "7 h 13 min left in book");
         let end = BarData { offset: Some(20_000), text: Some(&map), speed: Some(20.0), ..data(&toc, 19) };
         assert_eq!(text(&end, BarItem::TimeLeftBook), "< 1 min left in book");
+        // A typical speed stands in until the reader's own is known.
+        let typical = BarData { speed_estimated: true, ..d };
+        assert_eq!(text(&typical, BarItem::TimeLeftChapter), "~3 min left in chapter");
+        let typical_end = BarData { speed_estimated: true, ..end };
+        assert_eq!(text(&typical_end, BarItem::TimeLeftBook), "< 1 min left in book");
         let unknown = BarData { speed: None, ..BarData { offset: Some(7_000), text: Some(&map), ..data(&toc, 7) } };
         assert_eq!(unknown.text(BarItem::TimeLeftChapter), None);
     }

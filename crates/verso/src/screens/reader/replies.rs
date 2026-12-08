@@ -182,7 +182,7 @@ impl Reader {
                             )
                         })
                 };
-                let time_left = self.bars.speed.value().is_some() && (uses(&layout.top) || uses(&layout.bottom));
+                let time_left = uses(&layout.top) || uses(&layout.bottom);
                 if self.shown.is_some() && (time_left || layout.progress != crate::page_layout::ProgressLine::Off) {
                     cx.redraw();
                 }

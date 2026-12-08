@@ -22,6 +22,7 @@ pub(super) fn bar_data<'a>(
     pages: usize,
     bars: &'a BarState,
 ) -> reader::bars::BarData<'a> {
+    let measured = bars.speed.value().or_else(|| bars.global_speed.value());
     reader::bars::BarData {
         toc,
         title: &metadata.title,
@@ -35,7 +36,11 @@ pub(super) fn bar_data<'a>(
         offset: page.and_then(|p| p.offset),
         text: bars.text.as_deref(),
         ticks: bars.ticks.as_deref(),
-        speed: bars.speed.value(),
+        // The book's own speed, else the one carried over from other books
+        // (a book with a few samples of its own has started from neither),
+        // else a typical one: time left shows from the first page.
+        speed: Some(measured.unwrap_or(crate::reader::speed::TYPICAL_CHARS_PER_SEC)),
+        speed_estimated: measured.is_none(),
         page_map: Some(page_map),
         clock: bars.clock,
         battery: bars.battery,
