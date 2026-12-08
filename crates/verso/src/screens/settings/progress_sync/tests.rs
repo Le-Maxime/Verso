@@ -196,6 +196,10 @@ fn test_connection_and_sync_now_answer_on_the_page() {
     // "just now" moves on with the clock: the page ticks within a minute and redraws.
     let due = page.deadline().expect("the page ticks while it shows when it synced");
     assert!(due <= Instant::now() + std::time::Duration::from_secs(60));
+    // It stays put, so it comes due: one worked out afresh on every call
+    // would stay ahead of the clock and never tick.
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    assert_eq!(page.deadline(), Some(due), "the deadline is stored, not recomputed");
     let mut redraw = false;
     with_cx(&t, screen, &mut redraw, |cx| {
         page.on_tick(cx);

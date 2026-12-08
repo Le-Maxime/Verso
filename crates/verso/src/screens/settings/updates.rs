@@ -2,6 +2,7 @@
 //! offering it; the installed version (tap it five times for developer
 //! mode); Check for updates with when it last checked; What's new; the
 //! automatic check; Go back to the previous version; and Downloads.
+use std::cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -64,6 +65,9 @@ pub(super) struct UpdatesPage {
     offer: Option<OfferSheet>,
     go_back_sheet: Option<GoBackSheet>,
     whats_new_sheet: Option<WhatsNewSheet>,
+    /// When "Checked …" next changes. Stored, not worked out from now in
+    /// `deadline`: a deadline recomputed on every call never comes due.
+    relabel_at: Cell<Option<Instant>>,
 }
 
 impl UpdatesPage {
@@ -82,7 +86,15 @@ impl UpdatesPage {
             offer: None,
             go_back_sheet: None,
             whats_new_sheet: None,
+            relabel_at: Cell::new(None),
         }
+    }
+
+    /// "Checked today at 14:02" becomes "yesterday" at midnight: the next
+    /// whole minute of the clock, while the page shows when it checked.
+    fn schedule_relabel(&self) {
+        let state = &self.status.state;
+        self.relabel_at.set(state.checked.or(state.attempted).map(|_| relabel_due(0, update::unix_now())));
     }
 
     fn refresh(&mut self) {
@@ -174,6 +186,7 @@ impl Page for UpdatesPage {
     }
 
     fn sections(&self) -> Vec<Section> {
+        self.schedule_relabel();
         let mut sections = Vec::new();
         let available = self.status.update().is_some();
         if available {
@@ -370,14 +383,12 @@ impl Page for UpdatesPage {
         self.refresh();
     }
 
-    /// "Checked today at 14:02" becomes "yesterday" at midnight: a whole
-    /// minute of the clock.
     fn deadline(&self) -> Option<Instant> {
-        let state = &self.status.state;
-        state.checked.or(state.attempted).map(|_| relabel_due(0, update::unix_now()))
+        self.relabel_at.get()
     }
 
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        self.schedule_relabel();
         cx.redraw();
         Action::None
     }

@@ -140,12 +140,26 @@ pub(super) struct ProgressSyncPage {
     sync_now: Button,
     /// When the request whose "… ago" the rows last showed was made.
     shown_at: Cell<Option<u64>>,
+    /// When that "… ago" next changes. Stored, not worked out from now in
+    /// `deadline`: a deadline recomputed on every call never comes due.
+    relabel_at: Cell<Option<Instant>>,
 }
 
 impl ProgressSyncPage {
     pub(super) fn new(env: Env) -> Self {
         let asking = Asking::new(&env, Ask::SyncNow);
-        Self { env, asking, sync_now: Button::new("Sync now", ButtonKind::Primary), shown_at: Cell::new(None) }
+        Self {
+            env,
+            asking,
+            sync_now: Button::new("Sync now", ButtonKind::Primary),
+            shown_at: Cell::new(None),
+            relabel_at: Cell::new(None),
+        }
+    }
+
+    /// Sets the next relabel from the time the rows show.
+    fn schedule_relabel(&self) {
+        self.relabel_at.set(self.shown_at.get().map(|at| relabel_due(at, unix_now())));
     }
 
     /// The login is complete and nothing is on its way.
@@ -183,6 +197,7 @@ impl Page for ProgressSyncPage {
         let status = self.asking.id.is_none().then(|| self.env.store.sync_started().map(|service| service.status()));
         let shown = status.as_ref().and_then(Option::as_ref).filter(|s| !waits_for_login(s, sync));
         self.shown_at.set(shown.and_then(|s| s.last_for(sync)).map(|(at, _)| *at));
+        self.schedule_relabel();
         let note = match status {
             None => "Syncing…".to_owned(),
             Some(status) => status_note(status.as_ref(), sync, unix_now()),
@@ -248,10 +263,11 @@ impl Page for ProgressSyncPage {
 
     /// "Synced 5 min ago" moves on with the clock.
     fn deadline(&self) -> Option<Instant> {
-        self.shown_at.get().map(|at| relabel_due(at, unix_now()))
+        self.relabel_at.get()
     }
 
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        self.schedule_relabel();
         cx.redraw();
         Action::None
     }
