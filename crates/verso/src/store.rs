@@ -892,10 +892,12 @@ impl Store {
     }
     #[cfg(test)]
     pub fn at(root: PathBuf) -> Self {
-        let (sleep_pictures, sleep_cache) = beside(&root);
         Self {
-            sleep_pictures,
-            sleep_cache,
+            // Inside the test's own folder, not beside it: most tests root
+            // the store directly in the temp folder, where `beside` would
+            // share one `/tmp/cache/sleep` between tests running side by side.
+            sleep_pictures: root.join("sleep"),
+            sleep_cache: root.join("cache").join("sleep"),
             wordforms: root.join("wordforms"),
             // Inside the test's own folder: tests run side by side.
             dictionary_downloads_dir: root.join("dictionary-downloads"),
