@@ -579,13 +579,13 @@ fn raster(bytes: &[u8], width: u32, height: u32, frame: Frame) -> Result<RgbaIma
     use image::ImageFormat::{Gif, Jpeg, Png, WebP};
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     ensure!(matches!(reader.format(), Some(Png | Jpeg | WebP | Gif)), "unsupported cover codec");
-    let (w, h) = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.into_dimensions()?;
+    reader.limits(limits(COVER_SIDE, COVER_SIDE, 4 * COVER_PIXELS));
+    let mut decoder = reader.into_decoder()?;
+    let (w, h) = decoder.dimensions();
     ensure!(
         w > 0 && h > 0 && w <= COVER_SIDE && h <= COVER_SIDE && w as u64 * h as u64 <= COVER_PIXELS,
         "cover dimensions too large"
     );
-    reader.limits(limits(COVER_SIDE, COVER_SIDE, 4 * COVER_PIXELS));
-    let mut decoder = reader.into_decoder()?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let image = DynamicImage::from_decoder(decoder)?;
     let turned = matches!(

@@ -81,7 +81,13 @@ fn browsing_takes_the_worker_hierarchy_unless_folders_or_edits_changed() -> anyh
         assert!(!Arc::ptr_eq(&books.collections, &tree));
         assert!(!books.index.books.iter().any(|b| b.path == removed));
         let folder = removed.parent().unwrap();
-        assert!(books.collections.folders.get(folder).is_none_or(|f| !f.books.contains(&removed)));
+        assert!(
+            books
+                .collections
+                .folders
+                .get(folder)
+                .is_none_or(|f| !f.indices.iter().any(|&i| books.index.books[i].path == removed))
+        );
     });
     drop(books);
     std::fs::remove_dir_all(root)?;
@@ -368,7 +374,8 @@ fn folder_views_read_no_states_and_large_folders_list_saved_states_once() -> any
     assert!(books.sleep_art(600, 800).is_some());
     // Opening a large folder lists saved states once and keeps only saved records.
     let mut loaded = false;
-    let (reads, listed) = load_states(&store, &mut HashMap::new(), &mut loaded, &books.index.books);
+    let ids = || books.index.books.iter().map(|b| b.id.as_str());
+    let (reads, listed) = load_states(&store, &mut HashMap::new(), &mut loaded, ids());
     assert_eq!((reads, listed, loaded), (2, true, true));
     books.navigation.folder = Some("/books/Fiction/Nested".into());
     books.refresh(&t);
@@ -377,9 +384,19 @@ fn folder_views_read_no_states_and_large_folders_list_saved_states_once() -> any
     assert!(books.visible_book_ids().iter().all(|id| books.states.contains_key(id)));
     assert_eq!(books.states_seq, Some(books.warm_seq));
     // Once listed, later refreshes read nothing.
-    let (reads, listed) = load_states(&store, &mut books.states, &mut books.states_loaded, &books.index.books);
+    let (reads, listed) = load_states(
+        &store,
+        &mut books.states,
+        &mut books.states_loaded,
+        books.index.books.iter().map(|b| b.id.as_str()),
+    );
     assert_eq!((reads, listed), (2, true));
-    let (reads, listed) = load_states(&store, &mut books.states, &mut books.states_loaded, &books.index.books);
+    let (reads, listed) = load_states(
+        &store,
+        &mut books.states,
+        &mut books.states_loaded,
+        books.index.books.iter().map(|b| b.id.as_str()),
+    );
     assert_eq!((reads, listed), (0, false));
     drop(books);
     std::fs::remove_dir_all(root)?;

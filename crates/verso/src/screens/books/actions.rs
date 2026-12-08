@@ -80,7 +80,7 @@ impl Books {
     /// Ensures the reading states of `ids` are cached, using the directory
     /// listing above `LISTED_STATES` and reusing it once `states_loaded`.
     pub(super) fn ensure_states(&mut self, ids: &[String]) {
-        super::opening::load_states_for_ids(
+        super::opening::load_states(
             &self.store,
             &mut self.states,
             &mut self.states_loaded,

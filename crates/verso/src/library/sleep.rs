@@ -183,13 +183,26 @@ impl Sleep {
         }
         let target = Target { width, height, fit: settings.sleep_fit, color: store.color_mode() };
         let cache = store.sleep_cache_dir();
+        let mut cached_pngs = HashSet::new();
+        let mut prune_candidates = Vec::new();
+        for entry in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if (name.ends_with(".png") || name.ends_with(".tmp")) && !name.starts_with(LAST) {
+                if name.ends_with(".png") && entry.file_type().is_ok_and(|t| t.is_file()) {
+                    cached_pngs.insert(name.clone());
+                }
+                prune_candidates.push((name, entry.path()));
+            }
+        }
         let mut pictures = Pictures::default();
         let mut keep = HashSet::new();
         for (name, path, stamp) in list(&store.sleep_dir()) {
             let key = key(&name, &stamp, target);
-            let out = cache.join(format!("{key}.png"));
-            keep.insert(format!("{key}.png"));
-            if std::fs::metadata(&out).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            let file = format!("{key}.png");
+            let out = cache.join(&file);
+            let exists = cached_pngs.contains(&file);
+            keep.insert(file);
+            if exists {
                 pictures.ready.push(Ready { name, path: out });
                 continue;
             }
@@ -218,7 +231,7 @@ impl Sleep {
             self.prepared += 1;
             pictures.ready.push(Ready { name, path: out });
         }
-        prune(&cache, &keep);
+        prune(prune_candidates, &keep);
         Outcome::Done(pictures)
     }
 }
@@ -247,13 +260,10 @@ fn list(dir: &Path) -> Vec<(String, PathBuf, Stamp)> {
 
 /// Deletes prepared pictures (and interrupted writes) that `keep` doesn't
 /// name; other files in the folder stay.
-fn prune(cache: &Path, keep: &HashSet<String>) {
-    for entry in std::fs::read_dir(cache).into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if (name.ends_with(".png") || name.ends_with(".tmp"))
-            && !keep.contains(&name)
-            && !name.starts_with(LAST)
-            && let Err(e) = std::fs::remove_file(entry.path())
+fn prune(candidates: Vec<(String, PathBuf)>, keep: &HashSet<String>) {
+    for (name, path) in candidates {
+        if !keep.contains(&name)
+            && let Err(e) = std::fs::remove_file(path)
             && e.kind() != std::io::ErrorKind::NotFound
         {
             log::warn!("removing an unused sleep picture: {e}");

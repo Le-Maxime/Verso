@@ -918,9 +918,12 @@ fn beside(root: &Path) -> (PathBuf, PathBuf) {
     (up.join("sleep"), up.join("cache").join("sleep"))
 }
 pub fn book_id(path: &Path) -> Result<String> {
+    book_id_with_size(path, std::fs::metadata(path)?.len())
+}
+pub fn book_id_with_size(path: &Path, size: u64) -> Result<String> {
     let mut hash = 0xcbf29ce484222325u64;
     let name = path.file_name().context("book has no filename")?.as_encoded_bytes();
-    for &b in name.iter().chain([0].iter()).chain(std::fs::metadata(path)?.len().to_le_bytes().iter()) {
+    for &b in name.iter().chain([0].iter()).chain(size.to_le_bytes().iter()) {
         hash = (hash ^ b as u64).wrapping_mul(0x100000001b3);
     }
     Ok(format!("{hash:016x}"))

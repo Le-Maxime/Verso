@@ -241,7 +241,7 @@ pub fn scan_roots(
             books.push(b);
             continue;
         }
-        let legacy_id = book_id(&path).unwrap_or_default();
+        let legacy_id = book_id_with_size(&path, file_stamp.size).unwrap_or_default();
         let (fingerprint, fingerprint_attempted) =
             if changed && (cached.is_some() || missing_sizes.contains(&file_stamp.size)) {
                 fingerprint_status(&path, fingerprint(&path, cancelled), &mut errors)

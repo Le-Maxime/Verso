@@ -101,17 +101,20 @@ impl Books {
             return Some(groups.clone());
         }
         let members = groups::members(&self.collections);
-        let books = &self.index.books;
-        let missing: Vec<Book> = if self.states_loaded {
-            Vec::new()
-        } else {
-            members.iter().map(|&i| &books[i]).filter(|b| !self.states.contains_key(&b.id)).cloned().collect()
-        };
-        if missing.len() > LISTED_STATES {
-            self.request_states(missing.len());
-            return None;
+        if !self.states_loaded {
+            let books = &self.index.books;
+            let missing = members.iter().filter(|&&i| !self.states.contains_key(&books[i].id)).count();
+            if missing > LISTED_STATES {
+                self.request_states(missing);
+                return None;
+            }
+            load_states(
+                &self.store,
+                &mut self.states,
+                &mut self.states_loaded,
+                members.iter().map(|&i| books[i].id.as_str()),
+            );
         }
-        load_states(&self.store, &mut self.states, &mut self.states_loaded, &missing);
         let started = std::time::Instant::now();
         let default = BookState::default();
         let states = &self.states;

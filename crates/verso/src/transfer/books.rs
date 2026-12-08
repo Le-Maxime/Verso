@@ -30,7 +30,7 @@ use crate::library::collections::{self, Collections};
 use crate::library::format::BookFormat;
 use crate::library::{self, Book, Cover, LibraryIndex, PathChange, epub, files, search};
 use crate::markdown;
-use crate::store::{BookState, Store, book_id};
+use crate::store::{BookState, Store, book_id_with_size};
 
 const ZIP_HEADER: &[u8; 4] = b"PK\x03\x04";
 const PDF_HEADER: &[u8; 5] = b"%PDF-";
@@ -569,7 +569,7 @@ fn library_book(target: &Path, mut metadata: library::Metadata, fingerprint: Str
         path: collections::normalize(target),
         id: String::new(),
         annotation_id: String::new(),
-        legacy_id: book_id(target).unwrap_or_default(),
+        legacy_id: book_id_with_size(target, stamp.size).unwrap_or_default(),
         fingerprint,
         fingerprint_attempted: true,
         stamp,

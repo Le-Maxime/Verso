@@ -209,14 +209,28 @@ impl Books {
             return;
         }
         let started = std::time::Instant::now();
-        let page: Vec<Book> = self.grid.cells().into_iter().filter_map(|(i, _)| self.grid_book(i).cloned()).collect();
-        let (mut reads, mut listed) = load_states(&self.store, &mut self.states, &mut self.states_loaded, &page);
+        let lead = self.lead();
+        let books = &self.books;
+        let (mut reads, mut listed) = load_states(
+            &self.store,
+            &mut self.states,
+            &mut self.states_loaded,
+            self.grid
+                .cells()
+                .into_iter()
+                .filter_map(|(i, _)| i.checked_sub(lead).and_then(|j| books.get(j)).map(|b| b.id.as_str())),
+        );
         if !self.states_loaded {
             let missing = self.books.iter().filter(|b| !self.states.contains_key(&b.id)).count();
             if missing > LISTED_STATES {
                 self.request_states(missing);
             } else {
-                let rest = load_states(&self.store, &mut self.states, &mut self.states_loaded, &self.books);
+                let rest = load_states(
+                    &self.store,
+                    &mut self.states,
+                    &mut self.states_loaded,
+                    self.books.iter().map(|b| b.id.as_str()),
+                );
                 (reads, listed) = (reads + rest.0, listed || rest.1);
             }
         }
@@ -417,21 +431,10 @@ impl Books {
     }
 }
 
-/// Caches the reading states of `books`. Returns the records read and whether
+/// Caches the reading states of `ids`. Returns the records read and whether
 /// the state directory was listed. Once a listing succeeds (`states_loaded`),
 /// only saved records stay in `states` and absent ids are known to be default.
-pub(super) fn load_states(
-    store: &Store,
-    states: &mut HashMap<String, BookState>,
-    states_loaded: &mut bool,
-    books: &[Book],
-) -> (usize, bool) {
-    load_states_for_ids(store, states, states_loaded, books.iter().map(|b| b.id.as_str()))
-}
-
-/// Like [`load_states`], for an arbitrary list of book ids (e.g. a folder or
-/// group menu). Reuses the directory listing once `states_loaded` is true.
-pub(super) fn load_states_for_ids<'a>(
+pub(super) fn load_states<'a>(
     store: &Store,
     states: &mut HashMap<String, BookState>,
     states_loaded: &mut bool,

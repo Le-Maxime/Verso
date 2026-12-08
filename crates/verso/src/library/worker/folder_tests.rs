@@ -260,7 +260,7 @@ fn shared_store_handle_reads_current_without_emptying_take_and_adds_without_scan
             path: epub.clone(),
             id: String::new(),
             annotation_id: String::new(),
-            legacy_id: book_id(&epub)?,
+            legacy_id: crate::store::book_id(&epub)?,
             fingerprint: fp.clone(),
             fingerprint_attempted: true,
             stamp: file_stamp,

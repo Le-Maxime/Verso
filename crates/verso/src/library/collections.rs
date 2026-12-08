@@ -86,8 +86,7 @@ pub fn group_place(browse: Browse, group: Option<&str>, series: Option<&str>) ->
 pub struct Folder {
     pub parent: Option<PathBuf>,
     pub children: BTreeSet<PathBuf>,
-    pub books: HashSet<PathBuf>,
-    /// Positions of the same direct books in the index this was built from.
+    /// Positions of direct books in the index this was built from.
     pub indices: Vec<usize>,
     pub count: usize,
 }
@@ -103,6 +102,7 @@ impl Collections {
     pub fn from_index(index: &LibraryIndex, roots: &[PathBuf]) -> Self {
         let roots = distinct_roots(roots);
         let mut result = Self::default();
+        let mut seen: HashSet<Cow<'_, Path>> = HashSet::new();
         for (i, book) in index.books.iter().enumerate().filter(|(_, b)| b.available) {
             let path = normalize_cow(&book.path);
             let Some(root) = roots.iter().find(|r| beneath(&path, r)) else { continue };
@@ -115,7 +115,7 @@ impl Collections {
             result.link(folder, root);
             let node = result.folders.get_mut(folder).expect("linked above");
             // A path listed twice counts once.
-            if node.books.insert(path.into_owned()) {
+            if seen.insert(path) {
                 node.indices.push(i);
                 node.count += 1;
             }
@@ -324,7 +324,7 @@ mod tests {
         let tree = Collections::from_index(&index, &roots);
         assert_eq!(tree.roots.len(), 2);
         assert_eq!(tree.folders[Path::new("/a")].count, 3);
-        assert_eq!(tree.folders[Path::new("/a")].books.len(), 1);
+        assert_eq!(tree.folders[Path::new("/a")].indices.len(), 1);
         assert_eq!(tree.children(Some(Path::new("/a"))), vec![PathBuf::from("/a/Fiction"), "/a/Other".into()]);
         for p in ["/a/Fiction/Same", "/a/Other/Same", "/b/Same"] {
             assert_eq!(tree.folders[Path::new(p)].count, 1);

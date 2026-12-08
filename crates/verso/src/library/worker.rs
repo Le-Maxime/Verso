@@ -15,7 +15,7 @@ use super::previews;
 use super::sort::{self, Sort};
 use super::{Book, Cover, LibraryIndex, Metadata, PathChange, Stamp, assign_ids, covers, read_metadata, sleep};
 use crate::platform::Waker;
-use crate::store::{BookState, FolderPreview, Store, book_id};
+use crate::store::{BookState, FolderPreview, Store, book_id_with_size};
 use anyhow::Result;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet};

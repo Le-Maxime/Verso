@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use caseless::Caseless;
 use unicode_normalization::UnicodeNormalization;
 
-use super::collections::normalize;
+use super::collections::normalize_cow;
 use super::sort::{self, Ranks, Sort};
 use super::{Book, LibraryIndex, genres};
 
@@ -27,10 +27,24 @@ pub enum Scope {
 
 struct Entry {
     signature: u64,
-    path: PathBuf,
-    /// Folded title, authors, filename, series and genres. The genres are the
-    /// cleaned names Browse by shows, joined by `\n`, which a query can't hold.
-    fields: [String; 5],
+    /// Set only when `book.path` wasn't already lexically normalized.
+    normalized_path: Option<PathBuf>,
+    /// Folded title, authors, filename, series and genres concatenated into
+    /// one allocation, with each field's end byte offset in `ends`. The genres
+    /// field joins cleaned names with `\n`, which a query can't hold.
+    text: String,
+    ends: [usize; 5],
+}
+
+impl Entry {
+    fn field(&self, i: usize) -> &str {
+        let start = if i == 0 { 0 } else { self.ends[i - 1] };
+        &self.text[start..self.ends[i]]
+    }
+
+    fn contains(&self, query: &str) -> bool {
+        (0..self.ends.len()).any(|i| self.field(i).contains(query))
+    }
 }
 
 #[derive(Default)]
@@ -41,6 +55,13 @@ pub struct SearchCache {
 /// What search compares: lower case, without Latin, Greek and Cyrillic accents.
 /// `transfer/page.html` has a copy of this; change both together.
 pub fn fold(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    fold_unicode(text)
+}
+
+fn fold_unicode(text: &str) -> String {
     let mut plain = String::with_capacity(text.len());
     // Accents go before case folding, which turns U+0345 (Greek iota subscript)
     // into a letter.
@@ -63,6 +84,24 @@ pub fn fold(text: &str) -> String {
     plain.nfc().collect()
 }
 
+fn fold_into(text: &str, out: &mut String) {
+    if text.is_ascii() {
+        out.extend(text.bytes().map(|b| b.to_ascii_lowercase() as char));
+    } else {
+        out.push_str(&fold_unicode(text));
+    }
+}
+
+fn fold_shared<'a>(cache: &'a mut HashMap<String, String>, text: &str) -> &'a str {
+    if text.is_empty() {
+        return "";
+    }
+    if !cache.contains_key(text) {
+        cache.insert(text.to_owned(), fold(text));
+    }
+    cache[text].as_str()
+}
+
 /// Not every combining mark: dropping those would lose Hindi vowels and turn が
 /// into か.
 fn is_accent(c: char) -> bool {
@@ -77,10 +116,6 @@ impl SearchCache {
         let mut subjects: HashMap<&str, Vec<genres::Genre>> = HashMap::new();
         // Authors, series and genre lists repeat too: each is folded once.
         let mut folded: HashMap<String, String> = HashMap::new();
-        let mut fold_shared = |text: &str| match folded.get(text) {
-            Some(plain) => plain.clone(),
-            None => folded.entry(text.to_owned()).or_insert_with(|| fold(text)).clone(),
-        };
         for book in index.books.iter().filter(|b| b.available) {
             let m = &book.metadata;
             let filename = book.path.file_name().unwrap_or_default().to_string_lossy();
@@ -95,14 +130,24 @@ impl SearchCache {
             }
             let genres = genres::merge(m.subjects.iter().map(|s| subjects[s.as_str()].as_slice()));
             let genres = genres.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join("\n");
-            let fields = [
-                fold(&m.title),
-                fold_shared(&m.authors),
-                fold(&filename),
-                fold_shared(&m.series),
-                fold_shared(&genres),
-            ];
-            self.entries.insert(book.path.clone(), Entry { signature, path: normalize(&book.path), fields });
+            let mut text =
+                String::with_capacity(m.title.len() + m.authors.len() + filename.len() + m.series.len() + genres.len());
+            let mut ends = [0; 5];
+            fold_into(&m.title, &mut text);
+            ends[0] = text.len();
+            text.push_str(fold_shared(&mut folded, &m.authors));
+            ends[1] = text.len();
+            fold_into(&filename, &mut text);
+            ends[2] = text.len();
+            text.push_str(fold_shared(&mut folded, &m.series));
+            ends[3] = text.len();
+            text.push_str(fold_shared(&mut folded, &genres));
+            ends[4] = text.len();
+            let normalized_path = match normalize_cow(&book.path) {
+                std::borrow::Cow::Borrowed(_) => None,
+                std::borrow::Cow::Owned(p) => Some(p),
+            };
+            self.entries.insert(book.path.clone(), Entry { signature, normalized_path, text, ends });
         }
     }
 
@@ -112,9 +157,11 @@ impl SearchCache {
             && self.entries.get(&book.path).is_some_and(|entry| {
                 (match scope {
                     Scope::All => true,
-                    Scope::Collection(folder) => entry.path.starts_with(folder),
+                    Scope::Collection(folder) => {
+                        entry.normalized_path.as_deref().unwrap_or(&book.path).starts_with(folder)
+                    }
                     Scope::Group(_, paths) => paths.contains(&book.path),
-                }) && (query.is_empty() || entry.fields.iter().any(|field| field.contains(query)))
+                }) && (query.is_empty() || entry.contains(query))
             })
     }
 }
@@ -144,7 +191,7 @@ pub fn benchmark(index: &LibraryIndex, ranks: &Ranks) -> serde_json::Value {
     cache.sync(index);
     let cache_ms = started.elapsed().as_secs_f64() * 1000.0;
     let after = rss();
-    let bytes: usize = cache.entries.values().flat_map(|e| &e.fields).map(String::len).sum();
+    let bytes: usize = cache.entries.values().map(|e| e.text.len()).sum();
     let mut matching = Vec::new();
     let mut preparation = Vec::new();
     for _ in 0..32 {
@@ -290,5 +337,34 @@ mod tests {
         index.books[0].available = false;
         cache.sync(&index);
         assert!(cache.entries.is_empty());
+    }
+
+    #[test]
+    fn ascii_fold_matches_full_unicode_path() {
+        let all_ascii: String = (0u8..=127).map(char::from).collect();
+        assert_eq!(fold(&all_ascii), fold_unicode(&all_ascii));
+        for b in 0u8..=127 {
+            let s = String::from(char::from(b));
+            assert_eq!(fold(&s), fold_unicode(&s), "byte {b:#04x}");
+        }
+    }
+
+    #[test]
+    fn query_does_not_match_across_adjacent_fields() {
+        let mut b = book(0);
+        b.metadata.title = "alpha".into();
+        b.metadata.authors = "beta".into();
+        b.path = "/books/gamma.epub".into();
+        b.metadata.series = "delta".into();
+        b.metadata.subjects = vec!["Fiction / Fantasy".into()];
+        let index = LibraryIndex { books: vec![b.clone()], ..Default::default() };
+        let mut cache = SearchCache::default();
+        cache.sync(&index);
+        for q in ["alpha", "beta", "gamma.epub", "delta", "fantasy"] {
+            assert!(cache.matches(&b, q, &Scope::All), "{q}");
+        }
+        for q in ["alphabeta", "betagamma", "epubdelta", "deltafantasy"] {
+            assert!(!cache.matches(&b, q, &Scope::All), "{q}");
+        }
     }
 }

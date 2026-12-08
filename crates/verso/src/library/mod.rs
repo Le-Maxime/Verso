@@ -232,7 +232,8 @@ impl LibraryIndex {
         }
     }
     /// Inserts one newly received book using the same identity rules as a scan
-    /// (`assign_ids`), without running a filesystem scan pass.
+    /// (`assign_ids`), without running a filesystem scan pass or cloning the
+    /// index.
     pub fn add_book(&mut self, mut book: Book) -> Book {
         book.path = collections::normalize(&book.path);
         book.available = true;
@@ -243,18 +244,77 @@ impl LibraryIndex {
         }
         // A destination receiving a book is no longer empty.
         self.empty_folders.retain(|p| !book.path.starts_with(p));
-        let previous = self.books.clone();
-        let old_ids: std::collections::HashMap<PathBuf, String> =
-            previous.iter().map(|b| (b.path.clone(), b.id.clone())).collect();
-        let path = book.path.clone();
-        self.books.retain(|b| b.path != path);
+        fn annotation_identity(o: &Book) -> &str {
+            if o.annotation_id.is_empty() { o.id.as_str() } else { o.annotation_id.as_str() }
+        }
+        let replaced = self.books.iter().find(|b| b.path == book.path);
+        // Pass 1: unambiguous content match (unique in `previous` and no other
+        // available book at another path shares the fingerprint).
+        let fp_match = if !book.fingerprint.is_empty() {
+            let mut matched = None;
+            let mut unique_in_previous = true;
+            let mut other_available = false;
+            for b in &self.books {
+                if b.fingerprint == book.fingerprint {
+                    if matched.is_none() {
+                        matched = Some(b);
+                    } else {
+                        unique_in_previous = false;
+                    }
+                    if b.available && b.path != book.path {
+                        other_available = true;
+                    }
+                }
+            }
+            if unique_in_previous && !other_available { matched } else { None }
+        } else {
+            None
+        };
+        // Reading identity: content match -> path match -> fresh.
+        book.id = if let Some(old) = fp_match {
+            old.id.clone()
+        } else if let Some(old) = replaced
+            && ((!book.fingerprint.is_empty() && book.fingerprint == old.fingerprint)
+                || (book.fingerprint.is_empty() && old.fingerprint.is_empty() && book.stamp == old.stamp)
+                || book.metadata.identifier == old.metadata.identifier)
+        {
+            old.id.clone()
+        } else if !self.books.iter().any(|b| b.id == book.legacy_id || b.legacy_id == book.legacy_id) {
+            book.legacy_id.clone()
+        } else {
+            let mut hash = 0xcbf29ce484222325u64;
+            for &byte in book.path.as_os_str().as_encoded_bytes() {
+                hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3);
+            }
+            let base = format!("{}-{hash:016x}", book.legacy_id);
+            let mut id = base.clone();
+            let mut suffix = 0;
+            while self.books.iter().any(|b| b.id == id) {
+                suffix += 1;
+                id = format!("{base}-{suffix}");
+            }
+            id
+        };
+        // Annotation identity: content match -> path match -> fresh.
+        book.annotation_id = if let Some(old) = fp_match {
+            annotation_identity(old).to_owned()
+        } else if let Some(old) = replaced {
+            annotation_identity(old).to_owned()
+        } else {
+            let mut id = book.id.clone();
+            let mut suffix = 0;
+            while self.books.iter().any(|b| annotation_identity(b) == id) {
+                suffix += 1;
+                id = format!("{}-n{suffix}", book.id);
+            }
+            id
+        };
+        // Drop any replaced entry at `book.path` and any unavailable tombstone
+        // whose identity moved onto this available book.
+        self.books.retain(|b| b.path != book.path && (b.available || b.id != book.id));
+        let added = book.clone();
         self.books.push(book);
-        assign_ids(&mut self.books, &previous);
-        // Drop any unavailable tombstone whose identity moved onto an available book.
-        let available_ids: std::collections::HashSet<String> =
-            self.books.iter().filter(|b| b.available).map(|b| b.id.clone()).collect();
-        self.books.retain(|b| b.available || old_ids.get(&b.path).is_none_or(|id| !available_ids.contains(id)));
-        self.books.iter().find(|b| b.path == path).cloned().expect("added book is in index")
+        added
     }
 }
 impl Default for LibraryIndex {
@@ -550,6 +610,103 @@ mod identity_tests {
         assert_eq!(added.id, "x");
         assert_eq!(added.annotation_id, "x");
         assert!(index.books.iter().all(|b| b.available));
+    }
+    #[test]
+    fn incremental_add_book_matches_assign_ids() {
+        fn add_via_assign_ids(index: &mut LibraryIndex, mut b: Book) -> Book {
+            b.path = collections::normalize(&b.path);
+            b.available = true;
+            b.metadata_pending = false;
+            b.error = None;
+            if !b.fingerprint.is_empty() {
+                b.fingerprint_attempted = true;
+            }
+            index.empty_folders.retain(|p| !b.path.starts_with(p));
+            let previous = index.books.clone();
+            let old_ids: std::collections::HashMap<PathBuf, String> =
+                previous.iter().map(|x| (x.path.clone(), x.id.clone())).collect();
+            let path = b.path.clone();
+            index.books.retain(|x| x.path != path);
+            index.books.push(b);
+            assign_ids(&mut index.books, &previous);
+            let available_ids: HashSet<String> =
+                index.books.iter().filter(|x| x.available).map(|x| x.id.clone()).collect();
+            index.books.retain(|x| x.available || old_ids.get(&x.path).is_none_or(|id| !available_ids.contains(id)));
+            index.books.iter().find(|x| x.path == path).cloned().unwrap()
+        }
+        let mut seed = vec![
+            book("/a/one.epub", "fp-1"),
+            book("/a/two.epub", "fp-2"),
+            book("/a/tomb.epub", "fp-tomb"),
+            book("/a/no-fp.epub", ""),
+        ];
+        seed[0].legacy_id = "leg-1".into();
+        seed[1].legacy_id = "leg-2".into();
+        seed[2].legacy_id = "leg-tomb".into();
+        seed[3].legacy_id = "leg-nofp".into();
+        seed[3].stamp = Stamp { size: 42, modified_secs: 100, modified_nanos: 0 };
+        assign_ids(&mut seed, &[]);
+        seed[2].available = false;
+        let base = LibraryIndex { books: seed, empty_folders: vec!["/a/empty".into()], ..Default::default() };
+
+        // Fresh unique legacy_id, legacy_id collision, tombstone content transfer,
+        // same-path edit (same identifier), same-path replacement (different identifier),
+        // duplicate fingerprint with an available book, empty-fingerprint same/changed stamp.
+        let mut cases = Vec::new();
+        let mut fresh = book("/a/empty/new.epub", "fp-new");
+        fresh.legacy_id = "leg-new".into();
+        cases.push(("fresh", fresh));
+
+        let mut leg_clash = book("/a/clash.epub", "fp-clash");
+        leg_clash.legacy_id = "leg-1".into();
+        cases.push(("legacy clash", leg_clash));
+
+        let mut tomb_move = book("/b/revived.epub", "fp-tomb");
+        tomb_move.legacy_id = "leg-revived".into();
+        cases.push(("tombstone transfer", tomb_move));
+
+        let mut same_path_edit = book("/a/one.epub", "fp-1-edited");
+        same_path_edit.legacy_id = "leg-1-edited".into();
+        cases.push(("same-path edit", same_path_edit));
+
+        let mut same_path_replace = book("/a/two.epub", "fp-2-other");
+        same_path_replace.metadata.identifier = "other-book".into();
+        same_path_replace.legacy_id = "leg-2".into();
+        cases.push(("same-path replacement", same_path_replace));
+
+        let mut dup_fp = book("/a/dup.epub", "fp-1");
+        dup_fp.legacy_id = "leg-dup".into();
+        cases.push(("duplicate available fingerprint", dup_fp));
+
+        let mut no_fp_same = book("/a/no-fp.epub", "");
+        no_fp_same.legacy_id = "leg-nofp".into();
+        no_fp_same.stamp = Stamp { size: 42, modified_secs: 100, modified_nanos: 0 };
+        no_fp_same.metadata.identifier = "different".into();
+        cases.push(("empty fp same stamp", no_fp_same));
+
+        let mut no_fp_diff = book("/a/no-fp.epub", "");
+        no_fp_diff.legacy_id = "leg-nofp".into();
+        no_fp_diff.stamp = Stamp { size: 99, modified_secs: 200, modified_nanos: 0 };
+        no_fp_diff.metadata.identifier = "different".into();
+        cases.push(("empty fp diff stamp", no_fp_diff));
+
+        // Check each case independently against `base`, and also sequentially.
+        for (name, b) in &cases {
+            let mut inc = base.clone();
+            let mut full = base.clone();
+            let a = inc.add_book(b.clone());
+            let e = add_via_assign_ids(&mut full, b.clone());
+            assert_eq!(a, e, "{name}");
+            assert_eq!(inc, full, "{name}");
+        }
+        let mut inc = base.clone();
+        let mut full = base;
+        for (name, b) in cases {
+            let a = inc.add_book(b.clone());
+            let e = add_via_assign_ids(&mut full, b);
+            assert_eq!(a, e, "seq {name}");
+            assert_eq!(inc, full, "seq {name}");
+        }
     }
     #[test]
     fn unique_legacy_moves_edits_and_collisions() {
