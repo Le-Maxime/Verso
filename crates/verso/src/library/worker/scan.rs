@@ -166,6 +166,7 @@ pub fn scan_roots(
             continue;
         }
         let at_storage_root = storage_root == Some(root.as_path());
+        let before = (paths.len(), empty_folders.len());
         enumerate(
             root,
             at_storage_root,
@@ -176,6 +177,12 @@ pub fn scan_roots(
             &mut empty_folders,
             &mut errors,
         );
+        // A library folder with no books beneath it still shows, even when it
+        // holds other files (Kindle books, notes), so two library folders
+        // never look like one. Below it, such folders stay hidden.
+        if (paths.len(), empty_folders.len()) == before && !cancelled() {
+            empty_folders.push(root.to_owned());
+        }
     }
     paths.sort();
     paths.dedup();

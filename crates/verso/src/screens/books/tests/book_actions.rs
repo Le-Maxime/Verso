@@ -376,6 +376,8 @@ fn delete_messages_and_folder_subtitles_name_what_is_inside() {
         assert_eq!(message, expected);
     }
     let mut folder = collections::Folder::default();
+    assert_eq!(folder_subtitle(&folder), "No books", "a library folder may hold other files");
+    folder.parent = Some("/books".into());
     assert_eq!(folder_subtitle(&folder), "Empty");
     folder.children.insert("/books/Tolkien/nested".into());
     assert_eq!(folder_subtitle(&folder), "1 folder");

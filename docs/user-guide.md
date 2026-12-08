@@ -155,6 +155,11 @@ library folders again. You can't make new folders inside the missing one. If
 the folder comes back, tap **Refresh**. Verso also looks for it again each
 time the Kindle wakes.
 
+A library folder without any books in it still shows in Library, marked
+**No books**. This happens when it's empty or holds only files Verso doesn't
+read, such as Kindle books. Inside a library folder, a subfolder that holds
+only such files is hidden.
+
 - **Ordering:** subfolders come first, by name, including empty ones. Books
   follow. The **Sort** button, here and in Search, offers:
   - **Title** (default). When a book has a sort title in its metadata, Verso

@@ -85,9 +85,12 @@ pub(super) fn reading_stats(state: &BookState) -> Option<String> {
     }
     Some(lines.join("\n"))
 }
-/// A folder holding only empty folders is not itself "Empty".
+/// A folder holding only empty folders is not itself "Empty". A library
+/// folder (no parent) with nothing listed may still hold other files, so it
+/// says "No books".
 pub(super) fn folder_subtitle(folder: &collections::Folder) -> String {
     match (folder.count, folder.children.len()) {
+        (0, 0) if folder.parent.is_none() => "No books".into(),
         (0, 0) => "Empty".into(),
         (0, children) => counted(children, "folder"),
         (count, _) => counted(count, "book"),
