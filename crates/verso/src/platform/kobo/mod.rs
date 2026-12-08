@@ -107,6 +107,9 @@ pub struct Kobo {
     postponed: u32,
     /// Wall clock when the current sleep started (survives suspend-to-RAM).
     slept_at: Option<SystemTime>,
+    /// MediaTek: the plugged state last logged in this sleep, so the 10 s
+    /// rechecks log only a change.
+    plugged_logged: bool,
     battery: Option<BatteryFiles>,
     cable: kobo_power::Cable,
     /// `None` when the socket couldn't be opened or failed: no cable events.
@@ -257,6 +260,7 @@ impl Kobo {
             alarm: None,
             postponed: super::awake::postponed(),
             slept_at: None,
+            plugged_logged: false,
             battery,
             cable: kobo_power::Cable::default(),
             uevents,
@@ -283,6 +287,7 @@ impl Kobo {
                 }
                 Action::Wake => {
                     self.set_extended(false);
+                    self.plugged_logged = false;
                     let slept = self
                         .slept_at
                         .take()
@@ -306,10 +311,7 @@ impl Kobo {
                     self.sleeper.suspended(result, Instant::now())
                 }
                 Action::ReadPlugged => {
-                    let plugged = self.plugged();
-                    if plugged {
-                        log::info!("plugged in: not suspending on MediaTek");
-                    }
+                    let plugged = self.read_plugged();
                     self.sleeper.plugged(plugged, now)
                 }
                 Action::PowerOff => {
@@ -434,6 +436,22 @@ impl Kobo {
         kobo_power::plugged(self.battery.as_ref(), &self.cable)
     }
 
+    /// [`Self::plugged`] for the sleep machine. On MediaTek, while asleep,
+    /// it logs a change and what decided it.
+    fn read_plugged(&mut self) -> bool {
+        let plugged = self.plugged();
+        if self.mtk && !self.sleeper.awake() && plugged != self.plugged_logged {
+            let cable = if self.cable.plugged() { "in" } else { "out" };
+            if plugged {
+                log::info!("plugged in ({}, cable event: {cable}): not suspending on MediaTek", self.battery_desc());
+            } else {
+                log::info!("unplugged ({}): suspending", self.battery_desc());
+            }
+            self.plugged_logged = plugged;
+        }
+        plugged
+    }
+
     /// Reads the cable events waiting on the socket.
     fn read_uevents(&mut self) {
         let Some(socket) = &mut self.uevents else { return };
@@ -463,7 +481,8 @@ impl Kobo {
         }
         if lost || !events.is_empty() {
             self.battery_due = now + BATTERY_AFTER_CABLE;
-            let action = self.sleeper.plugged(self.plugged(), now);
+            let plugged = self.read_plugged();
+            let action = self.sleeper.plugged(plugged, now);
             self.act(action);
         }
     }
