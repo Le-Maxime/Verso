@@ -470,6 +470,9 @@ pub struct Runner {
     record_unsaved: bool,
     running: Option<Running>,
     runs: u64,
+    /// When each book's entry was last written, as the `runs` count then:
+    /// an entry written at or after a run's number is newer than that run.
+    noted: std::collections::HashMap<PathBuf, u64>,
     /// A child may have changed the cache index since the engine read it.
     /// Set by the reader thread (see `read_reports`).
     cache_stale: Arc<AtomicBool>,
@@ -488,6 +491,7 @@ impl Runner {
             record_unsaved: false,
             running: None,
             runs: 0,
+            noted: Default::default(),
             cache_stale: Arc::default(),
         }
     }
@@ -510,13 +514,19 @@ impl Runner {
     }
 
     fn note(&mut self, key: &str, path: &Path, stamp: Stamp, failed: bool) {
-        if self.record_path.is_some() && self.record().note(key, path, stamp, failed) {
+        if self.record_path.is_none() {
+            return;
+        }
+        self.noted.insert(path.to_owned(), self.runs);
+        if self.record().note(key, path, stamp, failed) {
             self.record_unsaved = true;
         }
     }
 
-    fn has_path(&mut self, path: &Path) -> bool {
-        self.record_path.is_some() && self.record().books.iter().any(|e| e.path == path)
+    /// The book's entry was written since `run` started (an open, a
+    /// relayout or a later run), so that run's late report is older.
+    fn superseded(&self, run: u64, path: &Path) -> bool {
+        self.noted.get(path).is_some_and(|&at| at >= run)
     }
 
     /// The app laid `path` out at `key` (an open or a settings change).
@@ -615,11 +625,13 @@ impl Runner {
                         }
                     }
                     // Valid even from a run since stopped (the book is in the
-                    // cache), unless this book already has a newer entry.
+                    // cache), unless the book's entry was written since that
+                    // run started. Older entries (at a previous version's key,
+                    // say) are replaced.
                     Report::Prepared { key, path, stamp, .. } => {
                         if let Some(r) = current {
                             r.current = None;
-                        } else if self.has_path(&path) {
+                        } else if self.superseded(run, &path) {
                             return;
                         }
                         self.note(&key, &path, stamp, false);
@@ -627,7 +639,7 @@ impl Runner {
                     Report::Failed { key, path, stamp, .. } => {
                         if let Some(r) = current {
                             r.current = None;
-                        } else if self.has_path(&path) {
+                        } else if self.superseded(run, &path) {
                             return;
                         }
                         self.note(&key, &path, stamp, true);
@@ -889,24 +901,34 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_runs_late_report_keeps_books_at_newer_settings() {
+    fn a_stopped_runs_late_report_yields_only_to_newer_entries() {
         let dir = tempfile::tempdir().unwrap();
         let book = dir.path().join("book.epub");
         std::fs::write(&book, b"book").unwrap();
         let stamp = stamp_of(&book).unwrap();
-        let mut runner = Runner::new(Some(dir.path()));
-        runner.laid_out("new", &book);
-        let late = |path: &str| Report::Prepared {
-            key: "old".into(),
-            path: path.into(),
+        let late = |key: &str| Report::Prepared {
+            key: key.into(),
+            path: book.clone(),
             stamp: stamp.clone(),
             parse_ms: 0,
             layout_ms: 0,
             close_ms: 0,
             pages: 1,
         };
-        runner.on_event(Event::Report { run: 1, report: late("/other.epub") });
+        // Run 1 started, then stopped by an open that laid the book out at
+        // newer settings: its late report is dropped.
+        let mut runner = Runner::new(Some(dir.path()));
+        runner.runs = 1;
+        runner.laid_out("new", &book);
+        runner.on_event(Event::Report { run: 1, report: late("run") });
         assert!(runner.record().has("new", &book, &stamp));
+        // An entry from before the run (a previous version's key, say) is
+        // older: the run's finished work is kept.
+        let mut runner = Runner::new(Some(dir.path()));
+        runner.laid_out("previous", &book);
+        runner.runs = 1;
+        runner.on_event(Event::Report { run: 1, report: late("run") });
+        assert!(runner.record().has("run", &book, &stamp));
     }
 
     #[test]
