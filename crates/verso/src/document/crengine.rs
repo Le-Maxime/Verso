@@ -13,6 +13,10 @@ use anyhow::{Context, Result, bail};
 use crengine_sys as sys;
 
 const MARKDOWN_CSS: &str = include_str!("markdown.css");
+/// crengine flags every FB2 `<body>` after the first with `NonLinear`, but
+/// Verso loads `epub.css` rather than `fb2.css`; this turns that attribute
+/// into the non-linear flow hint for FB2 books only.
+const FB2_CSS: &str = "body[NonLinear] { -cr-hint: non-linear; }\n";
 
 use super::{
     Alignment, Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, PageMap, PageMapEntry, Paragraphs,
@@ -349,6 +353,11 @@ impl CreEngine {
                 let md_css = CString::new(MARKDOWN_CSS)?;
                 if sys::verso_cre_append_stylesheet(raw, md_css.as_ptr()) != 0 {
                     log::warn!("could not append Markdown stylesheet");
+                }
+            } else if format == Some(BookFormat::Fb2) {
+                let fb2_css = CString::new(FB2_CSS)?;
+                if sys::verso_cre_append_stylesheet(raw, fb2_css.as_ptr()) != 0 {
+                    log::warn!("could not append FB2 stylesheet");
                 }
             }
             sys::verso_cre_set_shaping(
@@ -745,6 +754,22 @@ impl Document for CreDocument {
             })
             .collect();
         Some((offsets, length))
+    }
+
+    fn hidden_ranges(&mut self) -> Vec<(u64, u64)> {
+        self.counted = true;
+        let n = unsafe { sys::verso_cre_hidden_ranges(self.raw, std::ptr::null_mut(), 0) };
+        if n <= 0 {
+            return Vec::new();
+        }
+        let mut buf = vec![sys::VersoCreRange::default(); n as usize];
+        let got = unsafe { sys::verso_cre_hidden_ranges(self.raw, buf.as_mut_ptr(), n) }.clamp(0, n) as usize;
+        buf.truncate(got);
+        buf.into_iter().map(|r| (r.start, r.end)).collect()
+    }
+
+    fn has_non_linear_flows(&mut self) -> bool {
+        unsafe { sys::verso_cre_has_non_linear_flows(self.raw) != 0 }
     }
 
     fn toc(&mut self) -> Result<Vec<TocEntry>> {

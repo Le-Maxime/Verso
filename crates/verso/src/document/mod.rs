@@ -597,6 +597,16 @@ pub trait Document {
     /// Text offsets of `positions` (e.g. chapter starts) and the book's
     /// text length. None when the book has no text.
     fn text_offsets(&mut self, positions: &[Position]) -> Option<(Vec<Option<u64>>, u64)>;
+    /// Merged, sorted `[start, end)` character-offset ranges of marked
+    /// non-linear blocks (footnotes, endnotes, `linear="no"` spine items).
+    /// Empty when the format has none (e.g. PDF).
+    fn hidden_ranges(&mut self) -> Vec<(u64, u64)> {
+        Vec::new()
+    }
+    /// Whether the engine recorded any non-linear flows for this document.
+    fn has_non_linear_flows(&mut self) -> bool {
+        false
+    }
     fn toc(&mut self) -> Result<Vec<TocEntry>>;
     /// The page map: the publisher's, else a synthetic one (built when
     /// the book has none, which can take seconds).

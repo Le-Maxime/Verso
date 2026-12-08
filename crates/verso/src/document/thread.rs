@@ -1127,8 +1127,10 @@ impl EngineLoop {
             let started = Instant::now();
             if let Some((offsets, length)) = d.doc().text_offsets(&chapters) {
                 let starts = chapters.into_iter().zip(offsets).filter_map(|(p, o)| Some((p.0, o?))).collect();
+                let marked_hidden = d.doc().hidden_ranges();
+                let has_non_linear_flows = d.doc().has_non_linear_flows();
                 log::info!("chapter offsets in {:?}", started.elapsed());
-                let map = Arc::new(crate::reader::TextMap { length, starts });
+                let map = Arc::new(crate::reader::TextMap { length, starts, marked_hidden, has_non_linear_flows });
                 self.out.send(Reply::TextMap { generation, map });
             }
         }

@@ -38,6 +38,8 @@ struct VersoCreDoc {
     // Text offsets: (text node data index, characters before it), sorted by
     // index for binary search (see collect_offsets).
     std::vector<std::pair<int, uint32_t>> offsets;
+    std::vector<VersoCreRange> hidden_ranges;
+    bool offsets_collected = false;
     uint64_t text_length = 0;
     lString32 selection_start, selection_end, selection_text;
     std::vector<VersoCreRect> selection_rects;
@@ -289,25 +291,63 @@ static void collect_toc(LVTocItem *item, std::vector<LVTocItem *> &out) {
     }
 }
 
-static void walk_offsets(ldomNode *node, VersoCreDoc *doc) {
+static void walk_offsets(ldomNode *node, VersoCreDoc *doc, bool record_hidden, bool in_hidden, bool in_subflow) {
     if (!node) return;
     if (node->isText()) {
         // 32 bits hold 4 billion characters, far past any book.
         doc->offsets.emplace_back(node->getDataIndex(), (uint32_t)std::min<uint64_t>(doc->text_length, UINT32_MAX));
         doc->text_length += node->getText().length();
-    } else {
-        for (int i = 0; i < node->getChildCount(); ++i)
-            walk_offsets(node->getChildNode(i), doc);
+        return;
+    }
+    bool starts_hidden = false;
+    bool child_in_subflow = in_subflow;
+    if (record_hidden && !in_hidden && !in_subflow) {
+        int m = node->getRendMethod();
+        if (m == erm_block || m == erm_final) {
+            if (node->isEffectiveFloatingBox()) {
+                child_in_subflow = true;
+            } else {
+                css_style_ref_t style = node->getStyle();
+                if (!style.isNull()) {
+                    if (style->float_ != css_f_none) {
+                        child_in_subflow = true;
+                    } else if (STYLE_HAS_CR_HINT(style, NON_LINEAR)) {
+                        starts_hidden = true;
+                    }
+                }
+            }
+        } else if (m == erm_table || m == erm_table_row_group || m == erm_table_header_group
+                   || m == erm_table_footer_group || m == erm_table_row
+                   || m == erm_table_column_group || m == erm_table_column) {
+            child_in_subflow = true;
+        }
+    }
+    uint64_t start = doc->text_length;
+    bool child_in_hidden = in_hidden || starts_hidden;
+    for (int i = 0; i < node->getChildCount(); ++i)
+        walk_offsets(node->getChildNode(i), doc, record_hidden, child_in_hidden, child_in_subflow);
+    if (starts_hidden && doc->text_length > start) {
+        if (!doc->hidden_ranges.empty() && doc->hidden_ranges.back().end >= start) {
+            doc->hidden_ranges.back().end = doc->text_length;
+        } else {
+            doc->hidden_ranges.push_back({start, doc->text_length});
+        }
     }
 }
 
-// Counts the characters before every text node, in document order. Data
-// indexes aren't in document order or dense (element nodes share them), so
-// the table is sorted by index rather than indexed by it.
+// Counts the characters before every text node, in document order, and records
+// outermost [start, end) ranges of elements crengine treats as non-linear.
+// Data indexes aren't in document order or dense (element nodes share them),
+// so the offset table is sorted by index rather than indexed by it.
 static void collect_offsets(VersoCreDoc *doc) {
-    walk_offsets(doc->view->getDocument()->getRootNode(), doc);
+    ldomDocument *dom = doc->view->getDocument();
+    // Partial re-layout only has styles for drawn sections; never record ranges there.
+    bool record_hidden = dom && !dom->isPartialRerenderingEnabled();
+    doc->hidden_ranges.clear();
+    walk_offsets(dom ? dom->getRootNode() : NULL, doc, record_hidden, false, false);
     std::sort(doc->offsets.begin(), doc->offsets.end());
     doc->offsets.shrink_to_fit();
+    doc->offsets_collected = true;
 }
 
 // Use crengine's Unicode properties and visible DOM traversal, including words
@@ -1952,7 +1992,7 @@ int verso_cre_restore(VersoCreDoc *doc, const char *position) {
 // order. Text offsets depend only on the book, not the layout. A pointer at
 // an element counts from the first text inside or after it. -1 if unknown.
 static long long text_offset(VersoCreDoc *doc, const ldomXPointer &pos) {
-    if (doc->offsets.empty()) collect_offsets(doc);
+    if (!doc->offsets_collected) collect_offsets(doc);
     if (pos.isNull() || !doc->text_length) return -1;
     ldomXPointerEx p(pos);
     int offset = std::max(0, pos.getOffset());
@@ -1982,8 +2022,24 @@ long long verso_cre_text_offset(VersoCreDoc *doc, const char *position) {
 }
 long long verso_cre_text_length(VersoCreDoc *doc) {
     GUARD(-1, {
-        if (doc->offsets.empty()) collect_offsets(doc);
+        if (!doc->offsets_collected) collect_offsets(doc);
         return (long long)doc->text_length;
+    })
+}
+int verso_cre_hidden_ranges(VersoCreDoc *doc, VersoCreRange *out, int capacity) {
+    GUARD(-1, {
+        if (!doc->offsets_collected) collect_offsets(doc);
+        int n = (int)doc->hidden_ranges.size();
+        if (out && capacity > 0) {
+            int count = std::min(n, capacity);
+            for (int i = 0; i < count; ++i) out[i] = doc->hidden_ranges[i];
+        }
+        return n;
+    })
+}
+int verso_cre_has_non_linear_flows(VersoCreDoc *doc) {
+    GUARD(0, {
+        return doc->view->hasNonLinearFlows() ? 1 : 0;
     })
 }
 int verso_cre_page_info(VersoCreDoc *doc, const char *skip_pos, char *pos_buf, int pos_len,
@@ -1999,7 +2055,7 @@ int verso_cre_page_info(VersoCreDoc *doc, const char *skip_pos, char *pos_buf, i
         if (page == 0) {
             out->progress = 0;
             out->text_offset = 0;
-        } else if (skip_pos && doc->offsets.empty()
+        } else if (skip_pos && !doc->offsets_collected
                    && strcmp(doc->page_position.c_str(), skip_pos) == 0) {
             out->progress = -1;
             out->text_offset = -1;

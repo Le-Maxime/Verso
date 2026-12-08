@@ -363,7 +363,11 @@ mod tests {
     /// offsets in a 20 000-character book.
     fn text_map() -> TextMap {
         let starts = [("one", 2_000), ("detail", 4_000), ("two", 10_000), ("three", 15_000)];
-        TextMap { length: 20_000, starts: starts.into_iter().map(|(p, o)| (p.to_owned(), o)).collect() }
+        TextMap {
+            length: 20_000,
+            starts: starts.into_iter().map(|(p, o)| (p.to_owned(), o)).collect(),
+            ..TextMap::default()
+        }
     }
     fn toc_with_positions() -> Vec<TocEntry> {
         let mut toc = toc();

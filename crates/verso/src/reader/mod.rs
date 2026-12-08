@@ -1,5 +1,6 @@
 //! Reader logic independent of widgets and crengine.
 pub mod bars;
+pub mod hidden;
 pub mod speed;
 use crate::document::{
     TocEntry,
@@ -20,6 +21,11 @@ pub struct TextMap {
     pub length: u64,
     /// Text offset of each chapter start, by position.
     pub starts: std::collections::HashMap<String, u64>,
+    /// Merged, sorted `[start, end)` character-offset ranges of marked
+    /// non-linear blocks (footnotes, endnotes, `linear="no"` spine items).
+    pub marked_hidden: Vec<(u64, u64)>,
+    /// Whether the engine recorded any non-linear flows for this book.
+    pub has_non_linear_flows: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

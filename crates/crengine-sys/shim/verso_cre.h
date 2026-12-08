@@ -246,6 +246,14 @@ int verso_cre_progress(VersoCreDoc *doc);
 long long verso_cre_text_offset(VersoCreDoc *doc, const char *position);
 /* Characters of text in the whole book. */
 long long verso_cre_text_length(VersoCreDoc *doc);
+typedef struct VersoCreRange { uint64_t start, end; } VersoCreRange;
+/* Merged, sorted [start, end) character-offset ranges of block elements
+ * crengine treats as non-linear (collected in the open-time offset walk).
+ * Returns the full count; copies at most `capacity` entries when `out` is
+ * non-NULL. */
+int verso_cre_hidden_ranges(VersoCreDoc *doc, VersoCreRange *out, int capacity);
+/* 1 if crengine recorded any non-linear flows for this book, 0 otherwise. */
+int verso_cre_has_non_linear_flows(VersoCreDoc *doc);
 /* Applies text settings; after loading, lays the book out again (when they
  * change it) and keeps the reading position. Returns 0 on success. */
 int verso_cre_typography(VersoCreDoc *doc, const VersoCreTypography *t);
