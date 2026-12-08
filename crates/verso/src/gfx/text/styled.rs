@@ -560,18 +560,8 @@ impl TextRenderer {
                         );
                     }
                     let phys = glyph.physical((x, offset + run.line_y), 1.0);
-                    let Some(image) = self.glyphs.get_image(&mut self.fonts, phys.cache_key) else { continue };
-                    let p = image.placement;
-                    let (gx, gy) = (phys.x + p.left, phys.y - p.top);
                     let gray = (glyph.metadata >> 8) as u8;
-                    match image.content {
-                        SwashContent::Mask => canvas.blend_mask(gx, gy, p.width, p.height, &image.data, gray, clip),
-                        SwashContent::Color => {
-                            let alpha: Vec<_> = image.data.as_chunks::<4>().0.iter().map(|px| px[3]).collect();
-                            canvas.blend_mask(gx, gy, p.width, p.height, &alpha, gray, clip);
-                        }
-                        SwashContent::SubpixelMask => {}
-                    }
+                    draw_glyph(&mut self.glyphs, &mut self.fonts, canvas, phys, gray, clip);
                 }
                 let underline_y = (offset + run.line_y + paragraph.base.size * 0.08).round() as i32;
                 // Keep even an unusually thick requested hairline in its line.

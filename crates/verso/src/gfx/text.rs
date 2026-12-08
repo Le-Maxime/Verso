@@ -11,7 +11,7 @@
 //! kept as the fallback for missing glyphs. Sans text is shaped at the nominal
 //! size times 0.727 over the font's cap height (clamped to 0.8-1.25), so
 //! capitals match Inter's and widgets keep their geometry. Changing the font
-//! clears the layout caches.
+//! clears the layout and glyph caches.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use cosmic_text::{
     Align, Attrs, Buffer, Ellipsize, EllipsizeHeightLimit, Fallback, Family as CtFamily, FontSystem, LineIter, Metrics,
-    Shaping, SwashCache, SwashContent, Wrap, fontdb,
+    PhysicalGlyph, Shaping, SwashCache, SwashContent, Wrap, fontdb,
 };
 use unicode_script::Script;
 
@@ -62,6 +62,9 @@ impl Fallback for InterFirst {
 /// full it becomes the older one, and texts still drawn move back from it,
 /// so a full cache never makes a frame shape everything again.
 const CACHE_LIMIT: usize = 512;
+/// Rasterized glyphs kept (`draw_glyph`): a few screens of mixed sizes
+/// and scripts, a few megabytes at most.
+const GLYPH_CACHE_LIMIT: usize = 2048;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Family {
@@ -367,6 +370,7 @@ impl TextRenderer {
         self.fonts.db_mut().set_sans_serif_family(sans);
         self.layouts.clear();
         self.older.clear();
+        self.glyphs.image_cache.clear();
         font.is_none() || self.families.ui.is_some()
     }
 
@@ -635,19 +639,7 @@ impl TextRenderer {
                 para_bottom = para_bottom.max(run.line_top + run.line_height);
                 for glyph in run.glyphs {
                     let phys = glyph.physical((rect.x as f32, y + run.line_y), 1.0);
-                    let Some(image) = glyphs.get_image(fonts, phys.cache_key) else { continue };
-                    let p = image.placement;
-                    let (gx, gy) = (phys.x + p.left, phys.y - p.top);
-                    match image.content {
-                        SwashContent::Mask => {
-                            canvas.blend_mask(gx, gy, p.width, p.height, &image.data, style.gray, rect);
-                        }
-                        SwashContent::Color => {
-                            let alpha: Vec<u8> = image.data.as_chunks::<4>().0.iter().map(|px| px[3]).collect();
-                            canvas.blend_mask(gx, gy, p.width, p.height, &alpha, style.gray, rect);
-                        }
-                        SwashContent::SubpixelMask => {}
-                    }
+                    draw_glyph(glyphs, fonts, canvas, phys, style.gray, rect);
                 }
             }
             y += para_bottom;
@@ -683,18 +675,7 @@ impl TextRenderer {
             let x = rect.x as f32 + dx - wrapped_space(&run, align);
             for glyph in run.glyphs {
                 let phys = glyph.physical((x, top + run.line_y), 1.0);
-                let Some(image) = glyphs.get_image(fonts, phys.cache_key) else { continue };
-                let p = image.placement;
-                let (x, y) = (phys.x + p.left, phys.y - p.top);
-                match image.content {
-                    SwashContent::Mask => canvas.blend_mask(x, y, p.width, p.height, &image.data, style.gray, rect),
-                    // Colour glyphs (emoji): use their alpha as coverage.
-                    SwashContent::Color => {
-                        let alpha: Vec<u8> = image.data.as_chunks::<4>().0.iter().map(|px| px[3]).collect();
-                        canvas.blend_mask(x, y, p.width, p.height, &alpha, style.gray, rect)
-                    }
-                    SwashContent::SubpixelMask => {}
-                }
+                draw_glyph(glyphs, fonts, canvas, phys, style.gray, rect);
             }
         }
     }
@@ -784,6 +765,32 @@ impl TextRenderer {
 
 /// Use the same hard-line splitter as `Buffer::set_text`, so run indices and
 /// byte offsets agree for CR, LF, CRLF, and LFCR.
+/// Blends one glyph at its pen position, clipped to `clip`. Colour glyphs
+/// (emoji) use their alpha as coverage. The rasterized glyphs are kept until
+/// `GLYPH_CACHE_LIMIT`, then dropped together: cosmic-text never evicts, and
+/// rasterizing again is cheap next to a long session's worth of glyphs.
+fn draw_glyph(
+    glyphs: &mut SwashCache,
+    fonts: &mut FontSystem,
+    canvas: &mut Canvas,
+    phys: PhysicalGlyph,
+    gray: u8,
+    clip: Rect,
+) {
+    let cache = &mut glyphs.image_cache;
+    if cache.len() >= GLYPH_CACHE_LIMIT && !cache.contains_key(&phys.cache_key) {
+        cache.clear();
+    }
+    let Some(image) = glyphs.get_image(fonts, phys.cache_key) else { return };
+    let p = image.placement;
+    let (x, y) = (phys.x + p.left, phys.y - p.top);
+    match image.content {
+        SwashContent::Mask => canvas.blend_mask(x, y, p.width, p.height, &image.data, gray, clip),
+        SwashContent::Color => canvas.blend_rgba_alpha(x, y, p.width, p.height, &image.data, gray, clip),
+        SwashContent::SubpixelMask => {}
+    }
+}
+
 fn paragraph_offsets(text: &str) -> Vec<usize> {
     let mut offsets: Vec<_> = LineIter::new(text).map(|(range, _)| range.start).collect();
     // Buffer::set_text adds a final empty line after a trailing hard break,
@@ -923,6 +930,7 @@ mod tests {
         let inter_w = t.width("Verso", STYLE);
         let inter_caps = [40.0, 160.0].map(|size| cap_rows(&mut t, size));
         assert!(t.set_ui_font(Some(("Literata", &literata()))));
+        assert!(t.glyphs.image_cache.is_empty(), "Inter's glyphs are dropped");
         // A width cached before the switch isn't reused.
         let w = t.width("Verso", STYLE);
         assert!((w - inter_w).abs() > 1.0, "Literata {w} vs Inter {inter_w}");
@@ -1077,6 +1085,22 @@ mod tests {
         t.draw(&mut c, text, STYLE, rect, HAlign::Left);
         assert_eq!(t.layouts.len(), 1);
         assert!(ink(&c) == own_layout(&mut t, text, rect, HAlign::Left, 4));
+    }
+
+    #[test]
+    fn the_glyph_cache_stays_under_its_bound() {
+        let mut t = TextRenderer::new();
+        let mut c = Canvas::new(1600, 60);
+        let text = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        let (mut cleared, mut last) = (false, 0);
+        for size in 10..50 {
+            t.line(&mut c, text, STYLE.size(size as f32), Rect::new(0, 0, 1600, 60), HAlign::Left);
+            let len = t.glyphs.image_cache.len();
+            assert!(len <= GLYPH_CACHE_LIMIT, "{len} glyphs at {size} px");
+            cleared |= len < last;
+            last = len;
+        }
+        assert!(cleared, "never reached the bound");
     }
 
     #[test]

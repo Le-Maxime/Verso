@@ -695,6 +695,19 @@ impl Canvas {
     /// canvas in the given gray. Used for glyphs and icons.
     #[allow(clippy::too_many_arguments)]
     pub fn blend_mask(&mut self, x: i32, y: i32, w: u32, h: u32, mask: &[u8], gray: u8, clip: Rect) {
+        self.blend_coverage::<1>(x, y, w, h, mask, gray, clip);
+    }
+
+    /// `blend_mask` with an RGBA image's alpha as the coverage: colour
+    /// glyphs (emoji) draw in the text's gray.
+    #[allow(clippy::too_many_arguments)]
+    pub fn blend_rgba_alpha(&mut self, x: i32, y: i32, w: u32, h: u32, rgba: &[u8], gray: u8, clip: Rect) {
+        self.blend_coverage::<4>(x, y, w, h, rgba, gray, clip);
+    }
+
+    /// Coverage is the last of each pixel's `CH` bytes.
+    #[allow(clippy::too_many_arguments)]
+    fn blend_coverage<const CH: usize>(&mut self, x: i32, y: i32, w: u32, h: u32, mask: &[u8], gray: u8, clip: Rect) {
         let Some(clip) = clip.intersect(&self.bounds()) else { return };
         let Some(area) = Rect::new(x, y, w as i32, h as i32).intersect(&clip) else { return };
         // Glyph cores are opaque: the blend of 255 is `gray` itself.
@@ -703,19 +716,19 @@ impl Canvas {
         };
         let mask_row = |i: usize| {
             let at = (area.y - y) as usize * w as usize + i * w as usize + (area.x - x) as usize;
-            &mask[at..at + area.w as usize]
+            mask[at * CH..(at + area.w as usize) * CH].as_chunks::<CH>().0.iter().map(|px| px[CH - 1])
         };
         self.rows_mut(
             area,
             |i, row| {
-                for (out, &a) in row.iter_mut().zip(mask_row(i)) {
+                for (out, a) in row.iter_mut().zip(mask_row(i)) {
                     if a != 0 {
                         blend(out, a as u32);
                     }
                 }
             },
             |i, row| {
-                for (px, &a) in row.iter_mut().zip(mask_row(i)) {
+                for (px, a) in row.iter_mut().zip(mask_row(i)) {
                     if a != 0 {
                         px[..3].iter_mut().for_each(|v| blend(v, a as u32));
                     }
