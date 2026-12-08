@@ -323,6 +323,9 @@ pub enum InstallError {
     Network(CheckError),
     /// The catalog's signature or contents were refused.
     Catalog(verso_update::Error),
+    /// A validly signed catalog older than the one already verified (a
+    /// replay); `generated` dates, the offered one first.
+    Stale(String, String),
     /// The catalog no longer lists the pack.
     NotOffered,
     /// The pack needs at least this app version.
@@ -366,6 +369,7 @@ impl InstallError {
             InstallError::Catalog(R::UnsupportedFormat(_)) => "The dictionary list needs a newer Verso.".into(),
             InstallError::Catalog(R::Catalog(_)) => "The dictionary list is damaged.".into(),
             InstallError::Catalog(_) => "The dictionary list isn’t signed by Verso, so it was ignored.".into(),
+            InstallError::Stale(..) => "The server sent an older dictionary list, so it was ignored.".into(),
             InstallError::NotOffered => "This dictionary is no longer offered.".into(),
             InstallError::UpdateVerso(version) => format!("This dictionary needs Verso {version} or newer."),
             InstallError::LowBattery(percent) => {
@@ -695,7 +699,11 @@ impl Downloads {
     }
 
     /// Fetches, verifies and saves the catalog. The signature is checked
-    /// over the raw bytes before anything parses them.
+    /// over the raw bytes before anything parses them. A catalog older than
+    /// the one shown (the saved one after [`Self::load`]) is refused, as a
+    /// replayed manifest is: pack versions are unordered hashes, so an old
+    /// catalog would offer its packs as updates and install them over newer
+    /// ones. Its signed `generated` date orders them.
     fn fetch(&self) -> Result<Arc<Catalog>, InstallError> {
         let cancelled = || self.cancel.load(Ordering::Relaxed);
         let _hold = (self.device.reach)(&cancelled).map_err(InstallError::Network)?;
@@ -708,6 +716,13 @@ impl Downloads {
         let catalog =
             verso_update::verify_catalog(&bytes, &signature, &self.source.keys()).map_err(InstallError::Catalog)?;
         log::info!("dictionary catalog {}: {} packs", catalog.generated, catalog.packs.len());
+        let shown = self.lock().status.catalog.as_ref().map(|c| c.generated.clone());
+        // `YYYY-MM-DD` (checked by the parser), so strings order as dates.
+        if let Some(shown) = shown
+            && catalog.generated < shown
+        {
+            return Err(InstallError::Stale(catalog.generated, shown));
+        }
         // The signature first: a crash in between leaves a pair that fails
         // verification, so no saved catalog rather than a wrong one.
         let saved = fs::create_dir_all(&self.folder.root)

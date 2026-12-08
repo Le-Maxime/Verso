@@ -387,6 +387,15 @@ fn the_catalog_is_verified_saved_and_shown_offline() {
     b.downloads.run(&Job::Catalog, None);
     assert!(matches!(b.downloads.status().catalog_error, Some(InstallError::Catalog(_))));
 
+    // Validly signed but older than the catalog shown: a replay, refused.
+    let shown = b.downloads.status().catalog.unwrap();
+    b.downloads.set_catalog(Arc::new(Catalog { generated: "2026-12-02".into(), ..(*shown).clone() }));
+    serve(CATALOG_SIG);
+    b.downloads.run(&Job::Catalog, None);
+    let status = b.downloads.status();
+    assert_eq!(status.catalog.unwrap().generated, "2026-12-02");
+    assert_eq!(status.catalog_error, Some(InstallError::Stale("2026-12-01".into(), "2026-12-02".into())));
+
     // Offline, a new session shows the saved catalog.
     b.files.lock().unwrap().clear();
     let downloads = Bench::downloads(&b.store, &b.server, &b.free);
