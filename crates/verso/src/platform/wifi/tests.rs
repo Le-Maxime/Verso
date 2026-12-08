@@ -408,6 +408,13 @@ fn wifid_enable_is_read_at_most_every_ten_seconds_until_forgotten() {
     cache.forget();
     link(t + Duration::from_secs(25));
     assert_eq!(reads.load(Ordering::Relaxed), 4);
+    // A reading that a switch forgot while it ran isn't kept either.
+    let _ = cache.get(t + Duration::from_secs(40), || {
+        cache.forget();
+        Ok(false)
+    });
+    link(t + Duration::from_secs(41));
+    assert_eq!(reads.load(Ordering::Relaxed), 5);
     // A failed reading isn't kept.
     let cache = EnableCache::new();
     assert!(link_with(&cache, t, || anyhow::bail!("lipc"), || true).is_err());

@@ -174,30 +174,36 @@ const ENABLE_EVERY: Duration = Duration::from_secs(10);
 
 static ENABLE: EnableCache = EnableCache::new();
 
-/// The last reading of `wifid enable`, and when it was taken.
-struct EnableCache(Mutex<Option<(Instant, bool)>>);
+/// The last reading of `wifid enable` and when it was taken, and how many
+/// times it was forgotten.
+struct EnableCache(Mutex<(Option<(Instant, bool)>, u64)>);
 
 impl EnableCache {
     const fn new() -> Self {
-        Self(Mutex::new(None))
+        Self(Mutex::new((None, 0)))
     }
 
     /// The reading kept, or a new one from `read` once it's `ENABLE_EVERY`
     /// old. A failed reading isn't kept.
     fn get(&self, now: Instant, read: impl FnOnce() -> Result<bool>) -> Result<bool> {
-        if let Some((at, on)) = *self.0.lock_unpoisoned()
-            && now.saturating_duration_since(at) < ENABLE_EVERY
-        {
-            return Ok(on);
-        }
-        // Read without the lock: a wake forgets on the UI thread.
+        let forgotten = match *self.0.lock_unpoisoned() {
+            (Some((at, on)), _) if now.saturating_duration_since(at) < ENABLE_EVERY => return Ok(on),
+            (_, forgotten) => forgotten,
+        };
+        // Read without the lock: a wake forgets on the UI thread. Other
+        // threads (sync, lookups, updates) read the link too, so one reading
+        // across a `set_wifi` may have the old value: it isn't kept.
         let on = read()?;
-        *self.0.lock_unpoisoned() = Some((now, on));
+        let mut cache = self.0.lock_unpoisoned();
+        if cache.1 == forgotten {
+            cache.0 = Some((now, on));
+        }
         Ok(on)
     }
 
     fn forget(&self) {
-        *self.0.lock_unpoisoned() = None;
+        let mut cache = self.0.lock_unpoisoned();
+        *cache = (None, cache.1 + 1);
     }
 }
 

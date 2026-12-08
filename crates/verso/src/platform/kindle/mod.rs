@@ -380,9 +380,9 @@ impl Kindle {
 
     fn system_status(&mut self) -> Option<super::power::Status> {
         // The fallback when sysfs is missing. Battery and USB queries share
-        // one snapshot: power events, USB and wake replace it at once, the
-        // battery poll only after 5 minutes, since each read starts a
-        // process (~29 ms) on the UI thread.
+        // one snapshot: power events, USB, wake and the battery poll replace
+        // it, otherwise it lasts 5 minutes, since each read starts a process
+        // (~29 ms) on the UI thread.
         if let Some((at, status)) = self.status
             && at.elapsed() < Duration::from_secs(5 * 60)
         {
@@ -709,7 +709,9 @@ impl Platform for Kindle {
                 return Ok(Some(e));
             }
             if !self.sleeping && self.battery_poll.take_due(Instant::now()) {
-                // Unlike real power events, the poll keeps the powerd snapshot.
+                // The powerd snapshot is as old as the period: kept, the poll
+                // would read it again and ask powerd only every other time.
+                self.status = None;
                 return Ok(Some(Event::PowerChanged));
             }
             if !self.sleeping && self.cable.take_due(Instant::now()) {
