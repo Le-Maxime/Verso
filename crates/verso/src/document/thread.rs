@@ -21,7 +21,8 @@
 //! to a `Close`, `Layout`, `Contrast` or `Position` waiting behind the
 //! prefetches (see `schedule`); a `Position` drops the prefetches it overtook.
 //!
-//! This file holds `Worker`, `Command`, `Reply` and the command loop;
+//! This file holds `Worker`, `Command`, `Reply` and the command loop
+//! (`EngineLoop`, with `schedule` picking what runs next);
 //! `pool.rs` the page buffer pool, `paint.rs` pages, highlight bands and
 //! requests, `render.rs` the open book and page drawing, and
 //! `placement.rs` checking saved annotations.
@@ -318,7 +319,7 @@ impl Worker {
     fn spawn(paths: Paths, dpi: u32, color: ColorMode, waker: Waker, engine: Option<CreEngine>) -> Self {
         let (tx, commands) = mpsc::channel();
         let (results, rx) = mpsc::channel();
-        let thread_waker = waker.clone();
+        let out = Replies { results, waker: waker.clone() };
         // For the background layout's report reader.
         let own = tx.clone();
         let dark = Arc::new(AtomicBool::new(false));
@@ -328,10 +329,6 @@ impl Worker {
         let join = std::thread::Builder::new()
             .name("verso-book".into())
             .spawn(move || {
-                let send = |r| {
-                    let _ = results.send(r);
-                    thread_waker.wake();
-                };
                 // Registering the fonts takes 0.5–0.8 s on the Kindle; waiting
                 // for the first frame keeps it from competing with drawing it.
                 let first = match commands.recv() {
@@ -339,636 +336,45 @@ impl Worker {
                     Ok(Command::Shutdown) | Err(_) => return,
                     Ok(command) => Some(command),
                 };
-                let mut prelayout = Runner::new(paths.cache.as_deref());
+                let prelayout = Runner::new(paths.cache.as_deref());
                 let engine = engine.map_or_else(|| CreEngine::new(paths, dpi), Ok);
                 let engine = match engine {
                     Ok(e) => e,
                     Err(e) => {
                         *worker_fonts.lock_unpoisoned() = Some(Vec::new());
-                        send(Reply::Error { generation: 0, message: format!("Book engine: {e:#}") });
+                        out.send(Reply::Error { generation: 0, message: format!("Book engine: {e:#}") });
                         return;
                     }
                 };
                 let fonts = engine.fonts().to_vec();
                 *worker_fonts.lock_unpoisoned() = Some(fonts.clone());
-                send(Reply::Fonts(fonts));
-                let font_hash = engine.font_hash();
-                let mut doc: Option<Book> = None;
-                let mut pool: Option<Arc<PixelPool>> = None;
-                // The open book's file and page size, for the pre-layout record.
-                let mut open_book: Option<(PathBuf, Layout)> = None;
-                let mut generation = 0;
-                let mut dimensions = (0, 0);
-                // Commands taken from the queue ahead of their turn.
-                let mut pending: VecDeque<Command> = first.into_iter().collect();
-                // The text settings (and `book_pages`) of the last preview
-                // while partial layout is on.
-                let mut partial: Option<(Typography, PageLayout, bool)> = None;
-                // The last `Open` or `Layout`'s `book_pages`.
-                let mut map_first = false;
-                let mut resolution: Option<Resolution> = None;
-                // The records the last full check accepted, painted on pages
-                // as `annotation_revision`. A relayout keeps them: crengine's
-                // kept ranges are DOM positions, valid in any layout.
-                let mut annotations = Painted::default();
-                let mut annotation_revision = 0;
-                let mut checked_fingerprint = String::new();
-                // (request, last reply, started, hits so far)
-                let mut search: Option<(SearchRequest, Instant, Instant, usize)> = None;
-                // The open book's contents: a PDF's page numbers don't change
-                // with its view, so its relayouts reuse them.
-                let mut contents: Vec<TocEntry> = Vec::new();
-                loop {
-                    let command = match pending.pop_front() {
-                        Some(command) => command,
-                        // A running search steps only while no command waits.
-                        None if search.is_some() || resolution.is_some() => match commands.try_recv() {
-                            Ok(command) => command,
-                            Err(mpsc::TryRecvError::Empty) => {
-                                if let (Some(task), Some(d)) = (&mut resolution, doc.as_mut().and_then(Book::cre)) {
-                                    let started = Instant::now();
-                                    while task.reuse
-                                        && task.next < task.records.len()
-                                        && started.elapsed() < Duration::from_millis(12)
-                                    {
-                                        match d.annotation_kept(task.next) {
-                                            Some((index, page, last)) => {
-                                                task.next += 1;
-                                                task.found.push(Resolved { index, page: Some(page), last });
-                                            }
-                                            None => task.next = task.records.len(),
-                                        }
-                                    }
-                                    while !task.reuse
-                                        && task.next < task.records.len()
-                                        && started.elapsed() < Duration::from_millis(12)
-                                    {
-                                        let i = task.next;
-                                        task.next += 1;
-                                        // A bulk-imported page bookmark takes its
-                                        // opening words now and is then checked
-                                        // like any other.
-                                        if !task.preview && task.records[i].awaits_opening() {
-                                            match place(d, &mut task.records[i], &task.fingerprint) {
-                                                Some(o) => task.openings.push((i, o)),
-                                                None => {
-                                                    task.found.push(Resolved { index: i, page: None, last: 0 });
-                                                    continue;
-                                                }
-                                            }
-                                        }
-                                        let a = &task.records[i];
-                                        // An imported page bookmark has only its
-                                        // position: it resolves when the position
-                                        // is in this book, and takes its opening
-                                        // words from there.
-                                        if task.preview && a.kind == Kind::Bookmark {
-                                            let opening = d.opening_at(&a.range.start, OPENING_CHARS).ok();
-                                            let page = opening.as_ref().and_then(|_| {
-                                                d.go_to_position(&a.range.start).ok().map(|_| d.current_page())
-                                            });
-                                            if let (Some(o), Some(_)) = (opening, page) {
-                                                task.openings.push((i, o));
-                                            }
-                                            task.found.push(Resolved { index: i, page, last: page.unwrap_or(0) });
-                                            continue;
-                                        }
-                                        let pages = holds(d, a, &task.fingerprint)
-                                            .then(|| {
-                                                if task.preview {
-                                                    d.go_to_position(&a.range.start).ok().map(|_| {
-                                                        let page = d.current_page();
-                                                        (page, page)
-                                                    })
-                                                } else {
-                                                    d.annotation_keep(i, a.kind == Kind::Highlight).ok()
-                                                }
-                                            })
-                                            .flatten();
-                                        task.found.push(Resolved {
-                                            index: i,
-                                            page: pages.map(|p| p.0),
-                                            last: pages.map_or(0, |p| p.1),
-                                        });
-                                    }
-                                    if task.next == task.records.len() {
-                                        let mut task = resolution.take().unwrap();
-                                        if task.reuse {
-                                            restyle(&task.records, task.revision, &mut annotations, &mut annotation_revision);
-                                            // Already in reading order; the records
-                                            // the check rejected follow, unresolved.
-                                            let mut held = vec![false; task.records.len()];
-                                            for e in &task.found {
-                                                held[e.index] = true;
-                                            }
-                                            task.found.extend(
-                                                (0..held.len())
-                                                    .filter(|&i| !held[i])
-                                                    .map(|index| Resolved { index, page: None, last: 0 }),
-                                            );
-                                        } else if !task.preview {
-                                            let order = d.annotation_finish(task.records.len());
-                                            let mut ranks = vec![usize::MAX; task.records.len()];
-                                            for (rank, index) in order.into_iter().enumerate() {
-                                                ranks[index] = rank;
-                                            }
-                                            task.found.sort_by_key(|e| ranks[e.index]);
-                                            annotation_revision = task.revision;
-                                            annotations = Painted::new(task.records);
-                                            checked_fingerprint = task.fingerprint;
-                                        }
-                                        log::info!(
-                                            "annotation resolution: count={} unresolved={} preview={} reused={} elapsed_us={}",
-                                            task.found.len(),
-                                            task.found.iter().filter(|e| e.page.is_none()).count(),
-                                            task.preview,
-                                            task.reuse,
-                                            task.started.elapsed().as_micros()
-                                        );
-                                        send(Reply::Resolved {
-                                            generation: task.generation,
-                                            revision: task.revision,
-                                            entries: task.found,
-                                            openings: task.openings,
-                                            preview: task.preview,
-                                            painted: annotation_revision,
-                                        });
-                                    }
-                                    continue;
-                                }
-                                if let (Some((request, sent, started, found)), Some(d)) =
-                                    (&mut search, doc.as_mut().map(Book::doc))
-                                {
-                                    let result = d.search_step(SEARCH_SLICE).map_err(|e| format!("{e:#}"));
-                                    let running = matches!(&result, Ok(b) if b.status == SearchStatus::Searching);
-                                    let hits = result.as_ref().map_or(0, |b| b.hits.len());
-                                    *found += hits;
-                                    if !running {
-                                        log::info!(
-                                            "search finished: {} hits over {} pages in {:?}",
-                                            found,
-                                            d.page_count(),
-                                            started.elapsed()
-                                        );
-                                    }
-                                    if !running || hits > 0 || sent.elapsed() >= SEARCH_PROGRESS {
-                                        *sent = Instant::now();
-                                        send(Reply::Search { request: *request, result });
-                                    }
-                                    if !running {
-                                        search = None;
-                                    }
-                                } else {
-                                    search = None;
-                                }
-                                continue;
-                            }
-                            Err(mpsc::TryRecvError::Disconnected) => break,
-                        },
-                        None => match commands.recv() {
-                            Ok(command) => command,
-                            Err(_) => break,
-                        },
-                    };
-                    let dark = worker_dark.load(Ordering::Acquire);
-                    let mut dropped = Vec::new();
-                    let scheduled =
-                        schedule(command, &commands, &mut pending, dark, generation, partial.as_ref(), &mut dropped);
-                    for (generation, number, part) in dropped {
-                        send(Reply::PrefetchDropped { generation, number, part });
-                    }
-                    let Some(command) = scheduled else { continue };
-                    if matches!(command, Command::Shutdown) {
-                        break;
-                    }
-                    if matches!(
-                        command,
-                        Command::Open { .. } | Command::Layout { .. } | Command::Close | Command::Prelayout { .. }
-                    ) {
-                        search = None;
-                        resolution = None;
-                        if !matches!(command, Command::Layout { .. }) {
-                            // The book closes: its partial layout was never saved,
-                            // and a PDF relayout must not reuse its contents.
-                            partial = None;
-                            contents.clear();
-                            annotations = Painted::default();
-                            annotation_revision = 0;
-                            checked_fingerprint.clear();
-                        }
-                    }
-                    let mut opened = false;
-                    let mut lost = false;
-                    let result: Result<()> = (|| {
-                        match command {
-                            Command::Resolve { generation: g, revision, records, fingerprint, preview } => {
-                                if g == generation
-                                    && let Some(Book::Pdf(d)) = &mut doc
-                                {
-                                    let mut records = records;
-                                    let (entries, openings) = resolve_pdf(d, &mut records, &fingerprint, preview);
-                                    if !preview {
-                                        annotation_revision = revision;
-                                        annotations = Painted::new(records);
-                                        checked_fingerprint = fingerprint;
-                                    }
-                                    send(Reply::Resolved {
-                                        generation: g,
-                                        revision,
-                                        entries,
-                                        openings,
-                                        preview,
-                                        painted: annotation_revision,
-                                    });
-                                } else if g == generation
-                                    && let Some(d) = doc.as_mut().and_then(Book::cre)
-                                {
-                                    let reuse =
-                                        !preview && fingerprint == checked_fingerprint && same_checks(&records, annotations.records());
-                                    if !preview && !reuse {
-                                        // Until it finishes, the engine holds none of the
-                                        // checked records: pages paint none, and a
-                                        // resolution dropped half-way can't be reused.
-                                        d.annotation_clear();
-                                        annotations = Painted::default();
-                                        annotation_revision = 0;
-                                        checked_fingerprint.clear();
-                                    }
-                                    resolution = Some(Resolution {
-                                        started: Instant::now(),
-                                        generation: g,
-                                        revision,
-                                        records,
-                                        fingerprint,
-                                        next: 0,
-                                        found: vec![],
-                                        openings: vec![],
-                                        preview,
-                                        reuse,
-                                    });
-                                }
-                                return Ok(());
-                            }
-                            Command::Search { request, query } => {
-                                search = None;
-                                if request.generation == generation
-                                    && let Some(d) = &mut doc
-                                {
-                                    match d.doc().search_start(&query) {
-                                        Ok(()) => search = Some((request, Instant::now(), Instant::now(), 0)),
-                                        Err(e) => send(Reply::Search { request, result: Err(format!("{e:#}")) }),
-                                    }
-                                }
-                                return Ok(());
-                            }
-                            Command::PageMap { generation: g } => {
-                                if g == generation
-                                    && let Some(d) = &mut doc
-                                {
-                                    let map = timed_page_map(d);
-                                    if !map.is_empty() {
-                                        send(Reply::PageMap { generation: g, map });
-                                    }
-                                }
-                                return Ok(());
-                            }
-                            Command::Contrast(contrast) => {
-                                if let Some(d) = &mut doc {
-                                    d.doc().set_contrast(contrast);
-                                }
-                                return Ok(());
-                            }
-                            Command::CancelSearch => {
-                                search = None;
-                                return Ok(());
-                            }
-                            Command::Link(request) => {
-                                if request.generation == generation
-                                    && let Some(d) = &mut doc
-                                {
-                                    let result = match d {
-                                        Book::Cre(d) => d.link(request.page, request.link).map_err(|e| format!("{e:#}")),
-                                        Book::Pdf(_) => Ok(None),
-                                    };
-                                    send(Reply::Link { request, result });
-                                }
-                                return Ok(());
-                            }
-                            Command::Image(request) => {
-                                let cre = doc.as_mut().and_then(|d| match d {
-                                    Book::Cre(c) => Some(c),
-                                    Book::Pdf(_) => None,
-                                });
-                                if let Some(reply) = image_reply(cre, generation, request, color) {
-                                    send(reply);
-                                }
-                                return Ok(());
-                            }
-                            Command::Locate { request, position } => {
-                                if request.generation == generation
-                                    && let Some(d) = &mut doc
-                                {
-                                    // Renders always go to their page, so the
-                                    // engine's place can move here.
-                                    let found = match d {
-                                        Book::Cre(d) => d.go_to_position(&position).ok().map(|()| {
-                                            let page = d.current_page();
-                                            d.go_to_page(page);
-                                            (page, d.page_progress())
-                                        }),
-                                        Book::Pdf(d) => d.locate(&position),
-                                    };
-                                    send(Reply::Located { request, found });
-                                }
-                                return Ok(());
-                            }
-                            Command::Opening(request) => {
-                                if request.generation == generation
-                                    && let Some(d) = &mut doc
-                                {
-                                    let result = match d {
-                                        Book::Cre(d) => {
-                                            let last = d.page_count().saturating_sub(1);
-                                            d.go_to_page(request.page.min(last));
-                                            if d.current_page() == request.page {
-                                                d.page_opening(OPENING_CHARS).map_err(|e| format!("{e:#}"))
-                                            } else {
-                                                Err("The page is no longer in the book.".into())
-                                            }
-                                        }
-                                        Book::Pdf(d) => {
-                                            d.page_opening(request.page, OPENING_CHARS).map_err(|e| format!("{e:#}"))
-                                        }
-                                    };
-                                    send(Reply::Opening { request, result });
-                                }
-                                return Ok(());
-                            }
-                            Command::Select { request, query } => {
-                                if request.generation == generation
-                                    && let Some(d) = &mut doc
-                                {
-                                    let result = d.doc().select(request.page, &query).map_err(|e| format!("{e:#}"));
-                                    send(Reply::Selection { request, result });
-                                }
-                                return Ok(());
-                            }
-                            Command::Open {
-                                generation: g,
-                                path,
-                                language,
-                                layout,
-                                typography,
-                                page,
-                                position,
-                                progress,
-                                pdf,
-                                book_pages,
-                            } => {
-                                generation = g;
-                                map_first = book_pages;
-                                if let Some(old) = pool.take() {
-                                    old.close();
-                                }
-                                if doc.take().is_some() {
-                                    release_freed_memory();
-                                }
-                                open_book = None;
-                                prelayout.before_open(&engine);
-                                dimensions = (layout.width, layout.height);
-                                let mut book = if matches!(BookFormat::from_path(&path), Some(BookFormat::Pdf | BookFormat::Comic)) {
-                                    let near = pdf::parse_position(&position).map_or(0, |(page, _)| page);
-                                    Book::Pdf(Box::new(PdfDocument::open(&path, dimensions, dpi, &page, pdf, near)?))
-                                } else {
-                                    if BookFormat::from_path(&path) == Some(BookFormat::Epub) {
-                                        crate::library::epub::refuse_drm(&path)?;
-                                    }
-                                    let mut d = engine.open_with_language(&path, &language, &layout, Some((&typography, &page)))?;
-                                    prelayout
-                                        .laid_out(&prelayout::key(&layout, &typography, &page, dpi, font_hash), &path);
-                                    open_book = Some((path, layout));
-                                    d.remember_progress(position.clone(), progress);
-                                    Book::Cre(d)
-                                };
-                                if !position.0.is_empty()
-                                    && let Err(e) = book.doc().go_to_position(&position)
-                                {
-                                    log::warn!("{e}");
-                                    lost = true;
-                                }
-                                pool = Some(PixelPool::new(pixel_bytes(dimensions, color)));
-                                doc = Some(book);
-                                opened = true;
-                            }
-                            Command::Layout { generation: g, typography, page, position, pdf, preview, book_pages } => {
-                                generation = g;
-                                map_first = book_pages;
-                                if let Some(d) = &mut doc {
-                                    // A preview in partial layout: no contents (reading
-                                    // them would save the partial layout in the cache
-                                    // file) and no pre-layout record.
-                                    let previewed = match d.cre().filter(|_| preview) {
-                                        Some(c) => {
-                                            let anchor =
-                                                if position.0.is_empty() { c.position()? } else { position.clone() };
-                                            let partial_on = c.begin_partial(&anchor).unwrap_or_else(|e| {
-                                                log::warn!("full layout for the preview: {e:#}");
-                                                false
-                                            });
-                                            if partial_on {
-                                                c.set_typography_partial(&typography, dpi, &page)?;
-                                            }
-                                            partial_on
-                                        }
-                                        None => false,
-                                    };
-                                    if previewed {
-                                        partial = Some((typography, page, book_pages));
-                                        if let Some(p) = &pool {
-                                            send(Reply::Preview(render(
-                                                d,
-                                                g,
-                                                None,
-                                                dimensions,
-                                                color,
-                                                p,
-                                                annotation_revision,
-                                                &annotations,
-                                                worker_dark.load(Ordering::Acquire),
-                                            )?));
-                                        }
-                                        return Ok(());
-                                    }
-                                    if let Some(c) = d.cre().filter(|c| c.is_partial()) {
-                                        // Moves the anchor; the full layout returns to it.
-                                        if !position.0.is_empty()
-                                            && let Err(e) = c.begin_partial(&position)
-                                        {
-                                            log::warn!("relayout keeps the preview's place: {e:#}");
-                                        }
-                                        partial = None;
-                                        c.finish_partial(&typography, dpi, &page)?;
-                                    } else {
-                                        if let Book::Pdf(d) = d
-                                            && let Some(view) = pdf
-                                        {
-                                            d.set_view(view);
-                                        }
-                                        // Before the opening page reached the reader, its anchor is
-                                        // empty (or a lost saved place): keep the place it opened at.
-                                        if !position.0.is_empty()
-                                            && let Err(e) = d.doc().go_to_position(&position)
-                                        {
-                                            log::warn!("relayout keeps the current place: {e}");
-                                        }
-                                        d.doc().set_typography(&typography, dpi, &page)?;
-                                    }
-                                    if let Some((path, layout)) = &open_book {
-                                        prelayout.laid_out(&prelayout::key(layout, &typography, &page, dpi, font_hash), path);
-                                    }
-                                }
-                            }
-                            Command::Page { generation: g, number, part, dark: req_dark, .. } => {
-                                if g == generation
-                                    && req_dark == worker_dark.load(Ordering::Acquire)
-                                    && let (Some(d), Some(p)) = (&mut doc, &pool)
-                                {
-                                    match render(
-                                        d,
-                                        g,
-                                        Some((number, part)),
-                                        dimensions,
-                                        color,
-                                        p,
-                                        annotation_revision,
-                                        &annotations,
-                                        worker_dark.load(Ordering::Acquire),
-                                    ) {
-                                        Ok(page) => send(Reply::Page(page)),
-                                        Err(e) => {
-                                            send(Reply::PageFailed { generation: g, number, message: format!("{e:#}") })
-                                        }
-                                    }
-                                }
-                                return Ok(());
-                            }
-                            Command::Position { generation: g, position, jump } => {
-                                if g == generation
-                                    && let (Some(d), Some(p)) = (&mut doc, &pool)
-                                {
-                                    d.doc().go_to_position(&position)?;
-                                    let (number, part) = d.here();
-                                    send(Reply::Jumped {
-                                        jump,
-                                        page: render(
-                                            d,
-                                            g,
-                                            Some((number, part)),
-                                            dimensions,
-                                            color,
-                                            p,
-                                            annotation_revision,
-                                            &annotations,
-                                            worker_dark.load(Ordering::Acquire),
-                                        )?,
-                                    });
-                                }
-                                return Ok(());
-                            }
-                            Command::Close => {
-                                let had_book = doc.take().is_some();
-                                if let Some(old) = pool.take() {
-                                    old.close();
-                                }
-                                if had_book {
-                                    release_freed_memory();
-                                }
-                                open_book = None;
-                                return Ok(());
-                            }
-                            Command::Prelayout { layout, typography, page } => {
-                                // Its cache file is final before another process may touch it.
-                                let had_book = doc.take().is_some();
-                                if let Some(old) = pool.take() {
-                                    old.close();
-                                }
-                                if had_book {
-                                    release_freed_memory();
-                                }
-                                open_book = None;
-                                let own = own.clone();
-                                prelayout.start(&Job { layout, typography, page, dpi, font_hash }, move |event| {
-                                    let _ = own.send(Command::PrelayoutEvent(event));
-                                });
-                                return Ok(());
-                            }
-                            Command::StopPrelayout => {
-                                prelayout.stop("asked to");
-                                return Ok(());
-                            }
-                            Command::PrelayoutEvent(event) => {
-                                prelayout.on_event(event);
-                                return Ok(());
-                            }
-                            Command::Start | Command::Shutdown => return Ok(()),
-                        }
-                        if let (Some(d), Some(p)) = (&mut doc, &pool) {
-                            let (current, part) = d.here();
-                            let pdf = d.pdf_view();
-                            let pages = d.doc().page_count();
-                            let metadata = d.doc().metadata();
-                            log::info!("book language {:?}", metadata.language);
-                            let started = Instant::now();
-                            if opened || matches!(d, Book::Cre(_)) {
-                                contents = d.doc().toc()?;
-                            }
-                            let toc = contents.clone();
-                            let toc_took = started.elapsed();
-                            log::info!("toc() {toc_took:?} ({} entries)", toc.len());
-                            // A synthetic map walks the whole text when the cache
-                            // has none: built before the first page only if it
-                            // shows, else when the reader asks (`Command::PageMap`).
-                            let page_map = if map_first { timed_page_map(d) } else { d.doc().kept_page_map() };
-                            let chapters: Vec<_> =
-                                toc.iter().filter(|e| e.level <= 2).map(|e| e.position.clone()).collect();
-                            send(Reply::Opened { generation, metadata, toc, page_map, pages, current, part, lost, pdf });
-                            send(Reply::Page(render(
-                                d,
-                                generation,
-                                Some((current, part)),
-                                dimensions,
-                                color,
-                                p,
-                                annotation_revision,
-                                &annotations,
-                                worker_dark.load(Ordering::Acquire),
-                            )?));
-                            // Text offsets don't depend on the layout: once per open,
-                            // after the first page is on its way.
-                            if opened {
-                                let started = Instant::now();
-                                if let Some((offsets, length)) = d.doc().text_offsets(&chapters) {
-                                    let starts = chapters
-                                        .into_iter()
-                                        .zip(offsets)
-                                        .filter_map(|(p, o)| Some((p.0, o?)))
-                                        .collect();
-                                    log::info!("chapter offsets in {:?}", started.elapsed());
-                                    let map = Arc::new(crate::reader::TextMap { length, starts });
-                                    send(Reply::TextMap { generation, map });
-                                }
-                            }
-                        }
-                        Ok(())
-                    })();
-                    if let Err(e) = result {
-                        send(Reply::Error { generation, message: format!("{e:#}") });
-                    }
+                out.send(Reply::Fonts(fonts));
+                EngineLoop {
+                    font_hash: engine.font_hash(),
+                    engine,
+                    prelayout,
+                    commands,
+                    own,
+                    out,
+                    dark: worker_dark,
+                    dpi,
+                    color,
+                    doc: None,
+                    pool: None,
+                    open_book: None,
+                    generation: 0,
+                    dimensions: (0, 0),
+                    pending: first.into_iter().collect(),
+                    partial: None,
+                    map_first: false,
+                    resolution: None,
+                    annotations: Painted::default(),
+                    annotation_revision: 0,
+                    checked_fingerprint: String::new(),
+                    search: None,
+                    contents: Vec::new(),
                 }
-                if let Some(old) = pool.take() {
-                    old.close();
-                }
-                prelayout.shutdown();
+                .run();
             })
             .expect("start book thread");
         Self { waker, tx, rx: RefCell::new(rx), join: Some(join), fonts: RefCell::new(Vec::new()), shared_fonts, dark }
@@ -1037,6 +443,667 @@ impl Drop for Worker {
         }
     }
 }
+/// Where the book thread sends replies; each wakes the UI.
+struct Replies {
+    results: mpsc::Sender<Reply>,
+    waker: Waker,
+}
+impl Replies {
+    fn send(&self, reply: Reply) {
+        let _ = self.results.send(reply);
+        self.waker.wake();
+    }
+}
+/// The text settings of the last preview while partial layout is on.
+struct Partial {
+    typography: Typography,
+    page: PageLayout,
+    /// The preview's `book_pages`, for the full layout that ends it.
+    book_pages: bool,
+}
+/// A running search.
+struct SearchTask {
+    request: SearchRequest,
+    /// When the last reply went out.
+    sent: Instant,
+    started: Instant,
+    hits: usize,
+}
+/// The book thread after startup: the open book and the commands' state.
+struct EngineLoop {
+    engine: CreEngine,
+    font_hash: u32,
+    prelayout: Runner,
+    commands: mpsc::Receiver<Command>,
+    /// For the background layout's report reader.
+    own: mpsc::Sender<Command>,
+    out: Replies,
+    dark: Arc<AtomicBool>,
+    dpi: u32,
+    color: ColorMode,
+    doc: Option<Book>,
+    pool: Option<Arc<PixelPool>>,
+    /// The open book's file and page size, for the pre-layout record.
+    open_book: Option<(PathBuf, Layout)>,
+    generation: u64,
+    dimensions: (u32, u32),
+    /// Commands taken from the queue ahead of their turn.
+    pending: VecDeque<Command>,
+    partial: Option<Partial>,
+    /// The last `Open` or `Layout`'s `book_pages`.
+    map_first: bool,
+    resolution: Option<Resolution>,
+    /// The records the last full check accepted, painted on pages as
+    /// `annotation_revision`. A relayout keeps them: crengine's kept ranges
+    /// are DOM positions, valid in any layout.
+    annotations: Painted,
+    annotation_revision: u64,
+    checked_fingerprint: String,
+    search: Option<SearchTask>,
+    /// The open book's contents: a PDF's page numbers don't change with its
+    /// view, so its relayouts reuse them.
+    contents: Vec<TocEntry>,
+}
+impl EngineLoop {
+    fn run(mut self) {
+        while let Some(command) = self.next_command() {
+            let dark = self.dark.load(Ordering::Acquire);
+            let mut dropped = Vec::new();
+            let scheduled = schedule(
+                command,
+                &self.commands,
+                &mut self.pending,
+                dark,
+                self.generation,
+                self.partial.as_ref(),
+                &mut dropped,
+            );
+            for (generation, number, part) in dropped {
+                self.out.send(Reply::PrefetchDropped { generation, number, part });
+            }
+            let Some(command) = scheduled else { continue };
+            if matches!(command, Command::Shutdown) {
+                break;
+            }
+            if matches!(
+                command,
+                Command::Open { .. } | Command::Layout { .. } | Command::Close | Command::Prelayout { .. }
+            ) {
+                self.search = None;
+                self.resolution = None;
+                if !matches!(command, Command::Layout { .. }) {
+                    // The book closes: its partial layout was never saved,
+                    // and a PDF relayout must not reuse its contents.
+                    self.partial = None;
+                    self.contents.clear();
+                    self.annotations = Painted::default();
+                    self.annotation_revision = 0;
+                    self.checked_fingerprint.clear();
+                }
+            }
+            if let Err(e) = self.handle(command) {
+                self.out.send(Reply::Error { generation: self.generation, message: format!("{e:#}") });
+            }
+        }
+        if let Some(old) = self.pool.take() {
+            old.close();
+        }
+        self.prelayout.shutdown();
+    }
+    /// The next command (from `pending`, then the channel), or None once the
+    /// channel closed. A running annotation check or search steps only while
+    /// no command waits.
+    fn next_command(&mut self) -> Option<Command> {
+        loop {
+            if let Some(command) = self.pending.pop_front() {
+                return Some(command);
+            }
+            if self.search.is_none() && self.resolution.is_none() {
+                return self.commands.recv().ok();
+            }
+            match self.commands.try_recv() {
+                Ok(command) => return Some(command),
+                Err(mpsc::TryRecvError::Disconnected) => return None,
+                Err(mpsc::TryRecvError::Empty) => {
+                    if !self.step_resolution() {
+                        self.step_search();
+                    }
+                }
+            }
+        }
+    }
+    /// Checks annotations for about 12 ms; replies once all are checked.
+    /// False when there is no check to step in a crengine book.
+    fn step_resolution(&mut self) -> bool {
+        let (Some(task), Some(d)) = (&mut self.resolution, self.doc.as_mut().and_then(Book::cre)) else {
+            return false;
+        };
+        let started = Instant::now();
+        while task.reuse && task.next < task.records.len() && started.elapsed() < Duration::from_millis(12) {
+            match d.annotation_kept(task.next) {
+                Some((index, page, last)) => {
+                    task.next += 1;
+                    task.found.push(Resolved { index, page: Some(page), last });
+                }
+                None => task.next = task.records.len(),
+            }
+        }
+        while !task.reuse && task.next < task.records.len() && started.elapsed() < Duration::from_millis(12) {
+            let i = task.next;
+            task.next += 1;
+            // A bulk-imported page bookmark takes its opening words now and
+            // is then checked like any other.
+            if !task.preview && task.records[i].awaits_opening() {
+                match place(d, &mut task.records[i], &task.fingerprint) {
+                    Some(o) => task.openings.push((i, o)),
+                    None => {
+                        task.found.push(Resolved { index: i, page: None, last: 0 });
+                        continue;
+                    }
+                }
+            }
+            let a = &task.records[i];
+            // An imported page bookmark has only its position: it resolves
+            // when the position is in this book, and takes its opening words
+            // from there.
+            if task.preview && a.kind == Kind::Bookmark {
+                let opening = d.opening_at(&a.range.start, OPENING_CHARS).ok();
+                let page =
+                    opening.as_ref().and_then(|_| d.go_to_position(&a.range.start).ok().map(|_| d.current_page()));
+                if let (Some(o), Some(_)) = (opening, page) {
+                    task.openings.push((i, o));
+                }
+                task.found.push(Resolved { index: i, page, last: page.unwrap_or(0) });
+                continue;
+            }
+            let pages = holds(d, a, &task.fingerprint)
+                .then(|| {
+                    if task.preview {
+                        d.go_to_position(&a.range.start).ok().map(|_| {
+                            let page = d.current_page();
+                            (page, page)
+                        })
+                    } else {
+                        d.annotation_keep(i, a.kind == Kind::Highlight).ok()
+                    }
+                })
+                .flatten();
+            task.found.push(Resolved { index: i, page: pages.map(|p| p.0), last: pages.map_or(0, |p| p.1) });
+        }
+        if task.next < task.records.len() {
+            return true;
+        }
+        let mut task = self.resolution.take().expect("stepped above");
+        if task.reuse {
+            restyle(&task.records, task.revision, &mut self.annotations, &mut self.annotation_revision);
+            // Already in reading order; the records the check rejected
+            // follow, unresolved.
+            let mut held = vec![false; task.records.len()];
+            for e in &task.found {
+                held[e.index] = true;
+            }
+            task.found.extend((0..held.len()).filter(|&i| !held[i]).map(|index| Resolved {
+                index,
+                page: None,
+                last: 0,
+            }));
+        } else if !task.preview {
+            let order = d.annotation_finish(task.records.len());
+            let mut ranks = vec![usize::MAX; task.records.len()];
+            for (rank, index) in order.into_iter().enumerate() {
+                ranks[index] = rank;
+            }
+            task.found.sort_by_key(|e| ranks[e.index]);
+            self.annotation_revision = task.revision;
+            self.annotations = Painted::new(task.records);
+            self.checked_fingerprint = task.fingerprint;
+        }
+        log::info!(
+            "annotation resolution: count={} unresolved={} preview={} reused={} elapsed_us={}",
+            task.found.len(),
+            task.found.iter().filter(|e| e.page.is_none()).count(),
+            task.preview,
+            task.reuse,
+            task.started.elapsed().as_micros()
+        );
+        self.out.send(Reply::Resolved {
+            generation: task.generation,
+            revision: task.revision,
+            entries: task.found,
+            openings: task.openings,
+            preview: task.preview,
+            painted: self.annotation_revision,
+        });
+        true
+    }
+    /// Searches for `SEARCH_SLICE`; replies with hits, at the end, or every
+    /// `SEARCH_PROGRESS`.
+    fn step_search(&mut self) {
+        let (Some(s), Some(d)) = (&mut self.search, self.doc.as_mut().map(Book::doc)) else {
+            self.search = None;
+            return;
+        };
+        let result = d.search_step(SEARCH_SLICE).map_err(|e| format!("{e:#}"));
+        let running = matches!(&result, Ok(b) if b.status == SearchStatus::Searching);
+        let hits = result.as_ref().map_or(0, |b| b.hits.len());
+        s.hits += hits;
+        if !running {
+            log::info!("search finished: {} hits over {} pages in {:?}", s.hits, d.page_count(), s.started.elapsed());
+        }
+        if !running || hits > 0 || s.sent.elapsed() >= SEARCH_PROGRESS {
+            s.sent = Instant::now();
+            self.out.send(Reply::Search { request: s.request, result });
+        }
+        if !running {
+            self.search = None;
+        }
+    }
+    fn handle(&mut self, command: Command) -> Result<()> {
+        match command {
+            Command::Resolve { generation, revision, records, fingerprint, preview } => {
+                self.resolve(generation, revision, records, fingerprint, preview);
+            }
+            Command::Search { request, query } => {
+                self.search = None;
+                if request.generation == self.generation
+                    && let Some(d) = &mut self.doc
+                {
+                    match d.doc().search_start(&query) {
+                        Ok(()) => {
+                            let now = Instant::now();
+                            self.search = Some(SearchTask { request, sent: now, started: now, hits: 0 });
+                        }
+                        Err(e) => self.out.send(Reply::Search { request, result: Err(format!("{e:#}")) }),
+                    }
+                }
+            }
+            Command::PageMap { generation: g } => {
+                if g == self.generation
+                    && let Some(d) = &mut self.doc
+                {
+                    let map = timed_page_map(d);
+                    if !map.is_empty() {
+                        self.out.send(Reply::PageMap { generation: g, map });
+                    }
+                }
+            }
+            Command::Contrast(contrast) => {
+                if let Some(d) = &mut self.doc {
+                    d.doc().set_contrast(contrast);
+                }
+            }
+            Command::CancelSearch => self.search = None,
+            Command::Link(request) => {
+                if request.generation == self.generation
+                    && let Some(d) = &mut self.doc
+                {
+                    let result = match d {
+                        Book::Cre(d) => d.link(request.page, request.link).map_err(|e| format!("{e:#}")),
+                        Book::Pdf(_) => Ok(None),
+                    };
+                    self.out.send(Reply::Link { request, result });
+                }
+            }
+            Command::Image(request) => {
+                let cre = self.doc.as_mut().and_then(Book::cre);
+                if let Some(reply) = image_reply(cre, self.generation, request, self.color) {
+                    self.out.send(reply);
+                }
+            }
+            Command::Locate { request, position } => {
+                if request.generation == self.generation
+                    && let Some(d) = &mut self.doc
+                {
+                    // Renders always go to their page, so the engine's place
+                    // can move here.
+                    let found = match d {
+                        Book::Cre(d) => d.go_to_position(&position).ok().map(|()| {
+                            let page = d.current_page();
+                            d.go_to_page(page);
+                            (page, d.page_progress())
+                        }),
+                        Book::Pdf(d) => d.locate(&position),
+                    };
+                    self.out.send(Reply::Located { request, found });
+                }
+            }
+            Command::Opening(request) => {
+                if request.generation == self.generation
+                    && let Some(d) = &mut self.doc
+                {
+                    let result = match d {
+                        Book::Cre(d) => {
+                            let last = d.page_count().saturating_sub(1);
+                            d.go_to_page(request.page.min(last));
+                            if d.current_page() == request.page {
+                                d.page_opening(OPENING_CHARS).map_err(|e| format!("{e:#}"))
+                            } else {
+                                Err("The page is no longer in the book.".into())
+                            }
+                        }
+                        Book::Pdf(d) => d.page_opening(request.page, OPENING_CHARS).map_err(|e| format!("{e:#}")),
+                    };
+                    self.out.send(Reply::Opening { request, result });
+                }
+            }
+            Command::Select { request, query } => {
+                if request.generation == self.generation
+                    && let Some(d) = &mut self.doc
+                {
+                    let result = d.doc().select(request.page, &query).map_err(|e| format!("{e:#}"));
+                    self.out.send(Reply::Selection { request, result });
+                }
+            }
+            Command::Open {
+                generation,
+                path,
+                language,
+                layout,
+                typography,
+                page,
+                position,
+                progress,
+                pdf,
+                book_pages,
+            } => {
+                self.generation = generation;
+                self.map_first = book_pages;
+                let lost = self.open(path, &language, layout, &typography, &page, &position, progress, pdf)?;
+                self.finish_open_or_layout(true, lost)?;
+            }
+            Command::Layout { generation, typography, page, position, pdf, preview, book_pages } => {
+                self.generation = generation;
+                self.map_first = book_pages;
+                if self.layout(typography, page, &position, pdf, preview, book_pages)? {
+                    self.finish_open_or_layout(false, false)?;
+                }
+            }
+            Command::Page { generation: g, number, part, dark: req_dark, .. } => {
+                let dark = self.dark.load(Ordering::Acquire);
+                if g == self.generation
+                    && req_dark == dark
+                    && let (Some(d), Some(p)) = (&mut self.doc, &self.pool)
+                {
+                    let at = Some((number, part));
+                    match render(
+                        d,
+                        g,
+                        at,
+                        self.dimensions,
+                        self.color,
+                        p,
+                        self.annotation_revision,
+                        &self.annotations,
+                        dark,
+                    ) {
+                        Ok(page) => self.out.send(Reply::Page(page)),
+                        Err(e) => self.out.send(Reply::PageFailed { generation: g, number, message: format!("{e:#}") }),
+                    }
+                }
+            }
+            Command::Position { generation: g, position, jump } => {
+                if g == self.generation
+                    && let (Some(d), Some(p)) = (&mut self.doc, &self.pool)
+                {
+                    d.doc().go_to_position(&position)?;
+                    let at = Some(d.here());
+                    let dark = self.dark.load(Ordering::Acquire);
+                    let page = render(
+                        d,
+                        g,
+                        at,
+                        self.dimensions,
+                        self.color,
+                        p,
+                        self.annotation_revision,
+                        &self.annotations,
+                        dark,
+                    )?;
+                    self.out.send(Reply::Jumped { jump, page });
+                }
+            }
+            Command::Close => self.close_book(),
+            Command::Prelayout { layout, typography, page } => {
+                // Its cache file is final before another process may touch it.
+                self.close_book();
+                let own = self.own.clone();
+                let job = Job { layout, typography, page, dpi: self.dpi, font_hash: self.font_hash };
+                self.prelayout.start(&job, move |event| {
+                    let _ = own.send(Command::PrelayoutEvent(event));
+                });
+            }
+            Command::StopPrelayout => self.prelayout.stop("asked to"),
+            Command::PrelayoutEvent(event) => self.prelayout.on_event(event),
+            Command::Start | Command::Shutdown => {}
+        }
+        Ok(())
+    }
+    /// Drops the open book and its page buffers.
+    fn close_book(&mut self) {
+        if let Some(old) = self.pool.take() {
+            old.close();
+        }
+        if self.doc.take().is_some() {
+            release_freed_memory();
+        }
+        self.open_book = None;
+    }
+    fn resolve(&mut self, g: u64, revision: u64, mut records: Vec<Annotation>, fingerprint: String, preview: bool) {
+        if g != self.generation {
+            return;
+        }
+        if let Some(Book::Pdf(d)) = &mut self.doc {
+            let (entries, openings) = resolve_pdf(d, &mut records, &fingerprint, preview);
+            if !preview {
+                self.annotation_revision = revision;
+                self.annotations = Painted::new(records);
+                self.checked_fingerprint = fingerprint;
+            }
+            self.out.send(Reply::Resolved {
+                generation: g,
+                revision,
+                entries,
+                openings,
+                preview,
+                painted: self.annotation_revision,
+            });
+        } else if let Some(d) = self.doc.as_mut().and_then(Book::cre) {
+            let reuse = !preview
+                && fingerprint == self.checked_fingerprint
+                && same_checks(&records, self.annotations.records());
+            if !preview && !reuse {
+                // Until it finishes, the engine holds none of the checked
+                // records: pages paint none, and a resolution dropped
+                // half-way can't be reused.
+                d.annotation_clear();
+                self.annotations = Painted::default();
+                self.annotation_revision = 0;
+                self.checked_fingerprint.clear();
+            }
+            self.resolution = Some(Resolution {
+                started: Instant::now(),
+                generation: g,
+                revision,
+                records,
+                fingerprint,
+                next: 0,
+                found: vec![],
+                openings: vec![],
+                preview,
+                reuse,
+            });
+        }
+    }
+    /// Opens a book in place of the open one; true when the saved position
+    /// isn't in it (it opens at the start).
+    #[allow(clippy::too_many_arguments)]
+    fn open(
+        &mut self,
+        path: PathBuf,
+        language: &str,
+        layout: Layout,
+        typography: &Typography,
+        page: &PageLayout,
+        position: &Position,
+        progress: u32,
+        pdf: Option<PdfView>,
+    ) -> Result<bool> {
+        self.close_book();
+        self.prelayout.before_open(&self.engine);
+        self.dimensions = (layout.width, layout.height);
+        let format = BookFormat::from_path(&path);
+        let mut book = if matches!(format, Some(BookFormat::Pdf | BookFormat::Comic)) {
+            let near = pdf::parse_position(position).map_or(0, |(page, _)| page);
+            Book::Pdf(Box::new(PdfDocument::open(&path, self.dimensions, self.dpi, page, pdf, near)?))
+        } else {
+            if format == Some(BookFormat::Epub) {
+                crate::library::epub::refuse_drm(&path)?;
+            }
+            let mut d = self.engine.open_with_language(&path, language, &layout, Some((typography, page)))?;
+            self.prelayout.laid_out(&prelayout::key(&layout, typography, page, self.dpi, self.font_hash), &path);
+            self.open_book = Some((path, layout));
+            d.remember_progress(position.clone(), progress);
+            Book::Cre(d)
+        };
+        let mut lost = false;
+        if !position.0.is_empty()
+            && let Err(e) = book.doc().go_to_position(position)
+        {
+            log::warn!("{e}");
+            lost = true;
+        }
+        self.pool = Some(PixelPool::new(pixel_bytes(self.dimensions, self.color)));
+        self.doc = Some(book);
+        Ok(lost)
+    }
+    /// Lays the open book out again; false for a preview in partial layout,
+    /// which replies with `Reply::Preview` alone.
+    fn layout(
+        &mut self,
+        typography: Typography,
+        page: PageLayout,
+        position: &Position,
+        pdf: Option<PdfView>,
+        preview: bool,
+        book_pages: bool,
+    ) -> Result<bool> {
+        let Some(d) = &mut self.doc else { return Ok(true) };
+        // A preview in partial layout: no contents (reading them would save
+        // the partial layout in the cache file) and no pre-layout record.
+        let previewed = match d.cre().filter(|_| preview) {
+            Some(c) => {
+                let anchor = if position.0.is_empty() { c.position()? } else { position.clone() };
+                let partial_on = c.begin_partial(&anchor).unwrap_or_else(|e| {
+                    log::warn!("full layout for the preview: {e:#}");
+                    false
+                });
+                if partial_on {
+                    c.set_typography_partial(&typography, self.dpi, &page)?;
+                }
+                partial_on
+            }
+            None => false,
+        };
+        if previewed {
+            self.partial = Some(Partial { typography, page, book_pages });
+            if let Some(p) = &self.pool {
+                let dark = self.dark.load(Ordering::Acquire);
+                let (dimensions, color) = (self.dimensions, self.color);
+                let preview = render(
+                    d,
+                    self.generation,
+                    None,
+                    dimensions,
+                    color,
+                    p,
+                    self.annotation_revision,
+                    &self.annotations,
+                    dark,
+                )?;
+                self.out.send(Reply::Preview(preview));
+            }
+            return Ok(false);
+        }
+        if let Some(c) = d.cre().filter(|c| c.is_partial()) {
+            // Moves the anchor; the full layout returns to it.
+            if !position.0.is_empty()
+                && let Err(e) = c.begin_partial(position)
+            {
+                log::warn!("relayout keeps the preview's place: {e:#}");
+            }
+            self.partial = None;
+            c.finish_partial(&typography, self.dpi, &page)?;
+        } else {
+            if let Book::Pdf(d) = d
+                && let Some(view) = pdf
+            {
+                d.set_view(view);
+            }
+            // Before the opening page reached the reader, its anchor is
+            // empty (or a lost saved place): keep the place it opened at.
+            if !position.0.is_empty()
+                && let Err(e) = d.doc().go_to_position(position)
+            {
+                log::warn!("relayout keeps the current place: {e}");
+            }
+            d.doc().set_typography(&typography, self.dpi, &page)?;
+        }
+        if let Some((path, layout)) = &self.open_book {
+            self.prelayout.laid_out(&prelayout::key(layout, &typography, &page, self.dpi, self.font_hash), path);
+        }
+        Ok(true)
+    }
+    /// After an open (`opened`) or a full layout: replies with `Opened` and
+    /// the page shown, then once per open the text map.
+    fn finish_open_or_layout(&mut self, opened: bool, lost: bool) -> Result<()> {
+        let (Some(d), Some(p)) = (&mut self.doc, &self.pool) else { return Ok(()) };
+        let generation = self.generation;
+        let (current, part) = d.here();
+        let pdf = d.pdf_view();
+        let pages = d.doc().page_count();
+        let metadata = d.doc().metadata();
+        log::info!("book language {:?}", metadata.language);
+        let started = Instant::now();
+        if opened || matches!(d, Book::Cre(_)) {
+            self.contents = d.doc().toc()?;
+        }
+        let toc = self.contents.clone();
+        let toc_took = started.elapsed();
+        log::info!("toc() {toc_took:?} ({} entries)", toc.len());
+        // A synthetic map walks the whole text when the cache has none: built
+        // before the first page only if it shows, else when the reader asks
+        // (`Command::PageMap`).
+        let page_map = if self.map_first { timed_page_map(d) } else { d.doc().kept_page_map() };
+        let chapters: Vec<_> = toc.iter().filter(|e| e.level <= 2).map(|e| e.position.clone()).collect();
+        self.out.send(Reply::Opened { generation, metadata, toc, page_map, pages, current, part, lost, pdf });
+        let dark = self.dark.load(Ordering::Acquire);
+        let at = Some((current, part));
+        let page = render(
+            d,
+            generation,
+            at,
+            self.dimensions,
+            self.color,
+            p,
+            self.annotation_revision,
+            &self.annotations,
+            dark,
+        )?;
+        self.out.send(Reply::Page(page));
+        // Text offsets don't depend on the layout: once per open, after the
+        // first page is on its way.
+        if opened {
+            let started = Instant::now();
+            if let Some((offsets, length)) = d.doc().text_offsets(&chapters) {
+                let starts = chapters.into_iter().zip(offsets).filter_map(|(p, o)| Some((p.0, o?))).collect();
+                log::info!("chapter offsets in {:?}", started.elapsed());
+                let map = Arc::new(crate::reader::TextMap { length, starts });
+                self.out.send(Reply::TextMap { generation, map });
+            }
+        }
+        Ok(())
+    }
+}
 /// Picks what runs next, given the command taken off the queue (`pending`,
 /// then `rx`), or None: skips intermediate layouts, stale-polarity pages and
 /// page maps of an old layout; a prefetch yields to a newer turn (dropped,
@@ -1052,7 +1119,7 @@ fn schedule(
     pending: &mut VecDeque<Command>,
     dark: bool,
     generation: u64,
-    partial: Option<&(Typography, PageLayout, bool)>,
+    partial: Option<&Partial>,
     dropped: &mut Vec<(u64, usize, usize)>,
 ) -> Option<Command> {
     let mut c = coalesce(c, rx, pending, dark)?;
@@ -1100,7 +1167,7 @@ fn schedule(
         }
     }
     match partial {
-        Some((typography, page, book_pages)) if needs_full_layout(&c, generation) => {
+        Some(Partial { typography, page, book_pages }) if needs_full_layout(&c, generation) => {
             pending.push_front(c);
             Some(Command::Layout {
                 generation,

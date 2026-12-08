@@ -185,7 +185,7 @@ fn prefetches_yield_to_turns_and_to_commands_behind_them() {
     let (tx, rx) = mpsc::channel();
     let pending = RefCell::new(VecDeque::new());
     // What runs next, and the prefetches dropped on the way.
-    let next = |first: Command, partial: Option<&(Typography, PageLayout, bool)>| {
+    let next = |first: Command, partial: Option<&Partial>| {
         let mut pending = pending.borrow_mut();
         let first = pending.pop_front().unwrap_or(first);
         let mut dropped = Vec::new();
@@ -220,7 +220,7 @@ fn prefetches_yield_to_turns_and_to_commands_behind_them() {
     // A promoted Position drops the prefetches of its layout it overtook
     // (its page moves the reader); in partial layout it still gets the full
     // layout first.
-    let partial = (Typography::default(), PageLayout::default(), false);
+    let partial = Partial { typography: Typography::default(), page: PageLayout::default(), book_pages: false };
     let old = Command::Page { generation: 4, number: 2, part: 0, dark: false, prefetch: true };
     for c in [page(4, true), old, Command::Position { generation: 5, position: Position::default(), jump: 1 }] {
         tx.send(c).unwrap();

@@ -46,8 +46,10 @@ pub(super) fn position_checks(engine: &CreEngine, layout: &Layout, book: &std::p
 }
 
 /// The book thread previews text settings in partial layout and ends it
-/// with one full layout; books that can't lay out in part get full ones. A
-/// PDF keeps its contents across a relayout.
+/// with one full layout; books that can't lay out in part get full ones. Only
+/// opens and full layouts reply with `Opened`, and only they (when book pages
+/// show) or `Command::PageMap` with a page map. A PDF keeps its contents
+/// across a relayout.
 pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &Layout) {
     use thread::{Command, Reply, Worker};
     let dir = tempfile::tempdir().unwrap();
@@ -134,6 +136,16 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         other => panic!("{} replies, not one page", other.len()),
     };
     let anchor = middle.position.clone();
+    // Other commands about the layout reply only for themselves: no
+    // `Opened`, no page map.
+    worker.send(Command::Contrast(base.contrast));
+    let request = thread::LocateRequest { generation: 1, id: 1 };
+    worker.send(Command::Locate { request, position: anchor.clone() });
+    worker.send(Command::Position { generation: 1, position: anchor.clone(), jump: 1 });
+    match until(&|r| matches!(r, Reply::Jumped { .. })).as_slice() {
+        [Reply::Located { found: Some(_), .. }, Reply::Jumped { jump: 1, .. }] => {}
+        other => panic!("{} replies, not Located and Jumped", other.len()),
+    }
 
     // Previews reply with their page alone; the closing layout is full.
     let mut preview = None;
