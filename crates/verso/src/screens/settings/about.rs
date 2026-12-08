@@ -79,10 +79,6 @@ pub(super) struct AboutPage {
     /// Where the readings come from: `/` on a device, a fixture in tests,
     /// so no test depends on the machine's own `/proc`.
     root: PathBuf,
-    /// Resources and Controls only, without the static Device block: the
-    /// Top Drawer opens it over an open book, where the live figures are
-    /// the point and the device facts are not.
-    system_only: bool,
     /// The readings came from `VERSO_SIM_SYSINFO`. Nothing is measured or
     /// re-read then, so captures show the fixture and only the fixture.
     fixture: bool,
@@ -106,17 +102,10 @@ impl AboutPage {
             due: None,
             covered: false,
             root: PathBuf::from("/"),
-            system_only: false,
             fixture: false,
             repeating: false,
             next: None,
         }
-    }
-
-    /// The focused view the Top Drawer tile opens.
-    pub(super) fn system_info(mut self) -> Self {
-        self.system_only = true;
-        self
     }
 
     /// Readings from a fixture tree instead of `/`.
@@ -317,13 +306,8 @@ impl Page for AboutPage {
     }
 
     fn sections(&self) -> Vec<Section> {
-        let mut sections = Vec::new();
-        if !self.system_only {
-            sections.push(Section::new(vec![
-                Row::custom("device", "Device").keywords(&["model", "firmware", "version", "uptime"]),
-            ]));
-        }
-        sections.extend([
+        vec![
+            Section::new(vec![Row::custom("device", "Device").keywords(&["model", "firmware", "version", "uptime"])]),
             Section::new(vec![
                 Row::custom("resources", "Resources").keywords(&["memory", "ram", "storage", "cpu", "load"]),
             ]),
@@ -339,22 +323,7 @@ impl Page for AboutPage {
                     .search("Refresh system info")
                     .keywords(&["update", "reread"]),
             ]),
-        ]);
-        sections
-    }
-
-    /// The focused view rebuilds as itself after a turn, not as the full
-    /// About page.
-    fn relayout(&self) -> super::SettingsScreen {
-        if self.system_only { super::SettingsScreen::SystemInfo } else { super::SettingsScreen::Page(self.id()) }
-    }
-
-    fn title(&self) -> &'static str {
-        if self.system_only { "System info" } else { self.id().title() }
-    }
-
-    fn short_title(&self) -> &'static str {
-        if self.system_only { "System" } else { self.id().short_title() }
+        ]
     }
 
     fn custom_height(&self, id: RowId, _w: i32, t: &Theme, _text: &mut TextRenderer) -> i32 {
@@ -794,32 +763,6 @@ mod tests {
         page.page.set_covered(true);
         page.page.set_covered(false);
         assert_eq!(page.page.next, None, "an Off page never starts ticking by itself");
-    }
-
-    /// The Top Drawer's focused view drops the static Device block: over
-    /// an open book the live figures are the point.
-    #[test]
-    fn the_focused_view_shows_resources_and_controls_only() {
-        let dir = tempfile::tempdir().unwrap();
-        let full = AboutPage::new(env(&dir));
-        let focused = AboutPage::new(env(&dir)).system_info();
-
-        let ids = |p: &AboutPage| p.sections().iter().flat_map(|s| s.rows.iter().map(|r| r.id)).collect::<Vec<_>>();
-        assert_eq!(ids(&full), ["device", "resources", "interval", "refresh"]);
-        assert_eq!(ids(&focused), ["resources", "interval", "refresh"], "no device block");
-
-        assert_eq!(full.title(), format!("About this {}", crate::platform::device_name()));
-        assert_eq!(focused.title(), "System info");
-        assert_eq!(focused.short_title(), "System");
-    }
-
-    /// Turning the screen rebuilds the focused view as itself. Without the
-    /// override it would come back as the full About page.
-    #[test]
-    fn turning_the_screen_keeps_the_focused_view_focused() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(AboutPage::new(env(&dir)).relayout(), super::super::SettingsScreen::Page(PageId::About));
-        assert_eq!(AboutPage::new(env(&dir)).system_info().relayout(), super::super::SettingsScreen::SystemInfo);
     }
 
     /// Drives the real `on_tick` path, which the other tests only poke

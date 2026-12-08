@@ -656,6 +656,9 @@ mod tests {
         let wild = r#"{"drawer_tiles":["report","settings","shiny","wifi","report",7,"dark_mode"],"page_flash":3}"#;
         assert_eq!(read(wild)?, [Tile::Report, Tile::Wifi, Tile::DarkMode, Tile::Settings]);
         assert_eq!(read(r#"{"drawer_tiles":["sleep"]}"#)?, [Tile::Sleep, Tile::Settings]);
+        // About keeps the name it was first saved under.
+        assert_eq!(read(r#"{"drawer_tiles":["system_info"]}"#)?, [Tile::About, Tile::Settings]);
+        assert_eq!(serde_json::to_value(Tile::About)?, "system_info");
         assert_eq!(read(r#"{"drawer_tiles":[]}"#)?, [Tile::Settings]);
         // Not a list: as if missing, and the rest of the file still reads.
         let s: Settings = serde_json::from_str(r#"{"drawer_tiles":"wifi","page_flash":3}"#)?;

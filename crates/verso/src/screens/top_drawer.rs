@@ -80,7 +80,10 @@ pub enum Tile {
     PageAnimation,
     SwapPageButtons,
     Sync,
-    SystemInfo,
+    /// Opens the About page. Saved as `system_info`, its first name, so
+    /// drawers that already show it keep it.
+    #[serde(rename = "system_info")]
+    About,
 }
 
 /// The tiles only some Kindles can show: Bluetooth once a reading finds
@@ -149,8 +152,8 @@ pub enum DrawerEvent {
     Exit,
     /// Save a problem report.
     Report,
-    /// Open About's focused System info view over whatever is showing.
-    SystemInfo,
+    /// Open the About page over whatever is showing.
+    About,
 }
 
 /// Where everything in the drawer goes, from the screen size alone.

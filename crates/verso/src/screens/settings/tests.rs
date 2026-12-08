@@ -248,9 +248,6 @@ fn settings_screens_turn_with_the_screen() {
     let env = env(&store);
     let mut stack = vec![SettingsScreen::List, SettingsScreen::Search("sleep".into())];
     stack.extend(PageId::ALL.map(SettingsScreen::Page));
-    // The Top Drawer's focused view has no PageId of its own: it has to come
-    // back as itself rather than as the full About page.
-    stack.push(SettingsScreen::SystemInfo);
     let screens = rebuild(&stack, &t, screen, &env);
     let mut state = crate::screens::RelayoutState::default();
     for s in &screens {
@@ -267,7 +264,6 @@ fn settings_screens_turn_with_the_screen() {
     assert_eq!(simulator_stack("settings/tap-zones"), Some(stack_of(&[PageId::Reading, PageId::TapZones])));
     assert_eq!(simulator_stack("settings"), Some(vec![SettingsScreen::List]));
     assert_eq!(simulator_stack("settings/search"), Some(vec![SettingsScreen::List, SettingsScreen::Search("".into())]));
-    assert_eq!(simulator_stack("settings/system-info"), Some(vec![SettingsScreen::List, SettingsScreen::SystemInfo]));
     assert_eq!(simulator_stack("settings/nowhere"), None);
 }
 

@@ -210,10 +210,10 @@ fn tiles_ask_for_their_actions_and_pending_tiles_ignore_taps() {
     d.on_gesture(&Gesture::Down(p));
     d.on_gesture(&Gesture::Move(Point::new(p.x + 200, p.y)));
     assert_eq!(d.on_gesture(&Gesture::Cancel(Point::new(p.x + 200, p.y))), None);
-    // System is opt-in, so it is tapped only once it has been chosen.
-    d.chosen = vec![Tile::SystemInfo, Tile::Settings];
+    // About is opt-in, so it is tapped only once it has been chosen.
+    d.chosen = vec![Tile::About, Tile::Settings];
     d.place(&t);
-    assert_eq!(tap_tile(&mut d, Tile::SystemInfo), Some(DrawerEvent::SystemInfo));
+    assert_eq!(tap_tile(&mut d, Tile::About), Some(DrawerEvent::About));
 }
 
 #[test]

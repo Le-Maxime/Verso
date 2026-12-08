@@ -44,7 +44,7 @@ impl Tile {
         Tile::Sleep,
         Tile::Exit,
         Tile::Report,
-        Tile::SystemInfo,
+        Tile::About,
         Tile::Settings,
     ];
 
@@ -65,7 +65,7 @@ impl Tile {
             Tile::PageAnimation => "Page turn animation",
             Tile::SwapPageButtons => "Swap page buttons",
             Tile::Sync => "Progress sync",
-            Tile::SystemInfo => "System info",
+            Tile::About => "About",
         }
     }
 
@@ -86,7 +86,7 @@ impl Tile {
             Tile::PageAnimation => Icon::BookOpen,
             Tile::SwapPageButtons => Icon::Sort,
             Tile::Sync => Icon::Sync,
-            Tile::SystemInfo => Icon::Info,
+            Tile::About => Icon::Info,
         }
     }
 }

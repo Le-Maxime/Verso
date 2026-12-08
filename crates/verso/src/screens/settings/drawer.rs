@@ -48,7 +48,7 @@ fn note(tile: Tile) -> String {
         Tile::PageAnimation => "Switch the animation on or off",
         Tile::SwapPageButtons => "Each button turns the other way",
         Tile::Sync => "Sync your reading position now",
-        Tile::SystemInfo => "Memory, storage and CPU",
+        Tile::About => "Device, memory, storage and CPU",
     };
     note.into()
 }
@@ -558,7 +558,7 @@ mod tests {
 
     /// Every line is on one page, inside the content and above the pager
     /// where there is one. A Paperwhite upright needs two pages with
-    /// Bluetooth and 8 shown: adding the System tile put the list one line
+    /// Bluetooth and 8 shown: adding the About tile put the list one line
     /// past what a single page holds.
     #[test]
     fn the_page_fits_or_pages_on_every_screen() {

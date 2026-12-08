@@ -12,7 +12,7 @@
 //! After the screen turns, the settings screens come back as they were:
 //! each notes itself in `RelayoutState::settings` and `rebuild` makes them
 //! again. Settings opens on the list and never remembers a page, except
-//! that the Top Drawer's System tile opens About's focused view directly.
+//! that the Top Drawer's About tile opens the About page directly.
 mod about;
 mod advanced;
 mod dark_mode;
@@ -486,10 +486,6 @@ pub struct Env {
 pub enum SettingsScreen {
     List,
     Page(PageId),
-    /// About's focused mode, opened from the Top Drawer over a book. Its
-    /// own variant so turning the screen rebuilds the focused view rather
-    /// than the full About page.
-    SystemInfo,
     /// Search, with what was typed.
     Search(String),
 }
@@ -499,13 +495,6 @@ pub fn open_list(t: &Theme, screen: Rect, env: &Env) -> Box<dyn Screen> {
     Box::new(list::SettingsList::new(t, screen, env.clone()))
 }
 
-/// About's focused mode: the live figures and their controls, without the
-/// Device block, straight over whatever is open.
-pub fn open_system_info(t: &Theme, screen: Rect, env: &Env) -> Box<dyn Screen> {
-    let page = about::AboutPage::new(env.clone()).system_info().opened();
-    Box::new(screen::SettingsPage::new(t, screen, env.store.clone(), page))
-}
-
 /// The settings screens as they were before the screen turned.
 pub fn rebuild(stack: &[SettingsScreen], t: &Theme, screen: Rect, env: &Env) -> Vec<Box<dyn Screen>> {
     stack
@@ -513,7 +502,6 @@ pub fn rebuild(stack: &[SettingsScreen], t: &Theme, screen: Rect, env: &Env) -> 
         .map(|shown| match shown {
             SettingsScreen::List => open_list(t, screen, env),
             SettingsScreen::Page(id) => id.open(t, screen, env),
-            SettingsScreen::SystemInfo => open_system_info(t, screen, env),
             SettingsScreen::Search(query) => Box::new(search::SettingsSearch::new(t, screen, env.clone(), query)),
         })
         .collect()
@@ -527,8 +515,6 @@ pub fn simulator_stack(name: &str) -> Option<Vec<SettingsScreen>> {
     match name.strip_prefix("settings") {
         Some("") => {}
         Some("/search") => stack.push(SettingsScreen::Search(String::new())),
-        // The Top Drawer's focused view, which has no PageId of its own.
-        Some("/system-info") => stack.push(SettingsScreen::SystemInfo),
         Some(slug) => {
             let slug = slug.strip_prefix('/')?;
             let id = PageId::ALL.into_iter().find(|id| id.slug() == slug)?;
@@ -542,7 +528,7 @@ pub fn simulator_stack(name: &str) -> Option<Vec<SettingsScreen>> {
 /// The names `simulator_stack` knows, for its error.
 pub fn simulator_names() -> String {
     let pages: Vec<_> = PageId::ALL.iter().map(|id| id.slug()).collect();
-    format!("settings, settings/{{{},search,system-info}}", pages.join(","))
+    format!("settings, settings/{{{},search}}", pages.join(","))
 }
 
 /// Saves a change to the settings. A failure is logged and shown in a

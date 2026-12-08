@@ -307,19 +307,6 @@ pub(super) trait Page {
 
     /// The device is going to sleep.
     fn on_sleep(&mut self) {}
-    /// What rebuilds this page after the screen turns. A page shown in two
-    /// modes overrides it, or the turn would bring back the other one.
-    fn relayout(&self) -> super::SettingsScreen {
-        super::SettingsScreen::Page(self.id())
-    }
-    /// The top bar's title. A page shown in two modes overrides it; by
-    /// default it is the `PageId`'s.
-    fn title(&self) -> &'static str {
-        self.id().title()
-    }
-    fn short_title(&self) -> &'static str {
-        self.id().short_title()
-    }
     /// Called after this page's pixels reach the screen. A page that times
     /// something starts its window here, so its own draw and diff fall
     /// outside the measurement.

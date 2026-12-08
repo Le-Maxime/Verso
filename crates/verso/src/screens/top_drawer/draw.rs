@@ -68,7 +68,7 @@ impl TopDrawer {
                 (TileState::Off, tile.icon(), "Exit", format!("To {}", crate::platform::device_name()).into())
             }
             Tile::Report => (TileState::Off, tile.icon(), "Report", "Problem report".into()),
-            Tile::SystemInfo => (TileState::Off, tile.icon(), "System", "RAM & CPU".into()),
+            Tile::About => (TileState::Off, tile.icon(), "About", "RAM & CPU".into()),
             Tile::PageAnimation => {
                 let (state, sub) =
                     if self.page_animation == Some(true) { (TileState::On, "On") } else { (TileState::Off, "Off") };

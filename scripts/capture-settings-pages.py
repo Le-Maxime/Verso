@@ -12,7 +12,7 @@ one keyboard layout (no Globe key) and with two, the keyboard down, a result
 opened with its row marked, and typing on a 6" Basic in landscape.
 
 About this Kindle with fixed readings, in portrait and in two columns on a
-6" Basic in landscape, and the Top Drawer's focused System info view. Run `cargo build` first. Output and disposable state stay under
+6" Basic in landscape. Run `cargo build` first. Output and disposable state stay under
 screenshots/settings-pages.
 """
 import sim
@@ -69,7 +69,6 @@ if __name__ == '__main__':
         capture(page, page, settings=NEW_DRAWER if page == 'top-drawer' else None,
                 env=ABOUT if page == 'about' else None)
     capture('about-basic-167-landscape', 'about', 'basic-167', 'landscape', env=ABOUT)
-    capture('about-system-info', 'system-info', env=ABOUT)
     capture('list-basic-167-landscape', None, 'basic-167', 'landscape')
     capture('reading-basic-167-landscape', 'reading', 'basic-167', 'landscape')
     capture('dark-mode-landscape', 'dark-mode', orientation='landscape')

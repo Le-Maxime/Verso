@@ -29,6 +29,14 @@ SWAP = {'drawer_tiles': [*TILES[:5], 'swap_page_buttons', *TILES[5:]]}
 SYNC = {'drawer_tiles': [*TILES[:5], 'sync', *TILES[5:]],
         'progress_sync': {'on': True, 'check': 'manual', 'send': 'manual', 'preset': 'other',
                           'address': 'http://127.0.0.1:9', 'username': 'reader', 'key': '5f4dcc3b5aa765d61d8327deb882cf99'}}
+# With the About tile, opt-in, saved by its first name (4 + 4).
+ABOUT = {'drawer_tiles': [*TILES[:5], 'system_info', *TILES[5:]]}
+# About's readings fixed, as in capture-settings-pages.py, so the page it opens
+# looks the same on any machine.
+SYSINFO = {'VERSO_SIM_SYSINFO': 'mem_total=254828;mem_available=68920;mem_estimated=1;rss=22052;'
+                                'uptime=147657;firmware=5.12.2.2 (379151 038);'
+                                'storage_free=1932735283;storage_total=3435973836;'
+                                'cpu_system=8;cpu_verso=3;load=0.24 1.04 0.92'}
 # A trimmed set: 3 + 2 in portrait, a shorter drawer.
 FIVE = {'drawer_tiles': ['wifi', 'dark_mode', 'ssh', 'exit', 'settings']}
 
@@ -147,6 +155,9 @@ def main():
     # Sync, the same place: the tile, then its result.
     for name, steps in [('portrait-home-sync', P['swipe']), ('portrait-home-sync-tapped', [*P['swipe'], '--tap', '489,613'])]:
         states[name] = capture(name, SYNC, steps, books, {})
+    # About, the same place: the tile over a book, then the page it opens there.
+    for name, steps in [('portrait-reader-about', in_drawer), ('portrait-reader-about-tapped', [*in_drawer, '--tap', '489,647'])]:
+        states[name] = capture(name, ABOUT, steps, books, SYSINFO)
     check(states)
     print(OUT)
 

@@ -411,9 +411,9 @@ Reader Menu.
     Reading → Swap page buttons** on or off.
   - **Sync**, while progress sync isn't Off. It works like **Sync now** in
     **Settings → Reading → Progress sync**, and a message shows the result.
-  - **System**, which opens [System info](#about-this-kindle) over the screen
-    you are on: memory, storage and processor use, without the device
-    details. Back returns you to it.
+  - **About**, which opens [About this Kindle](#about-this-kindle) over the
+    screen you are on: the device details, memory, storage and processor
+    use. Back returns you to that screen.
 
 Choose and order the tiles in **Settings → Display → Interface → Top Drawer**. Tap a tile's
 number to turn it off, ▲ or ▼ to move it, or a tile under **More tiles** to add
@@ -1037,8 +1037,8 @@ shows no firmware version there yet.
 The page shows no serial number, network details or account information, so
 it is safe to photograph for a [problem report](#problem-reports).
 
-The optional **System** tile in the [Top Drawer](#top-drawer) opens the same
-readings without the device details, over an open book.
+The optional **About** tile in the [Top Drawer](#top-drawer) opens this page
+over the screen you are on, such as an open book.
 
 ### Sleep screen
 
