@@ -117,9 +117,12 @@ impl BooksTab {
     }
 
     /// After the files were read again: books may have been deleted or
-    /// imported meanwhile. Keeps the page and the sheet open.
+    /// imported meanwhile. Keeps the page and the sheet open, but drops a
+    /// held row: another book may sit at its index now.
     pub fn reload(&mut self, history: &History, kept: BookStateIds) {
         self.kept = kept;
+        self.pressed = None;
+        self.press = Press::default();
         self.show_first(self.first_shown(), history);
         if let Some(id) = self.sheet.as_ref().map(|s| s.id.clone()) {
             match history.book(&id) {
@@ -180,8 +183,10 @@ impl BooksTab {
         }
         let Some(i) = self.pressed else { return };
         let row = self.rows(books.len()).into_iter().find(|&(j, _)| j == i).map(|(_, r)| r).unwrap_or_default();
-        if self.press.on_gesture(g, row) == Some(PressEvent::Tap) {
-            let id = books[i].id.clone();
+        if self.press.on_gesture(g, row) == Some(PressEvent::Tap)
+            && let Some(book) = books.get(i)
+        {
+            let id = book.id.clone();
             self.open_book(t, &id, history);
         }
         if !self.press.is_down() {

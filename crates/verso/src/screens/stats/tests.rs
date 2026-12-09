@@ -430,6 +430,23 @@ fn returning_over_the_screen_reads_the_files_again() {
 }
 
 #[test]
+fn a_reload_under_a_held_row_drops_the_press() {
+    let t = Theme::for_dpi(300);
+    let records: [(&str, &str, &[&str]); 2] = [("a", "Emma", &[]), ("b", "Kim", &[])];
+    let (_dir, mut s) = screen_of(&[("a", "2026-12-01", 20), ("b", "2026-11-30", 10)], &records, &t, PORTRAIT);
+    tap(&mut s, |s| segment(s.tabs.rect(), 3, 2), &t, PORTRAIT);
+    let second = Point::new(PORTRAIT.center().x, s.books.l.list.y + s.books.row_h * 3 / 2);
+    gesture(&mut s, Gesture::Down(second), &t, PORTRAIT);
+    // The second book goes while the row is held.
+    write_files(&s.store, &[("a", "2026-12-01", 20)], &records[..1]);
+    let today = s.today;
+    s.reloaded(read(&s.store, today), today);
+    assert_eq!(s.history.books(Filter::All).len(), 1);
+    gesture(&mut s, Gesture::Tap(second), &t, PORTRAIT);
+    assert!(s.books.sheet.is_none(), "the lift opens nothing");
+}
+
+#[test]
 fn a_books_sessions_page_in_its_sheet() {
     let t = Theme::for_dpi(300);
     let days: Vec<String> = (1..=20).map(|d| format!("2026-11-{d:02}")).collect();

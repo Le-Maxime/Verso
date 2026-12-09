@@ -615,10 +615,18 @@ pub(super) enum BarEvent {
 
 /// The hit counter, `10 of 200`, with `…` while the search runs.
 fn counter(session: &Session) -> String {
-    let current = session.current.unwrap_or(0);
     let total = if session.running() { format!("{}…", session.hits.len()) } else { session.hits.len().to_string() };
-    // While a restarted search streams hits again, the opened one may not be back yet.
-    if current < session.hits.len() { format!("{} of {total}", current + 1) } else { total }
+    // No hit of a new query opened yet, or while a restarted search streams
+    // hits again, the opened one may not be back yet.
+    match session.current {
+        Some(current) if current < session.hits.len() => format!("{} of {total}", current + 1),
+        _ => total,
+    }
+}
+
+/// The hit › opens: the first one when none of this query's is open.
+fn next_hit(session: &Session) -> usize {
+    session.current.map_or(0, |c| c + 1)
 }
 
 /// Which part of the folded bar a touch started on.
@@ -800,9 +808,8 @@ impl SearchBar {
 
     pub fn draw(&mut self, cx: &mut DrawCx, session: &Session) {
         let t = cx.theme;
-        let current = session.current.unwrap_or(0);
-        self.previous.enabled = current > 0;
-        self.next.enabled = current + 1 < session.hits.len();
+        self.previous.enabled = session.current.is_some_and(|c| c > 0);
+        self.next.enabled = next_hit(session) < session.hits.len();
         if self.folded {
             match self.band {
                 Some(band) => self.draw_band(cx, session, band),
@@ -886,8 +893,7 @@ impl Reader {
         let generation = self.cache.generation;
         let query = prefill.map(|q| q.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
         if !query.is_empty() && query != self.search.query {
-            self.search_redraw = None;
-            self.search.start(&query, generation, &self.worker);
+            self.start_query(&query);
         } else {
             self.search.refresh(generation, &self.worker);
         }
@@ -987,11 +993,13 @@ impl Reader {
         if restart && stale {
             self.search.refresh(self.cache.generation, &self.worker);
         }
-        let current = self.search.current.unwrap_or(0);
         match event {
-            BarEvent::Previous if current > 0 => self.open_hit(current - 1, false, cx),
-            BarEvent::Next => self.open_hit(current + 1, false, cx),
-            BarEvent::Previous => {}
+            BarEvent::Previous => {
+                if let Some(current) = self.search.current.filter(|&c| c > 0) {
+                    self.open_hit(current - 1, false, cx);
+                }
+            }
+            BarEvent::Next => self.open_hit(next_hit(&self.search), false, cx),
             BarEvent::Results => self.open_search(None, cx),
             BarEvent::Return => self.return_to_origin(cx),
             BarEvent::Close => {
@@ -1011,13 +1019,19 @@ impl Reader {
             self.search.refresh(self.cache.generation, &self.worker);
         }
     }
+    /// A new query: the old one's hit mark goes, but the bar and the way
+    /// back to where searching began stay until a hit of the new one opens.
+    fn start_query(&mut self, query: &str) {
+        self.search_redraw = None;
+        self.highlight = None;
+        self.highlight_pending = None;
+        self.highlight_found = None;
+        self.search.start(query, self.cache.generation, &self.worker);
+    }
     pub(super) fn on_search(&mut self, event: SearchEvent, cx: &mut EventCx) {
         match event {
             SearchEvent::Close => self.overlay = Overlay::None,
-            SearchEvent::Submit(query) => {
-                self.search_redraw = None;
-                self.search.start(&query, self.cache.generation, &self.worker);
-            }
+            SearchEvent::Submit(query) => self.start_query(&query),
             SearchEvent::Open(index) => self.open_hit(index, true, cx),
             SearchEvent::Return => self.return_to_origin(cx),
         }
