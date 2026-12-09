@@ -499,9 +499,10 @@ static bool unit_at(ldomXPointerEx p, ldomXRange &range) {
     return expand_word(p, range);
 }
 
-// How far the context reaches around the tapped unit. A match spans at most
-// 8 clusters (`ContextWindow::MAX_CLUSTERS`), so 7 after the tap is all it uses.
-static const int CONTEXT_CLUSTERS_BEFORE = 3, CONTEXT_CLUSTERS_AFTER = 7;
+// How far the context reaches around the tapped unit. A match starts at most
+// 2 clusters before the tap and spans at most 8 (`ContextWindow::BEFORE`,
+// `MAX_CLUSTERS`), so 2 before and 7 after are all it uses.
+static const int CONTEXT_CLUSTERS_BEFORE = 2, CONTEXT_CLUSTERS_AFTER = 7;
 static const int CONTEXT_WORDS_BEFORE = 2, CONTEXT_WORDS_AFTER = 3, CONTEXT_WORD_BYTES = 96;
 
 // The cluster next to `u` (after it when `forward`) if it is a letter of a

@@ -70,7 +70,7 @@ int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len);
 /* A word select's (0) lookup context: the selected unit and those beside it
  * in its paragraph, in reading order. Units are grapheme clusters in scripts
  * written without spaces (Han, kana, Thai, Lao, Khmer, Myanmar), where the
- * select takes one cluster, up to 3 before and 7 after, stopping at
+ * select takes one cluster, up to 2 before and 7 after, stopping at
  * anything but such letters; otherwise words, up to 2 before and 3 after in
  * the same clause (only spaces between them), at most 96 bytes with one
  * space between words. Crosses inline ruby and leaves out furigana. Returns
