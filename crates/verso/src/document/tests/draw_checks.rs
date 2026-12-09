@@ -32,6 +32,29 @@ pub(super) fn small_caps_and_blend_checks(engine: &CreEngine, layout: &Layout) {
     let _ = std::fs::remove_file(&path);
 }
 
+/// Characters no reading font has: a dingbat draws from the symbol fallback
+/// and Word's Symbol bullet (U+F0B7) as "•", unlike an unknown private code.
+pub(super) fn missing_glyph_checks(engine: &CreEngine, layout: &Layout) {
+    let path = std::env::temp_dir().join(format!("verso-missing-glyphs-{}.epub", std::process::id()));
+    let pages = ["", "", "✦", ""];
+    write_sections_epub(&path, &pages.map(|c| format!("<p>{c}</p>")));
+    let mut doc = engine.open(&path, layout, None).unwrap();
+    let mut drawn = Vec::new();
+    for page in 0..pages.len() {
+        doc.go_to_page(page);
+        let mut buf = vec![255u8; layout.width as usize * layout.height as usize];
+        doc.draw(&mut buf, layout.width as usize, false).unwrap();
+        drawn.push(buf);
+    }
+    for page in [0, 2] {
+        assert!(drawn[page].iter().any(|&v| v < 128), "{:?} drew nothing", pages[page]);
+    }
+    assert_ne!(drawn[0], drawn[1], "the Symbol bullet drew as an unknown code");
+    assert_ne!(drawn[2], drawn[3], "the dingbat drew as an unknown code");
+    drop(doc);
+    let _ = std::fs::remove_file(&path);
+}
+
 /// Renders an EPUB with colored headings, links and an embedded RGB image
 /// via `draw_rgba` and verifies full color reaches the output buffer.
 pub(super) fn color_draw_checks(engine: &CreEngine, layout: &Layout) {

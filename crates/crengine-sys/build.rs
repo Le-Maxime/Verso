@@ -1305,6 +1305,16 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
         "    // Full reset used only in the destructor.\n    void clearAll() {",
         "    // Verso: evict instances requested with any of these features.\n    void evictFeatures(int mask) {\n        for (int i = _entries.length() - 1; i >= 0; i--)\n            if (_entries[i].key.features & mask)\n                _entries.remove(i);\n    }\n    // Full reset used only in the destructor.\n    void clearAll() {",
     ),
+    // Word's list bullets come from its Symbol and Wingdings fonts as private
+    // codes (U+F0xx) that only those fonts draw, so a book that doesn't embed
+    // them showed "?". When no font has the code, draw the Unicode character
+    // Word means. Wingdings' meaning wins where the two fonts differ: these
+    // codes are its bullets.
+    (
+        "crengine/src/lvfntman.cpp",
+        "    case 0x1F5F2:// LIGHTNING MOOD\n        return '+';\n",
+        "    case 0x1F5F2:// LIGHTNING MOOD\n        return '+';\n    case 0xF0B7: // Symbol bullet\n        return 0x2022;\n    case 0xF0A7: // Wingdings small square\n        return 0x25AA;\n    case 0xF0A8: // Wingdings white square\n        return 0x25FB;\n    case 0xF076: // Wingdings diamond\n        return 0x2756;\n    case 0xF0D8: // Wingdings arrowhead\n        return 0x27A2;\n    case 0xF0FC: // Wingdings check mark\n        return 0x2714;\n",
+    ),
     // Alpha blends divided by 256, so a translucent white background over
     // white came out 254: a grey band on MTK panels. Round by 255 instead.
     (
