@@ -88,7 +88,11 @@ struct FormHits {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hits {
     pub records: Vec<(String, u64, u32)>,
+    /// How many base forms or compound parts the records cover; `None` for
+    /// the exact word.
     pub forms: Option<usize>,
+    /// The records are the parts of a compound word, modifier first.
+    pub parts: bool,
 }
 
 /// The definitions file of the dictionary whose `.ifo` or `.ifo.gz` is `path`.
@@ -115,7 +119,7 @@ impl Probe {
         let mut records = self.index.find(query, current)?;
         let mut seen = std::collections::HashSet::new();
         records.retain(|(_, offset, size)| seen.insert((*offset, *size)));
-        Ok(Hits { records, forms: None })
+        Ok(Hits { records, forms: None, parts: false })
     }
     fn displayable(&self) -> bool {
         self.types.is_empty() || self.types.bytes().any(|k| matches!(k, b'm' | b't' | b'y' | b'h' | b'x' | b'g'))
@@ -144,7 +148,32 @@ impl Probe {
             }
         }
         ensure!(current(), "Lookup cancelled");
-        Ok(Hits { records: hits.entries, forms: Some(hits.forms) })
+        Ok(Hits { records: hits.entries, forms: Some(hits.forms), parts: false })
+    }
+    /// The entries for the parts of a compound `word` (`forms::compound`),
+    /// modifier first, or none when it doesn't split. `lemmas` gives the
+    /// head's base forms from an analyzer that is already loaded.
+    fn find_parts(
+        &mut self,
+        word: &str,
+        lemmas: &mut impl FnMut(&str) -> Option<forms::Candidates>,
+        current: &impl Fn() -> bool,
+    ) -> Result<Hits> {
+        let index = &mut self.index;
+        let mut find = |text: &str| {
+            ensure!(current(), "Lookup cancelled");
+            index.find(text, current)
+        };
+        let Some((modifier, head)) = forms::compound::split(word, &mut find, lemmas)? else {
+            return Ok(Hits { records: Vec::new(), forms: None, parts: false });
+        };
+        let mut records: Vec<(String, u64, u32)> = Vec::new();
+        for entry in modifier.into_iter().chain(head) {
+            if !records.iter().any(|(_, offset, size)| *offset == entry.1 && *size == entry.2) {
+                records.push(entry);
+            }
+        }
+        Ok(Hits { records, forms: Some(2), parts: true })
     }
     /// Adds the entries for `word` that aren't shown yet; `true` if the
     /// dictionary has the word, even when every entry was already shown.
@@ -229,6 +258,17 @@ impl Backend {
     fn lookup_forms(&mut self, forms: &forms::Candidates, current: &impl Fn() -> bool) -> Result<(Vec<Entry>, usize)> {
         let hits = self.probe.find_forms(forms, current)?;
         Ok((self.probe.render(&mut self.definitions, hits.records)?, hits.forms.unwrap_or(0)))
+    }
+    /// The rendered entries for the parts of a compound `word`, modifier
+    /// first; none when it doesn't split.
+    fn lookup_parts(
+        &mut self,
+        word: &str,
+        lemmas: &mut impl FnMut(&str) -> Option<forms::Candidates>,
+        current: &impl Fn() -> bool,
+    ) -> Result<Vec<Entry>> {
+        let hits = self.probe.find_parts(word, lemmas, current)?;
+        self.probe.render(&mut self.definitions, hits.records)
     }
 }
 

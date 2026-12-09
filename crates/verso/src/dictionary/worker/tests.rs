@@ -14,6 +14,7 @@ use std::{
 
 mod catalog;
 mod client;
+mod compound;
 mod hunspell;
 mod publication;
 mod russian;

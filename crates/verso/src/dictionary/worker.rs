@@ -30,13 +30,16 @@ const PROGRESS_DELAY: std::time::Duration = std::time::Duration::from_millis(150
 /// Every file we write must fit the same bound used when reopening it.
 const PREFERENCES_LIMIT: usize = 1024 * 1024;
 
-/// How a base-form definition was found, for the line above it.
+/// How a base-form or compound-part definition was found, for the line
+/// above it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BaseForms {
     /// The query as submitted, which the lookup field may no longer show.
     pub query: String,
-    /// Distinct base forms shown, from one to three.
+    /// Distinct base forms shown, from one to three, or the two parts.
     pub count: usize,
+    /// The entries are the parts of a compound query, modifier first.
+    pub parts: bool,
 }
 
 /// The outcome of a lookup. Discovery problems are not states: they arrive as
@@ -45,7 +48,8 @@ pub struct BaseForms {
 pub enum State {
     Definition {
         entries: Vec<Entry>,
-        /// Present only when the definition is for base forms of the query.
+        /// Present only when the definition is for base forms or parts of
+        /// the query.
         base_forms: Option<BaseForms>,
     },
     Missing,
@@ -269,9 +273,15 @@ fn retry_read(
     let mut backend = super::Backend::open(&dictionary.path, cache, current)?;
     if let Some((query, languages)) = query
         && backend.lookup(query)?.is_empty()
-        && let Some(forms) = word_forms.candidates(languages, query)
     {
-        backend.lookup_forms(&forms, current)?;
+        let found = match word_forms.candidates(languages, query) {
+            Some(forms) => !backend.lookup_forms(&forms, current)?.0.is_empty(),
+            None => false,
+        };
+        if !found && let Some(language) = forms::compound::language(languages) {
+            let language = [language.to_owned()];
+            backend.lookup_parts(query, &mut |head| word_forms.loaded_candidates(&language, head), current)?;
+        }
     }
     Ok(())
 }
@@ -487,6 +497,10 @@ impl Inner {
         // Generated on the first miss, once per query, so a pack opens only
         // when a dictionary lacks the exact word.
         let mut forms: Option<Option<forms::Candidates>> = None;
+        // After base forms miss: compound parts, with each head's base forms
+        // generated once per query.
+        let compound = forms::compound::language(&languages).map(|l| [l.to_owned()]);
+        let mut heads: std::collections::HashMap<String, Option<forms::Candidates>> = Default::default();
         if verso_dict::query_fits(query) {
             for id in ids {
                 if !progress() {
@@ -497,7 +511,7 @@ impl Inner {
                 let outcome = self.open_probe(&id, &progress, &preparing).map(|_| ()).and_then(|()| {
                     let probe = self.probes.get_mut(&id).expect("opened above");
                     if !probe.displayable() {
-                        return Ok(Hits { records: vec![], forms: None });
+                        return Ok(Hits { records: vec![], forms: None, parts: false });
                     }
                     let hits = probe.find(query, &progress)?;
                     if !hits.records.is_empty() {
@@ -519,10 +533,25 @@ impl Inner {
                         );
                         forms
                     });
-                    let Some(forms) = forms else { return Ok(hits) };
-                    let checking = Instant::now();
-                    let hits = probe.find_forms(forms, &progress);
-                    log::debug!("dictionary base forms checked: {:?}", checking.elapsed());
+                    if let Some(forms) = forms {
+                        let checking = Instant::now();
+                        let hits = probe.find_forms(forms, &progress)?;
+                        log::debug!("dictionary base forms checked: {:?}", checking.elapsed());
+                        if !hits.records.is_empty() {
+                            return Ok(hits);
+                        }
+                    }
+                    let Some(language) = &compound else { return Ok(hits) };
+                    let splitting = Instant::now();
+                    let word_forms = &mut self.word_forms;
+                    let mut lemmas = |head: &str| {
+                        heads
+                            .entry(head.to_owned())
+                            .or_insert_with(|| word_forms.loaded_candidates(language, head))
+                            .clone()
+                    };
+                    let hits = probe.find_parts(query, &mut lemmas, &progress);
+                    log::debug!("dictionary compound parts checked: {:?}", splitting.elapsed());
                     hits
                 });
                 snapshot.borrow_mut().preparing = None;
@@ -679,7 +708,11 @@ impl Inner {
         let entries = self.probes[id].render(definitions, matched.hits.records.clone())?;
         Ok(State::Definition {
             entries,
-            base_forms: matched.hits.forms.map(|count| BaseForms { query: query.into(), count }),
+            base_forms: matched.hits.forms.map(|count| BaseForms {
+                query: query.into(),
+                count,
+                parts: matched.hits.parts,
+            }),
         })
     }
     fn clear_error(&mut self, id: &str) {

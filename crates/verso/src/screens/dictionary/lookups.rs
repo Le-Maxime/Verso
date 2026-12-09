@@ -452,7 +452,11 @@ impl Lookup {
                         .find(|d| d.id == m.dictionary)
                         .map_or_else(|| m.dictionary.clone(), |d| self.title(d));
                     let headwords = crate::gfx::isolate_bidi(&m.headwords().join(", ")).into_owned();
-                    let label = if m.hits.forms.is_some() { format!("{headwords} (base form)") } else { headwords };
+                    let label = match m.hits.forms {
+                        Some(_) if m.hits.parts => format!("{headwords} (parts)"),
+                        Some(_) => format!("{headwords} (base form)"),
+                        None => headwords,
+                    };
                     Row::new(name)
                         .sub(format!(
                             "{label} · {} {}",
