@@ -73,6 +73,9 @@ const SEARCH_PAGE_QUADS: usize = 512;
 /// Characters of context around a search hit.
 const SNIPPET_BEFORE: usize = 80;
 const SNIPPET_AFTER: usize = 160;
+/// Info values are cut to this many bytes: a title is one line, and a
+/// hostile one would otherwise be copied whole into the library's files.
+const METADATA_BYTES: usize = 1024;
 
 /// How a page is fit to the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -626,17 +629,21 @@ impl Pdf {
         Ok(out)
     }
 
+    /// The Info value `key`, cut to [`METADATA_BYTES`].
     fn metadata(&self, key: &CStr) -> Option<String> {
-        let mut buf = vec![0 as c_char; 256];
-        let mut n = unsafe { sys::vm_metadata(self.ctx, self.doc, key.as_ptr(), buf.as_mut_ptr(), buf.len() as c_int) };
-        if n > buf.len() as c_int {
-            buf = vec![0; n as usize];
-            n = unsafe { sys::vm_metadata(self.ctx, self.doc, key.as_ptr(), buf.as_mut_ptr(), n) };
-        }
+        let mut buf = [0 as c_char; METADATA_BYTES];
+        let n = unsafe { sys::vm_metadata(self.ctx, self.doc, key.as_ptr(), buf.as_mut_ptr(), buf.len() as c_int) };
         if n < 0 {
             return None;
         }
-        let value = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().trim().to_string();
+        // SAFETY: MuPDF NUL-terminates what it copies, even when it cuts.
+        let bytes = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_bytes();
+        // The cut can end inside a character: drop that partial one.
+        let end = match std::str::from_utf8(bytes) {
+            Err(e) if e.error_len().is_none() => e.valid_up_to(),
+            _ => bytes.len(),
+        };
+        let value = String::from_utf8_lossy(&bytes[..end]).trim().to_string();
         (!value.is_empty()).then_some(value)
     }
 
@@ -1250,6 +1257,26 @@ mod tests {
 
     fn near(a: f32, b: f32, what: &str) {
         assert!((a - b).abs() < 0.02, "{what}: {a} vs {b}");
+    }
+
+    #[test]
+    fn long_info_values_are_cut_at_a_character() {
+        // A 2000-character UTF-16 title of two-byte UTF-8 characters: the cut
+        // at an odd byte count lands inside one.
+        let title = format!("FEFF{}", "00E9".repeat(2000));
+        let pdf = format!(
+            "%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n\
+             2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj\n\
+             3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>> endobj\n\
+             4 0 obj <</Title <{title}>/Author (A. Writer)>> endobj\n\
+             trailer <</Root 1 0 R/Info 4 0 R>>\n%%EOF\n"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("long.pdf");
+        std::fs::write(&path, pdf).unwrap();
+        let info = info(&path, "PDF").unwrap();
+        assert_eq!(info.title, "é".repeat((METADATA_BYTES - 1) / 2));
+        assert_eq!(info.authors, "A. Writer");
     }
 
     #[test]
