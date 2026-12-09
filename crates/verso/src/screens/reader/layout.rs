@@ -768,7 +768,7 @@ impl LayoutView {
                     Some(item) => match data.text(item) {
                         Some(text) => (text, style.text.gray),
                         // Items without a value yet show their name.
-                        None => (ItemText::short(item.label().into()), INK3),
+                        None => (ItemText::short(item.label()), INK3),
                     },
                 };
                 Some((text, if down { PAPER } else { gray }))

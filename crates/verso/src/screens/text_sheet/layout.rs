@@ -100,9 +100,9 @@ impl TextSheet {
         let (font_rect, size_rect, weight_rect) = if wide {
             let cols = Rect::new(m, y, cw, field_h).columns(3, col_gap3);
             let [c0, c1, c2] = [cols[0], cols[1], cols[2]];
-            captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), "FONT"));
-            captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), "SIZE"));
-            captions.push((TAB_TEXT, Rect::new(c2.x, y, c2.w, caption_h), "WEIGHT"));
+            captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), "FONT".into()));
+            captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), "SIZE".into()));
+            captions.push((TAB_TEXT, Rect::new(c2.x, y, c2.w, caption_h), "WEIGHT".into()));
             let cy = y + caption_h + caption_gap;
             y += field_h + body_gap;
             (Rect::new(c0.x, cy, c0.w, ctl_h), Rect::new(c1.x, cy, c1.w, ctl_h), Rect::new(c2.x, cy, c2.w, ctl_h))
@@ -111,8 +111,8 @@ impl TextSheet {
             y = font_rect.bottom() + body_gap;
             let cols = Rect::new(m, y, cw, field_h).columns(2, col_gap2);
             let [c0, c1] = [cols[0], cols[1]];
-            captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), "SIZE"));
-            captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), "WEIGHT"));
+            captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), "SIZE".into()));
+            captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), "WEIGHT".into()));
             let cy = y + caption_h + caption_gap;
             y += field_h + body_gap;
             (font_rect, Rect::new(c0.x, cy, c0.w, ctl_h), Rect::new(c1.x, cy, c1.w, ctl_h))
@@ -120,8 +120,8 @@ impl TextSheet {
 
         let cols = Rect::new(m, y, cw, field_h).columns(2, col_gap2);
         let [c0, c1] = [cols[0], cols[1]];
-        captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), "LINE SPACING"));
-        captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), "CONTRAST"));
+        captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), "LINE SPACING".into()));
+        captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), "CONTRAST".into()));
         let cy = y + caption_h + caption_gap;
         let line_spacing_rect = Rect::new(c0.x, cy, c0.w, ctl_h);
         let contrast_rect = Rect::new(c1.x, cy, c1.w, ctl_h);
@@ -140,14 +140,14 @@ impl TextSheet {
             let ws_w = ((cw - gap) as f32 / 2.45).round() as i32;
             let align_w = cw - gap - ws_w;
             let ax = m + ws_w + gap;
-            captions.push((TAB_FORMAT, Rect::new(m, y, ws_w, caption_h), "WORD SPACING"));
-            captions.push((TAB_FORMAT, Rect::new(ax, y, align_w, caption_h), "ALIGNMENT"));
+            captions.push((TAB_FORMAT, Rect::new(m, y, ws_w, caption_h), "WORD SPACING".into()));
+            captions.push((TAB_FORMAT, Rect::new(ax, y, align_w, caption_h), "ALIGNMENT".into()));
             let cy = y + caption_h + caption_gap;
             let ws_rect = Rect::new(m, cy, ws_w, ctl_h);
             let align_rect = Rect::new(ax, cy, align_w, ctl_h);
             y += field_h + body_gap;
             let label_w = t.mm(23.0);
-            inline_labels.push((TAB_FORMAT, Rect::new(m, y, label_w, ctl_h), "Paragraphs"));
+            inline_labels.push((TAB_FORMAT, Rect::new(m, y, label_w, ctl_h), "Paragraphs".into()));
             let para_x = m + label_w + gap;
             let para_rect = Rect::new(para_x, y, screen.right() - m - para_x, ctl_h);
             (ws_rect, align_rect, para_rect)
@@ -155,12 +155,12 @@ impl TextSheet {
             let gap = t.mm(3.0);
             let ctl_w = (cw - t.mm(26.0)).min(t.mm(62.0));
             let ws_rect = Rect::new(screen.right() - m - ctl_w, y, ctl_w, ctl_h);
-            inline_labels.push((TAB_FORMAT, Rect::new(m, y, ws_rect.x - m - gap, ctl_h), "Word spacing"));
+            inline_labels.push((TAB_FORMAT, Rect::new(m, y, ws_rect.x - m - gap, ctl_h), "Word spacing".into()));
             y += ctl_h + body_gap;
-            captions.push((TAB_FORMAT, Rect::new(m, y, cw, caption_h), "ALIGNMENT"));
+            captions.push((TAB_FORMAT, Rect::new(m, y, cw, caption_h), "ALIGNMENT".into()));
             let align_rect = Rect::new(m, y + caption_h + caption_gap, cw, ctl_h);
             y += field_h + body_gap;
-            captions.push((TAB_FORMAT, Rect::new(m, y, cw, caption_h), "PARAGRAPHS"));
+            captions.push((TAB_FORMAT, Rect::new(m, y, cw, caption_h), "PARAGRAPHS".into()));
             let para_rect = Rect::new(m, y + caption_h + caption_gap, cw, ctl_h);
             (ws_rect, align_rect, para_rect)
         };

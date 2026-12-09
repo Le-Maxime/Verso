@@ -4,6 +4,8 @@
 //! with "Inter (default)" first and no "Publisher font". A tap saves the
 //! font's name and file (Inter saves `None`) and returns `Action::UiFont`;
 //! the app then rebuilds every screen in the new font and lands back here.
+use std::borrow::Cow;
+
 use crate::document::FontFace;
 use crate::geom::Rect;
 use crate::platform::KeyAction;
@@ -67,7 +69,7 @@ impl Page for InterfacePage {
                 .opens(PageId::TopDrawer),
             Row::link("keyboard", PageId::KeyboardLayouts.title())
                 .value(PageId::KeyboardLayouts.summary(store))
-                .keywords(&["language", "typing", "russian", "danish"])
+                .keywords(["language", "typing", "russian", "danish"])
                 .opens(PageId::KeyboardLayouts),
         ])]
     }
@@ -129,7 +131,7 @@ impl Page for KeyboardLayoutsPage {
                 let enabled = on.contains(&layout);
                 Row::switch(layout_row(layout), layout.name(), enabled)
                     .enabled(!(enabled && on.len() == 1))
-                    .keywords(&["keyboard", "layout", "language"])
+                    .keywords(["keyboard", "layout", "language"])
             })
             .collect();
         rows.push(Row::text(
@@ -216,8 +218,8 @@ impl InterfaceFontScreen {
 }
 
 impl Screen for InterfaceFontScreen {
-    fn name(&self) -> &'static str {
-        PageId::InterfaceFont.title()
+    fn name(&self) -> Cow<'static, str> {
+        PageId::InterfaceFont.title().into()
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {

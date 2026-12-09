@@ -103,12 +103,12 @@ impl Page for TranslatePage {
         let selected = TranslateProvider::ALL.iter().position(|&p| p == s.translate_provider);
         let provider = Row::choice("provider", "Provider", vec!["Google", "DeepL"], selected)
             .search("Translation provider")
-            .keywords(&["deepl", "google"])
+            .keywords(["deepl", "google"])
             .note(message(deepl, key))
             .variants([message(!deepl, key)]);
         let mut rows = Vec::new();
         match (deepl, key.is_some()) {
-            (true, false) => rows.push(Row::custom("deepl_key", "DeepL API key").keywords(&["token"])),
+            (true, false) => rows.push(Row::custom("deepl_key", "DeepL API key").keywords(["token"])),
             (true, true) => {
                 rows.push(Row::button("remove_key", "Remove key", ButtonKind::Secondary).search("Remove DeepL key"));
             }
@@ -117,7 +117,7 @@ impl Page for TranslatePage {
         }
         if deepl {
             let kind = if key.is_some() { ButtonKind::Secondary } else { ButtonKind::Primary };
-            rows.push(Row::button("transfer", "Wi-Fi transfer", kind).keywords(&["paste", "key"]));
+            rows.push(Row::button("transfer", "Wi-Fi transfer", kind).keywords(["paste", "key"]));
         }
         let mut sections = vec![Section::new(vec![provider])];
         if !rows.is_empty() {

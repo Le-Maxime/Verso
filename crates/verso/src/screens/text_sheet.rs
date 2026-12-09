@@ -77,9 +77,9 @@ pub struct TextSheet {
     tabs: Segmented,
     close: IconButton,
     /// Uppercase `t.section` captions: `(tab, rect, text)`.
-    captions: Vec<(usize, Rect, &'static str)>,
+    captions: Vec<(usize, Rect, String)>,
     /// Inline row labels: `(tab, rect, text)`.
-    inline_labels: Vec<(usize, Rect, &'static str)>,
+    inline_labels: Vec<(usize, Rect, String)>,
     font_rect: Rect,
     font_press: Press,
     /// `(tab, stepper)`.

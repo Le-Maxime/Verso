@@ -57,15 +57,16 @@ pub enum Browse {
 impl Browse {
     pub const ALL: [Browse; 6] =
         [Browse::Folders, Browse::Books, Browse::Authors, Browse::Series, Browse::Genres, Browse::Status];
-    pub fn label(self) -> &'static str {
-        match self {
+    pub fn label(self) -> String {
+        let label = match self {
             Browse::Folders => "Folders",
             Browse::Books => "All books",
             Browse::Authors => "Authors",
             Browse::Series => "Series",
             Browse::Genres => "Genres",
             Browse::Status => "Status",
-        }
+        };
+        label.into()
     }
     /// `count` groups (books in All books) of this view: `3 authors`, `1 series`.
     pub fn counted(self, count: usize) -> String {

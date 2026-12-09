@@ -8,6 +8,8 @@
 //! buttons, and Progress sync only while it isn't Off; unlisted, a tile stays where it was saved. Every change saves at once. Like Library folders it's a list,
 //! not settings, so it is a screen of its own and pages where the rows
 //! don't fit.
+use std::borrow::Cow;
+
 use std::ops::Range;
 
 use crate::geom::Rect;
@@ -327,7 +329,7 @@ impl DrawerScreen {
     }
 
     #[cfg(test)]
-    fn shown_names(&self) -> Vec<&'static str> {
+    fn shown_names(&self) -> Vec<String> {
         self.tiles.shown().iter().map(|t| t.name()).collect()
     }
 }
@@ -342,8 +344,8 @@ fn place_list(list: &mut List, rows: Vec<Row>, y: Option<i32>, t: &Theme, c: Rec
 }
 
 impl Screen for DrawerScreen {
-    fn name(&self) -> &'static str {
-        PageId::TopDrawer.title()
+    fn name(&self) -> Cow<'static, str> {
+        PageId::TopDrawer.title().into()
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {
@@ -561,7 +563,7 @@ mod tests {
         let mut s = DrawerScreen::new(&t, PW, store.clone());
         draw(&mut s, &t, PW);
         assert_eq!(summary(&store), "6 tiles");
-        assert!(!s.shown_names().contains(&"Bluetooth") && !s.tiles.more().contains(&Tile::Bluetooth));
+        assert!(!s.shown_names().iter().any(|n| n == "Bluetooth") && !s.tiles.more().contains(&Tile::Bluetooth));
         assert!(!s.tiles.more().contains(&Tile::PageAnimation), "no animating display, no tile");
         assert!(!s.tiles.more().contains(&Tile::SwapPageButtons), "no page buttons, no tile");
         assert!(!s.tiles.more().contains(&Tile::Sync), "sync Off, no tile");

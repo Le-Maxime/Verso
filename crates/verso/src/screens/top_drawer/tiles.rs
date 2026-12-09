@@ -50,8 +50,8 @@ impl Tile {
     ];
 
     /// Its name in the Top Drawer editor.
-    pub fn name(self) -> &'static str {
-        match self {
+    pub fn name(self) -> String {
+        let name = match self {
             Tile::Wifi => "Wi-Fi",
             Tile::Bluetooth => "Bluetooth",
             Tile::Ssh => "SSH",
@@ -68,7 +68,8 @@ impl Tile {
             Tile::Sync => "Progress sync",
             Tile::Screenshot => "Screenshot",
             Tile::About => "About",
-        }
+        };
+        name.into()
     }
 
     /// Its picture (Orientation's turns with the screen in the drawer).

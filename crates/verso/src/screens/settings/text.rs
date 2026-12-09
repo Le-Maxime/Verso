@@ -1,6 +1,8 @@
 //! Settings → Reading → Text: global typography controls (`TextSheet` and
 //! `FontList`) with a live sample preview above the sheet. Changes save
 //! immediately on tap (or on lift after a held stepper) and apply to all books.
+use std::borrow::Cow;
+
 use std::time::Instant;
 
 use crate::document::{Alignment, FontFace, Paragraphs, Typography};
@@ -130,8 +132,8 @@ impl TextScreen {
 }
 
 impl Screen for TextScreen {
-    fn name(&self) -> &'static str {
-        PageId::Text.title()
+    fn name(&self) -> Cow<'static, str> {
+        PageId::Text.title().into()
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {

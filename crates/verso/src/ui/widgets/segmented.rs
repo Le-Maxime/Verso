@@ -57,8 +57,8 @@ impl Segmented {
         }
     }
 
-    pub fn texts(labels: &[&str], selected: usize) -> Self {
-        Self::new(labels.iter().map(|s| Segment::Text((*s).to_owned())).collect(), selected)
+    pub fn texts(labels: &[impl AsRef<str>], selected: usize) -> Self {
+        Self::new(labels.iter().map(|s| Segment::Text(s.as_ref().to_owned())).collect(), selected)
     }
 
     /// Gives longer labels wider segments instead of equal columns.

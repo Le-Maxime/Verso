@@ -8,6 +8,8 @@
 //! lifts. Live orientation changes save screens via `prepare_orientation`, drop
 //! the old stack so workers stop cleanly, and rebuild from `RelayoutState`.
 
+use std::borrow::Cow;
+
 use std::time::{Duration, Instant};
 
 use crate::geom::Rect;
@@ -506,9 +508,9 @@ impl App {
     }
 
     /// What the last frame showed on top, for the log.
-    pub fn screen_name(&self) -> &'static str {
+    pub fn screen_name(&self) -> Cow<'static, str> {
         if self.exit_prompt.is_some() {
-            "ExitPrompt"
+            "ExitPrompt".into()
         } else if let Some(prompt) = &self.usb_prompt {
             prompt.name()
         } else if let Some(notice) = self.notices.front() {
@@ -517,10 +519,11 @@ impl App {
                 Notice::WhatsNew(_) => "WhatsNewNotice",
                 Notice::Untested(_) => "UntestedNotice",
             }
+            .into()
         } else if self.drawer.is_some() {
-            "TopDrawer"
+            "TopDrawer".into()
         } else {
-            self.stack.last().map_or("", |s| s.name())
+            self.stack.last().map_or("".into(), |s| s.name())
         }
     }
 

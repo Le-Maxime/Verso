@@ -51,14 +51,15 @@ impl Sort {
     pub const ALL: [Sort; 5] = [Sort::Title, Sort::Author, Sort::Series, Sort::RecentlyRead, Sort::RecentlyAdded];
 
     /// The name in the sort menu.
-    pub fn label(self) -> &'static str {
-        match self {
+    pub fn label(self) -> String {
+        let label = match self {
             Sort::Title => "Title",
             Sort::Author => "Author",
             Sort::Series => "Series",
             Sort::RecentlyRead => "Recently read",
             Sort::RecentlyAdded => "Recently added",
-        }
+        };
+        label.into()
     }
 
     /// What Go to page names a page starting with `book` by: the text this

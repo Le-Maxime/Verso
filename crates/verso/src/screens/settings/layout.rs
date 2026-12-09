@@ -53,7 +53,7 @@ pub(super) struct Placed {
 
 #[derive(Debug, PartialEq)]
 pub(super) struct PageLayout {
-    pub(super) labels: Vec<(&'static str, Rect)>,
+    pub(super) labels: Vec<(String, Rect)>,
     /// Every row of every section, in order.
     pub(super) rows: Vec<Placed>,
 }
@@ -143,8 +143,8 @@ fn place_section(
     custom: &mut dyn FnMut(RowId, i32, &mut TextRenderer) -> i32,
     out: &mut PageLayout,
 ) -> i32 {
-    if let Some(label) = section.label {
-        out.labels.push((label, Rect::new(x, y, w, t.mm(LABEL_MM))));
+    if let Some(label) = &section.label {
+        out.labels.push((label.clone(), Rect::new(x, y, w, t.mm(LABEL_MM))));
         y += t.mm(LABEL_MM);
     }
     for (i, row) in section.rows.iter().enumerate() {
@@ -344,7 +344,7 @@ mod tests {
         ];
         let area = Rect::new(33, 118, 534, 649);
         let layout = lay(&t, &mut text, &sections, area, false);
-        assert_eq!(layout.labels, [("Section", Rect::new(33, 118, 534, t.mm(LABEL_MM)))]);
+        assert_eq!(layout.labels, [("Section".to_owned(), Rect::new(33, 118, 534, t.mm(LABEL_MM)))]);
         assert!(layout.rows[0].rect.y >= layout.labels[0].1.bottom());
         for pair in layout.rows.windows(2) {
             assert!(pair[0].rect.bottom() + t.mm(ROW_GAP_MM) <= pair[1].rect.y, "{pair:?}");

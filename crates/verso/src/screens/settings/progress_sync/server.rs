@@ -91,7 +91,7 @@ impl SyncServerPage {
             self.username_field.edit(&TextInput::Clear);
             self.username_field.edit(&TextInput::Insert(sync.username));
         }
-        self.password_field.placeholder = if sync.key.is_empty() { "Password" } else { "••••••••" };
+        self.password_field.placeholder = if sync.key.is_empty() { "Password" } else { "••••••••" }.into();
         self.username_field.place(left);
         self.password_field.place(right);
     }
@@ -171,7 +171,7 @@ impl Page for SyncServerPage {
         let preset = index(&PRESETS, &sync.preset);
         let mut preset_row = Row::choice("preset", "Server", PRESET_NAMES.to_vec(), Some(preset))
             .search("Sync server")
-            .keywords(&["bookorbit", "koreader", "kosync"]);
+            .keywords(["bookorbit", "koreader", "kosync"]);
         if sync.preset == Preset::Koreader {
             preset_row = preset_row.note(KOREADER_NOTE);
         }
@@ -182,13 +182,13 @@ impl Page for SyncServerPage {
                 Row::link("address", "Address")
                     .value(unset(&sync.address))
                     .search("Sync server address")
-                    .keywords(&["server", "url"]),
+                    .keywords(["server", "url"]),
             );
             if is_plain_http(sync.address.trim()) {
                 rows.push(Row::text("http_warning", HTTP_WARNING));
             }
         }
-        rows.push(Row::custom("login", "Username and password").keywords(&["login", "account", "user name"]));
+        rows.push(Row::custom("login", "Username and password").keywords(["login", "account", "user name"]));
         let note = match (self.asking.id, &self.tested) {
             (Some(_), _) => "Testing the connection…".to_owned(),
             (None, Some(Ok(()))) => "Connected: the address and login work.".to_owned(),
@@ -196,7 +196,7 @@ impl Page for SyncServerPage {
             (None, Some(Err(e))) => format!("{e}."),
             (None, None) => "Checks the address and login without syncing.".to_owned(),
         };
-        rows.push(Row::custom("test", "Test connection").keywords(&["check", "login"]).note(note));
+        rows.push(Row::custom("test", "Test connection").keywords(["check", "login"]).note(note));
         // Two sections, so the login and the test start the second column
         // on a screen held sideways.
         let login = rows.split_off(rows.len() - 2);

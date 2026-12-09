@@ -2,6 +2,8 @@
 //! Covers, Progress bars and the KOReader import; the Home, Covers and
 //! Progress bars pages; and the Library folders screen, the one settings page
 //! that pages, since it's a list rather than settings.
+use std::borrow::Cow;
+
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::platform::Waker;
@@ -103,26 +105,26 @@ impl Page for LibraryPage {
             Section::new(vec![
                 Row::link("folders", PageId::LibraryFolders.title())
                     .value(PageId::LibraryFolders.summary(store))
-                    .keywords(&["books", "location", "add folder"])
+                    .keywords(["books", "location", "add folder"])
                     .opens(PageId::LibraryFolders),
                 Row::link("text_files", PageId::TextFiles.title())
                     .value(PageId::TextFiles.summary(store))
-                    .keywords(&["txt", "plain text"])
+                    .keywords(["txt", "plain text"])
                     .opens(PageId::TextFiles),
                 Row::link("home", PageId::Home.title())
                     .value(PageId::Home.summary(store))
-                    .keywords(&["recent", "stats", "reading stats"])
+                    .keywords(["recent", "stats", "reading stats"])
                     .opens(PageId::Home),
             ]),
             Section::new(vec![
                 Row::link("covers", PageId::Covers.title())
                     .value(PageId::Covers.summary(store))
-                    .keywords(&["thumbnails", "badges", "stretch", "aspect ratio", "margins"])
+                    .keywords(["thumbnails", "badges", "stretch", "aspect ratio", "margins"])
                     .opens(PageId::Covers),
                 Row::link("progress_bars", PageId::ProgressBars.title())
                     .value(PageId::ProgressBars.summary(store))
                     .opens(PageId::ProgressBars),
-                Row::link("koreader", "KOReader import").keywords(&["progress", "positions"]),
+                Row::link("koreader", "KOReader import").keywords(["progress", "positions"]),
             ]),
         ]
     }
@@ -219,10 +221,10 @@ impl Page for HomePage {
         vec![Section::new(vec![
             Row::switch("home_recent_books", "Recent books", s.home_recent_books)
                 .note("Shows recently opened books, or unopened books when nothing is in progress.")
-                .keywords(&["start reading", "shelf", "covers"]),
+                .keywords(["start reading", "shelf", "covers"]),
             Row::switch("home_reading_stats", "Reading stats", s.home_reading_stats)
                 .note("Shows the Reading stats card at the bottom of Home. Reading time is still recorded.")
-                .keywords(&["statistics", "time", "streak", "card"]),
+                .keywords(["statistics", "time", "streak", "card"]),
         ])]
     }
 
@@ -266,13 +268,13 @@ impl Page for CoversPage {
             Row::choice("previews", "Folder previews", PREVIEW_NAMES.to_vec(), preview)
                 .note(preview_note(s.folder_preview))
                 .variants(FolderPreview::OFFERED.map(preview_note))
-                .keywords(&["thumbnails"]),
+                .keywords(["thumbnails"]),
             Row::switch("stretch_covers", "Stretch covers to fill", s.stretch_covers)
                 .note("Fills the cover frame without margins.")
-                .keywords(&["aspect ratio", "margins", "borders", "fit"]),
+                .keywords(["aspect ratio", "margins", "borders", "fit"]),
             Row::switch("series", "Series numbers on covers", s.series_badges)
                 .note("From each book’s series metadata.")
-                .keywords(&["badges"]),
+                .keywords(["badges"]),
         ])]
     }
 
@@ -326,10 +328,10 @@ impl Page for ProgressBarsPage {
         vec![Section::new(vec![
             Row::choice("progress_style", "Style", PROGRESS_STYLE_NAMES.to_vec(), style)
                 .search("Progress bar style")
-                .keywords(&["reading", "percent", "dots"]),
+                .keywords(["reading", "percent", "dots"]),
             Row::switch("progress_length", "Bar length follows book length", s.library_progress_by_length)
                 .note("Longer books get longer bars.")
-                .keywords(&["size", "pages"]),
+                .keywords(["size", "pages"]),
         ])]
     }
 
@@ -384,8 +386,8 @@ impl FoldersScreen {
 }
 
 impl Screen for FoldersScreen {
-    fn name(&self) -> &'static str {
-        PageId::LibraryFolders.title()
+    fn name(&self) -> Cow<'static, str> {
+        PageId::LibraryFolders.title().into()
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {

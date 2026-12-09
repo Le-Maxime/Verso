@@ -131,9 +131,8 @@ impl PageId {
         Self::About,
     ];
 
-    pub fn title(self) -> &'static str {
-        match self {
-            // A &'static str, so one arm per name rather than a format!.
+    pub fn title(self) -> String {
+        let title = match self {
             Self::About => match crate::platform::device_name() {
                 "Kobo" => "About this Kobo",
                 "Tolino" => "About this Tolino",
@@ -167,16 +166,17 @@ impl PageId {
             Self::ProgressSync => "Progress sync",
             Self::SyncServer => "Server",
             Self::ProgressSyncOptions => "Sync options",
-        }
+        };
+        title.into()
     }
 
     /// The title in the top bar of a narrow screen, where the long ones
     /// don't fit beside the battery.
-    fn short_title(self) -> &'static str {
+    fn short_title(self) -> String {
         match self {
-            Self::Lookup => "Dictionaries",
-            Self::Updates => "Updates",
-            Self::About => "About",
+            Self::Lookup => "Dictionaries".into(),
+            Self::Updates => "Updates".into(),
+            Self::About => "About".into(),
             other => other.title(),
         }
     }
@@ -233,8 +233,8 @@ impl PageId {
     }
 
     /// Words search finds the page by that its title doesn't use.
-    fn keywords(self) -> &'static [&'static str] {
-        match self {
+    fn keywords(self) -> Vec<String> {
+        let words: &[&str] = match self {
             Self::Display => &["screen"],
             Self::Library | Self::LibraryFolders => &["books", "location"],
             Self::Lookup => &["lookup", "definitions"],
@@ -304,7 +304,8 @@ impl PageId {
                 "version",
             ],
             Self::Reading | Self::Advanced => &[],
-        }
+        };
+        words.iter().map(|w| w.to_string()).collect()
     }
 
     /// Its name for `--screen settings/<name>` in the simulator.

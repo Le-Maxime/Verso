@@ -19,8 +19,8 @@ pub(super) enum PanelEvent {
 
 pub(super) struct InputPanel {
     screen: Rect,
-    heading: &'static str,
-    placeholder: &'static str,
+    heading: String,
+    placeholder: String,
     /// Opens on the symbols layer, whose first row is the digits.
     numbers: bool,
     pub(super) open: bool,
@@ -36,19 +36,20 @@ impl InputPanel {
         t: &Theme,
         screen: Rect,
         layouts: &[KeyboardLayout],
-        heading: &'static str,
-        placeholder: &'static str,
+        heading: impl Into<String>,
+        placeholder: impl Into<String>,
     ) -> Self {
+        let placeholder = placeholder.into();
         let mut keyboard = Keyboard::new(layouts);
         keyboard.set_submit("Save");
         keyboard.place(screen, t);
         let mut this = Self {
             screen,
-            heading,
+            heading: heading.into(),
+            field: TextField::new(placeholder.clone()),
             placeholder,
             numbers: false,
             open: false,
-            field: TextField::new(placeholder),
             field_rect: Rect::default(),
             keyboard,
             cancel: Button::new("Cancel", ButtonKind::Secondary),
@@ -81,7 +82,7 @@ impl InputPanel {
     /// Opens with `value` typed, holding at most `limit` characters.
     pub(super) fn open(&mut self, t: &Theme, value: &str, limit: usize) {
         self.open = true;
-        self.field = TextField::new(self.placeholder);
+        self.field = TextField::new(self.placeholder.clone());
         self.field.limit = Some(limit);
         self.field.focused = true;
         self.field.place(self.field_rect);
@@ -106,7 +107,7 @@ impl InputPanel {
         cx.fill(panel, PAPER);
         cx.hline(panel.y, panel.x, panel.right(), t.border, INK);
         cx.line(
-            self.heading,
+            &self.heading,
             t.heading,
             Rect::new(panel.x + t.margin, panel.y + t.mm(3.0), panel.w - 2 * t.margin, t.mm(9.0)),
             HAlign::Left,

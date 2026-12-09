@@ -178,7 +178,7 @@ impl Page for ProgressSyncPage {
         let sync = &s.progress_sync;
         let sync_row = Row::choice("sync", "Sync", ON_NAMES.to_vec(), Some(usize::from(sync.on)))
             .search("Progress sync")
-            .keywords(&["sync", "position", "bookorbit", "koreader", "server"]);
+            .keywords(["sync", "position", "bookorbit", "koreader", "server"]);
         if !sync.on {
             return vec![Section::new(vec![sync_row.note(OFF_NOTE)])];
         }
@@ -186,9 +186,9 @@ impl Page for ProgressSyncPage {
             Row::choice(id, label, DIRECTION_NAMES.to_vec(), Some(index(&DIRECTIONS, &value)))
         };
         let check_row =
-            direction("check", "Check the server", sync.check).keywords(&["sync", "automatic", "manual", "pull"]);
+            direction("check", "Check the server", sync.check).keywords(["sync", "automatic", "manual", "pull"]);
         let send_row =
-            direction("send", "Send my position", sync.send).keywords(&["sync", "automatic", "manual", "push"]);
+            direction("send", "Send my position", sync.send).keywords(["sync", "automatic", "manual", "push"]);
         let server =
             Row::link("server", PageId::SyncServer.title()).value(server_summary(&s)).opens(PageId::SyncServer);
         let options = Row::link("options", PageId::ProgressSyncOptions.title())
@@ -202,7 +202,7 @@ impl Page for ProgressSyncPage {
             None => "Syncing…".to_owned(),
             Some(status) => status_note(status.as_ref(), sync, unix_now()),
         };
-        let actions = Row::custom("actions", "Sync now").keywords(&["check", "send"]).note(note);
+        let actions = Row::custom("actions", "Sync now").keywords(["check", "send"]).note(note);
         vec![Section::new(vec![sync_row, check_row, send_row]), Section::new(vec![server, options, actions])]
     }
 

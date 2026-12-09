@@ -98,8 +98,8 @@ impl BarItem {
     ];
 
     /// The item's name in the slot picker.
-    pub fn label(self) -> &'static str {
-        match self {
+    pub fn label(self) -> String {
+        let label = match self {
             BarItem::ChapterTitle => "Chapter title",
             BarItem::ChapterPagesLeft => "Chapter and pages left",
             BarItem::BookTitle => "Book title",
@@ -114,7 +114,8 @@ impl BarItem {
             BarItem::Clock24 => "Clock (24 h)",
             BarItem::Clock12 => "Clock (12 h)",
             BarItem::Battery => "Battery",
-        }
+        };
+        label.into()
     }
 }
 

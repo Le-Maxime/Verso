@@ -64,21 +64,21 @@ impl Page for SleepPage {
             Section::new(vec![
                 Row::choice("show", "Show", names(&SLEEP_SHOWS), Some(choice_index(&SLEEP_SHOWS, s.sleep_show)))
                     .search("Sleep screen shows")
-                    .keywords(&["screensaver", "wallpaper", "cover", "pictures"])
+                    .keywords(["screensaver", "wallpaper", "cover", "pictures"])
                     .note(note)
                     .variants([SLEEP_COVER_NOTE.to_owned(), pictures]),
                 Row::switch("cover_fill", "Fill the screen with the cover", s.sleep_cover_fit == SleepFit::Fill)
                     .search("Sleep cover fills the screen")
-                    .keywords(&["screensaver", "crop", "zoom", "scale", "bars", "fit"]),
+                    .keywords(["screensaver", "crop", "zoom", "scale", "bars", "fit"]),
             ]),
             Section::new(vec![
                 Row::choice("order", "Order", names(&SLEEP_ORDERS), Some(choice_index(&SLEEP_ORDERS, s.sleep_order)))
                     .search("Sleep picture order")
-                    .keywords(&["screensaver", "shuffle", "random"])
+                    .keywords(["screensaver", "shuffle", "random"])
                     .enabled(!cover),
                 Row::choice("fit", "Fit", names(&SLEEP_FITS), Some(choice_index(&SLEEP_FITS, s.sleep_fit)))
                     .search("Sleep picture fit")
-                    .keywords(&["screensaver", "crop", "scale"])
+                    .keywords(["screensaver", "crop", "scale"])
                     .enabled(!cover),
                 Row::choice(
                     "background",
@@ -87,7 +87,7 @@ impl Page for SleepPage {
                     Some(choice_index(&SLEEP_BACKGROUNDS, s.sleep_background)),
                 )
                 .search("Sleep picture background")
-                .keywords(&["screensaver", "transparent", "overlay", "white", "black"])
+                .keywords(["screensaver", "transparent", "overlay", "white", "black"])
                 .note("Shows through transparent parts of pictures and Fit’s bars. Transparent shows the screen you left.")
                 .enabled(!cover),
             ]),

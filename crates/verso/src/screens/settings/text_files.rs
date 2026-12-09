@@ -83,13 +83,13 @@ impl Page for TextFilesPage {
 
     fn sections(&self) -> Vec<Section> {
         let s = self.store.settings();
-        let mut rows = vec![Row::switch("show", "Show text files", s.text_files).keywords(&["txt", "plain text"])];
+        let mut rows = vec![Row::switch("show", "Show text files", s.text_files).keywords(["txt", "plain text"])];
         if s.text_files {
             let value = match s.text_files_min_kb {
                 0 => "Any size".into(),
                 kb => format!("{kb} KB"),
             };
-            rows.push(Row::link("min_size", "Minimum size").value(value).keywords(&["txt", "kb", "small", "readme"]));
+            rows.push(Row::link("min_size", "Minimum size").value(value).keywords(["txt", "kb", "small", "readme"]));
             rows.push(Row::text("note", NOTE));
         }
         vec![Section::new(rows)]

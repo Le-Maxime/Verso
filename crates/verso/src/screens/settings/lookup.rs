@@ -24,14 +24,14 @@ impl Page for LookupPage {
 
     fn sections(&self) -> Vec<Section> {
         vec![Section::new(vec![
-            Row::link("dictionaries", "Dictionaries").sub("StarDict sets, order and folders").keywords(&[
+            Row::link("dictionaries", "Dictionaries").sub("StarDict sets, order and folders").keywords([
                 "stardict",
                 "lookup",
                 "definitions",
                 "words",
                 "languages",
             ]),
-            Row::link("get_dictionaries", "Get dictionaries").sub("Free dictionaries to download").keywords(&[
+            Row::link("get_dictionaries", "Get dictionaries").sub("Free dictionaries to download").keywords([
                 "download",
                 "install",
                 "wiktionary",

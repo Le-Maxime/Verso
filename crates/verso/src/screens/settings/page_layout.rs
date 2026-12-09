@@ -2,6 +2,8 @@
 //! progress line, chapter marks, margins and Reset) over sample page data.
 //! Changes save immediately on tap (or on lift after a held margin stepper)
 //! and apply to all books.
+use std::borrow::Cow;
+
 use std::time::Instant;
 
 use crate::document::TocEntry;
@@ -65,8 +67,8 @@ impl PageLayoutScreen {
 }
 
 impl Screen for PageLayoutScreen {
-    fn name(&self) -> &'static str {
-        PageId::PageLayout.title()
+    fn name(&self) -> Cow<'static, str> {
+        PageId::PageLayout.title().into()
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {

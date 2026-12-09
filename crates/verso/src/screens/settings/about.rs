@@ -307,21 +307,21 @@ impl Page for AboutPage {
 
     fn sections(&self) -> Vec<Section> {
         vec![
-            Section::new(vec![Row::custom("device", "Device").keywords(&["model", "firmware", "version", "uptime"])]),
+            Section::new(vec![Row::custom("device", "Device").keywords(["model", "firmware", "version", "uptime"])]),
             Section::new(vec![
-                Row::custom("resources", "Resources").keywords(&["memory", "ram", "storage", "cpu", "load"]),
+                Row::custom("resources", "Resources").keywords(["memory", "ram", "storage", "cpu", "load"]),
             ]),
             Section::new(vec![
                 // The Off note is deliberately not None: `place_row` only
                 // reserves room for a note when there is one, so without it
                 // switching to 3s would shift the Refresh button down.
                 Row::choice("interval", "Auto-refresh", INTERVALS.to_vec(), Some(usize::from(self.repeating)))
-                    .keywords(&["live", "interval", "tick"])
+                    .keywords(["live", "interval", "tick"])
                     .note(if self.repeating { NOTE_3S } else { NOTE_OFF })
                     .variants([NOTE_OFF, NOTE_3S]),
                 Row::button("refresh", "Refresh", ButtonKind::Secondary)
                     .search("Refresh system info")
-                    .keywords(&["update", "reread"]),
+                    .keywords(["update", "reread"]),
             ]),
         ]
     }

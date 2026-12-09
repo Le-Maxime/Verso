@@ -196,19 +196,19 @@ impl Page for UpdatesPage {
         if available {
             sections.push(Section::new(vec![Row::custom("update_card", "Update").search("Install update")]));
         }
-        let mut rows = vec![Row::custom("version", "Version").keywords(&["about", "build"])];
+        let mut rows = vec![Row::custom("version", "Version").keywords(["about", "build"])];
         if !available {
             let note = self.status.note(since);
             rows.push(
                 Row::button("check", "Check for updates", ButtonKind::Secondary)
-                    .keywords(&["upgrade", "new version"])
+                    .keywords(["upgrade", "new version"])
                     .note(note)
                     .enabled(!self.status.checking),
             );
         }
         if self.has_notes {
             rows.push(
-                Row::button("whats_new", "What’s new", ButtonKind::Secondary).keywords(&["release notes", "changes"]),
+                Row::button("whats_new", "What’s new", ButtonKind::Secondary).keywords(["release notes", "changes"]),
             );
         }
         sections.push(Section::new(rows));
@@ -226,7 +226,7 @@ impl Page for UpdatesPage {
         ]));
         let mut links = Vec::new();
         if let Some((_, previous)) = &self.go_back {
-            links.push(Row::link("go_back", format!("Go back to {previous}")).keywords(&[
+            links.push(Row::link("go_back", format!("Go back to {previous}")).keywords([
                 "downgrade",
                 "rollback",
                 "previous version",

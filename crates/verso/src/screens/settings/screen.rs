@@ -8,6 +8,8 @@
 //! (no overlay, nothing pending), and notes its page for the rebuild.
 //! Opened from a search result, it marks the row found with a bar in the
 //! margin until the next touch.
+use std::borrow::Cow;
+
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -170,7 +172,7 @@ fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme) -> Opti
     Some(match (&row.kind, widget) {
         (Kind::Choice { options, selected, proportional }, widget) => {
             let shows = |item: &Segment, o: &Opt| match (item, o.face) {
-                (Segment::Text(text), Face::Text) => text == o.name,
+                (Segment::Text(text), Face::Text) => *text == o.name,
                 (Segment::Swatch(tint), Face::Swatch(face)) => *tint == face,
                 _ => false,
             };
@@ -226,8 +228,8 @@ fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme) -> Opti
 }
 
 impl<P: Page> Screen for SettingsPage<P> {
-    fn name(&self) -> &'static str {
-        self.page.id().title()
+    fn name(&self) -> Cow<'static, str> {
+        self.page.id().title().into()
     }
 
     fn on_return(&mut self, cx: &mut EventCx) {
@@ -252,8 +254,8 @@ impl<P: Page> Screen for SettingsPage<P> {
         // beside the battery.
         let id = self.page.id();
         let room = self.top.rect().w - 2 * t.margin - t.target + t.mm(1.0) - t.mm(32.0);
-        let fits = cx.text.width(id.title(), t.title) <= room as f32;
-        self.top.title = if fits { id.title() } else { id.short_title() }.into();
+        let fits = cx.text.width(&id.title(), t.title) <= room as f32;
+        self.top.title = if fits { id.title() } else { id.short_title() };
         self.top.draw(cx);
         self.settings_seen = self.store.settings_saves();
         let key = LaidKey { saves: self.settings_seen, font: cx.text.ui_font_changes(), dpi: t.dpi.to_bits() };
@@ -640,7 +642,8 @@ pub(super) mod tests {
                     }
                     s.place(placed.control);
                     for (option, seg) in options.iter().zip(s.segments()) {
-                        if matches!(option.face, Face::Text) && !Segmented::label_fits(t, &mut text, option.name, seg) {
+                        if matches!(option.face, Face::Text) && !Segmented::label_fits(t, &mut text, &option.name, seg)
+                        {
                             fail(format!("{}'s option {:?} doesn't fit {}x{} px", row.id, option.name, seg.w, seg.h));
                         }
                     }

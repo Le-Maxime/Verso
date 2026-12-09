@@ -81,12 +81,13 @@ impl Style {
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
-    pub fn name(self) -> &'static str {
-        match self {
+    pub fn name(self) -> String {
+        let name = match self {
             Self::Highlight => "Highlight",
             Self::Underline => "Underline",
             Self::Strikethrough => "Strikethrough",
-        }
+        };
+        name.into()
     }
     /// The line this style draws for a painted rectangle, `thickness` pixels
     /// thick. With the `text` line under it: at the font's underline offset
@@ -134,14 +135,15 @@ impl Color {
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
-    pub fn name(self) -> &'static str {
-        match self {
+    pub fn name(self) -> String {
+        let name = match self {
             Self::Yellow => "Yellow",
             Self::Orange => "Orange",
             Self::Blue => "Blue",
             Self::Pink => "Pink",
             Self::Green => "Green",
-        }
+        };
+        name.into()
     }
     /// How a colour screen draws this colour.
     pub fn tint(self) -> crate::gfx::Tint {

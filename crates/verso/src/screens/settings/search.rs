@@ -16,6 +16,8 @@
 //! redraws only the field. Done hides the keyboard, and results that still
 //! don't fit page. A result opens its page over the pages it's under, its
 //! row marked; Back comes back here with the query kept.
+use std::borrow::Cow;
+
 use std::time::Instant;
 
 use crate::geom::Rect;
@@ -55,7 +57,7 @@ pub(super) struct Entry {
 }
 
 impl Entry {
-    fn new(page: PageId, row: Option<RowId>, name: &str, value: Option<String>, keywords: &[&str]) -> Self {
+    fn new(page: PageId, row: Option<RowId>, name: &str, value: Option<String>, keywords: &[String]) -> Self {
         Self {
             page,
             row,
@@ -115,7 +117,7 @@ pub(super) fn index(t: &Theme, screen: Rect, env: &Env) -> Vec<Entry> {
 }
 
 fn page_entry(id: PageId, store: &Store) -> Entry {
-    Entry::new(id, None, id.title(), Some(id.summary(store)), id.keywords())
+    Entry::new(id, None, &id.title(), Some(id.summary(store)), &id.keywords())
 }
 
 /// Page `id`'s rows, and the pages its links open with theirs. A page
@@ -129,7 +131,7 @@ fn add_rows(id: PageId, t: &Theme, screen: Rect, env: &Env, out: &mut Vec<Entry>
             out.push(page_entry(page, &env.store));
             add_rows(page, t, screen, env, out);
         } else if let Some(name) = row.search_name() {
-            out.push(Entry::new(id, Some(row.id), name, row.current(), row.keywords));
+            out.push(Entry::new(id, Some(row.id), name, row.current(), &row.keywords));
         }
     }
     for page in PageId::ALL.into_iter().filter(|p| p.parent() == Some(id) && !linked.contains(p)) {
@@ -329,8 +331,8 @@ impl SettingsSearch {
 }
 
 impl Screen for SettingsSearch {
-    fn name(&self) -> &'static str {
-        "Settings search"
+    fn name(&self) -> Cow<'static, str> {
+        "Settings search".into()
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {
@@ -492,7 +494,7 @@ mod tests {
         let index = index(&t, SCREEN, &env);
         let mut kinds = Vec::new();
         for id in PageId::ALL {
-            assert!(found(&index, id.title()).contains(&(id, None)), "{id:?}");
+            assert!(found(&index, &id.title()).contains(&(id, None)), "{id:?}");
             for row in id.sections(&t, SCREEN, &env).iter().flat_map(|s| &s.rows) {
                 kinds.push(std::mem::discriminant(&row.kind));
                 let Some(name) = row.search_name().filter(|_| row.opens.is_none()) else { continue };

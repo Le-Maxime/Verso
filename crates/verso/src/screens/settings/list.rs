@@ -3,6 +3,8 @@
 //! rows don't fit (a 6" screen held sideways). Updates carries the update
 //! dot while one is available. Rows reach the screen edges, their text
 //! inset by the margin. 🔍 at the right of the top bar opens search.
+use std::borrow::Cow;
+
 use crate::geom::{Point, Rect};
 use crate::gfx::Icon;
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
@@ -159,8 +161,8 @@ impl SettingsList {
 }
 
 impl Screen for SettingsList {
-    fn name(&self) -> &'static str {
-        "Settings"
+    fn name(&self) -> Cow<'static, str> {
+        "Settings".into()
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {

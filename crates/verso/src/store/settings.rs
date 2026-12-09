@@ -400,13 +400,14 @@ impl AutoRotate {
     }
 
     /// Its name in Settings and the drawer.
-    pub fn label(self) -> &'static str {
-        match self {
+    pub fn label(self) -> String {
+        let label = match self {
             AutoRotate::Off => "Off",
             AutoRotate::Portrait => "Portrait",
             AutoRotate::Landscape => "Landscape",
             AutoRotate::All => "All",
-        }
+        };
+        label.into()
     }
 
     /// Whether it follows a turn to `o`.

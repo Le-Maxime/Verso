@@ -58,19 +58,19 @@ impl Page for AdvancedPage {
             Row::choice("shaping", "Text shaping", SHAPING_NAMES.to_vec(), Some(shaping_index(s.text_shaping)))
                 .note(shaping_note(s.text_shaping))
                 .variants(TextShaping::ALL.map(shaping_note))
-                .keywords(&["ligatures", "scripts", "fonts"]),
+                .keywords(["ligatures", "scripts", "fonts"]),
             Row::switch("hanging", "Hanging punctuation", s.hanging_punctuation)
                 .note("Punctuation at line ends hangs into the margin.")
-                .keywords(&["typography", "margin"]),
+                .keywords(["typography", "margin"]),
             Row::text("next_book", "Both apply from the next book you open."),
         ])];
         sections.push(Section::new(vec![
             Row::switch("confirm_exit", "Confirm before exiting", s.confirm_exit)
                 .note("Ask before closing Verso, and whether to stop SSH if it’s running.")
-                .keywords(&["quit", "close", "ssh"]),
+                .keywords(["quit", "close", "ssh"]),
         ]));
         if s.developer {
-            sections.push(Section::new(vec![Row::link("developer", "Developer").keywords(&["debug"])]));
+            sections.push(Section::new(vec![Row::link("developer", "Developer").keywords(["debug"])]));
         }
         sections
     }

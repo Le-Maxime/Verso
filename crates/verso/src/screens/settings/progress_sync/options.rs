@@ -73,14 +73,14 @@ impl Page for SyncOptionsPage {
 
         let open_row = Row::switch("check_on_open", "Check when a book opens", sync.check_on_open)
             .enabled(check_auto)
-            .keywords(&["sync", "check", "open", "book"]);
+            .keywords(["sync", "check", "open", "book"]);
         let mut wake_row = Row::switch(
             "check_on_wake",
             &format!("Check when the {} wakes", crate::platform::device_name()),
             sync.check_on_wake,
         )
         .enabled(check_auto)
-        .keywords(&["sync", "check", "wake", "sleep"]);
+        .keywords(["sync", "check", "wake", "sleep"]);
         if !check_auto {
             wake_row = wake_row.note(CHECK_MANUAL_NOTE);
         } else if !sync.check_on_open && !sync.check_on_wake {
@@ -95,7 +95,7 @@ impl Page for SyncOptionsPage {
         )
         .enabled(send_auto)
         .note(if send_auto { SEND_EVERY_NOTE } else { SEND_MANUAL_NOTE })
-        .keywords(&["sync", "send", "interval", "reading", "minutes"]);
+        .keywords(["sync", "send", "interval", "reading", "minutes"]);
 
         let wifi_auto = s.wifi_auto && self.store.wifi().auto_available();
         let wifi_row = Row::choice(
@@ -106,7 +106,7 @@ impl Page for SyncOptionsPage {
         )
         .enabled(wifi_auto)
         .note(if wifi_auto { WIFI_AUTO_NOTE } else { WIFI_MANUAL_NOTE })
-        .keywords(&["sync", "wireless", "battery"]);
+        .keywords(["sync", "wireless", "battery"]);
 
         vec![Section::new(vec![open_row, wake_row]), Section::new(vec![send_row]), Section::new(vec![wifi_row])]
     }

@@ -52,10 +52,10 @@ impl TopDrawer {
             Tile::Orientation => {
                 let icon = if self.orientation.is_landscape() { Icon::Landscape } else { Icon::Portrait };
                 let (state, sub) = match self.auto_rotate {
-                    Some(AutoRotate::Off) => (TileState::Off, "Locked"),
-                    Some(AutoRotate::All) => (TileState::On, "Auto"),
+                    Some(AutoRotate::Off) => (TileState::Off, "Locked".to_owned()),
+                    Some(AutoRotate::All) => (TileState::On, "Auto".to_owned()),
                     Some(mode) => (TileState::On, mode.label()),
-                    None => (TileState::Off, orientation_name(self.orientation, false)),
+                    None => (TileState::Off, orientation_name(self.orientation, false).to_owned()),
                 };
                 (state, icon, "Orientation", sub.into())
             }

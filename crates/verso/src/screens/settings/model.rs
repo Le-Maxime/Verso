@@ -25,7 +25,7 @@ pub(super) type RowId = &'static str;
 /// the two columns.
 pub(super) struct Section {
     /// A section label above the rows.
-    pub(super) label: Option<&'static str>,
+    pub(super) label: Option<String>,
     pub(super) rows: Vec<Row>,
 }
 
@@ -34,8 +34,8 @@ impl Section {
         Self { label: None, rows }
     }
 
-    pub(super) fn labelled(label: &'static str, rows: Vec<Row>) -> Self {
-        Self { label: Some(label), rows }
+    pub(super) fn labelled(label: impl Into<String>, rows: Vec<Row>) -> Self {
+        Self { label: Some(label.into()), rows }
     }
 }
 
@@ -52,9 +52,9 @@ pub(super) struct Row {
     pub(super) enabled: bool,
     /// Its name in search results where the label alone says too little
     /// ("Sleep screen shows" for Show).
-    pub(super) search: Option<&'static str>,
+    pub(super) search: Option<String>,
     /// Words search finds the row by that its name doesn't use.
-    pub(super) keywords: &'static [&'static str],
+    pub(super) keywords: Vec<String>,
     /// The settings page a link opens: search lists that page in its place
     /// and indexes its rows too.
     pub(super) opens: Option<PageId>,
@@ -63,7 +63,7 @@ pub(super) struct Row {
 /// One of a choice's options: its name, which search results show, and
 /// what its segment shows.
 pub(super) struct Opt {
-    pub(super) name: &'static str,
+    pub(super) name: String,
     pub(super) face: Face,
 }
 
@@ -103,13 +103,18 @@ impl Row {
             variants: Vec::new(),
             enabled: true,
             search: None,
-            keywords: &[],
+            keywords: Vec::new(),
             opens: None,
         }
     }
 
-    pub(super) fn choice(id: RowId, label: &str, options: Vec<&'static str>, selected: Option<usize>) -> Self {
-        let options = options.into_iter().map(|name| Opt { name, face: Face::Text }).collect();
+    pub(super) fn choice(
+        id: RowId,
+        label: &str,
+        options: impl IntoIterator<Item = impl Into<String>>,
+        selected: Option<usize>,
+    ) -> Self {
+        let options = options.into_iter().map(|name| Opt { name: name.into(), face: Face::Text }).collect();
         Self::new(id, label, Kind::Choice { options, selected, proportional: false })
     }
 
@@ -150,13 +155,13 @@ impl Row {
     }
 
     /// Its name in search results, for a label that says too little alone.
-    pub(super) fn search(mut self, name: &'static str) -> Self {
-        self.search = Some(name);
+    pub(super) fn search(mut self, name: impl Into<String>) -> Self {
+        self.search = Some(name.into());
         self
     }
 
-    pub(super) fn keywords(mut self, words: &'static [&'static str]) -> Self {
-        self.keywords = words;
+    pub(super) fn keywords(mut self, words: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+        self.keywords = words.into_iter().map(|w| w.as_ref().to_owned()).collect();
         self
     }
 
@@ -169,9 +174,9 @@ impl Row {
     /// The name search finds it by; None for a row without one (a note, a
     /// picture).
     pub(super) fn search_name(&self) -> Option<&str> {
-        match (self.search, &self.kind) {
+        match (&self.search, &self.kind) {
             (_, Kind::Note) => None,
-            (Some(name), _) => Some(name),
+            (Some(name), _) => Some(name.as_str()),
             (None, _) => Some(self.label.as_str()).filter(|l| !l.is_empty()),
         }
     }
@@ -184,7 +189,7 @@ impl Row {
             return None;
         }
         match &self.kind {
-            Kind::Choice { options, selected, .. } => selected.map(|i| options[i].name.to_owned()),
+            Kind::Choice { options, selected, .. } => selected.map(|i| options[i].name.clone()),
             Kind::Switch { on } => Some(if *on { "On" } else { "Off" }.to_owned()),
             Kind::Link { value, .. } => value.clone(),
             _ => None,

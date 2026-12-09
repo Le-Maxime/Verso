@@ -58,11 +58,12 @@ impl DeepLTier {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
+    pub fn label(self) -> String {
+        let name = match self {
             DeepLTier::Free => "Free",
             DeepLTier::Pro => "Pro",
-        }
+        };
+        name.into()
     }
 }
 

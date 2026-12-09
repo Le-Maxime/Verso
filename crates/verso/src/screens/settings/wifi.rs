@@ -140,22 +140,22 @@ impl Page for WifiPage {
                 Row::switch("wifi", "Wi-Fi", wifi_on)
                     .note(self.wifi_note())
                     .enabled(self.net.wifi.is_some())
-                    .keywords(&["wireless", "network", "internet"]),
+                    .keywords(["wireless", "network", "internet"]),
                 Row::switch("wifi_auto", "Automatic Wi-Fi", self.net.wifi_auto)
                     .note(auto_note)
                     .enabled(keeper.auto_available())
-                    .keywords(&["wireless", "network"]),
+                    .keywords(["wireless", "network"]),
             ]),
             Section::new(vec![
                 Row::link("transfer", "Wi-Fi transfer")
                     .enabled(!self.switching())
-                    .keywords(&["upload", "send", "computer", "browser"]),
+                    .keywords(["upload", "send", "computer", "browser"]),
             ]),
             Section::labelled(
                 "For developers",
                 vec![
                     Row::switch("ssh", "SSH server", ssh_on)
-                        .keywords(&["terminal", "remote", "developers"])
+                        .keywords(["terminal", "remote", "developers"])
                         .note(ssh_note)
                         .enabled(self.net.ssh.running || self.net.ssh.unavailable.is_none()),
                 ],

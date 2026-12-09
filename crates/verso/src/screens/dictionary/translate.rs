@@ -166,7 +166,7 @@ pub fn provider_rows(l: &Languages) -> Vec<Row> {
             Provider::Google => Row::new("Google Translate").sub("No setup needed").value(chosen(provider)),
             Provider::DeepL => {
                 let key = l.deepl_api_key.as_deref();
-                let name = format!("DeepL {}", key.map_or("", |k| deepl_tier(k).label()));
+                let name = format!("DeepL {}", key.map_or(String::new(), |k| deepl_tier(k).label()));
                 let why = l.target.and_then(|target| deepl_fallback(key, l.source, target));
                 let sub = match why {
                     Some(Fallback::Into(language)) => {

@@ -135,7 +135,7 @@ impl Page for DarkModePage {
         let note = preset.map_or(DARK_CUSTOM_NOTE, |i| DARK_PRESETS[i].note);
         let pictures = DARK_PICTURES.iter().position(|&p| p == dark.pictures).unwrap_or(1);
         vec![
-            Section::new(vec![Row::switch("dark_mode", "Use dark mode", settings.dark_mode).keywords(&["night"])]),
+            Section::new(vec![Row::switch("dark_mode", "Use dark mode", settings.dark_mode).keywords(["night"])]),
             Section::new(vec![
                 Row::choice("preset", "Preset", DARK_PRESETS.map(|p| p.name).to_vec(), preset)
                     .search("Dark mode preset")
@@ -150,7 +150,7 @@ impl Page for DarkModePage {
                     Some(dark_flash_choice(dark.page_flash)),
                 )
                 .search("Full refresh in dark mode")
-                .keywords(&["ghosting", "flash"]),
+                .keywords(["ghosting", "flash"]),
                 Row::switch("chapter_flash", "Flash chapter starts", dark.chapter_flash)
                     .search("Flash chapter starts in dark mode"),
                 Row::choice(
@@ -160,7 +160,7 @@ impl Page for DarkModePage {
                     Some(pictures),
                 )
                 .search("Pictures and covers in dark mode")
-                .keywords(&["flash", "images"]),
+                .keywords(["flash", "images"]),
             ]),
         ]
     }

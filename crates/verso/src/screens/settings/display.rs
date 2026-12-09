@@ -84,7 +84,7 @@ impl Page for DisplayPage {
         let store = &self.env.store;
         let s = store.settings();
         let mut orientation =
-            vec![Row::custom("orientation", "Orientation").keywords(&["rotate", "landscape", "portrait"])];
+            vec![Row::custom("orientation", "Orientation").keywords(["rotate", "landscape", "portrait"])];
         if store.has_accelerometer() {
             let selected = AutoRotate::ALL.iter().position(|&m| m == s.auto_rotate);
             orientation.push(
@@ -96,7 +96,7 @@ impl Page for DisplayPage {
                 )
                 .proportional()
                 .note("Portrait and Landscape keep that shape and only turn upside down.")
-                .keywords(&["sensor", "orientation", "portrait", "landscape", "lock"]),
+                .keywords(["sensor", "orientation", "portrait", "landscape", "lock"]),
             );
         }
         let mut refresh = vec![
@@ -107,13 +107,13 @@ impl Page for DisplayPage {
                 Some(flash_choice(s.page_flash)),
             )
             .note("Clears ghosting. Chapters and pictures always flash.")
-            .keywords(&["ghosting", "flash"]),
+            .keywords(["ghosting", "flash"]),
         ];
         if store.has_page_animation() {
             refresh.push(
                 Row::switch("page_animation", "Page turn animation", s.page_animation)
                     .note("A swipe across the page as it turns.")
-                    .keywords(&["animation", "swipe", "page turn"]),
+                    .keywords(["animation", "swipe", "page turn"]),
             );
         }
         vec![

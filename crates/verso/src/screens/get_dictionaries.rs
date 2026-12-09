@@ -13,6 +13,8 @@
 //! `verso-dict-download`: the page only queues them and follows
 //! `Status::revision`. Counting the books' languages reads every book's
 //! state, so it runs on a short-lived thread.
+use std::borrow::Cow;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -443,8 +445,8 @@ impl GetDictionaries {
 }
 
 impl Screen for GetDictionaries {
-    fn name(&self) -> &'static str {
-        "Get dictionaries"
+    fn name(&self) -> Cow<'static, str> {
+        "Get dictionaries".into()
     }
 
     fn draw(&mut self, cx: &mut DrawCx) {

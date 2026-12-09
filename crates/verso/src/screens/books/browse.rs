@@ -121,7 +121,7 @@ impl Books {
         let status =
             Groups::status(&members, |i| ReadingStatus::of(states.get(&self.index.books[i].id).unwrap_or(&default)));
         log::debug!("status groups built in {:?}", started.elapsed());
-        self.previews.forget_groups(Browse::Status.label());
+        self.previews.forget_groups(&Browse::Status.label());
         let groups = Arc::new(Groups { status, ..Groups::default() });
         self.status_groups = Some(groups.clone());
         Some(groups)
@@ -367,14 +367,14 @@ impl Books {
             INK
         };
         let text = Rect::new(outline.x + pad, outline.y, text_w, h);
-        cx.line(label, style.gray(fg), text, HAlign::Left);
+        cx.line(&label, style.gray(fg), text, HAlign::Left);
         let icon = Rect::new(outline.right() - pad - chevron, outline.y, chevron, h);
         cx.icon(Icon::ChevronDown, icon, chevron, fg);
     }
     /// The button's outline at the right of its slot, and its label's width.
     fn browse_outline(&self, text: &mut crate::gfx::TextRenderer, t: &Theme) -> (Rect, i32) {
         let style = t.small.weight(Weight::SemiBold);
-        let text_w = text.width(self.navigation.browse.label(), style).ceil() as i32 + 1;
+        let text_w = text.width(&self.navigation.browse.label(), style).ceil() as i32 + 1;
         let w = (text_w + t.mm(1.0) + t.icon_small + 2 * t.mm(BROWSE_PAD_MM)).min(self.browse_rect.w);
         let (r, h) = (self.browse_rect, t.mm(BROWSE_H_MM));
         (Rect::new(r.right() - w, r.center().y - h / 2, w, h), text_w)

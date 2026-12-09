@@ -2,6 +2,7 @@
 //! It types in the layouts enabled in Settings → Display → Interface → Keyboard layouts
 //! (`Settings::keyboard_layouts`); the Globe key cycles them and is left
 //! out, its slot going to Space, when only one is enabled.
+use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -113,9 +114,9 @@ enum KeyStyle {
     Primary,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum KeyFace {
-    Text(&'static str),
+    Text(Cow<'static, str>),
     /// A character key's character (`Key::char`); a letter shows its
     /// capital while Shift is on.
     Char,
@@ -212,13 +213,13 @@ impl Key {
             }
         };
         let mut buf = [0; 4];
-        let label = match self.face {
+        let label = match &self.face {
             KeyFace::Icon(icon) => {
                 let size = t.pt(10.5) as i32;
-                cx.icon(icon, r, size, fg);
+                cx.icon(*icon, r, size, fg);
                 return;
             }
-            KeyFace::Text(label) => label,
+            KeyFace::Text(label) => label.as_ref(),
             KeyFace::Char => self.char(shift).unwrap_or_default().encode_utf8(&mut buf),
         };
         let text = match style {
@@ -255,7 +256,7 @@ pub struct Keyboard {
     keys: Vec<Key>,
     outside: bool,
     /// The submit key's label; empty means "Search".
-    submit: &'static str,
+    submit: String,
 }
 
 impl Keyboard {
@@ -288,8 +289,8 @@ impl Keyboard {
     }
 
     /// Names the submit key (for example "Save"); call before `place`.
-    pub fn set_submit(&mut self, label: &'static str) {
-        self.submit = label;
+    pub fn set_submit(&mut self, label: impl Into<String>) {
+        self.submit = label.into();
     }
 
     pub fn place(&mut self, screen: Rect, t: &Theme) {
@@ -319,7 +320,7 @@ impl Keyboard {
                 w_span,
                 key_h,
                 gap,
-                KeyFace::Text("⌫"),
+                KeyFace::Text("⌫".into()),
                 KeyStyle::Function,
                 KeyAction::Backspace,
             );
@@ -340,7 +341,7 @@ impl Keyboard {
                 w_span,
                 key_h,
                 gap,
-                KeyFace::Text("⇧"),
+                KeyFace::Text("⇧".into()),
                 KeyStyle::Function,
                 KeyAction::Shift,
             );
@@ -354,7 +355,7 @@ impl Keyboard {
                 w_span,
                 key_h,
                 gap,
-                KeyFace::Text("⌫"),
+                KeyFace::Text("⌫".into()),
                 KeyStyle::Function,
                 KeyAction::Backspace,
             );
@@ -366,16 +367,16 @@ impl Keyboard {
         // Without Globe, Space takes its slot (5).
         let sym_label = if self.symbols { "ABC" } else { "123" };
         let lang_label = self.layout().name();
-        let submit_label = if self.submit.is_empty() { "Search" } else { self.submit };
-        let mut bottom = vec![(0, 3, KeyFace::Text(sym_label), KeyStyle::Function, KeyAction::Symbols)];
+        let submit_label = if self.submit.is_empty() { "Search".into() } else { Cow::Owned(self.submit.clone()) };
+        let mut bottom = vec![(0, 3, KeyFace::Text(sym_label.into()), KeyStyle::Function, KeyAction::Symbols)];
         if self.has_globe() {
             bottom.push((3, 5, KeyFace::Icon(Icon::Globe), KeyStyle::Function, KeyAction::Language));
         }
         let space_start = if self.has_globe() { 5 } else { 3 };
         bottom.extend([
-            (space_start, 13, KeyFace::Text(lang_label), KeyStyle::Space, KeyAction::Char(' ')),
-            (13, 15, KeyFace::Text("←"), KeyStyle::Function, KeyAction::Input(TextInput::Left)),
-            (15, 17, KeyFace::Text("→"), KeyStyle::Function, KeyAction::Input(TextInput::Right)),
+            (space_start, 13, KeyFace::Text(lang_label.into()), KeyStyle::Space, KeyAction::Char(' ')),
+            (13, 15, KeyFace::Text("←".into()), KeyStyle::Function, KeyAction::Input(TextInput::Left)),
+            (15, 17, KeyFace::Text("→".into()), KeyStyle::Function, KeyAction::Input(TextInput::Right)),
             (17, 20, KeyFace::Text(submit_label), KeyStyle::Primary, KeyAction::Input(TextInput::Submit)),
         ]);
         for (u0, u1, face, style, action) in bottom {
@@ -571,8 +572,8 @@ mod tests {
 
     /// The label a key shows now.
     fn shown(k: &Keyboard, key: &Key) -> Option<String> {
-        match key.face {
-            KeyFace::Text(s) => Some(s.into()),
+        match &key.face {
+            KeyFace::Text(s) => Some(s.to_string()),
             KeyFace::Char => key.char(k.shift).map(String::from),
             KeyFace::Icon(_) => None,
         }
@@ -757,7 +758,10 @@ mod tests {
                 for (i, key) in k.keys.iter().enumerate() {
                     assert_eq!(key.rect.h, t.target, "{w}x{h}: 9 mm key height");
                     assert!(key.rect.w >= t.mm(6.5), "{w}x{h} {language:?}: width {} < 6.5 mm", key.rect.w);
-                    assert!(!matches!(key.face, KeyFace::Text("Clear" | "Hide")), "Clear and Hide are removed");
+                    assert!(
+                        !matches!(&key.face, KeyFace::Text(s) if s == "Clear" || s == "Hide"),
+                        "Clear and Hide are removed"
+                    );
                     for other in &k.keys[i + 1..] {
                         assert!(key.rect.intersect(&other.rect).is_none());
                         assert!(key.hit.intersect(&other.hit).is_none());
