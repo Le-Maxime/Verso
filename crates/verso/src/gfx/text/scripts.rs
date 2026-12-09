@@ -3,6 +3,7 @@
 //! The UI bundles only Inter, Literata and Noto IPA. Other scripts fall back
 //! to the Kindle's built-in fonts in `/usr/java/lib/fonts` and, for scripts the
 //! Kindle lacks, to the optional `fonts-scripts` pack in `verso/fonts/scripts`.
+//! Symbols the bundled fonts lack (✦, ➢) fall back to Amazon's Code2000.
 //! Each script's files are loaded (memory-mapped by `fontdb`) the first time
 //! that script is shaped, so Latin-only UI pays nothing for the large CJK fonts.
 
@@ -45,8 +46,20 @@ fn file_groups(script: Script) -> &'static [&'static [&'static str]] {
         Script::Sinhala => &[&["NotoSerifSinhala-Regular.ttf", "NotoSerifSinhala-Bold.ttf"]],
         Script::Gurmukhi => &[&["NotoSerifGurmukhi-Regular.ttf", "NotoSerifGurmukhi-Bold.ttf"]],
         Script::Oriya => &[&["NotoSerifOriya-Regular.ttf", "NotoSerifOriya-Bold.ttf"]],
+        // Symbols (see `is_symbol`): Amazon's Code2000, else the simulator's stand-in.
+        Script::Common => &[&["code2000.ttf"], &["NotoSansSymbols2-Regular.ttf"]],
         _ => &[],
     }
+}
+
+/// Families for characters of no script (symbols, punctuation): Inter, then
+/// the symbol fonts `ensure_for_text` loads when a symbol is shaped.
+pub const COMMON_FALLBACK: &[&str] = &["Inter", "Code2000", "Noto Sans Symbols 2"];
+
+/// Arrows, technical and geometric shapes, dingbats and other symbol blocks,
+/// and supplemental punctuation: what Inter and Literata mostly lack.
+fn is_symbol(ch: char) -> bool {
+    matches!(ch, '\u{2190}'..='\u{2BFF}' | '\u{2E00}'..='\u{2E7F}')
 }
 
 /// Family names `cosmic-text`'s `Fallback::script_fallback` tries for `script`.
@@ -93,6 +106,7 @@ pub fn fallback_families(script: Script, locale: &str) -> &'static [&'static str
         Script::Sinhala => &["Noto Serif Sinhala"],
         Script::Gurmukhi => &["Noto Serif Gurmukhi"],
         Script::Oriya => &["Noto Serif Oriya"],
+        Script::Common => &COMMON_FALLBACK[1..],
         _ => &[],
     }
 }
@@ -201,8 +215,8 @@ pub fn default_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// Loads any script fallback fonts needed for `text` that haven't been
-/// attempted yet. Pure ASCII returns immediately.
+/// Loads any script or symbol fallback fonts needed for `text` that haven't
+/// been attempted yet. Pure ASCII returns immediately.
 pub fn ensure_for_text(
     text: &str,
     dirs: &[PathBuf],
@@ -217,10 +231,11 @@ pub fn ensure_for_text(
         if ch.is_ascii() {
             continue;
         }
-        let script = ch.script();
-        if matches!(script, Script::Latin | Script::Common | Script::Inherited | Script::Cyrillic | Script::Greek) {
-            continue;
-        }
+        let script = match ch.script() {
+            Script::Common if is_symbol(ch) => Script::Common,
+            Script::Latin | Script::Common | Script::Inherited | Script::Cyrillic | Script::Greek => continue,
+            script => script,
+        };
         if !attempted.insert(script) {
             continue;
         }
@@ -277,6 +292,7 @@ pub fn supported_scripts() -> &'static [(Script, &'static str)] {
         (Script::Sinhala, "සිංහල"),
         (Script::Gurmukhi, "ਪੰਜਾਬੀ"),
         (Script::Oriya, "ଓଡ଼ିଆ"),
+        (Script::Common, "✦✧"),
     ]
 }
 

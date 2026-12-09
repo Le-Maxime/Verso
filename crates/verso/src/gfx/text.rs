@@ -49,7 +49,7 @@ struct InterFirst;
 
 impl Fallback for InterFirst {
     fn common_fallback(&self) -> &[&'static str] {
-        &["Inter"]
+        scripts::COMMON_FALLBACK
     }
 
     fn forbidden_fallback(&self) -> &[&'static str] {
