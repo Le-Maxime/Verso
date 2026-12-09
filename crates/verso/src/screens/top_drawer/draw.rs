@@ -196,11 +196,11 @@ impl TopDrawer {
         r.back.draw(cx);
         cx.line("Rotation", t.button, r.title, HAlign::Left);
         let style = t.small.gray(INK2);
-        let h = cx.text.measure(rotation_picker::HINT, style, Some(r.hint.w as f32)).1.ceil() as i32;
-        cx.paragraph(rotation_picker::HINT, style, Rect { h, ..r.hint }, HAlign::Left);
+        let h = cx.text.measure(&rotation_picker::hint(), style, Some(r.hint.w as f32)).1.ceil() as i32;
+        cx.paragraph(&rotation_picker::hint(), style, Rect { h, ..r.hint }, HAlign::Left);
         r.picker.draw(cx);
         if let Some((modes, label)) = &r.auto {
-            cx.line(rotation_picker::AUTO, t.body, *label, HAlign::Left);
+            cx.line(&rotation_picker::auto(), t.body, *label, HAlign::Left);
             modes.draw(cx);
         }
     }

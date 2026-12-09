@@ -5,12 +5,12 @@ use std::borrow::Cow;
 
 use std::time::Instant;
 
-use crate::document::{Alignment, FontFace, Paragraphs, Typography};
+use crate::document::{Alignment, FontFace, PUBLISHER_FONT, Paragraphs, Typography};
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, TextRenderer, TextStyle, Weight};
 use crate::platform::KeyAction;
 use crate::screens::downloads::DownloadsScreen;
-use crate::screens::text_sheet::{FirstFont, FontEvent, FontList, MoreFonts, TextEvent, TextSheet};
+use crate::screens::text_sheet::{FirstFont, FontEvent, FontList, MoreFonts, TextEvent, TextSheet, font_label};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::Settings;
 use crate::ui::gesture::Gesture;
@@ -27,7 +27,7 @@ const SAMPLE: [&str; 2] = [
 
 /// Current font and size, for Reading's link row and Settings search.
 pub(super) fn summary(s: &Settings) -> String {
-    format!("{} · {} pt", crate::gfx::isolate_bidi(&s.typography.font), s.typography.size_pt.round() as i32)
+    format!("{} · {} pt", crate::gfx::isolate_bidi(font_label(&s.typography.font)), s.typography.size_pt.round() as i32)
 }
 
 pub(super) struct TextScreen {
@@ -97,12 +97,12 @@ impl TextScreen {
         (note, sample)
     }
 
-    /// Typeface for the sample preview. `"Publisher font"` (or an unknown name)
+    /// Typeface for the sample preview. `PUBLISHER_FONT` (or an unknown name)
     /// falls back to Literata (`Family::Serif`) rather than registering an
     /// unknown name that cosmic-text would substitute with Inter.
     fn preview_family(&self, text: &mut TextRenderer) -> Family {
         let name = self.typography.font.as_str();
-        if name.is_empty() || name == "Publisher font" {
+        if name.is_empty() || name == PUBLISHER_FONT {
             return Family::Serif;
         }
         match self.fonts.iter().find(|f| f.name == name) {

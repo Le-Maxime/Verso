@@ -173,7 +173,7 @@ impl TextSheet {
             cx.line(label, theme.body, *r, HAlign::Left);
         }
         if tab == TAB_TEXT {
-            self.draw_font(cx, &t.font);
+            self.draw_font(cx, font_label(&t.font));
         }
         for (_, n) in self.numbers.iter().filter(|(p, _)| *p == tab) {
             n.stepper.draw(cx);

@@ -5,16 +5,21 @@
 
 use crate::geom::{Point, Rect};
 use crate::gfx::Icon;
+use crate::i18n::t;
 use crate::platform::{Edge, Orientation, RefreshMode};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 
 /// The note beside the picker.
-pub const HINT: &str = "Tap the side that should be the top.";
+pub fn hint() -> String {
+    t!("ui-rotation-hint")
+}
 /// The auto-rotate choice on devices with a motion sensor; an arrow tapped
 /// while it's on turns it off.
-pub const AUTO: &str = "Auto-rotate";
+pub fn auto() -> String {
+    t!("ui-rotation-auto")
+}
 
 pub struct RotationPicker {
     pub orientation: Orientation,

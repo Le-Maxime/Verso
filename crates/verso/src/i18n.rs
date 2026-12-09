@@ -1,7 +1,10 @@
 //! Interface text in the reader's language: `t!`, over Fluent files.
 //!
 //! - `translations/<code>.ftl` at the repository root are built in (`build.rs`);
-//!   `en.ftl` is the source and the fallback. A file of the same name in
+//!   `en.ftl` is the source and the fallback, with the shared words
+//!   (`common-*`) and the toolkit's text (`ui-*`). English's other messages
+//!   are in `translations/en-parts/<area>.ftl`, one file per area of the
+//!   screens, loaded with `en.ftl` as one language. A file of the same name in
 //!   `DevicePaths::translations` replaces a built-in language or adds one. A
 //!   UTF-8 BOM is stripped; `._*` files and names that aren't a language code
 //!   are ignored; right-to-left codes are refused (the interface doesn't
@@ -25,8 +28,6 @@
 //!   longer, offered only in developer mode.
 //! - Tests format in another language with `with_language`, a thread-local
 //!   override; the global stays English, since tests run in parallel.
-// Nothing shows translated text yet; the screens move to `t!` next.
-#![allow(dead_code, unused_imports, unused_macros)]
 
 pub use fluent_bundle::FluentArgs;
 use fluent_bundle::concurrent::FluentBundle;
@@ -42,6 +43,8 @@ type Bundle = FluentBundle<FluentResource>;
 
 /// The built-in files as `(code, text)`, English among them.
 static BUILT_IN: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/translations.rs"));
+/// English's other files, `en-parts/<area>.ftl`, as `(area, text)`.
+static EN_PARTS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/en_parts.rs"));
 
 pub const ENGLISH: &str = "en";
 /// The pseudo-language, for finding text that isn't translated and labels
@@ -50,6 +53,7 @@ pub const PSEUDO: &str = "en-XA";
 /// The largest override file read, in bytes.
 pub const MAX_FILE: u64 = 1 << 20;
 /// The most override files listed.
+#[allow(dead_code, reason = "the Language page lists the languages")]
 pub const MAX_FILES: usize = 50;
 
 /// The text of a message: `t!("key")` or `t!("key", count = n, name = s)`.
@@ -68,6 +72,7 @@ macro_rules! t {
 pub(crate) use t;
 
 /// A count shown with digit groups (`11,020`), still a number to selectors.
+#[allow(dead_code, reason = "the screens' grouped counts move to `t!` with their text")]
 #[derive(Clone, Copy, Debug)]
 pub struct Grouped(pub u64);
 
@@ -157,11 +162,13 @@ pub fn set_language(code: Option<&str>, developer: bool) {
 
 /// The languages the interface can show, English first, then the built-in
 /// and override ones by code; the pseudo-language only in developer mode.
+#[allow(dead_code, reason = "the Language page lists the languages")]
 pub fn languages(developer: bool) -> Vec<Language> {
     list(developer, Some(&crate::platform::storage::paths().translations), BUILT_IN)
 }
 
 /// A language the interface can show.
+#[allow(dead_code, reason = "the Language page lists the languages")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Language {
     pub code: String,
@@ -188,9 +195,10 @@ fn current() -> Arc<Bundles> {
         .unwrap_or_else(|| GLOBAL.read().unwrap_or_else(PoisonError::into_inner).clone())
 }
 
-/// The English sources: `en.ftl`.
+/// The English sources: `en.ftl` and its parts.
 fn english_sources() -> Vec<String> {
-    BUILT_IN.iter().filter(|(code, _)| *code == ENGLISH).map(|(_, text)| text.to_string()).collect()
+    let en = BUILT_IN.iter().filter(|(code, _)| *code == ENGLISH);
+    en.chain(EN_PARTS).map(|(_, text)| text.to_string()).collect()
 }
 
 /// The chosen language's bundle, if not English, and English's.
@@ -353,6 +361,7 @@ fn read_override(path: &Path) -> Option<String> {
 }
 
 /// `languages` from `dir` and `built_in`.
+#[allow(dead_code, reason = "the Language page lists the languages")]
 fn list(developer: bool, dir: Option<&Path>, built_in: &[(&str, &str)]) -> Vec<Language> {
     let mut codes: Vec<String> = built_in.iter().map(|(code, _)| code.to_string()).collect();
     if let Some(entries) = dir.and_then(|dir| std::fs::read_dir(dir).ok()) {
@@ -411,9 +420,17 @@ fn pseudo_text(text: &str) -> Cow<'_, str> {
 /// Runs `f` with this thread's `t!` in `code`, from `ftl` (the locale, and
 /// so the plural rules, from the code), with English beneath it.
 #[cfg(test)]
+#[allow(dead_code, reason = "for the screens' tests in other languages")]
 pub fn with_language<T>(code: &str, ftl: &str, f: impl FnOnce() -> T) -> T {
     let id = code.parse().expect("a language code");
     with_bundles(Bundles { chosen: Some(bundle(code, id, &[ftl.to_owned()])), english: ENGLISH_BUNDLE.clone() }, f)
+}
+
+/// Runs `f` with this thread's `t!` in the pseudo-language, every English
+/// message changed.
+#[cfg(test)]
+pub fn with_pseudo<T>(f: impl FnOnce() -> T) -> T {
+    with_bundles(Bundles::load(Some(PSEUDO), true, None, BUILT_IN), f)
 }
 
 #[cfg(test)]

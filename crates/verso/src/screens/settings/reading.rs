@@ -49,7 +49,11 @@ pub(super) fn pages_summary(s: &Settings) -> String {
 
 pub(super) fn summary(s: &Settings) -> String {
     join(&[
-        Some(format!("{} {} pt", s.typography.font, s.typography.size_pt.round() as i32)),
+        Some(format!(
+            "{} {} pt",
+            crate::screens::text_sheet::font_label(&s.typography.font),
+            s.typography.size_pt.round() as i32
+        )),
         Some(format!("{} tap zones", ZONE_NAMES[zones_index(s.tap_zones)])),
         s.bookmark_corner.then(|| "bookmark corner".into()),
         s.koreader_progress.then(|| "KOReader check".into()),

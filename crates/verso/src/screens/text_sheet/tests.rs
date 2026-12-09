@@ -300,6 +300,19 @@ fn all_eleven_controls_edit_typography_and_hold_repeats() {
 }
 
 #[test]
+fn the_publisher_font_row_saves_its_english_value_in_any_language() {
+    crate::i18n::with_pseudo(|| {
+        let t = Theme::for_dpi(300);
+        let fonts = [FontFace { name: "Literata".into(), file: None }];
+        let mut list =
+            FontList::new(&t, Rect::new(0, 0, 1272, 1696), &fonts, FirstFont::Publisher, "Literata", "", None);
+        let p = list.list.row_rect(0).center();
+        list.on_gesture(&Gesture::Down(p));
+        assert!(matches!(list.on_gesture(&Gesture::Tap(p)), Some(FontEvent::Chosen(name)) if name == "Publisher font"));
+    });
+}
+
+#[test]
 fn more_fonts_ends_the_last_page() {
     let t = Theme::for_dpi(300);
     let fonts: Vec<_> = (0..12).map(|i| FontFace { name: format!("Font {i:02}"), file: None }).collect();

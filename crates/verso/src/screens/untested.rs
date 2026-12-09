@@ -29,10 +29,10 @@ pub fn mark_seen(store: &Store, key: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn message(model: &DeviceModel) -> String {
+/// The notice's text for the model named `model`.
+pub fn message(model: &str) -> String {
     format!(
-        "Verso hasn’t been tested on {} yet. If something looks wrong, Settings → Help → Create problem report.",
-        model.name
+        "Verso hasn’t been tested on {model} yet. If something looks wrong, Settings → Help → Create problem report."
     )
 }
 
@@ -53,7 +53,7 @@ impl UntestedSheet {
         let mut ok = Button::new("OK", ButtonKind::Primary);
         ok.place(Rect::new(c.x, c.bottom() - t.margin - t.button_h, c.w, t.button_h), t);
         let text = Rect { h: ok.rect().y - c.y - t.mm(3.0), ..c };
-        Self { store, key: model.key.clone(), sheet, message: message(model), text, ok }
+        Self { store, key: model.key.clone(), sheet, message: message(&model.name), text, ok }
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
@@ -117,7 +117,7 @@ mod tests {
     #[test]
     fn message_names_the_model_and_the_report() {
         assert_eq!(
-            message(&model(true)),
+            message(&model(true).name),
             "Verso hasn’t been tested on Kindle Basic 4 (2022) yet. If something looks wrong, Settings → Help → Create problem report."
         );
     }

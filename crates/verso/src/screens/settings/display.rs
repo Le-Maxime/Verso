@@ -68,7 +68,7 @@ impl DisplayPage {
     fn orientation_layout(t: &Theme, text: &mut TextRenderer, rect: Rect) -> (Rect, Rect) {
         let (w, h) = RotationPicker::size(t);
         let text_w = rect.w - w - t.mm(3.0);
-        let hint_h = text.measure(rotation_picker::HINT, t.small.gray(INK2), Some(text_w as f32)).1.ceil() as i32;
+        let hint_h = text.measure(&rotation_picker::hint(), t.small.gray(INK2), Some(text_w as f32)).1.ceil() as i32;
         let note = Rect::new(rect.x, rect.y + t.mm(LABEL_MM + NOTE_GAP_MM), text_w, hint_h);
         let picker = Rect::new(rect.right() - w, rect.y, w, h);
         (picker, note)
@@ -90,7 +90,7 @@ impl Page for DisplayPage {
             orientation.push(
                 Row::choice(
                     "auto_rotate",
-                    rotation_picker::AUTO,
+                    &rotation_picker::auto(),
                     AutoRotate::ALL.map(AutoRotate::label).to_vec(),
                     selected,
                 )
@@ -166,7 +166,7 @@ impl Page for DisplayPage {
         let t = cx.theme;
         let (picker, note) = Self::orientation_layout(t, cx.text, rect);
         cx.section_label("Orientation", Rect::new(rect.x, rect.y, note.w, t.mm(LABEL_MM)));
-        cx.paragraph(rotation_picker::HINT, t.small.gray(INK2), note, HAlign::Left);
+        cx.paragraph(&rotation_picker::hint(), t.small.gray(INK2), note, HAlign::Left);
         self.rotation.orientation = self.env.store.orientation();
         self.rotation.place(Point::new(picker.x, picker.y), t);
         self.rotation.draw(cx);

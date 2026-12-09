@@ -108,7 +108,7 @@ impl FontList {
         fonts.retain(|f| !(first == FirstFont::Inter && f.name.eq_ignore_ascii_case(INTER)));
         match first {
             FirstFont::None => {}
-            FirstFont::Publisher => fonts.insert(0, FontFace { name: "Publisher font".into(), file: None }),
+            FirstFont::Publisher => fonts.insert(0, FontFace { name: PUBLISHER_FONT.into(), file: None }),
             FirstFont::Inter => fonts.insert(0, FontFace { name: INTER.into(), file: None }),
         }
         let mut pager = Pager::new(1);
@@ -170,7 +170,7 @@ impl FontList {
             // Each row in its own font: the Inter row in Inter itself, not
             // in the interface font that replaces it.
             let family = cx.text.book_family(&f.name, f.file.as_deref());
-            let label = if i == 0 && self.first == FirstFont::Inter { "Inter (default)" } else { f.name.as_str() };
+            let label = if i == 0 && self.first == FirstFont::Inter { "Inter (default)" } else { font_label(&f.name) };
             if self.selected == Some(i) {
                 let row_rect = Rect::new(self.area.x, self.area.y + slot as i32 * t.row, self.area.w, t.row);
                 // Clear the previous row's bottom hairline and this row's hairline so the pill floats cleanly.

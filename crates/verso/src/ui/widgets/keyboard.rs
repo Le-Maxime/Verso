@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
+use crate::i18n::t;
 use crate::platform::{RefreshMode, TextInput};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK3, LINE, PAPER, Theme};
@@ -34,7 +35,8 @@ impl KeyboardLayout {
     pub const ALL: [KeyboardLayout; 9] =
         [Self::En, Self::De, Self::Da, Self::No, Self::Sv, Self::Ru, Self::Uk, Self::Ar, Self::He];
 
-    /// Its name on the Space key and in Settings.
+    /// Its name on the Space key and in Settings, in its own language:
+    /// never translated.
     pub fn name(self) -> &'static str {
         match self {
             Self::En => "English",
@@ -365,10 +367,10 @@ impl Keyboard {
         // Shared bottom row, always 10 units (20 half-units) wide:
         // 123/ABC (1.5) · Globe (1) · Space (4) · ← (1) · → (1) · Search/Save (1.5)
         // Without Globe, Space takes its slot (5).
-        let sym_label = if self.symbols { "ABC" } else { "123" };
+        let sym_label: Cow<'static, str> = if self.symbols { t!("ui-keyboard-letters").into() } else { "123".into() };
         let lang_label = self.layout().name();
-        let submit_label = if self.submit.is_empty() { "Search".into() } else { Cow::Owned(self.submit.clone()) };
-        let mut bottom = vec![(0, 3, KeyFace::Text(sym_label.into()), KeyStyle::Function, KeyAction::Symbols)];
+        let submit_label = if self.submit.is_empty() { t!("common-search") } else { self.submit.clone() };
+        let mut bottom = vec![(0, 3, KeyFace::Text(sym_label), KeyStyle::Function, KeyAction::Symbols)];
         if self.has_globe() {
             bottom.push((3, 5, KeyFace::Icon(Icon::Globe), KeyStyle::Function, KeyAction::Language));
         }
@@ -377,7 +379,7 @@ impl Keyboard {
             (space_start, 13, KeyFace::Text(lang_label.into()), KeyStyle::Space, KeyAction::Char(' ')),
             (13, 15, KeyFace::Text("←".into()), KeyStyle::Function, KeyAction::Input(TextInput::Left)),
             (15, 17, KeyFace::Text("→".into()), KeyStyle::Function, KeyAction::Input(TextInput::Right)),
-            (17, 20, KeyFace::Text(submit_label), KeyStyle::Primary, KeyAction::Input(TextInput::Submit)),
+            (17, 20, KeyFace::Text(submit_label.into()), KeyStyle::Primary, KeyAction::Input(TextInput::Submit)),
         ]);
         for (u0, u1, face, style, action) in bottom {
             self.add_key(u0, u1, 20, y, x0, w_span, key_h, gap, face, style, action);

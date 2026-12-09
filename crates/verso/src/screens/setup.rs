@@ -50,16 +50,16 @@ pub fn due(settings: &Settings) -> bool {
     !settings.setup_done
 }
 
-/// The untested-model line for Welcome, which replaces the notice: the
-/// model counts as seen once setup shows it.
-pub fn untested_note(store: &Store, model: &DeviceModel) -> Option<String> {
+/// The model for Welcome's untested-model line, which replaces the notice:
+/// the model counts as seen once setup shows it.
+pub fn untested_model(store: &Store, model: &DeviceModel) -> Option<String> {
     if !untested::due(&store.settings(), model) {
         return None;
     }
     if let Err(e) = untested::mark_seen(store, &model.key) {
         log::warn!("couldn't remember the untested-model notice: {e:#}");
     }
-    Some(untested::message(model))
+    Some(model.name.clone())
 }
 
 /// The pages' content area: under the top bar, above Back and Next.
@@ -73,8 +73,9 @@ pub(crate) fn body_rect(t: &Theme, screen: Rect) -> Rect {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SetupResume {
     pub page: usize,
-    /// The untested-model line on Welcome.
-    pub note: Option<String>,
+    /// The untested model's name, for the line on Welcome. The name, not
+    /// the line, so a rebuild after a language change shows it anew.
+    pub untested: Option<String>,
     /// The From KOReader page is shown.
     pub koreader: bool,
 }
@@ -118,7 +119,8 @@ pub struct SetupScreen {
     screen: Rect,
     pages: Vec<Page>,
     page: usize,
-    note: Option<String>,
+    /// The untested model's name, for the line on Welcome.
+    untested: Option<String>,
     top: TopBar,
     skip: Button,
     back: Button,
@@ -162,9 +164,9 @@ pub struct SetupScreen {
 }
 
 impl SetupScreen {
-    pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker, note: Option<String>) -> Self {
+    pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker, untested: Option<String>) -> Self {
         let koreader = crate::koreader::bulk::koreader_dir().is_some_and(|k| k.is_dir());
-        Self::build(t, screen, store, waker, note, koreader)
+        Self::build(t, screen, store, waker, untested, koreader)
     }
 
     /// The book open in the reader underneath, which the import leaves out.
@@ -178,7 +180,7 @@ impl SetupScreen {
         self
     }
 
-    fn build(t: &Theme, screen: Rect, store: Store, waker: Waker, note: Option<String>, koreader: bool) -> Self {
+    fn build(t: &Theme, screen: Rect, store: Store, waker: Waker, untested: Option<String>, koreader: bool) -> Self {
         let settings = store.settings();
         let mut pages = vec![Page::Welcome, Page::Library, Page::Turning, Page::Layout, Page::Ready];
         if koreader {
@@ -273,7 +275,7 @@ impl SetupScreen {
             screen,
             pages,
             page: 0,
-            note,
+            untested,
             top,
             skip,
             back,
@@ -309,7 +311,7 @@ impl SetupScreen {
 
     /// Setup rebuilt after the display turned, on the page it showed.
     pub fn resume(t: &Theme, screen: Rect, store: Store, waker: Waker, state: &SetupResume) -> Self {
-        let mut this = Self::build(t, screen, store, waker, state.note.clone(), state.koreader);
+        let mut this = Self::build(t, screen, store, waker, state.untested.clone(), state.koreader);
         this.go(state.page);
         this
     }
@@ -361,10 +363,11 @@ impl SetupScreen {
         let h = cx.text.measure(text, t.body, Some(w as f32)).1.ceil() as i32;
         let line = Rect::new(x, title.bottom() + t.mm(3.0), w, h);
         cx.paragraph(text, t.body, line, HAlign::Center);
-        if let Some(note) = &self.note {
+        if let Some(model) = &self.untested {
+            let note = untested::message(model);
             let style = t.small.gray(INK2);
-            let h = cx.text.measure(note, style, Some(w as f32)).1.ceil() as i32;
-            cx.paragraph(note, style, Rect::new(x, line.bottom() + t.mm(5.0), w, h), HAlign::Center);
+            let h = cx.text.measure(&note, style, Some(w as f32)).1.ceil() as i32;
+            cx.paragraph(&note, style, Rect::new(x, line.bottom() + t.mm(5.0), w, h), HAlign::Center);
         }
         self.start.draw(cx);
         self.skip_setup.draw(cx);
@@ -599,7 +602,7 @@ impl Screen for SetupScreen {
 
     fn relayout_state(&self, state: &mut RelayoutState) {
         let koreader = self.library.is_some();
-        state.setup = Some(SetupResume { page: self.page, note: self.note.clone(), koreader });
+        state.setup = Some(SetupResume { page: self.page, untested: self.untested.clone(), koreader });
     }
 
     /// Not during the KOReader import, which a rebuild would cancel, or
@@ -917,12 +920,11 @@ mod tests {
         let store = Store::at(dir.path().to_path_buf());
         let model =
             DeviceModel { name: "Kindle X".into(), key: "Kindle X".into(), untested: true, ..Default::default() };
-        let note = untested_note(&store, &model);
-        assert_eq!(note, Some(untested::message(&model)));
+        assert_eq!(untested_model(&store, &model), Some("Kindle X".into()));
         assert!(!untested::due(&store.settings(), &model), "no notice after setup");
-        assert_eq!(untested_note(&store, &model), None);
+        assert_eq!(untested_model(&store, &model), None);
         let tested = DeviceModel { untested: false, ..model };
-        assert_eq!(untested_note(&store, &tested), None);
+        assert_eq!(untested_model(&store, &tested), None);
         Ok(())
     }
 }

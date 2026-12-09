@@ -20,7 +20,7 @@ mod sheet;
 
 use menu::{listing_folders, menu_fonts};
 
-use crate::document::{Alignment, FontFace, Paragraphs, Steps, Typography};
+use crate::document::{Alignment, FontFace, PUBLISHER_FONT, Paragraphs, Steps, Typography};
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon};
 use crate::platform::RefreshMode;
@@ -108,6 +108,12 @@ pub enum FirstFont {
     Publisher,
     /// "Inter (default)", for the interface font; chosen as [`INTER`].
     Inter,
+}
+
+/// `font` (a saved `Typography::font`) as the reader sees it: the
+/// Publisher font row's label for `PUBLISHER_FONT`, else the font's name.
+pub fn font_label(font: &str) -> &str {
+    if font == PUBLISHER_FONT { "Publisher font" } else { font }
 }
 
 /// The name `FontEvent::Chosen` gives `FirstFont::Inter`'s row.

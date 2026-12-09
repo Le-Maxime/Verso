@@ -80,9 +80,11 @@ fn file_problems(english: &[(&str, &str)], translations: &[(&str, &str)]) -> Vec
 
 #[test]
 fn shipped_files_pass_the_checks() {
-    let english: Vec<_> = BUILT_IN.iter().filter(|(code, _)| *code == ENGLISH).map(|&(c, t)| (c, t)).collect();
+    let en = BUILT_IN.iter().filter(|(code, _)| *code == ENGLISH).map(|&(_, t)| ("en".to_owned(), t));
+    let parts = EN_PARTS.iter().map(|&(area, t)| (format!("en-parts/{area}"), t));
+    let english: Vec<(String, &str)> = en.chain(parts).collect();
+    let english: Vec<_> = english.iter().map(|(name, t)| (name.as_str(), *t)).collect();
     let translations: Vec<_> = BUILT_IN.iter().filter(|(code, _)| *code != ENGLISH).map(|&(c, t)| (c, t)).collect();
-    assert_eq!(english.len(), 1);
     assert_eq!(file_problems(&english, &translations), Vec::<String>::new());
     for (code, text) in BUILT_IN {
         assert!(language_code(code).is_ok(), "{code}.ftl: not a language code the app accepts");

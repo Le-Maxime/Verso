@@ -8,6 +8,7 @@
 
 use crate::geom::Rect;
 use crate::gfx::{Canvas, HAlign, Icon, IconRenderer, TextRenderer, TextStyle};
+use crate::i18n::t;
 use crate::platform::{RefreshMode, Update};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
@@ -97,7 +98,11 @@ impl<'a> DrawCx<'a> {
 
     pub fn battery(&mut self, rect: Rect) {
         if let Some(battery) = self.battery {
-            let label = format!("{}%{}", battery.percent, if battery.charging { " · Charging" } else { "" });
+            let label = if battery.charging {
+                t!("ui-battery-charging", percent = battery.percent)
+            } else {
+                format!("{}%", battery.percent)
+            };
             self.line(&label, self.theme.caption, rect, HAlign::Right);
         }
     }

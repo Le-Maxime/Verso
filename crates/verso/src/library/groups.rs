@@ -57,6 +57,19 @@ pub enum Browse {
 impl Browse {
     pub const ALL: [Browse; 6] =
         [Browse::Folders, Browse::Books, Browse::Authors, Browse::Series, Browse::Genres, Browse::Status];
+    /// Its name in saved places (`collections::group_place`) and preview
+    /// keys: today's English labels, never translated.
+    pub fn key(self) -> &'static str {
+        match self {
+            Browse::Folders => "Folders",
+            Browse::Books => "All books",
+            Browse::Authors => "Authors",
+            Browse::Series => "Series",
+            Browse::Genres => "Genres",
+            Browse::Status => "Status",
+        }
+    }
+    /// Its name as the reader sees it.
     pub fn label(self) -> String {
         let label = match self {
             Browse::Folders => "Folders",

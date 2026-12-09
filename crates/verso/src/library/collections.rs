@@ -74,7 +74,7 @@ impl Navigation {
 
 /// See [`Navigation::group_place`].
 pub fn group_place(browse: Browse, group: Option<&str>, series: Option<&str>) -> String {
-    let mut place = browse.label().to_owned();
+    let mut place = browse.key().to_owned();
     for key in [group, series].into_iter().flatten() {
         place.push('\u{1f}');
         place.push_str(key);
@@ -432,6 +432,17 @@ mod normalize_tests {
 mod folder_action_tests {
     use super::*;
     use crate::library::selection_tests::book;
+    #[test]
+    fn group_places_keep_their_english_keys_in_any_language() {
+        crate::i18n::with_pseudo(|| {
+            assert_eq!(group_place(Browse::Books, None, None), "All books");
+            assert_eq!(
+                group_place(Browse::Authors, Some("le guin"), Some("earthsea")),
+                "Authors\u{1f}le guin\u{1f}earthsea"
+            );
+            assert_eq!(Browse::Status.key(), "Status");
+        });
+    }
     #[test]
     fn an_old_navigation_file_opens_in_folders_and_group_places_keep_their_pages() {
         let old = r#"{"folder":"/books/Tolkien","home_page":1,"folder_pages":{"/books/Tolkien":2}}"#;

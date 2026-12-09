@@ -7,6 +7,7 @@
 
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, TextStyle};
+use crate::i18n::t;
 use crate::platform::{KeyAction, RefreshMode};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK, INK_FILL, INK2, PAPER, Theme};
@@ -164,9 +165,13 @@ impl Pager {
 
     /// The outline around a tappable counter, sized for the widest label so it
     /// doesn't change size (and grow the refreshed area) as pages turn.
-    fn pill(&self, cx: &mut DrawCx, style: TextStyle, sep: &str) -> Rect {
+    fn pill(&self, cx: &mut DrawCx, style: TextStyle) -> Rect {
         let t = cx.theme;
-        let widest = format!("{} {sep} {}", self.pages, self.pages);
+        let widest = if self.compact {
+            format!("{} / {}", self.pages, self.pages)
+        } else {
+            t!("ui-pager-of", page = self.pages, pages = self.pages)
+        };
         // The arrows' hit areas have room around their chevrons: the pill may use it.
         let room = if self.compact {
             let chevron = self.prev.size.unwrap_or(t.icon);
@@ -190,8 +195,8 @@ impl Pager {
         let label = match (self.compact, self.incomplete) {
             (true, true) => format!("{} / …", self.page + 1),
             (true, false) => format!("{} / {}", self.page + 1, self.pages),
-            (false, true) => format!("{} of …", self.page + 1),
-            (false, false) => format!("{} of {}", self.page + 1, self.pages),
+            (false, true) => t!("ui-pager-of", page = self.page + 1, pages = "…"),
+            (false, false) => t!("ui-pager-of", page = self.page + 1, pages = self.pages),
         };
         let t = cx.theme;
         let (style, text_rect) = if self.compact {
@@ -203,7 +208,7 @@ impl Pager {
             cx.line(&label, style, text_rect, HAlign::Center);
             return;
         }
-        let pill = self.pill(cx, style, if self.compact { "/" } else { "of" });
+        let pill = self.pill(cx, style);
         let radius = pill.h as f32 / 2.0;
         if self.counter_press.is_down() {
             cx.canvas.fill_rounded_rect(pill, radius, INK_FILL);

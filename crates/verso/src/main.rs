@@ -472,7 +472,7 @@ fn run() -> Result<i32> {
     // First-time setup over Home; it shows the untested-model line itself.
     if setup {
         log::info!("showing first-time setup");
-        let note = screens::setup::untested_note(&store, &model);
+        let note = screens::setup::untested_model(&store, &model);
         app.push_screen(Box::new(screens::setup::SetupScreen::new(
             &theme,
             bounds,

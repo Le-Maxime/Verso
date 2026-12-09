@@ -62,12 +62,22 @@ fn embed_release_notes() {
 }
 
 /// `translations/<code>.ftl` as `(code, text)` pairs in
-/// `$OUT_DIR/translations.rs`, the interface's built-in languages (`i18n.rs`).
+/// `$OUT_DIR/translations.rs`, the interface's built-in languages, and
+/// English's other parts, `translations/en-parts/<area>.ftl`, as `(area, text)`
+/// in `$OUT_DIR/en_parts.rs` (`i18n.rs`).
 fn embed_translations() {
     let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../translations");
     println!("cargo:rerun-if-changed={}", dir.display());
-    let mut files: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)
-        .expect("the translations folder")
+    embed_ftl(&dir, "translations.rs");
+    let parts = dir.join("en-parts");
+    println!("cargo:rerun-if-changed={}", parts.display());
+    embed_ftl(&parts, "en_parts.rs");
+}
+
+/// The `.ftl` files in `dir` as `(stem, text)` pairs in `$OUT_DIR/<target>`.
+fn embed_ftl(dir: &Path, target: &str) {
+    let mut files: Vec<(String, PathBuf)> = std::fs::read_dir(dir)
+        .expect("a translations folder")
         .filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|p| p.is_file())
@@ -81,6 +91,6 @@ fn embed_translations() {
         out.push_str(&format!("    ({code:?}, include_str!({:?})),\n", path.display().to_string()));
     }
     out.push_str("]\n");
-    let target = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("translations.rs");
-    std::fs::write(target, out).expect("writing translations.rs");
+    let target = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join(target);
+    std::fs::write(target, out).expect("writing the embedded translations");
 }
