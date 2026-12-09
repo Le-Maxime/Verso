@@ -386,9 +386,9 @@ impl Reader {
             _ => Turn::Jump,
         };
         self.stats_turn = turn;
-        if turn == Turn::Forward {
-            self.turned_forward_onto(&page);
-        }
+        // Sent once the page is on screen; a page displayed before then
+        // replaces it.
+        self.page_status = (turn == Turn::Forward).then_some(paging::PageStatus::TurnedForward);
         if let Some(sample) = self.bars.sampler.shown(cx.now, page.offset, turn) {
             self.bars.speed.add(sample);
             self.bars.global_speed.add(sample);

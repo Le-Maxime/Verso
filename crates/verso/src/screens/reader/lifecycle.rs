@@ -131,6 +131,8 @@ impl Reader {
         saved?;
         // The page buffers go before the book thread trims the heap on Close.
         self.shown = None;
+        // Never presented, so never sent; a reopen derives it again.
+        self.page_status = None;
         self.cache.reset(self.cache.generation);
         self.worker.send(Command::Close);
         Ok(())

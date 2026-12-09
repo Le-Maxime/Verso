@@ -183,6 +183,9 @@ pub struct Reader {
     /// A forward page turn was made this session: only the first one can
     /// start a re-read or resume a did-not-finish book.
     turned_forward: bool,
+    /// What the page or sheet on its way to the screen does to the book's
+    /// status, sent from `after_present` once it is there.
+    page_status: Option<paging::PageStatus>,
     /// The next book in the folder, for the end-of-book sheet; filled by
     /// `Books` from an in-memory library index when opened or when a complete
     /// snapshot arrives.
@@ -459,6 +462,7 @@ impl Reader {
             rereading: false,
             did_not_finish: false,
             turned_forward: false,
+            page_status: None,
             next_book: None,
             leave: Leave::Back,
             stats: ReadingTracker::default(),

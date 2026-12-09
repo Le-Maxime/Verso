@@ -1,10 +1,21 @@
 //! Moving through the book. Turns: `step`, `go`, `go_to`, `go_to_part`,
 //! `commit_turn`. The end: `at_end`, `turned_forward_onto`, `mark_finished`,
-//! `open_end`, `leave_book`. Jumps and the way back: `jump_position`,
+//! `open_end`, `send_page_status`, `leave_book`. Jumps and the way back: `jump_position`,
 //! `here`, `jump_away`, `back_visible`, `back_label`, `go_back`. Links and
 //! pictures on the page: `follow_link`, `link_arrived`, `hold_image`,
 //! `image_arrived`.
 use super::*;
+
+/// A status change that waits for its page or sheet to reach the screen,
+/// like the page's position: a sleep or close before then must not save
+/// "finished" over a place the reader never saw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum PageStatus {
+    /// The shown page came by a forward turn (`turned_forward_onto`).
+    TurnedForward,
+    /// The end sheet opened (`mark_finished`).
+    End,
+}
 
 impl Reader {
     /// A page turn: one part or page back, or forward, or past the last
@@ -61,8 +72,21 @@ impl Reader {
         self.did_not_finish = false;
         self.persistence.status(Status::Finished(crate::update::unix_now()));
     }
+    /// Sends the status the presented page or sheet set; called from
+    /// `after_present` after its position.
+    pub(super) fn send_page_status(&mut self) {
+        match self.page_status.take() {
+            Some(PageStatus::TurnedForward) => {
+                if let Some(page) = self.shown.clone() {
+                    self.turned_forward_onto(&page);
+                }
+            }
+            Some(PageStatus::End) => self.mark_finished(),
+            None => {}
+        }
+    }
     fn open_end(&mut self, cx: &mut EventCx) {
-        self.mark_finished();
+        self.page_status = Some(PageStatus::End);
         let next_title = self.next_book.as_ref().map(book_title);
         let title = if self.metadata.title.is_empty() {
             self.book_path.as_deref().map(file_title).unwrap_or_default()

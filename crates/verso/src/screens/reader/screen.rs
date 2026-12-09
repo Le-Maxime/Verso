@@ -557,6 +557,7 @@ impl Screen for Reader {
             }
         }
         self.save();
+        self.send_page_status();
         self.track_reading(Moment::now());
         self.sync_presented(Instant::now());
     }

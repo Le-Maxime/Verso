@@ -568,6 +568,7 @@ impl Reader {
                     Some(EndEvent::Close) => self.overlay = Overlay::None,
                     Some(EndEvent::Undo) => {
                         self.overlay = Overlay::None;
+                        self.page_status = None;
                         self.finished = false;
                         self.rereading = false;
                         self.did_not_finish = false;
