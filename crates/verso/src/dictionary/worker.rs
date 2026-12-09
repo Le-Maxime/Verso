@@ -266,6 +266,7 @@ fn read_preferences(path: &std::path::Path) -> anyhow::Result<(Preferences, bool
     }
     Preferences::parse(&super::bounded_read(path, PREFERENCES_LIMIT)?)
 }
+const REREAD: &str = "Dictionary preferences could be read again, so nothing was changed. Make the change again.";
 fn preference_bytes(preferences: &Preferences) -> anyhow::Result<Vec<u8>> {
     let bytes = serde_json::to_vec(preferences)?;
     anyhow::ensure!(
@@ -408,19 +409,39 @@ impl Inner {
             self.prefs_error = None;
         }
     }
+    /// After a failed read, reads the file again before an edit or a retried
+    /// save replaces it. `true` when it reads now: what was changed in
+    /// memory was chosen on the defaults shown in its place, so it is dropped
+    /// along with a failed save of it, and the user makes it again.
+    fn reread(&mut self) -> bool {
+        if self.prefs_error.is_none() {
+            return false;
+        }
+        let pending = self.save_error.take();
+        self.load();
+        if self.prefs_error.is_none() {
+            return true;
+        }
+        self.save_error = pending;
+        false
+    }
+    /// Retries a failed save, unless the file it would replace reads again.
+    fn retry_save(&mut self) -> Result<(), String> {
+        if self.save_error.is_none() {
+            return Ok(());
+        }
+        if self.reread() {
+            return Err(REREAD.into());
+        }
+        self.save();
+        self.save_error.clone().map_or(Ok(()), Err)
+    }
     /// A size rejection leaves both the accepted settings and saved file alone.
     /// I/O failures still retain the accepted edit for a later flush retry.
     fn edit_preferences(&mut self, edit: Edit) -> anyhow::Result<()> {
-        // A damaged file may have been a passing read failure: reload before
-        // an edit replaces it. The edit was chosen on the defaults shown in
-        // its place, so the user makes it again on what was read.
-        if self.prefs_error.is_some() && self.save_error.is_none() {
-            self.load();
-            anyhow::ensure!(
-                self.prefs_error.is_some(),
-                "Dictionary preferences could be read again, so nothing was changed. Make the change again."
-            );
-        }
+        // A damaged file may have been a passing read failure, even after an
+        // earlier edit's save failed too.
+        anyhow::ensure!(!self.reread(), REREAD);
         let mut candidate = self.preferences.clone();
         candidate.edit(edit)?;
         preference_bytes(&candidate)?;
@@ -1038,10 +1059,7 @@ impl Service {
                             let _ = done.send(result.map_err(|e| format!("{e:#}")));
                         }
                         Command::Flush(done) => {
-                            if inner.save_error.is_some() {
-                                inner.save();
-                            }
-                            let _ = done.send(inner.save_error.clone().map_or(Ok(()), Err));
+                            let _ = done.send(inner.retry_save());
                         }
                         Command::Edit { request, edit } => inner.edit(&request, edit, &alive, &|| is_current(&request)),
                         Command::Retry { request, set, dictionary } => {
