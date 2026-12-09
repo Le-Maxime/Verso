@@ -71,7 +71,7 @@ int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len);
  * in its paragraph, in reading order. Units are grapheme clusters in scripts
  * written without spaces (Han, kana, Thai, Lao, Khmer, Myanmar), where the
  * select takes one cluster, up to 3 before and 11 after, stopping at
- * anything but such letters; otherwise words, up to 1 before and 3 after in
+ * anything but such letters; otherwise words, up to 2 before and 3 after in
  * the same clause (only spaces between them), at most 96 bytes with one
  * space between words. Crosses inline ruby and leaves out furigana. Returns
  * the unit count (0 after other selects), and sets anchor to the selected

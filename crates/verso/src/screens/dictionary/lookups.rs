@@ -105,9 +105,10 @@ impl Lookup {
         self.ask_online();
     }
     /// Looks up a word tapped in the definition, in `context` (the clusters
-    /// or words around it), unless it is the word shown.
+    /// or words around it), unless it is the word shown: the shown match's
+    /// text, or the query without one.
     pub(super) fn look_up_word(&mut self, query: String, context: Option<ContextWindow>) {
-        if same_query(&query, &self.query) {
+        if same_query(&query, self.shown_query()) {
             return;
         }
         self.push_history();

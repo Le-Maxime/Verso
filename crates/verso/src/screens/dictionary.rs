@@ -191,6 +191,7 @@ impl Lookup {
     /// word, its sentence and the selection handles stay visible; in
     /// landscape it stands at the side away from the word. It opens on, and
     /// asks for, the tab `tabs` names and no other.
+    #[cfg(test)]
     pub fn new(
         query: &str,
         worker: Rc<Worker>,
@@ -200,11 +201,30 @@ impl Lookup {
         selection: crate::dictionary::sets::Selection,
         tabs: Tabs,
     ) -> Self {
+        Self::in_context(query, None, worker, t, screen, word, selection, tabs)
+    }
+    /// As `new`, looking the word up in `context`, the units around it, so
+    /// each dictionary can match a longer span. A context whose selected
+    /// unit isn't the query (a selection already fitted to a match, looked
+    /// up again) is dropped, as the dictionaries would.
+    #[allow(clippy::too_many_arguments)]
+    pub fn in_context(
+        query: &str,
+        context: Option<ContextWindow>,
+        worker: Rc<Worker>,
+        t: &Theme,
+        screen: Rect,
+        word: Option<Rect>,
+        selection: crate::dictionary::sets::Selection,
+        tabs: Tabs,
+    ) -> Self {
+        let context = context.filter(|c| c.selected() == Some(query));
         let mut field = TextField::new("Word");
         field.limit = Some(QUERY_LIMIT);
         field.edit(&TextInput::Insert(one_line(query)));
         let asked = tabs.current() == Tab::Dictionary;
-        let request = if asked { worker.lookup_in(query.into(), false, selection.clone()) } else { 0 };
+        let request =
+            if asked { worker.lookup_context(query.into(), false, selection.clone(), context.clone()) } else { 0 };
         let mut keyboard = Keyboard::default();
         keyboard.set_submit(SUBMIT);
         keyboard.place(screen, t);
@@ -223,7 +243,7 @@ impl Lookup {
             active_set: crate::dictionary::sets::DEFAULT.into(),
             set_known: false,
             query: query.into(),
-            context: None,
+            context,
             pending: true,
             complete: false,
             asked,
@@ -288,20 +308,6 @@ impl Lookup {
         lookup.tabs.ask(&lookup.query);
         lookup.place(t);
         lookup
-    }
-    /// Looks the word up in `context`, the units around it, so each
-    /// dictionary can match a longer span. A context whose selected unit
-    /// isn't the query (a selection already fitted to a match, looked up
-    /// again) is dropped, as the dictionaries would; then nothing changes.
-    pub fn with_context(mut self, context: Option<ContextWindow>) -> Self {
-        let context = context.filter(|c| c.selected() == Some(self.query.as_str()));
-        if context.is_some() {
-            self.context = context;
-            if self.asked {
-                self.repeat(false);
-            }
-        }
-        self
     }
     /// The match the Dictionary tab shows.
     fn shown_match(&self) -> Option<&Match> {

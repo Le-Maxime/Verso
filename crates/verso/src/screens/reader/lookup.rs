@@ -66,8 +66,7 @@ impl Reader {
         let offer = self.store.updates().offer("wordforms-ru");
         // A long-pressed word (not a drag) comes with the units around it.
         let context = self.selection.selected.as_ref().and_then(|s| s.context.as_ref()).map(Into::into);
-        let mut lookup = Lookup::new(query, service, cx.theme, self.screen, word, selection, tabs)
-            .with_context(context)
+        let mut lookup = Lookup::in_context(query, context, service, cx.theme, self.screen, word, selection, tabs)
             .with_keyboard_layouts(&settings.keyboard_layouts, cx.theme)
             .with_forms_offer(offer, cx.theme);
         if settings.dictionary_expanded {

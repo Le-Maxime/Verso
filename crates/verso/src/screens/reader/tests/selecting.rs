@@ -354,9 +354,14 @@ fn the_highlight_follows_each_dictionarys_match_and_a_drag_looks_up_the_passage_
     }
     draw_reader(&mut r, &theme);
     assert_eq!(shown(&r), "in");
-    let (_, query) = select(&commands).expect("the word's geometry");
+    let (request, query) = select(&commands).expect("the word's geometry");
     assert!(matches!(&query, SelectionQuery::Geometry(range) if *range == word.range), "{query:?}");
     assert_eq!(r.selection.selected.as_ref().map(|s| s.text.as_str()), Some("in"));
+    // If the engine finds nothing there, the range and text go back to
+    // the rectangles still shown.
+    test_cx(&theme, |cx| r.receive(Reply::Selection { request, result: Ok(None) }, cx));
+    let selected = r.selection.selected.clone().unwrap();
+    assert_eq!((selected.text.as_str(), &selected.range, &selected.rects), ("in spite of", &phrase, &wide));
     // A dragged selection has no context: the passage alone, as it is.
     r.overlay = Overlay::None;
     r.selection.clear();

@@ -149,9 +149,9 @@ pub(super) fn lookup_context_checks(engine: &CreEngine, layout: &Layout) {
     // from the ruby bases into the text after them.
     assert!(taps.keys().all(|t| !t.contains(['か', 'ん', 'じ'])), "{:?}", taps.keys());
     assert_eq!(context("を"), (units("漢 字 を 書 く"), 2));
-    // Words: 1 before and 3 after, stopping at clause punctuation.
-    assert_eq!(context("give"), (units("to give up on the"), 1));
-    assert_eq!(context("plan"), (units("the plan"), 1));
+    // Words: 2 before and 3 after, stopping at clause punctuation.
+    assert_eq!(context("give"), (units("chose to give up on the"), 2));
+    assert_eq!(context("plan"), (units("on the plan"), 2));
     assert_eq!(context("in"), (units("in spite of everything"), 0));
     // A drag starts from the selected character, not the run of text around it.
     let (_, learn) = &taps["学"];

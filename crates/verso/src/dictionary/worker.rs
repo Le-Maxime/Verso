@@ -1162,6 +1162,7 @@ impl Worker {
     pub fn lookup(&self, query: String, rescan: bool) -> u64 {
         self.lookup_in(query, rescan, Selection::default())
     }
+    #[cfg(test)]
     pub fn lookup_in(&self, query: String, rescan: bool, selection: Selection) -> u64 {
         self.lookup_context(query, rescan, selection, None)
     }

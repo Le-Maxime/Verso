@@ -362,8 +362,8 @@ static bool expand_word(ldomXPointerEx p, ldomXRange &range) {
 // long-press selects one grapheme cluster, and dictionary lookup finds the
 // word around it in the context.
 static bool no_space_letter(lChar32 c) {
-    bool script = c == 0x3005 || (c >= 0x3040 && c <= 0x30FF) || (c >= 0x3400 && c <= 0x9FFF)
-        || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0x20000 && c <= 0x3134F) // Han and kana
+    bool script = c == 0x3005 || (c >= 0x3040 && c <= 0x30FF) || (c >= 0xFF66 && c <= 0xFF9F)
+        || (c >= 0x3400 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0x20000 && c <= 0x3134F) // Han and kana
         || (c >= 0x0E00 && c <= 0x0EFF) // Thai, Lao
         || (c >= 0x1000 && c <= 0x109F) || (c >= 0xA9E0 && c <= 0xA9FF) || (c >= 0xAA60 && c <= 0xAA7F) // Myanmar
         || (c >= 0x1780 && c <= 0x17FF) || (c >= 0x19E0 && c <= 0x19FF); // Khmer
@@ -452,7 +452,7 @@ static bool unit_at(ldomXPointerEx p, ldomXRange &range) {
 
 // How far the context reaches around the tapped unit.
 static const int CONTEXT_CLUSTERS_BEFORE = 3, CONTEXT_CLUSTERS_AFTER = 11;
-static const int CONTEXT_WORDS_BEFORE = 1, CONTEXT_WORDS_AFTER = 3, CONTEXT_WORD_BYTES = 96;
+static const int CONTEXT_WORDS_BEFORE = 2, CONTEXT_WORDS_AFTER = 3, CONTEXT_WORD_BYTES = 96;
 
 // The cluster next to `u` (after it when `forward`) if it is a letter of a
 // script written without spaces: whitespace, punctuation or another script
@@ -464,14 +464,15 @@ static bool next_cluster(const TapUnit &u, ldomNode *para, bool forward, TapUnit
     return no_space_letter(out.first.getChar());
 }
 
-// The word next to `u` in the same clause: only spaces may come between.
+// The word next to `u` in the same clause: only spaces may come between,
+// and a run of a script written without spaces ends it.
 static bool next_word(const TapUnit &u, ldomNode *para, bool forward, TapUnit &out) {
     ldomXPointerEx scan = forward ? u.last : u.first;
     bool spaced = false;
     while (step_char(scan, para, forward)) {
         if (space_char(scan.getChar())) { spaced = true; continue; }
         ldomXRange word;
-        if (!spaced || !word_char(scan) || !expand_word(scan, word)) return false;
+        if (!spaced || !word_char(scan) || no_space_letter(scan.getChar()) || !expand_word(scan, word)) return false;
         ldomXPointerEx last(word.getEnd().getNode(), word.getEnd().getOffset() - 1);
         out = {word.getStart(), last};
         return true;

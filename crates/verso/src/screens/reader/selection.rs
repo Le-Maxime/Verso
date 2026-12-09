@@ -9,6 +9,13 @@ use crate::platform::RefreshMode;
 use crate::screens::EventCx;
 use crate::ui::{gesture::Gesture, widget::DrawCx};
 
+/// A selection's range, text and anchor from before `fit` changed them.
+struct Fitted {
+    range: TextRange,
+    text: String,
+    anchor: Option<TextRange>,
+}
+
 #[derive(Default)]
 pub(super) struct SelectionState {
     pub selected: Option<Selection>,
@@ -24,8 +31,9 @@ pub(super) struct SelectionState {
     offset: Point,
     released: bool,
     /// The `Geometry` request that resizes a long-pressed word to a
-    /// dictionary match (`fit`): its reply keeps the text and context.
-    fitting: Option<u64>,
+    /// dictionary match (`fit`): its reply keeps the text and context. With
+    /// it, the range, text and anchor to restore if the engine finds nothing.
+    fitting: Option<(u64, Fitted)>,
 }
 
 impl SelectionState {
@@ -97,11 +105,13 @@ impl SelectionState {
             return false;
         }
         let Some(text) = lookup.text.get(first.span.start..last.span.end) else { return false };
-        selection.text = text.to_owned();
-        selection.range = range.clone();
-        self.anchor = Some(range.clone());
+        let previous = Fitted {
+            range: std::mem::replace(&mut selection.range, range.clone()),
+            text: std::mem::replace(&mut selection.text, text.to_owned()),
+            anchor: self.anchor.replace(range.clone()),
+        };
         self.request(context, SelectionQuery::Geometry(range), worker);
-        self.fitting = self.pending.map(|p| p.id);
+        self.fitting = self.pending.map(|p| (p.id, previous));
         true
     }
     pub fn extend(&mut self) {
@@ -291,9 +301,19 @@ impl SelectionState {
             return;
         }
         self.pending = None;
+        let fitted = self.fitting.take().filter(|(id, _)| *id == request.id).map(|(_, previous)| previous);
+        if !matches!(result, Ok(Some(_)))
+            && let Some(previous) = fitted.as_ref()
+            && let Some(s) = &mut self.selected
+        {
+            // The range and text change only with the rectangles that show them.
+            s.range = previous.range.clone();
+            s.text = previous.text.clone();
+            self.anchor = previous.anchor.clone();
+        }
         match result {
             Ok(Some(mut selection)) => {
-                if self.fitting.take() == Some(request.id)
+                if fitted.is_some()
                     && let Some(previous) = self.selected.take()
                 {
                     selection.text = previous.text;

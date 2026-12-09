@@ -242,24 +242,25 @@ fn token_at(
 /// (`verso_cre.cpp`): clusters, or words in the same clause, within so many bytes.
 const CLUSTERS_BEFORE: usize = 3;
 const CLUSTERS_AFTER: usize = 11;
-const WORDS_BEFORE: usize = 1;
+const WORDS_BEFORE: usize = 2;
 const WORDS_AFTER: usize = 3;
 const WORD_BYTES: usize = 96;
 
-/// A letter of a script written without spaces between words (Han, kana,
+/// A letter of a script written without spaces between words (Han, kana
+/// with half-width katakana,
 /// Thai, Lao, Myanmar, Khmer), where a touch takes one grapheme cluster:
 /// the ranges `no_space_letter` in `verso_cre.cpp` uses.
 fn unspaced(cluster: &str) -> bool {
     cluster.chars().next().is_some_and(|c| {
         c.is_alphabetic()
-            && matches!(c as u32, 0x3005 | 0x3040..=0x30ff | 0x3400..=0x9fff | 0xf900..=0xfaff | 0x20000..=0x3134f
-                | 0x0e00..=0x0eff | 0x1000..=0x109f | 0xa9e0..=0xa9ff | 0xaa60..=0xaa7f | 0x1780..=0x17ff | 0x19e0..=0x19ff)
+            && matches!(c as u32, 0x3005 | 0x3040..=0x30ff | 0xff66..=0xff9f | 0x3400..=0x9fff | 0xf900..=0xfaff
+                | 0x20000..=0x3134f | 0x0e00..=0x0eff | 0x1000..=0x109f | 0xa9e0..=0xa9ff | 0xaa60..=0xaa7f | 0x1780..=0x17ff | 0x19e0..=0x19ff)
     })
 }
 
 /// The unit around byte `at` of `text` and its context: the grapheme
 /// cluster and up to 3 before and 11 after it in a script written without
-/// spaces, else the word (`word_at`) and up to 1 word before and 3 after,
+/// spaces, else the word (`word_at`) and up to 2 words before and 3 after,
 /// with only spaces between them. Units join directly or by one space, as
 /// in a long-press's `LookupContext`; a lone unit has no context.
 fn unit_at(text: &str, at: usize) -> Option<(Range<usize>, Option<crate::dictionary::ContextWindow>)> {
@@ -709,12 +710,18 @@ mod tests {
         assert_eq!(unit, "ดื่");
         let (_, clusters, anchor) = context.unwrap();
         assert_eq!((clusters, anchor), (owned(&["ดื่", "ม", "น้ำ", "เ", "ย็", "น"]), 0));
-        // Words: 1 before and 3 after, in the clause and joined by one space.
+        // Half-width katakana are clusters too, voiced marks included.
+        let (unit, context) = units("ﾃﾞｰﾀ", "ｰ", 0);
+        assert_eq!((unit.as_str(), context.unwrap().1), ("ｰ", owned(&["ﾃﾞ", "ｰ", "ﾀ"])));
+        // Words: 2 before and 3 after, in the clause and joined by one space.
         let (unit, context) = units("Well, in  spite of the rain, we went.", "spite", 2);
         assert_eq!(unit, "spite");
         let (text, words, anchor) = context.unwrap();
         assert_eq!((text.as_str(), anchor), ("in spite of the rain", 1));
         assert_eq!(words, owned(&["in", "spite", "of", "the", "rain"]));
+        // Vietnamese reaches back two syllables for a three-syllable word.
+        let (_, context) = units("Liên Hợp Quốc", "Quốc", 0);
+        assert_eq!(context.map(|c| (c.1, c.2)), Some((owned(&["Liên", "Hợp", "Quốc"]), 2)));
         let (_, context) = units("Well, in spite of", "Well", 0);
         assert_eq!(context, None, "a comma ends the clause");
         // Within 96 bytes.

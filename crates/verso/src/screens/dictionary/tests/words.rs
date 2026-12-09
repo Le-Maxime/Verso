@@ -142,6 +142,13 @@ fn a_character_tapped_in_a_definition_looks_up_the_longest_word_around_it() {
     assert_eq!((lookup.depth(), lookup.query.as_str()), (1, "国"));
     wait(&mut lookup, &t, screen);
     assert_eq!(lookup.shown_query(), "中国人");
+    // The word shown is the match: tapping it is no step, tapping the
+    // character looked up is.
+    lookup.look_up_word("中国人".into(), None);
+    assert_eq!(lookup.depth(), 1);
+    lookup.look_up_word("国".into(), None);
+    assert_eq!(lookup.depth(), 2);
+    wait(&mut lookup, &t, screen);
     lookup.choose(1);
     assert_eq!(lookup.shown_query(), "国");
     worker.flush().unwrap();
