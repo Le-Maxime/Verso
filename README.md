@@ -154,7 +154,7 @@ device presets and verification rules.
 Verso is in public beta, after a closed beta on the Kindles above. It is used
 daily on a Kindle Paperwhite 6 (2024); other models move to Tested as reports
 come in. Known limitations are listed in the
-[user guide](docs/user-guide.md#11-known-limitations-in-02), and the
+[user guide](docs/user-guide.md#12-known-limitations), and the
 [roadmap](https://verso-reader.app/roadmap) shows what's planned. File issues
 with a redacted problem report from `verso/reports/` when something misbehaves
 on your device.

@@ -1149,14 +1149,14 @@ read through the text file before sharing it publicly.
 
 ---
 
-## 12. Known limitations in 0.2
+## 12. Known limitations
 
 - **Text files and KOReader:** KOReader lays a `.txt` out as preformatted text, so
   its reading position can't be matched in Verso. Verso doesn't offer or import
   KOReader progress for text files. FB2 books are matched like EPUBs.
 - **PDFs and comics:** PDFs don't support text selection, highlights or
-  dictionary lookup. Comics and manga read left to right only; there's no
-  right-to-left mode.
+  dictionary lookup. Comics and manga always turn pages left to right, so
+  right-to-left manga isn't supported yet.
 - **Right-to-left text files:** an Arabic or Hebrew `.txt` book must be saved
   as UTF-8 or UTF-16. Older Arabic and Hebrew encodings aren't recognised in
   text files.
