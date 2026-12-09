@@ -415,11 +415,23 @@ Reader Menu.
   - **About**, which opens [About this Kindle](#about-this-kindle) over the
     screen you are on: the device details, memory, storage and processor
     use. Back returns you to that screen.
+  - **Screenshot**, which saves a picture of the screen three seconds after
+    you tap it (see below).
 
 Choose and order the tiles in **Settings → Display → Interface → Top Drawer**. Tap a tile's
 number to turn it off, ▲ or ▼ to move it, or a tile under **More tiles** to add
 it. **Settings** always stays last. **Reset to default** brings back the tiles
 a new install has.
+
+**Screenshot** isn't in the drawer on a new install: add it from **More
+tiles**. Tapping it closes the Top Drawer and shows "Screenshot in 3 seconds —
+tap to cancel". Tap that message to cancel. The three seconds give you time to
+open what you want in the picture, such as a dictionary card, a menu or the Top
+Drawer itself. The picture shows the screen as it is when the time is up,
+without the countdown or other messages. Verso saves it as a PNG named by the
+date and time, such as `2026-12-08 14-03-21.png`, in the
+`verso/data/screenshots` folder. You can copy it over USB, or from the
+**Highlights** tab of Wi-Fi transfer. Sleep cancels the countdown.
 
 **Orientation** (also in **Settings → Display**) shows four arrows: tap the one
 on the side that should be the top. Oasis Kindles and the Kindle Scribe 2
@@ -780,7 +792,7 @@ when Wi-Fi is already on.
   dictionaries take any length.
 - **Translate** uses Google Translate, for up to 4,000 characters. It can use
   **DeepL** instead if you add a DeepL Free or Pro API key in **Settings →
-  Dictionaries & translation → Translate**, or paste one in the **Translate**
+  Dictionaries & translation → Translate**, or paste one in the **Settings**
   tab of Wi-Fi transfer. Keys ending in `:fx` use DeepL Free. When DeepL
   doesn't support a language, or the key is empty, Verso uses Google instead,
   and the line under the translation says why. With a key saved, the **Google ▾
@@ -811,23 +823,28 @@ when you exit to connect over USB, or after 10 minutes without activity.
   most books is chosen for you to start with. A plain FB2 or a text file can
   be at most 64 MB, and a text file the Library would hide (see **Text files**
   above) is refused with the reason. You can also search books
-  (accents don't matter), download them or delete them. **Highlights**
-  downloads one book's highlights as Markdown, or all of them with **Download
-  all (.zip)**.
+  (accents don't matter), download them or delete them.
+- **Highlights:** the books you highlighted in, with a search of their own.
+  Download one book's highlights as Markdown, or all of them with **Download
+  all (.zip)**. **Screenshots** switches to the pictures taken with the
+  Screenshot tile, newest first. You can download or delete each one, or
+  download them all as one zip.
 - **Dictionaries:** upload StarDict archives or loose files, and remove
   installed dictionaries. Verso rescans its dictionaries when you tap **Done**.
 - **Files:** browse `/mnt/us`, with shortcuts to *Books*, *Fonts*,
-  *Dictionaries*, *Exports*, *Sleep pictures*, *Reports* and *Everything*. You
-  can upload, download, rename, move and delete files. System folders are
-  hidden. Verso's own app and live data, and common jailbreak tools (KUAL,
-  MRInstaller, usbnet and others), are read-only unless developer mode is on.
-  Deleting a library folder or a KOReader folder asks you to confirm twice.
-- **Translate:** pick the translation service, and paste or remove a DeepL key.
-  The page isn't encrypted, so only do this on a network you trust.
-- **Sync:** paste the address, username and password of your progress sync
-  server. Verso keeps only a hash of the password, and the page never shows it
-  again. Turn sync on and choose the server on the Kindle, in **Settings →
-  Reading → Progress sync**. The same network warning applies.
+  *Dictionaries*, *Exports*, *Sleep pictures*, *Screenshots*, *Reports* and
+  *Everything*. You can upload, download, rename, move and delete files.
+  System folders are hidden. Verso's own app and live data, and common
+  jailbreak tools (KUAL, MRInstaller, usbnet and others), are read-only
+  unless developer mode is on. Deleting a library folder or a KOReader folder
+  asks you to confirm twice.
+- **Settings:** under **Translation**, pick the translation service, and paste
+  or remove a DeepL key. The page isn't encrypted, so only do this on a
+  network you trust. Under **Sync**, paste the address, username and password
+  of your progress sync server. Verso keeps only a hash of the password, and
+  the page never shows it again. Turn sync on and choose the server on the
+  Kindle, in **Settings → Reading → Progress sync**. The same network warning
+  applies.
 
 ---
 
@@ -887,7 +904,8 @@ On the **Server** page:
   says the login is wrong, automatic sync waits until you change it.
 
 You can also paste the address, username and password from a phone or computer
-in the Wi-Fi transfer web app's **Sync** tab, which never shows them again.
+in the **Sync** section of the Wi-Fi transfer web app's **Settings** tab,
+which never shows them again.
 
 With **Check the server** on Automatic, Verso checks when you open a book and
 when the Kindle wakes with a book open. With **Send my position** on Automatic,
