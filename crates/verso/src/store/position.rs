@@ -22,6 +22,14 @@ pub struct Presented {
     pub speed: Option<ReadingSpeed>,
     pub at: u64,
 }
+/// Something chosen for the book in the lookup card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Choice {
+    /// The dictionary set to look words up in.
+    DictionarySet(String),
+    /// The Wikipedia edition, by language code.
+    WikipediaLanguage(String),
+}
 /// A change to the book's reading status made in the reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -57,6 +65,9 @@ enum Command {
     Title(Title),
     /// A PDF's view, crop and contrast, in order with positions.
     PdfView(PdfView),
+    /// A lookup card choice, in order with positions; the sender gets the
+    /// write's result, which the reader shows.
+    Choice(Choice, mpsc::Sender<Result<()>>),
     Flush(mpsc::Sender<Result<()>>),
     Stop,
 }
@@ -85,6 +96,9 @@ trait Backend: Send + 'static {
     /// Nothing is queued: deferred, derived writes may run.
     fn idle(&mut self) {}
     fn pdf_view(&mut self, _view: &PdfView) -> Result<()> {
+        Ok(())
+    }
+    fn choice(&mut self, _choice: &Choice) -> Result<()> {
         Ok(())
     }
 }
@@ -204,6 +218,14 @@ impl Backend for StoreBackend {
     fn pdf_view(&mut self, view: &PdfView) -> Result<()> {
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         state.pdf = Some(view.clone());
+        self.write(state, generation, lock)
+    }
+    fn choice(&mut self, choice: &Choice) -> Result<()> {
+        let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
+        match choice {
+            Choice::DictionarySet(set) => state.dictionary_set = Some(set.clone()),
+            Choice::WikipediaLanguage(code) => state.wikipedia_language = Some(code.clone()),
+        }
         self.write(state, generation, lock)
     }
     fn status(&mut self, status: Status) -> Result<()> {
@@ -411,6 +433,9 @@ impl Writer {
                                 log::warn!("saving the PDF view: {e:#}");
                             }
                         }
+                        Command::Choice(choice, done) => {
+                            let _ = done.send(backend.choice(&choice));
+                        }
                         Command::Stop => {
                             write_stats(&mut backend, &mut failed_stats, Vec::new());
                             if let Err(e) = retry(&mut backend, &mut failed, &mut failed_status) {
@@ -464,6 +489,13 @@ impl Writer {
     /// Queues a PDF's view; nothing waits for it.
     pub fn save_pdf_view(&self, view: PdfView) {
         let _ = self.tx.send(Command::PdfView(view));
+    }
+    /// Saves a lookup card choice after the positions before it, and waits
+    /// for the write. A removed book stays removed.
+    pub fn save_choice(&self, choice: Choice) -> Result<()> {
+        let (done, result) = mpsc::channel();
+        self.tx.send(Command::Choice(choice, done)).context("position worker stopped")?;
+        result.recv().context("position worker stopped before saving")?
     }
     pub fn drain(&self) -> impl Iterator<Item = Result<()>> + '_ {
         self.results.try_iter()
@@ -829,11 +861,16 @@ mod tests {
         store.save_books(&[("other".into(), BookState::default())], &mut |_, _| {});
         writer.flush()?;
         assert_eq!(store.home_summary().unwrap().resume().unwrap().status.progress, 2000);
+        // A lookup card choice keeps the position.
+        writer.save_choice(Choice::DictionarySet("french".into()))?;
+        let saved = store.book(&book.id);
+        assert_eq!((saved.dictionary_set.as_deref(), saved.progress), (Some("french"), 2000));
         // A delete (from the web app) under an open book isn't undone by its
         // later saves.
         store.remove_book(&book.id)?;
         writer.save(turn(3, 3000, 102))?;
         writer.save_language(DetectedLanguage { code: "fr".into(), reliable: true, version: 1 });
+        writer.save_choice(Choice::WikipediaLanguage("fr".into()))?;
         writer.flush()?;
         assert!(!store.book_path(&book.id).exists());
         // Also when the delete comes before the session's first save.

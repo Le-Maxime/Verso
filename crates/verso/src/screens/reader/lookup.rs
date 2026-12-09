@@ -15,12 +15,11 @@ impl Reader {
     pub(super) fn dictionary_selection(&self, state: &crate::store::BookState) -> crate::dictionary::sets::Selection {
         crate::dictionary::sets::Selection { book_set: state.dictionary_set.clone(), language: self.book_language() }
     }
-    /// Saves something chosen in the lookup card with the book.
-    pub(super) fn save_choice(&mut self, choose: impl FnOnce(&mut crate::store::BookState)) -> anyhow::Result<()> {
-        self.flush_position()?;
-        let mut state = self.store.book_to_edit(&self.id)?;
-        choose(&mut state);
-        self.store.save_book(&self.id, &state)
+    /// Saves something chosen in the lookup card with the book, through the
+    /// position FIFO like every write about it, and waits so a failure can
+    /// be shown and the next card reads it back.
+    pub(super) fn save_choice(&mut self, choice: crate::store::position::Choice) -> anyhow::Result<()> {
+        self.persistence.save_choice(choice)
     }
     /// The overlay drawn over the selection, which hides the handles of lines
     /// under it.
