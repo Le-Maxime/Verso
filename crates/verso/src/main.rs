@@ -33,6 +33,7 @@ mod document;
 mod frame_watch;
 mod geom;
 mod gfx;
+mod i18n;
 // Used by the check on open and the bulk import.
 #[cfg_attr(not(test), allow(dead_code))]
 mod koreader;

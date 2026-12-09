@@ -49,7 +49,7 @@ impl Reader {
     /// colour, or with `picked` in the style picker, which is remembered.
     pub(super) fn save_highlight(&mut self, picked: Option<crate::annotations::Mark>, cx: &mut EventCx) {
         if !self.annotations.can_save() || self.selection.busy() {
-            cx.toast(annotations::NOT_READY, None);
+            cx.toast(annotations::not_ready(), None);
             return;
         }
         let Some(a) = self.draft(picked.unwrap_or(self.store.settings().highlight)) else { return };
@@ -61,7 +61,7 @@ impl Reader {
             && let Err(e) = self.store.update_settings(|s| s.highlight = mark)
         {
             log::error!("saving the highlight style: {e:#}");
-            cx.toast("Couldn’t remember the highlight style", None);
+            cx.toast(crate::i18n::tr("Couldn’t remember the highlight style"), None);
         }
         self.annotations.resolve(self.cache.generation, &self.worker);
         self.selection.clear();
@@ -73,7 +73,7 @@ impl Reader {
     /// highlight with it. The selection is cleared: Cancel returns to reading.
     pub(super) fn note_selection(&mut self, cx: &mut EventCx) {
         if !self.annotations.ready || self.selection.busy() {
-            cx.toast(annotations::NOT_READY, None);
+            cx.toast(annotations::not_ready(), None);
             return;
         }
         let Some(a) = self.draft(self.store.settings().highlight) else { return };
@@ -190,7 +190,7 @@ impl Reader {
                         });
                         if let Err(e) = saved {
                             log::error!("saving the highlight style: {e:#}");
-                            cx.toast("Couldn’t remember the highlight style", None);
+                            cx.toast(crate::i18n::tr("Couldn’t remember the highlight style"), None);
                         }
                         if let Overlay::Highlights(view) = &mut self.overlay {
                             let numbering = PageNumbering {
@@ -234,7 +234,7 @@ impl Reader {
     /// after asking; `from_menu` returns there after the question.
     pub(super) fn toggle_bookmark(&mut self, confirmed: bool, from_menu: bool, cx: &mut EventCx) {
         let Some(page) = self.bookmark_page() else {
-            cx.toast(annotations::NOT_READY, None);
+            cx.toast(annotations::not_ready(), None);
             return;
         };
         match self.annotations.toggle_bookmark(self.cache.generation, page, confirmed, &self.worker) {

@@ -3,6 +3,7 @@
 //! with the pictures ready and skipped.
 use std::sync::Arc;
 
+use crate::i18n::{self, tr};
 use crate::library::sleep;
 use crate::screens::{Action, EventCx};
 use crate::store::{Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, Store};
@@ -10,28 +11,38 @@ use crate::store::{Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, S
 use super::PageId;
 use super::model::{Page, Row, RowEvent, RowId, Section};
 
-const SLEEP_SHOWS: [(SleepShow, &str); 3] = [
-    (SleepShow::BookCover, "Book cover"),
-    (SleepShow::Pictures, "Pictures"),
-    (SleepShow::CoverWhileReading, "Cover while reading"),
-];
-const SLEEP_ORDERS: [(SleepOrder, &str); 2] = [(SleepOrder::Shuffle, "Shuffle"), (SleepOrder::InOrder, "In order")];
-const SLEEP_FITS: [(SleepFit, &str); 2] = [(SleepFit::Fill, "Fill"), (SleepFit::Fit, "Fit")];
-const SLEEP_BACKGROUNDS: [(SleepBackground, &str); 3] = [
-    (SleepBackground::Transparent, "Transparent"),
-    (SleepBackground::White, "White"),
-    (SleepBackground::Black, "Black"),
-];
+fn sleep_shows() -> [(SleepShow, &'static str); 3] {
+    [
+        (SleepShow::BookCover, tr("Book cover")),
+        (SleepShow::Pictures, tr("Pictures")),
+        (SleepShow::CoverWhileReading, tr("Cover while reading")),
+    ]
+}
+fn sleep_orders() -> [(SleepOrder, &'static str); 2] {
+    [(SleepOrder::Shuffle, tr("Shuffle")), (SleepOrder::InOrder, tr("In order"))]
+}
+fn sleep_fits() -> [(SleepFit, &'static str); 2] {
+    [(SleepFit::Fill, tr("Fill")), (SleepFit::Fit, tr("Fit"))]
+}
+fn sleep_backgrounds() -> [(SleepBackground, &'static str); 3] {
+    [
+        (SleepBackground::Transparent, tr("Transparent")),
+        (SleepBackground::White, tr("White")),
+        (SleepBackground::Black, tr("Black")),
+    ]
+}
 
 /// Display's Sleep screen row: what Show is set to.
 pub(super) fn sleep_summary(s: &Settings) -> &'static str {
-    SLEEP_SHOWS.iter().find(|(show, _)| *show == s.sleep_show).map_or("Book cover", |(_, name)| name)
+    sleep_shows().into_iter().find(|(show, _)| *show == s.sleep_show).map_or_else(|| tr("Book cover"), |(_, name)| name)
 }
 
-const SLEEP_COVER_NOTE: &str =
-    "The cover of the book you’re reading or read last. For your own pictures, choose Pictures.";
-const SLEEP_FOLDER_NOTE: &str =
-    "Put PNG or JPEG pictures in verso/sleep over USB, or with Wi-Fi transfer → Files → Sleep pictures.";
+fn sleep_cover_note() -> &'static str {
+    tr("The cover of the book you’re reading or read last. For your own pictures, choose Pictures.")
+}
+fn sleep_folder_note() -> &'static str {
+    tr("Put PNG or JPEG pictures in verso/sleep over USB, or with Wi-Fi transfer → Files → Sleep pictures.")
+}
 
 /// What the sleep screen shows: Show, with a note on the book cover or on
 /// the pictures ready and skipped and where to put them, and whether the
@@ -59,36 +70,40 @@ impl Page for SleepPage {
         let s = self.store.settings();
         let cover = s.sleep_show == SleepShow::BookCover;
         let pictures = sleep_note(self.pictures.ready.len(), self.pictures.skipped);
-        let note = if cover { SLEEP_COVER_NOTE.to_owned() } else { pictures.clone() };
+        let note = if cover { sleep_cover_note().to_owned() } else { pictures.clone() };
+        let shows = sleep_shows();
+        let orders = sleep_orders();
+        let fits = sleep_fits();
+        let backgrounds = sleep_backgrounds();
         vec![
             Section::new(vec![
-                Row::choice("show", "Show", names(&SLEEP_SHOWS), Some(choice_index(&SLEEP_SHOWS, s.sleep_show)))
-                    .search("Sleep screen shows")
-                    .keywords(&["screensaver", "wallpaper", "cover", "pictures"])
+                Row::choice("show", tr("Show"), names(&shows), Some(choice_index(&shows, s.sleep_show)))
+                    .search(tr("Sleep screen shows"))
+                    .keywords(&["screensaver", "wallpaper", "cover", "pictures", "заставка", "обложка", "картинки"])
                     .note(note)
-                    .variants([SLEEP_COVER_NOTE.to_owned(), pictures]),
-                Row::switch("cover_fill", "Fill the screen with the cover", s.sleep_cover_fit == SleepFit::Fill)
-                    .search("Sleep cover fills the screen")
-                    .keywords(&["screensaver", "crop", "zoom", "scale", "bars", "fit"]),
+                    .variants([sleep_cover_note().to_owned(), pictures]),
+                Row::switch("cover_fill", tr("Fill the screen with the cover"), s.sleep_cover_fit == SleepFit::Fill)
+                    .search(tr("Sleep cover fills the screen"))
+                    .keywords(&["screensaver", "crop", "zoom", "scale", "bars", "fit", "обложка"]),
             ]),
             Section::new(vec![
-                Row::choice("order", "Order", names(&SLEEP_ORDERS), Some(choice_index(&SLEEP_ORDERS, s.sleep_order)))
-                    .search("Sleep picture order")
-                    .keywords(&["screensaver", "shuffle", "random"])
+                Row::choice("order", tr("Order"), names(&orders), Some(choice_index(&orders, s.sleep_order)))
+                    .search(tr("Sleep picture order"))
+                    .keywords(&["screensaver", "shuffle", "random", "порядок", "случайно"])
                     .enabled(!cover),
-                Row::choice("fit", "Fit", names(&SLEEP_FITS), Some(choice_index(&SLEEP_FITS, s.sleep_fit)))
-                    .search("Sleep picture fit")
-                    .keywords(&["screensaver", "crop", "scale"])
+                Row::choice("fit", tr("Fit"), names(&fits), Some(choice_index(&fits, s.sleep_fit)))
+                    .search(tr("Sleep picture fit"))
+                    .keywords(&["screensaver", "crop", "scale", "масштаб"])
                     .enabled(!cover),
                 Row::choice(
                     "background",
-                    "Background",
-                    names(&SLEEP_BACKGROUNDS),
-                    Some(choice_index(&SLEEP_BACKGROUNDS, s.sleep_background)),
+                    tr("Background"),
+                    names(&backgrounds),
+                    Some(choice_index(&backgrounds, s.sleep_background)),
                 )
-                .search("Sleep picture background")
-                .keywords(&["screensaver", "transparent", "overlay", "white", "black"])
-                .note("Shows through transparent parts of pictures and Fit’s bars. Transparent shows the screen you left.")
+                .search(tr("Sleep picture background"))
+                .keywords(&["screensaver", "transparent", "overlay", "white", "black", "фон", "прозрачный"])
+                .note(tr("Shows through transparent parts of pictures and Fit’s bars. Transparent shows the screen you left."))
                 .enabled(!cover),
             ]),
         ]
@@ -99,10 +114,10 @@ impl Page for SleepPage {
         let change = |s: &mut Settings| match (id, event) {
             ("cover_fill", RowEvent::Switch(on)) => s.sleep_cover_fit = if on { SleepFit::Fill } else { SleepFit::Fit },
             (_, RowEvent::Choose(i)) => match id {
-                "show" => s.sleep_show = SLEEP_SHOWS[i].0,
-                "order" => s.sleep_order = SLEEP_ORDERS[i].0,
-                "fit" => s.sleep_fit = SLEEP_FITS[i].0,
-                "background" => s.sleep_background = SLEEP_BACKGROUNDS[i].0,
+                "show" => s.sleep_show = sleep_shows()[i].0,
+                "order" => s.sleep_order = sleep_orders()[i].0,
+                "fit" => s.sleep_fit = sleep_fits()[i].0,
+                "background" => s.sleep_background = sleep_backgrounds()[i].0,
                 _ => {}
             },
             _ => {}
@@ -143,6 +158,22 @@ fn choice_index<T: PartialEq>(list: &[(T, &str)], value: T) -> usize {
 
 /// The note under Show for pictures: how many are ready and skipped, and where they go.
 fn sleep_note(ready: usize, skipped: usize) -> String {
+    let folder = sleep_folder_note();
+    if i18n::is_ru() {
+        let ready_s = match ready {
+            0 => "Нет готовых картинок: показывается обложка книги".to_owned(),
+            n => format!(
+                "{n} {} {}",
+                i18n::ru_plural(n, "картинка", "картинки", "картинок"),
+                i18n::ru_plural(n, "готова", "готовы", "готово")
+            ),
+        };
+        let skipped_s = match skipped {
+            0 => String::new(),
+            n => format!(", {n} пропущено"),
+        };
+        return format!("{ready_s}{skipped_s}. {folder}");
+    }
     let ready = match ready {
         0 => "No pictures ready: the book cover shows instead".to_owned(),
         1 => "1 picture ready".to_owned(),
@@ -152,7 +183,7 @@ fn sleep_note(ready: usize, skipped: usize) -> String {
         0 => String::new(),
         n => format!(", {n} skipped"),
     };
-    format!("{ready}{skipped}. {SLEEP_FOLDER_NOTE}")
+    format!("{ready}{skipped}. {folder}")
 }
 
 #[cfg(test)]
@@ -182,7 +213,7 @@ mod tests {
         assert_eq!(PageId::SleepScreen.summary(&store), "Book cover");
         let mut page = SettingsPage::new(&t, screen, store.clone(), SleepPage::new(store.clone()));
         draw(&mut page, &t, screen);
-        assert_eq!(state(&page.page), (Some(0), false, SLEEP_COVER_NOTE.into()));
+        assert_eq!(state(&page.page), (Some(0), false, sleep_cover_note().into()));
         // Filling works for Book cover.
         let cover_fill = page.control("cover_fill");
         tap(&mut page, &t, screen, cover_fill);
@@ -205,6 +236,6 @@ mod tests {
         let black = page.control("background").columns(3, 0)[2];
         tap(&mut page, &t, screen, black);
         assert_eq!(store.settings().sleep_background, SleepBackground::Black);
-        assert_eq!(sleep_note(1, 2), format!("1 picture ready, 2 skipped. {SLEEP_FOLDER_NOTE}"));
+        assert_eq!(sleep_note(1, 2), format!("1 picture ready, 2 skipped. {}", sleep_folder_note()));
     }
 }

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{LANG}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -573,6 +573,77 @@ footer a { color: inherit; }
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
+const RU = document.documentElement.lang === "ru";
+const t = (en, ru) => (RU ? ru : en);
+function ruPlural(n, one, few, many) {
+  const m100 = n % 100, m10 = n % 10;
+  if (m100 >= 11 && m100 <= 14) return many;
+  if (m10 === 1) return one;
+  if (m10 >= 2 && m10 <= 4) return few;
+  return many;
+}
+if (RU) {
+  const setText = (sel, txt) => { const el = document.querySelector(sel); if (el) el.textContent = txt; };
+  setText("#signin > p", "Введите код, показанный на вашем {{DEVICE}}.");
+  setText("#go", "Подключиться");
+  setText("#signin > p:last-of-type", "Страница не зашифрована: используйте передачу по Wi-Fi только в доверенной сети.");
+  setText("#gone h2", "Передача по Wi-Fi остановлена");
+  setText("#gone p", "Откройте «Передачу по Wi-Fi» на {{DEVICE}} снова и обновите страницу.");
+  setText("#tab-books", "Книги");
+  setText("#tab-dictionaries", "Словари");
+  setText("#tab-files", "Файлы");
+  setText("#tab-translate", "Перевод");
+  setText("#tab-sync", "Синхронизация");
+  setText("#book-drop .drop-main span", "Перетащите книги сюда или");
+  setText("#book-pick", "Выбрать файлы");
+  setText("#book-drop .drop-hint", "Поддерживаются .epub, .pdf, .fb2, .fbz, .fb2.zip, .cbz, .cbt, .md, .markdown и .txt.");
+  setText("label[for='book-folder']", "Сохранить в:");
+  setText("#mkdir-toggle", "+ Новая папка");
+  $("mkdir-name").placeholder = "Имя папки";
+  setText("#mkdir-submit", "Создать");
+  setText("#mkdir-cancel", "Отмена");
+  setText("#upload-box .upload-head span", "Загрузка ");
+  setText("#upload-cancel", "Отмена");
+  $("book-search").placeholder = "Поиск книг…";
+  setText("#sub-books", "Книги");
+  setText("#sub-highlights", "Выделения");
+  setText("#hl-zip", "Скачать все (.zip)");
+  setText("#dict-drop .drop-main span", "Перетащите архив StarDict или файлы сюда, или");
+  setText("#dict-pick", "Выбрать файлы");
+  setText("#dict-drop .drop-hint", "Поддерживаются .zip, .tar.gz, .tar.bz2 или отдельные файлы .ifo/.idx/.dict/.syn.");
+  setText("#dict-upload-box .upload-head span", "Загрузка ");
+  setText("#dict-upload-cancel", "Отмена");
+  setText("#files-live", "Verso применит изменения после перезапуска: нажмите «Готово» на {{DEVICE}}, затем «Перезапустить». До тех пор вкладка «Книги» доступна только для чтения.");
+  setText("#files-drop .drop-main span", "Перетащите файлы сюда или");
+  setText("#files-pick", "Выбрать файлы");
+  setText("#files-mkdir-toggle", "+ Новая папка");
+  $("files-mkdir-name").placeholder = "Имя папки";
+  setText("#files-mkdir-submit", "Создать");
+  setText("#files-mkdir-cancel", "Отмена");
+  setText("#files-upload-box .upload-head span", "Загрузка ");
+  setText("#files-upload-cancel", "Отмена");
+  const hiddenLbl = document.querySelector("label.switch");
+  if (hiddenLbl && hiddenLbl.lastChild) hiddenLbl.lastChild.textContent = " Показывать скрытые файлы";
+  setText("#translate .settings-group:first-child .settings-label", "Сервис перевода");
+  setText("#tr-google", "Google Переводчик");
+  setText("#translate .settings-group:last-child .settings-label", "API-ключ DeepL");
+  setText("#deepl-replace", "Заменить");
+  setText("#deepl-remove", "Удалить ключ");
+  $("deepl-key").placeholder = "Вставьте API-ключ DeepL (бесплатные оканчиваются на :fx)";
+  setText("#deepl-save", "Сохранить ключ");
+  setText("#deepl-cancel", "Отмена");
+  setText("#translate .settings-group:last-child > .settings-hint", "Бесплатные ключи (до 500 000 символов/мес на deepl.com) оканчиваются на :fx; Pro-ключи определяются автоматически. Языки без поддержки DeepL переводятся через Google. Ключ хранится только на этом {{DEVICE}} и не попадает в отчёты. Страница не зашифрована — используйте только доверенную сеть.");
+  setText("#sync-form > .settings-label", "Вход для синхронизации прогресса");
+  setText("label[for='sync-address']", "Адрес сервера");
+  setText("label[for='sync-username']", "Логин");
+  setText("label[for='sync-password']", "Пароль");
+  setText("#sync-save", "Сохранить");
+  setText("#sync-form > .settings-hint:last-of-type", "На {{DEVICE}} хранится только хэш пароля, он больше не показывается: оставьте поле пустым, чтобы сохранить текущий. Страница не зашифрована — вводите данные только в доверенной сети.");
+  setText("#confirm-cancel", "Отмена");
+  setText("#confirm-ok", "Удалить");
+  setText("#dialog-cancel", "Отмена");
+  setText("#dialog-ok", "ОК");
+}
 const views = ["signin", "gone", "app"];
 function show(view) {
   if (view !== "app") {
@@ -615,8 +686,8 @@ async function loadStatus() {
   const status = await response.json();
   $("name").textContent = status.name ? "· " + status.name : "";
   const facts = [];
-  if (typeof status.free === "number") facts.push(size(status.free) + " free");
-  if (status.battery) facts.push(status.battery.percent + "% battery" + (status.battery.charging ? ", charging" : ""));
+  if (typeof status.free === "number") facts.push(size(status.free) + t(" free", " свободно"));
+  if (status.battery) facts.push(status.battery.percent + t("% battery", "% заряд") + (status.battery.charging ? t(", charging", ", зарядка") : ""));
   $("facts").textContent = facts.join(" · ");
   setBooksLocked(!!status.restart);
   show("app");
@@ -624,9 +695,9 @@ async function loadStatus() {
 }
 
 const messages = {
-  wrong: "That code didn't work. Check the code on the {{DEVICE}}.",
-  "new-code": "Too many tries. The {{DEVICE}} now shows a new code.",
-  busy: "Wait a moment, then try again.",
+  wrong: t("That code didn't work. Check the code on the {{DEVICE}}.", "Неверный код. Проверьте код на {{DEVICE}}."),
+  "new-code": t("Too many tries. The {{DEVICE}} now shows a new code.", "Слишком много попыток. На {{DEVICE}} показан новый код."),
+  busy: t("Wait a moment, then try again.", "Подождите немного и попробуйте снова."),
 };
 
 async function signIn(code, retries = 2) {
@@ -809,7 +880,9 @@ function renderBooks() {
   if (filtered.length === 0) {
     const p = document.createElement("p");
     p.className = "empty";
-    p.textContent = q ? "No books match \"" + $("book-search").value.trim() + "\"." : "No books in the library yet.";
+    p.textContent = q
+      ? t("No books match \"", "Нет книг по запросу «") + $("book-search").value.trim() + t("\".", "».")
+      : t("No books in the library yet.", "В библиотеке пока нет книг.");
     list.appendChild(p);
     return;
   }
@@ -1534,12 +1607,14 @@ function renderDictionaries() {
   const dicts = dictData.dictionaries || [];
   $("dict-count").textContent = dicts.length === 0
     ? ""
-    : (dicts.length === 1 ? "1 dictionary installed" : dicts.length + " dictionaries installed");
+    : RU
+      ? dicts.length + " " + ruPlural(dicts.length, "словарь установлен", "словаря установлено", "словарей установлено")
+      : (dicts.length === 1 ? "1 dictionary installed" : dicts.length + " dictionaries installed");
 
   if (dicts.length === 0) {
     const p = document.createElement("p");
     p.className = "empty";
-    p.textContent = "No dictionaries installed yet.";
+    p.textContent = t("No dictionaries installed yet.", "Словари ещё не установлены.");
     list.appendChild(p);
     return;
   }
@@ -2460,12 +2535,14 @@ function renderTranslate() {
   $("deepl-cancel").hidden = !translateData.has_key;
 
   if (!isDeepl) {
-    $("tr-provider-hint").textContent = "Google Translate is active. Works out of the box with no API key.";
+    $("tr-provider-hint").textContent = t("Google Translate is active. Works out of the box with no API key.", "Активен Google Переводчик. Работает сразу без API-ключа.");
   } else if (translateData.has_key) {
     const tier = translateData.key_tier === "pro" ? "Pro" : "Free";
-    $("tr-provider-hint").textContent = "DeepL (" + tier + ") is active for supported languages; other languages fall back to Google Translate.";
+    $("tr-provider-hint").textContent = RU
+      ? "Активен DeepL (" + tier + ") для поддерживаемых языков; остальные языки переводятся через Google."
+      : "DeepL (" + tier + ") is active for supported languages; other languages fall back to Google Translate.";
   } else {
-    $("tr-provider-hint").textContent = "DeepL is selected, but no API key is saved yet — using Google Translate until you paste one below.";
+    $("tr-provider-hint").textContent = t("DeepL is selected, but no API key is saved yet — using Google Translate until you paste one below.", "Выбран DeepL, но API-ключ не сохранён — используется Google Переводчик, пока вы не вставите ключ ниже.");
   }
 
   if (translateData.has_key) {
@@ -2570,9 +2647,9 @@ function isPlainHttp(address) {
 function renderSyncAddressHint() {
   const hint = $("sync-address-hint");
   if (syncData.preset === "koreader") {
-    hint.textContent = "KOReader’s public server is chosen on the {{DEVICE}}, so the address isn’t used.";
+    hint.textContent = t("KOReader’s public server is chosen on the {{DEVICE}}, so the address isn’t used.", "На {{DEVICE}} выбран публичный сервер KOReader, адрес не используется.");
   } else if (isPlainHttp($("sync-address").value)) {
-    hint.textContent = "This server isn’t encrypted: your login and positions can be read on the network.";
+    hint.textContent = t("This server isn’t encrypted: your login and positions can be read on the network.", "Сервер не зашифрован: логин и позиции могут быть перехвачены в сети.");
   } else {
     hint.textContent = "";
   }
@@ -2592,10 +2669,10 @@ function renderSync(fill) {
     $("sync-username").value = syncData.username;
     $("sync-password").value = "";
   }
-  $("sync-password").placeholder = syncData.has_password ? "Saved (leave empty to keep it)" : "";
+  $("sync-password").placeholder = syncData.has_password ? t("Saved (leave empty to keep it)", "Сохранён (оставьте пустым, чтобы не менять)") : "";
   $("sync-mode-hint").textContent = !syncData.on
-    ? "Progress sync is off. Turn it on and choose the server on the {{DEVICE}}: Settings → Reading → Progress sync."
-    : "Turn sync on or off and choose the server on the {{DEVICE}}: Settings → Reading → Progress sync.";
+    ? t("Progress sync is off. Turn it on and choose the server on the {{DEVICE}}: Settings → Reading → Progress sync.", "Синхронизация выключена. Включите её и выберите сервер на {{DEVICE}}: Настройки → Чтение → Синхронизация.")
+    : t("Turn sync on or off and choose the server on the {{DEVICE}}: Settings → Reading → Progress sync.", "Включение/выключение и выбор сервера на {{DEVICE}}: Настройки → Чтение → Синхронизация.");
   renderSyncAddressHint();
 }
 
@@ -2628,7 +2705,7 @@ $("sync-form").addEventListener("submit", async (ev) => {
     }
     syncData = data;
     renderSync(true);
-    addSyncNotice("Saved the sync login. Tap Test connection on the {{DEVICE}} to check it.", false);
+    addSyncNotice(t("Saved the sync login. Tap Test connection on the {{DEVICE}} to check it.", "Данные входа сохранены. Нажмите «Проверить соединение» на {{DEVICE}}."), false);
   } finally {
     $("sync-save").disabled = !!syncData.restart;
   }

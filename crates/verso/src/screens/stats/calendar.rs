@@ -233,7 +233,7 @@ impl Calendar {
         self.month != month
     }
 
-    /// Returns `Some(grouped)` when the "Group by book" preference changed.
+    /// Returns `Some(grouped)` when the crate::i18n::tr("Group by book") preference changed.
     pub fn on_gesture(&mut self, g: &Gesture, t: &Theme, history: &History) -> Option<bool> {
         if let Some(sheet) = &mut self.sheet {
             let day = sheet.day;
@@ -351,7 +351,7 @@ impl Calendar {
         cx.line(&day_title(day), t.heading, title, HAlign::Left);
         let detail = history.day(day);
         if detail.sessions.is_empty() {
-            cx.line("No sessions", t.small.gray(INK2), sum, HAlign::Left);
+            cx.line(crate::i18n::tr("No sessions"), t.small.gray(INK2), sum, HAlign::Left);
         } else {
             cx.line(&day_summary(&detail), t.small.gray(INK2), sum, HAlign::Left);
             draw_group_row(cx, toggle_row, &self.group_toggle);
@@ -369,7 +369,7 @@ fn day_rows(detail: &crate::stats::aggregate::DayDetail, group_by_book: bool) ->
 fn draw_group_row(cx: &mut DrawCx, row: Rect, toggle: &Toggle) {
     let t = cx.theme;
     let label_w = (row.w - Toggle::size(t).0 - t.mm(2.0)).max(0);
-    cx.line("Group by book", t.small, Rect { w: label_w, ..row }, HAlign::Left);
+    cx.line(crate::i18n::tr("Group by book"), t.small, Rect { w: label_w, ..row }, HAlign::Left);
     toggle.draw(cx);
 }
 

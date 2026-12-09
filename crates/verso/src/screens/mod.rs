@@ -80,6 +80,8 @@ pub enum Action {
     /// Inter). The app saves like on exit and rebuilds its screens as they
     /// were, keeping the open book's reader.
     UiFont(Option<crate::store::UiFont>),
+    /// The interface language changed: rebuild the screens in the new language.
+    Language,
 }
 
 /// What the screens were showing before the display turned, so the screens

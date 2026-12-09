@@ -49,7 +49,9 @@ pub enum Tab {
 }
 impl Tab {
     const ALL: [Tab; 3] = [Tab::Overview, Tab::Calendar, Tab::Books];
-    const LABELS: [&str; 3] = ["Overview", "Calendar", "Books"];
+    fn labels() -> [&'static str; 3] {
+        [crate::i18n::tr("Overview"), crate::i18n::tr("Calendar"), crate::i18n::tr("Books")]
+    }
 }
 
 /// What an open Reading Stats screen shows, kept across a turn of the
@@ -216,8 +218,8 @@ impl StatsScreen {
             history,
             loading: None,
             today,
-            top_bar: TopBar::new("Reading stats", true),
-            tabs: Segmented::texts(&Tab::LABELS, 0),
+            top_bar: TopBar::new(crate::i18n::tr("Reading stats"), true),
+            tabs: Segmented::texts(&Tab::labels(), 0),
             tab: Tab::Overview,
             body: Rect::default(),
         };
@@ -282,14 +284,14 @@ impl StatsScreen {
     fn save_goal(&mut self, goal: u32, cx: &mut EventCx) {
         if let Err(e) = self.store.update_settings(|s| s.daily_reading_goal_mins = goal) {
             log::error!("saving the daily reading goal: {e:#}");
-            cx.toast("Couldn't save the goal", None);
+            cx.toast(crate::i18n::tr("Couldn't save the goal"), None);
         }
     }
 
     fn save_group_by_book(&mut self, grouped: bool, cx: &mut EventCx) {
         if let Err(e) = self.store.update_settings(|s| s.stats_group_by_book = grouped) {
             log::error!("saving stats_group_by_book: {e:#}");
-            cx.toast("Couldn't save the setting", None);
+            cx.toast(crate::i18n::tr("Couldn't save the setting"), None);
         }
     }
 }
@@ -451,7 +453,7 @@ fn draw_empty(cx: &mut DrawCx, body: Rect) {
     let mut y = body.y + (body.h - icon - heading - note_h - 2 * gap) / 2;
     cx.icon(Icon::BarChart, Rect::new(body.x, y, body.w, icon), icon, INK3);
     y += icon + gap;
-    cx.line("No reading stats yet", t.heading, Rect::new(body.x, y, body.w, heading), HAlign::Center);
+    cx.line(crate::i18n::tr("No reading stats yet"), t.heading, Rect::new(body.x, y, body.w, heading), HAlign::Center);
     y += heading + gap;
     cx.paragraph(note, t.body.gray(INK2), Rect::new(body.center().x - text_w / 2, y, text_w, note_h), HAlign::Center);
 }

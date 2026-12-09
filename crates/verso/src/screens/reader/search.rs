@@ -132,19 +132,48 @@ impl Session {
 
     fn summary(&self) -> String {
         let n = self.hits.len();
-        let matches = if n == 1 { "1 match".to_owned() } else { format!("{n} matches") };
+        let ru = crate::i18n::is_ru();
+        let matches = if ru {
+            format!("{n} {}", crate::i18n::ru_plural(n, "совпадение", "совпадения", "совпадений"))
+        } else if n == 1 {
+            "1 match".to_owned()
+        } else {
+            format!("{n} matches")
+        };
         if let Some(e) = &self.error {
-            return format!("Couldn't search this book: {e}");
+            return if ru {
+                format!("Не удалось выполнить поиск: {e}")
+            } else {
+                format!("Couldn't search this book: {e}")
+            };
         }
         match self.status {
-            None => "Type a word or phrase".into(),
+            None => crate::i18n::tr("Type a word or phrase").into(),
             Some(SearchStatus::Searching) => {
                 let percent = (self.searched_pages * 100).checked_div(self.pages).unwrap_or(0);
-                if n == 0 { format!("Searching… {percent}%") } else { format!("{matches} so far · {percent}%") }
+                if ru {
+                    if n == 0 { format!("Поиск… {percent}%") } else { format!("{matches} · {percent}%") }
+                } else if n == 0 {
+                    format!("Searching… {percent}%")
+                } else {
+                    format!("{matches} so far · {percent}%")
+                }
             }
-            Some(SearchStatus::Finished) if n == 0 => format!("No matches for “{}”", self.query),
+            Some(SearchStatus::Finished) if n == 0 => {
+                if ru {
+                    format!("Нет совпадений для «{}»", self.query)
+                } else {
+                    format!("No matches for “{}”", self.query)
+                }
+            }
             Some(SearchStatus::Finished) => matches,
-            Some(SearchStatus::Limited) => format!("First {n} matches"),
+            Some(SearchStatus::Limited) => {
+                if ru {
+                    format!("Первые {matches}")
+                } else {
+                    format!("First {n} matches")
+                }
+            }
         }
     }
 }
@@ -173,20 +202,20 @@ pub(super) struct SearchView {
 
 impl SearchView {
     pub fn new(t: &Theme, screen: Rect, session: &Session, focus: bool, layouts: &[KeyboardLayout]) -> Self {
-        let mut top = TopBar::new("Search in book", true);
+        let mut top = TopBar::new(crate::i18n::tr("Search in book"), true);
         top.place(screen, t);
         let gap = t.mm(2.0);
         let content = Rect::new(screen.x + t.margin, top.rect().bottom() + gap, screen.w - 2 * t.margin, t.target);
         let submit_w = t.mm(22.0);
-        let mut field = TextField::new("Word or phrase");
+        let mut field = TextField::new(crate::i18n::tr("Word or phrase"));
         field.place(Rect { w: content.w - submit_w - gap, ..content });
         field.edit(&TextInput::Insert(session.query.clone()));
         field.focused = focus;
-        let mut submit = Button::new("Search", ButtonKind::Primary);
+        let mut submit = Button::new(crate::i18n::tr("Search"), ButtonKind::Primary);
         submit.place(Rect::new(content.right() - submit_w, content.y, submit_w, t.target), t);
         let row = Rect::new(content.x, content.bottom() + gap, content.w, t.target);
         let back_w = t.mm(42.0);
-        let mut back = Button::new("Return", ButtonKind::Secondary);
+        let mut back = Button::new(crate::i18n::tr("Return"), ButtonKind::Secondary);
         back.place(Rect::new(row.right() - back_w, row.y, back_w, row.h), t);
         let status = Rect { w: row.w - back_w - gap, ..row };
         let mut pager = Pager::new(1);
@@ -385,15 +414,20 @@ fn return_label(origin: &Origin, generation: u64, numbering: PageNumbering<'_>) 
     if origin.generation == generation
         && let Some(label) = numbering.point_label(origin.page)
     {
-        format!("Return to page {label}")
+        if crate::i18n::is_ru() {
+            format!("Вернуться к стр. {label}")
+        } else {
+            format!("Return to page {label}")
+        }
     } else {
-        "Return".into()
+        crate::i18n::tr("Return").into()
     }
 }
 
 fn result_context(chapter: &str, page: usize, stale: bool, numbering: PageNumbering<'_>) -> String {
     if !stale && let Some(label) = numbering.point_label(page) {
-        format!("{} · page {label}", crate::gfx::isolate_bidi(chapter))
+        let p_word = crate::i18n::tr("page");
+        format!("{} · {p_word} {label}", crate::gfx::isolate_bidi(chapter))
     } else {
         chapter.to_owned()
     }

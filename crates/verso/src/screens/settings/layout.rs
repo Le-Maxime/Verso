@@ -304,10 +304,20 @@ pub(in crate::screens) fn draw_zones(
     // Labels sit below the menu box so they never overlap it.
     let band = Rect::new(page.x, menu.bottom(), page.w, page.bottom() - menu.bottom());
     let forward = if back.x == inner.x { inner.split_left(back.w).1 } else { inner.split_right(back.w).1 };
-    cx.line("Back", t.caption.gray(ink(Zone::Back)), Rect { x: back.x, w: back.w, ..band }, HAlign::Center);
-    cx.line("Next", t.caption.gray(ink(Zone::Forward)), Rect { x: forward.x, w: forward.w, ..band }, HAlign::Center);
+    cx.line(
+        crate::i18n::tr("Back"),
+        t.caption.gray(ink(Zone::Back)),
+        Rect { x: back.x, w: back.w, ..band },
+        HAlign::Center,
+    );
+    cx.line(
+        crate::i18n::tr("Next"),
+        t.caption.gray(ink(Zone::Forward)),
+        Rect { x: forward.x, w: forward.w, ..band },
+        HAlign::Center,
+    );
     let menu_ink = if tried == Some(Zone::Menu) { PAPER } else { INK2 };
-    cx.line("Menu", t.caption.gray(menu_ink), menu, HAlign::Center);
+    cx.line(crate::i18n::tr("Menu"), t.caption.gray(menu_ink), menu, HAlign::Center);
 }
 /// The shaded back zone in the tap-zone preview (an exact panel gray).
 const FILL_ZONE: u8 = 0xdd;

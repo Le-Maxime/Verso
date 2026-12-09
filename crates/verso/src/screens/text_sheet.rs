@@ -46,6 +46,9 @@ pub enum TextEvent {
 const TAB_TEXT: usize = 0;
 const TAB_FORMAT: usize = 1;
 /// The paragraph choices: label, `paragraphs` and `spaced_indent`.
+fn paragraph_labels() -> [&'static str; 4] {
+    [crate::i18n::tr("Book"), crate::i18n::tr("Indent"), crate::i18n::tr("Spaced"), crate::i18n::tr("Both")]
+}
 const PARAGRAPHS: [(&str, Paragraphs, bool); 4] = [
     ("Book", Paragraphs::Book, false),
     ("Indent", Paragraphs::Indented, false),

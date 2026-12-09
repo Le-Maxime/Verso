@@ -67,7 +67,9 @@ pub struct TransferScreen {
 }
 
 /// Confirmation sheet shown when tapping Done during an active upload.
-const STOP_MESSAGE: &str = "A file is still being received. Stopping now will cancel it.";
+fn stop_message() -> &'static str {
+    crate::i18n::tr("A file is still being received. Stopping now will cancel it.")
+}
 
 struct ConfirmStop {
     sheet: Sheet,
@@ -78,22 +80,24 @@ struct ConfirmStop {
 
 impl ConfirmStop {
     fn new(t: &Theme, screen: Rect) -> Self {
-        let sheet = Sheet::open("Stop Wi-Fi transfer?", t.mm(58.0).min(screen.h - t.top_bar), screen, t);
+        let sheet =
+            Sheet::open(crate::i18n::tr("Stop Wi-Fi transfer?"), t.mm(58.0).min(screen.h - t.top_bar), screen, t);
         let c = sheet.content(t);
         let buttons_y = c.bottom() - t.margin - t.button_h;
         let text = Rect { h: buttons_y - c.y - t.mm(3.0), ..c };
         let w = (c.w - t.mm(3.0)) / 2;
-        let mut keep = Button::new("Keep waiting", ButtonKind::Secondary);
+        let mut keep = Button::new(crate::i18n::tr("Keep waiting"), ButtonKind::Secondary);
         keep.place(Rect::new(c.x, buttons_y, w, t.button_h), t);
-        let mut stop = Button::new("Stop", ButtonKind::Primary);
+        let mut stop = Button::new(crate::i18n::tr("Stop"), ButtonKind::Primary);
         stop.place(Rect::new(c.right() - w, buttons_y, w, t.button_h), t);
         Self { sheet, text, keep, stop }
     }
 
     fn draw(&self, cx: &mut DrawCx) {
         self.sheet.draw(cx);
-        let height = cx.text.measure(STOP_MESSAGE, cx.theme.body, Some(self.text.w as f32)).1.ceil() as i32;
-        cx.paragraph(STOP_MESSAGE, cx.theme.body, Rect { h: height.min(self.text.h), ..self.text }, HAlign::Left);
+        let msg = stop_message();
+        let height = cx.text.measure(msg, cx.theme.body, Some(self.text.w as f32)).1.ceil() as i32;
+        cx.paragraph(msg, cx.theme.body, Rect { h: height.min(self.text.h), ..self.text }, HAlign::Left);
         self.keep.draw(cx);
         self.stop.draw(cx);
     }
@@ -127,25 +131,35 @@ enum RestartChoice {
 
 impl RestartSheet {
     fn new(t: &Theme, screen: Rect, can_restart: bool) -> Self {
-        let sheet = Sheet::open("Restart Verso to apply changes", t.mm(52.0).min(screen.h - t.top_bar), screen, t);
+        let sheet = Sheet::open(
+            crate::i18n::tr("Restart Verso to apply changes"),
+            t.mm(52.0).min(screen.h - t.top_bar),
+            screen,
+            t,
+        );
         let c = sheet.content(t);
         let buttons_y = c.bottom() - t.margin - t.button_h;
         let text = Rect { h: buttons_y - c.y - t.mm(3.0), ..c };
         let w = (c.w - t.mm(3.0)) / 2;
-        let mut later = Button::new("Later", ButtonKind::Secondary);
+        let mut later = Button::new(crate::i18n::tr("Later"), ButtonKind::Secondary);
         later.place(Rect::new(c.x, buttons_y, w, t.button_h), t);
-        let mut restart = Button::new(if can_restart { "Restart" } else { "Exit" }, ButtonKind::Primary);
+        let mut restart = Button::new(
+            if can_restart { crate::i18n::tr("Restart") } else { crate::i18n::tr("Exit") },
+            ButtonKind::Primary,
+        );
         restart.place(Rect::new(c.right() - w, buttons_y, w, t.button_h), t);
         Self { sheet, text, later, restart, can_restart }
     }
 
     fn message(&self) -> &'static str {
         if self.can_restart {
-            "You changed Verso’s data over Wi-Fi. Verso reads it when it starts, and until then it may save over \
-             your changes. Restart now to apply them."
+            crate::i18n::tr(
+                "You changed Verso’s data over Wi-Fi. Verso reads it when it starts, and until then it may save over your changes. Restart now to apply them.",
+            )
         } else {
-            "You changed Verso’s data over Wi-Fi. Exit Verso and open it again to apply your changes; until then \
-             it may save over them. Exit doesn’t save."
+            crate::i18n::tr(
+                "You changed Verso’s data over Wi-Fi. Exit Verso and open it again to apply your changes; until then it may save over them. Exit doesn’t save.",
+            )
         }
     }
 
@@ -176,7 +190,7 @@ impl TransferScreen {
     }
 
     pub(crate) fn with_device(t: &Theme, screen: Rect, store: Store, device: Device, waker: Waker) -> Self {
-        let mut top = TopBar::new("Wi-Fi transfer", true);
+        let mut top = TopBar::new(crate::i18n::tr("Wi-Fi transfer"), true);
         top.place(screen, t);
         let content = screen.split_top(t.top_bar).1.inset(t.margin);
         let bottom = content.bottom() - t.button_h;
@@ -203,9 +217,9 @@ impl TransferScreen {
                 Rect::new(x, bottom, w, t.button_h),
             )
         };
-        let mut done = Button::new("Done", ButtonKind::Secondary);
+        let mut done = Button::new(crate::i18n::tr("Done"), ButtonKind::Secondary);
         done.place(done_rect, t);
-        let mut again = Button::new("Try again", ButtonKind::Primary);
+        let mut again = Button::new(crate::i18n::tr("Try again"), ButtonKind::Primary);
         let again_w = t.mm(45.0).min(info.w);
         again.place(Rect::new(info.x + (info.w - again_w) / 2, info.y + t.mm(52.0), again_w, t.button_h), t);
         let settings = store.settings();
@@ -344,6 +358,34 @@ impl TransferScreen {
     /// The heading and note shown instead of the address, if not ready.
     fn message(&self) -> Option<(&'static str, String)> {
         let device = crate::platform::device_name();
+        let ru = crate::i18n::is_ru();
+        if ru {
+            let saved = || format!("Verso использует сети из настроек {device}.");
+            return Some(match self.snapshot.phase {
+                Phase::Ready => return None,
+                Phase::Starting => ("Включение Wi-Fi…", saved()),
+                Phase::Waiting => ("Ожидание подключения Wi-Fi…", saved()),
+                Phase::NoNetwork => {
+                    ("Wi-Fi не подключён", format!("Проверьте сеть в настройках {device} и попробуйте снова."))
+                }
+                Phase::Stopped(Stop::Idle) => (
+                    "Передача по Wi-Fi остановлена",
+                    "Останавливается через 10 минут бездействия для экономии заряда.".into(),
+                ),
+                Phase::Stopped(Stop::Slept) => {
+                    ("Передача по Wi-Fi остановлена", format!("Останавливается при переходе {device} в сон."))
+                }
+                Phase::Failed(Failure::Wifi) => {
+                    ("Не удалось включить Wi-Fi", format!("Попробуйте снова или включите Wi-Fi в настройках {device}."))
+                }
+                Phase::Failed(Failure::PortInUse) => {
+                    ("Порт 80 занят", format!("Его использует другая программа на {device}."))
+                }
+                Phase::Failed(Failure::Server) => {
+                    ("Не удалось запустить передачу по Wi-Fi", "Попробуйте снова. Подробности в verso.log.".into())
+                }
+            });
+        }
         let saved = || format!("Verso uses the networks saved in {device} settings.");
         Some(match self.snapshot.phase {
             Phase::Ready => return None,
@@ -375,10 +417,11 @@ impl TransferScreen {
         let line = |cx: &mut DrawCx, text: &str, style: TextStyle, y: i32, h: i32| {
             cx.line(text, style, Rect::new(b.x, y, b.w, h), HAlign::Center);
         };
-        line(cx, "On your phone or computer, open", t.body.gray(INK2), y, t.mm(7.0));
+        line(cx, crate::i18n::tr("On your phone or computer, open"), t.body.gray(INK2), y, t.mm(7.0));
         y += t.mm(8.0);
+        let or_lbl = crate::i18n::tr("or");
         let (first, second) = match (self.snapshot.name_url(), self.snapshot.ip_url()) {
-            (Some(name), ip) => (name, ip.map(|ip| format!("or {ip}"))),
+            (Some(name), ip) => (name, ip.map(|ip| format!("{or_lbl} {ip}"))),
             (None, Some(ip)) => (ip, None),
             (None, None) => return,
         };
@@ -400,11 +443,11 @@ impl TransferScreen {
             draw_qr(cx, Rect::new(x, y, side, side), qr);
         }
         let c = Rect::new(x + side + gap, y, code_w, side);
-        cx.section_label("Code", Rect::new(c.x, c.y + t.mm(2.0), c.w, t.mm(8.0)));
+        cx.section_label(crate::i18n::tr("Code"), Rect::new(c.x, c.y + t.mm(2.0), c.w, t.mm(8.0)));
         let digits = TextStyle::new(t.pt(28.0), Weight::SemiBold, Family::Sans).tracking(0.25);
         cx.line(&self.snapshot.code, digits, Rect::new(c.x, c.y + t.mm(10.0), c.w, t.mm(14.0)), HAlign::Left);
         cx.paragraph(
-            "Same Wi-Fi network only. The QR code includes the code.",
+            crate::i18n::tr("Same Wi-Fi network only. The QR code includes the code."),
             t.small.gray(INK2),
             Rect::new(c.x, c.y + t.mm(25.0), c.w, t.mm(12.0)),
             HAlign::Left,
@@ -425,11 +468,11 @@ impl TransferScreen {
         let t = cx.theme;
         let l = self.list;
         cx.hline(l.y, l.x, l.right(), t.hairline, LINE);
-        cx.section_label("Received", Rect::new(l.x, l.y + t.mm(3.0), l.w, t.mm(8.0)));
+        cx.section_label(crate::i18n::tr("Received"), Rect::new(l.x, l.y + t.mm(3.0), l.w, t.mm(8.0)));
         let top = l.y + t.mm(10.0);
         if self.snapshot.activity.is_empty() {
             cx.paragraph(
-                "Books and dictionaries you send show up here.",
+                crate::i18n::tr("Books and dictionaries you send show up here."),
                 t.small.gray(INK2),
                 Rect::new(l.x, top, l.w, t.mm(12.0)),
                 HAlign::Left,
@@ -527,7 +570,7 @@ impl Screen for TransferScreen {
                 Some(RestartChoice::Dismiss) => self.restart_sheet = None,
                 Some(RestartChoice::Later) => {
                     self.restart_sheet = None;
-                    cx.toast("Verso may save over your changes until it starts again.", None);
+                    cx.toast(crate::i18n::tr("Verso may save over your changes until it starts again."), None);
                     self.begin_closing();
                 }
                 Some(RestartChoice::Restart) => {
@@ -659,7 +702,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
     let stop = ConfirmStop::new(t, screen);
     let mut samples = vec![
         Parts::new("ConfirmStop", stop.sheet.rect(), [stop.keep.rect(), stop.stop.rect()])
-            .body(stop.text, text_h(text, STOP_MESSAGE, t.body, stop.text.w)),
+            .body(stop.text, text_h(text, stop_message(), t.body, stop.text.w)),
     ];
     for can_restart in [true, false] {
         let restart = RestartSheet::new(t, screen, can_restart);

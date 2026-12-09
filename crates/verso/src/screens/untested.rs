@@ -5,6 +5,7 @@ use anyhow::Result;
 
 use crate::geom::Rect;
 use crate::gfx::HAlign;
+use crate::i18n::{self, tr};
 use crate::platform::DeviceModel;
 use crate::store::{Settings, Store};
 use crate::ui::gesture::Gesture;
@@ -30,10 +31,17 @@ pub fn mark_seen(store: &Store, key: &str) -> Result<()> {
 }
 
 pub fn message(model: &DeviceModel) -> String {
-    format!(
-        "Verso hasn’t been tested on {} yet. If something looks wrong, Settings → Help → Create problem report.",
-        model.name
-    )
+    if i18n::is_ru() {
+        format!(
+            "Verso ещё не тестировался на {}. Если что-то выглядит не так: Настройки → Помощь → Создать отчёт об ошибке.",
+            model.name
+        )
+    } else {
+        format!(
+            "Verso hasn’t been tested on {} yet. If something looks wrong, Settings → Help → Create problem report.",
+            model.name
+        )
+    }
 }
 
 pub struct UntestedSheet {
@@ -47,10 +55,15 @@ pub struct UntestedSheet {
 
 impl UntestedSheet {
     pub fn new(t: &Theme, screen: Rect, store: Store, model: &DeviceModel) -> Self {
-        let title = format!("Not tested on this {} yet", crate::platform::device_name());
+        let dev = crate::platform::device_name();
+        let title = if i18n::is_ru() {
+            format!("Ещё не проверено на этом {dev}")
+        } else {
+            format!("Not tested on this {dev} yet")
+        };
         let sheet = super::update::sheet(&title, t.mm(52.0), screen, t);
         let c = sheet.content(t);
-        let mut ok = Button::new("OK", ButtonKind::Primary);
+        let mut ok = Button::new(tr("OK"), ButtonKind::Primary);
         ok.place(Rect::new(c.x, c.bottom() - t.margin - t.button_h, c.w, t.button_h), t);
         let text = Rect { h: ok.rect().y - c.y - t.mm(3.0), ..c };
         Self { store, key: model.key.clone(), sheet, message: message(model), text, ok }

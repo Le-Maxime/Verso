@@ -183,6 +183,9 @@ pub struct Settings {
     /// The font that replaces Inter in the interface; `None` is Inter.
     /// Settings → Display → Interface → Interface font.
     pub ui_font: Option<UiFont>,
+    /// Interface language (English or Russian).
+    /// Settings → Display → Interface → Language.
+    pub language: crate::i18n::Language,
 }
 
 /// [`Settings::light`]: the platform's `Frontlight`, in its own scale.
@@ -265,6 +268,7 @@ impl Default for Settings {
             keyboard_layouts: vec![KeyboardLayout::En],
             highlight: Default::default(),
             ui_font: None,
+            language: Default::default(),
         }
     }
 }
@@ -393,10 +397,10 @@ impl AutoRotate {
     /// Its name in Settings and the drawer.
     pub fn label(self) -> &'static str {
         match self {
-            AutoRotate::Off => "Off",
-            AutoRotate::Portrait => "Portrait",
-            AutoRotate::Landscape => "Landscape",
-            AutoRotate::All => "All",
+            AutoRotate::Off => crate::i18n::tr("Off"),
+            AutoRotate::Portrait => crate::i18n::tr("Portrait"),
+            AutoRotate::Landscape => crate::i18n::tr("Landscape"),
+            AutoRotate::All => crate::i18n::tr("All"),
         }
     }
 

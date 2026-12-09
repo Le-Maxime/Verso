@@ -16,9 +16,9 @@ impl Editor {
         keyboard.place(screen, t);
         let y = area.y + t.target + t.mm(18.0);
         let w = (area.w - t.mm(3.0)) / 2;
-        let mut cancel = Button::new("Cancel", ButtonKind::Secondary);
+        let mut cancel = Button::new(crate::i18n::tr("Cancel"), ButtonKind::Secondary);
         cancel.place(Rect::new(area.x, y, w, t.button_h), t);
-        let mut save = Button::new("Save", ButtonKind::Primary);
+        let mut save = Button::new(crate::i18n::tr("Save"), ButtonKind::Primary);
         save.place(Rect::new(area.right() - w, y, w, t.button_h), t);
         if screen.w > screen.h {
             let field_w = area.w * 3 / 5 - t.mm(3.0);
@@ -48,7 +48,7 @@ impl Dictionaries {
         let value = editor.input.value().trim().to_owned();
         let edit = match &editor.field {
             Field::New | Field::Rename(_) if value.is_empty() => {
-                cx.toast("Enter a set name", None);
+                cx.toast(crate::i18n::tr("Enter a set name"), None);
                 return;
             }
             Field::New => {

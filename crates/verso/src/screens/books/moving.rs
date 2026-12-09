@@ -37,32 +37,49 @@ pub(super) struct ClashSheet {
 }
 impl ClashSheet {
     fn new(t: &Theme, screen: Rect, item: &MoveItem, destination: &Path) -> Self {
-        let sheet = Sheet::open("Name already taken", t.mm(65.0), screen, t);
+        let sheet = Sheet::open(crate::i18n::tr("Name already taken"), t.mm(65.0), screen, t);
         let c = sheet.content(t);
         let text = Rect::new(c.x, c.y, c.w, t.mm(17.0));
+        let ru = crate::i18n::is_ru();
         let message = match item {
-            MoveItem::Book(path) => format!("“{}” or its KOReader data already exists here.", collections::name(path)),
+            MoveItem::Book(path) => {
+                if ru {
+                    format!("«{}» или его данные KOReader уже существуют здесь.", collections::name(path))
+                } else {
+                    format!("“{}” or its KOReader data already exists here.", collections::name(path))
+                }
+            }
             // A plain file can take a folder's name too.
             MoveItem::Folder(path) if path.file_name().is_some_and(|n| !destination.join(n).is_dir()) => {
-                format!("“{}” already exists here.", collections::name(path))
+                if ru {
+                    format!("«{}» уже существует здесь.", collections::name(path))
+                } else {
+                    format!("“{}” already exists here.", collections::name(path))
+                }
             }
-            MoveItem::Folder(path) => format!("A folder named “{}” already exists here.", collections::name(path)),
+            MoveItem::Folder(path) => {
+                if ru {
+                    format!("Папка «{}» уже существует здесь.", collections::name(path))
+                } else {
+                    format!("A folder named “{}” already exists here.", collections::name(path))
+                }
+            }
         };
         let all_label = Rect::new(c.x, text.bottom() + t.mm(2.0), c.w - t.mm(15.0), t.target);
         let mut all = Toggle::new(false);
         all.place(c.right(), all_label.center().y, t);
         let y = all_label.bottom() + t.mm(4.0);
         let w = (c.w - t.mm(3.0)) / 2;
-        let mut skip = Button::new("Skip", ButtonKind::Secondary);
+        let mut skip = Button::new(crate::i18n::tr("Skip"), ButtonKind::Secondary);
         skip.place(Rect::new(c.x, y, w, t.button_h), t);
-        let mut keep = Button::new("Keep both", ButtonKind::Primary);
+        let mut keep = Button::new(crate::i18n::tr("Keep both"), ButtonKind::Primary);
         keep.place(Rect::new(c.right() - w, y, w, t.button_h), t);
         Self { sheet, message, text, all, all_label, skip, keep }
     }
     pub(super) fn draw(&self, cx: &mut DrawCx) {
         self.sheet.draw(cx);
         cx.paragraph(&self.message, cx.theme.body, self.text, HAlign::Left);
-        cx.line("Apply to all", cx.theme.body, self.all_label, HAlign::Left);
+        cx.line(crate::i18n::tr("Apply to all"), cx.theme.body, self.all_label, HAlign::Left);
         self.all.draw(cx);
         self.skip.draw(cx);
         self.keep.draw(cx);
@@ -113,7 +130,7 @@ impl Books {
             })
             .collect();
         if items.len() != targets.len() {
-            cx.toast("The selection has changed", None);
+            cx.toast(crate::i18n::tr("The selection has changed"), None);
             return;
         }
         // Snapshot paths before switching away from search.
@@ -139,13 +156,13 @@ impl Books {
     pub(super) fn paste_reason(&self) -> Option<&'static str> {
         let carry = self.carry.as_ref()?;
         let Some(dest) = &self.navigation.folder else {
-            return Some("Choose a destination folder");
+            return Some(crate::i18n::tr("Choose a destination folder"));
         };
         if carry.items.iter().any(|item| item.path().parent() == Some(dest.as_path())) {
-            return Some("Choose a different folder");
+            return Some(crate::i18n::tr("Choose a different folder"));
         }
         if carry.items.iter().any(|item| matches!(item, MoveItem::Folder(p) if dest.starts_with(p))) {
-            return Some("Cannot paste inside a moving folder");
+            return Some(crate::i18n::tr("Cannot paste inside a moving folder"));
         }
         None
     }
@@ -222,19 +239,52 @@ impl Books {
         self.library.pause(false);
         cx.refresh(self.screen, RefreshMode::Clean);
         let total = carry.items.len();
+        let ru = crate::i18n::is_ru();
         if let PasteEnd::Failed(error) = end {
             // Also reconcile the very rare case where a sidecar error and its
             // rollback both failed. The error names the surviving book path.
             self.library.rescan();
-            let report = format!("Moved {} of {total} ({} skipped):\n\n{error}", paste.moved, paste.skipped);
-            cx.toast(format!("Moved {} of {total}", paste.moved), None);
-            self.overlay = Some(Overlay::Details(Details::from_text(cx.theme, self.screen, "Move incomplete", report)));
+            let (report, toast_msg, title) = if ru {
+                (
+                    format!("Перемещено {} из {total} (пропущено: {}):\n\n{error}", paste.moved, paste.skipped),
+                    format!("Перемещено {} из {total}", paste.moved),
+                    "Перемещение не завершено",
+                )
+            } else {
+                (
+                    format!("Moved {} of {total} ({} skipped):\n\n{error}", paste.moved, paste.skipped),
+                    format!("Moved {} of {total}", paste.moved),
+                    "Move incomplete",
+                )
+            };
+            cx.toast(toast_msg, None);
+            self.overlay = Some(Overlay::Details(Details::from_text(cx.theme, self.screen, title, report)));
         } else if end == PasteEnd::Cancelled {
-            let skipped = if paste.skipped > 0 { format!(" · {} skipped", paste.skipped) } else { String::new() };
-            cx.toast(format!("Moved {} of {total}{skipped} · rest left in place", paste.moved), None);
+            let msg = if ru {
+                let skipped = if paste.skipped > 0 {
+                    format!(" · пропущено: {}", paste.skipped)
+                } else {
+                    String::new()
+                };
+                format!("Перемещено {} из {total}{skipped} · остальные на месте", paste.moved)
+            } else {
+                let skipped = if paste.skipped > 0 { format!(" · {} skipped", paste.skipped) } else { String::new() };
+                format!("Moved {} of {total}{skipped} · rest left in place", paste.moved)
+            };
+            cx.toast(msg, None);
         } else {
-            let suffix = if paste.skipped > 0 { format!(" · {} skipped", paste.skipped) } else { String::new() };
-            cx.toast(format!("Moved {}{suffix}", counted(paste.moved, "item")), None);
+            let msg = if ru {
+                let suffix = if paste.skipped > 0 {
+                    format!(" · пропущено: {}", paste.skipped)
+                } else {
+                    String::new()
+                };
+                format!("Перемещено: {}{suffix}", counted(paste.moved, "item"))
+            } else {
+                let suffix = if paste.skipped > 0 { format!(" · {} skipped", paste.skipped) } else { String::new() };
+                format!("Moved {}{suffix}", counted(paste.moved, "item"))
+            };
+            cx.toast(msg, None);
         }
     }
 }

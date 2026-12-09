@@ -1,5 +1,7 @@
 //! Drawing the drawer, and how each tile looks and reads.
 
+use crate::i18n::{self, tr};
+
 use super::*;
 
 /// Sub-labels on an "on" (black) tile.
@@ -13,81 +15,89 @@ impl TopDrawer {
         match tile {
             Tile::Wifi => {
                 let (state, sub) = match (self.net.wifi_pending, self.net.wifi) {
-                    (Some(true), _) => (TileState::Pending, "Turning on…"),
-                    (Some(false), _) => (TileState::Pending, "Turning off…"),
+                    (Some(true), _) => (TileState::Pending, tr("Turning on…")),
+                    (Some(false), _) => (TileState::Pending, tr("Turning off…")),
                     // Automatic mode: "On" only for the reader's own hold.
-                    (None, Some(true)) if self.net.wifi_auto && !self.net.wifi_manual => (TileState::On, "Auto"),
-                    (None, Some(true)) => (TileState::On, "On"),
-                    (None, Some(false)) if self.net.wifi_auto => (TileState::Off, "Auto"),
-                    (None, Some(false)) => (TileState::Off, "Off"),
-                    (None, None) if self.net.probing => (TileState::Off, "Checking…"),
-                    (None, None) => (TileState::Off, "Unknown"),
+                    (None, Some(true)) if self.net.wifi_auto && !self.net.wifi_manual => (TileState::On, tr("Auto")),
+                    (None, Some(true)) => (TileState::On, tr("On")),
+                    (None, Some(false)) if self.net.wifi_auto => (TileState::Off, tr("Auto")),
+                    (None, Some(false)) => (TileState::Off, tr("Off")),
+                    (None, None) if self.net.probing => (TileState::Off, tr("Checking…")),
+                    (None, None) => (TileState::Off, tr("Unknown")),
                 };
                 (state, tile.icon(), "Wi-Fi", sub.into())
             }
             Tile::Bluetooth => {
                 let (state, sub) = match (self.net.bluetooth_pending, self.net.bluetooth) {
-                    (Some(true), _) => (TileState::Pending, "Turning on…"),
-                    (None, Some(true)) => (TileState::On, "On"),
+                    (Some(true), _) => (TileState::Pending, tr("Turning on…")),
+                    (None, Some(true)) => (TileState::On, tr("On")),
                     // Turning off shows as off at once: the firmware can take
                     // 20 s over it, and a failure turns the tile back on.
-                    (Some(false), _) | (None, _) => (TileState::Off, "Off"),
+                    (Some(false), _) | (None, _) => (TileState::Off, tr("Off")),
                 };
                 (state, tile.icon(), "Bluetooth", sub.into())
             }
             Tile::Ssh => {
                 let (state, sub) = match self.net.ssh_pending {
-                    Some(true) => (TileState::Pending, "Starting…".into()),
-                    Some(false) => (TileState::Pending, "Stopping…".into()),
-                    None if self.net.ssh.running => (TileState::On, format!("On · :{}", ssh::PORT).into()),
-                    None if self.net.ssh.unavailable.is_some() => (TileState::Off, "Unavailable".into()),
-                    None => (TileState::Off, "Off".into()),
+                    Some(true) => (TileState::Pending, tr("Starting…").into()),
+                    Some(false) => (TileState::Pending, tr("Stopping…").into()),
+                    None if self.net.ssh.running => (TileState::On, format!("{} · :{}", tr("On"), ssh::PORT).into()),
+                    None if self.net.ssh.unavailable.is_some() => (TileState::Off, tr("Unavailable").into()),
+                    None => (TileState::Off, tr("Off").into()),
                 };
                 (state, tile.icon(), "SSH", sub)
             }
             Tile::DarkMode => {
-                let (state, sub) = if self.dark { (TileState::On, "On") } else { (TileState::Off, "Off") };
-                (state, tile.icon(), "Dark mode", sub.into())
+                let (state, sub) = if self.dark { (TileState::On, tr("On")) } else { (TileState::Off, tr("Off")) };
+                (state, tile.icon(), tr("Dark mode"), sub.into())
             }
             Tile::Orientation => {
                 let icon = if self.orientation.is_landscape() { Icon::Landscape } else { Icon::Portrait };
                 let (state, sub) = match self.auto_rotate {
-                    Some(AutoRotate::Off) => (TileState::Off, "Locked"),
-                    Some(AutoRotate::All) => (TileState::On, "Auto"),
+                    Some(AutoRotate::Off) => (TileState::Off, tr("Locked")),
+                    Some(AutoRotate::All) => (TileState::On, tr("Auto")),
                     Some(mode) => (TileState::On, mode.label()),
                     None => (TileState::Off, orientation_name(self.orientation, false)),
                 };
-                (state, icon, "Orientation", sub.into())
+                (state, icon, tr("Orientation"), sub.into())
             }
-            Tile::Refresh => (TileState::Off, tile.icon(), "Refresh", "Clear screen".into()),
-            Tile::Transfer if narrow => (TileState::Off, tile.icon(), "Transfer", "Web app".into()),
-            Tile::Transfer => (TileState::Off, tile.icon(), "Wi-Fi transfer", "Books & files".into()),
-            Tile::Settings => (TileState::Off, tile.icon(), "Settings", "All options".into()),
-            Tile::Sleep => (TileState::Off, tile.icon(), "Sleep", "Now".into()),
+            Tile::Refresh => (TileState::Off, tile.icon(), tr("Refresh"), tr("Clear screen").into()),
+            Tile::Transfer if narrow => (TileState::Off, tile.icon(), tr("Transfer"), tr("Web app").into()),
+            Tile::Transfer => (TileState::Off, tile.icon(), tr("Wi-Fi transfer"), tr("Books & files").into()),
+            Tile::Settings => (TileState::Off, tile.icon(), tr("Settings"), tr("All options").into()),
+            Tile::Sleep => (TileState::Off, tile.icon(), tr("Sleep"), tr("Now").into()),
             Tile::Exit => {
-                (TileState::Off, tile.icon(), "Exit", format!("To {}", crate::platform::device_name()).into())
+                let dev = crate::platform::device_name();
+                let sub = if i18n::is_ru() { format!("В {dev}") } else { format!("To {dev}") };
+                (TileState::Off, tile.icon(), tr("Exit"), sub.into())
             }
-            Tile::Report => (TileState::Off, tile.icon(), "Report", "Problem report".into()),
-            Tile::About => (TileState::Off, tile.icon(), "About", "RAM & CPU".into()),
+            Tile::Report => (TileState::Off, tile.icon(), tr("Report"), tr("Problem report").into()),
+            Tile::About => (TileState::Off, tile.icon(), tr("About"), tr("RAM & CPU").into()),
             Tile::PageAnimation => {
-                let (state, sub) =
-                    if self.page_animation == Some(true) { (TileState::On, "On") } else { (TileState::Off, "Off") };
-                (state, tile.icon(), "Animation", sub.into())
+                let (state, sub) = if self.page_animation == Some(true) {
+                    (TileState::On, tr("On"))
+                } else {
+                    (TileState::Off, tr("Off"))
+                };
+                (state, tile.icon(), tr("Animation"), sub.into())
             }
             Tile::SwapPageButtons => {
-                let (state, sub) =
-                    if self.swap_page_buttons == Some(true) { (TileState::On, "On") } else { (TileState::Off, "Off") };
-                (state, tile.icon(), "Swap keys", sub.into())
+                let (state, sub) = if self.swap_page_buttons == Some(true) {
+                    (TileState::On, tr("On"))
+                } else {
+                    (TileState::Off, tr("Off"))
+                };
+                (state, tile.icon(), tr("Swap keys"), sub.into())
             }
-            Tile::Sync => (TileState::Off, tile.icon(), "Sync", "Now".into()),
+            Tile::Sync => (TileState::Off, tile.icon(), tr("Sync"), tr("Now").into()),
             // What a tap does, as every other tile's sub-label says what its
             // tap does; a tap explains itself in the toast it raises.
-            Tile::Screenshot => (
-                TileState::Off,
-                tile.icon(),
-                "Screenshot",
-                format!("In {} seconds", super::SCREENSHOT_DELAY.as_secs()).into(),
-            ),
+            Tile::Screenshot => {
+                let secs = super::SCREENSHOT_DELAY.as_secs();
+                let sub =
+                    if crate::i18n::is_ru() { format!("Через {secs} с.") } else { format!("In {secs} seconds") };
+                (TileState::Off, tile.icon(), tr("Screenshot"), sub.into())
+            }
         }
     }
 
@@ -170,15 +180,15 @@ impl TopDrawer {
         Some(match (&ssh.hostname, &ssh.address) {
             (Some(host), Some(ip)) => format!("{host}.local · {ip}"),
             (None, Some(ip)) => ip.clone(),
-            _ if self.net.wifi == Some(false) => "Wi-Fi is off".to_owned(),
-            _ => "Waiting for Wi-Fi…".to_owned(),
+            _ if self.net.wifi == Some(false) => tr("Wi-Fi is off").to_owned(),
+            _ => tr("Waiting for Wi-Fi…").to_owned(),
         })
     }
 
     fn draw_sliders(&self, cx: &mut DrawCx) {
         let t = cx.theme;
         let wide = self.screen.w > self.screen.h;
-        let rows = [(Icon::Sun, "Light", &self.light), (Icon::Flame, "Warmth", &self.warmth)];
+        let rows = [(Icon::Sun, tr("Light"), &self.light), (Icon::Flame, tr("Warmth"), &self.warmth)];
         for ((icon, label, slider), row) in rows.into_iter().zip(&self.layout.sliders) {
             let Some(slider) = slider else { continue };
             let parts = row_parts(t, *row, wide);
@@ -194,13 +204,14 @@ impl TopDrawer {
         let t = cx.theme;
         let r = &self.rotation;
         r.back.draw(cx);
-        cx.line("Rotation", t.button, r.title, HAlign::Left);
+        cx.line(tr("Rotation"), t.button, r.title, HAlign::Left);
         let style = t.small.gray(INK2);
-        let h = cx.text.measure(rotation_picker::HINT, style, Some(r.hint.w as f32)).1.ceil() as i32;
-        cx.paragraph(rotation_picker::HINT, style, Rect { h, ..r.hint }, HAlign::Left);
+        let hint = rotation_picker::hint();
+        let h = cx.text.measure(hint, style, Some(r.hint.w as f32)).1.ceil() as i32;
+        cx.paragraph(hint, style, Rect { h, ..r.hint }, HAlign::Left);
         r.picker.draw(cx);
         if let Some((modes, label)) = &r.auto {
-            cx.line(rotation_picker::AUTO, t.body, *label, HAlign::Left);
+            cx.line(rotation_picker::auto(), t.body, *label, HAlign::Left);
             modes.draw(cx);
         }
     }
@@ -228,10 +239,10 @@ impl TopDrawer {
         let sub_style = t.caption.gray(sub_gray);
         let inner = rect.w - 2 * t.mm(1.2);
         if *tile == Tile::Transfer && cx.text.width(title, title_style) > inner as f32 {
-            (title, sub) = ("Transfer", "Web app".into());
+            (title, sub) = (tr("Transfer"), tr("Web app").into());
         }
         if *tile == Tile::Report && cx.text.width(&sub, sub_style) > inner as f32 {
-            sub = "Problems".into();
+            sub = tr("Problems").into();
         }
         if *tile == Tile::Orientation && self.auto_rotate.is_none() && cx.text.width(&sub, sub_style) > inner as f32 {
             sub = orientation_name(self.orientation, true).into();
@@ -257,11 +268,11 @@ impl TopDrawer {
 /// The Orientation tile's subtitle; `short` for narrow tiles (6" portrait).
 pub(super) fn orientation_name(o: Orientation, short: bool) -> &'static str {
     match o {
-        Orientation::Portrait => "Portrait",
-        Orientation::Landscape => "Landscape",
-        Orientation::PortraitFlipped if short => "Flipped",
-        Orientation::PortraitFlipped => "Upside down",
-        Orientation::LandscapeFlipped if short => "Left",
-        Orientation::LandscapeFlipped => "Landscape left",
+        Orientation::Portrait => tr("Portrait"),
+        Orientation::Landscape => tr("Landscape"),
+        Orientation::PortraitFlipped if short => tr("Flipped"),
+        Orientation::PortraitFlipped => tr("Upside down"),
+        Orientation::LandscapeFlipped if short => tr("Left"),
+        Orientation::LandscapeFlipped => tr("Landscape left"),
     }
 }

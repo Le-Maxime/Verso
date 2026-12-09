@@ -239,7 +239,7 @@ impl GetDictionaries {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
         let downloads = store.dictionary_downloads();
         downloads.fetch_catalog(&waker);
-        let mut top = TopBar::new("Get dictionaries", true);
+        let mut top = TopBar::new(crate::i18n::tr("Get dictionaries"), true);
         top.place(screen, t);
         let mut keyboard = Keyboard::new(&store.settings().keyboard_layouts);
         keyboard.set_submit("Done");
@@ -434,9 +434,23 @@ impl GetDictionaries {
         };
         let installed = self.status.installed.pack(id).is_some();
         match step {
-            Step::Removing if !installed => cx.toast(format!("Removed {}", pack.name), None),
+            Step::Removing if !installed => cx.toast(
+                if crate::i18n::is_ru() {
+                    format!("Удалено: {}", pack.name)
+                } else {
+                    format!("Removed {}", pack.name)
+                },
+                None,
+            ),
             Step::Removing => {}
-            _ if installed => cx.toast(format!("{} is ready", pack.name), None),
+            _ if installed => cx.toast(
+                if crate::i18n::is_ru() {
+                    format!("{} готов", pack.name)
+                } else {
+                    format!("{} is ready", pack.name)
+                },
+                None,
+            ),
             _ => {}
         }
     }

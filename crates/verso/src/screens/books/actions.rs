@@ -10,27 +10,30 @@ impl Books {
             None if self.states_loaded => BookState::default(),
             None => self.store.book(&id),
         };
-        let mut items = vec![(Some(Icon::BookOpen), "Open".into()), (Some(Icon::Info), "Details".into())];
+        let mut items = vec![
+            (Some(Icon::BookOpen), crate::i18n::tr("Open").into()),
+            (Some(Icon::Info), crate::i18n::tr("Details").into()),
+        ];
         if self.book(&id).is_some_and(|b| b.metadata.synopsis == Some(true)) {
-            items.push((Some(Icon::List), "Synopsis".into()));
+            items.push((Some(Icon::List), crate::i18n::tr("Synopsis").into()));
         }
         if state.finished {
-            items.push((Some(Icon::Close), "Mark unfinished".into()));
+            items.push((Some(Icon::Close), crate::i18n::tr("Mark unfinished").into()));
         } else if state.did_not_finish {
-            items.push((Some(Icon::Check), "Mark finished".into()));
-            items.push((Some(Icon::Close), "Mark unfinished".into()));
+            items.push((Some(Icon::Check), crate::i18n::tr("Mark finished").into()));
+            items.push((Some(Icon::Close), crate::i18n::tr("Mark unfinished").into()));
         } else {
-            items.push((Some(Icon::Check), "Mark finished".into()));
+            items.push((Some(Icon::Check), crate::i18n::tr("Mark finished").into()));
             if !state.position.0.is_empty() || state.last_opened > 0 {
-                items.push((Some(Icon::Close), "Mark did not finish".into()));
+                items.push((Some(Icon::Close), crate::i18n::tr("Mark did not finish").into()));
             }
         }
         // Pinning never changes a reading status: did-not-finish books can't be
         // pinned, and with Recent books off a pin would show nowhere.
         if state.pinned() {
-            items.push((Some(Icon::PinOff), "Unpin from Home".into()));
+            items.push((Some(Icon::PinOff), crate::i18n::tr("Unpin from Home").into()));
         } else if !state.did_not_finish && self.home_recent_books {
-            items.push((Some(Icon::Pin), "Pin to Home".into()));
+            items.push((Some(Icon::Pin), crate::i18n::tr("Pin to Home").into()));
         }
         if self.is_home()
             && (state.continues()
@@ -39,16 +42,16 @@ impl Books {
                     && !state.did_not_finish
                     && (!state.finished || state.rereading)))
         {
-            items.push((Some(Icon::Close), "Remove from Home".into()));
+            items.push((Some(Icon::Close), crate::i18n::tr("Remove from Home").into()));
         }
         if !self.is_home() {
-            items.push((Some(Icon::SquareCheck), "Select".into()));
+            items.push((Some(Icon::SquareCheck), crate::i18n::tr("Select").into()));
         }
         // Moving is about folders: not in Search's or Browse by's groups.
         if !self.is_home() && !(self.search.is_none() && self.in_groups()) {
-            items.push((Some(Icon::FolderInput), "Move".into()));
+            items.push((Some(Icon::FolderInput), crate::i18n::tr("Move").into()));
         }
-        items.push((Some(Icon::Trash), "Delete…".into()));
+        items.push((Some(Icon::Trash), crate::i18n::tr("Delete…").into()));
         // Keep the top bar readable; on a short screen the menu opens beside the book.
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
         let menu = PopupMenu::open(items, anchor, area, t);
@@ -62,20 +65,27 @@ impl Books {
         let started = std::time::Instant::now();
         match library::read_synopsis(&book.path) {
             Ok(Some(text)) => {
-                let sheet = Sheet::open("Synopsis", self.screen.h * 3 / 4, self.screen, cx.theme);
+                let sheet = Sheet::open(crate::i18n::tr("Synopsis"), self.screen.h * 3 / 4, self.screen, cx.theme);
                 let html = synopsis_html(&text);
                 self.overlay = Some(Overlay::Synopsis(StyledSheet::new(
                     sheet,
                     self.screen,
                     &html,
-                    "This book has no synopsis.",
+                    crate::i18n::tr("This book has no synopsis."),
                     "synopsis",
                     cx.theme,
                 )));
                 log::debug!("synopsis read in {:?}", started.elapsed());
             }
-            Ok(None) => cx.toast("This book has no synopsis", None),
-            Err(e) => cx.toast(format!("Couldn't read the synopsis: {e:#}"), None),
+            Ok(None) => cx.toast(crate::i18n::tr("This book has no synopsis"), None),
+            Err(e) => {
+                let msg = if crate::i18n::is_ru() {
+                    format!("Не удалось прочитать аннотацию: {e:#}")
+                } else {
+                    format!("Couldn't read the synopsis: {e:#}")
+                };
+                cx.toast(msg, None);
+            }
         }
     }
     /// Whether the reading states of `ids` are all cached. A few missing
@@ -107,9 +117,9 @@ impl Books {
     /// their states are known it offers Mark all finished.
     pub(super) fn mark_all_item(&mut self, ids: &[String]) -> (Option<Icon>, String) {
         if self.ensure_states(ids) && !ids.is_empty() && ids.iter().all(|id| self.is_finished(id)) {
-            (Some(Icon::Close), "Mark all unfinished".into())
+            (Some(Icon::Close), crate::i18n::tr("Mark all unfinished").into())
         } else {
-            (Some(Icon::Check), "Mark all finished".into())
+            (Some(Icon::Check), crate::i18n::tr("Mark all finished").into())
         }
     }
     /// Corrects an open folder or group menu's "Mark all" item once every
@@ -119,7 +129,13 @@ impl Books {
             return false;
         }
         let Some(Overlay::Menu(target, menu)) = &self.overlay else { return false };
-        let Some(i) = menu.items.iter().position(|(_, label)| label.starts_with("Mark all ")) else { return false };
+        let Some(i) = menu
+            .items
+            .iter()
+            .position(|(_, label)| label.starts_with("Mark all ") || label.starts_with("Отметить все "))
+        else {
+            return false;
+        };
         let ids = match target {
             Target::Folder(path) => self.folder_book_ids(path),
             Target::Group(group, series) => {
@@ -158,7 +174,10 @@ impl Books {
                 }
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
-                cx.toast(if finished { "Marked finished" } else { "Marked unfinished" }, None);
+                cx.toast(
+                    if finished { crate::i18n::tr("Marked finished") } else { crate::i18n::tr("Marked unfinished") },
+                    None,
+                );
             }
             Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
         }
@@ -179,7 +198,7 @@ impl Books {
             Ok(()) => {
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
-                cx.toast("Marked did not finish", None);
+                cx.toast(crate::i18n::tr("Marked did not finish"), None);
             }
             Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
         }
@@ -210,7 +229,12 @@ impl Books {
             return;
         }
         if pinned && !state.pinned() && self.pinned_count() >= library::home::MAX_PINNED {
-            cx.toast(format!("Up to {} books can be pinned. Unpin one first.", library::home::MAX_PINNED), None);
+            let msg = if crate::i18n::is_ru() {
+                format!("Можно закрепить до {} книг. Сначала открепите одну.", library::home::MAX_PINNED)
+            } else {
+                format!("Up to {} books can be pinned. Unpin one first.", library::home::MAX_PINNED)
+            };
+            cx.toast(msg, None);
             return;
         }
         if pinned {
@@ -224,7 +248,10 @@ impl Books {
             Ok(()) => {
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
-                cx.toast(if pinned { "Pinned to Home" } else { "Unpinned from Home" }, None);
+                cx.toast(
+                    if pinned { crate::i18n::tr("Pinned to Home") } else { crate::i18n::tr("Unpinned from Home") },
+                    None,
+                );
             }
             Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
         }
@@ -246,7 +273,7 @@ impl Books {
             Ok(()) => {
                 self.set_book_state(id.to_owned(), state);
                 self.state_changed(cx);
-                cx.toast("Removed from Home", None);
+                cx.toast(crate::i18n::tr("Removed from Home"), None);
             }
             Err(e) => cx.toast(format!("Couldn't save book status: {e}"), None),
         }
@@ -306,26 +333,58 @@ impl Books {
     ) {
         // The choice follows the menu's label; without the states (the
         // worker still loading them) the count is left out.
-        let count = if self.ensure_states(&ids) {
-            counted(ids.iter().filter(|id| self.is_finished(id) != finished).count(), "book")
+        let (title, message, action, icon) = if crate::i18n::is_ru() {
+            let count = if self.ensure_states(&ids) {
+                counted(ids.iter().filter(|id| self.is_finished(id) != finished).count(), "book")
+            } else {
+                "книги".into()
+            };
+            let place = if folder { format!("«{name}» и подпапках") } else { format!("«{name}»") };
+            if finished {
+                (
+                    if folder {
+                        "Отметить папку прочитанной?"
+                    } else {
+                        "Отметить все прочитанными?"
+                    },
+                    format!("Отметить {count} в {place} как прочитанные? Позиции чтения сохранятся."),
+                    "Отметить",
+                    Icon::Check,
+                )
+            } else {
+                (
+                    if folder {
+                        "Отметить папку непрочитанной?"
+                    } else {
+                        "Отметить все непрочитанными?"
+                    },
+                    format!("Отметить {count} в {place} как непрочитанные? Они вернутся на место остановки."),
+                    "Снять отметку",
+                    Icon::Close,
+                )
+            }
         } else {
-            "the books".into()
-        };
-        let place = if folder { format!("“{name}” and its subfolders") } else { format!("“{name}”") };
-        let (title, message, action, icon) = if finished {
-            (
-                if folder { "Mark folder finished?" } else { "Mark all finished?" },
-                format!("Mark {count} in {place} as finished? Reading positions are kept."),
-                "Mark finished",
-                Icon::Check,
-            )
-        } else {
-            (
-                if folder { "Mark folder unfinished?" } else { "Mark all unfinished?" },
-                format!("Mark {count} in {place} as unfinished? They return to where you stopped reading."),
-                "Mark unfinished",
-                Icon::Close,
-            )
+            let count = if self.ensure_states(&ids) {
+                counted(ids.iter().filter(|id| self.is_finished(id) != finished).count(), "book")
+            } else {
+                "the books".into()
+            };
+            let place = if folder { format!("“{name}” and its subfolders") } else { format!("“{name}”") };
+            if finished {
+                (
+                    if folder { "Mark folder finished?" } else { "Mark all finished?" },
+                    format!("Mark {count} in {place} as finished? Reading positions are kept."),
+                    "Mark finished",
+                    Icon::Check,
+                )
+            } else {
+                (
+                    if folder { "Mark folder unfinished?" } else { "Mark all unfinished?" },
+                    format!("Mark {count} in {place} as unfinished? They return to where you stopped reading."),
+                    "Mark unfinished",
+                    Icon::Close,
+                )
+            }
         };
         self.overlay = Some(Overlay::Confirm(ConfirmDelete::with_action(
             cx.theme,
@@ -383,14 +442,20 @@ impl Books {
         if closed {
             cx.redraw();
         }
-        let word = if finished { "finished" } else { "unfinished" };
-        cx.toast(
+        let msg = if crate::i18n::is_ru() {
+            let word = if finished { "прочитанными" } else { "непрочитанными" };
+            match error {
+                None => format!("Отмечено в «{name}» ({word}): {}", counted(count, "book")),
+                Some(e) => format!("Ошибка сохранения: {e:#}. Отмечено: {}.", counted(count, "book")),
+            }
+        } else {
+            let word = if finished { "finished" } else { "unfinished" };
             match error {
                 None => format!("Marked {} in “{name}” {word}", counted(count, "book")),
                 Some(e) => format!("Couldn't save book status: {e:#}. {} marked.", counted(count, "book")),
-            },
-            None,
-        );
+            }
+        };
+        cx.toast(msg, None);
     }
     pub(super) fn folder_protected(&self, path: &std::path::Path) -> bool {
         self.roots.iter().any(|r| r.starts_with(path))
@@ -405,15 +470,15 @@ impl Books {
         let ids = self.folder_book_ids(&path);
         let mark_all = self.mark_all_item(&ids);
         let items = vec![
-            (Some(Icon::Folder), "Open".into()),
-            (Some(Icon::Info), "Details".into()),
-            (Some(Icon::Search), "Search in this folder".into()),
+            (Some(Icon::Folder), crate::i18n::tr("Open").into()),
+            (Some(Icon::Info), crate::i18n::tr("Details").into()),
+            (Some(Icon::Search), crate::i18n::tr("Search in this folder").into()),
             mark_all,
-            (Some(Icon::SquareCheck), "Select".into()),
-            (Some(Icon::FolderInput), "Move".into()),
-            (Some(Icon::FolderPlus), "New folder…".into()),
-            (Some(Icon::Pencil), "Rename…".into()),
-            (Some(Icon::Trash), "Delete…".into()),
+            (Some(Icon::SquareCheck), crate::i18n::tr("Select").into()),
+            (Some(Icon::FolderInput), crate::i18n::tr("Move").into()),
+            (Some(Icon::FolderPlus), crate::i18n::tr("New folder…").into()),
+            (Some(Icon::Pencil), crate::i18n::tr("Rename…").into()),
+            (Some(Icon::Trash), crate::i18n::tr("Delete…").into()),
         ];
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
         let mut menu = PopupMenu::open(items, anchor, area, t);
@@ -429,17 +494,18 @@ impl Books {
     }
     pub(super) fn folder_details(&mut self, path: &std::path::Path, t: &Theme) {
         let count = self.collections.folders.get(path).map_or(0, |f| f.count);
-        self.overlay = Some(Overlay::Details(Details::from_text(
-            t,
-            self.screen,
-            "Folder details",
+        let body = if crate::i18n::is_ru() {
+            format!("{}\n\n{}, включая подпапки\n\n{}", collections::name(path), counted(count, "book"), path.display())
+        } else {
             format!(
                 "{}\n\n{}, including subfolders\n\n{}",
                 collections::name(path),
                 counted(count, "book"),
                 path.display()
-            ),
-        )));
+            )
+        };
+        self.overlay =
+            Some(Overlay::Details(Details::from_text(t, self.screen, crate::i18n::tr("Folder details"), body)));
     }
     pub(super) fn start_name(&mut self, operation: NameOperation, t: &Theme) {
         self.overlay =
@@ -471,8 +537,12 @@ impl Books {
             }
             Ok(path) => {
                 let (changes, message) = match operation {
-                    NameOperation::Create(_) => (self.library.add_empty_folder(path), "Folder created"),
-                    NameOperation::Rename(from) => (self.library.move_paths(vec![(from, path)]), "Folder renamed"),
+                    NameOperation::Create(_) => {
+                        (self.library.add_empty_folder(path), crate::i18n::tr("Folder created"))
+                    }
+                    NameOperation::Rename(from) => {
+                        (self.library.move_paths(vec![(from, path)]), crate::i18n::tr("Folder renamed"))
+                    }
                 };
                 self.overlay = None;
                 self.apply_changes(changes, cx);
@@ -529,7 +599,7 @@ impl Books {
             cx.theme,
             self.screen,
             ConfirmRequest::CountItem(Target::Folder(path)),
-            "Delete folder?",
+            crate::i18n::tr("Delete folder?"),
             String::new(),
         );
         confirm.start_counting();
@@ -649,7 +719,12 @@ impl Books {
                     changes.extend(self.library.add_empty_folder(parent.to_owned()));
                 }
                 self.apply_changes(changes, cx);
-                cx.toast(format!("Deleted “{}”", collections::name(&path)), None);
+                let msg = if crate::i18n::is_ru() {
+                    format!("Удалено: «{}»", collections::name(&path))
+                } else {
+                    format!("Deleted “{}”", collections::name(&path))
+                };
+                cx.toast(msg, None);
             }
             Some(e) => {
                 // remove_dir_all can stop partway. Drop the books already
@@ -688,12 +763,17 @@ impl Books {
         self.forget_deleted(&book.id);
         self.apply_changes(changes, cx);
         let title = crate::gfx::isolate_bidi(&book.metadata.title);
-        cx.toast(
+        let msg = if crate::i18n::is_ru() {
+            match deletion.sidecar_error {
+                None => format!("Удалено: «{title}»"),
+                Some(_) => format!("Удалено «{title}», но не удалось удалить данные KOReader"),
+            }
+        } else {
             match deletion.sidecar_error {
                 None => format!("Deleted “{title}”"),
                 Some(_) => format!("Deleted “{title}”, but couldn't remove its KOReader data"),
-            },
-            None,
-        );
+            }
+        };
+        cx.toast(msg, None);
     }
 }

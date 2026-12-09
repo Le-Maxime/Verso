@@ -26,9 +26,8 @@ use super::upload::{err, read_json};
 const PAGE_SOURCE: &str = include_str!("page.html");
 
 /// The page as served.
-fn page_html() -> &'static str {
-    static PAGE: OnceLock<String> = OnceLock::new();
-    PAGE.get_or_init(|| PAGE_SOURCE.replace("{{DEVICE}}", crate::platform::device_name()))
+fn page_html() -> String {
+    PAGE_SOURCE.replace("{{LANG}}", crate::i18n::current().code()).replace("{{DEVICE}}", crate::platform::device_name())
 }
 
 /// What the API needs from the rest of Verso; set up by the session.

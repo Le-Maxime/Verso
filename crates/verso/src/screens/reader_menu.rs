@@ -312,9 +312,9 @@ impl ReaderMenu {
         let gap = t.mm(NAV_ICON_GAP_MM);
         let items: Vec<_> = self
             .contents_rect
-            .map(|rect| (rect, &self.contents_press, Icon::List, "Contents"))
+            .map(|rect| (rect, &self.contents_press, Icon::List, crate::i18n::tr("Contents")))
             .into_iter()
-            .chain([(self.notes_rect, &self.notes_press, Icon::Highlighter, "Notes")])
+            .chain([(self.notes_rect, &self.notes_press, Icon::Highlighter, crate::i18n::tr("Notes"))])
             .collect();
         for (rect, press, icon, label) in items {
             let fg = if press.is_down() {
@@ -363,7 +363,7 @@ impl ReaderMenu {
         };
         let (cap_label, cap_style) = match self.kind {
             BookKind::Text => ("Aa", aa_style(t)),
-            BookKind::Pdf | BookKind::Comic => ("View", t.button),
+            BookKind::Pdf | BookKind::Comic => (crate::i18n::tr("View"), t.button),
         };
         if self.narrow {
             cx.line(cap_label, cap_style.gray(aa_fg), self.text_rect, HAlign::Center);
@@ -400,7 +400,7 @@ impl ReaderMenu {
                 Icon::Layout,
                 icon_sz,
                 t.mm(APP_ICON_GAP_MM),
-                "Layout",
+                crate::i18n::tr("Layout"),
                 t.button,
                 lay_fg,
                 true,

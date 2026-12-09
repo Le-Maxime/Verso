@@ -2,6 +2,7 @@
 //! and USB connected.
 use crate::geom::Rect;
 use crate::gfx::HAlign;
+use crate::i18n::{self, tr};
 use crate::screens::{Action, EventCx, Screen};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
@@ -29,9 +30,9 @@ pub struct ExitPrompt {
 impl ExitPrompt {
     pub fn new(t: &Theme, screen: Rect, ssh: bool) -> Self {
         let (title, h, text_h, first, second) = if ssh {
-            ("SSH is still running", 63.0, 23.0, "Stop and exit", "Exit")
+            (tr("SSH is still running"), 63.0, 23.0, tr("Stop and exit"), tr("Exit"))
         } else {
-            ("Exit Verso?", 50.0, 10.0, "Exit", "Cancel")
+            (tr("Exit Verso?"), 50.0, 10.0, tr("Exit"), tr("Cancel"))
         };
         let sheet = Sheet::open(title, t.mm(h).min(screen.h), screen, t);
         let content = sheet.content(t);
@@ -50,12 +51,17 @@ impl ExitPrompt {
 
     fn message(&self) -> String {
         if !self.ssh {
-            format!("You’ll return to the {}’s home screen.", crate::platform::device_name())
+            let dev = crate::platform::device_name();
+            if i18n::is_ru() {
+                format!("Вы вернётесь на главный экран {dev}.")
+            } else {
+                format!("You’ll return to the {}’s home screen.", dev)
+            }
         } else if self.stopping {
-            "Stopping SSH…".into()
+            tr("Stopping SSH…").into()
         } else {
-            "SSH will keep running after Verso closes. Stop it to close remote connections, or exit and leave it running."
-                .into()
+            tr("SSH will keep running after Verso closes. Stop it to close remote connections, or exit and leave it running.")
+            .into()
         }
     }
 
@@ -85,6 +91,21 @@ impl ExitPrompt {
 /// The message and the exit button. On a Kobo, exiting brings up Nickel's
 /// Connect screen, so the button names the device.
 fn usb_texts(device: &str) -> (String, String) {
+    if i18n::is_ru() {
+        if device == "Kindle" {
+            return (
+                "Verso оставляет книги доступными во время зарядки. Выйдите, чтобы передать книги с компьютера.".into(),
+                "Выйти для подключения к ПК".into(),
+            );
+        } else {
+            return (
+                format!(
+                    "Verso оставляет книги доступными во время зарядки. Выйдите в {device}, чтобы подключиться к компьютеру."
+                ),
+                format!("Выйти в {device}"),
+            );
+        }
+    }
     if device == "Kindle" {
         (
             "Verso keeps your books available while charging. Exit to transfer books from your computer.".into(),
@@ -112,12 +133,12 @@ impl UsbPrompt {
         Self::on(crate::platform::device_name(), t, screen)
     }
     fn on(device: &str, t: &Theme, screen: Rect) -> Self {
-        let sheet = Sheet::open("USB connected", t.mm(57.0).min(screen.h), screen, t);
+        let sheet = Sheet::open(tr("USB connected"), t.mm(57.0).min(screen.h), screen, t);
         let content = sheet.content(t);
         let (message, exit) = usb_texts(device);
         let mut exit = Button::new(exit, ButtonKind::Primary);
         exit.place(Rect::new(content.x, screen.bottom() - t.mm(24.0), content.w, t.button_h), t);
-        let mut stay = Button::new("Keep reading", ButtonKind::Secondary);
+        let mut stay = Button::new(tr("Keep reading"), ButtonKind::Secondary);
         stay.place(Rect::new(content.x, screen.bottom() - t.mm(12.0), content.w, t.button_h), t);
         Self { text: Rect { h: t.mm(15.0), ..content }, sheet, message, exit, stay }
     }

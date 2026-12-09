@@ -337,7 +337,7 @@ impl SelectionState {
             Ok(None) => {} // Blank space leaves the last valid selection intact.
             Err(message) => {
                 log::warn!("selection: {message}");
-                cx.toast("Couldn't select text", None);
+                cx.toast(crate::i18n::tr("Couldn't select text"), None);
             }
         }
         if let Some(focus) = self.queued.take()

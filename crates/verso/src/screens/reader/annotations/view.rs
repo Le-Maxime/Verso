@@ -36,7 +36,7 @@ impl View {
         layouts: &[KeyboardLayout],
         color: bool,
     ) -> Self {
-        let mut top = TopBar::new("Notes", true);
+        let mut top = TopBar::new(crate::i18n::tr("Notes"), true);
         top.place(screen, t);
         let mut pager = Pager::new(1);
         pager.place(Rect::new(t.margin, screen.bottom() - t.mm(11.0), screen.w - 2 * t.margin, t.mm(11.0)), t);
@@ -44,25 +44,25 @@ impl View {
         let width = (screen.w - 2 * t.margin - gap) / 2;
         let left = |y| Rect::new(t.margin, y, width, t.target);
         let right = |y| Rect::new(screen.w - t.margin - width, y, width, t.target);
-        let mut import = Button::new("Import from KOReader", ButtonKind::Secondary);
+        let mut import = Button::new(crate::i18n::tr("Import from KOReader"), ButtonKind::Secondary);
         import.place(left(t.top_bar + t.mm(2.0)), t);
-        let mut export = Button::new("Export", ButtonKind::Secondary);
+        let mut export = Button::new(crate::i18n::tr("Export"), ButtonKind::Secondary);
         export.place(right(t.top_bar + t.mm(2.0)), t);
-        let mut primary = Button::new("Jump to passage", ButtonKind::Primary);
-        let mut remove = Button::new("Remove", ButtonKind::Secondary);
+        let mut primary = Button::new(crate::i18n::tr("Jump to passage"), ButtonKind::Primary);
+        let mut remove = Button::new(crate::i18n::tr("Remove"), ButtonKind::Secondary);
         let y = pager.rect().y - t.target - gap;
         primary.place(left(y), t);
         remove.place(right(y), t);
-        let mut edit_note = Button::new("Add note", ButtonKind::Secondary);
-        let mut delete_note = Button::new("Delete note", ButtonKind::Secondary);
+        let mut edit_note = Button::new(crate::i18n::tr("Add note"), ButtonKind::Secondary);
+        let mut delete_note = Button::new(crate::i18n::tr("Delete note"), ButtonKind::Secondary);
         let note_y = y - t.target - gap;
         edit_note.place(left(note_y), t);
         delete_note.place(right(note_y), t);
-        let mut save_note = Button::new("Save", ButtonKind::Primary);
-        let mut cancel_note = Button::new("Cancel", ButtonKind::Secondary);
+        let mut save_note = Button::new(crate::i18n::tr("Save"), ButtonKind::Primary);
+        let mut cancel_note = Button::new(crate::i18n::tr("Cancel"), ButtonKind::Secondary);
         save_note.place(left(y), t);
         cancel_note.place(right(y), t);
-        let mut retry = Button::new("Retry saving", ButtonKind::Secondary);
+        let mut retry = Button::new(crate::i18n::tr("Retry saving"), ButtonKind::Secondary);
         retry.place(import.rect(), t);
         let body = Rect::new(
             t.margin,
@@ -83,14 +83,14 @@ impl View {
         });
         let rows_top = colors.as_ref().unwrap_or(&styles).rect().y;
         let highlight_body = Rect { h: rows_top - body.y - t.mm(2.0), ..body };
-        let mut filter = Segmented::texts(&FILTERS, 0);
+        let mut filter = Segmented::texts(&filters(), 0);
         filter.place(row(body.y));
         let chips = color.then(|| {
             let mut chips = Segmented::new(swatches(), Color::ALL.len());
             chips.place(row(filter.rect().bottom() + t.mm(2.0)));
             chips
         });
-        let mut field = TextField::new("KOReader metadata path");
+        let mut field = TextField::new(crate::i18n::tr("KOReader metadata path"));
         field.place(Rect::new(t.margin, body.y, body.w, t.target));
         if let Some(w) = &state.service {
             field.edit(&TextInput::Insert(

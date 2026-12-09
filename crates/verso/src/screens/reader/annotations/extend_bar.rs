@@ -7,15 +7,16 @@ impl ExtendBar {
         let rect = screen.split_bottom(t.mm(13.0)).0;
         let gap = t.mm(2.0);
         let w = (rect.w - 2 * t.margin - 3 * gap) / 4;
-        let buttons = ["Previous", "Next", "Done", "Cancel"]
-            .into_iter()
-            .enumerate()
-            .map(|(i, label)| {
-                let mut b = Button::new(label, ButtonKind::Secondary);
-                b.place(Rect::new(t.margin + i as i32 * (w + gap), rect.y, w, t.target), t);
-                b
-            })
-            .collect();
+        let buttons =
+            [crate::i18n::tr("Previous"), crate::i18n::tr("Next"), crate::i18n::tr("Done"), crate::i18n::tr("Cancel")]
+                .into_iter()
+                .enumerate()
+                .map(|(i, label)| {
+                    let mut b = Button::new(label, ButtonKind::Secondary);
+                    b.place(Rect::new(t.margin + i as i32 * (w + gap), rect.y, w, t.target), t);
+                    b
+                })
+                .collect();
         Self { buttons, rect, owns: false }
     }
     pub fn draw(&mut self, cx: &mut DrawCx, page: usize, pages: usize, busy: bool) {

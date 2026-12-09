@@ -299,7 +299,7 @@ impl Lookup {
         }
         if let Some(error) = self.pending_save_error.take() {
             log::warn!("dictionary preferences: {error}");
-            cx.toast("Couldn't save dictionary preferences", None);
+            cx.toast(crate::i18n::tr("Couldn't save dictionary preferences"), None);
         }
     }
     pub(super) fn choose_match(&mut self) {

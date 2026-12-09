@@ -4,17 +4,18 @@
 //! (font, Dark mode, Top Drawer) and Sleep screen pages.
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, TextRenderer};
+use crate::i18n::{self, Language, tr};
 use crate::platform::Orientation;
-use crate::screens::{Action, EventCx};
+use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::{AutoRotate, Settings, Store};
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK2, Theme};
+use crate::ui::theme::{INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{RotationPicker, rotation_picker};
+use crate::ui::widgets::{List, ListEvent, Pager, PagerEvent, RotationPicker, Row as ListRow, TopBar, rotation_picker};
 
 use super::layout::{LABEL_MM, NOTE_GAP_MM};
 use super::model::{Page, Row, RowEvent, RowId, Section};
-use super::{Env, PageId, join, save};
+use super::{Env, PageId, SettingsScreen, join, save};
 
 /// Full-flash intervals offered (0 = never).
 const FLASH_CHOICES: [u32; 4] = [1, 6, 12, 0];
@@ -30,24 +31,30 @@ fn flash_choice(every: u32) -> usize {
 pub(super) fn summary(s: &Settings, store: &Store) -> String {
     let orientation = if s.auto_rotate.is_on() && store.has_accelerometer() {
         match s.auto_rotate {
-            AutoRotate::Portrait => "Auto-rotate in portrait",
-            AutoRotate::Landscape => "Auto-rotate in landscape",
-            _ => "Auto-rotate",
+            AutoRotate::Portrait => tr("Auto-rotate in portrait"),
+            AutoRotate::Landscape => tr("Auto-rotate in landscape"),
+            _ => tr("Auto-rotate"),
         }
     } else {
         match store.orientation() {
-            Orientation::Portrait => "Portrait",
-            Orientation::Landscape => "Landscape",
-            Orientation::PortraitFlipped => "Portrait upside down",
-            Orientation::LandscapeFlipped => "Landscape upside down",
+            Orientation::Portrait => tr("Portrait"),
+            Orientation::Landscape => tr("Landscape"),
+            Orientation::PortraitFlipped => tr("Portrait upside down"),
+            Orientation::LandscapeFlipped => tr("Landscape upside down"),
         }
     };
     let refresh = match FLASH_CHOICES[flash_choice(s.page_flash)] {
-        0 => "no full refresh".into(),
-        1 => "full refresh every page".into(),
-        n => format!("full refresh every {n} pages"),
+        0 => tr("no full refresh").into(),
+        1 => tr("full refresh every page").into(),
+        n => {
+            if i18n::is_ru() {
+                format!("полное обновление каждые {n} стр.")
+            } else {
+                format!("full refresh every {n} pages")
+            }
+        }
     };
-    join(&[Some(orientation.into()), Some(refresh), s.dark_mode.then(|| "dark mode".into())])
+    join(&[Some(orientation.into()), Some(refresh), s.dark_mode.then(|| tr("dark mode").into())])
 }
 
 pub(super) struct DisplayPage {
@@ -68,7 +75,7 @@ impl DisplayPage {
     fn orientation_layout(t: &Theme, text: &mut TextRenderer, rect: Rect) -> (Rect, Rect) {
         let (w, h) = RotationPicker::size(t);
         let text_w = rect.w - w - t.mm(3.0);
-        let hint_h = text.measure(rotation_picker::HINT, t.small.gray(INK2), Some(text_w as f32)).1.ceil() as i32;
+        let hint_h = text.measure(rotation_picker::hint(), t.small.gray(INK2), Some(text_w as f32)).1.ceil() as i32;
         let note = Rect::new(rect.x, rect.y + t.mm(LABEL_MM + NOTE_GAP_MM), text_w, hint_h);
         let picker = Rect::new(rect.right() - w, rect.y, w, h);
         (picker, note)
@@ -83,37 +90,50 @@ impl Page for DisplayPage {
     fn sections(&self) -> Vec<Section> {
         let store = &self.env.store;
         let s = store.settings();
-        let mut orientation =
-            vec![Row::custom("orientation", "Orientation").keywords(&["rotate", "landscape", "portrait"])];
+        let mut orientation = vec![Row::custom("orientation", tr("Orientation")).keywords(&[
+            "rotate",
+            "landscape",
+            "portrait",
+            "поворот",
+            "ориентация",
+        ])];
         if store.has_accelerometer() {
             let selected = AutoRotate::ALL.iter().position(|&m| m == s.auto_rotate);
             orientation.push(
                 Row::choice(
                     "auto_rotate",
-                    rotation_picker::AUTO,
+                    rotation_picker::auto(),
                     AutoRotate::ALL.map(AutoRotate::label).to_vec(),
                     selected,
                 )
                 .proportional()
-                .note("Portrait and Landscape keep that shape and only turn upside down.")
-                .keywords(&["sensor", "orientation", "portrait", "landscape", "lock"]),
+                .note(tr("Portrait and Landscape keep that shape and only turn upside down."))
+                .keywords(&[
+                    "sensor",
+                    "orientation",
+                    "portrait",
+                    "landscape",
+                    "lock",
+                    "датчик",
+                    "автоповорот",
+                ]),
             );
         }
         let mut refresh = vec![
             Row::choice(
                 "flash",
-                "Full page refresh",
-                vec!["Every page", "Every 6", "Every 12", "Never"],
+                tr("Full page refresh"),
+                vec![tr("Every page"), tr("Every 6"), tr("Every 12"), tr("Never")],
                 Some(flash_choice(s.page_flash)),
             )
-            .note("Clears ghosting. Chapters and pictures always flash.")
-            .keywords(&["ghosting", "flash"]),
+            .note(tr("Clears ghosting. Chapters and pictures always flash."))
+            .keywords(&["ghosting", "flash", "обновление", "шлейфы"]),
         ];
         if store.has_page_animation() {
             refresh.push(
-                Row::switch("page_animation", "Page turn animation", s.page_animation)
-                    .note("A swipe across the page as it turns.")
-                    .keywords(&["animation", "swipe", "page turn"]),
+                Row::switch("page_animation", tr("Page turn animation"), s.page_animation)
+                    .note(tr("A swipe across the page as it turns."))
+                    .keywords(&["animation", "swipe", "page turn", "анимация", "перелистывание"]),
             );
         }
         vec![
@@ -165,8 +185,8 @@ impl Page for DisplayPage {
     fn draw_custom(&mut self, _id: RowId, rect: Rect, cx: &mut DrawCx) {
         let t = cx.theme;
         let (picker, note) = Self::orientation_layout(t, cx.text, rect);
-        cx.section_label("Orientation", Rect::new(rect.x, rect.y, note.w, t.mm(LABEL_MM)));
-        cx.paragraph(rotation_picker::HINT, t.small.gray(INK2), note, HAlign::Left);
+        cx.section_label(tr("Orientation"), Rect::new(rect.x, rect.y, note.w, t.mm(LABEL_MM)));
+        cx.paragraph(rotation_picker::hint(), t.small.gray(INK2), note, HAlign::Left);
         self.rotation.orientation = self.env.store.orientation();
         self.rotation.place(Point::new(picker.x, picker.y), t);
         self.rotation.draw(cx);
@@ -188,6 +208,101 @@ impl Page for DisplayPage {
             })
         {
             return Action::Orientation(orientation);
+        }
+        Action::None
+    }
+}
+
+pub(super) struct LanguageScreen {
+    env: Env,
+    screen: Rect,
+    top: TopBar,
+    list: List,
+    pager: Pager,
+}
+
+impl LanguageScreen {
+    pub(super) fn new(t: &Theme, screen: Rect, env: Env) -> Self {
+        let mut top = TopBar::new(PageId::Language.title(), true);
+        top.place(screen, t);
+        let mut this = Self { env, screen, top, list: List::new(Vec::new()), pager: Pager::new(1) };
+        this.reload(t);
+        this
+    }
+
+    fn reload(&mut self, t: &Theme) {
+        let current = self.env.store.settings().language;
+        let rows = Language::ALL
+            .iter()
+            .map(|&lang| {
+                let row = ListRow::new(lang.label());
+                if lang == current { row.check() } else { row }
+            })
+            .collect();
+        let page = self.list.page;
+        self.list = List::new(rows);
+        self.list.page = page;
+        let below = self.screen.split_top(t.top_bar).1;
+        let pager_h = t.button_h + t.margin;
+        let (list_rect, pager_rect) = (
+            Rect { h: below.h - pager_h, ..below },
+            Rect::new(below.x + t.margin, below.bottom() - pager_h, below.w - 2 * t.margin, t.button_h),
+        );
+        self.list.place(list_rect, t.row, 0);
+        self.pager.place(pager_rect, t);
+        self.pager.set(self.list.page, self.list.paging().pages());
+    }
+}
+
+impl Screen for LanguageScreen {
+    fn name(&self) -> &'static str {
+        PageId::Language.title()
+    }
+
+    fn relayout_state(&self, state: &mut RelayoutState) {
+        state.settings.push(SettingsScreen::Page(PageId::Language));
+    }
+
+    fn can_auto_turn(&self) -> bool {
+        true
+    }
+
+    fn draw(&mut self, cx: &mut DrawCx) {
+        cx.fill(self.screen, PAPER);
+        self.top.draw(cx);
+        self.list.draw(cx);
+        if self.list.paging().pages() > 1 {
+            self.pager.draw(cx);
+        }
+    }
+
+    fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+        if self.top.on_gesture(&g) {
+            return Action::Pop;
+        }
+        if self.list.paging().pages() > 1
+            && let Some(PagerEvent::Changed(p)) = self.pager.on_gesture(&g)
+        {
+            self.list.page = p;
+            self.pager.set(p, self.list.paging().pages());
+            cx.redraw();
+            return Action::None;
+        }
+        let before = self.list.visual_state();
+        let event = self.list.on_gesture(&g);
+        if event.is_some() || self.list.visual_state() != before {
+            cx.redraw();
+        }
+        if let Some(ListEvent::Tapped(i)) = event
+            && let Some(&lang) = Language::ALL.get(i)
+            && lang != self.env.store.settings().language
+        {
+            if save(&self.env.store, cx, "language", |s| s.language = lang) {
+                i18n::set(lang);
+                self.reload(cx.theme);
+                return Action::Language;
+            }
+            self.reload(cx.theme);
         }
         Action::None
     }

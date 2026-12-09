@@ -12,6 +12,7 @@ use std::ops::Range;
 
 use crate::geom::Rect;
 use crate::gfx::HAlign;
+use crate::i18n::{self, tr};
 use crate::screens::top_drawer::{Tile, TileSupport, shown_tiles};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::{DRAWER_TILES, MAX_DRAWER_TILES, Store, fix_drawer_tiles};
@@ -34,24 +35,36 @@ pub(super) const FULL: &str = "Up to 12 tiles. Turn one off first.";
 /// The line under a tile in More tiles.
 fn note(tile: Tile) -> String {
     let note = match tile {
-        Tile::Wifi => "Switch Wi-Fi on or off",
-        Tile::Bluetooth => "Switch Bluetooth on or off",
-        Tile::Ssh => "Developer access over Wi-Fi",
-        Tile::DarkMode => "Switch dark mode on or off",
-        Tile::Orientation => "Turn the screen",
-        Tile::Refresh => "Clear ghosting",
-        Tile::Transfer => "Books and files from a browser",
-        Tile::Settings => "All options",
-        Tile::Sleep => "Like the power button",
-        Tile::Exit => return format!("Back to the {} home", crate::platform::device_name()),
-        Tile::Report => "Save a problem report",
-        Tile::PageAnimation => "Switch the animation on or off",
-        Tile::SwapPageButtons => "Each button turns the other way",
-        Tile::Sync => "Sync your reading position now",
-        Tile::Screenshot => {
-            return format!("Tap to capture after {} seconds", crate::screens::top_drawer::SCREENSHOT_DELAY.as_secs());
+        Tile::Wifi => tr("Switch Wi-Fi on or off"),
+        Tile::Bluetooth => tr("Switch Bluetooth on or off"),
+        Tile::Ssh => tr("Developer access over Wi-Fi"),
+        Tile::DarkMode => tr("Switch dark mode on or off"),
+        Tile::Orientation => tr("Turn the screen"),
+        Tile::Refresh => tr("Clear ghosting"),
+        Tile::Transfer => tr("Books and files from a browser"),
+        Tile::Settings => tr("All options"),
+        Tile::Sleep => tr("Like the power button"),
+        Tile::Exit => {
+            let dev = crate::platform::device_name();
+            return if i18n::is_ru() {
+                format!("Вернуться на главный экран {dev}")
+            } else {
+                format!("Back to the {dev} home")
+            };
         }
-        Tile::About => "Device, memory, storage and CPU",
+        Tile::Report => tr("Save a problem report"),
+        Tile::PageAnimation => tr("Switch the animation on or off"),
+        Tile::SwapPageButtons => tr("Each button turns the other way"),
+        Tile::Sync => tr("Sync your reading position now"),
+        Tile::Screenshot => {
+            let secs = crate::screens::top_drawer::SCREENSHOT_DELAY.as_secs();
+            return if i18n::is_ru() {
+                format!("Нажмите, чтобы снять экран через {secs} с.")
+            } else {
+                format!("Tap to capture after {secs} seconds")
+            };
+        }
+        Tile::About => tr("Device, memory, storage and CPU"),
     };
     note.into()
 }
@@ -68,9 +81,14 @@ fn support(store: &Store) -> TileSupport {
 
 /// The tiles shown on this device: the count on Display's row.
 pub(super) fn summary(store: &Store) -> String {
-    match shown_tiles(&store.settings().drawer_tiles, support(store)).len() {
-        1 => "1 tile".into(),
-        n => format!("{n} tiles"),
+    let count = shown_tiles(&store.settings().drawer_tiles, support(store)).len();
+    if i18n::is_ru() {
+        format!("{count} {}", i18n::ru_plural(count, "плитка", "плитки", "плиток"))
+    } else {
+        match count {
+            1 => "1 tile".into(),
+            n => format!("{n} tiles"),
+        }
     }
 }
 
@@ -229,7 +247,7 @@ impl DrawerScreen {
             shown_rows: Vec::new(),
             more: List::new(Vec::new()),
             more_rows: Vec::new(),
-            reset: Button::new("Reset to default", ButtonKind::Secondary),
+            reset: Button::new(tr("Reset to default"), ButtonKind::Secondary),
             reset_here: false,
             pager,
         };
@@ -268,10 +286,14 @@ impl DrawerScreen {
             let bottom = Rect::new(c.x, y + h - t.mm(LABEL_MM), c.w, t.mm(LABEL_MM));
             match line {
                 Line::ShownLabel => {
-                    let count = format!("{} of {MAX_DRAWER_TILES}", shown.len());
-                    self.labels.push((bottom, "Shown", Some(count)));
+                    let count = if i18n::is_ru() {
+                        format!("{} из {MAX_DRAWER_TILES}", shown.len())
+                    } else {
+                        format!("{} of {MAX_DRAWER_TILES}", shown.len())
+                    };
+                    self.labels.push((bottom, tr("Shown"), Some(count)));
                 }
-                Line::MoreLabel => self.labels.push((bottom, "More tiles", None)),
+                Line::MoreLabel => self.labels.push((bottom, tr("More tiles"), None)),
                 Line::Shown(k) => {
                     shown_y.get_or_insert(y);
                     self.shown_rows.push(k);
@@ -296,7 +318,7 @@ impl DrawerScreen {
                 let tile = shown[k];
                 let row = Row::new(tile.name()).icon(tile.icon()).inert();
                 match tile {
-                    Tile::Settings => row.pinned(k + 1).value("Always last"),
+                    Tile::Settings => row.pinned(k + 1).value(tr("Always last")),
                     _ => row.rank(Some(k + 1)).reorder(k > 0, k + 1 < last),
                 }
             })

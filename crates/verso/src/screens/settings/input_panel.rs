@@ -40,7 +40,7 @@ impl InputPanel {
         placeholder: &'static str,
     ) -> Self {
         let mut keyboard = Keyboard::new(layouts);
-        keyboard.set_submit("Save");
+        keyboard.set_submit(crate::i18n::tr("Save"));
         keyboard.place(screen, t);
         let mut this = Self {
             screen,
@@ -51,8 +51,8 @@ impl InputPanel {
             field: TextField::new(placeholder),
             field_rect: Rect::default(),
             keyboard,
-            cancel: Button::new("Cancel", ButtonKind::Secondary),
-            save: Button::new("Save", ButtonKind::Primary),
+            cancel: Button::new(crate::i18n::tr("Cancel"), ButtonKind::Secondary),
+            save: Button::new(crate::i18n::tr("Save"), ButtonKind::Primary),
         };
         this.place(t);
         this

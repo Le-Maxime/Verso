@@ -190,12 +190,16 @@ impl Books {
     /// The header's second line in a view of groups.
     pub(super) fn group_subtitle(&self) -> String {
         if self.status_waiting() {
-            return "Loading reading states…".into();
+            return crate::i18n::tr("Loading reading states…").into();
         }
         if self.navigation.group.is_none() {
             let browse = self.navigation.browse;
             let count = if browse == Browse::Books { self.books.len() } else { self.tiles.len() };
-            return if count == 0 && self.scanning { "Scanning…".into() } else { browse.counted(count) };
+            return if count == 0 && self.scanning {
+                crate::i18n::tr("Scanning…").into()
+            } else {
+                browse.counted(count)
+            };
         }
         let books = self.books.len() + self.tiles.iter().map(|t| t.books.len()).sum::<usize>();
         match self.tiles.len() {
@@ -206,18 +210,19 @@ impl Books {
     /// Shown when a view of groups has nothing in it.
     pub(super) fn groups_empty_message(&self) -> String {
         if self.scanning {
-            return "Finding books…".into();
+            return crate::i18n::tr("Finding books…").into();
         }
         if self.status_waiting() {
-            return "Loading reading states…".into();
+            return crate::i18n::tr("Loading reading states…").into();
         }
         match (self.navigation.browse, self.navigation.group.is_some()) {
-            (_, true) => "This group is empty".into(),
-            (Browse::Series, _) => "No books in a series.".into(),
-            (Browse::Genres, _) => {
-                "No genres. They come from the books' own tags: EPUB subjects, calibre tags, Markdown tags.".into()
-            }
-            _ => "No books.".into(),
+            (_, true) => crate::i18n::tr("This group is empty").into(),
+            (Browse::Series, _) => crate::i18n::tr("No books in a series.").into(),
+            (Browse::Genres, _) => crate::i18n::tr(
+                "No genres. They come from the books' own tags: EPUB subjects, calibre tags, Markdown tags.",
+            )
+            .into(),
+            _ => crate::i18n::tr("No books.").into(),
         }
     }
     /// Goes to the top of `browse`, keeping each place's page.
@@ -294,9 +299,9 @@ impl Books {
         let ids = self.tile_ids(tile);
         let target = Target::Group(tile.group.clone(), tile.series.clone());
         let items = vec![
-            (Some(Icon::Folder), "Open".into()),
+            (Some(Icon::Folder), crate::i18n::tr("Open").into()),
             self.mark_all_item(&ids),
-            (Some(Icon::Search), "Search in this group".into()),
+            (Some(Icon::Search), crate::i18n::tr("Search in this group").into()),
         ];
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
         let menu = PopupMenu::open(items, anchor, area, t);

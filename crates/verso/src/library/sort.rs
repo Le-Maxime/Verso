@@ -53,11 +53,11 @@ impl Sort {
     /// The name in the sort menu.
     pub fn label(self) -> &'static str {
         match self {
-            Sort::Title => "Title",
-            Sort::Author => "Author",
-            Sort::Series => "Series",
-            Sort::RecentlyRead => "Recently read",
-            Sort::RecentlyAdded => "Recently added",
+            Sort::Title => crate::i18n::tr("Title"),
+            Sort::Author => crate::i18n::tr("Author"),
+            Sort::Series => crate::i18n::tr("Series"),
+            Sort::RecentlyRead => crate::i18n::tr("Recently read"),
+            Sort::RecentlyAdded => crate::i18n::tr("Recently added"),
         }
     }
 

@@ -107,7 +107,12 @@ pub(super) enum Toggle {
     Requested,
 }
 /// Why a highlight or note can't be saved right now.
+#[cfg(test)]
 pub(super) const NOT_READY: &str = "Highlights aren't ready to save yet. Try again in a moment.";
+
+pub(super) fn not_ready() -> &'static str {
+    crate::i18n::tr("Highlights aren't ready to save yet. Try again in a moment.")
+}
 pub(super) enum Event {
     Close,
     Jump(usize),
@@ -138,7 +143,9 @@ enum Mode {
     Note(NoteTarget),
 }
 /// The Notes list's filter segments, in order.
-const FILTERS: [&str; 3] = ["All", "Highlights", "Bookmarks"];
+fn filters() -> [&'static str; 3] {
+    [crate::i18n::tr("All"), crate::i18n::tr("Highlights"), crate::i18n::tr("Bookmarks")]
+}
 pub(super) struct View {
     top: TopBar,
     list: List,

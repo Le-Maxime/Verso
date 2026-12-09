@@ -159,6 +159,27 @@ impl State {
 /// The import preview's status: what is new by kind, what was found
 /// before, and what won't show on a page or isn't imported.
 pub(super) fn import_summary(c: &ImportCounts) -> String {
+    if crate::i18n::is_ru() {
+        let hl = crate::i18n::ru_plural(c.highlights, "выделение", "выделения", "выделений");
+        let bm = crate::i18n::ru_plural(c.bookmarks, "закладка", "закладки", "закладок");
+        let mut text = format!(
+            "Новые: {} {hl}, {} {bm} · {} уже импортировано · {} не сопоставлено · {} не поддерживается",
+            c.highlights,
+            c.bookmarks,
+            c.duplicates,
+            c.unresolved_highlights + c.unresolved_bookmarks,
+            c.unsupported,
+        );
+        text.push_str("\n\n");
+        if c.unresolved_highlights > 0 {
+            text.push_str("Несопоставленные выделения будут импортированы без страницы. ");
+        }
+        if c.unresolved_bookmarks > 0 {
+            text.push_str("Несопоставленные закладки будут пропущены. ");
+        }
+        text.push_str("Односторонний импорт. Файлы KOReader не изменяются.");
+        return text;
+    }
     let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let mut text = format!(
         "New: {}, {} · {} already imported · {} unresolved · {} unsupported",

@@ -4,6 +4,7 @@
 //! the UI thread and both screens stay in step.
 use std::time::Instant;
 
+use crate::i18n::{self, tr};
 use crate::platform::ssh;
 use crate::screens::top_drawer::{NetState, SshRecheck};
 use crate::screens::transfer::TransferScreen;
@@ -15,11 +16,11 @@ use super::{Env, PageId, join, save};
 
 pub(super) fn summary(s: &Settings, store: &Store) -> String {
     let state = match store.wifi().status().enabled() {
-        Some(true) => Some("on".to_owned()),
-        Some(false) => Some("off".to_owned()),
+        Some(true) => Some(tr("on").to_owned()),
+        Some(false) => Some(tr("off").to_owned()),
         None => None,
     };
-    join(&[state, s.wifi_auto.then(|| "automatic".into())])
+    join(&[state, s.wifi_auto.then(|| tr("automatic").into())])
 }
 
 pub(super) struct WifiPage {
@@ -102,6 +103,23 @@ impl WifiPage {
 
     fn wifi_note(&self) -> String {
         let device = crate::platform::device_name();
+        if i18n::is_ru() {
+            let note = match (self.net.wifi_pending, self.net.wifi) {
+                (Some(true), _) => "Включение…",
+                (Some(false), _) => "Выключение…",
+                (None, None) if self.net.probing => "Проверка Wi-Fi…",
+                (None, Some(true)) if self.net.wifi_manual => {
+                    return format!("Вкл до сна {device}, затем авто.");
+                }
+                (None, Some(true)) if self.net.wifi_auto => "Авто. Включён, пока нужен.",
+                (None, Some(false)) if self.net.wifi_auto => "Авто. Выключен, пока не понадобится.",
+                (None, Some(true)) if self.net.ssh.running => "Вкл. Выключение Wi-Fi также остановит SSH.",
+                (None, Some(true)) => return format!("Вкл. Использует сети из настроек {device}."),
+                (None, Some(false)) => "Выкл. Включите для использования сохранённой сети.",
+                (None, None) => "Не удалось прочитать статус Wi-Fi. Переоткройте настройки.",
+            };
+            return note.into();
+        }
         let note = match (self.net.wifi_pending, self.net.wifi) {
             (Some(true), _) => "Turning on…",
             (Some(false), _) => "Turning off…",
@@ -128,9 +146,9 @@ impl Page for WifiPage {
     fn sections(&self) -> Vec<Section> {
         let keeper = self.env.store.wifi();
         let auto_note = if keeper.auto_available() {
-            "Turns Wi-Fi on when something needs it and off 3 minutes later."
+            tr("Turns Wi-Fi on when something needs it and off 3 minutes later.")
         } else {
-            "Starts the next time you open Verso."
+            tr("Starts the next time you open Verso.")
         };
         let ssh_note = ssh_note(self.net.ssh_pending, &self.net.ssh, self.net.wifi, self.ssh_recheck.active(&self.net));
         let wifi_on = wifi_switch_on(&self.net);
@@ -140,22 +158,25 @@ impl Page for WifiPage {
                 Row::switch("wifi", "Wi-Fi", wifi_on)
                     .note(self.wifi_note())
                     .enabled(self.net.wifi.is_some())
-                    .keywords(&["wireless", "network", "internet"]),
-                Row::switch("wifi_auto", "Automatic Wi-Fi", self.net.wifi_auto)
+                    .keywords(&["wireless", "network", "internet", "сеть", "интернет"]),
+                Row::switch("wifi_auto", tr("Automatic Wi-Fi"), self.net.wifi_auto)
                     .note(auto_note)
                     .enabled(keeper.auto_available())
-                    .keywords(&["wireless", "network"]),
+                    .keywords(&["wireless", "network", "авто"]),
             ]),
-            Section::new(vec![
-                Row::link("transfer", "Wi-Fi transfer")
-                    .enabled(!self.switching())
-                    .keywords(&["upload", "send", "computer", "browser"]),
-            ]),
+            Section::new(vec![Row::link("transfer", tr("Wi-Fi transfer")).enabled(!self.switching()).keywords(&[
+                "upload",
+                "send",
+                "computer",
+                "browser",
+                "передача",
+                "загрузка",
+            ])]),
             Section::labelled(
-                "For developers",
+                tr("For developers"),
                 vec![
-                    Row::switch("ssh", "SSH server", ssh_on)
-                        .keywords(&["terminal", "remote", "developers"])
+                    Row::switch("ssh", tr("SSH server"), ssh_on)
+                        .keywords(&["terminal", "remote", "developers", "терминал", "разработчики"])
                         .note(ssh_note)
                         .enabled(self.net.ssh.running || self.net.ssh.unavailable.is_none()),
                 ],
@@ -248,14 +269,36 @@ fn wifi_switch_on(net: &NetState) -> bool {
 /// connecting, and the row is waiting for it (see SSH_RECHECK).
 fn ssh_note(pending: Option<bool>, s: &ssh::Status, wifi: Option<bool>, rechecking: bool) -> String {
     match pending {
-        Some(true) => return "Starting…".into(),
-        Some(false) => return "Stopping…".into(),
+        Some(true) => return tr("Starting…").into(),
+        Some(false) => return tr("Stopping…").into(),
         None => {}
     }
     if !s.running {
         return match s.unavailable {
             Some(reason) => reason.into(),
-            None => format!("Port {}, key login only", ssh::PORT),
+            None => {
+                if i18n::is_ru() {
+                    format!("Порт {}, вход только по ключу", ssh::PORT)
+                } else {
+                    format!("Port {}, key login only", ssh::PORT)
+                }
+            }
+        };
+    }
+    if i18n::is_ru() {
+        return match (&s.hostname, &s.address) {
+            (Some(host), Some(ip)) => format!(
+                "ssh -p {} root@{host}.local\nили root@{ip}. Продолжает работать после закрытия Verso.",
+                ssh::PORT
+            ),
+            (None, Some(ip)) => {
+                format!("ssh -p {} root@{ip}\nПродолжает работать после закрытия Verso.", ssh::PORT)
+            }
+            (_, None) if wifi == Some(true) && rechecking => "Вкл. Ожидание подключения Wi-Fi…".into(),
+            (_, None) if wifi == Some(true) => {
+                format!("Вкл, но Wi-Fi не подключён. Проверьте сеть в настройках {}.", crate::platform::device_name())
+            }
+            (_, None) => "Вкл, но нет сети. Включите Wi-Fi для подключения.".into(),
         };
     }
     match (&s.hostname, &s.address) {

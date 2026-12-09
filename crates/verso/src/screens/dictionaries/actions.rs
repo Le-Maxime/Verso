@@ -66,7 +66,7 @@ impl Dictionaries {
         let (View::Set(set), Some(item)) = (self.view.clone(), self.dictionaries.get(index)) else { return };
         let dictionary = item.id().to_owned();
         let Some(position) = self.move_target(&dictionary, up) else {
-            cx.toast("Couldn’t move this dictionary. Tap Rescan and try again.", None);
+            cx.toast(crate::i18n::tr("Couldn’t move this dictionary. Tap Rescan and try again."), None);
             return;
         };
         self.apply(Edit::MoveDictionary { set, dictionary: dictionary.clone(), position }, cx);
@@ -119,7 +119,7 @@ impl Dictionaries {
                     .update_settings(|settings| settings.dictionary_at_bottom = !settings.dictionary_at_bottom)
                 {
                     log::error!("saving the lookup card placement: {e:#}");
-                    cx.toast("Couldn’t save the setting", None);
+                    cx.toast(crate::i18n::tr("Couldn’t save the setting"), None);
                 }
                 self.layout(cx.theme);
             }

@@ -1,6 +1,7 @@
 //! Settings → Advanced: text shaping, hanging punctuation, confirming exit,
 //! and in developer mode the Developer screen.
 use crate::document::TextShaping;
+use crate::i18n::{self, tr};
 use crate::screens::developer::DeveloperScreen;
 use crate::screens::{Action, EventCx};
 use crate::store::{Settings, Store};
@@ -8,19 +9,21 @@ use crate::store::{Settings, Store};
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{PageId, join, save};
 
-const SHAPING_NAMES: [&str; 3] = ["Full", "Light", "FreeType"];
+fn shaping_names() -> [&'static str; 3] {
+    [tr("Full"), tr("Light"), "FreeType"]
+}
 
 fn shaping_note(shaping: TextShaping) -> &'static str {
     match shaping {
-        TextShaping::Full => {
-            "HarfBuzz with ligatures such as “fi” and “Th”, and full support for scripts like Arabic or Hindi. The slowest to lay out a book."
-        }
-        TextShaping::Light => {
-            "HarfBuzz with kerning but no ligatures; books lay out 10–30% faster, while Arabic, Hebrew and other complex scripts use Full automatically. The default."
-        }
-        TextShaping::FreeType => {
-            "The simplest shaping. Books lay out about three times faster, but without ligatures, and spacing and hyphenation can look rougher."
-        }
+        TextShaping::Full => tr(
+            "HarfBuzz with ligatures such as “fi” and “Th”, and full support for scripts like Arabic or Hindi. The slowest to lay out a book.",
+        ),
+        TextShaping::Light => tr(
+            "HarfBuzz with kerning but no ligatures; books lay out 10–30% faster, while Arabic, Hebrew and other complex scripts use Full automatically. The default.",
+        ),
+        TextShaping::FreeType => tr(
+            "The simplest shaping. Books lay out about three times faster, but without ligatures, and spacing and hyphenation can look rougher.",
+        ),
     }
 }
 
@@ -29,11 +32,14 @@ fn shaping_index(shaping: TextShaping) -> usize {
 }
 
 pub(super) fn summary(s: &Settings) -> String {
+    let shaping = shaping_names()[shaping_index(s.text_shaping)];
+    let shaping_s =
+        if i18n::is_ru() { format!("шейпинг: {shaping}") } else { format!("{shaping} text shaping") };
     join(&[
-        Some(format!("{} text shaping", SHAPING_NAMES[shaping_index(s.text_shaping)])),
-        s.hanging_punctuation.then(|| "hanging punctuation".into()),
-        s.confirm_exit.then(|| "exit confirmation".into()),
-        s.developer.then(|| "developer mode".into()),
+        Some(shaping_s),
+        s.hanging_punctuation.then(|| tr("hanging punctuation").into()),
+        s.confirm_exit.then(|| tr("exit confirmation").into()),
+        s.developer.then(|| tr("developer mode").into()),
     ])
 }
 
@@ -55,22 +61,22 @@ impl Page for AdvancedPage {
     fn sections(&self) -> Vec<Section> {
         let s = self.store.settings();
         let mut sections = vec![Section::new(vec![
-            Row::choice("shaping", "Text shaping", SHAPING_NAMES.to_vec(), Some(shaping_index(s.text_shaping)))
+            Row::choice("shaping", tr("Text shaping"), shaping_names().to_vec(), Some(shaping_index(s.text_shaping)))
                 .note(shaping_note(s.text_shaping))
                 .variants(TextShaping::ALL.map(shaping_note))
-                .keywords(&["ligatures", "scripts", "fonts"]),
-            Row::switch("hanging", "Hanging punctuation", s.hanging_punctuation)
-                .note("Punctuation at line ends hangs into the margin.")
-                .keywords(&["typography", "margin"]),
-            Row::text("next_book", "Both apply from the next book you open."),
+                .keywords(&["ligatures", "scripts", "fonts", "лигатуры", "шрифты"]),
+            Row::switch("hanging", tr("Hanging punctuation"), s.hanging_punctuation)
+                .note(tr("Punctuation at line ends hangs into the margin."))
+                .keywords(&["typography", "margin", "типографика", "пунктуация"]),
+            Row::text("next_book", tr("Both apply from the next book you open.")),
         ])];
         sections.push(Section::new(vec![
-            Row::switch("confirm_exit", "Confirm before exiting", s.confirm_exit)
-                .note("Ask before closing Verso, and whether to stop SSH if it’s running.")
-                .keywords(&["quit", "close", "ssh"]),
+            Row::switch("confirm_exit", tr("Confirm before exiting"), s.confirm_exit)
+                .note(tr("Ask before closing Verso, and whether to stop SSH if it’s running."))
+                .keywords(&["quit", "close", "ssh", "выход"]),
         ]));
         if s.developer {
-            sections.push(Section::new(vec![Row::link("developer", "Developer").keywords(&["debug"])]));
+            sections.push(Section::new(vec![Row::link("developer", tr("Developer")).keywords(&["debug", "отладка"])]));
         }
         sections
     }

@@ -121,6 +121,7 @@ pub struct App {
     orientation_request: Option<Orientation>,
     /// A saved interface font to apply; see `prepare_rebuild`.
     ui_font_request: Option<Option<crate::store::UiFont>>,
+    language_request: bool,
     /// Auto-rotate's latest turn, waiting while a finger is down or a book
     /// is being laid out.
     turn: Option<Orientation>,
@@ -194,6 +195,7 @@ impl App {
             orientation: Orientation::Portrait,
             orientation_request: None,
             ui_font_request: None,
+            language_request: false,
             turn: None,
             relayout_blocked: false,
             services: None,
@@ -330,7 +332,7 @@ impl App {
     /// build the same in the new font. A failed save leaves it pending like
     /// `prepare_orientation`.
     pub fn prepare_rebuild(&mut self) -> Option<RelayoutState> {
-        if self.relayout_blocked || self.ui_font_request.is_none() {
+        if self.relayout_blocked || (self.ui_font_request.is_none() && !self.language_request) {
             return None;
         }
         let state = self.relayout_state();
@@ -338,8 +340,10 @@ impl App {
             self.relayout_blocked = true;
             return None;
         }
-        let font = self.ui_font_request.take()?;
-        self.set_ui_font(font.as_ref());
+        if let Some(font) = self.ui_font_request.take() {
+            self.set_ui_font(font.as_ref());
+        }
+        self.language_request = false;
         Some(state)
     }
 
@@ -1325,6 +1329,10 @@ impl App {
             Action::UiFont(font) => {
                 self.relayout_blocked = false;
                 self.ui_font_request = Some(font);
+            }
+            Action::Language => {
+                self.relayout_blocked = false;
+                self.language_request = true;
             }
             Action::OpenTopDrawer => self.open_drawer(),
             Action::OpenSettings(page) => self.open_settings(page),

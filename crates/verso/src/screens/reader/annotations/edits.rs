@@ -11,7 +11,7 @@ impl State {
     /// starts a fresh resolution. Nothing changes when saving can't start.
     pub fn add(&mut self, annotation: Annotation) -> Result<(), &'static str> {
         if !self.can_save() {
-            return Err(NOT_READY);
+            return Err(not_ready());
         }
         self.collection.add(annotation);
         self.save();
@@ -22,7 +22,7 @@ impl State {
     /// place, so the current resolution stays valid. Ok(false): unchanged.
     pub fn set_note(&mut self, index: usize, note: Option<String>) -> Result<bool, &'static str> {
         if !self.can_save() {
-            return Err(NOT_READY);
+            return Err(not_ready());
         }
         let Some(old) = self.collection.records.get(index) else { return Err("This highlight is no longer here.") };
         if old.note == note {
@@ -56,7 +56,7 @@ impl State {
         send: &mut dyn FnMut(Command),
     ) -> Result<bool, &'static str> {
         if !self.can_save() {
-            return Err(NOT_READY);
+            return Err(not_ready());
         }
         let Some(old) = self.collection.records.get(index).filter(|a| a.kind == Kind::Highlight) else {
             return Err("This highlight is no longer here.");

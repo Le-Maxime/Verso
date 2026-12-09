@@ -12,7 +12,7 @@ impl Dictionaries {
             waker,
             worker,
             screen,
-            top: TopBar::new("Dictionaries", true),
+            top: TopBar::new(crate::i18n::tr("Dictionaries"), true),
             view: set.map_or(View::Sets, |id| View::Set(id.into())),
             sets: vec![],
             dictionaries: vec![],
@@ -29,8 +29,8 @@ impl Dictionaries {
             list_rect: Rect::default(),
             pager: Pager::new(1),
             toolbar: vec![],
-            rescan: Button::new("Rescan", ButtonKind::Secondary),
-            folders: Button::new("Folders", ButtonKind::Secondary),
+            rescan: Button::new(crate::i18n::tr("Rescan"), ButtonKind::Secondary),
+            folders: Button::new(crate::i18n::tr("Folders"), ButtonKind::Secondary),
             note: Rect::default(),
             details: None,
             editor: None,
@@ -73,7 +73,7 @@ impl Dictionaries {
                 View::Sets
             }
             View::Dictionary(set, _) if self.dictionary_index().is_none() => {
-                cx.toast("That dictionary is no longer available", None);
+                cx.toast(crate::i18n::tr("That dictionary is no longer available"), None);
                 View::Set(set.clone())
             }
             _ => return,

@@ -46,7 +46,7 @@ impl State {
         send: &mut dyn FnMut(Command),
     ) -> Result<Toggle, &'static str> {
         if !self.can_toggle() {
-            return Err(NOT_READY);
+            return Err(not_ready());
         }
         let marks = self.bookmarks_on(page);
         if marks.is_empty() {

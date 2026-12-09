@@ -1,5 +1,6 @@
 //! Settings → Help: run first-time setup again, and create a problem
 //! report (built on its own thread; a sheet says where it was saved).
+use crate::i18n::tr;
 use crate::report::Building;
 use crate::screens::setup::SetupScreen;
 use crate::screens::{Action, EventCx};
@@ -35,18 +36,18 @@ impl Page for HelpPage {
 
     fn sections(&self) -> Vec<Section> {
         let creating = self.report.is_some();
-        let label = if creating { "Creating report…" } else { "Create problem report" };
+        let label = if creating { tr("Creating report…") } else { tr("Create problem report") };
         vec![
             Section::new(vec![
-                Row::button("setup", "Run setup again", ButtonKind::Secondary)
-                    .keywords(&["first-time", "welcome"])
-                    .note("The first-time pages again: library folders, turning pages, your page and KOReader."),
+                Row::button("setup", tr("Run setup again"), ButtonKind::Secondary)
+                    .keywords(&["first-time", "welcome", "настройка"])
+                    .note(tr("The first-time pages again: library folders, turning pages, your page and KOReader.")),
             ]),
             Section::new(vec![
                 Row::button("report", label, ButtonKind::Secondary)
-                    .search("Create problem report")
-                    .keywords(&["bug", "log", "feedback", "support"])
-                    .note("A text file with the version, settings and recent log, for a bug report. Book names are left out.")
+                    .search(tr("Create problem report"))
+                    .keywords(&["bug", "log", "feedback", "support", "ошибка", "лог", "отчёт"])
+                    .note(tr("A text file with the version, settings and recent log, for a bug report. Book names are left out."))
                     .enabled(!creating),
             ]),
             Section::new(vec![
@@ -95,7 +96,7 @@ impl Page for HelpPage {
             Ok(filename) => self.sheet = Some(ReportSheet::new(cx.theme, cx.screen, filename)),
             Err(e) => {
                 log::error!("creating problem report: {e:#}");
-                cx.toast("Couldn't create problem report", None);
+                cx.toast(tr("Couldn't create problem report"), None);
             }
         }
         cx.redraw();

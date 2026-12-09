@@ -466,6 +466,7 @@ impl Store {
             return Ok(cached.clone());
         }
         let s = normalize_settings(read_settings(&self.root.join("settings.json"))?);
+        crate::i18n::set(s.language);
         *slot = Some(s.clone());
         Ok(s)
     }
@@ -497,7 +498,9 @@ impl Store {
     }
     fn write_settings_locked(&self, s: &Settings) -> Result<(u64, u64)> {
         atomic(&self.root.join("settings.json"), s)?;
-        *self.settings_cache.lock_unpoisoned() = Some(normalize_settings(s.clone()));
+        let normalized = normalize_settings(s.clone());
+        crate::i18n::set(normalized.language);
+        *self.settings_cache.lock_unpoisoned() = Some(normalized);
         let before = self.settings_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         Ok((before, before + 1))
     }

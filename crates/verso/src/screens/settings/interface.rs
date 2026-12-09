@@ -6,6 +6,7 @@
 //! the app then rebuilds every screen in the new font and lands back here.
 use crate::document::FontFace;
 use crate::geom::Rect;
+use crate::i18n::{self, tr};
 use crate::platform::KeyAction;
 use crate::screens::downloads::DownloadsScreen;
 use crate::screens::text_sheet::{FirstFont, FontEvent, FontList, INTER, MoreFonts};
@@ -26,7 +27,7 @@ pub(super) fn font_summary(s: &Settings) -> String {
 
 /// The Interface row's value: the font, and dark mode when it's on.
 pub(super) fn summary(s: &Settings) -> String {
-    join(&[Some(font_summary(s)), s.dark_mode.then(|| "dark mode".into())])
+    join(&[Some(font_summary(s)), s.dark_mode.then(|| tr("dark mode").into())])
 }
 
 /// A link to `opens` that says so when the interface font's file couldn't
@@ -35,7 +36,14 @@ pub(super) fn link(store: &Store, id: RowId, opens: PageId) -> Row {
     let s = store.settings();
     let row = Row::link(id, opens.title()).value(opens.summary(store)).opens(opens);
     match &s.ui_font {
-        Some(font) if store.ui_font_failed() => row.sub(format!("{} not found, using Inter", font.name)),
+        Some(font) if store.ui_font_failed() => {
+            let msg = if i18n::is_ru() {
+                format!("{} не найден, используется Inter", font.name)
+            } else {
+                format!("{} not found, using Inter", font.name)
+            };
+            row.sub(msg)
+        }
         _ => row,
     }
 }
@@ -57,19 +65,26 @@ impl Page for InterfacePage {
 
     fn sections(&self) -> Vec<Section> {
         let store = &self.env.store;
-        vec![Section::new(vec![
-            link(store, "ui_font", PageId::InterfaceFont),
-            Row::link("dark_mode", PageId::DarkMode.title())
-                .value(PageId::DarkMode.summary(store))
-                .opens(PageId::DarkMode),
-            Row::link("top_drawer", PageId::TopDrawer.title())
-                .value(PageId::TopDrawer.summary(store))
-                .opens(PageId::TopDrawer),
-            Row::link("keyboard", PageId::KeyboardLayouts.title())
-                .value(PageId::KeyboardLayouts.summary(store))
-                .keywords(&["language", "typing", "russian", "danish"])
-                .opens(PageId::KeyboardLayouts),
-        ])]
+        vec![
+            Section::new(vec![
+                link(store, "ui_font", PageId::InterfaceFont),
+                Row::link("dark_mode", PageId::DarkMode.title())
+                    .value(PageId::DarkMode.summary(store))
+                    .opens(PageId::DarkMode),
+                Row::link("top_drawer", PageId::TopDrawer.title())
+                    .value(PageId::TopDrawer.summary(store))
+                    .opens(PageId::TopDrawer),
+                Row::link("keyboard", PageId::KeyboardLayouts.title())
+                    .value(PageId::KeyboardLayouts.summary(store))
+                    .keywords(&["language", "typing", "russian", "danish", "язык", "клавиатура", "раскладка"])
+                    .opens(PageId::KeyboardLayouts),
+            ]),
+            Section::new(vec![
+                Row::link("language", PageId::Language.title())
+                    .value(PageId::Language.summary(store))
+                    .opens(PageId::Language),
+            ]),
+        ]
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
@@ -78,6 +93,7 @@ impl Page for InterfacePage {
             ("dark_mode", RowEvent::Tap) => PageId::DarkMode,
             ("top_drawer", RowEvent::Tap) => PageId::TopDrawer,
             ("keyboard", RowEvent::Tap) => PageId::KeyboardLayouts,
+            ("language", RowEvent::Tap) => PageId::Language,
             _ => return Action::None,
         };
         Action::Push(page.open(cx.theme, cx.screen, &self.env))
@@ -134,7 +150,7 @@ impl Page for KeyboardLayoutsPage {
             .collect();
         rows.push(Row::text(
             "keyboard_note",
-            "With more than one on, the globe key on the keyboard switches between them.",
+            tr("With more than one on, the globe key on the keyboard switches between them."),
         ));
         let mid = rows.len().div_ceil(2);
         let second = rows.split_off(mid);

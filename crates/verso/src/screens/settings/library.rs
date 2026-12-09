@@ -4,6 +4,7 @@
 //! that pages, since it's a list rather than settings.
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
+use crate::i18n::{self, tr};
 use crate::platform::Waker;
 use crate::screens::folder_choice::{FolderChoice, chosen_folders};
 use crate::screens::folders::FolderPicker;
@@ -19,57 +20,69 @@ use super::layout::CONTROL_MM;
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, SettingsScreen, join, save};
 
-const PREVIEW_NAMES: [&str; 3] = ["Stack", "Latest", "Icon"];
+fn preview_names() -> [&'static str; 3] {
+    [tr("Stack"), tr("Latest"), tr("Icon")]
+}
 
 fn preview_note(preview: FolderPreview) -> &'static str {
     match preview {
-        FolderPreview::Covers => "Four covers in a grid, most recently read first.",
-        FolderPreview::Stack => "Three stacked covers, most recently read in front.",
-        FolderPreview::Latest => "Cover of the most recently read book.",
-        FolderPreview::Icon => "Folder icon and book count.",
+        FolderPreview::Covers => tr("Four covers in a grid, most recently read first."),
+        FolderPreview::Stack => tr("Three stacked covers, most recently read in front."),
+        FolderPreview::Latest => tr("Cover of the most recently read book."),
+        FolderPreview::Icon => tr("Folder icon and book count."),
     }
 }
 
 fn folders_note() -> String {
-    format!(
-        "Verso shows EPUB, PDF, FB2, comic, Markdown and text books from the folders switched on here, and their subfolders. Switching one off keeps its books and reading progress on the {}.",
-        crate::platform::device_name()
-    )
+    let dev = crate::platform::device_name();
+    if i18n::is_ru() {
+        format!(
+            "Verso показывает книги EPUB, PDF, FB2, комиксы, Markdown и текст из включённых папок и их подпапок. Отключение папки сохраняет её книги и прогресс на {dev}."
+        )
+    } else {
+        format!(
+            "Verso shows EPUB, PDF, FB2, comic, Markdown and text books from the folders switched on here, and their subfolders. Switching one off keeps its books and reading progress on the {dev}."
+        )
+    }
 }
 
 pub(super) fn folders_summary(count: usize) -> String {
-    match count {
-        1 => "1 folder".into(),
-        n => format!("{n} folders"),
+    if i18n::is_ru() {
+        format!("{count} {}", i18n::ru_plural(count, "папка", "папки", "папок"))
+    } else {
+        match count {
+            1 => "1 folder".into(),
+            n => format!("{n} folders"),
+        }
     }
 }
 
 pub(super) fn covers_summary(s: &Settings) -> String {
     let previews = match s.folder_preview {
-        FolderPreview::Covers => "Cover grids",
-        FolderPreview::Stack => "Stacked covers",
-        FolderPreview::Latest => "Latest covers",
-        FolderPreview::Icon => "Folder icons",
+        FolderPreview::Covers => tr("Cover grids"),
+        FolderPreview::Stack => tr("Stacked covers"),
+        FolderPreview::Latest => tr("Latest covers"),
+        FolderPreview::Icon => tr("Folder icons"),
     };
     join(&[
         Some(previews.into()),
-        s.stretch_covers.then(|| "stretched".into()),
-        s.series_badges.then(|| "series numbers".into()),
+        s.stretch_covers.then(|| tr("stretched").into()),
+        s.series_badges.then(|| tr("series numbers").into()),
     ])
 }
 
 pub(super) fn summary(s: &Settings, store: &Store) -> String {
     let previews = match s.folder_preview {
-        FolderPreview::Covers => "cover grids",
-        FolderPreview::Stack => "stacked covers",
-        FolderPreview::Latest => "latest covers",
-        FolderPreview::Icon => "folder icons",
+        FolderPreview::Covers => tr("cover grids"),
+        FolderPreview::Stack => tr("stacked covers"),
+        FolderPreview::Latest => tr("latest covers"),
+        FolderPreview::Icon => tr("folder icons"),
     };
     join(&[
         Some(folders_summary(store.library_folders().len())),
         Some(previews.into()),
-        s.stretch_covers.then(|| "stretched".into()),
-        s.series_badges.then(|| "series numbers".into()),
+        s.stretch_covers.then(|| tr("stretched").into()),
+        s.series_badges.then(|| tr("series numbers").into()),
     ])
 }
 
@@ -122,7 +135,7 @@ impl Page for LibraryPage {
                 Row::link("progress_bars", PageId::ProgressBars.title())
                     .value(PageId::ProgressBars.summary(store))
                     .opens(PageId::ProgressBars),
-                Row::link("koreader", "KOReader import").keywords(&["progress", "positions"]),
+                Row::link("koreader", tr("KOReader import")).keywords(&["progress", "positions", "koreader", "импорт"]),
             ]),
         ]
     }
@@ -191,10 +204,12 @@ impl Page for LibraryPage {
 
 /// "Recent books · reading stats", one of them, or "Continue reading only".
 pub(super) fn home_summary(s: &Settings) -> String {
-    let parts =
-        [s.home_recent_books.then(|| "recent books".into()), s.home_reading_stats.then(|| "reading stats".into())];
+    let parts = [
+        s.home_recent_books.then(|| tr("recent books").into()),
+        s.home_reading_stats.then(|| tr("reading stats").into()),
+    ];
     let joined = join(&parts);
-    if joined.is_empty() { "Continue reading only".into() } else { joined }
+    if joined.is_empty() { tr("Continue reading only").into() } else { joined }
 }
 
 /// Settings → Library → Home: what Home shows alongside Continue reading and
@@ -217,12 +232,12 @@ impl Page for HomePage {
     fn sections(&self) -> Vec<Section> {
         let s = self.store.settings();
         vec![Section::new(vec![
-            Row::switch("home_recent_books", "Recent books", s.home_recent_books)
-                .note("Shows recently opened books, or unopened books when nothing is in progress.")
-                .keywords(&["start reading", "shelf", "covers"]),
-            Row::switch("home_reading_stats", "Reading stats", s.home_reading_stats)
-                .note("Shows the Reading stats card at the bottom of Home. Reading time is still recorded.")
-                .keywords(&["statistics", "time", "streak", "card"]),
+            Row::switch("home_recent_books", tr("Recent books"), s.home_recent_books)
+                .note(tr("Shows recently opened books, or unopened books when nothing is in progress."))
+                .keywords(&["start reading", "shelf", "covers", "недавние", "полка"]),
+            Row::switch("home_reading_stats", tr("Reading stats"), s.home_reading_stats)
+                .note(tr("Shows the Reading stats card at the bottom of Home. Reading time is still recorded."))
+                .keywords(&["statistics", "time", "streak", "card", "статистика", "время"]),
         ])]
     }
 
@@ -263,16 +278,16 @@ impl Page for CoversPage {
         let preview = FolderPreview::OFFERED.iter().position(|&p| p == s.folder_preview);
         vec![Section::new(vec![
             // Covers is disabled for now; see FolderPreview::OFFERED.
-            Row::choice("previews", "Folder previews", PREVIEW_NAMES.to_vec(), preview)
+            Row::choice("previews", tr("Folder previews"), preview_names().to_vec(), preview)
                 .note(preview_note(s.folder_preview))
                 .variants(FolderPreview::OFFERED.map(preview_note))
-                .keywords(&["thumbnails"]),
-            Row::switch("stretch_covers", "Stretch covers to fill", s.stretch_covers)
-                .note("Fills the cover frame without margins.")
-                .keywords(&["aspect ratio", "margins", "borders", "fit"]),
-            Row::switch("series", "Series numbers on covers", s.series_badges)
-                .note("From each book’s series metadata.")
-                .keywords(&["badges"]),
+                .keywords(&["thumbnails", "папки", "обложки"]),
+            Row::switch("stretch_covers", tr("Stretch covers to fill"), s.stretch_covers)
+                .note(tr("Fills the cover frame without margins."))
+                .keywords(&["aspect ratio", "margins", "borders", "fit", "обложки", "растянуть"]),
+            Row::switch("series", tr("Series numbers on covers"), s.series_badges)
+                .note(tr("From each book’s series metadata."))
+                .keywords(&["badges", "серии", "номера"]),
         ])]
     }
 
@@ -295,12 +310,14 @@ impl Page for CoversPage {
 }
 
 const PROGRESS_STYLES: [ProgressStyle; 2] = [ProgressStyle::Solid, ProgressStyle::Dotted];
-const PROGRESS_STYLE_NAMES: [&str; 2] = ["Solid", "Dotted"];
+fn progress_style_names() -> [&'static str; 2] {
+    [tr("Solid"), tr("Dotted")]
+}
 
 /// "Solid", "Dotted", "Solid · by length" or "Dotted · by length".
 pub(super) fn progress_summary(s: &Settings) -> String {
     let i = PROGRESS_STYLES.iter().position(|&p| p == s.library_progress_style).unwrap_or(0);
-    join(&[Some(PROGRESS_STYLE_NAMES[i].into()), s.library_progress_by_length.then(|| "by length".into())])
+    join(&[Some(progress_style_names()[i].into()), s.library_progress_by_length.then(|| tr("by length").into())])
 }
 
 /// Settings → Library → Progress bars: how the bars under library books
@@ -324,12 +341,12 @@ impl Page for ProgressBarsPage {
         let s = self.store.settings();
         let style = PROGRESS_STYLES.iter().position(|&p| p == s.library_progress_style);
         vec![Section::new(vec![
-            Row::choice("progress_style", "Style", PROGRESS_STYLE_NAMES.to_vec(), style)
-                .search("Progress bar style")
-                .keywords(&["reading", "percent", "dots"]),
-            Row::switch("progress_length", "Bar length follows book length", s.library_progress_by_length)
-                .note("Longer books get longer bars.")
-                .keywords(&["size", "pages"]),
+            Row::choice("progress_style", tr("Style"), progress_style_names().to_vec(), style)
+                .search(tr("Progress bar style"))
+                .keywords(&["reading", "percent", "dots", "прогресс", "точки"]),
+            Row::switch("progress_length", tr("Bar length follows book length"), s.library_progress_by_length)
+                .note(tr("Longer books get longer bars."))
+                .keywords(&["size", "pages", "объём", "длина"]),
         ])]
     }
 
@@ -378,7 +395,7 @@ impl FoldersScreen {
             store,
             content,
             choice,
-            add: Button::new("Add folder", ButtonKind::Secondary).with_icon(Icon::Folder),
+            add: Button::new(tr("Add folder"), ButtonKind::Secondary).with_icon(Icon::Folder),
         }
     }
 }

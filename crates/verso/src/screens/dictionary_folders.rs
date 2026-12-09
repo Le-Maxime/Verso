@@ -131,7 +131,7 @@ pub struct DictionaryFolders {
 
 impl DictionaryFolders {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
-        let mut top = TopBar::new("Dictionary folders", true);
+        let mut top = TopBar::new(crate::i18n::tr("Dictionary folders"), true);
         top.place(screen, t);
         let content = screen.split_top(t.top_bar).1.inset(t.margin);
         let worker = Worker::new(store.clone(), waker);
@@ -156,9 +156,9 @@ impl DictionaryFolders {
             list: Rect::default(),
             pager: Pager::new(1),
             note: Rect::default(),
-            add: Button::new("Add folder", ButtonKind::Primary).with_icon(Icon::Folder),
-            add_preset: Button::new("Add KOReader folder", ButtonKind::Secondary),
-            rescan: Button::new("Rescan", ButtonKind::Secondary),
+            add: Button::new(crate::i18n::tr("Add folder"), ButtonKind::Primary).with_icon(Icon::Folder),
+            add_preset: Button::new(crate::i18n::tr("Add KOReader folder"), ButtonKind::Secondary),
+            rescan: Button::new(crate::i18n::tr("Rescan"), ButtonKind::Secondary),
             details: None,
         };
         this.reload(t);
@@ -373,7 +373,7 @@ impl DictionaryFolders {
             Ok(()) => cx.toast(done, None),
             Err(e) => {
                 log::error!("saving dictionary folders: {e:#}");
-                cx.toast("Couldn’t save dictionary folders", None);
+                cx.toast(crate::i18n::tr("Couldn’t save dictionary folders"), None);
             }
         }
         self.changed(cx.theme);

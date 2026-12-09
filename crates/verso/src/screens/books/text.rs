@@ -7,6 +7,19 @@ use super::*;
 /// What Library says in place of books when library folders are missing.
 pub(super) fn missing_message(missing: &[PathBuf]) -> String {
     let paths = missing.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" • ");
+    if crate::i18n::is_ru() {
+        let folder =
+            if missing.len() == 1 { "папку библиотеки" } else { "папки библиотеки" };
+        let it = if missing.len() == 1 {
+            "Она могла быть переименована, перемещена или удалена"
+        } else {
+            "Они могли быть переименованы, перемещены или удалены"
+        };
+        let back = if missing.len() == 1 { "она вернётся" } else { "они вернутся" };
+        return format!(
+            "Verso не может найти {folder} {paths}. {it}.\nВыберите папки заново или нажмите «Обновить», если {back}."
+        );
+    }
     let (folder, it, back) = if missing.len() == 1 { ("folder", "It", "it's") } else { ("folders", "They", "they're") };
     format!(
         "Verso can't find the library {folder} {paths}. {it} may have been renamed, moved or deleted.\nChoose your folders again, or tap Refresh if {back} back."
@@ -17,7 +30,7 @@ pub(super) fn missing_message(missing: &[PathBuf]) -> String {
 /// `"23 folders · 7 books"`, `"14 books"`, `"5 folders"`, or `"Empty"`.
 pub(super) fn smart_counts(folders: usize, books: usize) -> String {
     match (folders, books) {
-        (0, 0) => "Empty".into(),
+        (0, 0) => crate::i18n::tr("Empty").into(),
         (f, 0) => counted(f, "folder"),
         (0, b) => counted(b, "book"),
         (f, b) => format!("{} · {}", counted(f, "folder"), counted(b, "book")),
@@ -29,7 +42,7 @@ pub(super) fn smart_counts(folders: usize, books: usize) -> String {
 pub(super) fn status(state: &BookState) -> String {
     let percent = state.progress.min(10000) / 100;
     if state.did_not_finish {
-        let mut text = String::from("Did not finish");
+        let mut text = String::from(crate::i18n::tr("Did not finish"));
         if let Some(at) = crate::clock::LocalDateTime::at(state.status_at).filter(|_| state.status_at > 0) {
             text += &format!(" · {}", at.date());
         }
@@ -39,14 +52,15 @@ pub(super) fn status(state: &BookState) -> String {
         return text;
     }
     if !state.finished {
-        return if state.position.0.is_empty() { "New".into() } else { format!("{percent}%") };
+        return if state.position.0.is_empty() { crate::i18n::tr("New").into() } else { format!("{percent}%") };
     }
-    let mut text = String::from("Finished");
+    let mut text = String::from(crate::i18n::tr("Finished"));
     if let Some(at) = crate::clock::LocalDateTime::at(state.status_at).filter(|_| state.status_at > 0) {
         text += &format!(" · {}", at.date());
     }
     if state.rereading {
-        text += &format!(" · re-reading {percent}%");
+        let lbl = crate::i18n::tr("re-reading");
+        text += &format!(" · {lbl} {percent}%");
     }
     text
 }
@@ -62,18 +76,32 @@ pub(super) fn reading_stats(state: &BookState) -> Option<String> {
     if stats.read_secs == 0 && pace.is_none() {
         return None;
     }
-    let mut lines = vec!["Reading stats".to_owned()];
+    let ru = crate::i18n::is_ru();
+    let mut lines = vec![crate::i18n::tr("Reading stats").to_owned()];
     if stats.read_secs > 0 {
-        lines.push(format!("Time read: {}", crate::reader::speed::format_duration(stats.read_secs as f32)));
+        let dur = crate::reader::speed::format_duration(stats.read_secs as f32);
+        lines.push(if ru { format!("Время чтения: {dur}") } else { format!("Time read: {dur}") });
     }
     if let Some(pace) = pace {
-        lines.push(format!("Reading pace: {pace} words/min"));
+        lines.push(if ru {
+            format!("Скорость чтения: {pace} слов/мин")
+        } else {
+            format!("Reading pace: {pace} words/min")
+        });
     }
     if stats.read_pages > 0 {
-        lines.push(format!("Pages read: {}", stats.read_pages));
+        lines.push(if ru {
+            format!("Прочитано страниц: {}", stats.read_pages)
+        } else {
+            format!("Pages read: {}", stats.read_pages)
+        });
     }
     if stats.days_read > 0 {
-        lines.push(format!("Days read: {}", stats.days_read));
+        lines.push(if ru {
+            format!("Дней чтения: {}", stats.days_read)
+        } else {
+            format!("Days read: {}", stats.days_read)
+        });
     }
     // The day it was read on; files from before that was kept have only
     // the time, shown in the zone the Kindle is in now.
@@ -81,7 +109,7 @@ pub(super) fn reading_stats(state: &BookState) -> Option<String> {
         crate::clock::LocalDateTime::at(stats.first_read).filter(|_| stats.first_read > 0).map(|t| t.date())
     });
     if let Some(first) = first {
-        lines.push(format!("First read: {first}"));
+        lines.push(if ru { format!("Начато: {first}") } else { format!("First read: {first}") });
     }
     Some(lines.join("\n"))
 }
@@ -90,8 +118,8 @@ pub(super) fn reading_stats(state: &BookState) -> Option<String> {
 /// says "No books".
 pub(super) fn folder_subtitle(folder: &collections::Folder) -> String {
     match (folder.count, folder.children.len()) {
-        (0, 0) if folder.parent.is_none() => "No books".into(),
-        (0, 0) => "Empty".into(),
+        (0, 0) if folder.parent.is_none() => crate::i18n::tr("No books").into(),
+        (0, 0) => crate::i18n::tr("Empty").into(),
         (0, children) => counted(children, "folder"),
         (count, _) => counted(count, "book"),
     }
@@ -99,6 +127,26 @@ pub(super) fn folder_subtitle(folder: &collections::Folder) -> String {
 /// Names what a folder delete would lose: books with their progress, and other
 /// files such as PDFs and Kindle books. An empty tree says so instead of "0 books".
 pub(super) fn folder_delete_message(name: &str, contents: &files::Contents) -> String {
+    if crate::i18n::is_ru() {
+        if contents.books == 0 && contents.other_files == 0 {
+            return match contents.folders {
+                0 => format!("Пустая папка «{name}» будет удалена с этого устройства."),
+                1 => format!("«{name}» и пустая папка внутри будут удалены с этого устройства."),
+                n => format!(
+                    "«{name}» и {n} {} внутри будут удалены с этого устройства.",
+                    crate::i18n::ru_plural(n, "пустая папка", "пустые папки", "пустых папок")
+                ),
+            };
+        }
+        let mut parts = Vec::new();
+        if contents.books > 0 {
+            parts.push(format!("{} и прогресс чтения", counted(contents.books, "book")));
+        }
+        if contents.other_files > 0 {
+            parts.push(counted(contents.other_files, "other file"));
+        }
+        return format!("«{name}» и всё содержимое будут удалены с этого устройства: {}.", parts.join(", "));
+    }
     if contents.books == 0 && contents.other_files == 0 {
         return match contents.folders {
             0 => format!("The empty folder “{name}” will be removed from this device."),
@@ -117,6 +165,17 @@ pub(super) fn folder_delete_message(name: &str, contents: &files::Contents) -> S
     format!("“{name}” and everything in it will be removed from this device: {}.", parts.join(", "))
 }
 pub(super) fn counted(count: usize, noun: &str) -> String {
+    if crate::i18n::is_ru() {
+        let form = match noun {
+            "folder" => crate::i18n::ru_plural(count, "папка", "папки", "папок"),
+            "book" => crate::i18n::ru_plural(count, "книга", "книги", "книг"),
+            "other file" => crate::i18n::ru_plural(count, "другой файл", "других файла", "других файлов"),
+            "item" => crate::i18n::ru_plural(count, "элемент", "элемента", "элементов"),
+            "result" => crate::i18n::ru_plural(count, "результат", "результата", "результатов"),
+            _ => noun,
+        };
+        return format!("{count} {form}");
+    }
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }
 /// Keep the nearest parents visible; tapping a path shows its complete value.

@@ -26,8 +26,10 @@ pub(super) struct NameSheet {
 impl NameSheet {
     pub(super) fn new(t: &Theme, screen: Rect, operation: NameOperation, layouts: &[KeyboardLayout]) -> Self {
         let (title, label, value) = match &operation {
-            NameOperation::Create(_) => ("New folder", "Create", String::new()),
-            NameOperation::Rename(path) => ("Rename folder", "Rename", collections::name(path)),
+            NameOperation::Create(_) => (crate::i18n::tr("New folder"), crate::i18n::tr("Create"), String::new()),
+            NameOperation::Rename(path) => {
+                (crate::i18n::tr("Rename folder"), crate::i18n::tr("Rename"), collections::name(path))
+            }
         };
         let mut keyboard = Keyboard::new(layouts);
         keyboard.set_submit(label);
@@ -38,7 +40,7 @@ impl NameSheet {
         let height = (screen.bottom() - keyboard.rect().y + t.target + t.mm(50.0)).min(screen.h - t.top_bar);
         let sheet = Sheet::open(title, height, screen, t);
         let area = sheet.content(t);
-        let mut field = TextField::new("Folder name");
+        let mut field = TextField::new(crate::i18n::tr("Folder name"));
         field.edit(&TextInput::Insert(value));
         field.focused = true;
         let landscape = screen.w > screen.h;
@@ -50,7 +52,7 @@ impl NameSheet {
         let width = (area.w - t.mm(3.0)) / 2;
         let mut submit = Button::new(label, ButtonKind::Primary);
         submit.place(Rect::new(area.right() - width, y, width, t.button_h), t);
-        let mut cancel = Button::new("Cancel", ButtonKind::Secondary);
+        let mut cancel = Button::new(crate::i18n::tr("Cancel"), ButtonKind::Secondary);
         cancel.place(Rect::new(area.x, y, width, t.button_h), t);
         if landscape {
             let width = (area.w - field_w - 2 * t.mm(3.0)) / 2;
@@ -135,24 +137,48 @@ pub(crate) struct Details {
 }
 impl Details {
     pub(super) fn new(t: &Theme, screen: Rect, book: &Book, state: &BookState) -> Self {
-        let content = format!(
-            "{}\n\nAuthor: {}{}\n\nLanguage: {}\n\nStatus: {}{}\n\nFile: {}{}",
-            book.metadata.title,
-            if book.metadata.authors.is_empty() { "Unknown" } else { &book.metadata.authors },
-            book.metadata.series_label().map(|s| format!("\n\nSeries: {s}")).unwrap_or_default(),
-            library::language::describe(&book.metadata.language, state.language.as_ref()),
-            status(state),
-            if state.hidden_from_continue {
-                " (removed from Home)"
-            } else if state.pinned() {
-                " (pinned to Home)"
-            } else {
-                ""
-            },
-            book.path.display(),
-            book.error.as_ref().map(|e| format!("\n\nMetadata error: {e}")).unwrap_or_default()
-        ) + &reading_stats(state).map(|stats| format!("\n\n{stats}")).unwrap_or_default();
-        Self::from_text(t, screen, "Book details", content)
+        let ru = crate::i18n::is_ru();
+        let author = if book.metadata.authors.is_empty() { crate::i18n::tr("Unknown") } else { &book.metadata.authors };
+        let series = book
+            .metadata
+            .series_label()
+            .map(|s| if ru { format!("\n\nСерия: {s}") } else { format!("\n\nSeries: {s}") })
+            .unwrap_or_default();
+        let home_tag = if state.hidden_from_continue {
+            crate::i18n::tr(" (removed from Home)")
+        } else if state.pinned() {
+            crate::i18n::tr(" (pinned to Home)")
+        } else {
+            ""
+        };
+        let err = book
+            .error
+            .as_ref()
+            .map(|e| {
+                if ru {
+                    format!("\n\nОшибка метаданных: {e}")
+                } else {
+                    format!("\n\nMetadata error: {e}")
+                }
+            })
+            .unwrap_or_default();
+        let lang = library::language::describe(&book.metadata.language, state.language.as_ref());
+        let content = if ru {
+            format!(
+                "{}\n\nАвтор: {author}{series}\n\nЯзык: {lang}\n\nСтатус: {}{home_tag}\n\nФайл: {}{err}",
+                book.metadata.title,
+                status(state),
+                book.path.display(),
+            )
+        } else {
+            format!(
+                "{}\n\nAuthor: {author}{series}\n\nLanguage: {lang}\n\nStatus: {}{home_tag}\n\nFile: {}{err}",
+                book.metadata.title,
+                status(state),
+                book.path.display(),
+            )
+        } + &reading_stats(state).map(|stats| format!("\n\n{stats}")).unwrap_or_default();
+        Self::from_text(t, screen, crate::i18n::tr("Book details"), content)
     }
     pub(crate) fn from_text(t: &Theme, screen: Rect, title: &str, content: String) -> Self {
         let sheet = Sheet::open(title, screen.h * 3 / 4, screen, t);
@@ -230,7 +256,7 @@ pub(crate) struct ConfirmDelete<T> {
 }
 impl<T> ConfirmDelete<T> {
     pub(crate) fn new(t: &Theme, screen: Rect, target: T, title: &str, message: String) -> Self {
-        Self::with_action(t, screen, target, title, message, "Delete", Icon::Trash)
+        Self::with_action(t, screen, target, title, message, crate::i18n::tr("Delete"), Icon::Trash)
     }
     /// Like `new`, with another name and icon on the accepting button.
     pub(crate) fn with_action(
@@ -247,7 +273,7 @@ impl<T> ConfirmDelete<T> {
         let buttons_y = c.bottom() - t.margin - t.button_h;
         let text = Rect { h: buttons_y - c.y - t.mm(3.0), ..c };
         let w = (c.w - t.mm(3.0)) / 2;
-        let mut cancel = Button::new("Cancel", ButtonKind::Secondary);
+        let mut cancel = Button::new(crate::i18n::tr("Cancel"), ButtonKind::Secondary);
         cancel.place(Rect::new(c.x, buttons_y, w, t.button_h), t);
         let mut delete = Button::new(action, ButtonKind::Primary).with_icon(icon);
         delete.place(Rect::new(c.right() - w, buttons_y, w, t.button_h), t);
@@ -274,8 +300,8 @@ impl<T> ConfirmDelete<T> {
 impl ConfirmDelete<ConfirmRequest> {
     pub(super) fn start_counting(&mut self) {
         self.message = match &self.target {
-            ConfirmRequest::CountItem(_) => "Counting folder contents…".into(),
-            ConfirmRequest::CountSelection(_) => "Counting selected items…".into(),
+            ConfirmRequest::CountItem(_) => crate::i18n::tr("Counting folder contents…").into(),
+            ConfirmRequest::CountSelection(_) => crate::i18n::tr("Counting selected items…").into(),
             _ => unreachable!("only a new folder or selection delete counts first"),
         };
         self.cancel.enabled = false;
@@ -291,9 +317,21 @@ impl ConfirmDelete<ConfirmRequest> {
     }
     pub(super) fn start_working(&mut self) {
         self.message = match &self.target {
-            ConfirmRequest::Selection(targets) => format!("Deleting {}…", counted(targets.len(), "item")),
-            ConfirmRequest::Item(_) => "Deleting…".into(),
-            ConfirmRequest::Mark(name, ..) => format!("Marking “{name}”…"),
+            ConfirmRequest::Selection(targets) => {
+                if crate::i18n::is_ru() {
+                    format!("Удаление ({})…", counted(targets.len(), "item"))
+                } else {
+                    format!("Deleting {}…", counted(targets.len(), "item"))
+                }
+            }
+            ConfirmRequest::Item(_) => crate::i18n::tr("Deleting…").into(),
+            ConfirmRequest::Mark(name, ..) => {
+                if crate::i18n::is_ru() {
+                    format!("Обновление «{name}»…")
+                } else {
+                    format!("Marking “{name}”…")
+                }
+            }
             ConfirmRequest::CountItem(_) | ConfirmRequest::CountSelection(_) => {
                 unreachable!("a counting sheet has no enabled accept button")
             }
@@ -317,7 +355,7 @@ pub(super) enum JumpEvent {
 }
 impl PageJump {
     pub(super) fn new(t: &Theme, screen: Rect, page: usize, pages: usize) -> Self {
-        let sheet = Sheet::open("Go to page", t.mm(42.0), screen, t);
+        let sheet = Sheet::open(crate::i18n::tr("Go to page"), t.mm(42.0), screen, t);
         let c = sheet.content(t);
         let label = Rect::new(c.x, c.y + t.mm(1.0), c.w, t.mm(8.0));
         let start = Rect::new(c.x, label.bottom(), c.w, t.mm(6.0));
@@ -331,9 +369,19 @@ impl PageJump {
     pub(super) fn draw(&self, cx: &mut DrawCx, pages: usize, start: &str) {
         let t = cx.theme;
         self.sheet.draw(cx);
-        cx.line(&format!("Page {} of {pages}", self.page() + 1), t.title, self.label, HAlign::Left);
+        let page_lbl = if crate::i18n::is_ru() {
+            format!("Страница {} из {pages}", self.page() + 1)
+        } else {
+            format!("Page {} of {pages}", self.page() + 1)
+        };
+        cx.line(&page_lbl, t.title, self.label, HAlign::Left);
         if !start.is_empty() {
-            cx.line(&format!("Starts with {start}"), t.body.gray(INK2), self.start, HAlign::Left);
+            let starts = if crate::i18n::is_ru() {
+                format!("Начинается с: {start}")
+            } else {
+                format!("Starts with {start}")
+            };
+            cx.line(&starts, t.body.gray(INK2), self.start, HAlign::Left);
         }
         self.slider.draw(cx);
     }

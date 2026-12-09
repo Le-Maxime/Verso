@@ -145,13 +145,14 @@ impl TextSheet {
         let icon_gap = t.mm(1.2);
         let chev = Rect::new(r.right() - pad_r - t.icon_small, r.y, t.icon_small, r.h);
         cx.icon(Icon::ChevronRight, chev, t.icon_small, chev_fg);
+        let font_name = if font_name == "Publisher font" { crate::i18n::tr("Publisher font") } else { font_name };
         if self.wide {
             let val_rect = Rect::new(r.x + pad_l, r.y, (chev.x - icon_gap - (r.x + pad_l)).max(0), r.h);
             cx.line(font_name, t.button.gray(fg), val_rect, HAlign::Left);
         } else {
-            let label_w = cx.text.width("Font", t.body).ceil() as i32;
+            let label_w = cx.text.width(crate::i18n::tr("Font"), t.body).ceil() as i32;
             let label_rect = Rect::new(r.x + pad_l, r.y, label_w + 2, r.h);
-            cx.line("Font", t.body.gray(fg), label_rect, HAlign::Left);
+            cx.line(crate::i18n::tr("Font"), t.body.gray(fg), label_rect, HAlign::Left);
             let val_x = label_rect.right() + t.mm(2.0);
             let val_rect = Rect::new(val_x, r.y, (chev.x - icon_gap - val_x).max(0), r.h);
             cx.line(font_name, t.button.gray(fg), val_rect, HAlign::Right);
@@ -229,9 +230,9 @@ impl TextSheet {
     #[cfg(test)]
     pub(crate) fn toggle_rect(&self, label: &str) -> Rect {
         match label {
-            "Hyphenation" => self.hyphenate.cell,
-            "Book styles" => self.book_styles.cell,
-            "Book margins" => self.book_margins.cell,
+            "Hyphenation" | "Переносы" => self.hyphenate.cell,
+            "Book styles" | "Стили книги" => self.book_styles.cell,
+            "Book margins" | "Поля книги" => self.book_margins.cell,
             _ => panic!("unknown toggle {label:?}"),
         }
     }

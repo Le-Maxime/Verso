@@ -210,7 +210,7 @@ impl Reader {
                     if let LookupEvent::Set(set) = event {
                         if let Err(error) = self.save_choice(crate::store::position::Choice::DictionarySet(set)) {
                             log::error!("saving dictionary set: {error:#}");
-                            cx.toast("Couldn’t save the dictionary set for this book", None);
+                            cx.toast(crate::i18n::tr("Couldn’t save the dictionary set for this book"), None);
                         }
                         return Action::None;
                     }
@@ -218,7 +218,7 @@ impl Reader {
                         let code = edition.code().to_owned();
                         if let Err(error) = self.save_choice(crate::store::position::Choice::WikipediaLanguage(code)) {
                             log::error!("saving the Wikipedia language: {error:#}");
-                            cx.toast("Couldn’t save the Wikipedia language for this book", None);
+                            cx.toast(crate::i18n::tr("Couldn’t save the Wikipedia language for this book"), None);
                         }
                         return Action::None;
                     }
@@ -227,7 +227,7 @@ impl Reader {
                             self.store.update_settings(|settings| settings.translate_language = Some(code.to_owned()))
                         {
                             log::error!("saving the translation language: {error:#}");
-                            cx.toast("Couldn’t save the translation language", None);
+                            cx.toast(crate::i18n::tr("Couldn’t save the translation language"), None);
                         }
                         return Action::None;
                     }
@@ -236,7 +236,7 @@ impl Reader {
                             self.store.update_settings(|settings| settings.translate_provider = provider)
                         {
                             log::error!("saving the translation service: {error:#}");
-                            cx.toast("Couldn’t save the translation service", None);
+                            cx.toast(crate::i18n::tr("Couldn’t save the translation service"), None);
                         }
                         return Action::None;
                     }
@@ -245,7 +245,7 @@ impl Reader {
                             self.store.update_settings(|settings| settings.dictionary_expanded = expanded)
                         {
                             log::error!("saving the lookup card size: {error:#}");
-                            cx.toast("Couldn’t save the card size", None);
+                            cx.toast(crate::i18n::tr("Couldn’t save the card size"), None);
                         }
                         return Action::None;
                     }

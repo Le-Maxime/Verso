@@ -1,5 +1,6 @@
 //! Settings → Display → Interface → Dark mode: the switch, the refresh presets and the
 //! rows they set.
+use crate::i18n::tr;
 use crate::screens::{Action, EventCx};
 use crate::store::{DarkPictures, Settings, Store};
 
@@ -76,6 +77,14 @@ impl DarkPreset {
             full_updates: self.full_updates,
         }
     }
+
+    fn label(&self) -> &'static str {
+        tr(self.name)
+    }
+
+    fn desc(&self) -> &'static str {
+        tr(self.note)
+    }
 }
 
 const DARK_PRESETS: [DarkPreset; 3] = [
@@ -104,11 +113,13 @@ const DARK_PRESETS: [DarkPreset; 3] = [
         full_updates: true,
     },
 ];
-const DARK_CUSTOM_NOTE: &str = "Your own mix. Tap a preset to start over from one.";
+fn dark_custom_note() -> &'static str {
+    tr("Your own mix. Tap a preset to start over from one.")
+}
 
 /// The preset the settings match, or Custom (Interface's row says Off while dark mode is off).
 pub(super) fn dark_summary(s: &Settings, eclipse: bool) -> &'static str {
-    DarkSettings::of(s).preset(eclipse).map_or("Custom", |i| DARK_PRESETS[i].name)
+    DarkSettings::of(s).preset(eclipse).map_or_else(|| tr("Custom"), |i| DARK_PRESETS[i].label())
 }
 
 /// Dark mode and how it refreshes the e-ink display: the switch, the preset
@@ -132,31 +143,35 @@ impl Page for DarkModePage {
         let settings = self.store.settings();
         let dark = DarkSettings::of(&settings);
         let preset = dark.preset(self.store.has_eclipse_waveforms());
-        let note = preset.map_or(DARK_CUSTOM_NOTE, |i| DARK_PRESETS[i].note);
+        let note = preset.map_or_else(dark_custom_note, |i| DARK_PRESETS[i].desc());
         let pictures = DARK_PICTURES.iter().position(|&p| p == dark.pictures).unwrap_or(1);
         vec![
-            Section::new(vec![Row::switch("dark_mode", "Use dark mode", settings.dark_mode).keywords(&["night"])]),
+            Section::new(vec![Row::switch("dark_mode", tr("Use dark mode"), settings.dark_mode).keywords(&[
+                "night",
+                "тёмная",
+                "ночь",
+            ])]),
             Section::new(vec![
-                Row::choice("preset", "Preset", DARK_PRESETS.map(|p| p.name).to_vec(), preset)
-                    .search("Dark mode preset")
+                Row::choice("preset", tr("Preset"), DARK_PRESETS.iter().map(DarkPreset::label).collect(), preset)
+                    .search(tr("Dark mode preset"))
                     .note(note)
-                    .variants(DARK_PRESETS.map(|p| p.note).into_iter().chain([DARK_CUSTOM_NOTE])),
+                    .variants(DARK_PRESETS.iter().map(DarkPreset::desc).chain([dark_custom_note()])),
             ]),
             Section::new(vec![
                 Row::choice(
                     "page_flash",
-                    "Full refresh",
-                    vec!["As light", "Every 6", "Every 12", "Every 24", "Never"],
+                    tr("Full refresh"),
+                    vec![tr("As light"), tr("Every 6"), tr("Every 12"), tr("Every 24"), tr("Never")],
                     Some(dark_flash_choice(dark.page_flash)),
                 )
-                .search("Full refresh in dark mode")
-                .keywords(&["ghosting", "flash"]),
-                Row::switch("chapter_flash", "Flash chapter starts", dark.chapter_flash)
-                    .search("Flash chapter starts in dark mode"),
+                .search(tr("Full refresh in dark mode"))
+                .keywords(&["ghosting", "flash", "шлейфы", "обновление"]),
+                Row::switch("chapter_flash", tr("Flash chapter starts"), dark.chapter_flash)
+                    .search(tr("Flash chapter starts in dark mode")),
                 Row::choice(
                     "pictures",
-                    "Pictures and covers",
-                    vec!["No flash", "Changed area", "Full flash"],
+                    tr("Pictures and covers"),
+                    vec![tr("No flash"), tr("Changed area"), tr("Full flash")],
                     Some(pictures),
                 )
                 .search("Pictures and covers in dark mode")
@@ -257,7 +272,7 @@ mod tests {
         let every_6 = page.control("page_flash").columns(5, 0)[1];
         assert!(matches!(tap(&mut page, &t, screen, every_6).0, Action::None));
         assert_eq!(store.settings().dark_page_flash, Some(6));
-        assert_eq!(preset(&page.page), (None, DARK_CUSTOM_NOTE.into()));
+        assert_eq!(preset(&page.page), (None, dark_custom_note().into()));
 
         // Back on the preset's rows, Less ghosting matches again. Full updates
         // count only with eclipse waveforms.

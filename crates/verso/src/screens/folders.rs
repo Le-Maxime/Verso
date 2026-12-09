@@ -234,7 +234,7 @@ impl Screen for FolderPicker {
             cx.line(error, t.body.gray(INK2), rect, HAlign::Left);
         } else if self.entries.is_empty() {
             let rect = Rect::new(self.path.x, self.list_rect.y + if self.up { t.row } else { 0 }, self.path.w, t.row);
-            cx.line("No subfolders", t.body.gray(INK2), rect, HAlign::Left);
+            cx.line(crate::i18n::tr("No subfolders"), t.body.gray(INK2), rect, HAlign::Left);
         }
         self.list.draw(cx);
         self.pager.draw(cx);

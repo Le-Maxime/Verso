@@ -67,7 +67,15 @@ impl Overview {
             period,
             goal,
             picker: false,
-            spans: Segmented::texts(&["Week", "Month", "Year", "All-time"], 0),
+            spans: Segmented::texts(
+                &[
+                    crate::i18n::tr("Week"),
+                    crate::i18n::tr("Month"),
+                    crate::i18n::tr("Year"),
+                    crate::i18n::tr("All-time"),
+                ],
+                0,
+            ),
             prev: IconButton::new(Icon::ChevronLeft),
             next: IconButton::new(Icon::ChevronRight),
             pill: Press::default(),
@@ -253,17 +261,25 @@ impl Overview {
         let goal = u64::from(self.goal);
         if goal == 0 {
             let line = Rect::new(r.x, r.center().y - line_h / 2, text_w, line_h);
-            runs(cx, line, &[("Daily goal: ", t.small.gray(INK2)), ("Off", t.small)]);
+            runs(cx, line, &[(crate::i18n::tr("Daily goal: "), t.small.gray(INK2)), (crate::i18n::tr("Off"), t.small)]);
         } else {
             let bar_h = t.mm(1.6);
             let gap = t.mm(1.1);
             let y = r.center().y - (line_h + gap + bar_h) / 2;
+            let ru = crate::i18n::is_ru();
             let rest = match goal.saturating_sub(today_mins) {
-                0 => " · Goal met".to_owned(),
-                left => format!(" · {} left", duration(left * 60)),
+                0 => crate::i18n::tr(" · Goal met").to_owned(),
+                left => {
+                    if ru {
+                        format!(" · осталось {}", duration(left * 60))
+                    } else {
+                        format!(" · {} left", duration(left * 60))
+                    }
+                }
             };
-            let long = format!("Today: {} / {}", duration(today_mins * 60), duration(goal * 60));
-            let short = format!("Today: {} / {}", short_mins(today_mins), short_mins(goal));
+            let today_lbl = crate::i18n::tr("Today");
+            let long = format!("{today_lbl}: {} / {}", duration(today_mins * 60), duration(goal * 60));
+            let short = format!("{today_lbl}: {} / {}", short_mins(today_mins), short_mins(goal));
             let semibold = t.small.weight(Weight::SemiBold);
             // Where the line is narrow, short units come first, then what's
             // left gives way.
@@ -284,14 +300,18 @@ impl Overview {
             }
             cx.canvas.stroke_rounded_rect(bar, radius, t.hairline as f32, LINE);
         }
-        let label = if goal == 0 { "Set goal".to_owned() } else { format!("Goal: {}", short_mins(goal)) };
+        let label = if goal == 0 {
+            crate::i18n::tr("Set goal").to_owned()
+        } else {
+            format!("{}: {}", crate::i18n::tr("Goal"), short_mins(goal))
+        };
         pill(cx, self.l.pill, &label, self.pill.is_down());
     }
 
     fn draw_picker(&self, cx: &mut DrawCx, z: &Sizes) {
         let header = Rect { h: z.header_h, ..self.l.goal };
-        cx.section_label("Daily reading goal", Rect { w: self.l.done.x - header.x, ..header });
-        pill(cx, self.l.done, "Done", self.done.is_down());
+        cx.section_label(crate::i18n::tr("Daily reading goal"), Rect { w: self.l.done.x - header.x, ..header });
+        pill(cx, self.l.done, crate::i18n::tr("Done"), self.done.is_down());
         self.goals.draw(cx);
     }
 }
@@ -408,7 +428,7 @@ pub(super) fn kpi_cells(r: Rect, z: &Sizes) -> [Rect; 4] {
 fn draw_streaks(cx: &mut DrawCx, r: Rect, current: u32, longest: u32) {
     let t = cx.theme;
     let (label, value) = (t.small.gray(INK2), t.small.weight(Weight::SemiBold));
-    runs(cx, r, &[("Streak: ", label), (&days(current), value)]);
+    runs(cx, r, &[(crate::i18n::tr("Streak: "), label), (&days(current), value)]);
     let longest = days(longest);
     let w = cx.text.width("Longest: ", label).ceil() as i32 + cx.text.width(&longest, value).ceil() as i32;
     runs(cx, Rect { x: r.right() - w, w, ..r }, &[("Longest: ", label), (&longest, value)]);

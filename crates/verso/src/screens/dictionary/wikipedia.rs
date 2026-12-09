@@ -163,16 +163,26 @@ impl Wikipedia {
             return message(&e.title("Wikipedia"), &e.plain(), t);
         }
         match &self.lookup {
-            Slot::Unasked => line("Edit the words above to look them up.".into()),
-            Slot::Waiting(_) => line(format!("Searching {} Wikipedia…", edition.name())),
+            Slot::Unasked => line(crate::i18n::tr("Edit the words above to look them up.").into()),
+            Slot::Waiting(_) => line(if crate::i18n::is_ru() {
+                format!("Поиск в Википедии ({})…", edition.name())
+            } else {
+                format!("Searching {} Wikipedia…", edition.name())
+            }),
             Slot::Done(_) => match &self.open {
                 Some(open) => match self.articles.iter().find(|(i, _)| *i == open.index) {
                     Some((_, article)) => article_blocks(article, t),
-                    None => line(format!("Opening “{}”…", self.matches[open.index].title)),
+                    None => line(if crate::i18n::is_ru() {
+                        format!("Открытие «{}»…", self.matches[open.index].title)
+                    } else {
+                        format!("Opening “{}”…", self.matches[open.index].title)
+                    }),
                 },
-                None if self.matches.is_empty() => {
-                    message("No article found", "Edit the words above, or choose another language.", t)
-                }
+                None if self.matches.is_empty() => message(
+                    crate::i18n::tr("No article found"),
+                    crate::i18n::tr("Edit the words above, or choose another language."),
+                    t,
+                ),
                 None => Vec::new(),
             },
         }
@@ -205,7 +215,12 @@ fn article_blocks(article: &Article, t: &Theme) -> Vec<StyledBlock> {
     let quiet = |text: String| plain(text, t.small.gray(INK2), true);
     let mut blocks = vec![plain(article.title.clone(), t.dictionary_headword, true)];
     if let Some(from) = &article.redirected_from {
-        blocks.push(quiet(format!("Redirected from “{from}”")));
+        let msg = if crate::i18n::is_ru() {
+            format!("Перенаправлено с «{from}»")
+        } else {
+            format!("Redirected from “{from}”")
+        };
+        blocks.push(quiet(msg));
     }
     let mut under_heading = false;
     for block in &article.blocks {
@@ -222,11 +237,12 @@ fn article_blocks(article: &Article, t: &Theme) -> Vec<StyledBlock> {
         });
     }
     if article.blocks.is_empty() {
-        blocks.extend([gap(), plain("This article has no text to show.".into(), t.body, true)]);
+        blocks.extend([gap(), plain(crate::i18n::tr("This article has no text to show.").into(), t.body, true)]);
     }
     let space = t.dictionary_body.line_height() / 2.0;
     blocks.push(StyledBlock::Rule { space, thickness: t.hairline, gray: LINE });
     blocks.push(kept(article.readable_url(), t.small.gray(INK2)));
-    blocks.push(quiet(format!("Wikipedia · {} · CC BY-SA 4.0", article.edition.name())));
+    let wiki = crate::i18n::tr("Wikipedia");
+    blocks.push(quiet(format!("{wiki} · {} · CC BY-SA 4.0", article.edition.name())));
     blocks
 }

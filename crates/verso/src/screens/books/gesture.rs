@@ -224,7 +224,7 @@ impl Books {
                     if let Some(path) = self.folders.get(i).cloned() {
                         self.navigate(Some(path), cx);
                     } else {
-                        cx.toast("Paste or cancel first", None);
+                        cx.toast(crate::i18n::tr("Paste or cancel first"), None);
                     }
                 }
                 self.apply_pending(cx);
@@ -439,15 +439,18 @@ impl Books {
             let before = menu.is_pressed();
             let event = menu.on_gesture(&g, cx.theme);
             let delete_index = menu.items.len() - 1;
-            let select_index = menu.items.iter().position(|(_, label)| label == "Select");
-            let move_index = menu.items.iter().position(|(_, label)| label == "Move");
+            let select_lbl = crate::i18n::tr("Select");
+            let move_lbl = crate::i18n::tr("Move");
+            let mark_all_lbl = crate::i18n::tr("Mark all finished");
+            let select_index = menu.items.iter().position(|(_, label)| label == select_lbl);
+            let move_index = menu.items.iter().position(|(_, label)| label == move_lbl);
             let chosen = match &event {
                 Some(MenuEvent::Chosen(i)) => menu.items.get(*i).map(|(_, label)| label.clone()),
                 _ => None,
             };
             // A folder's or group's Mark all does what its label said, even
             // if the states that would relabel it arrived since.
-            let mark_finished = chosen.as_deref() == Some("Mark all finished");
+            let mark_finished = chosen.as_deref() == Some(mark_all_lbl);
             let target = target.clone();
             if let Some(event) = event {
                 self.overlay = None;
@@ -461,9 +464,11 @@ impl Books {
                 }
                 match (target, event) {
                     // Book menu items vary with the book, so they go by label.
-                    (Target::Book(id), event) => match chosen.as_deref().unwrap_or_default() {
-                        "Open" => self.open(id, cx),
-                        "Details" => {
+                    (Target::Book(id), event) => {
+                        let chosen = chosen.as_deref().unwrap_or_default();
+                        if chosen == crate::i18n::tr("Open") {
+                            self.open(id, cx);
+                        } else if chosen == crate::i18n::tr("Details") {
                             // Home entries are stripped summaries; show the full record.
                             if let Some(book) = self.reading_book(&id) {
                                 self.overlay = Some(Overlay::Details(Details::new(
@@ -473,32 +478,39 @@ impl Books {
                                     &self.store.book(&id),
                                 )));
                             }
-                        }
-                        "Synopsis" => self.show_synopsis(&id, cx),
-                        "Mark finished" => self.mark_book(&id, true, cx),
-                        "Mark unfinished" => self.mark_book(&id, false, cx),
-                        "Mark did not finish" => self.mark_did_not_finish(&id, cx),
-                        _ if matches!(event, MenuEvent::Chosen(index) if index == delete_index) => {
+                        } else if chosen == crate::i18n::tr("Synopsis") {
+                            self.show_synopsis(&id, cx);
+                        } else if chosen == crate::i18n::tr("Mark finished") {
+                            self.mark_book(&id, true, cx);
+                        } else if chosen == crate::i18n::tr("Mark unfinished") {
+                            self.mark_book(&id, false, cx);
+                        } else if chosen == crate::i18n::tr("Mark did not finish") {
+                            self.mark_did_not_finish(&id, cx);
+                        } else if matches!(event, MenuEvent::Chosen(index) if index == delete_index) {
                             if let Some(book) = self.book(&id) {
                                 let title: String = book.metadata.title.chars().take(160).collect();
-                                let message = format!(
-                                    "“{}” and its reading progress will be removed from this device.",
-                                    crate::gfx::isolate_bidi(&title),
-                                );
+                                let bidi = crate::gfx::isolate_bidi(&title);
+                                let message = if crate::i18n::is_ru() {
+                                    format!("Книга «{bidi}» и прогресс её чтения будут удалены с устройства.")
+                                } else {
+                                    format!("“{bidi}” and its reading progress will be removed from this device.")
+                                };
                                 self.overlay = Some(Overlay::Confirm(ConfirmDelete::new(
                                     cx.theme,
                                     self.screen,
                                     ConfirmRequest::Item(Target::Book(id)),
-                                    "Delete book?",
+                                    crate::i18n::tr("Delete book?"),
                                     message,
                                 )));
                             }
+                        } else if chosen == crate::i18n::tr("Pin to Home") {
+                            self.set_pinned(&id, true, cx);
+                        } else if chosen == crate::i18n::tr("Unpin from Home") {
+                            self.set_pinned(&id, false, cx);
+                        } else if chosen == crate::i18n::tr("Remove from Home") {
+                            self.hide_from_continue(&id, cx);
                         }
-                        "Pin to Home" => self.set_pinned(&id, true, cx),
-                        "Unpin from Home" => self.set_pinned(&id, false, cx),
-                        "Remove from Home" => self.hide_from_continue(&id, cx),
-                        _ => {}
-                    },
+                    }
                     (Target::Group(group, series), MenuEvent::Chosen(i)) => {
                         self.group_menu_chosen(group, series, i, mark_finished, cx)
                     }

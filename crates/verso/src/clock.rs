@@ -41,6 +41,11 @@ impl LocalTime {
 }
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS_RU: [&str; 12] = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+
+fn months() -> &'static [&'static str; 12] {
+    if crate::i18n::is_ru() { &MONTHS_RU } else { &MONTHS }
+}
 
 /// A moment in local time, for saying when something happened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,16 +95,25 @@ impl LocalDateTime {
     /// 9:05`, `on 3 Nov` or `on 3 Nov 2025`.
     pub fn since(self, now: Self) -> String {
         let time = self.time.h24();
+        let m = months()[usize::from(self.month - 1)];
+        if crate::i18n::is_ru() {
+            return match now.days() - self.days() {
+                0 => format!("сегодня в {time}"),
+                1 => format!("вчера в {time}"),
+                _ if self.year == now.year => format!("{} {m}", self.day),
+                _ => format!("{} {m} {}", self.day, self.year),
+            };
+        }
         match now.days() - self.days() {
             0 => format!("today at {time}"),
             1 => format!("yesterday at {time}"),
-            _ if self.year == now.year => format!("on {} {}", self.day, MONTHS[usize::from(self.month - 1)]),
-            _ => format!("on {} {} {}", self.day, MONTHS[usize::from(self.month - 1)], self.year),
+            _ if self.year == now.year => format!("on {} {m}", self.day),
+            _ => format!("on {} {m} {}", self.day, self.year),
         }
     }
     /// The calendar date: `23 Nov 2026`.
     pub fn date(self) -> String {
-        format!("{} {} {}", self.day, MONTHS[usize::from(self.month - 1)], self.year)
+        format!("{} {} {}", self.day, months()[usize::from(self.month - 1)], self.year)
     }
     /// The start of a KOReader date, `2026-11-23`, in the local time zone:
     /// Unix seconds at local midnight. None for anything else, including
@@ -140,12 +154,25 @@ impl LocalDateTime {
     /// `yesterday`, `3 days ago`, and after a week the date: `3 Nov` or
     /// `3 Nov 2025`.
     pub fn ago(self, now: Self) -> String {
+        let m = months()[usize::from(self.month - 1)];
+        if crate::i18n::is_ru() {
+            return match now.days() - self.days() {
+                0 => "сегодня".into(),
+                1 => "вчера".into(),
+                days @ 2..=7 => {
+                    let word = crate::i18n::ru_plural(days as usize, "день", "дня", "дней");
+                    format!("{days} {word} назад")
+                }
+                _ if self.year == now.year => format!("{} {m}", self.day),
+                _ => format!("{} {m} {}", self.day, self.year),
+            };
+        }
         match now.days() - self.days() {
             0 => "today".into(),
             1 => "yesterday".into(),
             days @ 2..=7 => format!("{days} days ago"),
-            _ if self.year == now.year => format!("{} {}", self.day, MONTHS[usize::from(self.month - 1)]),
-            _ => format!("{} {} {}", self.day, MONTHS[usize::from(self.month - 1)], self.year),
+            _ if self.year == now.year => format!("{} {m}", self.day),
+            _ => format!("{} {m} {}", self.day, self.year),
         }
     }
 }

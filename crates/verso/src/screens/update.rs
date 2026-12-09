@@ -85,8 +85,8 @@ pub struct OfferSheet {
 
 impl OfferSheet {
     pub fn new(t: &Theme, screen: Rect, offer: Offer) -> Self {
-        let blocked = (!update::can_install()).then_some("Start Verso normally to install updates.");
-        let mut update = Button::new("Update", ButtonKind::Primary);
+        let blocked = (!update::can_install()).then_some(crate::i18n::tr("Start Verso normally to install updates."));
+        let mut update = Button::new(crate::i18n::tr("Update"), ButtonKind::Primary);
         update.enabled = blocked.is_none();
         let mut this = Self {
             sheet: sheet(format!("Verso {}", offer.version), t.mm(100.0), screen, t),
@@ -96,8 +96,8 @@ impl OfferSheet {
             meta: Rect::default(),
             blocked,
             update,
-            later: Button::new("Later", ButtonKind::Secondary),
-            skip: Button::new("Skip this version", ButtonKind::Secondary),
+            later: Button::new(crate::i18n::tr("Later"), ButtonKind::Secondary),
+            skip: Button::new(crate::i18n::tr("Skip this version"), ButtonKind::Secondary),
         };
         this.place(t);
         this
@@ -157,7 +157,7 @@ impl OfferSheet {
         let meta = self.meta_line(cx.text, t);
         cx.paragraph(&meta, t.small.gray(INK2), self.meta, HAlign::Left);
         let notes = self.notes.body();
-        cx.section_label("What’s new", Rect::new(notes.x, notes.y - t.mm(8.0), notes.w, t.mm(8.0)));
+        cx.section_label(crate::i18n::tr("What’s new"), Rect::new(notes.x, notes.y - t.mm(8.0), notes.w, t.mm(8.0)));
         self.notes.draw(cx);
         if let Some(why) = self.blocked {
             cx.paragraph(why, t.small.gray(INK2), self.blocked_rect(t), HAlign::Left);
@@ -242,17 +242,20 @@ pub struct UpdateScreen {
 
 impl UpdateScreen {
     pub fn new(t: &Theme, screen: Rect, updates: Arc<Updates>, waker: Waker, job: Job, cx: &EventCx) -> Self {
-        let mut top = TopBar::new(if matches!(job, Job::Update(_)) { "Update" } else { "Downloads" }, false);
+        let mut top = TopBar::new(
+            if matches!(job, Job::Update(_)) { crate::i18n::tr("Update") } else { crate::i18n::tr("Downloads") },
+            false,
+        );
         top.place(screen, t);
         let c = screen.split_top(t.top_bar).1.inset(t.margin);
         let w = c.w.min(t.mm(110.0));
         let body = Rect::new(c.x + (c.w - w) / 2, c.y + t.mm(8.0), w, c.h - t.mm(8.0));
         let bottom = c.bottom() - t.button_h;
-        let mut cancel = Button::new("Cancel", ButtonKind::Secondary);
+        let mut cancel = Button::new(crate::i18n::tr("Cancel"), ButtonKind::Secondary);
         cancel.place(Rect::new(body.x, bottom, body.w, t.button_h), t);
-        let mut close = Button::new("Close", ButtonKind::Secondary);
+        let mut close = Button::new(crate::i18n::tr("Close"), ButtonKind::Secondary);
         close.place(Rect::new(body.x, bottom, body.w, t.button_h), t);
-        let mut retry = Button::new("Try again", ButtonKind::Primary);
+        let mut retry = Button::new(crate::i18n::tr("Try again"), ButtonKind::Primary);
         retry.place(Rect::new(body.x, bottom - t.mm(3.0) - t.button_h, body.w, t.button_h), t);
         let status = updates.status();
         let mut this = Self {
@@ -479,24 +482,34 @@ pub struct GoBackSheet {
 
 impl GoBackSheet {
     pub fn new(t: &Theme, screen: Rect, current: &Version, previous: &Version) -> Self {
-        let sheet =
-            Sheet::open(format!("Go back to Verso {previous}?"), t.mm(62.0).min(screen.h - t.top_bar), screen, t);
+        let title = if crate::i18n::is_ru() {
+            format!("Вернуться к Verso {previous}?")
+        } else {
+            format!("Go back to Verso {previous}?")
+        };
+        let sheet = Sheet::open(title, t.mm(62.0).min(screen.h - t.top_bar), screen, t);
         let c = sheet.content(t);
         let buttons_y = c.bottom() - t.margin - t.button_h;
         let w = (c.w - t.mm(3.0)) / 2;
-        let mut cancel = Button::new("Cancel", ButtonKind::Secondary);
+        let mut cancel = Button::new(crate::i18n::tr("Cancel"), ButtonKind::Secondary);
         cancel.place(Rect::new(c.x, buttons_y, w, t.button_h), t);
-        let mut go_back = Button::new("Go back", ButtonKind::Primary);
+        let mut go_back = Button::new(crate::i18n::tr("Go back"), ButtonKind::Primary);
         go_back.place(Rect::new(c.right() - w, buttons_y, w, t.button_h), t);
-        let message = format!(
-            "Verso restarts with version {previous} and won’t offer {current} again. Your books, settings and reading positions stay as they are."
-        );
+        let message = if crate::i18n::is_ru() {
+            format!(
+                "Verso перезапустится с версией {previous} и больше не будет предлагать {current}. Книги, настройки и позиции чтения сохранятся."
+            )
+        } else {
+            format!(
+                "Verso restarts with version {previous} and won’t offer {current} again. Your books, settings and reading positions stay as they are."
+            )
+        };
         Self { text: Rect { h: buttons_y - c.y - t.mm(3.0), ..c }, sheet, message, cancel, go_back, going: false }
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
         self.sheet.draw(cx);
-        let message = if self.going { "Going back…" } else { &self.message };
+        let message = if self.going { crate::i18n::tr("Going back…") } else { &self.message };
         let height = cx.text.measure(message, cx.theme.body, Some(self.text.w as f32)).1.ceil() as i32;
         cx.paragraph(message, cx.theme.body, Rect { h: height.min(self.text.h), ..self.text }, HAlign::Left);
         self.cancel.draw(cx);
@@ -568,7 +581,7 @@ impl RollbackSheet {
         let height = if details.is_empty() { t.mm(62.0) } else { t.mm(95.0) };
         let sheet = sheet(title, height, screen, t);
         let c = sheet.content(t);
-        let mut ok = Button::new("OK", ButtonKind::Primary);
+        let mut ok = Button::new(crate::i18n::tr("OK"), ButtonKind::Primary);
         ok.place(Rect::new(c.x, c.bottom() - t.margin - t.button_h, c.w, t.button_h), t);
         let text = Rect { h: ok.rect().y - c.y - t.mm(3.0), ..c };
         Self { updates, sheet, summary, reason, details, text, ok }
@@ -590,7 +603,7 @@ impl RollbackSheet {
         }
         if !self.details.is_empty() && y + t.mm(12.0) < self.text.bottom() {
             y += t.mm(2.0);
-            cx.section_label("Details", Rect { y, h: t.mm(8.0), ..self.text });
+            cx.section_label(crate::i18n::tr("Details"), Rect { y, h: t.mm(8.0), ..self.text });
             y += t.mm(8.0);
             block(cx, &self.details.join("\n"), t.caption.gray(INK2), &mut y);
         }
@@ -628,15 +641,27 @@ pub struct WhatsNewSheet {
 impl WhatsNewSheet {
     /// After an update; closing it remembers this version as seen.
     pub fn after_update(t: &Theme, screen: Rect, updates: Arc<Updates>, news: &WhatsNew) -> Self {
-        let from = news.from.as_ref().map(|v| format!("From Verso {v}"));
-        Self::new(t, screen, format!("Updated to Verso {}", news.version), from, &news.text(), Some(updates))
+        let ru = crate::i18n::is_ru();
+        let from =
+            news.from.as_ref().map(|v| if ru { format!("С версии Verso {v}") } else { format!("From Verso {v}") });
+        let title = if ru {
+            format!("Обновлено до Verso {}", news.version)
+        } else {
+            format!("Updated to Verso {}", news.version)
+        };
+        Self::new(t, screen, title, from, &news.text(), Some(updates))
     }
 
     /// The built-in notes of one version (Settings: this version), or a
     /// line saying there are none.
     pub fn for_version(t: &Theme, screen: Rect, version: &Version) -> Self {
         let notes = whats_new::notes_for(version).unwrap_or_default();
-        Self::new(t, screen, format!("What’s new in Verso {version}"), None, notes, None)
+        let title = if crate::i18n::is_ru() {
+            format!("Что нового в Verso {version}")
+        } else {
+            format!("What’s new in Verso {version}")
+        };
+        Self::new(t, screen, title, None, notes, None)
     }
 
     fn new(
@@ -653,7 +678,7 @@ impl WhatsNewSheet {
             from,
             from_rect: Rect::default(),
             notes: release_notes::paged(notes, Rect::default(), t),
-            ok: Button::new("OK", ButtonKind::Primary),
+            ok: Button::new(crate::i18n::tr("OK"), ButtonKind::Primary),
             updates,
         };
         this.place(t);

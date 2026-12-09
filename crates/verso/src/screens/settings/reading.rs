@@ -5,6 +5,7 @@
 use crate::annotations::{Color, Style};
 use crate::geom::Rect;
 use crate::gfx::{HAlign, TextRenderer};
+use crate::i18n::{self, tr};
 use crate::page_layout::PageNumbers;
 use crate::screens::{Action, EventCx};
 use crate::store::{Settings, Store, TapZones};
@@ -14,8 +15,12 @@ use crate::ui::widget::DrawCx;
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, draw_zones, join, save};
 
-const ZONE_NAMES: [&str; 3] = ["Standard", "Left-handed", "Halves"];
-const PAGE_NUMBER_NAMES: [&str; 2] = ["Screen pages", "Book pages"];
+fn zone_names() -> [&'static str; 3] {
+    [tr("Standard"), tr("Left-handed"), tr("Halves")]
+}
+fn page_number_names() -> [&'static str; 2] {
+    [tr("Screen pages"), tr("Book pages")]
+}
 
 fn page_numbers_index(mode: PageNumbers) -> usize {
     PageNumbers::ALL.iter().position(|&m| m == mode).unwrap_or(0)
@@ -24,11 +29,12 @@ fn page_numbers_index(mode: PageNumbers) -> usize {
 /// The note beside the tap-zones picture.
 fn zones_note(zones: TapZones) -> String {
     let note = match zones {
-        TapZones::Standard => "Tap the left side to go back and anywhere else to go forward.",
-        TapZones::Mirrored => "Tap the right side to go back and anywhere else to go forward.",
-        TapZones::Halves => "Tap the left half to go back and the right half to go forward.",
+        TapZones::Standard => tr("Tap the left side to go back and anywhere else to go forward."),
+        TapZones::Mirrored => tr("Tap the right side to go back and anywhere else to go forward."),
+        TapZones::Halves => tr("Tap the left half to go back and the right half to go forward."),
     };
-    format!("{note} Swiping left or right also turns pages. Tap the middle for the Reader Menu.")
+    let tail = tr("Swiping left or right also turns pages. Tap the middle for the Reader Menu.");
+    format!("{note} {tail}")
 }
 
 fn zones_index(zones: TapZones) -> usize {
@@ -36,24 +42,26 @@ fn zones_index(zones: TapZones) -> usize {
 }
 
 pub(super) fn tap_zones_summary(s: &Settings) -> String {
-    join(&[Some(ZONE_NAMES[zones_index(s.tap_zones)].into()), (!s.rtl_page_turns).then(|| "RTL off".into())])
+    join(&[Some(zone_names()[zones_index(s.tap_zones)].into()), (!s.rtl_page_turns).then(|| tr("RTL off").into())])
 }
 
 pub(super) fn pages_summary(s: &Settings) -> String {
     join(&[
-        Some(PAGE_NUMBER_NAMES[page_numbers_index(s.page_numbers())].into()),
-        s.hide_notes.then(|| "notes out of progress".into()),
-        s.skip_hidden.then(|| "notes skipped".into()),
+        Some(page_number_names()[page_numbers_index(s.page_numbers())].into()),
+        s.hide_notes.then(|| tr("notes out of progress").into()),
+        s.skip_hidden.then(|| tr("notes skipped").into()),
     ])
 }
 
 pub(super) fn summary(s: &Settings) -> String {
+    let zone = zone_names()[zones_index(s.tap_zones)];
+    let zones_str = if i18n::is_ru() { format!("зоны: {zone}") } else { format!("{zone} tap zones") };
     join(&[
         Some(format!("{} {} pt", s.typography.font, s.typography.size_pt.round() as i32)),
-        Some(format!("{} tap zones", ZONE_NAMES[zones_index(s.tap_zones)])),
-        s.bookmark_corner.then(|| "bookmark corner".into()),
-        s.koreader_progress.then(|| "KOReader check".into()),
-        s.progress_sync.on.then(|| "progress sync".into()),
+        Some(zones_str),
+        s.bookmark_corner.then(|| tr("bookmark corner").into()),
+        s.koreader_progress.then(|| tr("KOReader check").into()),
+        s.progress_sync.on.then(|| tr("progress sync").into()),
     ])
 }
 
@@ -86,15 +94,15 @@ impl Page for ReadingPage {
         ];
         if store.has_page_buttons() {
             rest.push(
-                Row::switch("swap", "Swap page buttons", s.swap_page_buttons)
-                    .note("Each button turns the other way.")
-                    .keywords(&["reverse", "keys"]),
+                Row::switch("swap", tr("Swap page buttons"), s.swap_page_buttons)
+                    .note(tr("Each button turns the other way."))
+                    .keywords(&["reverse", "keys", "кнопки"]),
             );
         }
         rest.push(
-            Row::switch("koreader", "Check KOReader progress", s.koreader_progress)
-                .note("When you open a book, offer KOReader’s newer position.")
-                .keywords(&["sync", "position"]),
+            Row::switch("koreader", tr("Check KOReader progress"), s.koreader_progress)
+                .note(tr("When you open a book, offer KOReader’s newer position."))
+                .keywords(&["sync", "position", "koreader", "прогресс"]),
         );
         vec![
             Section::new(vec![
@@ -162,23 +170,28 @@ impl Page for PagesPage {
             Section::new(vec![
                 Row::choice(
                     "page_numbers",
-                    "Page numbers",
-                    PAGE_NUMBER_NAMES.to_vec(),
+                    tr("Page numbers"),
+                    page_number_names().to_vec(),
                     Some(page_numbers_index(s.page_numbers())),
                 )
-                .note(
-                    "Used in Contents, the Reader Menu, and the lists of highlights and search results. \
-                 Book pages are the publisher’s when the book has them.",
-                )
-                .keywords(&["book page", "publisher", "real pages", "numbering"]),
+                .note(tr("Used in Contents, the Reader Menu, and the lists of highlights and search results. \
+                     Book pages are the publisher’s when the book has them."))
+                .keywords(&[
+                    "book page",
+                    "publisher",
+                    "real pages",
+                    "numbering",
+                    "страницы",
+                    "нумерация",
+                ]),
             ]),
             Section::new(vec![
-                Row::switch("hide_notes", "Leave notes out of progress", s.hide_notes)
-                    .note("For books whose notes are marked up; Contents sets it for one book.")
-                    .keywords(&["footnotes", "endnotes", "hidden", "non-linear", "percentage"]),
-                Row::switch("skip_hidden", "Skip hidden sections when turning pages", s.skip_hidden)
-                    .note("Turns from the main text jump over notes left out of progress.")
-                    .keywords(&["footnotes", "endnotes", "notes", "non-linear", "page turns"]),
+                Row::switch("hide_notes", tr("Leave notes out of progress"), s.hide_notes)
+                    .note(tr("For books whose notes are marked up; Contents sets it for one book."))
+                    .keywords(&["footnotes", "endnotes", "hidden", "non-linear", "percentage", "примечания", "сноски"]),
+                Row::switch("skip_hidden", tr("Skip hidden sections when turning pages"), s.skip_hidden)
+                    .note(tr("Turns from the main text jump over notes left out of progress."))
+                    .keywords(&["footnotes", "endnotes", "notes", "non-linear", "page turns", "листание"]),
             ]),
         ]
     }
@@ -250,19 +263,21 @@ impl Page for TapZonesPage {
         let s = self.store.settings();
         vec![
             Section::new(vec![
-                Row::choice("zones", "Tap zones", ZONE_NAMES.to_vec(), Some(zones_index(s.tap_zones))).keywords(&[
+                Row::choice("zones", tr("Tap zones"), zone_names().to_vec(), Some(zones_index(s.tap_zones))).keywords(&[
                     "touch",
                     "turn pages",
                     "left-handed",
+                    "зоны",
+                    "касания",
                 ]),
                 Row::custom("zones_picture", ""),
             ]),
             Section::new(vec![
-                Row::switch("corner", "Tap the top-right corner to bookmark", s.bookmark_corner)
-                    .keywords(&["remove bookmark"]),
-                Row::switch("rtl_page_turns", "Flip page turns for RTL books", s.rtl_page_turns)
-                    .note("In Arabic, Hebrew and other right-to-left books, taps, swipes, the page animation, the progress bar and the menu slider run right to left.")
-                    .keywords(&["rtl", "arabic", "hebrew", "right-to-left", "direction"]),
+                Row::switch("corner", tr("Tap the top-right corner to bookmark"), s.bookmark_corner)
+                    .keywords(&["remove bookmark", "закладка"]),
+                Row::switch("rtl_page_turns", tr("Flip page turns for RTL books"), s.rtl_page_turns)
+                    .note(tr("In Arabic, Hebrew and other right-to-left books, taps, swipes, the page animation, the progress bar and the menu slider run right to left."))
+                    .keywords(&["rtl", "arabic", "hebrew", "right-to-left", "direction", "справа налево"]),
             ]),
         ]
     }
@@ -328,22 +343,27 @@ impl Page for HighlightsPage {
     fn sections(&self) -> Vec<Section> {
         let mark = self.store.settings().highlight;
         let styles = Style::ALL.map(Style::name).to_vec();
-        let mut rows = vec![
-            Row::choice("style", "Style", styles, Style::ALL.iter().position(|&s| s == mark.style))
-                .keywords(&["underline", "strikethrough"]),
-        ];
+        let mut rows =
+            vec![
+                Row::choice("style", tr("Style"), styles, Style::ALL.iter().position(|&s| s == mark.style))
+                    .keywords(&["underline", "strikethrough", "стиль", "подчёркивание"]),
+            ];
         if colour_screen(&self.store) {
             let colours = Color::ALL.map(Color::name).to_vec();
             rows.push(
-                Row::choice("color", "Colour", colours, Color::ALL.iter().position(|&c| c == mark.color))
+                Row::choice("color", tr("Colour"), colours, Color::ALL.iter().position(|&c| c == mark.color))
                     .swatches(Color::ALL.map(Color::tint))
-                    .keywords(&["color"]),
+                    .keywords(&["color", "цвет"]),
             );
         }
         let note = if rows.len() > 1 {
-            "Highlight saves new highlights in this style and colour. Picking a style or colour in a highlight’s details, or by long-pressing Highlight, also changes them here."
+            tr(
+                "Highlight saves new highlights in this style and colour. Picking a style or colour in a highlight’s details, or by long-pressing Highlight, also changes them here.",
+            )
         } else {
-            "Highlight saves new highlights in this style. Picking a style in a highlight’s details, or by long-pressing Highlight, also changes it here."
+            tr(
+                "Highlight saves new highlights in this style. Picking a style in a highlight’s details, or by long-pressing Highlight, also changes it here.",
+            )
         };
         rows.push(Row::text("highlights_note", note));
         vec![Section::new(rows)]

@@ -6,6 +6,7 @@ use std::time::Instant;
 use crate::document::{Alignment, FontFace, Paragraphs, Typography};
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, TextRenderer, TextStyle, Weight};
+use crate::i18n::tr;
 use crate::platform::KeyAction;
 use crate::screens::downloads::DownloadsScreen;
 use crate::screens::text_sheet::{FirstFont, FontEvent, FontList, MoreFonts, TextEvent, TextSheet};
@@ -155,7 +156,7 @@ impl Screen for TextScreen {
         cx.fill(self.screen, PAPER);
         self.top.draw(cx);
         let (note_rect, sample_rect) = self.preview_rects(t);
-        cx.line("Applies to all books", t.small.gray(INK2), note_rect, HAlign::Left);
+        cx.line(tr("Applies to all books"), t.small.gray(INK2), note_rect, HAlign::Left);
         // Held sideways the font list covers the sample.
         let covered = self.font_list.as_ref().and_then(FontList::panel).is_some_and(|p| p.contains_rect(&sample_rect));
         if !sample_rect.is_empty() && !covered {

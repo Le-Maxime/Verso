@@ -113,7 +113,7 @@ impl DownloadError {
     /// The update screen's heading for this failure.
     pub fn title(&self) -> &'static str {
         use FetchError as F;
-        match self {
+        crate::i18n::tr(match self {
             DownloadError::Check(CheckError::WifiOff) => "Wi-Fi is off",
             DownloadError::Check(CheckError::NotConnected) => "Wi-Fi isn’t connected",
             DownloadError::Check(CheckError::NoConnection) => "Couldn’t connect to Wi-Fi",
@@ -135,55 +135,86 @@ impl DownloadError {
             DownloadError::Network(_) => "The download stopped",
             DownloadError::Storage(_) => "Couldn’t save the update",
             DownloadError::Cancelled => "Update cancelled",
-        }
+        })
     }
 
     /// For the update screen: what happened and, where it helps, what to do.
     pub fn plain(&self) -> String {
+        let ru = crate::i18n::is_ru();
+        let dev = crate::platform::device_name();
         match self {
             DownloadError::Check(CheckError::WifiOff) => {
-                "Turn on Wi-Fi in Settings → Wi-Fi & transfer, then try again.".into()
+                crate::i18n::tr("Turn on Wi-Fi in Settings → Wi-Fi & transfer, then try again.").into()
             }
             DownloadError::Check(CheckError::NotConnected) => {
-                "Wi-Fi is on but hasn’t joined a network yet. Try again in a moment.".into()
+                crate::i18n::tr("Wi-Fi is on but hasn’t joined a network yet. Try again in a moment.").into()
             }
             DownloadError::Check(CheckError::Release(verso_update::Error::Manifest(_))) => {
-                "The release information was damaged, so nothing was downloaded. Try again later.".into()
+                crate::i18n::tr("The release information was damaged, so nothing was downloaded. Try again later.")
+                    .into()
             }
             DownloadError::Check(CheckError::Release(_)) => {
-                "The release isn’t signed by Verso, so nothing was downloaded.".into()
+                crate::i18n::tr("The release isn’t signed by Verso, so nothing was downloaded.").into()
             }
             DownloadError::Check(e) => e.plain(),
             DownloadError::LowBattery(percent) => {
-                format!("The battery is at {percent}%. Charge it to {MIN_BATTERY}% or plug in a charger to update.")
+                if ru {
+                    format!(
+                        "Заряд батареи {percent}%. Зарядите устройство до {MIN_BATTERY}% или подключите зарядку для обновления."
+                    )
+                } else {
+                    format!("The battery is at {percent}%. Charge it to {MIN_BATTERY}% or plug in a charger to update.")
+                }
             }
-            DownloadError::NotEnoughSpace { needed, free } => format!(
-                "The update needs {} more space on the {}. Remove some books and try again.",
-                super::file_size(needed.saturating_sub(*free)),
-                crate::platform::device_name()
-            ),
+            DownloadError::NotEnoughSpace { needed, free } => {
+                let sz = super::file_size(needed.saturating_sub(*free));
+                if ru {
+                    format!(
+                        "Для обновления нужно ещё {sz} свободного места на {dev}. Удалите часть книг и попробуйте снова."
+                    )
+                } else {
+                    format!("The update needs {sz} more space on the {dev}. Remove some books and try again.")
+                }
+            }
             DownloadError::DiskFull => {
-                format!(
-                    "The {}’s storage filled up during the download. Remove some books and try again.",
-                    crate::platform::device_name()
-                )
+                if ru {
+                    format!("Память {dev} заполнилась во время загрузки. Удалите часть книг и попробуйте снова.")
+                } else {
+                    format!("The {dev}’s storage filled up during the download. Remove some books and try again.")
+                }
             }
-            DownloadError::UpToDate => "Verso is already up to date.".into(),
-            DownloadError::ReleaseChanged(v) => format!("Verso {v} came out in the meantime. Update again to get it."),
+            DownloadError::UpToDate => crate::i18n::tr("Verso is already up to date.").into(),
+            DownloadError::ReleaseChanged(v) => {
+                if ru {
+                    format!("Тем временем вышла Verso {v}. Повторите обновление, чтобы получить её.")
+                } else {
+                    format!("Verso {v} came out in the meantime. Update again to get it.")
+                }
+            }
             DownloadError::Module(ModuleRefusal::UpdateFirst) => {
-                "This download needs the newest Verso. Update Verso, then try again.".into()
+                crate::i18n::tr("This download needs the newest Verso. Update Verso, then try again.").into()
             }
-            DownloadError::Module(ModuleRefusal::Installed) => "This download is already installed.".into(),
-            DownloadError::Module(ModuleRefusal::Unknown) => "This download isn’t offered any more.".into(),
-            DownloadError::NotInstalled => "This download isn’t installed.".into(),
-            DownloadError::Network(_) => "The download was interrupted. Try again to continue it.".into(),
+            DownloadError::Module(ModuleRefusal::Installed) => {
+                crate::i18n::tr("This download is already installed.").into()
+            }
+            DownloadError::Module(ModuleRefusal::Unknown) => {
+                crate::i18n::tr("This download isn’t offered any more.").into()
+            }
+            DownloadError::NotInstalled => crate::i18n::tr("This download isn’t installed.").into(),
+            DownloadError::Network(_) => {
+                crate::i18n::tr("The download was interrupted. Try again to continue it.").into()
+            }
             DownloadError::Damaged(_) => {
-                "The downloaded update was damaged, so nothing was changed. Try again later.".into()
+                crate::i18n::tr("The downloaded update was damaged, so nothing was changed. Try again later.").into()
             }
             DownloadError::Storage(_) => {
-                format!("Couldn’t save the update on the {}’s storage.", crate::platform::device_name())
+                if ru {
+                    format!("Не удалось сохранить обновление в память {dev}.")
+                } else {
+                    format!("Couldn’t save the update on the {dev}’s storage.")
+                }
             }
-            DownloadError::Cancelled => "Update cancelled.".into(),
+            DownloadError::Cancelled => crate::i18n::tr("Update cancelled.").into(),
         }
     }
 }

@@ -24,14 +24,20 @@ use crate::ui::widgets::{MenuEvent, PopupMenu, Segmented, SideLabel, Step, Stepp
 use std::sync::OnceLock;
 use std::time::Instant;
 
-const BAR_LABELS: [&str; 2] = ["Top bar", "Bottom bar"];
-const MARGIN_LABELS: [&str; 3] = ["Side", "Top", "Bottom"];
+fn bar_labels() -> [&'static str; 2] {
+    [crate::i18n::tr("Top bar"), crate::i18n::tr("Bottom bar")]
+}
+fn margin_labels() -> [&'static str; 3] {
+    [crate::i18n::tr("Side"), crate::i18n::tr("Top"), crate::i18n::tr("Bottom")]
+}
 const LINES: [ProgressLine; 3] = [ProgressLine::Off, ProgressLine::Top, ProgressLine::Bottom];
 /// Page left showing past the bar and the progress line in each sketch piece.
 const SKETCH_SPARE_MM: f32 = 2.0;
 /// Space between the sketch's top and bottom pieces, where the caption goes.
 const SKETCH_GAP_MM: f32 = 5.0;
-const CAPTION: &str = "Tap a slot to change what it shows";
+fn caption() -> &'static str {
+    crate::i18n::tr("Tap a slot to change what it shows")
+}
 /// Margin cell width from which steppers show `" mm"` instead of `(MM)` in the header.
 const MARGIN_UNIT_MIN_MM: f32 = 35.0;
 
@@ -152,7 +158,7 @@ impl LayoutView {
     }
 
     fn full_screen(t: &Theme, screen: Rect, layout: &PageLayout, typography: &Typography, fixed_page: bool) -> Self {
-        let mut top_bar = TopBar::new("Page layout", true);
+        let mut top_bar = TopBar::new(crate::i18n::tr("Page layout"), true);
         top_bar.place(screen, t);
         let body_y = top_bar.rect().bottom();
         let frame = Rect::new(screen.x, body_y, screen.w, screen.bottom() - body_y);
@@ -264,7 +270,10 @@ impl LayoutView {
 
         let prog_hdr = Rect::new(prog_col.x, prog_col.y, prog_col.w, prog_hdr_h);
         let progress_rect = Rect::new(prog_col.x, prog_hdr.bottom() + prog_hdr_gap, prog_col.w, ctl_h);
-        let mut progress = Segmented::texts(&["Off", "Top", "Bottom"], line_index(layout.progress));
+        let mut progress = Segmented::texts(
+            &[crate::i18n::tr("Off"), crate::i18n::tr("Top"), crate::i18n::tr("Bottom")],
+            line_index(layout.progress),
+        );
         progress.place(progress_rect);
 
         let mut marks = Toggle::new(layout.chapter_marks);
@@ -370,7 +379,11 @@ impl LayoutView {
         for k in 0..self.margins.len() {
             let value = *self.margin(k);
             let stepper = &mut self.margins[k];
-            stepper.value = if show_unit { format!("{value} mm") } else { value.to_string() };
+            stepper.value = if show_unit {
+                if crate::i18n::is_ru() { format!("{value} мм") } else { format!("{value} mm") }
+            } else {
+                value.to_string()
+            };
             stepper.can_less = value > MIN_MARGIN_MM;
             stepper.can_more = value < MAX_MARGIN_MM;
         }
@@ -457,7 +470,7 @@ impl LayoutView {
     }
 
     fn open_picker(&mut self, bar: usize, slot: usize, anchor: Point, t: &Theme, data: &BarData) {
-        let mut items = vec![(None, "Nothing".to_owned())];
+        let mut items = vec![(None, crate::i18n::tr("Nothing").to_owned())];
         items.extend(BarItem::ALL.iter().map(|&item| {
             let label = match data.text(item) {
                 Some(text) => format!("{} — {}{}", item.label(), crate::gfx::isolate_bidi(&text.head), text.tail),
@@ -597,9 +610,9 @@ impl LayoutView {
 
         // Bars row: optional BARS heading (landscape), 2-up Top bar | Bottom bar.
         if let Some(hdr) = self.bars_hdr {
-            cx.line("BARS", t.section, hdr, HAlign::Left);
+            cx.line(crate::i18n::tr("BARS"), t.section, hdr, HAlign::Left);
         }
-        for (k, label) in BAR_LABELS.iter().enumerate() {
+        for (k, label) in bar_labels().iter().enumerate() {
             let cell = self.bar_cells[k];
             let left_x = if k == 0 { cell.x } else { cell.x + self.bar_pad };
             let label_w = (self.bars[k].rect().x - left_x - t.mm(1.2)).max(0);
@@ -613,21 +626,22 @@ impl LayoutView {
         cx.fill(Rect::new(div_x, self.bars_row.y + div_inset, t.hairline, self.bars_row.h - 2 * div_inset), LINE);
 
         // Progress line header: PROGRESS LINE left, Chapter marks [toggle] right.
+        let prog_lbl = crate::i18n::tr("PROGRESS LINE");
+        let marks_lbl = crate::i18n::tr("Chapter marks");
         let marks_label_right = self.marks.rect().x - t.mm(1.6);
-        let prog_title_w = cx.text.width("PROGRESS LINE", t.section).ceil() as i32;
+        let prog_title_w = cx.text.width(prog_lbl, t.section).ceil() as i32;
         let marks_avail = (marks_label_right - self.prog_hdr.x - prog_title_w - t.mm(1.5)).max(0);
-        let marks_style =
-            if cx.text.width("Chapter marks", t.small) <= marks_avail as f32 { t.small } else { t.caption };
-        let marks_w = cx.text.width("Chapter marks", marks_style).ceil() as i32;
+        let marks_style = if cx.text.width(marks_lbl, t.small) <= marks_avail as f32 { t.small } else { t.caption };
+        let marks_w = cx.text.width(marks_lbl, marks_style).ceil() as i32;
         let prog_label_w = (marks_label_right - marks_w - t.mm(1.5) - self.prog_hdr.x).max(0);
         cx.line(
-            "PROGRESS LINE",
+            prog_lbl,
             t.section,
             Rect::new(self.prog_hdr.x, self.prog_hdr.y, prog_label_w, self.prog_hdr.h),
             HAlign::Left,
         );
         cx.line(
-            "Chapter marks",
+            marks_lbl,
             marks_style.gray(if self.marks.enabled { INK } else { INK3 }),
             Rect::new(marks_label_right - marks_w, self.prog_hdr.y, marks_w, self.prog_hdr.h),
             HAlign::Right,
@@ -637,7 +651,8 @@ impl LayoutView {
 
         // Margins block (full-screen only): MARGINS[(MM)] + Reset pill, 3-col steppers.
         if let Some(hdr) = self.margins_hdr {
-            let heading = if self.show_unit { "MARGINS" } else { "MARGINS (MM)" };
+            let heading = if self.show_unit { crate::i18n::tr("MARGINS") } else { crate::i18n::tr("MARGINS (MM)") };
+            let reset_lbl = crate::i18n::tr("Reset");
             let label_r = Rect::new(hdr.x, hdr.y, (self.reset_pill.x - hdr.x - t.mm(2.0)).max(0), hdr.h);
             cx.line(heading, t.section, label_r, HAlign::Left);
             let can_reset = self.can_reset();
@@ -647,17 +662,17 @@ impl LayoutView {
             if pressed {
                 cx.canvas.fill_rounded_rect(self.reset_pill, radius, INK_FILL);
                 cx.hint(self.reset_pill, RefreshMode::Fast);
-                cx.line("Reset", reset_style.gray(PAPER), self.reset_pill, HAlign::Center);
+                cx.line(reset_lbl, reset_style.gray(PAPER), self.reset_pill, HAlign::Center);
             } else if can_reset {
                 cx.canvas.fill_rounded_rect(self.reset_pill, radius, PAPER);
                 cx.canvas.stroke_rounded_rect(self.reset_pill, radius, t.border as f32, INK);
-                cx.line("Reset", reset_style.gray(INK), self.reset_pill, HAlign::Center);
+                cx.line(reset_lbl, reset_style.gray(INK), self.reset_pill, HAlign::Center);
             } else {
                 cx.canvas.fill_rounded_rect(self.reset_pill, radius, PAPER);
                 cx.canvas.stroke_rounded_rect(self.reset_pill, radius, t.hairline as f32, LINE);
-                cx.line("Reset", reset_style.gray(INK3), self.reset_pill, HAlign::Center);
+                cx.line(reset_lbl, reset_style.gray(INK3), self.reset_pill, HAlign::Center);
             }
-            for (rect, label) in self.margin_labels.iter().zip(MARGIN_LABELS) {
+            for (rect, label) in self.margin_labels.iter().zip(margin_labels()) {
                 cx.line(label, t.small.gray(INK2), *rect, HAlign::Center);
             }
             self.margins.iter().for_each(|stepper| stepper.draw(cx));
@@ -696,7 +711,7 @@ impl LayoutView {
         );
         let gap = Rect::new(top.x - 2 * t.border, top.bottom(), top.w + 4 * t.border, bottom.y - top.bottom());
         cx.fill(gap, PAPER);
-        cx.line(CAPTION, t.small.gray(INK2), self.caption, HAlign::Center);
+        cx.line(caption(), t.small.gray(INK2), self.caption, HAlign::Center);
         let g = self.sketch_geometry(t.dpi);
         let (width, height) = (self.screen.w, self.screen.h);
         let half_page = self.half_page();
@@ -861,7 +876,7 @@ mod tests {
         let mut text = crate::gfx::TextRenderer::new();
         for (t, view) in views() {
             let size = (view.screen.w, view.screen.h);
-            for (k, label) in BAR_LABELS.iter().enumerate() {
+            for (k, label) in bar_labels().iter().enumerate() {
                 let cell = view.bar_cells[k];
                 let left_x = if k == 0 { cell.x } else { cell.x + view.bar_pad };
                 let label_w = view.bars[k].rect().x - left_x - t.mm(1.2);

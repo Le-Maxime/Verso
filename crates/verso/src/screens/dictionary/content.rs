@@ -4,14 +4,27 @@
 //! Types: `LookupEvent`, `Snapshot`, `Visit`, `WordPress`, `Choosing`.
 use super::*;
 
-const MISSING: &str = "No dictionaries found. Add a StarDict dictionary to Verso's dictionaries/ folder, \
-                       then open Dictionaries and tap Rescan.";
-const DISABLED: &str = "All dictionaries are disabled. Open Dictionaries to enable one.";
-const NO_RESULT: &str = "No definition found. Edit the word above, or switch dictionary sets.";
+fn missing_msg() -> &'static str {
+    crate::i18n::tr(
+        "No dictionaries found. Add a StarDict dictionary to Verso's dictionaries/ folder, then open Dictionaries and tap Rescan.",
+    )
+}
+fn disabled_msg() -> &'static str {
+    crate::i18n::tr("All dictionaries are disabled. Open Dictionaries to enable one.")
+}
+fn no_result_msg() -> &'static str {
+    crate::i18n::tr("No definition found. Edit the word above, or switch dictionary sets.")
+}
 /// Without the field, for text too long to edit.
-const NO_RESULT_LONG: &str = "No definition found. Try another dictionary set.";
+fn no_result_long_msg() -> &'static str {
+    crate::i18n::tr("No definition found. Try another dictionary set.")
+}
 /// Under a Russian miss while the word-forms pack can be downloaded.
+#[cfg(test)]
 pub(super) const FORMS_HINT: &str = "Russian word forms find base forms like читать for читала.";
+pub(super) fn forms_hint() -> &'static str {
+    crate::i18n::tr("Russian word forms find base forms like читать for читала.")
+}
 /// Nesting levels that indent; deeper blocks stay at the last level.
 const MAX_DEPTH: u8 = 4;
 
@@ -85,7 +98,7 @@ pub(super) fn content(
     t: &Theme,
 ) -> Vec<StyledBlock> {
     if pending {
-        return vec![plain("Looking up…".into(), t.body, true)];
+        return vec![plain(crate::i18n::tr("Looking up…").into(), t.body, true)];
     }
     let gap = t.dictionary_body.line_height() / 2.0;
     let rule = || StyledBlock::Rule { space: gap, thickness: t.hairline, gray: LINE };
@@ -93,14 +106,26 @@ pub(super) fn content(
     match state {
         State::Definition { entries, base_forms } => {
             if let Some(forms) = base_forms {
-                let label = if forms.parts {
-                    "Parts"
-                } else if forms.count > 1 {
-                    "Base forms"
+                let lbl = if crate::i18n::is_ru() {
+                    let prefix = if forms.parts {
+                        "Части слова"
+                    } else if forms.count > 1 {
+                        "Начальные формы для"
+                    } else {
+                        "Начальная форма для"
+                    };
+                    format!("{prefix} «{}»", forms.query)
                 } else {
-                    "Base form"
+                    let label = if forms.parts {
+                        "Parts"
+                    } else if forms.count > 1 {
+                        "Base forms"
+                    } else {
+                        "Base form"
+                    };
+                    format!("{label} of “{}”", forms.query)
                 };
-                blocks.push(plain(format!("{label} of “{}”", forms.query), t.small.gray(INK2), true));
+                blocks.push(plain(lbl, t.small.gray(INK2), true));
                 blocks.push(StyledBlock::Gap(gap));
             }
             for (i, entry) in entries.iter().enumerate() {
@@ -111,11 +136,16 @@ pub(super) fn content(
                 blocks.extend(styled_blocks(&entry.blocks, t));
             }
         }
-        State::Missing => blocks.push(plain(MISSING.into(), t.body, true)),
-        State::Disabled => blocks.push(plain(DISABLED.into(), t.body, true)),
-        State::NoResult => blocks.push(plain(if long { NO_RESULT_LONG } else { NO_RESULT }.into(), t.body, true)),
+        State::Missing => blocks.push(plain(missing_msg().into(), t.body, true)),
+        State::Disabled => blocks.push(plain(disabled_msg().into(), t.body, true)),
+        State::NoResult => {
+            blocks.push(plain(if long { no_result_long_msg() } else { no_result_msg() }.into(), t.body, true))
+        }
         State::Error(_) => blocks.push(plain(
-            "Couldn’t read this entry. Open Manage dictionaries for details, or choose another result.".into(),
+            crate::i18n::tr(
+                "Couldn’t read this entry. Open Manage dictionaries for details, or choose another result.",
+            )
+            .into(),
             t.body,
             true,
         )),
@@ -123,13 +153,16 @@ pub(super) fn content(
     if !warnings.is_empty() && !matches!(state, State::Definition { .. }) {
         blocks.push(StyledBlock::Gap(gap));
         blocks.push(plain(
-            "Search incomplete: some dictionaries couldn’t be read. Open Manage dictionaries for details.".into(),
+            crate::i18n::tr(
+                "Search incomplete: some dictionaries couldn’t be read. Open Manage dictionaries for details.",
+            )
+            .into(),
             t.body,
             true,
         ));
     }
     if forms_hint {
-        blocks.push(plain(FORMS_HINT.into(), t.small.gray(INK2), true));
+        blocks.push(plain(self::forms_hint().into(), t.small.gray(INK2), true));
     }
     blocks
 }

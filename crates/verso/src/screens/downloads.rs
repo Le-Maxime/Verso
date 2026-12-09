@@ -1,6 +1,6 @@
 //! Settings → Updates & downloads → Downloads: a link to Get dictionaries,
 //! followed by the optional modules of the newest release, one row each with
-//! its name, size and action (Install, Remove, or "Update Verso first"). The
+//! its name, size and action (Install, Remove, or crate::i18n::tr("Update Verso first")). The
 //! list is the last check's (`state.json`), shown at once; opening the screen
 //! always checks again, since that list may come from an older build or predate
 //! the newest release. Install and Remove confirm in a sheet, then the update
@@ -50,10 +50,10 @@ pub struct DownloadsScreen {
     dict_row: Rect,
     dict_press: Press,
     rows: Vec<(Module, ModuleState)>,
-    /// Install or Remove, one per row (not drawn for "Update Verso first").
+    /// Install or Remove, one per row (not drawn for crate::i18n::tr("Update Verso first")).
     buttons: Vec<Button>,
     row_h: i32,
-    /// "Update Verso first" above the list, while an update is out.
+    /// crate::i18n::tr("Update Verso first") above the list, while an update is out.
     behind: Rect,
     list: Rect,
     pager: Pager,
@@ -64,7 +64,7 @@ pub struct DownloadsScreen {
 impl DownloadsScreen {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
         let updates = store.updates();
-        let mut top = TopBar::new("Downloads", true);
+        let mut top = TopBar::new(crate::i18n::tr("Downloads"), true);
         top.place(screen, t);
         let content = screen.split_top(t.top_bar).1.inset(t.margin);
         // Every time: the list may predate this release (a state.json from
@@ -101,8 +101,8 @@ impl DownloadsScreen {
             .rows
             .iter()
             .map(|(_, state)| match state {
-                ModuleState::Installed => Button::new("Remove", ButtonKind::Secondary),
-                _ => Button::new("Install", ButtonKind::Secondary),
+                ModuleState::Installed => Button::new(crate::i18n::tr("Remove"), ButtonKind::Secondary),
+                _ => Button::new(crate::i18n::tr("Install"), ButtonKind::Secondary),
             })
             .collect();
         self.layout(t);
@@ -178,8 +178,13 @@ impl DownloadsScreen {
         cx.icon(Icon::ChevronRight, icon, t.icon_small, fg2);
         let text = Rect { w: (r.w - t.icon_small - t.mm(2.0)).max(0), ..r };
         let (top, bottom) = text.split_top(r.h / 2 + t.mm(0.4));
-        cx.line("Get dictionaries", t.body.gray(fg), top.moved(0, t.mm(1.2)), HAlign::Left);
-        cx.line("Free dictionaries to download", t.small.gray(fg2), bottom.moved(0, -t.mm(1.0)), HAlign::Left);
+        cx.line(crate::i18n::tr("Get dictionaries"), t.body.gray(fg), top.moved(0, t.mm(1.2)), HAlign::Left);
+        cx.line(
+            crate::i18n::tr("Free dictionaries to download"),
+            t.small.gray(fg2),
+            bottom.moved(0, -t.mm(1.0)),
+            HAlign::Left,
+        );
         cx.hline(r.bottom() - t.hairline / 2 - 1, r.x, r.right(), t.hairline, LINE);
     }
 
@@ -199,12 +204,12 @@ impl DownloadsScreen {
         }
     }
 
-    /// "No downloads yet", in the middle of the list area.
+    /// crate::i18n::tr("No downloads yet"), in the middle of the list area.
     fn draw_empty(&self, cx: &mut DrawCx) {
         let t = cx.theme;
         let l = self.list;
         let y = l.y + l.h / 3;
-        cx.line("No downloads yet", t.title, Rect::new(l.x, y, l.w, t.mm(10.0)), HAlign::Center);
+        cx.line(crate::i18n::tr("No downloads yet"), t.title, Rect::new(l.x, y, l.w, t.mm(10.0)), HAlign::Center);
         let line = "Optional fonts and word forms show up here when a release offers them.";
         cx.paragraph(line, t.small.gray(INK2), Rect::new(l.x, y + t.mm(12.0), l.w, t.mm(14.0)), HAlign::Center);
     }
@@ -217,7 +222,7 @@ impl Screen for DownloadsScreen {
         self.draw_dict_row(cx);
         if let Some(offer) = self.status.update() {
             let (title, note) = self.behind.split_top(t.mm(7.0));
-            cx.line("Update Verso first", t.button, title, HAlign::Left);
+            cx.line(crate::i18n::tr("Update Verso first"), t.button, title, HAlign::Left);
             let text = format!(
                 "Downloads come from the newest release, Verso {}. Update in Settings → Updates & downloads.",
                 offer.version
@@ -369,9 +374,12 @@ impl ModuleSheet {
         let c = sheet.content(t);
         let buttons_y = c.bottom() - t.margin - t.button_h;
         let w = (c.w - t.mm(3.0)) / 2;
-        let mut cancel = Button::new("Cancel", ButtonKind::Secondary);
+        let mut cancel = Button::new(crate::i18n::tr("Cancel"), ButtonKind::Secondary);
         cancel.place(Rect::new(c.x, buttons_y, w, t.button_h), t);
-        let mut confirm = Button::new(if remove { "Remove" } else { "Install" }, ButtonKind::Primary);
+        let mut confirm = Button::new(
+            if remove { crate::i18n::tr("Remove") } else { crate::i18n::tr("Install") },
+            ButtonKind::Primary,
+        );
         confirm.place(Rect::new(c.right() - w, buttons_y, w, t.button_h), t);
         confirm.enabled = blocked.is_none();
         let blocked_rect = Rect::new(c.x, buttons_y - t.mm(9.0), c.w, t.mm(7.0));

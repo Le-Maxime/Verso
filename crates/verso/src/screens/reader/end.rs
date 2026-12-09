@@ -42,6 +42,14 @@ pub(super) fn read_line(stats: &crate::stats::BookStats) -> Option<String> {
         return None;
     }
     let time = crate::reader::speed::format_duration(stats.read_secs as f32);
+    if crate::i18n::is_ru() {
+        return Some(match stats.days_read {
+            0 | 1 => format!("Прочитано за {time}"),
+            days => {
+                format!("Прочитано за {time} ({days} {})", crate::i18n::ru_plural(days as usize, "день", "дня", "дней"))
+            }
+        });
+    }
     Some(match stats.days_read {
         0 | 1 => format!("Read in {time}"),
         days => format!("Read in {time} across {days} days"),
@@ -62,10 +70,14 @@ impl EndSheet {
         let sheet = Sheet::open("", h, screen, t);
         let content = sheet.content(t);
         let bottom = Rect::new(content.x, sheet.rect().bottom() - pad - t.button_h, content.w, t.button_h);
-        let mut undo = Button::new("Undo", ButtonKind::Secondary);
-        let mut home = Button::new("Home", if next.is_some() { ButtonKind::Secondary } else { ButtonKind::Primary });
-        let mut next =
-            next.map(|title| Button::new(format!("Next: {}", crate::gfx::isolate_bidi(title)), ButtonKind::Primary));
+        let mut undo = Button::new(crate::i18n::tr("Undo"), ButtonKind::Secondary);
+        let mut home = Button::new(
+            crate::i18n::tr("Home"),
+            if next.is_some() { ButtonKind::Secondary } else { ButtonKind::Primary },
+        );
+        let next_lbl = crate::i18n::tr("Next");
+        let mut next = next
+            .map(|title| Button::new(format!("{next_lbl}: {}", crate::gfx::isolate_bidi(title)), ButtonKind::Primary));
         // Undo and Home split what Next leaves of the bottom row.
         let pair = match &mut next {
             Some(button) if one_row => {
@@ -143,7 +155,12 @@ impl EndSheet {
         let heading = content.x + icon + t.mm(2.0);
         // Short of the sheet's × at the right.
         let heading_w = content.right() - t.mm(10.0) - heading;
-        cx.line("Finished", t.heading, Rect::new(heading, top, heading_w, t.mm(HEADER_MM)), HAlign::Left);
+        cx.line(
+            crate::i18n::tr("Finished"),
+            t.heading,
+            Rect::new(heading, top, heading_w, t.mm(HEADER_MM)),
+            HAlign::Left,
+        );
         let (title, read) = self.lines(t);
         cx.line(&self.title, t.body.gray(INK2), title, HAlign::Left);
         if let Some(text) = &self.read {

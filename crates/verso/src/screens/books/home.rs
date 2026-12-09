@@ -63,8 +63,9 @@ impl HomeView {
             stats_card_press: Press::default(),
             stats_subtitle: String::new(),
             prompt: Rect::default(),
-            transfer: Button::new("Send books over Wi-Fi", ButtonKind::Primary).with_icon(Icon::Transfer),
-            folders: Button::new("Choose folders", ButtonKind::Secondary).with_icon(Icon::Folder),
+            transfer: Button::new(crate::i18n::tr("Send books over Wi-Fi"), ButtonKind::Primary)
+                .with_icon(Icon::Transfer),
+            folders: Button::new(crate::i18n::tr("Choose folders"), ButtonKind::Secondary).with_icon(Icon::Folder),
             drawn: None,
             notice_rect: Rect::default(),
             notice_press: Press::default(),
@@ -76,13 +77,13 @@ impl Books {
     /// Subtitle for Home's Library card from cached counts, without touching the index.
     pub(super) fn library_card_subtitle(&self) -> String {
         if self.library_counts_scanning {
-            "Scanning…".into()
+            crate::i18n::tr("Scanning…").into()
         } else if self.home.library_folders > 0 || self.home.library_books > 0 {
             smart_counts(self.home.library_folders, self.home.library_books)
         } else if self.scanning || self.home_message() == Some(HomeMessage::Finding) {
-            "Scanning…".into()
+            crate::i18n::tr("Scanning…").into()
         } else {
-            "Empty".into()
+            crate::i18n::tr("Empty").into()
         }
     }
     /// What Home says when it has no book to show. The worker marks the Home
@@ -111,7 +112,7 @@ impl Books {
     /// The Library subtitle where the whole one doesn't fit: books only.
     pub(super) fn library_card_fallback(&self) -> String {
         if self.library_counts_scanning {
-            return "Scanning…".into();
+            return crate::i18n::tr("Scanning…").into();
         }
         match self.home.library_books {
             0 => self.library_card_subtitle(),
@@ -355,7 +356,7 @@ impl Books {
 
         let section_y = r.y + t.mm(0.9);
         let section_h = t.mm(2.8);
-        cx.section_label("Continue reading", Rect::new(x, section_y, w, section_h));
+        cx.section_label(crate::i18n::tr("Continue reading"), Rect::new(x, section_y, w, section_h));
         let title_style = if compact { t.title } else { TextStyle::new(t.pt(14.4), Weight::SemiBold, Family::Serif) };
         let title_y = section_y + section_h + t.mm(1.0);
         let lh = title_style.line_height().round() as i32;
@@ -405,7 +406,12 @@ impl Books {
             cx.canvas.stroke_rounded_rect(press_rect, t.radius, t.border as f32, INK);
             cx.hint(press_rect, RefreshMode::Fast);
         }
-        cx.line("CONTINUE READING", t.section, Rect::new(text_x, section_y, text_w, m.section_h), HAlign::Center);
+        cx.line(
+            crate::i18n::tr("CONTINUE READING"),
+            t.section,
+            Rect::new(text_x, section_y, text_w, m.section_h),
+            HAlign::Center,
+        );
         cx.text.draw_lines(
             cx.canvas,
             &book.metadata.title,
@@ -461,7 +467,7 @@ impl Books {
                 HomeMessage::Finding | HomeMessage::OpenLibrary => self.home_view.prompt,
             };
             if message == HomeMessage::Finding {
-                self.scanning_dots.draw_notice(cx, "Finding your books", area);
+                self.scanning_dots.draw_notice(cx, crate::i18n::tr("Finding your books"), area);
             } else {
                 cx.paragraph(message.text(), t.body.gray(INK2), area, HAlign::Center);
             }
@@ -470,8 +476,8 @@ impl Books {
             if self.crash_notice.is_some() {
                 draw_notice_bar(
                     cx,
-                    "Verso closed unexpectedly. A report was saved.",
-                    "Details",
+                    crate::i18n::tr("Verso closed unexpectedly. A report was saved."),
+                    crate::i18n::tr("Details"),
                     self.home_view.notice_rect,
                     self.home_view.notice_press.is_down(),
                 );
@@ -481,11 +487,25 @@ impl Books {
         }
         let library = (status.1.as_str(), self.library_card_fallback());
         let pressed = self.home_view.library_card_press.is_down();
-        draw_home_card(cx, self.home_view.library_card, Icon::Folder, ("Library", "Library"), library, pressed);
+        draw_home_card(
+            cx,
+            self.home_view.library_card,
+            Icon::Folder,
+            (crate::i18n::tr("Library"), crate::i18n::tr("Library")),
+            library,
+            pressed,
+        );
         if self.home_reading_stats {
             let stats = (self.home_view.stats_subtitle.as_str(), self.home_view.stats_subtitle.clone());
             let pressed = self.home_view.stats_card_press.is_down();
-            draw_home_card(cx, self.home_view.stats_card, Icon::BarChart, ("Reading stats", "Stats"), stats, pressed);
+            draw_home_card(
+                cx,
+                self.home_view.stats_card,
+                Icon::BarChart,
+                (crate::i18n::tr("Reading stats"), crate::i18n::tr("Stats")),
+                stats,
+                pressed,
+            );
         }
         self.home_view.drawn = Some(status);
     }
@@ -505,10 +525,14 @@ pub(super) enum HomeMessage {
 impl HomeMessage {
     pub(super) fn text(self) -> &'static str {
         match self {
-            Self::Finding => "Finding your books…",
-            Self::NoBooks => "No books yet. Verso reads EPUB, PDF, FB2, comic, Markdown and text files.",
-            Self::FolderMissing => "Verso can't find your library folder. It may have been renamed, moved or deleted.",
-            Self::OpenLibrary => "Open a book from Library to start reading",
+            Self::Finding => crate::i18n::tr("Finding your books…"),
+            Self::NoBooks => {
+                crate::i18n::tr("No books yet. Verso reads EPUB, PDF, FB2, comic, Markdown and text files.")
+            }
+            Self::FolderMissing => {
+                crate::i18n::tr("Verso can't find your library folder. It may have been renamed, moved or deleted.")
+            }
+            Self::OpenLibrary => crate::i18n::tr("Open a book from Library to start reading"),
         }
     }
 }
@@ -651,14 +675,16 @@ pub(super) fn stats_subtitle(
 ) -> String {
     use crate::screens::stats::short_duration;
     use crate::stats::Day;
-    let Some(summary) = summary else { return "No reading yet".into() };
+    let Some(summary) = summary else { return crate::i18n::tr("No reading yet").into() };
     let on = |date: &str, day: Option<Day>| day.is_some() && Day::parse(date) == day;
     if on(&summary.date, today) && summary.today_secs > 0 {
-        format!("{} today", short_duration(summary.today_secs))
+        let dur = short_duration(summary.today_secs);
+        if crate::i18n::is_ru() { format!("{dur} сегодня") } else { format!("{dur} today") }
     } else if on(&summary.week_start, today.map(Day::monday)) && summary.week_secs > 0 {
-        format!("{} this week", short_duration(summary.week_secs))
+        let dur = short_duration(summary.week_secs);
+        if crate::i18n::is_ru() { format!("{dur} за неделю") } else { format!("{dur} this week") }
     } else {
-        "None this week".into()
+        crate::i18n::tr("None this week").into()
     }
 }
 
@@ -689,7 +715,12 @@ pub(super) fn draw_notice_bar(cx: &mut DrawCx, message_text: &str, action: &str,
 
 /// "Verso 0.3.0 is available · Update ›": one line in its reserved spot.
 pub(super) fn draw_notice(cx: &mut DrawCx, offer: &Offer, r: Rect, pressed: bool) {
-    draw_notice_bar(cx, &format!("Verso {} is available", offer.version), "Update", r, pressed);
+    let msg = if crate::i18n::is_ru() {
+        format!("Доступна Verso {}", offer.version)
+    } else {
+        format!("Verso {} is available", offer.version)
+    };
+    draw_notice_bar(cx, &msg, crate::i18n::tr("Update"), r, pressed);
 }
 
 /// Explanation sheet shown when tapping Home's crash notice.
@@ -702,19 +733,26 @@ pub(super) struct CrashSheet {
 
 impl CrashSheet {
     pub(super) fn new(t: &Theme, screen: Rect, notice: crate::report::CrashNotice) -> Self {
-        let sheet = Sheet::open("Verso closed unexpectedly", t.mm(68.0).min(screen.h), screen, t);
+        let sheet = Sheet::open(crate::i18n::tr("Verso closed unexpectedly"), t.mm(68.0).min(screen.h), screen, t);
         let c = sheet.content(t);
-        let mut ok = Button::new("OK", ButtonKind::Primary);
+        let mut ok = Button::new(crate::i18n::tr("OK"), ButtonKind::Primary);
         ok.place(Rect::new(c.x, c.bottom() - t.margin - t.button_h, c.w, t.button_h), t);
         let body = Rect { h: (ok.rect().y - c.y - t.mm(3.0)).max(0), ..c };
         Self { sheet, notice, body, ok }
     }
 
     pub(super) fn message(&self) -> String {
-        format!(
-            "A crash report was saved to:\n{}\n\nCopy it with Wi-Fi transfer → Files → Reports (or over USB) and attach it to a bug report. For full device details, use Settings → Help → Create problem report.",
-            self.notice.display_path(),
-        )
+        if crate::i18n::is_ru() {
+            format!(
+                "Отчёт о сбое сохранён в:\n{}\n\nСкопируйте его через Передачу по Wi-Fi → Файлы → Отчёты (или по USB) и приложите к сообщению об ошибке. Подробности устройства: Настройки → Помощь → Создать отчёт об ошибке.",
+                self.notice.display_path(),
+            )
+        } else {
+            format!(
+                "A crash report was saved to:\n{}\n\nCopy it with Wi-Fi transfer → Files → Reports (or over USB) and attach it to a bug report. For full device details, use Settings → Help → Create problem report.",
+                self.notice.display_path(),
+            )
+        }
     }
 
     pub(super) fn draw(&self, cx: &mut DrawCx) {

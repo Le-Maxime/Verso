@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use crate::document::TocEntry;
 use crate::geom::Rect;
+use crate::i18n::tr;
 use crate::page_layout::ProgressLine;
 use crate::screens::reader::layout::{LayoutEvent, LayoutView, sample_data, sample_toc};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
@@ -20,11 +21,11 @@ use super::{PageId, SettingsScreen, save};
 pub(super) fn summary(s: &Settings) -> String {
     let l = &s.page_layout;
     match (l.top.on, l.bottom.on) {
-        (true, true) => "Top & bottom bars",
-        (true, false) => "Top bar",
-        (false, true) => "Bottom bar",
-        (false, false) if l.progress != ProgressLine::Off => "Progress line only",
-        (false, false) => "No bars",
+        (true, true) => tr("Top & bottom bars"),
+        (true, false) => tr("Top bar"),
+        (false, true) => tr("Bottom bar"),
+        (false, false) if l.progress != ProgressLine::Off => tr("Progress line only"),
+        (false, false) => tr("No bars"),
     }
     .into()
 }

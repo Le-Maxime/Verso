@@ -318,7 +318,7 @@ impl Reader {
             }
             Err(message) => {
                 log::warn!("image: {message}");
-                cx.toast("Couldn’t open this picture", None);
+                cx.toast(crate::i18n::tr("Couldn’t open this picture"), None);
             }
         }
     }

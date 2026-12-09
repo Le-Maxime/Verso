@@ -62,7 +62,9 @@ use verso_update::check::Module;
 use wikipedia::Wikipedia;
 
 /// The keyboard's submit key.
-const SUBMIT: &str = "Look up";
+fn submit_label() -> &'static str {
+    crate::i18n::tr("Look up")
+}
 
 pub struct Lookup {
     screen: Rect,
@@ -219,14 +221,14 @@ impl Lookup {
         tabs: Tabs,
     ) -> Self {
         let context = context.filter(|c| c.selected() == Some(query));
-        let mut field = TextField::new("Word");
+        let mut field = TextField::new(crate::i18n::tr("Word"));
         field.limit = Some(QUERY_LIMIT);
         field.edit(&TextInput::Insert(one_line(query)));
         let asked = tabs.current() == Tab::Dictionary;
         let request =
             if asked { worker.lookup_context(query.into(), false, selection.clone(), context.clone()) } else { 0 };
         let mut keyboard = Keyboard::default();
-        keyboard.set_submit(SUBMIT);
+        keyboard.set_submit(submit_label());
         keyboard.place(screen, t);
         let revision = worker.revision();
         let action = |label| Button::new(label, ButtonKind::Secondary);
@@ -275,17 +277,22 @@ impl Lookup {
             target: DropDown::default(),
             service: DropDown::default(),
             translate_row: Rect::default(),
-            retry: Button::new("Retry", ButtonKind::Primary),
-            another_language: Button::new("Choose language", ButtonKind::Primary),
+            retry: Button::new(crate::i18n::tr("Retry"), ButtonKind::Primary),
+            another_language: Button::new(crate::i18n::tr("Choose language"), ButtonKind::Primary),
             forms_offer: None,
-            download: Button::new("Download", ButtonKind::Secondary),
+            download: Button::new(crate::i18n::tr("Download"), ButtonKind::Secondary),
             divider: 0,
             actions_divider: None,
             field,
             keyboard,
-            search: Button::new("Look up", ButtonKind::Primary),
-            manage: Button::new("Manage dictionaries", ButtonKind::Secondary),
-            actions: [action("Highlight"), action("Note"), action("Search"), action("Extend")],
+            search: Button::new(submit_label(), ButtonKind::Primary),
+            manage: Button::new(crate::i18n::tr("Manage dictionaries"), ButtonKind::Secondary),
+            actions: [
+                action(crate::i18n::tr("Highlight")),
+                action(crate::i18n::tr("Note")),
+                action(crate::i18n::tr("Search")),
+                action(crate::i18n::tr("Extend")),
+            ],
             style_picker: None,
             returning: false,
             catalog: Vec::new(),
@@ -339,7 +346,7 @@ impl Lookup {
     pub fn with_keyboard_layouts(mut self, layouts: &[KeyboardLayout], t: &Theme) -> Self {
         let visible = self.keyboard.visible;
         self.keyboard = Keyboard::new(layouts);
-        self.keyboard.set_submit(SUBMIT);
+        self.keyboard.set_submit(submit_label());
         self.keyboard.visible = visible;
         self.keyboard.place(self.screen, t);
         self
@@ -347,7 +354,8 @@ impl Lookup {
     /// Offers `module`, the Russian word-forms pack, under Russian misses.
     pub fn with_forms_offer(mut self, module: Option<Module>, t: &Theme) -> Self {
         if let Some(module) = &module {
-            self.download.label = format!("Download ({})", file_size(module.download));
+            let dl = crate::i18n::tr("Download");
+            self.download.label = format!("{dl} ({})", file_size(module.download));
         }
         self.forms_offer = module;
         self.place(t);

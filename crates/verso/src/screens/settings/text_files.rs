@@ -3,6 +3,7 @@
 //! above the keyboard. `Books` rescans with the new rule when Settings
 //! closes, as for the library folders.
 use crate::geom::Rect;
+use crate::i18n::{self, tr};
 use crate::library::format::TextFiles;
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx};
@@ -15,14 +16,24 @@ use super::PageId;
 use super::input_panel::{InputPanel, PanelEvent};
 use super::model::{Page, Row, RowEvent, RowId, Section};
 
-const NOTE: &str = "Verso lists .txt files of at least this size. Files named README, LICENSE and similar are always hidden. 0 shows every size.";
+fn note_text() -> &'static str {
+    tr(
+        "Verso lists .txt files of at least this size. Files named README, LICENSE and similar are always hidden. 0 shows every size.",
+    )
+}
 
 /// The Text files row's value: "Over 50 KB", "Any size" or "Off".
 pub(super) fn summary(s: &Settings) -> String {
     match (s.text_files, s.text_files_min_kb) {
-        (false, _) => "Off".into(),
-        (true, 0) => "Any size".into(),
-        (true, kb) => format!("Over {kb} KB"),
+        (false, _) => tr("Off").into(),
+        (true, 0) => tr("Any size").into(),
+        (true, kb) => {
+            if i18n::is_ru() {
+                format!("От {kb} КБ")
+            } else {
+                format!("Over {kb} KB")
+            }
+        }
     }
 }
 
@@ -39,7 +50,7 @@ pub(super) struct TextFilesPage {
 impl TextFilesPage {
     pub(super) fn new(t: &Theme, screen: Rect, store: Store) -> Self {
         let layouts = store.settings().keyboard_layouts;
-        let panel = InputPanel::new(t, screen, &layouts, "Minimum size in KB", "Size in KB").numbers();
+        let panel = InputPanel::new(t, screen, &layouts, tr("Minimum size in KB"), tr("Size in KB")).numbers();
         Self { store, panel }
     }
 
@@ -53,7 +64,7 @@ impl TextFilesPage {
     /// other, but the keyboard's own Save key isn't, so it says why.
     fn save_min(&mut self, cx: &mut EventCx) {
         let Some(kb) = parse_min_kb(self.panel.field.value()) else {
-            return cx.toast("Enter 0 to 100,000", None);
+            return cx.toast(tr("Enter 0 to 100,000"), None);
         };
         if super::save(&self.store, cx, "text files", |s| s.text_files_min_kb = kb) {
             self.panel.close();
@@ -83,14 +94,27 @@ impl Page for TextFilesPage {
 
     fn sections(&self) -> Vec<Section> {
         let s = self.store.settings();
-        let mut rows = vec![Row::switch("show", "Show text files", s.text_files).keywords(&["txt", "plain text"])];
+        let mut rows =
+            vec![Row::switch("show", tr("Show text files"), s.text_files).keywords(&["txt", "plain text", "текст"])];
         if s.text_files {
             let value = match s.text_files_min_kb {
-                0 => "Any size".into(),
-                kb => format!("{kb} KB"),
+                0 => tr("Any size").into(),
+                kb => {
+                    if i18n::is_ru() {
+                        format!("{kb} КБ")
+                    } else {
+                        format!("{kb} KB")
+                    }
+                }
             };
-            rows.push(Row::link("min_size", "Minimum size").value(value).keywords(&["txt", "kb", "small", "readme"]));
-            rows.push(Row::text("note", NOTE));
+            rows.push(Row::link("min_size", tr("Minimum size")).value(value).keywords(&[
+                "txt",
+                "kb",
+                "small",
+                "readme",
+                "размер",
+            ]));
+            rows.push(Row::text("note", note_text()));
         }
         vec![Section::new(rows)]
     }

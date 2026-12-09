@@ -35,7 +35,7 @@ use super::{Env, PageId, SettingsScreen};
 /// The keyboard in the settings' layouts, its submit key Done.
 fn keyboard(t: &Theme, screen: Rect, env: &Env) -> Keyboard {
     let mut keyboard = Keyboard::new(&env.store.settings().keyboard_layouts);
-    keyboard.set_submit("Done");
+    keyboard.set_submit(crate::i18n::tr("Done"));
     keyboard.place(screen, t);
     keyboard
 }
@@ -177,7 +177,7 @@ impl SettingsSearch {
     pub(super) fn new(t: &Theme, screen: Rect, env: Env, query: &str) -> Self {
         let mut top = TopBar::new("", true);
         top.place(screen, t);
-        let mut field = TextField::new("Search settings");
+        let mut field = TextField::new(crate::i18n::tr("Search settings"));
         field.edit(&TextInput::Insert(query.to_owned()));
         // Where the title would be, to the right margin.
         let x = screen.x + t.margin + t.target - t.mm(1.0);
@@ -365,7 +365,7 @@ impl Screen for SettingsSearch {
         if self.results.is_empty() && !self.query.trim().is_empty() {
             let top = self.screen.y + t.top_bar + t.mm(2.0);
             let line = Rect::new(self.screen.x + t.margin, top, self.screen.w - 2 * t.margin, t.row);
-            cx.line("No settings match", t.body.gray(INK2), line, HAlign::Left);
+            cx.line(crate::i18n::tr("No settings match"), t.body.gray(INK2), line, HAlign::Left);
         }
         if self.keyboard.visible {
             self.keyboard.draw(cx);

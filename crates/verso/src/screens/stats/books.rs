@@ -51,7 +51,7 @@ impl BooksTab {
     pub fn new(kept: BookStateIds) -> Self {
         Self {
             filter: Filter::All,
-            filters: Segmented::texts(&["All", "Finished"], 0),
+            filters: Segmented::texts(&[crate::i18n::tr("All"), crate::i18n::tr("Finished")], 0),
             pager: Pager::new(1),
             sheet: None,
             kept,

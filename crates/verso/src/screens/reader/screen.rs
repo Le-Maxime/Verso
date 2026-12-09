@@ -298,7 +298,7 @@ impl Screen for Reader {
             let message = self
                 .error
                 .as_deref()
-                .or(self.save_error.as_ref().map(|_| "Couldn't save your place"))
+                .or(self.save_error.as_ref().map(|_| crate::i18n::tr("Couldn't save your place")))
                 .or(settings_failed.then_some("Couldn't save text settings"))
                 .unwrap_or("Laying out…");
             // Styled like the back pill, its top where the plain line's was.
@@ -523,7 +523,7 @@ impl Screen for Reader {
             if self.save_error.is_some() {
                 // Report even a failure followed by a successful later save
                 // in this same batch of worker replies.
-                cx.toast("Couldn't save your place", None);
+                cx.toast(crate::i18n::tr("Couldn't save your place"), None);
             }
         }
         // A failure that persists stays in the pill `draw` shows; it isn't toasted again on every wakeup.

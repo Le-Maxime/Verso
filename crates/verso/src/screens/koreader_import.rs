@@ -99,10 +99,18 @@ impl Flow {
                 }
                 Some(e) => {
                     log::error!("KOReader import: {e:#}");
-                    self.stage = Stage::Failed(format!(
-                        "{}, then couldn't save: {e}.\n\nRun the import again to finish the rest.",
-                        failed_text(&result),
-                    ));
+                    let msg = if crate::i18n::is_ru() {
+                        format!(
+                            "{}, но не удалось сохранить: {e}.\n\nЗапустите импорт снова для завершения.",
+                            failed_text(&result),
+                        )
+                    } else {
+                        format!(
+                            "{}, then couldn't save: {e}.\n\nRun the import again to finish the rest.",
+                            failed_text(&result),
+                        )
+                    };
+                    self.stage = Stage::Failed(msg);
                     None
                 }
             },
@@ -126,8 +134,12 @@ impl Flow {
             self.job = None;
             // The thread ended without its result: it couldn't start.
             match self.stage {
-                Stage::Scanning(..) => self.stage = Stage::Failed("Couldn't read KOReader data.".into()),
-                Stage::Importing(..) => self.stage = Stage::Failed("Couldn't import from KOReader.".into()),
+                Stage::Scanning(..) => {
+                    self.stage = Stage::Failed(crate::i18n::tr("Couldn't read KOReader data.").into())
+                }
+                Stage::Importing(..) => {
+                    self.stage = Stage::Failed(crate::i18n::tr("Couldn't import from KOReader.").into())
+                }
                 _ => {}
             }
             changed = true;
@@ -137,16 +149,32 @@ impl Flow {
 
     /// The main text and the note under it.
     pub(crate) fn text(&self) -> (String, &'static str) {
+        let ru = crate::i18n::is_ru();
         match &self.stage {
-            Stage::Scanning(_, 0) => ("Reading KOReader data…".into(), ""),
-            Stage::Scanning(done, total) => (format!("Reading KOReader data… {done} of {total}"), ""),
+            Stage::Scanning(_, 0) => (crate::i18n::tr("Reading KOReader data…").into(), ""),
+            Stage::Scanning(done, total) => (
+                if ru {
+                    format!("Чтение данных KOReader… {done} из {total}")
+                } else {
+                    format!("Reading KOReader data… {done} of {total}")
+                },
+                "",
+            ),
             Stage::Preview(scan) => preview_text(&scan.preview),
             Stage::Importing(phase, done, total) => {
-                let what = match phase {
-                    ImportPhase::Progress => "progress",
-                    ImportPhase::Highlights => "highlights",
-                };
-                (format!("Importing {what}… {done} of {total}"), "")
+                if ru {
+                    let what = match phase {
+                        ImportPhase::Progress => "прогресса",
+                        ImportPhase::Highlights => "выделений",
+                    };
+                    (format!("Импорт {what}… {done} из {total}"), "")
+                } else {
+                    let what = match phase {
+                        ImportPhase::Progress => "progress",
+                        ImportPhase::Highlights => "highlights",
+                    };
+                    (format!("Importing {what}… {done} of {total}"), "")
+                }
             }
             Stage::Done(text) => (format!("{text}."), ""),
             Stage::Failed(message) => (message.clone(), ""),
@@ -200,7 +228,7 @@ impl ImportSheet {
         // the page would be left above it.
         let full = screen.h - t.top_bar;
         let height = if full - t.mm(80.0) < t.mm(19.0) { full } else { t.mm(80.0) };
-        let sheet = Sheet::open("Import from KOReader", height, screen, t);
+        let sheet = Sheet::open(crate::i18n::tr("Import from KOReader"), height, screen, t);
         let mut this = Self { sheet, flow: Flow::scan(store, waker, open), body: Rect::default(), buttons: Vec::new() };
         this.place(t);
         this
@@ -209,13 +237,16 @@ impl ImportSheet {
     /// Lays out the buttons for the stage, and the text above them.
     fn place(&mut self, t: &Theme) {
         let acts: &[(&str, ButtonKind, Act)] = if self.flow.importable() {
-            &[("Cancel", ButtonKind::Secondary, Act::Cancel), ("Import", ButtonKind::Primary, Act::Import)]
+            &[
+                (crate::i18n::tr("Cancel"), ButtonKind::Secondary, Act::Cancel),
+                (crate::i18n::tr("Import"), ButtonKind::Primary, Act::Import),
+            ]
         } else if self.flow.importing() {
             &[]
         } else if self.flow.settled() {
-            &[("OK", ButtonKind::Primary, Act::Close)]
+            &[(crate::i18n::tr("OK"), ButtonKind::Primary, Act::Close)]
         } else {
-            &[("Cancel", ButtonKind::Secondary, Act::Cancel)]
+            &[(crate::i18n::tr("Cancel"), ButtonKind::Secondary, Act::Cancel)]
         };
         let c = self.sheet.content(t);
         let y = c.bottom() - t.margin - t.button_h;

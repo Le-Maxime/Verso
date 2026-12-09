@@ -79,7 +79,7 @@ impl Contents {
         hide_notes: Option<bool>,
         left_out: Option<Vec<bool>>,
     ) -> Self {
-        let mut top = TopBar::new("Contents", true);
+        let mut top = TopBar::new(crate::i18n::tr("Contents"), true);
         top.place(screen, t);
         let mut pager = Pager::new(1);
         // The position on the left, the pager on the right.
@@ -93,7 +93,7 @@ impl Contents {
         let (hide_cell, divider, list_top) = match hide_notes {
             Some(on) => {
                 let row = Rect::new(pad, t.top_bar + t.mm(1.0), screen.w - 2 * pad, t.row);
-                let cell = ToggleCell::new("Leave notes out of progress", on, row, t);
+                let cell = ToggleCell::new(crate::i18n::tr("Leave notes out of progress"), on, row, t);
                 let div = Rect::new(pad, row.bottom(), screen.w - 2 * pad, t.border);
                 (Some(cell), div, div.bottom() + t.mm(1.0))
             }
@@ -314,7 +314,11 @@ impl Contents {
         if self.entries.is_empty() {
             let empty_y = if self.hide_notes.is_some() { self.divider.bottom() + t.mm(1.0) } else { t.top_bar };
             cx.line(
-                if self.loading || self.pending { "Loading contents…" } else { "This book has no table of contents" },
+                if self.loading || self.pending {
+                    crate::i18n::tr("Loading contents…")
+                } else {
+                    crate::i18n::tr("This book has no table of contents")
+                },
                 t.body,
                 Rect::new(t.margin, empty_y, cx.canvas.width() as i32 - 2 * t.margin, t.row),
                 HAlign::Left,
@@ -421,7 +425,9 @@ fn format_position(numbering: PageNumbering<'_>, current: usize, pages: usize, p
     if pages_stale {
         return String::new();
     }
-    numbering.position_label(current, pages).map_or_else(String::new, |label| format!("p. {label}"))
+    numbering.position_label(current, pages).map_or_else(String::new, |label| {
+        if crate::i18n::is_ru() { format!("с. {label}") } else { format!("p. {label}") }
+    })
 }
 
 /// Each entry's parent (the nearest earlier entry with a lower level) and

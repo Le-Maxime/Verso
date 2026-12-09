@@ -153,7 +153,7 @@ impl FontList {
 
         if self.waiting() {
             let note = Rect::new(t.margin, self.area.y + t.mm(3.0), self.area.w - 2 * t.margin, t.row);
-            cx.line("Loading fonts…", t.body.gray(INK2), note, HAlign::Left);
+            cx.line(crate::i18n::tr("Loading fonts…"), t.body.gray(INK2), note, HAlign::Left);
             return;
         }
         self.list.draw(cx);
@@ -170,7 +170,13 @@ impl FontList {
             // Each row in its own font: the Inter row in Inter itself, not
             // in the interface font that replaces it.
             let family = cx.text.book_family(&f.name, f.file.as_deref());
-            let label = if i == 0 && self.first == FirstFont::Inter { "Inter (default)" } else { f.name.as_str() };
+            let label = if i == 0 && self.first == FirstFont::Inter {
+                crate::i18n::tr("Inter (default)")
+            } else if i == 0 && self.first == FirstFont::Publisher {
+                crate::i18n::tr("Publisher font")
+            } else {
+                f.name.as_str()
+            };
             if self.selected == Some(i) {
                 let row_rect = Rect::new(self.area.x, self.area.y + slot as i32 * t.row, self.area.w, t.row);
                 // Clear the previous row's bottom hairline and this row's hairline so the pill floats cleanly.
@@ -220,7 +226,7 @@ impl FontList {
         cx.icon(Icon::ArrowLeft, icon_rect, t.icon, back_fg);
         let title_x = icon_rect.right() + t.mm(2.0);
         let title_rect = Rect::new(title_x, r.y, (r.right() - title_x).max(0), r.h);
-        cx.line("Font", t.heading.gray(back_fg), title_rect, HAlign::Left);
+        cx.line(crate::i18n::tr("Font"), t.heading.gray(back_fg), title_rect, HAlign::Left);
         if self.mode == Mode::Sheet {
             self.close.draw(cx);
         }
@@ -234,15 +240,16 @@ impl FontList {
     fn draw_more(&self, cx: &mut DrawCx, more: &MoreFonts, rect: Rect, gray: u8) {
         let t = cx.theme;
         let (label, sub) = two_lines(t, rect);
-        cx.line("More fonts…", t.body.gray(gray), label, HAlign::Left);
+        cx.line(crate::i18n::tr("More fonts…"), t.body.gray(gray), label, HAlign::Left);
         let n = more.faces.len();
+        let dl = crate::i18n::tr("download");
         let line = (1..=n)
             .rev()
             .map(|k| {
-                format!("{}{} · {} download", more.faces[..k].join(", "), if k < n { ", …" } else { "" }, more.download)
+                format!("{}{} · {} {dl}", more.faces[..k].join(", "), if k < n { ", …" } else { "" }, more.download)
             })
             .find(|s| cx.text.width(s, t.small).ceil() as i32 <= sub.w)
-            .unwrap_or_else(|| format!("{} download", more.download));
+            .unwrap_or_else(|| format!("{} {dl}", more.download));
         cx.line(&line, t.small.gray(gray), sub, HAlign::Left);
     }
     #[allow(clippy::type_complexity)]

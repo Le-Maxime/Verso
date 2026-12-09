@@ -100,20 +100,20 @@ impl BarItem {
     /// The item's name in the slot picker.
     pub fn label(self) -> &'static str {
         match self {
-            BarItem::ChapterTitle => "Chapter title",
-            BarItem::ChapterPagesLeft => "Chapter and pages left",
-            BarItem::BookTitle => "Book title",
-            BarItem::Author => "Author",
-            BarItem::PagesLeft => "Pages left in chapter",
-            BarItem::PageInChapter => "Page in chapter",
-            BarItem::TimeLeftChapter => "Time left in chapter",
-            BarItem::Percent => "Percent",
-            BarItem::PageTotal => "Page / total",
-            BarItem::BookPage => "Book page",
-            BarItem::TimeLeftBook => "Time left in book",
-            BarItem::Clock24 => "Clock (24 h)",
-            BarItem::Clock12 => "Clock (12 h)",
-            BarItem::Battery => "Battery",
+            BarItem::ChapterTitle => crate::i18n::tr("Chapter title"),
+            BarItem::ChapterPagesLeft => crate::i18n::tr("Chapter and pages left"),
+            BarItem::BookTitle => crate::i18n::tr("Book title"),
+            BarItem::Author => crate::i18n::tr("Author"),
+            BarItem::PagesLeft => crate::i18n::tr("Pages left in chapter"),
+            BarItem::PageInChapter => crate::i18n::tr("Page in chapter"),
+            BarItem::TimeLeftChapter => crate::i18n::tr("Time left in chapter"),
+            BarItem::Percent => crate::i18n::tr("Percent"),
+            BarItem::PageTotal => crate::i18n::tr("Page / total"),
+            BarItem::BookPage => crate::i18n::tr("Book page"),
+            BarItem::TimeLeftBook => crate::i18n::tr("Time left in book"),
+            BarItem::Clock24 => crate::i18n::tr("Clock (24 h)"),
+            BarItem::Clock12 => crate::i18n::tr("Clock (12 h)"),
+            BarItem::Battery => crate::i18n::tr("Battery"),
         }
     }
 }

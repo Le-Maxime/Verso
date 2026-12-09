@@ -82,8 +82,10 @@ impl Dictionaries {
                     .map(|item| match item {
                         SetsRow::Heading(_) => Row::new("").inert(),
                         SetsRow::Set(i) => Row::new(&self.sets[i].name).sub(languages(&self.sets[i])).chevron(),
-                        SetsRow::WordForms => Row::new("Word forms").sub(self.word_forms_summary()).chevron(),
-                        SetsRow::Card => Row::new("Lookup card").sub(card_sub).chevron(),
+                        SetsRow::WordForms => {
+                            Row::new(crate::i18n::tr("Word forms")).sub(self.word_forms_summary()).chevron()
+                        }
+                        SetsRow::Card => Row::new(crate::i18n::tr("Lookup card")).sub(card_sub).chevron(),
                     })
                     .collect()
             }
@@ -91,20 +93,32 @@ impl Dictionaries {
                 .word_forms
                 .iter()
                 .map(|forms| {
-                    let name = format!("{} word forms", language_name(&forms.language));
+                    let name = if crate::i18n::is_ru() {
+                        format!("Словоформы ({})", language_name(&forms.language))
+                    } else {
+                        format!("{} word forms", language_name(&forms.language))
+                    };
                     if let Some(module) = self.offered(forms) {
-                        return Row::new(name)
-                            .sub(format!("Not installed · A {} download", file_size(module.download)));
+                        let sub = if crate::i18n::is_ru() {
+                            format!("Не установлено · Загрузка {}", file_size(module.download))
+                        } else {
+                            format!("Not installed · A {} download", file_size(module.download))
+                        };
+                        return Row::new(name).sub(sub);
                     }
                     Row::new(name).sub(match &forms.source {
-                        WordFormsSource::NotInstalled => "Not installed".into(),
-                        WordFormsSource::BuiltIn => "Built-in".into(),
+                        WordFormsSource::NotInstalled => crate::i18n::tr("Not installed").into(),
+                        WordFormsSource::BuiltIn => crate::i18n::tr("Built-in").into(),
                         WordFormsSource::Pack(source) => source.clone(),
                         WordFormsSource::Hunspell { name, .. } => format!("Hunspell {name}"),
                         WordFormsSource::Unsupported { encoding, .. } => {
-                            format!("Unsupported encoding {encoding} · use a UTF-8 copy")
+                            if crate::i18n::is_ru() {
+                                format!("Неподдерживаемая кодировка {encoding} · нужна копия в UTF-8")
+                            } else {
+                                format!("Unsupported encoding {encoding} · use a UTF-8 copy")
+                            }
                         }
-                        WordFormsSource::Error(_) => "Couldn’t be read · Tap for details".into(),
+                        WordFormsSource::Error(_) => crate::i18n::tr("Couldn’t be read · Tap for details").into(),
                     })
                 })
                 .collect(),
@@ -120,15 +134,15 @@ impl Dictionaries {
                             Item::Found(d) => Row::new(&d.name).sub(format!(
                                 "{}{}",
                                 if self.unprepared.contains(&d.id) {
-                                    "Needs preparation · "
+                                    crate::i18n::tr("Needs preparation · ")
                                 } else if d.error.is_some() {
-                                    "Read error · "
+                                    crate::i18n::tr("Read error · ")
                                 } else {
                                     ""
                                 },
                                 d.location(&self.sources)
                             )),
-                            Item::Missing { id, .. } => Row::new(id).sub("Missing"),
+                            Item::Missing { id, .. } => Row::new(id).sub(crate::i18n::tr("Missing")),
                         };
                         if item.disabled() {
                             return row.rank(None).dim();
@@ -144,7 +158,16 @@ impl Dictionaries {
                 .map(|(code, name)| {
                     let owner = self.sets.iter().find(|s| s.languages.contains(code));
                     Row::new(format!("{name} · {code}"))
-                        .sub(owner.map_or("Unassigned".into(), |s| format!("Assigned to {}", s.name)))
+                        .sub(owner.map_or_else(
+                            || crate::i18n::tr("Unassigned").into(),
+                            |s| {
+                                if crate::i18n::is_ru() {
+                                    format!("Набор: {}", s.name)
+                                } else {
+                                    format!("Assigned to {}", s.name)
+                                }
+                            },
+                        ))
                         .toggle(owner.is_some_and(|s| s.id == self.set_id()))
                 })
                 .collect(),
@@ -155,15 +178,16 @@ impl Dictionaries {
                         Item::Found(d) => d,
                         Item::Missing { id, .. } => {
                             return vec![
-                                Row::new("Missing dictionary").sub(id),
-                                Row::new("Forget dictionary").sub("Remove its preferences from every set"),
+                                Row::new(crate::i18n::tr("Missing dictionary")).sub(id),
+                                Row::new(crate::i18n::tr("Forget dictionary"))
+                                    .sub(crate::i18n::tr("Remove its preferences from every set")),
                             ];
                         }
                     };
                     let mut rows = vec![
-                        Row::new("Details").sub(&d.name).chevron(),
-                        Row::new(if d.disabled { "Enable" } else { "Disable" }),
-                        Row::new("Retry reading"),
+                        Row::new(crate::i18n::tr("Details")).sub(&d.name).chevron(),
+                        Row::new(if d.disabled { crate::i18n::tr("Enable") } else { crate::i18n::tr("Disable") }),
+                        Row::new(crate::i18n::tr("Retry reading")),
                     ];
                     // Retry only after a read failed; it reopens the dictionary.
                     rows[2].enabled = d.error.is_some();
@@ -171,8 +195,8 @@ impl Dictionaries {
                 })
                 .unwrap_or_default(),
             View::Card => vec![
-                Row::new("Always at the bottom")
-                    .sub("Off: the small card opens away from the word")
+                Row::new(crate::i18n::tr("Always at the bottom"))
+                    .sub(crate::i18n::tr("Off: the small card opens away from the word"))
                     .toggle(self.store.settings().dictionary_at_bottom),
             ],
         };

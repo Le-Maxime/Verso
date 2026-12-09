@@ -214,8 +214,8 @@ impl Books {
             right -= size + t.mm(3.0);
         } else if state.is_some_and(|s| s.did_not_finish) {
             let style = t.small.gray(sub);
-            let w = cx.text.width("DNF", style).ceil() as i32 + 1;
-            cx.line("DNF", style, Rect::new(r.right() - w, r.y, w, r.h), HAlign::Right);
+            let w = cx.text.width(crate::i18n::tr("DNF"), style).ceil() as i32 + 1;
+            cx.line(crate::i18n::tr("DNF"), style, Rect::new(r.right() - w, r.y, w, r.h), HAlign::Right);
             right -= w + t.mm(3.0);
         } else if let Some(state) = state.filter(|s| !s.position.0.is_empty()) {
             let percent = format!("{}%", state.progress.min(10000) / 100);

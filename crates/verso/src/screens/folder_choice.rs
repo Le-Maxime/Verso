@@ -34,10 +34,16 @@ use crate::ui::widgets::{List, ListEvent, Pager, PagerEvent, Row};
 pub const STATUS_MM: f32 = 12.0;
 
 pub fn no_books_text() -> String {
-    format!(
-        "No books on this {} yet. Verso opens EPUB, PDF, FB2, TXT, comics and Markdown, but not Amazon’s AZW3, KFX or MOBI books. Send some over Wi-Fi from a computer or phone.",
-        crate::platform::device_name()
-    )
+    let dev = crate::platform::device_name();
+    if crate::i18n::is_ru() {
+        format!(
+            "На этом {dev} пока нет книг. Verso открывает EPUB, PDF, FB2, TXT, комиксы и Markdown, но не книги Amazon AZW3, KFX или MOBI. Передайте книги по Wi-Fi с компьютера или телефона."
+        )
+    } else {
+        format!(
+            "No books on this {dev} yet. Verso opens EPUB, PDF, FB2, TXT, comics and Markdown, but not Amazon’s AZW3, KFX or MOBI books. Send some over Wi-Fi from a computer or phone."
+        )
+    }
 }
 
 /// A folder list was saved (or `VERSO_BOOKS` sets one).
@@ -53,14 +59,25 @@ pub fn chosen_folders(store: &Store) -> Vec<PathBuf> {
 
 /// The status line for books loose in the storage root.
 pub fn loose_text(books: usize) -> String {
+    let dev = crate::platform::device_name();
+    if crate::i18n::is_ru() {
+        let count = if books >= COUNT_CAP {
+            "Более 1000 книг".to_owned()
+        } else {
+            let word = crate::i18n::ru_plural(books, "книга", "книги", "книг");
+            format!("{books} {word}")
+        };
+        return format!(
+            "{count} в корне {dev} вне папок — Verso там не ищет. Переместите их в папку по USB или через «Файлы» в передаче по Wi-Fi."
+        );
+    }
     let books = match books {
         1 => "1 book is".to_owned(),
         n if n >= COUNT_CAP => "1,000+ books are".to_owned(),
         n => format!("{n} books are"),
     };
     format!(
-        "{books} loose at the top of the {}, outside any folder, where Verso doesn’t look. Move them into a folder over USB, or with Files in Wi-Fi transfer.",
-        crate::platform::device_name()
+        "{books} loose at the top of the {dev}, outside any folder, where Verso doesn’t look. Move them into a folder over USB, or with Files in Wi-Fi transfer.",
     )
 }
 
@@ -213,15 +230,26 @@ impl FolderChoice {
             .rows
             .iter()
             .map(|r| {
-                let count = r.books.map(|n| match n {
-                    0 => "No books".to_owned(),
-                    1 => "1 book".to_owned(),
-                    n if n >= COUNT_CAP => "1,000+ books".to_owned(),
-                    n => format!("{n} books"),
+                let count = r.books.map(|n| {
+                    if crate::i18n::is_ru() {
+                        match n {
+                            0 => "Нет книг".to_owned(),
+                            n if n >= COUNT_CAP => "1000+ книг".to_owned(),
+                            n => format!("{n} {}", crate::i18n::ru_plural(n, "книга", "книги", "книг")),
+                        }
+                    } else {
+                        match n {
+                            0 => "No books".to_owned(),
+                            1 => "1 book".to_owned(),
+                            n if n >= COUNT_CAP => "1,000+ books".to_owned(),
+                            n => format!("{n} books"),
+                        }
+                    }
                 });
+                let home_lbl = crate::i18n::tr("KOReader’s home folder");
                 let sub = match (r.koreader_home, count) {
-                    (true, Some(count)) => format!("KOReader’s home folder · {count}"),
-                    (true, None) => "KOReader’s home folder".to_owned(),
+                    (true, Some(count)) => format!("{home_lbl} · {count}"),
+                    (true, None) => home_lbl.to_owned(),
                     (false, count) => count.unwrap_or_default(),
                 };
                 let mut row = Row::new(display_folder(&r.path)).sub(sub).toggle(self.ticked(&r.path));
@@ -257,9 +285,14 @@ impl FolderChoice {
     fn status_text(&self) -> Option<String> {
         let root_chosen = self.root.as_ref().is_some_and(|root| self.ticked(root));
         if Store::library_folders_overridden() {
-            Some("Library folders are set by VERSO_BOOKS.".into())
+            Some(crate::i18n::tr("Library folders are set by VERSO_BOOKS.").into())
         } else if self.discovery.is_some() {
-            Some(format!("Looking for books on this {}…", crate::platform::device_name()))
+            let dev = crate::platform::device_name();
+            Some(if crate::i18n::is_ru() {
+                format!("Поиск книг на этом {dev}…")
+            } else {
+                format!("Looking for books on this {dev}…")
+            })
         } else if self.loose > 0 && !root_chosen {
             Some(loose_text(self.loose))
         } else if self.no_books() {
@@ -287,7 +320,7 @@ impl FolderChoice {
         }
         if let Err(e) = self.store.save_library_folders(self.folders.clone()) {
             log::error!("saving library folders: {e:#}");
-            cx.toast("Couldn't save library folders", None);
+            cx.toast(crate::i18n::tr("Couldn't save library folders"), None);
             self.folders = chosen_folders(&self.store);
         }
     }
@@ -315,7 +348,7 @@ impl FolderChoice {
         } else if self.ticked(&path) {
             let left: Vec<PathBuf> = self.folders.iter().filter(|f| !f.starts_with(&path)).cloned().collect();
             if left.is_empty() {
-                cx.toast("Keep at least one folder", None);
+                cx.toast(crate::i18n::tr("Keep at least one folder"), None);
                 return;
             }
             left

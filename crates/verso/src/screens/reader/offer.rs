@@ -24,7 +24,12 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind};
 
 /// When the saved position came from KOReader and isn't in the book.
+#[cfg(test)]
 pub(super) const LOST: &str = "Couldn't find your KOReader position. Opened at the start.";
+
+pub(super) fn lost() -> &'static str {
+    crate::i18n::tr("Couldn't find your KOReader position. Opened at the start.")
+}
 
 /// Where an offered position comes from.
 #[derive(Clone, Debug, PartialEq)]
@@ -73,7 +78,7 @@ impl Source {
 
 /// The name a server record's device goes by on the card and the pill.
 pub(super) fn device_name(remote: &Remote) -> &str {
-    if remote.device.is_empty() { "Another device" } else { &remote.device }
+    if remote.device.is_empty() { crate::i18n::tr("Another device") } else { &remote.device }
 }
 
 /// The page `percent` (0–1) falls on, with its progress (0–10000).
@@ -308,12 +313,17 @@ impl Card {
         t: &Theme,
         area: Rect,
     ) -> Self {
-        let title = format!("{}: p. {label} · {percent}%", crate::gfx::isolate_bidi(source.device()));
-        let side = if page > here.1 { "ahead of this page" } else { "behind this page" };
+        let p_lbl = crate::i18n::tr("p.");
+        let title = format!("{}: {p_lbl} {label} · {percent}%", crate::gfx::isolate_bidi(source.device()));
+        let side =
+            if page > here.1 { crate::i18n::tr("ahead of this page") } else { crate::i18n::tr("behind this page") };
         let age = now.zip(LocalDateTime::at(source.at())).map(|(now, at)| at.ago(now));
         let detail = match age {
             Some(age) => format!("{age} · {side}"),
-            None => format!("{}{}", side[..1].to_uppercase(), &side[1..]),
+            None => {
+                let mut c = side.chars();
+                c.next().map(|ch| ch.to_uppercase().chain(c).collect()).unwrap_or_default()
+            }
         };
         let w = (area.w - 2 * t.margin).min(t.mm(110.0));
         let pad = t.mm(4.0);
@@ -322,9 +332,9 @@ impl Card {
         let rect = Rect::new(area.center().x - w / 2, area.bottom() - h, w, h);
         let button_w = ((w - 2 * pad - t.mm(3.0)) / 2).min(t.mm(36.0));
         let y = rect.bottom() - pad - t.button_h;
-        let mut go = Button::new("Go there", ButtonKind::Primary);
+        let mut go = Button::new(crate::i18n::tr("Go there"), ButtonKind::Primary);
         go.place(Rect::new(rect.right() - pad - button_w, y, button_w, t.button_h), t);
-        let mut stay = Button::new("Stay here", ButtonKind::Secondary);
+        let mut stay = Button::new(crate::i18n::tr("Stay here"), ButtonKind::Secondary);
         stay.place(Rect::new(go.rect().x - t.mm(3.0) - button_w, y, button_w, t.button_h), t);
         let jump = if by_progress { None } else { source.position().cloned() };
         Self { source, page, jump, here, title, detail, stay, go, rect, touch: false }

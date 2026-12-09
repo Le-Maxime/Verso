@@ -14,8 +14,16 @@ pub enum PageViewEvent {
     Changed,
 }
 
-const ROWS: [&str; 3] = ["View", "Crop margins", "Contrast"];
-const VIEWS: [(&str, View); 3] = [("Page", View::Page), ("Width", View::Width), ("Columns", View::Columns)];
+fn rows() -> [&'static str; 3] {
+    [crate::i18n::tr("View"), crate::i18n::tr("Crop margins"), crate::i18n::tr("Contrast")]
+}
+fn views() -> [(&'static str, View); 3] {
+    [
+        (crate::i18n::tr("Page"), View::Page),
+        (crate::i18n::tr("Width"), View::Width),
+        (crate::i18n::tr("Columns"), View::Columns),
+    ]
+}
 const ROW_MM: f32 = 11.5;
 
 pub struct PageViewSheet {
@@ -31,15 +39,16 @@ impl PageViewSheet {
     pub const HEIGHT_MM: f32 = 13.0 + 3.0 * ROW_MM + 6.0;
 
     pub fn new(t: &Theme, screen: Rect, pdf: &PdfView) -> Self {
-        let sheet = Sheet::open("Page view", t.mm(Self::HEIGHT_MM), screen, t);
+        let sheet = Sheet::open(crate::i18n::tr("Page view"), t.mm(Self::HEIGHT_MM), screen, t);
         let top = sheet.content(t).y;
         let row_h = t.mm(ROW_MM);
         let rows = std::array::from_fn(|i| Rect::new(t.margin, top + i as i32 * row_h, screen.w - 2 * t.margin, row_h));
         // As in the text sheet: controls after the labels, at most 72 mm wide.
         let x = (t.margin + t.mm(32.0)).max(screen.w - t.margin - t.mm(72.0));
         let control = |r: Rect| Rect::new(x, r.y + (r.h - t.button_h) / 2, screen.w - t.margin - x, t.button_h);
-        let selected = VIEWS.iter().position(|&(_, v)| v == pdf.view).unwrap_or(0);
-        let mut view = Segmented::texts(&VIEWS.map(|(label, _)| label), selected);
+        let views = views();
+        let selected = views.iter().position(|&(_, v)| v == pdf.view).unwrap_or(0);
+        let mut view = Segmented::texts(&views.map(|(label, _)| label), selected);
         view.place(control(rows[0]));
         let mut crop = Toggle::new(pdf.crop);
         crop.place(screen.w - t.margin, rows[1].center().y, t);
@@ -84,7 +93,7 @@ impl PageViewSheet {
         }
         let before = pdf.clone();
         if let Some(i) = self.view.on_gesture(g) {
-            pdf.view = VIEWS[i].1;
+            pdf.view = views()[i].1;
         }
         if self.crop.on_gesture(g).is_some() {
             pdf.crop = self.crop.on;
@@ -96,7 +105,7 @@ impl PageViewSheet {
     }
     pub fn draw(&mut self, cx: &mut DrawCx) {
         self.sheet.draw(cx);
-        for (r, label) in self.rows.iter().zip(ROWS) {
+        for (r, label) in self.rows.iter().zip(rows()) {
             cx.line(label, cx.theme.body, *r, HAlign::Left);
         }
         self.view.draw(cx);

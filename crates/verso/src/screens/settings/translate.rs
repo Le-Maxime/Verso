@@ -3,6 +3,7 @@
 //! Wi-Fi transfer, or removed.
 use crate::geom::Rect;
 use crate::gfx::TextRenderer;
+use crate::i18n::{self, tr};
 use crate::online::translate::{DeepLTier, deepl_tier, parse_deepl_key};
 use crate::platform::{TextInput, Waker};
 use crate::screens::transfer::TransferScreen;
@@ -23,13 +24,29 @@ pub(super) fn translate_summary(settings: &Settings) -> String {
         TranslateProvider::Google => "Google".into(),
         TranslateProvider::DeepL => match settings.deepl_api_key.as_deref() {
             Some(key) => format!("DeepL ({})", deepl_tier(key).label()),
-            None => "DeepL (no key)".into(),
+            None => tr("DeepL (no key)").into(),
         },
     }
 }
 
 /// The provider's note.
 fn message(deepl: bool, key: Option<DeepLTier>) -> String {
+    if i18n::is_ru() {
+        return match (deepl, key) {
+            (false, None) => "Google Переводчик работает сразу без настройки.".into(),
+            (false, Some(tier)) => {
+                format!("Активен Google Переводчик. Сохранённый ключ DeepL {} сохранён на случай переключения обратно.", tier.label())
+            }
+            (true, Some(tier)) => format!(
+                "Используется сохранённый API-ключ DeepL {}. Языки, не поддерживаемые DeepL, переводятся через Google.",
+                tier.label()
+            ),
+            (true, None) => {
+                "API-ключ DeepL не сохранён — используется Google Переводчик. Вставьте ключ в Передача по Wi-Fi → Перевод."
+                    .into()
+            }
+        };
+    }
     match (deepl, key) {
         (false, None) => "Google Translate works out of the box with no setup.".into(),
         (false, Some(tier)) => {
@@ -59,9 +76,14 @@ pub(super) struct TranslatePage {
 
 impl TranslatePage {
     pub(super) fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
-        let panel =
-            InputPanel::new(t, screen, &store.settings().keyboard_layouts, "Enter DeepL API key", "DeepL API key");
-        Self { store, waker, key_row: TextField::new("Type key"), panel }
+        let panel = InputPanel::new(
+            t,
+            screen,
+            &store.settings().keyboard_layouts,
+            tr("Enter DeepL API key"),
+            tr("DeepL API key"),
+        );
+        Self { store, waker, key_row: TextField::new(tr("Type key")), panel }
     }
 
     /// Saves a typed key and switches to DeepL; a key that isn't one stays
@@ -73,11 +95,11 @@ impl TranslatePage {
                     s.deepl_api_key = Some(key);
                     s.translate_provider = TranslateProvider::DeepL;
                 }) {
-                    cx.toast("DeepL API key saved", None);
+                    cx.toast(tr("DeepL API key saved"), None);
                     self.panel.close();
                 }
             }
-            Ok(None) => cx.toast("Enter an API key", None),
+            Ok(None) => cx.toast(tr("Enter an API key"), None),
             Err(msg) => cx.toast(msg, None),
         }
     }
@@ -101,27 +123,29 @@ impl Page for TranslatePage {
         let deepl = s.translate_provider == TranslateProvider::DeepL;
         let key = s.deepl_api_key.as_deref().map(deepl_tier);
         let selected = TranslateProvider::ALL.iter().position(|&p| p == s.translate_provider);
-        let provider = Row::choice("provider", "Provider", vec!["Google", "DeepL"], selected)
-            .search("Translation provider")
-            .keywords(&["deepl", "google"])
+        let provider = Row::choice("provider", tr("Provider"), vec!["Google", "DeepL"], selected)
+            .search(tr("Translation provider"))
+            .keywords(&["deepl", "google", "переводчик"])
             .note(message(deepl, key))
             .variants([message(!deepl, key)]);
         let mut rows = Vec::new();
         match (deepl, key.is_some()) {
-            (true, false) => rows.push(Row::custom("deepl_key", "DeepL API key").keywords(&["token"])),
+            (true, false) => rows.push(Row::custom("deepl_key", tr("DeepL API key")).keywords(&["token", "ключ"])),
             (true, true) => {
-                rows.push(Row::button("remove_key", "Remove key", ButtonKind::Secondary).search("Remove DeepL key"));
+                rows.push(
+                    Row::button("remove_key", tr("Remove key"), ButtonKind::Secondary).search(tr("Remove DeepL key")),
+                );
             }
-            (false, true) => rows.push(Row::button("remove_key", "Remove DeepL key", ButtonKind::Secondary)),
+            (false, true) => rows.push(Row::button("remove_key", tr("Remove DeepL key"), ButtonKind::Secondary)),
             (false, false) => {}
         }
         if deepl {
             let kind = if key.is_some() { ButtonKind::Secondary } else { ButtonKind::Primary };
-            rows.push(Row::button("transfer", "Wi-Fi transfer", kind).keywords(&["paste", "key"]));
+            rows.push(Row::button("transfer", tr("Wi-Fi transfer"), kind).keywords(&["paste", "key", "вставить"]));
         }
         let mut sections = vec![Section::new(vec![provider])];
         if !rows.is_empty() {
-            sections.push(Section::labelled("DeepL API key", rows));
+            sections.push(Section::labelled(tr("DeepL API key"), rows));
         }
         sections
     }
@@ -135,7 +159,7 @@ impl Page for TranslatePage {
             }
             ("remove_key", RowEvent::Tap) => {
                 if super::save(&self.store, cx, "DeepL API key", |s| s.deepl_api_key = None) {
-                    cx.toast("DeepL API key removed", None);
+                    cx.toast(tr("DeepL API key removed"), None);
                 }
             }
             ("transfer", RowEvent::Tap) => {

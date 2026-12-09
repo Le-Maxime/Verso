@@ -12,7 +12,7 @@ impl Books {
         } else if self.in_groups() {
             self.group_subtitle()
         } else if self.scanning {
-            "Scanning…".into()
+            crate::i18n::tr("Scanning…").into()
         } else {
             smart_counts(self.folders.len(), self.collections.book_count(self.navigation.folder.as_deref()))
         }
@@ -95,9 +95,9 @@ impl Screen for Books {
     fn name(&self) -> &'static str {
         match &self.reader {
             Some(reader) => reader.name(),
-            None if self.search.is_some() => "Search",
-            None if self.is_home() => "Home",
-            None => "Library",
+            None if self.search.is_some() => crate::i18n::tr("Search"),
+            None if self.is_home() => crate::i18n::tr("Home"),
+            None => crate::i18n::tr("Library"),
         }
     }
     fn fills_canvas(&self) -> bool {
@@ -137,9 +137,9 @@ impl Screen for Books {
             selection.draw(cx);
         } else {
             if self.is_home() {
-                cx.line("Home", top_title_style(t, self.screen), self.title_rect, HAlign::Left);
+                cx.line(crate::i18n::tr("Home"), top_title_style(t, self.screen), self.title_rect, HAlign::Left);
             } else if self.search.is_some() {
-                cx.line("Search", top_title_style(t, self.screen), self.title_rect, HAlign::Left);
+                cx.line(crate::i18n::tr("Search"), top_title_style(t, self.screen), self.title_rect, HAlign::Left);
             } else {
                 self.home_action.draw(cx);
             }
@@ -184,7 +184,11 @@ impl Screen for Books {
             let title = if self.in_groups() {
                 browse::fit_breadcrumb(cx.text, &self.breadcrumb(), folder_title_style(t, self.screen), title_w)
             } else {
-                self.navigation.folder.as_deref().map(collections::name).unwrap_or_else(|| "Library".into())
+                self.navigation
+                    .folder
+                    .as_deref()
+                    .map(collections::name)
+                    .unwrap_or_else(|| crate::i18n::tr("Library").into())
             };
             cx.line(
                 &title,
@@ -218,7 +222,11 @@ impl Screen for Books {
             self.draw_continue(cx);
         }
         if self.is_home() && !self.books.is_empty() {
-            let heading = if self.home.recents(1).is_empty() { "Start reading" } else { "Recent books" };
+            let heading = if self.home.recents(1).is_empty() {
+                crate::i18n::tr("Start reading")
+            } else {
+                crate::i18n::tr("Recent books")
+            };
             cx.line(heading, t.heading, self.header, HAlign::Left);
         }
         let row_status = if self.list() { rows::status_width(cx) } else { 0 };
@@ -328,7 +336,7 @@ impl Screen for Books {
                 && (self.in_groups() || (self.is_top_level() && !self.missing_shown()))
             {
                 let area = Rect::new(t.margin, self.grid.rect().y, self.screen.w - 2 * t.margin, self.grid.rect().h);
-                self.scanning_dots.draw_notice(cx, "Finding books", area);
+                self.scanning_dots.draw_notice(cx, crate::i18n::tr("Finding books"), area);
                 if !self.in_groups() && !self.roots.is_empty() {
                     let roots = self.roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" • ");
                     let sub_y = area.y + area.h / 2 + (t.heading.line_height() / 2.0).ceil() as i32 + t.mm(2.0);
@@ -345,21 +353,23 @@ impl Screen for Books {
             } else {
                 let message = if let Some(search) = &self.search {
                     if search.folded.is_empty() {
-                        "No books in this scope.".into()
+                        crate::i18n::tr("No books in this scope.").into()
                     } else {
-                        "No matching books. Try another title, author or filename.".into()
+                        crate::i18n::tr("No matching books. Try another title, author or filename.").into()
                     }
                 } else if self.in_groups() {
                     self.groups_empty_message()
                 } else if !self.is_top_level() {
-                    "This folder is empty".into()
+                    crate::i18n::tr("This folder is empty").into()
                 } else if self.missing_shown() {
                     missing_message(&self.missing_roots)
                 } else {
-                    format!(
-                        "No books found in {}.\nAdd books, then tap Refresh.",
-                        self.roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" • ")
-                    )
+                    let paths = self.roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" • ");
+                    if crate::i18n::is_ru() {
+                        format!("Книг в {paths} не найдено.\nДобавьте книги и нажмите «Обновить».")
+                    } else {
+                        format!("No books found in {paths}.\nAdd books, then tap Refresh.")
+                    }
                 };
                 cx.paragraph(
                     &message,
@@ -599,7 +609,7 @@ impl Screen for Books {
             log::warn!("closing a removed book: {e:#}");
         }
         self.returned(cx);
-        cx.toast("Book was removed", None);
+        cx.toast(crate::i18n::tr("Book was removed"), None);
     }
     fn on_background(&mut self, cx: &mut EventCx) {
         if let Some(e) = self.navigation_writer.errors().last() {
@@ -699,7 +709,7 @@ impl Screen for Books {
             if was_scanning && !self.scanning && self.manual_rescan.is_some() {
                 self.manual_rescan = None;
                 if status.errors.is_empty() {
-                    cx.toast("Library updated", None);
+                    cx.toast(crate::i18n::tr("Library updated"), None);
                 }
             }
             if status.missing != self.missing_roots {

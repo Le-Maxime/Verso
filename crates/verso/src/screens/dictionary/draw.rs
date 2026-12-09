@@ -60,11 +60,24 @@ impl Lookup {
         let mut parts = Vec::new();
         match self.matches.iter().position(|m| Some(&m.dictionary) == self.selected.as_ref()) {
             Some(i) => parts.push(format!("{} / {n}", i + 1)),
-            None if n > 0 || self.complete => parts.push(format!("{n} found")),
+            None if n > 0 || self.complete => {
+                if crate::i18n::is_ru() {
+                    parts.push(format!("найдено: {n}"));
+                } else {
+                    parts.push(format!("{n} found"));
+                }
+            }
             None => {}
         }
         if !self.complete {
-            parts.push(if self.preparing.is_some() { "Preparing…" } else { "Searching…" }.to_owned());
+            parts.push(
+                if self.preparing.is_some() {
+                    crate::i18n::tr("Preparing…")
+                } else {
+                    crate::i18n::tr("Searching…")
+                }
+                .to_owned(),
+            );
         }
         parts.join(" · ")
     }
@@ -94,16 +107,16 @@ impl Lookup {
         let r = self.heading;
         if self.keyboard.visible {
             let title = match self.tabs.current() {
-                Tab::Dictionary => "Look up word",
-                Tab::Wikipedia => "Search Wikipedia",
-                Tab::Translate => "Translate text",
+                Tab::Dictionary => crate::i18n::tr("Look up word"),
+                Tab::Wikipedia => crate::i18n::tr("Search Wikipedia"),
+                Tab::Translate => crate::i18n::tr("Translate text"),
             };
             cx.line(title, t.heading, r, HAlign::Left);
         } else {
             // As much as may show.
             let start = |query: &str| one_line(&query.chars().take(QUERY_LIMIT).collect::<String>());
             let words = start(self.shown_query());
-            let label = if words.is_empty() { "Look up a word" } else { words.as_str() };
+            let label = if words.is_empty() { crate::i18n::tr("Look up a word") } else { words.as_str() };
             let style = t.dictionary_headword;
             let gap = t.mm(1.5);
             // Beside the query: ✎ at the book's word, "← previous" deeper, or
@@ -111,7 +124,14 @@ impl Lookup {
             let crumb = match self.history.last() {
                 Some(v) => Some(format!("← {}", start(&v.query))),
                 // Characters, as Translate counts: not every script has spaces.
-                None => too_long(&self.query).then(|| format!("{} characters", self.query.trim().chars().count())),
+                None => too_long(&self.query).then(|| {
+                    let count = self.query.trim().chars().count();
+                    if crate::i18n::is_ru() {
+                        format!("{count} {}", crate::i18n::ru_plural(count, "символ", "символа", "символов"))
+                    } else {
+                        format!("{count} characters")
+                    }
+                }),
             };
             let crumb_style = t.small;
             let after = match &crumb {
@@ -179,7 +199,7 @@ impl Lookup {
         let (t, row) = (cx.theme, self.translate_row);
         let languages = self.tabs.languages();
         let Some(target) = languages.target else {
-            return cx.line("Translate into which language?", t.button, row, HAlign::Left);
+            return cx.line(crate::i18n::tr("Translate into which language?"), t.button, row, HAlign::Left);
         };
         let (from, into) = (self.source.rect(), self.target.rect());
         let mut source = self.tabs.translate().source_label(languages);

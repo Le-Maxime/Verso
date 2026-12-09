@@ -16,6 +16,7 @@ use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId};
 use crate::geom::Rect;
 use crate::gfx::{HAlign, TextRenderer};
+use crate::i18n::tr;
 use crate::platform::sysinfo::{self, CpuSample, Snapshot, Storage};
 use crate::screens::{Action, EventCx};
 use crate::ui::theme::{INK2, Theme};
@@ -46,14 +47,15 @@ const WAITING: &str = "…";
 /// Between the two processor readings a percentage needs. Long enough to
 /// be a real measurement, short enough that the page is not blank for long.
 const SAMPLE_GAP: Duration = Duration::from_millis(500);
-/// The note under Auto-refresh while it is Off.
-const NOTE_OFF: &str = "Readings are taken when the page opens.";
-/// And while it is 3s: the readings then include the cost of taking them.
-const NOTE_3S: &str = "Re-reads every 3 seconds. The readings include the cost of doing so.";
-/// The auto-refresh choices. Off is the default on every open and is never
-/// persisted: a ticking page costs battery, and on i.MX each changed value
-/// is a `WFM_GC16` partial.
-const INTERVALS: [&str; 2] = ["Off", "3s"];
+fn note_off() -> &'static str {
+    tr("Readings are taken when the page opens.")
+}
+fn note_3s() -> &'static str {
+    tr("Re-reads every 3 seconds. The readings include the cost of doing so.")
+}
+fn intervals() -> [&'static str; 2] {
+    [tr("Off"), tr("3s")]
+}
 const INTERVAL: Duration = Duration::from_secs(3);
 
 pub(super) struct AboutPage {
@@ -205,10 +207,10 @@ impl AboutPage {
             format!("{current} ({})", short_commit())
         };
         vec![
-            ("Model", self.env.store.model_name().unwrap_or_else(|| NONE.into())),
-            ("Firmware", self.snap.firmware.clone().unwrap_or_else(|| NONE.into())),
+            (tr("Model"), self.env.store.model_name().unwrap_or_else(|| NONE.into())),
+            (tr("Firmware"), self.snap.firmware.clone().unwrap_or_else(|| NONE.into())),
             ("Verso", version),
-            ("Uptime", self.snap.uptime_secs.map_or(NONE.into(), sysinfo::format_uptime)),
+            (tr("Uptime"), self.snap.uptime_secs.map_or(NONE.into(), sysinfo::format_uptime)),
         ]
     }
 
@@ -236,12 +238,12 @@ impl AboutPage {
         let load =
             self.snap.load.map_or(NONE.into(), |[one, five, fifteen]| format!("{one:.2}  {five:.2}  {fifteen:.2}"));
         vec![
-            ("RAM free / total", memory),
-            ("Verso RAM used", rss),
-            ("Storage free / total", storage),
-            ("System CPU", system_cpu),
-            ("Verso CPU", verso_cpu),
-            ("Load", load),
+            (tr("RAM free / total"), memory),
+            (tr("Verso RAM used"), rss),
+            (tr("Storage free / total"), storage),
+            (tr("System CPU"), system_cpu),
+            (tr("Verso CPU"), verso_cpu),
+            (tr("Load"), load),
         ]
     }
 
@@ -307,21 +309,34 @@ impl Page for AboutPage {
 
     fn sections(&self) -> Vec<Section> {
         vec![
-            Section::new(vec![Row::custom("device", "Device").keywords(&["model", "firmware", "version", "uptime"])]),
-            Section::new(vec![
-                Row::custom("resources", "Resources").keywords(&["memory", "ram", "storage", "cpu", "load"]),
-            ]),
+            Section::new(vec![Row::custom("device", tr("Device")).keywords(&[
+                "model",
+                "firmware",
+                "version",
+                "uptime",
+                "модель",
+                "прошивка",
+            ])]),
+            Section::new(vec![Row::custom("resources", tr("Resources")).keywords(&[
+                "memory",
+                "ram",
+                "storage",
+                "cpu",
+                "load",
+                "память",
+                "нагрузка",
+            ])]),
             Section::new(vec![
                 // The Off note is deliberately not None: `place_row` only
                 // reserves room for a note when there is one, so without it
                 // switching to 3s would shift the Refresh button down.
-                Row::choice("interval", "Auto-refresh", INTERVALS.to_vec(), Some(usize::from(self.repeating)))
-                    .keywords(&["live", "interval", "tick"])
-                    .note(if self.repeating { NOTE_3S } else { NOTE_OFF })
-                    .variants([NOTE_OFF, NOTE_3S]),
-                Row::button("refresh", "Refresh", ButtonKind::Secondary)
-                    .search("Refresh system info")
-                    .keywords(&["update", "reread"]),
+                Row::choice("interval", tr("Auto-refresh"), intervals().to_vec(), Some(usize::from(self.repeating)))
+                    .keywords(&["live", "interval", "tick", "интервал"])
+                    .note(if self.repeating { note_3s() } else { note_off() })
+                    .variants([note_off(), note_3s()]),
+                Row::button("refresh", tr("Refresh"), ButtonKind::Secondary)
+                    .search(tr("Refresh system info"))
+                    .keywords(&["update", "reread", "обновить"]),
             ]),
         ]
     }
@@ -333,7 +348,7 @@ impl Page for AboutPage {
     fn draw_custom(&mut self, id: RowId, rect: Rect, cx: &mut DrawCx) {
         let t = cx.theme;
         let (label_h, line_h) = (t.mm(LABEL_MM), t.mm(LINE_MM));
-        let heading = if id == "device" { "Device" } else { "Resources" };
+        let heading = if id == "device" { tr("Device") } else { tr("Resources") };
         cx.section_label(heading, Rect::new(rect.x, rect.y, rect.w, label_h));
         let value_style = t.body.gray(INK2);
         let gap = self.group_gap(id, t);
@@ -532,7 +547,7 @@ mod tests {
     /// Picks Auto-refresh's option `i` (0 = Off, 1 = 3s) the way a reader
     /// does: a tap on that segment, through the real row event.
     fn pick_interval(page: &mut SettingsPage<AboutPage>, t: &Theme, screen: Rect, i: usize) {
-        let segment = page.control("interval").columns(INTERVALS.len(), 0)[i];
+        let segment = page.control("interval").columns(intervals().len(), 0)[i];
         tap(page, t, screen, segment);
         draw(page, t, screen);
     }
@@ -733,12 +748,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (t, screen, mut page) = page_on_screen(&dir);
         let off = interval_note(&page);
-        assert_eq!(off.as_deref(), Some(NOTE_OFF));
+        assert_eq!(off.as_deref(), Some(note_off()));
 
         pick_interval(&mut page, &t, screen, 1);
         let on = interval_note(&page);
         assert_ne!(on, off, "a note that never changes never warns");
-        assert_eq!(on.as_deref(), Some(NOTE_3S));
+        assert_eq!(on.as_deref(), Some(note_3s()));
     }
 
     /// Sleep and overlays stop the repeat too; waking schedules it again

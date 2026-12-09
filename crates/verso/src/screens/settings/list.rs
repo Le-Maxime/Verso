@@ -45,7 +45,7 @@ struct Inputs {
 
 impl SettingsList {
     pub(super) fn new(t: &Theme, screen: Rect, env: Env) -> Self {
-        let mut top = TopBar::new("Settings", true);
+        let mut top = TopBar::new(crate::i18n::tr("Settings"), true);
         top.place(screen, t);
         // At the right end, as the back arrow is at the left; the battery
         // beside it.

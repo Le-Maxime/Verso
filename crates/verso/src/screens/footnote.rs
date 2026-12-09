@@ -26,7 +26,11 @@ pub struct Footnote {
 /// "Note 12" for a numbered marker, "Note" for a symbol or linked phrase.
 fn title(label: &str) -> String {
     let numbered = !label.is_empty() && label.chars().count() <= 6 && label.chars().all(char::is_alphanumeric);
-    if numbered { format!("Note {label}") } else { "Note".into() }
+    if numbered {
+        if crate::i18n::is_ru() { format!("Примечание {label}") } else { format!("Note {label}") }
+    } else {
+        crate::i18n::tr("Note").into()
+    }
 }
 
 impl Footnote {
@@ -42,9 +46,10 @@ impl Footnote {
         } else {
             Sheet::open(title, screen.h * 3 / 5, screen, t)
         };
-        let go = Button::new("Go to note", ButtonKind::Secondary);
+        let go = Button::new(crate::i18n::tr("Go to note"), ButtonKind::Secondary);
         let mut view =
-            StyledSheet::new(sheet, screen, &note.html, "This note has no text.", "note", t).with_button(go, t);
+            StyledSheet::new(sheet, screen, &note.html, crate::i18n::tr("This note has no text."), "note", t)
+                .with_button(go, t);
         if side {
             view = view.at_side();
         }

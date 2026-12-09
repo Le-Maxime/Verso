@@ -92,8 +92,11 @@ impl Translate {
     pub fn source_label(&self, languages: &Languages) -> String {
         match (languages.source, self.detected()) {
             (Some(source), _) => language_name(source).into(),
-            (None, Some(detected)) => format!("Auto ({})", language_name(detected)),
-            (None, None) => "Auto".into(),
+            (None, Some(detected)) => {
+                let auto = crate::i18n::tr("Auto");
+                format!("{auto} ({})", language_name(detected))
+            }
+            (None, None) => crate::i18n::tr("Auto").into(),
         }
     }
 
@@ -101,12 +104,20 @@ impl Translate {
     pub fn content(&self, languages: &Languages, t: &Theme) -> Vec<StyledBlock> {
         let line = |s: &str| vec![plain(s.into(), t.body, true)];
         if let Some(language) = self.already_in(languages) {
-            let title = format!("This is already {}", language_name(language));
-            return message(&title, "It’s in the language you translate into. Choose another one for it.", t);
+            let title = if crate::i18n::is_ru() {
+                format!("Это уже язык: {}", language_name(language))
+            } else {
+                format!("This is already {}", language_name(language))
+            };
+            return message(
+                &title,
+                crate::i18n::tr("It’s in the language you translate into. Choose another one for it."),
+                t,
+            );
         }
         match &self.0 {
-            Slot::Unasked => line("Edit the words above to translate them."),
-            Slot::Waiting(_) => line("Translating…"),
+            Slot::Unasked => line(crate::i18n::tr("Edit the words above to translate them.")),
+            Slot::Waiting(_) => line(crate::i18n::tr("Translating…")),
             Slot::Done(Ok(translation)) => {
                 let mut blocks = Vec::new();
                 for text in translation.text.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -144,14 +155,29 @@ fn attribution(translation: &Translation, l: &Languages) -> String {
         }
         _ => None,
     };
+    let ru = crate::i18n::is_ru();
     match why {
         None => service.into(),
-        Some(Fallback::NoKey) => format!("{service} · No DeepL key saved"),
+        Some(Fallback::NoKey) => {
+            if ru {
+                format!("{service} · Нет ключа DeepL")
+            } else {
+                format!("{service} · No DeepL key saved")
+            }
+        }
         Some(Fallback::Into(language)) => {
-            format!("{service} · DeepL doesn’t translate into {}", language_name(language))
+            if ru {
+                format!("{service} · DeepL не переводит на {}", language_name(language))
+            } else {
+                format!("{service} · DeepL doesn’t translate into {}", language_name(language))
+            }
         }
         Some(Fallback::From(language)) => {
-            format!("{service} · DeepL doesn’t translate from {}", language_name(language))
+            if ru {
+                format!("{service} · DeepL не переводит с {}", language_name(language))
+            } else {
+                format!("{service} · DeepL doesn’t translate from {}", language_name(language))
+            }
         }
     }
 }
@@ -159,23 +185,34 @@ fn attribution(translation: &Translation, l: &Languages) -> String {
 /// The services to translate with, in `Provider::ALL`'s order. Only shown
 /// with a DeepL key: DeepL's row says beforehand when Google answers instead.
 pub fn provider_rows(l: &Languages) -> Vec<Row> {
-    let chosen = |p: Provider| if l.provider == p { "Chosen" } else { "" };
+    let ru = crate::i18n::is_ru();
+    let chosen = |p: Provider| if l.provider == p { crate::i18n::tr("Chosen") } else { "" };
     Provider::ALL
         .iter()
         .map(|&provider| match provider {
-            Provider::Google => Row::new("Google Translate").sub("No setup needed").value(chosen(provider)),
+            Provider::Google => Row::new(crate::i18n::tr("Google Translate"))
+                .sub(crate::i18n::tr("No setup needed"))
+                .value(chosen(provider)),
             Provider::DeepL => {
                 let key = l.deepl_api_key.as_deref();
                 let name = format!("DeepL {}", key.map_or("", |k| deepl_tier(k).label()));
                 let why = l.target.and_then(|target| deepl_fallback(key, l.source, target));
                 let sub = match why {
                     Some(Fallback::Into(language)) => {
-                        format!("Doesn’t translate into {}, so Google answers", language_name(language))
+                        if ru {
+                            format!("Не переводит на {}, отвечает Google", language_name(language))
+                        } else {
+                            format!("Doesn’t translate into {}, so Google answers", language_name(language))
+                        }
                     }
                     Some(Fallback::From(language)) => {
-                        format!("Doesn’t translate from {}, so Google answers", language_name(language))
+                        if ru {
+                            format!("Не переводит с {}, отвечает Google", language_name(language))
+                        } else {
+                            format!("Doesn’t translate from {}, so Google answers", language_name(language))
+                        }
                     }
-                    Some(Fallback::NoKey) | None => "With your API key".into(),
+                    Some(Fallback::NoKey) | None => crate::i18n::tr("With your API key").into(),
                 };
                 Row::new(name.trim_end()).sub(sub).value(chosen(provider))
             }

@@ -59,16 +59,27 @@ impl Browse {
         [Browse::Folders, Browse::Books, Browse::Authors, Browse::Series, Browse::Genres, Browse::Status];
     pub fn label(self) -> &'static str {
         match self {
-            Browse::Folders => "Folders",
-            Browse::Books => "All books",
-            Browse::Authors => "Authors",
-            Browse::Series => "Series",
-            Browse::Genres => "Genres",
-            Browse::Status => "Status",
+            Browse::Folders => crate::i18n::tr("Folders"),
+            Browse::Books => crate::i18n::tr("All books"),
+            Browse::Authors => crate::i18n::tr("Authors"),
+            Browse::Series => crate::i18n::tr("Series"),
+            Browse::Genres => crate::i18n::tr("Genres"),
+            Browse::Status => crate::i18n::tr("Status"),
         }
     }
     /// `count` groups (books in All books) of this view: `3 authors`, `1 series`.
     pub fn counted(self, count: usize) -> String {
+        if crate::i18n::is_ru() {
+            let word = match self {
+                Browse::Folders => crate::i18n::ru_plural(count, "папка", "папки", "папок"),
+                Browse::Books => crate::i18n::ru_plural(count, "книга", "книги", "книг"),
+                Browse::Authors => crate::i18n::ru_plural(count, "автор", "автора", "авторов"),
+                Browse::Series => crate::i18n::ru_plural(count, "серия", "серии", "серий"),
+                Browse::Genres => crate::i18n::ru_plural(count, "жанр", "жанра", "жанров"),
+                Browse::Status => crate::i18n::ru_plural(count, "группа", "группы", "групп"),
+            };
+            return format!("{count} {word}");
+        }
         let (one, many) = match self {
             Browse::Folders => ("folder", "folders"),
             Browse::Books => ("book", "books"),
@@ -147,10 +158,10 @@ impl ReadingStatus {
     }
     fn name(self) -> &'static str {
         match self {
-            ReadingStatus::Reading => "Reading",
-            ReadingStatus::Unread => "Unread",
-            ReadingStatus::Finished => "Finished",
-            ReadingStatus::DidNotFinish => "Did not finish",
+            ReadingStatus::Reading => crate::i18n::tr("Reading"),
+            ReadingStatus::Unread => crate::i18n::tr("Unread"),
+            ReadingStatus::Finished => crate::i18n::tr("Finished"),
+            ReadingStatus::DidNotFinish => crate::i18n::tr("Did not finish"),
         }
     }
 }

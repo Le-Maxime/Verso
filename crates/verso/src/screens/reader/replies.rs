@@ -161,7 +161,7 @@ impl Reader {
                 }
                 // Not lost progress: a KOReader position that doesn't fit.
                 if lost && generation == self.bars.opened && self.offer.saved_from_koreader() {
-                    cx.toast(offer::LOST, None);
+                    cx.toast(offer::lost(), None);
                 }
                 self.offer_locate(cx);
                 self.annotations.resolve(generation, &self.worker);
