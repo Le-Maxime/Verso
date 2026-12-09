@@ -198,6 +198,12 @@ impl Books {
                 Ok(received) => received,
                 Err(response) => return response,
             };
+        // Live data can be edited (another browser's Files tab) while the
+        // body streams in; adding the book would save over that edit. The
+        // file stays, and the scan after Restart finds it.
+        if let Some(locked) = self.locked() {
+            return locked;
+        }
         let book = match library_book(&target, metadata, fingerprint) {
             Ok(book) => book,
             Err(response) => return response,
