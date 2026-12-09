@@ -184,7 +184,7 @@ impl Reader {
                 }
                 cx.redraw();
             }
-            Reply::TextMap { generation, map } if generation == self.bars.opened => {
+            Reply::TextMap { generation, map } if generation >= self.bars.opened => {
                 self.bars.text = Some(map);
                 self.bars.ticks = None;
                 // Time left and ticks can now show; the first page is often up already.
@@ -231,14 +231,13 @@ impl Reader {
             {
                 self.cache.insert(page.clone(), (self.target, self.target_part));
                 if self.is_target(&page) && !self.pending_turn {
-                    self.annotations.paint_pending = false;
                     self.display(page, cx);
                 }
             }
             // Painted under a resolution since replaced: asked for again if
             // wanted now, and never left in `requested`.
             Reply::Page(page) if page.generation == self.cache.generation => {
-                self.cache.failed(page.number);
+                self.cache.dropped(page.number, page.part);
                 if page.number == self.target && !self.pending_turn && self.cache.request(page.number, page.part) {
                     self.worker.send(Command::Page {
                         generation: page.generation,
@@ -264,11 +263,13 @@ impl Reader {
                     self.prefetch();
                 }
             }
-            Reply::PageFailed { generation, number, message } if generation == self.cache.generation => {
-                self.cache.failed(number);
+            Reply::PageFailed { generation, number, part, message } if generation == self.cache.generation => {
+                self.cache.dropped(number, part);
                 log::error!("page {}: {message}", number + 1);
                 // A speculative failure must not abandon another pending turn.
-                if number == self.target {
+                if number == self.target
+                    && self.cache.resolve(number, part) == self.cache.resolve(number, self.target_part)
+                {
                     self.target_shown();
                     self.turn_pending = false;
                     self.pending_turn = false;
@@ -316,6 +317,11 @@ impl Reader {
         }
     }
     pub(super) fn display(&mut self, page: Arc<Page>, cx: &mut EventCx) {
+        // A page of the current revision is up, whether it came from a
+        // repaint or the cache: nothing is left to repaint.
+        if page.number == self.target {
+            self.annotations.paint_pending = false;
+        }
         let layout_changed = self.layout.running();
         // The full layout after closing the Text sheet: usually the same
         // pixels as the preview on screen, which then stays without a flash.

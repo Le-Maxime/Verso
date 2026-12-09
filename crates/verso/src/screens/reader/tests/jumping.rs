@@ -327,9 +327,9 @@ fn failed_page_requests_retry_without_releasing_other_inflight_pages() {
     assert!(r.cache.request(6, 0));
     test_cx(&Theme::for_dpi(150), |cx| {
         r.go(6, cx);
-        r.receive(Reply::PageFailed { generation: 0, number: 6, message: "stale".into() }, cx);
+        r.receive(Reply::PageFailed { generation: 0, number: 6, part: 0, message: "stale".into() }, cx);
         assert!(!r.cache.request(6, 0), "a stale failure must not release this generation's request");
-        r.receive(Reply::PageFailed { generation: 1, number: 6, message: "transient".into() }, cx);
+        r.receive(Reply::PageFailed { generation: 1, number: 6, part: 0, message: "transient".into() }, cx);
         assert_eq!(r.target, 5);
         assert!(r.error.is_none() && cx.toast.is_some(), "over a shown page, a failure is only toasted");
         assert!(!r.cache.request(4, 0), "another in-flight page stays requested");
@@ -337,7 +337,7 @@ fn failed_page_requests_retry_without_releasing_other_inflight_pages() {
         r.go(6, cx);
         assert!(matches!(commands.try_recv(), Ok(Command::Page { generation: 1, number: 6, .. })));
         // A failed speculative page must not discard this retry's target.
-        r.receive(Reply::PageFailed { generation: 1, number: 4, message: "prefetch".into() }, cx);
+        r.receive(Reply::PageFailed { generation: 1, number: 4, part: 0, message: "prefetch".into() }, cx);
         assert_eq!(r.target, 6);
         assert!(r.cache.request(4, 0));
         r.receive(Reply::Page(test_page(1, 6)), cx);
@@ -556,4 +556,54 @@ fn contents_opened_while_book_is_opening_populates_when_contents_arrive() {
         matches!(commands.try_recv(), Ok(Command::Position { position: Position(pos), .. }) if pos == "ch1"),
         "tapping the populated row jumps to the chapter"
     );
+}
+
+#[test]
+fn a_failed_pdf_part_does_not_cancel_a_turn_to_another_part() {
+    let (mut r, _commands) = test_reader("failed-part");
+    r.pages = 20;
+    r.layout = LayoutState::Idle { trying: false };
+    r.target = 5;
+    r.shown = Some(test_page(1, 5));
+    assert!(r.cache.request(5, 1) && r.cache.request(5, 2));
+    r.target_part = 2;
+    test_cx(&Theme::for_dpi(150), |cx| {
+        r.receive(Reply::PageFailed { generation: 1, number: 5, part: 1, message: "prefetch".into() }, cx);
+        assert_eq!((r.target, r.target_part), (5, 2), "the turn to part 2 stays");
+        assert!(cx.toast.is_none());
+        assert!(!r.cache.request(5, 2), "part 2 is still in flight");
+        assert!(r.cache.request(5, 1), "part 1 can be asked for again");
+        r.receive(Reply::PageFailed { generation: 1, number: 5, part: 2, message: "turn".into() }, cx);
+        assert!(cx.toast.is_some());
+    });
+    remove_store("failed-part");
+}
+
+#[test]
+fn a_text_map_sent_under_a_later_layout_generation_is_kept() {
+    let (mut r, _commands) = test_reader("late-text-map");
+    let map = Arc::new(crate::reader::TextMap::default());
+    test_cx(&Theme::for_dpi(150), |cx| {
+        // A relayout overtook the contents: the map comes under its generation.
+        r.receive(Reply::TextMap { generation: r.bars.opened + 1, map: map.clone() }, cx);
+        assert!(r.bars.text.is_some());
+        r.bars.text = None;
+        // From an earlier book it is not.
+        r.bars.opened = 5;
+        r.receive(Reply::TextMap { generation: 4, map }, cx);
+        assert!(r.bars.text.is_none());
+    });
+    remove_store("late-text-map");
+}
+
+#[test]
+fn showing_a_cached_page_ends_a_pending_repaint() {
+    let (mut r, _commands) = test_reader("paint-pending");
+    r.pages = 20;
+    r.layout = LayoutState::Idle { trying: false };
+    r.target = 6;
+    r.annotations.paint_pending = true;
+    test_cx(&Theme::for_dpi(150), |cx| r.display(test_page(1, 6), cx));
+    assert!(!r.annotations.paint_pending);
+    remove_store("paint-pending");
 }

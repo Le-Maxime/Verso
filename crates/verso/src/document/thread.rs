@@ -284,6 +284,8 @@ pub enum Reply {
     PageFailed {
         generation: u64,
         number: usize,
+        /// As asked for (`LAST_PART` stays one), so only that request is released.
+        part: usize,
         message: String,
     },
     /// A prefetch dropped for a turn or a `Position` queued behind it: not
@@ -858,7 +860,9 @@ impl EngineLoop {
                         dark,
                     ) {
                         Ok(page) => self.out.send(Reply::Page(page)),
-                        Err(e) => self.out.send(Reply::PageFailed { generation: g, number, message: format!("{e:#}") }),
+                        Err(e) => {
+                            self.out.send(Reply::PageFailed { generation: g, number, part, message: format!("{e:#}") })
+                        }
                     }
                 }
             }
@@ -1159,7 +1163,9 @@ impl EngineLoop {
     }
 }
 /// Text offsets don't depend on the layout: sent once per open, after the
-/// first page is on its way and the contents are known.
+/// first page is on its way and the contents are known. A relayout that
+/// overtakes the contents sends it under the layout's generation, so the
+/// reader accepts any generation from the open on.
 fn send_text_map(d: &mut Book, out: &Replies, generation: u64, contents: &[TocEntry]) {
     let started = Instant::now();
     let chapters: Vec<_> = contents.iter().map(|e| e.position.clone()).collect();
