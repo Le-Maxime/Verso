@@ -457,6 +457,8 @@ impl Store {
     pub fn settings_saves(&self) -> u64 {
         self.settings_saves.load(std::sync::atomic::Ordering::Acquire)
     }
+    /// Lenient on purpose: a failed read opens Library at the top, and the
+    /// next browse saves over it, as any move would.
     pub fn navigation(&self) -> Navigation {
         read(&self.root.join("library-navigation.json")).unwrap_or_default()
     }
@@ -466,7 +468,9 @@ impl Store {
         log::debug!("navigation write: {:?}, ok={}", started.elapsed(), result.is_ok());
         result
     }
-    /// The reading speed carried over from previous books.
+    /// The reading speed carried over from previous books. Lenient on
+    /// purpose: it's an estimate, and a failed read only restarts it from
+    /// this session's samples.
     pub fn reading_speed(&self) -> Option<crate::reader::speed::ReadingSpeed> {
         read(&self.root.join("reading-speed.json"))
     }
