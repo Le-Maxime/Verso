@@ -105,6 +105,27 @@ pub struct BookState {
     /// position save; a malformed list or item reads as nothing.
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_sections")]
     pub hidden_sections: Vec<HiddenSection>,
+    /// Temporary mid-page reading mark (margin dot), cleared on page turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reading_mark: Option<ReadingMark>,
+}
+/// Which side margin holds a temporary reading mark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarginSide {
+    Left,
+    Right,
+}
+/// Temporary mid-page reading mark (a dot in the left or right margin),
+/// persisted with the book so it survives sleep/reopen and auto-cleared on
+/// page turn.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadingMark {
+    pub side: MarginSide,
+    /// Vertical position inside the page's text band, in basis points (`0..=10_000`).
+    pub y_bp: u16,
+    /// Start position of the page where the mark was placed (`Page::position`).
+    pub page_position: Position,
 }
 /// A Contents entry left out of progress: its position and level, since a
 /// part and its first chapter can share a position.
@@ -1197,10 +1218,10 @@ mod tests {
     #[test]
     fn koreader_seen_and_pdf_view_round_trip_and_are_left_out_when_unset() -> Result<()> {
         let plain = serde_json::to_string(&BookState::default())?;
-        assert!(!plain.contains("koreader") && !plain.contains("pdf"), "{plain}");
+        assert!(!plain.contains("koreader") && !plain.contains("pdf") && !plain.contains("reading_mark"), "{plain}");
         // Files written before PDFs load without a view.
         let old: BookState = serde_json::from_str(r#"{"position":"/body/p[1]","page":3}"#)?;
-        assert_eq!((old.page, old.pdf), (3, None));
+        assert_eq!((old.page, old.pdf, old.reading_mark), (3, None, None));
         let view = crate::document::pdf::PdfView { contrast: 2, ..Default::default() };
         let state = BookState { pdf: Some(view.clone()), ..Default::default() };
         let restored: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;
@@ -1209,6 +1230,10 @@ mod tests {
         let state = BookState { koreader_seen: Some(seen.clone()), ..Default::default() };
         let restored: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;
         assert_eq!(restored.koreader_seen, Some(seen));
+        let mark = ReadingMark { side: MarginSide::Left, y_bp: 4250, page_position: Position("/body/p[5]".into()) };
+        let state = BookState { reading_mark: Some(mark.clone()), ..Default::default() };
+        let restored: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;
+        assert_eq!(restored.reading_mark, Some(mark));
         Ok(())
     }
     #[test]

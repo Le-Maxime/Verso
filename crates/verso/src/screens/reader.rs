@@ -2,10 +2,10 @@
 //!
 //! Children: `replies` (engine replies and requests), `paging` (turns, jumps,
 //! links), `gesture` (touches), `screen` (`impl Screen`, `draw`), `marks`
-//! (highlights, notes, bookmarks), `menu_sync` (menu and text sheets), `lookup`,
-//! `search`, `offer` (the card offering KOReader's or the server's newer
-//! position), `server_sync` (progress sync's triggers) and
-//! `lifecycle`; `rg -n '^//!'` lists the rest.
+//! (highlights, notes, bookmarks), `reading_mark` (temporary margin dot),
+//! `menu_sync` (menu and text sheets), `lookup`, `search`, `offer` (the card
+//! offering KOReader's or the server's newer position), `server_sync`
+//! (progress sync's triggers) and `lifecycle`; `rg -n '^//!'` lists the rest.
 mod annotations;
 mod bars;
 mod book_language;
@@ -20,6 +20,7 @@ mod marks;
 mod menu_sync;
 mod offer;
 mod paging;
+mod reading_mark;
 mod replies;
 mod screen;
 mod search;
@@ -178,6 +179,8 @@ pub struct Reader {
     next_image: u64,
     /// The current touch held an image: its moves and lift are spent.
     image_touch: bool,
+    /// Temporary mid-page reading mark (margin dot), auto-cleared on page turn.
+    reading_mark: reading_mark::ReadingMarkState,
     /// The bookmark mark changed over the bare page: the next draw updates
     /// just its corner, with the fast black-and-white waveform.
     /// A newer position for this book from KOReader or the server, offered
@@ -496,6 +499,7 @@ impl Reader {
             image_pending: None,
             next_image: 0,
             image_touch: false,
+            reading_mark: reading_mark::ReadingMarkState::default(),
             offer: offer::Check::default(),
             sync: server_sync::State::default(),
             finished: false,

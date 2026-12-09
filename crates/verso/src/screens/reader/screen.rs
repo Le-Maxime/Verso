@@ -195,6 +195,11 @@ impl Screen for Reader {
         if self.page_bookmarked() {
             cx.icons.draw(cx.canvas, Icon::BookmarkRibbon, mark, INK);
         }
+        if let Some(page) = &self.shown
+            && page.dark == self.dark
+        {
+            self.reading_mark.draw(cx, self.screen, &geometry, &page.position);
+        }
         if let Some(bar) = &mut self.extension {
             bar.draw(cx, self.target, self.pages, self.selection.busy() || self.layout.running());
         }

@@ -47,6 +47,9 @@ impl Reader {
             self.image_touch = !g.ends_touch();
             return Action::None;
         }
+        if self.reading_mark_touch(&g, cx) {
+            return Action::None;
+        }
         // The KOReader card's buttons answer it. A touch elsewhere counts as
         // Stay here, and does what it would have done anyway.
         if self.card_visible()
@@ -170,6 +173,15 @@ impl Reader {
             if self.highlight.take().is_some() {
                 cx.redraw();
             }
+            return Action::None;
+        }
+        // Long-pressing the left or right margin places/moves/clears the
+        // temporary mid-page reading dot without starting text selection.
+        if let Gesture::LongPress(p) = g
+            && matches!(self.overlay, Overlay::None)
+            && self.selection.selected.is_none()
+            && self.margin_long_press(p, cx)
+        {
             return Action::None;
         }
         // A selection handle beside the dictionary card or the passage bar:

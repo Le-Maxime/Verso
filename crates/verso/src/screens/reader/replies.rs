@@ -431,6 +431,9 @@ impl Reader {
         if !self.selection.extending {
             self.selection.clear();
         }
+        if self.shown.is_some() && !layout_changed {
+            self.clear_reading_mark();
+        }
         self.highlight = None;
         if !self.trying_text() {
             self.anchor = page.position.clone();

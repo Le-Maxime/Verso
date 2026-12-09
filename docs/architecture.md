@@ -373,7 +373,7 @@ embeds every `dist/release-notes/*.txt`, so What’s new works offline.
    `Reader::after_present()` after `platform.present` returns; speculative or
    prefetched pages never enter the FIFO.
 2. **Single FIFO:** `Presented`, `Status` (finished/unfinished/rereading/resumed),
-   `Language`, `Seen` (KOReader), `Seed`, `HideNotes` and `HiddenSections` all serialize through `verso-position`
+   `Language`, `Seen` (KOReader), `Seed`, `HideNotes`, `HiddenSections` and `ReadingMark` all serialize through `verso-position`
    so background metadata never clobbers a newer reading position. `Stats`
    uses the same FIFO but is best effort: sent with `Flush`, or on a turn or
    pause 10 minutes after the last, and a failure never blocks close. Consecutive
