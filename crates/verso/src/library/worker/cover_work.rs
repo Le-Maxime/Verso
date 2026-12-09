@@ -142,6 +142,10 @@ impl Background {
                 self.changed();
                 unsaved += 1;
             }
+            // Repairs can take the last pending books.
+            if pending.is_empty() {
+                break;
+            }
             let next = match self.next_cover(&pending, &id_indices, &home) {
                 Next::Interrupted => return true,
                 Next::Repairs => continue,

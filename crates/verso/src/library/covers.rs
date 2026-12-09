@@ -284,7 +284,7 @@ pub fn fill_size(iw: u32, ih: u32, w: u32, h: u32) -> (u32, u32) {
 /// The centred source size inside `iw × ih` that covers a `w × h` box's aspect
 /// ratio, so filling an extreme strip crops before scaling instead of
 /// allocating a huge intermediate buffer.
-fn fill_crop(iw: u32, ih: u32, w: u32, h: u32) -> (u32, u32) {
+pub(super) fn fill_crop(iw: u32, ih: u32, w: u32, h: u32) -> (u32, u32) {
     let (iw, ih) = (iw.max(1) as u64, ih.max(1) as u64);
     let (w, h) = (w.max(1) as u64, h.max(1) as u64);
     if iw * h > w * ih {

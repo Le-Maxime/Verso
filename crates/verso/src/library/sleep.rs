@@ -326,7 +326,18 @@ pub fn prepare(path: &Path, target: Target) -> Result<Picture> {
         orientation,
         Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH
     );
+    // Fill crops to the screen's shape first, in the picture as stored: a
+    // long strip scaled whole would be a huge intermediate picture.
+    let image = match target.fit {
+        SleepFit::Fill => {
+            let (bw, bh) = if turned { (target.height, target.width) } else { (target.width, target.height) };
+            let (cw, ch) = covers::fill_crop(w, h, bw, bh);
+            if (cw, ch) != (w, h) { image.crop_imm((w - cw) / 2, (h - ch) / 2, cw, ch) } else { image }
+        }
+        SleepFit::Fit => image,
+    };
     // Sizes as shown, after the turn.
+    let (w, h) = (image.width(), image.height());
     let (sw, sh) = if turned { (h, w) } else { (w, h) };
     let (tw, th) = match target.fit {
         SleepFit::Fill => covers::fill_size(sw, sh, target.width, target.height),
@@ -614,6 +625,12 @@ mod tests {
             assert_eq!((gray(&fit, 0, 0), alpha[(0, 0)][0], alpha[(W - 1, H - 1)][0]), (0, 0, 0));
             assert_eq!((gray(&fit, 2, H / 2), alpha[(2, H / 2)][0]), (255, 255));
         }
+        // A strip is cropped before scaling: scaled whole to cover a real
+        // screen, this one would be 11,862,016 pixels wide.
+        let strip = dir.path().join("strip.png");
+        GrayImage::from_pixel(MAX_SIDE, 1, image::Luma([0])).save(&strip).unwrap();
+        let target = Target { width: 1072, height: 1448, fit: SleepFit::Fill, color: ColorMode::Gray8 };
+        assert_eq!(prepare(&strip, target).unwrap().image.dimensions(), (1072, 1448));
     }
 
     #[test]

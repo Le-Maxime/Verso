@@ -175,6 +175,11 @@ impl Background {
                 self.warm(request);
             }
         }
+        // Finished-state batches are the user's own taps: one queued as a quit
+        // ended the idle wait is still written. Deletes can be slow and are dropped.
+        while let Some(request) = self.channel.take_mark_finished_request() {
+            self.mark_finished(request);
+        }
         // Persist queued index edits even when shutdown interrupted the current pass.
         let changes = std::mem::take(&mut self.channel.lock().changes);
         self.change_paths(&changes);
