@@ -37,6 +37,9 @@ SYSINFO = {'VERSO_SIM_SYSINFO': 'mem_total=254828;mem_available=68920;mem_estima
                                 'uptime=147657;firmware=5.12.2.2 (379151 038);'
                                 'storage_free=1932735283;storage_total=3435973836;'
                                 'cpu_system=8;cpu_verso=3;load=0.24 1.04 0.92'}
+# Every tile the simulator shows, the most there can be: 4 + 4 + 4 upright,
+# 6 + 6 in landscape.
+TWELVE = {'drawer_tiles': [*OLD_TILES[:-1], 'sleep', 'exit', 'report', 'system_info', 'settings']}
 # A trimmed set: 3 + 2 in portrait, a shorter drawer.
 FIVE = {'drawer_tiles': ['wifi', 'dark_mode', 'ssh', 'exit', 'settings']}
 
@@ -104,6 +107,9 @@ def main():
         'portrait-home-bluetooth': ({}, [*P['swipe'], *tap(P, 'bluetooth')]),
         'portrait-home-ssh': (OLD, [*P['swipe'], *tap(P, 'ssh')]),
         'portrait-home-five': (FIVE, P['swipe']),
+        'portrait-home-twelve': (TWELVE, P['swipe']),
+        'landscape-home-twelve': ({**TWELVE, **land}, L['swipe']),
+        'small-home-twelve': (TWELVE, ['--swipe', '300,10,300,500'], SMALL),
         'portrait-library': ({}, [*P['library'], *P['swipe']]),
         'portrait-reader': ({}, in_drawer),
         'portrait-reader-ssh': (OLD, [*in_drawer, *tap(P, 'ssh', True)]),

@@ -324,9 +324,10 @@ pub const LEGACY_DRAWER_TILES: [Tile; 8] = [
     Tile::Transfer,
     Tile::Settings,
 ];
-/// Two rows at most. Bluetooth doesn't count on devices without it, where
-/// it isn't shown, so a saved list can hold one more with Bluetooth in it.
-pub const MAX_DRAWER_TILES: usize = 8;
+/// Three rows upright, two in landscape (`top_drawer::layout`). The tiles
+/// only some devices show don't count (`fix_drawer_tiles`), so a saved list
+/// can hold more.
+pub const MAX_DRAWER_TILES: usize = 12;
 fn legacy_drawer_tiles() -> Vec<Tile> {
     LEGACY_DRAWER_TILES.to_vec()
 }
@@ -666,40 +667,10 @@ mod tests {
         // Not a list: as if missing, and the rest of the file still reads.
         let s: Settings = serde_json::from_str(r#"{"drawer_tiles":"wifi","page_flash":3}"#)?;
         assert_eq!((s.drawer_tiles.as_slice(), s.page_flash), (LEGACY_DRAWER_TILES.as_slice(), 3));
-        // Cut to 8 with Settings; Bluetooth doesn't count.
-        let all = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","orientation","refresh","transfer","sleep","report","settings"]}"#;
-        assert_eq!(
-            read(all)?,
-            [
-                Tile::Exit,
-                Tile::Wifi,
-                Tile::Ssh,
-                Tile::DarkMode,
-                Tile::Orientation,
-                Tile::Refresh,
-                Tile::Transfer,
-                Tile::Settings
-            ]
-        );
-        // The tiles not always shown don't count toward the eight.
-        let device_tiles = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","bluetooth","orientation","page_animation","swap_page_buttons","sync","refresh","transfer","sleep"]}"#;
-        assert_eq!(
-            read(device_tiles)?,
-            [
-                Tile::Exit,
-                Tile::Wifi,
-                Tile::Ssh,
-                Tile::DarkMode,
-                Tile::Bluetooth,
-                Tile::Orientation,
-                Tile::PageAnimation,
-                Tile::SwapPageButtons,
-                Tile::Sync,
-                Tile::Refresh,
-                Tile::Transfer,
-                Tile::Settings
-            ]
-        );
+        // Every tile fits: the eleven every device shows are under the cap,
+        // and the four only some show don't count toward it.
+        let all = serde_json::to_string(&serde_json::json!({ "drawer_tiles": Tile::ALL }))?;
+        assert_eq!(read(&all)?, Tile::ALL);
         Ok(())
     }
     #[test]

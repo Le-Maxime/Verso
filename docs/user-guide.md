@@ -388,7 +388,8 @@ Reader Menu.
 
 - **Light** and **Warmth** sliders, from 0 to 24. Kindles without warm LEDs have
   no Warmth slider.
-- Up to 8 quick tiles, the same on every screen. A new install has:
+- Up to 12 quick tiles, the same on every screen. More than 8 take a third row
+  when the Kindle is upright. A new install has:
   - **Wi-Fi**
   - **Bluetooth**, on Kindles that have it. Pair devices in Amazon's Settings.
     When you switch Bluetooth off, the tile changes at once, but the Kindle may

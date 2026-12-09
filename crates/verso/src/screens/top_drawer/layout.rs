@@ -3,12 +3,13 @@
 
 use super::*;
 
-/// A landscape row of tiles narrower than this wraps into two balanced rows.
+/// A row of tiles narrower than this wraps into one more balanced row.
 pub(super) const MIN_ROW_TILE_MM: f32 = 17.0;
 
 impl DrawerLayout {
     /// `sliders`: 0 (no frontlight reading), 1 (light) or 2 (light and
-    /// warmth). `tiles`: 1 to 8 (balanced, 4 + 3 say, when wrapped).
+    /// warmth). `tiles`: 1 to `MAX_DRAWER_TILES` (balanced, 4 + 3 say, when
+    /// wrapped).
     /// `book`: in-book header instead of the Home/Library status strip.
     pub fn new(t: &Theme, screen: Rect, sliders: usize, tiles: usize, book: bool, ssh_note: bool) -> Self {
         let wide = screen.w > screen.h;
@@ -57,11 +58,11 @@ impl DrawerLayout {
         y += t.mm(if wide { 1.7 } else { 2.0 });
         let tiles_top = y;
         let tile_h = t.mm(13.4);
-        let per_row = tile_columns(t, content_w, tiles);
+        let row_count = tile_rows(t, content_w, tiles);
         let mut rects = Vec::with_capacity(tiles);
-        let mut left = tiles;
-        while left > 0 {
-            let n = left.min(per_row);
+        for row in 0..row_count {
+            // Balanced, longer rows first: 10 in 3 is 4 + 3 + 3.
+            let n = tiles / row_count + usize::from(row < tiles % row_count);
             let gap = t.mm(if n >= 4 { 1.5 } else { 2.0 });
             // Equal tiles with exact gaps; rounding goes into the tiles.
             let span = content_w + gap;
@@ -70,9 +71,8 @@ impl DrawerLayout {
                 let x1 = status.x + span * (i + 1) / n as i32 - gap;
                 rects.push(Rect::new(x0, y, x1 - x0, tile_h));
             }
-            left -= n;
             y += tile_h;
-            if left > 0 {
+            if row + 1 < row_count {
                 y += t.mm(2.0);
             }
         }
@@ -139,15 +139,17 @@ impl RotationPanel {
     }
 }
 
-/// Tiles per row: one row when the tiles stay wide enough (6.8"+ landscape,
-/// and 10.2" portrait), otherwise two balanced rows (7 = 4 + 3).
-pub(super) fn tile_columns(t: &Theme, content_w: i32, tiles: usize) -> usize {
-    if tiles <= 3 {
-        return tiles.max(1);
-    }
-    let gap = t.mm(if tiles >= 4 { 1.5 } else { 2.0 });
-    let w = (content_w - gap * (tiles as i32 - 1)) / tiles as i32;
-    if w >= t.mm(MIN_ROW_TILE_MM) { tiles } else { tiles.div_ceil(2) }
+/// How many rows: the fewest whose longest row keeps its tiles at least
+/// `MIN_ROW_TILE_MM` wide. Seven is one row on 6.8"+ landscape and 10.2"
+/// portrait and 4 + 3 elsewhere; twelve is 6 + 6 in landscape and 4 + 4 + 4
+/// upright. Three tiles or fewer always share a row.
+pub(super) fn tile_rows(t: &Theme, content_w: i32, tiles: usize) -> usize {
+    let tiles = tiles.max(1);
+    let fits = |n: usize| {
+        let gap = t.mm(if n >= 4 { 1.5 } else { 2.0 });
+        n <= 3 || (content_w - gap * (n as i32 - 1)) / n as i32 >= t.mm(MIN_ROW_TILE_MM)
+    };
+    (1..=tiles).find(|&rows| fits(tiles.div_ceil(rows))).unwrap_or(tiles)
 }
 
 pub(super) fn row_parts(t: &Theme, row: Rect, wide: bool) -> RowParts {

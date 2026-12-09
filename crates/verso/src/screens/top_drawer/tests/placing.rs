@@ -148,7 +148,8 @@ fn every_tile_count_fits_and_makes_room_for_the_rotation_panel() {
             check_layout(&t, &l, screen);
             let sizes: Vec<usize> = rows(&l).iter().map(Vec::len).collect();
             assert_eq!(sizes.iter().sum::<usize>(), n, "{at}");
-            assert!(sizes.len() <= 2 && sizes[0] >= *sizes.last().unwrap(), "{at}: {sizes:?}");
+            let most = if screen.w > screen.h { 2 } else { 3 };
+            assert!(sizes.len() <= most && sizes[0] >= *sizes.last().unwrap(), "{at}: {sizes:?}");
             assert!(sizes[0] - sizes.last().unwrap() <= 1, "{at}: balanced rows {sizes:?}");
             let closed = l.clone();
             l.show_rotation(true, screen);

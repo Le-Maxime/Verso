@@ -29,7 +29,7 @@ const BOTTOM_MM: f32 = 3.0;
 /// Above More tiles and above Reset to default.
 const GAP_MM: f32 = 3.0;
 
-pub(super) const FULL: &str = "Up to 8 tiles. Turn one off first.";
+pub(super) const FULL: &str = "Up to 12 tiles. Turn one off first.";
 
 /// The line under a tile in More tiles.
 fn note(tile: Tile) -> String {
@@ -465,7 +465,7 @@ mod tests {
     /// Turning a tile off moves it to More tiles, and turning one on (its
     /// circle or its row) puts it just before Settings. Arrows move a tile
     /// one place and do nothing at the ends; Settings can't be turned off
-    /// or moved. A ninth is refused with a toast, and Reset brings back
+    /// or moved. A thirteenth is refused with a toast, and Reset brings back
     /// the new-install set. Every change is saved at once.
     #[test]
     fn tiles_turn_on_and_off_move_and_reset() {
@@ -514,11 +514,25 @@ mod tests {
             tap(&mut s, rect);
         }
         assert_eq!(s.tiles.saved, before);
-        // The ninth.
-        let r = lead(&s.more, more_row(&s, Tile::Exit), &t);
+        // The thirteenth: every other tile is on, and sync adds one more.
+        store
+            .update_settings(|st| {
+                st.drawer_tiles = fix_drawer_tiles(Tile::ALL.into_iter().filter(|&k| k != Tile::Sync));
+                st.progress_sync.on = true;
+            })
+            .unwrap();
+        let mut s = DrawerScreen::new(&t, PW, store.clone());
+        draw(&mut s, &t, PW);
+        assert_eq!(s.tiles.more(), [Tile::Sync]);
+        let page = s.pages.iter().position(|p| s.lines[p.clone()].contains(&Line::More(0))).unwrap();
+        s.pager.set(page, s.pages.len());
+        s.place(&t);
+        draw(&mut s, &t, PW);
+        let before = s.tiles.saved.clone();
+        let r = lead(&s.more, 0, &t);
         let toast = tap(&mut s, r);
         assert_eq!(toast.as_deref(), Some(FULL));
-        assert_eq!((s.tiles.saved.clone(), summary(&store)), (before, "8 tiles".into()));
+        assert_eq!((s.tiles.saved.clone(), summary(&store)), (before, "12 tiles".into()));
         // Reset, on the last page: the list no longer fits one.
         let pages = s.pages.len();
         s.pager.set(pages - 1, pages);

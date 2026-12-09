@@ -19,22 +19,19 @@ fn saved_tiles_show_in_their_order_and_ask_for_their_actions() {
     let mut canvas = Canvas::new(1272, 1696);
     let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
     d.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
-    // Eight besides Bluetooth: with a radio the last before Settings gives way.
-    d.chosen = crate::store::fix_drawer_tiles([
-        Tile::Bluetooth,
-        Tile::Wifi,
-        Tile::Ssh,
-        Tile::DarkMode,
-        Tile::Orientation,
-        Tile::Refresh,
-        Tile::Transfer,
-        Tile::Sleep,
-    ]);
-    assert_eq!(d.chosen.len(), 9);
+    // Every tile, Bluetooth and Sync found: past the cap, the last ones
+    // before Settings give way.
+    d.chosen = crate::store::fix_drawer_tiles(Tile::ALL);
+    d.sync = true;
     d.set_net(&t, NetState { bluetooth: Some(false), ..net(Some(true), false) }, Instant::now());
     let kinds = d.tile_kinds();
     assert_eq!(kinds.len(), MAX_DRAWER_TILES);
-    assert_eq!((kinds[0], kinds[6], kinds[7]), (Tile::Bluetooth, Tile::Transfer, Tile::Settings));
+    let last = MAX_DRAWER_TILES - 1;
+    assert_eq!(
+        (kinds[0], kinds[1], kinds[last - 1], kinds[last]),
+        (Tile::Wifi, Tile::Bluetooth, Tile::Report, Tile::Settings)
+    );
+    assert!(!kinds.contains(&Tile::About), "About, the last before Settings, gives way");
     assert_eq!(d.layout().tiles.len(), MAX_DRAWER_TILES);
 }
 
