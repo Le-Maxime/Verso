@@ -40,9 +40,13 @@ const PREFIXES: &[(&str, &[&str])] = &[
 /// first, then shorter ones.
 const LINKS: &[&str] = &["", "s", "n", "e", "es", "en", "er"];
 /// Index lookups per word; the analyzer isn't asked after the last. Why: a
-/// miss probes every split point, and a long word has many; the cap keeps a
-/// miss well under a millisecond.
-pub(crate) const MAX_PROBES: usize = 40;
+/// miss probes every split point, and a long word has many. Measured on a
+/// PW6 with 21 dictionaries installed, 40 probes cost up to 18 ms in one
+/// large dictionary and 119 ms for a cold whole miss (14 ms warm at 16);
+/// 16 keeps a cold miss under 90 ms while still covering every split of a
+/// word up to about 22 letters (later splits have the shortest heads and
+/// are tried last).
+pub(crate) const MAX_PROBES: usize = 16;
 
 /// The first of `languages` that writes compounds as one word.
 pub(in crate::dictionary) fn language(languages: &[String]) -> Option<&str> {
