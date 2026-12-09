@@ -197,7 +197,14 @@ pub fn scan(
         }
         let Some(found) = found.sidecar else { continue };
         let opened = times.get(&normalize(&book.path)).copied();
-        let state = store.book(&book.id);
+        let state = match store.book_checked(&book.id) {
+            Ok(state) => state,
+            // A default would replace the record with KOReader's position alone.
+            Err(e) => {
+                log::warn!("leaving {} out of the KOReader import: {e:#}", book.path.display());
+                continue;
+            }
+        };
         let decision = super::import(&state, &found, opened);
         let preview = &mut scan.preview;
         match decision.found {
@@ -291,7 +298,13 @@ pub fn import(
         .entries
         .iter()
         .filter_map(|e| {
-            let old = store.book(&e.id);
+            let old = match store.book_checked(&e.id) {
+                Ok(old) => old,
+                Err(err) => {
+                    log::warn!("leaving book {} out of the KOReader import: {err:#}", e.id);
+                    return None;
+                }
+            };
             let state = super::import(&old, &e.sidecar, e.opened).state?;
             finishes.extend(Finish::between(&e.id, &old, &state, crate::clock::utc_offset));
             Some((e.id.clone(), state))
@@ -801,6 +814,24 @@ mod tests {
     }
 
     #[test]
+    fn a_record_that_cant_be_read_is_left_out_and_kept() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (store, index) = library(dir.path(), 1);
+        sidecar(&index.books[0].path, &koreader("/k0", "reading"), 2000);
+        store.save_book("0", &verso("/v0", 1000))?;
+        let history = Path::new("/nonexistent");
+        let found = run_scan(&store, &index, history, None);
+        assert_eq!(found.preview.newer_in_koreader, 1);
+        // Broken between the scan and the import, and still broken at the next scan.
+        let record = dir.path().join("data/books/0.json");
+        std::fs::write(&record, b"{\"position\":")?;
+        assert_eq!(run_import(&store, &found, &index).written, 0);
+        assert_eq!(run_scan(&store, &index, history, None).preview.changes, 0);
+        assert_eq!(std::fs::read(&record)?, b"{\"position\":");
+        Ok(())
+    }
+
+    #[test]
     fn cancelling_the_scan_writes_nothing() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
         let (store, index) = library(dir.path(), 6);
@@ -824,29 +855,27 @@ mod tests {
         for book in &index.books {
             sidecar(&book.path, &koreader(&format!("/k{}", book.id), "reading"), 2000);
         }
-        // Book 1's record can't be replaced.
-        let blocked = dir.path().join("data/books/1.json");
+        // Book 1's record can't be written: a folder is in its temporary file's way.
+        let blocked = dir.path().join("data/books/1.json.tmp");
         std::fs::create_dir_all(blocked.join("in-the-way"))?;
         let found = run_scan(&store, &index, Path::new("/nonexistent"), None);
         assert_eq!(found.preview.changes, 3);
         let imported = run_import(&store, &found, &index);
-        assert_eq!((imported.written, imported.total), (1, 3));
+        assert_eq!((imported.written, imported.total), (0, 3));
         assert!(imported.error.is_some());
-        assert_eq!(store.book("0").position.0, "/k0");
-        assert!(store.book("2").position.0.is_empty(), "the pass stopped");
+        assert!(store.book("0").position.0.is_empty(), "the batch is all or nothing before its renames");
         assert!(
             std::fs::read_dir(dir.path().join("data/books"))?
                 .flatten()
-                .all(|e| !e.file_name().to_string_lossy().ends_with(".tmp")),
+                .all(|e| e.path() == blocked || !e.file_name().to_string_lossy().ends_with(".tmp")),
             "unrenamed .tmp files cleaned up"
         );
-        assert_eq!(store.home_summary().unwrap().resume().unwrap().book.id, "0", "Home has what was written");
 
         std::fs::remove_dir_all(&blocked)?;
         let again = run_scan(&store, &index, Path::new("/nonexistent"), None);
-        assert_eq!((again.preview.up_to_date, again.preview.not_started, again.preview.changes), (1, 2, 2));
+        assert_eq!((again.preview.not_started, again.preview.changes), (3, 3));
         let imported = run_import(&store, &again, &index);
-        assert_eq!((imported.written, imported.error.is_none()), (2, true));
+        assert_eq!((imported.written, imported.error.is_none()), (3, true));
         assert_eq!(store.book("2").position.0, "/k2");
         Ok(())
     }

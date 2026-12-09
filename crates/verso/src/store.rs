@@ -25,8 +25,8 @@ pub use crate::reader::TapZones;
 use anyhow::{Context, Result};
 #[cfg(test)]
 pub(crate) use atomic::batch_sync_count;
-pub(crate) use atomic::{atomic, atomic_batch, atomic_bytes, read, read_to_edit};
-use atomic::{atomic_batch_with_progress, frozen};
+pub(crate) use atomic::{atomic, atomic_batch, atomic_bytes, read, read_checked, read_to_edit};
+use atomic::{atomic_batch_with_progress, frozen, set_aside};
 pub use dictionary_folders::{
     MAX_DICTIONARY_FOLDERS, default_dictionary_folders, find_dictionary_folder, koreader_dictionary_folder,
     with_dictionary_folder, without_dictionary_folder,
@@ -476,6 +476,12 @@ impl Store {
     pub fn book(&self, id: &str) -> BookState {
         read(&self.book_path(id)).unwrap_or_default()
     }
+    /// A book's state for a caller that decides a write from it outside the
+    /// position writer (`read_checked`): a record that can't be read or parsed
+    /// is an error rather than a fresh book, and is left in place.
+    pub(crate) fn book_checked(&self, id: &str) -> Result<BookState> {
+        Ok(read_checked(&self.book_path(id))?.unwrap_or_default())
+    }
     /// A book's state to change and save again (see `read_to_edit`).
     pub(crate) fn book_to_edit(&self, id: &str) -> Result<BookState> {
         #[cfg(test)]
@@ -682,32 +688,54 @@ impl Store {
     pub(crate) fn book_removed_since(&self, id: &str, since: u64) -> bool {
         self.removed_books.lock_unpoisoned().get(id).is_some_and(|&at| at > since)
     }
+    /// The library index to show; anything but a readable current index is
+    /// empty. The library worker, which saves over it, uses `library_to_edit`.
     pub fn library(&self) -> LibraryIndex {
         let started = std::time::Instant::now();
         let index = read::<LibraryIndex>(&self.root.join("library.json"))
             .filter(|index| index.version == LibraryIndex::VERSION)
-            .map(|mut index| {
-                // Older desktop defaults included `crates/verso/../..`.
-                // Normalize cached paths too, so a spelling change in the
-                // scan roots cannot be mistaken for a move/replacement.
-                for folder in &mut index.empty_folders {
-                    *folder = normalize(folder);
-                }
-                for book in &mut index.books {
-                    book.path = normalize(&book.path);
-                    if book.annotation_id.is_empty() {
-                        book.annotation_id = book.id.clone();
-                    }
-                }
-                index
-            })
+            .map(normalized)
             .unwrap_or_default();
-        log::info!(
-            "startup stage: cached index books={} elapsed_us={}",
-            index.books.len(),
-            started.elapsed().as_micros()
-        );
+        log_cached_index(&index, started);
         index
+    }
+    /// The index the library worker scans from and saves over. A missing or
+    /// older file is empty, and an invalid one is set aside as
+    /// `library.json.bad` and empty. One that can't be read, or that a newer
+    /// Verso wrote, is an error: the book ids a scan assigns without it would
+    /// orphan renamed and edited books' reading state, so it must never be
+    /// replaced by that scan.
+    pub(crate) fn library_to_edit(&self) -> Result<LibraryIndex> {
+        #[derive(Deserialize)]
+        struct Version {
+            version: u32,
+        }
+        let started = std::time::Instant::now();
+        let path = self.root.join("library.json");
+        let newer =
+            |version: u32| anyhow::anyhow!("{} is from a newer Verso (index version {version})", path.display());
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(LibraryIndex::default()),
+            Err(e) => return Err(anyhow::Error::from(e).context(format!("reading {}", path.display()))),
+        };
+        let index = match serde_json::from_slice::<LibraryIndex>(&bytes) {
+            Ok(index) if index.version > LibraryIndex::VERSION => return Err(newer(index.version)),
+            Ok(index) if index.version == LibraryIndex::VERSION => normalized(index),
+            Ok(_) => LibraryIndex::default(),
+            Err(e) => {
+                // A newer index may not parse as this one.
+                if let Ok(Version { version }) = serde_json::from_slice(&bytes)
+                    && version > LibraryIndex::VERSION
+                {
+                    return Err(newer(version));
+                }
+                set_aside(&path, &e)?;
+                LibraryIndex::default()
+            }
+        };
+        log_cached_index(&index, started);
+        Ok(index)
     }
     pub fn save_library(&self, index: &LibraryIndex) -> Result<()> {
         let started = std::time::Instant::now();
@@ -946,6 +974,24 @@ pub(crate) struct BookWrite {
 fn beside(root: &Path) -> (PathBuf, PathBuf) {
     let up = root.parent().unwrap_or(root);
     (up.join("sleep"), up.join("cache").join("sleep"))
+}
+/// A read index with its paths normalized. Older desktop defaults included
+/// `crates/verso/../..`; normalizing cached paths too means a spelling change
+/// in the scan roots can't be mistaken for a move or replacement.
+fn normalized(mut index: LibraryIndex) -> LibraryIndex {
+    for folder in &mut index.empty_folders {
+        *folder = normalize(folder);
+    }
+    for book in &mut index.books {
+        book.path = normalize(&book.path);
+        if book.annotation_id.is_empty() {
+            book.annotation_id = book.id.clone();
+        }
+    }
+    index
+}
+fn log_cached_index(index: &LibraryIndex, started: std::time::Instant) {
+    log::info!("startup stage: cached index books={} elapsed_us={}", index.books.len(), started.elapsed().as_micros());
 }
 pub fn book_id(path: &Path) -> Result<String> {
     book_id_with_size(path, std::fs::metadata(path)?.len())

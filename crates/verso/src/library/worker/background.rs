@@ -229,8 +229,15 @@ impl Background {
     /// One scan, cover and identity pass. Returns false on shutdown.
     fn pass(&mut self, retry: bool) -> bool {
         let mut errors = Vec::new();
+        if self.index_unread.is_some() {
+            self.read_index();
+        }
+        if let Some(e) = &self.index_unread {
+            push_error(&mut errors, format!("Couldn't read the library index, so changes aren't saved: {e}"));
+        }
         self.set_status(true, true, &errors);
         let mut checkpoint_index = None;
+        let unread = self.index_unread.is_some();
         let result = {
             let (channel, store, roots, text_files) = (&self.channel, &self.store, &self.roots, &self.text_files);
             let (built, grouped) = (&mut self.collections, &mut self.groups);
@@ -244,7 +251,7 @@ impl Background {
                 retry,
                 &|| channel.yield_point(),
                 |checkpoint| {
-                    if let Err(e) = store.save_library(checkpoint) {
+                    if !unread && let Err(e) = store.save_library(checkpoint) {
                         push_error(&mut errors, format!("Couldn't save library: {e}"));
                     }
                     let collections = hierarchy(built, checkpoint, roots);
@@ -345,7 +352,7 @@ impl Background {
         self.last_errors = errors;
         log::info!("startup stage: background complete elapsed_us={}", self.startup.elapsed().as_micros());
         let channel = &self.channel;
-        if let Err(e) = crate::stats::store::sync_books(&self.store, &self.index, &|| channel.stopped()) {
+        if !unread && let Err(e) = crate::stats::store::sync_books(&self.store, &self.index, &|| channel.stopped()) {
             log::warn!("naming books in the statistics: {e:#}");
         }
         true
@@ -495,6 +502,21 @@ impl Background {
         self.channel.notify_applied();
     }
     /// Records a displayed content change.
+    /// Reads `library.json` again after it couldn't be. Once it reads, the
+    /// rebuild shown meanwhile is dropped and the pass scans from the file.
+    fn read_index(&mut self) {
+        match self.store.library_to_edit() {
+            Ok(index) => {
+                log::info!("library index read after an earlier failure");
+                self.index = index;
+                self.index_unread = None;
+                self.unsaved = false;
+                self.unpublished = true;
+                self.rebuild_home();
+            }
+            Err(e) => self.index_unread = Some(format!("{e:#}")),
+        }
+    }
     pub(super) fn changed(&mut self) {
         self.unsaved = true;
         self.unpublished = true;
@@ -522,7 +544,7 @@ impl Background {
         }
     }
     pub(super) fn save(&mut self, errors: &mut Vec<String>, what: &str) {
-        if !self.unsaved {
+        if !self.unsaved || self.index_unread.is_some() {
             return;
         }
         match self.store.save_library(&self.index) {

@@ -18,7 +18,7 @@
 use super::{BookStats, Day, SESSION_MERGE_GAP, Sitting, Title, Totals, Zone};
 use crate::lock::MutexExt;
 use crate::store::BookState;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -255,7 +255,17 @@ pub fn sync_books(
             if cancelled() {
                 return Ok(());
             }
-            let state = store.book(&id);
+            let state = match store.book_checked(&id) {
+                Ok(state) => state,
+                // Seeded once only: a passing failure waits for a later pass
+                // rather than leave the book's finish out for good.
+                Err(e) if e.downcast_ref::<std::io::Error>().is_some() => return Err(e.context("seeding statistics")),
+                // Unparseable for good: there is no finish to seed.
+                Err(e) => {
+                    log::warn!("seeding statistics without book {id}: {e:#}");
+                    continue;
+                }
+            };
             if state.finished {
                 finished.push((id, Day::finished_at(state.status_at, crate::clock::utc_offset)));
             }
@@ -268,7 +278,9 @@ pub fn sync_books(
                 // better. An unfinished one may only name the book (read
                 // before this pass), so the state decides, read again here
                 // under the lock in case the book was unfinished since.
-                if books.books.get(&id).is_some_and(|r| r.finished || !store.book(&id).finished) {
+                if let Some(r) = books.books.get(&id)
+                    && (r.finished || !store.book_checked(&id).context("seeding statistics")?.finished)
+                {
                     continue;
                 }
                 let record = books.books.entry(id).or_default();
@@ -674,6 +686,14 @@ mod tests {
         // Shutdown during the pass: nothing yet.
         sync_books(&store, &index, &|| true).unwrap();
         assert!(!read_books(root).seeded);
+        // A record that can't be read waits for a later pass; one that never
+        // parses is left out.
+        let unreadable = root.join("books/6.json");
+        std::fs::create_dir(&unreadable).unwrap();
+        std::fs::write(root.join("books/7.json"), b"{").unwrap();
+        assert!(sync_books(&store, &index, &|| false).is_err());
+        assert!(!read_books(root).seeded);
+        std::fs::remove_dir(&unreadable).unwrap();
         sync_books(&store, &index, &|| false).unwrap();
         let books = read_books(root);
         let summary: Vec<_> = books

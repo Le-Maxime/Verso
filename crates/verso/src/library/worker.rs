@@ -58,6 +58,11 @@ struct Background {
     /// The sizes tile thumbnails are kept at, most recently drawn first.
     tile_sizes: Vec<(u32, u32)>,
     index: LibraryIndex,
+    /// Why `library.json` couldn't be read (a passing I/O failure, or a newer
+    /// Verso's index). `index` is then a rebuild whose book ids were never
+    /// matched against the file, so it's shown but never saved, and each pass
+    /// reads the file again first.
+    index_unread: Option<String>,
     /// Content changes not yet delivered to the UI / written to `library.json`.
     unpublished: bool,
     unsaved: bool,
@@ -172,7 +177,13 @@ impl Worker {
             .spawn(move || {
                 let _exit = exit;
                 let startup = Instant::now();
-                let index = store.library();
+                let (index, index_unread) = match store.library_to_edit() {
+                    Ok(index) => (index, None),
+                    Err(e) => {
+                        log::warn!("not saving the library index until it reads: {e:#}");
+                        (LibraryIndex::default(), Some(format!("{e:#}")))
+                    }
+                };
                 Background {
                     channel,
                     store,
@@ -181,6 +192,7 @@ impl Worker {
                     stretch_covers,
                     tile_sizes: Vec::new(),
                     index,
+                    index_unread,
                     unpublished: false,
                     unsaved: false,
                     home_stale: false,
