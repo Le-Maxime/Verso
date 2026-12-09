@@ -189,18 +189,18 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
         r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
         let mark = r.mark_rect(&theme);
         let inked = canvas.gray_data()[(mark.center().y * 600 + mark.center().x) as usize] == INK;
-        (inked, hints.iter().any(|h| h.rect == mark && h.mode == RefreshMode::Fast))
+        assert!(hints.iter().all(|h| h.mode != RefreshMode::Fast), "a tapped mark gets a grayscale refresh");
+        inked
     };
-    assert_eq!(draw(&mut r), (false, false));
+    assert!(!draw(&mut r));
     // The corner tap asks for the page's opening words, then shows the mark,
-    // updating just the corner, fast. The page stays the cached one.
+    // The page stays the cached one.
     test_cx(&theme, |cx| tap(&mut r, corner, cx));
     let request = opening(&commands).expect("asks for the opening words");
     assert_eq!((request.page, r.target), (3, 3), "a corner tap never turns the page");
     test_cx(&theme, |cx| r.receive(reply(request), cx));
     assert!(r.annotations.bookmarked(3));
-    assert_eq!(draw(&mut r), (true, true));
-    assert_eq!(draw(&mut r), (true, false), "the fast update happens once");
+    assert!(draw(&mut r));
     assert!(!commands.try_iter().any(|c| matches!(c, Command::Page { .. } | Command::Resolve { .. })));
     r.annotations.pending = false;
     // The menu's ribbon shows the state and removes it; the menu stays.
@@ -211,7 +211,6 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
         tap(&mut r, ribbon, cx);
     });
     assert!(matches!(r.overlay, Overlay::Menu(_)) && !r.annotations.bookmarked(3));
-    assert!(!r.mark_fast, "under the menu the page is drawn again when it closes");
     // Tapping again while the removal saves says it isn't ready yet.
     let mut toast = None;
     let Overlay::Menu(menu) = &r.overlay else { unreachable!() };

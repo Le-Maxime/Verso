@@ -607,3 +607,37 @@ fn showing_a_cached_page_ends_a_pending_repaint() {
     assert!(!r.annotations.paint_pending);
     remove_store("paint-pending");
 }
+
+#[test]
+fn a_link_reply_leaves_a_hold_that_started_meanwhile_its_touch() {
+    use crate::document::{Link, Note};
+    use crate::geom::Point;
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("late-link");
+    r.pages = 20;
+    r.layout = LayoutState::Idle { trying: false };
+    let mut page = (*test_page(1, 3)).clone();
+    page.links = vec![(4, Rect::new(200, 300, 10, 12))];
+    r.shown = Some(Arc::new(page));
+    r.target = 3;
+    let marker = Point::new(205, 306);
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(marker), cx);
+        r.on_gesture(Gesture::Tap(marker), cx);
+    });
+    let request = commands
+        .try_iter()
+        .find_map(|c| if let Command::Link(request) = c { Some(request) } else { None })
+        .expect("the marker is followed");
+    // A hold starts before the note arrives; its word is still on the way.
+    let word = Point::new(300, 600);
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(word), cx);
+        r.on_gesture(Gesture::LongPress(word), cx);
+    });
+    assert!(r.selection.busy());
+    let note = Note { label: "12".into(), html: "<div>The note.</div>".into() };
+    let link = Link { target: Position("note-12".into()), note: Some(note) };
+    test_cx(&theme, |cx| r.receive(Reply::Link { request, result: Ok(Some(link)) }, cx));
+    assert!(matches!(r.overlay, Overlay::None), "no note opens under the held finger");
+}

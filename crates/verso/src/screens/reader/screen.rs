@@ -195,9 +195,6 @@ impl Screen for Reader {
         if self.page_bookmarked() {
             cx.icons.draw(cx.canvas, Icon::BookmarkRibbon, mark, INK);
         }
-        if std::mem::take(&mut self.mark_fast) && bare {
-            cx.hint(mark, RefreshMode::Fast);
-        }
         if let Some(bar) = &mut self.extension {
             bar.draw(cx, self.target, self.pages, self.selection.busy() || self.layout.running());
         }

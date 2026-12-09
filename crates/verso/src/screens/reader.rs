@@ -170,7 +170,6 @@ pub struct Reader {
     image_touch: bool,
     /// The bookmark mark changed over the bare page: the next draw updates
     /// just its corner, with the fast black-and-white waveform.
-    mark_fast: bool,
     /// A newer position for this book from KOReader or the server, offered
     /// on open.
     offer: offer::Check,
@@ -455,7 +454,6 @@ impl Reader {
             image_pending: None,
             next_image: 0,
             image_touch: false,
-            mark_fast: false,
             offer: offer::Check::default(),
             sync: server_sync::State::default(),
             finished: false,

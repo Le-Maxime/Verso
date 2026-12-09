@@ -245,7 +245,8 @@ impl Reader {
     }
     /// A footnote opens over the page it's marked on; any other link jumps,
     /// with the way back offered. Only for the tap still waiting, while its
-    /// page is shown with nothing over it.
+    /// page is shown with nothing over it and no selection under way (a hold
+    /// that started meanwhile keeps its touch).
     pub(super) fn link_arrived(
         &mut self,
         request: LinkRequest,
@@ -254,7 +255,7 @@ impl Reader {
     ) {
         let Some((_, marker)) = self.link_pending.take_if(|(pending, _)| *pending == request) else { return };
         let shown = self.shown.as_ref().is_some_and(|p| p.generation == request.generation && p.number == request.page);
-        if !shown || !matches!(self.overlay, Overlay::None) || self.selection.selected.is_some() {
+        if !shown || !matches!(self.overlay, Overlay::None) || self.selection.active() {
             return;
         }
         match result {
@@ -293,7 +294,7 @@ impl Reader {
         true
     }
     /// The held picture opens full screen, while its page is still shown
-    /// with nothing over it.
+    /// with nothing over it and no selection under way.
     pub(super) fn image_arrived(
         &mut self,
         request: ImageRequest,
@@ -304,7 +305,7 @@ impl Reader {
             return;
         }
         let shown = self.shown.as_ref().is_some_and(|p| p.generation == request.generation && p.number == request.page);
-        if !shown || !matches!(self.overlay, Overlay::None) || self.selection.selected.is_some() {
+        if !shown || !matches!(self.overlay, Overlay::None) || self.selection.active() {
             return;
         }
         match result {

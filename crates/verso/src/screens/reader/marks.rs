@@ -1,7 +1,7 @@
 //! Highlights, notes and bookmarks: `open_highlights`, `draft`,
 //! `save_highlight`, `note_selection`, `export_names`, `annotation_event`;
 //! `bookmark_page`, `page_bookmarked`, `redraw_for_annotations`,
-//! `toggle_bookmark`, `mark_changed`, `mark_rect`, `bookmark_corner`.
+//! `toggle_bookmark`, `mark_rect`, `bookmark_corner`.
 use super::*;
 
 impl Reader {
@@ -224,8 +224,7 @@ impl Reader {
         match self.annotations.toggle_bookmark(self.cache.generation, page, confirmed, &self.worker) {
             Err(message) => cx.toast(message, None),
             // Added when the page's opening words arrive (`Reply::Opening`).
-            Ok(annotations::Toggle::Requested) => {}
-            Ok(annotations::Toggle::Removed) => self.mark_changed(),
+            Ok(annotations::Toggle::Requested | annotations::Toggle::Removed) => {}
             Ok(annotations::Toggle::Confirm) => {
                 let several = self.annotations.bookmarks_on(page).len() > 1;
                 let message = if several {
@@ -245,11 +244,6 @@ impl Reader {
             }
         }
         cx.redraw();
-    }
-    /// The mark appeared or went: over the bare page only its corner is
-    /// updated, fast. Under an overlay the page is drawn again when it closes.
-    pub(super) fn mark_changed(&mut self) {
-        self.mark_fast = matches!(self.overlay, Overlay::None);
     }
     /// Page geometry for the open book: fixed-page geometry for PDFs and
     /// comics (ignoring reflowable text margins), reflowable geometry otherwise.

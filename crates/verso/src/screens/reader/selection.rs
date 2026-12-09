@@ -41,6 +41,11 @@ impl SelectionState {
         self.pending.is_some()
     }
 
+    /// A selection is shown, asked for, or still under the finger.
+    pub fn active(&self) -> bool {
+        self.selected.is_some() || self.busy() || self.dragging
+    }
+
     pub fn take_released(&mut self) -> Option<String> {
         if !self.released || self.busy() {
             return None;

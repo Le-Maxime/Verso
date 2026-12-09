@@ -7,7 +7,7 @@
 //! Help → *Run setup again* pushes the same screen over Settings.
 //!
 //! Turning a page redraws the content area (a `Ui` refresh of what
-//! changed); trying a zone on the sketch hints `Fast` for the sketch only.
+//! changed); trying a zone on the sketch updates the sketch only.
 //!
 //! Your page is the Layout editor embedded with sample bar values; each
 //! change is saved at once, and a reader open underneath picks it up.
@@ -29,7 +29,7 @@ use crate::document::TocEntry;
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, TextRenderer};
 use crate::library::worker::Worker as LibraryWorker;
-use crate::platform::{DeviceModel, RefreshMode, Waker};
+use crate::platform::{DeviceModel, Waker};
 use crate::reader::{BOOKMARK_CORNER_MM, Zone, tap_zone};
 use crate::screens::folder_choice::FolderChoice;
 use crate::screens::folders::FolderPicker;
@@ -141,8 +141,6 @@ pub struct SetupScreen {
     sketch: Rect,
     sketch_press: Press,
     tried: Option<Zone>,
-    /// The sketch changed by a tap: hint Fast for it in the next frame.
-    sketch_fast: bool,
     caption: Rect,
     corner: Toggle,
     /// The column of the switch rows (Turning pages and Ready).
@@ -292,7 +290,6 @@ impl SetupScreen {
             sketch,
             sketch_press: Press::default(),
             tried: None,
-            sketch_fast: false,
             caption,
             corner,
             switches,
@@ -420,9 +417,6 @@ impl SetupScreen {
         self.zones.draw(cx);
         let zones = TapZones::ALL[self.zones.selected];
         draw_zones(cx, self.sketch, zones, self.corner_px(t), self.tried);
-        if std::mem::take(&mut self.sketch_fast) {
-            cx.hint(self.sketch, RefreshMode::Fast);
-        }
         let caption = match self.tried {
             None => "Tap the page above to try it. Swiping left or right also turns pages.",
             Some(Zone::Back) => "Back: the previous page.",
@@ -566,7 +560,6 @@ impl SetupScreen {
             let inner = self.sketch.inset(cx.theme.border);
             let zones = TapZones::ALL[self.zones.selected];
             self.tried = Some(tap_zone(inner, g.pos(), zones, self.corner_px(cx.theme), false));
-            self.sketch_fast = true;
         }
     }
 }

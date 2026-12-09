@@ -123,7 +123,7 @@ fn scans_end_selection_only_when_they_move_the_folder() -> anyhow::Result<()> {
 }
 
 #[test]
-fn selection_ticks_refresh_fast_without_covering_the_cover() -> anyhow::Result<()> {
+fn selection_ticks_refresh_in_grayscale_without_covering_the_cover() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("selection-hints")?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
@@ -148,9 +148,9 @@ fn selection_ticks_refresh_fast_without_covering_the_cover() -> anyhow::Result<(
     };
     assert_eq!(draw(&mut books).0, Some(RefreshMode::Ui));
     with_cx(&t, screen, |cx| books.start_selection(Target::Book(books.books[0].id.clone()), cx));
-    // A cover that loads while selecting gets the default grayscale mode;
-    // Fast hint stays limited to the circular badge area.
-    assert_eq!(draw(&mut books), (None, Some(RefreshMode::Fast)));
+    // Neither a cover that loads while selecting nor the badge hints a mode:
+    // a Fast badge would stay black and white for the whole selection.
+    assert_eq!(draw(&mut books), (None, None));
     let px = |x: i32, y: i32| canvas.gray_data()[y as usize * 1272 + x as usize];
     // Selected badge: solid INK_FILL circle with white checkmark inside.
     assert_eq!(px(badge0.x + 12, badge0.y + 12), INK_FILL, "selected badge fills solid INK");

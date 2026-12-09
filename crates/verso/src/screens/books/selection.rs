@@ -115,7 +115,6 @@ impl Selection {
             self.delete.draw(cx);
         }
         self.cancel.draw(cx);
-        cx.hint(count, RefreshMode::Fast);
     }
 }
 impl Books {
@@ -206,8 +205,6 @@ impl Books {
             cx.canvas.fill_circle(cx_f, cy_f, r, PAPER);
             cx.canvas.stroke_circle(cx_f, cy_f, r, t.border as f32, INK);
         }
-        // Only the badge: a cover that loads meanwhile keeps its grayscale refresh.
-        cx.hint(badge, RefreshMode::Fast);
     }
     pub(super) fn selection_controls(&mut self, g: &Gesture, cx: &mut EventCx) -> bool {
         let paste_enabled = self.paste_reason().is_none();

@@ -100,13 +100,9 @@ impl Reader {
             Reply::Opening { request, result } => {
                 let chapter =
                     reader::chapter(&self.toc, request.page).map(|i| self.toc[i].title.clone()).unwrap_or_default();
-                let before = self.annotations.bookmarked(request.page);
                 if let Some(message) = self.annotations.receive_opening(request, result, self.cache.generation, chapter)
                 {
                     cx.toast(message, None);
-                }
-                if self.annotations.bookmarked(request.page) != before {
-                    self.mark_changed();
                 }
                 cx.redraw();
             }
