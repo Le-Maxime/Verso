@@ -100,7 +100,7 @@ def progress_capture(base, device, view, style, by_length, press=None):
     shutil.copytree(base, case)
     settings = sim.read_json(case / 'settings.json')
     settings.update(library_view=view, library_progress_style=style, library_progress_by_length=by_length)
-    sim.write_json(case / 'settings.json', settings)
+    sim.write_json(case / 'settings.json', sim.with_language(settings))
     w, h, dpi = sim.DEVICES[device]
     press = ['--press', f'{press[0]},{press[1]}'] if press else []
     sim.run(OUT / f'{name}.png', [*sim.tap(library_card_center((w, h), dpi)), *press], case, device=device)

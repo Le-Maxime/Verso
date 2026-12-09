@@ -97,5 +97,5 @@ for i in range(10000):
 bench = out / "large-state"
 bench.mkdir(exist_ok=True)
 sim.write_json(bench / "library.json", fixture)
-sim.write_json(bench / "settings.json", {"library_folders": ["/mnt/us/verso/phase7-check/offline-fixture"]})
+sim.write_json(bench / "settings.json", sim.with_language({"library_folders": ["/mnt/us/verso/phase7-check/offline-fixture"]}))
 print("captured", sorted(p.name for p in out.glob("*.png")))
