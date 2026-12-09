@@ -255,7 +255,7 @@ fn new_records(
         let source = path.display().to_string();
         let mut found =
             annotations::import::records(&book.annotation_id, "", &source, table.table()?, &known, cancelled)?;
-        annotations::import::keep_pending(store, &book.annotation_id, &mut found.restyles)?;
+        annotations::import::keep_pending(store, &book.annotation_id, &mut found.restyles, cancelled)?;
         Ok(found)
     });
     match found {

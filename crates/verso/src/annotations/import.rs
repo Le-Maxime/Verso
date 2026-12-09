@@ -10,7 +10,7 @@ use super::{Annotation, Collection, Color, Kind, Provenance, Style, digest, lua}
 use crate::document::{Position, TextRange};
 use crate::store::Store;
 use anyhow::{Context, Result, ensure};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 /// What one KOReader file holds for one book, new to Verso.
@@ -62,30 +62,48 @@ fn color(name: &str) -> Color {
 /// defaults); a record changed or removed since is left alone. The new
 /// record takes the old one's place under an ID derived from it, so a later
 /// import doesn't restyle it again. Returns how many records changed.
+///
+/// One pass over the records and one over the manifest, like
+/// `Collection::replace` for each but without its scan per record: a
+/// sidecar can hold tens of thousands of styled entries.
 pub fn restyle(collection: &mut Collection, restyles: &[Restyle]) -> usize {
-    let mut changed = 0;
-    for r in restyles {
-        let Some(old) = target(&collection.records, r) else { continue };
-        let id = old.id.clone();
-        let new =
-            Annotation { id: digest(format!("{id}:styled").as_bytes()), style: r.style, color: r.color, ..old.clone() };
-        changed += usize::from(collection.replace(&id, new));
+    let wanted: HashMap<String, &Restyle> = restyles.iter().map(|r| (format!("import-{}", r.entry), r)).collect();
+    if wanted.is_empty() {
+        return 0;
     }
-    changed
+    let mut renamed = HashMap::new();
+    for a in &mut collection.records {
+        let Some(r) = wanted.get(a.id.as_str()) else { continue };
+        if !as_imported(a) || renamed.contains_key(&a.id) {
+            continue;
+        }
+        let id = digest(format!("{}:styled", a.id).as_bytes());
+        renamed.insert(std::mem::replace(&mut a.id, id.clone()), id);
+        (a.style, a.color) = (r.style, r.color);
+    }
+    for id in &mut collection.manifest.records {
+        if let Some(new) = renamed.get(id.as_str()) {
+            id.clone_from(new);
+        }
+    }
+    renamed.len()
 }
 
-/// The record `restyle` changes for `r`, if any.
-fn target<'a>(records: &'a [Annotation], r: &Restyle) -> Option<&'a Annotation> {
-    let id = format!("import-{}", r.entry);
-    records
-        .iter()
-        .find(|a| a.id == id && a.kind == Kind::Highlight && a.style == Style::default() && a.color == Color::default())
+/// Whether `restyle` may change an `import-<identity>` record: still a
+/// highlight at the default style and colour.
+fn as_imported(a: &Annotation) -> bool {
+    a.kind == Kind::Highlight && a.style == Style::default() && a.color == Color::default()
 }
 
 /// Keeps the restyles `restyle` would apply to the book's saved records,
 /// reading only their record files: the bulk import's scan, which doesn't
 /// load collections, offers an import only when one would change something.
-pub fn keep_pending(store: &Store, book: &str, restyles: &mut Vec<Restyle>) -> Result<()> {
+pub fn keep_pending(
+    store: &Store,
+    book: &str,
+    restyles: &mut Vec<Restyle>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
     if restyles.is_empty() {
         return Ok(());
     }
@@ -99,15 +117,19 @@ pub fn keep_pending(store: &Store, book: &str, restyles: &mut Vec<Restyle>) -> R
     };
     let manifest: super::Manifest = serde_json::from_slice(&bytes).context("invalid annotation manifest")?;
     let saved: BTreeSet<&str> = manifest.records.iter().map(String::as_str).collect();
-    let mut records = Vec::new();
+    let mut pending = HashSet::new();
     for r in restyles.iter() {
+        ensure!(!cancelled(), "import cancelled");
         let id = format!("import-{}", r.entry);
         if saved.contains(id.as_str()) {
             let bytes = std::fs::read(store.annotation_dir().join(format!("{id}.json")))?;
-            records.push(serde_json::from_slice::<Annotation>(&bytes).context("invalid annotation record")?);
+            let a: Annotation = serde_json::from_slice(&bytes).context("invalid annotation record")?;
+            if a.id == id && as_imported(&a) {
+                pending.insert(r.entry.clone());
+            }
         }
     }
-    restyles.retain(|r| target(&records, r).is_some());
+    restyles.retain(|r| pending.contains(&r.entry));
     Ok(())
 }
 
