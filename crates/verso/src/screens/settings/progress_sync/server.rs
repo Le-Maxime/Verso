@@ -5,8 +5,9 @@
 //! The test runs on `verso-sync` like *Sync now*; its answer shows on this
 //! page only.
 use crate::geom::Rect;
-use crate::i18n::tr;
+use crate::i18n::L10n;
 use crate::platform::TextInput;
+use crate::screens::format;
 use crate::screens::{Action, EventCx};
 use crate::store::Settings;
 use crate::sync::kosync::is_plain_http;
@@ -23,22 +24,17 @@ use super::super::{Env, PageId, save};
 use super::{Asking, PRESETS, index, preset_name, preset_names};
 
 /// Under an `http://` address.
-pub(in crate::screens::settings) fn http_warning() -> &'static str {
-    tr("This server isn’t encrypted: your login and positions can be read on the network.")
-}
-
-/// KOReader's server has no address to type: what to do instead.
-fn koreader_note() -> &'static str {
-    tr("KOReader’s public server. Create the account in KOReader first.")
+pub(in crate::screens::settings) fn http_warning(l10n: L10n) -> std::borrow::Cow<'static, str> {
+    l10n.t("sync-http-warning")
 }
 
 /// The Server row's value: the server's name, and whether its login is
 /// still missing.
-pub(in crate::screens::settings) fn server_summary(s: &Settings) -> String {
+pub(in crate::screens::settings) fn server_summary(s: &Settings, l10n: L10n) -> String {
     let sync = &s.progress_sync;
     match sync.has_login() {
-        true => preset_name(sync).into(),
-        false => format!("{} · {}", preset_name(sync), tr("login not set")),
+        true => preset_name(sync, l10n).into_owned(),
+        false => l10n.fmt("sync-server-login-missing", &[("server", preset_name(sync, l10n).as_ref().into())]),
     }
 }
 
@@ -74,42 +70,44 @@ pub(in crate::screens::settings) struct SyncServerPage {
 impl SyncServerPage {
     pub(in crate::screens::settings) fn new(screen: Rect, env: Env) -> Self {
         let asking = Asking::new(&env, Ask::Check);
+        let l10n = env.store.l10n();
         Self {
             env,
             screen,
             editing: None,
             asking,
             tested: None,
-            username_field: TextField::new(tr("Username")),
-            password_field: TextField::new(tr("Password")),
-            test: Button::new(tr("Test connection"), ButtonKind::Secondary),
+            username_field: TextField::new(l10n.t("sync-username")),
+            password_field: TextField::new(l10n.t("sync-password")),
+            test: Button::new(l10n.t("sync-test-connection"), ButtonKind::Secondary),
         }
     }
 
     /// The login fields side by side: the saved username, and dots for a
     /// saved password (only its MD5 is kept, so there is nothing to show).
-    fn show_login(&mut self, rect: Rect, t: &Theme) {
+    fn show_login(&mut self, rect: Rect, t: &Theme, l10n: L10n) {
         let sync = self.env.store.settings().progress_sync;
         let (left, right) = halves(rect, t);
         if self.username_field.value() != sync.username {
             self.username_field.edit(&TextInput::Clear);
             self.username_field.edit(&TextInput::Insert(sync.username));
         }
-        self.password_field.placeholder = if sync.key.is_empty() { tr("Password") } else { "••••••••" };
+        self.password_field.placeholder =
+            if sync.key.is_empty() { l10n.t("sync-password") } else { "••••••••".into() };
         self.username_field.place(left);
         self.password_field.place(right);
     }
 
     /// Opens `field`'s panel with its saved value; the password's starts empty.
-    fn edit(&mut self, field: Field, t: &Theme) {
+    fn edit(&mut self, field: Field, t: &Theme, l10n: L10n) {
         let s = self.env.store.settings();
         let sync = &s.progress_sync;
         let (heading, placeholder, value, limit) = match field {
-            Field::Address => (tr("Server address"), "https://…", sync.address.clone(), 512),
-            Field::Username => (tr("Username"), tr("Username"), sync.username.clone(), 256),
-            Field::Password => (tr("Password"), tr("Password"), String::new(), 256),
+            Field::Address => (l10n.t("sync-server-address-heading"), "https://…".into(), sync.address.clone(), 512),
+            Field::Username => (l10n.t("sync-username"), l10n.t("sync-username"), sync.username.clone(), 256),
+            Field::Password => (l10n.t("sync-password"), l10n.t("sync-password"), String::new(), 256),
         };
-        let mut panel = InputPanel::new(t, self.screen, &s.keyboard_layouts, heading, placeholder);
+        let mut panel = InputPanel::new(t, self.screen, &s.keyboard_layouts, heading, placeholder, l10n);
         panel.open(t, &value, limit);
         self.editing = Some((field, panel));
     }
@@ -126,17 +124,17 @@ impl SyncServerPage {
         let store = &self.env.store;
         let saved = match field {
             Field::Address => match parse_address(&typed) {
-                Ok(address) => save(store, cx, "the sync address", |s| s.progress_sync.address = address),
-                Err(why) => return cx.toast(why, None),
+                Ok(address) => save(store, cx, "settings-what-sync-address", |s| s.progress_sync.address = address),
+                Err(why) => return cx.toast(format::sync_address_error(why, cx.l10n), None),
             },
             Field::Username => {
                 let username = typed.trim().to_owned();
-                save(store, cx, "the sync username", |s| s.progress_sync.username = username)
+                save(store, cx, "settings-what-sync-username", |s| s.progress_sync.username = username)
             }
-            Field::Password if typed.is_empty() => return cx.toast(tr("Enter a password"), None),
+            Field::Password if typed.is_empty() => return cx.toast(cx.l10n.t("sync-enter-password"), None),
             Field::Password => {
                 let key = password_key(&typed);
-                save(store, cx, "the sync password", |s| s.progress_sync.key = key)
+                save(store, cx, "settings-what-sync-password", |s| s.progress_sync.key = key)
             }
         };
         if saved {
@@ -171,44 +169,42 @@ impl Page for SyncServerPage {
 
     fn sections(&self) -> Vec<Section> {
         let s = self.env.store.settings();
+        let l10n = self.env.store.l10n();
         let sync = &s.progress_sync;
         let preset = index(&PRESETS, &sync.preset);
-        let mut preset_row = Row::choice("preset", tr("Server"), preset_names().to_vec(), Some(preset))
-            .search(tr("Sync server"))
-            .keywords(&["bookorbit", "koreader", "kosync", "сервер"]);
+        let mut preset_row = Row::choice("preset", PageId::SyncServer.title(l10n), preset_names(l10n), Some(preset))
+            .search(l10n.t("sync-server-search"))
+            .keywords(l10n.keywords("sync-server-kw-preset"));
         if sync.preset == Preset::Koreader {
-            preset_row = preset_row.note(koreader_note());
+            preset_row = preset_row.note(l10n.t("sync-koreader-note"));
         }
         let mut rows = vec![preset_row];
         if sync.preset != Preset::Koreader {
-            let unset = |value: &str| {
-                if value.is_empty() { tr("Not set").to_owned() } else { value.to_owned() }
-            };
+            let value =
+                if sync.address.is_empty() { l10n.t("sync-not-set").into_owned() } else { sync.address.clone() };
             rows.push(
-                Row::link("address", tr("Address"))
-                    .value(unset(&sync.address))
-                    .search(tr("Sync server address"))
-                    .keywords(&["server", "url", "адрес"]),
+                Row::link("address", l10n.t("sync-address"))
+                    .value(value)
+                    .search(l10n.t("sync-address-search"))
+                    .keywords(l10n.keywords("sync-server-kw-address")),
             );
             if is_plain_http(sync.address.trim()) {
-                rows.push(Row::text("http_warning", http_warning()));
+                rows.push(Row::text("http_warning", http_warning(l10n)));
             }
         }
-        rows.push(Row::custom("login", tr("Username and password")).keywords(&[
-            "login",
-            "account",
-            "user name",
-            "логин",
-            "пароль",
-        ]));
+        rows.push(Row::custom("login", l10n.t("sync-login")).keywords(l10n.keywords("sync-server-kw-login")));
         let note = match (self.asking.id, &self.tested) {
-            (Some(_), _) => tr("Testing the connection…").to_owned(),
-            (None, Some(Ok(()))) => tr("Connected: the address and login work.").to_owned(),
-            (None, Some(Err(SyncError::Network(_)))) => tr("Couldn't reach the server.").to_owned(),
-            (None, Some(Err(e))) => format!("{e}."),
-            (None, None) => tr("Checks the address and login without syncing.").to_owned(),
+            (Some(_), _) => l10n.t("sync-testing").into_owned(),
+            (None, Some(Ok(()))) => l10n.t("sync-test-ok").into_owned(),
+            (None, Some(Err(SyncError::Network(_)))) => l10n.t("sync-test-unreachable").into_owned(),
+            (None, Some(Err(e))) => l10n.fmt("sync-test-error", &[("error", format::sync_error(e, l10n).into())]),
+            (None, None) => l10n.t("sync-test-idle").into_owned(),
         };
-        rows.push(Row::custom("test", tr("Test connection")).keywords(&["check", "login", "проверка"]).note(note));
+        rows.push(
+            Row::custom("test", l10n.t("sync-test-connection"))
+                .keywords(l10n.keywords("sync-server-kw-test"))
+                .note(note),
+        );
         // Two sections, so the login and the test start the second column
         // on a screen held sideways.
         let login = rows.split_off(rows.len() - 2);
@@ -221,7 +217,7 @@ impl Page for SyncServerPage {
 
     fn draw_custom(&mut self, id: RowId, rect: Rect, cx: &mut DrawCx) {
         if id == "login" {
-            self.show_login(rect, cx.theme);
+            self.show_login(rect, cx.theme, cx.l10n);
             self.username_field.draw(cx);
             self.password_field.draw(cx);
             return;
@@ -237,11 +233,11 @@ impl Page for SyncServerPage {
 
     fn custom_gesture(&mut self, id: RowId, rect: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
         if id == "login" {
-            self.show_login(rect, cx.theme);
+            self.show_login(rect, cx.theme, cx.l10n);
             if self.username_field.on_gesture(g) {
-                self.edit(Field::Username, cx.theme);
+                self.edit(Field::Username, cx.theme, cx.l10n);
             } else if self.password_field.on_gesture(g) {
-                self.edit(Field::Password, cx.theme);
+                self.edit(Field::Password, cx.theme, cx.l10n);
             }
             return Action::None;
         }
@@ -258,11 +254,11 @@ impl Page for SyncServerPage {
         match (id, event) {
             // Only the kind of server changes: the login stays for switching back.
             ("preset", RowEvent::Choose(i)) => {
-                if save(&self.env.store, cx, "the sync server", |s| s.progress_sync.preset = PRESETS[i]) {
+                if save(&self.env.store, cx, "settings-what-sync-server", |s| s.progress_sync.preset = PRESETS[i]) {
                     self.tested = None;
                 }
             }
-            ("address", RowEvent::Tap) => self.edit(Field::Address, cx.theme),
+            ("address", RowEvent::Tap) => self.edit(Field::Address, cx.theme, cx.l10n),
             _ => {}
         }
         Action::None
@@ -302,8 +298,8 @@ impl Page for SyncServerPage {
     fn on_background(&mut self, cx: &mut EventCx) {
         let Some(result) = self.asking.answer(&self.env) else { return };
         match &result {
-            Ok(()) => cx.toast("Connected", None),
-            Err(e) => cx.toast(e.to_string(), None),
+            Ok(()) => cx.toast(cx.l10n.t("sync-connected-toast"), None),
+            Err(e) => cx.toast(format::sync_error(e, cx.l10n), None),
         }
         self.tested = Some(result);
         cx.redraw();

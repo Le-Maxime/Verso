@@ -5,14 +5,16 @@ use super::*;
 impl Dictionaries {
     /// `set` opens that set directly (from a lookup); Back then shows all sets.
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker, set: Option<&str>) -> Self {
+        let l10n = store.l10n();
         let worker = Worker::new(store.clone(), waker.clone());
         let request = worker.catalog_in(set.unwrap_or(DEFAULT), false);
         let mut this = Self {
             store,
             waker,
             worker,
+            l10n,
             screen,
-            top: TopBar::new(crate::i18n::tr("Dictionaries"), true),
+            top: TopBar::new(l10n.t("dicts-title"), true),
             view: set.map_or(View::Sets, |id| View::Set(id.into())),
             sets: vec![],
             dictionaries: vec![],
@@ -29,8 +31,8 @@ impl Dictionaries {
             list_rect: Rect::default(),
             pager: Pager::new(1),
             toolbar: vec![],
-            rescan: Button::new(crate::i18n::tr("Rescan"), ButtonKind::Secondary),
-            folders: Button::new(crate::i18n::tr("Folders"), ButtonKind::Secondary),
+            rescan: Button::new(l10n.t("dicts-rescan"), ButtonKind::Secondary),
+            folders: Button::new(l10n.t("dicts-folders"), ButtonKind::Secondary),
             note: Rect::default(),
             details: None,
             editor: None,
@@ -73,7 +75,7 @@ impl Dictionaries {
                 View::Sets
             }
             View::Dictionary(set, _) if self.dictionary_index().is_none() => {
-                cx.toast(crate::i18n::tr("That dictionary is no longer available"), None);
+                cx.toast(cx.l10n.t("dicts-unavailable"), None);
                 View::Set(set.clone())
             }
             _ => return,

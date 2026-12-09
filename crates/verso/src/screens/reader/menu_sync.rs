@@ -34,6 +34,7 @@ impl Reader {
             self.bars.pages_stale,
             hide_notes,
             left_out,
+            self.store.l10n(),
         );
         contents.set_pending(self.contents_pending);
         self.overlay = Overlay::Contents(Box::new(contents));
@@ -70,12 +71,13 @@ impl Reader {
         }
     }
     pub(super) fn text(&mut self, t: &Theme) {
-        self.overlay = Overlay::Text(Box::new(TextSheet::new(t, self.screen, &self.settings.typography)));
+        self.overlay =
+            Overlay::Text(Box::new(TextSheet::new(t, self.screen, &self.settings.typography, self.store.l10n())));
     }
     /// A PDF's Page view sheet, in place of the text sheet.
     pub(super) fn page_view(&mut self, t: &Theme) {
         let view = self.pdf.clone().unwrap_or_default();
-        self.overlay = Overlay::PageView(Box::new(PageViewSheet::new(t, self.screen, &view)));
+        self.overlay = Overlay::PageView(Box::new(PageViewSheet::new(t, self.screen, &view, self.store.l10n())));
     }
     /// The view saved for this book, which it opens in.
     pub fn saved_pdf_view(&mut self, view: Option<PdfView>) {
@@ -198,7 +200,7 @@ impl Reader {
         self.highlight_pending = None;
         self.highlight_found = None;
         // A short debounce makes several quick taps one layout.
-        self.annotations.invalidate_import("Text layout changed. Preview the import again.");
+        self.annotations.invalidate_import(&self.store.l10n().t("notes-import-text-changed"));
         self.cache.reset(self.cache.generation + 1);
         self.layout.debounce(Instant::now() + Duration::from_millis(180));
     }
@@ -215,7 +217,7 @@ impl Reader {
             })
             .map_err(|e| {
                 log::error!("saving typography: {e:#}");
-                anyhow::anyhow!("Couldn't save text settings: {e:#}")
+                anyhow::anyhow!("{}: {e:#}", self.store.l10n().t("reader-save-text-error"))
             })?;
         self.settings_save_pending = false;
         // Includes any other screen's saves read above.

@@ -6,17 +6,17 @@ use super::*;
 const NARROW_MAX_MM: f32 = 100.0;
 
 impl TextSheet {
-    pub fn new(t: &Theme, screen: Rect, typography: &Typography) -> Self {
-        Self::build(t, screen, typography, false)
+    pub fn new(t: &Theme, screen: Rect, typography: &Typography, l10n: L10n) -> Self {
+        Self::build(t, screen, typography, false, l10n)
     }
 
     /// Embedded in Settings → Reading → Text: no close button, and tapping
     /// above the controls stays on the screen.
-    pub fn embedded(t: &Theme, screen: Rect, typography: &Typography) -> Self {
-        Self::build(t, screen, typography, true)
+    pub fn embedded(t: &Theme, screen: Rect, typography: &Typography, l10n: L10n) -> Self {
+        Self::build(t, screen, typography, true, l10n)
     }
 
-    fn build(t: &Theme, screen: Rect, typography: &Typography, embedded: bool) -> Self {
+    fn build(t: &Theme, screen: Rect, typography: &Typography, embedded: bool, l10n: L10n) -> Self {
         let wide = screen.w > screen.h;
         let narrow = screen.w < t.mm(NARROW_MAX_MM);
         let m = t.margin;
@@ -86,7 +86,8 @@ impl TextSheet {
         let tabs_rects = [tabs_text, tabs_format];
         let close_rects = [close_text, close_format];
 
-        let mut tabs = Segmented::texts(&[crate::i18n::tr("Text"), crate::i18n::tr("Format")], TAB_TEXT);
+        let mut tabs =
+            Segmented::texts(&[&*l10n.t("text-sheet-tab-text"), &*l10n.t("text-sheet-tab-format")], TAB_TEXT);
         tabs.place(tabs_rects[TAB_TEXT]);
         let mut close = IconButton::new(Icon::Close);
         close.round = true;
@@ -100,9 +101,9 @@ impl TextSheet {
         let (font_rect, size_rect, weight_rect) = if wide {
             let cols = Rect::new(m, y, cw, field_h).columns(3, col_gap3);
             let [c0, c1, c2] = [cols[0], cols[1], cols[2]];
-            captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), crate::i18n::tr("FONT")));
-            captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), crate::i18n::tr("SIZE")));
-            captions.push((TAB_TEXT, Rect::new(c2.x, y, c2.w, caption_h), crate::i18n::tr("WEIGHT")));
+            captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), l10n.t("text-sheet-font-cap")));
+            captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), l10n.t("text-sheet-size-cap")));
+            captions.push((TAB_TEXT, Rect::new(c2.x, y, c2.w, caption_h), l10n.t("text-sheet-weight-cap")));
             let cy = y + caption_h + caption_gap;
             y += field_h + body_gap;
             (Rect::new(c0.x, cy, c0.w, ctl_h), Rect::new(c1.x, cy, c1.w, ctl_h), Rect::new(c2.x, cy, c2.w, ctl_h))
@@ -111,8 +112,8 @@ impl TextSheet {
             y = font_rect.bottom() + body_gap;
             let cols = Rect::new(m, y, cw, field_h).columns(2, col_gap2);
             let [c0, c1] = [cols[0], cols[1]];
-            captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), crate::i18n::tr("SIZE")));
-            captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), crate::i18n::tr("WEIGHT")));
+            captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), l10n.t("text-sheet-size-cap")));
+            captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), l10n.t("text-sheet-weight-cap")));
             let cy = y + caption_h + caption_gap;
             y += field_h + body_gap;
             (font_rect, Rect::new(c0.x, cy, c0.w, ctl_h), Rect::new(c1.x, cy, c1.w, ctl_h))
@@ -120,8 +121,8 @@ impl TextSheet {
 
         let cols = Rect::new(m, y, cw, field_h).columns(2, col_gap2);
         let [c0, c1] = [cols[0], cols[1]];
-        captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), crate::i18n::tr("LINE SPACING")));
-        captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), crate::i18n::tr("CONTRAST")));
+        captions.push((TAB_TEXT, Rect::new(c0.x, y, c0.w, caption_h), l10n.t("text-sheet-line-spacing-cap")));
+        captions.push((TAB_TEXT, Rect::new(c1.x, y, c1.w, caption_h), l10n.t("text-sheet-contrast-cap")));
         let cy = y + caption_h + caption_gap;
         let line_spacing_rect = Rect::new(c0.x, cy, c0.w, ctl_h);
         let contrast_rect = Rect::new(c1.x, cy, c1.w, ctl_h);
@@ -130,8 +131,8 @@ impl TextSheet {
         let toggle_divider = Rect::new(m, y, cw, t.hairline);
         y = toggle_divider.bottom() + div_gap;
         let tcols = Rect::new(m, y, cw, toggle_h).columns(2, col_gap2);
-        let hyphenate = ToggleCell::new(crate::i18n::tr("Hyphenation"), typography.hyphenate, tcols[0], t);
-        let book_styles = ToggleCell::new(crate::i18n::tr("Book styles"), typography.book_styles, tcols[1], t);
+        let hyphenate = ToggleCell::new(l10n.t("text-sheet-hyphenation"), typography.hyphenate, tcols[0], t);
+        let book_styles = ToggleCell::new(l10n.t("text-sheet-book-styles"), typography.book_styles, tcols[1], t);
 
         // Tab 2 (Format).
         let mut y = panel_format.y + top_pad + head_h + head_gap;
@@ -140,14 +141,14 @@ impl TextSheet {
             let ws_w = ((cw - gap) as f32 / 2.45).round() as i32;
             let align_w = cw - gap - ws_w;
             let ax = m + ws_w + gap;
-            captions.push((TAB_FORMAT, Rect::new(m, y, ws_w, caption_h), crate::i18n::tr("WORD SPACING")));
-            captions.push((TAB_FORMAT, Rect::new(ax, y, align_w, caption_h), crate::i18n::tr("ALIGNMENT")));
+            captions.push((TAB_FORMAT, Rect::new(m, y, ws_w, caption_h), l10n.t("text-sheet-word-spacing-cap")));
+            captions.push((TAB_FORMAT, Rect::new(ax, y, align_w, caption_h), l10n.t("text-sheet-alignment-cap")));
             let cy = y + caption_h + caption_gap;
             let ws_rect = Rect::new(m, cy, ws_w, ctl_h);
             let align_rect = Rect::new(ax, cy, align_w, ctl_h);
             y += field_h + body_gap;
             let label_w = t.mm(23.0);
-            inline_labels.push((TAB_FORMAT, Rect::new(m, y, label_w, ctl_h), crate::i18n::tr("Paragraphs")));
+            inline_labels.push((TAB_FORMAT, Rect::new(m, y, label_w, ctl_h), l10n.t("text-sheet-paragraphs")));
             let para_x = m + label_w + gap;
             let para_rect = Rect::new(para_x, y, screen.right() - m - para_x, ctl_h);
             (ws_rect, align_rect, para_rect)
@@ -158,19 +159,19 @@ impl TextSheet {
             inline_labels.push((
                 TAB_FORMAT,
                 Rect::new(m, y, ws_rect.x - m - gap, ctl_h),
-                crate::i18n::tr("Word spacing"),
+                l10n.t("text-sheet-word-spacing"),
             ));
             y += ctl_h + body_gap;
-            captions.push((TAB_FORMAT, Rect::new(m, y, cw, caption_h), crate::i18n::tr("ALIGNMENT")));
+            captions.push((TAB_FORMAT, Rect::new(m, y, cw, caption_h), l10n.t("text-sheet-alignment-cap")));
             let align_rect = Rect::new(m, y + caption_h + caption_gap, cw, ctl_h);
             y += field_h + body_gap;
-            captions.push((TAB_FORMAT, Rect::new(m, y, cw, caption_h), crate::i18n::tr("PARAGRAPHS")));
+            captions.push((TAB_FORMAT, Rect::new(m, y, cw, caption_h), l10n.t("text-sheet-paragraphs-cap")));
             let para_rect = Rect::new(m, y + caption_h + caption_gap, cw, ctl_h);
             (ws_rect, align_rect, para_rect)
         };
         let margins_divider = Rect::new(m, paragraphs_rect.bottom() + body_gap, cw, t.hairline);
         let margins_cell = Rect::new(m, margins_divider.bottom() + div_gap, cw, toggle_h);
-        let book_margins = ToggleCell::new(crate::i18n::tr("Book margins"), typography.book_margins, margins_cell, t);
+        let book_margins = ToggleCell::new(l10n.t("text-sheet-book-margins"), typography.book_margins, margins_cell, t);
 
         let sign = |text: &str| SideLabel { text: text.into(), style: t.heading };
         let number = |tab: usize,
@@ -179,11 +180,11 @@ impl TextSheet {
                       steps: Steps,
                       get: fn(&Typography) -> i32,
                       set: fn(&mut Typography, i32),
-                      show: fn(i32) -> String| {
+                      show: fn(i32, L10n) -> String| {
             let mut stepper = Stepper::new(sign("−"), sign("+"), "");
             stepper.place(rect, side_w);
             let mut n = Number { label, stepper, steps, get, set, show };
-            n.sync(typography);
+            n.sync(typography, l10n);
             (tab, n)
         };
         let numbers = vec![
@@ -194,7 +195,7 @@ impl TextSheet {
                 Typography::SIZE,
                 |t| t.size_pt.round() as i32,
                 |t, v| t.size_pt = v as f32,
-                |v| if crate::i18n::is_ru() { format!("{v} пт") } else { format!("{v} pt") },
+                |v, l10n| l10n.fmt("text-sheet-pt", &[("value", v.into())]),
             ),
             number(
                 TAB_TEXT,
@@ -203,7 +204,7 @@ impl TextSheet {
                 Typography::WEIGHT,
                 |t| t.weight,
                 |t, v| t.weight = v,
-                |v| v.to_string(),
+                |v, _| v.to_string(),
             ),
             number(
                 TAB_TEXT,
@@ -212,7 +213,7 @@ impl TextSheet {
                 Typography::LINE_SPACING,
                 |t| t.line_spacing,
                 |t, v| t.line_spacing = v,
-                |v| format!("{v}%"),
+                |v, _| format!("{v}%"),
             ),
             number(
                 TAB_TEXT,
@@ -221,7 +222,7 @@ impl TextSheet {
                 Typography::CONTRAST,
                 |t| t.contrast,
                 |t, v| t.contrast = v,
-                |v| match v {
+                |v, _| match v {
                     0 => "0".into(),
                     v if v < 0 => format!("−{}", -v),
                     v => format!("+{v}"),
@@ -234,20 +235,29 @@ impl TextSheet {
                 Typography::WORD_SPACING,
                 |t| t.word_spacing,
                 |t, v| t.word_spacing = v,
-                |v| format!("{v}%"),
+                |v, _| format!("{v}%"),
             ),
         ];
 
         let selected = Alignment::ALL.iter().position(|&a| a == typography.alignment).unwrap_or(0);
-        let mut alignment =
-            Segmented::texts(&[crate::i18n::tr("Book"), crate::i18n::tr("Left"), crate::i18n::tr("Justify")], selected);
+        let mut alignment = Segmented::texts(
+            &[
+                &*l10n.t("text-sheet-align-book"),
+                &*l10n.t("text-sheet-align-left"),
+                &*l10n.t("text-sheet-align-justify"),
+            ],
+            selected,
+        );
         alignment.place(alignment_rect);
         let choice = (typography.paragraphs, typography.spaced_indent && typography.paragraphs == Paragraphs::Spaced);
         let selected = PARAGRAPHS.iter().position(|&(_, p, indent)| (p, indent) == choice).unwrap_or(0);
-        let mut paragraphs = Segmented::texts(&paragraph_labels(), selected);
+        let p_labels = paragraph_labels(l10n);
+        let p_refs: [&str; 4] = std::array::from_fn(|i| &*p_labels[i]);
+        let mut paragraphs = Segmented::texts(&p_refs, selected);
         paragraphs.place(paragraphs_rect);
 
         Self {
+            l10n,
             tab: TAB_TEXT,
             wide,
             embedded,

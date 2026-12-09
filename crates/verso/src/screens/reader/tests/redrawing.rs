@@ -26,7 +26,7 @@ fn bars_take_the_clock_and_battery_only_on_reader_redraws() {
     draw(&mut r, 79);
     assert_eq!(r.bars.battery.map(|b| b.percent), Some(80));
     // Closing an overlay, a new page and wake take fresh values.
-    r.overlay = Overlay::Text(Box::new(TextSheet::new(&theme, r.screen, &r.settings.typography)));
+    r.overlay = Overlay::Text(Box::new(TextSheet::new(&theme, r.screen, &r.settings.typography, L10n::default())));
     draw(&mut r, 78);
     assert!(!r.shows_live_battery(), "so a battery change doesn't redraw under a sheet");
     r.overlay = Overlay::None;
@@ -164,6 +164,7 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     let page = |generation, number| {
         Reply::Page(Arc::new(Page {
@@ -316,6 +317,7 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         };
         r.receive(reply, &mut cx);
         needs_redraw
@@ -415,6 +417,7 @@ fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
         needs_redraw: &mut needs_redraw,
         swipe: &mut None,
         dark: false,
+        l10n: L10n::default(),
     };
     r.on_tick(&mut cx);
     assert!(r.layout.running() && r.layout.due().is_none());
@@ -438,6 +441,7 @@ fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
             needs_redraw: &mut needs_redraw,
             swipe: &mut None,
             dark: false,
+            l10n: L10n::default(),
         };
         r.on_tick(&mut cx);
         assert!(needs_redraw, "held {label} stepper tick updates its visible setting");
@@ -595,6 +599,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         },
     );
     assert!(redraw && !r.waiting_for_dark() && r.fills_canvas());
@@ -628,6 +633,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         },
     );
     assert!(redraw2 && !opening.waiting_for_open() && !opening.keeps_canvas());
@@ -668,6 +674,7 @@ fn plain_page_turns_ask_for_a_swipe_in_their_direction() {
                 swipe: &mut swipe,
                 battery: None,
                 dark: false,
+                l10n: L10n::default(),
             },
         );
         (forced.last().map(|u| u.mode), swipe)
@@ -708,6 +715,7 @@ fn slow_book_open_animates_dots_after_five_seconds_and_stops_on_page_or_error() 
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         });
         needs_redraw
     };

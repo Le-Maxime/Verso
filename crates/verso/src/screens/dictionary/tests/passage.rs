@@ -106,7 +106,7 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
         let longest = "x".repeat(QUERY_LIMIT);
         let whole = Rect::new(t.mm(4.0), t.mm(8.0), w - t.mm(8.0), h - t.mm(12.0));
         for (selection, placement) in [(upper, "below"), (lower, "above"), (whole, "docked")] {
-            let mut bar = SelectionActions::new(&t, screen, selection, &longest);
+            let mut bar = SelectionActions::new(&t, screen, selection, &longest, L10n::default());
             let r = bar.rect();
             assert!(r.w <= t.mm(115.0) && r.w <= w - 2 * t.margin, "{w}×{h}");
             assert!(r.x >= t.margin && r.right() <= w - t.margin && r.y >= t.margin && r.bottom() <= h - t.margin);
@@ -192,7 +192,7 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
             }
         }
         // One character more: too long for Wikipedia, so Wiki ignores taps.
-        let mut bar = SelectionActions::new(&t, screen, upper, &format!("{longest}x"));
+        let mut bar = SelectionActions::new(&t, screen, upper, &format!("{longest}x"), L10n::default());
         for (action, works) in [
             (SelectionAction::Dictionary, true),
             (SelectionAction::Wikipedia, false),
@@ -216,7 +216,7 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
             }
         }
         // Drawn: the primary cell is ink, with its label in paper.
-        let mut bar = SelectionActions::new(&t, screen, upper, &longest);
+        let mut bar = SelectionActions::new(&t, screen, upper, &longest, L10n::default());
         let mut canvas = Canvas::new(w as u32, h as u32);
         canvas.fill(crate::ui::theme::PAPER);
         let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), vec![]);

@@ -83,9 +83,9 @@ impl Style {
     }
     pub fn name(self) -> &'static str {
         match self {
-            Self::Highlight => crate::i18n::tr("Highlight"),
-            Self::Underline => crate::i18n::tr("Underline"),
-            Self::Strikethrough => crate::i18n::tr("Strikethrough"),
+            Self::Highlight => "Highlight",
+            Self::Underline => "Underline",
+            Self::Strikethrough => "Strikethrough",
         }
     }
     /// The line this style draws for a painted rectangle, `thickness` pixels
@@ -136,11 +136,11 @@ impl Color {
     }
     pub fn name(self) -> &'static str {
         match self {
-            Self::Yellow => crate::i18n::tr("Yellow"),
-            Self::Orange => crate::i18n::tr("Orange"),
-            Self::Blue => crate::i18n::tr("Blue"),
-            Self::Pink => crate::i18n::tr("Pink"),
-            Self::Green => crate::i18n::tr("Green"),
+            Self::Yellow => "Yellow",
+            Self::Orange => "Orange",
+            Self::Blue => "Blue",
+            Self::Pink => "Pink",
+            Self::Green => "Green",
         }
     }
     /// How a colour screen draws this colour.

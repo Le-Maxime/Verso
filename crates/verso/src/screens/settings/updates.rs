@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 use crate::clock::LocalDateTime;
 use crate::geom::Rect;
 use crate::gfx::{HAlign, TextRenderer};
-use crate::i18n::{self, tr};
+use crate::i18n::L10n;
 use crate::platform::{RefreshMode, awake};
 use crate::screens::downloads::DownloadsScreen;
+use crate::screens::format;
 use crate::screens::update::{GoBackSheet, OfferEvent, OfferSheet, UpdateScreen, WhatsNewSheet};
 use crate::screens::{Action, EventCx};
 use crate::store::{Settings, Store};
@@ -31,24 +32,13 @@ use super::{Env, PageId, join, relabel_due, save};
 const VERSION_MM: f32 = 6.0;
 
 pub(super) fn summary(s: &Settings, store: &Store) -> String {
+    let l10n = store.l10n();
     let status = store.updates().status();
     if let Some(offer) = status.update() {
-        return if i18n::is_ru() {
-            format!("Доступна Verso {}", offer.version)
-        } else {
-            format!("Verso {} is available", offer.version)
-        };
+        return l10n.fmt("updates-summary-available", &[("version", offer.version.to_string().into())]);
     }
-    let check = if s.check_updates { tr("checks automatically") } else { tr("checks when you ask") };
-    join(&[Some(format!("Verso {}", status.current)), Some(check.into())])
-}
-
-/// When something happened, as "2 hours ago".
-fn since(at: u64) -> String {
-    match (LocalDateTime::at(at), LocalDateTime::at(update::unix_now())) {
-        (Some(at), Some(now)) => at.since(now),
-        _ => tr("earlier").into(),
-    }
+    let check = l10n.t(if s.check_updates { "updates-summary-auto" } else { "updates-summary-manual" });
+    join(&[Some(format!("Verso {}", status.current)), Some(check.into_owned())])
 }
 
 pub(super) struct UpdatesPage {
@@ -78,13 +68,14 @@ pub(super) struct UpdatesPage {
 impl UpdatesPage {
     pub(super) fn new(env: Env) -> Self {
         let updates = env.store.updates();
+        let l10n = env.store.l10n();
         Self {
             status: updates.status(),
             go_back: updates.previous(),
             updates,
             env,
             has_notes: whats_new::notes_for(&update::app_version()).is_some(),
-            update: Button::new(tr("Update"), ButtonKind::Primary),
+            update: Button::new(l10n.t("updates-button"), ButtonKind::Primary),
             card_press: Press::default(),
             version_press: Press::default(),
             version_taps: (0, Instant::now()),
@@ -108,27 +99,21 @@ impl UpdatesPage {
 
     /// The card's parts at `rect`: the card, its title and sub line, and
     /// the Update button on the right.
-    fn card(&self, t: &Theme, text: &mut TextRenderer, rect: Rect, offer: &Offer) -> Card {
+    fn card(&self, t: &Theme, text: &mut TextRenderer, rect: Rect, offer: &Offer, l10n: L10n) -> Card {
         let (pad_x, pad_y, gap_x) = (t.mm(3.0), t.mm(2.2), t.mm(3.0));
         let button_h = t.mm(CONTROL_MM);
-        let widest = text.width(tr("Update"), t.button).ceil() as i32 + t.mm(8.0);
+        let widest = text.width(&l10n.t("updates-button"), t.button).ceil() as i32 + t.mm(8.0);
         let button_w = widest.min((rect.w - 2 * pad_x) / 2);
         let text_w = (rect.w - 2 * pad_x - button_w - gap_x).max(0);
-        let title = if i18n::is_ru() {
-            format!("Доступна Verso {}", offer.version)
-        } else {
-            format!("Verso {} is available", offer.version)
-        };
-        let mut sub = if i18n::is_ru() {
-            format!("Загрузка {}", update::file_size(offer.download))
-        } else {
-            format!("{} download", update::file_size(offer.download))
-        };
+        let title = l10n.fmt("updates-summary-available", &[("version", offer.version.to_string().into())]);
+        let size = format::file_size(offer.download, l10n);
+        let mut sub = l10n.fmt("updates-card-download", &[("size", size.into())]);
         if self.status.state.is_skipped(&offer.version) {
-            sub.push_str(tr(" · Skipped"));
+            sub.push_str(&l10n.t("updates-card-skipped-suffix"));
         } else if let Some(at) = self.status.state.checked {
-            let checked_lbl = tr("Checked");
-            sub.push_str(&format!(" · {checked_lbl} {}", since(at)));
+            let when = format::since_unix(at, LocalDateTime::at(update::unix_now()), l10n)
+                .unwrap_or_else(|| l10n.t("sync-ago-earlier").into_owned());
+            sub.push_str(&l10n.fmt("updates-card-checked-suffix", &[("when", when.into())]));
         }
         let title_h = text.measure(&title, t.button, Some(text_w as f32)).1.ceil() as i32;
         let sub_h = text.measure(&sub, t.small.gray(INK2), Some(text_w as f32)).1.ceil() as i32;
@@ -159,23 +144,16 @@ impl UpdatesPage {
         self.version_taps.0 = 0;
         let store = &self.env.store;
         let developer = !store.settings().developer;
-        if !save(store, cx, "settings", |s| s.developer = developer) {
+        if !save(store, cx, "settings-what-settings", |s| s.developer = developer) {
             return;
         }
-        let text = if developer { tr("Developer mode on") } else { tr("Developer mode off") };
+        let text = cx.l10n.t(if developer { "updates-dev-on" } else { "updates-dev-off" });
         if !developer
             && awake::kept_awake().unwrap_or(false)
             && let Err(e) = awake::keep_awake(false)
         {
             log::error!("turning off keep-awake: {e:#}");
-            let msg = if i18n::is_ru() {
-                format!(
-                    "Режим разработчика выключен. Перезагрузите {}, чтобы экран снова засыпал.",
-                    crate::platform::device_name()
-                )
-            } else {
-                format!("Developer mode off. Restart the {} to let it sleep.", crate::platform::device_name())
-            };
+            let msg = cx.l10n.fmt("updates-dev-off-restart", &[("device", crate::platform::device_name().into())]);
             cx.toast(msg, None);
             return;
         }
@@ -184,7 +162,7 @@ impl UpdatesPage {
 
     fn open_offer(&mut self, cx: &EventCx) {
         if let Some(offer) = self.status.update() {
-            self.offer = Some(OfferSheet::new(cx.theme, cx.screen, offer.clone()));
+            self.offer = Some(OfferSheet::new(cx.theme, cx.screen, offer.clone(), cx.l10n));
         }
     }
 
@@ -210,58 +188,52 @@ impl Page for UpdatesPage {
 
     fn sections(&self) -> Vec<Section> {
         self.schedule_relabel();
+        let l10n = self.env.store.l10n();
         let mut sections = Vec::new();
         let available = self.status.update().is_some();
         if available {
-            sections.push(Section::new(vec![Row::custom("update_card", tr("Update")).search(tr("Install update"))]));
+            sections.push(Section::new(vec![
+                Row::custom("update_card", l10n.t("updates-button")).search(l10n.t("updates-install-search")),
+            ]));
         }
-        let mut rows = vec![Row::custom("version", tr("Version")).keywords(&["about", "build", "версия", "сборка"])];
+        let mut rows =
+            vec![Row::custom("version", l10n.t("updates-version")).keywords(l10n.keywords("updates-kw-version"))];
         if !available {
-            let note = self.status.note(since);
+            let note = format::update_status_note(&self.status, LocalDateTime::at(update::unix_now()), l10n);
             rows.push(
-                Row::button("check", tr("Check for updates"), ButtonKind::Secondary)
-                    .keywords(&["upgrade", "new version", "обновления", "проверить"])
+                Row::button("check", l10n.t("updates-check"), ButtonKind::Secondary)
+                    .keywords(l10n.keywords("updates-kw-check"))
                     .note(note)
                     .enabled(!self.status.checking),
             );
         }
         if self.has_notes {
-            rows.push(Row::button("whats_new", tr("What’s new"), ButtonKind::Secondary).keywords(&[
-                "release notes",
-                "changes",
-                "изменения",
-            ]));
+            rows.push(
+                Row::button("whats_new", l10n.t("updates-whats-new"), ButtonKind::Secondary)
+                    .keywords(l10n.keywords("updates-kw-whats-new")),
+            );
         }
         sections.push(Section::new(rows));
         let hours = CHECK_EVERY / 3600;
-        let every = if i18n::is_ru() {
-            format!("Каждые {hours} ч при запуске или пробуждении с Wi-Fi.")
-        } else {
-            format!("Every {hours} hours, at start or wake with Wi-Fi on.")
-        };
         let on = self.env.store.settings().check_updates;
         let auto = if !on {
-            tr("Off. Verso checks only when you ask.").to_owned()
+            l10n.t("updates-auto-off").into_owned()
         } else if self.status.dev {
-            tr("Off for development installs.").to_owned()
+            l10n.t("updates-auto-dev").into_owned()
         } else {
-            every
+            l10n.fmt("updates-auto-every", &[("hours", hours.into())])
         };
         sections.push(Section::new(vec![
-            Row::switch("auto_check", tr("Check automatically"), on)
-                .search(tr("Check for updates automatically"))
+            Row::switch("auto_check", l10n.t("updates-auto-check"), on)
+                .search(l10n.t("updates-auto-check-search"))
                 .note(auto),
         ]));
         let mut links = Vec::new();
         if let Some((_, previous)) = &self.go_back {
-            let lbl = if i18n::is_ru() {
-                format!("Вернуться к {previous}")
-            } else {
-                format!("Go back to {previous}")
-            };
-            links.push(Row::link("go_back", lbl).keywords(&["downgrade", "rollback", "previous version", "откат"]));
+            let lbl = l10n.fmt("updates-go-back", &[("version", previous.to_string().into())]);
+            links.push(Row::link("go_back", lbl).keywords(l10n.keywords("updates-kw-go-back")));
         }
-        links.push(Row::link("downloads", tr("Downloads")));
+        links.push(Row::link("downloads", l10n.t("updates-downloads")));
         sections.push(Section::new(links));
         sections
     }
@@ -273,14 +245,15 @@ impl Page for UpdatesPage {
                 self.refresh();
             }
             ("whats_new", RowEvent::Tap) => {
-                self.whats_new_sheet = Some(WhatsNewSheet::for_version(cx.theme, cx.screen, &update::app_version()));
+                self.whats_new_sheet =
+                    Some(WhatsNewSheet::for_version(cx.theme, cx.screen, &update::app_version(), cx.l10n));
             }
             ("auto_check", RowEvent::Switch(on)) => {
-                save(&self.env.store, cx, "update checks", |s| s.check_updates = on);
+                save(&self.env.store, cx, "settings-what-update-checks", |s| s.check_updates = on);
             }
             ("go_back", RowEvent::Tap) => {
                 if let Some((current, previous)) = &self.go_back {
-                    self.go_back_sheet = Some(GoBackSheet::new(cx.theme, cx.screen, current, previous));
+                    self.go_back_sheet = Some(GoBackSheet::new(cx.theme, cx.screen, current, previous, cx.l10n));
                 }
             }
             ("downloads", RowEvent::Tap) => {
@@ -294,7 +267,9 @@ impl Page for UpdatesPage {
 
     fn custom_height(&self, id: RowId, w: i32, t: &Theme, text: &mut TextRenderer) -> i32 {
         match (id, self.status.update()) {
-            ("update_card", Some(offer)) => self.card(t, text, Rect::new(0, 0, w, 0), offer).card.h,
+            ("update_card", Some(offer)) => {
+                self.card(t, text, Rect::new(0, 0, w, 0), offer, self.env.store.l10n()).card.h
+            }
             _ => t.mm(VERSION_MM),
         }
     }
@@ -303,7 +278,7 @@ impl Page for UpdatesPage {
         let t = cx.theme;
         match (id, self.status.update().cloned()) {
             ("update_card", Some(offer)) => {
-                let card = self.card(t, cx.text, rect, &offer);
+                let card = self.card(t, cx.text, rect, &offer, cx.l10n);
                 if self.card_press.is_down() {
                     cx.canvas.fill_rounded_rect(card.card, t.radius, FILL);
                     cx.hint(card.card, RefreshMode::Fast);
@@ -316,10 +291,11 @@ impl Page for UpdatesPage {
             }
             _ => {
                 // The installed release, which a data-only release moves past the app's own version.
-                let label = match self.status.update() {
-                    Some(_) if i18n::is_ru() => format!("Установлена: Verso {}", self.status.current),
-                    Some(_) => format!("Installed: Verso {}", self.status.current),
-                    None => format!("Verso {}", self.status.current),
+                let ver = self.status.current.to_string();
+                let label = if self.status.update().is_some() {
+                    cx.l10n.fmt("updates-installed-version", &[("version", ver.into())])
+                } else {
+                    format!("Verso {ver}")
                 };
                 cx.line(&label, t.body, rect, HAlign::Left);
             }

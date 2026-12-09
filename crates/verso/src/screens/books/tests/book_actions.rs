@@ -356,11 +356,12 @@ fn home_delete_before_browsing_defers_the_index_and_replays_on_load() -> anyhow:
 
 #[test]
 fn delete_messages_and_folder_subtitles_name_what_is_inside() {
+    let l10n = L10n::default();
     let folder = |books, folders, other_files| {
-        folder_delete_message("Tolkien", &files::Contents { books, folders, other_files })
+        folder_delete_message("Tolkien", &files::Contents { books, folders, other_files }, l10n)
     };
     let selection = |books, folders, other_files, has_folders| {
-        selection::selection_delete_message(&files::Contents { books, folders, other_files }, has_folders)
+        selection::selection_delete_message(&files::Contents { books, folders, other_files }, has_folders, l10n)
     };
     for (message, expected) in [
         (folder(0, 0, 0), "The empty folder “Tolkien” will be removed from this device."),
@@ -391,13 +392,13 @@ fn delete_messages_and_folder_subtitles_name_what_is_inside() {
         assert_eq!(message, expected);
     }
     let mut folder = collections::Folder::default();
-    assert_eq!(folder_subtitle(&folder), "No books", "a library folder may hold other files");
+    assert_eq!(folder_subtitle(&folder, l10n), "No books", "a library folder may hold other files");
     folder.parent = Some("/books".into());
-    assert_eq!(folder_subtitle(&folder), "Empty");
+    assert_eq!(folder_subtitle(&folder, l10n), "Empty");
     folder.children.insert("/books/Tolkien/nested".into());
-    assert_eq!(folder_subtitle(&folder), "1 folder");
+    assert_eq!(folder_subtitle(&folder, l10n), "1 folder");
     folder.count = 2;
-    assert_eq!(folder_subtitle(&folder), "2 books");
+    assert_eq!(folder_subtitle(&folder, l10n), "2 books");
 }
 
 #[test]
@@ -429,6 +430,7 @@ fn details_paginate_long_unicode_paths_and_flash_page_changes_only_in_light() {
             &mut EventCx {
                 theme: &theme,
                 screen,
+                l10n: L10n::default(),
                 now: std::time::Instant::now(),
                 battery: None,
                 dark,
@@ -576,13 +578,14 @@ fn status_waits_for_states_then_follows_marking_finished() -> anyhow::Result<()>
 #[test]
 fn book_details_show_reading_stats_once_recorded() {
     use crate::reader::speed::ReadingSpeed;
+    let l10n = L10n::default();
     let established = ReadingSpeed { chars_per_sec: 20.0, samples: 40 };
-    assert_eq!(reading_stats(&BookState::default()), None, "nothing read");
+    assert_eq!(reading_stats(&BookState::default(), l10n), None, "nothing read");
     let young = BookState { reading_speed: Some(ReadingSpeed { samples: 1, ..established }), ..Default::default() };
-    assert_eq!(reading_stats(&young), None, "a speed not yet established");
+    assert_eq!(reading_stats(&young, l10n), None, "a speed not yet established");
     // Speed only: the pace falls back to it.
     let speed = BookState { reading_speed: Some(established), ..Default::default() };
-    assert_eq!(reading_stats(&speed).as_deref(), Some("Reading stats\nReading pace: 240 words/min"));
+    assert_eq!(reading_stats(&speed, l10n).as_deref(), Some("Reading stats\nReading pace: 240 words/min"));
     // Recorded time: the pace comes from timed turns, not the estimate.
     let stats = crate::stats::BookStats {
         read_secs: 6 * 3600 + 12 * 60,
@@ -595,10 +598,10 @@ fn book_details_show_reading_stats_once_recorded() {
     };
     let read = BookState { stats: Some(stats.clone()), ..speed.clone() };
     let first = crate::clock::LocalDateTime::at(1_795_000_000).unwrap().date();
-    let text = reading_stats(&read).unwrap();
+    let text = reading_stats(&read, l10n).unwrap();
     // The day it was recorded on, after travel to another zone.
     let recorded = crate::stats::BookStats { first_read_day: "2026-11-17".into(), ..stats };
-    let travelled = reading_stats(&BookState { stats: Some(recorded), ..speed }).unwrap();
+    let travelled = reading_stats(&BookState { stats: Some(recorded), ..speed }, l10n).unwrap();
     assert!(travelled.ends_with("First read: 17 Nov 2026"), "{travelled}");
     assert_eq!(
         text,
@@ -608,28 +611,29 @@ fn book_details_show_reading_stats_once_recorded() {
     );
     let book = crate::library::selection_tests::book(0);
     let t = Theme::for_dpi(300);
-    let details = Details::new(&t, Rect::new(0, 0, 1272, 1696), &book, &read);
+    let details = Details::new(&t, Rect::new(0, 0, 1272, 1696), &book, &read, l10n);
     assert!(details.content.ends_with(&format!("\n\n{text}")), "{}", details.content);
 }
 
 #[test]
 fn status_text_names_new_progress_finished_and_rereading() {
+    let l10n = L10n::default();
     let reading = BookState { position: crate::document::Position("p".into()), progress: 3456, ..Default::default() };
-    assert_eq!(status(&BookState::default()), "New");
-    assert_eq!(status(&reading), "34%");
+    assert_eq!(status(&BookState::default(), l10n), "New");
+    assert_eq!(status(&reading, l10n), "34%");
     let finished = BookState { finished: true, ..reading };
-    assert_eq!(status(&finished), "Finished", "no date for books marked before dates were kept");
+    assert_eq!(status(&finished, l10n), "Finished", "no date for books marked before dates were kept");
     let rereading = BookState { rereading: true, ..finished.clone() };
-    assert_eq!(status(&rereading), "Finished · re-reading 34%");
+    assert_eq!(status(&rereading, l10n), "Finished · re-reading 34%");
     let at = crate::clock::LocalDateTime::at(1_795_000_000).unwrap().date();
     assert_eq!(
-        status(&BookState { status_at: 1_795_000_000, ..rereading }),
+        status(&BookState { status_at: 1_795_000_000, ..rereading }, l10n),
         format!("Finished · {at} · re-reading 34%")
     );
     let dnf = BookState { did_not_finish: true, finished: false, rereading: false, ..finished };
-    assert_eq!(status(&dnf), "Did not finish · 34%");
-    assert_eq!(status(&BookState { status_at: 1_795_000_000, ..dnf }), format!("Did not finish · {at} · 34%"));
-    assert_eq!(status(&BookState { did_not_finish: true, ..Default::default() }), "Did not finish");
+    assert_eq!(status(&dnf, l10n), "Did not finish · 34%");
+    assert_eq!(status(&BookState { status_at: 1_795_000_000, ..dnf }, l10n), format!("Did not finish · {at} · 34%"));
+    assert_eq!(status(&BookState { did_not_finish: true, ..Default::default() }, l10n), "Did not finish");
 }
 
 #[test]
@@ -727,7 +731,7 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         books.mark_book(&ids[0], true, cx);
         assert!(store.book(&ids[0]).finished && books.is_finished(&ids[0]));
         assert!(store.book(&ids[0]).status_at > 0, "Mark finished dates the book");
-        assert!(status(&store.book(&ids[0])).starts_with("Finished · "), "Details shows the date");
+        assert!(status(&store.book(&ids[0]), L10n::default()).starts_with("Finished · "), "Details shows the date");
         assert!(crate::stats::store::read_books(&store.root()).books[&ids[0]].finished, "and the statistics");
         books.open_menu(ids[0].clone(), Point::new(200, 600), &t);
         assert_eq!(books.menu().unwrap().items[2].1, "Mark unfinished");

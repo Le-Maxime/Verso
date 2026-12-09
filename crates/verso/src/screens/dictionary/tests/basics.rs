@@ -55,7 +55,7 @@ fn styled_lookup_orders_content_and_pages_identically_in_both_orientations() -> 
             base_forms: Some(BaseForms { query: "leaves".into(), count: 2, parts: false }),
         };
         lookup.warnings = vec!["/gone is not available.".into()];
-        let input = content(&lookup.state, false, false, &lookup.warnings, false, &t);
+        let input = content(&lookup.state, false, false, &lookup.warnings, false, &t, L10n::default());
         let StyledBlock::Paragraph(p) = &input[3] else { panic!("definition paragraph") };
         assert_eq!(p.indent, (4 * t.dictionary_indent) as f32);
         assert_eq!(p.muted, INK2);
@@ -113,6 +113,7 @@ fn styled_lookup_orders_content_and_pages_identically_in_both_orientations() -> 
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         };
         let swipe = |dir| Gesture::Swipe { dir, from: screen.center(), to: screen.center() };
         lookup.on_gesture(&swipe(Direction::Left), &mut cx);
@@ -167,6 +168,7 @@ fn query_editing_switching_preferences_and_stale_replies() -> anyhow::Result<()>
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     let wait = |lookup: &mut Lookup, cx: &mut EventCx| {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -183,7 +185,7 @@ fn query_editing_switching_preferences_and_stale_replies() -> anyhow::Result<()>
     assert!(matches!(&lookup.state, State::Definition { entries, .. } if entries[0].blocks[0].text == "meaning"));
     let exact = lookup.state.clone();
     let first_paragraph = |state: &State| {
-        let StyledBlock::Paragraph(p) = content(state, false, false, &[], false, &t).remove(0) else {
+        let StyledBlock::Paragraph(p) = content(state, false, false, &[], false, &t, L10n::default()).remove(0) else {
             panic!("first paragraph")
         };
         p.text

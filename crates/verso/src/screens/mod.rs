@@ -14,6 +14,7 @@ mod fit_tests;
 pub mod folder_choice;
 pub mod folders;
 pub mod footnote;
+pub mod format;
 pub mod gallery;
 pub mod get_dictionaries;
 pub mod koreader_import;
@@ -312,6 +313,7 @@ pub struct EventCx<'a> {
     /// only for cadence (whether a cleanup flash is worth it); the waveform
     /// is `plan_refresh`'s choice.
     pub dark: bool,
+    pub l10n: crate::i18n::L10n,
     pub(crate) toast: &'a mut Option<Toast>,
     pub(crate) forced: &'a mut Vec<Update>,
     pub(crate) needs_redraw: &'a mut bool,

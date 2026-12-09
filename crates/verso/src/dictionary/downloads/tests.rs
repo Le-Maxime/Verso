@@ -442,5 +442,8 @@ fn the_catalog_is_verified_saved_and_shown_offline() {
     assert!(!status.fresh);
     let error = status.catalog_error.unwrap();
     assert_eq!(error, InstallError::Network(CheckError::Fetch(FetchError::Status(404))));
-    assert_eq!(error.plain(), "The dictionary list wasn’t found on the server.");
+    assert_eq!(
+        crate::screens::format::install_error_plain(&error, crate::i18n::L10n::default()),
+        "The dictionary list wasn’t found on the server."
+    );
 }

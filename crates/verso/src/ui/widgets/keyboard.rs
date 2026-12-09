@@ -2,6 +2,7 @@
 //! It types in the layouts enabled in Settings → Display → Interface → Keyboard layouts
 //! (`Settings::keyboard_layouts`); the Globe key cycles them and is left
 //! out, its slot going to Space, when only one is enabled.
+use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -120,6 +121,7 @@ enum KeyFace {
     /// capital while Shift is on.
     Char,
     Icon(Icon),
+    Submit,
 }
 
 /// The character Shift gives `ch`: a one-character capital (so ß stays ß
@@ -170,7 +172,7 @@ impl Key {
         }
     }
 
-    fn draw(&self, cx: &mut DrawCx, shift: Shift) {
+    fn draw(&self, cx: &mut DrawCx, shift: Shift, submit: &str) {
         let t = cx.theme;
         let (r, radius, border) = (self.rect, t.radius, t.border as f32);
         let pressed = self.press.is_down();
@@ -212,15 +214,23 @@ impl Key {
             }
         };
         let mut buf = [0; 4];
-        let label = match self.face {
+        let label: Cow<'_, str> = match self.face {
             KeyFace::Icon(icon) => {
                 let size = t.pt(10.5) as i32;
                 cx.icon(icon, r, size, fg);
                 return;
             }
-            KeyFace::Text(label) => label,
-            KeyFace::Char => self.char(shift).unwrap_or_default().encode_utf8(&mut buf),
+            KeyFace::Text(label) => Cow::Borrowed(label),
+            KeyFace::Char => Cow::Borrowed(self.char(shift).unwrap_or_default().encode_utf8(&mut buf)),
+            KeyFace::Submit => {
+                if submit.is_empty() {
+                    cx.l10n.t("keyboard-search")
+                } else {
+                    Cow::Borrowed(submit)
+                }
+            }
         };
+        let label = label.as_ref();
         let text = match style {
             KeyStyle::Letter => TextStyle::new(t.pt(10.5), Weight::Regular, Family::Sans).gray(fg),
             KeyStyle::Function | KeyStyle::Active => TextStyle::new(t.pt(9.5), Weight::Regular, Family::Sans).gray(fg),
@@ -254,8 +264,8 @@ pub struct Keyboard {
     screen: Rect,
     keys: Vec<Key>,
     outside: bool,
-    /// The submit key's label; empty means "Search".
-    submit: &'static str,
+    /// The submit key's label; empty uses localized "Search".
+    submit: Cow<'static, str>,
 }
 
 impl Keyboard {
@@ -288,8 +298,8 @@ impl Keyboard {
     }
 
     /// Names the submit key (for example "Save"); call before `place`.
-    pub fn set_submit(&mut self, label: &'static str) {
-        self.submit = label;
+    pub fn set_submit(&mut self, label: impl Into<Cow<'static, str>>) {
+        self.submit = label.into();
     }
 
     pub fn place(&mut self, screen: Rect, t: &Theme) {
@@ -366,7 +376,6 @@ impl Keyboard {
         // Without Globe, Space takes its slot (5).
         let sym_label = if self.symbols { "ABC" } else { "123" };
         let lang_label = self.layout().name();
-        let submit_label = if self.submit.is_empty() { "Search" } else { self.submit };
         let mut bottom = vec![(0, 3, KeyFace::Text(sym_label), KeyStyle::Function, KeyAction::Symbols)];
         if self.has_globe() {
             bottom.push((3, 5, KeyFace::Icon(Icon::Globe), KeyStyle::Function, KeyAction::Language));
@@ -376,7 +385,7 @@ impl Keyboard {
             (space_start, 13, KeyFace::Text(lang_label), KeyStyle::Space, KeyAction::Char(' ')),
             (13, 15, KeyFace::Text("←"), KeyStyle::Function, KeyAction::Input(TextInput::Left)),
             (15, 17, KeyFace::Text("→"), KeyStyle::Function, KeyAction::Input(TextInput::Right)),
-            (17, 20, KeyFace::Text(submit_label), KeyStyle::Primary, KeyAction::Input(TextInput::Submit)),
+            (17, 20, KeyFace::Submit, KeyStyle::Primary, KeyAction::Input(TextInput::Submit)),
         ]);
         for (u0, u1, face, style, action) in bottom {
             self.add_key(u0, u1, 20, y, x0, w_span, key_h, gap, face, style, action);
@@ -548,7 +557,7 @@ impl Keyboard {
         cx.fill(self.rect, PAPER);
         cx.hline(self.rect.y, self.rect.x, self.rect.right(), cx.theme.hairline, LINE);
         for key in &self.keys {
-            key.draw(cx, self.shift);
+            key.draw(cx, self.shift, &self.submit);
         }
     }
 }
@@ -575,6 +584,11 @@ mod tests {
             KeyFace::Text(s) => Some(s.into()),
             KeyFace::Char => key.char(k.shift).map(String::from),
             KeyFace::Icon(_) => None,
+            KeyFace::Submit => Some(if k.submit.is_empty() {
+                crate::i18n::L10n::default().t("keyboard-search").into_owned()
+            } else {
+                k.submit.to_string()
+            }),
         }
     }
 

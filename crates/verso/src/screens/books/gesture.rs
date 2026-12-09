@@ -63,9 +63,9 @@ impl Books {
             && let Some(PressEvent::Tap) = self.home_view.notice_press.on_gesture(g, self.home_view.notice_rect)
         {
             if let Some(crash) = self.crash_notice.clone() {
-                self.overlay = Some(Overlay::Crash(CrashSheet::new(cx.theme, self.screen, crash)));
+                self.overlay = Some(Overlay::Crash(CrashSheet::new(cx.theme, self.screen, crash, cx.l10n)));
             } else if let Some(offer) = &self.notice {
-                self.overlay = Some(Overlay::Offer(OfferSheet::new(cx.theme, self.screen, offer.clone())));
+                self.overlay = Some(Overlay::Offer(OfferSheet::new(cx.theme, self.screen, offer.clone(), cx.l10n)));
             }
             return Action::None;
         }
@@ -193,7 +193,7 @@ impl Books {
                 self.overlay = Some(Overlay::Details(Details::from_text(
                     cx.theme,
                     self.screen,
-                    "Folder path",
+                    &cx.l10n.t("library-folder-path"),
                     path.display().to_string(),
                 )));
                 return Action::None;
@@ -202,8 +202,13 @@ impl Books {
         if !self.is_home() {
             let old_page = self.pager.page;
             if self.pager.on_gesture(g) == Some(PagerEvent::Jump) {
-                self.overlay =
-                    Some(Overlay::Jump(PageJump::new(cx.theme, self.screen, self.pager.page, self.pager.pages)));
+                self.overlay = Some(Overlay::Jump(PageJump::new(
+                    cx.theme,
+                    self.screen,
+                    self.pager.page,
+                    self.pager.pages,
+                    cx.l10n,
+                )));
                 return Action::None;
             }
             if let Gesture::Swipe { dir, .. } = *g {
@@ -224,7 +229,7 @@ impl Books {
                     if let Some(path) = self.folders.get(i).cloned() {
                         self.navigate(Some(path), cx);
                     } else {
-                        cx.toast(crate::i18n::tr("Paste or cancel first"), None);
+                        cx.toast(cx.l10n.t("library-paste-or-cancel-first"), None);
                     }
                 }
                 self.apply_pending(cx);
@@ -279,6 +284,7 @@ impl Books {
     /// The body of `Screen::on_gesture`, which calls it: an inherent
     /// `on_gesture` would shadow the trait method at every call site.
     pub(super) fn handle_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+        self.l10n = cx.l10n;
         self.last_input = cx.now;
         if matches!(g, Gesture::Down(_)) {
             self.touching = true;
@@ -438,96 +444,27 @@ impl Books {
         } else if let Some(Overlay::Menu(target, menu)) = &mut self.overlay {
             let before = menu.is_pressed();
             let event = menu.on_gesture(&g, cx.theme);
-            let delete_index = menu.items.len() - 1;
-            let select_lbl = crate::i18n::tr("Select");
-            let move_lbl = crate::i18n::tr("Move");
-            let mark_all_lbl = crate::i18n::tr("Mark all finished");
-            let select_index = menu.items.iter().position(|(_, label)| label == select_lbl);
-            let move_index = menu.items.iter().position(|(_, label)| label == move_lbl);
-            let chosen = match &event {
-                Some(MenuEvent::Chosen(i)) => menu.items.get(*i).map(|(_, label)| label.clone()),
-                _ => None,
-            };
-            // A folder's or group's Mark all does what its label said, even
-            // if the states that would relabel it arrived since.
-            let mark_finished = chosen.as_deref() == Some(mark_all_lbl);
             let target = target.clone();
             if let Some(event) = event {
                 self.overlay = None;
-                if matches!(event, MenuEvent::Chosen(i) if Some(i) == select_index) {
-                    self.start_selection(target, cx);
-                    return Action::None;
-                }
-                if matches!(event, MenuEvent::Chosen(i) if Some(i) == move_index) {
-                    self.start_move(vec![target], cx);
-                    return Action::None;
-                }
-                match (target, event) {
-                    // Book menu items vary with the book, so they go by label.
-                    (Target::Book(id), event) => {
-                        let chosen = chosen.as_deref().unwrap_or_default();
-                        if chosen == crate::i18n::tr("Open") {
-                            self.open(id, cx);
-                        } else if chosen == crate::i18n::tr("Details") {
-                            // Home entries are stripped summaries; show the full record.
-                            if let Some(book) = self.reading_book(&id) {
-                                self.overlay = Some(Overlay::Details(Details::new(
-                                    cx.theme,
-                                    self.screen,
-                                    &book,
-                                    &self.store.book(&id),
-                                )));
+                if let MenuEvent::Chosen(i) = event {
+                    match target {
+                        MenuTarget::Book(id, actions) => {
+                            if let Some(&action) = actions.get(i) {
+                                self.book_menu_chosen(id, action, cx);
                             }
-                        } else if chosen == crate::i18n::tr("Synopsis") {
-                            self.show_synopsis(&id, cx);
-                        } else if chosen == crate::i18n::tr("Mark finished") {
-                            self.mark_book(&id, true, cx);
-                        } else if chosen == crate::i18n::tr("Mark unfinished") {
-                            self.mark_book(&id, false, cx);
-                        } else if chosen == crate::i18n::tr("Mark did not finish") {
-                            self.mark_did_not_finish(&id, cx);
-                        } else if matches!(event, MenuEvent::Chosen(index) if index == delete_index) {
-                            if let Some(book) = self.book(&id) {
-                                let title: String = book.metadata.title.chars().take(160).collect();
-                                let bidi = crate::gfx::isolate_bidi(&title);
-                                let message = if crate::i18n::is_ru() {
-                                    format!("Книга «{bidi}» и прогресс её чтения будут удалены с устройства.")
-                                } else {
-                                    format!("“{bidi}” and its reading progress will be removed from this device.")
-                                };
-                                self.overlay = Some(Overlay::Confirm(ConfirmDelete::new(
-                                    cx.theme,
-                                    self.screen,
-                                    ConfirmRequest::Item(Target::Book(id)),
-                                    crate::i18n::tr("Delete book?"),
-                                    message,
-                                )));
+                        }
+                        MenuTarget::Folder(path, actions) => {
+                            if let Some(&action) = actions.get(i) {
+                                self.folder_menu_chosen(path, action, cx);
                             }
-                        } else if chosen == crate::i18n::tr("Pin to Home") {
-                            self.set_pinned(&id, true, cx);
-                        } else if chosen == crate::i18n::tr("Unpin from Home") {
-                            self.set_pinned(&id, false, cx);
-                        } else if chosen == crate::i18n::tr("Remove from Home") {
-                            self.hide_from_continue(&id, cx);
+                        }
+                        MenuTarget::Group(group, series, actions) => {
+                            if let Some(&action) = actions.get(i) {
+                                self.group_menu_chosen(group, series, action, cx);
+                            }
                         }
                     }
-                    (Target::Group(group, series), MenuEvent::Chosen(i)) => {
-                        self.group_menu_chosen(group, series, i, mark_finished, cx)
-                    }
-                    (Target::Group(..), _) => {}
-                    (Target::Folder(path), event) => match event {
-                        MenuEvent::Chosen(0) => self.navigate(Some(path), cx),
-                        MenuEvent::Chosen(1) => self.folder_details(&path, cx.theme),
-                        MenuEvent::Chosen(2) => {
-                            self.navigate(Some(path.clone()), cx);
-                            self.toggle_search(cx);
-                        }
-                        MenuEvent::Chosen(3) => self.ask_mark_folder(path, mark_finished, cx),
-                        MenuEvent::Chosen(6) => self.start_name(NameOperation::Create(path), cx.theme),
-                        MenuEvent::Chosen(7) => self.start_name(NameOperation::Rename(path), cx.theme),
-                        MenuEvent::Chosen(8) => self.ask_delete_folder(path, cx),
-                        _ => {}
-                    },
                 }
                 if self.reader.is_none() {
                     cx.redraw();

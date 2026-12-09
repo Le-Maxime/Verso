@@ -94,7 +94,7 @@ fn jumps_offer_one_tap_back_until_the_next_page_turn() {
     // Search hits keep their own Return on the search bar.
     test_cx(&theme, |cx| r.jump_away(None, Position("page-9".into()), cx));
     arrive(&mut r, 9);
-    r.search_bar = Some(SearchBar::new(&theme, r.screen));
+    r.search_bar = Some(SearchBar::new(&theme, r.screen, L10n::default()));
     assert!(draw(&mut r).is_empty());
 }
 
@@ -212,6 +212,7 @@ fn holding_a_picture_opens_the_viewer_before_text_selection() {
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         };
         for g in gestures {
             r.on_gesture(*g, &mut cx);
@@ -268,6 +269,7 @@ fn holding_a_picture_opens_the_viewer_before_text_selection() {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     r.receive(Reply::Image { request, result: image() }, &mut cx);
     assert_eq!(cx_forced, clean);
@@ -501,7 +503,16 @@ fn contents_opened_before_repagination_uses_positions_after_it_finishes() {
         vec![TocEntry { title: "Chapter".into(), level: 1, page: 1, position: Position("chapter".into()), y: None }];
     let numbering = r.page_numbering();
     r.overlay = Overlay::Contents(Box::new(Contents::new(
-        &theme, r.screen, &old_toc, numbering, 0, r.pages, false, None, None,
+        &theme,
+        r.screen,
+        &old_toc,
+        numbering,
+        0,
+        r.pages,
+        false,
+        None,
+        None,
+        L10n::default(),
     )));
     r.layout = LayoutState::Idle { trying: false }; // The new layout has finished since opening Contents.
     let p = crate::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);

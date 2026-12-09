@@ -6,12 +6,14 @@
 //! never starts the service. The server page (the preset, the address, the
 //! login and *Test connection*) is in `server.rs`; the options page is in
 //! `options.rs`.
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::time::Instant;
 
 use crate::clock::LocalDateTime;
 use crate::geom::Rect;
-use crate::i18n::{self, tr};
+use crate::i18n::L10n;
+use crate::screens::format;
 use crate::screens::{Action, EventCx};
 use crate::store::Settings;
 use crate::sync::service::{Ask, Asker, Status};
@@ -29,24 +31,17 @@ mod server;
 pub(super) use options::{SyncOptionsPage, options_summary};
 pub(super) use server::{SyncServerPage, server_summary};
 
-fn on_names() -> [&'static str; 2] {
-    [tr("Off"), tr("On")]
+fn on_names(l10n: L10n) -> [Cow<'static, str>; 2] {
+    [l10n.t("switch-off"), l10n.t("switch-on")]
 }
 /// A direction's choices, by index.
 const DIRECTIONS: [Direction; 2] = [Direction::Automatic, Direction::Manual];
-fn direction_names() -> [&'static str; 2] {
-    [tr("Automatic"), tr("Manual")]
+fn direction_names(l10n: L10n) -> [Cow<'static, str>; 2] {
+    [l10n.t("sync-dir-auto"), l10n.t("sync-dir-manual")]
 }
 const PRESETS: [Preset; 3] = [Preset::BookOrbit, Preset::Koreader, Preset::Other];
-fn preset_names() -> [&'static str; 3] {
-    ["BookOrbit", "KOReader", tr("Other")]
-}
-
-/// Under the Sync row while Off.
-fn off_note() -> &'static str {
-    tr(
-        "Pick up where you left off on a phone, a web reader or another e-reader, through a BookOrbit or KOReader sync server.",
-    )
+fn preset_names(l10n: L10n) -> [Cow<'static, str>; 3] {
+    ["BookOrbit".into(), "KOReader".into(), l10n.t("sync-preset-other")]
 }
 
 fn index<T: PartialEq>(all: &[T], value: &T) -> usize {
@@ -54,50 +49,36 @@ fn index<T: PartialEq>(all: &[T], value: &T) -> usize {
 }
 
 /// The server's name: "BookOrbit", "KOReader" or "Other".
-fn preset_name(sync: &Config) -> &'static str {
-    preset_names()[index(&PRESETS, &sync.preset)]
+fn preset_name(sync: &Config, l10n: L10n) -> Cow<'static, str> {
+    preset_names(l10n)[index(&PRESETS, &sync.preset)].clone()
 }
 
 /// The Progress sync row's value: "Off", or the server, followed by the
 /// directions unless both are Automatic.
-pub(super) fn summary(s: &Settings) -> String {
+pub(super) fn summary(s: &Settings, l10n: L10n) -> String {
     let sync = &s.progress_sync;
     if !sync.on {
-        return tr("Off").into();
+        return l10n.t("switch-off").into_owned();
     }
-    let server = preset_name(sync);
+    let server = preset_name(sync, l10n);
     match (sync.checks_automatically(), sync.sends_automatically()) {
-        (true, true) => server.into(),
-        (true, false) => format!("{server} · {}", tr("check only")),
-        (false, true) => format!("{server} · {}", tr("send only")),
-        (false, false) => format!("{server} · {}", tr("Manual")),
+        (true, true) => server.into_owned(),
+        (true, false) => l10n.fmt("sync-summary-check-only", &[("server", server.as_ref().into())]),
+        (false, true) => l10n.fmt("sync-summary-send-only", &[("server", server.as_ref().into())]),
+        (false, false) => l10n.fmt("sync-summary-manual", &[("server", server.as_ref().into())]),
     }
 }
 
 /// How long ago `at` was, in Unix seconds: "just now", "5 min ago", "2 hours
 /// ago", then by the day.
-fn ago(at: u64, now: u64) -> String {
-    if i18n::is_ru() {
-        return match now.saturating_sub(at) {
-            0..60 => "только что".into(),
-            s @ 60..3600 => format!("{} мин назад", s / 60),
-            s @ 3600..86_400 => {
-                let h = (s / 3600) as usize;
-                format!("{h} {} назад", i18n::ru_plural(h, "час", "часа", "часов"))
-            }
-            _ => LocalDateTime::at(at)
-                .zip(LocalDateTime::at(now))
-                .map_or_else(|| "ранее".into(), |(at, now)| at.ago(now)),
-        };
-    }
+fn ago(at: u64, now: u64, l10n: L10n) -> String {
     match now.saturating_sub(at) {
-        0..60 => "just now".into(),
-        s @ 60..3600 => format!("{} min ago", s / 60),
-        3600..7200 => "1 hour ago".into(),
-        s @ 7200..86_400 => format!("{} hours ago", s / 3600),
-        _ => {
-            LocalDateTime::at(at).zip(LocalDateTime::at(now)).map_or_else(|| "earlier".into(), |(at, now)| at.ago(now))
-        }
+        0..60 => l10n.t("sync-ago-just-now").into_owned(),
+        s @ 60..3600 => l10n.count("sync-ago-minutes", (s / 60) as usize),
+        s @ 3600..86_400 => l10n.count("sync-ago-hours", (s / 3600) as usize),
+        _ => LocalDateTime::at(at)
+            .zip(LocalDateTime::at(now))
+            .map_or_else(|| l10n.t("sync-ago-earlier").into_owned(), |(at, now)| format::ago(at, now, l10n)),
     }
 }
 
@@ -107,27 +88,20 @@ fn unix_now() -> u64 {
 
 /// The last request's outcome, under *Sync now*.
 /// Another login's or server's result isn't shown: it says nothing about this one.
-fn status_note(status: Option<&Status>, sync: &Config, now: u64) -> String {
+fn status_note(status: Option<&Status>, sync: &Config, now: u64, l10n: L10n) -> String {
     if status.is_some_and(|s| waits_for_login(s, sync)) {
-        return tr("Wrong username or password. Automatic sync waits until you change the login.").into();
-    }
-    if i18n::is_ru() {
-        return match status.and_then(|s| s.last_for(sync)) {
-            Some((at, Ok(()))) => format!("Синхронизировано: {}.", ago(*at, now)),
-            Some((at, Err(crate::sync::SyncError::Network(_)))) => {
-                format!("Сервер недоступен. Попытка: {}.", ago(*at, now))
-            }
-            Some((at, Err(e))) => format!("{e}. Попытка: {}.", ago(*at, now)),
-            None => "Отправляет новые позиции и проверяет открытую книгу.".into(),
-        };
+        return l10n.t("sync-note-wrong-login").into_owned();
     }
     match status.and_then(|s| s.last_for(sync)) {
-        Some((at, Ok(()))) => format!("Synced {}.", ago(*at, now)),
+        Some((at, Ok(()))) => l10n.fmt("sync-note-synced", &[("when", ago(*at, now, l10n).into())]),
         Some((at, Err(crate::sync::SyncError::Network(_)))) => {
-            format!("Couldn't reach the server. Tried {}.", ago(*at, now))
+            l10n.fmt("sync-note-unreachable", &[("when", ago(*at, now, l10n).into())])
         }
-        Some((at, Err(e))) => format!("{e}. Tried {}.", ago(*at, now)),
-        None => "Sends positions not sent yet and checks the open book.".into(),
+        Some((at, Err(e))) => l10n.fmt(
+            "sync-note-error",
+            &[("error", format::sync_error(e, l10n).into()), ("when", ago(*at, now, l10n).into())],
+        ),
+        None => l10n.t("sync-note-idle").into_owned(),
     }
 }
 
@@ -182,10 +156,11 @@ pub(super) struct ProgressSyncPage {
 impl ProgressSyncPage {
     pub(super) fn new(env: Env) -> Self {
         let asking = Asking::new(&env, Ask::SyncNow);
+        let l10n = env.store.l10n();
         Self {
             env,
             asking,
-            sync_now: Button::new("Sync now", ButtonKind::Primary),
+            sync_now: Button::new(l10n.t("sync-now"), ButtonKind::Primary),
             shown_at: Cell::new(None),
             relabel_at: Cell::new(None),
         }
@@ -209,45 +184,36 @@ impl Page for ProgressSyncPage {
 
     fn sections(&self) -> Vec<Section> {
         let s = self.env.store.settings();
+        let l10n = self.env.store.l10n();
         let sync = &s.progress_sync;
-        let sync_row = Row::choice("sync", tr("Sync"), on_names().to_vec(), Some(usize::from(sync.on)))
-            .search(tr("Progress sync"))
-            .keywords(&["sync", "position", "bookorbit", "koreader", "server", "синхронизация"]);
+        let sync_row = Row::choice("sync", l10n.t("sync-label"), on_names(l10n), Some(usize::from(sync.on)))
+            .search(l10n.t("sync-search"))
+            .keywords(l10n.keywords("sync-kw-sync"));
         if !sync.on {
-            return vec![Section::new(vec![sync_row.note(off_note())])];
+            return vec![Section::new(vec![sync_row.note(l10n.t("sync-off-note"))])];
         }
-        let direction = |id: RowId, label: &'static str, value: Direction| {
-            Row::choice(id, label, direction_names().to_vec(), Some(index(&DIRECTIONS, &value)))
+        let direction = |id: RowId, label: Cow<'static, str>, value: Direction| {
+            Row::choice(id, label, direction_names(l10n), Some(index(&DIRECTIONS, &value)))
         };
-        let check_row = direction("check", tr("Check the server"), sync.check).keywords(&[
-            "sync",
-            "automatic",
-            "manual",
-            "pull",
-            "проверка",
-        ]);
-        let send_row = direction("send", tr("Send my position"), sync.send).keywords(&[
-            "sync",
-            "automatic",
-            "manual",
-            "push",
-            "отправка",
-        ]);
-        let server =
-            Row::link("server", PageId::SyncServer.title()).value(server_summary(&s)).opens(PageId::SyncServer);
-        let options = Row::link("options", PageId::ProgressSyncOptions.title())
-            .value(options_summary(&s))
+        let check_row =
+            direction("check", l10n.t("sync-check-server"), sync.check).keywords(l10n.keywords("sync-kw-check"));
+        let send_row =
+            direction("send", l10n.t("sync-send-position"), sync.send).keywords(l10n.keywords("sync-kw-send"));
+        let server = Row::link("server", PageId::SyncServer.title(l10n))
+            .value(server_summary(&s, l10n))
+            .opens(PageId::SyncServer);
+        let options = Row::link("options", PageId::ProgressSyncOptions.title(l10n))
+            .value(options_summary(&s, l10n))
             .opens(PageId::ProgressSyncOptions);
         let status = self.asking.id.is_none().then(|| self.env.store.sync_started().map(|service| service.status()));
         let shown = status.as_ref().and_then(Option::as_ref).filter(|s| !waits_for_login(s, sync));
         self.shown_at.set(shown.and_then(|s| s.last_for(sync)).map(|(at, _)| *at));
         self.schedule_relabel();
         let note = match status {
-            None => tr("Syncing…").to_owned(),
-            Some(status) => status_note(status.as_ref(), sync, unix_now()),
+            None => l10n.t("toast-syncing").into_owned(),
+            Some(status) => status_note(status.as_ref(), sync, unix_now(), l10n),
         };
-        let actions =
-            Row::custom("actions", tr("Sync now")).keywords(&["check", "send", "синхронизировать"]).note(note);
+        let actions = Row::custom("actions", l10n.t("sync-now")).keywords(l10n.keywords("sync-kw-actions")).note(note);
         vec![Section::new(vec![sync_row, check_row, send_row]), Section::new(vec![server, options, actions])]
     }
 
@@ -279,13 +245,13 @@ impl Page for ProgressSyncPage {
         match (id, event) {
             // Off keeps the directions for turning sync on again.
             ("sync", RowEvent::Choose(i)) => {
-                save(store, cx, "progress sync", |s| s.progress_sync.on = i == 1);
+                save(store, cx, "settings-what-progress-sync", |s| s.progress_sync.on = i == 1);
             }
             ("check", RowEvent::Choose(i)) => {
-                save(store, cx, "progress sync", |s| s.progress_sync.check = DIRECTIONS[i]);
+                save(store, cx, "settings-what-progress-sync", |s| s.progress_sync.check = DIRECTIONS[i]);
             }
             ("send", RowEvent::Choose(i)) => {
-                save(store, cx, "progress sync", |s| s.progress_sync.send = DIRECTIONS[i]);
+                save(store, cx, "settings-what-progress-sync", |s| s.progress_sync.send = DIRECTIONS[i]);
             }
             ("server", RowEvent::Tap) => return Action::Push(PageId::SyncServer.open(cx.theme, cx.screen, &self.env)),
             ("options", RowEvent::Tap) => {
@@ -300,8 +266,8 @@ impl Page for ProgressSyncPage {
     fn on_background(&mut self, cx: &mut EventCx) {
         let Some(result) = self.asking.answer(&self.env) else { return };
         match result {
-            Ok(()) => cx.toast(crate::i18n::tr("Synced"), None),
-            Err(e) => cx.toast(e.to_string(), None),
+            Ok(()) => cx.toast(cx.l10n.t("toast-synced"), None),
+            Err(e) => cx.toast(format::sync_error(&e, cx.l10n), None),
         }
         cx.redraw();
     }

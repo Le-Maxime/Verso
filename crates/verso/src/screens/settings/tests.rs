@@ -52,88 +52,91 @@ fn every_page_fits_every_screen() {
         .unwrap();
     let key = Some("12345678-1234-1234-1234-1234567890ab:fx".to_owned());
     let mut errors = Vec::new();
-    for (w, h, dpi) in SCREENS {
-        let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
-        let env = env(&store);
-        let buttons = store.clone().with_page_buttons(dpi >= 300);
-        errors.extend(fit(&t, screen, &buttons, reading::ReadingPage::new(super::screen::tests::env(&buttons))));
-        errors.extend(fit(&t, screen, &store, reading::PagesPage::new(store.clone())));
-        errors.extend(fit(&t, screen, &store, reading::TapZonesPage::new(screen, store.clone())));
-        errors.extend(fit(&t, screen, &store, interface::KeyboardLayoutsPage::new(store.clone())));
-        let colour = store.clone().with_color(crate::gfx::ColorMode::Color32);
-        errors.extend(fit(&t, screen, &colour, reading::HighlightsPage::new(colour.clone())));
-        let sensor = store.clone().with_accelerometer(dpi >= 300);
-        errors.extend(fit(&t, screen, &sensor, display::DisplayPage::new(super::screen::tests::env(&sensor))));
-        errors.extend(fit(&t, screen, &store, interface::InterfacePage::new(env.clone())));
-        errors.extend(fit(&t, screen, &store, library::LibraryPage::new(env.clone())));
-        errors.extend(fit(&t, screen, &store, library::HomePage::new(store.clone())));
-        errors.extend(fit(&t, screen, &store, library::CoversPage::new(store.clone())));
-        errors.extend(fit(&t, screen, &store, library::ProgressBarsPage::new(store.clone())));
-        errors.extend(fit(&t, screen, &store, text_files::TextFilesPage::new(&t, screen, store.clone())));
-        errors.extend(fit(&t, screen, &store, lookup::LookupPage::new(env.clone())));
-        errors.extend(fit(&t, screen, &store, wifi::WifiPage::new(env.clone()).with_reachable_ssh()));
-        let mut status = store.updates().status();
-        let go_back = Some(("0.2.0".parse().unwrap(), "0.1.0".parse().unwrap()));
-        for available in [Some(offer()), None] {
-            status.state.available = available;
-            let mut updates = updates::UpdatesPage::new(env.clone());
-            updates.set_status(status.clone(), go_back.clone());
-            errors.extend(fit(&t, screen, &store, updates));
-        }
-        errors.extend(fit(&t, screen, &store, help::HelpPage::new(env.clone())));
-        // Its fullest state: the longest readings any supported Kindle gives.
-        errors.extend(fit(&t, screen, &store, about::AboutPage::new(env.clone()).with_longest_readings()));
-        errors.extend(fit(&t, screen, &store, advanced::AdvancedPage::new(store.clone())));
-        // Progress sync, its Server page and Sync options with every row: an
-        // http address shows its warning; both checks off shows its note;
-        // status notes are checked with both the 401 stop and a long network error.
-        let sync = store.clone();
-        let sync_cfg = crate::sync::Config {
-            on: true,
-            check_on_open: false,
-            check_on_wake: false,
-            preset: crate::sync::Preset::BookOrbit,
-            address: "http://192.168.100.200:3000".into(),
-            username: "a-long-user-name@example.com".into(),
-            key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
-            ..Default::default()
-        };
-        sync.update_settings(|s| s.progress_sync = sync_cfg.clone()).unwrap();
-        let long_net = crate::sync::SyncError::Network(
+    for &l10n in crate::i18n::locales() {
+        store.update_settings(|s| s.language = l10n.code().into()).unwrap();
+        for (w, h, dpi) in SCREENS {
+            let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
+            let env = env(&store);
+            let buttons = store.clone().with_page_buttons(dpi >= 300);
+            errors.extend(fit(&t, screen, &buttons, reading::ReadingPage::new(super::screen::tests::env(&buttons))));
+            errors.extend(fit(&t, screen, &store, reading::PagesPage::new(store.clone())));
+            errors.extend(fit(&t, screen, &store, reading::TapZonesPage::new(screen, store.clone())));
+            errors.extend(fit(&t, screen, &store, interface::KeyboardLayoutsPage::new(store.clone())));
+            let colour = store.clone().with_color(crate::gfx::ColorMode::Color32);
+            errors.extend(fit(&t, screen, &colour, reading::HighlightsPage::new(colour.clone())));
+            let sensor = store.clone().with_accelerometer(dpi >= 300);
+            errors.extend(fit(&t, screen, &sensor, display::DisplayPage::new(super::screen::tests::env(&sensor))));
+            errors.extend(fit(&t, screen, &store, interface::InterfacePage::new(env.clone())));
+            errors.extend(fit(&t, screen, &store, library::LibraryPage::new(env.clone())));
+            errors.extend(fit(&t, screen, &store, library::HomePage::new(store.clone())));
+            errors.extend(fit(&t, screen, &store, library::CoversPage::new(store.clone())));
+            errors.extend(fit(&t, screen, &store, library::ProgressBarsPage::new(store.clone())));
+            errors.extend(fit(&t, screen, &store, text_files::TextFilesPage::new(&t, screen, store.clone())));
+            errors.extend(fit(&t, screen, &store, lookup::LookupPage::new(env.clone())));
+            errors.extend(fit(&t, screen, &store, wifi::WifiPage::new(env.clone()).with_reachable_ssh()));
+            let mut status = store.updates().status();
+            let go_back = Some(("0.2.0".parse().unwrap(), "0.1.0".parse().unwrap()));
+            for available in [Some(offer()), None] {
+                status.state.available = available;
+                let mut updates = updates::UpdatesPage::new(env.clone());
+                updates.set_status(status.clone(), go_back.clone());
+                errors.extend(fit(&t, screen, &store, updates));
+            }
+            errors.extend(fit(&t, screen, &store, help::HelpPage::new(env.clone())));
+            // Its fullest state: the longest readings any supported Kindle gives.
+            errors.extend(fit(&t, screen, &store, about::AboutPage::new(env.clone()).with_longest_readings()));
+            errors.extend(fit(&t, screen, &store, advanced::AdvancedPage::new(store.clone())));
+            // Progress sync, its Server page and Sync options with every row: an
+            // http address shows its warning; both checks off shows its note;
+            // status notes are checked with both the 401 stop and a long network error.
+            let sync = store.clone();
+            let sync_cfg = crate::sync::Config {
+                on: true,
+                check_on_open: false,
+                check_on_wake: false,
+                preset: crate::sync::Preset::BookOrbit,
+                address: "http://192.168.100.200:3000".into(),
+                username: "a-long-user-name@example.com".into(),
+                key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
+                ..Default::default()
+            };
+            sync.update_settings(|s| s.progress_sync = sync_cfg.clone()).unwrap();
+            let long_net = crate::sync::SyncError::Network(
             "dns error: failed to lookup address information for very-long-hostname.local.example.com: Name or service not known".into(),
         );
-        let login = sync_cfg.login();
-        let statuses = [
-            crate::sync::service::Status { stopped: Some(login.clone()), ..Default::default() },
-            crate::sync::service::Status {
-                last: Some((0, Err(long_net.clone()))),
-                last_login: Some(login),
-                stopped: None,
-            },
-        ];
-        for status in statuses {
-            sync.sync().set_status(status);
-            errors.extend(fit(&t, screen, &sync, progress_sync::ProgressSyncPage::new(env.clone())));
-        }
-        sync.sync().set_status(Default::default());
-        let mut server = progress_sync::SyncServerPage::new(screen, env.clone());
-        server.set_tested(Err(long_net));
-        errors.extend(fit(&t, screen, &sync, server));
-        errors.extend(fit(&t, screen, &sync, progress_sync::SyncOptionsPage::new(sync.clone())));
-        sync.update_settings(|s| s.progress_sync = Default::default()).unwrap();
-        errors.extend(fit(&t, screen, &store, dark_mode::DarkModePage::new(store.clone())));
-        let mut sleep = sleep::SleepPage::new(store.clone());
-        let ready = Ready { name: "a.png".into(), path: PathBuf::new() };
-        sleep.pictures = Arc::new(Pictures { ready: vec![ready; 1000], skipped: 1000 });
-        errors.extend(fit(&t, screen, &store, sleep));
-        for key in [key.clone(), None] {
-            store
-                .update_settings(|s| (s.translate_provider, s.deepl_api_key) = (TranslateProvider::DeepL, key))
-                .unwrap();
-            let page = translate::TranslatePage::new(&t, screen, store.clone(), Waker::new(|| {}));
-            let translate = SettingsPage::new(&t, screen, store.clone(), page);
-            assert!(translate.row_ids().contains(&"transfer"));
-            errors.extend(translate.fit_errors(&t, screen));
+            let login = sync_cfg.login();
+            let statuses = [
+                crate::sync::service::Status { stopped: Some(login.clone()), ..Default::default() },
+                crate::sync::service::Status {
+                    last: Some((0, Err(long_net.clone()))),
+                    last_login: Some(login),
+                    stopped: None,
+                },
+            ];
+            for status in statuses {
+                sync.sync().set_status(status);
+                errors.extend(fit(&t, screen, &sync, progress_sync::ProgressSyncPage::new(env.clone())));
+            }
+            sync.sync().set_status(Default::default());
+            let mut server = progress_sync::SyncServerPage::new(screen, env.clone());
+            server.set_tested(Err(long_net));
+            errors.extend(fit(&t, screen, &sync, server));
+            errors.extend(fit(&t, screen, &sync, progress_sync::SyncOptionsPage::new(sync.clone())));
+            sync.update_settings(|s| s.progress_sync = Default::default()).unwrap();
+            errors.extend(fit(&t, screen, &store, dark_mode::DarkModePage::new(store.clone())));
+            let mut sleep = sleep::SleepPage::new(store.clone());
+            let ready = Ready { name: "a.png".into(), path: PathBuf::new() };
+            sleep.pictures = Arc::new(Pictures { ready: vec![ready; 1000], skipped: 1000 });
+            errors.extend(fit(&t, screen, &store, sleep));
+            for key in [key.clone(), None] {
+                store
+                    .update_settings(|s| (s.translate_provider, s.deepl_api_key) = (TranslateProvider::DeepL, key))
+                    .unwrap();
+                let page = translate::TranslatePage::new(&t, screen, store.clone(), Waker::new(|| {}));
+                let translate = SettingsPage::new(&t, screen, store.clone(), page);
+                assert!(translate.row_ids().contains(&"transfer"));
+                errors.extend(translate.fit_errors(&t, screen));
+            }
         }
     }
     // DisplayPage with auto-rotate also fits 6" and 7" Oasis screens (300 dpi;
@@ -181,7 +184,7 @@ fn opens<P: Page>(parent: &mut SettingsPage<P>, row: RowId, id: PageId, t: &Them
     draw(parent, t, screen);
     let rect = parent.control(row);
     let (Action::Push(mut page), _) = tap(parent, t, screen, rect) else { panic!("{row} opens {id:?}") };
-    assert_eq!(page.name(), id.title());
+    assert_eq!(page.name(), id.title(crate::i18n::L10n::default()));
     draw(page.as_mut(), t, screen);
     assert!(matches!(tap(page.as_mut(), t, screen, back(t)).0, Action::Pop), "{id:?}'s Back");
 }
@@ -197,7 +200,7 @@ fn every_page_opens_from_its_row_and_back_returns() {
     for (i, id) in PageId::CATEGORIES.into_iter().enumerate() {
         let row = list.row_rect(i);
         let (Action::Push(mut page), _) = tap(&mut list, &t, screen, row) else { panic!("row {i} opens {id:?}") };
-        assert_eq!(page.name(), id.title());
+        assert_eq!(page.name(), id.title(crate::i18n::L10n::default()));
         draw(page.as_mut(), &t, screen);
         assert!(matches!(tap(page.as_mut(), &t, screen, back(&t)).0, Action::Pop), "{id:?}'s Back");
     }

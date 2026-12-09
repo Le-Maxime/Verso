@@ -30,10 +30,11 @@ pub(crate) fn pack(id: &str, from: &str, to: &str, download: u64) -> Pack {
 }
 
 fn ids(packs: &[Pack], items: &[Item]) -> Vec<String> {
+    let l10n = L10n::default();
     items
         .iter()
         .map(|item| match item {
-            Item::Heading(h) => format!("# {h}"),
+            Item::Heading(h) => format!("# {}", l10n.t(h)),
             Item::Pack(i) => packs[*i].id.clone(),
         })
         .collect()
@@ -106,7 +107,8 @@ fn the_large_warning_starts_at_100_mb() {
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let message = |download| {
-        PackSheet::new(&t, screen, pack("en", "en", "en", download), RowState::Available, None, false).message
+        PackSheet::new(&t, screen, pack("en", "en", "en", download), RowState::Available, None, false, L10n::default())
+            .message
     };
     assert!(!is_large(&pack("en", "en", "en", LARGE - 1)) && is_large(&pack("en", "en", "en", LARGE)));
     assert!(!message(LARGE - 1).contains("large download"));
@@ -133,7 +135,7 @@ fn row_state_follows_the_catalog_and_installed_packs() {
     let state = |id: &str| {
         let offered = status.catalog.as_ref().unwrap().pack(id);
         let state = row_state(id, offered, &status);
-        (state.clone(), state_label(&state))
+        (state.clone(), state_label(&state, L10n::default()))
     };
     assert_eq!(state("en-wiktionary"), (RowState::Available, None));
     assert_eq!(state("de-en"), (RowState::Update, Some("Update".into())));

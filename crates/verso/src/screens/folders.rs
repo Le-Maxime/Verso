@@ -2,10 +2,12 @@
 //! the one on screen (for the library, a folder inside a listed one
 //! replaces it instead). What adding means (library or dictionary folders) is
 //! up to a [`FolderTarget`]; Settings switches folders on and off.
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use crate::geom::Rect;
 use crate::gfx::HAlign;
+use crate::i18n::L10n;
 use crate::screens::{Action, EventCx, Screen};
 use crate::store::{Store, narrowed_to, with_folder};
 use crate::ui::gesture::Gesture;
@@ -15,9 +17,9 @@ use crate::ui::widgets::{Button, ButtonKind, List, ListEvent, Pager, PagerEvent,
 
 /// A folder as people know it: relative to the device's storage
 /// ("documents/Tolkien"), or with `~` for the desktop home folder.
-pub fn display_folder(path: &Path) -> String {
+pub fn display_folder(path: &Path, l10n: L10n) -> String {
     // On the desktop, `VERSO_STORAGE` plays the device's storage.
-    let storage = format!("{} storage", crate::platform::device_name());
+    let storage = l10n.fmt("folder-storage", &[("device", crate::platform::device_name().into())]);
     let base: Option<(PathBuf, &str)> = crate::store::storage_root().map(|root| (root, storage.as_str()));
     #[cfg(feature = "desktop")]
     let base = base.or_else(|| std::env::var_os("HOME").map(|home| (PathBuf::from(home), "~")));
@@ -50,13 +52,13 @@ fn subfolders(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 /// What the picker does with the folder on screen.
 pub trait FolderTarget {
     /// Whether `folder` can be added, and the note shown above the button.
-    fn check(&self, folder: &Path) -> (bool, String);
+    fn check(&self, folder: &Path, l10n: L10n) -> (bool, String);
     /// Saves `folder`. `Ok` carries the toast and closes the picker; `Err`
     /// carries the toast and keeps it open.
-    fn add(&mut self, folder: &Path) -> Result<String, String>;
+    fn add(&mut self, folder: &Path, l10n: L10n) -> Result<String, String>;
     /// The button's label for `folder`.
-    fn action(&self, _folder: &Path) -> &'static str {
-        "Add this folder"
+    fn action(&self, _folder: &Path, l10n: L10n) -> Cow<'static, str> {
+        l10n.t("folder-add-action")
     }
 }
 
@@ -88,36 +90,38 @@ impl LibraryFolders {
     }
 }
 impl FolderTarget for LibraryFolders {
-    fn check(&self, folder: &Path) -> (bool, String) {
+    fn check(&self, folder: &Path, l10n: L10n) -> (bool, String) {
         match self.change(folder) {
-            _ if Store::library_folders_overridden() => (false, "Library folders are set by VERSO_BOOKS.".into()),
-            Some(Change::Add(_)) => {
-                (true, "Books in this folder and its subfolders will appear in your library.".into())
-            }
+            _ if Store::library_folders_overridden() => (false, l10n.t("folder-overridden").into_owned()),
+            Some(Change::Add(_)) => (true, l10n.t("folder-library-add-note").into_owned()),
             Some(Change::Narrow { outer, .. }) => {
-                let outer = display_folder(&outer);
-                (true, format!("Your library will show only this folder instead of {outer}."))
+                let outer = display_folder(&outer, l10n);
+                (true, l10n.fmt("folder-library-narrow-note", &[("outer", outer.into())]))
             }
-            None => (false, "This folder is already in your library.".into()),
+            None => (false, l10n.t("folder-library-already").into_owned()),
         }
     }
-    fn action(&self, folder: &Path) -> &'static str {
+    fn action(&self, folder: &Path, l10n: L10n) -> Cow<'static, str> {
         match self.change(folder) {
-            Some(Change::Narrow { .. }) => "Use this folder instead",
-            _ => "Add this folder",
+            Some(Change::Narrow { .. }) => l10n.t("folder-use-instead"),
+            _ => l10n.t("folder-add-action"),
         }
     }
-    fn add(&mut self, folder: &Path) -> Result<String, String> {
+    fn add(&mut self, folder: &Path, l10n: L10n) -> Result<String, String> {
         let (folders, toast) = match self.change(folder) {
-            Some(Change::Add(folders)) => (folders, format!("Added {}", display_folder(folder))),
-            Some(Change::Narrow { folders, .. }) => (folders, format!("Library now uses {}", display_folder(folder))),
-            None => return Err("This folder is already in your library.".into()),
+            Some(Change::Add(folders)) => {
+                (folders, l10n.fmt("folder-added", &[("name", display_folder(folder, l10n).into())]))
+            }
+            Some(Change::Narrow { folders, .. }) => {
+                (folders, l10n.fmt("folder-library-uses", &[("name", display_folder(folder, l10n).into())]))
+            }
+            None => return Err(l10n.t("folder-library-already").into_owned()),
         };
         match self.store.save_library_folders(folders) {
             Ok(()) => Ok(toast),
             Err(e) => {
                 log::error!("saving library folders: {e:#}");
-                Err("Couldn’t save library folders".into())
+                Err(l10n.t("folder-save-library-error").into_owned())
             }
         }
     }
@@ -126,6 +130,7 @@ impl FolderTarget for LibraryFolders {
 pub struct FolderPicker {
     top: TopBar,
     target: Box<dyn FolderTarget>,
+    l10n: L10n,
     note_text: String,
     root: PathBuf,
     current: PathBuf,
@@ -143,22 +148,29 @@ pub struct FolderPicker {
 
 impl FolderPicker {
     /// Adds a library folder.
-    pub fn new(t: &Theme, screen: Rect, store: Store, folders: Vec<PathBuf>) -> Self {
-        Self::with_target(t, screen, Box::new(LibraryFolders { store, folders }))
+    pub fn new(t: &Theme, screen: Rect, store: Store, folders: Vec<PathBuf>, l10n: L10n) -> Self {
+        Self::with_target(t, screen, Box::new(LibraryFolders { store, folders }), l10n)
     }
 
     /// Adds the chosen folder through `target`.
-    pub fn with_target(t: &Theme, screen: Rect, target: Box<dyn FolderTarget>) -> Self {
+    pub fn with_target(t: &Theme, screen: Rect, target: Box<dyn FolderTarget>, l10n: L10n) -> Self {
         let paths = crate::platform::storage::paths();
-        Self::at(t, screen, target, paths.browse_root.clone(), paths.browse_start.clone())
+        Self::at(t, screen, target, paths.browse_root.clone(), paths.browse_start.clone(), l10n)
     }
 
-    pub(crate) fn at(t: &Theme, screen: Rect, target: Box<dyn FolderTarget>, root: PathBuf, start: PathBuf) -> Self {
-        let mut top = TopBar::new("Add folder", true);
+    pub(crate) fn at(
+        t: &Theme,
+        screen: Rect,
+        target: Box<dyn FolderTarget>,
+        root: PathBuf,
+        start: PathBuf,
+        l10n: L10n,
+    ) -> Self {
+        let mut top = TopBar::new(l10n.t("folder-picker-title"), true);
         top.place(screen, t);
         let content = screen.split_top(t.top_bar).1.inset_xy(t.margin, 0);
         let path = Rect::new(content.x, content.y + t.mm(2.0), content.w, t.mm(8.0));
-        let mut add = Button::new("Add this folder", ButtonKind::Primary);
+        let mut add = Button::new(l10n.t("folder-add-action"), ButtonKind::Primary);
         add.place(Rect::new(content.x, screen.bottom() - t.margin - t.button_h, content.w, t.button_h), t);
         let note = Rect::new(content.x, add.rect().y - t.mm(11.0), content.w, t.mm(9.0));
         let mut pager = Pager::new(1);
@@ -169,6 +181,7 @@ impl FolderPicker {
         let mut this = Self {
             top,
             target,
+            l10n,
             note_text: String::new(),
             root,
             current: start,
@@ -195,7 +208,7 @@ impl FolderPicker {
             Err(e) => {
                 log::warn!("listing a folder: {e}");
                 self.entries.clear();
-                self.error = Some("Couldn’t open this folder.".into());
+                self.error = Some(self.l10n.t("folder-open-error").into_owned());
             }
         }
         self.current = dir;
@@ -203,7 +216,7 @@ impl FolderPicker {
         let mut rows = Vec::new();
         if self.up {
             let parent = self.current.parent().unwrap_or(&self.root);
-            rows.push(Row::new(format!("Up to {}", display_folder(parent))));
+            rows.push(Row::new(self.l10n.fmt("folder-up-to", &[("folder", display_folder(parent, self.l10n).into())])));
         }
         rows.extend(
             self.entries.iter().map(|p| Row::new(p.file_name().unwrap_or_default().to_string_lossy()).chevron()),
@@ -219,8 +232,8 @@ impl FolderPicker {
 impl FolderPicker {
     /// The button and note for the folder on screen.
     fn recheck(&mut self) {
-        (self.add.enabled, self.note_text) = self.target.check(&self.current);
-        self.add.label = self.target.action(&self.current).to_owned();
+        (self.add.enabled, self.note_text) = self.target.check(&self.current, self.l10n);
+        self.add.label = self.target.action(&self.current, self.l10n).into_owned();
     }
 }
 
@@ -228,13 +241,13 @@ impl Screen for FolderPicker {
     fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
         self.top.draw(cx);
-        cx.line(&display_folder(&self.current), t.body, self.path, HAlign::Left);
+        cx.line(&display_folder(&self.current, cx.l10n), t.body, self.path, HAlign::Left);
         if let Some(error) = &self.error {
             let rect = Rect::new(self.path.x, self.list_rect.y + t.row, self.path.w, t.row);
             cx.line(error, t.body.gray(INK2), rect, HAlign::Left);
         } else if self.entries.is_empty() {
             let rect = Rect::new(self.path.x, self.list_rect.y + if self.up { t.row } else { 0 }, self.path.w, t.row);
-            cx.line(crate::i18n::tr("No subfolders"), t.body.gray(INK2), rect, HAlign::Left);
+            cx.line(&cx.l10n.t("folder-no-subfolders"), t.body.gray(INK2), rect, HAlign::Left);
         }
         self.list.draw(cx);
         self.pager.draw(cx);
@@ -275,7 +288,8 @@ impl Screen for FolderPicker {
             return Action::None;
         }
         if self.add.on_gesture(&g) {
-            return match self.target.add(&self.current) {
+            self.l10n = cx.l10n;
+            return match self.target.add(&self.current, cx.l10n) {
                 Ok(toast) => {
                     cx.toast(toast, None);
                     Action::Pop
@@ -322,7 +336,8 @@ mod tests {
         let folders = vec![root.join("documents")];
         let target = LibraryFolders { store: store.clone(), folders: folders.clone() };
         let library = LibraryFolders { store, folders };
-        let mut picker = FolderPicker::at(&t, screen, Box::new(target), root.clone(), PathBuf::from("/elsewhere"));
+        let mut picker =
+            FolderPicker::at(&t, screen, Box::new(target), root.clone(), PathBuf::from("/elsewhere"), L10n::default());
         assert_eq!(picker.current, root, "a start outside the root falls back to it");
         assert!(!picker.up);
         let names: Vec<_> = picker.list.rows.iter().map(|r| r.label.clone()).collect();

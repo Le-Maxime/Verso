@@ -400,46 +400,6 @@ pub enum InstallError {
     Cancelled,
 }
 
-impl InstallError {
-    /// For the Get dictionaries page: what happened and, where it helps,
-    /// what to do.
-    pub fn plain(&self) -> String {
-        use verso_update::Error as R;
-        match self {
-            InstallError::Network(CheckError::Fetch(FetchError::Status(404))) => {
-                "The dictionary list wasn’t found on the server.".into()
-            }
-            InstallError::Network(CheckError::Fetch(FetchError::Status(code))) => {
-                format!("The dictionary server had a problem (error {code}).")
-            }
-            InstallError::Network(CheckError::Fetch(FetchError::Timeout | FetchError::Unreachable(_))) => {
-                "Couldn’t reach the dictionary server. Is the network online?".into()
-            }
-            InstallError::Network(e) => e.plain(),
-            InstallError::Catalog(R::UnsupportedFormat(_)) => "The dictionary list needs a newer Verso.".into(),
-            InstallError::Catalog(R::Catalog(_)) => "The dictionary list is damaged.".into(),
-            InstallError::Catalog(_) => "The dictionary list isn’t signed by Verso, so it was ignored.".into(),
-            InstallError::Stale(..) => "The server sent an older dictionary list, so it was ignored.".into(),
-            InstallError::NotOffered => "This dictionary is no longer offered.".into(),
-            InstallError::UpdateVerso(version) => format!("This dictionary needs Verso {version} or newer."),
-            InstallError::LowBattery(percent) => {
-                format!("The battery is at {percent}%. Charge to {MIN_BATTERY}% or connect a charger.")
-            }
-            InstallError::NotEnoughSpace { needed, free } => format!(
-                "This needs {} free, and {} is free. Remove some books or dictionaries first.",
-                crate::update::file_size(*needed),
-                crate::update::file_size(*free)
-            ),
-            InstallError::DiskFull => "The storage filled up. Free some space and try again.".into(),
-            InstallError::Download(_) => "The download stopped. Try again to continue where it left off.".into(),
-            InstallError::Damaged(_) => "The download was damaged, so nothing was installed. Try again.".into(),
-            InstallError::Storage(e) => format!("Couldn’t save the dictionary: {e}"),
-            InstallError::NotInstalled => "This dictionary isn’t installed.".into(),
-            InstallError::Cancelled => "Cancelled.".into(),
-        }
-    }
-}
-
 fn storage(e: impl std::fmt::Display) -> InstallError {
     InstallError::Storage(e.to_string())
 }

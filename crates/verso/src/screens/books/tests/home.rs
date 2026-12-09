@@ -137,11 +137,39 @@ fn home_bottom_cards_fit_their_text_and_reading_stats_opens() -> anyhow::Result<
         let stats = books.home_view.stats_card;
         let card = HomeCard::at(&t, stats);
         assert_eq!(card.narrow, (w, h) == (600, 800), "only a 6\" Kindle upright shortens the title");
-        for title in [if card.narrow { "Stats" } else { "Reading stats" }, "Library"] {
-            assert!(text.width(title, card.title_style) <= card.title.w as f32, "{title} at {w}x{h}");
-        }
-        for subtitle in ["38 min today", "12h 45m this week", "No reading yet", "None this week", "345 books"] {
-            assert!(text.width(subtitle, t.small) <= card.subtitle.w as f32, "{subtitle} at {w}x{h}");
+        for &l10n in crate::i18n::locales() {
+            let titles = [
+                if card.narrow { l10n.t("home-card-stats-short") } else { l10n.t("home-card-stats") },
+                l10n.t("home-card-library"),
+            ];
+            for title in titles {
+                assert!(
+                    text.width(&title, card.title_style) <= card.title.w as f32,
+                    "{title} ({}) at {w}x{h}",
+                    l10n.code()
+                );
+            }
+            let today = l10n
+                .fmt("home-stats-today", &[("duration", crate::screens::stats::short_duration(38 * 60, l10n).into())]);
+            let week = l10n.fmt(
+                "home-stats-week",
+                &[("duration", crate::screens::stats::short_duration((12 * 60 + 45) * 60, l10n).into())],
+            );
+            let books_count =
+                crate::screens::books::text::counted(345, crate::screens::books::text::CountNoun::Book, l10n);
+            for subtitle in [
+                today,
+                week,
+                l10n.t("home-stats-none-yet").into_owned(),
+                l10n.t("home-stats-none-week").into_owned(),
+                books_count,
+            ] {
+                assert!(
+                    text.width(&subtitle, t.small) <= card.subtitle.w as f32,
+                    "{subtitle} ({}) at {w}x{h}",
+                    l10n.code()
+                );
+            }
         }
         // Tapping the card opens Reading Stats.
         let mut pushed = false;
@@ -165,13 +193,14 @@ fn the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking() -> anyhow::
         week_start: "2026-11-30".into(),
         week_secs: 250 * 60,
     };
-    let on = |date: &str| stats_subtitle(Some(&summary), Day::parse(date));
+    let l10n = L10n::default();
+    let on = |date: &str| stats_subtitle(Some(&summary), Day::parse(date), l10n);
     assert_eq!(on("2026-12-01"), "38 min today");
     assert_eq!(on("2026-12-02"), "4h 10m this week", "a new day");
     assert_eq!(on("2026-12-07"), "None this week", "a new week");
     let glance = StatsSummary { today_secs: 25, week_secs: 25, ..summary.clone() };
-    assert_eq!(stats_subtitle(Some(&glance), Day::parse("2026-12-01")), "< 1 min today", "as in Overview");
-    assert_eq!(stats_subtitle(None, Day::parse("2026-12-01")), "No reading yet");
+    assert_eq!(stats_subtitle(Some(&glance), Day::parse("2026-12-01"), l10n), "< 1 min today", "as in Overview");
+    assert_eq!(stats_subtitle(None, Day::parse("2026-12-01"), l10n), "No reading yet");
     let (store, root) = collection_fixture("stats-card")?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);

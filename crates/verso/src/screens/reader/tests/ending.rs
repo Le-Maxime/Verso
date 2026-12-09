@@ -176,6 +176,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     r.receive(Reply::Error { generation: 1, message: "failed open".into() }, &mut cx);
     assert!(cx.toast.is_none(), "without a page, the error is shown once, by the screen itself");
@@ -660,6 +661,7 @@ fn opening_notice_is_deferred_and_uses_one_full_ui_refresh_when_slow() {
         needs_redraw: &mut needs_redraw,
         swipe: &mut None,
         dark: false,
+        l10n: L10n::default(),
     };
     r.on_tick(&mut cx);
     assert!(!r.waiting_for_open());

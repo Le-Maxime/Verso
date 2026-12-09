@@ -5,6 +5,7 @@
 use crate::{
     geom::Rect,
     gfx::HAlign,
+    i18n::L10n,
     ui::{
         gesture::Gesture,
         theme::{INK2, Theme},
@@ -37,15 +38,15 @@ pub struct DictionaryPicker {
 }
 
 impl DictionaryPicker {
-    pub fn new() -> Self {
+    pub fn new(l10n: L10n) -> Self {
         let button = |label| Button::new(label, ButtonKind::Secondary);
         Self {
             sets: false,
             list: List::new(vec![]),
             pager: Pager::new(1),
-            set: button(""),
-            back: button("Back"),
-            manage: button("Manage dictionaries"),
+            set: button("".into()),
+            back: button(l10n.t("lookup-picker-back").into_owned()),
+            manage: button(l10n.t("lookup-manage").into_owned()),
             status: Rect::default(),
         }
     }
@@ -65,11 +66,11 @@ impl DictionaryPicker {
 
     /// Shows `rows` (matches or sets, as `sets` says), keeping the page
     /// when it still exists. `set_name` is the set the matches are from.
-    pub fn set_rows(&mut self, rows: Vec<Row>, set_name: &str) {
+    pub fn set_rows(&mut self, rows: Vec<Row>, set_name: &str, l10n: L10n) {
         self.set.label = if self.sets {
-            "Choose a set for this book".into()
+            l10n.t("lookup-picker-choose-set").into_owned()
         } else {
-            format!("Set: {} · Change", crate::gfx::isolate_bidi(set_name))
+            l10n.fmt("lookup-picker-set-change", &[("set", crate::gfx::isolate_bidi(set_name).into())])
         };
         self.list.rows = rows;
         self.pager.set(self.list.page, self.list.paging().pages());

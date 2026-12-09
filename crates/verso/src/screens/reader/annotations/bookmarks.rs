@@ -35,7 +35,7 @@ impl State {
         page: usize,
         confirmed: bool,
         worker: &Worker,
-    ) -> Result<Toggle, &'static str> {
+    ) -> Result<Toggle, Cow<'static, str>> {
         self.toggle_with(generation, page, confirmed, &mut |c| worker.send(c))
     }
     pub(super) fn toggle_with(
@@ -44,9 +44,9 @@ impl State {
         page: usize,
         confirmed: bool,
         send: &mut dyn FnMut(Command),
-    ) -> Result<Toggle, &'static str> {
+    ) -> Result<Toggle, Cow<'static, str>> {
         if !self.can_toggle() {
-            return Err(not_ready());
+            return Err(not_ready(self.l10n));
         }
         let marks = self.bookmarks_on(page);
         if marks.is_empty() {
@@ -103,7 +103,7 @@ impl State {
         }
         let opening = match result {
             Ok(o) => o,
-            Err(e) => return Some(format!("Couldn't bookmark the page: {e}")),
+            Err(e) => return Some(self.l10n.fmt("notes-bookmark-error", &[("error", e.as_str().into())])),
         };
         if !self.bookmarks_on(request.page).is_empty() {
             return None;

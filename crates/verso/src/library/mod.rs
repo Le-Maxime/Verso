@@ -96,6 +96,7 @@ impl Metadata {
     pub const VERSION: u32 = 6;
 
     /// `Mistborn · Book 3`, `Mistborn` without a number, `None` without a series.
+    #[cfg(test)]
     pub fn series_label(&self) -> Option<String> {
         if self.series.is_empty() {
             return None;

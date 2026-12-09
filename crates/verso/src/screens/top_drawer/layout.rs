@@ -114,7 +114,13 @@ impl RotationPanel {
         if auto { picker + t.mm(2.0) + t.target } else { picker }
     }
 
-    pub(super) fn new(t: &Theme, area: Rect, orientation: Orientation, auto_rotate: Option<AutoRotate>) -> Self {
+    pub(super) fn new(
+        t: &Theme,
+        area: Rect,
+        orientation: Orientation,
+        auto_rotate: Option<AutoRotate>,
+        l10n: L10n,
+    ) -> Self {
         let (w, h) = RotationPicker::size(t);
         let row_h = if auto_rotate.is_some() { t.mm(2.0) + t.target } else { 0 };
         let mut picker = RotationPicker::new(orientation);
@@ -130,8 +136,9 @@ impl RotationPanel {
             let label = Rect::new(area.x, y, t.mm(24.0).min(area.w / 3), t.target);
             let x = label.right() + t.mm(2.0);
             let selected = AutoRotate::ALL.iter().position(|&m| m == mode).unwrap_or(0);
-            let labels = AutoRotate::ALL.map(AutoRotate::label);
-            let mut modes = Segmented::texts(&labels, selected).proportional();
+            let labels = AutoRotate::ALL.map(|m| format::auto_rotate_label(m, l10n));
+            let label_refs: [&str; 4] = std::array::from_fn(|i| &*labels[i]);
+            let mut modes = Segmented::texts(&label_refs, selected).proportional();
             modes.place(Rect::new(x, y, area.right() - x, t.target));
             (modes, label)
         });

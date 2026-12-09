@@ -1,6 +1,8 @@
 //! Settings → Display → Interface → Dark mode: the switch, the refresh presets and the
 //! rows they set.
-use crate::i18n::tr;
+use std::borrow::Cow;
+
+use crate::i18n::L10n;
 use crate::screens::{Action, EventCx};
 use crate::store::{DarkPictures, Settings, Store};
 
@@ -60,8 +62,8 @@ impl DarkSettings {
 
 /// A preset sets every field, full updates included.
 struct DarkPreset {
-    name: &'static str,
-    note: &'static str,
+    name_key: &'static str,
+    note_key: &'static str,
     page_flash: Option<u32>,
     chapter_flash: bool,
     pictures: DarkPictures,
@@ -78,48 +80,48 @@ impl DarkPreset {
         }
     }
 
-    fn label(&self) -> &'static str {
-        tr(self.name)
+    fn label(&self, l10n: L10n) -> Cow<'static, str> {
+        l10n.t(self.name_key)
     }
 
-    fn desc(&self) -> &'static str {
-        tr(self.note)
+    fn desc(&self, l10n: L10n) -> Cow<'static, str> {
+        l10n.t(self.note_key)
     }
 }
 
 const DARK_PRESETS: [DarkPreset; 3] = [
     DarkPreset {
-        name: "Fewer flashes",
-        note: "Dark mode never flashes. Ghosting builds up over pages and pictures.",
+        name_key: "dark-preset-fewer-flashes",
+        note_key: "dark-preset-fewer-flashes-note",
         page_flash: Some(0),
         chapter_flash: false,
         pictures: DarkPictures::NoFlash,
         full_updates: false,
     },
     DarkPreset {
-        name: "Balanced",
-        note: "Flashes as often as light mode, and only the changed parts of pictures. The default.",
+        name_key: "dark-preset-balanced",
+        note_key: "dark-preset-balanced-note",
         page_flash: None,
         chapter_flash: false,
         pictures: DarkPictures::Changed,
         full_updates: false,
     },
     DarkPreset {
-        name: "Less ghosting",
-        note: "Flashes every 12 pages, at chapter starts and on pictures. The least ghosting.",
+        name_key: "dark-preset-less-ghosting",
+        note_key: "dark-preset-less-ghosting-note",
         page_flash: Some(12),
         chapter_flash: true,
         pictures: DarkPictures::Full,
         full_updates: true,
     },
 ];
-fn dark_custom_note() -> &'static str {
-    tr("Your own mix. Tap a preset to start over from one.")
+fn dark_custom_note(l10n: L10n) -> Cow<'static, str> {
+    l10n.t("dark-preset-custom-note")
 }
 
 /// The preset the settings match, or Custom (Interface's row says Off while dark mode is off).
-pub(super) fn dark_summary(s: &Settings, eclipse: bool) -> &'static str {
-    DarkSettings::of(s).preset(eclipse).map_or_else(|| tr("Custom"), |i| DARK_PRESETS[i].label())
+pub(super) fn dark_summary(s: &Settings, eclipse: bool, l10n: L10n) -> Cow<'static, str> {
+    DarkSettings::of(s).preset(eclipse).map_or_else(|| l10n.t("dark-preset-custom"), |i| DARK_PRESETS[i].label(l10n))
 }
 
 /// Dark mode and how it refreshes the e-ink display: the switch, the preset
@@ -141,41 +143,46 @@ impl Page for DarkModePage {
 
     fn sections(&self) -> Vec<Section> {
         let settings = self.store.settings();
+        let l10n = self.store.l10n();
         let dark = DarkSettings::of(&settings);
         let preset = dark.preset(self.store.has_eclipse_waveforms());
-        let note = preset.map_or_else(dark_custom_note, |i| DARK_PRESETS[i].desc());
+        let note = preset.map_or_else(|| dark_custom_note(l10n), |i| DARK_PRESETS[i].desc(l10n));
         let pictures = DARK_PICTURES.iter().position(|&p| p == dark.pictures).unwrap_or(1);
         vec![
-            Section::new(vec![Row::switch("dark_mode", tr("Use dark mode"), settings.dark_mode).keywords(&[
-                "night",
-                "тёмная",
-                "ночь",
-            ])]),
             Section::new(vec![
-                Row::choice("preset", tr("Preset"), DARK_PRESETS.iter().map(DarkPreset::label).collect(), preset)
-                    .search(tr("Dark mode preset"))
+                Row::switch("dark_mode", l10n.t("dark-use"), settings.dark_mode).keywords(l10n.keywords("dark-kw-use")),
+            ]),
+            Section::new(vec![
+                Row::choice("preset", l10n.t("dark-preset"), DARK_PRESETS.iter().map(|p| p.label(l10n)), preset)
+                    .search(l10n.t("dark-preset-search"))
                     .note(note)
-                    .variants(DARK_PRESETS.iter().map(DarkPreset::desc).chain([dark_custom_note()])),
+                    .variants(DARK_PRESETS.iter().map(|p| p.desc(l10n)).chain([dark_custom_note(l10n)])),
             ]),
             Section::new(vec![
                 Row::choice(
                     "page_flash",
-                    tr("Full refresh"),
-                    vec![tr("As light"), tr("Every 6"), tr("Every 12"), tr("Every 24"), tr("Never")],
+                    l10n.t("dark-full-refresh"),
+                    [
+                        l10n.t("dark-refresh-as-light"),
+                        l10n.t("dark-refresh-every-6"),
+                        l10n.t("dark-refresh-every-12"),
+                        l10n.t("dark-refresh-every-24"),
+                        l10n.t("dark-refresh-never"),
+                    ],
                     Some(dark_flash_choice(dark.page_flash)),
                 )
-                .search(tr("Full refresh in dark mode"))
-                .keywords(&["ghosting", "flash", "шлейфы", "обновление"]),
-                Row::switch("chapter_flash", tr("Flash chapter starts"), dark.chapter_flash)
-                    .search(tr("Flash chapter starts in dark mode")),
+                .search(l10n.t("dark-full-refresh-search"))
+                .keywords(l10n.keywords("dark-kw-refresh")),
+                Row::switch("chapter_flash", l10n.t("dark-chapter-flash"), dark.chapter_flash)
+                    .search(l10n.t("dark-chapter-flash-search")),
                 Row::choice(
                     "pictures",
-                    tr("Pictures and covers"),
-                    vec![tr("No flash"), tr("Changed area"), tr("Full flash")],
+                    l10n.t("dark-pictures"),
+                    [l10n.t("dark-pictures-no-flash"), l10n.t("dark-pictures-changed"), l10n.t("dark-pictures-full")],
                     Some(pictures),
                 )
-                .search("Pictures and covers in dark mode")
-                .keywords(&["flash", "images"]),
+                .search(l10n.t("dark-pictures-search"))
+                .keywords(l10n.keywords("dark-kw-pictures")),
             ]),
         ]
     }
@@ -185,7 +192,7 @@ impl Page for DarkModePage {
     /// reads the cadence from the settings.
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         if let ("dark_mode", RowEvent::Switch(on)) = (id, event) {
-            let saved = super::save(&self.store, cx, "dark mode", |s| s.dark_mode = on);
+            let saved = super::save(&self.store, cx, "settings-what-dark-mode", |s| s.dark_mode = on);
             return if saved { Action::DarkMode(on) } else { Action::None };
         }
         let before = self.store.settings();
@@ -197,7 +204,7 @@ impl Page for DarkModePage {
             ("pictures", RowEvent::Choose(i)) => dark.pictures = DARK_PICTURES[i],
             _ => return Action::None,
         }
-        let saved = super::save(&self.store, cx, "dark mode", |s| dark.apply(s));
+        let saved = super::save(&self.store, cx, "settings-what-dark-mode", |s| dark.apply(s));
         let after = self.store.settings().dark_refresh();
         if saved && after != before.dark_refresh() { Action::DarkRefresh(after) } else { Action::None }
     }
@@ -231,13 +238,18 @@ mod tests {
         draw(&mut interface, &t, screen);
         let row = interface.control("dark_mode");
         let mut text = crate::gfx::TextRenderer::new();
-        for summary in DARK_PRESETS.iter().map(|p| p.name).chain(["Custom", "Off"]) {
-            let need = text.width("Dark mode", t.body)
-                + t.mm(3.0) as f32
-                + text.width(summary, t.body)
-                + t.icon_small as f32
-                + t.mm(2.0) as f32;
-            assert!(need <= row.w as f32, "{summary} overflows the row: {need} > {}", row.w);
+        for &loc in crate::i18n::locales() {
+            let label = PageId::DarkMode.title(loc);
+            for summary in
+                DARK_PRESETS.iter().map(|p| p.label(loc)).chain([loc.t("dark-preset-custom"), loc.t("switch-off")])
+            {
+                let need = text.width(&label, t.body)
+                    + t.mm(3.0) as f32
+                    + text.width(&summary, t.body)
+                    + t.icon_small as f32
+                    + t.mm(2.0) as f32;
+                assert!(need <= row.w as f32, "[{}] {summary} overflows the row: {need} > {}", loc.code(), row.w);
+            }
         }
         assert_eq!(PageId::DarkMode.summary(&store), "Off");
         let (Action::Push(pushed), _) = tap(&mut interface, &t, screen, row) else { panic!("the row opens the page") };
@@ -264,15 +276,16 @@ mod tests {
             (Some(12), true, DarkPictures::Full, true)
         );
         assert!(matches!(action, Action::DarkRefresh(d) if d == settings.dark_refresh()));
+        let en = L10n::default();
         assert_eq!(PageId::DarkMode.summary(&store), "Less ghosting");
-        assert_eq!(preset(&page.page), (Some(2), DARK_PRESETS[2].note.into()));
+        assert_eq!(preset(&page.page), (Some(2), DARK_PRESETS[2].desc(en).into_owned()));
 
         // A hand-made mix is Custom; a cadence change needs no platform call.
         draw(&mut page, &t, screen);
         let every_6 = page.control("page_flash").columns(5, 0)[1];
         assert!(matches!(tap(&mut page, &t, screen, every_6).0, Action::None));
         assert_eq!(store.settings().dark_page_flash, Some(6));
-        assert_eq!(preset(&page.page), (None, dark_custom_note().into()));
+        assert_eq!(preset(&page.page), (None, dark_custom_note(en).into_owned()));
 
         // Back on the preset's rows, Less ghosting matches again. Full updates
         // count only with eclipse waveforms.
@@ -281,7 +294,10 @@ mod tests {
         assert!(matches!(tap(&mut page, &t, screen, every_12).0, Action::None));
         assert_eq!(PageId::DarkMode.summary(&store), "Less ghosting");
         let plain = Settings { dark_full_updates: true, ..Settings::default() };
-        assert_eq!((dark_summary(&plain, false), dark_summary(&plain, true)), ("Balanced", "Custom"));
+        assert_eq!(
+            (dark_summary(&plain, false, en), dark_summary(&plain, true, en)),
+            ("Balanced".into(), "Custom".into())
+        );
 
         // A save that fails says so, and the page shows what is stored.
         let file = dir.path().join("data/settings.json");

@@ -97,9 +97,9 @@ impl Reader {
         };
         // The sheet covers the page: its dwell ends now and counts.
         self.stats.pause(Moment::now());
-        let read = end::read_line(&self.stats_saved.with(&self.stats.sittings()));
+        let read = end::read_line(&self.stats_saved.with(&self.stats.sittings()), cx.l10n);
         self.overlay =
-            Overlay::End(Box::new(EndSheet::new(cx.theme, self.screen, &title, read, next_title.as_deref())));
+            Overlay::End(Box::new(EndSheet::new(cx.theme, self.screen, &title, read, next_title.as_deref(), cx.l10n)));
         cx.redraw();
     }
     /// Closes the book for `leave`, unless saving fails.
@@ -262,7 +262,8 @@ impl Reader {
         }
         match result {
             Ok(Some(Link { target, note: Some(note) })) => {
-                self.overlay = Overlay::Footnote(Box::new(Footnote::new(&note, target, cx.theme, self.screen, marker)));
+                self.overlay =
+                    Overlay::Footnote(Box::new(Footnote::new(&note, target, cx.theme, self.screen, marker, cx.l10n)));
                 cx.redraw();
             }
             Ok(Some(link)) => self.jump_away(None, link.target, cx),
@@ -318,7 +319,7 @@ impl Reader {
             }
             Err(message) => {
                 log::warn!("image: {message}");
-                cx.toast(crate::i18n::tr("Couldn’t open this picture"), None);
+                cx.toast(cx.l10n.t("reader-open-picture-error"), None);
             }
         }
     }
@@ -334,15 +335,16 @@ impl Reader {
             })
     }
     pub(super) fn back_label(&self) -> String {
+        let l10n = self.store.l10n();
         let Some(origin) = &self.back else { return String::new() };
         if origin.generation != self.cache.generation {
             // Page numbers changed with the layout; the place itself didn't.
-            return "Back to where you were".into();
+            return l10n.t("reader-back-previous").into_owned();
         }
         let Some(page) = self.page_numbering().point_label(origin.page) else {
-            return "Back to where you were".into();
+            return l10n.t("reader-back-previous").into_owned();
         };
-        let mut label = format!("Back to p. {page}");
+        let mut label = l10n.fmt("reader-back-page", &[("page", page.into())]);
         if let Some(i) = reader::chapter(&self.toc, origin.page) {
             label.push_str(" · ");
             label.push_str(&crate::gfx::isolate_bidi(&self.toc[i].title));

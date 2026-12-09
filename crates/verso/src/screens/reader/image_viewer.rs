@@ -173,7 +173,7 @@ impl ImageViewer {
             b.draw(cx);
         }
         let zoom = ZOOMS[self.picture.zoom()];
-        let label = if zoom == 1.0 { "Fit".to_owned() } else { format!("{zoom}×") };
+        let label = if zoom == 1.0 { cx.l10n.t("image-fit").into_owned() } else { format!("{zoom}×") };
         cx.line(&label, t.button.gray(INK), self.label, HAlign::Center);
     }
 
@@ -230,6 +230,7 @@ mod tests {
             forced: &mut forced,
             needs_redraw: &mut redraw,
             swipe: &mut None,
+            l10n: crate::i18n::L10n::default(),
         };
         for g in gestures {
             closed |= v.on_gesture(g, &mut cx);

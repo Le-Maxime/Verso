@@ -45,7 +45,7 @@ struct Inputs {
 
 impl SettingsList {
     pub(super) fn new(t: &Theme, screen: Rect, env: Env) -> Self {
-        let mut top = TopBar::new(crate::i18n::tr("Settings"), true);
+        let mut top = TopBar::new(env.store.l10n().t("settings-title"), true);
         top.place(screen, t);
         // At the right end, as the back arrow is at the left; the battery
         // beside it.
@@ -76,10 +76,11 @@ impl SettingsList {
             })
             .collect();
         let per = self.per_column();
+        let l10n = self.env.store.l10n();
         for (i, list) in self.columns.iter_mut().enumerate() {
             list.rows = PageId::CATEGORIES[i * per..((i + 1) * per).min(ROWS)]
                 .iter()
-                .map(|id| list::Row::new(id.title()).icon(id.icon()).chevron())
+                .map(|id| list::Row::new(id.title(l10n)).icon(id.icon()).chevron())
                 .collect();
         }
     }

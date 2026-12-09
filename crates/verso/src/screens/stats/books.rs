@@ -9,10 +9,13 @@
 //! side sheet in landscape, with its totals and its sessions, newest first,
 //! paged.
 
+use std::borrow::Cow;
+
 use super::overview::{Sizes, draw_kpis};
 use super::{compact, days, duration, grouped, line_h, long_date, pages, session_h, short_date, short_duration};
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, Weight};
+use crate::i18n::L10n;
 use crate::platform::RefreshMode;
 use crate::stats::Day;
 use crate::stats::aggregate::{BookLine, Filter, History};
@@ -20,9 +23,13 @@ use crate::store::BookStateIds;
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{Pager, PagerEvent, Segmented, Sheet};
+use crate::ui::widgets::{Pager, PagerEvent, Segment, Segmented, Sheet};
 
 const FILTERS: [Filter; 2] = [Filter::All, Filter::Finished];
+
+fn filter_labels(l10n: L10n) -> [Cow<'static, str>; 2] {
+    [l10n.t("stats-filter-all"), l10n.t("stats-filter-finished")]
+}
 
 /// Where everything goes; see `BooksTab::place`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -48,10 +55,12 @@ pub struct BooksTab {
 }
 
 impl BooksTab {
-    pub fn new(kept: BookStateIds) -> Self {
+    pub fn new(kept: BookStateIds, l10n: L10n) -> Self {
+        let labels = filter_labels(l10n);
+        let label_refs = labels.each_ref().map(Cow::as_ref);
         Self {
             filter: Filter::All,
-            filters: Segmented::texts(&[crate::i18n::tr("All"), crate::i18n::tr("Finished")], 0),
+            filters: Segmented::texts(&label_refs, 0),
             pager: Pager::new(1),
             sheet: None,
             kept,
@@ -61,6 +70,10 @@ impl BooksTab {
             row_h: 1,
             screen: Rect::default(),
         }
+    }
+
+    pub fn set_l10n(&mut self, l10n: L10n) {
+        self.filters.items = filter_labels(l10n).into_iter().map(|s| Segment::Text(s.into_owned())).collect();
     }
 
     pub fn place(&mut self, t: &Theme, area: Rect, screen: Rect) {
@@ -109,11 +122,11 @@ impl BooksTab {
         self.pager.page * self.per_page()
     }
 
-    pub fn open_book(&mut self, t: &Theme, id: &str, history: &History) {
+    pub fn open_book(&mut self, t: &Theme, id: &str, history: &History, l10n: L10n) {
         let Some(book) = history.book(id) else { return };
         let removed = !self.is_kept(id);
         let sessions = history.sessions_of(id).len();
-        self.sheet = Some(BookSheet::new(t, self.screen, book, sessions, removed));
+        self.sheet = Some(BookSheet::new(t, self.screen, book, sessions, removed, l10n));
     }
 
     /// After the files were read again: books may have been deleted or
@@ -154,7 +167,7 @@ impl BooksTab {
         }
     }
 
-    pub fn on_gesture(&mut self, g: &Gesture, t: &Theme, history: &History) {
+    pub fn on_gesture(&mut self, g: &Gesture, t: &Theme, history: &History, l10n: L10n) {
         if let Some(sheet) = &mut self.sheet {
             if sheet.on_gesture(g) {
                 self.sheet = None;
@@ -187,7 +200,7 @@ impl BooksTab {
             && let Some(book) = books.get(i)
         {
             let id = book.id.clone();
-            self.open_book(t, &id, history);
+            self.open_book(t, &id, history, l10n);
         }
         if !self.press.is_down() {
             self.pressed = None;
@@ -196,13 +209,13 @@ impl BooksTab {
 
     pub fn draw(&mut self, cx: &mut DrawCx, history: &History) {
         let t = cx.theme;
+        let l10n = cx.l10n;
         self.filters.draw(cx);
         let books = history.books(self.filter);
         self.pager.set(self.pager.page, books.len().div_ceil(self.per_page()));
-        let count = match (self.filter, books.len()) {
-            (Filter::All, 1) => "1 book".to_owned(),
-            (Filter::All, n) => format!("{n} books"),
-            (Filter::Finished, n) => format!("{n} finished"),
+        let count = match self.filter {
+            Filter::All => l10n.count("stats-books-count", books.len()),
+            Filter::Finished => l10n.count("stats-books-finished-count", books.len()),
         };
         cx.line(&count, t.small.gray(INK2), self.l.count, HAlign::Right);
         let most = books.iter().map(|b| b.totals.secs).max().unwrap_or(0).max(1);
@@ -217,10 +230,10 @@ impl BooksTab {
         }
         if books.is_empty() {
             let note = match self.filter {
-                Filter::All => "No books read yet.",
-                Filter::Finished => "No books finished yet.",
+                Filter::All => l10n.t("stats-books-empty-all"),
+                Filter::Finished => l10n.t("stats-books-empty-finished"),
             };
-            cx.paragraph(note, t.body.gray(INK2), self.l.list.inset_xy(0, self.l.list.h / 3), HAlign::Center);
+            cx.paragraph(&note, t.body.gray(INK2), self.l.list.inset_xy(0, self.l.list.h / 3), HAlign::Center);
         }
         self.pager.draw(cx);
         if let Some(sheet) = &mut self.sheet {
@@ -230,25 +243,25 @@ impl BooksTab {
 }
 
 /// A book's name, or what stands for it when no record names it.
-fn title(book: &BookLine) -> &str {
-    if book.title.is_empty() { "Untitled" } else { &book.title }
+fn title(book: &BookLine, l10n: L10n) -> Cow<'_, str> {
+    if book.title.is_empty() { l10n.t("stats-untitled") } else { Cow::Borrowed(&book.title) }
 }
 
 /// `Finished 14 Oct 2026`, or `Finished` on a day nobody knows.
-fn finished(book: &BookLine) -> String {
+fn finished(book: &BookLine, l10n: L10n) -> String {
     match book.finished_dates.last() {
-        Some(&day) => format!("Finished {}", long_date(day)),
-        None => "Finished".into(),
+        Some(&day) => l10n.fmt("stats-finished-on", &[("date", long_date(day, l10n).into())]),
+        None => l10n.t("stats-status-finished").into_owned(),
     }
 }
 
 /// Where the book stands now. A book unfinished with finishes before is
 /// being read again (a re-read, or a finish undone after one).
-fn status(book: &BookLine) -> &'static str {
+fn status(book: &BookLine, l10n: L10n) -> Cow<'static, str> {
     match (book.finished, book.finished_dates.is_empty()) {
-        (true, _) => "Finished",
-        (false, true) => "Reading",
-        (false, false) => "Reading again",
+        (true, _) => l10n.t("stats-status-finished"),
+        (false, true) => l10n.t("status-reading"),
+        (false, false) => l10n.t("stats-status-rereading"),
     }
 }
 
@@ -266,14 +279,18 @@ struct Row<'a> {
 /// What a book's row says on the right, big then small: its time and
 /// whether it is finished, or under `Finished` its latest finish and time.
 /// A book without time recorded says so rather than `0 min`.
-pub(super) fn right_side(b: &BookLine, filter: Filter, today: Day) -> (String, String) {
-    let time = |none: &str| if b.totals.secs > 0 { short_duration(b.totals.secs) } else { none.to_owned() };
+pub(super) fn right_side(b: &BookLine, filter: Filter, today: Day, l10n: L10n) -> (String, String) {
+    let time = |none: &str| if b.totals.secs > 0 { short_duration(b.totals.secs, l10n) } else { none.to_owned() };
+    let no_time = l10n.t("stats-no-time-logged");
     match filter {
-        Filter::All if b.totals.secs == 0 => ("Finished".into(), "No time logged".into()),
-        Filter::All => (time(""), status(b).into()),
+        Filter::All if b.totals.secs == 0 => (l10n.t("stats-status-finished").into_owned(), no_time.into_owned()),
+        Filter::All => (time(""), status(b, l10n).into_owned()),
         Filter::Finished => {
-            let day = b.finished_dates.last().map_or_else(|| "Finished".into(), |&d| short_date(d, today));
-            (day, time("No time logged"))
+            let day = b
+                .finished_dates
+                .last()
+                .map_or_else(|| l10n.t("stats-status-finished").into_owned(), |&d| short_date(d, today, l10n));
+            (day, time(&no_time))
         }
     }
 }
@@ -281,6 +298,7 @@ pub(super) fn right_side(b: &BookLine, filter: Filter, today: Day) -> (String, S
 impl Row<'_> {
     fn draw(&self, cx: &mut DrawCx, r: Rect, pressed: bool) {
         let t = cx.theme;
+        let l10n = cx.l10n;
         let b = self.book;
         let (fg, fg2) = if pressed {
             cx.fill(r, INK_FILL);
@@ -293,7 +311,7 @@ impl Row<'_> {
             cx.fill(Rect { y: r.bottom() - t.hairline, h: t.hairline, ..r }, LINE);
         }
         let bold = t.body.weight(Weight::SemiBold).gray(fg);
-        let (main, sub) = right_side(b, self.filter, self.today);
+        let (main, sub) = right_side(b, self.filter, self.today, l10n);
         let chevron = t.icon_small;
         let right_w = cx.text.width(&main, bold).max(cx.text.width(&sub, t.caption)).ceil() as i32;
         let right = Rect::new(r.right() - chevron - t.mm(1.4) - right_w, r.y, right_w, r.h);
@@ -312,13 +330,13 @@ impl Row<'_> {
         let bar = self.filter == Filter::All && b.totals.secs > 0;
         let block = line_h(t.body) + t.mm(0.45) + line_h(t.small) + if bar { t.mm(1.7) } else { 0 };
         let mut y = r.center().y - block / 2;
-        let tag = "Removed";
+        let tag = l10n.t("stats-removed-tag");
         let tag_style = t.caption.weight(Weight::SemiBold).gray(fg2);
-        let tag_w = if self.removed { cx.text.width(tag, tag_style).ceil() as i32 + 2 * t.mm(1.0) } else { 0 };
-        let name = title(b);
+        let tag_w = if self.removed { cx.text.width(&tag, tag_style).ceil() as i32 + 2 * t.mm(1.0) } else { 0 };
+        let name = title(b, l10n);
         let room = left.w - if self.removed { tag_w + t.mm(1.2) } else { 0 };
-        let name_w = (cx.text.width(name, bold).ceil() as i32).min(room).max(0);
-        cx.line(name, bold, Rect::new(left.x, y, name_w, main_h), HAlign::Left);
+        let name_w = (cx.text.width(&name, bold).ceil() as i32).min(room).max(0);
+        cx.line(&name, bold, Rect::new(left.x, y, name_w, main_h), HAlign::Left);
         if self.removed {
             let h = line_h(t.caption);
             let pill = Rect::new(left.x + name_w + t.mm(1.2), y + (main_h - h) / 2, tag_w, h);
@@ -328,7 +346,7 @@ impl Row<'_> {
                 t.hairline as f32,
                 if pressed { PAPER } else { INK3 },
             );
-            cx.line(tag, tag_style, pill, HAlign::Center);
+            cx.line(&tag, tag_style, pill, HAlign::Center);
         }
         y += main_h + t.mm(0.45);
         let mut parts: Vec<String> = Vec::new();
@@ -336,10 +354,10 @@ impl Row<'_> {
             parts.push(crate::gfx::isolate_bidi(&b.authors).into_owned());
         }
         if b.totals.secs > 0 {
-            parts.push(pages(b.totals.pages));
-            parts.push(format!("{}d", b.days_read));
+            parts.push(pages(b.totals.pages, l10n));
+            parts.push(l10n.fmt("stats-days-compact", &[("days", b.days_read.into())]));
         } else {
-            parts.push(finished(b));
+            parts.push(finished(b, l10n));
         }
         cx.line(&parts.join(" · "), t.small.gray(fg2), Rect::new(left.x, y, left.w, line_h(t.small)), HAlign::Left);
         if bar {
@@ -376,7 +394,7 @@ pub(super) struct BookSheet {
 }
 
 impl BookSheet {
-    pub(super) fn new(t: &Theme, screen: Rect, book: &BookLine, sessions: usize, removed: bool) -> Self {
+    pub(super) fn new(t: &Theme, screen: Rect, book: &BookLine, sessions: usize, removed: bool, l10n: L10n) -> Self {
         let compact = compact(t, screen);
         let landscape = screen.w > screen.h;
         let z = Sizes::new(t, compact);
@@ -384,7 +402,7 @@ impl BookSheet {
         let (header, pad) = (t.mm(13.0), t.mm(3.5));
         let sub_h = line_h(t.small) + t.mm(2.0);
         let note_h = 2 * t.mm(2.8) + 3 * t.body.line_height().round() as i32;
-        let name = title(book);
+        let name = title(book, l10n);
         // Above the sessions: the header, the line under it, the totals,
         // the dates and the sessions' label.
         let above =
@@ -437,6 +455,7 @@ impl BookSheet {
 
     fn draw(&mut self, cx: &mut DrawCx, history: &History) {
         let t = cx.theme;
+        let l10n = cx.l10n;
         self.sheet.draw(cx);
         let Some(book) = history.book(&self.id) else { return };
         let mut sub: Vec<String> = Vec::new();
@@ -444,54 +463,57 @@ impl BookSheet {
             sub.push(crate::gfx::isolate_bidi(&book.authors).into_owned());
         }
         if self.removed {
-            sub.push("Removed from library".into());
+            sub.push(l10n.t("stats-removed-from-library").into_owned());
         }
-        sub.push(if book.finished { finished(book) } else { status(book).into() });
+        sub.push(if book.finished { finished(book, l10n) } else { status(book, l10n).into_owned() });
         cx.line(&sub.join(" · "), t.small.gray(INK2), self.l.sub, HAlign::Left);
         if book.totals.secs == 0 {
             let note = match book.finished_dates.last() {
-                Some(&day) => format!("Marked finished on {}. ", long_date(day)),
-                None => "Marked finished. ".into(),
-            } + "No reading time was recorded in Verso (imported or finished earlier).";
+                Some(&day) => l10n.fmt("stats-untimed-finished-on", &[("date", long_date(day, l10n).into())]),
+                None => l10n.t("stats-untimed-finished").into_owned(),
+            };
             cx.canvas.stroke_rounded_rect(self.l.note, t.radius, t.hairline as f32, LINE);
             cx.paragraph(&note, t.body.gray(INK2), self.l.note.inset(t.mm(2.8)), HAlign::Left);
             return;
         }
         let z = Sizes::new(t, self.compact);
-        let pace = book.totals.words_per_min().map_or_else(|| "–".to_owned(), |w| format!("{w} wpm"));
+        let pace = book
+            .totals
+            .words_per_min()
+            .map_or_else(|| "–".to_owned(), |w| l10n.fmt("stats-pace-wpm", &[("wpm", w.into())]));
         let cells = [
-            (duration(book.totals.secs), "Time read"),
-            (pace, "Reading pace"),
-            (grouped(book.totals.pages), "Pages read"),
-            (days(book.days_read), "Days read"),
+            (duration(book.totals.secs, l10n), l10n.t("stats-kpi-time-read")),
+            (pace, l10n.t("stats-kpi-reading-pace")),
+            (grouped(book.totals.pages, l10n), l10n.t("stats-kpi-pages-read")),
+            (days(book.days_read, l10n), l10n.t("stats-kpi-days-read")),
         ];
         draw_kpis(cx, self.l.kpis, &cells, &z);
         let mut dates = Vec::new();
         if let Some(first) = book.first_read {
-            dates.push(format!("First read: {}", long_date(first)));
+            dates.push(l10n.fmt("stats-first-read", &[("date", long_date(first, l10n).into())]));
         }
         if let Some(&last) = book.finished_dates.last() {
-            dates.push(format!("Finished: {}", long_date(last)));
+            dates.push(l10n.fmt("stats-finished-date", &[("date", long_date(last, l10n).into())]));
         }
         cx.line(&dates.join(" · "), t.small.gray(INK2), self.l.dates, HAlign::Left);
         let sessions = history.sessions_of(&self.id);
-        cx.section_label(&format!("Reading sessions ({})", sessions.len()), self.l.label);
+        cx.section_label(&l10n.fmt("stats-reading-sessions", &[("count", sessions.len().into())]), self.l.label);
         self.pager.set(self.pager.page, sessions.len().div_ceil(self.per_page));
         let first = (self.pager.page * self.per_page).min(sessions.len());
         let shown = &sessions[first..(first + self.per_page).min(sessions.len())];
         let today = history.today();
-        super::draw_sessions(cx, self.l.list, shown, |e| short_date(e.day, today));
+        super::draw_sessions(cx, self.l.list, shown, |e| short_date(e.day, today, l10n));
         self.pager.draw(cx);
     }
 }
 
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
     use super::overview::kpi_cells;
     use crate::stats::Totals;
     use crate::ui::fit::Parts;
     let mut text = crate::gfx::TextRenderer::new();
-    let s = super::tests::sample(t, screen);
+    let s = super::tests::sample(t, screen, l10n);
     let b = &s.books;
     let panel = Rect::new(screen.x + t.margin, t.top_bar, screen.w - 2 * t.margin, screen.h - t.top_bar);
     let z = Sizes::new(t, compact(t, screen));
@@ -503,11 +525,14 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
             [s.tabs.rect(), b.filters.rect(), b.pager.rect()].into_iter().chain(rows),
         )
         .dense(z.seg_h)
-        .title(b.l.count, text.width("999 finished", t.small).ceil() as i32),
+        .title(b.l.count, text.width(&l10n.count("stats-books-finished-count", 999), t.small).ceil() as i32),
     ];
     // A row keeps room for the title beside the widest right side.
     let bold = t.body.weight(Weight::SemiBold);
-    let right = text.width("No time logged", t.caption).max(text.width("999h 59m", bold)).ceil() as i32;
+    let right = text
+        .width(&l10n.t("stats-no-time-logged"), t.caption)
+        .max(text.width(&short_duration(999 * 3600 + 59 * 60, l10n), bold))
+        .ceil() as i32;
     let left = b.l.list.w - right - t.icon_small - t.mm(1.4) - t.mm(2.5);
     parts.push(Parts::new("Reading stats book row", panel, []).title(Rect { w: left, ..b.l.list }, t.mm(30.0)));
     let book = BookLine {
@@ -522,7 +547,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
         finished_dates: vec![],
         finished: false,
     };
-    let sheet = BookSheet::new(t, screen, &book, 40, true);
+    let sheet = BookSheet::new(t, screen, &book, 40, true, l10n);
     let title = sheet.sheet.title_rect(t).unwrap();
     parts.push(
         Parts::new("Reading stats book sheet", sheet.sheet.rect(), [sheet.pager.rect()])
@@ -531,18 +556,22 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
             .body(sheet.l.kpis, z.kpis_h(t))
             .body(sheet.l.list, session_h(t) * 3),
     );
-    for (cell, label) in
-        kpi_cells(sheet.l.kpis, &z).iter().zip(["Time read", "Reading pace", "Pages read", "Days read"])
-    {
+    for (cell, label) in kpi_cells(sheet.l.kpis, &z).iter().zip([
+        l10n.t("stats-kpi-time-read"),
+        l10n.t("stats-kpi-reading-pace"),
+        l10n.t("stats-kpi-pages-read"),
+        l10n.t("stats-kpi-days-read"),
+    ]) {
         let needed = text.width(&label.to_uppercase(), t.section).ceil() as i32;
         parts.push(Parts::new("Reading stats book sheet total label", panel, []).title(*cell, needed));
-        let value = text.width("999 h 59 min", z.kpi_value).ceil() as i32;
+        let value = text.width(&duration(999 * 3600 + 59 * 60, l10n), z.kpi_value).ceil() as i32;
         parts.push(Parts::new("Reading stats book sheet total", panel, []).title(*cell, value));
     }
     let untimed = BookLine { totals: Totals::default(), finished: true, ..book };
-    let sheet = BookSheet::new(t, screen, &untimed, 0, false);
-    let note = "Marked finished on 30 Sep 2026. No reading time was recorded in Verso (imported or finished earlier).";
-    let needed = crate::ui::fit::text_h(&mut text, note, t.body, sheet.l.note.w - 2 * t.mm(2.8)) + 2 * t.mm(2.8);
+    let sheet = BookSheet::new(t, screen, &untimed, 0, false, l10n);
+    let note =
+        l10n.fmt("stats-untimed-finished-on", &[("date", long_date(Day::parse("2026-09-30").unwrap(), l10n).into())]);
+    let needed = crate::ui::fit::text_h(&mut text, &note, t.body, sheet.l.note.w - 2 * t.mm(2.8)) + 2 * t.mm(2.8);
     parts.push(Parts::new("Reading stats untimed book sheet", sheet.sheet.rect(), []).body(sheet.l.note, needed));
     parts
 }

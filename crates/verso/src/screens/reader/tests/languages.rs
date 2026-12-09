@@ -181,8 +181,12 @@ fn detected_rtl_language_relayouts_in_full_and_defers_while_trying_text() {
     let (mut r, commands) = test_reader("rtl-relayout-trying");
     r.layout = LayoutState::Idle { trying: false };
     r.book_path = Some(epub_path);
-    r.overlay =
-        Overlay::Text(Box::new(crate::screens::text_sheet::TextSheet::new(&theme, r.screen, &r.settings.typography)));
+    r.overlay = Overlay::Text(Box::new(crate::screens::text_sheet::TextSheet::new(
+        &theme,
+        r.screen,
+        &r.settings.typography,
+        L10n::default(),
+    )));
     assert!(r.trying_text());
     r.start_language_detection();
     wait(&mut r);
@@ -327,6 +331,7 @@ fn rtl_swipes_end_sheet_and_wipe_direction() {
                 swipe: &mut swipe,
                 battery: None,
                 dark: false,
+                l10n: L10n::default(),
             },
         );
         swipe
@@ -384,6 +389,7 @@ fn on_background_redraws_when_rtl_page_turns_changes() {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     });
     assert!(!r.is_rtl());
     assert!(redraw, "changing rtl_page_turns in sync_settings must request a redraw");

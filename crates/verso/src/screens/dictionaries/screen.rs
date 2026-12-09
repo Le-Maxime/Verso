@@ -7,14 +7,14 @@ impl Screen for Dictionaries {
         self.top.draw(cx);
         if let Some(editor) = &self.editor {
             editor.input.draw(cx);
-            let hint = if matches!(editor.field, Field::Languages(_)) {
-                "Language codes, separated by commas: en, ru, fr. Empty clears them. Assigning a language moves it from its previous set."
+            let hint_key = if matches!(editor.field, Field::Languages(_)) {
+                "dicts-hint-languages"
             } else if matches!(editor.field, Field::New) {
-                "New sets start with every dictionary off. Turn them on in the order you want them tried."
+                "dicts-hint-new"
             } else {
-                "Choose a name for this dictionary set."
+                "dicts-hint-rename"
             };
-            cx.paragraph(hint, cx.theme.small.gray(INK2), editor.hint, HAlign::Left);
+            cx.paragraph(&cx.l10n.t(hint_key), cx.theme.small.gray(INK2), editor.hint, HAlign::Left);
             editor.cancel.draw(cx);
             editor.save.draw(cx);
             editor.keyboard.draw(cx);
@@ -34,7 +34,12 @@ impl Screen for Dictionaries {
                     );
                     // Nearer the line below it, which starts its section.
                     let line = r.split_top(r.h * 2 / 5).1;
-                    cx.line(heading, cx.theme.small.weight(Weight::SemiBold).gray(INK2), line, HAlign::Left);
+                    cx.line(
+                        &cx.l10n.t(heading),
+                        cx.theme.small.weight(Weight::SemiBold).gray(INK2),
+                        line,
+                        HAlign::Left,
+                    );
                 }
             }
         }
@@ -43,23 +48,22 @@ impl Screen for Dictionaries {
         }
         self.pager.draw(cx);
         let card = matches!(self.view, View::Card);
-        let note = if card {
-            "The card opens at the size you last left it: the expand button beside × switches it. \
-             In landscape, the bottom means the right side."
+        let note_key = if card {
+            "dicts-note-card"
         } else if self.pending {
-            "Checking dictionaries…"
+            "dicts-note-checking"
         } else if !self.warnings.is_empty() {
-            "Some folders or preferences had problems. Tap here for details."
+            "dicts-note-warnings"
         } else if matches!(self.view, View::WordForms) {
-            "Used to find base forms when a dictionary has no entry for a word. Tap a row for details."
+            "dicts-note-wordforms"
         } else if matches!(self.view, View::Set(_)) && self.list.rows.is_empty() {
-            "No dictionaries found. Add a folder or copy StarDict files into Verso’s dictionaries folder."
+            "dicts-note-empty-set"
         } else if matches!(self.view, View::Set(_)) {
-            "Lookups try the numbered dictionaries in order. Tap a circle to turn one on or off."
+            "dicts-note-set"
         } else {
-            "Changes save immediately. Tap a row to manage it."
+            "dicts-note-sets"
         };
-        cx.paragraph(note, cx.theme.small.gray(INK2), self.note, HAlign::Left);
+        cx.paragraph(&cx.l10n.t(note_key), cx.theme.small.gray(INK2), self.note, HAlign::Left);
         if !card {
             self.rescan.enabled = !self.pending;
             self.rescan.draw(cx);
@@ -89,6 +93,7 @@ impl Screen for Dictionaries {
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+        self.l10n = cx.l10n;
         cx.redraw();
         if let Some(install) = &mut self.install {
             match install.on_gesture(&g) {
@@ -147,8 +152,12 @@ impl Screen for Dictionaries {
             && self.note.contains(p)
             && !self.warnings.is_empty()
         {
-            self.details =
-                Some(Details::from_text(cx.theme, self.screen, "Dictionary problems", self.warnings.join("\n\n")));
+            self.details = Some(Details::from_text(
+                cx.theme,
+                self.screen,
+                &cx.l10n.t("dicts-problems-title"),
+                self.warnings.join("\n\n"),
+            ));
             return Action::None;
         }
         if self.top.on_gesture(&g) {
@@ -164,6 +173,7 @@ impl Screen for Dictionaries {
                 self.screen,
                 self.store.clone(),
                 self.waker.clone(),
+                cx.l10n,
             )));
         }
         if !self.pending && !matches!(self.view, View::Card) && self.rescan.on_gesture(&g) {
@@ -208,6 +218,7 @@ impl Screen for Dictionaries {
         self.pending
     }
     fn on_background(&mut self, cx: &mut EventCx) {
+        self.l10n = cx.l10n;
         if self.returning {
             self.returning = false;
             self.catalog(false);
@@ -240,7 +251,7 @@ impl Screen for Dictionaries {
                 cx.toast(error, None);
             }
             if let Some(error) = reply.save_error {
-                cx.toast(format!("Couldn’t save dictionary preferences: {error}"), None);
+                cx.toast(cx.l10n.fmt("dicts-save-prefs-error", &[("error", error.as_str().into())]), None);
             }
             self.settle_view(cx);
             self.layout(cx.theme);

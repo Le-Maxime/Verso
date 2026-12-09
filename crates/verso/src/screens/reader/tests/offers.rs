@@ -273,6 +273,7 @@ fn an_imported_position_not_in_the_book_says_so() {
                 swipe: &mut None,
                 battery: None,
                 dark: false,
+                l10n: L10n::default(),
             },
         );
         toast.map(|t| t.text)
@@ -282,7 +283,7 @@ fn an_imported_position_not_in_the_book_says_so() {
         koreader_seen: Some(koreader_progress("/k").seen()),
         ..Default::default()
     };
-    assert_eq!(toast_for(&imported, true).as_deref(), Some(offer::LOST));
+    assert_eq!(toast_for(&imported, true).as_deref(), Some(offer::lost(L10n::default()).as_ref()));
     assert_eq!(toast_for(&imported, false), None, "found");
     let own = BookState { position: Position("/v".into()), ..imported.clone() };
     assert_eq!(toast_for(&own, true), None, "Verso's own position falls back quietly, as before");

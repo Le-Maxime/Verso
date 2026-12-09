@@ -290,6 +290,7 @@ impl Lookup {
         }
     }
     pub fn receive(&mut self, cx: &mut EventCx) {
+        self.l10n = cx.l10n;
         if self.take_reply(cx.theme, false) {
             cx.redraw();
         }
@@ -299,17 +300,17 @@ impl Lookup {
         }
         if let Some(error) = self.pending_save_error.take() {
             log::warn!("dictionary preferences: {error}");
-            cx.toast(crate::i18n::tr("Couldn't save dictionary preferences"), None);
+            cx.toast(cx.l10n.t("lookup-save-prefs-error"), None);
         }
     }
     pub(super) fn choose_match(&mut self) {
         let found = self.tabs.wikipedia();
-        let rows = found
-            .matches()
-            .iter()
-            .enumerate()
-            .map(|(i, hit)| Wikipedia::row(hit).value(if found.opened() == Some(i) { "Current" } else { "" }));
-        self.chooser = Some((Choosing::Match, Chooser::new(rows.collect())));
+        let current = self.l10n.t("lookup-match-current");
+        let rows =
+            found.matches().iter().enumerate().map(|(i, hit)| {
+                Wikipedia::row(hit).value(if found.opened() == Some(i) { current.as_ref() } else { "" })
+            });
+        self.chooser = Some((Choosing::Match, Chooser::new(rows.collect(), self.l10n)));
     }
     /// The likely ones first: the book's, the one in use and English.
     pub(super) fn choose_edition(&mut self) {
@@ -320,40 +321,46 @@ impl Lookup {
                 editions.push(edition);
             }
         }
+        let chosen = self.l10n.t("lookup-choice-chosen");
+        let this_book = self.l10n.t("lookup-choice-this-book");
         let rows = editions.iter().map(|&edition| {
             Row::new(edition.name()).value(if edition == languages.wikipedia {
-                "Chosen"
+                chosen.as_ref()
             } else if languages.book == Some(edition) {
-                "This book"
+                this_book.as_ref()
             } else {
                 ""
             })
         });
-        let chooser = Chooser::new(rows.collect());
+        let chooser = Chooser::new(rows.collect(), self.l10n);
         self.chooser = Some((Choosing::Edition(editions), chooser));
     }
     pub(super) fn choose_source(&mut self) {
         let languages = self.tabs.languages();
         let sources = translate::sources(languages, self.tabs.translate().detected());
+        let auto = self.l10n.t("lookup-translate-detect-auto");
+        let chosen = self.l10n.t("lookup-choice-chosen");
+        let this_book = self.l10n.t("lookup-choice-this-book");
         let rows = sources.iter().map(|&source| {
-            Row::new(source.map_or("Detect automatically", language_name)).value(if source == languages.source {
-                "Chosen"
+            let label = source.map_or(auto.as_ref(), language_name);
+            Row::new(label).value(if source == languages.source {
+                chosen.as_ref()
             } else if source.is_some() && source == languages.written {
-                "This book"
+                this_book.as_ref()
             } else {
                 ""
             })
         });
-        let chooser = Chooser::new(rows.collect());
+        let chooser = Chooser::new(rows.collect(), self.l10n);
         self.chooser = Some((Choosing::Source(sources), chooser));
     }
     pub(super) fn choose_target(&mut self) {
         let languages = self.tabs.languages();
-        let chooser = Chooser::new(target_rows(languages));
+        let chooser = Chooser::new(target_rows(languages, self.l10n), self.l10n);
         self.chooser = Some((Choosing::Target(translate::targets(languages)), chooser));
     }
     pub(super) fn choose_provider(&mut self) {
-        let chooser = Chooser::new(translate::provider_rows(self.tabs.languages()));
+        let chooser = Chooser::new(translate::provider_rows(self.tabs.languages(), self.l10n), self.l10n);
         self.chooser = Some((Choosing::Provider, chooser));
     }
     pub(super) fn chosen(&mut self, choosing: Choosing, row: usize) -> Option<LookupEvent> {
@@ -453,27 +460,30 @@ impl Lookup {
         }
     }
     pub(super) fn open_picker(&mut self, t: &Theme) {
-        self.picker = Some(DictionaryPicker::new());
+        self.picker = Some(DictionaryPicker::new(self.l10n));
         // Placed first: the rows' pages depend on the list's height.
         self.place(t);
         self.refresh_picker(t);
     }
     pub(super) fn refresh_picker(&mut self, _t: &Theme) {
         let Some(sets) = self.picker.as_ref().map(|p| p.sets) else { return };
+        let l10n = self.l10n;
         let rows = if sets {
+            let chosen = l10n.t("lookup-choice-chosen");
             self.sets
                 .iter()
                 .map(|s| {
-                    Row::new(&s.name)
+                    Row::new(set_display_name(s, l10n))
                         .sub(if s.languages.is_empty() {
-                            "No assigned languages".into()
+                            l10n.t("lookup-picker-no-languages").into_owned()
                         } else {
                             s.languages.join(", ")
                         })
-                        .value(if self.selection.book_set.as_ref() == Some(&s.id) { "Chosen" } else { "" })
+                        .value(if self.selection.book_set.as_ref() == Some(&s.id) { chosen.as_ref() } else { "" })
                 })
                 .collect()
         } else {
+            let current = l10n.t("lookup-dict-current");
             self.matches
                 .iter()
                 .map(|m| {
@@ -484,33 +494,40 @@ impl Lookup {
                         .map_or_else(|| m.dictionary.clone(), |d| self.title(d));
                     let headwords = crate::gfx::isolate_bidi(&m.headwords().join(", ")).into_owned();
                     let label = match m.hits.forms {
-                        Some(_) if m.hits.parts => format!("{headwords} (parts)"),
-                        Some(_) => format!("{headwords} (base form)"),
+                        Some(_) if m.hits.parts => {
+                            l10n.fmt("lookup-match-parts", &[("headwords", headwords.as_str().into())])
+                        }
+                        Some(_) => l10n.fmt("lookup-match-base-form", &[("headwords", headwords.as_str().into())]),
                         None => headwords,
                     };
+                    let entries = l10n.count("lookup-entry-count", m.hits.records.len());
                     Row::new(name)
-                        .sub(format!(
-                            "{label} · {} {}",
-                            m.hits.records.len(),
-                            if m.hits.records.len() == 1 { "entry" } else { "entries" }
-                        ))
-                        .value(if self.selected.as_ref() == Some(&m.dictionary) { "Current" } else { "" })
+                        .sub(format!("{label} · {entries}"))
+                        .value(if self.selected.as_ref() == Some(&m.dictionary) { current.as_ref() } else { "" })
                 })
                 .collect()
         };
-        let set_name = self.sets.iter().find(|s| s.id == self.active_set).map_or("Default", |s| s.name.as_str());
+        let default_name = l10n.t("dicts-set-default");
+        let set_name = self
+            .sets
+            .iter()
+            .find(|s| s.id == self.active_set)
+            .map(|s| set_display_name(s, l10n))
+            .unwrap_or(default_name);
         if let Some(p) = &mut self.picker {
-            p.set_rows(rows, set_name);
+            p.set_rows(rows, &set_name, l10n);
         }
     }
 }
 
-pub(super) fn target_rows(languages: &Languages) -> Vec<Row> {
+pub(super) fn target_rows(languages: &Languages, l10n: L10n) -> Vec<Row> {
+    let chosen = l10n.t("lookup-choice-chosen");
+    let this_book = l10n.t("lookup-choice-this-book");
     let row = |code: &'static str| {
         Row::new(language_name(code)).value(if languages.target == Some(code) {
-            "Chosen"
+            chosen.as_ref()
         } else if languages.written == Some(code) {
-            "This book"
+            this_book.as_ref()
         } else {
             ""
         })

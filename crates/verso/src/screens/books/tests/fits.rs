@@ -98,6 +98,7 @@ fn number_badges_follow_the_setting_and_multiselect_and_search_header_expands() 
     books.apply_folder_changes(&mut EventCx {
         theme: &t,
         screen,
+        l10n: L10n::default(),
         now: std::time::Instant::now(),
         toast: &mut None,
         forced: &mut forced,
@@ -360,10 +361,18 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
         assert!(cover.contains_rect(&selection::badge_rect(cover, &t)), "{w}x{h} Book");
 
         // The selection bar's buttons fit their full labels.
-        let sel = Selection::new_for_test(&t, screen);
-        for btn in [&sel.all, &sel.move_items, &sel.delete, &sel.paste, &sel.cancel] {
-            let label_w = text.width(&btn.label, t.button).ceil() as i32;
-            assert!(label_w <= btn.rect().w - 2 * t.mm(2.0), "{w}x{h}: {:?} ({label_w} px) clips", btn.label);
+        for &l10n in crate::i18n::locales() {
+            let sel = Selection::new_for_test(&t, screen, l10n);
+            for btn in [&sel.all, &sel.move_items, &sel.delete, &sel.paste, &sel.cancel] {
+                let label_w = text.width(&btn.label, t.button).ceil() as i32;
+                assert!(
+                    label_w <= btn.rect().w - 2 * t.mm(2.0),
+                    "{w}x{h} ({}): {:?} ({label_w} px) clips (avail {} px)",
+                    l10n.code(),
+                    btn.label,
+                    btn.rect().w - 2 * t.mm(2.0)
+                );
+            }
         }
     }
     std::fs::remove_dir_all(root)?;

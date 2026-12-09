@@ -21,6 +21,7 @@ fn with_cx<R>(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx) -> R) -> R {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     })
 }
 fn wait(s: &mut Dictionaries, t: &Theme) {
@@ -441,7 +442,7 @@ fn hunspell_languages_get_rows_with_their_files_and_errors() {
             ("Russian word forms", "Not installed"),
         ]
     );
-    let details: Vec<_> = s.word_forms.iter().map(word_forms_details).collect();
+    let details: Vec<_> = s.word_forms.iter().map(|f| word_forms_details(f, L10n::default())).collect();
     assert!(details[0].contains("Not used (English uses its own word forms): en_US.aff"), "{}", details[0]);
     assert!(details[1].contains("KOI8-R encoding") && details[1].contains("fr_FR.aff, fr_FR.dic"), "{}", details[1]);
     assert!(details[2].contains("Hunspell dictionary de_DE (UTF-8)"), "{}", details[2]);

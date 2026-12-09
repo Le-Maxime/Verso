@@ -55,6 +55,9 @@ verso-update = { path = "../verso-update", default-features = false }
 # legacy encoding (windows-1251, KOI8-R, …) and encoding_rs decodes it.
 chardetng = "1.0.0"
 encoding_rs = "0.8"
+fluent-bundle = "0.16.0"
+fluent-syntax = "0.12.0"
+unic-langid = "0.9.6"
 
 [features]
 default = ["desktop"]

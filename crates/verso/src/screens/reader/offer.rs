@@ -15,20 +15,19 @@ use crate::document::Position;
 use crate::document::thread::LocateRequest;
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Weight};
+use crate::i18n::L10n;
 use crate::koreader::{OnOpen, Progress, Seen};
+use crate::screens::format::ago;
 use crate::store::BookState;
 use crate::sync::Remote;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind};
+use std::borrow::Cow;
 
-/// When the saved position came from KOReader and isn't in the book.
-#[cfg(test)]
-pub(super) const LOST: &str = "Couldn't find your KOReader position. Opened at the start.";
-
-pub(super) fn lost() -> &'static str {
-    crate::i18n::tr("Couldn't find your KOReader position. Opened at the start.")
+pub(super) fn lost(l10n: L10n) -> Cow<'static, str> {
+    l10n.t("offer-lost")
 }
 
 /// Where an offered position comes from.
@@ -61,10 +60,10 @@ impl Source {
         }
     }
     /// The name the card shows.
-    pub fn device(&self) -> &str {
+    pub fn device(&self, l10n: L10n) -> Cow<'_, str> {
         match self {
-            Source::Koreader(_) => "KOReader",
-            Source::Server(r, _) => device_name(r),
+            Source::Koreader(_) => Cow::Borrowed("KOReader"),
+            Source::Server(r, _) => device_name(r, l10n),
         }
     }
     /// For the log, which never names the user's devices.
@@ -77,8 +76,8 @@ impl Source {
 }
 
 /// The name a server record's device goes by on the card and the pill.
-pub(super) fn device_name(remote: &Remote) -> &str {
-    if remote.device.is_empty() { crate::i18n::tr("Another device") } else { &remote.device }
+pub(super) fn device_name(remote: &Remote, l10n: L10n) -> Cow<'_, str> {
+    if remote.device.is_empty() { l10n.t("offer-another-device") } else { Cow::Borrowed(&remote.device) }
 }
 
 /// The page `percent` (0–1) falls on, with its progress (0–10000).
@@ -312,18 +311,17 @@ impl Card {
         now: Option<LocalDateTime>,
         t: &Theme,
         area: Rect,
+        l10n: L10n,
     ) -> Self {
-        let p_lbl = crate::i18n::tr("p.");
-        let title = format!("{}: {p_lbl} {label} · {percent}%", crate::gfx::isolate_bidi(source.device()));
-        let side =
-            if page > here.1 { crate::i18n::tr("ahead of this page") } else { crate::i18n::tr("behind this page") };
-        let age = now.zip(LocalDateTime::at(source.at())).map(|(now, at)| at.ago(now));
+        let dev_name = source.device(l10n);
+        let device = crate::gfx::isolate_bidi(&dev_name);
+        let title = l10n
+            .fmt("offer-card-title", &[("device", device.into()), ("page", label.into()), ("percent", percent.into())]);
+        let age = now.zip(LocalDateTime::at(source.at())).map(|(now, at)| ago(at, now, l10n));
+        let ahead = page > here.1;
         let detail = match age {
-            Some(age) => format!("{age} · {side}"),
-            None => {
-                let mut c = side.chars();
-                c.next().map(|ch| ch.to_uppercase().chain(c).collect()).unwrap_or_default()
-            }
+            Some(age) => l10n.fmt(if ahead { "offer-ahead-at" } else { "offer-behind-at" }, &[("age", age.into())]),
+            None => l10n.t(if ahead { "offer-ahead" } else { "offer-behind" }).into_owned(),
         };
         let w = (area.w - 2 * t.margin).min(t.mm(110.0));
         let pad = t.mm(4.0);
@@ -332,9 +330,9 @@ impl Card {
         let rect = Rect::new(area.center().x - w / 2, area.bottom() - h, w, h);
         let button_w = ((w - 2 * pad - t.mm(3.0)) / 2).min(t.mm(36.0));
         let y = rect.bottom() - pad - t.button_h;
-        let mut go = Button::new(crate::i18n::tr("Go there"), ButtonKind::Primary);
+        let mut go = Button::new(l10n.t("offer-go-there"), ButtonKind::Primary);
         go.place(Rect::new(rect.right() - pad - button_w, y, button_w, t.button_h), t);
-        let mut stay = Button::new(crate::i18n::tr("Stay here"), ButtonKind::Secondary);
+        let mut stay = Button::new(l10n.t("offer-stay-here"), ButtonKind::Secondary);
         stay.place(Rect::new(go.rect().x - t.mm(3.0) - button_w, y, button_w, t.button_h), t);
         let jump = if by_progress { None } else { source.position().cloned() };
         Self { source, page, jump, here, title, detail, stay, go, rect, touch: false }
@@ -472,7 +470,7 @@ impl Reader {
                 let bottom = geometry.bottom_bar.map_or(self.screen.bottom() - t.mm(3.0), |b| b.y - t.mm(1.5));
                 let area = Rect { h: bottom - self.screen.y, ..self.screen };
                 log::info!("{} position offered: p. {} of {}", source.kind(), page + 1, self.pages);
-                let card = offer::Card::new(source, page, &label, by_progress, percent, here, now, t, area);
+                let card = offer::Card::new(source, page, &label, by_progress, percent, here, now, t, area, cx.l10n);
                 self.offer.show(card);
                 cx.redraw();
             }
@@ -524,7 +522,7 @@ impl Reader {
 
 /// The card over a full screen, for `screens/fit_tests.rs`.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
     let progress = Progress {
         position: Position("/k".into()),
         percent: 0.62,
@@ -532,7 +530,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
         modified: 100,
         status_day: None,
     };
-    let card = Card::new(Source::Koreader(progress), 213, "214", false, 62, (1, 4), None, t, screen);
+    let card = Card::new(Source::Koreader(progress), 213, "214", false, 62, (1, 4), None, t, screen, l10n);
     let (stay, go) = card.buttons();
     vec![crate::ui::fit::Parts::new("Card", card.rect(), [stay, go])]
 }
@@ -656,13 +654,14 @@ mod tests {
         let at = |day| LocalDateTime::at(100).map(|d| LocalDateTime { day, ..d });
         let now = at(LocalDateTime::at(100).unwrap().day + 3);
         let area = Rect { h: 1600, ..screen };
-        let card = Card::new(koreader("/k"), 213, "214", false, 62, (1, 4), now, &t, area);
+        let l10n = L10n::default();
+        let card = Card::new(koreader("/k"), 213, "214", false, 62, (1, 4), now, &t, area, l10n);
         assert_eq!(card.title, "KOReader: p. 214 · 62%");
         assert_eq!(card.detail, "3 days ago · ahead of this page");
         assert_eq!(card.rect().bottom(), 1600);
         let (stay, go) = card.buttons();
         assert!(card.rect().contains(stay.center()) && card.rect().contains(go.center()) && stay.right() < go.x);
-        let card = Card::new(koreader("/k"), 2, "3", false, 1, (1, 4), None, &t, area);
+        let card = Card::new(koreader("/k"), 2, "3", false, 1, (1, 4), None, &t, area, l10n);
         assert_eq!(card.detail, "Behind this page");
         // A server's record names its device, or says it has none.
         let mut remote = Remote {
@@ -672,10 +671,10 @@ mod tests {
             device_id: "P".into(),
             timestamp: 100,
         };
-        let card = Card::new(Source::Server(remote.clone(), 0), 213, "214", true, 62, (1, 4), None, &t, area);
+        let card = Card::new(Source::Server(remote.clone(), 0), 213, "214", true, 62, (1, 4), None, &t, area, l10n);
         assert_eq!((card.title.as_str(), card.jump.as_ref()), ("Phone: p. 214 · 62%", None));
         remote.device.clear();
-        let card = Card::new(Source::Server(remote, 0), 213, "214", true, 62, (1, 4), None, &t, area);
+        let card = Card::new(Source::Server(remote, 0), 213, "214", true, 62, (1, 4), None, &t, area, l10n);
         assert_eq!(card.title, "Another device: p. 214 · 62%");
     }
 }

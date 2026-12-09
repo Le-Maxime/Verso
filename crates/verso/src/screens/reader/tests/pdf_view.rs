@@ -46,6 +46,7 @@ fn pdf_turns_step_through_parts_then_pages_in_each_view_forward_and_back() {
                 swipe: &mut None,
                 battery: None,
                 dark: false,
+                l10n: L10n::default(),
             };
             if x == 0 {
                 let opened = Reply::Opened {
@@ -146,6 +147,7 @@ fn a_pdf_view_change_is_saved_and_lays_out_again_at_the_same_page_with_full() {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     r.receive(opened(2, 0, &page_view), &mut cx);
     r.receive(Reply::Page(page(2, 0, 1)), &mut cx);

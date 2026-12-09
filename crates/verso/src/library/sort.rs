@@ -50,17 +50,6 @@ pub enum Sort {
 impl Sort {
     pub const ALL: [Sort; 5] = [Sort::Title, Sort::Author, Sort::Series, Sort::RecentlyRead, Sort::RecentlyAdded];
 
-    /// The name in the sort menu.
-    pub fn label(self) -> &'static str {
-        match self {
-            Sort::Title => crate::i18n::tr("Title"),
-            Sort::Author => crate::i18n::tr("Author"),
-            Sort::Series => crate::i18n::tr("Series"),
-            Sort::RecentlyRead => crate::i18n::tr("Recently read"),
-            Sort::RecentlyAdded => crate::i18n::tr("Recently added"),
-        }
-    }
-
     /// What Go to page names a page starting with `book` by: the text this
     /// sort orders it by. Ungrouped books in Series sort go by title, and the
     /// two Recent sorts have no text to show.

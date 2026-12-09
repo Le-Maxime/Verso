@@ -13,28 +13,31 @@ fn every_sheet_fits_every_screen() {
     let literata = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/Literata-Regular.ttf");
     assert!(serif.set_ui_font(Some(("Literata", &literata))));
     let mut errors = Vec::new();
-    for (font, text) in [("Inter", &mut TextRenderer::new()), ("Literata", &mut serif)] {
-        for (w, h, dpi) in SCREENS {
-            let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
-            let mut samples = super::books::fit_samples(&t, screen, text);
-            samples.extend(super::settings::fit_samples(&t, screen, text));
-            samples.extend(super::prompts::fit_samples(&t, screen, text));
-            samples.extend(super::transfer::fit_samples(&t, screen, text));
-            samples.extend(super::update::fit_samples(&t, screen, text));
-            samples.extend(super::downloads::fit_samples(&t, screen, text));
-            samples.extend(super::get_dictionaries::fit_samples(&t, screen, text));
-            samples.extend(super::untested::fit_samples(&t, screen, text));
-            samples.extend(super::koreader_import::fit_samples(&t, screen, text));
-            samples.extend(super::setup::fit_samples(&t, screen, text));
-            samples.extend(super::stats::fit_samples(&t, screen, text));
-            samples.extend(super::footnote::fit_samples(&t, screen));
-            samples.extend(super::text_sheet::fit_samples(&t, screen));
-            samples.extend(super::page_view::fit_samples(&t, screen));
-            samples.extend(super::reader_menu::fit_samples(&t, screen, text));
-            samples.extend(super::reader::fit_samples(&t, screen));
-            samples.extend(super::dictionary::fit_samples(&t, screen));
-            for parts in &samples {
-                errors.extend(check(&t, screen, parts).into_iter().map(|e| format!("{font}: {e}")));
+    for &loc in crate::i18n::locales() {
+        for (font, text) in [("Inter", &mut TextRenderer::new()), ("Literata", &mut serif)] {
+            for (w, h, dpi) in SCREENS {
+                let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
+                let mut samples = super::books::fit_samples(&t, screen, text, loc);
+                samples.extend(super::settings::fit_samples(&t, screen, text, loc));
+                samples.extend(super::prompts::fit_samples(&t, screen, text, loc));
+                samples.extend(super::transfer::fit_samples(&t, screen, text, loc));
+                samples.extend(super::update::fit_samples(&t, screen, text, loc));
+                samples.extend(super::downloads::fit_samples(&t, screen, text, loc));
+                samples.extend(super::get_dictionaries::fit_samples(&t, screen, text, loc));
+                samples.extend(super::untested::fit_samples(&t, screen, text, loc));
+                samples.extend(super::koreader_import::fit_samples(&t, screen, text, loc));
+                samples.extend(super::setup::fit_samples(&t, screen, text, loc));
+                samples.extend(super::stats::fit_samples(&t, screen, text, loc));
+                samples.extend(super::footnote::fit_samples(&t, screen, loc));
+                samples.extend(super::text_sheet::fit_samples(&t, screen, loc));
+                samples.extend(super::page_view::fit_samples(&t, screen, loc));
+                samples.extend(super::reader_menu::fit_samples(&t, screen, text, loc));
+                samples.extend(super::reader::fit_samples(&t, screen, loc));
+                samples.extend(super::dictionary::fit_samples(&t, screen, loc));
+                for parts in &samples {
+                    errors
+                        .extend(check(&t, screen, parts).into_iter().map(|e| format!("[{}] {font}: {e}", loc.code())));
+                }
             }
         }
     }

@@ -220,7 +220,7 @@ fn the_stopped_note_shows_while_either_direction_is_automatic() {
     let status = Status { stopped: Some(login.login()), ..Status::default() };
     for (check, send, stopped) in [(A, M, true), (M, A, true), (M, M, false)] {
         let sync = Config { on: true, check, send, ..login.clone() };
-        let note = status_note(Some(&status), &sync, 0);
+        let note = status_note(Some(&status), &sync, 0, L10n::default());
         assert_eq!(note.starts_with("Wrong username"), stopped, "{check:?} checking, {send:?} sending: {note}");
     }
     // Network errors stay concise rather than embedding raw transport text.
@@ -230,7 +230,10 @@ fn the_stopped_note_shows_while_either_direction_is_automatic() {
         stopped: None,
     };
     let sync = Config { on: true, ..login };
-    assert_eq!(status_note(Some(&net_status), &sync, 110), "Couldn't reach the server. Tried just now.");
+    assert_eq!(
+        status_note(Some(&net_status), &sync, 110, L10n::default()),
+        "Couldn't reach the server. Tried just now."
+    );
 }
 
 /// Each option row saves its field, and the link's summary reflects changes.

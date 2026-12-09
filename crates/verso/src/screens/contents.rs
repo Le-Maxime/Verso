@@ -11,6 +11,7 @@
 use crate::document::{PageNumbering, Position, TocEntry};
 use crate::geom::Rect;
 use crate::gfx::HAlign;
+use crate::i18n::L10n;
 use crate::store::HiddenSection;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, LINE, Theme};
@@ -30,6 +31,7 @@ pub enum ContentsEvent {
 }
 pub struct Contents {
     screen: Rect,
+    l10n: L10n,
     top: TopBar,
     hide_notes: Option<ToggleCell>,
     divider: Rect,
@@ -78,8 +80,9 @@ impl Contents {
         pages_stale: bool,
         hide_notes: Option<bool>,
         left_out: Option<Vec<bool>>,
+        l10n: L10n,
     ) -> Self {
-        let mut top = TopBar::new(crate::i18n::tr("Contents"), true);
+        let mut top = TopBar::new(l10n.t("contents-title"), true);
         top.place(screen, t);
         let mut pager = Pager::new(1);
         // The position on the left, the pager on the right.
@@ -93,7 +96,7 @@ impl Contents {
         let (hide_cell, divider, list_top) = match hide_notes {
             Some(on) => {
                 let row = Rect::new(pad, t.top_bar + t.mm(1.0), screen.w - 2 * pad, t.row);
-                let cell = ToggleCell::new(crate::i18n::tr("Leave notes out of progress"), on, row, t);
+                let cell = ToggleCell::new(l10n.t("contents-leave-notes-out"), on, row, t);
                 let div = Rect::new(pad, row.bottom(), screen.w - 2 * pad, t.border);
                 (Some(cell), div, div.bottom() + t.mm(1.0))
             }
@@ -121,9 +124,10 @@ impl Contents {
         }
 
         let labels = toc.iter().map(|e| numbering.point_label(e.page)).collect();
-        let position = format_position(numbering, current, pages, pages_stale);
+        let position = format_position(numbering, current, pages, pages_stale, l10n);
         let mut contents = Self {
             screen,
+            l10n,
             top,
             hide_notes: hide_cell,
             divider,
@@ -160,7 +164,7 @@ impl Contents {
     /// settings, keeping the current fold state and list page.
     pub fn refresh_labels(&mut self, numbering: PageNumbering<'_>, current: usize, pages: usize, pages_stale: bool) {
         self.labels = self.entries.iter().map(|e| numbering.point_label(e.page)).collect();
-        self.position = format_position(numbering, current, pages, pages_stale);
+        self.position = format_position(numbering, current, pages, pages_stale, self.l10n);
         self.loading = pages == 0;
         self.rebuild();
     }
@@ -314,11 +318,7 @@ impl Contents {
         if self.entries.is_empty() {
             let empty_y = if self.hide_notes.is_some() { self.divider.bottom() + t.mm(1.0) } else { t.top_bar };
             cx.line(
-                if self.loading || self.pending {
-                    crate::i18n::tr("Loading contents…")
-                } else {
-                    crate::i18n::tr("This book has no table of contents")
-                },
+                &if self.loading || self.pending { cx.l10n.t("contents-loading") } else { cx.l10n.t("contents-empty") },
                 t.body,
                 Rect::new(t.margin, empty_y, cx.canvas.width() as i32 - 2 * t.margin, t.row),
                 HAlign::Left,
@@ -402,8 +402,8 @@ impl Contents {
             Some(ListEvent::LongPressed(row)) => {
                 if let (Some(left_out), Gesture::LongPress(p)) = (&self.left_out, g) {
                     let i = self.shown[row];
-                    let label = if left_out[i] { "Count in progress" } else { "Leave out of progress" };
-                    self.popup = Some((i, PopupMenu::open(vec![(None, label.into())], *p, self.screen, t)));
+                    let label = self.l10n.t(if left_out[i] { "contents-count-in" } else { "contents-leave-out" });
+                    self.popup = Some((i, PopupMenu::open(vec![(None, label.into_owned())], *p, self.screen, t)));
                 }
             }
             Some(ListEvent::Lead(row)) => {
@@ -421,13 +421,19 @@ impl Contents {
 
 /// Formats the current position ("p. 12 / 340", "p. 12–13 / 340", "p. iv"),
 /// or empty when pages are stale or no label applies.
-fn format_position(numbering: PageNumbering<'_>, current: usize, pages: usize, pages_stale: bool) -> String {
+fn format_position(
+    numbering: PageNumbering<'_>,
+    current: usize,
+    pages: usize,
+    pages_stale: bool,
+    l10n: L10n,
+) -> String {
     if pages_stale {
         return String::new();
     }
-    numbering.position_label(current, pages).map_or_else(String::new, |label| {
-        if crate::i18n::is_ru() { format!("с. {label}") } else { format!("p. {label}") }
-    })
+    numbering
+        .position_label(current, pages)
+        .map_or_else(String::new, |label| l10n.fmt("contents-page-position", &[("label", label.into())]))
 }
 
 /// Each entry's parent (the nearest earlier entry with a lower level) and
@@ -482,9 +488,10 @@ mod tests {
             }
         }
         let empty = PageMap::default();
+        let l10n = L10n::default();
         let screen_num =
             PageNumbering { map: &empty, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
-        let mut c = Contents::new(&theme, screen, &toc, screen_num, 54, 200, false, None, None);
+        let mut c = Contents::new(&theme, screen, &toc, screen_num, 54, 200, false, None, None, l10n);
         assert_eq!(c.position, "p. 55 / 200");
         // The root opens by itself, and only the current part shows its chapters.
         let mut expected = vec!["Book".to_string()];
@@ -522,7 +529,7 @@ mod tests {
         assert!(matches!(jump, Some(ContentsEvent::Position(Position(p))) if p == "Part 6"));
 
         // A table that fits on two pages opens unfolded.
-        let c = Contents::new(&theme, screen, &toc[..5], screen_num, 0, 200, false, None, None);
+        let c = Contents::new(&theme, screen, &toc[..5], screen_num, 0, 200, false, None, None, l10n);
         assert_eq!(c.shown.len(), 5);
 
         // Book pages: entries use the first label on their screen page (blank before
@@ -539,16 +546,16 @@ mod tests {
         let short_toc = vec![entry("Cover", 1, 0), entry("Preface", 1, 2), entry("Chapter 1", 1, 7)];
         let book_num =
             PageNumbering { map: &map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
-        let c = Contents::new(&theme, screen, &short_toc, book_num, 7, 25, false, None, None);
+        let c = Contents::new(&theme, screen, &short_toc, book_num, 7, 25, false, None, None, l10n);
         assert_eq!(c.position(), "p. 12–13 / 340");
         assert_eq!(c.row_values(), vec![None, Some("iv"), Some("12")]);
-        let front = Contents::new(&theme, screen, &short_toc, book_num, 0, 25, false, None, None);
+        let front = Contents::new(&theme, screen, &short_toc, book_num, 0, 25, false, None, None, l10n);
         assert_eq!(front.position(), "");
         assert!(!front.loading);
-        let roman = Contents::new(&theme, screen, &short_toc, book_num, 2, 25, false, None, None);
+        let roman = Contents::new(&theme, screen, &short_toc, book_num, 2, 25, false, None, None, l10n);
         assert_eq!(roman.position(), "p. iv");
         // While pages are stale, the header is hidden in both modes; rows keep theirs.
-        let stale_book = Contents::new(&theme, screen, &short_toc, book_num, 7, 25, true, None, None);
+        let stale_book = Contents::new(&theme, screen, &short_toc, book_num, 7, 25, true, None, None, l10n);
         assert_eq!(stale_book.position(), "");
         assert_eq!(stale_book.row_values(), vec![None, Some("iv"), Some("12")]);
         let stale_screen = Contents::new(
@@ -561,6 +568,7 @@ mod tests {
             true,
             None,
             None,
+            l10n,
         );
         assert_eq!(stale_screen.position(), "");
         assert_eq!(stale_screen.row_values(), vec![Some("1"), Some("3"), Some("8")]);

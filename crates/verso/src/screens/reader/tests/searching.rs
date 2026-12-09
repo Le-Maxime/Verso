@@ -57,6 +57,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     // Neighbour prefetches are covered elsewhere.
     let drain = || commands.try_iter().filter(|c| !matches!(c, Command::Page { .. })).collect::<Vec<_>>();
@@ -265,6 +266,7 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     let opened = Reply::Opened {
         contents_pending: false,

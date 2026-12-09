@@ -108,6 +108,7 @@ pub fn can_install() -> bool {
 
 /// Why the launcher went back, in plain words for the rollback sheet.
 /// None when the person asked.
+#[cfg(test)]
 pub fn rollback_reason(reason: &Reason) -> Option<String> {
     Some(match reason {
         Reason::Requested => return None,

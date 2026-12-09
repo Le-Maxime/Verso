@@ -12,32 +12,32 @@ use crate::clock::LocalTime;
 use crate::document::{Alignment, PageMap, PageMapEntry, Position, TocEntry, Typography};
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Weight};
+use crate::i18n::L10n;
 use crate::page_layout::{
     BAR_MM, Bar, BarItem, MAX_MARGIN_MM, MIN_MARGIN_MM, Margins, PageGeometry, PageLayout, ProgressLine, TICK_MM,
 };
 use crate::platform::{Battery, RefreshMode};
 use crate::reader::bars::{BarData, ItemText};
+use crate::screens::format::bar_item_label;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{MenuEvent, PopupMenu, Segmented, SideLabel, Step, Stepper, Toggle, TopBar};
+use std::borrow::Cow;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-fn bar_labels() -> [&'static str; 2] {
-    [crate::i18n::tr("Top bar"), crate::i18n::tr("Bottom bar")]
+fn bar_labels(l10n: L10n) -> [Cow<'static, str>; 2] {
+    [l10n.t("layout-bar-top"), l10n.t("layout-bar-bottom")]
 }
-fn margin_labels() -> [&'static str; 3] {
-    [crate::i18n::tr("Side"), crate::i18n::tr("Top"), crate::i18n::tr("Bottom")]
+fn margin_labels(l10n: L10n) -> [Cow<'static, str>; 3] {
+    [l10n.t("layout-margin-side"), l10n.t("layout-margin-top"), l10n.t("layout-margin-bottom")]
 }
 const LINES: [ProgressLine; 3] = [ProgressLine::Off, ProgressLine::Top, ProgressLine::Bottom];
 /// Page left showing past the bar and the progress line in each sketch piece.
 const SKETCH_SPARE_MM: f32 = 2.0;
 /// Space between the sketch's top and bottom pieces, where the caption goes.
 const SKETCH_GAP_MM: f32 = 5.0;
-fn caption() -> &'static str {
-    crate::i18n::tr("Tap a slot to change what it shows")
-}
 /// Margin cell width from which steppers show `" mm"` instead of `(MM)` in the header.
 const MARGIN_UNIT_MIN_MM: f32 = 35.0;
 
@@ -91,6 +91,7 @@ struct Picker {
 }
 
 pub(crate) struct LayoutView {
+    l10n: L10n,
     /// The layout being edited.
     pub layout: PageLayout,
     /// The page the sketch shows.
@@ -147,22 +148,29 @@ pub(crate) struct LayoutView {
 
 impl LayoutView {
     /// The Page layout screen over the whole of `screen`.
-    pub fn new(t: &Theme, screen: Rect, layout: &PageLayout, typography: &Typography) -> Self {
-        Self::full_screen(t, screen, layout, typography, false)
+    pub fn new(t: &Theme, screen: Rect, layout: &PageLayout, typography: &Typography, l10n: L10n) -> Self {
+        Self::full_screen(t, screen, layout, typography, false, l10n)
     }
 
     /// The Page layout screen for a PDF or comic: hides text margins and
     /// sketches fixed-page bar geometry.
-    pub fn for_fixed_page(t: &Theme, screen: Rect, layout: &PageLayout, typography: &Typography) -> Self {
-        Self::full_screen(t, screen, layout, typography, true)
+    pub fn for_fixed_page(t: &Theme, screen: Rect, layout: &PageLayout, typography: &Typography, l10n: L10n) -> Self {
+        Self::full_screen(t, screen, layout, typography, true, l10n)
     }
 
-    fn full_screen(t: &Theme, screen: Rect, layout: &PageLayout, typography: &Typography, fixed_page: bool) -> Self {
-        let mut top_bar = TopBar::new(crate::i18n::tr("Page layout"), true);
+    fn full_screen(
+        t: &Theme,
+        screen: Rect,
+        layout: &PageLayout,
+        typography: &Typography,
+        fixed_page: bool,
+        l10n: L10n,
+    ) -> Self {
+        let mut top_bar = TopBar::new(l10n.t("layout-title"), true);
         top_bar.place(screen, t);
         let body_y = top_bar.rect().bottom();
         let frame = Rect::new(screen.x, body_y, screen.w, screen.bottom() - body_y);
-        Self::build(t, screen, frame, Some(top_bar), layout, typography, fixed_page)
+        Self::build(t, screen, frame, Some(top_bar), layout, typography, fixed_page, l10n)
     }
 
     /// Shows the battery icon in the top bar (for Settings → Reading → Page layout).
@@ -185,10 +193,18 @@ impl LayoutView {
 
     /// The editor inside `frame` (already clear of the screen's margins),
     /// with no top bar and only the bar rows: setup's Your page.
-    pub fn embedded(t: &Theme, screen: Rect, frame: Rect, layout: &PageLayout, typography: &Typography) -> Self {
-        Self::build(t, screen, frame, None, layout, typography, false)
+    pub fn embedded(
+        t: &Theme,
+        screen: Rect,
+        frame: Rect,
+        layout: &PageLayout,
+        typography: &Typography,
+        l10n: L10n,
+    ) -> Self {
+        Self::build(t, screen, frame, None, layout, typography, false, l10n)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build(
         t: &Theme,
         screen: Rect,
@@ -197,6 +213,7 @@ impl LayoutView {
         layout: &PageLayout,
         typography: &Typography,
         fixed_page: bool,
+        l10n: L10n,
     ) -> Self {
         let full = top_bar.is_some();
         let show_margins = full && !fixed_page;
@@ -271,7 +288,7 @@ impl LayoutView {
         let prog_hdr = Rect::new(prog_col.x, prog_col.y, prog_col.w, prog_hdr_h);
         let progress_rect = Rect::new(prog_col.x, prog_hdr.bottom() + prog_hdr_gap, prog_col.w, ctl_h);
         let mut progress = Segmented::texts(
-            &[crate::i18n::tr("Off"), crate::i18n::tr("Top"), crate::i18n::tr("Bottom")],
+            &[&*l10n.t("layout-progress-off"), &*l10n.t("layout-progress-top"), &*l10n.t("layout-progress-bottom")],
             line_index(layout.progress),
         );
         progress.place(progress_rect);
@@ -314,6 +331,7 @@ impl LayoutView {
         let spacing = typography.line_spacing as f32 / 100.0;
         let font_px = typography.font_px(t.dpi);
         let mut view = Self {
+            l10n,
             layout: layout.clone(),
             screen,
             frame,
@@ -380,7 +398,7 @@ impl LayoutView {
             let value = *self.margin(k);
             let stepper = &mut self.margins[k];
             stepper.value = if show_unit {
-                if crate::i18n::is_ru() { format!("{value} мм") } else { format!("{value} mm") }
+                self.l10n.fmt("layout-margin-mm", &[("value", value.into())])
             } else {
                 value.to_string()
             };
@@ -470,11 +488,12 @@ impl LayoutView {
     }
 
     fn open_picker(&mut self, bar: usize, slot: usize, anchor: Point, t: &Theme, data: &BarData) {
-        let mut items = vec![(None, crate::i18n::tr("Nothing").to_owned())];
+        let mut items = vec![(None, self.l10n.t("layout-picker-nothing").into_owned())];
         items.extend(BarItem::ALL.iter().map(|&item| {
+            let name = bar_item_label(item, self.l10n);
             let label = match data.text(item) {
-                Some(text) => format!("{} — {}{}", item.label(), crate::gfx::isolate_bidi(&text.head), text.tail),
-                None => item.label().to_owned(),
+                Some(text) => format!("{name} — {}{}", crate::gfx::isolate_bidi(&text.head), text.tail),
+                None => name.into_owned(),
             };
             (None, label)
         }));
@@ -610,15 +629,15 @@ impl LayoutView {
 
         // Bars row: optional BARS heading (landscape), 2-up Top bar | Bottom bar.
         if let Some(hdr) = self.bars_hdr {
-            cx.line(crate::i18n::tr("BARS"), t.section, hdr, HAlign::Left);
+            cx.line(&cx.l10n.t("layout-bars-cap"), t.section, hdr, HAlign::Left);
         }
-        for (k, label) in bar_labels().iter().enumerate() {
+        for (k, label) in bar_labels(cx.l10n).iter().enumerate() {
             let cell = self.bar_cells[k];
             let left_x = if k == 0 { cell.x } else { cell.x + self.bar_pad };
             let label_w = (self.bars[k].rect().x - left_x - t.mm(1.2)).max(0);
             let label_rect = Rect::new(left_x, cell.y, label_w, cell.h);
-            let style = if cx.text.width(label, t.body) <= label_w as f32 { t.body } else { t.small };
-            cx.line(label, style, label_rect, HAlign::Left);
+            let style = if cx.text.width(label.as_ref(), t.body) <= label_w as f32 { t.body } else { t.small };
+            cx.line(label.as_ref(), style, label_rect, HAlign::Left);
             self.bars[k].draw(cx);
         }
         let div_inset = self.bars_row.h / 4;
@@ -626,22 +645,22 @@ impl LayoutView {
         cx.fill(Rect::new(div_x, self.bars_row.y + div_inset, t.hairline, self.bars_row.h - 2 * div_inset), LINE);
 
         // Progress line header: PROGRESS LINE left, Chapter marks [toggle] right.
-        let prog_lbl = crate::i18n::tr("PROGRESS LINE");
-        let marks_lbl = crate::i18n::tr("Chapter marks");
+        let prog_lbl = cx.l10n.t("layout-progress-line-cap");
+        let marks_lbl = cx.l10n.t("layout-chapter-marks");
         let marks_label_right = self.marks.rect().x - t.mm(1.6);
-        let prog_title_w = cx.text.width(prog_lbl, t.section).ceil() as i32;
+        let prog_title_w = cx.text.width(&prog_lbl, t.section).ceil() as i32;
         let marks_avail = (marks_label_right - self.prog_hdr.x - prog_title_w - t.mm(1.5)).max(0);
-        let marks_style = if cx.text.width(marks_lbl, t.small) <= marks_avail as f32 { t.small } else { t.caption };
-        let marks_w = cx.text.width(marks_lbl, marks_style).ceil() as i32;
+        let marks_style = if cx.text.width(&marks_lbl, t.small) <= marks_avail as f32 { t.small } else { t.caption };
+        let marks_w = cx.text.width(&marks_lbl, marks_style).ceil() as i32;
         let prog_label_w = (marks_label_right - marks_w - t.mm(1.5) - self.prog_hdr.x).max(0);
         cx.line(
-            prog_lbl,
+            &prog_lbl,
             t.section,
             Rect::new(self.prog_hdr.x, self.prog_hdr.y, prog_label_w, self.prog_hdr.h),
             HAlign::Left,
         );
         cx.line(
-            marks_lbl,
+            &marks_lbl,
             marks_style.gray(if self.marks.enabled { INK } else { INK3 }),
             Rect::new(marks_label_right - marks_w, self.prog_hdr.y, marks_w, self.prog_hdr.h),
             HAlign::Right,
@@ -651,10 +670,11 @@ impl LayoutView {
 
         // Margins block (full-screen only): MARGINS[(MM)] + Reset pill, 3-col steppers.
         if let Some(hdr) = self.margins_hdr {
-            let heading = if self.show_unit { crate::i18n::tr("MARGINS") } else { crate::i18n::tr("MARGINS (MM)") };
-            let reset_lbl = crate::i18n::tr("Reset");
+            let heading =
+                if self.show_unit { cx.l10n.t("layout-margins-cap") } else { cx.l10n.t("layout-margins-mm-cap") };
+            let reset_lbl = cx.l10n.t("layout-reset");
             let label_r = Rect::new(hdr.x, hdr.y, (self.reset_pill.x - hdr.x - t.mm(2.0)).max(0), hdr.h);
-            cx.line(heading, t.section, label_r, HAlign::Left);
+            cx.line(&heading, t.section, label_r, HAlign::Left);
             let can_reset = self.can_reset();
             let radius = self.reset_pill.h as f32 / 2.0;
             let pressed = can_reset && self.reset_press.is_down();
@@ -662,18 +682,18 @@ impl LayoutView {
             if pressed {
                 cx.canvas.fill_rounded_rect(self.reset_pill, radius, INK_FILL);
                 cx.hint(self.reset_pill, RefreshMode::Fast);
-                cx.line(reset_lbl, reset_style.gray(PAPER), self.reset_pill, HAlign::Center);
+                cx.line(&reset_lbl, reset_style.gray(PAPER), self.reset_pill, HAlign::Center);
             } else if can_reset {
                 cx.canvas.fill_rounded_rect(self.reset_pill, radius, PAPER);
                 cx.canvas.stroke_rounded_rect(self.reset_pill, radius, t.border as f32, INK);
-                cx.line(reset_lbl, reset_style.gray(INK), self.reset_pill, HAlign::Center);
+                cx.line(&reset_lbl, reset_style.gray(INK), self.reset_pill, HAlign::Center);
             } else {
                 cx.canvas.fill_rounded_rect(self.reset_pill, radius, PAPER);
                 cx.canvas.stroke_rounded_rect(self.reset_pill, radius, t.hairline as f32, LINE);
-                cx.line(reset_lbl, reset_style.gray(INK3), self.reset_pill, HAlign::Center);
+                cx.line(&reset_lbl, reset_style.gray(INK3), self.reset_pill, HAlign::Center);
             }
-            for (rect, label) in self.margin_labels.iter().zip(margin_labels()) {
-                cx.line(label, t.small.gray(INK2), *rect, HAlign::Center);
+            for (rect, label) in self.margin_labels.iter().zip(margin_labels(cx.l10n)) {
+                cx.line(label.as_ref(), t.small.gray(INK2), *rect, HAlign::Center);
             }
             self.margins.iter().for_each(|stepper| stepper.draw(cx));
         }
@@ -711,7 +731,7 @@ impl LayoutView {
         );
         let gap = Rect::new(top.x - 2 * t.border, top.bottom(), top.w + 4 * t.border, bottom.y - top.bottom());
         cx.fill(gap, PAPER);
-        cx.line(caption(), t.small.gray(INK2), self.caption, HAlign::Center);
+        cx.line(&cx.l10n.t("layout-tap-slot-hint"), t.small.gray(INK2), self.caption, HAlign::Center);
         let g = self.sketch_geometry(t.dpi);
         let (width, height) = (self.screen.w, self.screen.h);
         let half_page = self.half_page();
@@ -783,7 +803,7 @@ impl LayoutView {
                     Some(item) => match data.text(item) {
                         Some(text) => (text, style.text.gray),
                         // Items without a value yet show their name.
-                        None => (ItemText::short(item.label().into()), INK3),
+                        None => (ItemText::short(bar_item_label(item, cx.l10n).into_owned()), INK3),
                     },
                 };
                 Some((text, if down { PAPER } else { gray }))
@@ -862,11 +882,12 @@ mod tests {
     }
     /// A full view, or with `embedded_like` an embedded one in setup's body.
     fn like(embedded_like: Option<&LayoutView>, t: &Theme, screen: Rect, layout: &PageLayout) -> LayoutView {
+        let l10n = L10n::default();
         match embedded_like {
-            None => LayoutView::new(t, screen, layout, &Typography::default()),
+            None => LayoutView::new(t, screen, layout, &Typography::default(), l10n),
             Some(_) => {
                 let body = crate::screens::setup::body_rect(t, screen);
-                LayoutView::embedded(t, screen, body, layout, &Typography::default())
+                LayoutView::embedded(t, screen, body, layout, &Typography::default(), l10n)
             }
         }
     }
@@ -874,17 +895,21 @@ mod tests {
     #[test]
     fn controls_hold_their_text_on_every_screen() {
         let mut text = crate::gfx::TextRenderer::new();
+        let l10n = L10n::default();
         for (t, view) in views() {
             let size = (view.screen.w, view.screen.h);
-            for (k, label) in bar_labels().iter().enumerate() {
+            for (k, label) in bar_labels(l10n).iter().enumerate() {
                 let cell = view.bar_cells[k];
                 let left_x = if k == 0 { cell.x } else { cell.x + view.bar_pad };
                 let label_w = view.bars[k].rect().x - left_x - t.mm(1.2);
-                assert!(text.width(label, t.small) <= label_w as f32, "{size:?}: {label} cut short ({label_w})");
+                assert!(
+                    text.width(label.as_ref(), t.small) <= label_w as f32,
+                    "{size:?}: {label} cut short ({label_w})"
+                );
             }
             // Progress line header fits both PROGRESS LINE and Chapter marks + toggle.
-            let prog_w = text.width("PROGRESS LINE", t.section);
-            let marks_w = text.width("Chapter marks", t.caption);
+            let prog_w = text.width(&l10n.t("layout-progress-line-cap"), t.section);
+            let marks_w = text.width(&l10n.t("layout-chapter-marks"), t.caption);
             let toggle_w = Toggle::size(&t).0 as f32;
             assert!(
                 prog_w + marks_w + toggle_w + t.mm(3.0) as f32 <= view.prog_hdr.w as f32,
@@ -893,20 +918,25 @@ mod tests {
             );
             // Segment labels may shrink to 80% before they're cut.
             let segment = view.progress.rect().w / 3 - 2 * t.mm(1.0);
-            assert!(text.width("Bottom", t.button) * 0.8 <= segment as f32, "{size:?}: progress {segment}");
+            assert!(
+                text.width(&l10n.t("layout-progress-bottom"), t.button) * 0.8 <= segment as f32,
+                "{size:?}: progress {segment}"
+            );
             assert!(view.progress.rect().right() <= view.controls.right());
             // Margins (full-screen only): 3-col steppers and Reset pill.
             if let Some(hdr) = view.margins_hdr {
-                let heading = if view.show_unit { "MARGINS" } else { "MARGINS (MM)" };
+                let heading =
+                    if view.show_unit { l10n.t("layout-margins-cap") } else { l10n.t("layout-margins-mm-cap") };
                 let avail = view.reset_pill.x - hdr.x - t.mm(2.0);
-                assert!(text.width(heading, t.section) <= avail as f32, "{size:?}: {heading} cut short");
-                let reset_w = text.width("Reset", t.caption.weight(Weight::SemiBold));
+                assert!(text.width(&heading, t.section) <= avail as f32, "{size:?}: {heading} cut short");
+                let reset_w = text.width(&l10n.t("layout-reset"), t.caption.weight(Weight::SemiBold));
                 assert!(reset_w + t.mm(3.0) as f32 <= view.reset_pill.w as f32, "{size:?}: Reset pill too narrow");
-                let sample_val = if view.show_unit { "20 mm" } else { "20" };
+                let sample_val =
+                    if view.show_unit { l10n.fmt("layout-margin-mm", &[("value", 20.into())]) } else { "20".into() };
                 for stepper in &view.margins {
                     let (less, value, more) = stepper.parts();
                     assert!(less.w >= t.target && more.w >= t.target, "{size:?}: stepper sides {less:?} {more:?}");
-                    assert!(text.width(sample_val, t.button) <= value.w as f32, "{size:?}: value {value:?}");
+                    assert!(text.width(&sample_val, t.button) <= value.w as f32, "{size:?}: value {value:?}");
                 }
             }
         }
@@ -1141,7 +1171,7 @@ mod tests {
         let screen = Rect::new(0, 0, 1272, 1696);
         let t = Theme::for_dpi(300);
         let layout = PageLayout { margins: Margins { sides: 18, top: 18, bottom: 18 }, ..Default::default() };
-        let view = LayoutView::for_fixed_page(&t, screen, &layout, &Typography::default());
+        let view = LayoutView::for_fixed_page(&t, screen, &layout, &Typography::default(), L10n::default());
         assert!(view.top_bar.is_some());
         assert!(view.margins_hdr.is_none());
         assert!(view.margins.is_empty());

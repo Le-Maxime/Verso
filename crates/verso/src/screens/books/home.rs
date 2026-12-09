@@ -1,8 +1,11 @@
 //! Home: Continue reading, Recent books, the update or crash notice, and the
 //! Library and Reading stats cards. `HomeView` keeps where they are and
 //! what is pressed; the books come from `Books::home`, the summary.
+use std::borrow::Cow;
+
 use super::cover_draw::draw_cover_fit;
 use super::*;
+use crate::i18n::L10n;
 
 pub(super) const HOME_RECENT_LABELS_MM: f32 = 8.0;
 /// The no-books line above its buttons, which it is centred over.
@@ -49,7 +52,7 @@ impl HomeView {
             self.folders.is_pressed(),
         ]
     }
-    pub fn new() -> Self {
+    pub fn new(l10n: L10n) -> Self {
         Self {
             continue_id: None,
             continue_rect: Rect::default(),
@@ -63,9 +66,8 @@ impl HomeView {
             stats_card_press: Press::default(),
             stats_subtitle: String::new(),
             prompt: Rect::default(),
-            transfer: Button::new(crate::i18n::tr("Send books over Wi-Fi"), ButtonKind::Primary)
-                .with_icon(Icon::Transfer),
-            folders: Button::new(crate::i18n::tr("Choose folders"), ButtonKind::Secondary).with_icon(Icon::Folder),
+            transfer: Button::new(l10n.t("home-send-books"), ButtonKind::Primary).with_icon(Icon::Transfer),
+            folders: Button::new(l10n.t("home-choose-folders"), ButtonKind::Secondary).with_icon(Icon::Folder),
             drawn: None,
             notice_rect: Rect::default(),
             notice_press: Press::default(),
@@ -75,15 +77,19 @@ impl HomeView {
 
 impl Books {
     /// Subtitle for Home's Library card from cached counts, without touching the index.
+    #[cfg(test)]
     pub(super) fn library_card_subtitle(&self) -> String {
+        self.library_card_subtitle_with(self.l10n)
+    }
+    pub(super) fn library_card_subtitle_with(&self, l10n: L10n) -> String {
         if self.library_counts_scanning {
-            crate::i18n::tr("Scanning…").into()
+            l10n.t("library-scanning").into_owned()
         } else if self.home.library_folders > 0 || self.home.library_books > 0 {
-            smart_counts(self.home.library_folders, self.home.library_books)
+            smart_counts(self.home.library_folders, self.home.library_books, l10n)
         } else if self.scanning || self.home_message() == Some(HomeMessage::Finding) {
-            crate::i18n::tr("Scanning…").into()
+            l10n.t("library-scanning").into_owned()
         } else {
-            crate::i18n::tr("Empty").into()
+            l10n.t("library-empty").into_owned()
         }
     }
     /// What Home says when it has no book to show. The worker marks the Home
@@ -110,13 +116,17 @@ impl Books {
         })
     }
     /// The Library subtitle where the whole one doesn't fit: books only.
+    #[cfg(test)]
     pub(super) fn library_card_fallback(&self) -> String {
+        self.library_card_fallback_with(self.l10n)
+    }
+    pub(super) fn library_card_fallback_with(&self, l10n: L10n) -> String {
         if self.library_counts_scanning {
-            return crate::i18n::tr("Scanning…").into();
+            return l10n.t("library-scanning").into_owned();
         }
         match self.home.library_books {
-            0 => self.library_card_subtitle(),
-            books => counted(books, "book"),
+            0 => self.library_card_subtitle_with(l10n),
+            books => counted(books, CountNoun::Book, l10n),
         }
     }
     /// Reads `stats/summary.json` again for the Reading stats card, at
@@ -126,11 +136,14 @@ impl Books {
     pub(super) fn reload_stats_card(&mut self) {
         if self.reader.is_none() && self.home_reading_stats {
             let summary = crate::stats::store::read_summary(&self.store.root());
-            self.home_view.stats_subtitle = stats_subtitle(summary.as_ref(), crate::stats::Day::today());
+            self.home_view.stats_subtitle = stats_subtitle(summary.as_ref(), crate::stats::Day::today(), self.l10n);
         }
     }
     pub(super) fn home_status(&self) -> (Option<HomeMessage>, String) {
-        (self.home_message(), self.library_card_subtitle())
+        self.home_status_with(self.l10n)
+    }
+    pub(super) fn home_status_with(&self, l10n: L10n) -> (Option<HomeMessage>, String) {
+        (self.home_message(), self.library_card_subtitle_with(l10n))
     }
     /// Scan results change Home's message and subtitle without changing its
     /// books.
@@ -356,7 +369,7 @@ impl Books {
 
         let section_y = r.y + t.mm(0.9);
         let section_h = t.mm(2.8);
-        cx.section_label(crate::i18n::tr("Continue reading"), Rect::new(x, section_y, w, section_h));
+        cx.section_label(&cx.l10n.t("home-continue-reading"), Rect::new(x, section_y, w, section_h));
         let title_style = if compact { t.title } else { TextStyle::new(t.pt(14.4), Weight::SemiBold, Family::Serif) };
         let title_y = section_y + section_h + t.mm(1.0);
         let lh = title_style.line_height().round() as i32;
@@ -407,7 +420,7 @@ impl Books {
             cx.hint(press_rect, RefreshMode::Fast);
         }
         cx.line(
-            crate::i18n::tr("CONTINUE READING"),
+            &cx.l10n.t("home-continue-reading").to_uppercase(),
             t.section,
             Rect::new(text_x, section_y, text_w, m.section_h),
             HAlign::Center,
@@ -447,7 +460,8 @@ impl Books {
     /// Home's message, the notice in its spot and the bottom cards.
     pub(super) fn draw_home_footer(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let status = self.home_status();
+        let l10n = cx.l10n;
+        let status = self.home_status_with(l10n);
         if let Some(message) = status.0 {
             let h = t.mm(HOME_PROMPT_MM);
             let area = match message {
@@ -467,17 +481,17 @@ impl Books {
                 HomeMessage::Finding | HomeMessage::OpenLibrary => self.home_view.prompt,
             };
             if message == HomeMessage::Finding {
-                self.scanning_dots.draw_notice(cx, crate::i18n::tr("Finding your books"), area);
+                self.scanning_dots.draw_notice(cx, &l10n.t("home-finding-books"), area);
             } else {
-                cx.paragraph(message.text(), t.body.gray(INK2), area, HAlign::Center);
+                cx.paragraph(&message.text(l10n), t.body.gray(INK2), area, HAlign::Center);
             }
         }
         if self.selection.is_none() {
             if self.crash_notice.is_some() {
                 draw_notice_bar(
                     cx,
-                    crate::i18n::tr("Verso closed unexpectedly. A report was saved."),
-                    crate::i18n::tr("Details"),
+                    &l10n.t("home-crash-notice"),
+                    &l10n.t("home-crash-details"),
                     self.home_view.notice_rect,
                     self.home_view.notice_press.is_down(),
                 );
@@ -485,16 +499,10 @@ impl Books {
                 draw_notice(cx, offer, self.home_view.notice_rect, self.home_view.notice_press.is_down());
             }
         }
-        let library = (status.1.as_str(), self.library_card_fallback());
+        let library = (status.1.as_str(), self.library_card_fallback_with(l10n));
         let pressed = self.home_view.library_card_press.is_down();
-        draw_home_card(
-            cx,
-            self.home_view.library_card,
-            Icon::Folder,
-            (crate::i18n::tr("Library"), crate::i18n::tr("Library")),
-            library,
-            pressed,
-        );
+        let lib_title = l10n.t("home-card-library");
+        draw_home_card(cx, self.home_view.library_card, Icon::Folder, (&lib_title, &lib_title), library, pressed);
         if self.home_reading_stats {
             let stats = (self.home_view.stats_subtitle.as_str(), self.home_view.stats_subtitle.clone());
             let pressed = self.home_view.stats_card_press.is_down();
@@ -502,7 +510,7 @@ impl Books {
                 cx,
                 self.home_view.stats_card,
                 Icon::BarChart,
-                (crate::i18n::tr("Reading stats"), crate::i18n::tr("Stats")),
+                (&l10n.t("home-card-stats"), &l10n.t("home-card-stats-short")),
                 stats,
                 pressed,
             );
@@ -523,17 +531,14 @@ pub(super) enum HomeMessage {
     OpenLibrary,
 }
 impl HomeMessage {
-    pub(super) fn text(self) -> &'static str {
-        match self {
-            Self::Finding => crate::i18n::tr("Finding your books…"),
-            Self::NoBooks => {
-                crate::i18n::tr("No books yet. Verso reads EPUB, PDF, FB2, comic, Markdown and text files.")
-            }
-            Self::FolderMissing => {
-                crate::i18n::tr("Verso can't find your library folder. It may have been renamed, moved or deleted.")
-            }
-            Self::OpenLibrary => crate::i18n::tr("Open a book from Library to start reading"),
-        }
+    pub(super) fn text(self, l10n: L10n) -> Cow<'static, str> {
+        let key = match self {
+            Self::Finding => "home-finding-books-ellipsis",
+            Self::NoBooks => "home-no-books",
+            Self::FolderMissing => "home-folder-missing",
+            Self::OpenLibrary => "home-open-library-prompt",
+        };
+        l10n.t(key)
     }
 }
 
@@ -672,19 +677,20 @@ pub(super) fn draw_home_card(
 pub(super) fn stats_subtitle(
     summary: Option<&crate::stats::store::StatsSummary>,
     today: Option<crate::stats::Day>,
+    l10n: L10n,
 ) -> String {
     use crate::screens::stats::short_duration;
     use crate::stats::Day;
-    let Some(summary) = summary else { return crate::i18n::tr("No reading yet").into() };
+    let Some(summary) = summary else { return l10n.t("home-stats-none-yet").into_owned() };
     let on = |date: &str, day: Option<Day>| day.is_some() && Day::parse(date) == day;
     if on(&summary.date, today) && summary.today_secs > 0 {
-        let dur = short_duration(summary.today_secs);
-        if crate::i18n::is_ru() { format!("{dur} сегодня") } else { format!("{dur} today") }
+        let dur = short_duration(summary.today_secs, l10n);
+        l10n.fmt("home-stats-today", &[("duration", dur.into())])
     } else if on(&summary.week_start, today.map(Day::monday)) && summary.week_secs > 0 {
-        let dur = short_duration(summary.week_secs);
-        if crate::i18n::is_ru() { format!("{dur} за неделю") } else { format!("{dur} this week") }
+        let dur = short_duration(summary.week_secs, l10n);
+        l10n.fmt("home-stats-week", &[("duration", dur.into())])
     } else {
-        crate::i18n::tr("None this week").into()
+        l10n.t("home-stats-none-week").into_owned()
     }
 }
 
@@ -715,12 +721,8 @@ pub(super) fn draw_notice_bar(cx: &mut DrawCx, message_text: &str, action: &str,
 
 /// "Verso 0.3.0 is available · Update ›": one line in its reserved spot.
 pub(super) fn draw_notice(cx: &mut DrawCx, offer: &Offer, r: Rect, pressed: bool) {
-    let msg = if crate::i18n::is_ru() {
-        format!("Доступна Verso {}", offer.version)
-    } else {
-        format!("Verso {} is available", offer.version)
-    };
-    draw_notice_bar(cx, &msg, crate::i18n::tr("Update"), r, pressed);
+    let msg = cx.l10n.fmt("home-update-available", &[("version", offer.version.to_string().into())]);
+    draw_notice_bar(cx, &msg, &cx.l10n.t("home-update-action"), r, pressed);
 }
 
 /// Explanation sheet shown when tapping Home's crash notice.
@@ -729,30 +731,26 @@ pub(super) struct CrashSheet {
     pub notice: crate::report::CrashNotice,
     pub body: Rect,
     pub ok: Button,
+    l10n: L10n,
 }
 
 impl CrashSheet {
-    pub(super) fn new(t: &Theme, screen: Rect, notice: crate::report::CrashNotice) -> Self {
-        let sheet = Sheet::open(crate::i18n::tr("Verso closed unexpectedly"), t.mm(68.0).min(screen.h), screen, t);
+    pub(super) fn new(t: &Theme, screen: Rect, notice: crate::report::CrashNotice, l10n: L10n) -> Self {
+        let sheet = Sheet::open(l10n.t("home-crash-title"), t.mm(68.0).min(screen.h), screen, t);
         let c = sheet.content(t);
-        let mut ok = Button::new(crate::i18n::tr("OK"), ButtonKind::Primary);
+        let mut ok = Button::new(l10n.t("common-ok"), ButtonKind::Primary);
         ok.place(Rect::new(c.x, c.bottom() - t.margin - t.button_h, c.w, t.button_h), t);
         let body = Rect { h: (ok.rect().y - c.y - t.mm(3.0)).max(0), ..c };
-        Self { sheet, notice, body, ok }
+        Self { sheet, notice, body, ok, l10n }
     }
 
     pub(super) fn message(&self) -> String {
-        if crate::i18n::is_ru() {
-            format!(
-                "Отчёт о сбое сохранён в:\n{}\n\nСкопируйте его через Передачу по Wi-Fi → Файлы → Отчёты (или по USB) и приложите к сообщению об ошибке. Подробности устройства: Настройки → Помощь → Создать отчёт об ошибке.",
-                self.notice.display_path(),
-            )
-        } else {
-            format!(
-                "A crash report was saved to:\n{}\n\nCopy it with Wi-Fi transfer → Files → Reports (or over USB) and attach it to a bug report. For full device details, use Settings → Help → Create problem report.",
-                self.notice.display_path(),
-            )
-        }
+        format!(
+            "{}\n{}\n\n{}",
+            self.l10n.t("home-crash-saved-to"),
+            self.notice.display_path(),
+            self.l10n.t("home-crash-help"),
+        )
     }
 
     pub(super) fn draw(&self, cx: &mut DrawCx) {

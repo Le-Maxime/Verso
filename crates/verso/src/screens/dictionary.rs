@@ -39,9 +39,10 @@ use crate::{
         HAlign, Icon, SpanStyle, StyledBlock, StyledPagination, StyledParagraph, StyledSpan, StyledWordHit,
         TextRenderer, TextStyle, Weight,
     },
+    i18n::L10n,
     online::{Error, QUERY_LIMIT, translate::Provider, wikipedia::Edition},
     platform::{RefreshMode, TextInput},
-    screens::EventCx,
+    screens::{EventCx, dictionaries::set_display_name, format},
     ui::{
         gesture::Gesture,
         theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme},
@@ -50,7 +51,6 @@ use crate::{
             Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, Sheet, TextField,
         },
     },
-    update::file_size,
 };
 use content::{Choosing, Snapshot, Visit, WordPress, one_line};
 use picker::{DictionaryPicker, PickerEvent};
@@ -61,13 +61,9 @@ use tabs::{Replies, too_long};
 use verso_update::check::Module;
 use wikipedia::Wikipedia;
 
-/// The keyboard's submit key.
-fn submit_label() -> &'static str {
-    crate::i18n::tr("Look up")
-}
-
 pub struct Lookup {
     screen: Rect,
+    l10n: L10n,
     /// Where the looked-up text is on the book page: the card stands away
     /// from it.
     word: Option<Rect>,
@@ -203,7 +199,7 @@ impl Lookup {
         selection: crate::dictionary::sets::Selection,
         tabs: Tabs,
     ) -> Self {
-        Self::in_context(query, None, worker, t, screen, word, selection, tabs)
+        Self::in_context(query, None, worker, t, screen, word, selection, tabs, L10n::default())
     }
     /// As `new`, looking the word up in `context`, the units around it, so
     /// each dictionary can match a longer span. A context whose selected
@@ -219,21 +215,24 @@ impl Lookup {
         word: Option<Rect>,
         selection: crate::dictionary::sets::Selection,
         tabs: Tabs,
+        l10n: L10n,
     ) -> Self {
         let context = context.filter(|c| c.selected() == Some(query));
-        let mut field = TextField::new(crate::i18n::tr("Word"));
+        let mut field = TextField::new(l10n.t("lookup-word-placeholder"));
         field.limit = Some(QUERY_LIMIT);
         field.edit(&TextInput::Insert(one_line(query)));
         let asked = tabs.current() == Tab::Dictionary;
         let request =
             if asked { worker.lookup_context(query.into(), false, selection.clone(), context.clone()) } else { 0 };
         let mut keyboard = Keyboard::default();
-        keyboard.set_submit(submit_label());
+        let submit = l10n.t("lookup-submit");
+        keyboard.set_submit(submit.clone());
         keyboard.place(screen, t);
         let revision = worker.revision();
-        let action = |label| Button::new(label, ButtonKind::Secondary);
+        let action = |key| Button::new(l10n.t(key), ButtonKind::Secondary);
         let mut lookup = Self {
             screen,
+            l10n,
             word,
             expanded: false,
             folded: false,
@@ -277,21 +276,21 @@ impl Lookup {
             target: DropDown::default(),
             service: DropDown::default(),
             translate_row: Rect::default(),
-            retry: Button::new(crate::i18n::tr("Retry"), ButtonKind::Primary),
-            another_language: Button::new(crate::i18n::tr("Choose language"), ButtonKind::Primary),
+            retry: Button::new(l10n.t("lookup-retry"), ButtonKind::Primary),
+            another_language: Button::new(l10n.t("lookup-choose-language"), ButtonKind::Primary),
             forms_offer: None,
-            download: Button::new(crate::i18n::tr("Download"), ButtonKind::Secondary),
+            download: Button::new(l10n.t("lookup-download"), ButtonKind::Secondary),
             divider: 0,
             actions_divider: None,
             field,
             keyboard,
-            search: Button::new(submit_label(), ButtonKind::Primary),
-            manage: Button::new(crate::i18n::tr("Manage dictionaries"), ButtonKind::Secondary),
+            search: Button::new(submit, ButtonKind::Primary),
+            manage: Button::new(l10n.t("lookup-manage"), ButtonKind::Secondary),
             actions: [
-                action(crate::i18n::tr("Highlight")),
-                action(crate::i18n::tr("Note")),
-                action(crate::i18n::tr("Search")),
-                action(crate::i18n::tr("Extend")),
+                action("lookup-action-highlight"),
+                action("lookup-action-note"),
+                action("lookup-action-search"),
+                action("lookup-action-extend"),
             ],
             style_picker: None,
             returning: false,
@@ -346,7 +345,7 @@ impl Lookup {
     pub fn with_keyboard_layouts(mut self, layouts: &[KeyboardLayout], t: &Theme) -> Self {
         let visible = self.keyboard.visible;
         self.keyboard = Keyboard::new(layouts);
-        self.keyboard.set_submit(submit_label());
+        self.keyboard.set_submit(self.l10n.t("lookup-submit"));
         self.keyboard.visible = visible;
         self.keyboard.place(self.screen, t);
         self
@@ -354,8 +353,8 @@ impl Lookup {
     /// Offers `module`, the Russian word-forms pack, under Russian misses.
     pub fn with_forms_offer(mut self, module: Option<Module>, t: &Theme) -> Self {
         if let Some(module) = &module {
-            let dl = crate::i18n::tr("Download");
-            self.download.label = format!("{dl} ({})", file_size(module.download));
+            let size = format::file_size(module.download, self.l10n);
+            self.download.label = self.l10n.fmt("lookup-download-size", &[("size", size.into())]);
         }
         self.forms_offer = module;
         self.place(t);

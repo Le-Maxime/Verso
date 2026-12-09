@@ -6,7 +6,7 @@ impl View {
     pub fn draw(&mut self, cx: &mut DrawCx, state: &State, numbering: PageNumbering<'_>) {
         let t = cx.theme;
         cx.canvas.fill(PAPER);
-        self.top.title = if self.editing_note() { crate::i18n::tr("Note") } else { crate::i18n::tr("Notes") }.into();
+        self.top.title = cx.l10n.t(if self.editing_note() { "notes-note-title" } else { "notes-title" }).into_owned();
         self.top.draw(cx);
         match &self.mode {
             Mode::List => {
@@ -17,7 +17,7 @@ impl View {
                     self.import.draw(cx);
                 }
                 self.export.label =
-                    if state.exporting { crate::i18n::tr("Exporting…") } else { crate::i18n::tr("Export") }.into();
+                    cx.l10n.t(if state.exporting { "notes-exporting" } else { "notes-export" }).into_owned();
                 self.export.enabled = state.can_export();
                 self.export.draw(cx);
                 if !self.subset {
@@ -32,43 +32,29 @@ impl View {
                 self.list.draw(cx);
                 self.pager.draw(cx);
                 if self.ids.is_empty() {
-                    let ru = crate::i18n::is_ru();
-                    let empty = match (self.chip, self.filter.selected) {
+                    let empty: Cow<'_, str> = match (self.chip, self.filter.selected) {
                         (Some(c), _) => {
-                            if ru {
-                                format!("Нет выделений ({})", c.name().to_lowercase())
-                            } else {
-                                format!("No {} highlights", c.name().to_lowercase())
-                            }
+                            let color = color_name(c, cx.l10n).to_lowercase();
+                            Cow::Owned(cx.l10n.fmt("notes-no-color-highlights", &[("color", color.into())]))
                         }
-                        (None, 1) => crate::i18n::tr("No highlights yet").into(),
-                        (None, 2) => crate::i18n::tr("No bookmarks yet").into(),
-                        _ => crate::i18n::tr("No highlights or bookmarks yet").into(),
+                        (None, 1) => cx.l10n.t("notes-empty-highlights"),
+                        (None, 2) => cx.l10n.t("notes-empty-bookmarks"),
+                        _ => cx.l10n.t("notes-empty-all"),
                     };
-                    cx.paragraph(
-                        state.load_error.as_deref().unwrap_or(if state.ready {
-                            &empty
-                        } else {
-                            crate::i18n::tr("Loading notes…")
-                        }),
-                        t.body,
-                        self.list_rect,
-                        HAlign::Left,
-                    );
+                    let msg: Cow<'_, str> = state
+                        .load_error
+                        .as_deref()
+                        .map(Cow::Borrowed)
+                        .unwrap_or_else(|| if state.ready { empty } else { cx.l10n.t("notes-loading") });
+                    cx.paragraph(&msg, t.body, self.list_rect, HAlign::Left);
                 }
                 // The latest export stays visible (with its full path) below
                 // the list, apart from saving and import messages.
                 let status = match &state.export_result {
-                    Some(Ok(path)) => Some(if crate::i18n::is_ru() {
-                        format!("Экспортировано в {}", path.display())
-                    } else {
-                        format!("Exported to {}", path.display())
-                    }),
-                    Some(Err(e)) => Some(if crate::i18n::is_ru() {
-                        format!("Не удалось экспортировать: {e}")
-                    } else {
-                        format!("Couldn't export: {e}")
-                    }),
+                    Some(Ok(path)) => {
+                        Some(cx.l10n.fmt("notes-exported-to", &[("path", path.display().to_string().into())]))
+                    }
+                    Some(Err(e)) => Some(cx.l10n.fmt("notes-export-error", &[("error", e.as_str().into())])),
                     None => None,
                 };
                 if let Some(status) = status {
@@ -84,8 +70,12 @@ impl View {
             &Mode::Detail(index) => {
                 if let Some(a) = state.collection.records.get(index) {
                     if self.detail_pages.is_empty() {
-                        let page =
-                            state.pages().get(index).copied().flatten().map(|p| format_page_status(p, numbering));
+                        let page = state
+                            .pages()
+                            .get(index)
+                            .copied()
+                            .flatten()
+                            .map(|p| format_page_status(p, numbering, cx.l10n));
                         let place: Vec<String> = [Some(a.chapter.trim()), page.as_deref()]
                             .into_iter()
                             .flatten()
@@ -96,19 +86,24 @@ impl View {
                         if !header.is_empty() {
                             header.push('\n');
                         }
-                        let note_hdr = crate::i18n::tr("\n\nNote\n");
-                        let bm_lbl = crate::i18n::tr("Bookmark");
+                        let note_section = a
+                            .note
+                            .as_deref()
+                            .map(|n| format!("\n\n{}\n{n}", cx.l10n.t("notes-note-title")))
+                            .unwrap_or_default();
                         let text = format!(
-                            "{header}{}\n\n{}{}{}",
+                            "{header}{}\n\n{}{note_section}",
                             crate::annotations::created_local(&a.created),
                             match a.kind {
                                 Kind::Highlight => a.quotation.clone(),
                                 Kind::Bookmark => {
-                                    format!("{bm_lbl} · {}", crate::gfx::isolate_bidi(&bookmark_label(&a.quotation)))
+                                    let bm_lbl = cx.l10n.t("notes-bookmark-label");
+                                    format!(
+                                        "{bm_lbl} · {}",
+                                        crate::gfx::isolate_bidi(&bookmark_label(&a.quotation, cx.l10n))
+                                    )
                                 }
                             },
-                            a.note.as_ref().map(|_| note_hdr).unwrap_or(""),
-                            a.note.as_deref().unwrap_or("")
                         );
                         let body = self.detail_body(a.kind);
                         self.detail_pages = cx.text.pages(&text, t.body, body.w, body.h);
@@ -132,19 +127,16 @@ impl View {
                             row.draw(cx);
                         }
                     }
-                    self.primary.label = if a.kind == Kind::Bookmark {
-                        crate::i18n::tr("Jump to page")
-                    } else {
-                        crate::i18n::tr("Jump to passage")
-                    }
-                    .into();
+                    self.primary.label = cx
+                        .l10n
+                        .t(if a.kind == Kind::Bookmark { "notes-jump-page" } else { "notes-jump-passage" })
+                        .into_owned();
                     self.primary.enabled = state.resolved.iter().any(|e| e.index == index && e.page.is_some());
                     self.primary.draw(cx);
                     self.remove.enabled = !state.pending;
                     self.remove.draw(cx);
                     self.edit_note.label =
-                        if a.note.is_some() { crate::i18n::tr("Edit note") } else { crate::i18n::tr("Add note") }
-                            .into();
+                        cx.l10n.t(if a.note.is_some() { "notes-edit-note" } else { "notes-add-note" }).into_owned();
                     self.edit_note.enabled = state.ready;
                     self.edit_note.draw(cx);
                     if a.note.is_some() {
@@ -158,19 +150,15 @@ impl View {
                 self.field.draw(cx);
                 let stale = self.preview_path.as_ref().is_none_or(|p| p != std::path::Path::new(self.field.value()));
                 let status = if state.importing {
-                    crate::i18n::tr("Reading and validating…").into()
+                    cx.l10n.t("notes-import-validating").into_owned()
                 } else if let Some(e) = &state.import_error {
-                    if crate::i18n::is_ru() {
-                        format!("Не удалось проверить импорт: {e}\n\nПовторите предпросмотр.")
-                    } else {
-                        format!("Couldn't preview this import: {e}\n\nPreview again to continue.")
-                    }
+                    cx.l10n.fmt("notes-import-error", &[("error", e.as_str().into())])
                 } else if state.preview.is_some() && stale {
-                    crate::i18n::tr("The path changed. Preview the new file to see what it contains.").into()
+                    cx.l10n.t("notes-import-path-changed").into_owned()
                 } else if state.preview.is_some() {
-                    import_summary(&state.preview_counts())
+                    import_summary(&state.preview_counts(), cx.l10n)
                 } else {
-                    crate::i18n::tr("Choose a metadata.epub.lua file and preview the import.").into()
+                    cx.l10n.t("notes-import-choose-file").into_owned()
                 };
                 cx.paragraph(
                     &status,
@@ -178,14 +166,12 @@ impl View {
                     Rect { y: self.body.y + t.target + t.mm(4.0), h: self.body.h - t.target - t.mm(4.0), ..self.body },
                     HAlign::Left,
                 );
-                self.primary.label = if state.preview.is_some()
-                    && self.preview_path.as_ref().is_some_and(|p| p == std::path::Path::new(self.field.value()))
-                {
-                    crate::i18n::tr("Confirm import")
-                } else {
-                    crate::i18n::tr("Preview import")
-                }
-                .into();
+                let ready_to_confirm = state.preview.is_some()
+                    && self.preview_path.as_ref().is_some_and(|p| p == std::path::Path::new(self.field.value()));
+                self.primary.label = cx
+                    .l10n
+                    .t(if ready_to_confirm { "notes-import-confirm" } else { "notes-import-preview" })
+                    .into_owned();
                 self.primary.enabled = !state.importing && !state.pending && !state.resolving;
                 self.primary.draw(cx);
                 self.keyboard.draw(cx);
@@ -198,11 +184,7 @@ impl View {
                 let (excerpt, area) = self.note_layout(t);
                 if let Some(r) = excerpt {
                     let text = if self.note.full() {
-                        if crate::i18n::is_ru() {
-                            format!("Заметка вмещает до {NOTE_LIMIT} символов.")
-                        } else {
-                            format!("A note can hold up to {NOTE_LIMIT} characters.")
-                        }
+                        cx.l10n.fmt("notes-limit-note", &[("limit", NOTE_LIMIT.into())])
                     } else {
                         format!("“{}”", quotation.split_whitespace().collect::<Vec<_>>().join(" "))
                     };

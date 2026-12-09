@@ -3,6 +3,7 @@
 use crate::{
     geom::Rect,
     gfx::{HAlign, Icon},
+    i18n::L10n,
     platform::RefreshMode,
     ui::{
         gesture::Gesture,
@@ -81,8 +82,12 @@ pub struct Chooser {
 }
 
 impl Chooser {
-    pub fn new(rows: Vec<Row>) -> Self {
-        Self { list: List::new(rows), pager: Pager::new(1), back: Button::new("Back", ButtonKind::Secondary) }
+    pub fn new(rows: Vec<Row>, l10n: L10n) -> Self {
+        Self {
+            list: List::new(rows),
+            pager: Pager::new(1),
+            back: Button::new(l10n.t("lookup-picker-back"), ButtonKind::Secondary),
+        }
     }
 
     pub fn place(&mut self, area: Rect, t: &Theme) {

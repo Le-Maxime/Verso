@@ -266,7 +266,7 @@ impl Lookup {
         let list = self.list.get_or_insert_with(|| {
             List::new(match matches {
                 Some(matches) => matches.iter().map(Wikipedia::row).collect(),
-                None => target_rows(languages),
+                None => target_rows(languages, self.l10n),
             })
         });
         // Two matches a page even on a short side panel. Languages are dense,

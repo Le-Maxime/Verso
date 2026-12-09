@@ -122,6 +122,7 @@ pub struct App {
     /// A saved interface font to apply; see `prepare_rebuild`.
     ui_font_request: Option<Option<crate::store::UiFont>>,
     language_request: bool,
+    l10n: crate::i18n::L10n,
     /// Auto-rotate's latest turn, waiting while a finger is down or a book
     /// is being laid out.
     turn: Option<Orientation>,
@@ -196,6 +197,7 @@ impl App {
             orientation_request: None,
             ui_font_request: None,
             language_request: false,
+            l10n: crate::i18n::L10n::default(),
             turn: None,
             relayout_blocked: false,
             services: None,
@@ -213,7 +215,13 @@ impl App {
 
     /// Gives the app what the Top Drawer needs. Without it the drawer stays closed.
     pub fn set_services(&mut self, services: Services) {
+        self.l10n = services.store.l10n();
         self.services = Some(services);
+    }
+
+    /// Sets the active localization bundle (overridden when [`set_services`] runs).
+    pub fn set_l10n(&mut self, l10n: crate::i18n::L10n) {
+        self.l10n = l10n;
     }
 
     /// The orientation the canvas is drawn in (set at startup or by `relayout`).
@@ -255,6 +263,7 @@ impl App {
         let mut cx = EventCx {
             theme: &self.theme,
             screen: self.canvas.bounds(),
+            l10n: self.l10n,
             now: Instant::now(),
             battery: self.battery,
             toast: &mut self.toast,
@@ -343,7 +352,12 @@ impl App {
         if let Some(font) = self.ui_font_request.take() {
             self.set_ui_font(font.as_ref());
         }
-        self.language_request = false;
+        if self.language_request {
+            if let Some(services) = &self.services {
+                self.l10n = services.store.l10n();
+            }
+            self.language_request = false;
+        }
         Some(state)
     }
 
@@ -369,7 +383,7 @@ impl App {
         });
         if let Err(e) = saved {
             log::error!("saving auto-rotate: {e:#}");
-            self.toast = Some(Toast::new("Couldn't save auto-rotate", None, Instant::now()));
+            self.toast = Some(Toast::new(self.l10n.t("toast-save-auto-rotate-failed"), None, Instant::now()));
             self.needs_redraw = true;
             return false;
         }
@@ -502,7 +516,7 @@ impl App {
         assert!(!self.stack.is_empty(), "relayout needs at least one screen");
         if self.usb_prompt.is_some() {
             self.usb_prompt =
-                Some(Box::new(crate::screens::prompts::UsbPrompt::new(&self.theme, self.canvas.bounds())));
+                Some(Box::new(crate::screens::prompts::UsbPrompt::new(&self.theme, self.canvas.bounds(), self.l10n)));
         }
         self.toast_touch = false;
         self.touch_down = false;
@@ -596,7 +610,7 @@ impl App {
         self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
         self.toast = None;
         self.toast_touch = false;
-        self.exit_prompt = Some(ExitPrompt::new(&self.theme, self.canvas.bounds(), ssh));
+        self.exit_prompt = Some(ExitPrompt::new(&self.theme, self.canvas.bounds(), ssh, self.l10n));
         self.needs_redraw = true;
     }
 
@@ -671,7 +685,8 @@ impl App {
         self.text.trim_glyphs();
         let shot;
         {
-            let mut cx = DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, &self.theme, &mut hints);
+            let mut cx = DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, &self.theme, &mut hints)
+                .with_l10n(self.l10n);
             cx.battery = self.battery;
             if let Some(screen) = self.stack.last_mut() {
                 screen.draw(&mut cx);
@@ -997,7 +1012,7 @@ impl App {
             && let Err(e) = crate::platform::ssh::stop()
         {
             log::error!("stopping SSH on exit: {e:#}");
-            self.refuse_exit("Couldn't stop SSH. Try again or choose Exit.".into());
+            self.refuse_exit(self.l10n.t("exit-stop-ssh-failed").into_owned());
             return false;
         }
         true
@@ -1057,9 +1072,11 @@ impl App {
     pub fn on_sleep_refused(&mut self, why: SleepRefusal) {
         let downloading = self.services.as_ref().is_some_and(|s| s.store.updates().keeping_awake());
         let message = match why {
-            SleepRefusal::KeptAwake if downloading => "Can't sleep while an update downloads".into(),
-            SleepRefusal::KeptAwake => "Can't sleep while Keep awake is on".into(),
-            SleepRefusal::Failed => format!("Couldn't put the {} to sleep", crate::platform::device_name()),
+            SleepRefusal::KeptAwake if downloading => self.l10n.t("sleep-refused-downloading").into_owned(),
+            SleepRefusal::KeptAwake => self.l10n.t("sleep-refused-kept-awake").into_owned(),
+            SleepRefusal::Failed => {
+                self.l10n.fmt("sleep-refused-failed", &[("device", crate::platform::device_name().into())])
+            }
         };
         self.toast = Some(Toast::new(message, None, Instant::now()));
         self.needs_redraw = true;
@@ -1071,10 +1088,10 @@ impl App {
         let Some(result) = self.report.as_ref().and_then(crate::report::Building::finished) else { return };
         self.report = None;
         let message = match result {
-            Ok(filename) => format!("Report saved: {filename}"),
+            Ok(filename) => self.l10n.fmt("report-saved", &[("name", filename.into())]),
             Err(e) => {
                 log::error!("creating problem report: {e:#}");
-                "Couldn't create problem report".to_owned()
+                self.l10n.t("report-failed").into_owned()
             }
         };
         self.toast = Some(Toast::new(message, None, Instant::now()));
@@ -1222,7 +1239,8 @@ impl App {
             self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
         }
         self.usb_prompt = connected.then(|| {
-            Box::new(crate::screens::prompts::UsbPrompt::new(&self.theme, self.canvas.bounds())) as Box<dyn Screen>
+            Box::new(crate::screens::prompts::UsbPrompt::new(&self.theme, self.canvas.bounds(), self.l10n))
+                as Box<dyn Screen>
         });
         self.needs_redraw = true;
         true
@@ -1274,6 +1292,7 @@ impl App {
         let mut cx = EventCx {
             theme: &self.theme,
             screen: self.canvas.bounds(),
+            l10n: self.l10n,
             now: Instant::now(),
             battery: self.battery,
             toast: &mut self.toast,

@@ -2,7 +2,7 @@
 //! and USB connected.
 use crate::geom::Rect;
 use crate::gfx::HAlign;
-use crate::i18n::{self, tr};
+use crate::i18n::L10n;
 use crate::screens::{Action, EventCx, Screen};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
@@ -24,15 +24,16 @@ pub struct ExitPrompt {
     first: Button,
     second: Button,
     text: Rect,
+    l10n: L10n,
     pub(crate) ssh: bool,
     stopping: bool,
 }
 impl ExitPrompt {
-    pub fn new(t: &Theme, screen: Rect, ssh: bool) -> Self {
+    pub fn new(t: &Theme, screen: Rect, ssh: bool, l10n: L10n) -> Self {
         let (title, h, text_h, first, second) = if ssh {
-            (tr("SSH is still running"), 63.0, 23.0, tr("Stop and exit"), tr("Exit"))
+            (l10n.t("exit-ssh-title"), 63.0, 23.0, l10n.t("exit-stop-and-exit"), l10n.t("exit-button"))
         } else {
-            (tr("Exit Verso?"), 50.0, 10.0, tr("Exit"), tr("Cancel"))
+            (l10n.t("exit-title"), 50.0, 10.0, l10n.t("exit-button"), l10n.t("action-cancel"))
         };
         let sheet = Sheet::open(title, t.mm(h).min(screen.h), screen, t);
         let content = sheet.content(t);
@@ -40,7 +41,7 @@ impl ExitPrompt {
         first.place(Rect::new(content.x, screen.bottom() - t.mm(24.0), content.w, t.button_h), t);
         let mut second = Button::new(second, ButtonKind::Secondary);
         second.place(Rect::new(content.x, screen.bottom() - t.mm(12.0), content.w, t.button_h), t);
-        Self { text: Rect { h: t.mm(text_h), ..content }, sheet, first, second, ssh, stopping: false }
+        Self { text: Rect { h: t.mm(text_h), ..content }, sheet, first, second, l10n, ssh, stopping: false }
     }
 
     pub fn set_stopping(&mut self, stopping: bool) {
@@ -52,16 +53,11 @@ impl ExitPrompt {
     fn message(&self) -> String {
         if !self.ssh {
             let dev = crate::platform::device_name();
-            if i18n::is_ru() {
-                format!("Вы вернётесь на главный экран {dev}.")
-            } else {
-                format!("You’ll return to the {}’s home screen.", dev)
-            }
+            self.l10n.fmt("exit-message", &[("device", dev.into())])
         } else if self.stopping {
-            tr("Stopping SSH…").into()
+            self.l10n.t("exit-ssh-stopping").into_owned()
         } else {
-            tr("SSH will keep running after Verso closes. Stop it to close remote connections, or exit and leave it running.")
-            .into()
+            self.l10n.t("exit-ssh-message").into_owned()
         }
     }
 
@@ -88,39 +84,6 @@ impl ExitPrompt {
     }
 }
 
-/// The message and the exit button. On a Kobo, exiting brings up Nickel's
-/// Connect screen, so the button names the device.
-fn usb_texts(device: &str) -> (String, String) {
-    if i18n::is_ru() {
-        if device == "Kindle" {
-            return (
-                "Verso оставляет книги доступными во время зарядки. Выйдите, чтобы передать книги с компьютера.".into(),
-                "Выйти для подключения к ПК".into(),
-            );
-        } else {
-            return (
-                format!(
-                    "Verso оставляет книги доступными во время зарядки. Выйдите в {device}, чтобы подключиться к компьютеру."
-                ),
-                format!("Выйти в {device}"),
-            );
-        }
-    }
-    if device == "Kindle" {
-        (
-            "Verso keeps your books available while charging. Exit to transfer books from your computer.".into(),
-            "Exit to connect to computer".into(),
-        )
-    } else {
-        (
-            format!(
-                "Verso keeps your books available while charging. Exit to {device} to connect to your computer and transfer books."
-            ),
-            format!("Exit to {device}"),
-        )
-    }
-}
-
 pub struct UsbPrompt {
     sheet: Sheet,
     message: String,
@@ -129,16 +92,17 @@ pub struct UsbPrompt {
     text: Rect,
 }
 impl UsbPrompt {
-    pub fn new(t: &Theme, screen: Rect) -> Self {
-        Self::on(crate::platform::device_name(), t, screen)
+    pub fn new(t: &Theme, screen: Rect, l10n: L10n) -> Self {
+        Self::on(crate::platform::device_name(), t, screen, l10n)
     }
-    fn on(device: &str, t: &Theme, screen: Rect) -> Self {
-        let sheet = Sheet::open(tr("USB connected"), t.mm(57.0).min(screen.h), screen, t);
+    fn on(device: &str, t: &Theme, screen: Rect, l10n: L10n) -> Self {
+        let sheet = Sheet::open(l10n.t("usb-title"), t.mm(57.0).min(screen.h), screen, t);
         let content = sheet.content(t);
-        let (message, exit) = usb_texts(device);
-        let mut exit = Button::new(exit, ButtonKind::Primary);
+        let message = l10n.fmt("usb-message", &[("device", device.into())]);
+        let exit_label = l10n.fmt("usb-exit-button", &[("device", device.into())]);
+        let mut exit = Button::new(exit_label, ButtonKind::Primary);
         exit.place(Rect::new(content.x, screen.bottom() - t.mm(24.0), content.w, t.button_h), t);
-        let mut stay = Button::new(tr("Keep reading"), ButtonKind::Secondary);
+        let mut stay = Button::new(l10n.t("usb-keep-reading"), ButtonKind::Secondary);
         stay.place(Rect::new(content.x, screen.bottom() - t.mm(12.0), content.w, t.button_h), t);
         Self { text: Rect { h: t.mm(15.0), ..content }, sheet, message, exit, stay }
     }
@@ -164,17 +128,22 @@ impl Screen for UsbPrompt {
 
 /// The exit and USB prompts, for `screens/fit_tests.rs`.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(
+    t: &Theme,
+    screen: Rect,
+    text: &mut crate::gfx::TextRenderer,
+    l10n: L10n,
+) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::{Parts, text_h};
     let mut exit = |ssh| {
-        let exit = ExitPrompt::new(t, screen, ssh);
+        let exit = ExitPrompt::new(t, screen, ssh, l10n);
         let name = if ssh { "ExitPrompt SSH" } else { "ExitPrompt" };
         Parts::new(name, exit.sheet.rect(), [exit.first.rect(), exit.second.rect()])
             .body(exit.text, text_h(text, &exit.message(), t.small, exit.text.w))
     };
     let mut parts = vec![exit(false), exit(true)];
     let mut usb = |device, name| {
-        let usb = UsbPrompt::on(device, t, screen);
+        let usb = UsbPrompt::on(device, t, screen, l10n);
         Parts::new(name, usb.sheet.rect(), [usb.exit.rect(), usb.stay.rect()])
             .body(usb.text, text_h(text, &usb.message, t.small, usb.text.w))
     };

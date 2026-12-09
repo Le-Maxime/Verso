@@ -42,7 +42,7 @@ fn translate_waits_for_a_language_and_translates_between_the_chosen_ones() {
     assert_eq!((hits(), lookup.rect(&t).h), (1, compact));
     between("auto", "en");
     assert_eq!(online_text(&lookup, &t), "un renard in en.\nGoogle Translate");
-    let label = |lookup: &Lookup| lookup.tabs.translate().source_label(lookup.tabs.languages());
+    let label = |lookup: &Lookup| lookup.tabs.translate().source_label(lookup.tabs.languages(), L10n::default());
     assert_eq!(label(&lookup), "Auto (French)");
     // Another source is only this card's; another target is every book's.
     let p = lookup.language_points().0;

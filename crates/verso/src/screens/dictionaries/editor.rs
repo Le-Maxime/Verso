@@ -3,22 +3,26 @@
 use super::*;
 
 impl Editor {
-    fn new(field: Field, value: String, t: &Theme, screen: Rect, layouts: &[KeyboardLayout]) -> Self {
+    fn new(field: Field, value: String, t: &Theme, screen: Rect, layouts: &[KeyboardLayout], l10n: L10n) -> Self {
         let area = screen.split_top(t.top_bar).1.inset(t.margin);
-        let mut input =
-            TextField::new(if matches!(field, Field::Languages(_)) { "Language codes" } else { "Set name" });
+        let placeholder_key = if matches!(field, Field::Languages(_)) {
+            "dicts-editor-languages-placeholder"
+        } else {
+            "dicts-editor-set-placeholder"
+        };
+        let mut input = TextField::new(l10n.t(placeholder_key));
         input.edit(&TextInput::Insert(value));
         input.focused = true;
         input.place(Rect { h: t.target, ..area });
         let mut keyboard = Keyboard::new(layouts);
-        keyboard.set_submit("Save");
+        keyboard.set_submit(l10n.t("action-save"));
         keyboard.visible = true;
         keyboard.place(screen, t);
         let y = area.y + t.target + t.mm(18.0);
         let w = (area.w - t.mm(3.0)) / 2;
-        let mut cancel = Button::new(crate::i18n::tr("Cancel"), ButtonKind::Secondary);
+        let mut cancel = Button::new(l10n.t("common-cancel"), ButtonKind::Secondary);
         cancel.place(Rect::new(area.x, y, w, t.button_h), t);
-        let mut save = Button::new(crate::i18n::tr("Save"), ButtonKind::Primary);
+        let mut save = Button::new(l10n.t("action-save"), ButtonKind::Primary);
         save.place(Rect::new(area.right() - w, y, w, t.button_h), t);
         if screen.w > screen.h {
             let field_w = area.w * 3 / 5 - t.mm(3.0);
@@ -40,7 +44,8 @@ impl Editor {
 
 impl Dictionaries {
     pub(super) fn start_editor(&mut self, field: Field, value: String, t: &Theme) {
-        self.editor = Some(Editor::new(field, value, t, self.screen, &self.store.settings().keyboard_layouts));
+        self.editor =
+            Some(Editor::new(field, value, t, self.screen, &self.store.settings().keyboard_layouts, self.l10n));
         self.layout(t);
     }
     pub(super) fn save_editor(&mut self, cx: &mut EventCx) {
@@ -48,7 +53,7 @@ impl Dictionaries {
         let value = editor.input.value().trim().to_owned();
         let edit = match &editor.field {
             Field::New | Field::Rename(_) if value.is_empty() => {
-                cx.toast(crate::i18n::tr("Enter a set name"), None);
+                cx.toast(cx.l10n.t("dicts-enter-set-name"), None);
                 return;
             }
             Field::New => {
@@ -71,7 +76,12 @@ impl Dictionaries {
         // Use the backend's validation before closing the editor.
         let mut preferences = Preferences { sets: self.sets.clone() };
         if let Err(error) = preferences.edit(edit.clone()) {
-            cx.toast(error.to_string(), None);
+            let msg = if error.to_string() == "Invalid language tag" {
+                cx.l10n.t("dicts-invalid-language-tag").into_owned()
+            } else {
+                error.to_string()
+            };
+            cx.toast(msg, None);
             return;
         }
         self.editor = None;

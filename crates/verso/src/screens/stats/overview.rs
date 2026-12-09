@@ -10,22 +10,38 @@
 //! once; a held side repeats on screen and saves when the finger lifts, as
 //! each save is a synced write.
 
+use std::borrow::Cow;
 use std::time::Instant;
 
-use super::{MONTHS, compact, days, duration, grouped, line_h, runs};
+use super::{compact, days, duration, grouped, line_h, runs};
 use crate::clock::civil_from_days;
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
+use crate::i18n::L10n;
 use crate::platform::RefreshMode;
+use crate::screens::format;
 use crate::stats::Day;
 use crate::stats::aggregate::{Bar, History, Period, Span, mins};
 use crate::store::MAX_DAILY_GOAL_MINS;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{IconButton, Segmented, SideLabel, Step, Stepper};
+use crate::ui::widgets::{IconButton, Segment, Segmented, SideLabel, Step, Stepper};
 
 const SPANS: [Span; 4] = [Span::Week, Span::Month, Span::Year, Span::AllTime];
+const WEEKDAY_INITIAL_KEYS: [&str; 7] = [
+    "weekday-initial-1",
+    "weekday-initial-2",
+    "weekday-initial-3",
+    "weekday-initial-4",
+    "weekday-initial-5",
+    "weekday-initial-6",
+    "weekday-initial-7",
+];
+
+fn span_labels(l10n: L10n) -> [Cow<'static, str>; 4] {
+    [l10n.t("stats-span-week"), l10n.t("stats-span-month"), l10n.t("stats-span-year"), l10n.t("stats-span-all-time")]
+}
 /// The goal picker's step, in minutes.
 const GOAL_STEP: u32 = 15;
 /// Where everything goes; see `Overview::place`.
@@ -61,21 +77,15 @@ pub struct Overview {
 }
 
 impl Overview {
-    pub fn new(t: &Theme, period: Period, goal: u32) -> Self {
+    pub fn new(t: &Theme, period: Period, goal: u32, l10n: L10n) -> Self {
         let sign = |text: &str| SideLabel { text: text.into(), style: t.heading };
+        let labels = span_labels(l10n);
+        let label_refs = labels.each_ref().map(Cow::as_ref);
         let mut s = Self {
             period,
             goal,
             picker: false,
-            spans: Segmented::texts(
-                &[
-                    crate::i18n::tr("Week"),
-                    crate::i18n::tr("Month"),
-                    crate::i18n::tr("Year"),
-                    crate::i18n::tr("All-time"),
-                ],
-                0,
-            ),
+            spans: Segmented::texts(&label_refs, 0),
             prev: IconButton::new(Icon::ChevronLeft),
             next: IconButton::new(Icon::ChevronRight),
             pill: Press::default(),
@@ -87,20 +97,25 @@ impl Overview {
             landscape: false,
         };
         s.show(period);
-        s.sync_goals();
+        s.sync_goals(l10n);
         s
     }
 
+    pub fn set_l10n(&mut self, l10n: L10n) {
+        self.spans.items = span_labels(l10n).into_iter().map(|s| Segment::Text(s.into_owned())).collect();
+        self.sync_goals(l10n);
+    }
+
     /// The picker shows the goal and greys out a side at its limit.
-    fn sync_goals(&mut self) {
-        self.goals.value = goal_label(self.goal);
+    fn sync_goals(&mut self, l10n: L10n) {
+        self.goals.value = goal_label(self.goal, l10n);
         self.goals.can_less = self.goal > 0;
         self.goals.can_more = self.goal < MAX_DAILY_GOAL_MINS;
     }
 
-    fn step_goal(&mut self, step: Step) {
+    fn step_goal(&mut self, step: Step, l10n: L10n) {
         self.goal = stepped_goal(self.goal, step);
-        self.sync_goals();
+        self.sync_goals(l10n);
     }
 
     /// When a held side of the picker repeats next.
@@ -110,9 +125,9 @@ impl Overview {
 
     /// Repeats a held side of the picker; true when the goal changed. It is
     /// saved when the finger lifts.
-    pub fn on_tick(&mut self, now: Instant) -> bool {
+    pub fn on_tick(&mut self, now: Instant, l10n: L10n) -> bool {
         let Some(step) = self.goals.on_tick(now) else { return false };
-        self.step_goal(step);
+        self.step_goal(step, l10n);
         self.unsaved = true;
         true
     }
@@ -173,14 +188,14 @@ impl Overview {
     }
 
     /// A new goal to save when one was picked.
-    pub fn on_gesture(&mut self, g: &Gesture, history: &History) -> Option<u32> {
+    pub fn on_gesture(&mut self, g: &Gesture, history: &History, l10n: L10n) -> Option<u32> {
         self.sync(history);
-        let goal = self.picked(g, history);
+        let goal = self.picked(g, history, l10n);
         self.sync(history);
         goal
     }
 
-    fn picked(&mut self, g: &Gesture, history: &History) -> Option<u32> {
+    fn picked(&mut self, g: &Gesture, history: &History, l10n: L10n) -> Option<u32> {
         if let Some(i) = self.spans.on_gesture(g) {
             self.period = history.period(SPANS[i]);
         }
@@ -200,12 +215,12 @@ impl Overview {
             }
             return None;
         }
-        self.sync_goals();
+        self.sync_goals(l10n);
         if self.done.on_gesture(g, self.l.done) == Some(PressEvent::Tap) {
             self.picker = false;
         }
         if let Some(step) = self.goals.on_gesture(g) {
-            self.step_goal(step);
+            self.step_goal(step, l10n);
             self.unsaved = true;
         }
         // Not while a side is held: it repeats.
@@ -218,25 +233,26 @@ impl Overview {
 
     pub fn draw(&mut self, cx: &mut DrawCx, history: &History) {
         let t = cx.theme;
+        let l10n = cx.l10n;
         let z = Sizes::new(t, self.compact);
         self.sync(history);
         self.spans.draw(cx);
         self.prev.draw(cx);
         self.next.draw(cx);
-        cx.line(&period_label(self.period), t.button, self.l.label, HAlign::Center);
+        cx.line(&period_label(self.period, l10n), t.button, self.l.label, HAlign::Center);
         let summary = history.summary(self.period);
-        let pages = grouped(summary.totals.pages);
+        let pages = grouped(summary.totals.pages, l10n);
         let cells = [
-            (duration(summary.totals.secs), "Time read"),
-            (duration(summary.secs_per_reading_day()), "Avg / reading day"),
-            (pages, "Pages read"),
-            (summary.books_finished.to_string(), "Books finished"),
+            (duration(summary.totals.secs, l10n), l10n.t("stats-kpi-time-read")),
+            (duration(summary.secs_per_reading_day(), l10n), l10n.t("stats-kpi-avg-day")),
+            (pages, l10n.t("stats-kpi-pages-read")),
+            (summary.books_finished.to_string(), l10n.t("stats-kpi-books-finished")),
         ];
         draw_kpis(cx, self.l.kpis, &cells, &z);
         let streaks = history.streaks(self.goal);
         draw_streaks(cx, self.l.streak, streaks.current, streaks.longest);
         if self.picker {
-            self.sync_goals();
+            self.sync_goals(l10n);
             self.draw_picker(cx, &z);
         } else {
             self.draw_goal(cx, mins(history.totals_on(history.today()).secs));
@@ -255,31 +271,41 @@ impl Overview {
     /// Today against the goal, or that there is none, and the Goal button.
     fn draw_goal(&self, cx: &mut DrawCx, today_mins: u64) {
         let t = cx.theme;
+        let l10n = cx.l10n;
         let r = self.l.goal;
         let text_w = self.l.pill.x - r.x - t.mm(2.0);
         let line_h = t.small.line_height().round() as i32;
         let goal = u64::from(self.goal);
         if goal == 0 {
             let line = Rect::new(r.x, r.center().y - line_h / 2, text_w, line_h);
-            runs(cx, line, &[(crate::i18n::tr("Daily goal: "), t.small.gray(INK2)), (crate::i18n::tr("Off"), t.small)]);
+            runs(
+                cx,
+                line,
+                &[
+                    (&l10n.t("stats-daily-goal-label"), t.small.gray(INK2)),
+                    (" ", t.small),
+                    (&l10n.t("switch-off"), t.small),
+                ],
+            );
         } else {
             let bar_h = t.mm(1.6);
             let gap = t.mm(1.1);
             let y = r.center().y - (line_h + gap + bar_h) / 2;
-            let ru = crate::i18n::is_ru();
-            let rest = match goal.saturating_sub(today_mins) {
-                0 => crate::i18n::tr(" · Goal met").to_owned(),
-                left => {
-                    if ru {
-                        format!(" · осталось {}", duration(left * 60))
-                    } else {
-                        format!(" · {} left", duration(left * 60))
-                    }
+            let rest = format!(
+                " · {}",
+                match goal.saturating_sub(today_mins) {
+                    0 => l10n.t("stats-goal-met").into_owned(),
+                    left => l10n.fmt("stats-goal-left", &[("duration", duration(left * 60, l10n).into())]),
                 }
-            };
-            let today_lbl = crate::i18n::tr("Today");
-            let long = format!("{today_lbl}: {} / {}", duration(today_mins * 60), duration(goal * 60));
-            let short = format!("{today_lbl}: {} / {}", short_mins(today_mins), short_mins(goal));
+            );
+            let long = l10n.fmt(
+                "stats-goal-today-progress",
+                &[("done", duration(today_mins * 60, l10n).into()), ("goal", duration(goal * 60, l10n).into())],
+            );
+            let short = l10n.fmt(
+                "stats-goal-today-progress",
+                &[("done", short_mins(today_mins, l10n).into()), ("goal", short_mins(goal, l10n).into())],
+            );
             let semibold = t.small.weight(Weight::SemiBold);
             // Where the line is narrow, short units come first, then what's
             // left gives way.
@@ -301,17 +327,17 @@ impl Overview {
             cx.canvas.stroke_rounded_rect(bar, radius, t.hairline as f32, LINE);
         }
         let label = if goal == 0 {
-            crate::i18n::tr("Set goal").to_owned()
+            l10n.t("stats-set-goal").into_owned()
         } else {
-            format!("{}: {}", crate::i18n::tr("Goal"), short_mins(goal))
+            l10n.fmt("stats-goal-pill", &[("goal", short_mins(goal, l10n).into())])
         };
         pill(cx, self.l.pill, &label, self.pill.is_down());
     }
 
     fn draw_picker(&self, cx: &mut DrawCx, z: &Sizes) {
         let header = Rect { h: z.header_h, ..self.l.goal };
-        cx.section_label(crate::i18n::tr("Daily reading goal"), Rect { w: self.l.done.x - header.x, ..header });
-        pill(cx, self.l.done, crate::i18n::tr("Done"), self.done.is_down());
+        cx.section_label(&cx.l10n.t("stats-daily-goal-heading"), Rect { w: self.l.done.x - header.x, ..header });
+        pill(cx, self.l.done, &cx.l10n.t("action-done"), self.done.is_down());
         self.goals.draw(cx);
     }
 }
@@ -364,8 +390,8 @@ impl Sizes {
 }
 
 /// The picker's value: `Off`, `45 min`, `1 h`, `1 h 15 min`.
-pub(super) fn goal_label(goal: u32) -> String {
-    if goal == 0 { "Off".into() } else { duration(u64::from(goal) * 60) }
+pub(super) fn goal_label(goal: u32, l10n: L10n) -> String {
+    if goal == 0 { l10n.t("switch-off").into_owned() } else { duration(u64::from(goal) * 60, l10n) }
 }
 
 /// The goal a step of the picker leads to: the grid's next value that way,
@@ -379,11 +405,11 @@ pub(super) fn stepped_goal(goal: u32, step: Step) -> u32 {
 }
 
 /// `45m`, `1h`, `1h 15m`: where room is short.
-fn short_mins(mins: u64) -> String {
+fn short_mins(mins: u64, l10n: L10n) -> String {
     match (mins / 60, mins % 60) {
-        (0, m) => format!("{m}m"),
-        (h, 0) => format!("{h}h"),
-        (h, m) => format!("{h}h {m}m"),
+        (0, m) => l10n.fmt("stats-compact-min", &[("minutes", m.into())]),
+        (h, 0) => l10n.fmt("stats-short-hours", &[("hours", h.into())]),
+        (h, m) => l10n.fmt("stats-short-hours-min", &[("hours", h.into()), ("minutes", m.into())]),
     }
 }
 
@@ -402,7 +428,7 @@ fn pill(cx: &mut DrawCx, r: Rect, label: &str, pressed: bool) {
 }
 
 /// Four totals in a 2×2 box: values over their labels.
-pub(super) fn draw_kpis(cx: &mut DrawCx, r: Rect, cells: &[(String, &str); 4], z: &Sizes) {
+pub(super) fn draw_kpis(cx: &mut DrawCx, r: Rect, cells: &[(String, Cow<'static, str>); 4], z: &Sizes) {
     let t = cx.theme;
     let top = r.split_top(r.h / 2).0;
     let line = t.hairline;
@@ -427,26 +453,40 @@ pub(super) fn kpi_cells(r: Rect, z: &Sizes) -> [Rect; 4] {
 /// `Streak: 6 days` on the left, `Longest: 18 days` on the right.
 fn draw_streaks(cx: &mut DrawCx, r: Rect, current: u32, longest: u32) {
     let t = cx.theme;
+    let l10n = cx.l10n;
     let (label, value) = (t.small.gray(INK2), t.small.weight(Weight::SemiBold));
-    runs(cx, r, &[(crate::i18n::tr("Streak: "), label), (&days(current), value)]);
-    let longest = days(longest);
-    let w = cx.text.width("Longest: ", label).ceil() as i32 + cx.text.width(&longest, value).ceil() as i32;
-    runs(cx, Rect { x: r.right() - w, w, ..r }, &[("Longest: ", label), (&longest, value)]);
+    runs(cx, r, &[(&l10n.t("stats-streak-label"), label), (" ", label), (&days(current, l10n), value)]);
+    let longest_lbl = l10n.t("stats-longest-label");
+    let longest = days(longest, l10n);
+    let w = cx.text.width(&longest_lbl, label).ceil() as i32
+        + cx.text.width(" ", label).ceil() as i32
+        + cx.text.width(&longest, value).ceil() as i32;
+    runs(cx, Rect { x: r.right() - w, w, ..r }, &[(&longest_lbl, label), (" ", label), (&longest, value)]);
 }
 
 /// `30 Nov – 6 Dec 2026`, `29 Dec – 4 Jan 2026`, `November 2026`, `2026`,
 /// `2024 – 2026`.
-pub fn period_label(p: Period) -> String {
+pub fn period_label(p: Period, l10n: L10n) -> String {
     let (y1, m1, d1) = civil_from_days(p.first.0);
     let (y2, m2, d2) = civil_from_days(p.last.0);
-    let short = |m: u8| &MONTHS[usize::from(m - 1)][..3];
     match p.span {
         // One year, even across New Year: the week ends in it.
-        Span::Week => format!("{d1} {} – {d2} {} {y2}", short(m1), short(m2)),
-        Span::Month => format!("{} {y1}", MONTHS[usize::from(m1 - 1)]),
+        Span::Week => l10n.fmt(
+            "stats-period-week",
+            &[
+                ("d1", d1.into()),
+                ("m1", format::short_month(m1, l10n).into()),
+                ("d2", d2.into()),
+                ("m2", format::short_month(m2, l10n).into()),
+                ("year", y2.into()),
+            ],
+        ),
+        Span::Month => {
+            l10n.fmt("stats-period-month", &[("month", format::long_month(m1, l10n).into()), ("year", y1.into())])
+        }
         Span::Year => y1.to_string(),
         Span::AllTime if y1 == y2 => y1.to_string(),
-        Span::AllTime => format!("{y1} – {y2}"),
+        Span::AllTime => l10n.fmt("stats-period-range", &[("y1", y1.into()), ("y2", y2.into())]),
     }
 }
 
@@ -461,13 +501,14 @@ struct Chart {
 }
 
 impl Chart {
-    fn title(&self) -> &'static str {
-        match self.span {
-            Span::Week => "Daily reading",
-            Span::Month => "Weekly reading",
-            Span::Year => "Monthly reading",
-            Span::AllTime => "Yearly reading",
-        }
+    fn title(&self, l10n: L10n) -> Cow<'static, str> {
+        let key = match self.span {
+            Span::Week => "stats-chart-daily",
+            Span::Month => "stats-chart-weekly",
+            Span::Year => "stats-chart-monthly",
+            Span::AllTime => "stats-chart-yearly",
+        };
+        l10n.t(key)
     }
 
     /// The dashed goal line shows on a week's days, in minutes.
@@ -475,30 +516,33 @@ impl Chart {
         (self.span == Span::Week && self.goal > 0).then(|| u64::from(self.goal))
     }
 
-    fn label(&self, bar: &Bar) -> String {
+    fn label(&self, bar: &Bar, l10n: L10n) -> String {
         let (_, month, first) = civil_from_days(bar.first.0);
         let (_, _, last) = civil_from_days(bar.last.0);
         match self.span {
-            Span::Week => ["M", "T", "W", "T", "F", "S", "S"][(bar.first.0 - bar.first.monday().0) as usize].into(),
+            Span::Week => l10n.t(WEEKDAY_INITIAL_KEYS[(bar.first.0 - bar.first.monday().0) as usize]).into_owned(),
             Span::Month if first == last => first.to_string(),
             Span::Month => format!("{first}–{last}"),
-            Span::Year => MONTHS[usize::from(month - 1)][..1].into(),
+            Span::Year => format::month_initial(month, l10n),
             Span::AllTime => bar.first.year().to_string(),
         }
     }
 
     /// Minutes under an hour; hours and minutes for days and weeks, whole
     /// hours for months and years.
-    fn value(&self, secs: u64) -> String {
+    fn value(&self, secs: u64, l10n: L10n) -> String {
         match mins(secs) {
-            0 => "<1m".into(),
-            m if m >= 60 && matches!(self.span, Span::Year | Span::AllTime) => format!("{}h", (m + 30) / 60),
-            m => short_mins(m),
+            0 => l10n.t("stats-under-min-short").into_owned(),
+            m if m >= 60 && matches!(self.span, Span::Year | Span::AllTime) => {
+                l10n.fmt("stats-short-hours", &[("hours", ((m + 30) / 60).into())])
+            }
+            m => short_mins(m, l10n),
         }
     }
 
     fn draw(&self, cx: &mut DrawCx, r: Rect, z: &Sizes) {
         let t = cx.theme;
+        let l10n = cx.l10n;
         let inner = if self.landscape {
             cx.fill(Rect { w: t.hairline, ..r }, LINE);
             Rect::new(r.x + t.mm(4.0), r.y, r.w - t.mm(4.0), r.h)
@@ -507,11 +551,17 @@ impl Chart {
             Rect::new(r.x, r.y + t.mm(1.4), r.w, r.h - t.mm(1.4))
         };
         let header = Rect { h: line_h(t.section).max(line_h(t.caption)), ..inner };
-        cx.section_label(self.title(), header);
+        let title = self.title(l10n);
+        cx.section_label(&title, header);
         // The meta gives way, the goal first, where the chart is narrow.
-        let read = format!("{} read", days(self.days_read));
-        let goal = self.goal_mins().map(|goal| format!("{read} · {} goal", short_mins(goal)));
-        let room = header.w - t.mm(2.0) - cx.text.width(&self.title().to_uppercase(), t.section).ceil() as i32;
+        let read = l10n.fmt("stats-chart-days-read", &[("days", days(self.days_read, l10n).into())]);
+        let goal = self.goal_mins().map(|goal| {
+            l10n.fmt(
+                "stats-chart-goal-suffix",
+                &[("read", read.as_str().into()), ("goal", short_mins(goal, l10n).into())],
+            )
+        });
+        let room = header.w - t.mm(2.0) - cx.text.width(&title.to_uppercase(), t.section).ceil() as i32;
         let meta = goal.into_iter().chain([read]).find(|m| cx.text.width(m, t.caption) <= room as f32);
         if let Some(meta) = meta {
             cx.line(&meta, t.caption.gray(INK2), header, HAlign::Right);
@@ -548,14 +598,14 @@ impl Chart {
                 cx.canvas.fill_rounded_rect(rect, radius as f32, gray);
                 cx.fill(Rect { y: rect.bottom() - radius, h: radius, ..rect }, gray);
                 let style = if current { z.bar_value.gray(INK).weight(Weight::SemiBold) } else { z.bar_value };
-                let text = self.value(bar.secs);
+                let text = self.value(bar.secs, l10n);
                 let text_w = cx.text.width(&text, style).ceil() as i32;
                 let value = Rect::new(col.center().x - text_w / 2, rect.y - t.mm(0.6) - value_h, text_w, value_h);
                 values.push((current, bar.secs, text, style, value));
             }
             let style = if current { z.bar_label.gray(INK).weight(Weight::SemiBold) } else { z.bar_label };
             let label = Rect::new(col.x, baseline + t.mm(1.1), col.w, label_h);
-            cx.line(&self.label(bar), style, label, HAlign::Center);
+            cx.line(&self.label(bar, l10n), style, label, HAlign::Center);
         }
         cx.fill(Rect::new(inner.x, baseline, inner.w, t.hairline), INK);
         if let Some(goal) = goal_secs {
@@ -586,17 +636,17 @@ impl Chart {
 }
 
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::Parts;
     let mut text = crate::gfx::TextRenderer::new();
-    let s = super::tests::sample(t, screen);
+    let s = super::tests::sample(t, screen, l10n);
     let o = &s.overview;
     let panel = Rect::new(screen.x + t.margin, t.top_bar, screen.w - 2 * t.margin, screen.h - t.top_bar);
     let z = Sizes::new(t, o.compact);
     // The widest label a week can have.
     let week =
         Period { span: Span::Week, first: Day::parse("2025-12-29").unwrap(), last: Day::parse("2026-01-04").unwrap() };
-    let label_w = text.width(&period_label(week), t.button).ceil() as i32;
+    let label_w = text.width(&period_label(week, l10n), t.button).ceil() as i32;
     let closed = Parts::new(
         "Reading stats overview",
         panel,
@@ -616,20 +666,30 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
     // the Goal button.
     let mut parts = vec![closed, picker];
     let cells = kpi_cells(o.l.kpis, &z);
-    for (cell, label) in cells.iter().zip(["Time read", "Avg / reading day", "Pages read", "Books finished"]) {
+    for (cell, label) in cells.iter().zip([
+        l10n.t("stats-kpi-time-read"),
+        l10n.t("stats-kpi-avg-day"),
+        l10n.t("stats-kpi-pages-read"),
+        l10n.t("stats-kpi-books-finished"),
+    ]) {
         let needed = text.width(&label.to_uppercase(), t.section).ceil() as i32;
         parts.push(Parts::new("Reading stats total label", panel, []).title(*cell, needed));
-        let value = text.width("999 h 59 min", z.kpi_value).ceil() as i32;
+        let value = text.width(&duration(999 * 3600 + 59 * 60, l10n), z.kpi_value).ceil() as i32;
         parts.push(Parts::new("Reading stats total", panel, []).title(*cell, value));
     }
     let semibold = t.small.weight(Weight::SemiBold);
     // The long units and what's left may give way; the rest fits any goal.
-    let today = text.width("Today: 7h 44m / 7h 45m", semibold);
+    let today_text = l10n.fmt(
+        "stats-goal-today-progress",
+        &[("done", short_mins(7 * 60 + 44, l10n).into()), ("goal", short_mins(7 * 60 + 45, l10n).into())],
+    );
+    let today = text.width(&today_text, semibold);
     let line = Rect { w: o.l.pill.x - o.l.goal.x - t.mm(2.0), ..o.l.goal };
     parts.push(Parts::new("Reading stats today", panel, []).title(line, today.ceil() as i32));
-    let goal = text.width("Goal: 7h 45m", semibold).ceil() as i32;
+    let goal_text = l10n.fmt("stats-goal-pill", &[("goal", short_mins(7 * 60 + 45, l10n).into())]);
+    let goal = text.width(&goal_text, semibold).max(text.width(&l10n.t("stats-set-goal"), semibold)).ceil() as i32;
     let (_, value, _) = o.goals.parts();
-    let longest = text.width(&goal_label(7 * 60 + 45), t.button).ceil() as i32;
+    let longest = text.width(&goal_label(7 * 60 + 45, l10n), t.button).ceil() as i32;
     parts.push(Parts::new("Reading stats goal picker value", panel, []).title(value, longest));
     parts.push(Parts::new("Reading stats goal button", panel, []).title(o.l.pill.inset_xy(t.mm(1.5), 0), goal));
     parts

@@ -437,6 +437,7 @@ fn run() -> Result<i32> {
     }
     let app_us = t_app.elapsed().as_micros();
     let t_setup = Instant::now();
+    app.set_l10n(store.l10n());
     app.set_orientation(orientation);
     app.set_auto_rotate(auto_rotate);
     app.set_dark(settings.dark_mode);
@@ -446,7 +447,13 @@ fn run() -> Result<i32> {
     // After a rollback, the restored version says why with its first frame.
     if let Some(rollback) = store.updates().rollback() {
         log::info!("showing the rollback note: {:?}", rollback.reason);
-        app.show_rollback(screens::update::RollbackSheet::new(&theme, bounds, store.updates(), &rollback));
+        app.show_rollback(screens::update::RollbackSheet::new(
+            &theme,
+            bounds,
+            store.updates(),
+            &rollback,
+            store.l10n(),
+        ));
     }
     let home = matches!(opts.screen.as_deref(), None | Some("home"));
     let setup = home && screens::setup::due(&store.settings());
@@ -461,6 +468,7 @@ fn run() -> Result<i32> {
                 bounds,
                 store.updates(),
                 &news,
+                store.l10n(),
             ))));
         }
     }
@@ -468,13 +476,13 @@ fn run() -> Result<i32> {
     // First-time setup over Home; it shows the untested-model line itself.
     if setup {
         log::info!("showing first-time setup");
-        let note = screens::setup::untested_note(&store, &model);
+        let untested = screens::setup::take_untested(&store, &model);
         app.push_screen(Box::new(screens::setup::SetupScreen::new(
             &theme,
             bounds,
             store.clone(),
             platform.waker(),
-            note,
+            untested,
         )));
     } else if screens::untested::due(&store.settings(), &model) {
         log::info!("showing the untested-model notice: {}", model.name);
@@ -483,6 +491,7 @@ fn run() -> Result<i32> {
             bounds,
             store.clone(),
             &model,
+            store.l10n(),
         ))));
     }
     if let Some(light) = platform.initial_frontlight() {

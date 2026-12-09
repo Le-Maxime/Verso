@@ -1,5 +1,7 @@
 //! An on/off switch: a 9 × 5 mm pill. Tap flips it.
 
+use std::borrow::Cow;
+
 use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::ui::gesture::Gesture;
@@ -72,17 +74,17 @@ pub fn draw_pill(cx: &mut DrawCx, rect: Rect, on: bool, enabled: bool) {
 
 /// A labelled toggle cell where tapping anywhere in `cell` flips the toggle.
 pub struct ToggleCell {
-    pub label: &'static str,
+    pub label: Cow<'static, str>,
     pub cell: Rect,
     pub toggle: Toggle,
     pub press: Press,
 }
 
 impl ToggleCell {
-    pub fn new(label: &'static str, on: bool, cell: Rect, t: &Theme) -> Self {
+    pub fn new(label: impl Into<Cow<'static, str>>, on: bool, cell: Rect, t: &Theme) -> Self {
         let mut toggle = Toggle::new(on);
         toggle.place(cell.right(), cell.center().y, t);
-        Self { label, cell, toggle, press: Press::default() }
+        Self { label: label.into(), cell, toggle, press: Press::default() }
     }
 
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<bool> {
@@ -97,8 +99,8 @@ impl ToggleCell {
         let t = cx.theme;
         let label_w = (self.toggle.rect().x - self.cell.x - t.mm(1.2)).max(0);
         let label_rect = Rect::new(self.cell.x, self.cell.y, label_w, self.cell.h);
-        let style = if cx.text.width(self.label, t.body) <= label_w as f32 { t.body } else { t.small };
-        cx.line(self.label, style, label_rect, HAlign::Left);
+        let style = if cx.text.width(&self.label, t.body) <= label_w as f32 { t.body } else { t.small };
+        cx.line(&self.label, style, label_rect, HAlign::Left);
         self.toggle.draw(cx);
     }
 }

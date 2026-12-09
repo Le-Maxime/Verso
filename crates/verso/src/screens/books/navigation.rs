@@ -62,6 +62,7 @@ impl Books {
         let mut started_scan = false;
         self.settings_seen = saves;
         self.prelayout_due = true;
+        self.l10n = self.store.l10n();
         let settings = self.store.settings();
         let mode = settings.folder_preview;
         if mode != self.folder_preview {
@@ -323,20 +324,20 @@ impl Books {
             } else {
                 self.navigation.folder.clone().map(Scope::Collection)
             };
-            let label = match self.navigation.browse {
-                _ if here.is_none() => crate::i18n::tr("This folder"),
-                Browse::Folders => crate::i18n::tr("This folder"),
-                _ if self.in_series() => crate::i18n::tr("This series"),
-                Browse::Authors => crate::i18n::tr("This author"),
-                Browse::Genres => crate::i18n::tr("This genre"),
-                _ => crate::i18n::tr("This group"),
+            let key = match self.navigation.browse {
+                _ if here.is_none() => "library-scope-folder",
+                Browse::Folders => "library-scope-folder",
+                _ if self.in_series() => "library-scope-series",
+                Browse::Authors => "library-scope-author",
+                Browse::Genres => "library-scope-genre",
+                _ => "library-scope-group",
             };
-            let mut current = Button::new(label, ButtonKind::Secondary);
+            let mut current = Button::new(cx.l10n.t(key), ButtonKind::Secondary);
             current.enabled = here.is_some();
             let mut keyboard = Keyboard::new(&self.store.settings().keyboard_layouts);
             keyboard.visible = true;
             keyboard.place(self.screen, cx.theme);
-            let mut field = TextField::new(crate::i18n::tr("Title, author, series or genre"));
+            let mut field = TextField::new(cx.l10n.t("library-search-placeholder"));
             field.focused = true;
             self.search = Some(SearchSession {
                 field,
@@ -346,7 +347,7 @@ impl Books {
                 here,
                 page: 0,
                 cache,
-                all: Button::new(crate::i18n::tr("All books"), ButtonKind::Primary),
+                all: Button::new(cx.l10n.t("browse-all-books"), ButtonKind::Primary),
                 current,
                 keyboard,
             });

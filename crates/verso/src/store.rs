@@ -466,7 +466,6 @@ impl Store {
             return Ok(cached.clone());
         }
         let s = normalize_settings(read_settings(&self.root.join("settings.json"))?);
-        crate::i18n::set(s.language);
         *slot = Some(s.clone());
         Ok(s)
     }
@@ -498,11 +497,13 @@ impl Store {
     }
     fn write_settings_locked(&self, s: &Settings) -> Result<(u64, u64)> {
         atomic(&self.root.join("settings.json"), s)?;
-        let normalized = normalize_settings(s.clone());
-        crate::i18n::set(normalized.language);
-        *self.settings_cache.lock_unpoisoned() = Some(normalized);
+        *self.settings_cache.lock_unpoisoned() = Some(normalize_settings(s.clone()));
         let before = self.settings_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         Ok((before, before + 1))
+    }
+    /// Active UI localization bundle resolved from `Settings::language`.
+    pub fn l10n(&self) -> crate::i18n::L10n {
+        crate::i18n::locale(&self.settings().language)
     }
     /// Changes whenever settings were saved; compare to notice edits.
     pub fn settings_saves(&self) -> u64 {
@@ -1058,6 +1059,7 @@ fn normalized(mut index: LibraryIndex) -> LibraryIndex {
 fn log_cached_index(index: &LibraryIndex, started: std::time::Instant) {
     log::info!("startup stage: cached index books={} elapsed_us={}", index.books.len(), started.elapsed().as_micros());
 }
+#[cfg(any(test, feature = "desktop"))]
 pub fn book_id(path: &Path) -> Result<String> {
     book_id_with_size(path, std::fs::metadata(path)?.len())
 }

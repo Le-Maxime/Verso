@@ -153,7 +153,7 @@ impl App {
     pub(super) fn arm_screenshot(&mut self) {
         let now = Instant::now();
         let due = now + SCREENSHOT_DELAY;
-        let text = format!("Screenshot in {} seconds — tap to cancel", SCREENSHOT_DELAY.as_secs());
+        let text = self.l10n.count("screenshot-countdown", SCREENSHOT_DELAY.as_secs() as usize);
         // The pill stays until the capture; `Toast::new`'s own life would
         // end it first.
         self.toast = Some(Toast { until: due, ..Toast::new(text, None, now) });
@@ -186,7 +186,7 @@ impl App {
             return;
         }
         if self.screenshot.is_some() {
-            self.toast = Some(Toast::new("Still saving the last screenshot", None, Instant::now()));
+            self.toast = Some(Toast::new(self.l10n.t("screenshot-still-saving"), None, Instant::now()));
         } else {
             self.screenshot_pending = true;
         }
@@ -217,7 +217,7 @@ impl App {
             Ok(_) => self.screenshot = Some(Saving(rx)),
             Err(e) => {
                 log::error!("starting the screenshot thread: {e}");
-                self.toast = Some(Toast::new("Couldn’t save the screenshot", None, Instant::now()));
+                self.toast = Some(Toast::new(self.l10n.t("screenshot-save-failed"), None, Instant::now()));
                 // The frame already cleared `needs_redraw` and drew the toast
                 // layer; set it again so this toast is drawn.
                 self.needs_redraw = true;
@@ -230,12 +230,12 @@ impl App {
         let Some(result) = self.screenshot.as_ref().and_then(Saving::finished) else { return };
         self.screenshot = None;
         let message = match result {
-            Ok(name) => format!("Screenshot saved: {name}"),
-            Err(Failure::NoSpace) => "Not enough space for a screenshot".to_owned(),
-            Err(Failure::Frozen) => "Can’t save while Verso restarts".to_owned(),
+            Ok(name) => self.l10n.fmt("screenshot-saved", &[("name", name.into())]),
+            Err(Failure::NoSpace) => self.l10n.t("screenshot-no-space").into_owned(),
+            Err(Failure::Frozen) => self.l10n.t("screenshot-frozen").into_owned(),
             Err(Failure::Other(e)) => {
                 log::error!("saving a screenshot: {e:#}");
-                "Couldn’t save the screenshot".to_owned()
+                self.l10n.t("screenshot-save-failed").into_owned()
             }
         };
         self.toast = Some(Toast::new(message, None, Instant::now()));

@@ -155,11 +155,11 @@ fn a_gone_choice_falls_back_and_a_late_first_result_cannot_replace_a_new_one_or_
     cx(&t, screen, |cx| lookup.receive(cx));
     assert_eq!(lookup.selected.as_deref(), Some("01.ifo"));
     assert!(lookup.pending);
-    let blocks = content(&lookup.state, false, false, &["Broken dictionary".into()], false, &t);
+    let blocks = content(&lookup.state, false, false, &["Broken dictionary".into()], false, &t, L10n::default());
     assert!(blocks.iter().all(
         |b| !matches!(b, StyledBlock::Paragraph(p) if p.text.contains("Broken") || p.text.contains("incomplete"))
     ));
-    let blocks = content(&State::NoResult, false, false, &["Broken dictionary".into()], false, &t);
+    let blocks = content(&State::NoResult, false, false, &["Broken dictionary".into()], false, &t, L10n::default());
     assert!(blocks.iter().any(|b| matches!(b, StyledBlock::Paragraph(p) if p.text.contains("Search incomplete"))));
     worker.flush().unwrap();
     drop(lookup);

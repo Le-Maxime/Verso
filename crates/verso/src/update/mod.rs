@@ -31,7 +31,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use verso_update::check::{self, Module, ModuleRefusal, ModuleState, Offer, Outcome, Refusal, State};
-use verso_update::launcher::{self, Reason, Rollback};
+#[cfg(test)]
+use verso_update::launcher::Reason;
+use verso_update::launcher::{self, Rollback};
 use verso_update::stage::{AWAKE_MARKER, Staged};
 use verso_update::{INSTALLED_PATH, Installed, MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, Manifest, Version};
 
@@ -42,7 +44,9 @@ use download::{DownloadError, Pacer, Step};
 use whats_new::{Due, WhatsNew};
 
 use checking::fetch_release;
-pub use launch::{can_install, mark_started, mark_started_soon, rollback_details, rollback_reason};
+#[cfg(test)]
+pub use launch::rollback_reason;
+pub use launch::{can_install, mark_started, mark_started_soon, rollback_details};
 pub use status::file_size;
 #[cfg(test)]
 use status::offered;

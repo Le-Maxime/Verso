@@ -33,6 +33,8 @@ use crate::document::{
 };
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
+#[cfg(test)]
+use crate::i18n::L10n;
 use crate::page_layout::PageLayout;
 use crate::platform::{KeyAction, RefreshMode, TurnDirection};
 use crate::reader::hidden::Hidden;
@@ -427,6 +429,7 @@ impl Reader {
         let mut refresh = Refresh::new(settings.page_flash);
         refresh.set_dark(settings.dark_page_flash, settings.dark_chapter_flash);
         let now = Instant::now();
+        let l10n = store.l10n();
         Self {
             settings_seen: store.settings_saves(),
             screen,
@@ -485,7 +488,7 @@ impl Reader {
             next_jump: 0,
             jump_destination: None,
             pending_position: None,
-            annotations: annotations::State::default(),
+            annotations: annotations::State::new(l10n),
             extension: None,
             bars: BarState { opened: generation, live_due: true, ..BarState::default() },
             back: None,
@@ -697,9 +700,9 @@ fn file_title(path: &std::path::Path) -> String {
 
 /// The reader's own sheets, for `screens/fit_tests.rs`.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
-    let mut samples = end::fit_samples(t, screen);
-    samples.extend(offer::fit_samples(t, screen));
+pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
+    let mut samples = end::fit_samples(t, screen, l10n);
+    samples.extend(offer::fit_samples(t, screen, l10n));
     samples
 }
 

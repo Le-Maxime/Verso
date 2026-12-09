@@ -86,6 +86,7 @@ fn cx<R>(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx) -> R) -> R {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     })
 }
 fn wait(lookup: &mut Lookup, t: &Theme, screen: Rect) {
@@ -242,7 +243,7 @@ fn online_text(lookup: &Lookup, t: &Theme) -> String {
     if let Some(hits) = lookup.tabs.wikipedia().listing().filter(|_| lookup.on_wikipedia()) {
         return hits.iter().map(|h| h.title.as_str()).collect::<Vec<_>>().join("\n");
     }
-    let blocks = lookup.tabs.content(t);
+    let blocks = lookup.tabs.content(t, L10n::default());
     let texts =
         blocks.iter().filter_map(|b| if let StyledBlock::Paragraph(p) = b { Some(p.text.as_str()) } else { None });
     texts.collect::<Vec<_>>().join("\n")

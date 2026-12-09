@@ -141,8 +141,18 @@ fn page_buttons_turn_pages_in_plain_reading_and_page_open_lists() {
         })
         .collect();
     let numbering = r.page_numbering();
-    r.overlay =
-        Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &toc, numbering, 0, r.pages, false, None, None)));
+    r.overlay = Overlay::Contents(Box::new(Contents::new(
+        &theme,
+        r.screen,
+        &toc,
+        numbering,
+        0,
+        r.pages,
+        false,
+        None,
+        None,
+        L10n::default(),
+    )));
     let contents_page = |r: &Reader| match &r.overlay {
         Overlay::Contents(contents) => contents.visual_state().2.0,
         _ => panic!("Contents closed"),
@@ -234,6 +244,7 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         },
     );
     r.on_gesture(
@@ -248,9 +259,10 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         },
     );
-    assert_eq!(toast.map(|t| t.text).as_deref(), Some(annotations::NOT_READY));
+    assert_eq!(toast.map(|t| t.text).as_deref(), Some(annotations::not_ready(L10n::default()).as_ref()));
     r.annotations.pending = false;
     r.overlay = Overlay::None;
     // A bookmark with a note is removed only after asking.
@@ -324,7 +336,7 @@ fn menu_opens_quick_settings_and_the_drawer_only_in_plain_reading() {
     r.text(&theme);
     assert!(!r.allows_top_drawer(), "a sheet is open");
     r.overlay = Overlay::None;
-    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen));
+    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen, L10n::default()));
     assert!(!r.allows_top_drawer(), "extending a highlight");
     r.extension = None;
     r.selection.extending = true;
@@ -446,6 +458,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     });
     assert!(needs_redraw);
     assert_eq!(r.settings.typography.size_pt, 18.0);
@@ -509,6 +522,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         },
     );
     assert!(opened_redraw);
@@ -550,6 +564,7 @@ fn menu_ignores_noop_outside_down_but_redraws_on_press_drag_and_close() {
             needs_redraw: &mut needs_redraw,
             swipe: &mut None,
             dark: false,
+            l10n: L10n::default(),
         };
         r.on_gesture(g, &mut cx);
         needs_redraw

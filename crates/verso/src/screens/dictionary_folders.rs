@@ -9,6 +9,7 @@ use crate::dictionary::worker::Worker;
 use crate::dictionary::{Dictionary, Source, SourceStatus};
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
+use crate::i18n::L10n;
 use crate::library::collections::normalize;
 use crate::platform::Waker;
 use crate::screens::books::Details;
@@ -31,11 +32,11 @@ const FIXED: usize = 2;
 /// A short name for a configured folder: **KOReader** for its standard
 /// folder (`preset`), otherwise the folder's own name (rows show the path
 /// below it).
-fn folder_label(folder: &Path, preset: Option<&Path>) -> String {
+fn folder_label(folder: &Path, preset: Option<&Path>, l10n: L10n) -> String {
     if preset == Some(folder) {
         "KOReader".into()
     } else {
-        folder.file_name().map_or_else(|| display_folder(folder), |n| n.to_string_lossy().into_owned())
+        folder.file_name().map_or_else(|| display_folder(folder, l10n), |n| n.to_string_lossy().into_owned())
     }
 }
 
@@ -54,44 +55,43 @@ struct DictionaryTarget {
 }
 impl DictionaryTarget {
     /// Why `folder` can't be added, if it can't.
-    fn refusal(&self, folder: &Path) -> Option<String> {
+    fn refusal(&self, folder: &Path, l10n: L10n) -> Option<String> {
         if same_folder(folder, &self.store.dictionary_dir()) {
-            return Some("This is Verso’s dictionary folder, which is always included.".into());
+            return Some(l10n.t("dict-folder-verso-always").into_owned());
         }
         if let Some(i) = find_dictionary_folder(&self.folders, folder) {
-            return Some(format!(
-                "Already in your dictionary folders as “{}”.",
-                folder_label(&self.folders[i], self.preset.as_deref())
-            ));
+            let name = folder_label(&self.folders[i], self.preset.as_deref(), l10n);
+            return Some(l10n.fmt("dict-folder-already", &[("name", name.into())]));
         }
         (self.folders.len() >= MAX_DICTIONARY_FOLDERS)
-            .then(|| format!("Verso can search at most {MAX_DICTIONARY_FOLDERS} folders. Remove one first."))
+            .then(|| l10n.fmt("dict-folder-max", &[("max", MAX_DICTIONARY_FOLDERS.into())]))
     }
 }
 impl FolderTarget for DictionaryTarget {
-    fn check(&self, folder: &Path) -> (bool, String) {
-        match self.refusal(folder) {
+    fn check(&self, folder: &Path, l10n: L10n) -> (bool, String) {
+        match self.refusal(folder, l10n) {
             Some(why) => (false, why),
-            None => (true, "Verso will search this folder and its subfolders for StarDict dictionaries.".into()),
+            None => (true, l10n.t("dict-folder-search-note").into_owned()),
         }
     }
-    fn add(&mut self, folder: &Path) -> Result<String, String> {
+    fn add(&mut self, folder: &Path, l10n: L10n) -> Result<String, String> {
         // Build on what is on disk, not on what the picker opened with.
         self.folders = self.store.dictionary_folders().folders;
-        if let Some(why) = self.refusal(folder) {
+        if let Some(why) = self.refusal(folder, l10n) {
             return Err(why);
         }
         let Ok(folders) = with_dictionary_folder(&self.folders, folder) else {
-            return Err("Already in your dictionary folders.".into());
+            return Err(l10n.t("dict-folder-already-simple").into_owned());
         };
         match self.store.save_dictionary_folders(&folders) {
             Ok(()) => {
                 self.folders = folders;
-                Ok(format!("Added {}", folder_label(folder, self.preset.as_deref())))
+                let name = folder_label(folder, self.preset.as_deref(), l10n);
+                Ok(l10n.fmt("folder-added", &[("name", name.into())]))
             }
             Err(e) => {
                 log::error!("saving dictionary folders: {e:#}");
-                Err("Couldn’t save dictionary folders".into())
+                Err(l10n.t("dict-folder-save-error").into_owned())
             }
         }
     }
@@ -103,6 +103,7 @@ pub struct DictionaryFolders {
     screen: Rect,
     content: Rect,
     worker: Worker,
+    l10n: L10n,
     request: u64,
     pending: bool,
     /// External folders as saved on disk.
@@ -130,8 +131,8 @@ pub struct DictionaryFolders {
 }
 
 impl DictionaryFolders {
-    pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
-        let mut top = TopBar::new(crate::i18n::tr("Dictionary folders"), true);
+    pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker, l10n: L10n) -> Self {
+        let mut top = TopBar::new(l10n.t("dict-folders-title"), true);
         top.place(screen, t);
         let content = screen.split_top(t.top_bar).1.inset(t.margin);
         let worker = Worker::new(store.clone(), waker);
@@ -141,6 +142,7 @@ impl DictionaryFolders {
             screen,
             content,
             worker,
+            l10n,
             request: 0,
             pending: false,
             folders: Vec::new(),
@@ -156,9 +158,9 @@ impl DictionaryFolders {
             list: Rect::default(),
             pager: Pager::new(1),
             note: Rect::default(),
-            add: Button::new(crate::i18n::tr("Add folder"), ButtonKind::Primary).with_icon(Icon::Folder),
-            add_preset: Button::new(crate::i18n::tr("Add KOReader folder"), ButtonKind::Secondary),
-            rescan: Button::new(crate::i18n::tr("Rescan"), ButtonKind::Secondary),
+            add: Button::new(l10n.t("folder-picker-title"), ButtonKind::Primary).with_icon(Icon::Folder),
+            add_preset: Button::new(l10n.t("dict-folders-add-koreader"), ButtonKind::Secondary),
+            rescan: Button::new(l10n.t("dict-folders-rescan"), ButtonKind::Secondary),
             details: None,
         };
         this.reload(t);
@@ -255,9 +257,9 @@ impl DictionaryFolders {
 
     fn label(&self, row: usize) -> String {
         match self.folder(row) {
-            Some(i) => folder_label(&self.folders[i], self.preset.as_deref()),
+            Some(i) => folder_label(&self.folders[i], self.preset.as_deref(), self.l10n),
             None if row == VERSO => "Verso".into(),
-            None => "Downloads".into(),
+            None => self.l10n.t("dict-folders-downloads").into_owned(),
         }
     }
 
@@ -299,54 +301,65 @@ impl DictionaryFolders {
     /// One line under the label: the state, then the path of added folders.
     fn status(&self, row: usize) -> String {
         match self.folder(row) {
-            Some(i) => format!("{} · {}", self.state(row), display_folder(&self.folders[i])),
+            Some(i) => format!("{} · {}", self.state(row), display_folder(&self.folders[i], self.l10n)),
             None => self.state(row),
         }
     }
 
     /// Availability and the number of dictionaries.
     fn state(&self, row: usize) -> String {
+        let l10n = self.l10n;
         let status = match self.source(row) {
-            None => "Checking…".into(),
+            None => l10n.t("drawer-checking").into_owned(),
             Some((_, source)) => {
                 let count = match self.found(row).len() {
-                    0 => "No dictionaries".into(),
-                    1 => "1 dictionary".into(),
-                    n => format!("{n} dictionaries"),
+                    0 => l10n.t("dict-folders-zero").into_owned(),
+                    n => l10n.count("dict-folders-count", n),
                 };
                 match &source.status {
                     SourceStatus::Available => count,
-                    SourceStatus::Absent if source.native || source.downloads => "No dictionaries".into(),
-                    SourceStatus::Absent if self.preset.as_deref() == Some(source.root.as_path()) => {
-                        "Not installed".into()
+                    SourceStatus::Absent if source.native || source.downloads => {
+                        l10n.t("dict-folders-zero").into_owned()
                     }
-                    SourceStatus::Absent => "Not found".into(),
-                    SourceStatus::Unreadable(_) => format!("Couldn’t read everything · {count}"),
-                    SourceStatus::LimitReached => format!("Too many files · {count}"),
+                    SourceStatus::Absent if self.preset.as_deref() == Some(source.root.as_path()) => {
+                        l10n.t("dict-folders-not-installed").into_owned()
+                    }
+                    SourceStatus::Absent => l10n.t("dict-folders-not-found").into_owned(),
+                    SourceStatus::Unreadable(_) => l10n.fmt("dict-folders-unreadable", &[("count", count.into())]),
+                    SourceStatus::LimitReached => l10n.fmt("dict-folders-limit", &[("count", count.into())]),
                 }
             }
         };
-        if self.folder(row).is_none() { format!("Always included · {status}") } else { status }
+        if self.folder(row).is_none() {
+            l10n.fmt("dict-folders-always-included", &[("status", status.into())])
+        } else {
+            status
+        }
     }
 
     /// The full path, status and dictionaries, for the details sheet.
     fn details_text(&self, row: usize) -> String {
+        let l10n = self.l10n;
         let mut text = format!("{}\n\n{}", self.path(row).display(), self.state(row));
         match self.source(row).map(|(_, s)| &s.status) {
             Some(SourceStatus::Unreadable(e)) => text += &format!("\n\n{e}"),
             Some(SourceStatus::LimitReached) => {
-                text += "\n\nVerso stopped scanning here, so some dictionaries may be missing."
+                text += "\n\n";
+                text += &l10n.t("dict-folders-limit-detail");
             }
             _ => {}
         }
         if row == VERSO {
-            text += "\n\nVerso always searches its own folder. Copy StarDict dictionaries here, in any subfolder.";
+            text += "\n\n";
+            text += &l10n.t("dict-folders-verso-detail");
         } else if row == DOWNLOADS {
-            text += "\n\nDictionaries from Get dictionaries are installed here. Remove them there.";
+            text += "\n\n";
+            text += &l10n.t("dict-folders-downloads-detail");
         }
         let found = self.found(row);
         if !found.is_empty() {
-            text += "\n\nDictionaries:";
+            text += "\n\n";
+            text += &l10n.t("dict-folders-list-heading");
             for d in found {
                 text += &format!(
                     "\n• {} ({})",
@@ -360,10 +373,8 @@ impl DictionaryFolders {
 
     fn note_text(&self) -> String {
         match &self.config_error {
-            Some(e) => format!(
-                "Dictionary folder settings couldn’t be read, so only Verso’s folder is searched. Adding a folder replaces them. {e}"
-            ),
-            None => "Verso searches these folders and their subfolders. Removing a folder doesn’t delete anything. Tap a folder for details.".into(),
+            Some(e) => self.l10n.fmt("dict-folders-config-error", &[("error", e.as_str().into())]),
+            None => self.l10n.t("dict-folders-note").into_owned(),
         }
     }
 
@@ -373,7 +384,7 @@ impl DictionaryFolders {
             Ok(()) => cx.toast(done, None),
             Err(e) => {
                 log::error!("saving dictionary folders: {e:#}");
-                cx.toast(crate::i18n::tr("Couldn’t save dictionary folders"), None);
+                cx.toast(cx.l10n.t("dict-folder-save-error"), None);
             }
         }
         self.changed(cx.theme);
@@ -393,18 +404,19 @@ impl DictionaryFolders {
     fn remove(&mut self, index: usize, cx: &mut EventCx) {
         let folder = self.folders[index].clone();
         let folders = without_dictionary_folder(&self.folders, &folder);
-        self.save(folders, format!("Removed {}", folder_label(&folder, self.preset.as_deref())), cx);
+        let name = folder_label(&folder, self.preset.as_deref(), cx.l10n);
+        self.save(folders, cx.l10n.fmt("dict-folder-removed", &[("name", name.into())]), cx);
     }
 
     fn restore_preset(&mut self, cx: &mut EventCx) {
         let Some(preset) = self.preset.clone() else { return };
         if let Ok(folders) = with_dictionary_folder(&self.folders, &preset) {
-            self.save(folders, "Added KOReader".into(), cx);
+            self.save(folders, cx.l10n.fmt("folder-added", &[("name", "KOReader".into())]), cx);
         }
     }
 
     fn picker(&self, t: &Theme) -> FolderPicker {
-        FolderPicker::with_target(t, self.screen, self.target())
+        FolderPicker::with_target(t, self.screen, self.target(), self.l10n)
     }
 
     fn target(&self) -> Box<dyn FolderTarget> {
@@ -578,7 +590,13 @@ mod tests {
             Self { root, store, theme: Theme::for_dpi(300), screen: Rect::new(0, 0, 1272, 1696) }
         }
         fn screen(&self) -> DictionaryFolders {
-            let mut s = DictionaryFolders::new(&self.theme, self.screen, self.store.clone(), Waker::new(|| {}));
+            let mut s = DictionaryFolders::new(
+                &self.theme,
+                self.screen,
+                self.store.clone(),
+                Waker::new(|| {}),
+                L10n::default(),
+            );
             s.preset = Some(PathBuf::from(KOREADER));
             s.layout(&self.theme);
             s
@@ -604,6 +622,7 @@ mod tests {
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         };
         let result = f(&mut cx);
         (result, toast.map(|t| t.text))
@@ -635,11 +654,12 @@ mod tests {
 
         // Add through the picker's target, then the screen notices on return.
         let mut target = s.target();
-        assert!(target.check(&parent).0);
-        assert!(target.add(&parent).is_ok());
+        let l10n = L10n::default();
+        assert!(target.check(&parent, l10n).0);
+        assert!(target.add(&parent, l10n).is_ok());
         assert_eq!(f.on_disk(), vec![parent.clone()]);
         let mut target = s.target();
-        assert!(target.add(&child).is_ok());
+        assert!(target.add(&child, l10n).is_ok());
         with_cx(&f.theme, |cx| s.on_background(cx));
         assert_eq!(s.folders, vec![parent.clone(), child.clone()]);
         // A fast catalog reply can clear `pending` within that same
@@ -669,18 +689,19 @@ mod tests {
         std::os::unix::fs::symlink(&real, f.root.join("alias")).unwrap();
         f.store.save_dictionary_folders(std::slice::from_ref(&real)).unwrap();
         let s = f.screen();
+        let l10n = L10n::default();
         let mut target = s.target();
         for same in [real.clone(), f.root.join("real/./"), f.root.join("alias")] {
-            let (ok, note) = target.check(&same);
+            let (ok, note) = target.check(&same, l10n);
             assert!(!ok && note.contains("Already in your dictionary folders"), "{note}");
-            assert!(target.add(&same).is_err());
+            assert!(target.add(&same, l10n).is_err());
         }
-        let (ok, note) = target.check(&f.store.dictionary_dir());
+        let (ok, note) = target.check(&f.store.dictionary_dir(), l10n);
         assert!(!ok && note.contains("always included"), "{note}");
         assert_eq!(f.on_disk(), vec![real.clone()]);
 
         // Cancel: the picker closes without saving.
-        let mut picker = FolderPicker::at(&f.theme, f.screen, s.target(), f.root.clone(), f.root.clone());
+        let mut picker = FolderPicker::at(&f.theme, f.screen, s.target(), f.root.clone(), f.root.clone(), l10n);
         let t = &f.theme;
         let back = crate::geom::Point::new(t.margin + t.target / 2 - t.mm(2.0), t.top_bar / 2);
         let (action, _) = with_cx(&f.theme, |cx| {
@@ -759,7 +780,7 @@ mod tests {
         let other = f.root.join("other");
         std::fs::create_dir_all(&other).unwrap();
         let mut target = s.target();
-        assert_eq!(target.add(&other), Err("Couldn’t save dictionary folders".into()));
+        assert_eq!(target.add(&other, L10n::default()), Err("Couldn’t save dictionary folders".into()));
         assert_eq!(f.on_disk(), vec![kept]);
     }
 

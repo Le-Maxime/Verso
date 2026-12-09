@@ -66,6 +66,8 @@ struct LaidKey {
     font: u32,
     /// The theme, which `Theme::for_dpi` makes from the dpi alone.
     dpi: u32,
+    /// Active UI locale code.
+    locale: &'static str,
 }
 
 enum Widget {
@@ -77,7 +79,7 @@ enum Widget {
 
 impl<P: Page> SettingsPage<P> {
     pub(super) fn new(t: &Theme, screen: Rect, store: Store, page: P) -> Self {
-        let mut top = TopBar::new(page.id().title(), true);
+        let mut top = TopBar::new(page.id().title(store.l10n()), true);
         top.show_battery = true;
         top.place(screen, t);
         Self {
@@ -159,7 +161,7 @@ fn mark_bar(t: &Theme, row: Rect) -> Rect {
 /// What a choice's option shows on its segment.
 fn segment(option: &Opt) -> Segment {
     match option.face {
-        Face::Text => Segment::Text(option.name.to_owned()),
+        Face::Text => Segment::Text(option.name.clone().into_owned()),
         Face::Swatch(tint) => Segment::Swatch(tint),
     }
 }
@@ -170,7 +172,7 @@ fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme) -> Opti
     Some(match (&row.kind, widget) {
         (Kind::Choice { options, selected, proportional }, widget) => {
             let shows = |item: &Segment, o: &Opt| match (item, o.face) {
-                (Segment::Text(text), Face::Text) => text == o.name,
+                (Segment::Text(text), Face::Text) => text == o.name.as_ref(),
                 (Segment::Swatch(tint), Face::Swatch(face)) => *tint == face,
                 _ => false,
             };
@@ -227,7 +229,7 @@ fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme) -> Opti
 
 impl<P: Page> Screen for SettingsPage<P> {
     fn name(&self) -> &'static str {
-        self.page.id().title()
+        self.page.id().log_name()
     }
 
     fn on_return(&mut self, cx: &mut EventCx) {
@@ -251,12 +253,19 @@ impl<P: Page> Screen for SettingsPage<P> {
         // A long title gives way to its short one where it doesn't fit
         // beside the battery.
         let id = self.page.id();
+        let l10n = cx.l10n;
+        let title = id.title(l10n);
         let room = self.top.rect().w - 2 * t.margin - t.target + t.mm(1.0) - t.mm(32.0);
-        let fits = cx.text.width(id.title(), t.title) <= room as f32;
-        self.top.title = if fits { id.title() } else { id.short_title() }.into();
+        let fits = cx.text.width(&title, t.title) <= room as f32;
+        self.top.title = if fits { title } else { id.short_title(l10n) }.into();
         self.top.draw(cx);
         self.settings_seen = self.store.settings_saves();
-        let key = LaidKey { saves: self.settings_seen, font: cx.text.ui_font_changes(), dpi: t.dpi.to_bits() };
+        let key = LaidKey {
+            saves: self.settings_seen,
+            font: cx.text.ui_font_changes(),
+            dpi: t.dpi.to_bits(),
+            locale: l10n.code(),
+        };
         if self.stale || self.laid.as_ref().is_none_or(|laid| laid.key != key) {
             let (sections, layout) = self.layout(t, cx.text);
             self.placed.clear();
@@ -421,6 +430,7 @@ pub(super) mod tests {
         let mut cx = EventCx {
             theme: t,
             screen,
+            l10n: crate::i18n::L10n::default(),
             now: Instant::now(),
             toast: &mut toast,
             forced: &mut vec![],
@@ -456,6 +466,7 @@ pub(super) mod tests {
             let mut cx = EventCx {
                 theme: t,
                 screen,
+                l10n: crate::i18n::L10n::default(),
                 now: Instant::now(),
                 toast: &mut toast,
                 forced: &mut vec![],
@@ -484,6 +495,7 @@ pub(super) mod tests {
         let mut cx = EventCx {
             theme: t,
             screen,
+            l10n: crate::i18n::L10n::default(),
             now: Instant::now(),
             toast: &mut toast,
             forced: &mut vec![],
@@ -602,7 +614,7 @@ pub(super) mod tests {
         pub(in crate::screens::settings) fn fit_errors(&self, t: &Theme, screen: Rect) -> Vec<String> {
             let mut text = TextRenderer::new();
             let (sections, layout) = self.layout(t, &mut text);
-            let name = self.page.id().title();
+            let name = self.page.id().log_name();
             let mut errors = Vec::new();
             let mut fail = |what: String| errors.push(format!("{name} at {}x{}: {what}", screen.w, screen.h));
             let margins = screen.inset(t.margin);
@@ -640,7 +652,8 @@ pub(super) mod tests {
                     }
                     s.place(placed.control);
                     for (option, seg) in options.iter().zip(s.segments()) {
-                        if matches!(option.face, Face::Text) && !Segmented::label_fits(t, &mut text, option.name, seg) {
+                        if matches!(option.face, Face::Text) && !Segmented::label_fits(t, &mut text, &option.name, seg)
+                        {
                             fail(format!("{}'s option {:?} doesn't fit {}x{} px", row.id, option.name, seg.w, seg.h));
                         }
                     }

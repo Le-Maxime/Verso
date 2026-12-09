@@ -6,6 +6,8 @@
 //! (`read_line`), counting the sitting not yet written.
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
+use crate::i18n::L10n;
+use crate::screens::format::duration;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2, Theme};
 use crate::ui::widget::DrawCx;
@@ -37,29 +39,21 @@ const READ_MM: f32 = 5.5;
 
 /// `Read in 6 h 12 min across 8 days` or `Read in 45 min`; nothing under a
 /// minute.
-pub(super) fn read_line(stats: &crate::stats::BookStats) -> Option<String> {
+pub(super) fn read_line(stats: &crate::stats::BookStats, l10n: L10n) -> Option<String> {
     if stats.read_secs < 60 {
         return None;
     }
-    let time = crate::reader::speed::format_duration(stats.read_secs as f32);
-    if crate::i18n::is_ru() {
-        return Some(match stats.days_read {
-            0 | 1 => format!("Прочитано за {time}"),
-            days => {
-                format!("Прочитано за {time} ({days} {})", crate::i18n::ru_plural(days as usize, "день", "дня", "дней"))
-            }
-        });
-    }
+    let time = duration(stats.read_secs as f32, l10n);
     Some(match stats.days_read {
-        0 | 1 => format!("Read in {time}"),
-        days => format!("Read in {time} across {days} days"),
+        0 | 1 => l10n.fmt("end-read-in", &[("time", time.into())]),
+        days => l10n.fmt("end-read-in-days", &[("time", time.into()), ("days", days.into())]),
     })
 }
 
 impl EndSheet {
     /// `title` is the finished book's; `read` its `read_line`; `next` the
     /// next book's, when the folder has one.
-    pub fn new(t: &Theme, screen: Rect, title: &str, read: Option<String>, next: Option<&str>) -> Self {
+    pub fn new(t: &Theme, screen: Rect, title: &str, read: Option<String>, next: Option<&str>, l10n: L10n) -> Self {
         let (gap, pad) = (t.mm(3.0), t.mm(4.0));
         // In landscape or on a wide screen the three buttons share one row; otherwise Next
         // has a row of its own above Undo and Home.
@@ -70,14 +64,13 @@ impl EndSheet {
         let sheet = Sheet::open("", h, screen, t);
         let content = sheet.content(t);
         let bottom = Rect::new(content.x, sheet.rect().bottom() - pad - t.button_h, content.w, t.button_h);
-        let mut undo = Button::new(crate::i18n::tr("Undo"), ButtonKind::Secondary);
-        let mut home = Button::new(
-            crate::i18n::tr("Home"),
-            if next.is_some() { ButtonKind::Secondary } else { ButtonKind::Primary },
-        );
-        let next_lbl = crate::i18n::tr("Next");
-        let mut next = next
-            .map(|title| Button::new(format!("{next_lbl}: {}", crate::gfx::isolate_bidi(title)), ButtonKind::Primary));
+        let mut undo = Button::new(l10n.t("end-undo"), ButtonKind::Secondary);
+        let mut home =
+            Button::new(l10n.t("end-home"), if next.is_some() { ButtonKind::Secondary } else { ButtonKind::Primary });
+        let mut next = next.map(|title| {
+            let label = l10n.fmt("end-next-book", &[("title", crate::gfx::isolate_bidi(title).into())]);
+            Button::new(label, ButtonKind::Primary)
+        });
         // Undo and Home split what Next leaves of the bottom row.
         let pair = match &mut next {
             Some(button) if one_row => {
@@ -156,7 +149,7 @@ impl EndSheet {
         // Short of the sheet's × at the right.
         let heading_w = content.right() - t.mm(10.0) - heading;
         cx.line(
-            crate::i18n::tr("Finished"),
+            &cx.l10n.t("end-finished"),
             t.heading,
             Rect::new(heading, top, heading_w, t.mm(HEADER_MM)),
             HAlign::Left,
@@ -176,13 +169,13 @@ impl EndSheet {
 
 /// The sheet with and without Next and the reading time, for `screens/fit_tests.rs`.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
     let read = || Some("Read in 12 h 45 min across 18 days".to_owned());
     [(Some("The Second Book, with a Long Subtitle"), read()), (None, read()), (None, None)]
         .into_iter()
         .map(|(next, read)| {
             let shown = read.is_some();
-            let sheet = EndSheet::new(t, screen, "The First Book", read, next);
+            let sheet = EndSheet::new(t, screen, "The First Book", read, next, l10n);
             let (undo, home, next) = sheet.buttons();
             let (title, read) = sheet.lines(t);
             let parts = crate::ui::fit::Parts::new(
@@ -214,7 +207,8 @@ mod tests {
         {
             let t = Theme::for_dpi(dpi);
             for next in [Some("The Second Book"), None] {
-                let mut sheet = EndSheet::new(&t, screen, "The First Book", Some("Read in 45 min".into()), next);
+                let mut sheet =
+                    EndSheet::new(&t, screen, "The First Book", Some("Read in 45 min".into()), next, L10n::default());
                 let r = sheet.rect();
                 assert_eq!(r.bottom(), screen.bottom());
                 assert!(r.h < screen.h / 2, "a small sheet: {r:?}");

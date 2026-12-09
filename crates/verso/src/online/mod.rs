@@ -63,6 +63,7 @@ impl From<FetchError> for Error {
 
 impl Error {
     /// The card's heading; `service` is "Wikipedia", "Google Translate" or "DeepL".
+    #[cfg(test)]
     pub fn title(&self, service: &str) -> String {
         use FetchError as F;
         match self {
@@ -87,6 +88,7 @@ impl Error {
     }
 
     /// Under the heading: what to do about it.
+    #[cfg(test)]
     pub fn plain(&self) -> String {
         use FetchError as F;
         match self {

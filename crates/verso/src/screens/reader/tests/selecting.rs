@@ -29,7 +29,7 @@ fn extension_bar_never_takes_a_selection_handle_or_a_drag_through_its_strip() {
         context: None,
     });
     r.selection.extend();
-    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen));
+    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen, L10n::default()));
     let handle = Point::new(line.right(), line.bottom() + theme.mm(1.2));
     test_cx(&theme, |cx| {
         r.on_gesture(Gesture::Down(handle), cx);
@@ -515,7 +515,7 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
     r.target = 2;
     r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(test_page(1, 2));
-    r.search_bar = Some(SearchBar::new(&theme, r.screen));
+    r.search_bar = Some(SearchBar::new(&theme, r.screen, L10n::default()));
     r.search.query = "search".into();
     r.selection.selected = Some(Selection {
         range: TextRange { start: Position("a".into()), end: Position("b".into()) },
@@ -529,7 +529,7 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
         context: None,
     });
     r.selection.extend();
-    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen));
+    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen, L10n::default()));
     let mut canvas = Canvas::new(600, 800);
     let mut text = TextRenderer::new();
     let mut icons = IconRenderer::default();
@@ -556,7 +556,7 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
     assert_eq!(r.selection.selected.as_ref().map(|s| s.text.as_str()), Some("two words"));
     r.overlay = Overlay::None;
     r.selection.extend();
-    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen));
+    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen, L10n::default()));
     // Cancel is the fourth extension button, at the right end of the strip.
     let p = crate::geom::Point::new(530, r.screen.h - theme.mm(10.0));
     test_cx(&theme, |cx| {
@@ -613,6 +613,7 @@ fn a_retained_reader_rediscovers_after_dictionary_folders_change() -> anyhow::Re
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     let catalog = |r: &Reader| {
         let worker = r.dictionary.as_ref().unwrap();

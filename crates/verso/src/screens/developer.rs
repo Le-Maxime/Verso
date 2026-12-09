@@ -5,6 +5,7 @@
 //! `scripts/kindle-awake.sh` sets too), so nothing is saved: it outlives
 //! Verso and ends with a restart, or when developer mode goes off.
 use crate::geom::Rect;
+use crate::i18n::L10n;
 use crate::platform::awake;
 use crate::screens::settings::switch_row;
 use crate::screens::{Action, EventCx, Screen};
@@ -20,8 +21,8 @@ pub struct DeveloperScreen {
 }
 
 impl DeveloperScreen {
-    pub fn new(t: &Theme, screen: Rect) -> Self {
-        let mut top = TopBar::new(crate::i18n::tr("Developer"), true);
+    pub fn new(t: &Theme, screen: Rect, l10n: L10n) -> Self {
+        let mut top = TopBar::new(l10n.t("developer-title"), true);
         top.place(screen, t);
         let content = screen.split_top(t.top_bar).1.inset(t.margin);
         let mut this = Self { top, content, keep_awake: Toggle::new(false) };
@@ -41,12 +42,8 @@ impl Screen for DeveloperScreen {
         self.top.draw(cx);
         let c = self.content;
         let dev = crate::platform::device_name();
-        let note = if crate::i18n::is_ru() {
-            format!("Не засыпать в простое до перезагрузки {dev}. Кнопка питания и обложка не усыпляют устройство.")
-        } else {
-            format!("No idle sleep until the {dev} restarts. The power button and a sleep cover don’t work meanwhile.")
-        };
-        switch_row(cx, &mut self.keep_awake, (crate::i18n::tr("Keep awake"), &note), c.x, c.y, c.w);
+        let note = cx.l10n.fmt("developer-keep-awake-note", &[("device", dev.into())]);
+        switch_row(cx, &mut self.keep_awake, (&cx.l10n.t("developer-keep-awake"), &note), c.x, c.y, c.w);
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
@@ -58,7 +55,7 @@ impl Screen for DeveloperScreen {
             && let Err(e) = awake::keep_awake(on)
         {
             log::error!("setting keep-awake: {e:#}");
-            cx.toast(crate::i18n::tr("Couldn't change Keep awake"), None);
+            cx.toast(cx.l10n.t("developer-keep-awake-error"), None);
             self.read_keep_awake();
         }
         Action::None

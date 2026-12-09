@@ -173,7 +173,7 @@ impl Screen for Reader {
             let r = Rect::new(t.margin, self.screen.h / 2 - t.mm(10.0), width, t.mm(20.0));
             cx.paragraph(error, t.body, r, HAlign::Center);
         } else {
-            self.opening_dots.draw_notice(cx, "Opening book", self.screen.inset(t.margin));
+            self.opening_dots.draw_notice(cx, &cx.l10n.t("reader-opening-book"), self.screen.inset(t.margin));
         }
         let matching_page = self.shown.as_ref().is_some_and(|p| p.dark == self.dark);
         if let Some(page) = &self.shown
@@ -237,7 +237,9 @@ impl Screen for Reader {
                 let index = menu.progress.value as usize;
                 let here = (self.shown.as_ref()).filter(|p| hidden.main_index(p.number, self.pages) == index);
                 let page = here.map_or_else(|| hidden.main_page(index, self.pages), |p| p.number);
-                let title = reader::chapter(&self.toc, page).map(|i| self.toc[i].title.as_str()).unwrap_or("Book");
+                let book_fallback = cx.l10n.t("reader-book-fallback");
+                let title =
+                    reader::chapter(&self.toc, page).map_or(book_fallback.as_ref(), |i| self.toc[i].title.as_str());
                 // The same percentage as the bars and Home, for the page on screen.
                 let last_main = hidden.last_main_page(self.pages);
                 let percent = here.map(|p| reader::bars::book_percent(p.number, last_main, self.bars.progress(p)));
@@ -295,14 +297,15 @@ impl Screen for Reader {
         if self.shown.is_some()
             && (self.layout_notice() || self.error.is_some() || self.save_error.is_some() || settings_failed)
         {
-            let message = self
+            let message: std::borrow::Cow<'_, str> = self
                 .error
                 .as_deref()
-                .or(self.save_error.as_ref().map(|_| crate::i18n::tr("Couldn't save your place")))
-                .or(settings_failed.then_some("Couldn't save text settings"))
-                .unwrap_or("Laying out…");
+                .map(std::borrow::Cow::Borrowed)
+                .or_else(|| self.save_error.as_ref().map(|_| cx.l10n.t("reader-save-place-error")))
+                .or_else(|| settings_failed.then(|| cx.l10n.t("reader-save-text-error")))
+                .unwrap_or_else(|| cx.l10n.t("reader-laying-out"));
             // Styled like the back pill, its top where the plain line's was.
-            let pill = Toast { text: message.to_owned(), icon: None, until: Instant::now() };
+            let pill = Toast { text: message.into_owned(), icon: None, until: Instant::now() };
             pill.draw_above(cx, t.mm(26.0));
         }
     }
@@ -523,7 +526,7 @@ impl Screen for Reader {
             if self.save_error.is_some() {
                 // Report even a failure followed by a successful later save
                 // in this same batch of worker replies.
-                cx.toast(crate::i18n::tr("Couldn't save your place"), None);
+                cx.toast(cx.l10n.t("reader-save-place-error"), None);
             }
         }
         // A failure that persists stays in the pill `draw` shows; it isn't toasted again on every wakeup.

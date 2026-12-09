@@ -1,8 +1,11 @@
 //! Frozen cut selection and an ordered paste, suspended only for name clashes.
+use std::borrow::Cow;
+use std::path::Path;
+
 use super::*;
+use crate::i18n::L10n;
 use crate::ui::widgets::Toggle;
 use files::{ClashChoice, MoveItem, MoveOutcome};
-use std::path::Path;
 
 pub(super) struct Carry {
     items: Vec<MoveItem>,
@@ -36,50 +39,33 @@ pub(super) struct ClashSheet {
     keep: Button,
 }
 impl ClashSheet {
-    fn new(t: &Theme, screen: Rect, item: &MoveItem, destination: &Path) -> Self {
-        let sheet = Sheet::open(crate::i18n::tr("Name already taken"), t.mm(65.0), screen, t);
+    fn new(t: &Theme, screen: Rect, item: &MoveItem, destination: &Path, l10n: L10n) -> Self {
+        let sheet = Sheet::open(l10n.t("library-clash-title"), t.mm(65.0), screen, t);
         let c = sheet.content(t);
         let text = Rect::new(c.x, c.y, c.w, t.mm(17.0));
-        let ru = crate::i18n::is_ru();
         let message = match item {
-            MoveItem::Book(path) => {
-                if ru {
-                    format!("«{}» или его данные KOReader уже существуют здесь.", collections::name(path))
-                } else {
-                    format!("“{}” or its KOReader data already exists here.", collections::name(path))
-                }
-            }
+            MoveItem::Book(path) => l10n.fmt("library-clash-book", &[("name", collections::name(path).into())]),
             // A plain file can take a folder's name too.
             MoveItem::Folder(path) if path.file_name().is_some_and(|n| !destination.join(n).is_dir()) => {
-                if ru {
-                    format!("«{}» уже существует здесь.", collections::name(path))
-                } else {
-                    format!("“{}” already exists here.", collections::name(path))
-                }
+                l10n.fmt("library-clash-file", &[("name", collections::name(path).into())])
             }
-            MoveItem::Folder(path) => {
-                if ru {
-                    format!("Папка «{}» уже существует здесь.", collections::name(path))
-                } else {
-                    format!("A folder named “{}” already exists here.", collections::name(path))
-                }
-            }
+            MoveItem::Folder(path) => l10n.fmt("library-clash-folder", &[("name", collections::name(path).into())]),
         };
         let all_label = Rect::new(c.x, text.bottom() + t.mm(2.0), c.w - t.mm(15.0), t.target);
         let mut all = Toggle::new(false);
         all.place(c.right(), all_label.center().y, t);
         let y = all_label.bottom() + t.mm(4.0);
         let w = (c.w - t.mm(3.0)) / 2;
-        let mut skip = Button::new(crate::i18n::tr("Skip"), ButtonKind::Secondary);
+        let mut skip = Button::new(l10n.t("library-clash-skip"), ButtonKind::Secondary);
         skip.place(Rect::new(c.x, y, w, t.button_h), t);
-        let mut keep = Button::new(crate::i18n::tr("Keep both"), ButtonKind::Primary);
+        let mut keep = Button::new(l10n.t("library-clash-keep-both"), ButtonKind::Primary);
         keep.place(Rect::new(c.right() - w, y, w, t.button_h), t);
         Self { sheet, message, text, all, all_label, skip, keep }
     }
     pub(super) fn draw(&self, cx: &mut DrawCx) {
         self.sheet.draw(cx);
         cx.paragraph(&self.message, cx.theme.body, self.text, HAlign::Left);
-        cx.line(crate::i18n::tr("Apply to all"), cx.theme.body, self.all_label, HAlign::Left);
+        cx.line(&cx.l10n.t("library-clash-apply-all"), cx.theme.body, self.all_label, HAlign::Left);
         self.all.draw(cx);
         self.skip.draw(cx);
         self.keep.draw(cx);
@@ -126,11 +112,10 @@ impl Books {
             .filter_map(|target| match target {
                 Target::Book(id) => self.book(id).map(|b| MoveItem::Book(b.path.clone())),
                 Target::Folder(p) => Some(MoveItem::Folder(p.clone())),
-                Target::Group(..) => None,
             })
             .collect();
         if items.len() != targets.len() {
-            cx.toast(crate::i18n::tr("The selection has changed"), None);
+            cx.toast(cx.l10n.t("library-selection-changed"), None);
             return;
         }
         // Snapshot paths before switching away from search.
@@ -153,16 +138,19 @@ impl Books {
         self.save_navigation();
         cx.refresh(self.screen, RefreshMode::Clean);
     }
-    pub(super) fn paste_reason(&self) -> Option<&'static str> {
+    pub(super) fn paste_reason(&self) -> Option<Cow<'static, str>> {
+        self.paste_reason_with(self.l10n)
+    }
+    pub(super) fn paste_reason_with(&self, l10n: L10n) -> Option<Cow<'static, str>> {
         let carry = self.carry.as_ref()?;
         let Some(dest) = &self.navigation.folder else {
-            return Some(crate::i18n::tr("Choose a destination folder"));
+            return Some(l10n.t("library-paste-choose-dest"));
         };
         if carry.items.iter().any(|item| item.path().parent() == Some(dest.as_path())) {
-            return Some(crate::i18n::tr("Choose a different folder"));
+            return Some(l10n.t("library-paste-choose-other"));
         }
         if carry.items.iter().any(|item| matches!(item, MoveItem::Folder(p) if dest.starts_with(p))) {
-            return Some(crate::i18n::tr("Cannot paste inside a moving folder"));
+            return Some(l10n.t("library-paste-inside-moving"));
         }
         None
     }
@@ -195,7 +183,7 @@ impl Books {
             match item.move_to(&paste.destination, once.take().or(paste.choice)) {
                 Ok(MoveOutcome::Clash) => {
                     self.overlay =
-                        Some(Overlay::Clash(ClashSheet::new(cx.theme, self.screen, item, &paste.destination)));
+                        Some(Overlay::Clash(ClashSheet::new(cx.theme, self.screen, item, &paste.destination, cx.l10n)));
                     return;
                 }
                 Ok(MoveOutcome::Skipped) => paste.skipped += 1,
@@ -239,51 +227,29 @@ impl Books {
         self.library.pause(false);
         cx.refresh(self.screen, RefreshMode::Clean);
         let total = carry.items.len();
-        let ru = crate::i18n::is_ru();
         if let PasteEnd::Failed(error) = end {
             // Also reconcile the very rare case where a sidecar error and its
             // rollback both failed. The error names the surviving book path.
             self.library.rescan();
-            let (report, toast_msg, title) = if ru {
-                (
-                    format!("Перемещено {} из {total} (пропущено: {}):\n\n{error}", paste.moved, paste.skipped),
-                    format!("Перемещено {} из {total}", paste.moved),
-                    "Перемещение не завершено",
-                )
-            } else {
-                (
-                    format!("Moved {} of {total} ({} skipped):\n\n{error}", paste.moved, paste.skipped),
-                    format!("Moved {} of {total}", paste.moved),
-                    "Move incomplete",
-                )
-            };
+            let header = cx.l10n.fmt(
+                "library-move-failed-header",
+                &[("moved", paste.moved.into()), ("total", total.into()), ("skipped", paste.skipped.into())],
+            );
+            let report = format!("{header}\n\n{error}");
+            let toast_msg =
+                cx.l10n.fmt("library-move-partial-toast", &[("moved", paste.moved.into()), ("total", total.into())]);
+            let title = cx.l10n.t("library-move-incomplete-title");
             cx.toast(toast_msg, None);
-            self.overlay = Some(Overlay::Details(Details::from_text(cx.theme, self.screen, title, report)));
+            self.overlay = Some(Overlay::Details(Details::from_text(cx.theme, self.screen, &title, report)));
         } else if end == PasteEnd::Cancelled {
-            let msg = if ru {
-                let skipped = if paste.skipped > 0 {
-                    format!(" · пропущено: {}", paste.skipped)
-                } else {
-                    String::new()
-                };
-                format!("Перемещено {} из {total}{skipped} · остальные на месте", paste.moved)
-            } else {
-                let skipped = if paste.skipped > 0 { format!(" · {} skipped", paste.skipped) } else { String::new() };
-                format!("Moved {} of {total}{skipped} · rest left in place", paste.moved)
-            };
+            let msg = cx.l10n.fmt(
+                "library-move-cancelled",
+                &[("moved", paste.moved.into()), ("total", total.into()), ("skipped", paste.skipped.into())],
+            );
             cx.toast(msg, None);
         } else {
-            let msg = if ru {
-                let suffix = if paste.skipped > 0 {
-                    format!(" · пропущено: {}", paste.skipped)
-                } else {
-                    String::new()
-                };
-                format!("Перемещено: {}{suffix}", counted(paste.moved, "item"))
-            } else {
-                let suffix = if paste.skipped > 0 { format!(" · {} skipped", paste.skipped) } else { String::new() };
-                format!("Moved {}{suffix}", counted(paste.moved, "item"))
-            };
+            let items = counted(paste.moved, CountNoun::Item, cx.l10n);
+            let msg = cx.l10n.fmt("library-moved-items", &[("items", items.into()), ("skipped", paste.skipped.into())]);
             cx.toast(msg, None);
         }
     }
@@ -291,9 +257,14 @@ impl Books {
 
 /// The clash sheet with a long name, for `screens/fit_tests.rs`.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(
+    t: &Theme,
+    screen: Rect,
+    text: &mut crate::gfx::TextRenderer,
+    l10n: L10n,
+) -> Vec<crate::ui::fit::Parts> {
     let book = MoveItem::Book("/books/A rather long book title, with its subtitle too.epub".into());
-    let clash = ClashSheet::new(t, screen, &book, Path::new("/books/Destination"));
+    let clash = ClashSheet::new(t, screen, &book, Path::new("/books/Destination"), l10n);
     let needed = crate::ui::fit::text_h(text, &clash.message, t.body, clash.text.w);
     vec![
         crate::ui::fit::Parts::new(
@@ -375,7 +346,7 @@ mod tests {
             tap(&mut b, p, cx);
             assert!(b.carrying());
             assert!(b.show_new_folder(), "New folder stays visible while carrying");
-            assert_eq!(b.paste_reason(), Some("Choose a different folder"));
+            assert_eq!(b.paste_reason().as_deref(), Some("Choose a different folder"));
             assert_eq!(b.library_subtitle(), "Choose a different folder");
             // Even while scanning, paste_reason() takes precedence in the folder subtitle slot.
             b.scanning = true;
@@ -404,7 +375,7 @@ mod tests {
             // Multi-root top level (`folder == None`) hides New folder and requires choosing a destination folder.
             b.navigation.folder = None;
             assert!(!b.show_new_folder());
-            assert_eq!(b.paste_reason(), Some("Choose a destination folder"));
+            assert_eq!(b.paste_reason().as_deref(), Some("Choose a destination folder"));
             assert_eq!(b.library_subtitle(), "Choose a destination folder");
             b.navigate(Some(library.join("New destination")), cx);
             assert!(b.paste_reason().is_none());
@@ -417,7 +388,7 @@ mod tests {
             b.navigate(Some(library.join("Source")), cx);
             b.start_move(vec![Target::Folder(library.join("Source/Tree"))], cx);
             b.navigate(Some(library.join("Source/Tree/Child")), cx);
-            assert_eq!(b.paste_reason(), Some("Cannot paste inside a moving folder"));
+            assert_eq!(b.paste_reason().as_deref(), Some("Cannot paste inside a moving folder"));
             assert_eq!(b.library_subtitle(), "Cannot paste inside a moving folder");
             b.start_paste(cx);
             assert!(library.join("Source/Tree").is_dir());

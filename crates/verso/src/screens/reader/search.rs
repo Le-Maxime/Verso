@@ -11,6 +11,7 @@ use crate::document::{
 };
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, Weight};
+use crate::i18n::L10n;
 use crate::platform::{RefreshMode, TextInput};
 use crate::reader;
 use crate::ui::gesture::{Direction, Gesture};
@@ -130,50 +131,26 @@ impl Session {
         true
     }
 
-    fn summary(&self) -> String {
+    fn summary(&self, l10n: L10n) -> String {
         let n = self.hits.len();
-        let ru = crate::i18n::is_ru();
-        let matches = if ru {
-            format!("{n} {}", crate::i18n::ru_plural(n, "совпадение", "совпадения", "совпадений"))
-        } else if n == 1 {
-            "1 match".to_owned()
-        } else {
-            format!("{n} matches")
-        };
         if let Some(e) = &self.error {
-            return if ru {
-                format!("Не удалось выполнить поиск: {e}")
-            } else {
-                format!("Couldn't search this book: {e}")
-            };
+            return l10n.fmt("search-error", &[("error", e.as_str().into())]);
         }
         match self.status {
-            None => crate::i18n::tr("Type a word or phrase").into(),
+            None => l10n.t("search-prompt").into_owned(),
             Some(SearchStatus::Searching) => {
                 let percent = (self.searched_pages * 100).checked_div(self.pages).unwrap_or(0);
-                if ru {
-                    if n == 0 { format!("Поиск… {percent}%") } else { format!("{matches} · {percent}%") }
-                } else if n == 0 {
-                    format!("Searching… {percent}%")
+                if n == 0 {
+                    l10n.fmt("search-searching", &[("percent", percent.into())])
                 } else {
-                    format!("{matches} so far · {percent}%")
+                    l10n.fmt("search-searching-matches", &[("count", n.into()), ("percent", percent.into())])
                 }
             }
             Some(SearchStatus::Finished) if n == 0 => {
-                if ru {
-                    format!("Нет совпадений для «{}»", self.query)
-                } else {
-                    format!("No matches for “{}”", self.query)
-                }
+                l10n.fmt("search-no-matches", &[("query", self.query.as_str().into())])
             }
-            Some(SearchStatus::Finished) => matches,
-            Some(SearchStatus::Limited) => {
-                if ru {
-                    format!("Первые {matches}")
-                } else {
-                    format!("First {n} matches")
-                }
-            }
+            Some(SearchStatus::Finished) => l10n.count("search-matches", n),
+            Some(SearchStatus::Limited) => l10n.count("search-first-matches", n),
         }
     }
 }
@@ -201,21 +178,28 @@ pub(super) struct SearchView {
 }
 
 impl SearchView {
-    pub fn new(t: &Theme, screen: Rect, session: &Session, focus: bool, layouts: &[KeyboardLayout]) -> Self {
-        let mut top = TopBar::new(crate::i18n::tr("Search in book"), true);
+    pub fn new(
+        t: &Theme,
+        screen: Rect,
+        session: &Session,
+        focus: bool,
+        layouts: &[KeyboardLayout],
+        l10n: L10n,
+    ) -> Self {
+        let mut top = TopBar::new(l10n.t("search-title"), true);
         top.place(screen, t);
         let gap = t.mm(2.0);
         let content = Rect::new(screen.x + t.margin, top.rect().bottom() + gap, screen.w - 2 * t.margin, t.target);
         let submit_w = t.mm(22.0);
-        let mut field = TextField::new(crate::i18n::tr("Word or phrase"));
+        let mut field = TextField::new(l10n.t("search-placeholder"));
         field.place(Rect { w: content.w - submit_w - gap, ..content });
         field.edit(&TextInput::Insert(session.query.clone()));
         field.focused = focus;
-        let mut submit = Button::new(crate::i18n::tr("Search"), ButtonKind::Primary);
+        let mut submit = Button::new(l10n.t("search-submit"), ButtonKind::Primary);
         submit.place(Rect::new(content.right() - submit_w, content.y, submit_w, t.target), t);
         let row = Rect::new(content.x, content.bottom() + gap, content.w, t.target);
         let back_w = t.mm(42.0);
-        let mut back = Button::new(crate::i18n::tr("Return"), ButtonKind::Secondary);
+        let mut back = Button::new(l10n.t("search-return"), ButtonKind::Secondary);
         back.place(Rect::new(row.right() - back_w, row.y, back_w, row.h), t);
         let status = Rect { w: row.w - back_w - gap, ..row };
         let mut pager = Pager::new(1);
@@ -375,14 +359,15 @@ impl SearchView {
         self.field.draw(cx);
         self.submit.draw(cx);
         let status = if let Some(origin) = &session.origin {
-            self.back.label = return_label(origin, generation, numbering);
+            self.back.label = return_label(origin, generation, numbering, cx.l10n);
             self.back.draw(cx);
             self.status
         } else {
             Rect { w: self.back.rect().right() - self.status.x, ..self.status }
         };
-        cx.line(&session.summary(), t.small.gray(INK2), status, HAlign::Left);
+        cx.line(&session.summary(cx.l10n), t.small.gray(INK2), status, HAlign::Left);
         self.sync(session);
+        let book_fallback = cx.l10n.t("reader-book-fallback");
         for (i, r) in self.rows(session) {
             let pressed = self.pressed == Some(i) && self.press.is_down();
             if pressed {
@@ -392,9 +377,9 @@ impl SearchView {
             let hit = &session.hits[i];
             let (fg, fg2) = if pressed { (PAPER, PAPER) } else { (INK, INK2) };
             let inner = r.inset_xy(t.margin, t.mm(2.0));
-            let chapter = reader::chapter(toc, hit.page).map_or("Book", |c| toc[c].title.as_str());
+            let chapter = reader::chapter(toc, hit.page).map_or(book_fallback.as_ref(), |c| toc[c].title.as_str());
             let caption = t.caption.line_height().ceil() as i32;
-            let context = result_context(chapter, hit.page, session.stale(generation), numbering);
+            let context = result_context(chapter, hit.page, session.stale(generation), numbering, cx.l10n);
             cx.line(&context, t.caption.gray(fg2), Rect { h: caption, ..inner }, HAlign::Left);
             let lines = Rect { y: inner.y + caption, h: inner.h - caption, ..inner };
             draw_snippet(cx, hit, lines, fg, !pressed);
@@ -410,24 +395,19 @@ impl SearchView {
     }
 }
 
-fn return_label(origin: &Origin, generation: u64, numbering: PageNumbering<'_>) -> String {
+fn return_label(origin: &Origin, generation: u64, numbering: PageNumbering<'_>, l10n: L10n) -> String {
     if origin.generation == generation
         && let Some(label) = numbering.point_label(origin.page)
     {
-        if crate::i18n::is_ru() {
-            format!("Вернуться к стр. {label}")
-        } else {
-            format!("Return to page {label}")
-        }
+        l10n.fmt("search-return-page", &[("page", label.into())])
     } else {
-        crate::i18n::tr("Return").into()
+        l10n.t("search-return").into_owned()
     }
 }
 
-fn result_context(chapter: &str, page: usize, stale: bool, numbering: PageNumbering<'_>) -> String {
+fn result_context(chapter: &str, page: usize, stale: bool, numbering: PageNumbering<'_>, l10n: L10n) -> String {
     if !stale && let Some(label) = numbering.point_label(page) {
-        let p_word = crate::i18n::tr("page");
-        format!("{} · {p_word} {label}", crate::gfx::isolate_bidi(chapter))
+        l10n.fmt("search-result-page", &[("chapter", crate::gfx::isolate_bidi(chapter).into()), ("page", label.into())])
     } else {
         chapter.to_owned()
     }
@@ -648,12 +628,14 @@ pub(super) enum BarEvent {
 }
 
 /// The hit counter, `10 of 200`, with `…` while the search runs.
-fn counter(session: &Session) -> String {
+fn counter(session: &Session, l10n: L10n) -> String {
     let total = if session.running() { format!("{}…", session.hits.len()) } else { session.hits.len().to_string() };
     // No hit of a new query opened yet, or while a restarted search streams
     // hits again, the opened one may not be back yet.
     match session.current {
-        Some(current) if current < session.hits.len() => format!("{} of {total}", current + 1),
+        Some(current) if current < session.hits.len() => {
+            l10n.fmt("search-counter", &[("current", (current + 1).into()), ("total", total.into())])
+        }
         _ => total,
     }
 }
@@ -705,7 +687,7 @@ pub(super) struct SearchBar {
 }
 
 impl SearchBar {
-    pub fn new(t: &Theme, screen: Rect) -> Self {
+    pub fn new(t: &Theme, screen: Rect, l10n: L10n) -> Self {
         let pad = t.mm(1.5);
         let rect = screen.split_bottom(t.target + 2 * pad).0;
         let row = rect.inset_xy(t.margin, pad);
@@ -722,9 +704,9 @@ impl SearchBar {
         let counter = take(flexible);
         let mut next = IconButton::new(Icon::ChevronRight);
         next.place(take(t.target));
-        let mut results = Button::new("Results", ButtonKind::Secondary);
+        let mut results = Button::new(l10n.t("search-results"), ButtonKind::Secondary);
         results.place(take(flexible), t);
-        let mut back = Button::new("Return", ButtonKind::Secondary);
+        let mut back = Button::new(l10n.t("search-return"), ButtonKind::Secondary);
         back.place(take(flexible), t);
         let mut fold = IconButton::new(Icon::ChevronDown);
         fold.place(take(t.target));
@@ -858,7 +840,7 @@ impl SearchBar {
         }
         cx.fill(self.rect, PAPER);
         cx.hline(self.rect.y, self.rect.x, self.rect.right(), t.border, INK);
-        cx.line(&counter(session), t.small, self.counter, HAlign::Center);
+        cx.line(&counter(session, cx.l10n), t.small, self.counter, HAlign::Center);
         self.previous.draw(cx);
         self.next.draw(cx);
         self.results.draw(cx);
@@ -881,7 +863,7 @@ impl SearchBar {
         cx.fill(band, PAPER);
 
         // Centre: ‹ counter ›.
-        let counter = counter(session);
+        let counter = counter(session, cx.l10n);
         let counter_w = cx.text.width(&counter, bold).ceil() as i32;
         let previous = square(band.center().x - (counter_w + 2 * gap + 2 * chevron) / 2, chevron);
         let counter_x = previous.right() + gap;
@@ -892,11 +874,11 @@ impl SearchBar {
         cx.icon(Icon::ChevronRight, next, chevron, gray(self.next.enabled));
 
         // Right: Show bar ⌃.
-        let label = "Show bar";
-        let label_w = cx.text.width(label, bold).ceil() as i32;
+        let label = cx.l10n.t("search-show-bar");
+        let label_w = cx.text.width(&label, bold).ceil() as i32;
         let up = square(band.right() - chevron, chevron);
         let label_x = up.x - small_gap - label_w;
-        cx.line_measured(label, bold, Rect::new(label_x, band.y, band.right() - label_x, band.h));
+        cx.line_measured(&label, bold, Rect::new(label_x, band.y, band.right() - label_x, band.h));
         cx.icon(Icon::ChevronUp, up, chevron, INK);
 
         // Left: the query, ellipsized to fit before the counter.
@@ -938,6 +920,7 @@ impl Reader {
             &self.search,
             self.search.query.is_empty(),
             &self.store.settings().keyboard_layouts,
+            cx.l10n,
         );
         view.reveal(&mut self.search);
         self.overlay = Overlay::Search(Box::new(view));
@@ -963,7 +946,7 @@ impl Reader {
         // The search bar's Return is the way back from hits.
         self.back = None;
         self.overlay = Overlay::None;
-        let bar = self.search_bar.get_or_insert_with(|| SearchBar::new(cx.theme, self.screen));
+        let bar = self.search_bar.get_or_insert_with(|| SearchBar::new(cx.theme, self.screen, cx.l10n));
         if unfold {
             bar.set_folded(false);
         }
@@ -1129,7 +1112,7 @@ mod tests {
         for (bottom_bar, inside) in [(Some(band), band), (None, edge)] {
             let mut canvas = Canvas::new(600, 800);
             canvas.fill(PAPER);
-            let mut bar = SearchBar::new(&t, screen);
+            let mut bar = SearchBar::new(&t, screen, L10n::default());
             bar.set_folded(true);
             bar.place_folded(bottom_bar);
             let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
@@ -1229,7 +1212,8 @@ mod tests {
             status,
         };
         assert!(session.receive(first, Ok(batch(2, SearchStatus::Searching))));
-        assert_eq!(session.summary(), "2 matches so far · 50%");
+        let l10n = L10n::default();
+        assert_eq!(session.summary(l10n), "2 matches so far · 50%");
         session.current = Some(1);
         session.start("other", 4, &worker);
         assert!(!session.receive(first, Ok(batch(3, SearchStatus::Finished))), "obsolete request");
@@ -1252,7 +1236,7 @@ mod tests {
         };
         assert_eq!(session.current, Some(0));
         assert!(session.receive(third, Ok(batch(1, SearchStatus::Finished))));
-        assert_eq!(session.summary(), "1 match");
+        assert_eq!(session.summary(l10n), "1 match");
         session.refresh(4, &worker);
         assert!(commands.try_recv().is_err(), "fresh results are kept");
         session.refresh(5, &worker);
@@ -1263,7 +1247,7 @@ mod tests {
         assert!(session.stale(4) && !session.stale(5));
         session.start("   ", 5, &worker);
         assert!(matches!(commands.try_recv(), Ok(Command::CancelSearch)));
-        assert_eq!(session.summary(), "Type a word or phrase");
+        assert_eq!(session.summary(l10n), "Type a word or phrase");
     }
 
     #[test]
@@ -1276,17 +1260,18 @@ mod tests {
         let screen =
             PageNumbering { map: &map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
         let book = PageNumbering { map: &map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
-        assert_eq!(result_context("Chapter 1", 3, false, screen), "Chapter 1 · page 4");
-        assert_eq!(result_context("Chapter 1", 3, false, book), "Chapter 1 · page 12");
-        assert_eq!(result_context("الفصل الأول", 3, false, screen), "\u{2068}الفصل الأول\u{2069} · page 4");
-        assert_eq!(result_context("الفصل الأول", 3, true, book), "الفصل الأول");
-        assert_eq!(result_context("Cover", 0, false, book), "Cover");
-        assert_eq!(result_context("Chapter 1", 3, true, book), "Chapter 1");
+        let l10n = L10n::default();
+        assert_eq!(result_context("Chapter 1", 3, false, screen, l10n), "Chapter 1 · page 4");
+        assert_eq!(result_context("Chapter 1", 3, false, book, l10n), "Chapter 1 · page 12");
+        assert_eq!(result_context("الفصل الأول", 3, false, screen, l10n), "\u{2068}الفصل الأول\u{2069} · page 4");
+        assert_eq!(result_context("الفصل الأول", 3, true, book, l10n), "الفصل الأول");
+        assert_eq!(result_context("Cover", 0, false, book, l10n), "Cover");
+        assert_eq!(result_context("Chapter 1", 3, true, book, l10n), "Chapter 1");
         let origin = Origin { position: Position("p".into()), page: 3, generation: 2 };
-        assert_eq!(return_label(&origin, 2, screen), "Return to page 4");
-        assert_eq!(return_label(&origin, 2, book), "Return to page 12");
-        assert_eq!(return_label(&origin, 3, book), "Return");
+        assert_eq!(return_label(&origin, 2, screen, l10n), "Return to page 4");
+        assert_eq!(return_label(&origin, 2, book, l10n), "Return to page 12");
+        assert_eq!(return_label(&origin, 3, book, l10n), "Return");
         let front = Origin { position: Position("f".into()), page: 0, generation: 2 };
-        assert_eq!(return_label(&front, 2, book), "Return");
+        assert_eq!(return_label(&front, 2, book, l10n), "Return");
     }
 }

@@ -6,7 +6,7 @@ use std::time::Instant;
 use crate::document::{Alignment, FontFace, Paragraphs, Typography};
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, TextRenderer, TextStyle, Weight};
-use crate::i18n::tr;
+use crate::i18n::L10n;
 use crate::platform::KeyAction;
 use crate::screens::downloads::DownloadsScreen;
 use crate::screens::text_sheet::{FirstFont, FontEvent, FontList, MoreFonts, TextEvent, TextSheet};
@@ -19,14 +19,10 @@ use crate::ui::widgets::TopBar;
 
 use super::{Env, PageId, SettingsScreen, save};
 
-const SAMPLE: [&str; 2] = [
-    "The sea lay flat and pale under the early light, a single line of gulls turning slowly above the harbour wall.",
-    "She folded the letter twice, tucked it between the pages, and set out along the cliff path before the mist lifted.",
-];
-
 /// Current font and size, for Reading's link row and Settings search.
-pub(super) fn summary(s: &Settings) -> String {
-    format!("{} · {} pt", crate::gfx::isolate_bidi(&s.typography.font), s.typography.size_pt.round() as i32)
+pub(super) fn summary(s: &Settings, l10n: L10n) -> String {
+    let font = crate::gfx::isolate_bidi(&s.typography.font);
+    l10n.fmt("text-summary", &[("font", font.into()), ("size", (s.typography.size_pt.round() as i32).into())])
 }
 
 pub(super) struct TextScreen {
@@ -44,14 +40,14 @@ pub(super) struct TextScreen {
 
 impl TextScreen {
     pub(super) fn new(t: &Theme, screen: Rect, env: Env) -> Self {
-        let mut top = TopBar::new(PageId::Text.title(), true);
+        let mut top = TopBar::new(PageId::Text.title(env.store.l10n()), true);
         top.show_battery = true;
         top.place(screen, t);
         let typography = env.store.settings().typography;
         let settings_seen = env.store.settings_saves();
         let fonts = env.store.fonts();
         let fonts_pending = env.store.fonts_pending();
-        let sheet = TextSheet::embedded(t, screen, &typography);
+        let sheet = TextSheet::embedded(t, screen, &typography, env.store.l10n());
         Self {
             env,
             screen,
@@ -69,7 +65,7 @@ impl TextScreen {
     fn open_fonts(&mut self, t: &Theme) {
         self.fonts = self.env.store.fonts();
         self.fonts_pending = self.env.store.fonts_pending();
-        let more = MoreFonts::new(&self.env.store.updates().offers());
+        let more = MoreFonts::new(&self.env.store.updates().offers(), self.env.store.l10n());
         self.font_list = Some(
             FontList::embedded(t, self.screen, &self.fonts, FirstFont::Publisher, &self.typography.font, more)
                 .with_loading(self.fonts_pending),
@@ -114,7 +110,7 @@ impl TextScreen {
         let typography = self.typography.clone();
         match cx {
             Some(cx) => {
-                if !save(&self.env.store, cx, "text settings", |s| s.typography = typography) {
+                if !save(&self.env.store, cx, "settings-what-text", |s| s.typography = typography) {
                     self.typography = self.env.store.settings().typography;
                     self.sheet.sync(&self.typography);
                 }
@@ -132,7 +128,7 @@ impl TextScreen {
 
 impl Screen for TextScreen {
     fn name(&self) -> &'static str {
-        PageId::Text.title()
+        PageId::Text.log_name()
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {
@@ -156,7 +152,7 @@ impl Screen for TextScreen {
         cx.fill(self.screen, PAPER);
         self.top.draw(cx);
         let (note_rect, sample_rect) = self.preview_rects(t);
-        cx.line(tr("Applies to all books"), t.small.gray(INK2), note_rect, HAlign::Left);
+        cx.line(&cx.l10n.t("text-applies-all-books"), t.small.gray(INK2), note_rect, HAlign::Left);
         // Held sideways the font list covers the sample.
         let covered = self.font_list.as_ref().and_then(FontList::panel).is_some_and(|p| p.contains_rect(&sample_rect));
         if !sample_rect.is_empty() && !covered {
@@ -174,7 +170,9 @@ impl Screen for TextScreen {
                 Paragraphs::Book | Paragraphs::Indented => 0.0,
             };
             let justify = self.typography.alignment != Alignment::Left;
-            cx.text.draw_sample(cx.canvas, &SAMPLE, style, line_height, indent, para_gap, justify, sample_rect);
+            let sample = [cx.l10n.t("text-sample-1").into_owned(), cx.l10n.t("text-sample-2").into_owned()];
+            let sample_refs = [sample[0].as_str(), sample[1].as_str()];
+            cx.text.draw_sample(cx.canvas, &sample_refs, style, line_height, indent, para_gap, justify, sample_rect);
         }
         if let Some(fonts) = &mut self.font_list {
             fonts.draw(cx);
@@ -397,7 +395,10 @@ mod tests {
         tap(&mut s, &t, PW, pub_row);
         assert!(s.font_list.is_none());
         assert_eq!(store.settings().typography.font, "Publisher font");
-        assert_eq!(summary(&store.settings()), format!("Publisher font · {} pt", (before_size + 3.0) as i32));
+        assert_eq!(
+            summary(&store.settings(), L10n::default()),
+            format!("Publisher font · {} pt", (before_size + 3.0) as i32)
+        );
         // Preview draws Publisher font cleanly (falls back to Literata).
         draw(&mut s, &t, PW);
 

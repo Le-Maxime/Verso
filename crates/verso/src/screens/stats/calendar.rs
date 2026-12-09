@@ -9,10 +9,13 @@
 //! A cell is never taller than 6/5 of its width, so a short month's grid
 //! doesn't stretch; six rows fit a 6" Kindle in both orientations.
 
+use std::borrow::Cow;
+
 use super::overview::{Sizes, period_label};
 use super::{compact, days, duration, line_h, long_date, pages, session_h, short_duration};
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, TextStyle, Weight};
+use crate::i18n::L10n;
 use crate::stats::Day;
 use crate::stats::aggregate::{History, Period, shade};
 use crate::ui::gesture::{Direction, Gesture};
@@ -20,7 +23,33 @@ use crate::ui::theme::{FILL, INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{IconButton, Pager, PagerEvent, Sheet, Toggle};
 
-const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const WEEKDAY_SHORT_KEYS: [&str; 7] = [
+    "weekday-short-1",
+    "weekday-short-2",
+    "weekday-short-3",
+    "weekday-short-4",
+    "weekday-short-5",
+    "weekday-short-6",
+    "weekday-short-7",
+];
+const WEEKDAY_INITIAL_KEYS: [&str; 7] = [
+    "weekday-initial-1",
+    "weekday-initial-2",
+    "weekday-initial-3",
+    "weekday-initial-4",
+    "weekday-initial-5",
+    "weekday-initial-6",
+    "weekday-initial-7",
+];
+
+fn weekday_short(index: usize, l10n: L10n) -> Cow<'static, str> {
+    l10n.t(WEEKDAY_SHORT_KEYS[index])
+}
+
+fn weekday_initial(index: usize, l10n: L10n) -> Cow<'static, str> {
+    l10n.t(WEEKDAY_INITIAL_KEYS[index])
+}
+
 /// The middle shade, between `FILL` and `INK_FILL`.
 const SHADE: u8 = 0xcc;
 
@@ -175,13 +204,13 @@ impl Calendar {
         self.selected.or(today).or_else(read).unwrap_or(self.month.first)
     }
 
-    pub fn open_day(&mut self, t: &Theme, day: Day, history: &History) {
+    pub fn open_day(&mut self, t: &Theme, day: Day, history: &History, l10n: L10n) {
         self.selected = Some(day);
         if !self.landscape {
             let detail = history.day(day);
             let rows = day_rows(&detail, self.group_by_book);
             self.sheet =
-                Some(DaySheet::new(t, self.screen, day, rows, !detail.sessions.is_empty(), self.group_by_book));
+                Some(DaySheet::new(t, self.screen, day, rows, !detail.sessions.is_empty(), self.group_by_book, l10n));
         }
     }
 
@@ -233,8 +262,8 @@ impl Calendar {
         self.month != month
     }
 
-    /// Returns `Some(grouped)` when the crate::i18n::tr("Group by book") preference changed.
-    pub fn on_gesture(&mut self, g: &Gesture, t: &Theme, history: &History) -> Option<bool> {
+    /// Returns `Some(grouped)` when the "Group by book" preference changed.
+    pub fn on_gesture(&mut self, g: &Gesture, t: &Theme, history: &History, l10n: L10n) -> Option<bool> {
         if let Some(sheet) = &mut self.sheet {
             let day = sheet.day;
             let has_sessions = !history.day(day).sessions.is_empty();
@@ -247,7 +276,7 @@ impl Calendar {
                 DaySheetEvent::Group(grouped) => {
                     self.group_by_book = grouped;
                     self.group_toggle.on = grouped;
-                    self.open_day(t, day, history);
+                    self.open_day(t, day, history, l10n);
                     return Some(grouped);
                 }
             }
@@ -285,7 +314,7 @@ impl Calendar {
                 let day = self.day_at(t, p, history);
                 if let Some(day) = self.down.take().filter(|&d| Some(d) == day) {
                     self.pager.set(0, 1);
-                    self.open_day(t, day, history);
+                    self.open_day(t, day, history, l10n);
                 }
             }
             _ => self.down = None,
@@ -295,23 +324,27 @@ impl Calendar {
 
     pub fn draw(&mut self, cx: &mut DrawCx, history: &History, goal: u32) {
         let t = cx.theme;
+        let l10n = cx.l10n;
         self.sync(t, history);
         self.prev.draw(cx);
         self.next.draw(cx);
-        cx.line(&period_label(self.month), t.button, self.l.label, HAlign::Center);
+        cx.line(&period_label(self.month, l10n), t.button, self.l.label, HAlign::Center);
         let summary = history.summary(self.month);
         if !self.landscape {
-            let mut sub = format!("{} · {} read", duration(summary.totals.secs), days(summary.days_read));
+            let mut parts = vec![
+                duration(summary.totals.secs, l10n),
+                l10n.fmt("stats-chart-days-read", &[("days", days(summary.days_read, l10n).into())]),
+            ];
             if summary.books_finished > 0 {
-                sub += &format!(" · {} finished", summary.books_finished);
+                parts.push(l10n.count("stats-month-finished", summary.books_finished as usize));
             }
-            cx.line(&sub, t.small.gray(INK2), self.l.sub, HAlign::Center);
+            cx.line(&parts.join(" · "), t.small.gray(INK2), self.l.sub, HAlign::Center);
         }
         let calendar = history.calendar(self.month);
         let cells = self.cells(t, calendar.rows());
         let short = self.landscape && self.compact;
-        for (name, column) in WEEKDAYS.iter().zip(self.l.weekdays.columns(7, self.gap(t))) {
-            let name = if short { &name[..1] } else { name };
+        for (i, column) in (0..7).zip(self.l.weekdays.columns(7, self.gap(t))) {
+            let name = if short { weekday_initial(i, l10n) } else { weekday_short(i, l10n) };
             cx.line(&name.to_uppercase(), t.section, column, HAlign::Center);
         }
         let picked = if self.landscape { Some(self.shown(history)) } else { self.selected };
@@ -330,9 +363,12 @@ impl Calendar {
         let foot = Rect::new(self.l.grid.x, last.bottom() + foot_gap, self.l.grid.w, foot_h);
         draw_legend(cx, foot);
         let note = if self.landscape {
-            format!("{} · {}d", short_duration(summary.totals.secs), summary.days_read)
+            l10n.fmt(
+                "stats-calendar-landscape-note",
+                &[("duration", short_duration(summary.totals.secs, l10n).into()), ("days", summary.days_read.into())],
+            )
         } else {
-            "Tap a day for sessions".into()
+            l10n.t("stats-calendar-tap-hint").into_owned()
         };
         cx.line(&note, t.caption.gray(INK2), foot, HAlign::Right);
         if self.landscape {
@@ -345,15 +381,16 @@ impl Calendar {
 
     fn draw_panel(&mut self, cx: &mut DrawCx, history: &History) {
         let t = cx.theme;
+        let l10n = cx.l10n;
         cx.fill(Rect { w: t.hairline, ..self.l.panel }, LINE);
         let day = self.shown(history);
         let (title, sum, toggle_row, list) = self.panel_parts(t);
-        cx.line(&day_title(day), t.heading, title, HAlign::Left);
+        cx.line(&day_title(day, l10n), t.heading, title, HAlign::Left);
         let detail = history.day(day);
         if detail.sessions.is_empty() {
-            cx.line(crate::i18n::tr("No sessions"), t.small.gray(INK2), sum, HAlign::Left);
+            cx.line(&l10n.t("stats-no-sessions"), t.small.gray(INK2), sum, HAlign::Left);
         } else {
-            cx.line(&day_summary(&detail), t.small.gray(INK2), sum, HAlign::Left);
+            cx.line(&day_summary(&detail, l10n), t.small.gray(INK2), sum, HAlign::Left);
             draw_group_row(cx, toggle_row, &self.group_toggle);
         }
         cx.fill(Rect { y: list.y - t.hairline, h: t.hairline, ..list }, LINE);
@@ -369,21 +406,27 @@ fn day_rows(detail: &crate::stats::aggregate::DayDetail, group_by_book: bool) ->
 fn draw_group_row(cx: &mut DrawCx, row: Rect, toggle: &Toggle) {
     let t = cx.theme;
     let label_w = (row.w - Toggle::size(t).0 - t.mm(2.0)).max(0);
-    cx.line(crate::i18n::tr("Group by book"), t.small, Rect { w: label_w, ..row }, HAlign::Left);
+    cx.line(&cx.l10n.t("stats-group-by-book"), t.small, Rect { w: label_w, ..row }, HAlign::Left);
     toggle.draw(cx);
 }
 
 /// `Sun, 29 Nov 2026`.
-fn day_title(day: Day) -> String {
-    let weekday = WEEKDAYS[(day.0 - day.monday().0) as usize];
-    format!("{weekday}, {}", long_date(day))
+fn day_title(day: Day, l10n: L10n) -> String {
+    let weekday = weekday_short((day.0 - day.monday().0) as usize, l10n);
+    l10n.fmt("stats-day-title", &[("weekday", weekday.into()), ("date", long_date(day, l10n).into())])
 }
 
 /// `2 h 38 min · 105 pages · 5 sessions`.
-fn day_summary(detail: &crate::stats::aggregate::DayDetail) -> String {
-    let n = detail.sessions.len();
-    let sessions = if n == 1 { "1 session".to_owned() } else { format!("{n} sessions") };
-    format!("{} · {} · {sessions}", duration(detail.totals.secs), pages(detail.totals.pages))
+fn day_summary(detail: &crate::stats::aggregate::DayDetail, l10n: L10n) -> String {
+    let sessions = l10n.count("stats-sessions-count", detail.sessions.len());
+    l10n.fmt(
+        "stats-day-summary",
+        &[
+            ("duration", duration(detail.totals.secs, l10n).into()),
+            ("pages", pages(detail.totals.pages, l10n).into()),
+            ("sessions", sessions.into()),
+        ],
+    )
 }
 
 /// A page of a day's sessions (or grouped books), or that there were none.
@@ -396,11 +439,13 @@ fn draw_day(
     per_page: usize,
 ) {
     let t = cx.theme;
+    let l10n = cx.l10n;
     if detail.sessions.is_empty() {
-        let note = "No reading recorded on this day.";
-        cx.paragraph(note, t.body.gray(INK2), list.inset_xy(t.mm(2.0), 0), HAlign::Center);
+        let note = l10n.t("stats-day-empty");
+        cx.paragraph(&note, t.body.gray(INK2), list.inset_xy(t.mm(2.0), 0), HAlign::Center);
         return;
     }
+    let untitled = l10n.t("stats-untitled");
     if group_by_book {
         let books = detail.by_book();
         let first = (page * per_page).min(books.len());
@@ -408,10 +453,10 @@ fn draw_day(
         let row_h = session_h(t);
         for (i, book) in shown.iter().enumerate() {
             let row = Rect::new(list.x, list.y + i as i32 * row_h, list.w, row_h);
-            let title = if book.title.is_empty() { "Untitled" } else { book.title };
+            let title = if book.title.is_empty() { &untitled } else { book.title };
             let sub = match book.times {
                 Some((start, end)) => format!("{} – {}", start.h24(), end.h24()),
-                None => format!("{} sessions", book.sessions),
+                None => l10n.count("stats-sessions-count", book.sessions as usize),
             };
             super::draw_session_row(cx, row, i > 0, title, &sub, book.totals.secs, book.totals.pages);
         }
@@ -419,7 +464,7 @@ fn draw_day(
     }
     let first = (page * per_page).min(detail.sessions.len());
     let shown = &detail.sessions[first..(first + per_page).min(detail.sessions.len())];
-    super::draw_sessions(cx, list, shown, |e| if e.title.is_empty() { "Untitled".into() } else { e.title.into() });
+    super::draw_sessions(cx, list, shown, |e| if e.title.is_empty() { untitled.to_string() } else { e.title.into() });
 }
 
 struct CellStyles {
@@ -480,7 +525,12 @@ fn draw_cell(cx: &mut DrawCx, r: Rect, day: Day, s: CellState, picked: bool, z: 
     let y = r.y + (r.h - block) / 2;
     cx.line(&number, style, Rect::new(r.x, y, r.w, day_h), HAlign::Center);
     if s.secs > 0 {
-        cx.line(&cell_time(s.secs), z.mins.gray(fg), Rect::new(r.x, y + day_h + gap, r.w, mins_h), HAlign::Center);
+        cx.line(
+            &cell_time(s.secs, cx.l10n),
+            z.mins.gray(fg),
+            Rect::new(r.x, y + day_h + gap, r.w, mins_h),
+            HAlign::Center,
+        );
     }
     if s.today {
         let d = t.mm(1.1).max(2);
@@ -491,19 +541,20 @@ fn draw_cell(cx: &mut DrawCx, r: Rect, day: Day, s: CellState, picked: bool, z: 
 }
 
 /// `35m`, `1h05`, `2h`, `<1m`.
-fn cell_time(secs: u64) -> String {
+fn cell_time(secs: u64, l10n: L10n) -> String {
     let mins = crate::stats::aggregate::mins(secs);
     match (mins / 60, mins % 60) {
-        (0, 0) => "<1m".into(),
-        (0, m) => format!("{m}m"),
-        (h, 0) => format!("{h}h"),
-        (h, m) => format!("{h}h{m:02}"),
+        (0, 0) => l10n.t("stats-under-min-short").into_owned(),
+        (0, m) => l10n.fmt("stats-compact-min", &[("minutes", m.into())]),
+        (h, 0) => l10n.fmt("stats-short-hours", &[("hours", h.into())]),
+        (h, m) => l10n.fmt("stats-cell-hours-min", &[("hours", h.into()), ("minutes", format!("{m:02}").into())]),
     }
 }
 
 /// `Less □ □ ■ ■ More`, the four shades.
 fn draw_legend(cx: &mut DrawCx, r: Rect) {
     let t = cx.theme;
+    let l10n = cx.l10n;
     let style = t.caption.gray(INK2);
     let (size, gap) = (t.mm(2.5), t.mm(1.0));
     let mut x = r.x;
@@ -512,7 +563,7 @@ fn draw_legend(cx: &mut DrawCx, r: Rect) {
         cx.line(text, style, Rect { x: *x, w, ..r }, HAlign::Left);
         *x += w + gap;
     };
-    word(cx, &mut x, "Less");
+    word(cx, &mut x, &l10n.t("stats-legend-less"));
     for (fill, border) in [(PAPER, INK3), (FILL, INK3), (SHADE, INK3), (INK_FILL, INK_FILL)] {
         let swatch = Rect::new(x, r.center().y - size / 2, size, size);
         let radius = t.mm(0.45) as f32;
@@ -520,7 +571,7 @@ fn draw_legend(cx: &mut DrawCx, r: Rect) {
         cx.canvas.stroke_rounded_rect(swatch, radius, t.hairline as f32, border);
         x += size + gap;
     }
-    word(cx, &mut x, "More");
+    word(cx, &mut x, &l10n.t("stats-legend-more"));
 }
 
 enum DaySheetEvent {
@@ -543,7 +594,15 @@ pub(super) struct DaySheet {
 }
 
 impl DaySheet {
-    pub(super) fn new(t: &Theme, screen: Rect, day: Day, rows: usize, has_sessions: bool, group_by_book: bool) -> Self {
+    pub(super) fn new(
+        t: &Theme,
+        screen: Rect,
+        day: Day,
+        rows: usize,
+        has_sessions: bool,
+        group_by_book: bool,
+        l10n: L10n,
+    ) -> Self {
         let row = session_h(t);
         let toggle_h = t.mm(7.0);
         let sum_h = if has_sessions {
@@ -563,7 +622,7 @@ impl DaySheet {
                 (per_page, per_page as i32 * row, pager_h)
             }
         };
-        let sheet = Sheet::open(day_title(day), fixed + list_h + pager, screen, t);
+        let sheet = Sheet::open(day_title(day, l10n), fixed + list_h + pager, screen, t);
         let content = sheet.content(t);
         let sum = Rect { h: line_h(t.small), ..content };
         let toggle_row = Rect { y: sum.bottom() + t.mm(1.0), h: toggle_h, ..content };
@@ -597,7 +656,7 @@ impl DaySheet {
         self.sheet.draw(cx);
         let detail = history.day(self.day);
         if !detail.sessions.is_empty() {
-            cx.line(&day_summary(&detail), t.small.gray(INK2), self.sum, HAlign::Left);
+            cx.line(&day_summary(&detail, cx.l10n), t.small.gray(INK2), self.sum, HAlign::Left);
             draw_group_row(cx, self.toggle_row, &self.group_toggle);
             cx.fill(Rect { y: self.list.y - t.hairline, h: t.hairline, ..self.list }, LINE);
         }
@@ -607,17 +666,22 @@ impl DaySheet {
 }
 
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::Parts;
     let mut text = crate::gfx::TextRenderer::new();
-    let mut s = super::tests::sample(t, screen);
+    let mut s = super::tests::sample(t, screen, l10n);
     // November 2026 starts on a Sunday: six rows.
     let november = s.history.around(crate::stats::aggregate::Span::Month, Day::parse("2026-11-01").unwrap());
     s.calendar.show(november, None);
     let c = &s.calendar;
     let panel = Rect::new(screen.x + t.margin, t.top_bar, screen.w - 2 * t.margin, screen.h - t.top_bar);
     let cells = c.cells(t, 6);
-    let label_w = text.width("September 2026", t.button).ceil() as i32;
+    let september = Period {
+        span: crate::stats::aggregate::Span::Month,
+        first: Day::parse("2026-09-01").unwrap(),
+        last: Day::parse("2026-09-30").unwrap(),
+    };
+    let label_w = text.width(&period_label(september, l10n), t.button).ceil() as i32;
     let mut parts = vec![
         Parts::new(
             "Reading stats calendar",
@@ -635,17 +699,33 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
     );
     let z = CellStyles::new(t, c.landscape, c.compact);
     let cell_text = line_h(z.day) + t.mm(0.45) + line_h(z.mins);
-    let widest = text.width("10h59", z.mins).max(text.width("30", z.day)).ceil() as i32;
+    let widest = text.width(&cell_time(10 * 3600 + 59 * 60, l10n), z.mins).max(text.width("30", z.day)).ceil() as i32;
     parts.push(Parts::new("Reading stats calendar day", panel, []).title(cells[0], widest).body(cells[0], cell_text));
-    let weekday = text.width("WED", t.section).ceil() as i32;
+    let weekday = (0..7)
+        .map(|i| {
+            let name = if c.landscape && c.compact { weekday_initial(i, l10n) } else { weekday_short(i, l10n) };
+            text.width(&name.to_uppercase(), t.section).ceil() as i32
+        })
+        .max()
+        .unwrap_or(0);
     parts.push(
         Parts::new("Reading stats calendar weekday", panel, []).title(c.l.weekdays.columns(7, c.gap(t))[0], weekday),
     );
+    let summary_text = l10n.fmt(
+        "stats-day-summary",
+        &[
+            ("duration", duration(2 * 3600 + 38 * 60, l10n).into()),
+            ("pages", pages(105, l10n).into()),
+            ("sessions", l10n.count("stats-sessions-count", 5).into()),
+        ],
+    );
+    let heading_text = day_title(Day::parse("2026-09-30").unwrap(), l10n);
+    let group_text = l10n.t("stats-group-by-book");
     if c.landscape {
         let (title, sum, toggle_row, list) = c.panel_parts(t);
-        let summary = text.width("2 h 38 min · 105 pages · 5 sessions", t.small).ceil() as i32;
-        let heading = text.width("Wed, 30 Sep 2026", t.heading).ceil() as i32;
-        let group_label = text.width("Group by book", t.small).ceil() as i32;
+        let summary = text.width(&summary_text, t.small).ceil() as i32;
+        let heading = text.width(&heading_text, t.heading).ceil() as i32;
+        let group_label = text.width(&group_text, t.small).ceil() as i32;
         let label_rect = Rect { w: (toggle_row.w - Toggle::size(t).0 - t.mm(2.0)).max(0), ..toggle_row };
         parts.push(
             Parts::new("Reading stats day panel", panel, [c.pager.rect()])
@@ -656,11 +736,11 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
         parts.push(Parts::new("Reading stats day panel title", panel, []).title(title, heading));
         parts.push(Parts::new("Reading stats day panel group", panel, []).title(label_rect, group_label));
     } else {
-        let sheet = DaySheet::new(t, screen, Day::parse("2026-11-29").unwrap(), 40, true, false);
-        let heading = text.width("Wed, 30 Sep 2026", t.heading).ceil() as i32;
+        let sheet = DaySheet::new(t, screen, Day::parse("2026-11-29").unwrap(), 40, true, false, l10n);
+        let heading = text.width(&heading_text, t.heading).ceil() as i32;
         let title = sheet.sheet.title_rect(t).unwrap();
-        let summary = text.width("2 h 38 min · 105 pages · 5 sessions", t.small).ceil() as i32;
-        let group_label = text.width("Group by book", t.small).ceil() as i32;
+        let summary = text.width(&summary_text, t.small).ceil() as i32;
+        let group_label = text.width(&group_text, t.small).ceil() as i32;
         let label_rect = Rect { w: (sheet.toggle_row.w - Toggle::size(t).0 - t.mm(2.0)).max(0), ..sheet.toggle_row };
         parts.push(
             Parts::new("Reading stats day sheet", sheet.sheet.rect(), [sheet.pager.rect()])

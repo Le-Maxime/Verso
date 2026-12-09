@@ -396,12 +396,16 @@ impl Books {
         if std::mem::take(&mut self.navigation_unsaved)
             && let Err(e) = self.navigation_writer.save(self.navigation.clone())
         {
-            self.navigation_failed(anyhow::anyhow!("Couldn't save library navigation: {e:#}"));
+            let err = format!("{e:#}");
+            let msg = self.l10n.fmt("library-save-nav-error", &[("error", err.as_str().into())]);
+            self.navigation_failed(anyhow::anyhow!(msg));
         }
         if std::mem::take(&mut self.choices_unsaved)
             && let Err(e) = self.navigation_writer.save_choices(Choices { sort: self.sort, view: self.view })
         {
-            self.navigation_failed(anyhow::anyhow!("Couldn't save the sort and view: {e:#}"));
+            let err = format!("{e:#}");
+            let msg = self.l10n.fmt("library-save-choices-error", &[("error", err.as_str().into())]);
+            self.navigation_failed(anyhow::anyhow!(msg));
         }
     }
     /// Advances `settings_seen` past our own completed background sort and
@@ -466,14 +470,19 @@ impl Books {
         self.grid_book(i).map_or_else(String::new, |b| self.sort.page_label(b))
     }
     pub(super) fn open_sort_menu(&mut self, t: &Theme) {
-        let items = Sort::ALL.iter().map(|s| (None, s.label().to_owned())).collect();
+        let items =
+            Sort::ALL.iter().map(|&s| (None, crate::screens::format::sort_label(s, self.l10n).into_owned())).collect();
         let button = self.sort_button.rect();
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
         // Compact rows: five short words don't need full-height rows.
         let anchor = Point::new(button.center().x, button.bottom());
-        let view =
-            Segmented::texts(&["Tiles", "List"], LibraryView::ALL.iter().position(|&v| v == self.view).unwrap_or(0));
-        let choice = Some(("View".to_owned(), view));
+        let tiles = self.l10n.t("library-view-tiles");
+        let list = self.l10n.t("library-view-list");
+        let view = Segmented::texts(
+            &[tiles.as_ref(), list.as_ref()],
+            LibraryView::ALL.iter().position(|&v| v == self.view).unwrap_or(0),
+        );
+        let choice = Some((self.l10n.t("library-view-label").into_owned(), view));
         let mut menu = PopupMenu::open_with_choice(items, anchor, area, t, t.mm(SORT_ROW_MM), choice);
         menu.set_checked(Sort::ALL.iter().position(|&s| s == self.sort));
         self.overlay = Some(Overlay::Sort(menu));

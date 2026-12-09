@@ -33,6 +33,31 @@ fn main() {
     println!("cargo:rustc-env=VERSO_GIT_COMMIT={commit}");
 
     embed_release_notes();
+    embed_locales();
+}
+
+/// `locales/<code>.ftl` as `(code, source)` pairs in `$OUT_DIR/locales.rs`,
+/// English first and remaining locales in code order. Adding a new `.ftl` file
+/// registers that locale automatically with no Rust changes.
+fn embed_locales() {
+    let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("locales");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut locales: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)
+        .expect("reading crates/verso/locales")
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter_map(|p| Some((p.file_name()?.to_str()?.strip_suffix(".ftl")?.to_owned(), p.clone())))
+        .collect();
+    locales.sort_by(|(a, _), (b, _)| (a != "en", a.as_str()).cmp(&(b != "en", b.as_str())));
+    let mut out = String::from("&[\n");
+    for (code, path) in locales {
+        let path = path.canonicalize().expect("a locale file");
+        println!("cargo:rerun-if-changed={}", path.display());
+        out.push_str(&format!("    ({code:?}, include_str!({:?})),\n", path.display().to_string()));
+    }
+    out.push_str("]\n");
+    let target = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("locales.rs");
+    std::fs::write(target, out).expect("writing locales.rs");
 }
 
 /// `dist/release-notes/<version>.txt` as `(version, text)` pairs in

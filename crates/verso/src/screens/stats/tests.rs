@@ -83,9 +83,9 @@ fn write_files(store: &Store, sessions: &[(&str, &str, u64)], records: &[(&str, 
 
 /// An empty screen laid out for `screen`, for fit checks: nothing is ever
 /// read or written in its folder.
-pub(super) fn sample(t: &Theme, screen: Rect) -> StatsScreen {
+pub(super) fn sample(t: &Theme, screen: Rect, l10n: L10n) -> StatsScreen {
     let store = Store::at(std::env::temp_dir().join("verso-stats-fit-never-written"));
-    StatsScreen::load(t, screen, store, no_wake(), Some(day("2026-12-01")))
+    StatsScreen::load_l10n(t, screen, store, no_wake(), Some(day("2026-12-01")), l10n)
 }
 
 fn tap(s: &mut StatsScreen, at: impl FnOnce(&StatsScreen) -> Point, t: &Theme, screen: Rect) -> Action {
@@ -113,6 +113,7 @@ fn with_cx(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx) -> Action) -> A
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     f(&mut cx)
 }
@@ -163,7 +164,7 @@ impl Frame {
 fn periods_step_back_to_the_first_day_read_and_never_past_today() {
     let t = Theme::for_dpi(300);
     let (_dir, mut s) = screen_with(&[("2025-06-15", 45), ("2026-11-29", 60), ("2026-12-01", 20)], &t, PORTRAIT);
-    let shown = |s: &StatsScreen| period_label(s.overview.period);
+    let shown = |s: &StatsScreen| period_label(s.overview.period, L10n::default());
     assert_eq!(shown(&s), "30 Nov – 6 Dec 2026", "opens on this week");
     let (prev, next) = (s.overview.prev.rect().center(), s.overview.next.rect().center());
     tap(&mut s, |_| next, &t, PORTRAIT);
@@ -184,7 +185,7 @@ fn periods_step_back_to_the_first_day_read_and_never_past_today() {
     assert!(!s.overview.prev.enabled && !s.overview.next.enabled, "All-time doesn't step");
     let new_year =
         Period { span: crate::stats::aggregate::Span::Week, first: day("2025-12-29"), last: day("2026-01-04") };
-    assert_eq!(period_label(new_year), "29 Dec – 4 Jan 2026");
+    assert_eq!(period_label(new_year, L10n::default()), "29 Dec – 4 Jan 2026");
 }
 
 #[test]
@@ -241,7 +242,10 @@ fn the_goal_steps_by_15_minutes_from_off_to_8_hours() {
     use crate::ui::widgets::Step::{Less, More};
     let steps = [(0, More), (15, Less), (60, More), (465, More), (480, More), (20, More), (20, Less), (999, Less)];
     assert_eq!(steps.map(|(goal, step)| stepped_goal(goal, step)), [15, 0, 75, 480, 480, 30, 15, 465]);
-    assert_eq!([0, 45, 60, 75, 480].map(goal_label), ["Off", "45 min", "1 h", "1 h 15 min", "8 h"]);
+    assert_eq!(
+        [0, 45, 60, 75, 480].map(|m| goal_label(m, L10n::default())),
+        ["Off", "45 min", "1 h", "1 h 15 min", "8 h"]
+    );
 }
 
 #[test]
@@ -254,11 +258,14 @@ fn turning_the_display_keeps_what_each_tab_shows() {
     tap(&mut s, |s| segment(s.tabs.rect(), 3, 1), &t, PORTRAIT);
     let june = s.history.around(Span::Month, day("2025-06-01"));
     s.calendar.show(june, Some(day("2025-06-15")));
-    s.books.open_book(&t, "a", &s.history);
+    s.books.open_book(&t, "a", &s.history, L10n::default());
     let mut state = RelayoutState::default();
     s.relayout_state(&mut state);
     let resume = state.in_stats.clone().unwrap();
-    assert_eq!((resume.tab, period_label(resume.period), resume.goal_picker), (Tab::Calendar, "2025".into(), true));
+    assert_eq!(
+        (resume.tab, period_label(resume.period, L10n::default()), resume.goal_picker),
+        (Tab::Calendar, "2025".into(), true)
+    );
     assert_eq!((resume.month, resume.day, resume.book.as_deref()), (june, Some(day("2025-06-15")), Some("a")));
     assert!(s.can_auto_turn());
     let landscape = Rect::new(0, 0, 1696, 1272);
@@ -321,7 +328,7 @@ fn calendar_days_open_their_sessions_and_days_to_come_stay_shut() {
     let read = [("2026-11-26", 30), ("2026-11-26", 20), ("2026-11-30", 15)];
     let (_dir, mut s) = screen_with(&read, &t, PORTRAIT);
     tap(&mut s, |s| segment(s.tabs.rect(), 3, 1), &t, PORTRAIT);
-    assert_eq!(period_label(s.calendar.month), "December 2026");
+    assert_eq!(period_label(s.calendar.month, L10n::default()), "December 2026");
     tap(&mut s, |s| s.calendar.prev.rect().center(), &t, PORTRAIT);
     assert_eq!(s.history.calendar(s.calendar.month).rows(), 6, "November 2026 starts on a Sunday");
     // A day read opens its sheet: both sessions on one page.
@@ -339,17 +346,17 @@ fn calendar_days_open_their_sessions_and_days_to_come_stay_shut() {
     s.calendar.sheet = None;
     let from = cell(&s, "2026-11-27", &t);
     swipe_left(&mut s, from, &t, PORTRAIT);
-    assert_eq!(period_label(s.calendar.month), "December 2026", "a swipe on the grid steps the month");
+    assert_eq!(period_label(s.calendar.month, L10n::default()), "December 2026", "a swipe on the grid steps the month");
     // So do page buttons, but under a day's sheet they only page it.
     key(&mut s, crate::platform::KeyAction::PagePrev, &t, PORTRAIT);
-    assert_eq!(period_label(s.calendar.month), "November 2026");
+    assert_eq!(period_label(s.calendar.month, L10n::default()), "November 2026");
     tap(&mut s, |s| cell(s, "2026-11-27", &t), &t, PORTRAIT);
     key(&mut s, crate::platform::KeyAction::PageNext, &t, PORTRAIT);
-    assert_eq!(period_label(s.calendar.month), "November 2026");
+    assert_eq!(period_label(s.calendar.month, L10n::default()), "November 2026");
     assert!(s.calendar.sheet.is_some());
     s.calendar.sheet = None;
     key(&mut s, crate::platform::KeyAction::PageNext, &t, PORTRAIT);
-    assert_eq!(period_label(s.calendar.month), "December 2026");
+    assert_eq!(period_label(s.calendar.month, L10n::default()), "December 2026");
     tap(&mut s, |s| cell(s, "2026-12-05", &t), &t, PORTRAIT);
     assert!(s.calendar.sheet.is_none() && s.calendar.selected.is_none());
     // Held sideways the day shows beside the grid: today, a month's last
@@ -373,18 +380,23 @@ fn books_tag_those_deleted_in_verso_and_say_when_no_time_was_recorded() {
     tap(&mut s, |s| segment(s.tabs.rect(), 3, 2), &t, PORTRAIT);
     let today = s.history.today();
     let all = s.history.books(Filter::All);
-    let sides: Vec<_> = all.iter().map(|b| super::books::right_side(b, Filter::All, today)).collect();
+    let sides: Vec<_> = all.iter().map(|b| super::books::right_side(b, Filter::All, today, L10n::default())).collect();
     let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
     assert_eq!(sides, [pair("1h 30m", "Reading"), pair("1h", "Finished"), pair("Finished", "No time logged")]);
     let again = crate::stats::aggregate::BookLine { finished: false, ..all[1].clone() };
-    assert_eq!(super::books::right_side(&again, Filter::All, today).1, "Reading again", "a re-read left unfinished");
+    assert_eq!(
+        super::books::right_side(&again, Filter::All, today, L10n::default()).1,
+        "Reading again",
+        "a re-read left unfinished"
+    );
     let kept: Vec<_> = ["a", "gone", "kim"].map(|id| s.books.is_kept(id)).into();
     assert_eq!(kept, [true, false, true], "a book deleted in Verso has no reading state");
     // Finished: latest finish first, by date.
     tap(&mut s, |s| segment(s.books.filters.rect(), 2, 1), &t, PORTRAIT);
     assert_eq!(s.books.filter, Filter::Finished);
     let finished = s.history.books(Filter::Finished);
-    let sides: Vec<_> = finished.iter().map(|b| super::books::right_side(b, Filter::Finished, today)).collect();
+    let sides: Vec<_> =
+        finished.iter().map(|b| super::books::right_side(b, Filter::Finished, today, L10n::default())).collect();
     assert_eq!(sides, [pair("20 Nov", "1h"), pair("14 Oct", "No time logged")]);
     tap(&mut s, |s| Point::new(PORTRAIT.center().x, s.books.l.list.y + s.books.row_h / 2), &t, PORTRAIT);
     assert_eq!(s.books.sheet.as_ref().map(|b| b.id.as_str()), Some("gone"));
@@ -396,7 +408,7 @@ fn returning_over_the_screen_reads_the_files_again() {
     let records: [(&str, &str, &[&str]); 1] = [("a", "Emma", &[])];
     let (_dir, mut s) = screen_of(&[("a", "2026-12-01", 20)], &records, &t, PORTRAIT);
     tap(&mut s, |s| segment(s.tabs.rect(), 3, 2), &t, PORTRAIT);
-    s.books.open_book(&t, "a", &s.history);
+    s.books.open_book(&t, "a", &s.history, L10n::default());
     assert!(s.books.is_kept("a"));
     // Over it, Settings sets a goal and imports a day; Wi-Fi transfer deletes the book.
     s.store.update_settings(|x| x.daily_reading_goal_mins = 30).unwrap();
@@ -417,6 +429,7 @@ fn returning_over_the_screen_reads_the_files_again() {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     s.on_return(&mut cx);
     assert!(s.busy(), "read on a thread of its own");
@@ -468,7 +481,7 @@ fn a_books_sessions_page_in_its_sheet() {
     assert_ne!(frame.pixels(list), first);
     // Without time recorded, a short sheet says so.
     let (_dir, mut s) = screen_of(&[], &[("kim", "Kim", &["2026-10-14"])], &t, PORTRAIT);
-    s.books.open_book(&t, "kim", &s.history);
+    s.books.open_book(&t, "kim", &s.history, L10n::default());
     let sheet = s.books.sheet.as_ref().unwrap();
     assert!(sheet.sheet.rect().h < PORTRAIT.h / 3 && sheet.pager.pages == 1);
     frame.draw(&mut s, &t);

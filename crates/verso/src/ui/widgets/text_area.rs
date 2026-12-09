@@ -2,6 +2,8 @@
 //! single-line field's grapheme-safe logic, and the box scrolls to keep the
 //! cursor in view. There is no newline key; line breaks already in a value
 //! (an imported note) are kept.
+use std::borrow::Cow;
+
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::text_field;
@@ -22,14 +24,14 @@ pub struct TextArea {
     scroll: usize,
     pub focused: bool,
     /// Shown while empty and unfocused.
-    pub placeholder: &'static str,
+    pub placeholder: Cow<'static, str>,
     /// The most characters the text may hold; longer inserts are cut short.
     pub limit: usize,
 }
 
 impl TextArea {
-    pub fn new(placeholder: &'static str, limit: usize) -> Self {
-        Self { placeholder, limit, ..Self::default() }
+    pub fn new(placeholder: impl Into<Cow<'static, str>>, limit: usize) -> Self {
+        Self { placeholder: placeholder.into(), limit, ..Self::default() }
     }
     pub fn value(&self) -> &str {
         &self.value
@@ -86,7 +88,7 @@ impl TextArea {
         let style = t.body;
         let line_h = style.line_height() as i32;
         if self.value.is_empty() && !self.focused {
-            cx.line(self.placeholder, style.gray(INK2), Rect { h: line_h, ..inner }, HAlign::Left);
+            cx.line(&self.placeholder, style.gray(INK2), Rect { h: line_h, ..inner }, HAlign::Left);
             return;
         }
         // Leave room at the right edge for the cursor.

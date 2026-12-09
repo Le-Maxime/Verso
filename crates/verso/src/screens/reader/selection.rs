@@ -337,7 +337,7 @@ impl SelectionState {
             Ok(None) => {} // Blank space leaves the last valid selection intact.
             Err(message) => {
                 log::warn!("selection: {message}");
-                cx.toast(crate::i18n::tr("Couldn't select text"), None);
+                cx.toast(cx.l10n.t("reader-select-text-error"), None);
             }
         }
         if let Some(focus) = self.queued.take()
@@ -371,6 +371,7 @@ mod tests {
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: crate::i18n::L10n::default(),
         };
         test(&mut state, &worker, &commands, &mut cx);
     }

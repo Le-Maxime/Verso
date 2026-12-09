@@ -62,13 +62,14 @@ impl Reader {
         let state = self.store.book(&self.id);
         let selection = self.dictionary_selection(&state);
         let languages = self.online_languages(&state, &settings);
-        let tabs = Tabs::new(tab, self.store.online(), self.worker.waker(), languages);
+        let tabs = Tabs::new(tab, self.store.online(), self.worker.waker(), languages).with_l10n(cx.l10n);
         let offer = self.store.updates().offer("wordforms-ru");
         // A long-pressed word (not a drag) comes with the units around it.
         let context = self.selection.selected.as_ref().and_then(|s| s.context.as_ref()).map(Into::into);
-        let mut lookup = Lookup::in_context(query, context, service, cx.theme, self.screen, word, selection, tabs)
-            .with_keyboard_layouts(&settings.keyboard_layouts, cx.theme)
-            .with_forms_offer(offer, cx.theme);
+        let mut lookup =
+            Lookup::in_context(query, context, service, cx.theme, self.screen, word, selection, tabs, cx.l10n)
+                .with_keyboard_layouts(&settings.keyboard_layouts, cx.theme)
+                .with_forms_offer(offer, cx.theme);
         if settings.dictionary_expanded {
             lookup = lookup.expanded(cx.theme);
         }
@@ -102,7 +103,7 @@ impl Reader {
     pub(super) fn open_passage_actions(&mut self, cx: &mut EventCx) {
         let passage = self.selected_rect().unwrap_or_else(|| Rect::centered(self.screen.center(), 0, 0));
         let text = self.selection.selected.as_ref().map_or("", |s| s.text.as_str());
-        let bar = SelectionActions::new(cx.theme, self.screen, passage, text);
+        let bar = SelectionActions::new(cx.theme, self.screen, passage, text, cx.l10n);
         self.overlay = Overlay::SelectionActions(Box::new(bar));
         cx.redraw();
     }

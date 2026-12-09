@@ -34,7 +34,7 @@ impl Lookup {
         let step = text.paginate_styled_step(pages);
         self.layout_timing.1 += started.elapsed();
         if let Err(e) = step {
-            self.layout_error = Some(format!("Couldn't lay out this text: {e}"));
+            self.layout_error = Some(self.l10n.fmt("lookup-layout-error", &[("error", e.to_string().into())]));
             self.pages = None;
             self.pager.set(0, 1);
             self.pager.incomplete = false;
@@ -60,24 +60,12 @@ impl Lookup {
         let mut parts = Vec::new();
         match self.matches.iter().position(|m| Some(&m.dictionary) == self.selected.as_ref()) {
             Some(i) => parts.push(format!("{} / {n}", i + 1)),
-            None if n > 0 || self.complete => {
-                if crate::i18n::is_ru() {
-                    parts.push(format!("найдено: {n}"));
-                } else {
-                    parts.push(format!("{n} found"));
-                }
-            }
+            None if n > 0 || self.complete => parts.push(self.l10n.count("lookup-found-count", n)),
             None => {}
         }
         if !self.complete {
-            parts.push(
-                if self.preparing.is_some() {
-                    crate::i18n::tr("Preparing…")
-                } else {
-                    crate::i18n::tr("Searching…")
-                }
-                .to_owned(),
-            );
+            let key = if self.preparing.is_some() { "lookup-preparing" } else { "lookup-searching" };
+            parts.push(self.l10n.t(key).into_owned());
         }
         parts.join(" · ")
     }
@@ -106,17 +94,18 @@ impl Lookup {
         let t = cx.theme;
         let r = self.heading;
         if self.keyboard.visible {
-            let title = match self.tabs.current() {
-                Tab::Dictionary => crate::i18n::tr("Look up word"),
-                Tab::Wikipedia => crate::i18n::tr("Search Wikipedia"),
-                Tab::Translate => crate::i18n::tr("Translate text"),
+            let key = match self.tabs.current() {
+                Tab::Dictionary => "lookup-title-dictionary",
+                Tab::Wikipedia => "lookup-title-wikipedia",
+                Tab::Translate => "lookup-title-translate",
             };
-            cx.line(title, t.heading, r, HAlign::Left);
+            cx.line(&cx.l10n.t(key), t.heading, r, HAlign::Left);
         } else {
             // As much as may show.
             let start = |query: &str| one_line(&query.chars().take(QUERY_LIMIT).collect::<String>());
             let words = start(self.shown_query());
-            let label = if words.is_empty() { crate::i18n::tr("Look up a word") } else { words.as_str() };
+            let empty_label = cx.l10n.t("lookup-empty-query");
+            let label = if words.is_empty() { empty_label.as_ref() } else { words.as_str() };
             let style = t.dictionary_headword;
             let gap = t.mm(1.5);
             // Beside the query: ✎ at the book's word, "← previous" deeper, or
@@ -124,14 +113,9 @@ impl Lookup {
             let crumb = match self.history.last() {
                 Some(v) => Some(format!("← {}", start(&v.query))),
                 // Characters, as Translate counts: not every script has spaces.
-                None => too_long(&self.query).then(|| {
-                    let count = self.query.trim().chars().count();
-                    if crate::i18n::is_ru() {
-                        format!("{count} {}", crate::i18n::ru_plural(count, "символ", "символа", "символов"))
-                    } else {
-                        format!("{count} characters")
-                    }
-                }),
+                None => {
+                    too_long(&self.query).then(|| cx.l10n.count("lookup-char-count", self.query.trim().chars().count()))
+                }
             };
             let crumb_style = t.small;
             let after = match &crumb {
@@ -180,16 +164,20 @@ impl Lookup {
             .catalog
             .iter()
             .find(|d| Some(&d.id) == self.selected.as_ref())
-            .map_or_else(|| "Dictionaries".into(), |d| self.title(d));
+            .map_or_else(|| cx.l10n.t("dicts-title").into_owned(), |d| self.title(d));
         self.switcher.draw(cx, &name, status);
     }
     fn draw_wikipedia_row(&self, cx: &mut DrawCx) {
         let found = self.tabs.wikipedia();
-        self.other_matches.draw(cx, "Other matches", &found.matches().len().saturating_sub(1).to_string());
+        self.other_matches.draw(
+            cx,
+            &cx.l10n.t("lookup-wiki-other-matches"),
+            &found.matches().len().saturating_sub(1).to_string(),
+        );
         if let Some(hits) = found.listing() {
             let style = cx.theme.small.gray(INK2);
-            let count = format!("{} {}", hits.len(), if hits.len() == 1 { "result" } else { "results" });
-            let full = format!("No exact match · {count}");
+            let count = cx.l10n.count("lookup-wiki-result-count", hits.len());
+            let full = cx.l10n.fmt("lookup-wiki-no-exact", &[("count", count.as_str().into())]);
             let fits = cx.text.width(&full, style) <= self.hit_count.w as f32;
             cx.line(if fits { &full } else { &count }, style, self.hit_count, HAlign::Left);
         }
@@ -199,15 +187,15 @@ impl Lookup {
         let (t, row) = (cx.theme, self.translate_row);
         let languages = self.tabs.languages();
         let Some(target) = languages.target else {
-            return cx.line(crate::i18n::tr("Translate into which language?"), t.button, row, HAlign::Left);
+            return cx.line(&cx.l10n.t("lookup-translate-into-which"), t.button, row, HAlign::Left);
         };
         let (from, into) = (self.source.rect(), self.target.rect());
-        let mut source = self.tabs.translate().source_label(languages);
+        let mut source = self.tabs.translate().source_label(languages, cx.l10n);
         // Beside the service button "Auto (Portuguese)" may not fit: the
         // detected language is in the source list too.
         let room = from.w - 2 * t.mm(2.2) - t.icon_small - t.mm(1.0);
         if languages.source.is_none() && cx.text.width(&source, t.button) > room as f32 {
-            source = "Auto".into();
+            source = cx.l10n.t("lookup-translate-auto").into_owned();
         }
         self.source.draw(cx, &source, "");
         cx.line("→", t.body, Rect::new(from.right(), row.y, into.x - from.right(), row.h), HAlign::Center);
@@ -236,9 +224,9 @@ impl Lookup {
         let (mut result, mut bytes);
         loop {
             let blocks = if self.on_dictionary() {
-                content(&self.state, self.pending, too_long(&self.query), &self.warnings, self.forms_hint(), t)
+                content(&self.state, self.pending, too_long(&self.query), &self.warnings, self.forms_hint(), t, cx.l10n)
             } else {
-                self.tabs.content(t)
+                self.tabs.content(t, cx.l10n)
             };
             bytes =
                 blocks.iter().map(|b| if let StyledBlock::Paragraph(p) = b { p.text.len() } else { 0 }).sum::<usize>();
@@ -284,7 +272,7 @@ impl Lookup {
                 self.pages = Some(pages);
             }
             Err(e) => {
-                self.layout_error = Some(format!("Couldn't lay out this text: {e}"));
+                self.layout_error = Some(cx.l10n.fmt("lookup-layout-error", &[("error", e.to_string().into())]));
                 self.paged = false;
                 self.pager.set(0, 1);
                 self.pager.incomplete = false;

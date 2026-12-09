@@ -54,7 +54,7 @@ impl State {
             }
             worker::Reply::Loaded(Err(e)) => {
                 self.load_error = Some(e.clone());
-                Some(format!("Couldn't load highlights: {e}"))
+                Some(self.l10n.fmt("notes-load-error", &[("error", e.as_str().into())]))
             }
             worker::Reply::Saved(result) => {
                 self.pending = false;
@@ -62,11 +62,12 @@ impl State {
                 match result {
                     Ok(()) => {
                         let retried = self.save_error.take().is_some();
-                        (retried || !quiet).then(|| if retried { "Saved after retry" } else { "Saved" }.into())
+                        let key = if retried { "notes-saved-after-retry" } else { "notes-saved" };
+                        (retried || !quiet).then(|| self.l10n.t(key).into_owned())
                     }
                     Err(e) => {
                         self.save_error = Some(e.clone());
-                        Some(format!("Couldn't save highlights and notes: {e}"))
+                        Some(self.l10n.fmt("notes-save-error", &[("error", e.as_str().into())]))
                     }
                 }
             }

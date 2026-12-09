@@ -308,7 +308,7 @@ impl Session {
         };
         self.last_code = code.clone();
         // Made before locking: it reads the names, which takes the lock.
-        let api = Arc::new(Api::new(Auth::with_code(code), self.context()));
+        let api = Arc::new(Api::new(Auth::with_code(code), self.context()).with_l10n(self.store.l10n()));
         {
             let mut state = self.shared.lock();
             state.stop = false;

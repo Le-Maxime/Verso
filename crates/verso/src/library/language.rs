@@ -61,6 +61,7 @@ pub fn resolve(tag: &str, detected: Option<&DetectedLanguage>) -> String {
 
 /// The book's language for Book details: `German (detected; tagged English)`
 /// when a reliable detection and the tag differ.
+#[cfg(test)]
 pub fn describe(tag: &str, detected: Option<&DetectedLanguage>) -> String {
     let tag = tag.trim();
     let tagged = normalize_language(tag);

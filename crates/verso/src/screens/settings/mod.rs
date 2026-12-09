@@ -39,9 +39,11 @@ mod translate;
 mod updates;
 mod wifi;
 
+use std::borrow::Cow;
+
 use crate::geom::Rect;
 use crate::gfx::Icon;
-use crate::i18n::{self, tr};
+use crate::i18n::L10n;
 use crate::platform::Waker;
 use crate::screens::{EventCx, Screen};
 use crate::store::{Settings, Store};
@@ -134,56 +136,96 @@ impl PageId {
         Self::About,
     ];
 
-    pub fn title(self) -> &'static str {
+    /// Fixed English page name for logs, screen stacks, and diagnostics.
+    pub fn log_name(self) -> &'static str {
         match self {
-            // A &'static str, so one arm per name rather than a format!.
             Self::About => match crate::platform::device_name() {
-                "Kobo" => tr("About this Kobo"),
-                "Tolino" => tr("About this Tolino"),
-                _ => tr("About this Kindle"),
+                "Kobo" => "About this Kobo",
+                "Tolino" => "About this Tolino",
+                _ => "About this Kindle",
             },
-            Self::Reading => tr("Reading"),
-            Self::Display => tr("Display"),
-            Self::Library => tr("Library"),
-            Self::Lookup => tr("Dictionaries & translation"),
-            Self::Wifi => tr("Wi-Fi & transfer"),
-            Self::Updates => tr("Updates & downloads"),
-            Self::Help => tr("Help"),
-            Self::Advanced => tr("Advanced"),
-            Self::DarkMode => tr("Dark mode"),
-            Self::SleepScreen => tr("Sleep screen"),
-            Self::Language => tr("Language"),
-            Self::Translate => tr("Translate"),
-            Self::LibraryFolders => tr("Library folders"),
-            Self::Home => tr("Home"),
-            Self::Covers => tr("Covers"),
-            Self::ProgressBars => tr("Progress bars"),
-            Self::TopDrawer => tr("Top Drawer"),
-            Self::KeyboardLayouts => tr("Keyboard layouts"),
-            Self::Text => tr("Text"),
-            Self::PageLayout => tr("Page layout"),
-            Self::Pages => tr("Pages"),
-            Self::TapZones => tr("Tap zones"),
-            Self::Highlights => tr("Highlights"),
-            Self::TextFiles => tr("Text files"),
-            Self::Interface => tr("Interface"),
-            Self::InterfaceFont => tr("Interface font"),
-            Self::ProgressSync => tr("Progress sync"),
-            Self::SyncServer => tr("Server"),
-            Self::ProgressSyncOptions => tr("Sync options"),
+            Self::Reading => "Reading",
+            Self::Display => "Display",
+            Self::Library => "Library",
+            Self::Lookup => "Dictionaries & translation",
+            Self::Wifi => "Wi-Fi & transfer",
+            Self::Updates => "Updates & downloads",
+            Self::Help => "Help",
+            Self::Advanced => "Advanced",
+            Self::DarkMode => "Dark mode",
+            Self::SleepScreen => "Sleep screen",
+            Self::Language => "Language",
+            Self::Translate => "Translate",
+            Self::LibraryFolders => "Library folders",
+            Self::Home => "Home",
+            Self::Covers => "Covers",
+            Self::ProgressBars => "Progress bars",
+            Self::TopDrawer => "Top Drawer",
+            Self::KeyboardLayouts => "Keyboard layouts",
+            Self::Text => "Text",
+            Self::PageLayout => "Page layout",
+            Self::Pages => "Pages",
+            Self::TapZones => "Tap zones",
+            Self::Highlights => "Highlights",
+            Self::TextFiles => "Text files",
+            Self::Interface => "Interface",
+            Self::InterfaceFont => "Interface font",
+            Self::ProgressSync => "Progress sync",
+            Self::SyncServer => "Server",
+            Self::ProgressSyncOptions => "Sync options",
         }
+    }
+
+    pub fn title(self, l10n: L10n) -> Cow<'static, str> {
+        let key = match self {
+            Self::About => {
+                return Cow::Owned(
+                    l10n.fmt("settings-page-about", &[("device", crate::platform::device_name().into())]),
+                );
+            }
+            Self::Reading => "settings-page-reading",
+            Self::Display => "settings-page-display",
+            Self::Library => "settings-page-library",
+            Self::Lookup => "settings-page-lookup",
+            Self::Wifi => "settings-page-wifi",
+            Self::Updates => "settings-page-updates",
+            Self::Help => "settings-page-help",
+            Self::Advanced => "settings-page-advanced",
+            Self::DarkMode => "settings-page-dark-mode",
+            Self::SleepScreen => "settings-page-sleep-screen",
+            Self::Language => "settings-page-language",
+            Self::Translate => "settings-page-translate",
+            Self::LibraryFolders => "settings-page-library-folders",
+            Self::Home => "settings-page-home",
+            Self::Covers => "settings-page-covers",
+            Self::ProgressBars => "settings-page-progress-bars",
+            Self::TopDrawer => "settings-page-top-drawer",
+            Self::KeyboardLayouts => "settings-page-keyboard-layouts",
+            Self::Text => "settings-page-text",
+            Self::PageLayout => "settings-page-page-layout",
+            Self::Pages => "settings-page-pages",
+            Self::TapZones => "settings-page-tap-zones",
+            Self::Highlights => "settings-page-highlights",
+            Self::TextFiles => "settings-page-text-files",
+            Self::Interface => "settings-page-interface",
+            Self::InterfaceFont => "settings-page-interface-font",
+            Self::ProgressSync => "settings-page-progress-sync",
+            Self::SyncServer => "settings-page-sync-server",
+            Self::ProgressSyncOptions => "settings-page-sync-options",
+        };
+        l10n.t(key)
     }
 
     /// The title in the top bar of a narrow screen, where the long ones
     /// don't fit beside the battery.
-    fn short_title(self) -> &'static str {
+    fn short_title(self, l10n: L10n) -> Cow<'static, str> {
         match self {
-            Self::Lookup => tr("Dictionaries"),
-            Self::Updates => tr("Updates"),
-            Self::About => tr("About"),
-            Self::KeyboardLayouts => tr("Keyboard layouts"),
-            Self::ProgressSyncOptions => tr("Sync options"),
-            other => other.title(),
+            Self::Lookup => l10n.t("settings-short-lookup"),
+            Self::Updates => l10n.t("settings-short-updates"),
+            Self::About => l10n.t("settings-short-about"),
+            Self::KeyboardLayouts => l10n.t("settings-short-keyboard-layouts"),
+            Self::ProgressSyncOptions => l10n.t("settings-short-sync-options"),
+            other => other.title(l10n),
         }
     }
 
@@ -241,115 +283,38 @@ impl PageId {
     }
 
     /// Words search finds the page by that its title doesn't use.
-    fn keywords(self) -> &'static [&'static str] {
-        match self {
-            Self::Display => &["screen", "экран", "дисплей", "ориентация"],
-            Self::Library | Self::LibraryFolders => &["books", "location", "книги", "папки"],
-            Self::Lookup => &["lookup", "definitions", "словари", "перевод"],
-            Self::Wifi => &["wireless", "network", "сеть", "передача"],
-            Self::Updates => &["version", "upgrade", "обновления", "версия"],
-            Self::Help => &["support", "bug", "помощь", "отчёт"],
-            Self::DarkMode => &["night", "invert", "тёмная", "ночь", "инверсия"],
-            Self::SleepScreen => &["screensaver", "wallpaper", "заставка", "сон", "обложка"],
-            Self::Language => &["language", "english", "russian", "interface", "язык", "русский", "английский"],
-            Self::Translate => &["deepl", "google", "перевод", "переводчик"],
-            Self::TopDrawer => &["tiles", "quick settings", "шторка", "плитки"],
-            Self::Home => &["recent", "stats", "reading stats", "start reading", "главная", "статистика"],
-            Self::Covers => &["thumbnails", "badges", "stretch", "aspect ratio", "margins", "обложки"],
-            Self::ProgressBars => &["reading", "percent", "dots", "прогресс", "точки"],
-            Self::KeyboardLayouts => &["typing", "language", "клавиатура", "раскладка", "язык"],
-            Self::Text => &[
-                "font",
-                "typeface",
-                "size",
-                "weight",
-                "bold",
-                "line spacing",
-                "word spacing",
-                "contrast",
-                "alignment",
-                "justify",
-                "paragraphs",
-                "indent",
-                "hyphenation",
-                "book styles",
-                "css",
-                "typography",
-                "шрифт",
-                "размер",
-                "жирность",
-                "интервал",
-                "выравнивание",
-                "переносы",
-                "типографика",
-            ],
-            Self::PageLayout => &[
-                "margins",
-                "bars",
-                "top bar",
-                "bottom bar",
-                "header",
-                "footer",
-                "progress line",
-                "chapter marks",
-                "status bar",
-                "поля",
-                "колонтитул",
-                "прогресс",
-            ],
-            Self::Pages => &[
-                "page numbers",
-                "book page",
-                "publisher",
-                "real pages",
-                "numbering",
-                "footnotes",
-                "endnotes",
-                "notes",
-                "страницы",
-                "нумерация",
-                "примечания",
-            ],
-            Self::TapZones => &[
-                "touch",
-                "turn pages",
-                "left-handed",
-                "halves",
-                "bookmark",
-                "rtl",
-                "arabic",
-                "hebrew",
-                "right-to-left",
-                "касания",
-                "листание",
-                "закладка",
-            ],
-            Self::Highlights => &["underline", "strikethrough", "выделения", "подчёркивание"],
-            Self::TextFiles => &["txt", "plain text", "readme", "текст"],
-            Self::Interface => &["appearance", "language", "интерфейс", "язык"],
-            Self::InterfaceFont => &["typeface", "ui", "menus", "inter", "шрифт"],
-            Self::ProgressSync => &["sync", "bookorbit", "koreader", "server", "kosync", "position", "синхронизация"],
-            Self::SyncServer => &["sync", "bookorbit", "koreader", "kosync", "address", "login", "password", "сервер"],
-            Self::ProgressSyncOptions => &["sync", "open", "wake", "interval", "wi-fi", "battery", "синхронизация"],
-            Self::About => &[
-                "device",
-                "system",
-                "model",
-                "memory",
-                "ram",
-                "storage",
-                "cpu",
-                "firmware",
-                "uptime",
-                "monitor",
-                "version",
-                "устройство",
-                "память",
-                "версия",
-                "модель",
-            ],
-            Self::Reading | Self::Advanced => &[],
-        }
+    fn keywords(self, l10n: L10n) -> Vec<String> {
+        let key = match self {
+            Self::Display => "settings-kw-display",
+            Self::Library | Self::LibraryFolders => "settings-kw-library",
+            Self::Lookup => "settings-kw-lookup",
+            Self::Wifi => "settings-kw-wifi",
+            Self::Updates => "settings-kw-updates",
+            Self::Help => "settings-kw-help",
+            Self::DarkMode => "settings-kw-dark-mode",
+            Self::SleepScreen => "settings-kw-sleep-screen",
+            Self::Language => "settings-kw-language",
+            Self::Translate => "settings-kw-translate",
+            Self::TopDrawer => "settings-kw-top-drawer",
+            Self::Home => "settings-kw-home",
+            Self::Covers => "settings-kw-covers",
+            Self::ProgressBars => "settings-kw-progress-bars",
+            Self::KeyboardLayouts => "settings-kw-keyboard-layouts",
+            Self::Text => "settings-kw-text",
+            Self::PageLayout => "settings-kw-page-layout",
+            Self::Pages => "settings-kw-pages",
+            Self::TapZones => "settings-kw-tap-zones",
+            Self::Highlights => "settings-kw-highlights",
+            Self::TextFiles => "settings-kw-text-files",
+            Self::Interface => "settings-kw-interface",
+            Self::InterfaceFont => "settings-kw-interface-font",
+            Self::ProgressSync => "settings-kw-progress-sync",
+            Self::SyncServer => "settings-kw-sync-server",
+            Self::ProgressSyncOptions => "settings-kw-sync-options",
+            Self::About => "settings-kw-about",
+            Self::Reading | Self::Advanced => return Vec::new(),
+        };
+        l10n.keywords(key)
     }
 
     /// Its name for `--screen settings/<name>` in the simulator.
@@ -392,38 +357,41 @@ impl PageId {
     /// Reads the store's cached state only: no page is made.
     pub fn summary(self, store: &Store) -> String {
         let s = store.settings();
+        let l10n = store.l10n();
         match self {
-            Self::Reading => reading::summary(&s),
+            Self::Reading => reading::summary(&s, l10n),
             Self::Display => display::summary(&s, store),
             Self::Library => library::summary(&s, store),
-            Self::Lookup => format!("{}: {}", tr("Translate"), translate::translate_summary(&s)),
+            Self::Lookup => {
+                l10n.fmt("settings-summary-lookup", &[("translate", translate::translate_summary(&s, l10n).into())])
+            }
             Self::Wifi => wifi::summary(&s, store),
             Self::Updates => updates::summary(&s, store),
-            Self::Help => tr("Setup, problem reports and About").into(),
-            Self::About => tr("Model, memory, storage and CPU").into(),
-            Self::Advanced => advanced::summary(&s),
-            Self::DarkMode if !s.dark_mode => tr("Off").into(),
-            Self::DarkMode => dark_mode::dark_summary(&s, store.has_eclipse_waveforms()).into(),
-            Self::SleepScreen => sleep::sleep_summary(&s).into(),
-            Self::Language => s.language.label().to_owned(),
-            Self::Translate => translate::translate_summary(&s),
-            Self::LibraryFolders => library::folders_summary(store.library_folders().len()),
-            Self::Home => library::home_summary(&s),
-            Self::Covers => library::covers_summary(&s),
-            Self::ProgressBars => library::progress_summary(&s),
+            Self::Help => l10n.t("settings-summary-help").into_owned(),
+            Self::About => l10n.t("settings-summary-about").into_owned(),
+            Self::Advanced => advanced::summary(&s, l10n),
+            Self::DarkMode if !s.dark_mode => l10n.t("switch-off").into_owned(),
+            Self::DarkMode => dark_mode::dark_summary(&s, store.has_eclipse_waveforms(), l10n).into_owned(),
+            Self::SleepScreen => sleep::sleep_summary(&s, l10n).into_owned(),
+            Self::Language => l10n.name().to_owned(),
+            Self::Translate => translate::translate_summary(&s, l10n),
+            Self::LibraryFolders => library::folders_summary(store.library_folders().len(), l10n),
+            Self::Home => library::home_summary(&s, l10n),
+            Self::Covers => library::covers_summary(&s, l10n),
+            Self::ProgressBars => library::progress_summary(&s, l10n),
             Self::TopDrawer => drawer::summary(store),
             Self::KeyboardLayouts => interface::keyboard_summary(&s),
-            Self::Text => text::summary(&s),
-            Self::PageLayout => page_layout::summary(&s),
-            Self::Pages => reading::pages_summary(&s),
-            Self::TapZones => reading::tap_zones_summary(&s),
-            Self::Highlights => reading::highlights_summary(&s, reading::colour_screen(store)),
-            Self::TextFiles => text_files::summary(&s),
-            Self::Interface => interface::summary(&s),
+            Self::Text => text::summary(&s, l10n),
+            Self::PageLayout => page_layout::summary(&s, l10n),
+            Self::Pages => reading::pages_summary(&s, l10n),
+            Self::TapZones => reading::tap_zones_summary(&s, l10n),
+            Self::Highlights => reading::highlights_summary(&s, reading::colour_screen(store), l10n),
+            Self::TextFiles => text_files::summary(&s, l10n),
+            Self::Interface => interface::summary(&s, l10n),
             Self::InterfaceFont => interface::font_summary(&s),
-            Self::ProgressSync => progress_sync::summary(&s),
-            Self::SyncServer => progress_sync::server_summary(&s),
-            Self::ProgressSyncOptions => progress_sync::options_summary(&s),
+            Self::ProgressSync => progress_sync::summary(&s, l10n),
+            Self::SyncServer => progress_sync::server_summary(&s, l10n),
+            Self::ProgressSyncOptions => progress_sync::options_summary(&s, l10n),
         }
     }
 
@@ -585,16 +553,12 @@ pub fn simulator_names() -> String {
 
 /// Saves a change to the settings. A failure is logged and shown in a
 /// toast; the next draw shows the stored value again.
-fn save(store: &Store, cx: &mut EventCx, what: &str, change: impl FnOnce(&mut Settings)) -> bool {
+fn save(store: &Store, cx: &mut EventCx, what_key: &str, change: impl FnOnce(&mut Settings)) -> bool {
     match store.update_settings(change) {
         Ok(_) => true,
         Err(e) => {
-            log::error!("saving {what}: {e:#}");
-            let msg = if i18n::is_ru() {
-                format!("Не удалось сохранить: {what}")
-            } else {
-                format!("Couldn't save {what}")
-            };
+            log::error!("saving {what_key}: {e:#}");
+            let msg = cx.l10n.fmt("settings-save-failed", &[("what", cx.l10n.t(what_key).into())]);
             cx.toast(msg, None);
             false
         }
@@ -621,10 +585,15 @@ fn join(parts: &[Option<String>]) -> String {
 /// `screens/fit_tests.rs`. Pages have their own sweep
 /// (`every_page_fits_every_screen`).
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
-    let mut samples = report::fit_samples(t, screen, text);
-    samples.extend(translate::fit_samples(t, screen));
-    samples.extend(text_files::fit_samples(t, screen));
+pub(super) fn fit_samples(
+    t: &Theme,
+    screen: Rect,
+    text: &mut crate::gfx::TextRenderer,
+    l10n: L10n,
+) -> Vec<crate::ui::fit::Parts> {
+    let mut samples = report::fit_samples(t, screen, text, l10n);
+    samples.extend(translate::fit_samples(t, screen, l10n));
+    samples.extend(text_files::fit_samples(t, screen, l10n));
     samples
 }
 

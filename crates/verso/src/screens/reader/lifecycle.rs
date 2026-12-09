@@ -85,7 +85,7 @@ impl Reader {
         if let Err(e) = &result {
             log::error!("completing position saves: {e:#}");
         }
-        result.map_err(|e| anyhow::anyhow!("Couldn't save your place: {e:#}"))
+        result.map_err(|e| anyhow::anyhow!("{}: {e:#}", self.store.l10n().t("reader-save-place-error")))
     }
     /// Sleep, close and quit: drops what is under way over the page, so no
     /// reply lands on a reader that has stopped.

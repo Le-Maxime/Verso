@@ -1,18 +1,21 @@
 //! Settings → Updates & downloads → Downloads: a link to Get dictionaries,
 //! followed by the optional modules of the newest release, one row each with
-//! its name, size and action (Install, Remove, or crate::i18n::tr("Update Verso first")). The
+//! its name, size and action (Install, Remove, or "Update Verso first"). The
 //! list is the last check's (`state.json`), shown at once; opening the screen
 //! always checks again, since that list may come from an older build or predate
 //! the newest release. Install and Remove confirm in a sheet, then the update
 //! screen stages the change and restarts Verso for the launcher to switch the
 //! files.
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use verso_update::check::{Module, ModuleState};
 
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
+use crate::i18n::L10n;
 use crate::platform::{RefreshMode, Waker};
+use crate::screens::format::{check_error_plain, file_size};
 use crate::screens::get_dictionaries::GetDictionaries;
 use crate::screens::update::{UpdateScreen, sheet};
 use crate::screens::{Action, EventCx, Screen};
@@ -21,15 +24,21 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, Pager, PagerEvent, Sheet, TopBar};
-use crate::update::{self, Job, Status, Updates, file_size};
+use crate::update::{self, Job, Status, Updates};
 
 /// The line under a module's name. Its description is in the sheet: it
 /// would fit in some rows and not others.
-fn row_note(module: &Module, state: ModuleState) -> String {
+fn row_note(module: &Module, state: ModuleState, l10n: L10n) -> String {
     match state {
-        ModuleState::Installed => format!("Installed · {}", file_size(module.unpacked)),
-        ModuleState::Available => format!("{} download", file_size(module.download)),
-        ModuleState::UpdateFirst => format!("{} download · Update Verso first", file_size(module.download)),
+        ModuleState::Installed => {
+            l10n.fmt("downloads-row-installed", &[("size", file_size(module.unpacked, l10n).into())])
+        }
+        ModuleState::Available => {
+            l10n.fmt("downloads-row-available", &[("size", file_size(module.download, l10n).into())])
+        }
+        ModuleState::UpdateFirst => {
+            l10n.fmt("downloads-row-update-first", &[("size", file_size(module.download, l10n).into())])
+        }
     }
 }
 
@@ -41,6 +50,7 @@ fn module_name(module: &Module) -> &str {
 pub struct DownloadsScreen {
     top: TopBar,
     store: Store,
+    l10n: L10n,
     updates: Arc<Updates>,
     waker: Waker,
     screen: Rect,
@@ -50,10 +60,10 @@ pub struct DownloadsScreen {
     dict_row: Rect,
     dict_press: Press,
     rows: Vec<(Module, ModuleState)>,
-    /// Install or Remove, one per row (not drawn for crate::i18n::tr("Update Verso first")).
+    /// Install or Remove, one per row (not drawn for `ModuleState::UpdateFirst`).
     buttons: Vec<Button>,
     row_h: i32,
-    /// crate::i18n::tr("Update Verso first") above the list, while an update is out.
+    /// "Update Verso first" above the list, while an update is out.
     behind: Rect,
     list: Rect,
     pager: Pager,
@@ -63,8 +73,9 @@ pub struct DownloadsScreen {
 
 impl DownloadsScreen {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
+        let l10n = store.l10n();
         let updates = store.updates();
-        let mut top = TopBar::new(crate::i18n::tr("Downloads"), true);
+        let mut top = TopBar::new(l10n.t("downloads-title"), true);
         top.place(screen, t);
         let content = screen.split_top(t.top_bar).1.inset(t.margin);
         // Every time: the list may predate this release (a state.json from
@@ -73,6 +84,7 @@ impl DownloadsScreen {
         let mut this = Self {
             top,
             store,
+            l10n,
             status: updates.status(),
             updates,
             waker,
@@ -97,12 +109,13 @@ impl DownloadsScreen {
     fn reload(&mut self, t: &Theme) {
         self.status = self.updates.status();
         self.rows = self.updates.modules();
+        let l10n = self.l10n;
         self.buttons = self
             .rows
             .iter()
             .map(|(_, state)| match state {
-                ModuleState::Installed => Button::new(crate::i18n::tr("Remove"), ButtonKind::Secondary),
-                _ => Button::new(crate::i18n::tr("Install"), ButtonKind::Secondary),
+                ModuleState::Installed => Button::new(l10n.t("downloads-remove"), ButtonKind::Secondary),
+                _ => Button::new(l10n.t("downloads-install"), ButtonKind::Secondary),
             })
             .collect();
         self.layout(t);
@@ -150,18 +163,17 @@ impl DownloadsScreen {
     }
 
     /// The line at the bottom: the check, or what Install and Remove do.
-    fn note_text(&self) -> String {
+    fn note_text(&self, l10n: L10n) -> String {
         if self.status.checking {
-            return "Checking for downloads…".into();
+            return l10n.t("downloads-checking").into_owned();
         }
         if let Some(problem) = &self.status.problem {
-            return problem.plain();
+            return check_error_plain(problem, l10n);
         }
         if let Some(error) = &self.status.state.error {
             return error.clone();
         }
-        "Installing or removing fonts or word forms restarts Verso. Your books, settings and reading positions stay as they are."
-            .into()
+        l10n.t("downloads-note").into_owned()
     }
 
     fn draw_dict_row(&self, cx: &mut DrawCx) {
@@ -178,9 +190,9 @@ impl DownloadsScreen {
         cx.icon(Icon::ChevronRight, icon, t.icon_small, fg2);
         let text = Rect { w: (r.w - t.icon_small - t.mm(2.0)).max(0), ..r };
         let (top, bottom) = text.split_top(r.h / 2 + t.mm(0.4));
-        cx.line(crate::i18n::tr("Get dictionaries"), t.body.gray(fg), top.moved(0, t.mm(1.2)), HAlign::Left);
+        cx.line(&cx.l10n.t("lookup-get-dictionaries"), t.body.gray(fg), top.moved(0, t.mm(1.2)), HAlign::Left);
         cx.line(
-            crate::i18n::tr("Free dictionaries to download"),
+            &cx.l10n.t("lookup-get-dictionaries-sub"),
             t.small.gray(fg2),
             bottom.moved(0, -t.mm(1.0)),
             HAlign::Left,
@@ -196,7 +208,7 @@ impl DownloadsScreen {
             let text = Rect { w: self.buttons[row].rect().x - r.x - t.mm(3.0), ..r };
             let (top, bottom) = text.split_top(r.h / 2 + t.mm(0.4));
             cx.line(module_name(module), t.body.gray(INK), top.moved(0, t.mm(1.2)), HAlign::Left);
-            cx.line(&row_note(module, *state), t.small.gray(INK2), bottom.moved(0, -t.mm(1.0)), HAlign::Left);
+            cx.line(&row_note(module, *state, cx.l10n), t.small.gray(INK2), bottom.moved(0, -t.mm(1.0)), HAlign::Left);
             if *state != ModuleState::UpdateFirst {
                 self.buttons[row].draw(cx);
             }
@@ -204,29 +216,36 @@ impl DownloadsScreen {
         }
     }
 
-    /// crate::i18n::tr("No downloads yet"), in the middle of the list area.
+    /// "No downloads yet", in the middle of the list area.
     fn draw_empty(&self, cx: &mut DrawCx) {
         let t = cx.theme;
         let l = self.list;
         let y = l.y + l.h / 3;
-        cx.line(crate::i18n::tr("No downloads yet"), t.title, Rect::new(l.x, y, l.w, t.mm(10.0)), HAlign::Center);
-        let line = "Optional fonts and word forms show up here when a release offers them.";
-        cx.paragraph(line, t.small.gray(INK2), Rect::new(l.x, y + t.mm(12.0), l.w, t.mm(14.0)), HAlign::Center);
+        cx.line(&cx.l10n.t("downloads-empty-title"), t.title, Rect::new(l.x, y, l.w, t.mm(10.0)), HAlign::Center);
+        let line = cx.l10n.t("downloads-empty-note");
+        cx.paragraph(&line, t.small.gray(INK2), Rect::new(l.x, y + t.mm(12.0), l.w, t.mm(14.0)), HAlign::Center);
     }
 }
 
 impl Screen for DownloadsScreen {
     fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
+        if self.l10n != cx.l10n {
+            self.l10n = cx.l10n;
+            self.top.title = cx.l10n.t("downloads-title").into_owned();
+            for (button, (_, state)) in self.buttons.iter_mut().zip(&self.rows) {
+                button.label = cx
+                    .l10n
+                    .t(if *state == ModuleState::Installed { "downloads-remove" } else { "downloads-install" })
+                    .into_owned();
+            }
+        }
         self.top.draw(cx);
         self.draw_dict_row(cx);
         if let Some(offer) = self.status.update() {
             let (title, note) = self.behind.split_top(t.mm(7.0));
-            cx.line(crate::i18n::tr("Update Verso first"), t.button, title, HAlign::Left);
-            let text = format!(
-                "Downloads come from the newest release, Verso {}. Update in Settings → Updates & downloads.",
-                offer.version
-            );
+            cx.line(&cx.l10n.t("downloads-update-first"), t.button, title, HAlign::Left);
+            let text = cx.l10n.fmt("downloads-update-first-note", &[("version", offer.version.to_string().into())]);
             let h = cx.text.measure(&text, t.small, Some(note.w as f32)).1.ceil() as i32;
             cx.paragraph(&text, t.small.gray(INK2), Rect { h: h.min(note.h), ..note }, HAlign::Left);
         }
@@ -236,7 +255,7 @@ impl Screen for DownloadsScreen {
             self.draw_rows(cx);
         }
         self.pager.draw(cx);
-        cx.paragraph(&self.note_text(), t.small.gray(INK2), self.note, HAlign::Left);
+        cx.paragraph(&self.note_text(cx.l10n), t.small.gray(INK2), self.note, HAlign::Left);
         if let Some(sheet) = &self.sheet {
             sheet.draw(cx);
         }
@@ -251,6 +270,7 @@ impl Screen for DownloadsScreen {
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+        self.l10n = cx.l10n;
         cx.redraw();
         if let Some(sheet) = &mut self.sheet {
             match sheet.on_gesture(&g) {
@@ -292,20 +312,27 @@ impl Screen for DownloadsScreen {
             .find(|&row| self.rows[row].1 != ModuleState::UpdateFirst && self.buttons[row].on_gesture(&g));
         if let Some(row) = tapped {
             let (module, state) = &self.rows[row];
-            self.sheet =
-                Some(ModuleSheet::new(cx.theme, self.screen, module.clone(), *state == ModuleState::Installed));
+            self.sheet = Some(ModuleSheet::new(
+                cx.theme,
+                self.screen,
+                module.clone(),
+                *state == ModuleState::Installed,
+                cx.l10n,
+            ));
         }
         Action::None
     }
 
     /// The update screen closed (cancelled or failed): the list may differ.
     fn on_return(&mut self, cx: &mut EventCx) {
+        self.l10n = cx.l10n;
         self.reload(cx.theme);
         cx.redraw();
     }
 
     /// A check finished.
     fn on_background(&mut self, cx: &mut EventCx) {
+        self.l10n = cx.l10n;
         if self.updates.revision() != self.status.revision {
             self.reload(cx.theme);
             cx.redraw();
@@ -327,14 +354,14 @@ pub struct ModuleSheet {
     message: String,
     text: Rect,
     /// Why the button is off: Verso wasn't started by a launcher that installs.
-    blocked: Option<&'static str>,
+    blocked: Option<Cow<'static, str>>,
     blocked_rect: Rect,
     cancel: Button,
     confirm: Button,
 }
 
 impl ModuleSheet {
-    pub fn new(t: &Theme, screen: Rect, module: Module, remove: bool) -> Self {
+    pub fn new(t: &Theme, screen: Rect, module: Module, remove: bool, l10n: L10n) -> Self {
         let name = module_name(&module).to_owned();
         // The description, unless it is the title already.
         let about = if module.name.is_empty() || module.description.is_empty() {
@@ -344,42 +371,36 @@ impl ModuleSheet {
         };
         let (title, mut message) = if remove {
             (
-                format!("Remove {name}?"),
-                format!(
-                    "Verso restarts to Home to remove it. Its {} of files are deleted with the next update or download.",
-                    file_size(module.unpacked)
-                ),
+                l10n.fmt("module-remove-title", &[("name", name.into())]),
+                l10n.fmt("module-remove-message", &[("size", file_size(module.unpacked, l10n).into())]),
             )
         } else {
             (
                 name,
-                format!(
-                    "{about}{} download, {} once installed. Verso restarts to Home to install it.",
-                    file_size(module.download),
-                    file_size(module.unpacked)
+                l10n.fmt(
+                    "module-install-message",
+                    &[
+                        ("about", about.into()),
+                        ("download", file_size(module.download, l10n).into()),
+                        ("unpacked", file_size(module.unpacked, l10n).into()),
+                    ],
                 ),
             )
         };
         if module.has_fonts() {
-            message.push_str(
-                " Books then lay out again: recent ones in the background, others the first time you open them.",
-            );
+            message.push(' ');
+            message.push_str(&l10n.t("module-fonts-relayout-note"));
         }
-        let blocked = (!update::can_install()).then_some(if remove {
-            "Start Verso normally to remove downloads."
-        } else {
-            "Start Verso normally to install downloads."
-        });
+        let blocked = (!update::can_install())
+            .then(|| l10n.t(if remove { "module-blocked-remove" } else { "module-blocked-install" }));
         let sheet = sheet(title, t.mm(62.0), screen, t);
         let c = sheet.content(t);
         let buttons_y = c.bottom() - t.margin - t.button_h;
         let w = (c.w - t.mm(3.0)) / 2;
-        let mut cancel = Button::new(crate::i18n::tr("Cancel"), ButtonKind::Secondary);
+        let mut cancel = Button::new(l10n.t("common-cancel"), ButtonKind::Secondary);
         cancel.place(Rect::new(c.x, buttons_y, w, t.button_h), t);
-        let mut confirm = Button::new(
-            if remove { crate::i18n::tr("Remove") } else { crate::i18n::tr("Install") },
-            ButtonKind::Primary,
-        );
+        let mut confirm =
+            Button::new(l10n.t(if remove { "downloads-remove" } else { "downloads-install" }), ButtonKind::Primary);
         confirm.place(Rect::new(c.right() - w, buttons_y, w, t.button_h), t);
         confirm.enabled = blocked.is_none();
         let blocked_rect = Rect::new(c.x, buttons_y - t.mm(9.0), c.w, t.mm(7.0));
@@ -393,7 +414,7 @@ impl ModuleSheet {
         self.sheet.draw(cx);
         let h = cx.text.measure(&self.message, t.body, Some(self.text.w as f32)).1.ceil() as i32;
         cx.paragraph(&self.message, t.body, Rect { h: h.min(self.text.h), ..self.text }, HAlign::Left);
-        if let Some(why) = self.blocked {
+        if let Some(why) = &self.blocked {
             cx.paragraph(why, t.small.gray(INK2), self.blocked_rect, HAlign::Left);
         }
         self.cancel.draw(cx);
@@ -419,7 +440,12 @@ impl ModuleSheet {
 /// `screens/fit_tests.rs`. Outside the launcher (as in tests) both carry
 /// the line saying why the button is off, their tallest form.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(
+    t: &Theme,
+    screen: Rect,
+    text: &mut crate::gfx::TextRenderer,
+    l10n: L10n,
+) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::{Parts, text_h};
     let module = Module {
         id: "fonts-serif".into(),
@@ -434,12 +460,12 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
     [("ModuleSheet install", false), ("ModuleSheet remove", true)]
         .into_iter()
         .map(|(name, remove)| {
-            let s = ModuleSheet::new(t, screen, module.clone(), remove);
+            let s = ModuleSheet::new(t, screen, module.clone(), remove, l10n);
             let title = s.sheet.title_rect(t).unwrap_or_default();
             let mut parts = Parts::new(name, s.sheet.rect(), [s.cancel.rect(), s.confirm.rect()])
                 .title(title, text.width(&s.sheet.title, t.heading).ceil() as i32)
                 .body(s.text, text_h(text, &s.message, t.body, s.text.w));
-            if let Some(why) = s.blocked {
+            if let Some(why) = &s.blocked {
                 parts = parts.body(s.blocked_rect, text_h(text, why, t.small, s.blocked_rect.w));
             }
             parts
@@ -467,6 +493,7 @@ mod tests {
             now: Instant::now(),
             battery: None,
             dark: false,
+            l10n: L10n::default(),
             toast: &mut toast,
             forced: &mut forced,
             needs_redraw: &mut needs_redraw,

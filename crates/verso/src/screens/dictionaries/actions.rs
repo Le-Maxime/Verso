@@ -35,17 +35,21 @@ impl Dictionaries {
             return Action::None;
         }
         let Some(current) = self.current_set() else { return Action::None };
-        let (name, languages) = (current.name.clone(), current.languages.join(", "));
+        let (name, languages) = (layout::set_display_name(current, cx.l10n).into_owned(), current.languages.join(", "));
         match self.view.clone() {
             View::Set(set) => match index {
-                0 => self.start_editor(Field::Rename(set), name, cx.theme),
+                0 => self.start_editor(Field::Rename(set), current.name.clone(), cx.theme),
                 1 => self.open(View::Languages(set), cx.theme),
                 2 => {
-                    let message = format!(
-                        "Delete “{name}”? Its dictionary order, on/off choices and languages are removed. \
-                         Books that used it switch to the set for their language, or Default."
-                    );
-                    self.confirm = Some(ConfirmDelete::new(cx.theme, self.screen, set, "Delete set", message));
+                    let message = cx.l10n.fmt("dicts-delete-set-message", &[("name", name.into())]);
+                    self.confirm = Some(ConfirmDelete::new(
+                        cx.theme,
+                        self.screen,
+                        set,
+                        &*cx.l10n.t("dicts-delete-set-title"),
+                        message,
+                        cx.l10n,
+                    ));
                 }
                 _ => {}
             },
@@ -66,7 +70,7 @@ impl Dictionaries {
         let (View::Set(set), Some(item)) = (self.view.clone(), self.dictionaries.get(index)) else { return };
         let dictionary = item.id().to_owned();
         let Some(position) = self.move_target(&dictionary, up) else {
-            cx.toast(crate::i18n::tr("Couldn’t move this dictionary. Tap Rescan and try again."), None);
+            cx.toast(cx.l10n.t("dicts-move-error"), None);
             return;
         };
         self.apply(Edit::MoveDictionary { set, dictionary: dictionary.clone(), position }, cx);
@@ -105,12 +109,13 @@ impl Dictionaries {
             View::WordForms => {
                 let Some(forms) = self.word_forms.get(index) else { return };
                 if let Some(module) = self.offered(forms) {
-                    self.install = Some(ModuleSheet::new(cx.theme, self.screen, module.clone(), false));
+                    self.install = Some(ModuleSheet::new(cx.theme, self.screen, module.clone(), false, cx.l10n));
                     return;
                 }
-                let text = word_forms_details(forms);
+                let text = word_forms_details(forms, cx.l10n);
                 let name = language_name(&forms.language);
-                self.details = Some(Details::from_text(cx.theme, self.screen, &format!("{name} word forms"), text));
+                let title = cx.l10n.fmt("dicts-wordforms-details-title", &[("language", name.into())]);
+                self.details = Some(Details::from_text(cx.theme, self.screen, &title, text));
             }
             View::Set(set) => self.open(View::Dictionary(set, self.dictionaries[index].id().into()), cx.theme),
             View::Card => {
@@ -119,7 +124,7 @@ impl Dictionaries {
                     .update_settings(|settings| settings.dictionary_at_bottom = !settings.dictionary_at_bottom)
                 {
                     log::error!("saving the lookup card placement: {e:#}");
-                    cx.toast(crate::i18n::tr("Couldn’t save the setting"), None);
+                    cx.toast(cx.l10n.t("dicts-save-setting-error"), None);
                 }
                 self.layout(cx.theme);
             }
@@ -143,10 +148,13 @@ impl Dictionaries {
                             self.view = View::Set(set);
                             self.layout(cx.theme);
                         } else {
-                            let text = format!(
-                                "{id}\n\nThis dictionary is no longer on disk. Its order and on/off choices are kept in every set until you forget it."
-                            );
-                            self.details = Some(Details::from_text(cx.theme, self.screen, "Missing dictionary", text));
+                            let text = format!("{id}\n\n{}", cx.l10n.t("dicts-missing-details"));
+                            self.details = Some(Details::from_text(
+                                cx.theme,
+                                self.screen,
+                                &cx.l10n.t("dicts-missing-title"),
+                                text,
+                            ));
                         }
                         return;
                     }
@@ -154,17 +162,25 @@ impl Dictionaries {
                 };
                 let edit = match index {
                     0 => {
+                        let error_line = match &d.error {
+                            None => cx.l10n.t("dicts-no-read-error").into_owned(),
+                            Some(e) => format!("{}\n{e}", cx.l10n.t("dicts-detail-read-error")),
+                        };
                         let mut text = format!(
-                            "{}\n\nSource:\n{}\n\nSource path:\n{}\n\n{}",
+                            "{}\n\n{}\n{}\n\n{}\n{}\n\n{}",
                             d.name,
+                            cx.l10n.t("dicts-detail-source"),
                             d.location(&self.sources),
+                            cx.l10n.t("dicts-detail-source-path"),
                             d.path.display(),
-                            d.error.as_ref().map_or("No read error.".into(), |e| format!("Read error:\n{e}"))
+                            error_line,
                         );
                         if let Some(pack) = self.downloaded_pack(d) {
-                            text.push_str(&format!("\n\nFrom Get dictionaries: {}.\n\n{}", pack.name, credits(&pack)));
+                            let from = cx.l10n.fmt("dicts-detail-from-pack", &[("name", pack.name.as_str().into())]);
+                            text.push_str(&format!("\n\n{from}\n\n{}", credits(&pack, cx.l10n)));
                         }
-                        self.details = Some(Details::from_text(cx.theme, self.screen, "Dictionary details", text));
+                        self.details =
+                            Some(Details::from_text(cx.theme, self.screen, &cx.l10n.t("dicts-details-title"), text));
                         return;
                     }
                     1 => Edit::Disabled { set, dictionary, disabled: !d.disabled },

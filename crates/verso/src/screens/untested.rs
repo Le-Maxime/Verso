@@ -5,7 +5,7 @@ use anyhow::Result;
 
 use crate::geom::Rect;
 use crate::gfx::HAlign;
-use crate::i18n::{self, tr};
+use crate::i18n::L10n;
 use crate::platform::DeviceModel;
 use crate::store::{Settings, Store};
 use crate::ui::gesture::Gesture;
@@ -30,18 +30,8 @@ pub fn mark_seen(store: &Store, key: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn message(model: &DeviceModel) -> String {
-    if i18n::is_ru() {
-        format!(
-            "Verso ещё не тестировался на {}. Если что-то выглядит не так: Настройки → Помощь → Создать отчёт об ошибке.",
-            model.name
-        )
-    } else {
-        format!(
-            "Verso hasn’t been tested on {} yet. If something looks wrong, Settings → Help → Create problem report.",
-            model.name
-        )
-    }
+pub fn message(model: &DeviceModel, l10n: L10n) -> String {
+    l10n.fmt("untested-message", &[("model", model.name.as_str().into())])
 }
 
 pub struct UntestedSheet {
@@ -54,19 +44,15 @@ pub struct UntestedSheet {
 }
 
 impl UntestedSheet {
-    pub fn new(t: &Theme, screen: Rect, store: Store, model: &DeviceModel) -> Self {
+    pub fn new(t: &Theme, screen: Rect, store: Store, model: &DeviceModel, l10n: L10n) -> Self {
         let dev = crate::platform::device_name();
-        let title = if i18n::is_ru() {
-            format!("Ещё не проверено на этом {dev}")
-        } else {
-            format!("Not tested on this {dev} yet")
-        };
+        let title = l10n.fmt("untested-title", &[("device", dev.into())]);
         let sheet = super::update::sheet(&title, t.mm(52.0), screen, t);
         let c = sheet.content(t);
-        let mut ok = Button::new(tr("OK"), ButtonKind::Primary);
+        let mut ok = Button::new(l10n.t("common-ok"), ButtonKind::Primary);
         ok.place(Rect::new(c.x, c.bottom() - t.margin - t.button_h, c.w, t.button_h), t);
         let text = Rect { h: ok.rect().y - c.y - t.mm(3.0), ..c };
-        Self { store, key: model.key.clone(), sheet, message: message(model), text, ok }
+        Self { store, key: model.key.clone(), sheet, message: message(model, l10n), text, ok }
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
@@ -90,10 +76,15 @@ impl UntestedSheet {
 
 /// The notice with a long model name, for `screens/fit_tests.rs`.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(
+    t: &Theme,
+    screen: Rect,
+    text: &mut crate::gfx::TextRenderer,
+    l10n: L10n,
+) -> Vec<crate::ui::fit::Parts> {
     let dir = std::env::temp_dir().join("verso-untested-fit");
     let model = DeviceModel { name: "Kindle Paperwhite Signature Edition (2024)".into(), ..Default::default() };
-    let s = UntestedSheet::new(t, screen, Store::at(dir), &model);
+    let s = UntestedSheet::new(t, screen, Store::at(dir), &model, l10n);
     let needed = crate::ui::fit::text_h(text, &s.message, t.body, s.text.w);
     vec![crate::ui::fit::Parts::new("UntestedSheet", s.sheet.rect(), [s.ok.rect()]).body(s.text, needed)]
 }
@@ -130,7 +121,7 @@ mod tests {
     #[test]
     fn message_names_the_model_and_the_report() {
         assert_eq!(
-            message(&model(true)),
+            message(&model(true), L10n::default()),
             "Verso hasn’t been tested on Kindle Basic 4 (2022) yet. If something looks wrong, Settings → Help → Create problem report."
         );
     }

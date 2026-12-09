@@ -18,6 +18,7 @@ impl Reader {
             here,
             &self.store.settings().keyboard_layouts,
             self.store.color_mode() == crate::gfx::ColorMode::Color32,
+            cx.l10n,
         )));
         cx.redraw();
     }
@@ -49,7 +50,7 @@ impl Reader {
     /// colour, or with `picked` in the style picker, which is remembered.
     pub(super) fn save_highlight(&mut self, picked: Option<crate::annotations::Mark>, cx: &mut EventCx) {
         if !self.annotations.can_save() || self.selection.busy() {
-            cx.toast(annotations::not_ready(), None);
+            cx.toast(annotations::not_ready(cx.l10n), None);
             return;
         }
         let Some(a) = self.draft(picked.unwrap_or(self.store.settings().highlight)) else { return };
@@ -61,7 +62,7 @@ impl Reader {
             && let Err(e) = self.store.update_settings(|s| s.highlight = mark)
         {
             log::error!("saving the highlight style: {e:#}");
-            cx.toast(crate::i18n::tr("Couldn’t remember the highlight style"), None);
+            cx.toast(cx.l10n.t("reader-highlight-style-error"), None);
         }
         self.annotations.resolve(self.cache.generation, &self.worker);
         self.selection.clear();
@@ -73,7 +74,7 @@ impl Reader {
     /// highlight with it. The selection is cleared: Cancel returns to reading.
     pub(super) fn note_selection(&mut self, cx: &mut EventCx) {
         if !self.annotations.ready || self.selection.busy() {
-            cx.toast(annotations::not_ready(), None);
+            cx.toast(annotations::not_ready(cx.l10n), None);
             return;
         }
         let Some(a) = self.draft(self.store.settings().highlight) else { return };
@@ -190,7 +191,7 @@ impl Reader {
                         });
                         if let Err(e) = saved {
                             log::error!("saving the highlight style: {e:#}");
-                            cx.toast(crate::i18n::tr("Couldn’t remember the highlight style"), None);
+                            cx.toast(cx.l10n.t("reader-highlight-style-error"), None);
                         }
                         if let Overlay::Highlights(view) = &mut self.overlay {
                             let numbering = PageNumbering {
@@ -234,7 +235,7 @@ impl Reader {
     /// after asking; `from_menu` returns there after the question.
     pub(super) fn toggle_bookmark(&mut self, confirmed: bool, from_menu: bool, cx: &mut EventCx) {
         let Some(page) = self.bookmark_page() else {
-            cx.toast(annotations::not_ready(), None);
+            cx.toast(annotations::not_ready(cx.l10n), None);
             return;
         };
         match self.annotations.toggle_bookmark(self.cache.generation, page, confirmed, &self.worker) {
@@ -243,19 +244,17 @@ impl Reader {
             Ok(annotations::Toggle::Requested | annotations::Toggle::Removed) => {}
             Ok(annotations::Toggle::Confirm) => {
                 let several = self.annotations.bookmarks_on(page).len() > 1;
-                let message = if several {
-                    "This page has several bookmarks, and one has a note. Removing them deletes the note too."
-                } else {
-                    "This bookmark has a note. Removing the bookmark deletes the note too."
-                };
+                let message =
+                    cx.l10n.t(if several { "bookmark-remove-several-message" } else { "bookmark-remove-one-message" });
                 self.overlay = Overlay::RemoveBookmark(Box::new(ConfirmDelete::with_action(
                     cx.theme,
                     self.screen,
                     from_menu,
-                    "Remove bookmark and its note?",
-                    message.into(),
-                    "Remove",
+                    cx.l10n.t("bookmark-remove-title").into_owned(),
+                    message.into_owned(),
+                    cx.l10n.t("bookmark-remove-action").into_owned(),
                     Icon::Trash,
+                    cx.l10n,
                 )));
             }
         }

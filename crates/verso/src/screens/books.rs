@@ -14,6 +14,7 @@ use crate::document::{
 };
 use crate::geom::{Point, Rect};
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
+use crate::i18n::L10n;
 use crate::library::{
     self, Book, Cover, LibraryIndex, PathChange,
     collections::{self, Collections, Navigation},
@@ -91,7 +92,9 @@ pub(crate) use sheets::{ConfirmDelete, Details};
 use sheets::{
     ConfirmRequest, JumpEvent, NameEvent, NameOperation, NameSheet, PageJump, refresh_sheet_page, synopsis_html,
 };
-use text::{counted, folder_delete_message, folder_subtitle, missing_message, path_tail, smart_counts, status};
+use text::{
+    CountNoun, counted, folder_delete_message, folder_subtitle, missing_message, path_tail, smart_counts, status,
+};
 use thumbnails::{CoverSpec, Fit, Thumbnails};
 
 /// Untouched this long with the library settled, books likely to be opened
@@ -148,8 +151,49 @@ struct NormalVisual {
 enum Target {
     Book(String),
     Folder(PathBuf),
-    /// A group of Browse by (its key), or a series sub-folder in it.
-    Group(String, Option<String>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BookAction {
+    Open,
+    Details,
+    Synopsis,
+    MarkFinished,
+    MarkUnfinished,
+    MarkDidNotFinish,
+    PinToHome,
+    UnpinFromHome,
+    RemoveFromHome,
+    Select,
+    Move,
+    Delete,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FolderAction {
+    Open,
+    Details,
+    Search,
+    MarkAll(bool),
+    Select,
+    Move,
+    NewFolder,
+    Rename,
+    Delete,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GroupAction {
+    Open,
+    MarkAll(bool),
+    Search,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum MenuTarget {
+    Book(String, Vec<BookAction>),
+    Folder(PathBuf, Vec<FolderAction>),
+    Group(String, Option<String>, Vec<GroupAction>),
 }
 
 /// A menu or sheet over Home, Library or Search; one at a time, and it
@@ -158,7 +202,7 @@ enum Target {
 #[allow(clippy::large_enum_variant)]
 enum Overlay {
     /// A book's, folder's or group's menu.
-    Menu(Target, PopupMenu),
+    Menu(MenuTarget, PopupMenu),
     Sort(PopupMenu),
     Browse(PopupMenu),
     Jump(PageJump),
@@ -177,6 +221,7 @@ pub struct Books {
     worker: Rc<Worker>,
     library: LibraryWorker,
     store: Store,
+    l10n: L10n,
     roots: Vec<PathBuf>,
     /// `Store::settings_saves` when `roots` was last checked.
     settings_seen: u64,
@@ -359,6 +404,7 @@ impl Books {
     /// background thread; `None` starts the real worker where `with_store`
     /// always has.
     fn with_library(t: &Theme, screen: Rect, worker: Rc<Worker>, store: Store, library: Option<LibraryWorker>) -> Self {
+        let l10n = store.l10n();
         let roots = store.library_folders();
         let settings_seen = store.settings_saves();
         let bulk_saves_seen = store.bulk_saves();
@@ -435,6 +481,7 @@ impl Books {
             worker,
             library,
             store,
+            l10n,
             roots,
             settings_seen,
             index: LibraryIndex::default(),
@@ -490,7 +537,7 @@ impl Books {
             grid: Grid::new(0, 4, 3),
             pager,
             header: Rect::default(),
-            home_view: HomeView::new(),
+            home_view: HomeView::new(l10n),
             overlay: None,
             selection: None,
             carry: None,

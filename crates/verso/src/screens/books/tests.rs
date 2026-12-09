@@ -95,6 +95,7 @@ pub(super) fn with_cx(t: &Theme, screen: Rect, f: impl FnOnce(&mut EventCx)) {
     f(&mut EventCx {
         theme: t,
         screen,
+        l10n: L10n::default(),
         now: std::time::Instant::now(),
         toast: &mut None,
         forced: &mut Vec::new(),

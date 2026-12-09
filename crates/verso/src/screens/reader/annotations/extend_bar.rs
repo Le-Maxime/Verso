@@ -3,12 +3,12 @@
 use super::*;
 
 impl ExtendBar {
-    pub fn new(t: &Theme, screen: Rect) -> Self {
+    pub fn new(t: &Theme, screen: Rect, l10n: L10n) -> Self {
         let rect = screen.split_bottom(t.mm(13.0)).0;
         let gap = t.mm(2.0);
         let w = (rect.w - 2 * t.margin - 3 * gap) / 4;
         let buttons =
-            [crate::i18n::tr("Previous"), crate::i18n::tr("Next"), crate::i18n::tr("Done"), crate::i18n::tr("Cancel")]
+            [l10n.t("extend-previous"), l10n.t("extend-next"), l10n.t("extend-done"), l10n.t("extend-cancel")]
                 .into_iter()
                 .enumerate()
                 .map(|(i, label)| {

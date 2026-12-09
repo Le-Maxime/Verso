@@ -8,6 +8,7 @@ use crate::{
     annotations::Mark,
     geom::Rect,
     gfx::{HAlign, Icon, Weight},
+    i18n::L10n,
     platform::RefreshMode,
     ui::{
         gesture::Gesture,
@@ -34,13 +35,13 @@ pub enum SelectionAction {
 
 /// The bar's cells, left to right; the first is the primary action.
 const SELECTION_ACTIONS: [(Icon, &str, SelectionAction); 7] = [
-    (Icon::Highlighter, "Highlight", SelectionAction::Highlight),
-    (Icon::Pencil, "Note", SelectionAction::Note),
-    (Icon::Search, "Search", SelectionAction::Search),
-    (Icon::BookOpen, "Dict", SelectionAction::Dictionary),
-    (Icon::Globe, "Wiki", SelectionAction::Wikipedia),
-    (Icon::Transfer, "Translate", SelectionAction::Translate),
-    (Icon::Extend, "Extend", SelectionAction::Extend),
+    (Icon::Highlighter, "lookup-bar-highlight", SelectionAction::Highlight),
+    (Icon::Pencil, "lookup-bar-note", SelectionAction::Note),
+    (Icon::Search, "lookup-bar-search", SelectionAction::Search),
+    (Icon::BookOpen, "lookup-bar-dict", SelectionAction::Dictionary),
+    (Icon::Globe, "lookup-bar-wiki", SelectionAction::Wikipedia),
+    (Icon::Transfer, "lookup-bar-translate", SelectionAction::Translate),
+    (Icon::Extend, "lookup-bar-extend", SelectionAction::Extend),
 ];
 
 const CELLS: usize = SELECTION_ACTIONS.len();
@@ -63,7 +64,7 @@ impl SelectionActions {
     /// Below `selection` (the passage's bounding box) if there's room,
     /// otherwise above it, leaving room for the handles; a passage that
     /// fills the page gets the bar at the bottom margin.
-    pub fn new(t: &Theme, screen: Rect, selection: Rect, text: &str) -> Self {
+    pub fn new(t: &Theme, screen: Rect, selection: Rect, text: &str, _l10n: L10n) -> Self {
         let m = t.margin;
         let w = (screen.w - 2 * m).min(t.mm(115.0));
         let h = t.mm(11.5);
@@ -186,7 +187,7 @@ impl SelectionActions {
         let label_style = t.caption.weight(Weight::SemiBold);
         let (icon, gap) = (t.icon_small, t.mm(0.9));
         let label_h = label_style.line_height().ceil() as i32;
-        for (i, ((glyph, label, _), cell)) in SELECTION_ACTIONS.iter().zip(self.cells).enumerate() {
+        for (i, ((glyph, label_key, _), cell)) in SELECTION_ACTIONS.iter().zip(self.cells).enumerate() {
             let primary = i == 0;
             let pressed = self.pressed == Some(i) && self.press.is_down();
             // Pressed cells invert, like buttons.
@@ -207,7 +208,7 @@ impl SelectionActions {
             let top = cell.y + (cell.h - icon - gap - label_h) / 2;
             cx.icon(*glyph, Rect::new(cell.x, top, cell.w, icon), icon, fg);
             let text = Rect::new(cell.x + t.mm(0.5), top + icon + gap, cell.w - t.mm(1.0), label_h);
-            cx.line(label, label_style.gray(fg), text, HAlign::Center);
+            cx.line(&cx.l10n.t(label_key), label_style.gray(fg), text, HAlign::Center);
         }
         cx.canvas.stroke_rounded_rect(r, radius, t.border as f32, INK);
     }

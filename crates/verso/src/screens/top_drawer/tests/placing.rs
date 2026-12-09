@@ -158,26 +158,33 @@ fn every_tile_count_fits_and_makes_room_for_the_rotation_panel() {
             if sizes.len() == 1 && closed.tiles[0].h < picker.1 {
                 assert!(l.panel.h > closed.panel.h, "{at}: one row grows the drawer");
             }
-            let panel = RotationPanel::new(&t, l.rotation, Orientation::Portrait, Some(AutoRotate::All));
-            let (p, (modes, label)) = (panel.picker.rect(), panel.auto.unwrap());
-            assert!(l.rotation.contains_rect(&p), "{at}");
-            assert!(panel.title.w > 0 && panel.hint.w > 0 && label.w > 0, "{at}");
-            let mut text = TextRenderer::new();
-            assert!(text.width(rotation_picker::auto(), t.body) <= label.w as f32, "{at}: label overflows");
-            for (mode, seg) in AutoRotate::ALL.iter().zip(modes.segments()) {
+            for &l10n in crate::i18n::locales() {
+                let panel = RotationPanel::new(&t, l.rotation, Orientation::Portrait, Some(AutoRotate::All), l10n);
+                let (p, (modes, label)) = (panel.picker.rect(), panel.auto.unwrap());
+                assert!(l.rotation.contains_rect(&p), "{at}");
+                assert!(panel.title.w > 0 && panel.hint.w > 0 && label.w > 0, "{at}");
+                let mut text = TextRenderer::new();
                 assert!(
-                    Segmented::label_fits(&t, &mut text, mode.label(), seg),
-                    "{at}: {:?} doesn't fit {}x{}",
-                    mode.label(),
-                    seg.w,
-                    seg.h
+                    text.width(&rotation_picker::auto(l10n), t.body) <= label.w as f32,
+                    "{at} [{}]: label overflows",
+                    l10n.code()
+                );
+                for (mode, seg) in AutoRotate::ALL.iter().zip(modes.segments()) {
+                    let label = format::auto_rotate_label(*mode, l10n);
+                    assert!(
+                        Segmented::label_fits(&t, &mut text, &label, seg),
+                        "{at} [{}]: {label:?} doesn't fit {}x{}",
+                        l10n.code(),
+                        seg.w,
+                        seg.h
+                    );
+                }
+                let m = modes.rect();
+                assert!(
+                    l.rotation.contains_rect(&m) && m.y >= p.bottom() && m.h >= t.target,
+                    "{at}: modes below the picker"
                 );
             }
-            let m = modes.rect();
-            assert!(
-                l.rotation.contains_rect(&m) && m.y >= p.bottom() && m.h >= t.target,
-                "{at}: modes below the picker"
-            );
             l.show_rotation(false, screen);
             assert_eq!(l, closed, "{at}");
         }
@@ -288,10 +295,16 @@ fn tile_labels_fit_across_devices() {
             .min()
             .unwrap();
         let inner = (min_tile_w - 2 * t.mm(1.2)) as f32;
-        for tile in Tile::ALL {
-            let (_, _, title, _) = d.tile_view(tile);
-            let w = text.width(title, title_style);
-            assert!(w <= inner, "{name} title {title:?} width {w} > inner {inner} (tile {min_tile_w}px)");
+        for &l10n in crate::i18n::locales() {
+            for tile in Tile::ALL {
+                let (_, _, title, _) = d.tile_view(tile, l10n);
+                let w = text.width(&title, title_style);
+                assert!(
+                    w <= inner,
+                    "{name} [{}] title {title:?} width {w} > inner {inner} (tile {min_tile_w}px)",
+                    l10n.code()
+                );
+            }
         }
         for sub in [
             "Turning off…",

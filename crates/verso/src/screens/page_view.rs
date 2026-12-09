@@ -1,28 +1,29 @@
 //! The Page view sheet for PDFs: view, crop and contrast, in place of the
 //! text sheet. The page stays visible above it.
+use std::borrow::Cow;
+use std::time::Instant;
+
 use crate::document::pdf::{PdfView, View};
 use crate::geom::Rect;
 use crate::gfx::HAlign;
+use crate::i18n::L10n;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Segmented, Sheet, SideLabel, Step, Stepper, Toggle};
-use std::time::Instant;
 
 pub enum PageViewEvent {
     Close,
     Changed,
 }
 
-fn rows() -> [&'static str; 3] {
-    [crate::i18n::tr("View"), crate::i18n::tr("Crop margins"), crate::i18n::tr("Contrast")]
+const VIEWS: [View; 3] = [View::Page, View::Width, View::Columns];
+
+fn rows(l10n: L10n) -> [Cow<'static, str>; 3] {
+    [l10n.t("page-view-view"), l10n.t("page-view-crop"), l10n.t("page-view-contrast")]
 }
-fn views() -> [(&'static str, View); 3] {
-    [
-        (crate::i18n::tr("Page"), View::Page),
-        (crate::i18n::tr("Width"), View::Width),
-        (crate::i18n::tr("Columns"), View::Columns),
-    ]
+fn views(l10n: L10n) -> [Cow<'static, str>; 3] {
+    [l10n.t("page-view-page"), l10n.t("page-view-width"), l10n.t("page-view-columns")]
 }
 const ROW_MM: f32 = 11.5;
 
@@ -38,17 +39,18 @@ impl PageViewSheet {
     /// rows and a bottom gap.
     pub const HEIGHT_MM: f32 = 13.0 + 3.0 * ROW_MM + 6.0;
 
-    pub fn new(t: &Theme, screen: Rect, pdf: &PdfView) -> Self {
-        let sheet = Sheet::open(crate::i18n::tr("Page view"), t.mm(Self::HEIGHT_MM), screen, t);
+    pub fn new(t: &Theme, screen: Rect, pdf: &PdfView, l10n: L10n) -> Self {
+        let sheet = Sheet::open(l10n.t("page-view-title"), t.mm(Self::HEIGHT_MM), screen, t);
         let top = sheet.content(t).y;
         let row_h = t.mm(ROW_MM);
         let rows = std::array::from_fn(|i| Rect::new(t.margin, top + i as i32 * row_h, screen.w - 2 * t.margin, row_h));
         // As in the text sheet: controls after the labels, at most 72 mm wide.
         let x = (t.margin + t.mm(32.0)).max(screen.w - t.margin - t.mm(72.0));
         let control = |r: Rect| Rect::new(x, r.y + (r.h - t.button_h) / 2, screen.w - t.margin - x, t.button_h);
-        let views = views();
-        let selected = views.iter().position(|&(_, v)| v == pdf.view).unwrap_or(0);
-        let mut view = Segmented::texts(&views.map(|(label, _)| label), selected);
+        let labels = views(l10n);
+        let label_refs: [&str; 3] = std::array::from_fn(|i| &*labels[i]);
+        let selected = VIEWS.iter().position(|&v| v == pdf.view).unwrap_or(0);
+        let mut view = Segmented::texts(&label_refs, selected);
         view.place(control(rows[0]));
         let mut crop = Toggle::new(pdf.crop);
         crop.place(screen.w - t.margin, rows[1].center().y, t);
@@ -93,7 +95,7 @@ impl PageViewSheet {
         }
         let before = pdf.clone();
         if let Some(i) = self.view.on_gesture(g) {
-            pdf.view = views()[i].1;
+            pdf.view = VIEWS[i];
         }
         if self.crop.on_gesture(g).is_some() {
             pdf.crop = self.crop.on;
@@ -105,8 +107,8 @@ impl PageViewSheet {
     }
     pub fn draw(&mut self, cx: &mut DrawCx) {
         self.sheet.draw(cx);
-        for (r, label) in self.rows.iter().zip(rows()) {
-            cx.line(label, cx.theme.body, *r, HAlign::Left);
+        for (r, label) in self.rows.iter().zip(rows(cx.l10n)) {
+            cx.line(&label, cx.theme.body, *r, HAlign::Left);
         }
         self.view.draw(cx);
         self.crop.draw(cx);
@@ -116,8 +118,8 @@ impl PageViewSheet {
 
 /// The sheet's rows, for `screens/fit_tests.rs`.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
-    let s = PageViewSheet::new(t, screen, &PdfView::default());
+pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
+    let s = PageViewSheet::new(t, screen, &PdfView::default(), l10n);
     vec![crate::ui::fit::Parts::new("PageViewSheet", s.sheet.rect(), [s.view.rect(), s.rows[1], s.contrast.rect()])]
 }
 
@@ -130,7 +132,7 @@ mod tests {
     fn controls_change_the_view_crop_and_contrast_within_its_steps() {
         let t = Theme::for_dpi(167);
         let mut pdf = PdfView { contrast: PdfView::CONTRAST.max - 1, ..PdfView::default() };
-        let mut s = PageViewSheet::new(&t, Rect::new(0, 0, 600, 800), &pdf);
+        let mut s = PageViewSheet::new(&t, Rect::new(0, 0, 600, 800), &pdf, L10n::default());
         let tap = |s: &mut PageViewSheet, pdf: &mut PdfView, p: Point| {
             s.on_gesture(&Gesture::Down(p), pdf);
             s.on_gesture(&Gesture::Tap(p), pdf)

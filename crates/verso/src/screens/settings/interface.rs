@@ -4,9 +4,10 @@
 //! with "Inter (default)" first and no "Publisher font". A tap saves the
 //! font's name and file (Inter saves `None`) and returns `Action::UiFont`;
 //! the app then rebuilds every screen in the new font and lands back here.
+
 use crate::document::FontFace;
 use crate::geom::Rect;
-use crate::i18n::{self, tr};
+use crate::i18n::L10n;
 use crate::platform::KeyAction;
 use crate::screens::downloads::DownloadsScreen;
 use crate::screens::text_sheet::{FirstFont, FontEvent, FontList, INTER, MoreFonts};
@@ -26,23 +27,19 @@ pub(super) fn font_summary(s: &Settings) -> String {
 }
 
 /// The Interface row's value: the font, and dark mode when it's on.
-pub(super) fn summary(s: &Settings) -> String {
-    join(&[Some(font_summary(s)), s.dark_mode.then(|| tr("dark mode").into())])
+pub(super) fn summary(s: &Settings, l10n: L10n) -> String {
+    join(&[Some(font_summary(s)), s.dark_mode.then(|| l10n.t("display-summary-dark").into_owned())])
 }
 
 /// A link to `opens` that says so when the interface font's file couldn't
 /// be loaded (link rows have no note, so the second line carries it).
 pub(super) fn link(store: &Store, id: RowId, opens: PageId) -> Row {
     let s = store.settings();
-    let row = Row::link(id, opens.title()).value(opens.summary(store)).opens(opens);
+    let l10n = store.l10n();
+    let row = Row::link(id, opens.title(l10n)).value(opens.summary(store)).opens(opens);
     match &s.ui_font {
         Some(font) if store.ui_font_failed() => {
-            let msg = if i18n::is_ru() {
-                format!("{} не найден, используется Inter", font.name)
-            } else {
-                format!("{} not found, using Inter", font.name)
-            };
-            row.sub(msg)
+            row.sub(l10n.fmt("interface-font-not-found", &[("font", font.name.as_str().into())]))
         }
         _ => row,
     }
@@ -65,22 +62,23 @@ impl Page for InterfacePage {
 
     fn sections(&self) -> Vec<Section> {
         let store = &self.env.store;
+        let l10n = store.l10n();
         vec![
             Section::new(vec![
                 link(store, "ui_font", PageId::InterfaceFont),
-                Row::link("dark_mode", PageId::DarkMode.title())
+                Row::link("dark_mode", PageId::DarkMode.title(l10n))
                     .value(PageId::DarkMode.summary(store))
                     .opens(PageId::DarkMode),
-                Row::link("top_drawer", PageId::TopDrawer.title())
+                Row::link("top_drawer", PageId::TopDrawer.title(l10n))
                     .value(PageId::TopDrawer.summary(store))
                     .opens(PageId::TopDrawer),
-                Row::link("keyboard", PageId::KeyboardLayouts.title())
+                Row::link("keyboard", PageId::KeyboardLayouts.title(l10n))
                     .value(PageId::KeyboardLayouts.summary(store))
-                    .keywords(&["language", "typing", "russian", "danish", "язык", "клавиатура", "раскладка"])
+                    .keywords(l10n.keywords("interface-kw-keyboard"))
                     .opens(PageId::KeyboardLayouts),
             ]),
             Section::new(vec![
-                Row::link("language", PageId::Language.title())
+                Row::link("language", PageId::Language.title(l10n))
                     .value(PageId::Language.summary(store))
                     .opens(PageId::Language),
             ]),
@@ -138,20 +136,19 @@ impl Page for KeyboardLayoutsPage {
     }
 
     fn sections(&self) -> Vec<Section> {
+        let l10n = self.store.l10n();
         let on = self.store.settings().keyboard_layouts;
+        let kw = l10n.keywords("keyboard-kw-layout");
         let mut rows: Vec<_> = KeyboardLayout::ALL
             .into_iter()
             .map(|layout| {
                 let enabled = on.contains(&layout);
                 Row::switch(layout_row(layout), layout.name(), enabled)
                     .enabled(!(enabled && on.len() == 1))
-                    .keywords(&["keyboard", "layout", "language"])
+                    .keywords(kw.clone())
             })
             .collect();
-        rows.push(Row::text(
-            "keyboard_note",
-            tr("With more than one on, the globe key on the keyboard switches between them."),
-        ));
+        rows.push(Row::text("keyboard_note", l10n.t("keyboard-layouts-note")));
         let mid = rows.len().div_ceil(2);
         let second = rows.split_off(mid);
         vec![Section::new(rows), Section::new(second)]
@@ -160,7 +157,7 @@ impl Page for KeyboardLayoutsPage {
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         let layout = KeyboardLayout::ALL.into_iter().find(|&l| layout_row(l) == id);
         if let (Some(layout), RowEvent::Switch(on)) = (layout, event) {
-            save(&self.store, cx, "keyboard layouts", |s| {
+            save(&self.store, cx, "settings-what-keyboard-layouts", |s| {
                 let others = s.keyboard_layouts.iter().copied().filter(|&l| l != layout);
                 let chosen: Vec<_> = others.chain(on.then_some(layout)).collect();
                 if !chosen.is_empty() {
@@ -183,7 +180,7 @@ pub(super) struct InterfaceFontScreen {
 
 impl InterfaceFontScreen {
     pub(super) fn new(t: &Theme, screen: Rect, env: Env) -> Self {
-        let mut top = TopBar::new(PageId::InterfaceFont.title(), true);
+        let mut top = TopBar::new(PageId::InterfaceFont.title(env.store.l10n()), true);
         top.show_battery = true;
         top.place(screen, t);
         let (list, fonts, fonts_pending) = Self::list(t, screen, &top, &env.store);
@@ -195,7 +192,7 @@ impl InterfaceFontScreen {
     fn list(t: &Theme, screen: Rect, top: &TopBar, store: &Store) -> (FontList, Vec<FontFace>, bool) {
         let fonts = store.fonts();
         let pending = store.fonts_pending();
-        let more = MoreFonts::new(&store.updates().offers());
+        let more = MoreFonts::new(&store.updates().offers(), store.l10n());
         let current = font_summary(&store.settings());
         let list = FontList::page(t, screen, top.rect().bottom(), &fonts, FirstFont::Inter, &current, more)
             .with_loading(pending);
@@ -222,7 +219,7 @@ impl InterfaceFontScreen {
             return Action::None;
         }
         let saved = font.clone();
-        if save(&self.env.store, cx, "interface font", |s| s.ui_font = saved) {
+        if save(&self.env.store, cx, "settings-what-interface-font", |s| s.ui_font = saved) {
             Action::UiFont(font)
         } else {
             self.reload(cx.theme);
@@ -233,7 +230,7 @@ impl InterfaceFontScreen {
 
 impl Screen for InterfaceFontScreen {
     fn name(&self) -> &'static str {
-        PageId::InterfaceFont.title()
+        PageId::InterfaceFont.log_name()
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {

@@ -1,27 +1,36 @@
 //! Placing the current view's list and buttons, and the text on its rows.
 
+use std::borrow::Cow;
+
 use super::*;
+
+pub(crate) fn set_display_name<'a>(set: &'a Set, l10n: L10n) -> Cow<'a, str> {
+    if set.id == DEFAULT && set.name == "Default" { l10n.t("dicts-set-default") } else { Cow::Borrowed(&set.name) }
+}
 
 impl Dictionaries {
     pub(super) fn layout(&mut self, t: &Theme) {
+        let l10n = self.l10n;
         let title = if let Some(editor) = &self.editor {
             match editor.field {
-                Field::New => "New set",
-                Field::Rename(_) => "Rename set",
-                Field::Languages(_) => "Set languages",
+                Field::New => l10n.t("dicts-title-new-set"),
+                Field::Rename(_) => l10n.t("dicts-title-rename-set"),
+                Field::Languages(_) => l10n.t("dicts-title-set-languages"),
             }
-            .to_owned()
+            .into_owned()
         } else {
             match &self.view {
-                View::Sets => "Dictionaries".into(),
-                View::Set(_) => self.current_set().map_or("Dictionary set", |s| &s.name).into(),
-                View::Languages(_) => "Set languages".into(),
-                View::Dictionary(_, _) => "Dictionary".into(),
-                View::WordForms => "Word forms".into(),
-                View::Card => "Lookup card".into(),
+                View::Sets => l10n.t("dicts-title").into_owned(),
+                View::Set(_) => self
+                    .current_set()
+                    .map_or_else(|| l10n.t("dicts-title-set").into_owned(), |s| set_display_name(s, l10n).into_owned()),
+                View::Languages(_) => l10n.t("dicts-title-set-languages").into_owned(),
+                View::Dictionary(_, _) => l10n.t("dicts-title-dictionary").into_owned(),
+                View::WordForms => l10n.t("dicts-wordforms").into_owned(),
+                View::Card => l10n.t("dicts-lookup-card").into_owned(),
             }
         };
-        self.top = TopBar::new(&title, true);
+        self.top = TopBar::new(title, true);
         self.top.place(self.screen, t);
         let c = self.screen.split_top(t.top_bar).1.inset(t.margin);
         let gap = t.mm(3.0);
@@ -32,21 +41,21 @@ impl Dictionaries {
         self.note = Rect::new(c.x, y - t.mm(13.0) - gap, c.w, t.mm(13.0));
         self.pager.place(Rect::new(c.x, self.note.y - t.mm(12.0), c.w, t.mm(11.0)), t);
         let buttons: &[(&str, ButtonKind)] = match &self.view {
-            View::Sets => &[("Get dictionaries", ButtonKind::Primary), ("New set", ButtonKind::Secondary)],
+            View::Sets => &[("dicts-get-dictionaries", ButtonKind::Primary), ("dicts-new-set", ButtonKind::Secondary)],
             View::Set(id) if id != DEFAULT => &[
-                ("Rename", ButtonKind::Secondary),
-                ("Languages", ButtonKind::Secondary),
-                ("Delete", ButtonKind::Secondary),
+                ("dicts-rename", ButtonKind::Secondary),
+                ("dicts-languages", ButtonKind::Secondary),
+                ("dicts-delete", ButtonKind::Secondary),
             ],
-            View::Set(_) => &[("Rename", ButtonKind::Secondary)],
-            View::Languages(_) => &[("Edit language codes", ButtonKind::Secondary)],
+            View::Set(_) => &[("dicts-rename", ButtonKind::Secondary)],
+            View::Languages(_) => &[("dicts-edit-language-codes", ButtonKind::Secondary)],
             View::Dictionary(_, _) | View::WordForms | View::Card => &[],
         };
         self.toolbar = buttons
             .iter()
             .enumerate()
-            .map(|(i, (label, kind))| {
-                let mut b = Button::new(*label, *kind);
+            .map(|(i, (key, kind))| {
+                let mut b = Button::new(l10n.t(key), *kind);
                 let w = (c.w - gap * (buttons.len() as i32 - 1)) / buttons.len() as i32;
                 b.place(Rect::new(c.x + i as i32 * (w + gap), c.y, w, t.button_h), t);
                 // Get dictionaries doesn't wait for the local catalog.
@@ -72,20 +81,22 @@ impl Dictionaries {
         }
         let rows = match &self.view {
             View::Sets => {
-                let card_sub = if self.store.settings().dictionary_at_bottom {
-                    "Always at the bottom"
+                let card_sub = l10n.t(if self.store.settings().dictionary_at_bottom {
+                    "dicts-card-always-bottom"
                 } else {
-                    "Opens away from the word"
-                };
+                    "dicts-card-away-from-word"
+                });
                 self.sets_rows()
                     .into_iter()
                     .map(|item| match item {
                         SetsRow::Heading(_) => Row::new("").inert(),
-                        SetsRow::Set(i) => Row::new(&self.sets[i].name).sub(languages(&self.sets[i])).chevron(),
+                        SetsRow::Set(i) => Row::new(set_display_name(&self.sets[i], l10n))
+                            .sub(languages(&self.sets[i], l10n))
+                            .chevron(),
                         SetsRow::WordForms => {
-                            Row::new(crate::i18n::tr("Word forms")).sub(self.word_forms_summary()).chevron()
+                            Row::new(l10n.t("dicts-wordforms")).sub(self.word_forms_summary()).chevron()
                         }
-                        SetsRow::Card => Row::new(crate::i18n::tr("Lookup card")).sub(card_sub).chevron(),
+                        SetsRow::Card => Row::new(l10n.t("dicts-lookup-card")).sub(card_sub.clone()).chevron(),
                     })
                     .collect()
             }
@@ -93,32 +104,22 @@ impl Dictionaries {
                 .word_forms
                 .iter()
                 .map(|forms| {
-                    let name = if crate::i18n::is_ru() {
-                        format!("Словоформы ({})", language_name(&forms.language))
-                    } else {
-                        format!("{} word forms", language_name(&forms.language))
-                    };
+                    let name =
+                        l10n.fmt("dicts-wordforms-row-title", &[("language", language_name(&forms.language).into())]);
                     if let Some(module) = self.offered(forms) {
-                        let sub = if crate::i18n::is_ru() {
-                            format!("Не установлено · Загрузка {}", file_size(module.download))
-                        } else {
-                            format!("Not installed · A {} download", file_size(module.download))
-                        };
+                        let size = format::file_size(module.download, l10n);
+                        let sub = l10n.fmt("dicts-wordforms-offer-sub", &[("size", size.into())]);
                         return Row::new(name).sub(sub);
                     }
                     Row::new(name).sub(match &forms.source {
-                        WordFormsSource::NotInstalled => crate::i18n::tr("Not installed").into(),
-                        WordFormsSource::BuiltIn => crate::i18n::tr("Built-in").into(),
+                        WordFormsSource::NotInstalled => l10n.t("dicts-not-installed").into_owned(),
+                        WordFormsSource::BuiltIn => l10n.t("dicts-built-in").into_owned(),
                         WordFormsSource::Pack(source) => source.clone(),
                         WordFormsSource::Hunspell { name, .. } => format!("Hunspell {name}"),
                         WordFormsSource::Unsupported { encoding, .. } => {
-                            if crate::i18n::is_ru() {
-                                format!("Неподдерживаемая кодировка {encoding} · нужна копия в UTF-8")
-                            } else {
-                                format!("Unsupported encoding {encoding} · use a UTF-8 copy")
-                            }
+                            l10n.fmt("dicts-wordforms-unsupported-sub", &[("encoding", encoding.as_str().into())])
                         }
-                        WordFormsSource::Error(_) => crate::i18n::tr("Couldn’t be read · Tap for details").into(),
+                        WordFormsSource::Error(_) => l10n.t("dicts-unreadable-tap").into_owned(),
                     })
                 })
                 .collect(),
@@ -131,18 +132,18 @@ impl Dictionaries {
                     .iter()
                     .map(|item| {
                         let row = match item {
-                            Item::Found(d) => Row::new(&d.name).sub(format!(
-                                "{}{}",
-                                if self.unprepared.contains(&d.id) {
-                                    crate::i18n::tr("Needs preparation · ")
+                            Item::Found(d) => {
+                                let location = d.location(&self.sources);
+                                let sub = if self.unprepared.contains(&d.id) {
+                                    l10n.fmt("dicts-loc-needs-preparation", &[("location", location.into())])
                                 } else if d.error.is_some() {
-                                    crate::i18n::tr("Read error · ")
+                                    l10n.fmt("dicts-loc-read-error", &[("location", location.into())])
                                 } else {
-                                    ""
-                                },
-                                d.location(&self.sources)
-                            )),
-                            Item::Missing { id, .. } => Row::new(id).sub(crate::i18n::tr("Missing")),
+                                    location
+                                };
+                                Row::new(&d.name).sub(sub)
+                            }
+                            Item::Missing { id, .. } => Row::new(id).sub(l10n.t("dicts-missing")),
                         };
                         if item.disabled() {
                             return row.rank(None).dim();
@@ -159,13 +160,12 @@ impl Dictionaries {
                     let owner = self.sets.iter().find(|s| s.languages.contains(code));
                     Row::new(format!("{name} · {code}"))
                         .sub(owner.map_or_else(
-                            || crate::i18n::tr("Unassigned").into(),
+                            || l10n.t("dicts-unassigned").into_owned(),
                             |s| {
-                                if crate::i18n::is_ru() {
-                                    format!("Набор: {}", s.name)
-                                } else {
-                                    format!("Assigned to {}", s.name)
-                                }
+                                l10n.fmt(
+                                    "dicts-assigned-to",
+                                    &[("name", set_display_name(s, l10n).into_owned().into())],
+                                )
                             },
                         ))
                         .toggle(owner.is_some_and(|s| s.id == self.set_id()))
@@ -178,16 +178,15 @@ impl Dictionaries {
                         Item::Found(d) => d,
                         Item::Missing { id, .. } => {
                             return vec![
-                                Row::new(crate::i18n::tr("Missing dictionary")).sub(id),
-                                Row::new(crate::i18n::tr("Forget dictionary"))
-                                    .sub(crate::i18n::tr("Remove its preferences from every set")),
+                                Row::new(l10n.t("dicts-missing-title")).sub(id),
+                                Row::new(l10n.t("dicts-forget")).sub(l10n.t("dicts-forget-sub")),
                             ];
                         }
                     };
                     let mut rows = vec![
-                        Row::new(crate::i18n::tr("Details")).sub(&d.name).chevron(),
-                        Row::new(if d.disabled { crate::i18n::tr("Enable") } else { crate::i18n::tr("Disable") }),
-                        Row::new(crate::i18n::tr("Retry reading")),
+                        Row::new(l10n.t("dicts-details")).sub(&d.name).chevron(),
+                        Row::new(l10n.t(if d.disabled { "dicts-enable" } else { "dicts-disable" })),
+                        Row::new(l10n.t("dicts-retry-reading")),
                     ];
                     // Retry only after a read failed; it reopens the dictionary.
                     rows[2].enabled = d.error.is_some();
@@ -195,8 +194,8 @@ impl Dictionaries {
                 })
                 .unwrap_or_default(),
             View::Card => vec![
-                Row::new(crate::i18n::tr("Always at the bottom"))
-                    .sub(crate::i18n::tr("Off: the small card opens away from the word"))
+                Row::new(l10n.t("dicts-card-always-bottom"))
+                    .sub(l10n.t("dicts-card-away-sub"))
                     .toggle(self.store.settings().dictionary_at_bottom),
             ],
         };
@@ -232,7 +231,7 @@ impl Dictionaries {
     pub(super) fn sets_rows(&self) -> Vec<SetsRow> {
         let mut items = Vec::with_capacity(self.sets.len() + 3);
         items.extend((0..self.sets.len()).map(SetsRow::Set));
-        items.push(SetsRow::Heading("Options"));
+        items.push(SetsRow::Heading("dicts-section-options"));
         items.push(SetsRow::WordForms);
         items.push(SetsRow::Card);
         items
@@ -255,14 +254,12 @@ impl Dictionaries {
             parts.push(active.join(", "));
         }
         if self.offer.is_some() {
-            parts.push("Russian available".into());
+            parts.push(self.l10n.t("dicts-wordforms-russian-available").into_owned());
         }
-        if problems == 1 {
-            parts.push("1 needs attention".into());
-        } else if problems > 1 {
-            parts.push(format!("{problems} need attention"));
+        if problems > 0 {
+            parts.push(self.l10n.count("dicts-wordforms-need-attention", problems));
         }
-        if parts.is_empty() { "None installed".into() } else { parts.join(" · ") }
+        if parts.is_empty() { self.l10n.t("dicts-wordforms-none").into_owned() } else { parts.join(" · ") }
     }
     /// The offered pack, for the word-forms row that is it.
     pub(super) fn offered(&self, forms: &WordFormsStatus) -> Option<&Module> {
@@ -272,41 +269,47 @@ impl Dictionaries {
 
 /// The details text for a word-form language: its source or error, its
 /// Hunspell files and the Hunspell dictionaries it doesn't use.
-pub(super) fn word_forms_details(forms: &WordFormsStatus) -> String {
+pub(super) fn word_forms_details(forms: &WordFormsStatus, l10n: L10n) -> String {
     let name = language_name(&forms.language);
     let mut text = match &forms.source {
         WordFormsSource::NotInstalled => {
-            return format!(
-                "Not installed. When a release offers it, {name} word forms are in Settings → Updates & downloads → \
-                 Downloads."
-            );
+            return l10n.fmt("dicts-wordforms-not-installed-detail", &[("language", name.into())]);
         }
-        WordFormsSource::BuiltIn => "Built into Verso.".into(),
-        WordFormsSource::Pack(source) => format!("Source: {source}"),
-        WordFormsSource::Hunspell { name: dictionary, encoding, .. } => {
-            format!("Source: Hunspell dictionary {dictionary} ({encoding}).")
-        }
-        WordFormsSource::Unsupported { name: dictionary, encoding } => format!(
-            "The Hunspell dictionary {dictionary} uses the {encoding} encoding, which Verso can’t read, so {name} words \
-             get no base forms. Install a UTF-8 copy of it and tap Rescan."
+        WordFormsSource::BuiltIn => l10n.t("dicts-wordforms-builtin-detail").into_owned(),
+        WordFormsSource::Pack(source) => l10n.fmt("dicts-wordforms-pack-detail", &[("source", source.as_str().into())]),
+        WordFormsSource::Hunspell { name: dictionary, encoding, .. } => l10n.fmt(
+            "dicts-wordforms-hunspell-detail",
+            &[("dictionary", dictionary.as_str().into()), ("encoding", encoding.as_str().into())],
+        ),
+        WordFormsSource::Unsupported { name: dictionary, encoding } => l10n.fmt(
+            "dicts-wordforms-unsupported-detail",
+            &[
+                ("dictionary", dictionary.as_str().into()),
+                ("encoding", encoding.as_str().into()),
+                ("language", name.into()),
+            ],
         ),
         WordFormsSource::Error(error) => {
-            format!("Couldn’t be read, so {name} words get no base forms. Rescan tries again.\n\n{error}")
+            format!("{}\n\n{error}", l10n.fmt("dicts-wordforms-error-detail", &[("language", name.into())]))
         }
     };
     if !forms.files.is_empty() {
-        text.push_str(&format!("\n\nFiles in the hunspell folder: {}", forms.files.join(", ")));
+        let line = l10n.fmt("dicts-wordforms-files", &[("files", forms.files.join(", ").into())]);
+        text.push_str(&format!("\n\n{line}"));
     }
     if !forms.unused.is_empty() {
         let why = match forms.source {
-            WordFormsSource::BuiltIn | WordFormsSource::Pack(_) => format!("{name} uses its own word forms"),
-            _ => "only the first by name is used".into(),
+            WordFormsSource::BuiltIn | WordFormsSource::Pack(_) => {
+                l10n.fmt("dicts-wordforms-unused-own", &[("language", name.into())])
+            }
+            _ => l10n.t("dicts-wordforms-unused-first").into_owned(),
         };
-        text.push_str(&format!("\n\nNot used ({why}): {}", forms.unused.join(", ")));
+        let line =
+            l10n.fmt("dicts-wordforms-not-used", &[("why", why.into()), ("files", forms.unused.join(", ").into())]);
+        text.push_str(&format!("\n\n{line}"));
     }
-    text.push_str(&format!(
-        "\n\nWhen a dictionary has no entry for a selected {name} word, Verso looks up its base forms instead."
-    ));
+    let footer = l10n.fmt("dicts-wordforms-footer", &[("language", name.into())]);
+    text.push_str(&format!("\n\n{footer}"));
     text
 }
 
@@ -317,12 +320,12 @@ pub(super) fn wants_russian_forms(sets: &[Set], forms: &[WordFormsStatus]) -> bo
         && forms.iter().any(|f| f.language == "ru" && f.source == WordFormsSource::NotInstalled)
 }
 
-fn languages(set: &Set) -> String {
+fn languages(set: &Set, l10n: L10n) -> String {
     if set.id == DEFAULT {
-        "Fallback for books without an assigned set".into()
+        l10n.t("dicts-set-fallback-sub").into_owned()
     } else if set.languages.is_empty() {
-        "No languages assigned".into()
+        l10n.t("dicts-set-no-languages").into_owned()
     } else {
-        format!("Languages: {}", set.languages.join(", "))
+        l10n.fmt("dicts-set-languages-sub", &[("languages", set.languages.join(", ").into())])
     }
 }

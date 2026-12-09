@@ -318,6 +318,7 @@ fn opened_changed_reorders_recently_read_with_grid_flash_and_defers_for_touch_an
         let mut cx = EventCx {
             theme: &t,
             screen,
+            l10n: L10n::default(),
             now: std::time::Instant::now(),
             toast: &mut toast,
             forced: &mut forced,
@@ -880,6 +881,7 @@ fn finding_notices_animate_dots_after_five_seconds_and_stop_when_done() -> anyho
         books.on_tick(&mut EventCx {
             theme: &t,
             screen,
+            l10n: L10n::default(),
             now,
             toast: &mut None,
             forced: &mut vec![],

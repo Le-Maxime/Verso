@@ -78,6 +78,7 @@ fn test_cx(theme: &Theme, f: impl FnOnce(&mut EventCx)) {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     });
 }
 
@@ -99,6 +100,7 @@ fn at(now: Instant, theme: &Theme, f: impl FnOnce(&mut EventCx)) {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     });
 }
 
@@ -143,6 +145,7 @@ fn refreshes(theme: &Theme, f: impl FnOnce(&mut EventCx)) -> (Vec<crate::platfor
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     });
     (forced, redraw)
 }

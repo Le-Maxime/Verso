@@ -179,7 +179,7 @@ fn a_running_ssh_server_holds_wifi_in_automatic_mode() {
 fn wifi_tile(d: &mut TopDrawer, t: &Theme, worker: &DrawerWorker) -> (TileState, String) {
     settle(worker);
     d.set_net(t, worker.state(), Instant::now());
-    let view = d.tile_view(Tile::Wifi);
+    let view = d.tile_view(Tile::Wifi, L10n::default());
     (view.0, view.3.into_owned())
 }
 

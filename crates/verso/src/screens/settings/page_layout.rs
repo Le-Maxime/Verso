@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use crate::document::TocEntry;
 use crate::geom::Rect;
-use crate::i18n::tr;
+use crate::i18n::L10n;
 use crate::page_layout::ProgressLine;
 use crate::screens::reader::layout::{LayoutEvent, LayoutView, sample_data, sample_toc};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
@@ -18,16 +18,16 @@ use crate::ui::widget::DrawCx;
 use super::{PageId, SettingsScreen, save};
 
 /// Current bar configuration, for Reading's link row and Settings search.
-pub(super) fn summary(s: &Settings) -> String {
+pub(super) fn summary(s: &Settings, l10n: L10n) -> String {
     let l = &s.page_layout;
-    match (l.top.on, l.bottom.on) {
-        (true, true) => tr("Top & bottom bars"),
-        (true, false) => tr("Top bar"),
-        (false, true) => tr("Bottom bar"),
-        (false, false) if l.progress != ProgressLine::Off => tr("Progress line only"),
-        (false, false) => tr("No bars"),
-    }
-    .into()
+    let key = match (l.top.on, l.bottom.on) {
+        (true, true) => "page-layout-top-bottom",
+        (true, false) => "page-layout-top",
+        (false, true) => "page-layout-bottom",
+        (false, false) if l.progress != ProgressLine::Off => "page-layout-progress-only",
+        (false, false) => "page-layout-none",
+    };
+    l10n.t(key).into_owned()
 }
 
 pub(super) struct PageLayoutScreen {
@@ -42,7 +42,7 @@ impl PageLayoutScreen {
     pub(super) fn new(t: &Theme, screen: Rect, store: Store) -> Self {
         let settings = store.settings();
         let settings_seen = store.settings_saves();
-        let view = LayoutView::new(t, screen, &settings.page_layout, &settings.typography).with_battery();
+        let view = LayoutView::new(t, screen, &settings.page_layout, &settings.typography, store.l10n()).with_battery();
         Self { store, view, sample_toc: sample_toc(), settings_seen, save_pending: false }
     }
 
@@ -50,7 +50,7 @@ impl PageLayoutScreen {
         let layout = self.view.layout.clone();
         match cx {
             Some(cx) => {
-                if !save(&self.store, cx, "page layout", |s| s.page_layout = layout) {
+                if !save(&self.store, cx, "settings-what-page-layout", |s| s.page_layout = layout) {
                     self.view.reset(&self.store.settings().page_layout);
                 }
             }
@@ -67,7 +67,7 @@ impl PageLayoutScreen {
 
 impl Screen for PageLayoutScreen {
     fn name(&self) -> &'static str {
-        PageId::PageLayout.title()
+        PageId::PageLayout.log_name()
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {
@@ -161,13 +161,13 @@ mod tests {
         let t = Theme::for_dpi(300);
         let mut s = PageLayoutScreen::new(&t, PW, store.clone());
         draw(&mut s, &t, PW);
-        assert_eq!(summary(&store.settings()), "Bottom bar");
+        assert_eq!(summary(&store.settings(), L10n::default()), "Bottom bar");
 
         // Turn top bar on.
         let top_toggle = s.view.bar_toggle(0);
         tap(&mut s, &t, PW, top_toggle);
         assert!(store.settings().page_layout.top.on);
-        assert_eq!(summary(&store.settings()), "Top & bottom bars");
+        assert_eq!(summary(&store.settings(), L10n::default()), "Top & bottom bars");
 
         // Open a slot picker and pick Battery.
         let slot = s.view.slot(&t, 0, 1);

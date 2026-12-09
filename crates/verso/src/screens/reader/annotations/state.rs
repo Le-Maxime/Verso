@@ -11,7 +11,8 @@ impl State {
         if !self.ready {
             return;
         }
-        self.invalidate_import("Highlights changed. Preview the import again.");
+        let msg = self.l10n.t("notes-import-highlights-changed");
+        self.invalidate_import(&msg);
         // The book thread drops a request from an older layout unanswered,
         // and a reply under an older resolution would be dropped here anyway.
         self.bookmark_request = None;

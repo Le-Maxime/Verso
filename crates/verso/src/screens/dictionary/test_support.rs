@@ -4,7 +4,7 @@
 use super::*;
 
 /// The card on each tab, at both edges, with the pager where it has one.
-pub(in crate::screens) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
+pub(in crate::screens) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
     use crate::{platform::Waker, store::Store, ui::fit::Parts};
     let root = std::env::temp_dir().join(format!("verso-lookup-fit-{}", std::process::id()));
     let worker = Rc::new(Worker::new(Store::at(root), Waker::new(|| {})));
@@ -19,8 +19,9 @@ pub(in crate::screens) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui:
             (Tab::Dictionary, true),
             (Tab::Wikipedia, true),
         ] {
-            let tabs = Tabs::offline(tab);
-            let mut l = Lookup::new("word", worker.clone(), t, screen, Some(word), Default::default(), tabs);
+            let tabs = Tabs::offline(tab).with_l10n(l10n);
+            let mut l =
+                Lookup::in_context("word", None, worker.clone(), t, screen, Some(word), Default::default(), tabs, l10n);
             worker.cancel();
             // A definition of several pages.
             l.pending = false;
@@ -51,14 +52,16 @@ pub(in crate::screens) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui:
             samples.push(parts);
             if tab == Tab::Dictionary && !typing {
                 // A Russian miss: the field, and Download beside Manage.
-                let mut l = Lookup::new(
+                let mut l = Lookup::in_context(
                     "читала",
+                    None,
                     worker.clone(),
                     t,
                     screen,
                     Some(word),
                     Default::default(),
-                    Tabs::offline(tab),
+                    Tabs::offline(tab).with_l10n(l10n),
+                    l10n,
                 )
                 .with_forms_offer(Some(forms_pack()), t);
                 worker.cancel();

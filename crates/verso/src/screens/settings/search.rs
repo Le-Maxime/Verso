@@ -20,6 +20,7 @@ use std::time::Instant;
 
 use crate::geom::Rect;
 use crate::gfx::HAlign;
+use crate::i18n::L10n;
 use crate::library::search::fold;
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx, RelayoutState, SEARCH_DEBOUNCE, Screen};
@@ -35,7 +36,7 @@ use super::{Env, PageId, SettingsScreen};
 /// The keyboard in the settings' layouts, its submit key Done.
 fn keyboard(t: &Theme, screen: Rect, env: &Env) -> Keyboard {
     let mut keyboard = Keyboard::new(&env.store.settings().keyboard_layouts);
-    keyboard.set_submit(crate::i18n::tr("Done"));
+    keyboard.set_submit(env.store.l10n().t("action-done"));
     keyboard.place(screen, t);
     keyboard
 }
@@ -55,7 +56,7 @@ pub(super) struct Entry {
 }
 
 impl Entry {
-    fn new(page: PageId, row: Option<RowId>, name: &str, value: Option<String>, keywords: &[&str]) -> Self {
+    fn new(page: PageId, row: Option<RowId>, name: &str, value: Option<String>, keywords: &[String]) -> Self {
         Self {
             page,
             row,
@@ -67,12 +68,12 @@ impl Entry {
     }
 
     /// The line under its name: the pages it's on, and its value.
-    pub(super) fn sub(&self) -> String {
+    pub(super) fn sub(&self, l10n: L10n) -> String {
         let mut path = self.page.path();
         if self.row.is_none() {
             path.pop();
         }
-        let path = path.iter().map(|id| id.title()).collect::<Vec<_>>().join(" › ");
+        let path = path.iter().map(|id| id.title(l10n)).collect::<Vec<_>>().join(" › ");
         [Some(path).filter(|p| !p.is_empty()), self.value.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ")
     }
 
@@ -115,13 +116,15 @@ pub(super) fn index(t: &Theme, screen: Rect, env: &Env) -> Vec<Entry> {
 }
 
 fn page_entry(id: PageId, store: &Store) -> Entry {
-    Entry::new(id, None, id.title(), Some(id.summary(store)), id.keywords())
+    let l10n = store.l10n();
+    Entry::new(id, None, &id.title(l10n), Some(id.summary(store)), &id.keywords(l10n))
 }
 
 /// Page `id`'s rows, and the pages its links open with theirs. A page
 /// under `id` whose link is hidden now (the sync server while sync is Off)
 /// comes after them, so search still finds it.
 fn add_rows(id: PageId, t: &Theme, screen: Rect, env: &Env, out: &mut Vec<Entry>) {
+    let l10n = env.store.l10n();
     let mut linked = Vec::new();
     for row in id.sections(t, screen, env).iter().flat_map(|s| &s.rows) {
         if let Some(page) = row.opens {
@@ -129,7 +132,7 @@ fn add_rows(id: PageId, t: &Theme, screen: Rect, env: &Env, out: &mut Vec<Entry>
             out.push(page_entry(page, &env.store));
             add_rows(page, t, screen, env, out);
         } else if let Some(name) = row.search_name() {
-            out.push(Entry::new(id, Some(row.id), name, row.current(), row.keywords));
+            out.push(Entry::new(id, Some(row.id), name, row.current(l10n), &row.keywords));
         }
     }
     for page in PageId::ALL.into_iter().filter(|p| p.parent() == Some(id) && !linked.contains(p)) {
@@ -177,7 +180,7 @@ impl SettingsSearch {
     pub(super) fn new(t: &Theme, screen: Rect, env: Env, query: &str) -> Self {
         let mut top = TopBar::new("", true);
         top.place(screen, t);
-        let mut field = TextField::new(crate::i18n::tr("Search settings"));
+        let mut field = TextField::new(env.store.l10n().t("settings-search-placeholder"));
         field.edit(&TextInput::Insert(query.to_owned()));
         // Where the title would be, to the right margin.
         let x = screen.x + t.margin + t.target - t.mm(1.0);
@@ -273,6 +276,7 @@ impl SettingsSearch {
         };
         self.per = per;
         let start = self.first();
+        let l10n = self.env.store.l10n();
         self.columns = rects
             .into_iter()
             .enumerate()
@@ -283,7 +287,7 @@ impl SettingsSearch {
                     .iter()
                     .map(|&i| {
                         let entry = &self.index[i];
-                        list::Row::new(entry.name.clone()).sub(entry.sub()).icon(entry.page.icon()).chevron()
+                        list::Row::new(entry.name.clone()).sub(entry.sub(l10n)).icon(entry.page.icon()).chevron()
                     })
                     .collect();
                 let mut list = List::new(rows);
@@ -365,7 +369,7 @@ impl Screen for SettingsSearch {
         if self.results.is_empty() && !self.query.trim().is_empty() {
             let top = self.screen.y + t.top_bar + t.mm(2.0);
             let line = Rect::new(self.screen.x + t.margin, top, self.screen.w - 2 * t.margin, t.row);
-            cx.line(crate::i18n::tr("No settings match"), t.body.gray(INK2), line, HAlign::Left);
+            cx.line(&cx.l10n.t("settings-no-match"), t.body.gray(INK2), line, HAlign::Left);
         }
         if self.keyboard.visible {
             self.keyboard.draw(cx);
@@ -492,7 +496,7 @@ mod tests {
         let index = index(&t, SCREEN, &env);
         let mut kinds = Vec::new();
         for id in PageId::ALL {
-            assert!(found(&index, id.title()).contains(&(id, None)), "{id:?}");
+            assert!(found(&index, &id.title(L10n::default())).contains(&(id, None)), "{id:?}");
             for row in id.sections(&t, SCREEN, &env).iter().flat_map(|s| &s.rows) {
                 kinds.push(std::mem::discriminant(&row.kind));
                 let Some(name) = row.search_name().filter(|_| row.opens.is_none()) else { continue };

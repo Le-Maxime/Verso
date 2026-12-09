@@ -210,7 +210,7 @@ impl Reader {
                     if let LookupEvent::Set(set) = event {
                         if let Err(error) = self.save_choice(crate::store::position::Choice::DictionarySet(set)) {
                             log::error!("saving dictionary set: {error:#}");
-                            cx.toast(crate::i18n::tr("Couldn’t save the dictionary set for this book"), None);
+                            cx.toast(cx.l10n.t("reader-save-dict-set-error"), None);
                         }
                         return Action::None;
                     }
@@ -218,7 +218,7 @@ impl Reader {
                         let code = edition.code().to_owned();
                         if let Err(error) = self.save_choice(crate::store::position::Choice::WikipediaLanguage(code)) {
                             log::error!("saving the Wikipedia language: {error:#}");
-                            cx.toast(crate::i18n::tr("Couldn’t save the Wikipedia language for this book"), None);
+                            cx.toast(cx.l10n.t("reader-save-wiki-lang-error"), None);
                         }
                         return Action::None;
                     }
@@ -227,7 +227,7 @@ impl Reader {
                             self.store.update_settings(|settings| settings.translate_language = Some(code.to_owned()))
                         {
                             log::error!("saving the translation language: {error:#}");
-                            cx.toast(crate::i18n::tr("Couldn’t save the translation language"), None);
+                            cx.toast(cx.l10n.t("reader-save-translate-lang-error"), None);
                         }
                         return Action::None;
                     }
@@ -236,7 +236,7 @@ impl Reader {
                             self.store.update_settings(|settings| settings.translate_provider = provider)
                         {
                             log::error!("saving the translation service: {error:#}");
-                            cx.toast(crate::i18n::tr("Couldn’t save the translation service"), None);
+                            cx.toast(cx.l10n.t("reader-save-translate-service-error"), None);
                         }
                         return Action::None;
                     }
@@ -245,7 +245,7 @@ impl Reader {
                             self.store.update_settings(|settings| settings.dictionary_expanded = expanded)
                         {
                             log::error!("saving the lookup card size: {error:#}");
-                            cx.toast(crate::i18n::tr("Couldn’t save the card size"), None);
+                            cx.toast(cx.l10n.t("reader-save-card-size-error"), None);
                         }
                         return Action::None;
                     }
@@ -271,12 +271,17 @@ impl Reader {
                         LookupEvent::Search(query) => self.open_search(Some(&query), cx),
                         LookupEvent::Extend => {
                             self.selection.extend();
-                            self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen));
+                            self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen, cx.l10n));
                             self.overlay = Overlay::None;
                         }
                         LookupEvent::Install(module) => {
-                            self.overlay =
-                                Overlay::Install(Box::new(ModuleSheet::new(cx.theme, self.screen, module, false)));
+                            self.overlay = Overlay::Install(Box::new(ModuleSheet::new(
+                                cx.theme,
+                                self.screen,
+                                module,
+                                false,
+                                cx.l10n,
+                            )));
                             self.selection.clear();
                         }
                         _ => {
@@ -307,7 +312,7 @@ impl Reader {
                     Some(SelectionAction::Note) => self.note_selection(cx),
                     Some(SelectionAction::Extend) => {
                         self.selection.extend();
-                        self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen));
+                        self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen, cx.l10n));
                         self.overlay = Overlay::None;
                     }
                     Some(
@@ -385,6 +390,7 @@ impl Reader {
                                 self.screen,
                                 &self.settings.page_layout,
                                 &self.settings.typography,
+                                cx.l10n,
                             )
                         } else {
                             LayoutView::new(
@@ -392,6 +398,7 @@ impl Reader {
                                 self.screen,
                                 &self.settings.page_layout,
                                 &self.settings.typography,
+                                cx.l10n,
                             )
                         }
                         .with_rtl(self.is_rtl());
@@ -442,7 +449,7 @@ impl Reader {
                             if self.metadata.publisher_fonts { FirstFont::Publisher } else { FirstFont::None },
                             &self.settings.typography.font,
                             &self.book_language(),
-                            MoreFonts::new(&self.store.updates().offers()),
+                            MoreFonts::new(&self.store.updates().offers(), cx.l10n),
                         )))
                     }
                     Some(TextEvent::Changed) => self.text_changed(&typography),

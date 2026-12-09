@@ -18,6 +18,7 @@ pub struct DrawCx<'a> {
     pub text: &'a mut TextRenderer,
     pub icons: &'a mut IconRenderer,
     pub theme: &'a Theme,
+    pub l10n: crate::i18n::L10n,
     pub battery: Option<crate::platform::Battery>,
     hints: &'a mut Vec<Update>,
 }
@@ -30,7 +31,12 @@ impl<'a> DrawCx<'a> {
         theme: &'a Theme,
         hints: &'a mut Vec<Update>,
     ) -> Self {
-        Self { canvas, text, icons, theme, hints, battery: None }
+        Self { canvas, text, icons, theme, l10n: crate::i18n::L10n::default(), hints, battery: None }
+    }
+
+    pub fn with_l10n(mut self, l10n: crate::i18n::L10n) -> Self {
+        self.l10n = l10n;
+        self
     }
 
     /// Asks for `mode` wherever `rect` changed in this frame (see `ui::damage`).

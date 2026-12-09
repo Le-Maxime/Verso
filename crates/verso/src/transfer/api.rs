@@ -2,8 +2,9 @@
 //! status. Every request must name the Kindle in its Host header; every API
 //! call needs the session cookie, and every write X-Verso-Request too.
 
+use crate::i18n::L10n;
 use crate::lock::MutexExt;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
 use base64::Engine;
@@ -22,12 +23,25 @@ use super::server::Handler;
 use super::translate::Translate;
 use super::upload::{err, read_json};
 
-/// The page as written: `{{DEVICE}}` stands for `platform::device_name()`.
+/// The page as written: `{{LANG}}`, `{{DEVICE}}`, and `{{WEB_I18N}}` are
+/// substituted when served.
 const PAGE_SOURCE: &str = include_str!("page.html");
 
+/// Escapes characters that could break out of an inline `<script>` block or
+/// JS literal while staying valid JSON/JS.
+fn escape_script_json(json: &str) -> String {
+    json.replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+
 /// The page as served.
-fn page_html() -> String {
-    PAGE_SOURCE.replace("{{LANG}}", crate::i18n::current().code()).replace("{{DEVICE}}", crate::platform::device_name())
+fn page_html(l10n: L10n) -> String {
+    let device = crate::platform::device_name();
+    let web_i18n = escape_script_json(&l10n.web_json(device));
+    PAGE_SOURCE.replace("{{LANG}}", l10n.code()).replace("{{DEVICE}}", device).replace("{{WEB_I18N}}", &web_i18n)
 }
 
 /// What the API needs from the rest of Verso; set up by the session.
@@ -59,12 +73,18 @@ pub struct Api {
     auth: Mutex<Auth>,
     names: Mutex<Vec<String>>,
     cx: Context,
+    l10n: L10n,
 }
 
 impl Api {
     pub fn new(auth: Auth, cx: Context) -> Self {
         let names = (cx.names)();
-        Self { auth: Mutex::new(auth), names: Mutex::new(names), cx }
+        Self { auth: Mutex::new(auth), names: Mutex::new(names), cx, l10n: L10n::default() }
+    }
+
+    pub fn with_l10n(mut self, l10n: L10n) -> Self {
+        self.l10n = l10n;
+        self
     }
 
     fn auth(&self) -> MutexGuard<'_, Auth> {
@@ -103,7 +123,7 @@ impl Api {
         }
         if !path.starts_with("/api/") {
             return match (method, path) {
-                (Method::Get, "/") => page(),
+                (Method::Get, "/") => page(self.l10n),
                 _ => Response::text(404, "Not found."),
             };
         }
@@ -269,32 +289,30 @@ fn batch_commit_segment(path: &str) -> Option<&str> {
     (!rest.is_empty() && !rest.contains('/')).then_some(rest)
 }
 
-fn page() -> Response {
+fn page(l10n: L10n) -> Response {
+    let body = page_html(l10n);
+    let policy = page_policy(&body);
     Response::new(200)
-        .body("text/html; charset=utf-8", page_html().as_bytes())
-        .header("Content-Security-Policy", page_policy())
+        .body("text/html; charset=utf-8", body.as_bytes())
+        .header("Content-Security-Policy", policy)
         .header("X-Frame-Options", "DENY")
 }
 
 /// The page's Content-Security-Policy: nothing from anywhere but this
 /// server (its own images too: the screenshots' thumbnails), and only its own inline script and style, allowed by hash.
-fn page_policy() -> &'static str {
-    static POLICY: OnceLock<String> = OnceLock::new();
-    POLICY.get_or_init(|| {
-        let page = page_html();
-        let hash = |tag: &str| {
-            let open = format!("<{tag}>");
-            let start = page.find(&open).expect("the page has its inline block") + open.len();
-            let end = start + page[start..].find(&format!("</{tag}>")).expect("the inline block ends");
-            format!("'sha256-{}'", STANDARD.encode(Sha256::digest(&page.as_bytes()[start..end])))
-        };
-        format!(
-            "default-src 'none'; script-src {}; style-src {}; img-src 'self' data:; connect-src 'self'; \
-             base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-            hash("script"),
-            hash("style")
-        )
-    })
+fn page_policy(page: &str) -> String {
+    let hash = |tag: &str| {
+        let open = format!("<{tag}>");
+        let start = page.find(&open).expect("the page has its inline block") + open.len();
+        let end = start + page[start..].find(&format!("</{tag}>")).expect("the inline block ends");
+        format!("'sha256-{}'", STANDARD.encode(Sha256::digest(&page.as_bytes()[start..end])))
+    };
+    format!(
+        "default-src 'none'; script-src {}; style-src {}; img-src 'self' data:; connect-src 'self'; \
+         base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        hash("script"),
+        hash("style")
+    )
 }
 
 #[cfg(test)]
@@ -309,18 +327,25 @@ mod tests {
 
     #[test]
     fn the_page_makes_no_requests_elsewhere() {
-        let policy = page_policy();
-        assert!(policy.starts_with("default-src 'none'; script-src 'sha256-"), "{policy}");
-        assert!(policy.contains("connect-src 'self'") && policy.contains("frame-ancestors 'none'"));
-        // Only the screenshots' thumbnails (`/api/screenshots/file`) load from here.
-        assert!(policy.contains("img-src 'self' data:;"), "{policy}");
-        // The footer's links to the website and the source (AGPLv3 §13) are
-        // navigation, not requests.
         let source = "href=\"https://github.com/ShaderCompilation/Verso\"";
-        assert!(page_html().contains(source), "the page offers its source");
-        let page = page_html().replace("href=\"https://verso-reader.app\"", "").replace(source, "");
-        for outside in ["http://", "https://", "//fonts", "src=\"/", "@import", "url("] {
-            assert!(!page.contains(outside), "the page refers to {outside}");
+        for &l10n in crate::i18n::locales() {
+            let html = page_html(l10n);
+            let policy = page_policy(&html);
+            assert!(policy.starts_with("default-src 'none'; script-src 'sha256-"), "{policy}");
+            assert!(policy.contains("connect-src 'self'") && policy.contains("frame-ancestors 'none'"));
+            // Only the screenshots' thumbnails (`/api/screenshots/file`) load from here.
+            assert!(policy.contains("img-src 'self' data:;"), "{policy}");
+            assert!(html.contains(&format!("<html lang=\"{}\">", l10n.code())));
+            for placeholder in ["{{LANG}}", "{{DEVICE}}", "{{WEB_I18N}}"] {
+                assert!(!html.contains(placeholder), "unreplaced {placeholder} for {}", l10n.code());
+            }
+            // The footer's links to the website and the source (AGPLv3 §13) are
+            // navigation, not requests.
+            assert!(html.contains(source), "the page offers its source");
+            let page = html.replace("href=\"https://verso-reader.app\"", "").replace(source, "");
+            for outside in ["http://", "https://", "//fonts", "src=\"/", "@import", "url("] {
+                assert!(!page.contains(outside), "the page refers to {outside}");
+            }
         }
         assert!(!PAGE_SOURCE.contains("innerHTML"), "lists are built with textContent");
     }
@@ -332,27 +357,34 @@ mod tests {
     }
 
     fn client() -> Client {
+        client_with_l10n(L10n::default())
+    }
+
+    fn client_with_l10n(l10n: L10n) -> Client {
         let changes = Arc::new(AtomicUsize::new(0));
-        let api = Arc::new(Api::new(
-            Auth::with_code("4827".into()),
-            Context {
-                port: 80,
-                names: Box::new(|| vec!["192.168.1.42".into(), "verso.local".into()]),
-                status: Box::new(|| json!({ "name": "verso.local", "free": 7_800_000_000u64 })),
-                changed: Box::new({
-                    let changes = changes.clone();
-                    move || {
-                        changes.fetch_add(1, Ordering::SeqCst);
-                    }
-                }),
-                books: None,
-                dictionaries: None,
-                files: None,
-                translate: None,
-                screenshots: None,
-                progress_sync: None,
-            },
-        ));
+        let api = Arc::new(
+            Api::new(
+                Auth::with_code("4827".into()),
+                Context {
+                    port: 80,
+                    names: Box::new(|| vec!["192.168.1.42".into(), "verso.local".into()]),
+                    status: Box::new(|| json!({ "name": "verso.local", "free": 7_800_000_000u64 })),
+                    changed: Box::new({
+                        let changes = changes.clone();
+                        move || {
+                            changes.fetch_add(1, Ordering::SeqCst);
+                        }
+                    }),
+                    books: None,
+                    dictionaries: None,
+                    files: None,
+                    translate: None,
+                    screenshots: None,
+                    progress_sync: None,
+                },
+            )
+            .with_l10n(l10n),
+        );
         let server = Server::start("127.0.0.1:0".parse().unwrap(), api.clone(), Timeouts::default()).unwrap();
         Client { server, api, changes }
     }
@@ -383,15 +415,19 @@ mod tests {
 
     #[test]
     fn serves_the_page_with_its_policy() {
-        let c = client();
-        let (status, head, body) = send(&c, "GET / HTTP/1.1\r\nHost: verso.local\r\n", "");
-        assert_eq!(status, 200);
-        assert!(head.contains("Content-Type: text/html; charset=utf-8"));
-        assert!(head.contains(&format!("Content-Security-Policy: {}", page_policy())));
-        assert!(head.contains("X-Content-Type-Options: nosniff") && head.contains("X-Frame-Options: DENY"));
-        assert!(!head.to_ascii_lowercase().contains("access-control"), "no CORS headers");
-        assert_eq!(body, page_html());
-        assert_eq!(send(&c, "GET /missing HTTP/1.1\r\nHost: verso.local\r\n", "").0, 404);
+        for &l10n in crate::i18n::locales() {
+            let c = client_with_l10n(l10n);
+            let expected = page_html(l10n);
+            let expected_policy = page_policy(&expected);
+            let (status, head, body) = send(&c, "GET / HTTP/1.1\r\nHost: verso.local\r\n", "");
+            assert_eq!(status, 200);
+            assert!(head.contains("Content-Type: text/html; charset=utf-8"));
+            assert!(head.contains(&format!("Content-Security-Policy: {expected_policy}")));
+            assert!(head.contains("X-Content-Type-Options: nosniff") && head.contains("X-Frame-Options: DENY"));
+            assert!(!head.to_ascii_lowercase().contains("access-control"), "no CORS headers");
+            assert_eq!(body, expected);
+            assert_eq!(send(&c, "GET /missing HTTP/1.1\r\nHost: verso.local\r\n", "").0, 404);
+        }
     }
 
     #[test]
