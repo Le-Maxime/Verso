@@ -85,6 +85,76 @@ struct FormHits {
     forms: usize,
 }
 
+/// The units around a long-pressed word, for finding a dictionary match
+/// longer than the word: a [`crate::document::LookupContext`] without
+/// positions. Words are joined by spaces in `text`, the grapheme clusters
+/// of scripts written without spaces directly.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ContextWindow {
+    pub text: String,
+    /// Each unit's bytes in `text`, in reading order.
+    pub units: Vec<std::ops::Range<usize>>,
+    /// The selected unit's index.
+    pub anchor: usize,
+}
+impl From<&crate::document::LookupContext> for ContextWindow {
+    fn from(context: &crate::document::LookupContext) -> Self {
+        let units = context.units.iter().map(|u| u.span.clone()).collect();
+        Self { text: context.text.clone(), units, anchor: context.anchor }
+    }
+}
+impl ContextWindow {
+    /// Units this long, at most, make a match: eight clusters, or four words.
+    const MAX_CLUSTERS: usize = 8;
+    const MAX_WORDS: usize = 4;
+    /// How many units before the selected one a match may start.
+    const BEFORE: usize = 2;
+    /// The text of units `first..end`, with what lies between them.
+    fn text(&self, units: std::ops::Range<usize>) -> Option<&str> {
+        let first = self.units.get(units.start)?;
+        let last = self.units.get(units.end.checked_sub(1)?)?;
+        self.text.get(first.start..last.end)
+    }
+    /// The selected unit's text.
+    pub(crate) fn selected(&self) -> Option<&str> {
+        self.text(self.anchor..self.anchor + 1)
+    }
+    /// Whether units are words with spaces between them, rather than clusters.
+    fn spaced(&self) -> bool {
+        self.units.windows(2).any(|w| w[0].end < w[1].start)
+    }
+    /// The spans of two or more units to try before the selected unit alone,
+    /// best first, with their text. Unspaced scripts, and Vietnamese
+    /// (`syllables`) whose words are spaced syllables, try every span
+    /// covering the selected unit that starts at most two units before it:
+    /// longest first, and of equal ones the one starting at it first, then
+    /// the nearest. Other spaced languages try phrases starting at the
+    /// selected word, longest first (*in spite of*, then *in spite*).
+    fn spans(&self, syllables: bool) -> Vec<(std::ops::Range<usize>, &str)> {
+        let (anchor, count) = (self.anchor, self.units.len());
+        let mut spans = Vec::new();
+        if !self.spaced() || syllables {
+            let longest = if self.spaced() { Self::MAX_WORDS } else { Self::MAX_CLUSTERS };
+            for len in (2..=longest).rev() {
+                for start in (anchor.saturating_sub(Self::BEFORE)..=anchor).rev() {
+                    if start + len > anchor && start + len <= count {
+                        spans.push(start..start + len);
+                    }
+                }
+            }
+        } else {
+            spans.extend(
+                (2..=Self::MAX_WORDS).rev().filter(|len| anchor + len <= count).map(|len| anchor..anchor + len),
+            );
+        }
+        spans
+            .into_iter()
+            .filter_map(|span| Some((span.clone(), self.text(span)?)))
+            .filter(|(_, text)| verso_dict::query_fits(text))
+            .collect()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hits {
     pub records: Vec<(String, u64, u32)>,
@@ -120,6 +190,22 @@ impl Probe {
         let mut seen = std::collections::HashSet::new();
         records.retain(|(_, offset, size)| seen.insert((*offset, *size)));
         Ok(Hits { records, forms: None, parts: false })
+    }
+    /// The first of `spans` (`ContextWindow::spans`) this dictionary has: its
+    /// index in `spans` and its hits.
+    fn find_span(
+        &mut self,
+        spans: &[(std::ops::Range<usize>, &str)],
+        current: &impl Fn() -> bool,
+    ) -> Result<Option<(usize, Hits)>> {
+        for (i, (_, text)) in spans.iter().enumerate() {
+            ensure!(current(), "Lookup cancelled");
+            let hits = self.find(text, current)?;
+            if !hits.records.is_empty() {
+                return Ok(Some((i, hits)));
+            }
+        }
+        Ok(None)
     }
     fn displayable(&self) -> bool {
         self.types.is_empty() || self.types.bytes().any(|k| matches!(k, b'm' | b't' | b'y' | b'h' | b'x' | b'g'))

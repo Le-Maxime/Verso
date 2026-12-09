@@ -16,6 +16,7 @@ mod catalog;
 mod client;
 mod compound;
 mod hunspell;
+mod longest;
 mod publication;
 mod russian;
 

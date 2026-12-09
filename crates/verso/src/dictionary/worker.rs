@@ -1,7 +1,7 @@
 //! One service per Store family, with independent cancellable client mailboxes.
 //! Discovery is lazy; edits and durable writes share the lookup command queue.
 use super::{
-    Catalog, Dictionary, Entry, Hits, Source, SourceStatus,
+    Catalog, ContextWindow, Dictionary, Entry, Hits, Source, SourceStatus,
     downloads::{self, Folder},
     forms::{self, WordForms, WordFormsStatus},
     sets::{DEFAULT, Edit, Preferences, Selection, Set},
@@ -63,6 +63,13 @@ pub enum State {
 pub struct Match {
     pub dictionary: String,
     pub hits: Hits,
+    /// The text this dictionary matched: the query, or a longer span of the
+    /// lookup's context.
+    pub query: String,
+    /// The context units it covers; `None` for a lookup without context.
+    /// Each dictionary finds its own longest match, so this can differ
+    /// between matches.
+    pub units: Option<std::ops::Range<usize>>,
 }
 impl Match {
     pub fn headwords(&self) -> Vec<String> {
@@ -77,7 +84,6 @@ impl Match {
 }
 #[derive(Clone)]
 struct Session {
-    query: String,
     active_set: String,
     /// The query's word-form languages, for retrying a failed read.
     form_languages: Vec<String>,
@@ -116,6 +122,7 @@ enum Command {
         request: Request,
         query: String,
         selection: Selection,
+        context: Option<ContextWindow>,
         rescan: bool,
     },
     Catalog {
@@ -472,13 +479,30 @@ impl Inner {
     /// counting other dictionaries. Long searches also publish preparation
     /// progress after `PROGRESS_DELAY`; more matches alone wait for the
     /// final count to keep e-ink redraws few.
-    fn lookup_session(&mut self, request: &Request, query: &str, book_language: &str, current: &impl Fn() -> bool) {
+    ///
+    /// With a `context` whose selected unit is the query, each dictionary
+    /// first tries the longer spans around it (`ContextWindow::spans`), longest
+    /// first, and only then the query alone with base forms and parts.
+    fn lookup_session(
+        &mut self,
+        request: &Request,
+        query: &str,
+        book_language: &str,
+        context: Option<&ContextWindow>,
+        current: &impl Fn() -> bool,
+    ) {
         use std::{cell::RefCell, time::Instant};
         let started = Instant::now();
         let languages = self.preferences.set(&self.active_set).form_languages(book_language, query);
+        // A context for another word (the query was edited) is ignored.
+        let context = context.filter(|c| c.selected() == Some(query));
+        // Vietnamese writes a space between syllables, so its words may
+        // start before the tapped syllable, like those of unspaced scripts.
+        let vietnamese = languages.first().is_some_and(|l| l == "vi");
+        let spans = context.map(|c| c.spans(vietnamese)).unwrap_or_default();
+        let selected_unit = context.map(|c| c.anchor..c.anchor + 1);
         // Matches live only in the session; publications copy them.
         *request.mailbox.session.lock().unwrap() = Some(Session {
-            query: query.into(),
             active_set: self.active_set.clone(),
             form_languages: languages.clone(),
             matches: Vec::new(),
@@ -541,8 +565,9 @@ impl Inner {
                     // Opened once; `probes` is borrowed alone so word forms stay usable.
                     let outcome = self.open_probe(&id, &progress, &preparing).map(|_| ()).and_then(|()| {
                         let probe = self.probes.get_mut(&id).expect("opened above");
+                        let none = Hits { records: vec![], forms: None, parts: false };
                         if !probe.displayable() {
-                            return Ok(Hits { records: vec![], forms: None, parts: false });
+                            return Ok((none, None));
                         }
                         if parts {
                             let language = compound.as_ref().expect("parts pass for a compound language");
@@ -556,11 +581,14 @@ impl Inner {
                             };
                             let hits = probe.find_parts(query, &language[0], &mut lemmas, &progress);
                             log::debug!("dictionary compound parts checked: {:?}", splitting.elapsed());
-                            return hits;
+                            return Ok((hits?, None));
+                        }
+                        if let Some((span, hits)) = probe.find_span(&spans, &progress)? {
+                            return Ok((hits, Some(span)));
                         }
                         let hits = probe.find(query, &progress)?;
                         if !hits.records.is_empty() {
-                            return Ok(hits);
+                            return Ok((hits, None));
                         }
                         let forms = forms.get_or_insert_with(|| {
                             let generating = Instant::now();
@@ -582,9 +610,9 @@ impl Inner {
                             let checking = Instant::now();
                             let hits = probe.find_forms(forms, &progress)?;
                             log::debug!("dictionary base forms checked: {:?}", checking.elapsed());
-                            return Ok(hits);
+                            return Ok((hits, None));
                         }
-                        Ok(hits)
+                        Ok((hits, None))
                     });
                     snapshot.borrow_mut().preparing = None;
                     if !current() {
@@ -592,7 +620,7 @@ impl Inner {
                     }
                     let mut first_definition = false;
                     match outcome {
-                        Ok(hits) => {
+                        Ok((hits, span)) => {
                             // A readable index clears an earlier failure, as before
                             // sessions; an unreadable entry below records it again.
                             self.clear_error(&id);
@@ -601,10 +629,14 @@ impl Inner {
                                     missed.push(id.clone());
                                 }
                             } else {
-                                let matched = Match { dictionary: id.clone(), hits };
+                                let (query, units) = match span {
+                                    Some(i) => (spans[i].1.to_owned(), Some(spans[i].0.clone())),
+                                    None => (query.to_owned(), selected_unit.clone()),
+                                };
+                                let matched = Match { dictionary: id.clone(), hits, query, units };
                                 // Only the first usable definition is rendered during search.
                                 if snapshot.borrow().selected.is_none() {
-                                    match self.render_match(&matched, query, current) {
+                                    match self.render_match(&matched, current) {
                                         Ok(definition) => {
                                             log::debug!("dictionary first definition: {:?}", started.elapsed());
                                             let mut snapshot = snapshot.borrow_mut();
@@ -613,7 +645,7 @@ impl Inner {
                                             first_definition = true;
                                         }
                                         Err(error) if current() => {
-                                            self.read_error(&id, query, &languages, parts, error)
+                                            self.read_error(&id, &matched.query, &languages, parts, error)
                                         }
                                         Err(_) => return,
                                     }
@@ -715,7 +747,7 @@ impl Inner {
             waker: Waker::new(|| {}),
         });
         let request = Request { id: 0, mailbox: mailbox.clone(), revision: 0 };
-        self.lookup_session(&request, query, language, current);
+        self.lookup_session(&request, query, language, None, current);
         let Some(reply) = mailbox.result.lock().unwrap().take() else { return (None, State::NoResult) };
         (reply.selected, reply.state.unwrap())
     }
@@ -736,7 +768,7 @@ impl Inner {
         }
         Ok(self.probes.get_mut(id).unwrap())
     }
-    fn render_match(&mut self, matched: &Match, query: &str, current: &impl Fn() -> bool) -> anyhow::Result<State> {
+    fn render_match(&mut self, matched: &Match, current: &impl Fn() -> bool) -> anyhow::Result<State> {
         let id = &matched.dictionary;
         self.open_probe(id, current, &|| {})?;
         if self.definitions.as_ref().is_none_or(|(open, _)| open != id) {
@@ -748,7 +780,7 @@ impl Inner {
         Ok(State::Definition {
             entries,
             base_forms: matched.hits.forms.map(|count| BaseForms {
-                query: query.into(),
+                query: matched.query.clone(),
                 count,
                 parts: matched.hits.parts,
             }),
@@ -849,13 +881,13 @@ impl Inner {
         let Some(session) = session.filter(|s| current() && s.revision == request.revision) else { return };
         let Some(matched) = session.matches.iter().find(|m| m.dictionary == dictionary) else { return };
         self.apply_set(&session.active_set);
-        let state = match self.render_match(matched, &session.query, current) {
+        let state = match self.render_match(matched, current) {
             Ok(state) => {
                 self.clear_error(&dictionary);
                 state
             }
             Err(error) if current() => {
-                self.read_error(&dictionary, &session.query, &session.form_languages, matched.hits.parts, error);
+                self.read_error(&dictionary, &matched.query, &session.form_languages, matched.hits.parts, error);
                 State::Error(UNREADABLE.into())
             }
             Err(_) => return,
@@ -1019,7 +1051,7 @@ impl Service {
                                 publish(&request, inner.catalog_reply(request.id), &current);
                             }
                         }
-                        Command::Lookup { request, query, selection, rescan } if is_current(&request) => {
+                        Command::Lookup { request, query, selection, context, rescan } if is_current(&request) => {
                             let folders_revision = inner.store.dictionary_folder_revision.clone();
                             let folders = folders_revision.load(Ordering::Relaxed);
                             let current = || {
@@ -1033,7 +1065,7 @@ impl Service {
                             if inner.ensure_catalog(rescan, &current) {
                                 let set = inner.preferences.choose(&selection, query).id.clone();
                                 inner.apply_set(&set);
-                                inner.lookup_session(&request, query, &selection.language, &current);
+                                inner.lookup_session(&request, query, &selection.language, context.as_ref(), &current);
                             }
                         }
                         Command::Lookup { .. } => {}
@@ -1131,6 +1163,18 @@ impl Worker {
         self.lookup_in(query, rescan, Selection::default())
     }
     pub fn lookup_in(&self, query: String, rescan: bool, selection: Selection) -> u64 {
+        self.lookup_context(query, rescan, selection, None)
+    }
+    /// A lookup of `query`, the selected unit of `context` (a long-press in
+    /// the book), that prefers the longest dictionary match around it. A
+    /// dragged selection or a typed query has no context.
+    pub fn lookup_context(
+        &self,
+        query: String,
+        rescan: bool,
+        selection: Selection,
+        context: Option<ContextWindow>,
+    ) -> u64 {
         if rescan {
             self.service.revision.fetch_add(1, Ordering::Relaxed);
         }
@@ -1138,7 +1182,7 @@ impl Worker {
         let request = self.request();
         *self.mailbox.session.lock().unwrap() = None;
         let id = request.id;
-        self.service.send(Command::Lookup { request, query, selection, rescan });
+        self.service.send(Command::Lookup { request, query, selection, context, rescan });
         id
     }
     pub fn catalog(&self, rescan: bool) -> u64 {
