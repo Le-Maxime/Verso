@@ -2,8 +2,6 @@
 //! Covers, Progress bars and the KOReader import; the Home, Covers and
 //! Progress bars pages; and the Library folders screen, the one settings page
 //! that pages, since it's a list rather than settings.
-use std::borrow::Cow;
-
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::platform::Waker;
@@ -386,8 +384,8 @@ impl FoldersScreen {
 }
 
 impl Screen for FoldersScreen {
-    fn name(&self) -> Cow<'static, str> {
-        PageId::LibraryFolders.title().into()
+    fn name(&self) -> &'static str {
+        PageId::LibraryFolders.log_name()
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {

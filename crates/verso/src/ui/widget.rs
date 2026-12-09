@@ -101,7 +101,7 @@ impl<'a> DrawCx<'a> {
             let label = if battery.charging {
                 t!("ui-battery-charging", percent = battery.percent)
             } else {
-                format!("{}%", battery.percent)
+                t!("ui-battery", percent = battery.percent)
             };
             self.line(&label, self.theme.caption, rect, HAlign::Right);
         }
@@ -166,7 +166,7 @@ const BATTERY_ICON_MM: f32 = 5.4;
 const BATTERY_GAP_MM: f32 = 0.8;
 
 fn battery_label(battery: crate::platform::Battery) -> String {
-    format!("{}%", battery.percent.min(100))
+    t!("ui-battery", percent = battery.percent.min(100))
 }
 
 /// Tracks a finger on something you can tap.

@@ -8,8 +8,6 @@
 //! buttons, and Progress sync only while it isn't Off; unlisted, a tile stays where it was saved. Every change saves at once. Like Library folders it's a list,
 //! not settings, so it is a screen of its own and pages where the rows
 //! don't fit.
-use std::borrow::Cow;
-
 use std::ops::Range;
 
 use crate::geom::Rect;
@@ -344,8 +342,8 @@ fn place_list(list: &mut List, rows: Vec<Row>, y: Option<i32>, t: &Theme, c: Rec
 }
 
 impl Screen for DrawerScreen {
-    fn name(&self) -> Cow<'static, str> {
-        PageId::TopDrawer.title().into()
+    fn name(&self) -> &'static str {
+        PageId::TopDrawer.log_name()
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {

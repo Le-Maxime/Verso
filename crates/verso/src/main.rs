@@ -519,7 +519,7 @@ fn run() -> Result<i32> {
     // When the last finger lifted: a page turn is timed from there.
     let mut last_release: Option<Instant> = None;
     let mut watch = frame_watch::FrameWatch::new(platform::SHARED_SCREEN);
-    let mut shown_screen = std::borrow::Cow::Borrowed("");
+    let mut shown_screen = "";
 
     'main: loop {
         if let Some(light) = app.light_request()

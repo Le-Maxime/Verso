@@ -520,9 +520,15 @@ fn synopsis_shows_from_the_menu_only_for_books_that_have_one() -> anyhow::Result
         books.on_gesture(Gesture::Down(outside), cx);
         books.on_gesture(Gesture::Tap(outside), cx);
         assert!(books.synopsis().is_none());
-        // The items after it still do what they say.
+        // The items after it still do what they say, whatever their labels
+        // read: a translated label can't change what an item does.
         books.open_menu("0".into(), Point::new(600, 800), &t);
-        tap(&mut books, cx, "Mark finished");
+        let mark = labels(&books).iter().position(|l| l == "Mark finished").unwrap();
+        let Some(Overlay::Menu(_, _, menu)) = &mut books.overlay else { panic!("no menu") };
+        menu.items.iter_mut().for_each(|item| item.1 = "Ŕéáď".into());
+        let at = menu.item_rects(cx.theme)[mark].center();
+        books.on_gesture(Gesture::Down(at), cx);
+        books.on_gesture(Gesture::Tap(at), cx);
         // Markdown synopsis dispatches through library::read_synopsis.
         books.open_menu("2".into(), Point::new(600, 800), &t);
         tap(&mut books, cx, "Synopsis");

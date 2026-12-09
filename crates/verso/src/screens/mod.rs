@@ -33,8 +33,6 @@ pub mod transfer;
 pub mod untested;
 pub mod update;
 
-use std::borrow::Cow;
-
 use std::time::Instant;
 
 use crate::geom::Rect;
@@ -125,11 +123,12 @@ pub enum TopDrawerBookAction {
 }
 
 pub trait Screen {
-    /// The screen's name in the log: the type's, or a fixed word. Never
-    /// anything about a book or folder.
-    fn name(&self) -> Cow<'static, str> {
+    /// The screen's name in the log: the type's, or a fixed English word,
+    /// never a translated title (logs stay English). Never anything about a
+    /// book or folder.
+    fn name(&self) -> &'static str {
         let path = std::any::type_name::<Self>();
-        path.rsplit("::").next().unwrap_or(path).into()
+        path.rsplit("::").next().unwrap_or(path)
     }
 
     /// True when drawing replaces every pixel, so the app can skip its clear.

@@ -40,6 +40,8 @@ common-off = Off
 
 ## The toolkit's own text (crates/verso/src/ui).
 
+# The battery level in a top bar and the battery indicator; short.
+ui-battery = { $percent }%
 # The battery level in a top bar while it charges; short.
 ui-battery-charging = { $percent }% · Charging
 # A page counter under a list: "2 of 7". $pages is "…" while they're still being counted.

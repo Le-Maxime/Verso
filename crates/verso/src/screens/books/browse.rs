@@ -293,35 +293,34 @@ impl Books {
         let Some(tile) = self.tile(i) else { return };
         let ids = self.tile_ids(tile);
         let target = Target::Group(tile.group.clone(), tile.series.clone());
-        let items = vec![
-            (Some(Icon::Folder), "Open".into()),
+        let items: Vec<MenuItem> = vec![
+            (MenuAction::Open, Some(Icon::Folder), "Open".into()),
             self.mark_all_item(&ids),
-            (Some(Icon::Search), "Search in this group".into()),
+            (MenuAction::Search, Some(Icon::Search), "Search in this group".into()),
         ];
+        let (actions, items) = items.into_iter().map(|(action, icon, label)| (action, (icon, label))).unzip();
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
         let menu = PopupMenu::open(items, anchor, area, t);
-        self.overlay = Some(Overlay::Menu(target, menu));
+        self.overlay = Some(Overlay::Menu(target, actions, menu));
         self.grid.on_gesture(&Gesture::Cancel(anchor));
     }
     /// A group's menu choice; the tile is found again by where it leads.
-    /// `finished`: Mark all chose finished, as its label said.
     pub(super) fn group_menu_chosen(
         &mut self,
         group: String,
         series: Option<String>,
-        item: usize,
-        finished: bool,
+        action: MenuAction,
         cx: &mut EventCx,
     ) {
         let Some(tile) = self.tiles.iter().find(|t| t.group == group && t.series == series) else { return };
-        match item {
-            0 => self.open_group(Some(group), series, cx),
-            1 => {
+        match action {
+            MenuAction::Open => self.open_group(Some(group), series, cx),
+            MenuAction::MarkAll { finished } => {
                 let ids = self.tile_ids(tile);
                 let name = tile.name.clone();
                 self.ask_mark_books(name, ids, finished, false, cx);
             }
-            2 => {
+            MenuAction::Search => {
                 self.open_group(Some(group), series, cx);
                 self.toggle_search(cx);
             }

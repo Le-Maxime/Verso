@@ -925,7 +925,7 @@ pub(super) mod tests {
         assert!(app.drawer.is_none(), "the About tile closes the drawer");
         assert_eq!((app.stack.len(), under.get()), (2, Some(true)), "over the covered screen");
         let about = crate::screens::settings::PageId::About;
-        assert_eq!(app.stack.last().unwrap().name(), about.title());
+        assert_eq!(app.stack.last().unwrap().name(), about.log_name());
         assert_eq!(app.relayout_state().settings, [crate::screens::settings::SettingsScreen::Page(about)]);
         // And Back from it returns to that screen, with nothing in between.
         let back = {

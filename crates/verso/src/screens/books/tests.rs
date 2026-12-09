@@ -19,7 +19,7 @@ mod selecting;
 impl Books {
     pub(super) fn menu(&self) -> Option<&PopupMenu> {
         match &self.overlay {
-            Some(Overlay::Menu(_, menu)) => Some(menu),
+            Some(Overlay::Menu(_, _, menu)) => Some(menu),
             _ => None,
         }
     }

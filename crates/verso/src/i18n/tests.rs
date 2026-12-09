@@ -96,6 +96,59 @@ fn shipped_files_pass_the_checks() {
     assert_eq!(problems.len(), 3, "{problems:?}");
 }
 
+/// The keys of the literal `t!` calls in `text`, outside comments.
+fn t_keys(text: &str) -> Vec<&str> {
+    let mut keys = Vec::new();
+    for (at, _) in text.match_indices("t!(") {
+        let before = &text[..at];
+        let line = &before[before.rfind('\n').map_or(0, |i| i + 1)..];
+        if before.ends_with(|c: char| c.is_alphanumeric() || c == '_') || line.trim_start().starts_with("//") {
+            continue;
+        }
+        let rest = text[at + 3..].trim_start();
+        if let Some(key) = rest.strip_prefix('"').and_then(|rest| rest.split('"').next()) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+#[test]
+fn every_t_key_in_the_sources_has_an_english_message() {
+    // A mistyped key on text no capture shows would reach users as the key.
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let (mut found, mut missing) = (0, Vec::new());
+    let mut dirs = vec![src.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            // The core's own tests format made-up keys.
+            if path == src.join("i18n") || path == src.join("i18n.rs") {
+                continue;
+            }
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for key in t_keys(&text) {
+                found += 1;
+                if !ENGLISH_BUNDLE.has_message(key) {
+                    missing.push(format!("{}: {key}", path.strip_prefix(&src).unwrap().display()));
+                }
+            }
+        }
+    }
+    assert!(found > 0, "the scan found no t! calls");
+    assert_eq!(missing, Vec::<String>::new(), "t! keys with no English message");
+    // Keys split over lines count; other macros ending in t and comments don't.
+    let sample = "t!(\"a\") assert!(\"b\") i18n::t!(\n    \"c\",\n    n = 1)\n    // t!(\"d\")";
+    assert_eq!(t_keys(sample), ["a", "c"]);
+}
+
 const ENGLISH_TEST: &str = "language-name = English\ngreeting = Hello, { $name }\npages = { $count ->\n [one] { $count } page\n *[other] { $count } pages\n}\nnew-key = New\n";
 
 fn bundles(english: &str, code: &str, chosen: &str) -> Bundles {
@@ -180,4 +233,13 @@ fn a_gone_language_and_pseudo_without_developer_mode_show_english() {
     assert_eq!(pseudo, "ÉÉññğĺíššĥĥ");
     assert!(!list(false, None, BUILT_IN).iter().any(|l| l.code == PSEUDO));
     assert!(list(true, None, BUILT_IN).iter().any(|l| l.code == PSEUDO));
+}
+
+#[test]
+fn set_language_in_a_test_switches_only_its_thread() {
+    set_language(Some(PSEUDO), true);
+    assert_ne!(t!("common-cancel"), "Cancel");
+    std::thread::spawn(|| assert_eq!(t!("common-cancel"), "Cancel")).join().unwrap();
+    set_language(None, false);
+    assert_eq!(t!("common-cancel"), "Cancel");
 }

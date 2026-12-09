@@ -27,7 +27,9 @@
 //! - `en-XA`, the pseudo-language, is English with accented text about 40%
 //!   longer, offered only in developer mode.
 //! - Tests format in another language with `with_language`, a thread-local
-//!   override; the global stays English, since tests run in parallel.
+//!   override; the global stays English, since tests run in parallel. Under
+//!   `cfg(test)`, `set_language` sets that override too, from the built-in
+//!   files only.
 
 pub use fluent_bundle::FluentArgs;
 use fluent_bundle::concurrent::FluentBundle;
@@ -154,10 +156,20 @@ pub fn format(key: &str, args: Option<&FluentArgs>) -> String {
 /// Switches the interface to `code` (`None` is English), from an override file
 /// or a built-in one; English when it's gone, right-to-left, or the
 /// pseudo-language without developer mode. Text already made stays as it is.
+/// In tests it switches only this thread, from the built-in files, since
+/// tests run in parallel and must not read the data folder.
 pub fn set_language(code: Option<&str>, developer: bool) {
-    let bundles =
-        Arc::new(Bundles::load(code, developer, Some(&crate::platform::storage::paths().translations), BUILT_IN));
-    *GLOBAL.write().unwrap_or_else(PoisonError::into_inner) = bundles;
+    #[cfg(not(test))]
+    {
+        let dir = &crate::platform::storage::paths().translations;
+        let bundles = Arc::new(Bundles::load(code, developer, Some(dir), BUILT_IN));
+        *GLOBAL.write().unwrap_or_else(PoisonError::into_inner) = bundles;
+    }
+    #[cfg(test)]
+    {
+        let bundles = Arc::new(Bundles::load(code, developer, None, BUILT_IN));
+        OVERRIDE.with(|o| *o.borrow_mut() = Some(bundles));
+    }
 }
 
 /// The languages the interface can show, English first, then the built-in

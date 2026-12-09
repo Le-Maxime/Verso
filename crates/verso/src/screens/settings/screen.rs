@@ -8,8 +8,6 @@
 //! (no overlay, nothing pending), and notes its page for the rebuild.
 //! Opened from a search result, it marks the row found with a bar in the
 //! margin until the next touch.
-use std::borrow::Cow;
-
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -228,8 +226,8 @@ fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme) -> Opti
 }
 
 impl<P: Page> Screen for SettingsPage<P> {
-    fn name(&self) -> Cow<'static, str> {
-        self.page.id().title().into()
+    fn name(&self) -> &'static str {
+        self.page.id().log_name()
     }
 
     fn on_return(&mut self, cx: &mut EventCx) {

@@ -1,7 +1,5 @@
 //! `impl Screen` for `Books`: drawing, keys, ticks, background work,
 //! sleep and wake, and the sleep picture or cover.
-use std::borrow::Cow;
-
 use super::*;
 
 impl Books {
@@ -94,12 +92,12 @@ fn draw_dot(cx: &mut DrawCx, icon: Rect) {
     cx.canvas.fill_circle(x, y, r, INK);
 }
 impl Screen for Books {
-    fn name(&self) -> Cow<'static, str> {
+    fn name(&self) -> &'static str {
         match &self.reader {
             Some(reader) => reader.name(),
-            None if self.search.is_some() => "Search".into(),
-            None if self.is_home() => "Home".into(),
-            None => "Library".into(),
+            None if self.search.is_some() => "Search",
+            None if self.is_home() => "Home",
+            None => "Library",
         }
     }
     fn fills_canvas(&self) -> bool {
@@ -386,7 +384,7 @@ impl Screen for Books {
             jump.draw(cx, self.pager.pages, &start);
         }
         match &mut self.overlay {
-            Some(Overlay::Menu(_, menu) | Overlay::Sort(menu) | Overlay::Browse(menu)) => menu.draw(cx),
+            Some(Overlay::Menu(_, _, menu) | Overlay::Sort(menu) | Overlay::Browse(menu)) => menu.draw(cx),
             Some(Overlay::Details(details)) => details.draw(cx),
             Some(Overlay::Synopsis(synopsis)) => synopsis.draw(cx),
             Some(Overlay::Confirm(confirm)) => confirm.draw(cx),

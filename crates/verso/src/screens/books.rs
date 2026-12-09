@@ -152,13 +152,43 @@ enum Target {
     Group(String, Option<String>),
 }
 
+/// What an item of a book's, folder's or group's menu does. The menu acts on
+/// this, never on the item's label, so translating a label can't change
+/// what it does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuAction {
+    Open,
+    Details,
+    Synopsis,
+    Search,
+    MarkFinished,
+    MarkUnfinished,
+    MarkDidNotFinish,
+    /// A folder's or group's Mark all, finishing or unfinishing as its
+    /// label says.
+    MarkAll {
+        finished: bool,
+    },
+    Pin,
+    Unpin,
+    RemoveFromHome,
+    Select,
+    Move,
+    NewFolder,
+    Rename,
+    Delete,
+}
+
+/// A menu item: what it does, its icon and its label.
+type MenuItem = (MenuAction, Option<Icon>, String);
+
 /// A menu or sheet over Home, Library or Search; one at a time, and it
 /// takes every touch until it closes.
 // Books holds one, so the variants' sizes don't matter.
 #[allow(clippy::large_enum_variant)]
 enum Overlay {
-    /// A book's, folder's or group's menu.
-    Menu(Target, PopupMenu),
+    /// A book's, folder's or group's menu, with what each item does.
+    Menu(Target, Vec<MenuAction>, PopupMenu),
     Sort(PopupMenu),
     Browse(PopupMenu),
     Jump(PageJump),

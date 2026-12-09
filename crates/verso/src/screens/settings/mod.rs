@@ -132,7 +132,13 @@ impl PageId {
     ];
 
     pub fn title(self) -> String {
-        let title = match self {
+        self.log_name().into()
+    }
+
+    /// The page's name in the log: its English title, which stays English
+    /// when the title is translated (logs and problem reports are English).
+    pub fn log_name(self) -> &'static str {
+        match self {
             Self::About => match crate::platform::device_name() {
                 "Kobo" => "About this Kobo",
                 "Tolino" => "About this Tolino",
@@ -166,8 +172,7 @@ impl PageId {
             Self::ProgressSync => "Progress sync",
             Self::SyncServer => "Server",
             Self::ProgressSyncOptions => "Sync options",
-        };
-        title.into()
+        }
     }
 
     /// The title in the top bar of a narrow screen, where the long ones

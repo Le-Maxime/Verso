@@ -16,8 +16,6 @@
 //! redraws only the field. Done hides the keyboard, and results that still
 //! don't fit page. A result opens its page over the pages it's under, its
 //! row marked; Back comes back here with the query kept.
-use std::borrow::Cow;
-
 use std::time::Instant;
 
 use crate::geom::Rect;
@@ -331,8 +329,8 @@ impl SettingsSearch {
 }
 
 impl Screen for SettingsSearch {
-    fn name(&self) -> Cow<'static, str> {
-        "Settings search".into()
+    fn name(&self) -> &'static str {
+        "Settings search"
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {

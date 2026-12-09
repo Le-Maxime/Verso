@@ -10,27 +10,30 @@ impl Books {
             None if self.states_loaded => BookState::default(),
             None => self.store.book(&id),
         };
-        let mut items = vec![(Some(Icon::BookOpen), "Open".into()), (Some(Icon::Info), "Details".into())];
+        let mut items = vec![
+            (MenuAction::Open, Some(Icon::BookOpen), "Open".into()),
+            (MenuAction::Details, Some(Icon::Info), "Details".into()),
+        ];
         if self.book(&id).is_some_and(|b| b.metadata.synopsis == Some(true)) {
-            items.push((Some(Icon::List), "Synopsis".into()));
+            items.push((MenuAction::Synopsis, Some(Icon::List), "Synopsis".into()));
         }
         if state.finished {
-            items.push((Some(Icon::Close), "Mark unfinished".into()));
+            items.push((MenuAction::MarkUnfinished, Some(Icon::Close), "Mark unfinished".into()));
         } else if state.did_not_finish {
-            items.push((Some(Icon::Check), "Mark finished".into()));
-            items.push((Some(Icon::Close), "Mark unfinished".into()));
+            items.push((MenuAction::MarkFinished, Some(Icon::Check), "Mark finished".into()));
+            items.push((MenuAction::MarkUnfinished, Some(Icon::Close), "Mark unfinished".into()));
         } else {
-            items.push((Some(Icon::Check), "Mark finished".into()));
+            items.push((MenuAction::MarkFinished, Some(Icon::Check), "Mark finished".into()));
             if !state.position.0.is_empty() || state.last_opened > 0 {
-                items.push((Some(Icon::Close), "Mark did not finish".into()));
+                items.push((MenuAction::MarkDidNotFinish, Some(Icon::Close), "Mark did not finish".into()));
             }
         }
         // Pinning never changes a reading status: did-not-finish books can't be
         // pinned, and with Recent books off a pin would show nowhere.
         if state.pinned() {
-            items.push((Some(Icon::PinOff), "Unpin from Home".into()));
+            items.push((MenuAction::Unpin, Some(Icon::PinOff), "Unpin from Home".into()));
         } else if !state.did_not_finish && self.home_recent_books {
-            items.push((Some(Icon::Pin), "Pin to Home".into()));
+            items.push((MenuAction::Pin, Some(Icon::Pin), "Pin to Home".into()));
         }
         if self.is_home()
             && (state.continues()
@@ -39,22 +42,60 @@ impl Books {
                     && !state.did_not_finish
                     && (!state.finished || state.rereading)))
         {
-            items.push((Some(Icon::Close), "Remove from Home".into()));
+            items.push((MenuAction::RemoveFromHome, Some(Icon::Close), "Remove from Home".into()));
         }
         if !self.is_home() {
-            items.push((Some(Icon::SquareCheck), "Select".into()));
+            items.push((MenuAction::Select, Some(Icon::SquareCheck), "Select".into()));
         }
         // Moving is about folders: not in Search's or Browse by's groups.
         if !self.is_home() && !(self.search.is_none() && self.in_groups()) {
-            items.push((Some(Icon::FolderInput), "Move".into()));
+            items.push((MenuAction::Move, Some(Icon::FolderInput), "Move".into()));
         }
-        items.push((Some(Icon::Trash), "Delete…".into()));
+        items.push((MenuAction::Delete, Some(Icon::Trash), "Delete…".into()));
         // Keep the top bar readable; on a short screen the menu opens beside the book.
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
+        let (actions, items) = items.into_iter().map(|(action, icon, label)| (action, (icon, label))).unzip();
         let menu = PopupMenu::open(items, anchor, area, t);
-        self.overlay = Some(Overlay::Menu(Target::Book(id), menu));
+        self.overlay = Some(Overlay::Menu(Target::Book(id), actions, menu));
         self.home_view.continue_press = Press::default();
         self.grid.on_gesture(&Gesture::Cancel(anchor));
+    }
+    /// A book menu's choice.
+    pub(super) fn book_menu_chosen(&mut self, id: String, action: MenuAction, cx: &mut EventCx) {
+        match action {
+            MenuAction::Open => self.open(id, cx),
+            MenuAction::Details => {
+                // Home entries are stripped summaries; show the full record.
+                if let Some(book) = self.reading_book(&id) {
+                    self.overlay =
+                        Some(Overlay::Details(Details::new(cx.theme, self.screen, &book, &self.store.book(&id))));
+                }
+            }
+            MenuAction::Synopsis => self.show_synopsis(&id, cx),
+            MenuAction::MarkFinished => self.mark_book(&id, true, cx),
+            MenuAction::MarkUnfinished => self.mark_book(&id, false, cx),
+            MenuAction::MarkDidNotFinish => self.mark_did_not_finish(&id, cx),
+            MenuAction::Pin => self.set_pinned(&id, true, cx),
+            MenuAction::Unpin => self.set_pinned(&id, false, cx),
+            MenuAction::RemoveFromHome => self.hide_from_continue(&id, cx),
+            MenuAction::Delete => {
+                if let Some(book) = self.book(&id) {
+                    let title: String = book.metadata.title.chars().take(160).collect();
+                    let message = format!(
+                        "“{}” and its reading progress will be removed from this device.",
+                        crate::gfx::isolate_bidi(&title),
+                    );
+                    self.overlay = Some(Overlay::Confirm(ConfirmDelete::new(
+                        cx.theme,
+                        self.screen,
+                        ConfirmRequest::Item(Target::Book(id)),
+                        "Delete book?",
+                        message,
+                    )));
+                }
+            }
+            _ => {}
+        }
     }
     /// Reads the book's synopsis from its file and shows it.
     pub(super) fn show_synopsis(&mut self, id: &str, cx: &mut EventCx) {
@@ -105,11 +146,11 @@ impl Books {
     }
     /// A folder or group menu's "Mark all" item for its books `ids`. Until
     /// their states are known it offers Mark all finished.
-    pub(super) fn mark_all_item(&mut self, ids: &[String]) -> (Option<Icon>, String) {
+    pub(super) fn mark_all_item(&mut self, ids: &[String]) -> MenuItem {
         if self.ensure_states(ids) && !ids.is_empty() && ids.iter().all(|id| self.is_finished(id)) {
-            (Some(Icon::Close), "Mark all unfinished".into())
+            (MenuAction::MarkAll { finished: false }, Some(Icon::Close), "Mark all unfinished".into())
         } else {
-            (Some(Icon::Check), "Mark all finished".into())
+            (MenuAction::MarkAll { finished: true }, Some(Icon::Check), "Mark all finished".into())
         }
     }
     /// Corrects an open folder or group menu's "Mark all" item once every
@@ -118,8 +159,8 @@ impl Books {
         if !self.states_loaded {
             return false;
         }
-        let Some(Overlay::Menu(target, menu)) = &self.overlay else { return false };
-        let Some(i) = menu.items.iter().position(|(_, label)| label.starts_with("Mark all ")) else { return false };
+        let Some(Overlay::Menu(target, actions, _)) = &self.overlay else { return false };
+        let Some(i) = actions.iter().position(|a| matches!(a, MenuAction::MarkAll { .. })) else { return false };
         let ids = match target {
             Target::Folder(path) => self.folder_book_ids(path),
             Target::Group(group, series) => {
@@ -130,12 +171,13 @@ impl Books {
             }
             _ => return false,
         };
-        let item = self.mark_all_item(&ids);
-        let Some(Overlay::Menu(_, menu)) = &mut self.overlay else { return false };
-        if menu.items[i] == item {
+        let (action, icon, label) = self.mark_all_item(&ids);
+        let Some(Overlay::Menu(_, actions, menu)) = &mut self.overlay else { return false };
+        if actions[i] == action {
             return false;
         }
-        menu.items[i] = item;
+        actions[i] = action;
+        menu.items[i] = (icon, label);
         true
     }
     pub(super) fn mark_book(&mut self, id: &str, finished: bool, cx: &mut EventCx) {
@@ -404,17 +446,18 @@ impl Books {
     pub(super) fn open_folder_menu(&mut self, path: PathBuf, anchor: Point, t: &Theme) {
         let ids = self.folder_book_ids(&path);
         let mark_all = self.mark_all_item(&ids);
-        let items = vec![
-            (Some(Icon::Folder), "Open".into()),
-            (Some(Icon::Info), "Details".into()),
-            (Some(Icon::Search), "Search in this folder".into()),
+        let items: Vec<MenuItem> = vec![
+            (MenuAction::Open, Some(Icon::Folder), "Open".into()),
+            (MenuAction::Details, Some(Icon::Info), "Details".into()),
+            (MenuAction::Search, Some(Icon::Search), "Search in this folder".into()),
             mark_all,
-            (Some(Icon::SquareCheck), "Select".into()),
-            (Some(Icon::FolderInput), "Move".into()),
-            (Some(Icon::FolderPlus), "New folder…".into()),
-            (Some(Icon::Pencil), "Rename…".into()),
-            (Some(Icon::Trash), "Delete…".into()),
+            (MenuAction::Select, Some(Icon::SquareCheck), "Select".into()),
+            (MenuAction::Move, Some(Icon::FolderInput), "Move".into()),
+            (MenuAction::NewFolder, Some(Icon::FolderPlus), "New folder…".into()),
+            (MenuAction::Rename, Some(Icon::Pencil), "Rename…".into()),
+            (MenuAction::Delete, Some(Icon::Trash), "Delete…".into()),
         ];
+        let (actions, items) = items.into_iter().map(|(action, icon, label)| (action, (icon, label))).unzip();
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
         let mut menu = PopupMenu::open(items, anchor, area, t);
         let protected = self.folder_protected(&path);
@@ -424,7 +467,7 @@ impl Books {
         menu.set_enabled(6, self.folder_creatable(&path));
         menu.set_enabled(7, !protected);
         menu.set_enabled(8, !protected);
-        self.overlay = Some(Overlay::Menu(Target::Folder(path), menu));
+        self.overlay = Some(Overlay::Menu(Target::Folder(path), actions, menu));
         self.grid.on_gesture(&Gesture::Cancel(anchor));
     }
     pub(super) fn folder_details(&mut self, path: &std::path::Path, t: &Theme) {

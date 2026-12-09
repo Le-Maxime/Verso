@@ -435,85 +435,42 @@ impl Books {
             } else if menu.is_pressed() != before {
                 cx.redraw();
             }
-        } else if let Some(Overlay::Menu(target, menu)) = &mut self.overlay {
+        } else if let Some(Overlay::Menu(target, actions, menu)) = &mut self.overlay {
             let before = menu.is_pressed();
             let event = menu.on_gesture(&g, cx.theme);
-            let delete_index = menu.items.len() - 1;
-            let select_index = menu.items.iter().position(|(_, label)| label == "Select");
-            let move_index = menu.items.iter().position(|(_, label)| label == "Move");
-            let chosen = match &event {
-                Some(MenuEvent::Chosen(i)) => menu.items.get(*i).map(|(_, label)| label.clone()),
+            // An item does what it said when it was tapped (a folder's or
+            // group's Mark all too, even if states that would relabel it
+            // arrived since): menus act on the action, never on the label.
+            let chosen = match event {
+                Some(MenuEvent::Chosen(i)) => actions.get(i).copied(),
                 _ => None,
             };
-            // A folder's or group's Mark all does what its label said, even
-            // if the states that would relabel it arrived since.
-            let mark_finished = chosen.as_deref() == Some("Mark all finished");
             let target = target.clone();
-            if let Some(event) = event {
+            if event.is_some() {
                 self.overlay = None;
-                if matches!(event, MenuEvent::Chosen(i) if Some(i) == select_index) {
-                    self.start_selection(target, cx);
-                    return Action::None;
-                }
-                if matches!(event, MenuEvent::Chosen(i) if Some(i) == move_index) {
-                    self.start_move(vec![target], cx);
-                    return Action::None;
-                }
-                match (target, event) {
-                    // Book menu items vary with the book, so they go by label.
-                    (Target::Book(id), event) => match chosen.as_deref().unwrap_or_default() {
-                        "Open" => self.open(id, cx),
-                        "Details" => {
-                            // Home entries are stripped summaries; show the full record.
-                            if let Some(book) = self.reading_book(&id) {
-                                self.overlay = Some(Overlay::Details(Details::new(
-                                    cx.theme,
-                                    self.screen,
-                                    &book,
-                                    &self.store.book(&id),
-                                )));
-                            }
-                        }
-                        "Synopsis" => self.show_synopsis(&id, cx),
-                        "Mark finished" => self.mark_book(&id, true, cx),
-                        "Mark unfinished" => self.mark_book(&id, false, cx),
-                        "Mark did not finish" => self.mark_did_not_finish(&id, cx),
-                        _ if matches!(event, MenuEvent::Chosen(index) if index == delete_index) => {
-                            if let Some(book) = self.book(&id) {
-                                let title: String = book.metadata.title.chars().take(160).collect();
-                                let message = format!(
-                                    "“{}” and its reading progress will be removed from this device.",
-                                    crate::gfx::isolate_bidi(&title),
-                                );
-                                self.overlay = Some(Overlay::Confirm(ConfirmDelete::new(
-                                    cx.theme,
-                                    self.screen,
-                                    ConfirmRequest::Item(Target::Book(id)),
-                                    "Delete book?",
-                                    message,
-                                )));
-                            }
-                        }
-                        "Pin to Home" => self.set_pinned(&id, true, cx),
-                        "Unpin from Home" => self.set_pinned(&id, false, cx),
-                        "Remove from Home" => self.hide_from_continue(&id, cx),
-                        _ => {}
-                    },
-                    (Target::Group(group, series), MenuEvent::Chosen(i)) => {
-                        self.group_menu_chosen(group, series, i, mark_finished, cx)
+                match (target, chosen) {
+                    (target, Some(MenuAction::Select)) => {
+                        self.start_selection(target, cx);
+                        return Action::None;
                     }
-                    (Target::Group(..), _) => {}
-                    (Target::Folder(path), event) => match event {
-                        MenuEvent::Chosen(0) => self.navigate(Some(path), cx),
-                        MenuEvent::Chosen(1) => self.folder_details(&path, cx.theme),
-                        MenuEvent::Chosen(2) => {
+                    (target, Some(MenuAction::Move)) => {
+                        self.start_move(vec![target], cx);
+                        return Action::None;
+                    }
+                    (_, None) => {}
+                    (Target::Book(id), Some(action)) => self.book_menu_chosen(id, action, cx),
+                    (Target::Group(group, series), Some(action)) => self.group_menu_chosen(group, series, action, cx),
+                    (Target::Folder(path), Some(action)) => match action {
+                        MenuAction::Open => self.navigate(Some(path), cx),
+                        MenuAction::Details => self.folder_details(&path, cx.theme),
+                        MenuAction::Search => {
                             self.navigate(Some(path.clone()), cx);
                             self.toggle_search(cx);
                         }
-                        MenuEvent::Chosen(3) => self.ask_mark_folder(path, mark_finished, cx),
-                        MenuEvent::Chosen(6) => self.start_name(NameOperation::Create(path), cx.theme),
-                        MenuEvent::Chosen(7) => self.start_name(NameOperation::Rename(path), cx.theme),
-                        MenuEvent::Chosen(8) => self.ask_delete_folder(path, cx),
+                        MenuAction::MarkAll { finished } => self.ask_mark_folder(path, finished, cx),
+                        MenuAction::NewFolder => self.start_name(NameOperation::Create(path), cx.theme),
+                        MenuAction::Rename => self.start_name(NameOperation::Rename(path), cx.theme),
+                        MenuAction::Delete => self.ask_delete_folder(path, cx),
                         _ => {}
                     },
                 }
