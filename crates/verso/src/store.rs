@@ -846,6 +846,10 @@ impl Store {
     pub fn export_dir(&self) -> PathBuf {
         self.root.join("exports")
     }
+    /// Screenshots taken in the app, reachable over USB.
+    pub fn screenshot_dir(&self) -> PathBuf {
+        self.root.join("screenshots")
+    }
     pub fn dictionary_dir(&self) -> PathBuf {
         self.root.join("dictionaries")
     }
@@ -947,6 +951,12 @@ impl Store {
     pub fn freeze(&self) {
         log::info!("not saving anything more in {}: restarting to apply edits", self.root.display());
         atomic::freeze(self.root.clone());
+    }
+    /// Whether `freeze` stopped saving: writes under the data folder are
+    /// skipped (`atomic_bytes` returns `Ok`), so a writer that tells the
+    /// reader "saved" checks this first.
+    pub fn frozen(&self) -> bool {
+        atomic::frozen(&self.root)
     }
     /// Verso's data folder (`/mnt/us/verso/data` on the Kindle).
     pub fn root(&self) -> PathBuf {

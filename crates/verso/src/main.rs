@@ -772,6 +772,8 @@ fn run() -> Result<i32> {
                 Some(Event::Frontlight(light)) => app.set_initial_frontlight(light),
                 Some(Event::SleepRefused(why)) => app.on_sleep_refused(why),
                 Some(Event::Turned(orientation)) => app.on_turned(orientation),
+                #[cfg(feature = "desktop")]
+                Some(Event::Screenshot) => app.screenshot(),
                 Some(Event::Quit) => {
                     if cfg!(feature = "desktop") && opts.screenshot.is_none() {
                         app.request_exit();

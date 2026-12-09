@@ -8,7 +8,8 @@
 //! - `VERSO_SIM_BATTERY=82` shows a battery at 82%; `82+` is charging.
 //! - The left mouse button acts as a finger.
 //! - Keys: Q / Esc quit · S sleep/wake · V toggle refresh visualisation ·
-//!   P save a screenshot to `screenshots/` · PgDn / PgUp the page-turn
+//!   P save a screenshot of the window to `screenshots/` · K take the app's own
+//!   screenshot (into the data folder's `screenshots/`) · PgDn / PgUp the page-turn
 //!   buttons (on every preset, so the Oasis's buttons can be tried anywhere)
 //!   · C the Kaleido 3 preview, on color presets (kaleido.rs) · R turns the
 //!   simulated device a quarter turn clockwise, on presets with a motion
@@ -83,7 +84,7 @@ impl Desktop {
         }
         sim.sensor = device.accelerometer;
         log::info!(
-            "simulator keys: Q/Esc quit · S sleep/wake · V refresh visualisation · P screenshot · PgDn/PgUp page buttons{}{}",
+            "simulator keys: Q/Esc quit · S sleep/wake · V refresh visualisation · P window screenshot · K in-app screenshot · PgDn/PgUp page buttons{}{}",
             if device.color { " · C Kaleido 3 preview" } else { "" },
             if device.accelerometer { " · R turn the device" } else { "" },
         );
@@ -539,6 +540,7 @@ impl Sim {
                     Err(e) => log::error!("couldn't save a screenshot: {e:#}"),
                 }
             }
+            Key::Character("k" | "K") => self.events.push_back(Event::Screenshot),
             Key::Character("v" | "V") => {
                 self.visualize = !self.visualize;
                 log::info!("refresh visualisation {}", if self.visualize { "on" } else { "off" });

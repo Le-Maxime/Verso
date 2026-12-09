@@ -345,6 +345,9 @@ pub enum Event {
     Quit,
     /// `Platform::request_sleep` didn't put the device to sleep.
     SleepRefused(SleepRefusal),
+    /// The simulator's key for an in-app screenshot.
+    #[cfg(feature = "desktop")]
+    Screenshot,
 }
 
 /// What a wakeup of a backend's shared waker delivers. `wakes`: how many

@@ -75,6 +75,14 @@ impl LocalDateTime {
             self.year, self.month, self.day, self.time.hour, self.time.minute, self.second
         )
     }
+    /// `2026-11-15 03-08-00`: a timestamp for a file name, since FAT can't
+    /// store the colons in `timestamp()`.
+    pub fn file_stamp(self) -> String {
+        format!(
+            "{:04}-{:02}-{:02} {:02}-{:02}-{:02}",
+            self.year, self.month, self.day, self.time.hour, self.time.minute, self.second
+        )
+    }
     fn days(self) -> i64 {
         days_from_civil(self.year, self.month, self.day)
     }

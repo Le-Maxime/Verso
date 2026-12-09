@@ -29,6 +29,7 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Toast;
 
 mod drawer;
+mod screenshot;
 pub use drawer::Services;
 
 const DARK_SWITCH_WAIT: Duration = Duration::from_millis(500);
@@ -143,6 +144,10 @@ pub struct App {
     /// The drawer's Sync tile sent *Sync now* and waits for the answer
     /// with this id.
     syncing: Option<u64>,
+    /// `screenshot()` asked: the next frame that draws copies the canvas.
+    screenshot_pending: bool,
+    /// The save of the last copy, on its own thread.
+    screenshot: Option<screenshot::Saving>,
 }
 
 impl App {
@@ -195,6 +200,8 @@ impl App {
             sleep_request: false,
             report: None,
             syncing: None,
+            screenshot_pending: false,
+            screenshot: None,
         }
     }
 
@@ -602,6 +609,7 @@ impl App {
             return Vec::new();
         }
         self.needs_redraw = false;
+        let screenshot = std::mem::take(&mut self.screenshot_pending);
 
         let mut forced = std::mem::take(&mut self.forced);
         if !self.touch_down {
@@ -617,6 +625,10 @@ impl App {
         // Nothing draws over a kept canvas, so diffing it would find nothing:
         // only forced refreshes (a pressed cover's cleanup) go out.
         if keeps && !overlays && !self.kept_dirty {
+            // The kept canvas is the frame on screen; drawing would blank it.
+            if screenshot {
+                self.start_screenshot(screenshot::Shot::of(&self.canvas));
+            }
             let updates = damage::plan(&damage::Tiles::clean(bounds), bounds, &[], RefreshMode::Ui, &forced);
             self.remember_fast_debt(&updates);
             log::trace!("frame: canvas kept, {} update(s)", updates.len());
@@ -649,6 +661,7 @@ impl App {
         self.kept_dirty = keeps && overlays;
         let mut hints = Vec::new();
         self.text.trim_glyphs();
+        let shot;
         {
             let mut cx = DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, &self.theme, &mut hints);
             cx.battery = self.battery;
@@ -667,9 +680,16 @@ impl App {
             if let Some(prompt) = &self.exit_prompt {
                 prompt.draw(&mut cx);
             }
+            // Before the toast layer, so no toast drawn by this frame is in the
+            // shot. A frame that keeps the canvas under an overlay doesn't
+            // clear it, so stale pixels there can still hold an earlier toast.
+            shot = screenshot.then(|| screenshot::Shot::of(cx.canvas));
             if let Some(toast) = &self.toast {
                 self.toast_rect = toast.draw(&mut cx);
             }
+        }
+        if let Some(shot) = shot {
+            self.start_screenshot(shot);
         }
         let drawn = draw_started.elapsed();
 
@@ -900,6 +920,7 @@ impl App {
     pub fn busy(&self) -> bool {
         self.dark_pending.is_some()
             || self.report.is_some()
+            || self.screenshot.is_some()
             || self.stack.last().is_some_and(|s| s.busy())
             || self.net.as_ref().is_some_and(|n| n.busy())
     }
@@ -922,6 +943,7 @@ impl App {
         }
         self.sync_drawer();
         self.finish_report();
+        self.finish_screenshot();
         self.finish_sync();
         self.with_screen(|screen, cx| {
             screen.on_background(cx);
@@ -1045,6 +1067,10 @@ impl App {
         // Cancel captures before dropping raw touch state, including overlays.
         self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
         self.drop_drawer();
+        // The frame it asked for never drew, and the first one after waking is
+        // a different screen: forget the request rather than save the wrong
+        // thing.
+        self.screenshot_pending = false;
         if let Some((dark, _)) = self.dark_pending.take() {
             self.canvas.set_dark(dark);
         }

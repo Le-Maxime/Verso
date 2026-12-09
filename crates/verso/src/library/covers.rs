@@ -470,7 +470,7 @@ pub fn remove_tile_size(store: &Store, size: (u32, u32)) {
         }
     }
 }
-fn encode_png(image: &CoverImage) -> Result<Vec<u8>> {
+pub(crate) fn encode_png(image: &CoverImage) -> Result<Vec<u8>> {
     let mut bytes = Cursor::new(Vec::new());
     image.write_to_png(&mut bytes)?;
     Ok(bytes.into_inner())

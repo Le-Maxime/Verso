@@ -1437,7 +1437,7 @@ fn rgba_to_luma(dst: &mut [u8], src: &[[u8; 4]]) {
 
 /// Copies `src` into `dst` while flipping every byte (`v ^ 0xff`), writing
 /// `dst` once without reading it back.
-fn copy_inverted(dst: &mut [u8], src: &[u8]) {
+pub(crate) fn copy_inverted(dst: &mut [u8], src: &[u8]) {
     let (dst_chunks, dst_tail) = dst.as_chunks_mut::<16>();
     let (src_chunks, src_tail) = src.as_chunks::<16>();
     for (out, inp) in dst_chunks.iter_mut().zip(src_chunks) {
