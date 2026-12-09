@@ -31,10 +31,10 @@ nav button {
   padding: .75rem .75rem .6rem; cursor: pointer; white-space: nowrap;
 }
 nav button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
-/* Five tabs fit a phone's width. */
+/* Six tabs fit a phone's width. */
 @media (max-width: 26rem) {
   nav { gap: 0; padding: 0 .5rem; }
-  nav button { padding-left: .4rem; padding-right: .4rem; font-size: .8rem; }
+  nav button { padding-left: .3rem; padding-right: .3rem; font-size: .72rem; }
 }
 main { max-width: 52rem; margin: 0 auto; padding: 1.25rem 1.25rem 3rem; }
 .empty { color: var(--ink2); padding: 2.5rem 1rem; text-align: center; border: 1px dashed var(--line); border-radius: .5rem; }
@@ -252,6 +252,7 @@ footer a { color: inherit; }
   <nav role="tablist">
     <button role="tab" id="tab-books" aria-controls="books">Books</button>
     <button role="tab" id="tab-highlights" aria-controls="highlights">Highlights</button>
+    <button role="tab" id="tab-screenshots" aria-controls="screenshots">Screenshots</button>
     <button role="tab" id="tab-dictionaries" aria-controls="dictionaries">Dictionaries</button>
     <button role="tab" id="tab-files" aria-controls="files">Files</button>
     <button role="tab" id="tab-settings" aria-controls="settings">Settings</button>
@@ -306,31 +307,25 @@ footer a { color: inherit; }
 
     <section role="tabpanel" id="highlights" aria-labelledby="tab-highlights" hidden>
       <div class="toolbar">
-        <div class="search-wrap" id="hl-search-wrap">
+        <div class="search-wrap">
           <input type="search" id="hl-search" placeholder="Search books…" aria-label="Search highlighted books">
         </div>
-        <div class="seg" role="group" aria-label="Highlights view">
-          <button type="button" id="sub-highlights" aria-pressed="true">Highlights</button>
-          <button type="button" id="sub-screenshots" aria-pressed="false">Screenshots</button>
-        </div>
       </div>
 
-      <div id="highlights-view">
-        <div id="hl-head" class="hl-head" hidden>
-          <span id="hl-summary" class="hl-summary"></span>
-          <a class="btn" id="hl-zip" href="/api/highlights.zip" download="verso-highlights.zip">Download all (.zip)</a>
-        </div>
-        <div id="hl-list"></div>
+      <div id="hl-head" class="hl-head" hidden>
+        <span id="hl-summary" class="hl-summary"></span>
+        <a class="btn" id="hl-zip" href="/api/highlights.zip" download="verso-highlights.zip">Download all (.zip)</a>
       </div>
+      <div id="hl-list"></div>
+    </section>
 
-      <div id="screenshots-view" hidden>
-        <div id="shot-notices" class="notices" aria-live="polite"></div>
-        <div id="shot-head" class="hl-head" hidden>
-          <span id="shot-summary" class="hl-summary"></span>
-          <a class="btn" id="shot-zip" href="/api/screenshots.zip" download="verso-screenshots.zip">Download all (.zip)</a>
-        </div>
-        <div id="shot-list"></div>
+    <section role="tabpanel" id="screenshots" aria-labelledby="tab-screenshots" hidden>
+      <div id="shot-notices" class="notices" aria-live="polite"></div>
+      <div id="shot-head" class="hl-head" hidden>
+        <span id="shot-summary" class="hl-summary"></span>
+        <a class="btn" id="shot-zip" href="/api/screenshots.zip" download="verso-screenshots.zip">Download all (.zip)</a>
       </div>
+      <div id="shot-list"></div>
     </section>
 
     <section role="tabpanel" id="dictionaries" aria-labelledby="tab-dictionaries" hidden>
@@ -634,6 +629,9 @@ function select(name) {
   if (!$("app").hidden && name === "highlights") {
     loadHighlights().catch(() => {});
   }
+  if (!$("app").hidden && name === "screenshots") {
+    loadScreenshots().catch(() => {});
+  }
   if (!$("app").hidden && name === "settings") {
     loadTranslate().catch(() => {});
     loadSync().catch(() => {});
@@ -856,10 +854,9 @@ function renderBooks() {
 }
 
 // The Highlights tab shares the Books tab's library (with a search of its
-// own), fetched again on opening; screenshots load only while shown.
+// own), fetched again on opening.
 async function loadHighlights() {
   await loadBooks();
-  if (!$("screenshots-view").hidden) await loadScreenshots();
 }
 
 function renderHighlights() {
@@ -928,21 +925,7 @@ function renderHighlights() {
 $("book-search").addEventListener("input", renderBooks);
 $("hl-search").addEventListener("input", renderHighlights);
 
-function setSubView(which) {
-  const isHl = which === "highlights";
-  $("sub-highlights").setAttribute("aria-pressed", String(isHl));
-  $("sub-screenshots").setAttribute("aria-pressed", String(!isHl));
-  $("hl-search-wrap").hidden = !isHl;
-  $("highlights-view").hidden = !isHl;
-  $("screenshots-view").hidden = isHl;
-}
-$("sub-highlights").addEventListener("click", () => setSubView("highlights"));
-$("sub-screenshots").addEventListener("click", () => {
-  setSubView("screenshots");
-  loadScreenshots().catch(() => {});
-});
-
-// ---- Screenshots (in the Highlights tab) ----
+// ---- Screenshots tab ----
 
 let shotData = [];
 
@@ -2480,7 +2463,7 @@ document.addEventListener("visibilitychange", () => {
       loadBooks().catch(() => {});
       if (activeTab === "dictionaries") loadDictionaries().catch(() => {});
       if (activeTab === "files") loadFiles().catch(() => {});
-      if (activeTab === "highlights" && !$("screenshots-view").hidden) loadScreenshots().catch(() => {});
+      if (activeTab === "screenshots") loadScreenshots().catch(() => {});
       if (activeTab === "settings") {
         loadTranslate().catch(() => {});
         loadSync().catch(() => {});

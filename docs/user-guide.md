@@ -431,7 +431,7 @@ Drawer itself. The picture shows the screen as it is when the time is up,
 without the countdown or other messages. Verso saves it as a PNG named by the
 date and time, such as `2026-12-08 14-03-21.png`, in the
 `verso/data/screenshots` folder. You can copy it over USB, or from the
-**Highlights** tab of Wi-Fi transfer. Sleep cancels the countdown.
+**Screenshots** tab of Wi-Fi transfer. Sleep cancels the countdown.
 
 **Orientation** (also in **Settings → Display**) shows four arrows: tap the one
 on the side that should be the top. Oasis Kindles and the Kindle Scribe 2
@@ -826,9 +826,9 @@ when you exit to connect over USB, or after 10 minutes without activity.
   (accents don't matter), download them or delete them.
 - **Highlights:** the books you highlighted in, with a search of their own.
   Download one book's highlights as Markdown, or all of them with **Download
-  all (.zip)**. **Screenshots** switches to the pictures taken with the
-  Screenshot tile, newest first. You can download or delete each one, or
-  download them all as one zip.
+  all (.zip)**.
+- **Screenshots:** the pictures taken with the Screenshot tile, newest first.
+  You can download or delete each one, or download them all as one zip.
 - **Dictionaries:** upload StarDict archives or loose files, and remove
   installed dictionaries. Verso rescans its dictionaries when you tap **Done**.
 - **Files:** browse `/mnt/us`, with shortcuts to *Books*, *Fonts*,

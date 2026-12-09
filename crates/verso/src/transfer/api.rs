@@ -48,7 +48,7 @@ pub struct Context {
     pub dictionaries: Option<Dictionaries>,
     /// Files tab handlers; None only in minimal unit tests.
     pub files: Option<Files>,
-    /// Screenshots view handlers; None only in minimal unit tests.
+    /// Screenshots tab handlers; None only in minimal unit tests.
     pub screenshots: Option<Screenshots>,
     /// Settings tab's Translation handlers; None only in minimal unit tests.
     pub translate: Option<Translate>,

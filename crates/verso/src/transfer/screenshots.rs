@@ -1,5 +1,5 @@
 //! The screenshots API: what the Top Drawer's Screenshot tile saved in
-//! `Store::screenshot_dir()`, for the page's Screenshots view. Listing,
+//! `Store::screenshot_dir()`, for the page's Screenshots tab. Listing,
 //! viewing, downloading and deleting one, and one zip of them all. Every one
 //! of them resolves a name against `Store::screenshot_dir()` here, not
 //! through the Files tab's root: the two folders are the same on a device but
