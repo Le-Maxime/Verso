@@ -82,7 +82,7 @@ body() {
     [ ! -s "${notes%.txt}.github.md" ] || { echo; cat "${notes%.txt}.github.md"; }
     for zip in "$dir"/verso-*-kobo.zip "$dir"/kobo/verso-*-kobo.zip; do
         [ -f "$zip" ] || continue
-        printf '\nKobo (experimental, not yet tested on a real Kobo): %s\n' "${zip##*/}"
+        printf '\nKobo (experimental): %s\n' "${zip##*/}"
         break
     done
     printf '\nInstall guide: https://verso-reader.app/install\n'
