@@ -7,6 +7,7 @@
 //! its hash and a monthly rebuild offers no update for it.
 mod article;
 pub mod catalog;
+pub mod cedict;
 pub mod gcide;
 pub mod kaikki;
 pub mod moby;

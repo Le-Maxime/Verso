@@ -217,6 +217,7 @@ fn part(entry: &Entry, synsets: &HashMap<String, Synset>, lemmas: &HashMap<&str,
     Some(Part {
         pos: pos_rank(&entry.pos).1.to_owned(),
         ipa: (!ipa.is_empty()).then(|| ipa.join(", ")),
+        note: None,
         senses,
         etymology: String::new(),
     })

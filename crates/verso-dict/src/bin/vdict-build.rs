@@ -18,7 +18,7 @@ use std::{
 };
 use verso_dict::build::{
     catalog::Catalog,
-    gcide,
+    cedict, gcide,
     kaikki::{self, Filter},
     moby, pack, wordnet,
     writer::CHUNK,
@@ -95,6 +95,7 @@ fn run() -> Result<()> {
         }
         "wordnet" => vec![wordnet::read(open()?)?],
         "moby" => vec![moby::read(open()?)?],
+        "cedict" => vec![cedict::read(open()?)?],
         "gcide" => vec![gcide::read(Path::new(&input))?],
         other => bail!("no converter for {other:?} sources"),
     };
