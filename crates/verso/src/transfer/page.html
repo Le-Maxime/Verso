@@ -222,6 +222,41 @@ details.group[open] summary::before { content: "▾"; }
 .shot-bar { display: flex; align-items: center; justify-content: space-between; gap: .25rem; padding: .3rem .5rem; }
 .shot-name { color: var(--ink2); font-size: .8rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shot-acts { display: flex; flex: none; }
+.shot-open {
+  display: block; width: 100%; padding: 0; border: 0; border-radius: 0; background: var(--wash);
+  cursor: zoom-in; text-align: inherit;
+}
+.shot-open:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.shot-viewer {
+  position: fixed; inset: 0; z-index: 20; background: rgba(29, 29, 27, .97);
+  display: flex; flex-direction: column;
+}
+.shot-viewer-img {
+  flex: 1; min-height: 0; width: 100%; object-fit: contain; touch-action: pan-y;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+.shot-viewer-bar {
+  display: flex; align-items: center; gap: .5rem;
+  padding: .6rem .9rem calc(.6rem + env(safe-area-inset-bottom));
+  color: #fff;
+}
+.shot-viewer-name {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: rgba(255, 255, 255, .75); font-size: .85rem;
+}
+.shot-viewer-count { flex: none; font-size: .9rem; font-variant-numeric: tabular-nums; }
+.shot-viewer-btn {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 2.75rem; height: 2.75rem; padding: 0; border-radius: .5rem;
+  border: 1px solid rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .08); color: #fff;
+}
+.shot-viewer-btn:hover:not(:disabled) { border-color: rgba(255, 255, 255, .6); background: rgba(255, 255, 255, .18); }
+.shot-viewer-btn:disabled { opacity: .35; cursor: default; }
+.shot-viewer-btn:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.shot-viewer-btn svg {
+  width: 1.25rem; height: 1.25rem; stroke: currentColor; fill: none;
+  stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
 footer { padding: 1.5rem 1.25rem; text-align: center; color: var(--ink2); font-size: .85rem; }
 footer a { color: inherit; }
 </style>
@@ -488,6 +523,18 @@ footer a { color: inherit; }
   </form>
 </div>
 
+<div id="shot-viewer" class="shot-viewer" role="dialog" aria-modal="true"
+     aria-label="Screenshot preview — use left and right arrows to browse, Escape to close" hidden>
+  <img id="shot-viewer-img" class="shot-viewer-img" alt="" draggable="false">
+  <div class="shot-viewer-bar">
+    <span id="shot-viewer-name" class="shot-viewer-name"></span>
+    <span id="shot-viewer-count" class="shot-viewer-count" aria-live="polite"></span>
+    <button type="button" id="shot-viewer-prev" class="shot-viewer-btn" aria-label="Previous screenshot"></button>
+    <button type="button" id="shot-viewer-next" class="shot-viewer-btn" aria-label="Next screenshot"></button>
+    <button type="button" id="shot-viewer-close" class="shot-viewer-btn" aria-label="Close preview"></button>
+  </div>
+</div>
+
 <template id="icon-folder">
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>
 </template>
@@ -513,6 +560,15 @@ footer a { color: inherit; }
     <path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/>
   </svg>
 </template>
+<template id="icon-chevron-left">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+</template>
+<template id="icon-chevron-right">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+</template>
+<template id="icon-close">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+</template>
 
 <script>
 "use strict";
@@ -522,6 +578,7 @@ function show(view) {
   if (view !== "app") {
     closeConfirm();
     closeDialog(false);
+    closeShotViewer();
   }
   for (const v of views) $(v).hidden = v !== view;
 }
@@ -612,6 +669,9 @@ for (const tab of document.querySelectorAll("[role=tab]")) {
 }
 function select(name) {
   activeTab = name;
+  // The viewer covers the tab bar, so switching tabs closes it. It is hidden
+  // when select("books") first runs above, before the viewer's state exists.
+  if (!$("shot-viewer").hidden) closeShotViewer();
   for (const tab of document.querySelectorAll("[role=tab]")) {
     const on = tab.id === "tab-" + name;
     tab.setAttribute("aria-selected", on);
@@ -960,6 +1020,7 @@ function renderScreenshots() {
     p.className = "empty";
     p.textContent = "No screenshots yet. On the {{DEVICE}}, tap the Screenshot tile in the top drawer to capture after 3 seconds.";
     list.appendChild(p);
+    closeShotViewer();
     return;
   }
 
@@ -971,8 +1032,16 @@ function renderScreenshots() {
 
     const img = document.createElement("img");
     img.loading = "lazy";
-    img.alt = s.name;
+    img.alt = "";
     img.src = shotUrl(s.name);
+
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "shot-open";
+    open.setAttribute("aria-label", "View " + s.name);
+    open.title = "View " + s.name;
+    open.appendChild(img);
+    open.addEventListener("click", () => openShotViewer(s, open));
 
     const bar = document.createElement("div");
     bar.className = "shot-bar";
@@ -1000,11 +1069,120 @@ function renderScreenshots() {
     acts.append(dl, del);
 
     bar.append(name, acts);
-    li.append(img, bar);
+    li.append(open, bar);
     ul.appendChild(li);
   }
   list.appendChild(ul);
+  // A reload replaces the grid; an open viewer stays on its
+  // screenshot (renderShotViewer closes it if that one is gone).
+  if (shotViewName !== null) renderShotViewer();
 }
+
+// Full-size screenshot viewer, opened from a grid thumbnail. It follows
+// shotData in grid order (newest first) and stops at both ends; it tracks
+// its screenshot by name, so a list reload keeps it in place.
+let shotViewName = null;
+let shotViewReturnFocus = null;
+let shotViewSwipe = null;
+
+function shotViewIndex() {
+  return shotData.findIndex((s) => s.name === shotViewName);
+}
+
+function openShotViewer(shot, opener) {
+  if (!$("shot-viewer").hidden) return;
+  shotViewName = shot.name;
+  shotViewReturnFocus = opener && document.contains(opener) ? opener : null;
+  $("shot-viewer").hidden = false;
+  document.body.style.overflow = "hidden";
+  renderShotViewer();
+  $("shot-viewer-close").focus();
+}
+
+function renderShotViewer() {
+  const i = shotViewIndex();
+  const shot = shotData[i];
+  if (!shot) {
+    closeShotViewer();
+    return;
+  }
+  const img = $("shot-viewer-img");
+  img.src = shotUrl(shot.name);
+  img.alt = shot.name;
+  $("shot-viewer-name").textContent = shot.name;
+  $("shot-viewer-name").title = shot.name + " · " + size(shot.size);
+  $("shot-viewer-count").textContent = (i + 1) + " / " + shotData.length;
+  $("shot-viewer-prev").disabled = i === 0;
+  $("shot-viewer-next").disabled = i === shotData.length - 1;
+  // Warm the neighbours, so stepping feels instant on this network.
+  for (const step of [-1, 1]) {
+    const neighbour = shotData[i + step];
+    if (neighbour) new Image().src = shotUrl(neighbour.name);
+  }
+}
+
+function stepShotViewer(delta) {
+  const i = shotViewIndex();
+  if (i < 0) return;
+  const next = Math.min(shotData.length - 1, Math.max(0, i + delta));
+  if (next === i) return;
+  shotViewName = shotData[next].name;
+  renderShotViewer();
+}
+
+function closeShotViewer() {
+  const viewer = $("shot-viewer");
+  shotViewName = null;
+  shotViewSwipe = null;
+  if (viewer.hidden) return;
+  viewer.hidden = true;
+  document.body.style.overflow = "";
+  $("shot-viewer-img").removeAttribute("src");
+  const back = shotViewReturnFocus;
+  shotViewReturnFocus = null;
+  if (back && document.contains(back)) back.focus();
+}
+
+$("shot-viewer-prev").appendChild(svgIcon("icon-chevron-left"));
+$("shot-viewer-next").appendChild(svgIcon("icon-chevron-right"));
+$("shot-viewer-close").appendChild(svgIcon("icon-close"));
+$("shot-viewer-prev").addEventListener("click", () => stepShotViewer(-1));
+$("shot-viewer-next").addEventListener("click", () => stepShotViewer(1));
+$("shot-viewer-close").addEventListener("click", closeShotViewer);
+
+document.addEventListener("keydown", (ev) => {
+  if ($("shot-viewer").hidden) return;
+  if (ev.target && ev.target.matches && ev.target.matches("input, textarea, select")) return;
+  if (ev.key === "Escape") {
+    ev.preventDefault();
+    closeShotViewer();
+  } else if (ev.key === "ArrowRight") {
+    ev.preventDefault();
+    stepShotViewer(1);
+  } else if (ev.key === "ArrowLeft") {
+    ev.preventDefault();
+    stepShotViewer(-1);
+  }
+});
+
+// A horizontal swipe on the image steps through; the image's touch-action
+// leaves vertical movement to the browser.
+const shotViewImg = $("shot-viewer-img");
+shotViewImg.addEventListener("pointerdown", (ev) => {
+  if (!ev.isPrimary || ev.pointerType === "mouse") return;
+  shotViewSwipe = { id: ev.pointerId, x: ev.clientX, y: ev.clientY };
+});
+shotViewImg.addEventListener("pointerup", (ev) => {
+  const swipe = shotViewSwipe;
+  shotViewSwipe = null;
+  if (!swipe || ev.pointerId !== swipe.id) return;
+  const dx = ev.clientX - swipe.x;
+  const dy = ev.clientY - swipe.y;
+  if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy)) stepShotViewer(dx < 0 ? 1 : -1);
+});
+shotViewImg.addEventListener("pointercancel", () => {
+  shotViewSwipe = null;
+});
 
 // New folder inline form
 $("mkdir-toggle").addEventListener("click", () => {
