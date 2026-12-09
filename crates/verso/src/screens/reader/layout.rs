@@ -45,7 +45,7 @@ pub(crate) fn sample_toc() -> Vec<TocEntry> {
         ("The Long Way Home", 268),
     ]
     .into_iter()
-    .map(|(title, page)| TocEntry { title: title.into(), level: 1, page, position: Position::default() })
+    .map(|(title, page)| TocEntry { title: title.into(), level: 1, page, position: Position::default(), y: None })
     .collect()
 }
 fn sample_page_map() -> &'static PageMap {
@@ -974,7 +974,9 @@ mod tests {
     #[test]
     fn the_picker_isolates_an_rtl_chapter_title_from_the_pages_left_after_it() {
         let toc =
-            vec![TocEntry { title: "الفصل الأول".into(), level: 1, page: 2, position: Position::default() }];
+            vec![TocEntry {
+                title: "الفصل الأول".into(), level: 1, page: 2, position: Position::default(), y: None
+            }];
         let data = data(&toc);
         let (t, mut view) = views().into_iter().next().unwrap();
         let (_, _, centre) = view.slot_rects(t.dpi).into_iter().find(|s| (s.0, s.1) == (1, 1)).unwrap();
@@ -985,8 +987,13 @@ mod tests {
 
     #[test]
     fn picking_a_slot_sets_its_item_or_nothing() {
-        let toc =
-            vec![TocEntry { title: "The Desert Planet".into(), level: 1, page: 2, position: Position::default() }];
+        let toc = vec![TocEntry {
+            title: "The Desert Planet".into(),
+            level: 1,
+            page: 2,
+            position: Position::default(),
+            y: None,
+        }];
         let data = data(&toc);
         for (t, mut view) in views() {
             // The bottom bar's centre slot.

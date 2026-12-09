@@ -222,6 +222,8 @@ fn an_untagged_books_shaping_follows_its_library_title() {
         part: 0,
         lost: false,
         pdf: None,
+        flows: vec![],
+        starts: vec![],
     };
     test_cx(&theme, |cx| r.receive(opened, cx));
     assert_eq!(r.metadata.title, "Rihla");

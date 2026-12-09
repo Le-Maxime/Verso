@@ -35,6 +35,7 @@ use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::page_layout::PageLayout;
 use crate::platform::{KeyAction, RefreshMode, TurnDirection};
+use crate::reader::hidden::Hidden;
 use crate::reader::speed::{ReadingSpeed, Sampler, Turn};
 use crate::reader::{self, PageCache, Refresh, TextMap, Zone};
 use crate::screens::books::ConfirmDelete;
@@ -49,7 +50,7 @@ use crate::screens::update::UpdateScreen;
 use crate::screens::{Action, EventCx, Screen, TopDrawerBook, TopDrawerBookAction};
 use crate::stats::tracker::{Moment, ReadingTracker};
 use crate::store::{
-    Settings, Store,
+    HiddenSection, Settings, Store,
     position::{Status, Writer},
 };
 use crate::ui::gesture::{Direction, Gesture};
@@ -91,6 +92,15 @@ pub struct Reader {
     pdf: Option<PdfView>,
     /// The PDF view in `books/<id>.json`, or queued for it.
     saved_pdf: Option<PdfView>,
+    /// This book's own leave-notes-out-of-progress switch; `None` follows
+    /// `settings.hide_notes`.
+    hide_notes: Option<bool>,
+    /// The Contents entries left out of progress
+    /// (`BookState::hidden_sections`).
+    hidden_sections: Vec<HiddenSection>,
+    /// Entries that no longer resolve were dropped from `hidden_sections`:
+    /// the next position save writes the list.
+    sections_pruned: bool,
     cache: PageCache,
     shown: Option<Arc<Page>>,
     refresh: Refresh,
@@ -219,6 +229,15 @@ struct BarState {
     /// The generation the book was opened with; its text map carries it.
     opened: u64,
     text: Option<Arc<TextMap>>,
+    /// Active hidden character ranges for main progress, ticks and time left,
+    /// and hidden pages for main page numbers.
+    hidden: reader::hidden::Hidden,
+    /// Each page's flow in the current layout (`Reply::Opened`); empty when
+    /// every page is main text.
+    flows: Vec<u16>,
+    /// Where each page starts in the current layout (`Reply::Opened`), for
+    /// where left-out Contents entries begin and end mid-page.
+    starts: Vec<u16>,
     /// The progress line's chapter ticks, worked out at a draw from the
     /// contents, page count and `text`; None again when one of those changes.
     ticks: Option<Vec<f32>>,
@@ -241,6 +260,26 @@ struct BarState {
     /// page numbers and contents are the layout's before, until the full
     /// layout lands, so the bars hide the items built on them.
     pages_stale: bool,
+}
+impl BarState {
+    /// Main progress for `page` in basis points (`0..=10_000`), or its raw
+    /// progress while no hidden ranges apply.
+    pub(super) fn progress(&self, page: &Page) -> u32 {
+        self.main_progress(page.progress, page.offset)
+    }
+    /// Main progress at a raw `progress` (basis points), or at the raw
+    /// character `offset` when known.
+    pub(super) fn main_progress(&self, progress: u32, offset: Option<u64>) -> u32 {
+        if self.hidden.is_empty() {
+            return progress;
+        }
+        let Some(text) = self.text.as_deref().filter(|t| t.length > 0) else {
+            return progress;
+        };
+        let raw_offset =
+            offset.unwrap_or_else(|| (u128::from(text.length) * u128::from(progress.min(10_000)) / 10_000) as u64);
+        self.hidden.main_progress(raw_offset, text.length)
+    }
 }
 /// Where the book's layout stands. The open starts one; new text or page
 /// settings start another, and its first page ends it. While one is under
@@ -407,6 +446,9 @@ impl Reader {
             target_part: 0,
             pdf: None,
             saved_pdf: None,
+            hide_notes: None,
+            hidden_sections: Vec::new(),
+            sections_pruned: false,
             cache,
             shown: None,
             refresh,
@@ -474,6 +516,110 @@ impl Reader {
     pub fn reading_speed(&mut self, book: Option<ReadingSpeed>, global: Option<ReadingSpeed>) {
         self.bars.speed = ReadingSpeed::start(book, global);
         self.bars.global_speed = global.filter(ReadingSpeed::valid).unwrap_or_default();
+    }
+    /// The book's saved leave-notes-out-of-progress choice (`None` follows
+    /// `Settings::hide_notes`).
+    pub fn hide_notes(&mut self, hide: Option<bool>) {
+        self.hide_notes = hide;
+        self.rebuild_hidden();
+    }
+    /// Toggles the book's own leave-notes-out-of-progress switch, persisting it,
+    /// recounting main progress at once, and queueing a position save.
+    pub(super) fn set_hide_notes(&mut self, hide: bool) {
+        self.hide_notes = Some(hide);
+        self.persistence.save_hide_notes(hide);
+        self.rebuild_hidden();
+        self.save_pending = true;
+    }
+    /// The book's saved left-out Contents entries.
+    pub fn hidden_sections(&mut self, sections: Vec<HiddenSection>) {
+        self.hidden_sections = sections;
+        self.rebuild_hidden();
+    }
+    /// Leaves the Contents entry `section` out of progress (`hide`) or
+    /// counts it in again: saves the book's list, recounts at once with no
+    /// relayout, and queues a position save. False when nothing changed: it
+    /// already was, no Contents entry has that position and level, or (once
+    /// the text map is known) the entry has no place in the text.
+    pub(super) fn set_section_hidden(&mut self, section: &HiddenSection, hide: bool) -> bool {
+        let listed = self.hidden_sections.contains(section);
+        let resolves = || {
+            !section.position.is_empty()
+                && self.toc.iter().any(|e| e.position.0 == section.position && e.level == section.level)
+                && self.bars.text.as_ref().is_none_or(|t| t.starts.contains_key(&section.position))
+        };
+        if listed == hide || (hide && !resolves()) {
+            return false;
+        }
+        if hide {
+            self.hidden_sections.push(section.clone());
+        } else {
+            self.hidden_sections.retain(|s| s != section);
+        }
+        self.persistence.save_hidden_sections(self.hidden_sections.clone());
+        self.sections_pruned = false;
+        self.rebuild_hidden();
+        self.save_pending = true;
+        true
+    }
+    /// Whether marked non-linear notes are currently left out of progress:
+    /// the book's own value, else the Settings default.
+    pub(super) fn effective_hide_notes(&self) -> bool {
+        self.hide_notes.unwrap_or(self.settings.hide_notes)
+    }
+    /// Recomputes `bars.hidden` from the active switch, text map, page flows
+    /// and left-out Contents entries, dropping entries that no longer
+    /// resolve. When it changes: clears cached chapter ticks, renumbers an
+    /// open Contents and asks for the pages turns now land on.
+    pub(super) fn rebuild_hidden(&mut self) {
+        use reader::hidden::{manual_sections, marked_pages};
+        let text = self.bars.text.as_deref();
+        // A PDF has no text offsets to leave an entry out by.
+        let manual = if self.pdf.is_none() {
+            manual_sections(&self.hidden_sections, &self.toc, text, &self.bars.starts, self.pages)
+        } else {
+            Default::default()
+        };
+        let any_manual = !manual.kept.is_empty();
+        // Only once the text map came, after this open's Contents.
+        if self.pdf.is_none() && text.is_some() && !self.toc.is_empty() && manual.kept != self.hidden_sections {
+            self.hidden_sections = manual.kept;
+            self.sections_pruned = true;
+        }
+        let marked = self.effective_hide_notes();
+        let hidden = if marked || any_manual {
+            let marked_ranges = text.filter(|_| marked).map(|t| t.marked_hidden.iter().copied());
+            let marked_runs = if marked { marked_pages(&self.bars.flows) } else { Vec::new() };
+            Hidden::new(marked_ranges.into_iter().flatten().chain(manual.ranges))
+                .with_pages(self.pages, marked_runs.into_iter().chain(manual.pages))
+        } else {
+            Hidden::default()
+        };
+        if self.bars.hidden != hidden {
+            self.bars.hidden = hidden;
+            self.bars.ticks = None;
+            // Skipping turns land elsewhere now.
+            self.prefetch_settled();
+            if let Overlay::Contents(contents) = &mut self.overlay {
+                let numbering = PageNumbering {
+                    map: &self.page_map,
+                    mode: self.settings.page_numbers(),
+                    hidden: &self.bars.hidden,
+                };
+                contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
+            }
+        }
+    }
+    /// Asks again for the pages the next turns land on, once the target is on
+    /// screen with no turn, jump or layout under way (else they ask anyway).
+    pub(super) fn prefetch_settled(&mut self) {
+        if !self.pending_turn
+            && self.jump == 0
+            && !self.layout.running()
+            && self.shown.as_ref().is_some_and(|p| p.generation == self.cache.generation && self.is_target(p))
+        {
+            self.prefetch();
+        }
     }
     /// Starts the book's I/O thread: annotations and, when the setting is
     /// on, the KOReader check against `saved`, the state this open loaded.

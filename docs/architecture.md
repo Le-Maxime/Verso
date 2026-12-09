@@ -263,7 +263,10 @@ support are checked once per run).
   reading-speed.json           Global seed reading speed (chars/sec)
   books/<id>.json              Authoritative BookState (XPointer or `pdf:<page>[.<part>]`, page, progress,
                                finished, status_at, rereading, did_not_finish, language, reading_speed,
-                               pdf_view, koreader_seen, sync_seen, wikipedia_language, stats: cached reading totals)
+                               pdf_view, koreader_seen, sync_seen, wikipedia_language, stats: cached reading totals,
+                               hide_notes (None follows Settings), hidden_sections (left-out Contents entries,
+                               `{position, level}`); progress counts the main text only, raw_progress (written
+                               when they differ, else progress is raw) the whole book, for reopening)
   sync-state.json              Progress sync (rebuildable): this device's id, cached book keys by
                                library stamp (kosync's partial MD5), pending positions; scoped to
                                `login` (cleared on change): pushed timestamps, `refused` (records that
@@ -362,7 +365,7 @@ quietly; a newer one shows up to five versions’ notes until OK.
    `Reader::after_present()` after `platform.present` returns; speculative or
    prefetched pages never enter the FIFO.
 2. **Single FIFO:** `Presented`, `Status` (finished/unfinished/rereading/resumed),
-   `Language`, `Seen` (KOReader) and `Seed` all serialize through `verso-position`
+   `Language`, `Seen` (KOReader), `Seed`, `HideNotes` and `HiddenSections` all serialize through `verso-position`
    so background metadata never clobbers a newer reading position. `Stats`
    uses the same FIFO but is best effort: sent with `Flush`, or on a turn or
    pause 10 minutes after the last, and a failure never blocks close. Consecutive

@@ -1,6 +1,7 @@
 //! An on/off switch: a 9 × 5 mm pill. Tap flips it.
 
 use crate::geom::Rect;
+use crate::gfx::HAlign;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK3, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
@@ -66,6 +67,39 @@ pub fn draw_pill(cx: &mut DrawCx, rect: Rect, on: bool, enabled: bool) {
     } else {
         cx.canvas.stroke_rounded_rect(rect, h / 2.0, cx.theme.border as f32, ink);
         cx.canvas.fill_circle(rect.x as f32 + h / 2.0, cy, knob / 2.0 - 2.0, ink);
+    }
+}
+
+/// A labelled toggle cell where tapping anywhere in `cell` flips the toggle.
+pub struct ToggleCell {
+    pub label: &'static str,
+    pub cell: Rect,
+    pub toggle: Toggle,
+    pub press: Press,
+}
+
+impl ToggleCell {
+    pub fn new(label: &'static str, on: bool, cell: Rect, t: &Theme) -> Self {
+        let mut toggle = Toggle::new(on);
+        toggle.place(cell.right(), cell.center().y, t);
+        Self { label, cell, toggle, press: Press::default() }
+    }
+
+    pub fn on_gesture(&mut self, g: &Gesture) -> Option<bool> {
+        if matches!(self.press.on_gesture(g, self.cell), Some(PressEvent::Tap | PressEvent::LongPressEnd)) {
+            self.toggle.on = !self.toggle.on;
+            return Some(self.toggle.on);
+        }
+        None
+    }
+
+    pub fn draw(&self, cx: &mut DrawCx) {
+        let t = cx.theme;
+        let label_w = (self.toggle.rect().x - self.cell.x - t.mm(1.2)).max(0);
+        let label_rect = Rect::new(self.cell.x, self.cell.y, label_w, self.cell.h);
+        let style = if cx.text.width(self.label, t.body) <= label_w as f32 { t.body } else { t.small };
+        cx.line(self.label, style, label_rect, HAlign::Left);
+        self.toggle.draw(cx);
     }
 }
 

@@ -460,6 +460,8 @@ mod tests {
             position: Position("latest exact anchor".into()),
             page: 7,
             progress: 3456,
+            raw_progress: None,
+            hidden_sections: None,
             speed: None,
             at: 99,
         })?;

@@ -63,3 +63,7 @@ li.task-item {
 img {
   max-width: 100%;
 }
+
+aside[role=doc-footnote] {
+  -cr-hint: non-linear-combining;
+}

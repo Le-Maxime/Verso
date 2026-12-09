@@ -92,6 +92,54 @@ pub struct BookState {
     /// How a PDF is shown, with its computed crop; None for books.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pdf: Option<crate::document::pdf::PdfView>,
+    /// Leave marked non-linear notes out of progress for this book; `None`
+    /// follows `Settings::hide_notes`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hide_notes: Option<bool>,
+    /// Raw text progress (basis points) when `progress` holds main progress
+    /// that differs from it; feeds `known_progress` on reopen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw_progress: Option<u32>,
+    /// The Contents entries left out of progress, at most one per entry.
+    /// Ones that no longer resolve are ignored, and dropped at the next
+    /// position save; a malformed list or item reads as nothing.
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_sections")]
+    pub hidden_sections: Vec<HiddenSection>,
+}
+/// A Contents entry left out of progress: its position and level, since a
+/// part and its first chapter can share a position.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct HiddenSection {
+    pub position: String,
+    pub level: usize,
+}
+/// `BookState::hidden_sections` as read: items that aren't a
+/// `HiddenSection` (an older bare position, say) are dropped, and anything
+/// but a list reads as none, so a bad value never fails the whole file.
+fn lenient_sections<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<HiddenSection>, D::Error> {
+    use serde::de::IgnoredAny;
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Item {
+        Section(HiddenSection),
+        Other(IgnoredAny),
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum List {
+        Items(Vec<Item>),
+        Other(IgnoredAny),
+    }
+    Ok(match List::deserialize(d)? {
+        List::Items(items) => items
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Section(section) => Some(section),
+                Item::Other(_) => None,
+            })
+            .collect(),
+        List::Other(_) => Vec::new(),
+    })
 }
 /// Snapshot of the ids that have a `books/<id>.json` state file.
 /// When the directory listing fails (`None`), every id is treated as possibly
@@ -1023,6 +1071,10 @@ impl BookState {
         self.position = p.position.clone();
         self.page = p.page;
         self.progress = p.progress;
+        self.raw_progress = p.raw_progress.filter(|&raw| raw != p.progress);
+        if let Some(sections) = &p.hidden_sections {
+            self.hidden_sections = sections.clone();
+        }
         self.last_opened = p.at;
         if p.speed.is_some() {
             self.reading_speed = p.speed;
@@ -1032,6 +1084,11 @@ impl BookState {
         if fresh_open {
             self.hidden_from_continue = false;
         }
+    }
+    /// Raw text progress for `known_progress`, falling back to `progress` when
+    /// nothing was hidden (including files written before `raw_progress`).
+    pub fn raw_progress(&self) -> u32 {
+        self.raw_progress.unwrap_or(self.progress)
     }
     /// Marks the book finished or unfinished at `now`, ending any re-read and
     /// clearing *did not finish*. False when nothing changed.
@@ -1142,6 +1199,64 @@ mod tests {
         let state = BookState { koreader_seen: Some(seen.clone()), ..Default::default() };
         let restored: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;
         assert_eq!(restored.koreader_seen, Some(seen));
+        Ok(())
+    }
+    #[test]
+    fn old_book_state_reads_as_raw_progress_and_writes_nothing_new() -> Result<()> {
+        let old: BookState = serde_json::from_str(r#"{"position":"/body/p[1]","page":3,"progress":4200}"#)?;
+        assert_eq!((old.hide_notes, old.raw_progress, old.raw_progress()), (None, None, 4200));
+        assert!(old.hidden_sections.is_empty());
+        let json = serde_json::to_string(&old)?;
+        assert!(
+            !json.contains("hide_notes") && !json.contains("raw_progress") && !json.contains("hidden_sections"),
+            "{json}"
+        );
+
+        // Equal raw_progress is omitted; differing raw_progress is saved and read back.
+        let mut state = old;
+        state.presented(
+            &position::Presented {
+                position: Position("/body/p[2]".into()),
+                page: 4,
+                progress: 4200,
+                raw_progress: Some(4200),
+                hidden_sections: None,
+                speed: None,
+                at: 10,
+            },
+            false,
+        );
+        assert_eq!(state.raw_progress, None);
+        assert!(!serde_json::to_string(&state)?.contains("raw_progress"));
+
+        state.presented(
+            &position::Presented {
+                position: Position("/body/p[2]".into()),
+                page: 4,
+                progress: 5000,
+                raw_progress: Some(4000),
+                hidden_sections: None,
+                speed: None,
+                at: 11,
+            },
+            false,
+        );
+        state.hide_notes = Some(true);
+        state.hidden_sections = vec![HiddenSection { position: "/body/DocFragment[9]".into(), level: 2 }];
+        let round_trip: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;
+        assert_eq!((round_trip.progress, round_trip.raw_progress, round_trip.raw_progress()), (5000, Some(4000), 4000));
+        assert_eq!((round_trip.hide_notes, round_trip.hidden_sections), (Some(true), state.hidden_sections));
+
+        // A bad list or item reads as nothing rather than failing the file.
+        let mixed: BookState = serde_json::from_str(
+            r#"{"page":3,"hidden_sections":["/body/p[1]",{"position":"/body/p[2]","level":1},{"level":"x"}]}"#,
+        )?;
+        assert_eq!(
+            (mixed.page, mixed.hidden_sections),
+            (3, vec![HiddenSection { position: "/body/p[2]".into(), level: 1 }])
+        );
+        let bad: BookState = serde_json::from_str(r#"{"page":3,"hidden_sections":"/body/p[1]"}"#)?;
+        assert_eq!((bad.page, bad.hidden_sections), (3, vec![]));
         Ok(())
     }
     #[test]

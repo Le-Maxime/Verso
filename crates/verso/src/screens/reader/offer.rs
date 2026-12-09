@@ -292,13 +292,15 @@ pub(super) struct Card {
     touch: bool,
 }
 impl Card {
-    /// `percent` is Verso's for the source's page; `now` the local time.
+    /// `label` and `percent` are Verso's page number and percentage for
+    /// the source's page; `now` the local time.
     /// `by_progress`: the page came from the percentage. The card is
     /// centred in `area`, at its bottom.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         source: Source,
         page: usize,
+        label: &str,
         by_progress: bool,
         percent: u32,
         here: (u64, usize),
@@ -306,7 +308,7 @@ impl Card {
         t: &Theme,
         area: Rect,
     ) -> Self {
-        let title = format!("{}: p. {} · {percent}%", crate::gfx::isolate_bidi(source.device()), page + 1);
+        let title = format!("{}: p. {label} · {percent}%", crate::gfx::isolate_bidi(source.device()));
         let side = if page > here.1 { "ahead of this page" } else { "behind this page" };
         let age = now.zip(LocalDateTime::at(source.at())).map(|(now, at)| at.ago(now));
         let detail = match age {
@@ -446,7 +448,11 @@ impl Reader {
             offer::Located::Record(source) => self.offer_record(source),
             offer::Located::Offer { source, page, page_progress, by_progress, here } => {
                 let t = cx.theme;
-                let percent = reader::bars::book_percent(page, self.pages, page_progress);
+                // Main progress and page numbers, as the bars would show there.
+                let hidden = &self.bars.hidden;
+                let main = self.bars.main_progress(page_progress, None);
+                let percent = reader::bars::book_percent(page, hidden.last_main_page(self.pages), main);
+                let label = hidden.point_label(page);
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .ok()
@@ -456,7 +462,7 @@ impl Reader {
                 let bottom = geometry.bottom_bar.map_or(self.screen.bottom() - t.mm(3.0), |b| b.y - t.mm(1.5));
                 let area = Rect { h: bottom - self.screen.y, ..self.screen };
                 log::info!("{} position offered: p. {} of {}", source.kind(), page + 1, self.pages);
-                let card = offer::Card::new(source, page, by_progress, percent, here, now, t, area);
+                let card = offer::Card::new(source, page, &label, by_progress, percent, here, now, t, area);
                 self.offer.show(card);
                 cx.redraw();
             }
@@ -516,7 +522,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
         modified: 100,
         status_day: None,
     };
-    let card = Card::new(Source::Koreader(progress), 213, false, 62, (1, 4), None, t, screen);
+    let card = Card::new(Source::Koreader(progress), 213, "214", false, 62, (1, 4), None, t, screen);
     let (stay, go) = card.buttons();
     vec![crate::ui::fit::Parts::new("Card", card.rect(), [stay, go])]
 }
@@ -640,13 +646,13 @@ mod tests {
         let at = |day| LocalDateTime::at(100).map(|d| LocalDateTime { day, ..d });
         let now = at(LocalDateTime::at(100).unwrap().day + 3);
         let area = Rect { h: 1600, ..screen };
-        let card = Card::new(koreader("/k"), 213, false, 62, (1, 4), now, &t, area);
+        let card = Card::new(koreader("/k"), 213, "214", false, 62, (1, 4), now, &t, area);
         assert_eq!(card.title, "KOReader: p. 214 · 62%");
         assert_eq!(card.detail, "3 days ago · ahead of this page");
         assert_eq!(card.rect().bottom(), 1600);
         let (stay, go) = card.buttons();
         assert!(card.rect().contains(stay.center()) && card.rect().contains(go.center()) && stay.right() < go.x);
-        let card = Card::new(koreader("/k"), 2, false, 1, (1, 4), None, &t, area);
+        let card = Card::new(koreader("/k"), 2, "3", false, 1, (1, 4), None, &t, area);
         assert_eq!(card.detail, "Behind this page");
         // A server's record names its device, or says it has none.
         let mut remote = Remote {
@@ -656,10 +662,10 @@ mod tests {
             device_id: "P".into(),
             timestamp: 100,
         };
-        let card = Card::new(Source::Server(remote.clone(), 0), 213, true, 62, (1, 4), None, &t, area);
+        let card = Card::new(Source::Server(remote.clone(), 0), 213, "214", true, 62, (1, 4), None, &t, area);
         assert_eq!((card.title.as_str(), card.jump.as_ref()), ("Phone: p. 214 · 62%", None));
         remote.device.clear();
-        let card = Card::new(Source::Server(remote, 0), 213, true, 62, (1, 4), None, &t, area);
+        let card = Card::new(Source::Server(remote, 0), 213, "214", true, 62, (1, 4), None, &t, area);
         assert_eq!(card.title, "Another device: p. 214 · 62%");
     }
 }

@@ -159,7 +159,13 @@ mod tests {
         canvas.fill(PAPER);
         let toc: Vec<_> = [(title, 2), ("Two", 10)]
             .into_iter()
-            .map(|(title, page)| TocEntry { title: title.into(), level: 1, page, position: Position::default() })
+            .map(|(title, page)| TocEntry {
+                title: title.into(),
+                level: 1,
+                page,
+                position: Position::default(),
+                y: None,
+            })
             .collect();
         let data = BarData {
             toc: &toc,

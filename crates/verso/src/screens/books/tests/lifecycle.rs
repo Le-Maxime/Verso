@@ -58,7 +58,12 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     // same Library page, with a new generation.
     store.save_book(
         &id,
-        &BookState { position: crate::document::Position("chapter-3".into()), progress: 2500, ..Default::default() },
+        &BookState {
+            position: crate::document::Position("chapter-3".into()),
+            progress: 2500,
+            raw_progress: Some(2000),
+            ..Default::default()
+        },
     )?;
     let mut books = browsing_books(&t, portrait, worker.clone(), store.clone());
     with_cx(&t, portrait, |cx| {
@@ -87,10 +92,12 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     let mut books = rebuilt(&state, Rc::new(recording));
     assert_eq!(books.open_book_id(), Some(id.as_str()));
     let open = commands.try_iter().find_map(|c| match c {
-        Command::Open { generation, layout, position, .. } => Some((generation, layout.width, position)),
+        Command::Open { generation, layout, position, progress, .. } => {
+            Some((generation, layout.width, position, progress))
+        }
         _ => None,
     });
-    assert_eq!(open, Some((2, 1696, crate::document::Position("chapter-3".into()))));
+    assert_eq!(open, Some((2, 1696, crate::document::Position("chapter-3".into()), 2000)));
     with_cx(&t, landscape, |cx| books.returned(cx));
     assert!(books.is_in_library());
     assert_eq!(books.navigation.folder.as_ref(), Some(&nested));

@@ -263,6 +263,11 @@ pub enum Reply {
         /// `toc` is empty because its pages take long (a huge book):
         /// `Reply::Contents` brings them after the first page.
         contents_pending: bool,
+        /// Each page's flow in this layout (`PageList::flows`); empty
+        /// when every page is main text.
+        flows: Vec<u16>,
+        /// Where each page starts (`PageList::starts`); empty for a PDF.
+        starts: Vec<u16>,
     },
     /// The contents an `Opened` with `contents_pending` left out, once their
     /// pages are worked out (empty if that failed).
@@ -1128,6 +1133,7 @@ impl EngineLoop {
         let started = Instant::now();
         let page_map = d.doc().page_map();
         log::info!("page_map() {:?} ({} entries)", started.elapsed(), page_map.entries.len());
+        let super::PageList { starts, flows } = d.doc().page_list();
         self.out.send(Reply::Opened {
             generation,
             metadata,
@@ -1139,6 +1145,8 @@ impl EngineLoop {
             lost,
             pdf,
             contents_pending,
+            flows,
+            starts,
         });
         let dark = self.dark.load(Ordering::Acquire);
         let at = Some((current, part));
@@ -1172,7 +1180,9 @@ fn send_text_map(d: &mut Book, out: &Replies, generation: u64, contents: &[TocEn
     if let Some((offsets, length)) = d.doc().text_offsets(&chapters) {
         let starts = chapters.into_iter().zip(offsets).filter_map(|(p, o)| Some((p.0, o?))).collect();
         log::info!("chapter offsets in {:?}", started.elapsed());
-        let map = Arc::new(crate::reader::TextMap { length, starts });
+        let marked_hidden = d.doc().hidden_ranges();
+        let has_non_linear_flows = d.doc().has_non_linear_flows();
+        let map = Arc::new(crate::reader::TextMap { length, starts, marked_hidden, has_non_linear_flows });
         out.send(Reply::TextMap { generation, map });
     }
 }

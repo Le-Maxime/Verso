@@ -17,6 +17,7 @@ fn jumps_offer_one_tap_back_until_the_next_page_turn() {
         level: 1,
         page,
         position: Position(format!("page-{page}")),
+        y: None,
     };
     r.toc = vec![entry("One", 0), entry("Nine", 9)];
     r.shown = Some(test_page(1, 3));
@@ -394,6 +395,8 @@ fn repagination_keeps_the_latest_stable_destination_and_disables_old_page_number
                 part: 0,
                 pdf: None,
                 lost: false,
+                flows: vec![],
+                starts: vec![],
             },
             cx,
         );
@@ -471,6 +474,8 @@ fn in_flight_jump_survives_repagination() {
                 part: 0,
                 pdf: None,
                 lost: false,
+                flows: vec![],
+                starts: vec![],
             },
             cx,
         );
@@ -492,9 +497,12 @@ fn contents_opened_before_repagination_uses_positions_after_it_finishes() {
     r.target = 0;
     r.shown = Some(test_page(2, 0));
     r.cache.insert(test_page(2, 1), (0, 0));
-    let old_toc = vec![TocEntry { title: "Chapter".into(), level: 1, page: 1, position: Position("chapter".into()) }];
+    let old_toc =
+        vec![TocEntry { title: "Chapter".into(), level: 1, page: 1, position: Position("chapter".into()), y: None }];
     let numbering = r.page_numbering();
-    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &old_toc, numbering, 0, r.pages, false)));
+    r.overlay = Overlay::Contents(Box::new(Contents::new(
+        &theme, r.screen, &old_toc, numbering, 0, r.pages, false, None, None,
+    )));
     r.layout = LayoutState::Idle { trying: false }; // The new layout has finished since opening Contents.
     let p = crate::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
     test_cx(&theme, |cx| {
@@ -518,7 +526,8 @@ fn contents_opened_while_book_is_opening_populates_when_contents_arrive() {
     r.open_contents(&theme);
     let Overlay::Contents(contents) = &r.overlay else { panic!("Contents closed") };
     assert!(contents.shows_loading());
-    let toc = vec![TocEntry { title: "Chapter 1".into(), level: 1, page: 2, position: Position("ch1".into()) }];
+    let toc =
+        vec![TocEntry { title: "Chapter 1".into(), level: 1, page: 2, position: Position("ch1".into()), y: None }];
     let p = crate::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
     test_cx(&theme, |cx| {
         r.receive(
@@ -533,6 +542,8 @@ fn contents_opened_while_book_is_opening_populates_when_contents_arrive() {
                 part: 0,
                 pdf: None,
                 lost: false,
+                flows: vec![],
+                starts: vec![],
             },
             cx,
         );

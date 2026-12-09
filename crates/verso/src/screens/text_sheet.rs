@@ -28,7 +28,9 @@ use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::list::two_lines;
-use crate::ui::widgets::{IconButton, List, ListEvent, Pager, Row, Segmented, Sheet, SideLabel, Step, Stepper, Toggle};
+use crate::ui::widgets::{
+    IconButton, List, ListEvent, Pager, Row, Segmented, Sheet, SideLabel, Step, Stepper, ToggleCell,
+};
 use crate::update::file_size;
 use std::path::Path;
 use std::time::Instant;
@@ -60,14 +62,6 @@ struct Number {
     get: fn(&Typography) -> i32,
     set: fn(&mut Typography, i32),
     show: fn(i32) -> String,
-}
-
-/// A 2-up toggle row cell where tapping anywhere in the cell flips the toggle.
-struct ToggleCell {
-    label: &'static str,
-    cell: Rect,
-    toggle: Toggle,
-    press: Press,
 }
 
 pub struct TextSheet {

@@ -252,6 +252,21 @@ int verso_cre_progress(VersoCreDoc *doc);
 long long verso_cre_text_offset(VersoCreDoc *doc, const char *position);
 /* Characters of text in the whole book. */
 long long verso_cre_text_length(VersoCreDoc *doc);
+typedef struct VersoCreRange { uint64_t start, end; } VersoCreRange;
+/* Merged, sorted [start, end) character-offset ranges of block elements
+ * crengine treats as non-linear (collected in the open-time offset walk).
+ * Returns the full count; copies at most `capacity` entries when `out` is
+ * non-NULL. */
+int verso_cre_hidden_ranges(VersoCreDoc *doc, VersoCreRange *out, int capacity);
+/* One pass over the pages of the current layout. Into `starts` (when
+ * non-NULL): where each page starts, in ten-thousandths of the book's height
+ * (the units of VERSO_CRE_TOC_Y). Into `flows` (when non-NULL): each page's
+ * flow, 0 for the main text, above 0 for a non-linear one (crengine takes a
+ * page's flow from its first non-footnote line). Returns the page count;
+ * copies at most `capacity` of each. -1 on error. */
+int verso_cre_pages(VersoCreDoc *doc, uint16_t *starts, uint16_t *flows, int capacity);
+/* 1 if crengine recorded any non-linear flows for this book, 0 otherwise. */
+int verso_cre_has_non_linear_flows(VersoCreDoc *doc);
 /* Applies text settings; after loading, lays the book out again (when they
  * change it) and keeps the reading position. Returns 0 on success. */
 int verso_cre_typography(VersoCreDoc *doc, const VersoCreTypography *t);
@@ -289,6 +304,9 @@ enum {
     VERSO_CRE_TOC_POSITION = 1,
     VERSO_CRE_TOC_PAGE = 2,
     VERSO_CRE_TOC_LEVEL = 3,
+    /* Where the entry starts, in ten-thousandths of the book's height
+     * (LVTocItem::_percent); negative when unknown. */
+    VERSO_CRE_TOC_Y = 4,
 };
 int verso_cre_toc_entry(VersoCreDoc *doc, int index, int field, char *buf, int len);
 /* Entries in the publisher's page map (EPUB page-list, NCX pageList); 0

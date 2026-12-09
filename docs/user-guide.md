@@ -377,7 +377,7 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   When off, SSH keeps running after you exit.
 - **Back pill:** after you jump somewhere (from Contents, Notes, the chapter
   arrows, the slider or a link), a `← Back to p. N` pill takes you back in one
-  tap. It follows **Settings → Reading → Page numbers** and goes away once you
+  tap. It follows **Settings → Reading → Pages** and goes away once you
   turn pages again.
 
 ### Top Drawer
@@ -461,7 +461,7 @@ a remote may disconnect for a moment when Wi-Fi turns off.
 - **Contents:** the table of contents is indented by level and spread over
   pages. It opens at the entry you're reading, which is marked with a bar, and
   shows your current page. Entry numbers and your current page follow
-  **Settings → Reading → Page numbers**. A table longer than two pages opens
+  **Settings → Reading → Pages**. A table longer than two pages opens
   folded to the top level, except around the entry you're reading. Tap `▸` or
   `▾` to open or fold a section, and tap a title to go there. In a very large
   book, the contents can arrive a few seconds after the first page, when the
@@ -492,6 +492,42 @@ a remote may disconnect for a moment when Wi-Fi turns off.
 - **End of book:** turning to the last page marks the book **Finished**.
   Tapping forward once more opens the **Finished** sheet, with **Undo**, **Next**
   (the next book in the folder, if there is one) and **Home**.
+
+### Leaving notes out of progress
+
+Footnotes and endnotes often sit at the end of a chapter or of the book. They
+count as ordinary pages, so the book looks longer than what you have left to
+read. Verso can leave them out.
+
+- **The switch:** open **Contents** and turn on **Leave notes out of progress**.
+  It is remembered for that book.
+- **The default:** **Settings → Reading → Pages → Leave notes out of progress**
+  sets the switch for books where you never changed it. It is off at first.
+  Home shows a book's new percentage after you next open it.
+- **Which books have the switch:** Verso finds only notes that the book marks as
+  notes. These are the marked footnotes and side sections of an EPUB, the notes
+  at the end of an FB2 book, and Markdown footnotes. Books without such marks
+  have no switch.
+- **Leaving out anything else:** long-press an entry in **Contents** and tap
+  **Leave out of progress**. This leaves out everything up to the next entry at
+  the same level or higher, so a part takes its chapters with it. The entry
+  turns gray. Long-press it again and tap **Count in progress** to undo. This
+  works whether the switch is on or off. PDFs and comics don't have it.
+- **What changes:** the percentage, the progress line, the time left, and the
+  page numbers and totals count only the rest of the book. The book is marked
+  **Finished** when you reach the last page that counts. A page that also has
+  some counted text still counts.
+- **What stays the same:** page numbers on highlights and in exports still count
+  every page. So do publisher's page numbers and the *Book page* bar item.
+  Reading notes still adds to your reading stats.
+- **Page numbers in brackets:** a left-out page shows its place among the
+  left-out pages around it. For example, `[3 / 12]` is the third of 12 pages.
+  In **Contents** and search results it shows as `[3]`.
+- **Turning pages:** you can still turn through left-out pages. To jump over
+  them, turn on **Settings → Reading → Pages → Skip hidden sections when turning
+  pages** (off by default). Links, **Contents** and **Go to note** still take you
+  there. From there, you turn through that section and then return to the pages
+  that count.
 
 ---
 
@@ -565,7 +601,7 @@ books reopen instantly.
     margin is the same in portrait and landscape, so in landscape a wider side
     margin gives shorter lines. PDFs and comics ignore text margins,
     leaving space only for enabled bars and the progress line.
-- **Page numbers** (**Settings → Reading → Page numbers**) chooses whether
+- **Page numbers** (**Settings → Reading → Pages**) chooses whether
   Contents, the Reader Menu, the Notes list, Search results and the Back pill
   show *Screen pages* (default) or *Book pages*. *Book pages* uses the
   publisher's page numbers when the book has them. A book without them shows

@@ -1281,8 +1281,24 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
     ),
     // Bump the formatting version when a fix changes layout, so cached .cr3
     // layouts invalidate cleanly (0x0037: FriBidi; 0x0038: no indent on
-    // centered paragraphs).
-    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x0038"),
+    // centered paragraphs; 0x0039: non-linear-combining test).
+    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x0039"),
+    // CSS_CR_HINT_NON_LINEAR_COMBINING is two bits, one of them plain
+    // non-linear's, so STYLE_HAS_CR_HINT() also sees a plain non-linear element
+    // (a linear="no" DocFragment) as combining. Footnote asides inside it then
+    // close its flow at every non-aside sibling (a group heading), and the rest
+    // of the file is split between the main flow and new non-linear ones.
+    // Require both bits. (Replaces the start check and both sibling checks.)
+    (
+        "crengine/src/lvrend.cpp",
+        "STYLE_HAS_CR_HINT(style, NON_LINEAR_COMBINING)",
+        "((style->cr_hint.value & CSS_CR_HINT_NON_LINEAR_COMBINING) == CSS_CR_HINT_NON_LINEAR_COMBINING)",
+    ),
+    (
+        "crengine/src/lvrend.cpp",
+        "STYLE_HAS_CR_HINT(sibling->getStyle(), NON_LINEAR_COMBINING)",
+        "((sibling->getStyle()->cr_hint.value & CSS_CR_HINT_NON_LINEAR_COMBINING) == CSS_CR_HINT_NON_LINEAR_COMBINING)",
+    ),
     // A first-line indent on a centered or end-aligned paragraph only pushes
     // it off its axis: chapter numbers and scene breaks drift right when a
     // book or the Paragraphs setting indents every <p>. Hanging and negative

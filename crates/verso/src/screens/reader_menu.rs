@@ -59,6 +59,8 @@ pub enum BookKind {
 /// Book state `ReaderMenu::draw` formats for the slider's current page.
 pub struct MenuBook<'a> {
     pub chapter: &'a str,
+    /// The raw page the slider stands for (it runs over main pages).
+    pub page: usize,
     pub pages: usize,
     pub percent: Option<u32>,
     pub pages_ready: bool,
@@ -285,8 +287,7 @@ impl ReaderMenu {
         cx.canvas.fill_rounded_rect(h, h.h as f32 / 2.0, LINE);
         cx.fill(self.panel, PAPER);
         cx.hline(self.panel.y, 0, self.panel.right(), t.border, INK);
-        let progress =
-            progress_label(book.numbering, self.progress.value as usize, book.pages, book.percent, book.pages_stale);
+        let progress = progress_label(book.numbering, book.page, book.pages, book.percent, book.pages_stale);
         let reserve = if progress.is_empty() { 0 } else { cx.text.width(&progress, t.small).ceil() as i32 + t.mm(2.0) };
         cx.line(book.chapter, t.body, Rect { w: (self.info.w - reserve).max(0), ..self.info }, HAlign::Left);
         cx.line(&progress, t.small.gray(INK2), self.info, HAlign::Right);
@@ -728,7 +729,8 @@ mod tests {
         use crate::document::{PageMap, PageMapEntry};
         use crate::page_layout::PageNumbers;
         let empty = PageMap::default();
-        let screen = PageNumbering { map: &empty, mode: PageNumbers::Screen };
+        let screen =
+            PageNumbering { map: &empty, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
         assert_eq!(progress_label(screen, 111, 438, Some(26), false), "112 / 438 · 26%");
         assert_eq!(progress_label(screen, 0, 438, Some(0), false), "1 / 438 · 0%");
         assert_eq!(progress_label(screen, 437, 438, Some(100), false), "438 / 438 · 100%");
@@ -743,7 +745,7 @@ mod tests {
                 PageMapEntry { page: 20, label: "340".into() },
             ],
         };
-        let book = PageNumbering { map: &map, mode: PageNumbers::Book };
+        let book = PageNumbering { map: &map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
         assert_eq!(progress_label(book, 7, 25, Some(26), false), "12–13 / 340 · 26%");
         assert_eq!(progress_label(book, 7, 25, None, false), "12–13 / 340");
         assert_eq!(progress_label(book, 2, 25, Some(5), false), "iv · 5%");

@@ -57,7 +57,7 @@ fn every_page_fits_every_screen() {
         let env = env(&store);
         let buttons = store.clone().with_page_buttons(dpi >= 300);
         errors.extend(fit(&t, screen, &buttons, reading::ReadingPage::new(super::screen::tests::env(&buttons))));
-        errors.extend(fit(&t, screen, &store, reading::PageNumbersPage::new(store.clone())));
+        errors.extend(fit(&t, screen, &store, reading::PagesPage::new(store.clone())));
         errors.extend(fit(&t, screen, &store, reading::TapZonesPage::new(screen, store.clone())));
         errors.extend(fit(&t, screen, &store, interface::KeyboardLayoutsPage::new(store.clone())));
         let colour = store.clone().with_color(crate::gfx::ColorMode::Color32);
@@ -206,7 +206,7 @@ fn every_page_opens_from_its_row_and_back_returns() {
     let mut reading = SettingsPage::new(&t, screen, store.clone(), reading::ReadingPage::new(env.clone()));
     opens(&mut reading, "text", PageId::Text, &t, screen);
     opens(&mut reading, "page_layout", PageId::PageLayout, &t, screen);
-    opens(&mut reading, "page_numbers", PageId::PageNumbers, &t, screen);
+    opens(&mut reading, "pages", PageId::Pages, &t, screen);
     opens(&mut reading, "tap_zones", PageId::TapZones, &t, screen);
     opens(&mut reading, "highlights", PageId::Highlights, &t, screen);
     let mut display = SettingsPage::new(&t, screen, store.clone(), display::DisplayPage::new(env.clone()));

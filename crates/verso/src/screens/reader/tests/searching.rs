@@ -276,6 +276,8 @@ fn a_pdf_hit_opens_the_part_holding_it_and_is_marked_there_only() {
         part: 0,
         lost: false,
         pdf: Some(PdfView { view: pdf::View::Width, ..PdfView::default() }),
+        flows: vec![],
+        starts: vec![],
     };
     r.receive(opened, &mut cx);
     r.receive(Reply::Page(Arc::new(Page { parts: 2, ..(*test_page(1, 0)).clone() })), &mut cx);

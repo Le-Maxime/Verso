@@ -13,11 +13,15 @@ use anyhow::{Context, Result, bail};
 use crengine_sys as sys;
 
 const MARKDOWN_CSS: &str = include_str!("markdown.css");
+/// crengine flags every FB2 `<body>` after the first with `NonLinear`, but
+/// Verso loads `epub.css` rather than `fb2.css`; this turns that attribute
+/// into the non-linear flow hint for FB2 books only.
+const FB2_CSS: &str = "body[NonLinear] { -cr-hint: non-linear; }\n";
 
 use super::{
-    Alignment, Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, PageMap, PageMapEntry, Paragraphs,
-    Paths, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange, TextShaping, TocEntry,
-    Typography, ViewerImage, ViewerPixels,
+    Alignment, Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, PageList, PageMap, PageMapEntry,
+    Paragraphs, Paths, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange,
+    TextShaping, TocEntry, Typography, ViewerImage, ViewerPixels,
 };
 use crate::geom::Rect;
 use crate::gfx::ColorMode;
@@ -384,6 +388,11 @@ impl CreEngine {
                 let md_css = CString::new(MARKDOWN_CSS)?;
                 if sys::verso_cre_append_stylesheet(raw, md_css.as_ptr()) != 0 {
                     log::warn!("could not append Markdown stylesheet");
+                }
+            } else if format == Some(BookFormat::Fb2) {
+                let fb2_css = CString::new(FB2_CSS)?;
+                if sys::verso_cre_append_stylesheet(raw, fb2_css.as_ptr()) != 0 {
+                    log::warn!("could not append FB2 stylesheet");
                 }
             }
             sys::verso_cre_set_shaping(
@@ -800,6 +809,41 @@ impl Document for CreDocument {
         }
     }
 
+    fn hidden_ranges(&mut self) -> Vec<(u64, u64)> {
+        self.counted = true;
+        let n = unsafe { sys::verso_cre_hidden_ranges(self.raw, std::ptr::null_mut(), 0) };
+        if n <= 0 {
+            return Vec::new();
+        }
+        let mut buf = vec![sys::VersoCreRange::default(); n as usize];
+        let got = unsafe { sys::verso_cre_hidden_ranges(self.raw, buf.as_mut_ptr(), n) }.clamp(0, n) as usize;
+        buf.truncate(got);
+        buf.into_iter().map(|r| (r.start, r.end)).collect()
+    }
+
+    fn page_list(&mut self) -> PageList {
+        let n = unsafe { sys::verso_cre_pages(self.raw, std::ptr::null_mut(), std::ptr::null_mut(), 0) };
+        if n <= 0 {
+            return PageList::default();
+        }
+        // Only a book with non-linear flows has pages outside the main one.
+        let with_flows = self.has_non_linear_flows();
+        let mut starts = vec![0u16; n as usize];
+        let mut flows = vec![0u16; if with_flows { n as usize } else { 0 }];
+        let flows_out = if with_flows { flows.as_mut_ptr() } else { std::ptr::null_mut() };
+        let got = unsafe { sys::verso_cre_pages(self.raw, starts.as_mut_ptr(), flows_out, n) }.clamp(0, n) as usize;
+        starts.truncate(got);
+        flows.truncate(got);
+        if flows.iter().all(|&f| f == 0) {
+            flows.clear();
+        }
+        PageList { starts, flows }
+    }
+
+    fn has_non_linear_flows(&mut self) -> bool {
+        unsafe { sys::verso_cre_has_non_linear_flows(self.raw) != 0 }
+    }
+
     fn toc(&mut self) -> Result<Vec<TocEntry>> {
         let n = unsafe { sys::verso_cre_toc_count(self.raw) };
         anyhow::ensure!(n >= 0, "couldn't read contents");
@@ -820,6 +864,11 @@ impl Document for CreDocument {
                     sys::verso_cre_toc_entry(self.raw, i, sys::VERSO_CRE_TOC_LEVEL, std::ptr::null_mut(), 0)
                 }
                 .max(1) as usize,
+                y: u16::try_from(unsafe {
+                    sys::verso_cre_toc_entry(self.raw, i, sys::VERSO_CRE_TOC_Y, std::ptr::null_mut(), 0)
+                })
+                .ok()
+                .filter(|&y| y <= 10_000),
             });
         }
         entries.sort_by_key(|e| e.page);

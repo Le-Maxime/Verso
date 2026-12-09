@@ -1239,8 +1239,9 @@ mod tests {
         let map = PageMap {
             entries: vec![PageMapEntry { label: "12".into(), page: 3 }, PageMapEntry { label: "13".into(), page: 3 }],
         };
-        let screen = PageNumbering { map: &map, mode: PageNumbers::Screen };
-        let book = PageNumbering { map: &map, mode: PageNumbers::Book };
+        let screen =
+            PageNumbering { map: &map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+        let book = PageNumbering { map: &map, mode: PageNumbers::Book, hidden: crate::reader::hidden::Hidden::none() };
         assert_eq!(result_context("Chapter 1", 3, false, screen), "Chapter 1 · page 4");
         assert_eq!(result_context("Chapter 1", 3, false, book), "Chapter 1 · page 12");
         assert_eq!(result_context("الفصل الأول", 3, false, screen), "\u{2068}الفصل الأول\u{2069} · page 4");

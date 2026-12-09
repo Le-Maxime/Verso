@@ -43,7 +43,11 @@ impl Reader {
                         self.prefetch();
                     }
                     if let Overlay::Highlights(view) = &mut self.overlay {
-                        let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                        let numbering = PageNumbering {
+                            map: &self.page_map,
+                            mode: self.settings.page_numbers(),
+                            hidden: Hidden::none(),
+                        };
                         view.records_removed(&removed, cx.theme);
                         view.refresh_keep(&self.annotations, numbering);
                     }
@@ -127,6 +131,8 @@ impl Reader {
                 lost,
                 pdf,
                 contents_pending,
+                flows,
+                starts,
             } if generation == self.cache.generation => {
                 self.metadata = metadata;
                 // Untitled books (common for PDFs) show their file name, as
@@ -141,7 +147,10 @@ impl Reader {
                 self.bars.ticks = None;
                 self.page_map = page_map;
                 self.pages = pages.max(1);
+                self.bars.flows = flows;
+                self.bars.starts = starts;
                 self.pdf = pdf;
+                self.rebuild_hidden();
                 // The crop computed on first open, or a view the book thread
                 // corrected: saved in order with positions.
                 if let Some(view) = &self.pdf
@@ -162,7 +171,11 @@ impl Reader {
                     self.open_contents(cx.theme);
                     cx.redraw();
                 } else if let Overlay::Highlights(view) = &mut self.overlay {
-                    let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                    let numbering = PageNumbering {
+                        map: &self.page_map,
+                        mode: self.settings.page_numbers(),
+                        hidden: Hidden::none(),
+                    };
                     view.refresh_keep(&self.annotations, numbering);
                     cx.redraw();
                 } else if matches!(self.overlay, Overlay::Menu(_)) {
@@ -183,7 +196,19 @@ impl Reader {
             Reply::TextMap { generation, map } if generation >= self.bars.opened => {
                 self.bars.text = Some(map);
                 self.bars.ticks = None;
-                // Time left and ticks can now show; the first page is often up already.
+                self.rebuild_hidden();
+                if matches!(self.overlay, Overlay::Contents(_))
+                    && self.bars.text.as_ref().is_some_and(|t| t.has_non_linear_flows)
+                {
+                    self.open_contents(cx.theme);
+                    cx.redraw();
+                }
+                let has_hidden = !self.bars.hidden.is_empty();
+                if has_hidden {
+                    self.save_pending = true;
+                }
+                // Time left, ticks and (with hidden ranges) percentage can now show;
+                // the first page is often up already.
                 let layout = &self.settings.page_layout;
                 let uses = |bar: &crate::page_layout::Bar| {
                     bar.on
@@ -192,11 +217,14 @@ impl Reader {
                                 i,
                                 crate::page_layout::BarItem::TimeLeftChapter
                                     | crate::page_layout::BarItem::TimeLeftBook
-                            )
+                            ) || (has_hidden && *i == crate::page_layout::BarItem::Percent)
                         })
                 };
-                let time_left = uses(&layout.top) || uses(&layout.bottom);
-                if self.shown.is_some() && (time_left || layout.progress != crate::page_layout::ProgressLine::Off) {
+                let bars_need = uses(&layout.top)
+                    || uses(&layout.bottom)
+                    || layout.progress != crate::page_layout::ProgressLine::Off
+                    || (has_hidden && matches!(self.overlay, Overlay::Menu(_)));
+                if self.shown.is_some() && bars_need {
                     cx.redraw();
                 }
             }
@@ -462,11 +490,13 @@ impl Reader {
         }
         self.prefetch();
         if let Overlay::Menu(menu) = &mut self.overlay {
-            menu.progress.value = page.number as f32;
-            menu.progress.max = self.pages.saturating_sub(1) as f32;
+            // The slider runs over main pages.
+            menu.progress.value = self.bars.hidden.main_index(page.number, self.pages) as f32;
+            menu.progress.max = self.bars.hidden.main_total(self.pages).saturating_sub(1) as f32;
         }
         if layout_changed && let Overlay::Contents(contents) = &mut self.overlay {
-            let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+            let numbering =
+                PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: &self.bars.hidden };
             contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
         }
         if layout_changed && let Some(position) = self.pending_position.take() {
@@ -534,7 +564,9 @@ impl Reader {
         self.layout = LayoutState::Finalizing { pending_step: None };
         self.send_layout(false);
     }
-    fn prefetch(&mut self) {
+    pub(super) fn prefetch(&mut self) {
+        // Skipping turns land beyond the next page: keep what they render.
+        self.cache.ahead = [self.neighbour(true), self.neighbour(false)];
         self.cache.retain_neighbours((self.target, self.target_part));
         // Forward first: it is the common direction.
         for (number, part) in [self.neighbour(true), self.neighbour(false)].into_iter().flatten() {
@@ -551,21 +583,26 @@ impl Reader {
     }
     /// The page and part one turn forward or back from the target: the
     /// next part of a PDF page, else the next page (onto its last part going
-    /// back). A page whose parts aren't known yet turns as a whole.
+    /// back), over hidden sections with `skip_hidden`. A page whose parts
+    /// aren't known yet turns as a whole.
     pub(super) fn neighbour(&self, forward: bool) -> Option<(usize, usize)> {
         let (page, part) = (self.target, self.cache.resolve(self.target, self.target_part));
         let parts = self.cache.parts(page);
         if forward {
             match parts {
                 Some(parts) if part + 1 < parts => Some((page, part + 1)),
-                _ => (page + 1 < self.pages).then_some((page + 1, 0)),
+                _ => self.turn_page(true).map(|p| (p, 0)),
             }
         } else if part > 0 && part != LAST_PART {
             Some((page, part - 1))
         } else {
             let last = if self.pdf.is_some() { LAST_PART } else { 0 };
-            page.checked_sub(1).map(|p| (p, last))
+            self.turn_page(false).map(|p| (p, last))
         }
+    }
+    /// The page a turn from the target's page lands on, if any.
+    pub(super) fn turn_page(&self, forward: bool) -> Option<usize> {
+        self.bars.hidden.turn(self.target, forward, self.pages, self.settings.skip_hidden)
     }
     /// Whether `p` is the page and part the reader wants on screen.
     pub(super) fn is_target(&self, p: &Page) -> bool {

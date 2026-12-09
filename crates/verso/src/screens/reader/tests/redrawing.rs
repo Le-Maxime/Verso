@@ -198,6 +198,8 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
             part: 0,
             pdf: None,
             lost: false,
+            flows: vec![],
+            starts: vec![],
         },
         &mut cx,
     );

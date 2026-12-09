@@ -405,6 +405,8 @@ pub fn import(state: &BookState, sidecar: &Sidecar, opened: Option<u64>) -> Impo
     if matches!(found, Found::NotStarted | Found::NewerInKoreader) {
         next.position = progress.position.clone();
         next.progress = progress.progress();
+        // KOReader's is the whole text's: no main-text split until the next open.
+        next.raw_progress = None;
         // Unknown until the first open lays the book out.
         next.page = 0;
         next.last_opened = opened.unwrap_or(progress.modified);
@@ -644,11 +646,13 @@ mod tests {
         // Newer in KOReader: imported; without a history entry, the sidecar's time.
         let mut hidden = state("/v", 50);
         hidden.hidden_from_continue = true;
+        hidden.raw_progress = Some(1234);
         hidden.reading_speed = Some(crate::reader::speed::ReadingSpeed::default());
         let i = imp(&hidden, &p, None);
         assert_eq!(i.found, Found::NewerInKoreader);
         let s = i.state.unwrap();
         assert_eq!((s.position.0.as_str(), s.page, s.last_opened, s.hidden_from_continue), ("/k", 0, 100, false));
+        assert_eq!((s.progress, s.raw_progress), (6200, None), "KOReader's percentage is the whole text's");
         assert!(s.reading_speed.is_some(), "the rest of the state is kept");
         // Newer in Verso: kept, nothing written.
         let i = imp(&state("/v", 150), &p, Some(90));

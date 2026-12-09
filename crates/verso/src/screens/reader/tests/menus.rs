@@ -132,12 +132,19 @@ fn page_buttons_turn_pages_in_plain_reading_and_page_open_lists() {
     });
     // Over Contents they page its list as a swipe would, not the book.
     let toc: Vec<_> = (0..100)
-        .map(|i| TocEntry { title: format!("Chapter {i}"), level: 1, page: i / 5, position: Position(format!("{i}")) })
+        .map(|i| TocEntry {
+            title: format!("Chapter {i}"),
+            level: 1,
+            page: i / 5,
+            position: Position(format!("{i}")),
+            y: None,
+        })
         .collect();
     let numbering = r.page_numbering();
-    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &toc, numbering, 0, r.pages, false)));
+    r.overlay =
+        Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &toc, numbering, 0, r.pages, false, None, None)));
     let contents_page = |r: &Reader| match &r.overlay {
-        Overlay::Contents(contents) => contents.visual_state().1.0,
+        Overlay::Contents(contents) => contents.visual_state().2.0,
         _ => panic!("Contents closed"),
     };
     test_cx(&theme, |cx| {
@@ -411,8 +418,8 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     r.pages = 25;
     r.target = 7;
     r.toc = vec![
-        TocEntry { title: "Cover".into(), level: 1, page: 0, position: Position("cover".into()) },
-        TocEntry { title: "Chapter 1".into(), level: 1, page: 7, position: Position("ch1".into()) },
+        TocEntry { title: "Cover".into(), level: 1, page: 0, position: Position("cover".into()), y: None },
+        TocEntry { title: "Chapter 1".into(), level: 1, page: 7, position: Position("ch1".into()), y: None },
     ];
     r.page_map = PageMap {
         entries: vec![
@@ -489,6 +496,8 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
             part: 0,
             lost: false,
             pdf: None,
+            flows: vec![],
+            starts: vec![],
         },
         &mut EventCx {
             theme: &theme,

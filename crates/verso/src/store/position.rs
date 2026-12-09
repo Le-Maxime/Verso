@@ -3,7 +3,7 @@
 //! Reading statistics ride the same FIFO, best effort: a failed write is
 //! logged and retried at the next barrier, never reported. Their derived
 //! files wait until the queue is idle, after the barrier's acknowledgement.
-use super::{BookState, BookWrite, Store};
+use super::{BookState, BookWrite, HiddenSection, Store};
 use crate::stats::{Sitting, Title, store::Finish, store::Recorder};
 use crate::{
     document::Position, document::pdf::PdfView, library::language::DetectedLanguage, platform::Waker,
@@ -18,6 +18,11 @@ pub struct Presented {
     pub position: Position,
     pub page: usize,
     pub progress: u32,
+    /// Raw text progress when `progress` holds main progress that differs from it.
+    pub raw_progress: Option<u32>,
+    /// The book's left-out Contents entries, when ones that no longer
+    /// resolve were dropped: they go with the next position save.
+    pub hidden_sections: Option<Vec<HiddenSection>>,
     /// The book's reading speed, when it has samples.
     pub speed: Option<ReadingSpeed>,
     pub at: u64,
@@ -68,6 +73,11 @@ enum Command {
     /// A lookup card choice, in order with positions; the sender gets the
     /// write's result, which the reader shows.
     Choice(Choice, mpsc::Sender<Result<()>>),
+    /// Whether marked non-linear notes are left out of progress for this book,
+    /// in order with positions.
+    HideNotes(bool),
+    /// The Contents entries left out of progress, in order with positions.
+    HiddenSections(Vec<HiddenSection>),
     Flush(mpsc::Sender<Result<()>>),
     Stop,
 }
@@ -99,6 +109,12 @@ trait Backend: Send + 'static {
         Ok(())
     }
     fn choice(&mut self, _choice: &Choice) -> Result<()> {
+        Ok(())
+    }
+    fn hide_notes(&mut self, _hide: bool) -> Result<()> {
+        Ok(())
+    }
+    fn hidden_sections(&mut self, _sections: &[HiddenSection]) -> Result<()> {
         Ok(())
     }
 }
@@ -228,6 +244,16 @@ impl Backend for StoreBackend {
         }
         self.write(state, generation, lock)
     }
+    fn hide_notes(&mut self, hide: bool) -> Result<()> {
+        let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
+        state.hide_notes = Some(hide);
+        self.write(state, generation, lock)
+    }
+    fn hidden_sections(&mut self, sections: &[HiddenSection]) -> Result<()> {
+        let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
+        state.hidden_sections = sections.to_vec();
+        self.write(state, generation, lock)
+    }
     fn status(&mut self, status: Status) -> Result<()> {
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         let old = state.clone();
@@ -305,7 +331,15 @@ fn retry(backend: &mut impl Backend, failed: &mut Option<Presented>, failed_stat
 fn coalesce(mut c: Command, rx: &mpsc::Receiver<Command>, pending: &mut Option<Command>) -> Command {
     while matches!(c, Command::Save(_)) {
         match rx.try_recv() {
-            Ok(next @ Command::Save(_)) => c = next,
+            // A dropped save's pruned Contents list goes with the one kept.
+            Ok(Command::Save(mut next)) => {
+                if let Command::Save(dropped) = &mut c
+                    && next.hidden_sections.is_none()
+                {
+                    next.hidden_sections = dropped.hidden_sections.take();
+                }
+                c = Command::Save(next);
+            }
             Ok(next) => {
                 *pending = Some(next);
                 break;
@@ -436,6 +470,23 @@ impl Writer {
                         Command::Choice(choice, done) => {
                             let _ = done.send(backend.choice(&choice));
                         }
+                        // Best effort: without it the book opens with its previous switch value.
+                        Command::HideNotes(hide) => {
+                            if let Err(e) = backend.hide_notes(hide) {
+                                log::warn!("saving the hide-notes switch: {e:#}");
+                            }
+                        }
+                        // Best effort: without it the book opens with its previous sections.
+                        Command::HiddenSections(sections) => {
+                            // A failed save's pruned list is older: its retry
+                            // must not write it over this one.
+                            if let Some(p) = &mut failed {
+                                p.hidden_sections = None;
+                            }
+                            if let Err(e) = backend.hidden_sections(&sections) {
+                                log::warn!("saving the sections left out of progress: {e:#}");
+                            }
+                        }
                         Command::Stop => {
                             write_stats(&mut backend, &mut failed_stats, Vec::new());
                             if let Err(e) = retry(&mut backend, &mut failed, &mut failed_status) {
@@ -497,6 +548,14 @@ impl Writer {
         self.tx.send(Command::Choice(choice, done)).context("position worker stopped")?;
         result.recv().context("position worker stopped before saving")?
     }
+    /// Queues the book's leave-notes-out-of-progress switch; nothing waits for it.
+    pub fn save_hide_notes(&self, hide: bool) {
+        let _ = self.tx.send(Command::HideNotes(hide));
+    }
+    /// Queues the book's left-out Contents entries; nothing waits for them.
+    pub fn save_hidden_sections(&self, sections: Vec<HiddenSection>) {
+        let _ = self.tx.send(Command::HiddenSections(sections));
+    }
     pub fn drain(&self) -> impl Iterator<Item = Result<()>> + '_ {
         self.results.try_iter()
     }
@@ -521,7 +580,15 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
     fn presented(page: usize) -> Presented {
-        Presented { position: Position(format!("page-{page}")), page, progress: 1234, speed: None, at: 42 }
+        Presented {
+            position: Position(format!("page-{page}")),
+            page,
+            progress: 1234,
+            raw_progress: None,
+            hidden_sections: None,
+            speed: None,
+            at: 42,
+        }
     }
     #[test]
     fn slow_writes_leave_submission_free_and_barrier_waits_for_every_save_in_order() {
@@ -667,6 +734,109 @@ mod tests {
         let writer = waiter.join().unwrap();
         assert_eq!(*events.lock().unwrap(), vec!["save:1", "save:4", "lang:de", "save:6", "flush_home"]);
         drop(writer);
+    }
+    #[test]
+    fn hide_notes_switch_keeps_its_order_between_page_saves() -> Result<()> {
+        let (entered, started) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let events = Arc::new(Mutex::new(Vec::<String>::new()));
+        struct Probe {
+            entered: mpsc::Sender<usize>,
+            gate: mpsc::Receiver<()>,
+            events: Arc<Mutex<Vec<String>>>,
+        }
+        impl Backend for Probe {
+            fn save(&mut self, p: &Presented) -> Result<()> {
+                let _ = self.entered.send(p.page);
+                self.gate.recv().unwrap();
+                self.events.lock().unwrap().push(format!("save:{}", p.page));
+                Ok(())
+            }
+            fn hide_notes(&mut self, hide: bool) -> Result<()> {
+                self.events.lock().unwrap().push(format!("hide_notes:{hide}"));
+                Ok(())
+            }
+        }
+        let writer = Writer::start_backend(Waker::new(|| {}), Probe { entered, gate, events: events.clone() });
+        writer.save(presented(1))?;
+        assert_eq!(started.recv().unwrap(), 1);
+        writer.save(presented(2))?;
+        writer.save(presented(3))?;
+        writer.save_hide_notes(true);
+        writer.save(presented(4))?;
+        writer.save(presented(5))?;
+        let waiter = std::thread::spawn(move || {
+            writer.flush().unwrap();
+            writer
+        });
+        release.send(()).unwrap();
+        assert_eq!(started.recv().unwrap(), 3);
+        release.send(()).unwrap();
+        assert_eq!(started.recv().unwrap(), 5);
+        release.send(()).unwrap();
+        let writer = waiter.join().unwrap();
+        assert_eq!(*events.lock().unwrap(), vec!["save:1", "save:3", "hide_notes:true", "save:5"]);
+        drop(writer);
+
+        // Through StoreBackend, the switch and raw_progress survive a following page save.
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let writer = Writer::new(store.clone(), "book".into(), Waker::new(|| {}));
+        writer.save(presented(1))?;
+        writer.save_hide_notes(true);
+        writer.save(Presented { progress: 5000, raw_progress: Some(4000), ..presented(2) })?;
+        writer.flush()?;
+        let saved = store.book("book");
+        assert_eq!(
+            (saved.page, saved.hide_notes, saved.progress, saved.raw_progress),
+            (2, Some(true), 5000, Some(4000))
+        );
+
+        // The left-out sections too, and a pruned list riding on a save that
+        // a later save replaces before it is written.
+        let section = |position: &str| HiddenSection { position: position.into(), level: 1 };
+        writer.save_hidden_sections(vec![section("a"), section("b")]);
+        writer.save(presented(3))?;
+        writer.flush()?;
+        assert_eq!(
+            (store.book("book").page, store.book("book").hidden_sections),
+            (3, vec![section("a"), section("b")])
+        );
+        let (tx, commands) = mpsc::channel();
+        tx.send(Command::Save(presented(5))).unwrap();
+        let first = Presented { hidden_sections: Some(vec![section("a")]), ..presented(4) };
+        let Command::Save(kept) = coalesce(Command::Save(first), &commands, &mut None) else { panic!("a save") };
+        assert_eq!((kept.page, kept.hidden_sections), (5, Some(vec![section("a")])));
+
+        // A failed save's pruned list, retried at Flush, doesn't overwrite a
+        // list the reader saved after it.
+        struct Flaky {
+            fails: usize,
+            sections: Arc<Mutex<Vec<HiddenSection>>>,
+        }
+        impl Backend for Flaky {
+            fn save(&mut self, p: &Presented) -> Result<()> {
+                if self.fails > 0 {
+                    self.fails -= 1;
+                    anyhow::bail!("disk full");
+                }
+                if let Some(sections) = &p.hidden_sections {
+                    *self.sections.lock().unwrap() = sections.clone();
+                }
+                Ok(())
+            }
+            fn hidden_sections(&mut self, sections: &[HiddenSection]) -> Result<()> {
+                *self.sections.lock().unwrap() = sections.to_vec();
+                Ok(())
+            }
+        }
+        let sections = Arc::new(Mutex::new(Vec::new()));
+        let writer = Writer::start_backend(Waker::new(|| {}), Flaky { fails: 1, sections: sections.clone() });
+        writer.save(Presented { hidden_sections: Some(vec![section("a")]), ..presented(1) })?;
+        writer.save_hidden_sections(vec![section("a"), section("b")]);
+        writer.flush()?;
+        assert_eq!(*sections.lock().unwrap(), [section("a"), section("b")]);
+        Ok(())
     }
     #[test]
     fn routine_ok_saves_do_not_wake_ui_while_error_and_recovery_do() {
@@ -835,6 +1005,8 @@ mod tests {
             position: Position(format!("page-{page}")),
             page,
             progress,
+            raw_progress: None,
+            hidden_sections: None,
             speed: None,
             at,
         };

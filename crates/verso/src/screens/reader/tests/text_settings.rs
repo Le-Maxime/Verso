@@ -29,6 +29,8 @@ fn text_settings_errors_survive_rendering_and_retry_without_overwriting_other_se
                 part: 0,
                 pdf: None,
                 lost: false,
+                flows: vec![],
+                starts: vec![],
             },
             cx,
         );
@@ -312,6 +314,8 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
         part: 0,
         pdf: None,
         lost: false,
+        flows: vec![],
+        starts: vec![],
     };
     let (forced, _) = refreshes(&theme, |cx| {
         r.receive(opened, cx);
@@ -377,6 +381,8 @@ fn closing_the_text_sheet_lays_out_in_full_at_once_and_quietly() {
             part: 0,
             pdf: None,
             lost: false,
+            flows: vec![],
+            starts: vec![],
         };
         let (forced, redraw) = refreshes(&theme, |cx| {
             r.receive(opened, cx);

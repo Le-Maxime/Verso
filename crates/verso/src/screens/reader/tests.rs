@@ -7,6 +7,7 @@ use crate::stats::tracker::PageMark;
 use crate::store::BookState;
 
 mod ending;
+mod hidden;
 mod jumping;
 mod languages;
 mod menus;

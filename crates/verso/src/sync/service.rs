@@ -540,7 +540,9 @@ pub(crate) fn opened_books(store: &crate::store::Store) -> Option<Vec<OpenedBook
         opened.push(OpenedBook {
             id: book.id,
             path: book.path,
-            local: Local { position: state.position, progress: state.progress, at: state.last_opened },
+            // The percentage of the whole text, as the reader pushes it, not
+            // the main-text one Home shows.
+            local: Local { progress: state.raw_progress(), position: state.position, at: state.last_opened },
         });
     }
     Some(opened)

@@ -1,5 +1,6 @@
 //! Reader logic independent of widgets and crengine.
 pub mod bars;
+pub mod hidden;
 pub mod speed;
 use crate::document::{
     TocEntry,
@@ -20,6 +21,11 @@ pub struct TextMap {
     pub length: u64,
     /// Text offset of each chapter start, by position.
     pub starts: std::collections::HashMap<String, u64>,
+    /// Merged, sorted `[start, end)` character-offset ranges of marked
+    /// non-linear blocks (footnotes, endnotes, `linear="no"` spine items).
+    pub marked_hidden: Vec<(u64, u64)>,
+    /// Whether the engine recorded any non-linear flows for this book.
+    pub has_non_linear_flows: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,6 +118,9 @@ pub struct PageCache {
     parts: HashMap<usize, usize>,
     /// Maximum pixel bytes kept across cached pages; `current` is always kept.
     max_bytes: usize,
+    /// Where the next turn forward and back lands, kept like the neighbours
+    /// when a skipping turn lands further away.
+    pub ahead: [Option<(usize, usize)>; 2],
 }
 impl Default for PageCache {
     fn default() -> Self {
@@ -128,13 +137,21 @@ impl PageCache {
     pub const DEFAULT_MAX_BYTES: usize = 32 * 1024 * 1024;
 
     pub fn with_max_bytes(max_bytes: usize) -> Self {
-        Self { generation: 0, pages: BTreeMap::new(), requested: HashSet::new(), parts: HashMap::new(), max_bytes }
+        Self {
+            generation: 0,
+            pages: BTreeMap::new(),
+            requested: HashSet::new(),
+            parts: HashMap::new(),
+            max_bytes,
+            ahead: [None; 2],
+        }
     }
     pub fn reset(&mut self, generation: u64) {
         self.generation = generation;
         self.pages.clear();
         self.requested.clear();
         self.parts.clear();
+        self.ahead = [None; 2];
     }
     /// Drops the cached pages `stale` picks; their requests can go out again.
     pub fn evict(&mut self, stale: impl Fn(&Page) -> bool) {
@@ -177,26 +194,26 @@ impl PageCache {
         let resolved = self.resolve(page, part);
         self.requested.remove(&(page, resolved));
     }
-    /// Keeps `current` and the parts one step before and after it.
+    /// Keeps `current`, the parts one step before and after it, and `ahead`.
     pub fn retain_neighbours(&mut self, current: (usize, usize)) {
         let (page, part) = (current.0, self.resolve(current.0, current.1));
+        let ahead: Vec<(usize, usize)> = self.ahead.iter().flatten().map(|&(n, k)| (n, self.resolve(n, k))).collect();
         // Unknown counts count as one part: the page next to it is kept.
         let last_of = |n: usize, parts: &HashMap<usize, usize>| parts.get(&n).map_or(0, |c| c - 1);
         let parts = &self.parts;
         self.pages.retain(|&(n, k), _| {
-            n == page && k.abs_diff(part) <= 1
+            ahead.contains(&(n, k))
+                || n == page && k.abs_diff(part) <= 1
                 || n + 1 == page && part == 0 && k == last_of(n, parts)
                 || n == page + 1 && k == 0 && part >= last_of(page, parts)
         });
         while self.bytes() > self.max_bytes && self.pages.len() > 1 {
-            // Drop a neighbour before `current` (preferring the part behind over
-            // the part ahead when both are one step away).
-            let Some(&drop) = self
-                .pages
-                .keys()
-                .filter(|&&key| key != (page, part))
-                .max_by_key(|&&(n, k)| (n.abs_diff(page), k.abs_diff(part), usize::from((n, k) < (page, part))))
-            else {
+            // Drop a neighbour before `current`, and before where the next
+            // turns land (preferring the part behind over the part ahead when
+            // both are one step away).
+            let Some(&drop) = self.pages.keys().filter(|&&key| key != (page, part)).max_by_key(|&&(n, k)| {
+                (!ahead.contains(&(n, k)), n.abs_diff(page), k.abs_diff(part), usize::from((n, k) < (page, part)))
+            }) else {
                 break;
             };
             self.pages.remove(&drop);
@@ -272,7 +289,13 @@ mod tests {
         let toc: Vec<TocEntry> = pages
             .iter()
             .zip(levels)
-            .map(|(&page, level)| TocEntry { title: String::new(), level, page, position: Position::default() })
+            .map(|(&page, level)| TocEntry {
+                title: String::new(),
+                level,
+                page,
+                position: Position::default(),
+                y: None,
+            })
             .collect();
         for len in 0..=toc.len() {
             let toc = &toc[..len];
