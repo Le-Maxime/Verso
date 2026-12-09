@@ -186,6 +186,10 @@ pub struct Settings {
     /// The font that replaces Inter in the interface; `None` is Inter.
     /// Settings → Display → Interface → Interface font.
     pub ui_font: Option<UiFont>,
+    /// The interface language's code (`ru`, or an override file's name);
+    /// `None` is English. A language that is gone shows English (`i18n`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 /// [`Settings::light`]: the platform's `Frontlight`, in its own scale.
@@ -269,6 +273,7 @@ impl Default for Settings {
             keyboard_layouts: vec![KeyboardLayout::En],
             highlight: Default::default(),
             ui_font: None,
+            language: None,
         }
     }
 }

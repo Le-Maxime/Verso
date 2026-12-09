@@ -33,6 +33,7 @@ mod document;
 mod frame_watch;
 mod geom;
 mod gfx;
+mod i18n;
 // Used by the check on open and the bulk import.
 #[cfg_attr(not(test), allow(dead_code))]
 mod koreader;
@@ -347,6 +348,10 @@ fn run() -> Result<i32> {
     // One Store for every screen, so they share preferences and the dictionary service.
     let store = store::Store::new();
     let settings = store.settings();
+    // Before the first screen is made; English needs nothing until text is.
+    if settings.language.is_some() {
+        i18n::set_language(settings.language.as_deref(), settings.developer);
+    }
     platform.set_dark_refresh(settings.dark_refresh());
     let model = platform.model();
     // Auto-rotate starts the way the device is held, else as saved, on the

@@ -33,6 +33,7 @@ fn main() {
     println!("cargo:rustc-env=VERSO_GIT_COMMIT={commit}");
 
     embed_release_notes();
+    embed_translations();
 }
 
 /// `dist/release-notes/<version>.txt` as `(version, text)` pairs in
@@ -58,4 +59,28 @@ fn embed_release_notes() {
     out.push_str("]\n");
     let target = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("release_notes.rs");
     std::fs::write(target, out).expect("writing release_notes.rs");
+}
+
+/// `translations/<code>.ftl` as `(code, text)` pairs in
+/// `$OUT_DIR/translations.rs`, the interface's built-in languages (`i18n.rs`).
+fn embed_translations() {
+    let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../translations");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut files: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)
+        .expect("the translations folder")
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .filter_map(|p| Some((p.file_name()?.to_str()?.strip_suffix(".ftl")?.to_owned(), p.clone())))
+        .filter(|(code, _)| !code.starts_with('.'))
+        .collect();
+    files.sort();
+    let mut out = String::from("&[\n");
+    for (code, path) in files {
+        let path = path.canonicalize().expect("a translation file");
+        out.push_str(&format!("    ({code:?}, include_str!({:?})),\n", path.display().to_string()));
+    }
+    out.push_str("]\n");
+    let target = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("translations.rs");
+    std::fs::write(target, out).expect("writing translations.rs");
 }

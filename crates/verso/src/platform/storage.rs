@@ -58,6 +58,9 @@ pub struct DevicePaths {
     /// The user's sleep pictures, and the copies prepared for the screen.
     pub sleep: PathBuf,
     pub sleep_cache: PathBuf,
+    /// Translation files that replace a built-in language or add one
+    /// (`i18n`).
+    pub translations: PathBuf,
 }
 
 impl DevicePaths {
@@ -115,6 +118,7 @@ fn kobo(onboard: &Path) -> DevicePaths {
         temp: "/tmp".into(),
         sleep: verso.join("sleep"),
         sleep_cache: verso.join("cache/sleep"),
+        translations: verso.join("translations"),
     }
 }
 
@@ -140,6 +144,7 @@ fn device() -> DevicePaths {
         temp: "/tmp".into(),
         sleep: us.join("verso/sleep"),
         sleep_cache: us.join("verso/cache/sleep"),
+        translations: us.join("verso/translations"),
     }
 }
 
@@ -183,6 +188,7 @@ fn device() -> DevicePaths {
         // Inside Verso's own folders, not loose in the XDG data folder.
         sleep: data_home.join("verso/sleep"),
         sleep_cache: std::env::temp_dir().join("verso-cache/sleep"),
+        translations: data_home.join("verso/translations"),
     }
 }
 

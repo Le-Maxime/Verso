@@ -55,6 +55,9 @@ verso-update = { path = "../verso-update", default-features = false }
 # legacy encoding (windows-1251, KOI8-R, …) and encoding_rs decodes it.
 chardetng = "1.0.0"
 encoding_rs = "0.8"
+# The interface's translations (`i18n.rs`): Fluent files, plural rules.
+fluent-bundle = "0.16.0"
+unic-langid = "0.9.6"
 
 [features]
 default = ["desktop"]
@@ -75,3 +78,5 @@ verso-dict = { path = "../verso-dict", features = ["build"] }
 verso-update = { path = "../verso-update", features = ["release"] }
 # Tests compress .tar.bz2 dictionary archives; the app only decodes them.
 bzip2 = "0.6.1"
+# Tests walk the translation files' messages and variables.
+fluent-syntax = "0.12.0"
