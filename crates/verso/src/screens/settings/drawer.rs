@@ -428,7 +428,13 @@ impl Screen for DrawerScreen {
         if self.store.settings_saves() != self.settings_seen
             || self.store.has_bluetooth() != self.tiles.support.bluetooth
         {
+            let before = (self.tiles.shown(), self.tiles.more());
             self.load(cx.theme);
+            if (self.tiles.shown(), self.tiles.more()) != before {
+                // A held press would act on whichever tile moved under it.
+                self.shown.cancel_press();
+                self.more.cancel_press();
+            }
             cx.redraw();
         }
     }
@@ -550,10 +556,21 @@ mod tests {
         let wifi = lead(&s.shown, 0, &t);
         tap(&mut s, &t, PW, wifi);
         assert_eq!(store.settings().drawer_tiles[0], Tile::Bluetooth, "Wi-Fi off, Bluetooth kept");
-        // Found later: listed without reopening.
+        // Found later, under a held press: listed without reopening, and
+        // the press doesn't land on the tile that moved under it.
+        let first = lead(&s.shown, 0, &t).center();
+        let gesture = |s: &mut DrawerScreen, g| {
+            super::super::screen::tests::with_cx(&t, PW, &mut false, |cx| {
+                s.on_gesture(g, cx);
+            })
+        };
+        gesture(&mut s, Gesture::Down(first));
         store.set_has_bluetooth();
         super::super::screen::tests::settle(&mut s, &t, PW);
         assert_eq!(s.shown_names()[0], "Bluetooth");
+        let saved = store.settings().drawer_tiles;
+        gesture(&mut s, Gesture::Tap(first));
+        assert_eq!(store.settings().drawer_tiles, saved, "nothing turned off");
     }
 
     /// Every line is on one page, inside the content and above the pager

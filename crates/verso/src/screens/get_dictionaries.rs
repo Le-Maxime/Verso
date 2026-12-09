@@ -326,7 +326,7 @@ impl GetDictionaries {
             self.pager.place(Rect::new(c.x, self.note.y - t.mm(12.0), c.w, t.mm(11.0)), t);
             self.pager.rect().y
         };
-        let rows = self
+        let rows: Vec<Row> = self
             .items
             .iter()
             .map(|item| match item {
@@ -345,6 +345,14 @@ impl GetDictionaries {
                 }
             })
             .collect();
+        // A held tap would open the sheet of whichever pack moved under it
+        // when a background reply rearranges the list; a state label
+        // changing in place (download progress) keeps it.
+        let moved = rows.len() != self.list.rows.len()
+            || rows.iter().zip(&self.list.rows).any(|(new, old)| new.label != old.label);
+        if moved {
+            self.list.cancel_press();
+        }
         self.list.rows = rows;
         self.list_rect = Rect::new(s.x, top, s.w, (bottom - top).max(0));
         self.list.place(self.list_rect, t.row2, t.margin);
