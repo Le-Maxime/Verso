@@ -150,6 +150,7 @@ fn part(entry: &Line, compact: bool) -> Option<Part> {
     Some(Part {
         pos: entry.pos.clone(),
         ipa: entry.sounds.iter().find_map(|s| s.ipa.clone()).filter(|i| !i.trim().is_empty()),
+        note: None,
         senses,
         etymology: if compact { String::new() } else { entry.etymology_text.trim().to_owned() },
     })

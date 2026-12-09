@@ -26,6 +26,7 @@ fn extension_bar_never_takes_a_selection_handle_or_a_drag_through_its_strip() {
         end_visible: true,
         start_rtl: false,
         end_rtl: false,
+        context: None,
     });
     r.selection.extend();
     r.extension = Some(annotations::ExtendBar::new(&theme, r.screen));
@@ -74,6 +75,7 @@ fn the_dictionary_card_acts_on_the_book_selection_and_yields_handles_beside_it()
             end_visible: true,
             start_rtl: false,
             end_rtl: false,
+            context: None,
         });
         test_cx(&theme, |cx| r.lookup("word", Tab::Dictionary, cx));
         let Overlay::Lookup(lookup) = &r.overlay else { panic!("no lookup") };
@@ -199,6 +201,7 @@ fn a_long_press_stays_offline_and_sleeping_or_closing_drops_online_lookups() {
         end_visible: true,
         start_rtl: false,
         end_rtl: false,
+        context: None,
     };
     let long = Selection { text: "字".repeat(LONGEST_WORD + 1), ..word.clone() };
     let settings = Settings { translate_language: Some("de".into()), ..r.store.settings() };
@@ -253,6 +256,134 @@ fn a_long_press_stays_offline_and_sleeping_or_closing_drops_online_lookups() {
 }
 
 #[test]
+fn the_highlight_follows_each_dictionarys_match_and_a_drag_looks_up_the_passage_alone() {
+    use crate::{
+        document::{ContextUnit, LookupContext, Selection, TextRange},
+        geom::Rect,
+    };
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("lookup-fit");
+    // Dictionary a has the phrase, b the word alone.
+    r.store.save_dictionary_folders(&[]).unwrap();
+    std::fs::create_dir_all(r.store.dictionary_dir()).unwrap();
+    for (name, word) in [("a", "in spite of"), ("b", "in")] {
+        let path = r.store.dictionary_dir().join(name);
+        let mut idx = word.as_bytes().to_vec();
+        idx.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 7]);
+        std::fs::write(path.with_extension("idx"), &idx).unwrap();
+        std::fs::write(path.with_extension("dict"), b"meaning").unwrap();
+        let ifo = format!(
+            "StarDict's dict ifo file\nversion=2.4.2\nbookname={name}\nwordcount=1\nidxfilesize={}\nsametypesequence=m\n",
+            idx.len()
+        );
+        std::fs::write(path.with_extension("ifo"), ifo).unwrap();
+    }
+    r.pages = 10;
+    r.target = 2;
+    r.layout = LayoutState::Idle { trying: false };
+    r.shown = Some(test_page(1, 2));
+    let at = |name: &str| Position(name.into());
+    let unit = |i: usize, span| ContextUnit {
+        span,
+        range: TextRange { start: at(&format!("{i}")), end: at(&format!("{i}e")) },
+    };
+    let context = LookupContext {
+        text: "in spite of the".into(),
+        units: vec![unit(0, 0..2), unit(1, 3..8), unit(2, 9..11), unit(3, 12..15)],
+        anchor: 0,
+    };
+    let word = Selection {
+        range: TextRange { start: at("0"), end: at("0e") },
+        text: "in".into(),
+        rects: vec![Rect::new(100, 100, 40, 30)],
+        start_page: 2,
+        start_visible: true,
+        end_visible: true,
+        start_rtl: false,
+        end_rtl: false,
+        context: Some(context),
+    };
+    let select = |commands: &std::sync::mpsc::Receiver<Command>| {
+        commands
+            .try_iter()
+            .find_map(|c| if let Command::Select { request, query } = c { Some((request, query)) } else { None })
+    };
+    // Waits for the card's search, then draws, which fits the highlight.
+    let settle = |r: &mut Reader| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !matches!(&r.overlay, Overlay::Lookup(lookup) if lookup.searched()) {
+            assert!(Instant::now() < deadline, "no lookup reply");
+            test_cx(&theme, |cx| r.on_background(cx));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        draw_reader(r, &theme);
+    };
+    let shown = |r: &Reader| match &r.overlay {
+        Overlay::Lookup(lookup) => lookup.shown_query().to_owned(),
+        _ => panic!("no lookup"),
+    };
+    // A long-pressed word opens the card with its context.
+    let p = word.rects[0].center();
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(p), cx);
+        r.on_gesture(Gesture::LongPress(p), cx);
+        r.on_gesture(Gesture::End(p), cx);
+    });
+    let (request, _) = select(&commands).expect("a word request");
+    test_cx(&theme, |cx| r.receive(Reply::Selection { request, result: Ok(Some(word.clone())) }, cx));
+    settle(&mut r);
+    assert_eq!(shown(&r), "in spite of");
+    // The highlight grows to the phrase: its range and text at once, its
+    // rectangles from the engine, keeping the context.
+    let (request, query) = select(&commands).expect("the phrase's geometry");
+    let phrase = TextRange { start: at("0"), end: at("2e") };
+    assert!(matches!(&query, SelectionQuery::Geometry(range) if *range == phrase), "{query:?}");
+    assert_eq!(r.selection.selected.as_ref().map(|s| s.text.as_str()), Some("in spite of"));
+    let wide = vec![Rect::new(100, 100, 160, 30)];
+    let geometry =
+        Selection { text: String::new(), rects: wide.clone(), context: None, range: phrase.clone(), ..word.clone() };
+    test_cx(&theme, |cx| r.receive(Reply::Selection { request, result: Ok(Some(geometry.clone())) }, cx));
+    let selected = r.selection.selected.clone().unwrap();
+    assert_eq!((selected.text.as_str(), &selected.range, &selected.rects), ("in spite of", &phrase, &wide));
+    assert!(selected.context.is_some());
+    draw_reader(&mut r, &theme);
+    assert!(select(&commands).is_none(), "fitted once");
+    // Switching to the dictionary that has the word alone shrinks it back.
+    if let Overlay::Lookup(lookup) = &mut r.overlay {
+        lookup.show_match(1);
+    }
+    draw_reader(&mut r, &theme);
+    assert_eq!(shown(&r), "in");
+    let (request, query) = select(&commands).expect("the word's geometry");
+    assert!(matches!(&query, SelectionQuery::Geometry(range) if *range == word.range), "{query:?}");
+    assert_eq!(r.selection.selected.as_ref().map(|s| s.text.as_str()), Some("in"));
+    // If the engine finds nothing there, the range and text go back to
+    // the rectangles still shown.
+    test_cx(&theme, |cx| r.receive(Reply::Selection { request, result: Ok(None) }, cx));
+    let selected = r.selection.selected.clone().unwrap();
+    assert_eq!((selected.text.as_str(), &selected.range, &selected.rects), ("in spite of", &phrase, &wide));
+    // A dragged selection has no context: the passage alone, as it is.
+    r.overlay = Overlay::None;
+    r.selection.clear();
+    r.selection.selected = Some(Selection { context: None, ..word.clone() });
+    test_cx(&theme, |cx| r.lookup("in", Tab::Dictionary, cx));
+    settle(&mut r);
+    assert_eq!(shown(&r), "in");
+    assert!(select(&commands).is_none());
+    // A fitted phrase looked up again (Extend, Done, Dict) stays as it is:
+    // its context is for the word it grew from.
+    r.overlay = Overlay::None;
+    r.selection.clear();
+    r.selection.selected = Some(Selection { text: "in spite of".into(), range: phrase.clone(), ..word.clone() });
+    test_cx(&theme, |cx| r.lookup("in spite of", Tab::Dictionary, cx));
+    settle(&mut r);
+    assert_eq!(shown(&r), "in spite of");
+    assert!(select(&commands).is_none(), "the phrase stays selected");
+    drop(r);
+    remove_store("lookup-fit");
+}
+
+#[test]
 fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
     use crate::{
         document::{Selection, TextRange},
@@ -276,6 +407,7 @@ fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
             end_visible: true,
             start_rtl: false,
             end_rtl: false,
+            context: None,
         });
         test_cx(&theme, |cx| r.open_passage_actions(cx));
         let Overlay::SelectionActions(bar) = &r.overlay else { panic!("no passage bar") };
@@ -394,6 +526,7 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
         end_visible: true,
         start_rtl: false,
         end_rtl: false,
+        context: None,
     });
     r.selection.extend();
     r.extension = Some(annotations::ExtendBar::new(&theme, r.screen));
@@ -627,6 +760,7 @@ fn selection_composes_on_canvas_and_dismissal_or_sleep_restores_cached_pixels() 
             end_visible: true,
             start_rtl: false,
             end_rtl: false,
+            context: None,
         });
         let info =
             DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
@@ -688,6 +822,7 @@ fn a_style_picked_in_the_details_is_saved_remembered_and_used_by_the_next_highli
         end_visible: true,
         start_rtl: false,
         end_rtl: false,
+        context: None,
     });
     let next = r.draft(r.store.settings().highlight).unwrap();
     assert_eq!((next.style, next.color), (Style::Underline, Color::Yellow));

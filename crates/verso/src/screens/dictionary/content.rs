@@ -93,8 +93,14 @@ pub(super) fn content(
     match state {
         State::Definition { entries, base_forms } => {
             if let Some(forms) = base_forms {
-                let plural = if forms.count > 1 { "s" } else { "" };
-                blocks.push(plain(format!("Base form{plural} of “{}”", forms.query), t.small.gray(INK2), true));
+                let label = if forms.parts {
+                    "Parts"
+                } else if forms.count > 1 {
+                    "Base forms"
+                } else {
+                    "Base form"
+                };
+                blocks.push(plain(format!("{label} of “{}”", forms.query), t.small.gray(INK2), true));
                 blocks.push(StyledBlock::Gap(gap));
             }
             for (i, entry) in entries.iter().enumerate() {
@@ -173,6 +179,7 @@ pub(super) struct Visit {
     /// The page each tab showed.
     pub(super) pages: [usize; 3],
     pub(super) selected: Option<String>,
+    pub(super) context: Option<ContextWindow>,
     pub(super) snapshot: Option<Box<Snapshot>>,
     pub(super) online: Replies,
 }

@@ -4,6 +4,11 @@ selection.epub is original English/Russian text with punctuation, apostrophes,
 inline formatting, a soft hyphen, and enough text to span pages. Regenerate with
 `python3 scripts/gen-selection-fixture.py`. Licensed with Verso.
 
+lookup.epub is original Chinese, Thai (with vowel and tone marks), Japanese
+with `<ruby>` furigana, and English text with clause punctuation, for the
+long-press lookup context. Regenerate with
+`python3 scripts/gen-lookup-fixture.py`. Licensed with Verso.
+
 library2.epub and library3.epub are tiny original EPUB 2/3 package/cover fixtures,
 licensed with Verso. Regenerate with `python3 scripts/gen-library-fixtures.py`.
 They contain a nested OPF, multiple creators, escaped text, a percent-encoded PNG

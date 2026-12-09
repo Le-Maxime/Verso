@@ -52,7 +52,7 @@ fn styled_lookup_orders_content_and_pages_identically_in_both_orientations() -> 
                 },
                 Entry { headword: "leave".into(), blocks: vec![Block::plain("To depart.")] },
             ],
-            base_forms: Some(BaseForms { query: "leaves".into(), count: 2 }),
+            base_forms: Some(BaseForms { query: "leaves".into(), count: 2, parts: false }),
         };
         lookup.warnings = vec!["/gone is not available.".into()];
         let input = content(&lookup.state, false, false, &lookup.warnings, false, &t);
@@ -189,9 +189,11 @@ fn query_editing_switching_preferences_and_stale_replies() -> anyhow::Result<()>
         p.text
     };
     assert_eq!(first_paragraph(&exact), "Hello");
-    for (count, label) in [(1, "Base form of “axes”"), (2, "Base forms of “axes”")] {
+    for (count, parts, label) in
+        [(1, false, "Base form of “axes”"), (2, false, "Base forms of “axes”"), (2, true, "Parts of “axes”")]
+    {
         if let State::Definition { base_forms, .. } = &mut lookup.state {
-            *base_forms = Some(crate::dictionary::worker::BaseForms { query: "axes".into(), count });
+            *base_forms = Some(crate::dictionary::worker::BaseForms { query: "axes".into(), count, parts });
         }
         assert_eq!(first_paragraph(&lookup.state), label);
     }

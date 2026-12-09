@@ -133,9 +133,11 @@ fn bad_magic_version_or_sections_are_rejected() -> Result<()> {
     let mut bytes = good.clone();
     bytes[..8].copy_from_slice(b"NOTAPACK");
     assert!(refuse(bytes, "bad magic").contains("Not a word-form pack"));
-    let mut bytes = good.clone();
-    bytes[8..12].copy_from_slice(&(VERSION + 1).to_le_bytes());
-    assert!(refuse(bytes, "a newer version").contains("version"));
+    for (version, why) in [(VERSION - 1, "an older version"), (VERSION + 1, "a newer version")] {
+        let mut bytes = good.clone();
+        bytes[8..12].copy_from_slice(&version.to_le_bytes());
+        assert!(refuse(bytes, why).contains("version"));
+    }
     let mut bytes = good.clone();
     bytes[12..16].copy_from_slice(&9u32.to_le_bytes());
     assert!(refuse(bytes, "an unknown encoding").contains("encoding"));
@@ -170,6 +172,49 @@ fn fold_matches_dictionary_keys() {
 }
 
 #[test]
+fn fold_drops_arabic_and_hebrew_optional_marks() {
+    for (vocalized, plain) in [
+        // Harakat, tanwin and the dagger alif.
+        ("\u{643}\u{650}\u{62a}\u{64e}\u{627}\u{628}\u{64c}", "\u{643}\u{62a}\u{627}\u{628}"),
+        ("\u{647}\u{670}\u{630}\u{627}", "\u{647}\u{630}\u{627}"),
+        // Tatweel.
+        ("\u{643}\u{640}\u{62a}\u{640}\u{627}\u{628}", "\u{643}\u{62a}\u{627}\u{628}"),
+        // Hebrew points, a cantillation mark, and a presentation form (שׁ).
+        ("\u{5e9}\u{5b8}\u{5c1}\u{5dc}\u{5d5}\u{5b9}\u{5dd}", "\u{5e9}\u{5dc}\u{5d5}\u{5dd}"),
+        (
+            "\u{5d1}\u{5bc}\u{5b0}\u{5e8}\u{5b5}\u{5d0}\u{5e9}\u{5c1}\u{5b4}\u{596}\u{5d9}\u{5ea}",
+            "\u{5d1}\u{5e8}\u{5d0}\u{5e9}\u{5d9}\u{5ea}",
+        ),
+        ("\u{fb2a}", "\u{5e9}"),
+        // Maqaf stays.
+        (
+            "\u{5d1}\u{5bc}\u{5b5}\u{5d9}\u{5ea}\u{5be}\u{5e1}\u{5b5}\u{5e4}\u{5b6}\u{5e8}",
+            "\u{5d1}\u{5d9}\u{5ea}\u{5be}\u{5e1}\u{5e4}\u{5e8}",
+        ),
+        // Persian ye and kaf meet the Arabic letters, both ways.
+        ("\u{6a9}\u{62a}\u{627}\u{628}", "\u{643}\u{62a}\u{627}\u{628}"),
+        ("\u{6cc}\u{6a9}", "\u{64a}\u{643}"),
+    ] {
+        assert_eq!(fold(vocalized), fold(plain), "{vocalized}");
+        assert_eq!(fold(plain), plain, "{plain}");
+    }
+    // Hamza and madda letters stay distinct from bare alif, waw and ye, even
+    // vocalized; a separate hamza mark composes into its letter.
+    for (letter, bare) in [
+        ("\u{623}", "\u{627}"),
+        ("\u{625}", "\u{627}"),
+        ("\u{622}", "\u{627}"),
+        ("\u{624}", "\u{648}"),
+        ("\u{626}", "\u{64a}"),
+    ] {
+        assert_eq!(fold(letter), letter);
+        assert_ne!(fold(letter), fold(bare));
+    }
+    assert_eq!(fold("\u{627}\u{64e}\u{654}"), "\u{623}");
+    assert_eq!(fold("\u{6cc}\u{654}"), "\u{626}", "Persian ye with hamza is Arabic yeh with hamza");
+}
+
+#[test]
 fn fold_shortcut_matches_the_unicode_pipeline() {
     // The full pipeline, written out again so the shortcut is checked
     // against it rather than against itself.
@@ -184,12 +229,21 @@ fn fold_shortcut_matches_the_unicode_pipeline() {
                 let drop = match c {
                     '\u{301}' | '\u{300}' => cyrillic,
                     '\u{308}' => base == 'е',
+                    '\u{653}'..='\u{655}' => false,
+                    '\u{64b}'..='\u{65f}' | '\u{670}' | '\u{640}' => true,
+                    '\u{5be}' | '\u{5c0}' | '\u{5c3}' | '\u{5c6}' => false,
+                    '\u{591}'..='\u{5c7}' => true,
                     _ => false,
                 };
                 if !is_combining_mark(c) {
                     base = c;
                 }
                 !drop
+            })
+            .map(|c| match c {
+                'ی' => 'ي',
+                'ک' => 'ك',
+                _ => c,
             })
             .nfc()
             .collect::<String>()
@@ -203,7 +257,13 @@ fn fold_shortcut_matches_the_unicode_pipeline() {
     // Every BMP character alone and between neighbours that marks or
     // composition could join it to.
     for c in (0..=0xffff).filter_map(char::from_u32) {
-        for text in [format!("{c}"), format!("Е{c}\u{301}"), format!("a{c}\u{308}Я"), format!("ё{c}\u{300}")] {
+        for text in [
+            format!("{c}"),
+            format!("Е{c}\u{301}"),
+            format!("a{c}\u{308}Я"),
+            format!("ё{c}\u{300}"),
+            format!("ی{c}\u{654}"),
+        ] {
             check(&text);
         }
     }

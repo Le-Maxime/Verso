@@ -22,6 +22,7 @@ pub enum Script {
     Malayalam,
     Sinhala,
     Thai,
+    Lao,
     Khmer,
     Myanmar,
     Ethiopic,
@@ -100,6 +101,7 @@ const LANGUAGES: &[Language] = &[
     l("km", &["khm"], &[Khmer], "Khmer"),
     l("ko", &["kor"], &[Hangul], "Korean"),
     l("ky", &["kir"], CYRILLIC, "Kyrgyz"),
+    l("lo", &["lao"], &[Lao], "Lao"),
     l("la", &["lat"], LATIN, "Latin"),
     l("lv", &["lav", "lvs"], LATIN, "Latvian"),
     l("lt", &["lit"], LATIN, "Lithuanian"),
@@ -165,7 +167,6 @@ pub fn normalize_language(tag: &str) -> String {
             "snd" => "sd".into(),
             "div" => "dv".into(),
             "bod" | "tib" => "bo".into(),
-            "lao" => "lo".into(),
             "san" => "sa".into(),
             _ => tag,
         },
@@ -270,10 +271,11 @@ pub fn word_script(query: &str) -> Option<Script> {
             0x0d00..=0x0d7f => Malayalam,
             0x0d80..=0x0dff => Sinhala,
             0x0e00..=0x0e7f => Thai,
+            0x0e80..=0x0eff => Lao,
             0x1780..=0x17ff | 0x19e0..=0x19ff => Khmer,
             0x1000..=0x109f => Myanmar,
             0x1200..=0x139f | 0x2d80..=0x2ddf => Ethiopic,
-            0x3040..=0x30ff | 0x3400..=0x9fff | 0xf900..=0xfaff | 0x20000..=0x3134f => Cjk,
+            0x3005 | 0x3040..=0x30ff | 0x3400..=0x9fff | 0xf900..=0xfaff | 0x20000..=0x3134f => Cjk,
             0x1100..=0x11ff | 0x3130..=0x318f | 0xac00..=0xd7af => Hangul,
             _ => return None,
         };
@@ -325,5 +327,13 @@ mod tests {
             let script = word_script(word).unwrap();
             assert!(language_scripts(code).contains(&script), "{code} {script:?}");
         }
+    }
+    #[test]
+    fn word_script_covers_lao_and_the_kanji_repeat_mark() {
+        assert_eq!(normalize_language("lao"), "lo");
+        assert_eq!(word_script("ພາສາລາວ"), Some(Lao));
+        assert!(language_scripts("lo").contains(&Lao));
+        assert_eq!(word_script("人々"), Some(Cjk));
+        assert_eq!(word_script("時々"), Some(Cjk));
     }
 }

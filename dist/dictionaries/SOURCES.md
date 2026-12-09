@@ -16,7 +16,7 @@ licences.
 
 | Source | Download | Packs |
 |---|---|---|
-| English Wiktionary | <https://kaikki.org/dictionary/raw-wiktextract-data.jsonl.gz> (all languages, about 3 GB) | English, and German, French, Spanish, Italian, Portuguese, Russian, Polish, Dutch, Swedish, Ukrainian, Czech, Greek and Latin explained in English |
+| English Wiktionary | <https://kaikki.org/dictionary/raw-wiktextract-data.jsonl.gz> (all languages, about 3 GB) | English, and German, French, Spanish, Italian, Portuguese, Russian, Polish, Dutch, Swedish, Ukrainian, Czech, Greek, Latin, Vietnamese and Thai explained in English |
 | German, French, Spanish, Russian, Italian, Portuguese, Polish and Dutch Wiktionary | `https://kaikki.org/dictionary/downloads/<code>/<code>-extract.jsonl.gz` | Each language explained in itself |
 
 A pack keeps the entries whose `lang_code` is its language. Each headword
@@ -53,6 +53,20 @@ restored from GCIDE's transliteration), senses, quotations with their
 authors, notes and collocations. Headword lines and source notes such as
 `[1913 Webster]` are left out. Inflections, derived words and other
 spellings become StarDict synonyms.
+
+## CC-CEDICT (CC BY-SA 4.0)
+
+[CC-CEDICT](https://cc-cedict.org/wiki/), the community Chinese–English
+dictionary published by MDBG, based on CEDICT by Paul Andrew Denisowski.
+Download: <https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz>.
+Pack: Chinese–English (CC-CEDICT).
+
+Each Simplified headword becomes one article: its readings in pinyin with
+tone marks, each with its numbered English senses and, when it differs, its
+Traditional form. A Traditional form that maps one to one onto a
+Simplified word becomes a StarDict synonym of it. One that shares its Simplified form
+with other Traditional words (`髮` and `發` are both `发`) gets an article
+of its own readings, so looking it up shows only the words it can be.
 
 ## Moby Thesaurus (public domain)
 

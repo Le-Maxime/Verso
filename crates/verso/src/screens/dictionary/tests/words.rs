@@ -125,6 +125,39 @@ fn words_in_a_definition_look_up_on_tap_or_long_press_but_not_on_swipes() {
 }
 
 #[test]
+fn a_character_tapped_in_a_definition_looks_up_the_longest_word_around_it() {
+    let (root, store) = words(&[("china", "他是中国人。"), ("中国人", "Chinese person"), ("国", "country")]);
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let mut text = TextRenderer::new();
+    let mut lookup =
+        Lookup::new("china", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
+    wait(&mut lookup, &t, screen);
+    draw_hints(&mut lookup, &t, screen, &mut text);
+    // The tap takes one character, not the run, and its neighbours find the word.
+    let character = find_word(&mut lookup, "国", &mut text);
+    tap(&mut lookup, character, &t, screen);
+    draw_hints(&mut lookup, &t, screen, &mut text);
+    assert_eq!((lookup.depth(), lookup.query.as_str()), (1, "国"));
+    wait(&mut lookup, &t, screen);
+    assert_eq!(lookup.shown_query(), "中国人");
+    // The word shown is the match: tapping it is no step, tapping the
+    // character looked up is.
+    lookup.look_up_word("中国人".into(), None);
+    assert_eq!(lookup.depth(), 1);
+    lookup.look_up_word("国".into(), None);
+    assert_eq!(lookup.depth(), 2);
+    wait(&mut lookup, &t, screen);
+    lookup.choose(1);
+    assert_eq!(lookup.shown_query(), "国");
+    worker.flush().unwrap();
+    drop(lookup);
+    drop(worker);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn a_button_hidden_under_the_finger_lets_go() {
     let (root, store) = fixture();
     let t = Theme::for_dpi(300);
@@ -178,7 +211,7 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
     assert_eq!(lookup.pager.page, 2);
     let depth0_body = lookup.body_full.h;
     // Looking up the same word again, in any case, is no step.
-    lookup.look_up_word("BOXES".into());
+    lookup.look_up_word("BOXES".into(), None);
     assert_eq!(lookup.depth(), 0);
     assert!(!lookup.pending);
     // A manual edit is a step like a tapped word.
@@ -218,7 +251,7 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
     }
     // After a dictionary change the kept reply is stale: Back asks again,
     // then restores the dictionary and the page.
-    lookup.look_up_word("box".into());
+    lookup.look_up_word("box".into(), None);
     wait(&mut lookup, &t, screen);
     worker.edit(crate::dictionary::sets::Edit::MoveDictionary {
         set: crate::dictionary::sets::DEFAULT.into(),
@@ -264,7 +297,7 @@ fn history_keeps_24_steps_and_the_newest_6_replies() {
         // Pretend each word's reply arrived.
         lookup.pending = false;
         lookup.complete = true;
-        lookup.look_up_word(format!("w{i}"));
+        lookup.look_up_word(format!("w{i}"), None);
     }
     assert_eq!(lookup.depth(), 24);
     assert_eq!(lookup.history[0].query, "w6", "the oldest steps go first");

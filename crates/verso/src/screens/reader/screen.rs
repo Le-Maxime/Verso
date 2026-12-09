@@ -288,6 +288,8 @@ impl Screen for Reader {
             Overlay::End(sheet) => sheet.draw(cx),
             Overlay::ImageViewer(_) => {}
         }
+        // Drawing the card may have taken a reply that matched another span.
+        self.fit_selection();
         // Without a page, the centred message above is the only one.
         let settings_failed = self.settings_save_pending && self.settings_save_at.is_none();
         if self.shown.is_some()

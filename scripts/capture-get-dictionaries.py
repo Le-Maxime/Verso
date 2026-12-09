@@ -3,7 +3,8 @@
 for a library of German and French books, with one pack installed and one
 with an update; a search by native name; the sheet of a large pack (English
 Wiktionary, for a library of English books); and a row installing, its
-download stopped at 40%.
+download stopped at 40%. Lookup cards: Arabic, Japanese and a German
+compound split into its parts.
 
 A local server offers the packs of dist/dictionaries/packs.toml in a catalog
 signed with a throwaway key (VERSO_DICTIONARY_URL, trusted through
@@ -128,6 +129,17 @@ def main():
         '<p>辞書 読書 日本語 文学</p>',
         'Japanese-English',
         [('辞書', '<ar><k>辞書</k><def><i>noun</i> — じしょ (jisho)\n1. dictionary; lexicon.\n2. reference book listing words and their meanings.\n<ex>日本語の辞書で言葉の意味を調べる。</ex></def></ar>')],
+        (mm(11), mm(6)),
+    )
+    lookup_scene(
+        'portrait-lookup-german-compound',
+        'de',
+        'Ein deutsches Buch',
+        '<p>Lebensversicherung ist teuer.</p>',
+        'German-English',
+        [('Leben', '<ar><k>Leben</k><def><i>noun, neuter</i>\n1. life.\n2. living, existence.</def></ar>'),
+         ('Versicherung', '<ar><k>Versicherung</k><def><i>noun, feminine</i> (plural Versicherungen)\n'
+          '1. insurance.\n2. assurance, affirmation.</def></ar>')],
         (mm(11), mm(6)),
     )
     mixed_library_scene()

@@ -45,7 +45,7 @@ fn long_text_reaches_the_dictionaries_and_is_never_cut() {
     // From the book, and from a definition; only Wikipedia has a limit.
     for (word, wikipedia) in [(chemical, Tab::Wikipedia), (long.as_str(), Tab::Dictionary)] {
         let mut chained = card("boxes");
-        chained.look_up_word(word.into());
+        chained.look_up_word(word.into(), None);
         wait(&mut chained, &t, screen);
         for mut lookup in [card(word), chained] {
             assert!(found(&lookup) && lookup.on_dictionary(), "{word}");

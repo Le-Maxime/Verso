@@ -30,7 +30,7 @@ fn publications(f: &Fixture, delay: impl Fn(&Mailbox) -> bool) -> Vec<Reply> {
         }
         true
     };
-    inner(f).lookup_session(&request, "boxes", "", &current);
+    inner(f).lookup_session(&request, "boxes", "", None, &current);
     results.lock().unwrap().clone()
 }
 

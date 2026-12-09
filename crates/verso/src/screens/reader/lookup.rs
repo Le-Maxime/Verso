@@ -1,6 +1,7 @@
 //! Selection and lookup glue: `selection_context`, `selected_rect`,
 //! `handle_cover`, `selection_released` and `open_passage_actions` for the
-//! selection; `lookup` opens the card, with `dictionary_service`,
+//! selection; `lookup` opens the card and `fit_selection` resizes the
+//! selection to its match, with `dictionary_service`,
 //! `dictionary_selection`, `online_languages` and `save_choice`.
 use super::*;
 
@@ -63,7 +64,9 @@ impl Reader {
         let languages = self.online_languages(&state, &settings);
         let tabs = Tabs::new(tab, self.store.online(), self.worker.waker(), languages);
         let offer = self.store.updates().offer("wordforms-ru");
-        let mut lookup = Lookup::new(query, service, cx.theme, self.screen, word, selection, tabs)
+        // A long-pressed word (not a drag) comes with the units around it.
+        let context = self.selection.selected.as_ref().and_then(|s| s.context.as_ref()).map(Into::into);
+        let mut lookup = Lookup::in_context(query, context, service, cx.theme, self.screen, word, selection, tabs)
             .with_keyboard_layouts(&settings.keyboard_layouts, cx.theme)
             .with_forms_offer(offer, cx.theme);
         if settings.dictionary_expanded {
@@ -71,6 +74,16 @@ impl Reader {
         }
         self.overlay = Overlay::Lookup(Box::new(lookup));
         cx.redraw();
+    }
+    /// Resizes the book's selection to the span the card's shown dictionary
+    /// matched, which may be longer or shorter than the long-pressed word.
+    pub(super) fn fit_selection(&mut self) {
+        let Overlay::Lookup(lookup) = &self.overlay else { return };
+        if let Some(units) = lookup.book_units()
+            && let Some(context) = self.selection_context()
+        {
+            self.selection.fit(units, context, &self.worker);
+        }
     }
     pub(super) fn selection_released(&mut self, cx: &mut EventCx) {
         if let Some(text) = self.selection.take_released() {

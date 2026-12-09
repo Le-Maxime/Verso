@@ -218,7 +218,7 @@ impl Lookup {
             return Some(LookupEvent::Note);
         }
         if search.on_gesture(g) {
-            return Some(LookupEvent::Search(self.query.clone()));
+            return Some(LookupEvent::Search(self.shown_query().to_owned()));
         }
         if extend.on_gesture(g) {
             return Some(LookupEvent::Extend);
@@ -270,7 +270,7 @@ impl Lookup {
                     return;
                 }
                 match press.hit {
-                    Some(Some(hit)) => self.look_up_word(hit.query),
+                    Some(Some(hit)) => self.look_up_word(hit.query, hit.context),
                     Some(None) => {}
                     None => {
                         press.released = true;

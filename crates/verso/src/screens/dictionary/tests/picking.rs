@@ -60,6 +60,10 @@ fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts()
         assert!(p.back.rect().bottom() <= screen.bottom());
         assert!(lookup.body.h > t.target);
         assert!(p.list.rows[0].sub.as_ref().unwrap().contains("base form"));
+        lookup.matches[0].hits.parts = true;
+        lookup.refresh_picker(&t);
+        let p = lookup.picker.as_ref().unwrap();
+        assert!(p.list.rows[0].sub.as_ref().unwrap().contains("(parts)"));
         let swipe = Gesture::Swipe { dir: Direction::Left, from: lookup.body.center(), to: lookup.body.center() };
         cx(&t, screen, |cx| lookup.on_gesture(&swipe, cx));
         assert_eq!(lookup.picker.as_ref().unwrap().list.page, 1);

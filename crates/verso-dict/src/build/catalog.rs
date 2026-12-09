@@ -33,8 +33,8 @@ pub struct Licence {
 #[serde(deny_unknown_fields)]
 pub struct Source {
     /// The converter: `kaikki` (Wiktextract JSONL), `wordnet` (WN-LMF
-    /// XML), `gcide` (the unpacked GCIDE folder) or `moby` (Moby
-    /// Thesaurus text).
+    /// XML), `gcide` (the unpacked GCIDE folder), `moby` (Moby
+    /// Thesaurus text) or `cedict` (CC-CEDICT text).
     pub format: String,
     /// Where `scripts/build-dictionaries.sh` downloads it.
     pub url: String,
@@ -63,7 +63,7 @@ pub struct Pack {
     pub lang: Option<String>,
 }
 /// The converters `vdict-build` has.
-pub const FORMATS: [&str; 4] = ["kaikki", "wordnet", "gcide", "moby"];
+pub const FORMATS: [&str; 5] = ["kaikki", "wordnet", "gcide", "moby", "cedict"];
 
 fn dictionary() -> String {
     "dictionary".into()

@@ -1,8 +1,8 @@
 //! The article layout shared by converters whose sources are lists of
-//! senses (Wiktextract, WordNet):
+//! senses (Wiktextract, WordNet, CC-CEDICT):
 //!
 //! ```text
-//! noun /ɹʌn/                       part of speech muted, IPA
+//! noun /ɹʌn/                       part of speech muted, IPA (CC-CEDICT: pinyin, form muted)
 //! 1. (intransitive) To move fast.  numbered senses, labels muted
 //!     Synonyms: scamper, scurry    muted and indented (WordNet)
 //!     He ran home.                 examples muted and indented (full only)
@@ -21,6 +21,8 @@ pub(super) const MAX_ARTICLE: usize = 256 * 1024;
 pub(super) struct Part {
     pub pos: String,
     pub ipa: Option<String>,
+    /// Muted after the IPA, such as CC-CEDICT's `Traditional 髮`.
+    pub note: Option<String>,
     pub senses: Vec<Gloss>,
     pub etymology: String,
 }
@@ -120,12 +122,22 @@ pub(super) fn render(parts: &[Part], compact: bool) -> String {
         if i > 0 {
             out.push_str("<br>");
         }
-        out.push_str("<p><small><i>");
-        escape(pos_name(&part.pos), &mut out);
-        out.push_str("</i></small>");
+        out.push_str("<p>");
+        if !part.pos.is_empty() {
+            out.push_str("<small><i>");
+            escape(pos_name(&part.pos), &mut out);
+            out.push_str("</i></small>");
+        }
         if let Some(ipa) = &part.ipa {
-            out.push(' ');
+            if !part.pos.is_empty() {
+                out.push(' ');
+            }
             escape(ipa, &mut out);
+        }
+        if let Some(note) = &part.note {
+            out.push_str(" <small>");
+            escape(note, &mut out);
+            out.push_str("</small>");
         }
         out.push_str("</p>");
         let (mut number, mut sub) = (0, 0);

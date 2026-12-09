@@ -81,7 +81,7 @@ impl Lookup {
             let hit = press.hit.take().flatten();
             self.word_press = None;
             if let Some(hit) = hit {
-                self.look_up_word(hit.query);
+                self.look_up_word(hit.query, hit.context);
                 return true;
             }
         }
@@ -102,7 +102,7 @@ impl Lookup {
         } else {
             // As much as may show.
             let start = |query: &str| one_line(&query.chars().take(QUERY_LIMIT).collect::<String>());
-            let words = start(&self.query);
+            let words = start(self.shown_query());
             let label = if words.is_empty() { "Look up a word" } else { words.as_str() };
             let style = t.dictionary_headword;
             let gap = t.mm(1.5);

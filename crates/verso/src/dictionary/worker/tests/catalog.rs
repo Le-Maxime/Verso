@@ -209,7 +209,7 @@ fn worker_forms_exceptions_possessives_function_words_and_non_english_exact() {
         let reply = f.lookup(query);
         let Some(State::Definition { entries, base_forms }) = reply.state else { panic!("no forms for {query}") };
         assert_eq!(entries.iter().map(|e| e.headword.as_str()).collect::<Vec<_>>(), expected, "{query}");
-        assert_eq!(base_forms, Some(BaseForms { query: query.into(), count: expected.len() }));
+        assert_eq!(base_forms, Some(BaseForms { query: query.into(), count: expected.len(), parts: false }));
     }
     for query in ["zzqxyings", "his", "against", "this", "two words"] {
         assert_eq!(f.lookup(query).state, Some(State::NoResult), "{query}");

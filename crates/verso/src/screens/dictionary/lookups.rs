@@ -23,6 +23,8 @@ impl Lookup {
         let changed = !same_query(&query, &self.query);
         if changed {
             self.push_history();
+            // Typed: no longer the word on the page.
+            self.context = None;
         }
         self.query = query;
         if self.on_dictionary() {
@@ -37,7 +39,25 @@ impl Lookup {
             self.reset_layout();
         }
         self.stop_typing();
-        self.tabs.ask(&self.query);
+        self.ask_online();
+    }
+    /// Asks the online tab shown about the text shown.
+    fn ask_online(&mut self) {
+        let query = self.shown_query().to_owned();
+        self.tabs.ask(&query);
+    }
+    /// The shown match's text is no longer `before` (a reply, or another
+    /// dictionary, matched a longer or shorter span): the online tabs'
+    /// answers were about the old text.
+    fn requery(&mut self, before: &str) {
+        if self.shown_query() == before {
+            return;
+        }
+        self.tabs.take_replies();
+        if !self.on_dictionary() {
+            self.reset_layout();
+            self.ask_online();
+        }
     }
     pub(super) fn stop_typing(&mut self) {
         self.field.focused = false;
@@ -82,17 +102,20 @@ impl Lookup {
         if tab == Tab::Dictionary && !self.asked {
             self.repeat(false);
         }
-        self.tabs.ask(&self.query);
+        self.ask_online();
     }
-    /// Looks up a word tapped in the definition, unless it is the word shown.
-    pub(super) fn look_up_word(&mut self, query: String) {
-        if same_query(&query, &self.query) {
+    /// Looks up a word tapped in the definition, in `context` (the clusters
+    /// or words around it), unless it is the word shown: the shown match's
+    /// text, or the query without one.
+    pub(super) fn look_up_word(&mut self, query: String, context: Option<ContextWindow>) {
+        if same_query(&query, self.shown_query()) {
             return;
         }
         self.push_history();
         self.field.edit(&TextInput::Clear);
         self.field.edit(&TextInput::Insert(query.clone()));
         self.query = query;
+        self.context = context;
         self.repeat(false);
     }
     /// Remembers the current lookup before the chain moves on, with its
@@ -115,6 +138,7 @@ impl Lookup {
             tab,
             pages,
             selected: self.selected.clone(),
+            context: self.context.clone(),
             snapshot,
             online: self.tabs.take_replies(),
         });
@@ -149,6 +173,7 @@ impl Lookup {
         self.field.edit(&TextInput::Clear);
         self.field.edit(&TextInput::Insert(one_line(&visit.query)));
         self.query = visit.query;
+        self.context = visit.context;
         self.tab_pages = visit.pages;
         self.restore_page = Some(visit.pages[visit.tab.index()]);
         self.reset_layout();
@@ -179,11 +204,12 @@ impl Lookup {
                 }
             }
         }
-        self.tabs.ask(&self.query);
+        self.ask_online();
     }
     /// Runs the last submitted query again, leaving any unsubmitted field edit.
     pub(super) fn repeat(&mut self, rescan: bool) {
-        self.request = self.worker.lookup_in(self.query.clone(), rescan, self.selection.clone());
+        self.request =
+            self.worker.lookup_context(self.query.clone(), rescan, self.selection.clone(), self.context.clone());
         self.session_live = true;
         self.asked = true;
         self.pending = true;
@@ -235,6 +261,7 @@ impl Lookup {
                 .selected
                 .as_ref()
                 .is_some_and(|s| reply.complete && !reply.matches.iter().any(|m| &m.dictionary == s));
+            let before = self.shown_query().to_owned();
             self.matches = reply.matches;
             self.sets = reply.sets;
             if (self.selected.is_none() || self.selected == reply.selected || gone)
@@ -255,6 +282,7 @@ impl Lookup {
             if let Some(error) = reply.save_error {
                 self.pending_save_error = Some(error);
             }
+            self.requery(&before);
             self.refresh_picker(t);
             true
         } else {
@@ -392,7 +420,7 @@ impl Lookup {
     pub(super) fn show_new_reply(&mut self) {
         self.restore_page = None;
         self.reset_layout();
-        self.tabs.ask(&self.query);
+        self.ask_online();
     }
     pub(super) fn choose(&mut self, index: usize) {
         let Some(matched) = self.matches.get(index) else { return };
@@ -402,13 +430,16 @@ impl Lookup {
         let dictionary = matched.dictionary.clone();
         if !self.session_live {
             // Back showed a kept reply; the worker's session is another word.
-            self.request = self.worker.lookup_in(self.query.clone(), false, self.selection.clone());
+            self.request =
+                self.worker.lookup_context(self.query.clone(), false, self.selection.clone(), self.context.clone());
             self.session_live = true;
             self.complete = false;
             self.revision = self.worker.revision();
         }
         self.worker.open(&dictionary);
+        let before = self.shown_query().to_owned();
         self.selected = Some(dictionary);
+        self.requery(&before);
         self.restore_page = None;
         self.pending = true;
         self.first_frame = true;
@@ -452,7 +483,11 @@ impl Lookup {
                         .find(|d| d.id == m.dictionary)
                         .map_or_else(|| m.dictionary.clone(), |d| self.title(d));
                     let headwords = crate::gfx::isolate_bidi(&m.headwords().join(", ")).into_owned();
-                    let label = if m.hits.forms.is_some() { format!("{headwords} (base form)") } else { headwords };
+                    let label = match m.hits.forms {
+                        Some(_) if m.hits.parts => format!("{headwords} (parts)"),
+                        Some(_) => format!("{headwords} (base form)"),
+                        None => headwords,
+                    };
                     Row::new(name)
                         .sub(format!(
                             "{label} · {} {}",

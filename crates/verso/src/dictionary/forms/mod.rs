@@ -2,7 +2,9 @@
 //! language turns a word into candidate lemmas, and the lookup checks them
 //! against real headwords. English is built in; other languages read a
 //! word-form pack (`<lang>.vwf`) from the word-forms folder, and any other
-//! language a Hunspell dictionary the user installed.
+//! language a Hunspell dictionary the user installed. Compound words split
+//! into known parts in `compound`.
+pub(super) mod compound;
 mod english;
 mod hunspell;
 mod table;
