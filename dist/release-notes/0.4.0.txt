@@ -1,0 +1,65 @@
+Verso 0.4.0, with experimental Kobo support, proper right-to-left reading,
+and notes that can stay out of your reading progress.
+
+## New
+- Experimental Kobo support: Verso now has a Kobo build alongside the
+  Kindle one, for supported Kobo e-readers. It is in the same release;
+  see the install guide for the Kobo files.
+- Right-to-left books now read properly. Arabic, Hebrew, Persian, Urdu
+  and other right-to-left books turn the other way (the left side goes
+  forward), the progress bar fills from the right, and Verso adds Arabic
+  and Hebrew keyboards and automatic full shaping for complex scripts.
+  Search ignores vowel marks in unpointed Arabic and Hebrew. To keep
+  left-to-right page turns, turn off Settings → Reading → Tap zones →
+  Flip page turns for RTL books.
+- Footnotes and endnotes can stay out of progress, so they no longer
+  make a book look longer than what you have left. Turn on Leave notes
+  out of progress in Contents, or set it for every book in Settings →
+  Reading → Pages. Page numbers and totals then count only the main
+  book, left-out pages show their place as [3 / 12], the book is marked
+  Finished at its last counted page, and you can also long-press a
+  Contents entry to leave out a whole part. A new Skip hidden sections
+  when turning pages switch is in Settings → Reading → Pages too.
+- Long-pressing a word now looks at the words around it and prefers the
+  longest matching phrase, which helps in Chinese, Japanese, Thai and
+  Vietnamese, and picks the right character in Thai, Khmer and Myanmar.
+  Unlisted compound words in German, Dutch, the Scandinavian languages,
+  Icelandic, Afrikaans and Finnish can also split into their dictionary
+  parts, and Arabic, Persian and Hebrew vowel marks are folded in
+  dictionary lookups.
+- Chinese, Vietnamese and Thai dictionary packs join Get dictionaries.
+- Font size now goes from 6 to 48 pt, in 2 pt steps above 24 pt, so large
+  print actually gets larger on high-resolution screens.
+- Font menus now list only fonts that fit your device and the book's
+  script.
+- Settings → Help → About this Kindle shows your model, firmware,
+  memory, storage and processor use (About this Kobo or Tolino on those
+  devices). An optional System tile in the Top Drawer opens the same
+  readings over the screen you are on.
+
+## Fixed
+- Time left in chapter and book is no longer blank on a newly opened
+  book: it shows an estimate (marked ~) from a typical reading speed
+  until Verso has measured yours.
+- Very large books open and show Contents much sooner. Contents now
+  arrive after the first page, books without publisher page numbers no
+  longer spend a minute or more building a page list Verso makes up
+  itself and simply show Verso's pages instead.
+- In landscape, the side margin setting is now the margin you get,
+  instead of a minimum around a centered column.
+- The sleep cover now stands upright in Landscape left instead of upside
+  down.
+- Closing the Top Drawer now cleanly refreshes just its area, so the
+  panel no longer ghosts over the page after you drag the light sliders.
+- Centered titles and scene breaks no longer shift with the Paragraphs
+  indent, and the first paragraph after a heading keeps its flush start.
+- Chapter tracking now follows deeply nested Contents such as
+  Volume → Book → Chapter, instead of showing the enclosing part.
+- A library folder holding only other files now shows as No books
+  instead of disappearing from Library.
+- If a data file cannot be read, Verso now leaves it in place instead of
+  overwriting it on the next save.
+- A broad speed pass makes page turns, redraws, library scans and
+  dictionary lookups do less work, so they respond more quickly.
+- Many smaller fixes and polish across reading, the library, search,
+  dictionaries and sync.
