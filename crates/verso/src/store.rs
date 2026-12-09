@@ -25,8 +25,8 @@ pub use crate::reader::TapZones;
 use anyhow::{Context, Result};
 #[cfg(test)]
 pub(crate) use atomic::batch_sync_count;
-pub(crate) use atomic::{atomic, atomic_batch, atomic_bytes, read, read_checked, read_to_edit};
-use atomic::{atomic_batch_with_progress, frozen, set_aside};
+pub(crate) use atomic::{atomic, atomic_batch, atomic_bytes, read, read_checked, read_to_edit, set_aside};
+use atomic::{atomic_batch_with_progress, frozen};
 pub use dictionary_folders::{
     MAX_DICTIONARY_FOLDERS, default_dictionary_folders, find_dictionary_folder, koreader_dictionary_folder,
     with_dictionary_folder, without_dictionary_folder,

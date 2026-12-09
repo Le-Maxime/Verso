@@ -136,29 +136,63 @@ impl Default for Installed {
     }
 }
 
+/// What `installed.json` held when it was read.
+enum Recorded {
+    Found(Installed),
+    Missing,
+    /// It doesn't parse: lost either way.
+    Damaged(anyhow::Error),
+}
+
 impl Installed {
-    /// Missing or unreadable: nothing recorded (the packs still work; the
-    /// page offers them again).
+    /// For showing: missing or unreadable is nothing recorded (the packs
+    /// still work; the page offers them again).
     pub fn read(folder: &Folder) -> Self {
         let path = folder.installed();
-        let read = || -> anyhow::Result<Option<Self>> {
-            let file = match fs::File::open(&path) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-                file => file?,
-            };
-            let mut bytes = Vec::new();
-            file.take(MAX_INSTALLED_BYTES + 1).read_to_end(&mut bytes)?;
-            anyhow::ensure!(bytes.len() as u64 <= MAX_INSTALLED_BYTES, "too large");
-            let installed: Self = serde_json::from_slice(&bytes)?;
-            anyhow::ensure!(installed.format == INSTALLED_FORMAT, "format {}", installed.format);
-            Ok(Some(installed))
-        };
-        read()
-            .unwrap_or_else(|e| {
+        match Self::load(&path) {
+            Ok(Recorded::Found(installed)) => installed,
+            Ok(Recorded::Missing) => Self::default(),
+            Ok(Recorded::Damaged(e)) | Err(e) => {
                 log::warn!("{}: {e:#}", path.display());
-                None
-            })
-            .unwrap_or_default()
+                Self::default()
+            }
+        }
+    }
+
+    /// For a rewrite: only a missing or damaged file (set aside as
+    /// `.bad`) starts from nothing. One that can't be read, or that a newer
+    /// Verso wrote, is an error, so no other pack's record is dropped.
+    fn read_to_edit(folder: &Folder) -> anyhow::Result<Self> {
+        let path = folder.installed();
+        match Self::load(&path)? {
+            Recorded::Found(installed) => Ok(installed),
+            Recorded::Missing => Ok(Self::default()),
+            Recorded::Damaged(e) => {
+                crate::store::set_aside(&path, &format!("{e:#}"))?;
+                Ok(Self::default())
+            }
+        }
+    }
+
+    fn load(path: &Path) -> anyhow::Result<Recorded> {
+        #[derive(Deserialize)]
+        struct Format {
+            format: u32,
+        }
+        let file = match fs::File::open(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Recorded::Missing),
+            file => file?,
+        };
+        let mut bytes = Vec::new();
+        file.take(MAX_INSTALLED_BYTES + 1).read_to_end(&mut bytes)?;
+        anyhow::ensure!(bytes.len() as u64 <= MAX_INSTALLED_BYTES, "too large");
+        // The format first: a newer one may not parse as this one.
+        let format = match serde_json::from_slice::<Format>(&bytes) {
+            Ok(f) => f.format,
+            Err(e) => return Ok(Recorded::Damaged(e.into())),
+        };
+        anyhow::ensure!(format == INSTALLED_FORMAT, "format {format}, from a newer Verso");
+        Ok(serde_json::from_slice(&bytes).map_or_else(|e| Recorded::Damaged(e.into()), Recorded::Found))
     }
 
     pub fn pack(&self, id: &str) -> Option<&Pack> {
@@ -183,10 +217,16 @@ struct PackFile {
     version: String,
 }
 
-fn read_pack_file(dir: &Path) -> Option<PackFile> {
+/// None when the pack is gone or its `pack.json` is damaged; an error when
+/// it can't be read (perhaps only for now).
+fn read_pack_file(dir: &Path) -> io::Result<Option<PackFile>> {
+    let file = match fs::File::open(dir.join("pack.json")) {
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(None),
+        file => file?,
+    };
     let mut bytes = Vec::new();
-    fs::File::open(dir.join("pack.json")).ok()?.take(64 * 1024).read_to_end(&mut bytes).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    file.take(64 * 1024).read_to_end(&mut bytes)?;
+    Ok(serde_json::from_slice(&bytes).ok())
 }
 
 /// Puts the downloads folder right after a crash, before anything scans
@@ -208,14 +248,21 @@ pub fn recover(folder: &Folder) {
         }
     }
     remove_all(&folder.root.join(".removing"));
-    let mut installed = Installed::read(folder);
+    let mut installed = match Installed::read_to_edit(folder) {
+        Ok(installed) => installed,
+        Err(e) => return log::warn!("dictionary downloads: {e:#}"),
+    };
     let before = installed.clone();
     installed.packs.retain_mut(|pack| match read_pack_file(&folder.pack(&pack.id)) {
-        Some(file) if file.id == pack.id => {
+        Ok(Some(file)) if file.id == pack.id => {
             pack.version = file.version;
             true
         }
-        _ => false,
+        Ok(_) => false,
+        Err(e) => {
+            log::warn!("dictionary {}: reading pack.json: {e}", pack.id);
+            true
+        }
     });
     if installed != before
         && let Err(e) = installed.write(folder)
@@ -264,10 +311,12 @@ pub fn swap_in(folder: &Folder, pack: &Pack, staged: &Path, cache: &Path) -> any
             let _ = fs::remove_file(&prebuilt);
         }
     }
-    let mut installed = Installed::read(folder);
-    installed.set(pack.clone());
-    // A failed record is mended by `recover` from the pack's own pack.json.
-    if let Err(e) = installed.write(folder) {
+    // A failed write keeps the old record, whose version `recover` takes
+    // from the pack's own pack.json.
+    if let Err(e) = Installed::read_to_edit(folder).and_then(|mut installed| {
+        installed.set(pack.clone());
+        installed.write(folder)
+    }) {
         log::error!("dictionary {}: recording the install: {e:#}", pack.id);
     }
     remove_all(&old);
@@ -296,10 +345,11 @@ pub fn remove(folder: &Folder, id: &str, cache: &Path) -> anyhow::Result<Vec<Str
     remove_all(&removing);
     fs::create_dir_all(removing.parent().unwrap())?;
     fs::rename(&target, &removing)?;
-    let mut installed = Installed::read(folder);
-    installed.packs.retain(|p| p.id != id);
     // The pack is already gone; `recover` drops a record without one.
-    if let Err(e) = installed.write(folder) {
+    if let Err(e) = Installed::read_to_edit(folder).and_then(|mut installed| {
+        installed.packs.retain(|p| p.id != id);
+        installed.write(folder)
+    }) {
         log::error!("dictionary {id}: recording the removal: {e:#}");
     }
     remove_all(&removing);
@@ -929,7 +979,7 @@ fn unpack(archive: impl Read, pack: &Pack, dest: &Path, cancelled: &dyn Fn() -> 
         }
         out.sync_all().map_err(io_error)?;
     }
-    match read_pack_file(dest) {
+    match read_pack_file(dest).map_err(io_error)? {
         Some(file) if file.id == pack.id && file.version == pack.version => Ok(()),
         _ => Err(damaged("pack.json doesn't name this pack".into())),
     }

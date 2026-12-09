@@ -148,6 +148,12 @@ fn unreadable_preferences_use_empty_default_and_failed_saves_retry_at_barrier() 
     assert_eq!(fs::read(&path).unwrap(), b"{broken");
     let repaired = vec![crate::dictionary::Preference { id: "b.ifo".into(), disabled: false }];
     atomic(&path, &repaired).unwrap();
+    // An edit chosen on the defaults is refused once the file reads again.
+    let reply = wait_client(
+        &f.worker,
+        f.worker.edit(Edit::Disabled { set: DEFAULT.into(), dictionary: "b.ifo".into(), disabled: true }),
+    );
+    assert!(reply.change_error.is_some());
     let reply = f.reply(f.worker.lookup("word".into(), true)).0;
     assert_eq!(reply.selected.as_deref(), Some("b.ifo"));
     assert!(reply.warnings.is_empty(), "{:?}", reply.warnings);

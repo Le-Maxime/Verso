@@ -370,6 +370,16 @@ impl Inner {
     /// A size rejection leaves both the accepted settings and saved file alone.
     /// I/O failures still retain the accepted edit for a later flush retry.
     fn edit_preferences(&mut self, edit: Edit) -> anyhow::Result<()> {
+        // A damaged file may have been a passing read failure: reload before
+        // an edit replaces it. The edit was chosen on the defaults shown in
+        // its place, so the user makes it again on what was read.
+        if self.prefs_error.is_some() && self.save_error.is_none() {
+            self.load();
+            anyhow::ensure!(
+                self.prefs_error.is_some(),
+                "Dictionary preferences could be read again, so nothing was changed. Make the change again."
+            );
+        }
         let mut candidate = self.preferences.clone();
         candidate.edit(edit)?;
         preference_bytes(&candidate)?;
