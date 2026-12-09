@@ -23,8 +23,9 @@ const MIN_PART: usize = 3;
 /// Linking elements between the parts, in the order they're tried: none
 /// first, then shorter ones.
 const LINKS: &[&str] = &["", "s", "n", "e", "es", "en", "er"];
-/// Index lookups per word. Why: a miss probes every split point, and a long
-/// word has many; the cap keeps a miss well under a millisecond.
+/// Index lookups per word; the analyzer isn't asked after the last. Why: a
+/// miss probes every split point, and a long word has many; the cap keeps a
+/// miss well under a millisecond.
 pub(crate) const MAX_PROBES: usize = 40;
 
 /// The first of `languages` that writes compounds as one word.
@@ -59,6 +60,11 @@ pub(in crate::dictionary) fn split<R>(
     let mut missing = HashSet::new();
     // Longest head first: the head starts as early as the modifier allows.
     for &at in &starts[MIN_PART..=starts.len() - MIN_PART] {
+        // Here, not after the modifiers, which a missing head skips: the
+        // analyzer would still run for every split point left.
+        if probes.get() == MAX_PROBES {
+            break;
+        }
         let (modifier, head) = word.split_at(at);
         let head_records = match probe(head)? {
             Some(found) => Some(found),
@@ -89,9 +95,6 @@ pub(in crate::dictionary) fn split<R>(
                     missing.insert(left);
                 }
             }
-        }
-        if probes.get() == MAX_PROBES {
-            break;
         }
     }
     Ok(None)
@@ -193,8 +196,11 @@ mod tests {
 
     #[test]
     fn misses_stay_within_the_probe_cap() {
-        // Every head has a lemma to try too, so lookups would far exceed the cap.
+        // Every head has two lemmas to try too, so lookups would far exceed
+        // the cap; the analyzer stops with them.
+        let mut asked = 0;
         let mut lemmas = |head: &str| {
+            asked += 1;
             Some(Candidates {
                 possessive: None,
                 exceptions: vec![format!("{head}a"), format!("{head}b")],
@@ -204,6 +210,7 @@ mod tests {
         let word = "Donaudampfschifffahrtsgesellschaftskapitän";
         let (found, probes) = split_with(word, &["kapitän"], &mut lemmas);
         assert_eq!((found, probes), (None, MAX_PROBES));
+        assert_eq!(asked, MAX_PROBES.div_ceil(3), "three lookups per split point");
         // A short miss takes far fewer.
         assert!(split_with("Wortwahl", &[], &mut no_lemmas).1 < 10);
         assert_eq!(split_with("Hauses", &["haus"], &mut no_lemmas), (None, 1), "too short for two parts and a link");
