@@ -65,9 +65,8 @@ impl TopDrawer {
         let mut tapped = None;
         for (i, (tile, press)) in self.tiles.iter_mut().enumerate() {
             let area = self.layout.tiles.get(i).copied().unwrap_or_default();
-            match press.on_gesture(g, area) {
-                Some(PressEvent::Tap) => tapped = Some(*tile),
-                Some(PressEvent::LongPress | PressEvent::LongPressEnd) | None => {}
+            if press.on_gesture(g, area) == Some(PressEvent::Tap) {
+                tapped = Some(*tile);
             }
         }
         self.activate(tapped?)

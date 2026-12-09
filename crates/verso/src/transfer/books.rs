@@ -264,7 +264,7 @@ impl Books {
         let Some(book) = index.books.iter().find(|b| b.available && b.id == id) else {
             return err(404, "Book not found.");
         };
-        let (file, len) = match super::files::open_regular(&book.path) {
+        let (file, len) = match super::files::open_regular(&book.path, true) {
             Ok(Some(opened)) => opened,
             Ok(None) => return err(400, "Only regular files can be downloaded."),
             Err(e) if e.kind() == io::ErrorKind::NotFound => return err(404, "Book file no longer exists."),

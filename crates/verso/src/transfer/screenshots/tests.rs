@@ -1,6 +1,5 @@
-//! The screenshots API through the real server: list order and fields, which
-//! names and files count, the inline and download responses, delete, and the
-//! zip. (That the folder is the one the Files tab shows is in `files/tests.rs`.)
+//! The screenshots API through the real server: listing, which names and
+//! files count, inline and download responses, delete, and the zip.
 
 use super::*;
 use crate::transfer::api::{Api, Context};
@@ -145,7 +144,6 @@ fn lists_newest_first_with_name_size_and_time() {
         "newest first; equal times fall back to the name, newest first"
     );
     assert!(list.get("folder").is_none(), "the page never needs the Files tab's path: {list}");
-    // Signed in, on this host, for the list too.
     let get = |host: &str, cookie: &str| {
         env.raw(&format!("GET /api/screenshots HTTP/1.1\r\nHost: {host}\r\n{cookie}"), b"").0
     };
@@ -187,7 +185,6 @@ fn serves_one_inline_as_a_fixed_image_and_refuses_bad_names() {
     let env = Env::new();
     env.shot("2026-12-08 14-03-21 (2).png", b"\x89PNG not really", 10);
     env.shot("a+b.png", b"plus", 10);
-    // The usual login and Host rules apply.
     let target = "/api/screenshots/file?name=2026-12-08%2014-03-21%20(2).png";
     let (status, head, body) = env.get(target);
     assert_eq!((status, body.as_slice()), (200, &b"\x89PNG not really"[..]));
@@ -196,13 +193,12 @@ fn serves_one_inline_as_a_fixed_image_and_refuses_bad_names() {
         ("X-Content-Type-Options", "nosniff"),
         ("Content-Security-Policy", "sandbox; frame-ancestors 'none'"),
         ("Cross-Origin-Resource-Policy", "same-origin"),
-        ("Cache-Control", "private, max-age=3600"),
+        ("Cache-Control", "private, no-store"),
     ] {
         assert_eq!(header_values(&head, name), [value], "{name} in {head}");
     }
     assert!(header_values(&head, "Content-Disposition").is_empty(), "inline: {head}");
 
-    // The same bytes as an attachment, from the same folder.
     let (status, head, body) = env.get(&format!("{target}&download=1"));
     assert_eq!((status, body.as_slice()), (200, &b"\x89PNG not really"[..]));
     let disposition = header_values(&head, "Content-Disposition");
@@ -235,6 +231,8 @@ fn serves_one_inline_as_a_fixed_image_and_refuses_bad_names() {
         ("sub%5Ca.png", 400),
         ("%2Fetc%2Fpasswd.png", 400),
         ("a%00.png", 400),
+        ("a%0Ab.png", 400),
+        ("a%E2%80%AEgnp.png", 400),
         ("..", 400),
         (".png", 400),
         ("", 400),
@@ -281,7 +279,7 @@ fn the_zip_holds_every_screenshot_stored_and_an_empty_folder_is_404() {
         entry.read_to_end(&mut bytes).unwrap();
         assert_eq!(bytes, vec![byte; len], "{name}");
     }
-    // The scratch file is gone once sent, and was never in the folder.
+    // No scratch file remains.
     assert!(
         fs::read_dir(env.store.root()).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().contains("scratch"))
     );
@@ -312,11 +310,10 @@ fn deleting_removes_that_file_only_reports_it_and_needs_the_write_header() {
     assert_eq!(*env.activity.0.lock().unwrap(), [Activity::Deleted { name: "a.png".into() }]);
     assert_eq!(env.delete(target).0, 404, "already gone");
     assert_eq!(env.delete("/api/screenshots/file").0, 400);
-    // A link is not a screenshot: the file it points to stays.
+    // A link is not a screenshot.
     std::os::unix::fs::symlink(env.dir().join("b.png"), env.dir().join("link.png")).unwrap();
     assert_eq!(env.delete("/api/screenshots/file?name=link.png").0, 404);
     assert!(env.dir().join("link.png").symlink_metadata().is_ok() && env.dir().join("b.png").exists());
-    // Only DELETE, GET and PUT/POST that aren't routed.
     let head = format!(
         "POST /api/screenshots HTTP/1.1\r\nHost: verso.local\r\nCookie: {}\r\nX-Verso-Request: 1\r\n",
         env.cookie
@@ -337,23 +334,23 @@ fn the_zip_needs_a_login_and_this_host() {
 #[test]
 fn the_zip_reserves_its_space_and_gives_it_back() {
     // Room for exactly one archive of this fixture (a 500-byte file).
-    let room = FREE_SPACE_RESERVE + 500 + ENTRY_OVERHEAD;
+    let room = FREE_SPACE_RESERVE + 500 + entry_overhead("a.png") + ARCHIVE_END;
     let env = Env::with_free(Arc::new(move |_| Ok(room)));
     env.shot("a.png", &[1; 500], 10);
     assert_eq!(env.get("/api/screenshots.zip").0, 200);
     assert_eq!(env.get("/api/screenshots.zip").0, 200, "the first build's reservation was released");
     env.shot("b.png", &[1; 1], 20);
     let (status, _, body) = env.get("/api/screenshots.zip");
-    assert_eq!(status, 507, "one byte more than there is room for");
+    assert_eq!(status, 507, "a second file doesn't fit");
     assert!(String::from_utf8_lossy(&body).contains("Not enough free space"));
-    // The listing and viewing write nothing, so they don't care.
+    // Listing and viewing need no reservation.
     assert_eq!(env.get("/api/screenshots/file?name=a.png").0, 200);
 }
 
 #[test]
 fn a_file_that_grew_since_the_listing_is_reserved_for_beside_the_archive() {
-    // The first free-space reading (the archive's reservation) is where the
-    // file grows: the second, for the growth, must see the first held.
+    // Grow on the first free-space reading; the second, for the growth, must
+    // see the first reservation held.
     let calls = Arc::new(AtomicUsize::new(0));
     let grow: Arc<Mutex<Option<std::path::PathBuf>>> = Arc::default();
     let (c, g) = (calls.clone(), grow.clone());
@@ -379,7 +376,6 @@ fn a_stopping_server_ends_the_zip_with_503() {
     env.shot("a.png", &[1; 500], 10);
     let shots = Screenshots::new(env.store.clone(), Space::new(Arc::new(|_| Ok(10 * GIB))), env.activity.clone());
     assert_eq!(shots.zip(&Stop::stopped()).status, 503);
-    // Nothing is left behind in Verso's data.
     assert!(
         fs::read_dir(env.store.root()).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().contains("scratch"))
     );

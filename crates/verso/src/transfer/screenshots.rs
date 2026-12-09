@@ -26,7 +26,6 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
@@ -35,6 +34,7 @@ use serde_json::json;
 
 use super::Activity;
 use super::books::scratch_file;
+use super::files::open_regular;
 use super::http::{Request, Response, Stop};
 use super::upload::{ActivitySink, Space, err, write_error};
 use crate::store::Store;
@@ -127,19 +127,19 @@ impl Screenshots {
         if shots.is_empty() {
             return err(404, "No screenshots to download.");
         }
-        // Built in a file beside Verso's data, not in the folder (it would
-        // list itself), and not in memory.
+        // Outside the folder, so the archive doesn't list itself; on disk,
+        // not in memory.
         let root = self.store.root();
-        // Stored: the archive is the files plus a header of under 200 bytes
-        // each. Reserved, not just checked, so builds running side by side
-        // can't each see the same free space (`Space`); held until finished.
-        let total: u64 = shots.iter().map(|s| s.size + ENTRY_OVERHEAD).sum();
+        // Reserved, not just checked, so parallel builds can't each see the
+        // same free space; held until finished.
+        let total =
+            shots.iter().fold(ARCHIVE_END, |sum, s| sum.saturating_add(s.size.saturating_add(entry_overhead(&s.name))));
         let mut reserved = match self.space.reserve(&root, total) {
             Ok(reserved) => reserved,
             Err(response) => return response,
         };
-        // Declared before the writer, which owns the file: on an early
-        // return the file closes first, then this removes it.
+        // Before the writer, so on an early return the file closes before
+        // the scratch is removed.
         let (file, scratch) = match scratch_file(&root) {
             Ok(made) => made,
             Err(e) => return write_error("Couldn't build the screenshots archive", e),
@@ -177,7 +177,7 @@ impl Screenshots {
             if let Err(e) = added {
                 return build_error(&shot.name, e);
             }
-            reserved.wrote(len + ENTRY_OVERHEAD);
+            reserved.wrote(len.saturating_add(entry_overhead(&shot.name)));
             count += 1;
         }
         if count == 0 {
@@ -197,8 +197,14 @@ impl Screenshots {
     }
 }
 
-/// What an archive entry adds to a stored file: its headers.
-const ENTRY_OVERHEAD: u64 = 200;
+/// What an archive entry adds to a stored file: its local and central
+/// headers (30 and 46 bytes, each with the name), with room for extra fields.
+fn entry_overhead(name: &str) -> u64 {
+    30 + 46 + 2 * name.len() as u64 + 64
+}
+
+/// The archive's end records, with room for the Zip64 ones.
+const ARCHIVE_END: u64 = 128;
 
 fn zip_io(e: zip::result::ZipError) -> io::Error {
     match e {
@@ -232,19 +238,24 @@ fn copy(from: &mut File, to: &mut impl Write, len: u64, buf: &mut [u8], stop: &S
     Ok(())
 }
 
-/// Whether `name` is one plain `.png` file name: no separator or NUL, and
-/// something before the extension (case aside), at most `NAME_MAX` bytes.
-/// Not whether it exists.
+/// Whether `name` is one plain `.png` file name: a stem, at most
+/// `NAME_MAX` bytes, and no separator, control or invisible formatting
+/// character (one could reorder log or delete text). Not whether it exists.
 fn plain_png_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     bytes.len() > 4
         && bytes.len() <= NAME_MAX
         && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".png")
-        && !name.contains(['/', '\\', '\0'])
+        && !name.chars().any(|c| matches!(c, '/' | '\\') || c.is_control() || invisible(c))
 }
 
-/// Whether `dir` is a real directory, not a link to one (`O_NOFOLLOW` guards
-/// only a file's last component). A missing one is not, without an error.
+/// Unicode's zero-width and bidirectional formatting characters.
+fn invisible(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
+/// Whether `dir` is a real directory, not a link: `O_NOFOLLOW` guards
+/// only a file's last component. A missing dir is false, not an error.
 fn real_dir(dir: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(dir) {
         Ok(meta) => Ok(meta.is_dir()),
@@ -253,30 +264,23 @@ fn real_dir(dir: &Path) -> io::Result<bool> {
     }
 }
 
-/// Opens `name` in `dir` if it's a regular file, never following a link
-/// (`O_NOFOLLOW`; a link fails with `ELOOP`) and never blocking on a FIFO.
-/// `Ok(None)` for one that's missing, a link, not a regular file, or a name
-/// the storage refuses (too long, not allowed there, not a folder's child):
-/// the page is told it isn't there, not an OS error.
+/// Opens `name` in `dir` as a regular file, following no link and blocking
+/// on no FIFO. `Ok(None)` for a missing, linked, non-regular or
+/// storage-refused name, so callers answer not-found, not an OS error.
 fn open_png(dir: &Path, name: &str) -> io::Result<Option<(File, u64)>> {
     if !plain_png_name(name) || !real_dir(dir)? {
         return Ok(None);
     }
-    let opened =
-        fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(dir.join(name));
-    let file = match opened {
-        Ok(file) => file,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+    match open_regular(&dir.join(name), false) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e)
             if [libc::ELOOP, libc::ENAMETOOLONG, libc::ENOTDIR, libc::EACCES, libc::EINVAL, libc::EILSEQ]
                 .contains(&e.raw_os_error().unwrap_or(0)) =>
         {
-            return Ok(None);
+            Ok(None)
         }
-        Err(e) => return Err(e),
-    };
-    let meta = file.metadata()?;
-    Ok(meta.is_file().then_some((file, meta.len())))
+        opened => opened,
+    }
 }
 
 /// The screenshots in `dir`, newest first (by time, then name). Only regular

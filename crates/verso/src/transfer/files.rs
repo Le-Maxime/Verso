@@ -787,7 +787,7 @@ impl Files {
         if target.dir {
             return err(400, "Folders can't be downloaded.");
         }
-        match open_regular(&target.canon) {
+        match open_regular(&target.canon, true) {
             // The length of the file that was opened, even if it was replaced since.
             Ok(Some((file, len))) => Response::file(file, len, target.name()),
             Ok(None) => err(400, "Only regular files can be downloaded."),
@@ -1242,9 +1242,11 @@ pub(super) fn sweep_stale_parts(dir: &Path) {
 
 /// Opens `path` without blocking on FIFOs or other special files, and verifies
 /// the opened descriptor is a regular file. `Ok(None)` means it is not regular.
-pub(super) fn open_regular(path: &Path) -> io::Result<Option<(File, u64)>> {
+/// Without `follow_links`, a link as the last component fails with `ELOOP`.
+pub(super) fn open_regular(path: &Path, follow_links: bool) -> io::Result<Option<(File, u64)>> {
     use std::os::unix::fs::OpenOptionsExt;
-    let file = fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
+    let flags = if follow_links { libc::O_NONBLOCK } else { libc::O_NONBLOCK | libc::O_NOFOLLOW };
+    let file = fs::OpenOptions::new().read(true).custom_flags(flags).open(path)?;
     let meta = file.metadata()?;
     if !meta.is_file() {
         return Ok(None);

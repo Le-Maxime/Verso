@@ -21,7 +21,7 @@ pub const MIN_BATTERY: u8 = 20;
 pub const SPACE_MARGIN: u64 = 20_000_000;
 
 /// [`SPACE_MARGIN`], or `VERSO_UPDATE_MARGIN` bytes: raised to test "not
-/// enough space" without filling the storage.
+/// enough space" without filling the storage. Screenshots keep it free too.
 pub(crate) fn space_margin() -> u64 {
     std::env::var("VERSO_UPDATE_MARGIN").ok().and_then(|m| m.trim().parse().ok()).unwrap_or(SPACE_MARGIN)
 }

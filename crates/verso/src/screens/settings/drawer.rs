@@ -48,9 +48,8 @@ fn note(tile: Tile) -> String {
         Tile::PageAnimation => "Switch the animation on or off",
         Tile::SwapPageButtons => "Each button turns the other way",
         Tile::Sync => "Sync your reading position now",
-        // Derived, so this can't drift from the delay the toast announces.
         Tile::Screenshot => {
-            return format!("Tap to capture after {} seconds", crate::app::SCREENSHOT_DELAY.as_secs());
+            return format!("Tap to capture after {} seconds", crate::screens::top_drawer::SCREENSHOT_DELAY.as_secs());
         }
         Tile::About => "Device, memory, storage and CPU",
     };
@@ -518,16 +517,17 @@ mod tests {
             tap(&mut s, rect);
         }
         assert_eq!(s.tiles.saved, before);
-        // The thirteenth: every other tile is on, and sync adds one more.
+        // The thirteenth: every other tile but Screenshot is on, and sync adds one more.
         store
             .update_settings(|st| {
-                st.drawer_tiles = fix_drawer_tiles(Tile::ALL.into_iter().filter(|&k| k != Tile::Sync));
+                st.drawer_tiles =
+                    fix_drawer_tiles(Tile::ALL.into_iter().filter(|&k| k != Tile::Sync && k != Tile::Screenshot));
                 st.progress_sync.on = true;
             })
             .unwrap();
         let mut s = DrawerScreen::new(&t, PW, store.clone());
         draw(&mut s, &t, PW);
-        assert_eq!(s.tiles.more(), [Tile::Sync]);
+        assert_eq!(s.tiles.more(), [Tile::Sync, Tile::Screenshot]);
         let page = s.pages.iter().position(|p| s.lines[p.clone()].contains(&Line::More(0))).unwrap();
         s.pager.set(page, s.pages.len());
         s.place(&t);

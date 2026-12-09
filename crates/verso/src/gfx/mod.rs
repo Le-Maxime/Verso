@@ -9,7 +9,6 @@ mod text;
 pub use canvas::Color;
 #[cfg(any(feature = "kindle", feature = "kobo", test))]
 pub use canvas::RotateScratch;
-pub(crate) use canvas::copy_inverted;
 pub use canvas::{BLUE, Canvas, ColorMode, GREEN, ORANGE, PINK, Tint, YELLOW, highlight_gray, luma};
 #[cfg(feature = "desktop")]
 pub use canvas::{save_gray_png, save_rgba_png};

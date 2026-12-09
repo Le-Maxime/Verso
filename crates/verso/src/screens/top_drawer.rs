@@ -51,6 +51,8 @@ use crate::ui::widgets::{IconButton, RotationPicker, Segmented, Slider, rotation
 /// for this long. Shared by the Top Drawer and Settings → Wi-Fi & transfer.
 pub const SSH_RECHECK: Duration = Duration::from_secs(2);
 pub const SSH_RECHECK_FOR: Duration = Duration::from_secs(90);
+/// How long the Screenshot tile's tap waits before capturing.
+pub const SCREENSHOT_DELAY: Duration = Duration::from_secs(3);
 
 /// State machine for re-reading an incomplete SSH status (running with Wi-Fi
 /// on, no switch pending, and missing address or hostname), plus a one-shot

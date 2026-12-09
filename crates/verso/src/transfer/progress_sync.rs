@@ -1,4 +1,4 @@
-//! The Sync tab API: read and update progress sync's server address,
+//! The Settings tab's Sync API: read and update progress sync's server address,
 //! username and password over Wi-Fi, so readers can paste them from a phone
 //! or computer instead of typing them on e-ink. As on the Kindle, only the
 //! password's MD5 is saved (kosync's key), and responses never carry it:

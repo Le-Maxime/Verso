@@ -14,15 +14,13 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 
-/// The two halves of the fixture's canvas: not uniform and not square, so a
-/// swapped width and height or a lost row shows in the PNG.
+/// Non-uniform and non-square, so swapped dimensions or a lost row show.
 const TOP: u8 = 0x55;
 const BOTTOM: u8 = 0xaa;
 const WIDTH: u32 = 600;
 const HEIGHT: u32 = 800;
 
-/// A screen that paints the canvas in two halves, unless it keeps the canvas
-/// as it is.
+/// Paints the canvas in two halves, unless it keeps the canvas as-is.
 struct Fill {
     gray: u8,
     kept: Rc<Cell<bool>>,
@@ -81,8 +79,7 @@ fn saved(f: &mut Fixture) -> image::DynamicImage {
         std::thread::sleep(Duration::from_millis(5));
         f.app.on_background();
     }
-    // The thread wakes after sending, so this waits for it: the toast is drawn
-    // on the wake, not on whenever else the loop next runs.
+    // The thread wakes after sending; wait for that wake.
     f.woke.recv_timeout(Duration::from_secs(10)).expect("the save thread wakes the loop");
     let toast = f.app.toast.as_ref().expect("the outcome is toasted").text.clone();
     let name = toast.strip_prefix("Screenshot saved: ").unwrap_or_else(|| panic!("unexpected toast {toast:?}"));
@@ -97,31 +94,6 @@ fn plenty(_: &Path) -> std::io::Result<u64> {
     Ok(u64::MAX)
 }
 
-#[test]
-fn a_dark_canvas_saves_flipped_and_a_color_one_saves_rgb() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::at(dir.path().to_path_buf());
-    let name = save(shot(2, 1, ColorMode::Gray8, true, vec![0x10, 0xf0]), &store, &plenty, None, 1).unwrap();
-    let png = image::open(store.screenshot_dir().join(name)).unwrap();
-    assert_eq!(png.as_luma8().unwrap().as_raw(), &[0xef, 0x0f]);
-
-    let rgba = vec![1, 2, 3, 255, 4, 5, 6, 255];
-    let name = save(shot(2, 1, ColorMode::Color32, false, rgba), &store, &plenty, None, 2).unwrap();
-    let png = image::open(store.screenshot_dir().join(name)).unwrap();
-    assert_eq!(png.as_rgb8().unwrap().as_raw(), &[1, 2, 3, 4, 5, 6]);
-}
-
-#[test]
-fn the_saved_frame_has_no_toast() {
-    let mut f = fixture(ColorMode::Gray8);
-    f.app.toast = Some(Toast::new("Screenshot in 3 seconds", None, Instant::now()));
-    f.app.screenshot();
-    f.app.frame();
-    assert!(f.app.canvas.raw().iter().any(|&p| p != TOP && p != BOTTOM), "the toast is on the canvas");
-    let png = saved(&mut f);
-    assert!(png.as_luma8().unwrap().pixels().all(|p| p.0[0] == TOP || p.0[0] == BOTTOM));
-}
-
 /// The pixel at (x, y) as one gray level, whatever the PNG's color type.
 fn gray_at(png: &image::DynamicImage, x: u32, y: u32) -> u8 {
     let [r, g, b] = png.to_rgb8().get_pixel(x, y).0;
@@ -131,8 +103,7 @@ fn gray_at(png: &image::DynamicImage, x: u32, y: u32) -> u8 {
 
 #[test]
 fn the_png_is_the_canvas_at_its_size_dark_flipped_and_in_its_color_mode() {
-    // (mode, dark, top half, bottom half): the dark flip reaches the PNG from
-    // the app's own canvas, and a color canvas saves RGB.
+    // (mode, dark, top, bottom)
     let cases = [
         (ColorMode::Gray8, false, TOP, BOTTOM),
         (ColorMode::Gray8, true, !TOP, !BOTTOM),
@@ -212,20 +183,29 @@ fn a_frozen_store_or_too_little_space_refuses_without_writing() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().to_path_buf());
     let pixels = || shot(2, 1, ColorMode::Gray8, false, vec![0, 255]);
+    // A `.png.tmp` leftover and an unrelated `.tmp` file.
+    let shots = store.screenshot_dir();
+    std::fs::create_dir_all(&shots).unwrap();
+    let (leftover, theirs) = (shots.join("a.png.tmp"), shots.join("notes.tmp"));
+    std::fs::write(&leftover, b"").unwrap();
+    std::fs::write(&theirs, b"").unwrap();
+    let listed = || std::fs::read_dir(&shots).unwrap().count();
 
     let none = |_: &Path| Ok(space_margin() - 1);
     assert!(matches!(save(pixels(), &store, &none, None, 1), Err(Failure::NoSpace)));
-    assert!(!store.screenshot_dir().exists());
+    assert_eq!(listed(), 2);
 
-    store.freeze();
-    assert!(matches!(save(pixels(), &store, &plenty, None, 1), Err(Failure::Frozen)));
-    assert!(!store.screenshot_dir().exists());
-
-    // Exactly the margin is enough.
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::at(dir.path().to_path_buf());
+    // Exactly the margin succeeds; only `.png.tmp` is swept.
     let exact = |_: &Path| Ok(space_margin());
-    assert!(save(pixels(), &store, &exact, None, 1).is_ok());
+    save(pixels(), &store, &exact, None, 1).unwrap();
+    assert!(!leftover.exists() && theirs.exists());
+
+    // Frozen: nothing changes, sweep included.
+    std::fs::write(&leftover, b"").unwrap();
+    store.freeze();
+    assert!(matches!(save(pixels(), &store, &plenty, None, 2), Err(Failure::Frozen)));
+    assert!(leftover.exists());
+    assert_eq!(listed(), 3);
 }
 
 #[test]
@@ -275,7 +255,7 @@ fn has_overlay(png: &image::DynamicImage) -> bool {
 }
 
 /// Opens the drawer and returns the Screenshot tile's centre. The tile is
-/// opt-in (More tiles), so the reader here has chosen it.
+/// opt-in, so insert it first.
 fn screenshot_tile(f: &mut Fixture) -> crate::geom::Point {
     let kind = crate::screens::top_drawer::Tile::Screenshot;
     f.store.update_settings(|s| s.drawer_tiles.insert(s.drawer_tiles.len() - 1, kind)).unwrap();
@@ -290,8 +270,8 @@ fn tap_at(f: &mut Fixture, p: crate::geom::Point) {
     f.app.on_gesture(Gesture::Tap(p));
 }
 
-/// A tap arms the delay; `then` runs during the countdown; the timer fires and
-/// the frame it asks for is saved.
+/// Taps the tile, runs `then` during the countdown, fires the timer and
+/// returns the saved PNG.
 fn tapped_then(f: &mut Fixture, then: impl FnOnce(&mut Fixture)) -> image::DynamicImage {
     let p = screenshot_tile(f);
     tap_at(f, p);

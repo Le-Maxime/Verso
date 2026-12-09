@@ -684,16 +684,13 @@ impl Response {
         }
     }
 
-    /// Streams `file` (`len` bytes) to be shown in the page as a PNG: the one
-    /// exception to "everything is an attachment" (`download_headers`). What
-    /// makes it safe is the response, not the file: a fixed `image/png` with
-    /// `nosniff` and `sandbox` can't run whatever the bytes hold, and
-    /// `same-origin` keeps another site's page (or another port on this
-    /// host, which the `SameSite` cookie doesn't tell apart) from embedding it.
-    /// Cached for an hour, where every other answer is `no-store`: a name is
-    /// a timestamp, but the folder is web-writable and a name freed by a
-    /// delete can be taken again, so a cached copy can be stale. (The page
-    /// will add `&v=<modified>-<size>` to each URL to make it immutable.)
+    /// Streams `file` (`len` bytes) shown inline as a PNG: the one exception
+    /// to "everything is an attachment". Safety is in the response, not the
+    /// file: a fixed `image/png` with `nosniff` and `sandbox` can't run its
+    /// bytes, and `same-origin` stops another site or port embedding it
+    /// (`SameSite` doesn't tell ports apart). Not cached: the web-writable
+    /// folder may hold different bytes under a name later, and a deleted
+    /// file shouldn't linger.
     pub fn inline_png(file: std::fs::File, len: u64) -> Self {
         Self {
             status: 200,
@@ -702,7 +699,7 @@ impl Response {
                 ("X-Content-Type-Options", "nosniff".into()),
                 ("Content-Security-Policy", "sandbox; frame-ancestors 'none'".into()),
                 ("Cross-Origin-Resource-Policy", "same-origin".into()),
-                ("Cache-Control", "private, max-age=3600".into()),
+                ("Cache-Control", "private, no-store".into()),
             ],
             body: ResponseBody::File { file, len, _scratch: None },
         }

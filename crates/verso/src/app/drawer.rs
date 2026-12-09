@@ -1096,7 +1096,7 @@ pub(super) mod tests {
     }
 
     /// Opens the drawer and returns the Screenshot tile's centre. The tile is
-    /// opt-in (More tiles), so the reader here has chosen it.
+    /// opt-in, so insert it first.
     fn open_for_screenshot(d: &mut DrawerApp) -> Point {
         d.store
             .update_settings(|s| s.drawer_tiles.insert(s.drawer_tiles.len() - 1, top_drawer::Tile::Screenshot))
@@ -1105,15 +1105,13 @@ pub(super) mod tests {
         tile(&d.app, top_drawer::Tile::Screenshot)
     }
 
-    /// A tap arms the countdown and its toast and captures nothing; the
-    /// capture comes when it ends.
+    /// A tap arms the countdown and its toast; nothing is captured yet.
     #[test]
     fn screenshot_tile_tap_arms_a_delay() {
         let mut d = drawer_app(true, true);
         let p = open_for_screenshot(&mut d);
         let panel = d.app.drawer.as_ref().unwrap().rect();
-        // Opening the drawer starts a net probe that makes `busy()` true on its
-        // own; drain it so the timer's hold is the only thing left to show.
+        // Drain the drawer's net probe so `busy()` shows only the countdown.
         settle(&mut d.app);
         assert!(!d.app.busy());
         tap(&mut d.app, p);
@@ -1128,7 +1126,6 @@ pub(super) mod tests {
         let full = Update { rect: panel, mode: RefreshMode::Full };
         assert!(d.app.frame().contains(&full), "the tap closes the drawer with its Full flash");
 
-        // Just before: still waiting, toast and all. Then both end in one pass.
         d.app.on_tick(due - Duration::from_millis(1));
         assert!(d.app.screenshot_due.is_some() && d.app.toast.is_some() && !d.app.screenshot_pending);
         d.app.on_tick(due);
@@ -1137,9 +1134,7 @@ pub(super) mod tests {
         assert!(d.app.screenshot.is_some(), "the frame took it");
     }
 
-    /// The countdown's toast lasts as long as the countdown, and neither its
-    /// expiry, another toast taking its place, nor the exit prompt's clear
-    /// cancels it. Tapping another toast doesn't either; tapping its own does.
+    /// Only tapping the countdown's own toast cancels it.
     #[test]
     fn only_a_tap_on_the_countdown_toast_cancels_it() {
         let arm = |d: &mut DrawerApp| {
@@ -1150,7 +1145,7 @@ pub(super) mod tests {
         };
         let toast_centre = |d: &DrawerApp| d.app.toast_rect.center();
 
-        // Replaced by another toast: it still fires.
+        // Replaced by another toast.
         let mut d = drawer_app(true, true);
         let due = arm(&mut d);
         d.app.toast = Some(Toast::new("Syncing…", None, Instant::now()));
@@ -1159,8 +1154,7 @@ pub(super) mod tests {
         d.app.on_tick(due);
         assert!(d.app.screenshot_pending, "the replacement didn't cancel it");
 
-        // A capture while the pill is another toast: the capture fires and only its
-        // own countdown's pill would have gone.
+        // A capture with another toast up leaves that toast up.
         let mut d = drawer_app(true, true);
         arm(&mut d);
         let other = Toast::new("Synced", None, Instant::now());
@@ -1170,17 +1164,17 @@ pub(super) mod tests {
         assert!(d.app.screenshot_due.is_none() && d.app.screenshot_pending);
         assert_eq!(d.app.toast.as_ref().map(|t| t.until), Some(other_until), "the replacement stays up");
 
-        // Gone before it: the exit prompt's clear.
+        // The exit prompt clears the pill.
         let mut d = drawer_app(true, true);
         let due = arm(&mut d);
         d.app.show_exit_prompt(false);
         assert!(d.app.toast.is_none());
-        // The pill is gone but the timer isn't: the loop must still wake for it.
+        // The timer remains, so the loop must still wake for it.
         assert_eq!(d.app.deadline(), Some(due));
         d.app.on_tick(due);
         assert!(d.app.screenshot_pending);
 
-        // A different toast tapped away: still armed.
+        // Tapping another toast leaves it armed.
         let mut d = drawer_app(true, true);
         let due = arm(&mut d);
         d.app.toast = Some(Toast::new("Synced", None, Instant::now()));
@@ -1192,7 +1186,7 @@ pub(super) mod tests {
         d.app.on_tick(due);
         assert!(d.app.screenshot_pending);
 
-        // Its own toast tapped: cancelled, and nothing is captured later.
+        // Tapping its own toast cancels it.
         let mut d = drawer_app(true, true);
         let due = arm(&mut d);
         let p = toast_centre(&d);
@@ -1202,8 +1196,7 @@ pub(super) mod tests {
         d.app.frame();
         assert!(!d.app.screenshot_pending && d.app.screenshot.is_none());
         assert_eq!(d.app.deadline(), None);
-        // Opening the drawer starts a net probe, and `busy()` answers for that
-        // too, so drain it before asking about the countdown's own hold.
+        // Drain the net probe so `busy()` shows only the countdown.
         settle(&mut d.app);
         assert!(!d.app.busy(), "a cancelled countdown doesn't hold a headless run");
     }
@@ -1221,13 +1214,9 @@ pub(super) mod tests {
         assert!(second > first, "re-armed, not stacked");
         assert_eq!(d.app.toast.as_ref().unwrap().until, second);
         d.app.on_sleep();
-        // Asserted apart: `busy()` and `deadline()` also answer for the net
-        // worker, the screen and a running save, none of which this test owns,
-        // so a compound assertion here fails for reasons that aren't the
-        // countdown.
         assert!(d.app.screenshot_due.is_none(), "sleep ends the countdown");
         assert!(d.app.toast.is_none(), "and takes the pill down");
-        // Wake: only then do `deadline()` and `on_tick` look at the timer.
+        // Wake first: only then do `deadline()` and `on_tick` use the timer.
         d.app.on_wake();
         d.app.on_tick(second + Duration::from_secs(10));
         d.app.frame();

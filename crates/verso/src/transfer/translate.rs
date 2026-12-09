@@ -1,4 +1,4 @@
-//! The Translate tab API: read and update the translation provider and DeepL
+//! The Settings tab's Translation API: read and update the translation provider and DeepL
 //! API key over Wi-Fi so readers can paste a 39-character key from a phone or
 //! computer instead of typing it on e-ink. The stored key is never written to
 //! logs, and responses carry only its last four characters (`key_hint`) so the
@@ -141,7 +141,7 @@ pub(super) mod tests {
         }
     }
 
-    /// A web app with the Translate and Sync tabs, signed in.
+    /// A web app with the Settings tab's Translation and Sync handlers, signed in.
     pub(crate) struct Env {
         dir: tempfile::TempDir,
         pub store: Store,

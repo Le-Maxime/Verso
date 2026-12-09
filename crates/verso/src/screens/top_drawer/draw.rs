@@ -86,7 +86,7 @@ impl TopDrawer {
                 TileState::Off,
                 tile.icon(),
                 "Screenshot",
-                format!("In {} seconds", crate::app::SCREENSHOT_DELAY.as_secs()).into(),
+                format!("In {} seconds", super::SCREENSHOT_DELAY.as_secs()).into(),
             ),
         }
     }

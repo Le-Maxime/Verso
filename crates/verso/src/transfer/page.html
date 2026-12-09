@@ -696,6 +696,7 @@ async function loadBooks() {
   libraryData = await response.json();
   renderFolders();
   renderBooks();
+  renderHighlights();
 }
 
 function renderFolders() {
@@ -854,24 +855,17 @@ function renderBooks() {
   }
 }
 
-// The Highlights tab loads its own copy of the library, so it never reads the
-// Books tab's search or data.
-let hlLibrary = { books: [] };
+// The Highlights tab shares the Books tab's library (with a search of its
+// own), fetched again on opening; screenshots load only while shown.
 async function loadHighlights() {
-  const [books] = await Promise.all([call("/api/books"), loadScreenshots()]);
-  if (books.status === 401) {
-    show("signin");
-    return;
-  }
-  if (!books.ok) return;
-  hlLibrary = await books.json();
-  renderHighlights();
+  await loadBooks();
+  if (!$("screenshots-view").hidden) await loadScreenshots();
 }
 
 function renderHighlights() {
   const list = $("hl-list");
   list.replaceChildren();
-  const all = hlLibrary.books.filter((b) => b.has_highlights);
+  const all = libraryData.books.filter((b) => b.has_highlights);
   const q = fold($("hl-search").value.trim());
   const filtered = q ? all.filter((b) => matchesQuery(b, q)) : all;
 
@@ -943,7 +937,10 @@ function setSubView(which) {
   $("screenshots-view").hidden = isHl;
 }
 $("sub-highlights").addEventListener("click", () => setSubView("highlights"));
-$("sub-screenshots").addEventListener("click", () => setSubView("screenshots"));
+$("sub-screenshots").addEventListener("click", () => {
+  setSubView("screenshots");
+  loadScreenshots().catch(() => {});
+});
 
 // ---- Screenshots (in the Highlights tab) ----
 
@@ -992,9 +989,7 @@ function renderScreenshots() {
     const img = document.createElement("img");
     img.loading = "lazy";
     img.alt = s.name;
-    // The server ignores v: it only changes the URL when the file changes, so
-    // the hour of caching on a thumbnail can't show a replaced one.
-    img.src = shotUrl(s.name) + "&v=" + encodeURIComponent(s.modified + "-" + s.size);
+    img.src = shotUrl(s.name);
 
     const bar = document.createElement("div");
     bar.className = "shot-bar";
@@ -2262,7 +2257,7 @@ $("files-mkdir-form").addEventListener("submit", async (ev) => {
   }
 });
 
-// ---- Translate tab ----
+// ---- Settings tab: Translation ----
 
 let translateData = { provider: "google", has_key: false, key_tier: null, key_hint: null, restart: false };
 // True while the reader is pasting a key to replace the saved one.
@@ -2388,7 +2383,7 @@ $("deepl-remove").addEventListener("click", async () => {
   }
 });
 
-// ---- Sync tab ----
+// ---- Settings tab: Sync ----
 
 let syncData = { on: false, preset: "book_orbit", address: "", username: "", has_password: false, restart: false };
 
@@ -2485,7 +2480,7 @@ document.addEventListener("visibilitychange", () => {
       loadBooks().catch(() => {});
       if (activeTab === "dictionaries") loadDictionaries().catch(() => {});
       if (activeTab === "files") loadFiles().catch(() => {});
-      if (activeTab === "highlights") loadHighlights().catch(() => {});
+      if (activeTab === "highlights" && !$("screenshots-view").hidden) loadScreenshots().catch(() => {});
       if (activeTab === "settings") {
         loadTranslate().catch(() => {});
         loadSync().catch(() => {});

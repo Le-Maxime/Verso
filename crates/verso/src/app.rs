@@ -31,7 +31,6 @@ use crate::ui::widgets::Toast;
 mod drawer;
 mod screenshot;
 pub use drawer::Services;
-pub(crate) use screenshot::SCREENSHOT_DELAY;
 
 const DARK_SWITCH_WAIT: Duration = Duration::from_millis(500);
 
@@ -145,7 +144,8 @@ pub struct App {
     /// The drawer's Sync tile sent *Sync now* and waits for the answer
     /// with this id.
     syncing: Option<u64>,
-    /// `screenshot()` asked: the next frame that draws copies the canvas.
+    /// `screenshot()` asked: the next drawn frame copies the canvas (after
+    /// a dark-mode switch, if one holds frames back).
     screenshot_pending: bool,
     /// The save of the last copy, on its own thread.
     screenshot: Option<screenshot::Saving>,
@@ -684,9 +684,8 @@ impl App {
             if let Some(prompt) = &self.exit_prompt {
                 prompt.draw(&mut cx);
             }
-            // Before the toast layer, so no toast drawn by this frame is in the
-            // shot. A frame that keeps the canvas under an overlay doesn't
-            // clear it, so stale pixels there can still hold an earlier toast.
+            // Before the toast layer, so this frame's toast isn't in the shot.
+            // A kept canvas under an overlay can still hold an earlier toast.
             shot = screenshot.then(|| screenshot::Shot::of(cx.canvas));
             if let Some(toast) = &self.toast {
                 self.toast_rect = toast.draw(&mut cx);
@@ -809,7 +808,7 @@ impl App {
                 if matches!(g, Gesture::Tap(_)) {
                     // Only the countdown's own toast cancels it; another toast
                     // is just dismissed.
-                    if self.screenshot_due.is_some() && self.toast.as_ref().map(|t| t.until) == self.screenshot_due {
+                    if self.shows_countdown() {
                         self.screenshot_due = None;
                     }
                     self.toast = None;
@@ -911,8 +910,8 @@ impl App {
             self.forced.push(Update { rect, mode: RefreshMode::Ui });
             self.needs_redraw = true;
         }
-        // The countdown's toast lasts until this fires, so both go in one
-        // pass: the frame it draws has neither toast nor drawer in the shot.
+        // Fire before the toast expires, so the shot frame has neither
+        // toast nor drawer.
         if self.screenshot_due.is_some_and(|due| now >= due) {
             self.screenshot();
         }
@@ -1082,13 +1081,10 @@ impl App {
         // Cancel captures before dropping raw touch state, including overlays.
         self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
         self.drop_drawer();
-        // The frame it asked for never drew, and the first one after waking is
-        // a different screen: forget the request rather than save the wrong
-        // thing.
+        // The requested frame never drew; the wake frame is a different screen.
         self.screenshot_pending = false;
-        // `end_countdown` takes the pill down too: `Instant` is monotonic and
-        // doesn't advance across suspend, so a wake inside the delay would
-        // otherwise show "tap to cancel" for a capture that will never come.
+        // `end_countdown` drops the pill too: `Instant` doesn't advance across
+        // suspend, so it would otherwise linger after waking.
         self.end_countdown();
         if let Some((dark, _)) = self.dark_pending.take() {
             self.canvas.set_dark(dark);
