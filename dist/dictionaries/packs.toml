@@ -6,7 +6,7 @@
 #
 # Add a pack with a [[packs]] entry. `lang` keeps the Wiktextract entries
 # with that `lang_code`; `url` overrides the source's download. A source's
-# `format` names its converter: kaikki, wordnet, gcide or moby.
+# `format` names its converter: kaikki, wordnet, gcide, moby or cedict.
 
 # The first app version that installs packs.
 min_app = "0.1.0-beta.21"
@@ -19,6 +19,17 @@ You may copy, share and adapt this dictionary, also commercially, if you
 credit the authors as above, say what you changed, and share what you make
 from it under the same licence (CC BY-SA 4.0 or a compatible one). Wiktionary
 text is also available under the GNU Free Documentation License. Full terms:
+https://creativecommons.org/licenses/by-sa/4.0/legalcode
+"""
+
+# The same licence without Wiktionary's GFDL note, for other sources.
+[licences.cc-by-sa-4-plain]
+name = "CC BY-SA 4.0"
+url = "https://creativecommons.org/licenses/by-sa/4.0/"
+notice = """
+You may copy, share and adapt this dictionary, also commercially, if you
+credit the authors as above, say what you changed, and share what you make
+from it under the same licence (CC BY-SA 4.0 or a compatible one). Full terms:
 https://creativecommons.org/licenses/by-sa/4.0/legalcode
 """
 
@@ -72,6 +83,13 @@ url = "https://gutenberg.pglaf.org/3/2/0/3202/files/mthesaur.txt"
 licence = "public-domain"
 attribution = "The Moby Thesaurus by Grady Ward, from Project Gutenberg."
 home = "https://www.gutenberg.org/ebooks/3202"
+
+[sources.cedict]
+format = "cedict"
+url = "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz"
+licence = "cc-by-sa-4-plain"
+attribution = "From CC-CEDICT, published by MDBG, by its contributors, based on CEDICT by Paul Andrew Denisowski."
+home = "https://cc-cedict.org/wiki/"
 
 [sources.wiktionary-en]
 format = "kaikki"
@@ -183,6 +201,14 @@ to = "en"
 source = "moby"
 
 # Other languages explained in English
+
+[[packs]]
+id = "zh-en-cedict"
+name = "Chinese–English (CC-CEDICT)"
+description = "Chinese words in Simplified and Traditional characters, with pinyin and English meanings, from CC-CEDICT."
+from = "zh"
+to = "en"
+source = "cedict"
 
 [[packs]]
 id = "de-en-wiktionary"
@@ -300,6 +326,24 @@ from = "la"
 to = "en"
 source = "wiktionary-en"
 lang = "la"
+
+[[packs]]
+id = "vi-en-wiktionary"
+name = "Vietnamese–English (Wiktionary)"
+description = "Vietnamese words explained in English, from the English Wiktionary."
+from = "vi"
+to = "en"
+source = "wiktionary-en"
+lang = "vi"
+
+[[packs]]
+id = "th-en-wiktionary"
+name = "Thai–English (Wiktionary)"
+description = "Thai words explained in English, from the English Wiktionary."
+from = "th"
+to = "en"
+source = "wiktionary-en"
+lang = "th"
 
 # Monolingual, from each language's own Wiktionary
 

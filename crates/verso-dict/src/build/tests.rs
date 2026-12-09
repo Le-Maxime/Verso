@@ -1,4 +1,4 @@
-use super::{Dictionary, catalog::Catalog, cedict, gcide, kaikki, moby, pack, wordnet, writer};
+use super::{Dictionary, catalog::Catalog, cedict, gcide, kaikki, moby, pack, wordnet};
 use std::{fs, io::BufReader, path::Path};
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/kaikki.jsonl");
@@ -214,13 +214,16 @@ fn cedict_indexes_simplified_and_traditional_forms() {
     // One-to-one Traditional forms are `.syn` forms.
     assert_eq!(dict.synonyms, [pair("中國", "中国"), pair("個", "个"), pair("綠", "绿")]);
 
-    // Through the written pack and its index, as the app looks words up.
+    // Through the catalog's pack and its index, as the app looks words up.
+    let catalog = Catalog::read(Path::new(PACKS)).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let base = dir.path().join("zh");
-    let meta = writer::Metadata { name: "zh", description: "", website: "" };
     let data_len = dict.articles.iter().map(|(_, a)| a.len() as u64).sum::<u64>();
-    writer::write(dict, &base, &meta, 64).unwrap();
-    let ifo = crate::sibling(&base, "ifo");
+    pack::build(&catalog, catalog.pack("zh-en-cedict").unwrap(), dict, dir.path(), 64).unwrap();
+    // CC-CEDICT's own credit, without Wiktionary's GFDL note.
+    let licence = fs::read_to_string(dir.path().join("zh-en-cedict/LICENSE.txt")).unwrap();
+    assert!(licence.contains("CC-CEDICT") && licence.contains("CC BY-SA 4.0"), "{licence}");
+    assert!(!licence.contains("Wiktionary") && !licence.contains("GNU"), "{licence}");
+    let ifo = dir.path().join("zh-en-cedict/zh-en-cedict.ifo");
     let info = crate::Info::read(&ifo).unwrap();
     let mut index =
         crate::Index::open(&ifo, &dir.path().join("cache"), &info, || Ok(data_len), &|| true, &|| {}).unwrap();
