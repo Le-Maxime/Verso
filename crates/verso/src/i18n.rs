@@ -342,22 +342,25 @@ fn source(code: &str, dir: Option<&Path>, built_in: &[(&str, &str)]) -> Option<S
 }
 
 fn read_override(path: &Path) -> Option<String> {
-    let size = std::fs::metadata(path).ok()?.len();
-    if size > MAX_FILE {
-        log::warn!("{}: {size} bytes, over the {MAX_FILE} a translation may have: skipped", path.display());
+    use std::io::Read;
+    // A regular file only (a FIFO would block the read), and never more than
+    // MAX_FILE bytes, even if it grows after the size check.
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    if meta.len() > MAX_FILE {
+        log::warn!("{}: {} bytes, over the {MAX_FILE} a translation may have: skipped", path.display(), meta.len());
         return None;
     }
-    match std::fs::read(path).map(String::from_utf8) {
-        Ok(Ok(text)) => Some(text),
-        Ok(Err(_)) => {
-            log::warn!("{}: not UTF-8: skipped", path.display());
-            None
-        }
-        Err(e) => {
-            log::warn!("{}: {e}", path.display());
-            None
-        }
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(path).and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut bytes));
+    if let Err(e) = read {
+        log::warn!("{}: {e}", path.display());
+        return None;
     }
+    if bytes.len() as u64 > MAX_FILE {
+        log::warn!("{}: over the {MAX_FILE} bytes a translation may have: skipped", path.display());
+        return None;
+    }
+    String::from_utf8(bytes).inspect_err(|_| log::warn!("{}: not UTF-8: skipped", path.display())).ok()
 }
 
 /// `languages` from `dir` and `built_in`.

@@ -27,7 +27,11 @@ const SAMPLE: [&str; 2] = [
 
 /// Current font and size, for Reading's link row and Settings search.
 pub(super) fn summary(s: &Settings) -> String {
-    format!("{} · {} pt", crate::gfx::isolate_bidi(font_label(&s.typography.font)), s.typography.size_pt.round() as i32)
+    format!(
+        "{} · {} pt",
+        crate::gfx::isolate_bidi(&font_label(&s.typography.font)),
+        s.typography.size_pt.round() as i32
+    )
 }
 
 pub(super) struct TextScreen {

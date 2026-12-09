@@ -313,7 +313,7 @@ pub(super) fn colour_screen(store: &Store) -> bool {
 /// colours don't show.
 pub(super) fn highlights_summary(s: &Settings, colour: bool) -> String {
     let mark = s.highlight;
-    join(&[Some(mark.style.name()), colour.then(|| mark.color.name())])
+    join(&[Some(mark.style.label()), colour.then(|| mark.color.label())])
 }
 
 /// Settings → Reading → Highlights: the style and, on colour screens, the
@@ -336,13 +336,13 @@ impl Page for HighlightsPage {
 
     fn sections(&self) -> Vec<Section> {
         let mark = self.store.settings().highlight;
-        let styles = Style::ALL.map(Style::name).to_vec();
+        let styles = Style::ALL.map(Style::label).to_vec();
         let mut rows = vec![
             Row::choice("style", "Style", styles, Style::ALL.iter().position(|&s| s == mark.style))
                 .keywords(["underline", "strikethrough"]),
         ];
         if colour_screen(&self.store) {
-            let colours = Color::ALL.map(Color::name).to_vec();
+            let colours = Color::ALL.map(Color::label).to_vec();
             rows.push(
                 Row::choice("color", "Colour", colours, Color::ALL.iter().position(|&c| c == mark.color))
                     .swatches(Color::ALL.map(Color::tint))

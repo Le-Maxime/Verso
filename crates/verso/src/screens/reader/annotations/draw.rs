@@ -32,7 +32,7 @@ impl View {
                 self.pager.draw(cx);
                 if self.ids.is_empty() {
                     let empty = match (self.chip, self.filter.selected) {
-                        (Some(c), _) => format!("No {} highlights", c.name().to_lowercase()),
+                        (Some(c), _) => format!("No {} highlights", c.label().to_lowercase()),
                         (None, 1) => "No highlights yet".into(),
                         (None, 2) => "No bookmarks yet".into(),
                         _ => "No highlights or bookmarks yet".into(),

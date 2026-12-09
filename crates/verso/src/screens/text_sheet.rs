@@ -32,6 +32,7 @@ use crate::ui::widgets::{
     IconButton, List, ListEvent, Pager, Row, Segmented, Sheet, SideLabel, Step, Stepper, ToggleCell,
 };
 use crate::update::file_size;
+use std::borrow::Cow;
 use std::path::Path;
 use std::time::Instant;
 use unicode_script::Script;
@@ -112,8 +113,8 @@ pub enum FirstFont {
 
 /// `font` (a saved `Typography::font`) as the reader sees it: the
 /// Publisher font row's label for `PUBLISHER_FONT`, else the font's name.
-pub fn font_label(font: &str) -> &str {
-    if font == PUBLISHER_FONT { "Publisher font" } else { font }
+pub fn font_label(font: &str) -> Cow<'_, str> {
+    if font == PUBLISHER_FONT { "Publisher font".into() } else { font.into() }
 }
 
 /// The name `FontEvent::Chosen` gives `FirstFont::Inter`'s row.

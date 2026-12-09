@@ -170,7 +170,8 @@ impl FontList {
             // Each row in its own font: the Inter row in Inter itself, not
             // in the interface font that replaces it.
             let family = cx.text.book_family(&f.name, f.file.as_deref());
-            let label = if i == 0 && self.first == FirstFont::Inter { "Inter (default)" } else { font_label(&f.name) };
+            let label =
+                if i == 0 && self.first == FirstFont::Inter { "Inter (default)".into() } else { font_label(&f.name) };
             if self.selected == Some(i) {
                 let row_rect = Rect::new(self.area.x, self.area.y + slot as i32 * t.row, self.area.w, t.row);
                 // Clear the previous row's bottom hairline and this row's hairline so the pill floats cleanly.
@@ -195,10 +196,10 @@ impl FontList {
                 cx.icon(Icon::Check, check_rect, t.icon_small, fg);
                 let text_x = pill.x + pad;
                 let text_rect = Rect::new(text_x, pill.y, (check_rect.x - t.mm(1.5) - text_x).max(0), pill.h);
-                cx.line(label, t.body.family(family).gray(fg), text_rect, HAlign::Left);
+                cx.line(&label, t.body.family(family).gray(fg), text_rect, HAlign::Left);
             } else {
                 let gray = if pressed { PAPER } else { INK };
-                cx.line(label, t.body.family(family).gray(gray), self.text_rect(t, slot), HAlign::Left);
+                cx.line(&label, t.body.family(family).gray(gray), self.text_rect(t, slot), HAlign::Left);
             }
         }
         self.pager.draw(cx);

@@ -175,7 +175,8 @@ mod tests {
         // Only a highlight that isn't a yellow fill names its style and colour.
         e.records[1].style = crate::annotations::Style::Underline;
         e.records[1].color = crate::annotations::Color::Blue;
-        let styled = markdown(&e, "2026-11-15 12:00:00");
+        // In English in any language.
+        let styled = crate::i18n::with_pseudo(|| markdown(&e, "2026-11-15 12:00:00"));
         assert!(styled.contains("\n*Underline · Blue · p. 5 of 412*\n"), "{styled}");
         assert_eq!(styled.replace("Underline · Blue · ", ""), md);
     }
