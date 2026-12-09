@@ -8,8 +8,11 @@ use super::*;
 /// - two adjacent `<aside epub:type="footnote">` elements (merge into one range);
 /// - a `<section epub:type="footnotes">` containing a nested `<aside epub:type="footnote">`
 ///   (outermost only, one range);
-/// - a `linear="no"` spine item (`DocFragment[NonLinear]`).
-fn write_hidden_epub(path: &std::path::Path) {
+/// - a `linear="no"` spine item (`DocFragment[NonLinear]`) holding several
+///   pages of footnote asides in groups under headings.
+///
+/// Returns the length of the `linear="no"` item's text.
+fn write_hidden_epub(path: &std::path::Path) -> u64 {
     use std::io::Write;
     let mut out = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
@@ -58,8 +61,32 @@ fn write_hidden_epub(path: &std::path::Path) {
 
     out.start_file("nl.xhtml", opts).unwrap();
     out.write_all(head.as_bytes()).unwrap();
-    out.write_all(br#"<p>Non-linear spine item text.</p></body></html>"#).unwrap();
+    let (notes, notes_len) = grouped_notes();
+    out.write_all(notes.as_bytes()).unwrap();
+    out.write_all(b"</body></html>").unwrap();
     out.finish().unwrap();
+    notes_len
+}
+
+/// Footnote asides in groups under headings, as in a notes file at the end of
+/// a book: the long groups take pages, the last one only one aside. Returns
+/// the markup and the length of its text.
+fn grouped_notes() -> (String, u64) {
+    let mut html = String::new();
+    let mut len = 0;
+    let mut add = |open: &str, text: &str, close: &str| {
+        html += &format!("{open}{text}{close}");
+        len += text.len() as u64;
+    };
+    add("<p>", "Non-linear spine item text.", "</p>");
+    for (group, notes) in [("First", 40), ("Second", 40), ("Last", 1)] {
+        add("<h5>", &format!("{group} group"), "</h5>");
+        for n in 0..notes {
+            let text = format!("{group} group note {n}, long enough to fill a line or two of the page.");
+            add(r#"<aside epub:type="footnote"><p>"#, &text, "</p></aside>");
+        }
+    }
+    (html, len)
 }
 
 /// Checks hidden text ranges and `hasNonLinearFlows` for EPUB3 (`linear="no"`,
@@ -72,7 +99,7 @@ pub(super) fn hidden_ranges_checks(engine: &CreEngine, layout: &Layout) {
     // 1. Custom EPUB exercising all EPUB3 rules, exclusions, and merging.
     let dir = tempfile::tempdir().unwrap();
     let epub_path = dir.path().join("hidden.epub");
-    write_hidden_epub(&epub_path);
+    let notes_len = write_hidden_epub(&epub_path);
     let mut doc = engine.open(&epub_path, layout, None).unwrap();
     assert!(doc.has_non_linear_flows(), "EPUB with non-linear items must set hasNonLinearFlows");
     let (_, length) = doc.text_offsets(&[]).unwrap();
@@ -83,7 +110,7 @@ pub(super) fn hidden_ranges_checks(engine: &CreEngine, layout: &Layout) {
         + "Second aside note.".len()
         + "Section lead.".len()
         + "Nested aside.".len()
-        + "Non-linear spine item text.".len();
+        + notes_len as usize;
     let expected_main = "Main opening inline hint text.".len()
         + "Inside table.".len()
         + "Between notes.".len()
@@ -98,11 +125,7 @@ pub(super) fn hidden_ranges_checks(engine: &CreEngine, layout: &Layout) {
         ("Section lead.".len() + "Nested aside.".len()) as u64,
         "nested aside inside footnotes section stays one range: {ranges:?}"
     );
-    assert_eq!(
-        ranges[2].1 - ranges[2].0,
-        "Non-linear spine item text.".len() as u64,
-        "linear=no spine item is one range: {ranges:?}"
-    );
+    assert_eq!(ranges[2].1 - ranges[2].0, notes_len, "linear=no spine item is one range: {ranges:?}");
     assert_eq!(hidden_chars, expected_hidden as u64);
     assert_eq!(length - hidden_chars, expected_main as u64, "inline hint and table block stay in main text");
     assert_eq!(ranges[2].1, length, "linear=no spine item reaches book end");
@@ -111,6 +134,11 @@ pub(super) fn hidden_ranges_checks(engine: &CreEngine, layout: &Layout) {
     assert!(starts[0] == 0 && starts.is_sorted(), "pages start in order: {starts:?}");
     assert_eq!(flows.len(), doc.page_count(), "one flow per page: {flows:?}");
     assert!(flows[0] == 0 && flows[flows.len() - 1] > 0, "the linear=no item ends the book: {flows:?}");
+    // Its asides and headings stay in its one flow: a heading between asides
+    // must not drop back to the main flow (crengine read plain non-linear as
+    // combining, so asides closed the item's flow at each heading).
+    let item = flows.iter().position(|&f| f > 0).unwrap();
+    assert!(flows[item..].iter().all(|&f| f == flows[item]), "the linear=no item is one flow: {flows:?}");
     drop(doc);
 
     // 2. FB2 notes body (`body[NonLinear]` rule).
