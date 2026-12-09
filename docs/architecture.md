@@ -15,7 +15,7 @@ Kindle hardware and firmware specifics live in [kindle-notes.md](kindle-notes.md
 | `crates/verso-titlebar` | `std`-only X11 client the launcher runs below firmware 5.12.4 to shrink the framework's title bar to 1 px and back (kindle-notes.md §4). Own binary and crate version like `verso-mdns`. |
 | `crates/verso-update` | Release manifests (`latest.json`), Ed25519 minisign verification (`keys/main.pub`, `keys/backup.pub`), component SHA-256 hashing, `installed.json`, staging plans, launcher exit codes/rollback types and the `verso-release` packaging CLI. |
 | `crates/verso-dict` | The StarDict disk index (hashed `fold` keys), `.ifo` metadata, and prebuilt indexes from dictionary packs: `build_prebuilt` writes one with `INDEX_FORMAT` in the signature slot, `adopt` stamps the device's fingerprint and renames it into the cache. Bump `INDEX_FORMAT` when the layout or `fold` changes. |
-| `crates/verso-wordforms` | Memory-mapped `.vwf` (`memmap2` + `fst`) form→lemma packs for dictionary base-form lookup, shared Unicode/Cyrillic key folding and the `vwf-build` OpenCorpora builder. |
+| `crates/verso-wordforms` | Memory-mapped `.vwf` (`memmap2` + `fst`) form→lemma packs for dictionary base-form lookup, shared Unicode folding (case, Cyrillic stress/ё, Arabic/Hebrew marks, ي/ك) and the `vwf-build` OpenCorpora builder. |
 | `crates/fbink-sys` | Builds `third_party/FBInk` from source via `cc` for the platform its `kindle` or `kobo` feature names (Kobo adds i2c-tools' `smbus.c`), with one pre-generated ARM bindings file for both. |
 | `crates/crengine-sys` | Builds KOReader's crengine fork, its C/C++ dependencies (`third_party/`: FreeType, HarfBuzz, FriBidi, libunibreak, zlib, libpng, libjpeg-turbo, utf8proc, xxHash) and vendored extended LunaSVG purely via `cc` behind a small C shim (`shim/verso_cre.cpp`). Patches a copy of crengine at build time (`CRENGINE_FIXES` in `build.rs`) so `third_party/` stays unmodified. |
 | `crates/mupdf-sys` | Builds MuPDF (`third_party/mupdf`) with `cc` at `-Os` behind `shim/verso_mupdf.c` for PDFs and CBZ/CBT comics (with `libwebp`'s decoder for WebP pages, a custom `fz_image` in the shim). `MUPDF_FIXES` in `build.rs` patches copies of a few MuPDF files in `OUT_DIR` (like `CRENGINE_FIXES`), each asserting it still applies; never edit `third_party/`. |
@@ -257,8 +257,7 @@ support are checked once per run).
 <data>/
   settings.json                Global Settings (field-by-field fallback on parse error)
   library.json                 LibraryIndex (v1): book paths, ids, stamps, metadata, covers
-  home.json                    Derived Home summary (v6, ≤64 KiB)
-  opened.json                  Derived opened-order ranks for folder previews (≤256 KiB)
+  home.json, opened.json       Derived Home summary (v6, ≤64 KiB) and folder-preview ranks (≤256 KiB)
   library-navigation.json      Saved Library view (Browse by), folder or group, and pages
   reading-speed.json           Global seed reading speed (chars/sec)
   books/<id>.json              Authoritative BookState (XPointer or `pdf:<page>[.<part>]`, page, progress,
@@ -267,23 +266,15 @@ support are checked once per run).
                                hide_notes (None follows Settings), hidden_sections (left-out Contents entries,
                                `{position, level}`); progress counts the main text only, raw_progress (written
                                when they differ, else progress is raw) the whole book, for reopening)
-  sync-state.json              Progress sync (rebuildable): this device's id, cached book keys by
-                               library stamp (kosync's partial MD5), pending positions; scoped to
-                               `login` (cleared on change): pushed timestamps, `refused` (records that
-                               stopped a send), `backfilled`; written by `verso-sync` only
+  sync-state.json              Progress sync (rebuildable, written by `verso-sync` only): this device's id, cached book keys by library stamp (kosync partial MD5), pending positions; scoped to `login` (cleared on change): pushed timestamps, `refused` (records that stopped a send), `backfilled`
   stats/YYYY.json              Reading sessions of one local year: the source of truth
-  stats/books.json             Names and finished dates, kept after a book is deleted
-  stats/summary.json           Derived today/week time, so Home never parses a year
+  stats/books.json, stats/summary.json  Finished-book names/dates (kept after deletion); derived today/week time, so Home never parses a year
                                (stats files newer than the build are ignored and never rewritten)
-  covers/<k2>/<key>[-s|-WxH].png  Cover thumbnails, sharded by the key's first 2 hex digits (FAT32 folder limit); sizes in covers/sizes.json
-  home-covers/                 Full-size Continue reading cover of the active book (two sizes at most)
-  annotations/book-<id>.json   Atomic per-book manifest (v1, record ids + import tombstones)
-  annotations/<rec-id>.json    Immutable highlight/bookmark records (never edited in place)
-  exports/                     Exported Markdown highlights
+  covers/<k2>/<key>[-s|-WxH].png, home-covers/  Cover thumbnails sharded by the key's first 2 hex digits (FAT32 limit; sizes in covers/sizes.json); the Continue cover, at most two sizes
+  annotations/book-<id>.json, annotations/<rec-id>.json  Atomic per-book manifest (v1, record ids + import tombstones) and immutable highlight/bookmark records (never edited in place); exports/ holds exported Markdown highlights
   dictionaries/                Native StarDict folders
   hunspell/                    User-installed Hunspell .aff/.dic pairs
-  dictionary-cache/            Rebuildable StarDict search indexes
-  dictionaries.json            Sets, ordering, enabled/disabled flags
+  dictionary-cache/, dictionaries.json  Rebuildable StarDict search indexes; sets, ordering, enabled/disabled flags
   dictionary-folders.json      Extra StarDict folders (Kindle default: KOReader's dict dir)
 ```
 
@@ -339,12 +330,29 @@ pictures are in `sleep/`; prepared copies and the last shown are in
   `verso-dictionaries <date>`). Release keys never verify the catalog and
   `catalog.pub` never verifies app releases, so a leaked catalog key can't ship
   code.
-- **Installer:** `verso-dict-download` checks battery (≥20% or charging) and
-  free space, holds keep-awake and Automatic Wi-Fi, resumes partial downloads in
-  `.download/`, verifies SHA-256 and unpacks to `.staging/<id>`. `verso-dictionary`
+- **Installer:** `verso-dict-download` checks battery (≥20% or charging), free
+  space and SHA-256, holds keep-awake/Wi-Fi, resumes in `.download/` and unpacks
+  to `.staging/<id>`. `verso-dictionary`
   then closes any old version, swaps the folder in, calls `verso_dict::adopt`
   to stamp the shipped `.vindex` with the local fingerprint and rename it into
   `dictionary-cache/` (so the first lookup builds no index), and rescans.
+
+### Lookup: context window, longest match and compounds (`dictionary/worker.rs`, `document`, reader)
+
+- A long-press word tap carries a context window from crengine: one grapheme
+  cluster selected for unspaced scripts (up to 3 clusters back, 11 forward),
+  the tapped word for spaced ones (2 words back, 3 forward, 96-byte cap);
+  `<rt>` furigana is never selected or collected. The worker probes spans
+  covering the tapped unit (unspaced scripts, and Vietnamese when the book
+  language leads the form languages) or forward phrases (other spaced
+  languages); longest wins, ties prefer the tap. No hit falls back to the
+  tapped word: exact, then base forms. Each match records its unit range and
+  query, and Reader refits the highlight (`SelectionQuery::Geometry`: `Fast`
+  selection, then `Ui` fit) whenever the displayed dictionary changes it.
+  Dragged selections pass no context.
+- Compound parts are a second pass after every dictionary has missed the
+  exact word and its base forms, only for de, nl, sv, da, no, nb, nn, is, fi
+  and af, capped per word (`forms/compound.rs`, `MAX_PROBES`).
 
 ### Release notes (`verso-update`, `update/whats_new.rs`)
 
@@ -353,11 +361,11 @@ format of `dist/release-notes/<VERSION>.txt`: `## ` headings, `- ` bullets,
 paragraphs); `Offer.notes` carries it, or `notes` from older manifests. `notes`
 stays for builds up to beta.10, which reject over `MAX_NOTES` (2000 bytes):
 `verso-release pack` derives it from the same text (`legacy_notes`: no
-headings, about 8 lines / 600 bytes, then a pointer to What’s new). `build.rs`
-embeds every `dist/release-notes/*.txt`, so What’s new works offline. At start
+headings, about 8 lines / 600 bytes, then a pointer to What’s new). At start
 `Updates::whats_new()` compares this version with `update/seen-version` (else
 the launcher’s previous version): a fresh, dev or older install remembers
-quietly; a newer one shows up to five versions’ notes until OK.
+quietly; a newer one shows up to five versions’ notes until OK. `build.rs`
+embeds every `dist/release-notes/*.txt`, so What’s new works offline.
 
 ### Position-writer ordering rule (`store/position.rs`)
 

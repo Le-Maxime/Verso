@@ -1,5 +1,11 @@
 //! One service per Store family, with independent cancellable client mailboxes.
 //! Discovery is lazy; edits and durable writes share the lookup command queue.
+//!
+//! A lookup probes, per dictionary in order, the context spans (longest
+//! covering or forward phrase first, architecture.md §5 "Lookup"), then the
+//! tapped word alone: exact, base forms, and — as a second pass over the
+//! dictionaries that missed — compound parts. The first definition found is
+//! published at once; the rest follow without replacing it.
 use super::{
     Catalog, ContextWindow, Dictionary, Entry, Hits, Source, SourceStatus,
     downloads::{self, Folder},

@@ -637,7 +637,9 @@ books reopen instantly.
   word you pressed, such as *in spite of*, the card shows the phrase and the
   selection grows to cover it. In Chinese, Japanese, Thai and other languages
   written without spaces, a long-press selects one character, and the card
-  shows the longest dictionary word around it. Each dictionary can match a
+  shows the longest dictionary word around it. In Vietnamese, tapping any
+  syllable of a word, such as *Quốc* in *Liên Hợp Quốc*, finds the whole
+  word. Each dictionary can match a
   different length, so the selection follows the dictionary you pick. Words
   you tap inside a definition are looked up the same way.
 - **Passage:** long-press and drag across the text, or adjust the handles after
@@ -711,7 +713,8 @@ dictionaries straight from Verso or add your own **StarDict** files.
 
 - **Get dictionaries:** open **Settings → Dictionaries & translation → Get
   dictionaries**, or go there from **Manage dictionaries**. It lists free packs
-  (Wiktionary, WordNet, Webster's 1913 and Moby Thesaurus), with your books'
+  (Wiktionary, WordNet, Webster's 1913 and Moby Thesaurus, plus Chinese–English
+  (CC-CEDICT), Vietnamese–English and Thai–English), with your books'
   languages first. You can search for a language by its English or native name.
   Packs download in the background and pick up where they left off if
   interrupted. They unpack into `/mnt/us/verso/dictionaries/` and are ready the
@@ -740,6 +743,11 @@ headwords automatically:
 - **English:** built-in rules, plus WordNet 3.0's list of irregular forms.
 - **Russian:** the OpenCorpora pack from [Downloads](#downloads), which handles
   `ё`/`е` and stress marks.
+- **Arabic and Hebrew:** vowel marks are ignored, so fully vocalized text
+  matches plain dictionary entries.
+- **German, Dutch, Scandinavian languages, Afrikaans and Finnish:** an
+  unlisted compound such as *Lebensversicherung* is split into its parts,
+  shown under "Parts of" in the card.
 - **Other languages:** copy **Hunspell** `.aff` and `.dic` files, in UTF-8 or
   ISO-8859-1, into `/mnt/us/verso/data/hunspell/` or one subfolder below it.
   Name them by language, for example `de_DE.aff` and `de_DE.dic`. Each file
