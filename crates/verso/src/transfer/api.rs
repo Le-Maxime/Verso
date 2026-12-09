@@ -326,6 +326,21 @@ mod tests {
         assert!(!PAGE_SOURCE.contains("innerHTML"), "lists are built with textContent");
     }
 
+    #[test]
+    fn the_page_keeps_five_tabs() {
+        // A sixth would overflow a phone (page.html's `max-width: 26rem` block).
+        let page = page_html();
+        assert_eq!(page.matches("role=\"tab\"").count(), 5);
+        for tab in ["books", "highlights", "dictionaries", "files", "settings"] {
+            assert!(page.contains(&format!("id=\"tab-{tab}\" aria-controls=\"{tab}\"")), "{tab}");
+        }
+        // Thumbnails are built in script from the list, with a version that
+        // changes with the file (they're cached for an hour) and every name encoded.
+        assert!(page.contains("img.loading = \"lazy\""));
+        assert!(page.contains("\"&v=\" + encodeURIComponent(s.modified"));
+        assert!(page.contains("\"/api/screenshots/file?name=\" + encodeURIComponent(name)"));
+    }
+
     struct Client {
         server: Server,
         api: Arc<Api>,

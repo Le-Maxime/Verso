@@ -34,7 +34,7 @@ nav button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(-
 /* Five tabs fit a phone's width. */
 @media (max-width: 26rem) {
   nav { gap: 0; padding: 0 .5rem; }
-  nav button { padding-left: .45rem; padding-right: .45rem; }
+  nav button { padding-left: .4rem; padding-right: .4rem; font-size: .8rem; }
 }
 main { max-width: 52rem; margin: 0 auto; padding: 1.25rem 1.25rem 3rem; }
 .empty { color: var(--ink2); padding: 2.5rem 1rem; text-align: center; border: 1px dashed var(--line); border-radius: .5rem; }
@@ -210,6 +210,18 @@ details.group[open] summary::before { content: "▾"; }
 .login-field { margin-top: 1rem; }
 .login-field input { width: 100%; }
 #sync-form .primary { margin-top: 1rem; }
+.settings-title { margin: 0 0 .65rem; font: 600 1.1rem/1.3 Georgia, "Times New Roman", serif; }
+#sync-form { margin-top: .5rem; }
+#settings .settings-title ~ .settings-title { margin-top: 2rem; }
+.shot-grid {
+  list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+}
+.shot { border: 1px solid var(--line); border-radius: .55rem; background: #fff; overflow: hidden; }
+.shot img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: contain; background: var(--wash); }
+.shot-bar { display: flex; align-items: center; justify-content: space-between; gap: .25rem; padding: .3rem .5rem; }
+.shot-name { color: var(--ink2); font-size: .8rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shot-acts { display: flex; flex: none; }
 footer { padding: 1.5rem 1.25rem; text-align: center; color: var(--ink2); font-size: .85rem; }
 footer a { color: inherit; }
 </style>
@@ -239,10 +251,10 @@ footer a { color: inherit; }
   </header>
   <nav role="tablist">
     <button role="tab" id="tab-books" aria-controls="books">Books</button>
+    <button role="tab" id="tab-highlights" aria-controls="highlights">Highlights</button>
     <button role="tab" id="tab-dictionaries" aria-controls="dictionaries">Dictionaries</button>
     <button role="tab" id="tab-files" aria-controls="files">Files</button>
-    <button role="tab" id="tab-translate" aria-controls="translate">Translate</button>
-    <button role="tab" id="tab-sync" aria-controls="sync">Sync</button>
+    <button role="tab" id="tab-settings" aria-controls="settings">Settings</button>
   </nav>
   <main>
     <section role="tabpanel" id="books" aria-labelledby="tab-books">
@@ -287,19 +299,37 @@ footer a { color: inherit; }
         <div class="search-wrap">
           <input type="search" id="book-search" placeholder="Search books…" aria-label="Search books">
         </div>
-        <div class="seg" role="group" aria-label="Books view">
-          <button type="button" id="sub-books" aria-pressed="true">Books</button>
-          <button type="button" id="sub-highlights" aria-pressed="false">Highlights</button>
-        </div>
       </div>
 
       <div id="books-list"></div>
-      <div id="highlights-view" hidden>
+    </section>
+
+    <section role="tabpanel" id="highlights" aria-labelledby="tab-highlights" hidden>
+      <div class="toolbar">
+        <div class="search-wrap" id="hl-search-wrap">
+          <input type="search" id="hl-search" placeholder="Search books…" aria-label="Search highlighted books">
+        </div>
+        <div class="seg" role="group" aria-label="Highlights view">
+          <button type="button" id="sub-highlights" aria-pressed="true">Highlights</button>
+          <button type="button" id="sub-screenshots" aria-pressed="false">Screenshots</button>
+        </div>
+      </div>
+
+      <div id="highlights-view">
         <div id="hl-head" class="hl-head" hidden>
           <span id="hl-summary" class="hl-summary"></span>
           <a class="btn" id="hl-zip" href="/api/highlights.zip" download="verso-highlights.zip">Download all (.zip)</a>
         </div>
         <div id="hl-list"></div>
+      </div>
+
+      <div id="screenshots-view" hidden>
+        <div id="shot-notices" class="notices" aria-live="polite"></div>
+        <div id="shot-head" class="hl-head" hidden>
+          <span id="shot-summary" class="hl-summary"></span>
+          <a class="btn" id="shot-zip" href="/api/screenshots.zip" download="verso-screenshots.zip">Download all (.zip)</a>
+        </div>
+        <div id="shot-list"></div>
       </div>
     </section>
 
@@ -379,7 +409,8 @@ footer a { color: inherit; }
 
       <div id="files-list"></div>
     </section>
-    <section role="tabpanel" id="translate" aria-labelledby="tab-translate" hidden>
+    <section role="tabpanel" id="settings" aria-labelledby="tab-settings" hidden>
+      <h2 class="settings-title">Translation</h2>
       <p id="translate-readonly" class="readonly-note" hidden></p>
       <div id="translate-notices" class="notices" aria-live="polite"></div>
       <div class="settings-card">
@@ -407,8 +438,8 @@ footer a { color: inherit; }
           <p class="settings-hint">Free keys (up to 500,000 characters/month at deepl.com) end with :fx; Pro keys are detected automatically. Languages DeepL doesn’t support fall back to Google Translate. Your key is stored only on this {{DEVICE}} and omitted from problem reports. This page isn’t encrypted, so others on the network could read the key: paste it only on a network you trust.</p>
         </div>
       </div>
-    </section>
-    <section role="tabpanel" id="sync" aria-labelledby="tab-sync" hidden>
+
+      <h2 class="settings-title">Sync</h2>
       <p id="sync-readonly" class="readonly-note" hidden></p>
       <div id="sync-notices" class="notices" aria-live="polite"></div>
       <form id="sync-form" class="settings-card">
@@ -600,10 +631,11 @@ function select(name) {
   if (!$("app").hidden && name === "files") {
     loadFiles().catch(() => {});
   }
-  if (!$("app").hidden && name === "translate") {
-    loadTranslate().catch(() => {});
+  if (!$("app").hidden && name === "highlights") {
+    loadHighlights().catch(() => {});
   }
-  if (!$("app").hidden && name === "sync") {
+  if (!$("app").hidden && name === "settings") {
+    loadTranslate().catch(() => {});
     loadSync().catch(() => {});
   }
 }
@@ -664,7 +696,6 @@ async function loadBooks() {
   libraryData = await response.json();
   renderFolders();
   renderBooks();
-  renderHighlights();
 }
 
 function renderFolders() {
@@ -823,11 +854,25 @@ function renderBooks() {
   }
 }
 
+// The Highlights tab loads its own copy of the library, so it never reads the
+// Books tab's search or data.
+let hlLibrary = { books: [] };
+async function loadHighlights() {
+  const [books] = await Promise.all([call("/api/books"), loadScreenshots()]);
+  if (books.status === 401) {
+    show("signin");
+    return;
+  }
+  if (!books.ok) return;
+  hlLibrary = await books.json();
+  renderHighlights();
+}
+
 function renderHighlights() {
   const list = $("hl-list");
   list.replaceChildren();
-  const all = libraryData.books.filter((b) => b.has_highlights);
-  const q = fold($("book-search").value.trim());
+  const all = hlLibrary.books.filter((b) => b.has_highlights);
+  const q = fold($("hl-search").value.trim());
   const filtered = q ? all.filter((b) => matchesQuery(b, q)) : all;
 
   $("hl-head").hidden = all.length === 0;
@@ -837,7 +882,7 @@ function renderHighlights() {
     const p = document.createElement("p");
     p.className = "empty";
     p.textContent = q
-      ? "No highlighted books match \"" + $("book-search").value.trim() + "\"."
+      ? "No highlighted books match \"" + $("hl-search").value.trim() + "\"."
       : "No highlights yet.";
     list.appendChild(p);
     return;
@@ -886,20 +931,102 @@ function renderHighlights() {
   list.appendChild(ul);
 }
 
-$("book-search").addEventListener("input", () => {
-  renderBooks();
-  renderHighlights();
-});
+$("book-search").addEventListener("input", renderBooks);
+$("hl-search").addEventListener("input", renderHighlights);
 
 function setSubView(which) {
-  const isBooks = which === "books";
-  $("sub-books").setAttribute("aria-pressed", String(isBooks));
-  $("sub-highlights").setAttribute("aria-pressed", String(!isBooks));
-  $("books-list").hidden = !isBooks;
-  $("highlights-view").hidden = isBooks;
+  const isHl = which === "highlights";
+  $("sub-highlights").setAttribute("aria-pressed", String(isHl));
+  $("sub-screenshots").setAttribute("aria-pressed", String(!isHl));
+  $("hl-search-wrap").hidden = !isHl;
+  $("highlights-view").hidden = !isHl;
+  $("screenshots-view").hidden = isHl;
 }
-$("sub-books").addEventListener("click", () => setSubView("books"));
 $("sub-highlights").addEventListener("click", () => setSubView("highlights"));
+$("sub-screenshots").addEventListener("click", () => setSubView("screenshots"));
+
+// ---- Screenshots (in the Highlights tab) ----
+
+let shotData = [];
+
+function addShotNotice(text, isError) {
+  addNoticeTo("shot-notices", text, isError);
+}
+
+async function loadScreenshots() {
+  const response = await call("/api/screenshots");
+  if (response.status === 401) {
+    show("signin");
+    return;
+  }
+  if (!response.ok) return;
+  shotData = (await response.json()).screenshots || [];
+  renderScreenshots();
+}
+
+// Every name is encoded: the router reads a literal "+" in a query as a space.
+function shotUrl(name) {
+  return "/api/screenshots/file?name=" + encodeURIComponent(name);
+}
+
+function renderScreenshots() {
+  const list = $("shot-list");
+  list.replaceChildren();
+  $("shot-head").hidden = shotData.length === 0;
+  $("shot-summary").textContent = shotData.length === 1 ? "1 screenshot" : shotData.length + " screenshots";
+
+  if (shotData.length === 0) {
+    const p = document.createElement("p");
+    p.className = "empty";
+    p.textContent = "No screenshots yet. On the {{DEVICE}}, tap the Screenshot tile in the top drawer to capture after 3 seconds, or hold it to capture right away.";
+    list.appendChild(p);
+    return;
+  }
+
+  const ul = document.createElement("ul");
+  ul.className = "shot-grid";
+  for (const s of shotData) {
+    const li = document.createElement("li");
+    li.className = "shot";
+
+    const img = document.createElement("img");
+    img.loading = "lazy";
+    img.alt = s.name;
+    // The server ignores v: it only changes the URL when the file changes, so
+    // the hour of caching on a thumbnail can't show a replaced one.
+    img.src = shotUrl(s.name) + "&v=" + encodeURIComponent(s.modified + "-" + s.size);
+
+    const bar = document.createElement("div");
+    bar.className = "shot-bar";
+    const name = document.createElement("span");
+    name.className = "shot-name";
+    name.textContent = s.name;
+    name.title = s.name + " · " + size(s.size);
+
+    const acts = document.createElement("div");
+    acts.className = "shot-acts";
+    const dl = document.createElement("a");
+    dl.className = "icon-btn";
+    dl.href = shotUrl(s.name) + "&download=1";
+    dl.setAttribute("download", s.name);
+    dl.title = "Download";
+    dl.setAttribute("aria-label", "Download " + s.name);
+    dl.appendChild(svgIcon("icon-download"));
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "icon-btn del";
+    del.title = "Delete";
+    del.setAttribute("aria-label", "Delete " + s.name);
+    del.appendChild(svgIcon("icon-trash"));
+    del.addEventListener("click", () => askDeleteShot(s));
+    acts.append(dl, del);
+
+    bar.append(name, acts);
+    li.append(img, bar);
+    ul.appendChild(li);
+  }
+  list.appendChild(ul);
+}
 
 // New folder inline form
 $("mkdir-toggle").addEventListener("click", () => {
@@ -1152,6 +1279,13 @@ function askDelete(book) {
   $("confirm-backdrop").hidden = false;
   $("confirm-cancel").focus();
 }
+function askDeleteShot(shot) {
+  pendingDelete = { kind: "shot", item: shot };
+  $("confirm-title").textContent = "Delete \"" + shot.name + "\"?";
+  $("confirm-text").textContent = "This removes the screenshot from the {{DEVICE}}.";
+  $("confirm-backdrop").hidden = false;
+  $("confirm-cancel").focus();
+}
 function askDeleteDict(dict) {
   pendingDelete = { kind: "dict", item: dict };
   $("confirm-title").textContent = "Delete \"" + dict.name + "\"?";
@@ -1177,7 +1311,9 @@ $("confirm-ok").addEventListener("click", async () => {
   try {
     const url = pending.kind === "book"
       ? "/api/books/" + encodeURIComponent(pending.item.id)
-      : "/api/dictionaries?id=" + encodeURIComponent(pending.item.id);
+      : pending.kind === "shot"
+        ? shotUrl(pending.item.name)
+        : "/api/dictionaries?id=" + encodeURIComponent(pending.item.id);
     const response = await call(url, { method: "DELETE" });
     if (response.status === 401) {
       closeConfirm();
@@ -1194,6 +1330,13 @@ $("confirm-ok").addEventListener("click", async () => {
       } else {
         addNotice(data.error || "Couldn't delete the book.", true);
         if (data.restart) loadStatus().catch(() => {});
+      }
+    } else if (pending.kind === "shot") {
+      if (response.ok) {
+        addShotNotice("Deleted \"" + pending.item.name + "\".", false);
+        await loadScreenshots();
+      } else {
+        addShotNotice(data.error || "Couldn't delete the screenshot.", true);
       }
     } else {
       if (response.ok) {
@@ -2342,8 +2485,11 @@ document.addEventListener("visibilitychange", () => {
       loadBooks().catch(() => {});
       if (activeTab === "dictionaries") loadDictionaries().catch(() => {});
       if (activeTab === "files") loadFiles().catch(() => {});
-      if (activeTab === "translate") loadTranslate().catch(() => {});
-      if (activeTab === "sync") loadSync().catch(() => {});
+      if (activeTab === "highlights") loadHighlights().catch(() => {});
+      if (activeTab === "settings") {
+        loadTranslate().catch(() => {});
+        loadSync().catch(() => {});
+      }
     }).catch(() => {});
   }
 });
