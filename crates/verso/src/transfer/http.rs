@@ -20,10 +20,10 @@ pub const SOCKET_TIMEOUT: Duration = Duration::from_secs(1);
 pub const STALL: Duration = Duration::from_secs(30);
 /// A request head must arrive this soon after its first byte.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
-/// After its first STALL, a body must keep arriving at this average rate
-/// (bytes a second), so a client can't hold a connection with a byte now
-/// and then.
-const MIN_BODY_RATE: f64 = 1024.0;
+/// After its first STALL, a request body or a response must keep moving at
+/// this average rate (bytes a second), so a client can't hold a connection
+/// by sending or reading a byte now and then.
+pub const MIN_RATE: f64 = 1024.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
@@ -283,12 +283,19 @@ pub struct Conn {
     cancel: Arc<AtomicBool>,
     /// A transfer is given up after this long without progress.
     stall: Duration,
+    /// ... and once it falls below this average rate after its first `stall`.
+    min_rate: f64,
+}
+
+/// The time a transfer of `bytes` has earned on top of its first `stall`.
+fn earned(bytes: u64, min_rate: f64) -> Duration {
+    Duration::from_secs_f64(bytes as f64 / min_rate)
 }
 
 impl Conn {
     /// `stream` must have SOCKET_TIMEOUT as its read and write timeout.
-    pub fn new(stream: TcpStream, cancel: Arc<AtomicBool>, stall: Duration) -> Self {
-        Self { stream, buf: vec![0; BUFFER].into_boxed_slice(), start: 0, end: 0, cancel, stall }
+    pub fn new(stream: TcpStream, cancel: Arc<AtomicBool>, stall: Duration, min_rate: f64) -> Self {
+        Self { stream, buf: vec![0; BUFFER].into_boxed_slice(), start: 0, end: 0, cancel, stall, min_rate }
     }
 
     fn cancelled(&self) -> bool {
@@ -374,26 +381,35 @@ impl Conn {
         }
     }
 
-    /// Writes all of `data`, waiting through timeouts while the client
-    /// keeps reading; fails after STALL without progress or on a stop.
-    pub fn write_all(&mut self, mut data: &[u8]) -> io::Result<()> {
-        let mut deadline = Instant::now() + self.stall;
+    /// Writes all of `data` as a response of its own.
+    fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+        self.send(data, &mut Sending::new())
+    }
+
+    /// Writes all of `data` as part of `sending`, waiting through timeouts
+    /// while the client keeps reading; fails after STALL without progress,
+    /// below MIN_RATE across the whole response, or on a stop.
+    fn send(&mut self, mut data: &[u8], sending: &mut Sending) -> io::Result<()> {
+        let mut progress = Instant::now();
         while !data.is_empty() {
             if self.cancelled() {
                 return Err(cancelled_error());
+            }
+            let now = Instant::now();
+            if now >= progress + self.stall {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "the client stopped reading"));
+            }
+            if now >= sending.started + self.stall + earned(sending.sent, self.min_rate) {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "the client reads too slowly"));
             }
             match self.stream.write(data) {
                 Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
                 Ok(n) => {
                     data = &data[n..];
-                    deadline = Instant::now() + self.stall;
+                    sending.sent += n as u64;
+                    progress = Instant::now();
                 }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) if timed_out(&e) => {
-                    if Instant::now() >= deadline {
-                        return Err(io::Error::new(io::ErrorKind::TimedOut, "the client stopped reading"));
-                    }
-                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted || timed_out(&e) => {}
                 Err(e) => return Err(e),
             }
         }
@@ -414,18 +430,19 @@ impl Conn {
         }
         head.push_str("\r\n");
         let mut out = head.into_bytes();
+        let sending = &mut Sending::new();
         match &mut response.body {
             ResponseBody::Bytes(body) => {
                 // One write for small responses, so the head and body go out together.
                 if body.len() <= BUFFER {
                     out.extend_from_slice(body);
-                    return self.write_all(&out);
+                    return self.send(&out, sending);
                 }
-                self.write_all(&out)?;
-                self.write_all(body)
+                self.send(&out, sending)?;
+                self.send(body, sending)
             }
             ResponseBody::File { file, len, .. } => {
-                self.write_all(&out)?;
+                self.send(&out, sending)?;
                 // The read buffer, unless it holds the start of a next request.
                 let mut buf = if self.start == self.end {
                     (self.start, self.end) = (0, 0);
@@ -433,7 +450,7 @@ impl Conn {
                 } else {
                     vec![0u8; BUFFER].into_boxed_slice()
                 };
-                let sent = self.send_file(file, *len, &mut buf);
+                let sent = self.send_file(file, *len, &mut buf, sending);
                 if self.buf.is_empty() {
                     self.buf = buf;
                 }
@@ -442,7 +459,13 @@ impl Conn {
         }
     }
 
-    fn send_file(&mut self, file: &mut std::fs::File, len: u64, buf: &mut [u8]) -> io::Result<()> {
+    fn send_file(
+        &mut self,
+        file: &mut std::fs::File,
+        len: u64,
+        buf: &mut [u8],
+        sending: &mut Sending,
+    ) -> io::Result<()> {
         let mut remaining = len;
         while remaining > 0 {
             let want = remaining.min(buf.len() as u64) as usize;
@@ -450,7 +473,7 @@ impl Conn {
             if n == 0 {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "file shrank during download"));
             }
-            self.write_all(&buf[..n])?;
+            self.send(&buf[..n], sending)?;
             remaining -= n as u64;
         }
         Ok(())
@@ -471,6 +494,18 @@ impl Conn {
                 Ok(n) => drained += n,
             }
         }
+    }
+}
+
+/// How far a response has got, for MIN_RATE.
+struct Sending {
+    started: Instant,
+    sent: u64,
+}
+
+impl Sending {
+    fn new() -> Self {
+        Self { started: Instant::now(), sent: 0 }
     }
 }
 
@@ -547,8 +582,7 @@ impl Read for Body<'_> {
             (conn.start, conn.end) = (0, 0);
             let now = Instant::now();
             let started = *self.started.get_or_insert(now);
-            let earned = Duration::from_secs_f64(self.read as f64 / MIN_BODY_RATE);
-            let deadline = (now + conn.stall).min(started + conn.stall + earned);
+            let deadline = (now + conn.stall).min(started + conn.stall + earned(self.read, conn.min_rate));
             let read = if now >= deadline {
                 Err(io::Error::new(io::ErrorKind::TimedOut, "the client sends too slowly"))
             } else {
