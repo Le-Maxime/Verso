@@ -466,14 +466,23 @@ static ldomXRange unit_range(const TapUnit &u) {
     return ldomXRange(u.first, ldomXPointerEx(u.last.getNode(), u.last.getOffset() + 1));
 }
 
+// Whether a grapheme cluster boundary lies between `a` and `b`. A fresh
+// state, not NULL: with NULL utf8proc skips GB9c and splits a Khmer coeng or
+// Myanmar virama from the subscript consonant after it.
+static bool grapheme_break(lChar32 a, lChar32 b) {
+    utf8proc_int32_t state = 0;
+    return utf8proc_grapheme_break_stateful((utf8proc_int32_t)a, (utf8proc_int32_t)b, &state);
+}
+
 // The extended grapheme cluster holding the character at `p`: a base and its
-// combining marks (Thai vowels and tones, Khmer and Myanmar signs) stay one.
+// combining marks (Thai vowels and tones, Khmer and Myanmar signs and
+// subscript consonants) stay one.
 static TapUnit cluster_at(ldomXPointerEx p, ldomNode *para) {
     TapUnit u = {p, p};
     for (ldomXPointerEx scan = u.first; step_char(scan, para, false); u.first = scan)
-        if (utf8proc_grapheme_break_stateful(scan.getChar(), u.first.getChar(), NULL)) break;
+        if (grapheme_break(scan.getChar(), u.first.getChar())) break;
     for (ldomXPointerEx scan = u.last; step_char(scan, para, true); u.last = scan)
-        if (utf8proc_grapheme_break_stateful(u.last.getChar(), scan.getChar(), NULL)) break;
+        if (grapheme_break(u.last.getChar(), scan.getChar())) break;
     return u;
 }
 
@@ -490,8 +499,9 @@ static bool unit_at(ldomXPointerEx p, ldomXRange &range) {
     return expand_word(p, range);
 }
 
-// How far the context reaches around the tapped unit.
-static const int CONTEXT_CLUSTERS_BEFORE = 3, CONTEXT_CLUSTERS_AFTER = 11;
+// How far the context reaches around the tapped unit. A match spans at most
+// 8 clusters (`ContextWindow::MAX_CLUSTERS`), so 7 after the tap is all it uses.
+static const int CONTEXT_CLUSTERS_BEFORE = 3, CONTEXT_CLUSTERS_AFTER = 7;
 static const int CONTEXT_WORDS_BEFORE = 2, CONTEXT_WORDS_AFTER = 3, CONTEXT_WORD_BYTES = 96;
 
 // The cluster next to `u` (after it when `forward`) if it is a letter of a

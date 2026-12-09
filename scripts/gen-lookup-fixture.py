@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Original, redistributable EPUB for the long-press lookup context: Chinese,
-Thai with combining marks, Japanese with ruby furigana, and English clauses."""
+Thai with combining marks, Khmer with a subscript consonant, Japanese with ruby furigana, and English clauses."""
 from pathlib import Path
 from zipfile import ZipFile, ZIP_STORED
 
@@ -18,6 +18,7 @@ with ZipFile(out, "w", ZIP_STORED) as epub:
     epub.writestr("text.xhtml", '''<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Lookup</title></head><body>
 <p lang="zh">我们今天学习中文。他是好人。</p>
 <p lang="th">ฉันดื่มน้ำเย็น</p>
+<p lang="km">ភាសាខ្មែរ</p>
 <p lang="ja"><ruby>漢<rt>かん</rt></ruby><ruby>字<rt>じ</rt></ruby>を書く。</p>
 <p>They chose to give up on the plan, in spite of everything.</p>
 </body></html>''')

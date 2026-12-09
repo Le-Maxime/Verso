@@ -140,11 +140,13 @@ pub(super) fn lookup_context_checks(engine: &CreEngine, layout: &Layout) {
         (units, c.anchor)
     };
     let units = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
-    // Chinese: one character, 3 before and up to 11 after, within the sentence.
+    // Chinese: one character, 3 before and up to 7 after, within the sentence.
     assert_eq!(context("学"), (units("们 今 天 学 习 中 文"), 3));
     assert_eq!(context("他"), (units("他 是 好 人"), 0));
     // Thai: vowel and tone marks stay with their consonant (ดื่, น้ำ).
     assert_eq!(context("น้ำ"), (units("น ดื่ ม น้ำ เ ย็ น"), 3));
+    // Khmer: a subscript consonant stays with the one above it (ខ្មែ).
+    assert_eq!(context("ខ្មែ"), (units("ភា សា ខ្មែ រ"), 2));
     // Ruby: furigana are never selected or collected, and the context runs
     // from the ruby bases into the text after them.
     assert!(taps.keys().all(|t| !t.contains(['か', 'ん', 'じ'])), "{:?}", taps.keys());

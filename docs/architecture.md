@@ -340,11 +340,11 @@ pictures are in `sleep/`; prepared copies and the last shown are in
 ### Lookup: context window, longest match and compounds (`dictionary/worker.rs`, `document`, reader)
 
 - A long-press word tap carries a context window from crengine: one grapheme
-  cluster selected for unspaced scripts (up to 3 clusters back, 11 forward),
+  cluster selected for unspaced scripts (up to 3 clusters back, 7 forward),
   the tapped word for spaced ones (2 words back, 3 forward, 96-byte cap);
   `<rt>` furigana is never selected or collected. The worker probes spans
-  covering the tapped unit (unspaced scripts, and Vietnamese when the book
-  language leads the form languages) or forward phrases (other spaced
+  covering the tapped unit (unspaced scripts, and Vietnamese when it leads the form
+  languages or is the book's language) or forward phrases (other spaced
   languages); longest wins, ties prefer the tap. No hit falls back to the
   tapped word: exact, then base forms. Each match records its unit range and
   query, and Reader refits the highlight (`SelectionQuery::Geometry`: `Fast`

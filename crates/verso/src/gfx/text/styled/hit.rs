@@ -241,7 +241,7 @@ fn token_at(
 /// How far a context reaches, as a long-press in the book's does
 /// (`verso_cre.cpp`): clusters, or words in the same clause, within so many bytes.
 const CLUSTERS_BEFORE: usize = 3;
-const CLUSTERS_AFTER: usize = 11;
+const CLUSTERS_AFTER: usize = 7;
 const WORDS_BEFORE: usize = 2;
 const WORDS_AFTER: usize = 3;
 const WORD_BYTES: usize = 96;
@@ -259,7 +259,7 @@ fn unspaced(cluster: &str) -> bool {
 }
 
 /// The unit around byte `at` of `text` and its context: the grapheme
-/// cluster and up to 3 before and 11 after it in a script written without
+/// cluster and up to 3 before and 7 after it in a script written without
 /// spaces, else the word (`word_at`) and up to 2 words before and 3 after,
 /// with only spaces between them. Units join directly or by one space, as
 /// in a long-press's `LookupContext`; a lone unit has no context.
@@ -699,12 +699,12 @@ mod tests {
             (text[unit].to_owned(), context)
         };
         let owned = |units: &[&str]| units.iter().map(|u| u.to_string()).collect::<Vec<_>>();
-        // Chinese: the tapped character, 3 clusters before and 11 after, up to punctuation.
+        // Chinese: the tapped character, 3 clusters before and 7 after.
         let (unit, context) = units("我想他是中国人民的朋友们和同事们吗？好", "国", 0);
         assert_eq!(unit, "国");
         let (text, clusters, anchor) = context.unwrap();
-        assert_eq!((text.as_str(), anchor), ("他是中国人民的朋友们和同事们吗", 3));
-        assert_eq!(clusters.len(), 15);
+        assert_eq!((text.as_str(), anchor), ("他是中国人民的朋友们和", 3));
+        assert_eq!(clusters.len(), 11);
         // Thai keeps combining marks in their cluster.
         let (unit, context) = units("ดื่มน้ำเย็น", "่", 0);
         assert_eq!(unit, "ดื่");

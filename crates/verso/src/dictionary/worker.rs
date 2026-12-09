@@ -525,7 +525,9 @@ impl Inner {
         let context = context.filter(|c| c.selected() == Some(query));
         // Vietnamese writes a space between syllables, so its words may
         // start before the tapped syllable, like those of unspaced scripts.
-        let vietnamese = languages.first().is_some_and(|l| l == "vi");
+        // The book's language counts too: a set may list English first.
+        let vietnamese =
+            languages.first().is_some_and(|l| l == "vi") || super::languages::normalize_language(book_language) == "vi";
         let spans = context.map(|c| c.spans(vietnamese)).unwrap_or_default();
         let selected_unit = context.map(|c| c.anchor..c.anchor + 1);
         // Matches live only in the session; publications copy them.
