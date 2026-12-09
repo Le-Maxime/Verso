@@ -151,11 +151,13 @@ impl Probe {
         Ok(Hits { records: hits.entries, forms: Some(hits.forms), parts: false })
     }
     /// The entries for the parts of a compound `word` (`forms::compound`),
-    /// modifier first, or none when it doesn't split. `lemmas` gives the
-    /// head's base forms from an analyzer that is already loaded.
+    /// modifier first, or none when it doesn't split. `language` is the
+    /// compound language; `lemmas` gives the head's base forms from an
+    /// analyzer that is already loaded.
     fn find_parts(
         &mut self,
         word: &str,
+        language: &str,
         lemmas: &mut impl FnMut(&str) -> Option<forms::Candidates>,
         current: &impl Fn() -> bool,
     ) -> Result<Hits> {
@@ -164,7 +166,7 @@ impl Probe {
             ensure!(current(), "Lookup cancelled");
             index.find(text, current)
         };
-        let Some((modifier, head)) = forms::compound::split(word, &mut find, lemmas)? else {
+        let Some((modifier, head)) = forms::compound::split(word, language, &mut find, lemmas)? else {
             return Ok(Hits { records: Vec::new(), forms: None, parts: false });
         };
         let mut records: Vec<(String, u64, u32)> = Vec::new();
@@ -264,10 +266,11 @@ impl Backend {
     fn lookup_parts(
         &mut self,
         word: &str,
+        language: &str,
         lemmas: &mut impl FnMut(&str) -> Option<forms::Candidates>,
         current: &impl Fn() -> bool,
     ) -> Result<Vec<Entry>> {
-        let hits = self.probe.find_parts(word, lemmas, current)?;
+        let hits = self.probe.find_parts(word, language, lemmas, current)?;
         self.probe.render(&mut self.definitions, hits.records)
     }
 }

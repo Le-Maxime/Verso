@@ -238,8 +238,8 @@ struct Inner {
     /// up to eight decompressed blocks. Closing the lookup releases it.
     definitions: Option<(String, Definitions)>,
     save_error: Option<String>,
-    /// The query that failed in each dictionary, with its word-form languages.
-    failed_queries: std::collections::HashMap<String, (String, Vec<String>)>,
+    /// The query that failed in each dictionary.
+    failed_queries: std::collections::HashMap<String, FailedQuery>,
     /// Base-form analyzers; packs and Hunspell dictionaries open on first use.
     word_forms: WordForms,
     /// The preference file exists but couldn't be read or parsed. Automatic
@@ -261,26 +261,44 @@ fn preference_bytes(preferences: &Preferences) -> anyhow::Result<Vec<u8>> {
     );
     Ok(bytes)
 }
-/// Reopen files and repeat the failed query (including base forms), so an
-/// error disappears only after the operation that failed can succeed.
+/// A lookup that failed in a dictionary.
+struct FailedQuery {
+    query: String,
+    /// Its word-form languages.
+    languages: Vec<String>,
+    /// It failed while looking for compound parts, which only run after
+    /// every dictionary missed the word and its base forms.
+    parts: bool,
+}
+/// Reopen files and repeat the failed query (including base forms, and
+/// compound parts if they failed), so an error disappears only after the
+/// operation that failed can succeed.
 fn retry_read(
     dictionary: &Dictionary,
     cache: &std::path::Path,
-    query: Option<&(String, Vec<String>)>,
+    failed: Option<&FailedQuery>,
     word_forms: &mut WordForms,
     current: &impl Fn() -> bool,
 ) -> anyhow::Result<()> {
     let mut backend = super::Backend::open(&dictionary.path, cache, current)?;
-    if let Some((query, languages)) = query
+    if let Some(FailedQuery { query, languages, parts }) = failed
         && backend.lookup(query)?.is_empty()
     {
         let found = match word_forms.candidates(languages, query) {
             Some(forms) => !backend.lookup_forms(&forms, current)?.0.is_empty(),
             None => false,
         };
-        if !found && let Some(language) = forms::compound::language(languages) {
-            let language = [language.to_owned()];
-            backend.lookup_parts(query, &mut |head| word_forms.loaded_candidates(&language, head), current)?;
+        if !found
+            && *parts
+            && let Some(language) = forms::compound::language(languages)
+        {
+            let languages = [language.to_owned()];
+            backend.lookup_parts(
+                query,
+                language,
+                &mut |head| word_forms.loaded_candidates(&languages, head),
+                current,
+            )?;
         }
     }
     Ok(())
@@ -497,103 +515,124 @@ impl Inner {
         // Generated on the first miss, once per query, so a pack opens only
         // when a dictionary lacks the exact word.
         let mut forms: Option<Option<forms::Candidates>> = None;
-        // After base forms miss: compound parts, with each head's base forms
-        // generated once per query.
+        // Compound parts run as a second pass, only after every dictionary
+        // missed the exact word and its base forms, with each head's base
+        // forms generated once per query. Why: parts are a much weaker match
+        // than a later dictionary's whole word or base form.
         let compound = forms::compound::language(&languages).map(|l| [l.to_owned()]);
         let mut heads: std::collections::HashMap<String, Option<forms::Candidates>> = Default::default();
+        // Readable dictionaries that missed in the first pass.
+        let mut missed = Vec::new();
+        let any_match = || request.mailbox.session.lock().unwrap().as_ref().is_some_and(|s| !s.matches.is_empty());
         if verso_dict::query_fits(query) {
-            for id in ids {
-                if !progress() {
-                    return;
-                }
-                let preparing = || snapshot.borrow_mut().preparing = Some(id.clone());
-                // Opened once; `probes` is borrowed alone so word forms stay usable.
-                let outcome = self.open_probe(&id, &progress, &preparing).map(|_| ()).and_then(|()| {
-                    let probe = self.probes.get_mut(&id).expect("opened above");
-                    if !probe.displayable() {
-                        return Ok(Hits { records: vec![], forms: None, parts: false });
+            for parts in [false, true] {
+                let pass = if !parts {
+                    ids.clone()
+                } else if compound.is_some() && !any_match() {
+                    std::mem::take(&mut missed)
+                } else {
+                    break;
+                };
+                for id in pass {
+                    if !progress() {
+                        return;
                     }
-                    let hits = probe.find(query, &progress)?;
-                    if !hits.records.is_empty() {
-                        return Ok(hits);
-                    }
-                    let forms = forms.get_or_insert_with(|| {
-                        let generating = Instant::now();
-                        // After a definition is shown, a later dictionary's
-                        // base forms don't wait for a Hunspell dictionary to load.
-                        let forms = if snapshot.borrow().selected.is_some() {
-                            self.word_forms.loaded_candidates(&languages, query)
-                        } else {
-                            self.word_forms.candidates(&languages, query)
-                        };
-                        log::debug!(
-                            "dictionary query: languages {languages:?}, {} generated candidates in {:?}",
-                            forms.as_ref().map_or(0, forms::Candidates::count),
-                            generating.elapsed()
-                        );
-                        forms
-                    });
-                    if let Some(forms) = forms {
-                        let checking = Instant::now();
-                        let hits = probe.find_forms(forms, &progress)?;
-                        log::debug!("dictionary base forms checked: {:?}", checking.elapsed());
+                    let preparing = || snapshot.borrow_mut().preparing = Some(id.clone());
+                    // Opened once; `probes` is borrowed alone so word forms stay usable.
+                    let outcome = self.open_probe(&id, &progress, &preparing).map(|_| ()).and_then(|()| {
+                        let probe = self.probes.get_mut(&id).expect("opened above");
+                        if !probe.displayable() {
+                            return Ok(Hits { records: vec![], forms: None, parts: false });
+                        }
+                        if parts {
+                            let language = compound.as_ref().expect("parts pass for a compound language");
+                            let splitting = Instant::now();
+                            let word_forms = &mut self.word_forms;
+                            let mut lemmas = |head: &str| {
+                                heads
+                                    .entry(head.to_owned())
+                                    .or_insert_with(|| word_forms.loaded_candidates(language, head))
+                                    .clone()
+                            };
+                            let hits = probe.find_parts(query, &language[0], &mut lemmas, &progress);
+                            log::debug!("dictionary compound parts checked: {:?}", splitting.elapsed());
+                            return hits;
+                        }
+                        let hits = probe.find(query, &progress)?;
                         if !hits.records.is_empty() {
                             return Ok(hits);
                         }
+                        let forms = forms.get_or_insert_with(|| {
+                            let generating = Instant::now();
+                            // After a definition is shown, a later dictionary's
+                            // base forms don't wait for a Hunspell dictionary to load.
+                            let forms = if snapshot.borrow().selected.is_some() {
+                                self.word_forms.loaded_candidates(&languages, query)
+                            } else {
+                                self.word_forms.candidates(&languages, query)
+                            };
+                            log::debug!(
+                                "dictionary query: languages {languages:?}, {} generated candidates in {:?}",
+                                forms.as_ref().map_or(0, forms::Candidates::count),
+                                generating.elapsed()
+                            );
+                            forms
+                        });
+                        if let Some(forms) = forms {
+                            let checking = Instant::now();
+                            let hits = probe.find_forms(forms, &progress)?;
+                            log::debug!("dictionary base forms checked: {:?}", checking.elapsed());
+                            return Ok(hits);
+                        }
+                        Ok(hits)
+                    });
+                    snapshot.borrow_mut().preparing = None;
+                    if !current() {
+                        return;
                     }
-                    let Some(language) = &compound else { return Ok(hits) };
-                    let splitting = Instant::now();
-                    let word_forms = &mut self.word_forms;
-                    let mut lemmas = |head: &str| {
-                        heads
-                            .entry(head.to_owned())
-                            .or_insert_with(|| word_forms.loaded_candidates(language, head))
-                            .clone()
-                    };
-                    let hits = probe.find_parts(query, &mut lemmas, &progress);
-                    log::debug!("dictionary compound parts checked: {:?}", splitting.elapsed());
-                    hits
-                });
-                snapshot.borrow_mut().preparing = None;
-                if !current() {
-                    return;
-                }
-                let mut first_definition = false;
-                match outcome {
-                    Ok(hits) => {
-                        // A readable index clears an earlier failure, as before
-                        // sessions; an unreadable entry below records it again.
-                        self.clear_error(&id);
-                        if !hits.records.is_empty() {
-                            let matched = Match { dictionary: id.clone(), hits };
-                            // Only the first usable definition is rendered during search.
-                            if snapshot.borrow().selected.is_none() {
-                                match self.render_match(&matched, query, current) {
-                                    Ok(definition) => {
-                                        log::debug!("dictionary first definition: {:?}", started.elapsed());
-                                        let mut snapshot = snapshot.borrow_mut();
-                                        snapshot.selected = Some(id.clone());
-                                        snapshot.state = Some(definition);
-                                        first_definition = true;
+                    let mut first_definition = false;
+                    match outcome {
+                        Ok(hits) => {
+                            // A readable index clears an earlier failure, as before
+                            // sessions; an unreadable entry below records it again.
+                            self.clear_error(&id);
+                            if hits.records.is_empty() {
+                                if !parts {
+                                    missed.push(id.clone());
+                                }
+                            } else {
+                                let matched = Match { dictionary: id.clone(), hits };
+                                // Only the first usable definition is rendered during search.
+                                if snapshot.borrow().selected.is_none() {
+                                    match self.render_match(&matched, query, current) {
+                                        Ok(definition) => {
+                                            log::debug!("dictionary first definition: {:?}", started.elapsed());
+                                            let mut snapshot = snapshot.borrow_mut();
+                                            snapshot.selected = Some(id.clone());
+                                            snapshot.state = Some(definition);
+                                            first_definition = true;
+                                        }
+                                        Err(error) if current() => {
+                                            self.read_error(&id, query, &languages, parts, error)
+                                        }
+                                        Err(_) => return,
                                     }
-                                    Err(error) if current() => self.read_error(&id, query, &languages, error),
-                                    Err(_) => return,
+                                }
+                                if let Some(session) = request.mailbox.session.lock().unwrap().as_mut() {
+                                    session.matches.push(matched);
                                 }
                             }
-                            if let Some(session) = request.mailbox.session.lock().unwrap().as_mut() {
-                                session.matches.push(matched);
-                            }
                         }
+                        Err(error) => self.read_error(&id, query, &languages, parts, error),
                     }
-                    Err(error) => self.read_error(&id, query, &languages, error),
-                }
-                // Keep the snapshot's errors in step without cloning the catalog.
-                let error = self.catalog.dictionaries.iter().find(|d| d.id == id).and_then(|d| d.error.clone());
-                if let Some(d) = snapshot.borrow_mut().dictionaries.iter_mut().find(|d| d.id == id) {
-                    d.error = error;
-                }
-                if first_definition && !publish_snapshot(true) {
-                    return;
+                    // Keep the snapshot's errors in step without cloning the catalog.
+                    let error = self.catalog.dictionaries.iter().find(|d| d.id == id).and_then(|d| d.error.clone());
+                    if let Some(d) = snapshot.borrow_mut().dictionaries.iter_mut().find(|d| d.id == id) {
+                        d.error = error;
+                    }
+                    if first_definition && !publish_snapshot(true) {
+                        return;
+                    }
                 }
             }
         }
@@ -728,9 +767,10 @@ impl Inner {
             self.definitions = None;
         }
     }
-    fn read_error(&mut self, id: &str, query: &str, form_languages: &[String], error: anyhow::Error) {
+    fn read_error(&mut self, id: &str, query: &str, languages: &[String], parts: bool, error: anyhow::Error) {
         self.close(id);
-        self.failed_queries.insert(id.into(), (query.into(), form_languages.to_vec()));
+        let failed = FailedQuery { query: query.into(), languages: languages.to_vec(), parts };
+        self.failed_queries.insert(id.into(), failed);
         if let Some(d) = self.catalog.dictionaries.iter_mut().find(|d| d.id == id) {
             d.error = Some(format!("{error:#}"));
         }
@@ -815,7 +855,7 @@ impl Inner {
                 state
             }
             Err(error) if current() => {
-                self.read_error(&dictionary, &session.query, &session.form_languages, error);
+                self.read_error(&dictionary, &session.query, &session.form_languages, matched.hits.parts, error);
                 State::Error(UNREADABLE.into())
             }
             Err(_) => return,
