@@ -185,7 +185,16 @@ impl App {
         let (tx, rx) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new().name("verso-screenshot".into()).spawn(move || {
             let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            let _ = tx.send(save(shot, &store, &free_space, LocalDateTime::now(), unix));
+            let (started, pixels) = (Instant::now(), shot.pixels.len());
+            let saved = save(shot, &store, &free_space, LocalDateTime::now(), unix);
+            // The flip, the encode and the write, on this thread. Worth a line:
+            // it is the one cost of a screenshot that only the device shows.
+            log::info!(
+                "screenshot: {} in {:?} from {pixels} bytes",
+                if saved.is_ok() { "saved" } else { "failed" },
+                started.elapsed()
+            );
+            let _ = tx.send(saved);
             waker.wake();
         });
         match spawned {
