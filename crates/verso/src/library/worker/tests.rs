@@ -110,6 +110,11 @@ fn incremental_discovery_failures_moves_and_missing_subtrees() -> Result<()> {
     let changed = run(&root, &moved.index, false);
     assert_eq!(changed.metadata_reads, 1);
     assert_eq!(changed.index.books.iter().find(|b| b.path == moved_path).unwrap().id, id);
+    // A changed book whose metadata can't be read keeps what was shown.
+    std::fs::write(&moved_path, b"broken mid-edit")?;
+    let unreadable = run(&root, &changed.index, false);
+    let book = unreadable.index.books.iter().find(|b| b.path == moved_path).unwrap();
+    assert_eq!((book.metadata.title.as_str(), book.error.is_some()), ("Edited", true));
     let hidden_root = root.with_extension("unavailable");
     std::fs::rename(&root, &hidden_root)?;
     let inaccessible = run(&root, &changed.index, false);

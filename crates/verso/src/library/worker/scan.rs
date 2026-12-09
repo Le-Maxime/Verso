@@ -256,11 +256,17 @@ pub fn scan_roots(
         };
         let mut metadata_pending = true;
         let mut error = None;
-        if changed && cached.is_some() {
+        if let Some(cached) = cached.filter(|_| changed) {
             reads += 1;
             match read_metadata(&path) {
                 Ok(parsed) => metadata = parsed,
-                Err(e) => error = Some(format!("{e:#}")),
+                // Keeps what was shown, like the dirty loop below: a read that
+                // failed in passing would otherwise leave a filename title
+                // that later scans reuse. The error retries on a manual rescan.
+                Err(e) => {
+                    metadata = cached.metadata.clone();
+                    error = Some(format!("{e:#}"));
+                }
             }
             metadata_pending = false;
         } else {

@@ -911,6 +911,14 @@ pub fn generate(book: &Book, store: &Store, sizes: &[(u32, u32)], listed: &Listi
 fn unavailable(key: &str) -> String {
     format!("{key}-2")
 }
+/// Whether a cover failed on an I/O error that may pass. A missing file,
+/// damaged contents and a short read are lasting: they mean no art.
+fn transient(e: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{InvalidData, InvalidInput, NotFound, UnexpectedEof, Unsupported};
+    e.chain()
+        .filter_map(|c| c.downcast_ref::<std::io::Error>())
+        .any(|e| !matches!(e.kind(), NotFound | InvalidData | InvalidInput | UnexpectedEof | Unsupported))
+}
 fn cached(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0 && m.len() <= CACHE_LIMIT)
 }
@@ -949,6 +957,9 @@ fn repair_with_key(
     }
     let image = match render_cover(book, WIDTH, HEIGHT, 255, color, Frame::stretch(stretch)) {
         Ok(image) => image,
+        // A read that may pass (an EIO from a reconnecting share) stays
+        // pending for the next pass rather than being remembered as no art.
+        Err(e) if transient(&e) => return Err(e.context(format!("reading {}", book.path.display()))),
         Err(e) => {
             log::debug!("title cover for {}: {e:#}", book.path.display());
             return Ok(Cover::Unavailable(unavailable(&key)));
@@ -1140,6 +1151,21 @@ mod tests {
             assert_eq!(listed_generate(&book, &store, &[])?, Cover::Ready(k.clone()));
             book.stamp.modified_nanos += 1;
             assert_ne!(key(&book, ColorMode::Gray8, false), k);
+            // A book that fails to read in passing (here, permission denied)
+            // is retried later, not remembered as having no art.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let locked = root.join("locked.epub");
+                std::fs::copy(&book.path, &locked)?;
+                std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))?;
+                let saved = std::mem::replace(&mut book.path, locked);
+                // Root reads it anyway.
+                if std::fs::File::open(&book.path).is_err() {
+                    assert!(listed_generate(&book, &store, &[]).is_err());
+                }
+                std::fs::remove_file(std::mem::replace(&mut book.path, saved))?;
+            }
             book.metadata.cover = None;
             assert!(matches!(listed_generate(&book, &store, &[])?, Cover::Unavailable(_)));
         }
