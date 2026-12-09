@@ -109,7 +109,7 @@ fn register_fonts(dirs: &[std::path::PathBuf], list: Option<&Path>) -> Result<(u
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_nanos() as u64);
-            let file = cstr(&path)?;
+            let Ok(file) = cstr(&path) else { continue };
             if let Some(entry) =
                 known.get(path.as_path()).filter(|f| f.len == meta.len() && f.modified_ns == modified_ns)
                 && let Ok(faces) = CString::new(entry.faces.as_str())
